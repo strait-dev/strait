@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 10
     env:
       GO_LICENSES_VERSION: v2.0.1
-      GO_LICENSES_CACHE_VERSION: go1.26.4
+      GO_LICENSES_CACHE_VERSION: go1.26.10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -83,7 +83,7 @@ jobs:
     timeout-minutes: 10
     env:
       GOSEC_VERSION: v2.25.0
-      GOSEC_CACHE_VERSION: go1.26.4
+      GOSEC_CACHE_VERSION: go1.26.10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:

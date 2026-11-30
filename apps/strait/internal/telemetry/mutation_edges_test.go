@@ -11,6 +11,7 @@ import (
 	"github.com/getsentry/sentry-go"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
@@ -104,6 +105,7 @@ func (r *watchdogRows) Values() ([]any, error) {
 	return r.rows[r.idx-1], nil
 }
 
+func (r *watchdogRows) TypeMap() *pgtype.Map { return nil }
 func (r *watchdogRows) RawValues() [][]byte {
 	return nil
 }

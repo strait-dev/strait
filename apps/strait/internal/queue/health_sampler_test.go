@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -458,5 +459,6 @@ func (r *healthSamplerRows) Scan(dest ...any) error {
 	return r.rows[r.idx-1](dest...)
 }
 func (r *healthSamplerRows) Values() ([]any, error) { return nil, nil }
+func (r *healthSamplerRows) TypeMap() *pgtype.Map   { return nil }
 func (r *healthSamplerRows) RawValues() [][]byte    { return nil }
 func (r *healthSamplerRows) Conn() *pgx.Conn        { return nil }

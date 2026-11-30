@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -293,6 +294,7 @@ func (r *fakeEpochRows) Err() error                                   { return n
 func (r *fakeEpochRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
 func (r *fakeEpochRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
 func (r *fakeEpochRows) Values() ([]any, error)                       { return nil, nil }
+func (r *fakeEpochRows) TypeMap() *pgtype.Map                         { return nil }
 func (r *fakeEpochRows) RawValues() [][]byte                          { return nil }
 func (r *fakeEpochRows) Conn() *pgx.Conn                              { return nil }
 
@@ -324,6 +326,7 @@ func (r *fakeJSONBRows) Err() error                                   { return n
 func (r *fakeJSONBRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
 func (r *fakeJSONBRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
 func (r *fakeJSONBRows) Values() ([]any, error)                       { return nil, nil }
+func (r *fakeJSONBRows) TypeMap() *pgtype.Map                         { return nil }
 func (r *fakeJSONBRows) RawValues() [][]byte                          { return nil }
 func (r *fakeJSONBRows) Conn() *pgx.Conn                              { return nil }
 
