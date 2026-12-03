@@ -12,6 +12,12 @@ The same guide lives in both `AGENTS.md` and `CLAUDE.md`. Keep them in sync: any
 
 ---
 
+## Strait v2 plan
+
+Strait v2 work (any phase in `docs/v2/issues/14-phase-and-package-order.md`) starts from `docs/v2/map.md`, follows `docs/v2/playbook.md`, and proves each change against its rows in `docs/coverage/`. Where the v2 plan and this file disagree on a v2 change, the v2 ADRs win; this file describes the code as it is today and changes as each phase lands.
+
+---
+
 ## 1. What Strait is
 
 Strait is a job orchestration and workflow platform shipped as a single Go binary. PostgreSQL is the source of truth. Strait's internal queue uses a vendored and modified SQL snapshot of PgQue as the ready-event log, while Strait owns run state, execution ownership, retries, workflows, workers, observability, and APIs. Redis powers pub/sub and SSE. Strait does not run user code itself: job code lives on the customer's infrastructure and is reached either through an HTTP endpoint Strait POSTs to, or through a long-lived worker process that connects to the API over gRPC and streams runs back. The binary runs in `api`, `worker`, or `all` mode. The two editions (community and cloud) are selected at compile time through Go build tags.
