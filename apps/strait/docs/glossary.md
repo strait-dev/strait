@@ -131,3 +131,18 @@ _Avoid_: Service (for the same binary), edition
 _In code today_: `api` (REST API and the gRPC worker plane), `worker` (executor, scheduler
 loops, notification and log drain workers), and `all` (both). See
 [architecture/overview.md](architecture/overview.md#modes).
+
+## Testing
+
+**Crash harness**:
+The test rig that runs real Strait processes against real Postgres and Redis, kills them
+while runs are in flight, and checks from the database that no run was lost or repeated.
+_Avoid_: Chaos test (for this rig), fuzzer
+_In code today_: `internal/crash`, built and run with `-tags crash`. See its `README.md`.
+
+**Kill point**:
+A named place on the run path where a crash build may kill its own process with SIGKILL,
+so the crash harness can stop a process at an exact step instead of a random moment.
+_Avoid_: Failpoint, breakpoint
+_In code today_: `crashpoint.Hit(name)` in `internal/crashpoint`, a no-op without
+`-tags crash`, armed through `STRAIT_CRASHPOINTS`.
