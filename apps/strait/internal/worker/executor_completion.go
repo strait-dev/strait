@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
@@ -18,9 +19,14 @@ import (
 // The run must be in StatusExecuting when this is called.
 func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRun, job *domain.Job, to domain.RunStatus, fields map[string]any) error {
 	completion := newTerminalRunCompletion(run, job, to, fields)
-	return e.retryTerminalCompletion(ctx, run, job, func(ctx context.Context) error {
+	crashpoint.Hit(crashpoint.WorkerBeforeComplete)
+	err := e.retryTerminalCompletion(ctx, run, job, func(ctx context.Context) error {
 		return e.completeRunWithWebhookOnce(ctx, run, job, completion)
 	})
+	if err == nil {
+		crashpoint.Hit(crashpoint.WorkerAfterComplete)
+	}
+	return err
 }
 
 func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.JobRun, job *domain.Job, completion terminalRunCompletion) error {
