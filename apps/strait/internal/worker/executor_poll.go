@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/telemetry"
@@ -61,6 +62,7 @@ func (e *Executor) poll(ctx context.Context) {
 		return
 	}
 	e.drain.observePoll(requested, len(runs), nil)
+	crashpoint.Hit(crashpoint.WorkerAfterClaim)
 
 	// Capture the claim time as close to DequeueN's return as possible so
 	// the ClaimToStart histogram measures the real gap between a run being

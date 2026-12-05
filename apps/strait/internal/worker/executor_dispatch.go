@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 
 	"go.opentelemetry.io/otel"
@@ -80,7 +81,9 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	execCtx, cancel := context.WithTimeout(ctx, e.dispatchTimeout(job, policy, readiness.prefetch.adaptiveStats))
 	defer cancel()
 
+	crashpoint.Hit(crashpoint.WorkerBeforeDispatch)
 	result, execTrace, err := e.tracedDispatch(execCtx, job, run)
+	crashpoint.Hit(crashpoint.WorkerAfterDispatch)
 	populateExecutionTraceRunTimings(execTrace, run, executeStart, time.Now())
 	if err != nil {
 		fallbackResult, fallbackErr, fallbackOK := e.tryFallbackDispatch(execCtx, job, run, err)

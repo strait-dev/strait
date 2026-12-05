@@ -1,0 +1,400 @@
+//go:build crash
+
+package crash
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"strait/internal/crashpoint"
+
+	"github.com/sourcegraph/conc"
+)
+
+// Mode is the strait run mode a process starts in.
+type Mode string
+
+const (
+	ModeAPI    Mode = "api"
+	ModeWorker Mode = "worker"
+	ModeAll    Mode = "all"
+)
+
+// workerReadyLog is the log message a worker or all process writes once its
+// executor polls the queue.
+const workerReadyLog = "executor started"
+
+const logTailLines = 200
+
+// ProcessSpec describes one strait process of a stack.
+type ProcessSpec struct {
+	// Name identifies the process in the stack and in failure output.
+	Name string
+	Mode Mode
+	// Env is added to the stack environment for this process only. Set
+	// crashpoint.EnvVar here to arm kill points.
+	Env map[string]string
+}
+
+// Process is one strait process that the harness can kill and restart. Its
+// HTTP port stays the same across restarts.
+type Process struct {
+	binary    string
+	spec      ProcessSpec
+	port      int
+	baseEnv   map[string]string
+	readyWait time.Duration
+
+	mu       sync.Mutex
+	cmd      *exec.Cmd
+	done     chan struct{}
+	exitErr  error
+	paused   bool
+	starts   int
+	hits     map[string]int
+	logTail  []string
+	extraEnv map[string]string
+	// selfKilled is set when the current incarnation wrote a crashpoint hit
+	// line, so an exit can be told apart from an unexpected crash.
+	selfKilled bool
+}
+
+// Name returns the process name from its spec.
+func (p *Process) Name() string { return p.spec.Name }
+
+// Mode returns the run mode the process starts in.
+func (p *Process) Mode() Mode { return p.spec.Mode }
+
+// ServesAPI reports whether the process serves the HTTP API.
+func (p *Process) ServesAPI() bool { return p.spec.Mode == ModeAPI || p.spec.Mode == ModeAll }
+
+// BaseURL is the HTTP API address of a process that serves the API.
+func (p *Process) BaseURL() string { return fmt.Sprintf("http://127.0.0.1:%d", p.port) }
+
+// SetEnv sets an environment variable for the next start, over the spec.
+// An empty value is passed as empty, so SetEnv(crashpoint.EnvVar, "")
+// disarms kill points the spec armed.
+func (p *Process) SetEnv(key, value string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.extraEnv[key] = value
+}
+
+// UnsetEnv drops an earlier SetEnv, so the spec value applies again from the
+// next start.
+func (p *Process) UnsetEnv(key string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.extraEnv, key)
+}
+
+// Starts returns how many times the process was started.
+func (p *Process) Starts() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.starts
+}
+
+// CrashpointHits returns how many times each kill point killed the process.
+func (p *Process) CrashpointHits() map[string]int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return maps.Clone(p.hits)
+}
+
+// LogTail returns the last log lines of the process, across restarts.
+func (p *Process) LogTail() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.logTail)
+}
+
+// Running reports whether the current incarnation has not exited.
+func (p *Process) Running() bool {
+	p.mu.Lock()
+	done := p.done
+	p.mu.Unlock()
+	if done == nil {
+		return false
+	}
+	select {
+	case <-done:
+		return false
+	default:
+		return true
+	}
+}
+
+// Exited returns a channel closed when the current incarnation exits. It is
+// nil before the first start.
+func (p *Process) Exited() <-chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.done
+}
+
+// SelfKilled reports whether the last incarnation died at a kill point.
+func (p *Process) SelfKilled() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.selfKilled
+}
+
+// Start launches the process and waits until it is ready: an API process
+// answers /health, a worker process logged that its executor started. It
+// fails if the process is already running.
+func (p *Process) Start(ctx context.Context) error {
+	if p.Running() {
+		return fmt.Errorf("process %s: already running", p.spec.Name)
+	}
+	ready := make(chan struct{})
+	var readyOnce sync.Once
+	markReady := func() { readyOnce.Do(func() { close(ready) }) }
+
+	cmd := exec.Command(p.binary, "serve", "--mode", string(p.spec.Mode)) //nolint:gosec // the harness runs the binary it built
+	p.mu.Lock()
+	env := maps.Clone(p.baseEnv)
+	maps.Copy(env, p.spec.Env)
+	maps.Copy(env, p.extraEnv)
+	p.mu.Unlock()
+	env["PORT"] = fmt.Sprint(p.port)
+	cmd.Env = os.Environ()
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	// A new process group lets SIGSTOP and SIGKILL reach the process even if
+	// it ever forks, and keeps terminal signals of the test away from it.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("process %s: stdout pipe: %w", p.spec.Name, err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("process %s: stderr pipe: %w", p.spec.Name, err)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("process %s: start: %w", p.spec.Name, err)
+	}
+
+	done := make(chan struct{})
+	p.mu.Lock()
+	p.cmd = cmd
+	p.done = done
+	p.exitErr = nil
+	p.paused = false
+	p.selfKilled = false
+	p.starts++
+	p.mu.Unlock()
+
+	var readers conc.WaitGroup
+	readers.Go(func() { p.scanLogs(stdout, markReady) })
+	readers.Go(func() { p.scanLogs(stderr, markReady) })
+	// The reaper goroutine lives exactly as long as the child process: it
+	// ends when the kernel reports the exit, which Kill always forces.
+	go func() {
+		// Wait must follow the pipe readers, or it closes the pipes under them.
+		readers.Wait()
+		waitErr := cmd.Wait()
+		p.mu.Lock()
+		p.exitErr = waitErr
+		p.mu.Unlock()
+		close(done)
+	}()
+
+	if err := p.waitReady(ctx, ready, done); err != nil {
+		_ = p.Kill()
+		return err
+	}
+	return nil
+}
+
+func (p *Process) scanLogs(r io.Reader, markReady func()) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		p.mu.Lock()
+		p.logTail = append(p.logTail, line)
+		if len(p.logTail) > logTailLines {
+			p.logTail = p.logTail[len(p.logTail)-logTailLines:]
+		}
+		if name, ok := strings.CutPrefix(line, crashpoint.HitMarker); ok {
+			p.hits[strings.TrimSpace(name)]++
+			p.selfKilled = true
+		}
+		p.mu.Unlock()
+		if strings.Contains(line, workerReadyLog) {
+			markReady()
+		}
+	}
+}
+
+func (p *Process) waitReady(ctx context.Context, ready, done <-chan struct{}) error {
+	ctx, cancel := context.WithTimeout(ctx, p.readyWait)
+	defer cancel()
+	if !p.ServesAPI() {
+		select {
+		case <-ready:
+			return nil
+		case <-done:
+			return fmt.Errorf("process %s: exited before ready: %w", p.spec.Name, p.lastExitErr())
+		case <-ctx.Done():
+			return fmt.Errorf("process %s: not ready: %w", p.spec.Name, ctx.Err())
+		}
+	}
+	client := &http.Client{Timeout: time.Second}
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+"/health", nil)
+		if err != nil {
+			return fmt.Errorf("process %s: health request: %w", p.spec.Name, err)
+		}
+		if resp, err := client.Do(req); err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				if p.spec.Mode == ModeAll {
+					// all mode also needs its executor before it counts as ready.
+					select {
+					case <-ready:
+						return nil
+					case <-done:
+						return fmt.Errorf("process %s: exited before ready: %w", p.spec.Name, p.lastExitErr())
+					case <-ctx.Done():
+						return fmt.Errorf("process %s: executor not ready: %w", p.spec.Name, ctx.Err())
+					}
+				}
+				return nil
+			}
+		}
+		select {
+		case <-done:
+			return fmt.Errorf("process %s: exited before ready: %w", p.spec.Name, p.lastExitErr())
+		case <-ctx.Done():
+			return fmt.Errorf("process %s: not ready: %w", p.spec.Name, ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
+func (p *Process) lastExitErr() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.exitErr == nil {
+		return errors.New("exit status 0")
+	}
+	return p.exitErr
+}
+
+// signal sends sig to the current incarnation. It returns false when the
+// process is not running.
+func (p *Process) signal(sig syscall.Signal) (bool, error) {
+	p.mu.Lock()
+	cmd := p.cmd
+	done := p.done
+	p.mu.Unlock()
+	if cmd == nil || cmd.Process == nil || done == nil {
+		return false, nil
+	}
+	select {
+	case <-done:
+		return false, nil
+	default:
+	}
+	if err := syscall.Kill(-cmd.Process.Pid, sig); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return false, nil
+		}
+		return true, fmt.Errorf("process %s: send %v: %w", p.spec.Name, sig, err)
+	}
+	return true, nil
+}
+
+// Kill sends SIGKILL and waits for the process to exit. Killing a process
+// that is not running is a no-op.
+func (p *Process) Kill() error {
+	sent, err := p.signal(syscall.SIGKILL)
+	if err != nil || !sent {
+		return err
+	}
+	<-p.Exited()
+	p.mu.Lock()
+	p.paused = false
+	p.mu.Unlock()
+	return nil
+}
+
+// Terminate sends SIGTERM and waits for a graceful exit. When ctx ends first
+// it sends SIGKILL and returns the context error.
+func (p *Process) Terminate(ctx context.Context) error {
+	if err := p.Resume(); err != nil {
+		return err
+	}
+	sent, err := p.signal(syscall.SIGTERM)
+	if err != nil || !sent {
+		return err
+	}
+	select {
+	case <-p.Exited():
+		return nil
+	case <-ctx.Done():
+		if err := p.Kill(); err != nil {
+			return err
+		}
+		return fmt.Errorf("process %s: graceful exit: %w", p.spec.Name, ctx.Err())
+	}
+}
+
+// Pause stops the process with SIGSTOP. A paused process holds its database
+// connections and claims but runs no code until Resume.
+func (p *Process) Pause() error {
+	sent, err := p.signal(syscall.SIGSTOP)
+	if err != nil || !sent {
+		return err
+	}
+	p.mu.Lock()
+	p.paused = true
+	p.mu.Unlock()
+	return nil
+}
+
+// Resume continues a paused process with SIGCONT. Resuming a process that
+// is not paused is a no-op.
+func (p *Process) Resume() error {
+	p.mu.Lock()
+	paused := p.paused
+	p.mu.Unlock()
+	if !paused {
+		return nil
+	}
+	if _, err := p.signal(syscall.SIGCONT); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.paused = false
+	p.mu.Unlock()
+	return nil
+}
+
+// Restart kills the process if it runs, then starts it again and waits until
+// it is ready.
+func (p *Process) Restart(ctx context.Context) error {
+	if err := p.Kill(); err != nil {
+		return err
+	}
+	return p.Start(ctx)
+}
