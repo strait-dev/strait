@@ -17,6 +17,8 @@
 //  12. Request example fixtures are valid JSON, referenced, and match expected fields
 //  13. SDK docs do not claim unverified RubyGems/crates.io package installs
 //  14. Task guides include prerequisites, steps, expected results, failure cases, and next links
+//  15. Maintainer docs (AGENTS.md, apps/strait/docs, module READMEs) have no
+//      em or en dashes and a language tag on every code fence
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -137,6 +139,11 @@ function walkMarkdown(dir, out = []) {
       name === "dist" ||
       name === "build"
     ) {
+      continue;
+    }
+    // A top-level docs/ is never tracked: in a worktree it links to a private
+    // planning repo, which is not linted with this repo.
+    if (dir === REPO && name === "docs") {
       continue;
     }
     const p = join(dir, name);
@@ -548,6 +555,67 @@ function checkReadmeCommands() {
     for (const match of text.matchAll(BUN_DIRECT_RE)) {
       const [, script] = match;
       checkBunScript(script, fallbackPackageJSON, file, lineOf(text, match[0]));
+    }
+  }
+}
+
+// ---- maintainer docs -------------------------------------------------------
+// The maintainer docs (the agent guide, apps/strait/docs, and module READMEs
+// under apps/strait/internal) follow the same house rules as the Mintlify
+// pages: no em or en dashes and a language tag on every opening code fence.
+// Their links are covered by checkFirstPartyMarkdownLinks.
+const FENCE_RE = /^(`{3,}|~{3,})/;
+
+function isMaintainerDoc(file) {
+  const r = repoRel(file).split("\\").join("/");
+  return (
+    r === "AGENTS.md" ||
+    r.startsWith("apps/strait/docs/") ||
+    (r.startsWith("apps/strait/internal/") && r.endsWith("/README.md"))
+  );
+}
+
+function isClosingFence(trimmed, fence) {
+  return (
+    trimmed.startsWith(fence) && [...trimmed].every((ch) => ch === fence[0])
+  );
+}
+
+function checkDashes(r, ln, line) {
+  if (line.includes("—")) {
+    err(r, ln, "em-dash (use ASCII hyphen or rewrite)");
+  }
+  if (line.includes("–")) {
+    err(r, ln, "en-dash (use ASCII hyphen or rewrite)");
+  }
+}
+
+// Returns the open fence marker after processing one line ("" outside a fence).
+function nextFence(r, ln, trimmed, fence) {
+  const marker = FENCE_RE.exec(trimmed)?.[1];
+  if (!marker) {
+    return fence;
+  }
+  if (fence !== "") {
+    return isClosingFence(trimmed, fence) ? "" : fence;
+  }
+  if (trimmed.slice(marker.length).trim() === "") {
+    err(r, ln, "code fence has no language tag");
+  }
+  return marker;
+}
+
+function checkMaintainerDocs() {
+  for (const file of firstPartyMarkdownFiles.filter(isMaintainerDoc)) {
+    const r = repoRel(file);
+    const lines = readFileSync(file, "utf8").split("\n");
+    let fence = "";
+    for (let i = 0; i < lines.length; i++) {
+      checkDashes(r, i + 1, lines[i]);
+      fence = nextFence(r, i + 1, lines[i].trim(), fence);
+    }
+    if (fence !== "") {
+      err(r, lines.length, "code fence is never closed");
     }
   }
 }
@@ -1215,6 +1283,7 @@ checkRunStateDocs();
 checkWebhookEventDocs();
 checkFirstPartyMarkdownLinks();
 checkReadmeCommands();
+checkMaintainerDocs();
 checkAgentDocsSync();
 checkExampleFixtures();
 checkCloudTaskRouteCoverage();
