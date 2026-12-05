@@ -4,6 +4,10 @@ on:
   push:
     paths:
       - "apps/docs/**"
+      - "apps/strait/docs/**"
+      - "apps/strait/internal/**/README.md"
+      - "AGENTS.md"
+      - "CLAUDE.md"
       - ".github/workflows/docs.yml"
       - ".github/actions/setup-js/**"
   workflow_dispatch:
