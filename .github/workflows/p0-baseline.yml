@@ -1,0 +1,73 @@
+name: P0 Baseline
+
+# Latency and throughput baseline of the engine (LOAD-001, LOAD-002,
+# LOAD-009, LOAD-010, LOAD-025, DUR-008). The quick tier runs on engine
+# changes; the full tier runs nightly and on demand. Recorded numbers and
+# hardware live in the v2 plan (research/10-baseline.md).
+
+on:
+  push:
+    paths:
+      - "apps/strait/cmd/**"
+      - "apps/strait/internal/api/**"
+      - "apps/strait/internal/queue/**"
+      - "apps/strait/internal/scheduler/**"
+      - "apps/strait/internal/store/**"
+      - "apps/strait/internal/worker/**"
+      - "apps/strait/migrations/**"
+      - "apps/strait/test/loadtest/**"
+      - ".github/workflows/p0-baseline.yml"
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: "Baseline tier"
+        required: false
+        default: "full"
+        type: choice
+        options:
+          - quick
+          - full
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p0-baseline-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    name: "p0 baseline"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-go
+
+      - name: Run P0 baseline tests
+        working-directory: apps/strait
+        env:
+          LOADTEST_TIER: ${{ github.event_name == 'schedule' && 'full' || inputs.tier || 'quick' }}
+          LOADTEST_RESULTS_DIR: ${{ github.workspace }}/apps/strait/p0-results
+          STRAIT_TEST_FRESH_CONTAINER: "1"
+        run: |
+          set -o pipefail
+          nproc
+          go test -tags "loadtest,integration" -count=1 -v \
+            -run '^TestP0' -timeout 90m \
+            ./test/loadtest/ 2>&1 | tee p0-baseline.log
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: p0-baseline
+          if-no-files-found: ignore
+          path: |
+            apps/strait/p0-baseline.log
+            apps/strait/p0-results/
