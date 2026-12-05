@@ -1,0 +1,243 @@
+//go:build crash
+
+package crash
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"strait/internal/domain"
+)
+
+// RunState is one run row as the invariant checker sees it.
+type RunState struct {
+	ID         string
+	Status     domain.RunStatus
+	Attempt    int
+	TriggerKey string
+}
+
+// Report is what the invariant checker found for every run of the stack's
+// project. The database is the source of truth: a run counts as created when
+// its row exists, whether or not the trigger response reached the harness.
+type Report struct {
+	// Accepted is how many runs a trigger response returned to the harness.
+	Accepted int
+	// Created is how many run rows the project has.
+	Created int
+	// Finished is how many run rows reached a terminal state.
+	Finished int
+	// ByStatus counts run rows per state.
+	ByStatus map[domain.RunStatus]int
+	// Missing lists accepted run IDs that have no row: lost runs.
+	Missing []string
+	// NotFinished lists runs that never reached a terminal state.
+	NotFinished []RunState
+	// DuplicateTriggers lists trigger keys that created more than one run.
+	DuplicateTriggers map[string]int
+	// CompletedWithoutEffect lists completed runs whose key has no effect at
+	// the endpoint.
+	CompletedWithoutEffect []string
+	// RepeatedEffects counts effects beyond the first per key.
+	RepeatedEffects map[string]int
+	// UnknownEffects lists endpoint keys that match no run.
+	UnknownEffects []string
+	// Calls is how many calls the endpoint received; RepeatedCalls is how many
+	// of them repeated a key that had already been called.
+	Calls         int
+	RepeatedCalls int
+	// MaxAttempt is the highest attempt number any run reached.
+	MaxAttempt int
+	// RecoveryTime is how long WaitFinished waited for every run to finish.
+	RecoveryTime time.Duration
+}
+
+// Lost reports the runs that were accepted or created and never finished.
+func (r Report) Lost() int { return len(r.Missing) + len(r.NotFinished) }
+
+// Problems lists every broken invariant in plain words. Empty means the run
+// set is whole: no run lost, every run finished, one run per trigger key, and
+// one effect per key with a completed run.
+func (r Report) Problems() []string {
+	var out []string
+	if len(r.Missing) > 0 {
+		out = append(out, fmt.Sprintf("%d accepted runs have no row (lost): %v", len(r.Missing), head(r.Missing)))
+	}
+	if len(r.NotFinished) > 0 {
+		ids := make([]string, 0, len(r.NotFinished))
+		for _, s := range r.NotFinished {
+			ids = append(ids, fmt.Sprintf("%s=%s", s.ID, s.Status))
+		}
+		out = append(out, fmt.Sprintf("%d runs did not finish: %v", len(r.NotFinished), head(ids)))
+	}
+	if r.Created != r.Finished {
+		out = append(out, fmt.Sprintf("created %d runs but %d finished", r.Created, r.Finished))
+	}
+	if len(r.DuplicateTriggers) > 0 {
+		out = append(out, fmt.Sprintf("%d trigger keys created more than one run: %v", len(r.DuplicateTriggers), r.DuplicateTriggers))
+	}
+	if len(r.CompletedWithoutEffect) > 0 {
+		out = append(out, fmt.Sprintf("%d completed runs have no effect at the endpoint: %v", len(r.CompletedWithoutEffect), head(r.CompletedWithoutEffect)))
+	}
+	if len(r.RepeatedEffects) > 0 {
+		out = append(out, fmt.Sprintf("%d keys have more than one effect: %v", len(r.RepeatedEffects), r.RepeatedEffects))
+	}
+	if len(r.UnknownEffects) > 0 {
+		out = append(out, fmt.Sprintf("%d endpoint keys match no run: %v", len(r.UnknownEffects), head(r.UnknownEffects)))
+	}
+	return out
+}
+
+// String is a one-paragraph summary for test logs and the coverage notes.
+func (r Report) String() string {
+	statuses := slices.Sorted(maps.Keys(r.ByStatus))
+	parts := make([]string, 0, len(statuses))
+	for _, s := range statuses {
+		parts = append(parts, fmt.Sprintf("%s=%d", s, r.ByStatus[s]))
+	}
+	return fmt.Sprintf("accepted=%d created=%d finished=%d lost=%d [%s] calls=%d repeated_calls=%d max_attempt=%d recovery=%s",
+		r.Accepted, r.Created, r.Finished, r.Lost(), strings.Join(parts, " "), r.Calls, r.RepeatedCalls, r.MaxAttempt, r.RecoveryTime.Round(time.Millisecond))
+}
+
+func head(ids []string) []string {
+	if len(ids) > 10 {
+		return ids[:10]
+	}
+	return ids
+}
+
+// WaitFinished polls until every run of the project is terminal or timeout
+// passes, then checks the invariants. accepted maps each trigger key to the
+// run ID the trigger returned.
+func (s *Stack) WaitFinished(ctx context.Context, accepted map[string]string, timeout time.Duration) (Report, error) {
+	start := time.Now()
+	deadline := start.Add(timeout)
+	for {
+		runs, err := s.Runs(ctx)
+		if err != nil {
+			// A read can fail while the server is short of connections right
+			// after a kill loop; keep polling until the deadline.
+			if time.Now().After(deadline) {
+				return Report{}, err
+			}
+			select {
+			case <-ctx.Done():
+				return Report{}, ctx.Err()
+			case <-time.After(250 * time.Millisecond):
+			}
+			continue
+		}
+		allDone := true
+		for _, r := range runs {
+			if !r.Status.IsTerminal() {
+				allDone = false
+				break
+			}
+		}
+		if allDone || time.Now().After(deadline) {
+			rep := s.check(runs, accepted)
+			rep.RecoveryTime = time.Since(start)
+			return rep, nil
+		}
+		select {
+		case <-ctx.Done():
+			return Report{}, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// Runs reads every run row of the stack's project.
+func (s *Stack) Runs(ctx context.Context) ([]RunState, error) {
+	rows, err := s.DB.Query(ctx, `
+		SELECT r.id, rs.status, rs.attempt, COALESCE(r.payload->>'key', r.idempotency_key, '')
+		FROM job_runs r
+		JOIN job_run_read_state rs ON rs.run_id = r.id
+		WHERE r.project_id = $1`, s.projectID)
+	if err != nil {
+		return nil, fmt.Errorf("read runs: %w", err)
+	}
+	defer rows.Close()
+	var out []RunState
+	for rows.Next() {
+		var st RunState
+		var status string
+		if err := rows.Scan(&st.ID, &status, &st.Attempt, &st.TriggerKey); err != nil {
+			return nil, fmt.Errorf("scan run: %w", err)
+		}
+		st.Status = domain.RunStatus(status)
+		out = append(out, st)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read runs: %w", err)
+	}
+	return out, nil
+}
+
+func (s *Stack) check(runs []RunState, accepted map[string]string) Report {
+	rep := Report{
+		Accepted:          len(accepted),
+		Created:           len(runs),
+		ByStatus:          make(map[domain.RunStatus]int),
+		DuplicateTriggers: make(map[string]int),
+		RepeatedEffects:   make(map[string]int),
+	}
+	byID := make(map[string]RunState, len(runs))
+	perTrigger := make(map[string]int)
+	for _, r := range runs {
+		byID[r.ID] = r
+		rep.ByStatus[r.Status]++
+		rep.MaxAttempt = max(rep.MaxAttempt, r.Attempt)
+		if r.Status.IsTerminal() {
+			rep.Finished++
+		} else {
+			rep.NotFinished = append(rep.NotFinished, r)
+		}
+		if r.TriggerKey != "" {
+			perTrigger[r.TriggerKey]++
+		}
+	}
+	for key, n := range perTrigger {
+		if n > 1 {
+			rep.DuplicateTriggers[key] = n
+		}
+	}
+	for _, id := range accepted {
+		if _, ok := byID[id]; !ok {
+			rep.Missing = append(rep.Missing, id)
+		}
+	}
+	sort.Strings(rep.Missing)
+
+	effects := s.Endpoint.Effects()
+	for key, n := range effects {
+		if _, ok := byID[key]; !ok {
+			rep.UnknownEffects = append(rep.UnknownEffects, key)
+		}
+		if n > 1 {
+			rep.RepeatedEffects[key] = n - 1
+		}
+	}
+	sort.Strings(rep.UnknownEffects)
+	for _, r := range runs {
+		if r.Status == domain.StatusCompleted && effects[r.ID] == 0 {
+			rep.CompletedWithoutEffect = append(rep.CompletedWithoutEffect, r.ID)
+		}
+	}
+	sort.Strings(rep.CompletedWithoutEffect)
+
+	seen := make(map[string]bool)
+	for _, c := range s.Endpoint.Calls() {
+		rep.Calls++
+		if seen[c.Key] {
+			rep.RepeatedCalls++
+		}
+		seen[c.Key] = true
+	}
+	return rep
+}

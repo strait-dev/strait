@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/queue"
 )
@@ -36,6 +37,7 @@ func (e *Executor) requeueRunForRetry(
 	execTrace *domain.ExecutionTrace,
 	logs retryRequeueLogMessages,
 ) bool {
+	crashpoint.Hit(crashpoint.WorkerBeforeRetrySchedule)
 	// Side-table schedule write keeps the indexed job_runs.next_retry_at
 	// column untouched so the requeue UPDATE stays HOT-eligible.
 	if scheduleErr := e.store.ScheduleRetry(ctx, run.ID, retryAt, run.Attempt+1); scheduleErr != nil {
@@ -43,6 +45,7 @@ func (e *Executor) requeueRunForRetry(
 			"run_id", run.ID, "job_id", run.JobID, "error", scheduleErr)
 		return false
 	}
+	crashpoint.Hit(crashpoint.WorkerAfterRetrySchedule)
 	err := e.store.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusQueued, fields)
 	if err != nil {
 		e.logger.Error(

@@ -1,0 +1,117 @@
+//go:build crash
+
+package crash
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestHarness proves the harness itself before any kill result is trusted:
+// runs finish without kills, the ledger records one effect per key, and each
+// signal does what its name says.
+func TestHarness(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	s := Start(t, Config{
+		Processes: []ProcessSpec{
+			{Name: "api", Mode: ModeAPI},
+			{Name: "worker", Mode: ModeWorker},
+		},
+		Endpoint: EndpointConfig{Dedupe: true},
+	})
+	jobID, err := s.CreateJob(ctx, JobSpec{Name: "harness"})
+	require.NoError(t, err)
+
+	t.Run("runs finish and the ledger has one effect per key without kills", func(t *testing.T) {
+		accepted := make(map[string]string)
+		for _, key := range []string{"h-1", "h-2", "h-3"} {
+			runID, err := s.TriggerRun(ctx, jobID, key)
+			require.NoError(t, err)
+			accepted[key] = runID
+		}
+		rep, err := s.WaitFinished(ctx, accepted, time.Minute)
+		require.NoError(t, err)
+		assert.Empty(t, rep.Problems(), rep.String())
+		assert.Equal(t, 3, rep.ByStatus[domain.StatusCompleted], rep.String())
+		effects := s.Endpoint.Effects()
+		for _, runID := range accepted {
+			assert.Equal(t, 1, effects[runID], "effects for run %s", runID)
+		}
+	})
+
+	t.Run("a repeated trigger key returns the first run", func(t *testing.T) {
+		first, err := s.TriggerRun(ctx, jobID, "h-repeat")
+		require.NoError(t, err)
+		second, err := s.TriggerRun(ctx, jobID, "h-repeat")
+		require.NoError(t, err)
+		assert.Equal(t, first, second)
+	})
+
+	t.Run("pause stops the API answering and resume brings it back", func(t *testing.T) {
+		api := s.Process("api")
+		require.NoError(t, api.Pause())
+		client := &http.Client{Timeout: 300 * time.Millisecond}
+		_, err := client.Get(api.BaseURL() + "/health") //nolint:noctx // bounded by the client timeout
+		require.Error(t, err, "a paused process must not answer")
+		assert.True(t, api.Running(), "a paused process has not exited")
+
+		require.NoError(t, api.Resume())
+		resp, err := client.Get(api.BaseURL() + "/health") //nolint:noctx // bounded by the client timeout
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	})
+
+	t.Run("kill and restart keep the process name and port", func(t *testing.T) {
+		w := s.Process("worker")
+		starts := w.Starts()
+		require.NoError(t, w.Kill())
+		assert.False(t, w.Running())
+		require.NoError(t, w.Start(ctx))
+		assert.Equal(t, starts+1, w.Starts())
+		assert.True(t, w.Running())
+	})
+
+	t.Run("terminate exits gracefully", func(t *testing.T) {
+		w := s.Process("worker")
+		tctx, tcancel := context.WithTimeout(ctx, 30*time.Second)
+		defer tcancel()
+		require.NoError(t, w.Terminate(tctx))
+		assert.False(t, w.Running())
+		assert.False(t, w.SelfKilled())
+		require.NoError(t, w.Start(ctx))
+	})
+
+	t.Run("a kill point kills the worker and the loop counts it", func(t *testing.T) {
+		w := s.Process("worker")
+		w.SetEnv(crashpoint.EnvVar, crashpoint.WorkerBeforeDispatch)
+		require.NoError(t, w.Restart(ctx))
+		w.UnsetEnv(crashpoint.EnvVar)
+
+		_, err := s.TriggerRun(ctx, jobID, "h-crashpoint")
+		require.NoError(t, err)
+		select {
+		case <-w.Exited():
+		case <-ctx.Done():
+			t.Fatal("worker did not die at the kill point")
+		}
+		assert.True(t, w.SelfKilled())
+		assert.Equal(t, 1, w.CrashpointHits()[crashpoint.WorkerBeforeDispatch])
+
+		// The restart drops the kill point, so the run finishes.
+		require.NoError(t, w.Start(ctx))
+		rep, err := s.WaitFinished(ctx, nil, time.Minute)
+		require.NoError(t, err)
+		assert.Empty(t, rep.Problems(), rep.String())
+	})
+}
