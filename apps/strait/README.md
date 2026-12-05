@@ -220,6 +220,21 @@ measuring Strait's performance limits; see its own
 build-tagged suite of API/functional tests (`-tags loadtest,integration`) run
 through the root Makefile's `make test-load`.
 
+The `TestP0*` tests in `test/loadtest` are the engine's latency and throughput
+baseline: they start the real binary in `all` mode against test containers and
+measure trigger to start, timer wake, the throughput ceiling, and queue rates.
+`LOADTEST_TIER=quick` (default) is the pull request tier; `LOADTEST_TIER=full`
+is the recorded baseline:
+
+```bash
+LOADTEST_TIER=full STRAIT_TEST_FRESH_CONTAINER=1 \
+  go test -tags loadtest,integration -count=1 -v -run '^TestP0' -timeout 90m ./test/loadtest/
+```
+
+`LOADTEST_RESULTS_DIR` writes one JSON file per scenario, and
+`LOADTEST_SERVER_<NAME>` passes `<NAME>` to the server (for example
+`LOADTEST_SERVER_WORKER_CONCURRENCY=50`).
+
 ---
 
 ## Monitoring

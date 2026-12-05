@@ -1,0 +1,177 @@
+//go:build loadtest
+
+package loadtest
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+
+	"github.com/sourcegraph/conc/pool"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	queueBatchSize          = 500
+	queueEnqueueConcurrency = 8
+	queueDequeueConsumers   = 4
+	queueDequeueBatch       = 50 // MAX_DEQUEUE_BATCH_SIZE default
+	queueDequeueTimeout     = 5 * time.Minute
+	queueEmptyPollBackoff   = 10 * time.Millisecond
+)
+
+// TestP0QueueThroughput measures the PgQue ready-event log on its own, with no
+// server and no dispatch: single, concurrent, and batch enqueue, then
+// concurrent batch dequeue of every enqueued run.
+func TestP0QueueThroughput(t *testing.T) {
+	tier := p0TierFromEnv()
+
+	t.Run("LOAD-025 enqueue and dequeue throughput of the ready-event log", func(t *testing.T) {
+		mustClean(t)
+		ctx := context.Background()
+		projectID := "proj-p0-queue-" + newID()
+		jobID := seedJob(t, projectID)
+
+		single := tier.QueueRuns / 4
+		concurrent := tier.QueueRuns / 4
+		batch := tier.QueueRuns - single - concurrent
+
+		start := time.Now()
+		for i := range single {
+			require.NoError(t, testQueue.Enqueue(ctx, queueRun(jobID, projectID, i)))
+		}
+		singleDur := time.Since(start)
+
+		var enqueueFailures atomic.Int64
+		start = time.Now()
+		p := pool.New().WithMaxGoroutines(queueEnqueueConcurrency)
+		for i := range concurrent {
+			p.Go(func() {
+				if err := testQueue.Enqueue(ctx, queueRun(jobID, projectID, single+i)); err != nil {
+					enqueueFailures.Add(1)
+				}
+			})
+		}
+		p.Wait()
+		concurrentDur := time.Since(start)
+
+		start = time.Now()
+		for offset := 0; offset < batch; offset += queueBatchSize {
+			n := min(queueBatchSize, batch-offset)
+			runs := make([]*domain.JobRun, n)
+			for i := range runs {
+				runs[i] = queueRun(jobID, projectID, single+concurrent+offset+i)
+			}
+			inserted, err := testQueue.EnqueueBatch(ctx, runs)
+			require.NoError(t, err)
+			require.EqualValues(t, n, inserted)
+		}
+		batchDur := time.Since(start)
+
+		total := tier.QueueRuns - int(enqueueFailures.Load())
+		seen, duplicates, dequeueDur := dequeueAll(t, total)
+
+		rate := func(n int, d time.Duration) float64 { return float64(n) / d.Seconds() }
+		t.Logf("LOAD-025 %s enqueue single=%.0f/s concurrent(%d)=%.0f/s batch(%d)=%.0f/s; dequeue(%d consumers x %d)=%.0f/s dequeued=%d/%d duplicates=%d",
+			tier.Name, rate(single, singleDur), queueEnqueueConcurrency, rate(concurrent, concurrentDur),
+			queueBatchSize, rate(batch, batchDur), queueDequeueConsumers, queueDequeueBatch,
+			rate(seen, dequeueDur), seen, total, duplicates)
+		recordP0Result(t, "load-025-queue-throughput", map[string]any{
+			"runs":                       tier.QueueRuns,
+			"enqueue_single_per_sec":     rate(single, singleDur),
+			"enqueue_concurrent_per_sec": rate(concurrent, concurrentDur),
+			"enqueue_concurrency":        queueEnqueueConcurrency,
+			"enqueue_batch_per_sec":      rate(batch, batchDur),
+			"enqueue_batch_size":         queueBatchSize,
+			"enqueue_failures":           enqueueFailures.Load(),
+			"dequeue_per_sec":            rate(seen, dequeueDur),
+			"dequeue_consumers":          queueDequeueConsumers,
+			"dequeue_batch_size":         queueDequeueBatch,
+			"dequeued":                   seen,
+			"dequeue_duplicates":         duplicates,
+		})
+
+		assert.Zero(t, enqueueFailures.Load())
+		assert.Equal(t, total, seen, "every enqueued run is dequeued")
+		assert.Zero(t, duplicates, "no run is dequeued twice")
+	})
+}
+
+func queueRun(jobID, projectID string, i int) *domain.JobRun {
+	return &domain.JobRun{
+		ID:            newID(),
+		JobID:         jobID,
+		ProjectID:     projectID,
+		Attempt:       1,
+		Payload:       json.RawMessage(fmt.Sprintf(`{"i":%d}`, i)),
+		Priority:      1,
+		ExecutionMode: domain.ExecutionModeHTTP,
+		TriggeredBy:   domain.TriggerManual,
+	}
+}
+
+// dequeueAll drains want runs with concurrent batch consumers and returns the
+// distinct runs seen, the repeats, and the time it took.
+func dequeueAll(t *testing.T, want int) (int, int, time.Duration) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), queueDequeueTimeout)
+	defer cancel()
+
+	var mu sync.Mutex
+	seen := make(map[string]struct{}, want)
+	duplicates := 0
+	done := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(seen) >= want
+	}
+
+	start := time.Now()
+	p := pool.New().WithErrors().WithContext(ctx)
+	for range queueDequeueConsumers {
+		p.Go(func(ctx context.Context) error {
+			for !done() {
+				runs, err := testQueue.DequeueN(ctx, queueDequeueBatch)
+				if err != nil {
+					return fmt.Errorf("dequeue: %w", err)
+				}
+				if len(runs) == 0 {
+					select {
+					case <-ctx.Done():
+						return nil
+					case <-time.After(queueEmptyPollBackoff):
+					}
+					continue
+				}
+				mu.Lock()
+				for _, r := range runs {
+					if _, dup := seen[r.ID]; dup {
+						duplicates++
+						continue
+					}
+					seen[r.ID] = struct{}{}
+				}
+				mu.Unlock()
+			}
+			return nil
+		})
+	}
+	err := p.Wait()
+	elapsed := time.Since(start)
+	if ctx.Err() == nil {
+		// A timed-out drain is reported by the caller's count assertion;
+		// any other dequeue error fails here.
+		require.NoError(t, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	return len(seen), duplicates, elapsed
+}
