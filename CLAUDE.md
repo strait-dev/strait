@@ -33,6 +33,7 @@ Each line starts with the case that sends you there.
   `apps/strait/docs/glossary.md`.
 - Adding a package, an import between packages, or a mode, or finding where a feature lives:
   read `apps/strait/docs/architecture/overview.md`.
+- Writing or fixing tests: read `apps/strait/docs/testing.md`.
 
 ## 4. Before you build
 
