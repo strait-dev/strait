@@ -10,6 +10,10 @@ name: Crash
 on:
   pull_request:
     paths:
+      - "apps/strait/cmd/strait/**"
+      - "apps/strait/internal/api/**"
+      - "apps/strait/internal/config/**"
+      - "apps/strait/internal/domain/**"
       - "apps/strait/internal/queue/**"
       - "apps/strait/internal/worker/**"
       - "apps/strait/internal/workflow/**"
@@ -24,6 +28,10 @@ on:
     branches:
       - v2
     paths:
+      - "apps/strait/cmd/strait/**"
+      - "apps/strait/internal/api/**"
+      - "apps/strait/internal/config/**"
+      - "apps/strait/internal/domain/**"
       - "apps/strait/internal/queue/**"
       - "apps/strait/internal/worker/**"
       - "apps/strait/internal/workflow/**"
