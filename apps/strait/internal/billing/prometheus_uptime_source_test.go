@@ -19,14 +19,14 @@ type stubPromAPI struct {
 	value   model.Value
 	warns   promv1.Warnings
 	err     error
-	queryFn func(ctx context.Context, query string, ts time.Time, opts ...promv1.Option) (model.Value, promv1.Warnings, error)
+	queryFn func(ctx context.Context, query string, ts time.Time, opts ...promv1.Option) (model.Value, promv1.Warnings, promv1.Infos, error)
 }
 
-func (s stubPromAPI) Query(ctx context.Context, query string, ts time.Time, opts ...promv1.Option) (model.Value, promv1.Warnings, error) {
+func (s stubPromAPI) Query(ctx context.Context, query string, ts time.Time, opts ...promv1.Option) (model.Value, promv1.Warnings, promv1.Infos, error) {
 	if s.queryFn != nil {
 		return s.queryFn(ctx, query, ts, opts...)
 	}
-	return s.value, s.warns, s.err
+	return s.value, s.warns, nil, s.err
 }
 
 func newTestUptimeSource(t *testing.T, api promAPI) *PrometheusUptimeSource {
@@ -154,7 +154,7 @@ func TestPrometheusUptimeSource_QueryReceivesBoundedDeadline(t *testing.T) {
 	var sawDeadline atomic.Bool
 	const timeout = 25 * time.Millisecond
 	src := newTestUptimeSource(t, stubPromAPI{
-		queryFn: func(ctx context.Context, _ string, _ time.Time, _ ...promv1.Option) (model.Value, promv1.Warnings, error) {
+		queryFn: func(ctx context.Context, _ string, _ time.Time, _ ...promv1.Option) (model.Value, promv1.Warnings, promv1.Infos, error) {
 			deadline, ok := ctx.Deadline()
 			require.True(t, ok)
 
@@ -166,7 +166,7 @@ func TestPrometheusUptimeSource_QueryReceivesBoundedDeadline(t *testing.T) {
 			)
 
 			sawDeadline.Store(true)
-			return scalar(99.9), nil, nil
+			return scalar(99.9), nil, nil, nil
 		},
 	})
 	src.queryTimeout = timeout
@@ -184,7 +184,7 @@ func TestPrometheusUptimeSource_ZeroTimeoutUsesDefaultDeadline(t *testing.T) {
 
 	var sawDeadline atomic.Bool
 	src := newTestUptimeSource(t, stubPromAPI{
-		queryFn: func(ctx context.Context, _ string, _ time.Time, _ ...promv1.Option) (model.Value, promv1.Warnings, error) {
+		queryFn: func(ctx context.Context, _ string, _ time.Time, _ ...promv1.Option) (model.Value, promv1.Warnings, promv1.Infos, error) {
 			deadline, ok := ctx.Deadline()
 			require.True(t, ok)
 
@@ -196,7 +196,7 @@ func TestPrometheusUptimeSource_ZeroTimeoutUsesDefaultDeadline(t *testing.T) {
 				defaultPrometheusUptimeQueryTimeout())
 
 			sawDeadline.Store(true)
-			return scalar(99.9), nil, nil
+			return scalar(99.9), nil, nil, nil
 		},
 	})
 	src.queryTimeout = 0

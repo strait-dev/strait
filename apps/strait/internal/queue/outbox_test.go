@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -176,6 +177,7 @@ func (r *outboxRows) Scan(dest ...any) error {
 	return nil
 }
 func (r *outboxRows) Values() ([]any, error) { return []any{r.ids[r.index-1]}, nil }
+func (r *outboxRows) TypeMap() *pgtype.Map   { return nil }
 func (r *outboxRows) RawValues() [][]byte    { return nil }
 func (r *outboxRows) Conn() *pgx.Conn        { return nil }
 
@@ -194,6 +196,7 @@ func (r *outboxBatchResults) Exec() (pgconn.CommandTag, error) {
 	return pgconn.CommandTag{}, nil
 }
 func (r *outboxBatchResults) Query() (pgx.Rows, error) { return nil, nil }
+func (r *outboxBatchResults) Tx() pgx.Tx               { return nil }
 func (r *outboxBatchResults) QueryRow() pgx.Row        { return nil }
 func (r *outboxBatchResults) Close() error {
 	r.closeCalled = true

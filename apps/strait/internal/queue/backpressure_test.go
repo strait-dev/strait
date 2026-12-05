@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -379,6 +380,7 @@ func (r *tokenSampleRows) Values() ([]any, error) {
 	return []any{sample.ProjectID, sample.Tokens}, nil
 }
 
-func (r *tokenSampleRows) RawValues() [][]byte { return nil }
+func (r *tokenSampleRows) TypeMap() *pgtype.Map { return nil }
+func (r *tokenSampleRows) RawValues() [][]byte  { return nil }
 
 func (r *tokenSampleRows) Conn() *pgx.Conn { return nil }

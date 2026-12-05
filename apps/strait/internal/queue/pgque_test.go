@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1161,6 +1162,7 @@ func (r *stringRows) Scan(dest ...any) error {
 	return nil
 }
 func (r *stringRows) Values() ([]any, error) { return nil, nil }
+func (r *stringRows) TypeMap() *pgtype.Map   { return nil }
 func (r *stringRows) RawValues() [][]byte    { return nil }
 func (r *stringRows) Conn() *pgx.Conn        { return nil }
 
@@ -1208,6 +1210,7 @@ func (r *pgQueMessageRows) Scan(dest ...any) error {
 	return nil
 }
 func (r *pgQueMessageRows) Values() ([]any, error) { return nil, nil }
+func (r *pgQueMessageRows) TypeMap() *pgtype.Map   { return nil }
 func (r *pgQueMessageRows) RawValues() [][]byte    { return nil }
 func (r *pgQueMessageRows) Conn() *pgx.Conn        { return nil }
 
@@ -1258,6 +1261,7 @@ func (r *noRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
 func (r *noRows) Next() bool                                   { return false }
 func (r *noRows) Scan(...any) error                            { return pgx.ErrNoRows }
 func (r *noRows) Values() ([]any, error)                       { return nil, nil }
+func (r *noRows) TypeMap() *pgtype.Map                         { return nil }
 func (r *noRows) RawValues() [][]byte                          { return nil }
 func (r *noRows) Conn() *pgx.Conn                              { return nil }
 
@@ -4567,6 +4571,7 @@ func (r *pgQueWorkerJobRouteRows) Scan(dest ...any) error {
 	return nil
 }
 func (r *pgQueWorkerJobRouteRows) Values() ([]any, error) { return nil, nil }
+func (r *pgQueWorkerJobRouteRows) TypeMap() *pgtype.Map   { return nil }
 func (r *pgQueWorkerJobRouteRows) RawValues() [][]byte    { return nil }
 func (r *pgQueWorkerJobRouteRows) Conn() *pgx.Conn        { return nil }
 
@@ -4609,6 +4614,7 @@ func (r *pgQueCandidateClaimStateRows) Scan(dest ...any) error {
 	return nil
 }
 func (r *pgQueCandidateClaimStateRows) Values() ([]any, error) { return nil, nil }
+func (r *pgQueCandidateClaimStateRows) TypeMap() *pgtype.Map   { return nil }
 func (r *pgQueCandidateClaimStateRows) RawValues() [][]byte    { return nil }
 func (r *pgQueCandidateClaimStateRows) Conn() *pgx.Conn        { return nil }
 
@@ -4630,6 +4636,7 @@ func (r *claimScanErrorRows) Next() bool {
 }
 func (r *claimScanErrorRows) Scan(...any) error      { return r.err }
 func (r *claimScanErrorRows) Values() ([]any, error) { return nil, nil }
+func (r *claimScanErrorRows) TypeMap() *pgtype.Map   { return nil }
 func (r *claimScanErrorRows) RawValues() [][]byte    { return nil }
 func (r *claimScanErrorRows) Conn() *pgx.Conn        { return nil }
 
@@ -4700,6 +4707,7 @@ func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 	return nil
 }
 func (r *pgQueClaimedRunRows) Values() ([]any, error) { return nil, nil }
+func (r *pgQueClaimedRunRows) TypeMap() *pgtype.Map   { return nil }
 func (r *pgQueClaimedRunRows) RawValues() [][]byte    { return nil }
 func (r *pgQueClaimedRunRows) Conn() *pgx.Conn        { return nil }
 
@@ -4813,6 +4821,7 @@ func (r *pgQueGenerationRows) Scan(dest ...any) error {
 	return nil
 }
 func (r *pgQueGenerationRows) Values() ([]any, error) { return nil, nil }
+func (r *pgQueGenerationRows) TypeMap() *pgtype.Map   { return nil }
 func (r *pgQueGenerationRows) RawValues() [][]byte    { return nil }
 func (r *pgQueGenerationRows) Conn() *pgx.Conn        { return nil }
 
@@ -4855,6 +4864,7 @@ func (r *pgQueReconcileReadyRows) Scan(dest ...any) error {
 	return nil
 }
 func (r *pgQueReconcileReadyRows) Values() ([]any, error) { return nil, nil }
+func (r *pgQueReconcileReadyRows) TypeMap() *pgtype.Map   { return nil }
 func (r *pgQueReconcileReadyRows) RawValues() [][]byte    { return nil }
 func (r *pgQueReconcileReadyRows) Conn() *pgx.Conn        { return nil }
 

@@ -16,7 +16,7 @@ import (
 // Defined as an interface so tests can stub Query without standing up a
 // real Prometheus server.
 type promAPI interface {
-	Query(ctx context.Context, query string, ts time.Time, opts ...promv1.Option) (model.Value, promv1.Warnings, error)
+	Query(ctx context.Context, query string, ts time.Time, opts ...promv1.Option) (model.Value, promv1.Warnings, promv1.Infos, error)
 }
 
 func defaultPrometheusUptimeQueryTimeout() time.Duration {
@@ -80,7 +80,7 @@ func (p *PrometheusUptimeSource) MonthlyUptimePct(ctx context.Context, _ string,
 	queryCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	val, warnings, err := p.api.Query(queryCtx, p.query, periodEnd)
+	val, warnings, _, err := p.api.Query(queryCtx, p.query, periodEnd)
 	if err != nil {
 		return 0, fmt.Errorf("prometheus uptime query: %w", err)
 	}

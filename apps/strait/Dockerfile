@@ -2,7 +2,7 @@
 # natively instead of running under QEMU emulation, which is 10-30x slower.
 # Base image pinned to the multi-arch manifest-list digest. Dependabot's
 # docker ecosystem keeps this bumped weekly.
-FROM --platform=$BUILDPLATFORM golang:1.26.4-alpine@sha256:f23e8b227fb4493eabe03bede4d5a32d04092da71962f1fb79b5f7d1e6c2a17f AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS builder
 
 RUN apk add --no-cache ca-certificates
 

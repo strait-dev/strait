@@ -152,7 +152,7 @@ func connectDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, er
 	}
 	if cfg.DBTraceStatements {
 		poolConfig.ConnConfig.Tracer = multitracer.New(
-			otelpgx.NewTracer(otelpgx.WithTrimSQLInSpanName()),
+			otelpgx.NewTracer(),
 			telemetry.SentryPGXTracer{},
 		)
 	}

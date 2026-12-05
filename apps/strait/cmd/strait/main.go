@@ -695,7 +695,7 @@ func setupLogging(level, format string) {
 
 	var handler slog.Handler
 	if format == "text" {
-		handler = tint.NewHandler(os.Stdout, &tint.Options{
+		handler = tint.NewTextHandler(os.Stdout, &tint.Options{
 			Level:      logLevel,
 			TimeFormat: time.Kitchen,
 		})

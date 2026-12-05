@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 )
 
@@ -858,6 +859,7 @@ func (m *mockSubscriptionRows) Values() ([]any, error) {
 	return nil, errors.New("mock subscription rows: values not implemented")
 }
 
+func (m *mockSubscriptionRows) TypeMap() *pgtype.Map { return nil }
 func (m *mockSubscriptionRows) RawValues() [][]byte {
 	return nil
 }

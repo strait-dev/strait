@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 )
 
@@ -547,6 +548,7 @@ func (r routeErrorRows) Scan(...any) error { return errors.New("routeErrorRows: 
 
 func (r routeErrorRows) Values() ([]any, error) { return nil, nil }
 
-func (r routeErrorRows) RawValues() [][]byte { return nil }
+func (r routeErrorRows) TypeMap() *pgtype.Map { return nil }
+func (r routeErrorRows) RawValues() [][]byte  { return nil }
 
 func (r routeErrorRows) Conn() *pgx.Conn { return nil }
