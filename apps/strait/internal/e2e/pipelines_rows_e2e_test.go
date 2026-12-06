@@ -14,6 +14,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/scheduler"
+	"strait/internal/store"
 	"strait/internal/workflow"
 
 	"github.com/stretchr/testify/assert"
@@ -281,4 +282,209 @@ func TestPipelineRowsE2E(t *testing.T) {
 		}
 		assert.Equal(t, 20, count)
 	})
+}
+
+// approvalGate creates a workflow with an approval gate and one dependent job
+// step, triggers it, and returns the run id and the gate step run.
+func (r *pipelineRig) approvalGate(t *testing.T, projectID string, approvers []string, timeoutSecs int) (string, domain.WorkflowStepRun) {
+	t.Helper()
+	job := wfCreateJob(t, r.srv, projectID, "After", "appr-job-"+newID())
+	wf := wfCreateWorkflow(t, r.srv, projectID, "Gate", "appr-wf-"+newID(), []map[string]any{
+		{"step_ref": "G", "step_type": "approval", "approval_approvers": approvers, "approval_timeout_secs": timeoutSecs},
+		{"step_ref": "D", "job_id": asString(t, job, "id"), "depends_on": []string{"G"}},
+	})
+	run := wfTriggerWorkflow(t, r.srv, asString(t, wf, "id"), projectID, nil, nil)
+	runID := asString(t, run, "id")
+	g := stepRunByRef(t, runID, "G")
+	require.Equal(t, domain.StepWaiting, g.Status)
+	return runID, g
+}
+
+func TestApprovalRowsE2E(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("APPR-028 approve and reject at the same moment end in exactly one decision", func(t *testing.T) {
+		mustCleanWf(t)
+		rig := newPipelineRig(t)
+		for round := range 8 {
+			projectID := "proj-a28-" + newID()
+			runID, g := rig.approvalGate(t, projectID, []string{"ann@example.com"}, 3600)
+
+			var wg sync.WaitGroup
+			errs := make([]error, 2)
+			start := make(chan struct{})
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				errs[0] = rig.cb.ApproveStep(ctx, runID, "G", "ann@example.com")
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				errs[1] = rig.cb.SkipStep(ctx, runID, "G", "not needed", "ann@example.com")
+			}()
+			close(start)
+			wg.Wait()
+
+			wins := 0
+			for _, e := range errs {
+				if e == nil {
+					wins++
+				}
+			}
+			assert.Equal(t, 1, wins, "round %d: exactly one decision wins, got %v", round, errs)
+
+			approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
+			require.NoError(t, err)
+			step := stepRunByRef(t, runID, "G")
+			switch approval.Status {
+			case domain.ApprovalStatusApproved:
+				assert.Equal(t, domain.StepCompleted, step.Status, "round %d", round)
+			case domain.ApprovalStatusRejected:
+				assert.Equal(t, domain.StepSkipped, step.Status, "round %d", round)
+			default:
+				t.Fatalf("round %d: approval ended %q", round, approval.Status)
+			}
+			d := stepRunByRef(t, runID, "D")
+			assert.Equal(t, 1, jobRunCount(t, d.ID), "round %d: the dependent runs once", round)
+		}
+	})
+
+	t.Run("APPR-029 approve at the moment of expiry ends approved or timed out, never both", func(t *testing.T) {
+		mustCleanWf(t)
+		rig := newPipelineRig(t)
+		for round := range 8 {
+			projectID := "proj-a29-" + newID()
+			runID, g := rig.approvalGate(t, projectID, []string{"ann@example.com"}, 3600)
+			_, err := testEnv.DB.Pool.Exec(ctx,
+				`UPDATE workflow_step_approvals SET expires_at = NOW() - interval '1 second' WHERE workflow_step_run_id = $1`, g.ID)
+			require.NoError(t, err)
+
+			var wg sync.WaitGroup
+			var approveErr error
+			start := make(chan struct{})
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				approveErr = rig.cb.ApproveStep(ctx, runID, "G", "ann@example.com")
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				rig.reaper().ReapOnce(ctx)
+			}()
+			close(start)
+			wg.Wait()
+
+			approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
+			require.NoError(t, err)
+			step := stepRunByRef(t, runID, "G")
+			switch approval.Status {
+			case domain.ApprovalStatusApproved:
+				require.NoError(t, approveErr, "round %d", round)
+				assert.Equal(t, domain.StepCompleted, step.Status, "round %d: the loser changed nothing", round)
+				assert.Empty(t, step.Error, "round %d", round)
+			case "timed_out":
+				require.Error(t, approveErr, "round %d: a late approval is refused", round)
+				assert.Equal(t, domain.StepFailed, step.Status, "round %d", round)
+				assert.Equal(t, "approval timed out", step.Error, "round %d", round)
+				assert.Empty(t, approval.ApprovedBy, "round %d: the loser recorded no approver", round)
+			default:
+				t.Fatalf("round %d: approval ended %q", round, approval.Status)
+			}
+		}
+	})
+
+	t.Run("APPR-037 one second before expiry the approval is still pending and not listed", func(t *testing.T) {
+		mustCleanWf(t)
+		rig := newPipelineRig(t)
+		_, g := rig.approvalGate(t, "proj-a37-"+newID(), []string{"ann@example.com"}, 3600)
+
+		listed := listExpiredAt(t, g.ID, "interval '1 second'", "+")
+
+		assert.NotContains(t, listed, g.ID)
+		approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.ApprovalStatusPending, approval.Status)
+	})
+
+	t.Run("APPR-038 exactly at expiry the approval expires and the timeout applies once", func(t *testing.T) {
+		mustCleanWf(t)
+		rig := newPipelineRig(t)
+		runID, g := rig.approvalGate(t, "proj-a38-"+newID(), []string{"ann@example.com"}, 3600)
+
+		listed := listExpiredAt(t, g.ID, "interval '0 seconds'", "-")
+		require.Contains(t, listed, g.ID, "expires_at <= now includes the boundary")
+
+		_, err := testEnv.DB.Pool.Exec(ctx, `UPDATE workflow_step_approvals SET expires_at = NOW() WHERE workflow_step_run_id = $1`, g.ID)
+		require.NoError(t, err)
+		rig.reaper().ReapOnce(ctx)
+		first := stepRunByRef(t, runID, "G")
+		require.Equal(t, domain.StepFailed, first.Status)
+		rig.reaper().ReapOnce(ctx)
+
+		second := stepRunByRef(t, runID, "G")
+		assert.Equal(t, first.FinishedAt, second.FinishedAt, "a second sweep does not apply the timeout again")
+		approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "timed_out", approval.Status)
+	})
+
+	t.Run("APPR-046 a 10 minute and a 7 day timeout put the reminder at the halfway point", func(t *testing.T) {
+		mustCleanWf(t)
+		rig := newPipelineRig(t)
+		cases := []struct {
+			name      string
+			timeout   time.Duration
+			elapsed   time.Duration
+			wantListe bool
+		}{
+			{"10 minutes before halfway", 10 * time.Minute, 4 * time.Minute, false},
+			{"10 minutes after halfway", 10 * time.Minute, 6 * time.Minute, true},
+			{"7 days before halfway", 7 * 24 * time.Hour, 83 * time.Hour, false},
+			{"7 days after halfway", 7 * 24 * time.Hour, 85 * time.Hour, true},
+		}
+		for _, tc := range cases {
+			_, g := rig.approvalGate(t, "proj-a46-"+newID(), []string{"ann@example.com"}, 3600)
+			_, err := testEnv.DB.Pool.Exec(ctx, `
+				UPDATE workflow_step_approvals
+				SET requested_at = NOW() - make_interval(secs => $2),
+				    expires_at = NOW() - make_interval(secs => $2) + make_interval(secs => $3)
+				WHERE workflow_step_run_id = $1`, g.ID, tc.elapsed.Seconds(), tc.timeout.Seconds())
+			require.NoError(t, err)
+
+			due, err := testStore.ListApprovalsPastReminderPoint(ctx)
+			require.NoError(t, err)
+			found := false
+			for _, a := range due {
+				if a.WorkflowStepRunID == g.ID {
+					found = true
+				}
+			}
+			assert.Equal(t, tc.wantListe, found, tc.name)
+		}
+	})
+}
+
+// listExpiredAt sets the approval's expiry to the transaction's NOW() plus or
+// minus offset, lists expired approvals in the same transaction, and returns
+// the step run ids of the listed approvals. NOW() is fixed for a transaction,
+// so the boundary is exact.
+func listExpiredAt(t *testing.T, stepRunID, offset, sign string) []string {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := testEnv.DB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `UPDATE workflow_step_approvals SET expires_at = NOW() `+sign+` `+offset+` WHERE workflow_step_run_id = $1`, stepRunID)
+	require.NoError(t, err)
+	approvals, err := store.New(tx).ListExpiredWorkflowStepApprovals(ctx)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(approvals))
+	for _, a := range approvals {
+		ids = append(ids, a.WorkflowStepRunID)
+	}
+	return ids
 }
