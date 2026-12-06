@@ -287,6 +287,7 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`Bearer\s+\S+`),
 	regexp.MustCompile(`strait_[a-zA-Z0-9_]{20,}`),
 	regexp.MustCompile(`(?i)sentry\.io/\S+`),
+	regexp.MustCompile(`(?i)\b(token|access_token|refresh_token|api_?key|password|secret|signature|client_secret)=[^&\s"]+`),
 }
 
 // ScrubSecrets removes connection strings, bearer tokens, API keys from a string.
@@ -393,12 +394,29 @@ func sanitizeSentryEvent(event *sentry.Event) {
 		event.Request.Headers = nil
 		event.Request.Cookies = ""
 		event.Request.Data = ""
+		event.Request.Env = nil
+		event.Request.URL = scrubSentryURL(event.Request.URL)
 		if event.Request.QueryString != "" {
 			event.Request.QueryString = SanitizeQueryString(event.Request.QueryString)
 		}
 	}
+	// Only the opaque user id identifies a person in a report; contact and
+	// network details and free-form user data stay out.
+	event.User = sentry.User{ID: event.User.ID}
+	for key, value := range event.Tags {
+		event.Tags[key] = SanitizeValue(key, value)
+	}
 	for i := range event.Exception {
 		event.Exception[i].Value = ScrubSecrets(event.Exception[i].Value)
+		if st := event.Exception[i].Stacktrace; st != nil {
+			// Frame variables hold whatever the failing function held.
+			for f := range st.Frames {
+				st.Frames[f].Vars = nil
+			}
+		}
+	}
+	for _, span := range event.Spans {
+		sanitizeSentrySpan(span)
 	}
 	event.Message = ScrubSecrets(event.Message)
 	for i := range event.Breadcrumbs {
@@ -407,6 +425,39 @@ func sanitizeSentryEvent(event *sentry.Event) {
 	for name, ctx := range event.Contexts {
 		event.Contexts[name] = sanitizeSentryContext(ctx, 0)
 	}
+}
+
+func sanitizeSentrySpan(span *sentry.Span) {
+	if span == nil {
+		return
+	}
+	span.Description = scrubSentryURL(span.Description)
+	span.Data = sanitizeSentryMap(span.Data, 0)
+	for key, value := range span.Data {
+		if text, ok := value.(string); ok && strings.HasPrefix(strings.ToLower(key), "db.") {
+			span.Data[key] = scrubSQLLiterals(text)
+		}
+	}
+	for key, value := range span.Tags {
+		span.Tags[key] = SanitizeValue(key, value)
+	}
+}
+
+// scrubSentryURL drops credentials and credential-bearing query parameters
+// from a URL, and scrubs any other text it holds.
+func scrubSentryURL(raw string) string {
+	if raw == "" {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ScrubSecrets(raw)
+	}
+	u.User = nil
+	if u.RawQuery != "" {
+		u.RawQuery = SanitizeQueryString(u.RawQuery)
+	}
+	return ScrubSecrets(u.String())
 }
 
 func sanitizeSentryContext(ctx sentry.Context, depth int) sentry.Context {
@@ -472,12 +523,22 @@ func sanitizeSentryValue(key string, value any, depth int) any {
 }
 
 func shouldDropBreadcrumbDataKey(key string) bool {
-	switch strings.ToLower(key) {
-	case "request_body", "response_body", "headers", "authorization", "token", "secret":
+	lower := strings.ToLower(key)
+	switch lower {
+	case "headers", "authorization", "token", "secret", "set-cookie":
 		return true
-	default:
-		return false
 	}
+	// Any key that names a body, a payload, or a cookie holds customer data.
+	return strings.Contains(lower, "body") || strings.Contains(lower, "payload") || strings.Contains(lower, "cookie")
+}
+
+// sqlLiteralPattern matches a quoted SQL string literal.
+var sqlLiteralPattern = regexp.MustCompile(`'(?:[^']|'')*'`)
+
+// scrubSQLLiterals replaces quoted literals in a statement with a placeholder,
+// so values that were inlined into the text do not travel with a trace.
+func scrubSQLLiterals(statement string) string {
+	return sqlLiteralPattern.ReplaceAllString(statement, "'?'")
 }
 
 func isHeavyTransaction(event *sentry.Event) bool {
