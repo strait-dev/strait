@@ -1,0 +1,133 @@
+//go:build integration
+
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// bulkTriggerRequestTx runs handleBulkTriggerJob the way the router does for a
+// project-scoped caller: inside the request transaction that rlsTxMiddleware
+// opens, with the caller's project and actor on the context. It returns the
+// handler error and the status the middleware sent.
+func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, items []BulkTriggerItem) (*BulkTriggerJobOutput, error, int) {
+	t.Helper()
+	var out *BulkTriggerJobOutput
+	var handlerErr error
+	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		out, handlerErr = srv.handleBulkTriggerJob(r.Context(), &BulkTriggerJobInput{
+			JobID: jobID,
+			Body:  BulkTriggerRequest{Items: items},
+		})
+		if handlerErr != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/jobs/"+jobID+"/bulk-trigger", nil)
+	ctx := context.WithValue(req.Context(), ctxProjectIDKey, projectID)
+	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
+	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:bulk-trigger-test")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req.WithContext(ctx))
+	return out, handlerErr, rec.Code
+}
+
+func TestBulkTriggerRequestTx(t *testing.T) {
+	ctx := context.Background()
+	db := getTriggerLimitTestDB(t)
+	require.NoError(t, db.CleanTables(ctx))
+
+	st := store.NewWithContextRouting(db.Pool)
+	srv := NewServer(ServerDeps{
+		Config: &config.Config{
+			InternalSecret:      "test-secret-value",
+			MaxBulkTriggerItems: 500,
+			JWTSigningKey:       testJWTSigningKey,
+		},
+		Store:  st,
+		Queue:  newTriggerLimitPgQueQueue(t, db),
+		TxPool: db.Pool,
+	})
+	t.Cleanup(srv.Close)
+
+	projectID := "project-" + uuid.Must(uuid.NewV7()).String()
+	require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-bulk-trigger-tx", Name: "bulk trigger tx project"}))
+	job := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
+
+	t.Run("strait-v2-plan#11 a bulk trigger scoped to a project creates its batch and runs", func(t *testing.T) {
+		out, err, status := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
+			{Payload: []byte(`{"n":1}`)},
+			{Payload: []byte(`{"n":2}`)},
+			{Payload: []byte(`{"n":3}`)},
+		})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, status)
+		require.NotNil(t, out)
+		assert.Equal(t, 3, out.Body.Created)
+
+		var batchRuns int
+		require.NoError(t, db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM job_runs WHERE batch_id = $1 AND project_id = $2`,
+			out.Body.BatchID, projectID).Scan(&batchRuns))
+		assert.Equal(t, 3, batchRuns, "every run of the batch is stored with the batch id")
+
+		var itemCount, created int
+		require.NoError(t, db.Pool.QueryRow(ctx,
+			`SELECT item_count, created_count FROM batch_operations WHERE id = $1`,
+			out.Body.BatchID).Scan(&itemCount, &created))
+		assert.Equal(t, 3, itemCount)
+		assert.Equal(t, 3, created)
+	})
+
+	t.Run("strait-v2-plan#11 a rejected bulk trigger stores no run", func(t *testing.T) {
+		var before int
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM job_runs WHERE project_id = $1`, projectID).Scan(&before))
+
+		_, err, status := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
+			{Payload: []byte(`{"n":1}`)},
+			{Payload: []byte(`{"n":2}`), IdempotencyKey: string(make([]byte, maxIdempotencyKeyLength+1))},
+		})
+		require.Error(t, err)
+		assert.GreaterOrEqual(t, status, http.StatusBadRequest)
+
+		var after int
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM job_runs WHERE project_id = $1`, projectID).Scan(&after))
+		assert.Equal(t, before, after, "a rejected bulk trigger stores no run")
+	})
+
+	t.Run("strait-v2-plan#11 a bulk trigger under a queued run quota stores its runs on the guard transaction", func(t *testing.T) {
+		quotaProject := "project-" + uuid.Must(uuid.NewV7()).String()
+		require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: quotaProject, OrgID: "org-bulk-trigger-tx", Name: "bulk trigger quota project"}))
+		_, err := db.Pool.Exec(ctx, `INSERT INTO project_quotas (project_id, max_queued_runs) VALUES ($1, 10)`, quotaProject)
+		require.NoError(t, err)
+		quotaJob := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &quotaProject})
+
+		out, err, status := bulkTriggerRequestTx(t, srv, quotaProject, quotaJob.ID, []BulkTriggerItem{
+			{Payload: []byte(`{"n":1}`)},
+			{Payload: []byte(`{"n":2}`)},
+		})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, status)
+		assert.Equal(t, 2, out.Body.Created)
+
+		var stored int
+		require.NoError(t, db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM job_runs WHERE batch_id = $1`, out.Body.BatchID).Scan(&stored))
+		assert.Equal(t, 2, stored)
+	})
+}
