@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"strait/internal/domain"
@@ -162,21 +163,17 @@ func (b *bulkTriggerState) appendIdempotencyHit(item BulkTriggerItem, itemIdx in
 }
 
 func (b *bulkTriggerState) checkPriority(item BulkTriggerItem, itemIdx int) error {
-	if item.Priority <= 0 {
+	if item.Priority <= 0 || b.server.priorityLimit == nil {
 		return nil
 	}
-	if !b.server.edition.RequiresHTTPModeGating() {
-		return nil
-	}
-	if b.server.billingEnforcer == nil {
-		return planGateUnavailable("bulk_dispatch_priority_enforcer", errors.New("billing enforcer not configured"))
-	}
-	if err := b.server.billingEnforcer.CheckMaxDispatchPriority(b.ctx, b.job.ProjectID, item.Priority); err != nil {
-		var rse *rawStatusError
-		if converted := limitErrorTo402(err, fmt.Sprintf("item %d", itemIdx)); converted != nil && errors.As(converted, &rse) {
-			return converted
+	if err := b.server.priorityLimit.CheckDispatchPriority(b.ctx, b.job.ProjectID, item.Priority); err != nil {
+		mapped := limitSeamError(fmt.Sprintf("dispatch_priority item %d", itemIdx), err)
+		var statusErr huma.StatusError
+		if errors.As(mapped, &statusErr) && statusErr.GetStatus() != http.StatusInternalServerError {
+			// Name the offending item so a caller submitting a large batch can find it.
+			return huma.NewError(statusErr.GetStatus(), fmt.Sprintf("item %d: %s", itemIdx, statusErr.Error()))
 		}
-		return huma.Error402PaymentRequired(fmt.Sprintf("item %d: %v", itemIdx, err))
+		return mapped
 	}
 	return nil
 }

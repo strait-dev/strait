@@ -270,9 +270,8 @@ func TestHandleRevokeAPIKey_GRPCEnabledRequiresPubSubBeforeRevoking(t *testing.T
 			JWTSigningKey:       testJWTSigningKey,
 			GRPCEnabled:         true,
 		},
-		Store:   ms,
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Store: ms,
+		Queue: &mockQueue{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -310,7 +309,6 @@ func TestHandleRevokeAPIKey_GRPCEnabledPublishFailureReturnsUnavailable(t *testi
 		PubSub: &mockPublisher{publishFn: func(context.Context, string, []byte) error {
 			return errors.New("redis down")
 		}},
-		Edition: domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 
@@ -358,7 +356,6 @@ func TestHandleRevokeAPIKey_AlreadyRevokedRetriesBroadcast(t *testing.T) {
 
 			return nil
 		}},
-		Edition: domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 

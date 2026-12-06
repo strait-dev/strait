@@ -69,7 +69,6 @@ func newAPIKeyRotationWebhookTestServer(t *testing.T, enc Encryptor) (*Server, *
 		Queue:     &mockQueue{},
 		PubSub:    &mockPublisher{},
 		Encryptor: enc,
-		Edition:   domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 	return srv, &captured
@@ -156,7 +155,6 @@ func TestCreateAPIKey_RotationWebhookURL_RedactedInAudit(t *testing.T) {
 		Queue:     &mockQueue{},
 		PubSub:    &mockPublisher{},
 		Encryptor: roundTripEncryptor{},
-		Edition:   domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
@@ -287,7 +285,6 @@ func TestCreateAPIKey_RotationWebhookURL_RejectsDeliveryInvalidURLs(t *testing.T
 				Queue:     &mockQueue{},
 				PubSub:    &mockPublisher{},
 				Encryptor: roundTripEncryptor{},
-				Edition:   domain.EditionCloud,
 			})
 			t.Cleanup(srv.Close)
 

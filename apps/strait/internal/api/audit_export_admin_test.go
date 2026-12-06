@@ -25,9 +25,8 @@ func newTestServerWithCapConfig(t *testing.T, s APIStore, defaultCap int64) *Ser
 		AuditExportRowCapDefault: defaultCap,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   s,
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  s,
 	})
 	t.Cleanup(srv.Close)
 	return srv

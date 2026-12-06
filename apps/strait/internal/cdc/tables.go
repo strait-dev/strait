@@ -7,7 +7,6 @@ var requiredConsumerTables = []string{
 	"public.resource_policies",
 	"public.tag_policies",
 	"public.project_quotas",
-	"public.organization_subscriptions",
 	"public.jobs",
 	"public.job_dependencies",
 	"public.job_runs",

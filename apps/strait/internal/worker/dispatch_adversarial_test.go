@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
 )
@@ -611,26 +610,6 @@ func TestDispatch_UnknownExecutionMode_SystemFails(t *testing.T) {
 		domain.StatusSystemFailed,
 
 		calls[0].to)
-}
-
-// ingestStripeUsageEvent: with compute usage metadata (realistic data)
-
-func TestIngestStripeUsageEvent_PositiveCost_NoBillingEnforcer_NoOp(t *testing.T) {
-	t.Parallel()
-
-	pool := NewPool(1)
-	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
-
-	exec := NewExecutor(ExecutorConfig{
-		Pool:         pool,
-		Queue:        &mockExecQueue{},
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Millisecond,
-		// No BillingEnforcer, no StripeUsageReporter
-	})
-
-	// No enforcer/ingester: silent no-op.
-	exec.ingestStripeUsageEvent(context.Background(), "proj-1", "run-1", billing.HTTPCostPerRunMicrousd)
 }
 
 // dispatch: UpdateRunStatus failure during dequeued->executing transition

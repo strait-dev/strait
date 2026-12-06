@@ -354,7 +354,6 @@ func TestScheduler_Components_RegistersRequiredLoops(t *testing.T) {
 		"debounce_poller",
 		"batch_flusher",
 		"stats_aggregator",
-		"budget_monitor",
 		"memory_cleanup",
 	}
 	for _, name := range required {
@@ -448,19 +447,6 @@ func schedulerComponentNames(components []schedulerComponent) map[string]bool {
 	return names
 }
 
-func TestWithBudgetMonitoringStores_WiresSpendingStore(t *testing.T) {
-	t.Parallel()
-
-	spending := &mockSpendingLimitStore{}
-	s := &Scheduler{budgetMonitor: NewBudgetMonitor(struct{}{}, nil, time.Minute)}
-
-	WithBudgetMonitoringStores(spending, nil, nil)(s)
-	require.Equal(t, spending,
-		s.budgetMonitor.
-			spendingStore,
-	)
-}
-
 func TestWithSLOEvaluator_WiresSchedulerComponent(t *testing.T) {
 	t.Parallel()
 
@@ -482,18 +468,6 @@ func TestWithHeartbeatGC_WiresSchedulerComponent(t *testing.T) {
 	WithHeartbeatGC(gc)(s)
 	require.Equal(t, gc,
 		s.heartbeatGC)
-}
-
-func TestWithGracePeriodEnforcer_WiresSchedulerComponent(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &GracePeriodEnforcer{}
-	s := &Scheduler{}
-
-	WithGracePeriodEnforcer(enforcer)(s)
-	require.Equal(t, enforcer,
-		s.gracePeriodEnforcer,
-	)
 }
 
 func TestScheduler_Start_Success(t *testing.T) {

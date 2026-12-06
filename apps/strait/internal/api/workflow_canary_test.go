@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -49,7 +48,7 @@ func TestHandleUpdateCanaryDeployment_CompletesAt100Pct(t *testing.T) {
 			return nil
 		},
 	}
-	srv := newServerWithEnforcer(t, ms, &mockQueue{}, &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanScale)})
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/workflows/wf-1/canary", `{"traffic_pct":100}`, "proj-1"))
@@ -84,7 +83,7 @@ func TestHandleUpdateCanaryDeployment_PartialUpdate(t *testing.T) {
 			return nil
 		},
 	}
-	srv := newServerWithEnforcer(t, ms, &mockQueue{}, &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanScale)})
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/workflows/wf-1/canary", `{"traffic_pct":50}`, "proj-1"))
@@ -110,7 +109,7 @@ func TestHandleUpdateCanaryDeployment_NotFound(t *testing.T) {
 			return nil, store.ErrCanaryNotFound
 		},
 	}
-	srv := newServerWithEnforcer(t, ms, &mockQueue{}, &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanScale)})
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/workflows/wf-1/canary", `{"traffic_pct":50}`, "proj-1"))

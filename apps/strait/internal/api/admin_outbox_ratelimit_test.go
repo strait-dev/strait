@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"strait/internal/config"
-	"strait/internal/domain"
 
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +23,7 @@ func TestAdminOutbox_MutationsRateLimited(t *testing.T) {
 			RateLimitRequests:   10000, // global cap high; per-route cap is 10/min
 			RateLimitWindow:     time.Minute,
 		}
-		srv := NewServer(ServerDeps{Config: cfg, Store: &APIStoreMock{}, Queue: &mockQueue{}, Edition: domain.EditionCommunity})
+		srv := NewServer(ServerDeps{Config: cfg, Store: &APIStoreMock{}, Queue: &mockQueue{}})
 		t.Cleanup(srv.Close)
 
 		var got429 bool

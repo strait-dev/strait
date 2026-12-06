@@ -416,7 +416,7 @@ func TestCreateNotificationDelivery_DedupeKeySkipsDuplicate(t *testing.T) {
 		d := &domain.NotificationDelivery{
 			ChannelID:   ch.ID,
 			ProjectID:   projectID,
-			EventType:   domain.NotificationEventSpendingLimitWarning,
+			EventType:   domain.NotificationEventCostAnomaly,
 			Payload:     json.RawMessage(`{"threshold":80}`),
 			Status:      "pending",
 			MaxAttempts: 3,

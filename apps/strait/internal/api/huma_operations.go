@@ -21,8 +21,7 @@ func (s *Server) registerHumaOperations(api huma.API) {
 
 type HealthCheckOutput struct {
 	Body struct {
-		Status  string `json:"status" example:"ok" doc:"Service health status"`
-		Edition string `json:"edition,omitempty" example:"cloud" doc:"Service edition"`
+		Status string `json:"status" example:"ok" doc:"Service health status"`
 	}
 }
 

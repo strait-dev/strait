@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"strait/internal/api"
-	"strait/internal/billing"
 	"strait/internal/cdc"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
@@ -42,22 +41,6 @@ func main() {
 	code := run(ctx)
 	cancel()
 	os.Exit(code)
-}
-
-func validateCloudBillingConfig(edition domain.Edition, cfg *config.Config) error {
-	if cfg == nil || edition != domain.EditionCloud {
-		return nil
-	}
-	if cfg.SentryEnvironment == "development" || cfg.SentryEnvironment == "test" {
-		return nil
-	}
-	if !cfg.BillingEnforcementEnabled {
-		return fmt.Errorf("cloud billing enforcement requires BILLING_ENFORCEMENT_ENABLED=true in non-development environments")
-	}
-	if cfg.StripeWebhookSecret == "" {
-		return fmt.Errorf("cloud billing enforcement requires STRIPE_WEBHOOK_SECRET in non-development environments")
-	}
-	return nil
 }
 
 func run(ctx context.Context) int {
@@ -326,9 +309,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if err != nil {
 		return err
 	}
-	if err := validateBillingRedisDependency(cfg, rdb); err != nil {
-		return err
-	}
 	defer rdb.Close()
 
 	g := concpool.New().WithContext(ctx).WithFailFast()
@@ -436,52 +416,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 		}
 	}
 
-	if err := validateCloudBillingConfig(domain.ParseEdition(cfg.Edition), cfg); err != nil {
-		return err
-	}
-
-	// Create a shared billing enforcer (used by both API webhook handler and worker executor).
-	// Only created when billing enforcement is enabled or Stripe webhook secret is set.
-	var billingEnforcer *billing.Enforcer
-	var billingDispatcher *webhook.BillingDispatcher
-	if cfg.BillingEnforcementEnabled || cfg.StripeWebhookSecret != "" {
-		billingStore := billing.NewPgStore(dbPool)
-
-		// The dispatcher fans org-scoped billing events out to project-level
-		// webhook subscriptions. Constructed before NewEnforcer so it can be
-		// plumbed into both the API enforcer and the worker-side schedulers
-		// (Dunner / DowngradeApplier / SLACalculator).
-		billingDispatcher = webhook.NewBillingDispatcher(eventNotifier, billingStore, queries, slog.Default())
-
-		var enforcerOpts []billing.EnforcerOption
-		if cfg.BillingEnforcementEnabled {
-			enforcerOpts = append(enforcerOpts, billing.WithRequireRedis())
-		}
-		billingEmailSender := billing.NewBillingEmailSender(newTransactionalEmailClient(cfg), "billing@strait.dev", slog.Default())
-		if billingEmailSender != nil {
-			enforcerOpts = append(enforcerOpts, billing.WithEnforcerBillingEmails(billingEmailSender))
-		}
-		enforcerOpts = append(enforcerOpts, billing.WithSentryRuntime(cfg.Mode, cfg.DefaultRegion, version))
-		enforcerOpts = append(enforcerOpts, billing.WithEntitlementsAuthoritative(cfg.BillingEntitlementsAuthoritative))
-		enforcerOpts = append(enforcerOpts, billing.WithBillingDispatcher(billingDispatcher))
-		enforcerOpts = append(enforcerOpts, billing.WithCacheBus(cacheBus, cacheRegistry))
-		billingEnforcer = billing.NewEnforcer(billingStore, rdb, slog.Default(), enforcerOpts...)
-		billingEnforcer.StartCleanup(ctx)
-
-		// Wire webhook delivery cost recording. Each successful outbound delivery
-		// is billed at the same flat rate as an HTTP run (20 micro-USD).
-		webhookCostRecorder := billing.NewRunCostRecorder(billingStore, rdb, nil, slog.Default())
-		eventNotifier.SetRunCostRecorder(webhookCostRecorder)
-	}
-
-	if err := validateBillingEnforcerDependency(cfg, billingEnforcer); err != nil {
-		return err
-	}
-
-	if (cfg.BillingEnforcementEnabled || cfg.StripeWebhookSecret != "") && cfg.StripeWebhookSecret == "" {
-		slog.Warn("STRIPE_WEBHOOK_SECRET is empty -- Stripe webhook signature verification is DISABLED")
-	}
-
 	// Startup safety checks prevent silent corruption when required queue
 	// triggers or migrations are missing.
 	if err := scheduler.EnsureQueueTriggersPresent(ctx, dbPool); err != nil {
@@ -506,7 +440,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if chClient != nil {
 		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(dbPool))
 	}
-	workerPlane, err := startGRPCServer(g, cfg, queries, pub, rdb, q, billingEnforcer, version, apiEncryptor)
+	workerPlane, err := startGRPCServer(g, cfg, queries, pub, rdb, q, version, apiEncryptor)
 	if err != nil {
 		return fmt.Errorf("starting grpc server: %w", err)
 	}
@@ -527,7 +461,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 		healthRegistry:     healthReg,
 		redisClient:        rdb,
 		encryptor:          apiEncryptor,
-		billingEnforcer:    billingEnforcer,
 		analyticsStore:     chAnalytics,
 		clickHouseExporter: chExporter,
 		cdcWebhookReceiver: cdcWebhookReceiver,
@@ -548,8 +481,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 		stepCallback:       stepCallback,
 		workflowEngine:     workflowEngine,
 		healthRegistry:     healthReg,
-		billingEnforcer:    billingEnforcer,
-		billingDispatcher:  billingDispatcher,
 		clickHouseExporter: chExporter,
 		workerPlane:        workerPlane,
 		encryptor:          apiEncryptor,
@@ -561,20 +492,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 	}
 
 	slog.Info("strait stopped")
-	return nil
-}
-
-func validateBillingRedisDependency(cfg *config.Config, rdb *redis.Client) error {
-	if cfg != nil && cfg.BillingEnforcementEnabled && rdb == nil {
-		return fmt.Errorf("billing enforcement requires Redis; configure REDIS_URL or Redis Sentinel")
-	}
-	return nil
-}
-
-func validateBillingEnforcerDependency(cfg *config.Config, enforcer *billing.Enforcer) error {
-	if cfg != nil && cfg.BillingEnforcementEnabled && enforcer == nil {
-		return fmt.Errorf("billing enforcement requires billing enforcer")
-	}
 	return nil
 }
 

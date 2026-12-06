@@ -129,20 +129,20 @@ func (e *Executor) Shutdown(ctx context.Context) error {
 		return ctx.Err()
 	}
 
-	// Wait for any in-flight Stripe usage event goroutines.
-	stripeDone := make(chan struct{})
-	var stripeWaitWG conc.WaitGroup
-	stripeWaitWG.Go(func() {
-		e.stripeUsageWG.Wait()
-		close(stripeDone)
+	// Wait for any in-flight run cost records.
+	costDone := make(chan struct{})
+	var costWaitWG conc.WaitGroup
+	costWaitWG.Go(func() {
+		e.costRecordWG.Wait()
+		close(costDone)
 	})
 
-	stripeTimeout := time.NewTimer(10 * time.Second)
-	defer stripeTimeout.Stop()
+	costTimeout := time.NewTimer(10 * time.Second)
+	defer costTimeout.Stop()
 	select {
-	case <-stripeDone:
-	case <-stripeTimeout.C:
-		e.logger.Warn("timed out waiting for in-flight stripe usage events")
+	case <-costDone:
+	case <-costTimeout.C:
+		e.logger.Warn("timed out waiting for in-flight run cost records")
 	case <-ctx.Done():
 		return ctx.Err()
 	}

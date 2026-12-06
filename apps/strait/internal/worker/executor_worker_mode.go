@@ -10,7 +10,7 @@ import (
 )
 
 // executeWorkerMode dispatches a run to a connected gRPC worker. It mirrors
-// the HTTP dispatch flow for billing, status transitions, and retry logic.
+// the HTTP dispatch flow for cost recording, status transitions, and retry logic.
 //
 // If no worker is currently available for the run's queue, the run is left
 // in its current state so it can be re-claimed on the next poll tick.

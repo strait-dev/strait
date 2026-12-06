@@ -14,7 +14,6 @@ import (
 
 	"strait/internal/api"
 	grpcserver "strait/internal/api/grpc"
-	"strait/internal/billing"
 	straitcache "strait/internal/cache"
 	"strait/internal/cdc"
 	"strait/internal/clickhouse"
@@ -23,6 +22,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/health"
 	"strait/internal/httputil"
+	"strait/internal/insights"
 	"strait/internal/logdrain"
 	"strait/internal/notification"
 	"strait/internal/pubsub"
@@ -31,7 +31,7 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
-	"strait/internal/transactional"
+	"strait/internal/usage"
 	"strait/internal/webhook"
 	"strait/internal/worker"
 	"strait/internal/workflow"
@@ -61,13 +61,6 @@ func shutdownReason(err error) string {
 		return "timeout"
 	}
 	return "forced"
-}
-
-func newTransactionalEmailClient(cfg *config.Config) *transactional.Client {
-	if cfg == nil {
-		return nil
-	}
-	return transactional.NewClient(cfg.AppInternalURL, cfg.InternalSecret, cfg.TransactionalEmailTimeout, slog.Default())
 }
 
 func logWorkerShutdownStart(logger *slog.Logger, startedAt time.Time, inFlightRuns int64, drainTimeout time.Duration) {
@@ -426,11 +419,11 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 			return http.ErrUseLastResponse
 		},
 	}
-	notifWorker := notification.NewWorkerWithEmail(
+	// No email transport is configured: the email channel registers no sender
+	// until a client is supplied through NewWorkerWithEmail.
+	notifWorker := notification.NewWorker(
 		queries,
 		httpClient,
-		newTransactionalEmailClient(cfg),
-		cfg.ResendFromEmail,
 		notification.WithWebhookAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
 	)
 	if metrics != nil {
@@ -489,7 +482,6 @@ type apiServerDeps struct {
 	healthRegistry     *health.Registry
 	redisClient        *redis.Client
 	encryptor          api.Encryptor
-	billingEnforcer    *billing.Enforcer
 	analyticsStore     api.AnalyticsStore
 	clickHouseExporter *clickhouse.Exporter
 	cdcWebhookReceiver *cdc.WebhookReceiver
@@ -539,16 +531,13 @@ func startAPIServer(deps apiServerDeps) {
 	g := deps.group
 	cfg := deps.config
 	queries := deps.queries
-	billingEnforcer := deps.billingEnforcer
 
 	if cfg.Mode != "api" && cfg.Mode != "all" {
 		return
 	}
 
-	billingStore := billing.NewPgStore(deps.dbPool)
-	stripeWebhook := buildStripeWebhook(g, cfg, queries, billingStore, billingEnforcer)
-	usageEnforcer := buildUsageEnforcer(billingStore, billingEnforcer, deps.redisClient, deps.cacheBus, deps.cacheRegistry)
-	usageSvc := buildUsageService(billingStore, usageEnforcer)
+	costService := usage.NewCostService(usage.NewCostPGStore(deps.dbPool), usage.NewCostPGStore(deps.dbPool))
+	anomalyService := insights.NewService(insights.NewPgStore(deps.dbPool))
 	siemDrain := buildAuditSIEMDrain(cfg)
 
 	srv := api.NewServer(api.ServerDeps{
@@ -569,11 +558,9 @@ func startAPIServer(deps apiServerDeps) {
 		CacheBus:             deps.cacheBus,
 		CacheRegistry:        deps.cacheRegistry,
 		Encryptor:            deps.encryptor,
-		StripeWebhook:        stripeWebhook,
-		BillingEnforcer:      nilSafeBillingEnforcer(billingEnforcer),
-		UsageService:         usageSvc,
+		CostService:          nilSafeCostService(costService),
+		AnomalyService:       nilSafeAnomalyService(anomalyService),
 		CHExporter:           deps.clickHouseExporter,
-		Edition:              domain.ParseEdition(cfg.Edition),
 		Version:              version,
 		CDCWebhookReceiver:   deps.cdcWebhookReceiver,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
@@ -616,99 +603,6 @@ func pingerFromPublisher(pub pubsub.Publisher) api.Pinger {
 	return redisPub
 }
 
-func buildStripeWebhook(
-	g *pool.ContextPool,
-	cfg *config.Config,
-	queries *store.Queries,
-	billingStore *billing.PgStore,
-	billingEnforcer *billing.Enforcer,
-) http.Handler {
-	if cfg.StripeWebhookSecret == "" {
-		return nil
-	}
-
-	stripeMapping := billing.NewStripeMappingFromOptions(
-		billing.WithStarterPrices(cfg.StripeStarterMonthlyPriceID, cfg.StripeStarterYearlyPriceID),
-		billing.WithProPrices(cfg.StripeProMonthlyPriceID, cfg.StripeProYearlyPriceID),
-		billing.WithScalePrices(cfg.StripeScaleMonthlyPriceID, cfg.StripeScaleYearlyPriceID),
-		billing.WithBusinessPrices(cfg.StripeBusinessMonthlyPriceID, cfg.StripeBusinessYearlyPriceID),
-		billing.WithEnterpriseStarterPrice(cfg.StripeEnterpriseStarterYearlyPriceID),
-		billing.WithEnterpriseGrowthPrice(cfg.StripeEnterpriseGrowthYearlyPriceID),
-		billing.WithEnterpriseLargePrice(cfg.StripeEnterpriseLargeYearlyPriceID),
-		billing.WithStarterFlatPrice(cfg.StripeStarterPriceID),
-		billing.WithProFlatPrice(cfg.StripeProPriceID),
-		billing.WithScaleFlatPrice(cfg.StripeScalePriceID),
-		billing.WithEnterpriseFlatPrice(cfg.StripeEnterprisePriceID),
-	)
-	wh := billing.NewWebhookHandler(
-		billingStore,
-		stripeMapping,
-		cfg.StripeWebhookSecret,
-		slog.Default(),
-		billingEnforcer,
-		queries,
-		stripeWebhookOptions(cfg, billingStore)...,
-	)
-	g.Go(func(ctx context.Context) error {
-		wh.StartReplayCleanup(ctx)
-		<-ctx.Done()
-		return nil
-	})
-	slog.Info("stripe webhook handler enabled")
-	return wh
-}
-
-func stripeWebhookOptions(cfg *config.Config, billingStore *billing.PgStore) []billing.WebhookOption {
-	opts := []billing.WebhookOption{}
-	if posthogClient := billing.NewPostHogClient(cfg.PostHogAPIKey, cfg.PostHogHost, slog.Default()); posthogClient != nil {
-		opts = append(opts, billing.WithPostHog(posthogClient))
-	}
-	emailClient := newTransactionalEmailClient(cfg)
-	if welcomeEmail := billing.NewTransactionalWelcomeEmailFunc(emailClient, cfg.ResendFromEmail); welcomeEmail != nil {
-		opts = append(opts, billing.WithWelcomeEmail(welcomeEmail))
-	}
-	if billingEmailSender := billing.NewBillingEmailSender(emailClient, "billing@strait.dev", slog.Default()); billingEmailSender != nil {
-		opts = append(opts, billing.WithBillingEmails(billingEmailSender))
-	}
-	opts = append(opts, billing.WithEdition(cfg.Edition))
-	opts = append(opts, billing.WithDunningStore(billingStore))
-	return opts
-}
-
-func buildUsageService(billingStore *billing.PgStore, billingEnforcer *billing.Enforcer) api.UsageService {
-	if billingStore == nil || billingEnforcer == nil {
-		return nil
-	}
-
-	usageService := billing.NewUsageService(billingStore, billingEnforcer)
-	if usageService == nil {
-		return nil
-	}
-	return usageService
-}
-
-func buildUsageEnforcer(
-	billingStore *billing.PgStore,
-	billingEnforcer *billing.Enforcer,
-	rdb redis.Cmdable,
-	cacheBus *straitcache.Bus,
-	cacheRegistry *straitcache.Registry,
-) *billing.Enforcer {
-	if billingEnforcer != nil {
-		return billingEnforcer
-	}
-	if billingStore == nil {
-		return nil
-	}
-
-	return billing.NewEnforcer(
-		billingStore,
-		rdb,
-		slog.Default(),
-		billing.WithCacheBus(cacheBus, cacheRegistry),
-	)
-}
-
 func buildAuditSIEMDrain(cfg *config.Config) *logdrain.AuditSIEMDrain {
 	siemDrain := logdrain.NewAuditSIEMDrain(
 		cfg.AuditSIEMEndpoint,
@@ -749,7 +643,6 @@ func startProfilingServer(g *pool.ContextPool, cfg *config.Config, rdb *redis.Cl
 		Config:      cfg,
 		RedisClient: rdb,
 		Metrics:     metrics,
-		Edition:     domain.ParseEdition(cfg.Edition),
 		Version:     version,
 	})
 	httpServer := &http.Server{
@@ -800,7 +693,7 @@ func profilingManagementAddr(cfg *config.Config) string {
 // It is symmetric to startAPIServer: the server shuts down before the HTTP
 // server on SIGTERM so that connected workers can reconnect to other replicas
 // before the HTTP surface disappears.
-func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, billingEnforcer *billing.Enforcer, version string, decryptor grpcserver.SecretDecryptor) (*grpcserver.Server, error) {
+func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor grpcserver.SecretDecryptor) (*grpcserver.Server, error) {
 	if cfg.Mode != "api" && cfg.Mode != "all" {
 		return nil, nil
 	}
@@ -825,9 +718,6 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 		grpcserver.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
 		grpcserver.WithVersion(version),
 		grpcserver.WithSecretDecryptor(decryptor),
-	}
-	if billingEnforcer != nil {
-		opts = append(opts, grpcserver.WithBillingEnforcer(billingEnforcer))
 	}
 	if readyRunQueue, ok := q.(grpcserver.ReadyRunEnqueuer); ok {
 		opts = append(opts, grpcserver.WithReadyRunEnqueuer(readyRunQueue))
@@ -893,8 +783,6 @@ type workerRuntimeDeps struct {
 	stepCallback       *workflow.StepCallback
 	workflowEngine     *workflow.WorkflowEngine
 	healthRegistry     *health.Registry
-	billingEnforcer    *billing.Enforcer
-	billingDispatcher  *webhook.BillingDispatcher
 	clickHouseExporter *clickhouse.Exporter
 	workerPlane        *grpcserver.Server
 	encryptor          api.Encryptor
@@ -921,7 +809,6 @@ func startWorker(deps workerRuntimeDeps) {
 	pub := deps.publisher
 	metrics := deps.metrics
 	healthReg := deps.healthRegistry
-	billingEnforcer := deps.billingEnforcer
 	chExporter := deps.clickHouseExporter
 	workerPlane := deps.workerPlane
 
@@ -953,7 +840,6 @@ func startWorker(deps workerRuntimeDeps) {
 	slog.Info("worker queue listen/notify enabled", "channel", queue.QueueWakeChannel)
 
 	execCfg := buildExecutorConfig(deps, p, wake, notifier, adaptive)
-	applyWorkerBillingConfig(&execCfg, cfg, billingEnforcer, metrics)
 
 	exec := worker.NewExecutor(execCfg)
 	if workerPlane != nil {
@@ -1043,7 +929,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 
 	schedOpts := baseSchedulerOptions(deps)
 	schedOpts = appendPartitionReclaimer(schedOpts, cfg, queries)
-	schedOpts = appendBillingSchedulerOptions(schedOpts, deps)
+	schedOpts = appendAnomalySchedulerOptions(schedOpts, deps)
 	schedOpts = appendBackpressureSampler(schedOpts, deps)
 	if deps.encryptor != nil {
 		schedOpts = append(schedOpts, scheduler.WithRotationSecretDecryptor(deps.encryptor))
@@ -1175,153 +1061,6 @@ func appendPartitionReclaimer(
 	return opts
 }
 
-func appendBillingSchedulerOptions(opts []scheduler.SchedulerOption, deps workerRuntimeDeps) []scheduler.SchedulerOption {
-	cfg := deps.config
-	queries := deps.queries
-	billingCostAccountingEnabled := cfg.BillingEnforcementEnabled || cfg.StripeWebhookSecret != ""
-	if !billingCostAccountingEnabled {
-		return opts
-	}
-
-	schedulerBillingStore := billing.NewPgStore(deps.dbPool)
-	if cfg.BillingEnforcementEnabled && deps.billingEnforcer != nil {
-		opts = appendBillingEnforcementSchedulerOptions(opts, deps, schedulerBillingStore)
-	}
-	opts = append(opts,
-		scheduler.WithUsageFlusher(
-			scheduler.NewUsageFlusher(schedulerBillingStore, time.Hour).WithAdvisoryLocker(queries),
-		),
-	)
-	slog.Info("billing usage flusher enabled")
-	return opts
-}
-
-func appendBillingEnforcementSchedulerOptions(
-	opts []scheduler.SchedulerOption,
-	deps workerRuntimeDeps,
-	schedulerBillingStore *billing.PgStore,
-) []scheduler.SchedulerOption {
-	cfg := deps.config
-	queries := deps.queries
-	billingEnforcer := deps.billingEnforcer
-	billingDispatcher := deps.billingDispatcher
-
-	reconciler := scheduler.NewConcurrentReconciler(billingEnforcer, queries, 5*time.Minute)
-	opts = append(opts, scheduler.WithConcurrentReconciler(reconciler))
-	slog.Info("concurrent run reconciler enabled")
-
-	budgetStore := newBudgetMonitorStore(schedulerBillingStore, queries)
-	opts = append(opts, scheduler.WithBudgetMonitoringStores(budgetStore, budgetStore, billingEnforcer))
-	slog.Info("billing budget monitors enabled")
-
-	downgradeApplier := scheduler.NewDowngradeApplier(schedulerBillingStore, billingEnforcer, 5*time.Minute)
-	if billingDispatcher != nil {
-		downgradeApplier.WithBillingDispatcher(billingDispatcher)
-	}
-	opts = append(opts, scheduler.WithDowngradeApplier(downgradeApplier))
-	slog.Info("downgrade applier enabled")
-
-	gracePeriodEnforcer := scheduler.NewGracePeriodEnforcer(schedulerBillingStore, billingEnforcer, time.Hour).
-		WithAdvisoryLocker(queries)
-	opts = append(opts, scheduler.WithGracePeriodEnforcer(gracePeriodEnforcer))
-	slog.Info("grace period enforcer enabled")
-
-	opts = append(opts, scheduler.WithWebhookMessageCleanup(
-		scheduler.NewWebhookMessageCleanup(schedulerBillingStore, slog.Default()),
-	))
-
-	emailClient := newTransactionalEmailClient(cfg)
-	billingEmailSender := billing.NewBillingEmailSender(emailClient, "billing@strait.dev", slog.Default())
-	contractExpiryChecker := scheduler.NewContractExpiryChecker(schedulerBillingStore, billingEmailSender, 24*time.Hour).
-		WithOrgCacheInvalidator(billingEnforcer)
-	opts = append(opts, scheduler.WithContractExpiryChecker(contractExpiryChecker))
-	slog.Info("contract expiry checker enabled")
-
-	opts = appendUsageReportEmailer(opts, schedulerBillingStore, emailClient)
-	opts = append(opts, scheduler.WithOrgRetentionResolver(billing.NewPlanRetentionResolver(schedulerBillingStore)))
-	slog.Info("per-org plan retention enabled")
-
-	quotaResumeEnforcer := scheduler.NewQuotaResumeEnforcer(schedulerBillingStore, billingEnforcer, time.Hour).
-		WithAdvisoryLocker(queries)
-	opts = append(opts, scheduler.WithQuotaResumeEnforcer(quotaResumeEnforcer))
-	slog.Info("quota resume enforcer enabled")
-
-	anomalyMonitor := scheduler.NewAnomalyMonitor(
-		&anomalyMonitorStore{PgStore: schedulerBillingStore, queries: queries},
-		15*time.Minute,
-	).WithAdvisoryLocker(queries)
-	opts = append(opts, scheduler.WithAnomalyMonitor(anomalyMonitor))
-	slog.Info("anomaly monitor enabled")
-
-	opts = appendDunner(opts, schedulerBillingStore, billingEmailSender, billingDispatcher)
-	opts = appendSLACalculator(opts, deps, schedulerBillingStore)
-	return opts
-}
-
-func appendUsageReportEmailer(
-	opts []scheduler.SchedulerOption,
-	schedulerBillingStore *billing.PgStore,
-	emailClient scheduler.TransactionalEmailSender,
-) []scheduler.SchedulerOption {
-	if emailClient == nil {
-		return opts
-	}
-	usageReportEmailer := scheduler.NewUsageReportEmailer(
-		schedulerBillingStore,
-		emailClient,
-		"billing@strait.dev",
-		24*time.Hour,
-	)
-	opts = append(opts, scheduler.WithUsageReportEmailer(usageReportEmailer))
-	slog.Info("usage report emailer enabled")
-	return opts
-}
-
-func appendDunner(
-	opts []scheduler.SchedulerOption,
-	schedulerBillingStore *billing.PgStore,
-	billingEmailSender *billing.BillingEmailSender,
-	billingDispatcher *webhook.BillingDispatcher,
-) []scheduler.SchedulerOption {
-	dunnerOpts := []billing.DunnerOption{
-		billing.WithDunnerEmails(billingEmailSender),
-		billing.WithDunnerAdminLookup(schedulerBillingStore),
-		billing.WithDunnerLogger(slog.Default()),
-	}
-	if billingDispatcher != nil {
-		dunnerOpts = append(dunnerOpts, billing.WithDunnerDispatcher(billingDispatcher))
-	}
-	dunner := billing.NewDunner(schedulerBillingStore, dunnerOpts...)
-	opts = append(opts, scheduler.WithDunner(dunner))
-	slog.Info("dunning state machine enabled")
-	return opts
-}
-
-func appendSLACalculator(
-	opts []scheduler.SchedulerOption,
-	deps workerRuntimeDeps,
-	schedulerBillingStore *billing.PgStore,
-) []scheduler.SchedulerOption {
-	cfg := deps.config
-	slaCreditStore := billing.NewPgSLACreditStore(deps.dbPool)
-	slaCalculator := billing.NewSLACalculator(
-		&slaCalculatorStore{PgStore: schedulerBillingStore, slaCreditStore: slaCreditStore},
-		newUptimeSource(cfg, slog.Default()),
-		24*time.Hour,
-		slog.Default(),
-	)
-	if deps.billingDispatcher != nil {
-		slaCalculator.WithDispatcher(deps.billingDispatcher)
-	}
-	if issuer := newSLAIssuer(cfg, schedulerBillingStore, slog.Default()); issuer != nil {
-		slaCalculator.WithIssuer(issuer)
-		slog.Info("sla credit stripe issuer enabled")
-	}
-	opts = append(opts, scheduler.WithSLACalculator(slaCalculator))
-	slog.Info("sla credit calculator enabled")
-	return opts
-}
-
 func appendBackpressureSampler(opts []scheduler.SchedulerOption, deps workerRuntimeDeps) []scheduler.SchedulerOption {
 	cfg := deps.config
 	if cfg.BackpressureSamplerInterval <= 0 {
@@ -1397,49 +1136,28 @@ func buildExecutorConfig(
 		EndpointHealthSuccessSampleInterval:  cfg.EndpointHealthSuccessSampleInterval,
 		EndpointCircuitSuccessSampleInterval: cfg.EndpointCircuitSuccessSampleInterval,
 
-		RedisClient:               deps.redisClient,
-		CacheRegistry:             deps.cacheRegistry,
-		CacheBus:                  deps.cacheBus,
-		MaxDequeueBatchSize:       cfg.MaxDequeueBatchSize,
-		DefaultJobMaxConcurrency:  cfg.DefaultJobMaxConcurrency,
-		MaxSnoozeCount:            cfg.MaxSnoozeCount,
-		JWTSigningKey:             cfg.JWTSigningKey,
-		ExternalAPIURL:            cfg.ExternalAPIURL,
-		DefaultRegion:             cfg.DefaultRegion,
-		Mode:                      cfg.Mode,
-		Version:                   version,
-		Edition:                   domain.ParseEdition(cfg.Edition),
-		SentryEnvironment:         cfg.SentryEnvironment,
-		BillingEnforcementEnabled: cfg.BillingEnforcementEnabled,
-		StripeWebhookSecret:       cfg.StripeWebhookSecret,
-		EventChannelSize:          cfg.WorkerEventChannelSize,
-		SecretDecryptor:           deps.encryptor,
+		RedisClient:              deps.redisClient,
+		CacheRegistry:            deps.cacheRegistry,
+		CacheBus:                 deps.cacheBus,
+		MaxDequeueBatchSize:      cfg.MaxDequeueBatchSize,
+		DefaultJobMaxConcurrency: cfg.DefaultJobMaxConcurrency,
+		MaxSnoozeCount:           cfg.MaxSnoozeCount,
+		JWTSigningKey:            cfg.JWTSigningKey,
+		ExternalAPIURL:           cfg.ExternalAPIURL,
+		DefaultRegion:            cfg.DefaultRegion,
+		Mode:                     cfg.Mode,
+		Version:                  version,
+		EventChannelSize:         cfg.WorkerEventChannelSize,
+		SecretDecryptor:          deps.encryptor,
 		DLQCapEnforcer: worker.NewDLQCapEnforcer(deps.queries, worker.DLQCapConfig{
 			MaxPerJob:     cfg.DLQMaxPerJob,
 			MaxPerProject: cfg.DLQMaxPerProject,
 			Policy:        worker.DLQOverflowPolicy(cfg.DLQOverflowPolicy),
 		}, slog.Default()),
 	}
+	applyUsageToExecutorConfig(&execCfg, deps)
 	applyWorkerPlaneToExecutorConfig(&execCfg, deps.workerPlane, cfg.JWTSigningKey)
 	return execCfg
-}
-
-func applyWorkerBillingConfig(execCfg *worker.ExecutorConfig, cfg *config.Config, billingEnforcer *billing.Enforcer, metrics *telemetry.Metrics) {
-	if cfg.BillingEnforcementEnabled && billingEnforcer != nil {
-		execCfg.BillingEnforcer = billingEnforcer
-		slog.Info("billing enforcement enabled for worker")
-	}
-
-	if cfg.StripeSecretKey == "" {
-		return
-	}
-
-	execCfg.StripeUsageReporter = billing.NewStripeUsageReporter(
-		cfg.StripeSecretKey,
-		slog.Default(),
-		billing.WithUsageReporterMetrics(metrics),
-	)
-	slog.Info("stripe usage reporting enabled")
 }
 
 func registerWorkerSubscribers(
@@ -1535,47 +1253,6 @@ func recordWorkerBacklogMetrics(
 			}
 		}
 	}
-}
-
-// anomalyMonitorStore composes the billing store with the notification-channel
-// methods on the main queries store so the scheduler's anomaly monitor can
-// resolve subscriber orgs (billing) and dispatch notifications (queries) via a
-// single dependency.
-type anomalyMonitorStore struct {
-	*billing.PgStore
-	queries *store.Queries
-}
-
-func (a *anomalyMonitorStore) ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error) {
-	return a.queries.ListEnabledNotificationChannels(ctx, projectID)
-}
-
-func (a *anomalyMonitorStore) ListEnabledNotificationChannelsByProjectIDs(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error) {
-	return a.queries.ListEnabledNotificationChannelsByProjectIDs(ctx, projectIDs)
-}
-
-func (a *anomalyMonitorStore) CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error {
-	return a.queries.CreateNotificationDelivery(ctx, d)
-}
-
-// slaCalculatorStore composes the billing store (active enterprise contract
-// listing) with the dedicated SLA credit store (read/insert) so the
-// scheduler's SLA calculator can satisfy a single dependency.
-type slaCalculatorStore struct {
-	*billing.PgStore
-	slaCreditStore *billing.PgSLACreditStore
-}
-
-func (s *slaCalculatorStore) InsertSLACredit(ctx context.Context, row billing.SLACreditRow) error {
-	return s.slaCreditStore.InsertSLACredit(ctx, row)
-}
-
-func (s *slaCalculatorStore) GetSLACredit(ctx context.Context, orgID string, periodStart, periodEnd time.Time) (*billing.SLACreditRow, error) {
-	return s.slaCreditStore.GetSLACredit(ctx, orgID, periodStart, periodEnd)
-}
-
-func (s *slaCalculatorStore) MarkSLACreditWebhookDispatched(ctx context.Context, orgID string, periodStart, periodEnd, dispatchedAt time.Time) (bool, error) {
-	return s.slaCreditStore.MarkSLACreditWebhookDispatched(ctx, orgID, periodStart, periodEnd, dispatchedAt)
 }
 
 func applyWorkerPlaneToExecutorConfig(execCfg *worker.ExecutorConfig, workerPlane *grpcserver.Server, jwtSigningKey string) {
@@ -1733,12 +1410,90 @@ func startDBWatchdog(g *pool.ContextPool, cfg *config.Config, dbPool *pgxpool.Po
 	})
 }
 
-// nilSafeBillingEnforcer prevents the classic Go nil-interface trap where a
-// typed nil (*billing.Enforcer)(nil) assigned to an interface makes the
-// interface value non-nil, causing nil-pointer dereferences on method calls.
-func nilSafeBillingEnforcer(e *billing.Enforcer) api.BillingEnforcer {
-	if e == nil {
+// anomalyMonitorStore composes the Insights store with the notification-channel
+// methods on the main queries store, so the scheduler's anomaly monitor
+// resolves orgs and cost data (insights) and dispatches notifications (queries)
+// through a single dependency.
+type anomalyMonitorStore struct {
+	*insights.PgStore
+	queries *store.Queries
+}
+
+func (a *anomalyMonitorStore) ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error) {
+	return a.queries.ListEnabledNotificationChannels(ctx, projectID)
+}
+
+func (a *anomalyMonitorStore) ListEnabledNotificationChannelsByProjectIDs(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error) {
+	return a.queries.ListEnabledNotificationChannelsByProjectIDs(ctx, projectIDs)
+}
+
+func (a *anomalyMonitorStore) CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error {
+	return a.queries.CreateNotificationDelivery(ctx, d)
+}
+
+// appendAnomalySchedulerOptions registers the cost anomaly monitor owned by
+// Insights. It runs in every deployment: the monitor only reads cost data.
+func appendAnomalySchedulerOptions(opts []scheduler.SchedulerOption, deps workerRuntimeDeps) []scheduler.SchedulerOption {
+	anomalyMonitor := scheduler.NewAnomalyMonitor(
+		&anomalyMonitorStore{PgStore: insights.NewPgStore(deps.dbPool), queries: deps.queries},
+		15*time.Minute,
+	).WithAdvisoryLocker(deps.queries)
+	opts = append(opts, scheduler.WithAnomalyMonitor(anomalyMonitor))
+	slog.Info("anomaly monitor enabled")
+	return opts
+}
+
+// nilSafeCostService prevents the typed-nil interface trap for the optional
+// cost service seam.
+func nilSafeCostService(c *usage.CostService) api.CostService {
+	if c == nil {
 		return nil
 	}
-	return e
+	return c
+}
+
+// nilSafeAnomalyService prevents the typed-nil interface trap for the optional
+// anomaly service seam.
+func nilSafeAnomalyService(a *insights.Service) api.AnomalyService {
+	if a == nil {
+		return nil
+	}
+	return a
+}
+
+// budgetAdmission adapts the project budget check to the executor's
+// RunAdmission seam. It holds nothing, so release is nil.
+type budgetAdmission struct {
+	checker *usage.BudgetChecker
+}
+
+func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, _ *domain.JobRun) (func(), error) {
+	if job == nil {
+		return nil, nil
+	}
+	return nil, b.checker.CheckProjectBudgetLimit(ctx, job.ProjectID)
+}
+
+// applyUsageToExecutorConfig wires run cost recording and project budget
+// admission into the executor.
+func applyUsageToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRuntimeDeps) {
+	if deps.dbPool == nil {
+		return
+	}
+	costStore := usage.NewCostPGStore(deps.dbPool)
+	var rdb redis.Cmdable
+	if deps.redisClient != nil {
+		rdb = deps.redisClient
+	}
+	execCfg.RunCostRecorder = usage.NewRunCostRecorder(costStore, rdb, slog.Default())
+	thresholds := usage.NewThresholdNotifier(rdb, func(_ context.Context, ev usage.ThresholdEvent) {
+		slog.Info("usage threshold reached",
+			"project_id", ev.ProjectID,
+			"metric", ev.Metric,
+			"percent", ev.Percent,
+		)
+	}, slog.Default())
+	execCfg.RunAdmission = budgetAdmission{
+		checker: usage.NewBudgetChecker(costStore, slog.Default()).WithThresholds(thresholds),
+	}
 }

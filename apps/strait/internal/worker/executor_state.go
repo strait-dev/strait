@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
@@ -69,14 +68,9 @@ type Executor struct {
 	defaultRegion                string
 	mode                         string
 	version                      string
-	edition                      domain.Edition
-	sentryEnvironment            string
-	billingEnforcement           bool
-	stripeWebhookSecret          string
-	billingEnforcer              *billing.Enforcer
-	stripeUsageReporter          *billing.StripeUsageReporter
-	stripeUsageWG                conc.WaitGroup // tracks in-flight Stripe usage event goroutines
-	runCostRecorder              *billing.RunCostRecorder
+	runAdmission                 RunAdmission
+	runCostRecorder              RunCostRecorder
+	costRecordWG                 conc.WaitGroup // tracks in-flight run cost records
 	dlqCapEnforcer               *DLQCapEnforcer
 	secretDecryptor              SecretDecryptor
 	stop                         chan struct{}

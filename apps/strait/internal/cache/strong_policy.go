@@ -71,22 +71,6 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		TestMarker:       "TestStrongQuotaCache",
 	},
 	{
-		Namespace:     "billing_org_limits",
-		CacheKey:      "org_id",
-		VersionSource: "organization_subscriptions.cache_version",
-		MutationPaths: []string{
-			"subscription create/update/delete",
-			"plan/status/payment/add-on changes",
-			"spending limit changes",
-		},
-		WriteThroughPath: "Enforcer.InvalidateOrgCacheWithVersion",
-		BusPath:          "cachebus invalidate namespace billing_org_limits",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(organization_subscriptions)",
-		CDCTables:        []string{"organization_subscriptions"},
-		FailureMode:      "fail-open to DB except billing fail-closed limit paths already marked fail-closed",
-		TestMarker:       "TestStrongOrgLimitCache",
-	},
-	{
 		Namespace:     "worker_job",
 		CacheKey:      "job_id",
 		VersionSource: "jobs.cache_version",

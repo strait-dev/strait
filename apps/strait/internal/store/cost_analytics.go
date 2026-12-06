@@ -225,7 +225,7 @@ func (q *Queries) getCostTrendsMaterialized(ctx context.Context, projectID strin
 	return points, rows.Err()
 }
 
-// GetTopCosts returns top-cost entities. Launch billing does not expose
+// GetTopCosts returns top-cost entities. The cost events do not carry
 // per-job cost attribution, so this returns an empty list until that is wired.
 func (q *Queries) GetTopCosts(ctx context.Context, projectID string, from, to time.Time, limit int) ([]TopCostItem, error) {
 	_, span := otel.Tracer("strait").Start(ctx, "store.GetTopCosts")

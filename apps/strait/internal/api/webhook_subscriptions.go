@@ -24,17 +24,6 @@ var validWebhookEventTypes = map[string]bool{
 	domain.WebhookEventWorkflowCompleted: true,
 	domain.WebhookEventWorkflowFailed:    true,
 	domain.WebhookEventSLOBudgetWarning:  true,
-
-	domain.WebhookEventBillingCapWarning:            true,
-	domain.WebhookEventBillingCapReached:            true,
-	domain.WebhookEventBillingCapDisabled:           true,
-	domain.WebhookEventBillingOverageDisabled:       true,
-	domain.WebhookEventBillingSuspended:             true,
-	domain.WebhookEventBillingDelinquent:            true,
-	domain.WebhookEventBillingPaymentSucceeded:      true,
-	domain.WebhookEventScheduleSuspended:            true,
-	domain.WebhookEventWorkflowRegistrationRejected: true,
-	domain.WebhookEventSLACreditIssued:              true,
 }
 
 type CreateWebhookSubscriptionRequest struct {
@@ -60,14 +49,6 @@ type CreateWebhookSubscriptionOutput struct {
 	Body *CreateWebhookSubscriptionResponse
 }
 
-type webhookSubscriptionLimitCreator interface {
-	CreateWebhookSubscriptionWithOrgLimit(ctx context.Context, sub *domain.WebhookSubscription, orgID string, maxEndpoints int) error
-}
-
-type webhookSubscriptionLimitsCreator interface {
-	CreateWebhookSubscriptionWithLimits(ctx context.Context, sub *domain.WebhookSubscription, orgID string, maxEndpoints, maxProjectSubscriptions int) error
-}
-
 func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *CreateWebhookSubscriptionInput) (*CreateWebhookSubscriptionOutput, error) {
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
@@ -80,17 +61,10 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 		return nil, err
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, req.ProjectID, "create_webhook_subscription.project_match", "handleCreateWebhookSubscription", "project", req.ProjectID)
-	orgID, maxEndpoints, _, err := s.resolveWebhookEndpointCreateLimit(ctx, req.ProjectID)
-	if err != nil {
-		return nil, err
-	}
 	for _, et := range req.EventTypes {
 		if !validWebhookEventTypes[et] {
 			return nil, huma.Error400BadRequest(fmt.Sprintf("invalid event type: %q", et))
 		}
-	}
-	if err := s.checkWebhookEventTypes(ctx, req.ProjectID, req.EventTypes); err != nil {
-		return nil, err
 	}
 	requireTLS := s.config != nil && s.config.WebhookRequireTLS
 	if err := validateURLWithTLS(req.WebhookURL, requireTLS); err != nil {
@@ -125,7 +99,7 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 		Secret:     storedSecret,
 		Active:     active,
 	}
-	if err := s.createWebhookSubscriptionWithLimit(ctx, sub, req.ProjectID, orgID, maxEndpoints); err != nil {
+	if err := s.createWebhookSubscription(ctx, sub); err != nil {
 		return nil, err
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionCreated, "webhook_subscription", sub.ID, map[string]any{
@@ -139,78 +113,8 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 	}}, nil
 }
 
-func (s *Server) createWebhookSubscriptionWithLimit(ctx context.Context, sub *domain.WebhookSubscription, projectID, orgID string, maxEndpoints int) error {
-	maxProjectSubscriptions, err := s.resolveWebhookProjectCreateLimit(ctx, projectID)
-	if err != nil {
-		return err
-	}
-	if orgID == "" || maxEndpoints < 0 {
-		if maxProjectSubscriptions >= 0 {
-			if limitedStore, ok := s.store.(webhookSubscriptionLimitsCreator); ok {
-				if err := limitedStore.CreateWebhookSubscriptionWithLimits(ctx, sub, "", -1, maxProjectSubscriptions); err != nil {
-					if errors.Is(err, store.ErrWebhookProjectLimitExceeded) {
-						return huma.Error400BadRequest("webhook subscription limit exceeded")
-					}
-					if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
-						return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
-					}
-					return huma.Error500InternalServerError("failed to create webhook subscription")
-				}
-				return nil
-			}
-		}
-		if err := s.checkWebhookProjectLimit(ctx, projectID, maxProjectSubscriptions); err != nil {
-			return err
-		}
-		if err := s.store.CreateWebhookSubscription(ctx, sub); err != nil {
-			if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
-				return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
-			}
-			return huma.Error500InternalServerError("failed to create webhook subscription")
-		}
-		return nil
-	}
-
-	if limitedStore, ok := s.store.(webhookSubscriptionLimitsCreator); ok {
-		if err := limitedStore.CreateWebhookSubscriptionWithLimits(ctx, sub, orgID, maxEndpoints, maxProjectSubscriptions); err != nil {
-			if errors.Is(err, store.ErrWebhookEndpointLimitExceeded) {
-				return huma.Error400BadRequest("webhook endpoint limit exceeded")
-			}
-			if errors.Is(err, store.ErrWebhookProjectLimitExceeded) {
-				return huma.Error400BadRequest("webhook subscription limit exceeded")
-			}
-			if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
-				return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
-			}
-			return huma.Error500InternalServerError("failed to create webhook subscription")
-		}
-		return nil
-	}
-
-	limitedStore, ok := s.store.(webhookSubscriptionLimitCreator)
-	if !ok {
-		if err := s.checkWebhookProjectLimit(ctx, projectID, maxProjectSubscriptions); err != nil {
-			return err
-		}
-		if err := s.checkWebhookEndpointLimit(ctx, projectID); err != nil {
-			return err
-		}
-		if err := s.store.CreateWebhookSubscription(ctx, sub); err != nil {
-			if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
-				return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
-			}
-			return huma.Error500InternalServerError("failed to create webhook subscription")
-		}
-		return nil
-	}
-
-	if err := s.checkWebhookProjectLimit(ctx, projectID, maxProjectSubscriptions); err != nil {
-		return err
-	}
-	if err := limitedStore.CreateWebhookSubscriptionWithOrgLimit(ctx, sub, orgID, maxEndpoints); err != nil {
-		if errors.Is(err, store.ErrWebhookEndpointLimitExceeded) {
-			return huma.Error400BadRequest("webhook endpoint limit exceeded")
-		}
+func (s *Server) createWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error {
+	if err := s.store.CreateWebhookSubscription(ctx, sub); err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
 			return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
 		}

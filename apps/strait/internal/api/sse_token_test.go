@@ -353,10 +353,9 @@ func TestSSETokenAuth_ShortLivedJWT_BypassesAPIKeyAuth(t *testing.T) {
 			InternalSecret: "test-secret-value",
 			JWTSigningKey:  testJWTSigningKey,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -394,10 +393,9 @@ func TestSSETokenAuth_ProjectActivityStreamBypassesAPIKeyAuth(t *testing.T) {
 			InternalSecret: "test-secret-value",
 			JWTSigningKey:  testJWTSigningKey,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  nil,
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: nil,
 	})
 	t.Cleanup(srv.Close)
 

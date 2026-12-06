@@ -696,7 +696,6 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 					requests := 50
 					window := 60
 					region := "iad"
-					plan := "pro"
 					memoryPerKey := 1024
 					memoryPerJob := 4096
 					lifetimeDays := 90
@@ -710,11 +709,10 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 					*(dest[7].(**int)) = &requests
 					*(dest[8].(**int)) = &window
 					*(dest[9].(**string)) = &region
-					*(dest[10].(**string)) = &plan
-					*(dest[11].(**int)) = &memoryPerKey
-					*(dest[12].(**int)) = &memoryPerJob
-					*(dest[13].(**int)) = &lifetimeDays
-					*(dest[14].(*int64)) = 7
+					*(dest[10].(**int)) = &memoryPerKey
+					*(dest[11].(**int)) = &memoryPerJob
+					*(dest[12].(**int)) = &lifetimeDays
+					*(dest[13].(*int64)) = 7
 					return nil
 				}}
 			},

@@ -4,15 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -462,208 +459,9 @@ func TestCronScheduler_TriggerWorkflow_WithTimezone_Ext(t *testing.T) {
 // Usage Flusher extended tests.
 // Section separator.
 
-func TestUsageFlusher_WithAdvisoryLock_NotAcquired(t *testing.T) {
-	t.Parallel()
-
-	var listCalled atomic.Bool
-	s := &mockUsageFlusherStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			listCalled.Store(true)
-			return nil, nil
-		},
-	}
-
-	locker := &mockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return false, nil
-		},
-	}
-
-	uf := NewUsageFlusher(s, time.Minute).WithAdvisoryLocker(locker)
-	uf.flush(context.Background())
-	require.False(t, listCalled.
-		Load())
-}
-
-func TestUsageFlusher_WithAdvisoryLock_AcquireError(t *testing.T) {
-	t.Parallel()
-
-	var listCalled atomic.Bool
-	s := &mockUsageFlusherStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			listCalled.Store(true)
-			return nil, nil
-		},
-	}
-
-	locker := &mockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return false, errors.New("lock error")
-		},
-	}
-
-	uf := NewUsageFlusher(s, time.Minute).WithAdvisoryLocker(locker)
-	uf.flush(context.Background())
-	require.False(t, listCalled.
-		Load())
-}
-
-func TestUsageFlusher_ListOrgsError_Ext(t *testing.T) {
-	t.Parallel()
-
-	var upsertCalled atomic.Bool
-	s := &mockUsageFlusherStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			return nil, errors.New("db error")
-		},
-		replaceUsageRecordFn: func(_ context.Context, _ *billing.UsageRecord) error {
-			upsertCalled.Store(true)
-			return nil
-		},
-	}
-
-	uf := NewUsageFlusher(s, time.Minute)
-	uf.flush(context.Background())
-	require.False(t, upsertCalled.
-		Load(),
-	)
-}
-
-func TestUsageFlusher_UpsertError_ContinuesOtherRecords_Ext(t *testing.T) {
-	t.Parallel()
-
-	now := time.Now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-
-	var mu sync.Mutex
-	var upsertCalls int
-
-	s := &mockUsageFlusherStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			return []string{"org-1"}, nil
-		},
-		getOrgDailyUsageFn: func(_ context.Context, _ string, _ time.Time) ([]billing.UsageRecord, error) {
-			return []billing.UsageRecord{
-				{OrgID: "org-1", ProjectID: "proj-fail", PeriodDate: today, RunsCount: 1},
-				{OrgID: "org-1", ProjectID: "proj-ok", PeriodDate: today, RunsCount: 2},
-			}, nil
-		},
-		replaceUsageRecordFn: func(_ context.Context, rec *billing.UsageRecord) error {
-			mu.Lock()
-			upsertCalls++
-			mu.Unlock()
-			if rec.ProjectID == "proj-fail" {
-				return errors.New("upsert failed")
-			}
-			return nil
-		},
-	}
-
-	uf := NewUsageFlusher(s, time.Minute)
-	uf.flush(context.Background())
-
-	mu.Lock()
-	defer mu.Unlock()
-	wantCalls := usageFlusherReconcileLookbackDays * 2
-	require.Equal(t, wantCalls,
-		upsertCalls,
-	)
-}
-
-func TestUsageFlusher_DefaultInterval(t *testing.T) {
-	t.Parallel()
-
-	uf := NewUsageFlusher(&mockUsageFlusherStore{}, 0)
-	require.Equal(t, 60*
-		time.Second, uf.
-		interval,
-	)
-}
-
-func TestUsageFlusher_Run_StopsOnContextCancel(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	t.Parallel()
-
-	uf := NewUsageFlusher(&mockUsageFlusherStore{}, 10*time.Millisecond)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	concWG.Go(func() {
-		uf.Run(ctx)
-		close(done)
-	})
-
-	cancel()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "Run did not stop on context cancel")
-	}
-}
-
 // Section separator.
 // Usage Report Emailer extended tests.
 // Section separator.
-
-func TestUsageReportEmailer_Run_StopsOnContextCancel(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	t.Parallel()
-
-	emailer := NewUsageReportEmailer(nil, nil, "", 10*time.Millisecond)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	concWG.Go(func() {
-		emailer.Run(ctx)
-		close(done)
-	})
-
-	cancel()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "Run did not stop on context cancel")
-	}
-}
-
-func TestUsageReportEmailer_DefaultFromEmail(t *testing.T) {
-	t.Parallel()
-
-	emailer := NewUsageReportEmailer(nil, nil, "", time.Hour)
-	require.Equal(t, "billing@strait.dev",
-
-		emailer.
-			fromEmail,
-	)
-}
-
-func TestUsageReportEmailer_DefaultInterval(t *testing.T) {
-	t.Parallel()
-
-	emailer := NewUsageReportEmailer(nil, nil, "", 0)
-	require.Equal(t, time.
-		Hour, emailer.
-		interval)
-}
-
-func TestUsageReportEmailer_SameDayDedup(t *testing.T) {
-	t.Parallel()
-
-	emailer := NewUsageReportEmailer(nil, nil, "", time.Hour)
-	// Simulate that checkAndSend was already called today.
-	emailer.lastRunDate = time.Now().UTC().Format("2006-01-02")
-
-	// The dedup is inside checkAndSend: if lastRunDate == today, it returns early.
-	// If store was nil it would panic if it tried to call store methods,
-	// so the fact that it doesn't panic proves dedup works.
-	emailer.checkAndSend(context.Background())
-	// It should return before calling store methods. If store was nil it would panic
-	// if it tried to call store methods, so the fact that it doesn't panic proves dedup works.
-}
 
 // Section separator.
 // Helper mock types.

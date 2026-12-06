@@ -508,11 +508,9 @@ func TestProjectEndpoints_InternalSecret(t *testing.T) {
 
 func TestGetProject_InternalSecret_CrossOrgForbidden(t *testing.T) {
 	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{
-			"proj-A": "org-A",
-			"proj-B": "org-B",
-		},
+	orgs := map[string]string{
+		"proj-A": "org-A",
+		"proj-B": "org-B",
 	}
 	ms := &APIStoreMock{
 		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
@@ -520,8 +518,7 @@ func TestGetProject_InternalSecret_CrossOrgForbidden(t *testing.T) {
 		},
 	}
 	srv := newUsageTestServerFull(t, usageTestServerOpts{
-		enforcer: enforcer,
-		store:    ms,
+		store: withProjectOrgs(ms, orgs),
 	})
 	req := internalSecretRequestWithProject(http.MethodGet, "/v1/projects/proj-B", "", "proj-A")
 	w := httptest.NewRecorder()
@@ -534,11 +531,9 @@ func TestGetProject_InternalSecret_CrossOrgForbidden(t *testing.T) {
 func TestGetProject_InternalSecret_SameOrgAllowed(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Truncate(time.Second)
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{
-			"proj-A":  "org-A",
-			"proj-A2": "org-A",
-		},
+	orgs := map[string]string{
+		"proj-A":  "org-A",
+		"proj-A2": "org-A",
 	}
 	ms := &APIStoreMock{
 		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
@@ -546,8 +541,7 @@ func TestGetProject_InternalSecret_SameOrgAllowed(t *testing.T) {
 		},
 	}
 	srv := newUsageTestServerFull(t, usageTestServerOpts{
-		enforcer: enforcer,
-		store:    ms,
+		store: withProjectOrgs(ms, orgs),
 	})
 	req := internalSecretRequestWithProject(http.MethodGet, "/v1/projects/proj-A2", "", "proj-A")
 	w := httptest.NewRecorder()
@@ -559,11 +553,9 @@ func TestGetProject_InternalSecret_SameOrgAllowed(t *testing.T) {
 
 func TestDeleteProject_InternalSecret_CrossOrgForbidden(t *testing.T) {
 	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{
-			"proj-A": "org-A",
-			"proj-B": "org-B",
-		},
+	orgs := map[string]string{
+		"proj-A": "org-A",
+		"proj-B": "org-B",
 	}
 	ms := &APIStoreMock{
 		DeleteProjectFunc: func(_ context.Context, _ string) error {
@@ -574,8 +566,7 @@ func TestDeleteProject_InternalSecret_CrossOrgForbidden(t *testing.T) {
 		},
 	}
 	srv := newUsageTestServerFull(t, usageTestServerOpts{
-		enforcer: enforcer,
-		store:    ms,
+		store: withProjectOrgs(ms, orgs),
 	})
 	req := internalSecretRequestWithProject(http.MethodDelete, "/v1/projects/proj-B", "", "proj-A")
 	w := httptest.NewRecorder()
@@ -587,11 +578,9 @@ func TestDeleteProject_InternalSecret_CrossOrgForbidden(t *testing.T) {
 
 func TestDeleteProject_InternalSecret_SameOrgAllowed(t *testing.T) {
 	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{
-			"proj-A":  "org-A",
-			"proj-A2": "org-A",
-		},
+	orgs := map[string]string{
+		"proj-A":  "org-A",
+		"proj-A2": "org-A",
 	}
 	ms := &APIStoreMock{
 		DeleteProjectFunc: func(_ context.Context, _ string) error {
@@ -599,8 +588,7 @@ func TestDeleteProject_InternalSecret_SameOrgAllowed(t *testing.T) {
 		},
 	}
 	srv := newUsageTestServerFull(t, usageTestServerOpts{
-		enforcer: enforcer,
-		store:    ms,
+		store: withProjectOrgs(ms, orgs),
 	})
 	req := internalSecretRequestWithProject(http.MethodDelete, "/v1/projects/proj-A2", "", "proj-A")
 	w := httptest.NewRecorder()

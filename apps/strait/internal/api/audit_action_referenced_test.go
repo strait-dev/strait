@@ -30,8 +30,6 @@ var auditActionReferenceAllowlist = map[string]string{
 
 	// The following actions are defined for future use in billing/scheduler
 	// hooks and are not yet wired to call sites.
-	"AuditActionSubscriptionChanged":   "planned for billing subscription-changed hook (not yet wired)",
-	"AuditActionUsageThresholdReached": "emitted from internal/billing/threshold_warning.go via billing event channel (not directly from internal/api/)",
 }
 
 // TestEveryAuditActionConstHasCallSite walks the full set of files that are

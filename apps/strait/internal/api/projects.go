@@ -9,7 +9,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -49,7 +48,7 @@ func (s *Server) handleCreateProject(ctx context.Context, input *CreateProjectIn
 		Name:  req.Name,
 	}
 
-	if err := s.createProjectWithBillingGuard(ctx, project); err != nil {
+	if err := s.createProjectWithLimit(ctx, project); err != nil {
 		return nil, err
 	}
 
@@ -61,12 +60,12 @@ func (s *Server) handleCreateProject(ctx context.Context, input *CreateProjectIn
 	return &CreateProjectOutput{Body: project}, nil
 }
 
-func (s *Server) createProjectWithBillingGuard(ctx context.Context, project *domain.Project) error {
-	if s.txPool != nil && s.billingEnforcer != nil {
-		return s.createProjectWithBillingGuardInTx(ctx, project)
+func (s *Server) createProjectWithLimit(ctx context.Context, project *domain.Project) error {
+	if s.txPool != nil && s.projectLimit != nil {
+		return s.createProjectWithLimitInTx(ctx, project)
 	}
-	if s.billingEnforcer != nil {
-		if err := s.checkProjectBillingAdmission(ctx, project.OrgID); err != nil {
+	if s.projectLimit != nil {
+		if err := s.checkProjectCreateLimit(ctx, project.OrgID); err != nil {
 			return err
 		}
 	}
@@ -77,12 +76,15 @@ func (s *Server) createProjectWithBillingGuard(ctx context.Context, project *dom
 	return nil
 }
 
-func (s *Server) createProjectWithBillingGuardInTx(ctx context.Context, project *domain.Project) error {
+// createProjectWithLimitInTx runs the limit check and the insert under one
+// per-organization advisory lock so two concurrent creates cannot both pass a
+// check made at limit minus one.
+func (s *Server) createProjectWithLimitInTx(ctx context.Context, project *domain.Project) error {
 	err := store.WithTx(ctx, s.txPool, func(q *store.Queries) error {
 		if err := q.AdvisoryXactLock(ctx, orgAdvisoryLockID(project.OrgID)); err != nil {
 			return fmt.Errorf("advisory lock: %w", err)
 		}
-		if err := s.checkProjectBillingAdmission(ctx, project.OrgID); err != nil {
+		if err := s.checkProjectCreateLimit(ctx, project.OrgID); err != nil {
 			return err
 		}
 		if err := q.CreateProject(ctx, project); err != nil {
@@ -99,17 +101,9 @@ func (s *Server) createProjectWithBillingGuardInTx(ctx context.Context, project 
 	return nil
 }
 
-func (s *Server) checkProjectBillingAdmission(ctx context.Context, orgID string) error {
-	if err := s.billingEnforcer.CheckProjectLimit(ctx, orgID); err != nil {
-		var le *billing.LimitError
-		if errors.As(err, &le) {
-			return le
-		}
-		slog.Error("failed to check project limit", "error", err)
-		return huma.Error500InternalServerError("failed to check project limit")
-	}
-	if err := s.billingEnforcer.EnsureOrgSubscription(ctx, orgID); err != nil {
-		slog.Warn("failed to ensure org subscription", "org_id", orgID, "error", err)
+func (s *Server) checkProjectCreateLimit(ctx context.Context, orgID string) error {
+	if err := s.projectLimit.CheckProjectCreate(ctx, orgID); err != nil {
+		return limitSeamError("project_create", err)
 	}
 	return nil
 }
@@ -121,9 +115,9 @@ func (s *Server) seedProjectSystemRoles(ctx context.Context, projectID string) {
 }
 
 func projectCreateAPIError(err error) error {
-	var le *billing.LimitError
-	if errors.As(err, &le) {
-		return le
+	var statusErr huma.StatusError
+	if errors.As(err, &statusErr) {
+		return err
 	}
 	if errors.Is(err, store.ErrProjectOrgMismatch) {
 		return huma.Error409Conflict("project already exists in a different organization")
@@ -190,8 +184,8 @@ func (s *Server) handleGetProject(ctx context.Context, input *GetProjectInput) (
 	// Internal-secret callers: verify project belongs to caller's org context.
 	if scopesFromContext(ctx) == nil {
 		if err := s.validateProjectBelongsToCallerOrg(ctx, input.ProjectID); err != nil {
-			// Gracefully allow when no billing enforcer or no project context
-			// (backwards compat for callers without X-Project-Id).
+			// Callers without a project context (no X-Project-Id) are allowed
+			// for backwards compatibility.
 			if projectIDFromContext(ctx) != "" {
 				return nil, huma.Error403Forbidden("access denied")
 			}
@@ -255,4 +249,33 @@ func orgAdvisoryLockID(orgID string) int64 {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(orgID))
 	return int64(h.Sum64()) //nolint:gosec // advisory lock IDs can wrap
+}
+
+// validateProjectBelongsToCallerOrg checks that the caller's project and the
+// target project belong to the same organization. It fails closed: a missing
+// project context, an unknown project, or a project without an organization
+// all return an error.
+func (s *Server) validateProjectBelongsToCallerOrg(ctx context.Context, targetProjectID string) error {
+	callerProjectID := projectIDFromContext(ctx)
+	if callerProjectID == "" {
+		return errors.New("no project context")
+	}
+	caller, err := s.store.GetProject(ctx, callerProjectID)
+	if err != nil {
+		return fmt.Errorf("resolve caller org: %w", err)
+	}
+	if caller == nil || caller.OrgID == "" {
+		return errors.New("caller project has no associated organization")
+	}
+	target, err := s.store.GetProject(ctx, targetProjectID)
+	if err != nil {
+		return fmt.Errorf("resolve target org: %w", err)
+	}
+	if target == nil || target.OrgID == "" {
+		return errors.New("target project has no associated organization")
+	}
+	if caller.OrgID != target.OrgID {
+		return errors.New("project does not belong to caller's organization")
+	}
+	return nil
 }

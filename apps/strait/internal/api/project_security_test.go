@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/config"
 	"strait/internal/domain"
+
+	"github.com/danielgtaylor/huma/v2"
 )
 
 // TestProject_ConcurrentCreationSameOrg verifies that concurrent project
@@ -61,42 +65,63 @@ func TestProject_ConcurrentCreationSameOrg(t *testing.T) {
 	// Without txPool, all creates should succeed since there is no lock contention.
 }
 
-// TestProject_OrgLimitEnforcement verifies that the billing enforcer's
-// project limit check is invoked during project creation.
+// recordingProjectLimit records the orgs it is asked about and rejects with err.
+type recordingProjectLimit struct {
+	orgs []string
+	err  error
+}
+
+func (r *recordingProjectLimit) CheckProjectCreate(_ context.Context, orgID string) error {
+	r.orgs = append(r.orgs, orgID)
+	return r.err
+}
+
+// TestProject_OrgLimitEnforcement verifies that the project create limit seam
+// is consulted with the target org and that its rejection blocks the insert.
 func TestProject_OrgLimitEnforcement(t *testing.T) {
 	t.Parallel()
 
-	// limitChecked tracks whether the billing enforcer was invoked.
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{"proj-existing": "org-limited"},
-	}
+	createCalls := 0
 	ms := &APIStoreMock{
 		CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+			createCalls++
 			p.CreatedAt = time.Now()
 			p.UpdatedAt = time.Now()
 			return nil
 		},
-		ListProjectsByOrgFunc: func(_ context.Context, _ string) ([]domain.Project, error) {
-			return nil, nil
-		},
 	}
-
-	// The mockBillingEnforcer.CheckProjectLimit always returns nil, so the
-	// create will succeed. We wrap the store to detect whether the limit
-	// path is exercised at all by verifying the create is called.
-	srv := newUsageTestServerFull(t, usageTestServerOpts{
-		enforcer: enforcer,
-		store:    ms,
+	limit := &recordingProjectLimit{}
+	srv := NewServer(ServerDeps{
+		Config: &config.Config{
+			InternalSecret:      "test-secret-value",
+			MaxBulkTriggerItems: 500,
+			JWTSigningKey:       testJWTSigningKey,
+		},
+		Store:        ms,
+		Queue:        &mockQueue{},
+		ProjectLimit: limit,
 	})
+	t.Cleanup(srv.Close)
 
 	body := `{"id":"proj-new","org_id":"org-limited","name":"Second Project"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
-	require.Equal(t, http.StatusCreated,
+	require.Equal(t, http.StatusCreated, w.Code)
+	require.Equal(t, []string{"org-limited"}, limit.orgs)
+	require.Equal(t, 1, createCalls)
 
-		w.Code)
+	limit.err = huma.Error402PaymentRequired("project limit reached")
+	w = httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"id":"proj-next","org_id":"org-limited","name":"Third"}`))
+	require.Equal(t, http.StatusPaymentRequired, w.Code)
+	require.Equal(t, 1, createCalls, "a rejected create must not reach the store")
 
-	// With the default mock enforcer (no limit), creation should succeed.
+	limit.err = errors.New("limit store unavailable")
+	w = httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"id":"proj-last","org_id":"org-limited","name":"Fourth"}`))
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.NotContains(t, w.Body.String(), "limit store unavailable", "seam internals must not reach the client")
+	require.Equal(t, 1, createCalls)
 }
 
 // TestProject_NameInjection verifies that SQL and HTML injection in project

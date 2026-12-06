@@ -13,7 +13,6 @@ import (
 	"github.com/getsentry/sentry-go"
 	"github.com/sourcegraph/conc"
 
-	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/telemetry"
 
@@ -250,7 +249,6 @@ func sanitizeSchedulerCheckInPart(value string) string {
 
 func applySchedulerSentryScope(scope *sentry.Scope, meta sentrySchedulerMetadata, name string, panicValue any) {
 	telemetry.ApplySentryRuntimeScope(scope, telemetry.SentryRuntime{
-		Edition:   string(domain.BuildEdition()),
 		Subsystem: telemetry.SubsystemScheduler,
 		Mode:      meta.mode,
 		Region:    meta.region,

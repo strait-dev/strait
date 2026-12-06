@@ -67,108 +67,54 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleDeleteSecret)
 
-	// -- Billing --
-	RegisterTypedOp(api, OpMeta{
-		ID: "list-plans", Method: http.MethodGet, Path: "/v1/plans",
-		Summary: "List plans", Description: "Returns all available plan tiers with their launch limits, pricing, and roadmap metadata.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{401, 500},
-	}, s.handleGetPlans)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "get-current-usage", Method: http.MethodGet, Path: "/v1/usage/current",
-		Summary: "Get current usage", Description: "Returns the current billing period's usage metrics.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{401, 404, 500, 501},
-	}, s.handleGetCurrentUsage)
-
+	// -- Usage cost, budgets, and anomalies --
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-usage-history", Method: http.MethodGet, Path: "/v1/usage/history",
-		Summary: "Get usage history", Description: "Returns historical usage data across billing periods.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{401, 404, 500, 501},
+		Summary: "Get usage history", Description: "Returns the daily run cost for an organization over a date range.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetUsageHistory)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-usage-forecast", Method: http.MethodGet, Path: "/v1/usage/forecast",
-		Summary: "Get usage forecast", Description: "Returns projected usage for the current billing period.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{401, 404, 500, 501},
-	}, s.handleGetUsageForecast)
-
-	RegisterTypedOp(api, OpMeta{
 		ID: "get-project-costs", Method: http.MethodGet, Path: "/v1/usage/projects",
-		Summary: "Get project costs", Description: "Returns cost breakdown by project for the current billing period.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{401, 404, 500, 501},
+		Summary: "Get project costs", Description: "Returns the run cost of each project in an organization over a date range.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetProjectCosts)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-anomaly-alerts", Method: http.MethodGet, Path: "/v1/usage/anomalies",
-		Summary: "Get anomaly alerts", Description: "Returns usage anomaly alerts based on configured thresholds.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{401, 404, 500, 501},
+		Summary: "Get anomaly alerts", Description: "Returns cost spike alerts for an organization based on its configured thresholds.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetAnomalyAlerts)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "export-usage", Method: http.MethodGet, Path: "/v1/usage/export",
-		Summary: "Export usage data", Description: "Exports usage data as CSV or JSON for external analysis.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500, 501},
+		Summary: "Export usage data", Description: "Exports the daily run cost of an organization as CSV.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 413, 500, 501},
 	}, s.handleExportUsage)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-spending-limit", Method: http.MethodGet, Path: "/v1/spending-limit",
-		Summary: "Get spending limit", Description: "Returns the current spending limit configuration.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500, 501},
-	}, s.handleGetSpendingLimit)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "update-spending-limit", Method: http.MethodPut, Path: "/v1/spending-limit",
-		Summary: "Update spending limit", Description: "Sets or updates the spending limit for the current project.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500, 501},
-	}, s.handleUpdateSpendingLimit)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "get-downgrade-preview", Method: http.MethodGet, Path: "/v1/downgrade-preview",
-		Summary: "Get downgrade preview", Description: "Returns a preview of the impact of downgrading to a lower plan tier.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500, 501},
-	}, s.handleGetDowngradePreview)
-
-	RegisterTypedOp(api, OpMeta{
 		ID: "get-project-budget", Method: http.MethodGet, Path: "/v1/project-budget",
-		Summary: "Get project budget", Description: "Returns the budget configuration for the current project.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 501},
+		Summary: "Get project budget", Description: "Returns the monthly budget and current spend of a project.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetProjectBudget)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-project-budget", Method: http.MethodPut, Path: "/v1/project-budget",
-		Summary: "Update project budget", Description: "Sets or updates the budget for the current project.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 501},
+		Summary: "Update project budget", Description: "Sets the monthly budget and the action taken when it is reached for a project.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleUpdateProjectBudget)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-anomaly-config", Method: http.MethodGet, Path: "/v1/anomaly-config",
-		Summary: "Get anomaly detection config", Description: "Returns the anomaly detection configuration for the current project.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500, 501},
+		Summary: "Get anomaly detection config", Description: "Returns the cost spike thresholds of an organization.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetAnomalyConfig)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-anomaly-config", Method: http.MethodPut, Path: "/v1/anomaly-config",
-		Summary: "Update anomaly detection config", Description: "Sets or updates the anomaly detection thresholds for the current project.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500, 501},
+		Summary: "Update anomaly detection config", Description: "Sets the cost spike thresholds of an organization.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleUpdateAnomalyConfig)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "get-email-preferences", Method: http.MethodGet, Path: "/v1/usage/email-preferences",
-		Summary: "Get email preferences", Description: "Returns email notification preferences for the organization.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{401, 500},
-	}, s.handleGetEmailPreferences)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "update-email-preferences", Method: http.MethodPut, Path: "/v1/usage/email-preferences",
-		Summary: "Update email preferences", Description: "Updates email notification preferences for the organization.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{400, 401, 500, 501},
-	}, s.handleUpdateEmailPreferences)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "check-org-limit", Method: http.MethodGet, Path: "/v1/billing/check-org-limit",
-		Summary: "Check organization limit", Description: "Checks whether the organization has reached its plan limits.",
-		Tags: []string{"Billing"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
-	}, s.handleCheckOrgLimit)
 
 	// -- Projects --
 	RegisterTypedOp(api, OpMeta{
@@ -885,7 +831,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-cost-analytics", Method: http.MethodGet, Path: "/v1/analytics/costs",
-		Summary: "Get cost analytics", Description: "Returns cost analytics for the current billing period.",
+		Summary: "Get cost analytics", Description: "Returns cost analytics for the current month.",
 		Tags: []string{"Analytics"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetCostAnalytics)
 

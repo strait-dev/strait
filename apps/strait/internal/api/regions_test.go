@@ -32,14 +32,13 @@ func TestHandleGetProjectSettingsDoesNotExposeDefaultRegion(t *testing.T) {
 			return &store.ProjectQuota{
 				ProjectID:          projectID,
 				DefaultRegion:      "lhr",
-				PlanTier:           "starter",
 				MaxKeyLifetimeDays: 30,
 			}, nil
 		},
 	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	srv := newUsageTestServer(t, withProjectOrgs(ms, map[string]string{"proj-1": "org-1"}), nil)
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/projects/proj-1/settings/", ""))
+	srv.ServeHTTP(w, internalSecretRequestWithProject(http.MethodGet, "/v1/projects/proj-1/settings/", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -51,7 +50,9 @@ func TestHandleGetProjectSettingsDoesNotExposeDefaultRegion(t *testing.T) {
 
 			"project settings exposed launch-inactive default_region: %#v", body)
 	}
-	require.Equal(t, "starter", body["plan_tier"])
+	if _, ok := body["plan_tier"]; ok {
+		require.Failf(t, "test failure", "project settings exposed plan_tier: %#v", body)
+	}
 	require.InDelta(t, float64(30),
 		body["max_key_lifetime_days"], 1e-9)
 }

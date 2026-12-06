@@ -25,11 +25,10 @@ func newTestServerWithEncryption(t *testing.T, s APIStore, q *mockQueue) *Server
 	}
 	var p pubsub.Publisher
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   s,
-		Queue:   q,
-		PubSub:  p,
-		Edition: domain.EditionCommunity,
+		Config: cfg,
+		Store:  s,
+		Queue:  q,
+		PubSub: p,
 	})
 	t.Cleanup(srv.Close)
 	return srv
@@ -111,7 +110,6 @@ func TestHandleCreateSecret_LeavesEncryptionToStore(t *testing.T) {
 		Store:     ms,
 		Queue:     &mockQueue{},
 		Encryptor: apiEncryptor,
-		Edition:   domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 

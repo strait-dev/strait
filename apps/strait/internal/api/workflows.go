@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/workflow"
@@ -132,12 +131,6 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 	if err := s.validateWorkflowStepProjectReferences(ctx, req.ProjectID, req.Steps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	if err := s.checkWorkflowStepLimit(ctx, req.ProjectID, len(req.Steps)); err != nil {
-		return nil, err
-	}
-	if err := s.checkWorkflowStepFeatures(ctx, req.ProjectID, req.Steps); err != nil {
-		return nil, err
-	}
 	candidateSteps := workflowStepsFromRequests(req.Steps)
 	if err := s.validateWorkflowPolicy(ctx, req.ProjectID, candidateSteps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
@@ -181,9 +174,6 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 
 	var steps []domain.WorkflowStep
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := s.enforceCronScheduleLimitForStore(ctx, txStore, req.ProjectID, wf.Cron); err != nil {
-			return err
-		}
 		if err := txStore.CreateWorkflow(ctx, wf); err != nil {
 			return fmt.Errorf("create workflow: %w", err)
 		}
@@ -373,12 +363,6 @@ func (s *Server) prepareWorkflowStepUpdate(ctx context.Context, state *updateWor
 	if err := s.validateWorkflowStepProjectReferences(ctx, wf.ProjectID, *req.Steps); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
-	if err := s.checkWorkflowStepLimit(ctx, wf.ProjectID, len(*req.Steps)); err != nil {
-		return err
-	}
-	if err := s.checkWorkflowStepFeatures(ctx, wf.ProjectID, *req.Steps); err != nil {
-		return err
-	}
 
 	candidateSteps := workflowStepsFromRequests(*req.Steps)
 	if err := s.validateWorkflowPolicy(ctx, wf.ProjectID, candidateSteps); err != nil {
@@ -462,11 +446,6 @@ func (s *Server) applyWorkflowUpdate(ctx context.Context, state *updateWorkflowS
 func (s *Server) persistWorkflowUpdate(ctx context.Context, state *updateWorkflowState, req updateWorkflowRequest) error {
 	wf := state.workflow
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if state.previousCron == "" && wf.Cron != "" {
-			if err := s.enforceCronScheduleLimitForStore(ctx, txStore, wf.ProjectID, wf.Cron); err != nil {
-				return err
-			}
-		}
 		if err := txStore.UpdateWorkflow(ctx, wf); err != nil {
 			return fmt.Errorf("update workflow: %w", err)
 		}
@@ -1021,28 +1000,16 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 	}
 
 	// Enforce plan gates on the cloned workflow's step count and types.
-	if err := s.checkWorkflowStepLimit(ctx, projectID, len(sourceSteps)); err != nil {
-		return nil, err
-	}
 	for _, step := range sourceSteps {
 		switch step.StepType {
 		case domain.WorkflowStepTypeApproval:
-			if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureApprovalGates, "Approval gates"); err != nil {
-				return nil, err
-			}
 		case domain.WorkflowStepTypeSubWorkflow:
-			if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureSubWorkflows, "Sub-workflows"); err != nil {
-				return nil, err
-			}
 		default:
 		}
 	}
 
 	newSteps := make([]domain.WorkflowStep, 0, len(sourceSteps))
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := s.enforceCronScheduleLimitForStore(ctx, txStore, projectID, newWf.Cron); err != nil {
-			return err
-		}
 		if err := txStore.CreateWorkflow(ctx, newWf); err != nil {
 			return fmt.Errorf("create cloned workflow: %w", err)
 		}

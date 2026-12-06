@@ -62,9 +62,6 @@ groups:
       - record: strait:cdc_shared_dedupe_fallback_rate5m
         expr: sum(rate(strait_cdc_shared_dedupe_fallback_total[5m]))
 
-      - record: strait:billing_quota_block_rate5m
-        expr: sum(rate(strait_billing_quota_block_total[5m]))
-
       - record: strait:trigger_admission_direct_ratio5m
         expr: |
           sum(rate(strait_trigger_admission_guard_total{path="direct"}[5m]))

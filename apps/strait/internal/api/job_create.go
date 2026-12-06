@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -81,25 +80,6 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		return nil, err
 	}
 
-	if err := s.checkJobChainingAllowed(ctx, req.ProjectID, req.OnCompleteTriggerJob, req.OnCompleteTriggerWorkflow); err != nil {
-		return nil, err
-	}
-	if err := s.checkJobChainingAllowed(ctx, req.ProjectID, req.OnFailureTriggerJob, req.OnFailureTriggerWorkflow); err != nil {
-		return nil, err
-	}
-	if err := s.checkCronOverlapPolicy(ctx, req.ProjectID, req.CronOverlapPolicy); err != nil {
-		return nil, err
-	}
-	if err := s.checkCronMinInterval(ctx, req.ProjectID, req.Cron); err != nil {
-		return nil, err
-	}
-	if err := s.checkRunTTLLimit(ctx, req.ProjectID, req.RunTTLSecs); err != nil {
-		return nil, err
-	}
-	if err := s.checkPerJobConcurrencyLimit(ctx, req.ProjectID, req.MaxConcurrency, req.MaxConcurrencyPerKey); err != nil {
-		return nil, err
-	}
-
 	signingSecret, err := s.resolveCreateJobSigningSecret(req)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to encrypt endpoint signing secret")
@@ -159,7 +139,7 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		job.VersionPolicy = domain.VersionPolicy(req.VersionPolicy)
 	}
 
-	if err := s.createJobWithCronScheduleLimit(ctx, job); err != nil {
+	if err := s.store.CreateJob(ctx, job); err != nil {
 		if errors.Is(err, store.ErrJobSlugConflict) {
 			return nil, huma.Error409Conflict(err.Error())
 		}
@@ -184,29 +164,6 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 	})
 
 	return &CreateJobOutput{Body: job}, nil
-}
-
-func (s *Server) createJobWithCronScheduleLimit(ctx context.Context, job *domain.Job) error {
-	orgID, maxSchedules, displayName, err := s.resolveScheduleCreateLimit(ctx, job.ProjectID, job.Cron)
-	if err != nil {
-		return err
-	}
-
-	if creator, ok := s.store.(jobCronScheduleLimitCreator); ok {
-		err = creator.CreateJobWithCronScheduleLimit(ctx, job, orgID, maxSchedules)
-	} else {
-		if err := s.checkScheduleLimit(ctx, job.ProjectID, job.Cron); err != nil {
-			return err
-		}
-		err = s.store.CreateJob(ctx, job)
-	}
-	if errors.Is(err, store.ErrCronScheduleLimitExceeded) {
-		s.dispatchWorkflowRegistrationRejected(ctx, job.ProjectID, "schedule_limit", maxSchedules, maxSchedules)
-		return huma.Error400BadRequest(
-			fmt.Sprintf("Your %s plan allows %d scheduled jobs. Upgrade at /settings/billing", displayName, maxSchedules),
-		)
-	}
-	return err
 }
 
 func (s *Server) resolveCreateJobSigningSecret(req CreateJobRequest) (string, error) {
@@ -296,9 +253,6 @@ func (s *Server) resolveAndCheckExecMode(ctx context.Context, req *CreateJobRequ
 	case domain.ExecutionModeHTTP:
 		if err := validateEndpointNotEmpty(req.EndpointURL); err != nil {
 			return "", huma.Error400BadRequest(err.Error())
-		}
-		if err := s.checkHTTPModeAllowed(ctx, execMode, req.ProjectID); err != nil {
-			return "", err
 		}
 	case domain.ExecutionModeWorker:
 		// Worker mode: execution is handled by a connected worker process.

@@ -43,86 +43,19 @@ func (s *Scheduler) components() []schedulerComponent {
 		component("debounce_poller", s.debouncePoller.Run),
 		component("batch_flusher", s.batchFlusher.Run),
 		component("stats_aggregator", s.statsAggregator.Run),
-		component("budget_monitor", s.budgetMonitor.Run),
 		component("memory_cleanup", s.memoryCleanup.Run),
 	)
 
-	if s.usageFlusher != nil {
-		components = append(components, schedulerComponent{
-			name: "usage_flusher",
-			run:  s.usageFlusher.Run,
-		})
-	}
 	if s.sloEvaluator != nil {
 		components = append(components, schedulerComponent{
 			name: "slo_evaluator",
 			run:  s.runSLOEvaluator,
 		})
 	}
-	if s.concurrentReconciler != nil {
-		components = append(components, schedulerComponent{
-			name: "concurrent_reconciler",
-			run:  s.concurrentReconciler.Run,
-		})
-	}
-	if s.downgradeApplier != nil {
-		components = append(components, schedulerComponent{
-			name: "downgrade_applier",
-			run:  s.downgradeApplier.Run,
-		})
-	}
 	if s.anomalyMonitor != nil {
 		components = append(components, schedulerComponent{
 			name: "anomaly_monitor",
 			run:  s.anomalyMonitor.Run,
-		})
-	}
-	if s.dunner != nil {
-		components = append(components, schedulerComponent{
-			name: "dunner",
-			run:  s.dunner.Run,
-		})
-	}
-	if s.slaCalculator != nil {
-		components = append(components, schedulerComponent{
-			name: "sla_calculator",
-			run:  s.slaCalculator.Run,
-		})
-	}
-	if s.gracePeriodEnforcer != nil {
-		components = append(components, schedulerComponent{
-			name: "grace_period_enforcer",
-			run:  s.gracePeriodEnforcer.Run,
-		})
-	}
-	if s.quotaResumeEnforcer != nil {
-		components = append(components, schedulerComponent{
-			name: "quota_resume_enforcer",
-			run:  s.quotaResumeEnforcer.Run,
-		})
-	}
-	if s.staleSubscriptionChecker != nil {
-		components = append(components, schedulerComponent{
-			name: "stale_subscription_checker",
-			run:  s.staleSubscriptionChecker.Run,
-		})
-	}
-	if s.webhookMessageCleanup != nil {
-		components = append(components, schedulerComponent{
-			name: "webhook_message_cleanup",
-			run:  s.webhookMessageCleanup.Run,
-		})
-	}
-	if s.contractExpiryChecker != nil {
-		components = append(components, schedulerComponent{
-			name: "contract_expiry_checker",
-			run:  s.contractExpiryChecker.Run,
-		})
-	}
-	if s.usageReportEmailer != nil {
-		components = append(components, schedulerComponent{
-			name: "usage_report_emailer",
-			run:  s.usageReportEmailer.Run,
 		})
 	}
 	if s.priorityPromoter != nil {

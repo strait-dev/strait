@@ -29,10 +29,6 @@ func newRootCommand() *cobra.Command {
 	cmd.AddCommand(newVersionCommand())
 	cmd.AddCommand(newHealthCommand())
 	cmd.AddCommand(newBackfillHistoryCommand())
-	cmd.AddCommand(newBackfillEntitlementsCommand())
-	// Pentest seeding/cleanup commands are compiled in only under the `pentest`
-	// build tag, so production binaries do not ship them.
-	registerPentestCommands(cmd)
 
 	rawArgs := os.Args[1:]
 	cmd.SetArgs(normalizeLegacyArgs(rawArgs))
@@ -46,16 +42,13 @@ func normalizeLegacyArgs(args []string) []string {
 	}
 
 	subcommands := map[string]struct{}{
-		"serve":                 {},
-		"server":                {},
-		"migrate":               {},
-		"version":               {},
-		"health":                {},
-		"help":                  {},
-		"backfill-history":      {},
-		"backfill-entitlements": {},
-		"seed-pentest":          {},
-		"revoke-pentest":        {},
+		"serve":            {},
+		"server":           {},
+		"migrate":          {},
+		"version":          {},
+		"health":           {},
+		"help":             {},
+		"backfill-history": {},
 	}
 
 	first := args[0]

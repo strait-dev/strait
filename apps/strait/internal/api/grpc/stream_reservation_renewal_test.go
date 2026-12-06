@@ -18,11 +18,11 @@ type reservationRenewalRecorder struct {
 	failOnCall int64
 }
 
-func (r *reservationRenewalRecorder) ReserveWorkerConnection(context.Context, string, string, time.Duration) (func(), error) {
+func (r *reservationRenewalRecorder) ReserveConnection(context.Context, string, string, time.Duration) (func(), error) {
 	return func() {}, nil
 }
 
-func (r *reservationRenewalRecorder) RenewWorkerConnection(context.Context, string, string, time.Duration) error {
+func (r *reservationRenewalRecorder) RenewConnection(context.Context, string, string, time.Duration) error {
 	call := r.renewCalls.Add(1)
 	if r.failOnCall > 0 && call >= r.failOnCall {
 		return errors.New("redis renewal failed")
@@ -40,7 +40,7 @@ func TestWorkerConnectionReservationRenewal_RenewsWithoutHeartbeat(t *testing.T)
 	svc := &workerService{cfg: &config.Config{WorkerHeartbeatTimeout: 30 * time.Millisecond}}
 	streamErr := make(chan error, 4)
 	var wg conc.WaitGroup
-	svc.startWorkerConnectionReservationRenewal(ctx, &wg, streamErr, recorder, "org-1", "reservation-1", "worker-1")
+	svc.startWorkerConnectionReservationRenewal(ctx, &wg, streamErr, recorder, "proj-1", "reservation-1", "worker-1")
 
 	deadline := time.After(250 * time.Millisecond)
 	for {
@@ -68,7 +68,7 @@ func TestWorkerConnectionReservationRenewal_FailureClosesStream(t *testing.T) {
 	svc := &workerService{cfg: &config.Config{WorkerHeartbeatTimeout: 30 * time.Millisecond}}
 	streamErr := make(chan error, 4)
 	var wg conc.WaitGroup
-	svc.startWorkerConnectionReservationRenewal(ctx, &wg, streamErr, recorder, "org-1", "reservation-1", "worker-1")
+	svc.startWorkerConnectionReservationRenewal(ctx, &wg, streamErr, recorder, "proj-1", "reservation-1", "worker-1")
 
 	select {
 	case err := <-streamErr:

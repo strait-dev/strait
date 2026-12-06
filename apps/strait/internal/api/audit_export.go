@@ -18,7 +18,6 @@ import (
 	"time"
 	"unicode"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -79,10 +78,6 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 	}
 	if environmentIDFromContext(ctx) != "" {
 		return nil, huma.Error403Forbidden("audit export requires a project-wide key")
-	}
-
-	if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureAuditLogs, "Audit logs"); err != nil {
-		return nil, err
 	}
 
 	// Rate limit: 10 exports per project per hour. Protects against a

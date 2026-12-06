@@ -38,26 +38,25 @@ type Server struct {
 	authLimiter     grpcAuthLimiter
 	apiKeyResolver  apiKeyResolver
 	secretDecryptor SecretDecryptor
-	billingEnforcer planLimitEnforcer
-	edition         domain.Edition
+	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
 	gs              *grpc.Server
 	version         string
 }
 
-// planLimitEnforcer is the subset of *billing.Enforcer the gRPC stream uses to
-// gate connect-time worker registration. Defined here rather than imported as
-// the concrete *billing.Enforcer so the gRPC package stays free of a
-// circular dep on billing (billing already imports nothing from grpc, but the
-// interface seam keeps tests from needing a full Enforcer).
-type planLimitEnforcer interface {
-	CheckWorkerConnectionLimit(ctx context.Context, orgID string, currentActive int) error
-	GetActiveProjectOrgID(ctx context.Context, projectID string) (string, error)
-}
-
-type workerConnectionReservationEnforcer interface {
-	ReserveWorkerConnection(ctx context.Context, orgID, reservationID string, lease time.Duration) (func(), error)
-	RenewWorkerConnection(ctx context.Context, orgID, reservationID string, lease time.Duration) error
+// ConnectionLimit is the worker connection limit seam. The server calls
+// ReserveConnection while it registers a worker stream, before the stream is
+// added to the registry. A nil ConnectionLimit admits every worker.
+//
+// ReserveConnection returns a release function that the server calls when the
+// stream ends or its registration fails. A non-nil error refuses the stream
+// with codes.ResourceExhausted. RenewConnection extends the reservation lease;
+// the server calls it on every heartbeat and on a timer, and closes the stream
+// when the timer renewal fails. Existing connections are never evicted: this is
+// a connect-time gate.
+type ConnectionLimit interface {
+	ReserveConnection(ctx context.Context, projectID, reservationID string, lease time.Duration) (release func(), err error)
+	RenewConnection(ctx context.Context, projectID, reservationID string, lease time.Duration) error
 }
 
 // ReadyRunEnqueuer is implemented by queue backends that can emit a ready
@@ -92,12 +91,11 @@ func WithSecretDecryptor(dec SecretDecryptor) ServerOption {
 	}
 }
 
-// WithBillingEnforcer attaches a plan-limit enforcer used to gate worker
-// registration by tier. Cloud registrations fail closed when this dependency
-// is absent; community/self-hosted builds skip the billing gate.
-func WithBillingEnforcer(enforcer planLimitEnforcer) ServerOption {
+// WithConnectionLimit attaches the worker connection limit consulted when a
+// worker stream registers.
+func WithConnectionLimit(limit ConnectionLimit) ServerOption {
 	return func(s *Server) {
-		s.billingEnforcer = enforcer
+		s.connectionLimit = limit
 	}
 }
 
@@ -128,7 +126,6 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 		registry:       NewConnectionRegistry(),
 		resultChannels: NewResultChannelRegistry(),
 		apiKeyResolver: queryAPIKeyResolver(queries),
-		edition:        domain.ParseEdition(""),
 		version:        "unknown",
 	}
 	for _, opt := range opts {
@@ -229,8 +226,7 @@ func (s *Server) buildServer() (*grpc.Server, error) {
 		runFinalizer:    &s.runFinalizer,
 		authLimiter:     s.authLimiter,
 		apiKeyResolver:  s.apiKeyResolver,
-		billingEnforcer: s.billingEnforcer,
-		edition:         s.edition,
+		connectionLimit: s.connectionLimit,
 		readyRunQueue:   s.readyRunQueue,
 	}
 	workerv1.RegisterWorkerServiceServer(gs, svc)
@@ -246,7 +242,6 @@ func (s *Server) buildServer() (*grpc.Server, error) {
 
 func (s *Server) sentryMetadata() grpcSentryMetadata {
 	meta := grpcSentryMetadata{
-		edition: string(domain.BuildEdition()),
 		version: s.version,
 	}
 	if s.cfg != nil {

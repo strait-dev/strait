@@ -3,127 +3,83 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/insights"
+	"strait/internal/store"
+	"strait/internal/usage"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-type mockBillingEnforcer struct {
-	projectOrgMap       map[string]string
-	activeProjectOrgMap map[string]string
-}
-
-func (m *mockBillingEnforcer) CheckProjectLimit(_ context.Context, _ string) error {
-	return nil
-}
-
-func (m *mockBillingEnforcer) CheckMemberLimit(_ context.Context, _ string) error {
-	return nil
-}
-
-func (m *mockBillingEnforcer) GetProjectOrgID(_ context.Context, projectID string) (string, error) {
-	if m.projectOrgMap != nil {
-		return m.projectOrgMap[projectID], nil
-	}
-	return "", nil
-}
-
-func (m *mockBillingEnforcer) GetActiveProjectOrgID(_ context.Context, projectID string) (string, error) {
-	if m.activeProjectOrgMap != nil {
-		return m.activeProjectOrgMap[projectID], nil
-	}
-	if m.projectOrgMap != nil {
-		return m.projectOrgMap[projectID], nil
-	}
-	return "", nil
-}
-
-func (m *mockBillingEnforcer) CheckOrgCreationLimit(_ context.Context, _ string, _ domain.PlanTier) error {
-	return nil
-}
-
-func (m *mockBillingEnforcer) CheckProjectBudgetLimit(_ context.Context, _ string) error {
-	return nil
-}
-
-func (m *mockBillingEnforcer) GetOrgPlanLimits(_ context.Context, _ string) (billing.OrgPlanLimits, error) {
-	return billing.GetPlanLimits(domain.PlanFree), nil
-}
-
-func (m *mockBillingEnforcer) GetMonthlyRunCount(_ context.Context, _ string) (int64, error) {
-	return 0, nil
-}
-
-func (m *mockBillingEnforcer) CheckMaxDispatchPriority(_ context.Context, _ string, _ int) error {
-	return nil
-}
-
-func (m *mockBillingEnforcer) EnsureOrgSubscription(_ context.Context, _ string) error { return nil }
-
-func (m *mockBillingEnforcer) DispatchBilling(_ context.Context, _ string, _ domain.PlanTier, _ string, _ map[string]any) {
-}
-
-type mockUsageService struct {
-	currentUsage    *billing.CurrentUsageResponse
-	spendingLimit   *billing.SpendingLimitResponse
-	projectCosts    []billing.ProjectCostEntry
-	usageHistory    []billing.UsageHistoryEntry
-	anomalyAlerts   []billing.AnomalyAlert
-	exportData      []byte
-	exportPDFData   []byte
-	exportErr       error
-	exportPDFErr    error
-	forecast        *billing.UsageForecastResponse
-	downgrade       *billing.DowngradeImpact
-	currentUsageErr error
-}
-
-func (m *mockUsageService) GetCurrentUsage(_ context.Context, orgID string) (*billing.CurrentUsageResponse, error) {
-	if m.currentUsageErr != nil {
-		return nil, m.currentUsageErr
-	}
-	if m.currentUsage != nil {
-		resp := *m.currentUsage
-		if resp.OrgID == "" {
-			resp.OrgID = orgID
+// withProjectOrgs makes the store resolve each project to the organization in
+// orgs. A project that is not listed is reported as not found, which is how a
+// deleted project looks to the handlers. When the store already has a
+// GetProjectFunc it is wrapped: the original result is kept and only the
+// organization is overridden.
+func withProjectOrgs(ms *APIStoreMock, orgs map[string]string) *APIStoreMock {
+	inner := ms.GetProjectFunc
+	ms.GetProjectFunc = func(ctx context.Context, id string) (*domain.Project, error) {
+		org, ok := orgs[id]
+		if !ok {
+			return nil, store.ErrProjectNotFound
 		}
-		return &resp, nil
+		var p *domain.Project
+		if inner != nil {
+			got, err := inner(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			cp := *got
+			p = &cp
+		} else {
+			p = &domain.Project{ID: id, Name: id}
+		}
+		p.OrgID = org
+		return p, nil
 	}
-	return &billing.CurrentUsageResponse{OrgID: orgID, Plan: "starter"}, nil
+	return ms
 }
 
-func (m *mockUsageService) GetUsageHistory(_ context.Context, _ string, _, _ time.Time) ([]billing.UsageHistoryEntry, error) {
-	if m.usageHistory != nil {
-		return m.usageHistory, nil
-	}
-	return []billing.UsageHistoryEntry{}, nil
+// mockCostService is an in-memory CostService.
+type mockCostService struct {
+	history      []usage.CostHistoryEntry
+	projectCosts []usage.ProjectCostEntry
+	exportData   []byte
+	exportErr    error
+	budgetSets   []mockBudgetSet
 }
 
-func (m *mockUsageService) GetUsageForecast(_ context.Context, _ string) (*billing.UsageForecastResponse, error) {
-	if m.forecast != nil {
-		return m.forecast, nil
-	}
-	return &billing.UsageForecastResponse{}, nil
+type mockBudgetSet struct {
+	projectID   string
+	budgetMicro int64
+	action      string
 }
 
-func (m *mockUsageService) GetProjectCosts(_ context.Context, _ string, _, _ time.Time) ([]billing.ProjectCostEntry, error) {
+func (m *mockCostService) GetCostHistory(_ context.Context, _ string, _, _ time.Time) ([]usage.CostHistoryEntry, error) {
+	if m.history != nil {
+		return m.history, nil
+	}
+	return []usage.CostHistoryEntry{}, nil
+}
+
+func (m *mockCostService) GetProjectCosts(_ context.Context, _ string, _, _ time.Time) ([]usage.ProjectCostEntry, error) {
 	if m.projectCosts != nil {
 		return m.projectCosts, nil
 	}
-	return []billing.ProjectCostEntry{}, nil
+	return []usage.ProjectCostEntry{}, nil
 }
 
-func (m *mockUsageService) ExportUsageCSV(_ context.Context, _ string, _, _ time.Time) ([]byte, error) {
+func (m *mockCostService) ExportCostCSV(_ context.Context, _ string, _, _ time.Time) ([]byte, error) {
 	if m.exportErr != nil {
 		return nil, m.exportErr
 	}
@@ -133,86 +89,49 @@ func (m *mockUsageService) ExportUsageCSV(_ context.Context, _ string, _, _ time
 	return []byte("date,project,runs\n"), nil
 }
 
-func (m *mockUsageService) ExportUsagePDF(_ context.Context, _ string, _, _ time.Time) ([]byte, error) {
-	if m.exportPDFErr != nil {
-		return nil, m.exportPDFErr
-	}
-	if m.exportPDFData != nil {
-		return m.exportPDFData, nil
-	}
-	return []byte("%PDF-1.4 mock"), nil
+func (m *mockCostService) GetProjectBudget(_ context.Context, projectID string) (*usage.ProjectBudgetResponse, error) {
+	return &usage.ProjectBudgetResponse{ProjectID: projectID, MonthlyBudgetMicro: -1, BudgetAction: usage.BudgetActionNotify}, nil
 }
 
-func (m *mockUsageService) GetSpendingLimit(_ context.Context, orgID string) (*billing.SpendingLimitResponse, error) {
-	if m.spendingLimit != nil {
-		resp := *m.spendingLimit
-		if resp.OrgID == "" {
-			resp.OrgID = orgID
-		}
-		return &resp, nil
-	}
-	return &billing.SpendingLimitResponse{OrgID: orgID, PlanTier: "starter"}, nil
-}
-
-func (m *mockUsageService) SetSpendingLimit(_ context.Context, _ string, _ int64, _ string) error {
+func (m *mockCostService) SetProjectBudget(_ context.Context, projectID string, budgetMicro int64, action string) error {
+	m.budgetSets = append(m.budgetSets, mockBudgetSet{projectID: projectID, budgetMicro: budgetMicro, action: action})
 	return nil
 }
 
-func (m *mockUsageService) SetOverageEnabled(_ context.Context, _ string, _ bool) error {
-	return nil
+// mockAnomalyService is an in-memory AnomalyService.
+type mockAnomalyService struct {
+	alerts   []insights.AnomalyAlert
+	setErr   error
+	setCalls int
 }
 
-func (m *mockUsageService) PreviewDowngrade(_ context.Context, _ string, targetTier domain.PlanTier) (*billing.DowngradeImpact, error) {
-	if m.downgrade != nil {
-		return m.downgrade, nil
+func (m *mockAnomalyService) DetectAnomalies(_ context.Context, _ string) ([]insights.AnomalyAlert, error) {
+	if m.alerts != nil {
+		return m.alerts, nil
 	}
-	return &billing.DowngradeImpact{TargetTier: string(targetTier)}, nil
+	return []insights.AnomalyAlert{}, nil
 }
 
-func (m *mockUsageService) DetectAnomalies(_ context.Context, _ string) ([]billing.AnomalyAlert, error) {
-	if m.anomalyAlerts != nil {
-		return m.anomalyAlerts, nil
-	}
-	return []billing.AnomalyAlert{}, nil
+func (m *mockAnomalyService) GetAnomalyConfig(_ context.Context, _ string) (*insights.AnomalyConfigResponse, error) {
+	return &insights.AnomalyConfigResponse{WarningThreshold: 3.0, CriticalThreshold: 10.0}, nil
 }
 
-func (m *mockUsageService) GetProjectBudget(_ context.Context, projectID string) (*billing.ProjectBudgetResponse, error) {
-	return &billing.ProjectBudgetResponse{ProjectID: projectID, MonthlyBudgetMicro: -1, BudgetAction: "notify"}, nil
-}
-
-func (m *mockUsageService) SetProjectBudget(_ context.Context, _ string, _ int64, _ string) error {
-	return nil
-}
-
-func (m *mockUsageService) GetAnomalyConfig(_ context.Context, _ string) (*billing.AnomalyConfigResponse, error) {
-	return &billing.AnomalyConfigResponse{WarningThreshold: 3.0, CriticalThreshold: 10.0}, nil
-}
-
-func (m *mockUsageService) SetAnomalyConfig(_ context.Context, _ string, _, _ float64) error {
-	return nil
-}
-
-func (m *mockUsageService) GetEmailPreferences(_ context.Context, _ string) (*billing.EmailPreferencesResponse, error) {
-	return &billing.EmailPreferencesResponse{MonthlyUsageEmail: true}, nil
-}
-
-func (m *mockUsageService) UpdateEmailPreferences(_ context.Context, _ string, _ bool) error {
-	return nil
+func (m *mockAnomalyService) SetAnomalyConfig(_ context.Context, _ string, _, _ float64) error {
+	m.setCalls++
+	return m.setErr
 }
 
 type usageTestServerOpts struct {
-	enforcer BillingEnforcer
-	usageSvc UsageService
-	store    *APIStoreMock
-	config   *config.Config
+	costSvc    CostService
+	anomalySvc AnomalyService
+	store      *APIStoreMock
+	config     *config.Config
 }
 
-func newUsageTestServer(t *testing.T, enforcer BillingEnforcer, usageSvc UsageService) *Server {
+// newUsageTestServer builds a server with the given store and cost service.
+func newUsageTestServer(t *testing.T, ms *APIStoreMock, costSvc CostService) *Server {
 	t.Helper()
-	return newUsageTestServerFull(t, usageTestServerOpts{
-		enforcer: enforcer,
-		usageSvc: usageSvc,
-	})
+	return newUsageTestServerFull(t, usageTestServerOpts{store: ms, costSvc: costSvc})
 }
 
 func newUsageTestServerFull(t *testing.T, opts usageTestServerOpts) *Server {
@@ -234,13 +153,23 @@ func newUsageTestServerFull(t *testing.T, opts usageTestServerOpts) *Server {
 			return nil, nil
 		}
 	}
-	srv := NewServer(ServerDeps{
-		Config:          cfg,
-		Store:           ms,
-		Queue:           &mockQueue{},
-		BillingEnforcer: opts.enforcer,
-		UsageService:    opts.usageSvc,
-	})
+	if ms.GetProjectFunc == nil {
+		ms.GetProjectFunc = func(_ context.Context, _ string) (*domain.Project, error) {
+			return nil, store.ErrProjectNotFound
+		}
+	}
+	deps := ServerDeps{
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
+	}
+	if opts.costSvc != nil {
+		deps.CostService = opts.costSvc
+	}
+	if opts.anomalySvc != nil {
+		deps.AnomalyService = opts.anomalySvc
+	}
+	srv := NewServer(deps)
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -283,23 +212,18 @@ func newOIDCUsageTestServer(
 		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
 	})
 
-	store := opts.store
-	if store == nil {
-		store = &APIStoreMock{}
+	ms := opts.store
+	if ms == nil {
+		ms = &APIStoreMock{}
 	}
-	if store.ListProjectsByOrgFunc == nil {
-		store.ListProjectsByOrgFunc = func(_ context.Context, _ string) ([]domain.Project, error) {
-			return nil, nil
-		}
-	}
-	store.GetUserPermissionsFunc = getUserPermissions
-	if store.UserHasProjectAccessFunc == nil {
-		store.UserHasProjectAccessFunc = func(_ context.Context, _, _ string) (bool, error) {
+	ms.GetUserPermissionsFunc = getUserPermissions
+	if ms.UserHasProjectAccessFunc == nil {
+		ms.UserHasProjectAccessFunc = func(_ context.Context, _, _ string) (bool, error) {
 			return true, nil
 		}
 	}
 
-	opts.store = store
+	opts.store = ms
 	opts.config = &config.Config{
 		InternalSecret:      "test-secret-value",
 		MaxBulkTriggerItems: 500,
@@ -328,403 +252,6 @@ func oidcRequest(method, url, body, token, projectID string) *http.Request {
 	return req
 }
 
-func TestUsageEndpoint_APIKey_CrossTenantForbidden(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{
-			"proj-1": "org-A",
-		},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-
-	req := apiKeyRequest(http.MethodGet, "/v1/usage/current?org_id=org-B", "", "proj-1")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
-}
-
-func TestUsageEndpoint_APIKey_SameTenantAllowed(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{
-			"proj-1": "org-A",
-		},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-
-	req := apiKeyRequest(http.MethodGet, "/v1/usage/current?org_id=org-A", "", "proj-1")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	var resp billing.CurrentUsageResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Equal(t, "org-A", resp.
-		OrgID)
-}
-
-func TestUsageEndpoint_InternalSecret_AllowsAnyOrg(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-
-	// Internal secret auth: no scopes in context (scopesFromContext returns nil).
-	req := authedRequest(http.MethodGet, "/v1/usage/current?org_id=any-org", "")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-}
-
-func TestUsageEndpoint_NotConfigured(t *testing.T) {
-	t.Parallel()
-
-	srv := newUsageTestServer(t, nil, nil)
-
-	req := authedRequest(http.MethodGet, "/v1/usage/current?org_id=org-1", "")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusNotImplemented,
-
-		w.Code)
-}
-
-func TestUsageEndpoint_MissingOrgID(t *testing.T) {
-	t.Parallel()
-
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-
-	req := authedRequest(http.MethodGet, "/v1/usage/current", "")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusBadRequest,
-		w.
-			Code)
-}
-
-func TestGetUsageHistory_Success(t *testing.T) {
-	t.Parallel()
-
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	req := authedRequest(http.MethodGet, "/v1/usage/history?org_id=org-1&from=2025-01-01&to=2025-01-31", "")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-}
-
-func TestGetSpendingLimit_FreeTierReturns200(t *testing.T) {
-	t.Parallel()
-
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{
-		spendingLimit: &billing.SpendingLimitResponse{
-			PlanTier:     "free",
-			LimitAction:  "reject",
-			IsHardCapped: true,
-		},
-	})
-	req := authedRequest(http.MethodGet, "/v1/spending-limit?org_id=org-free", "")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	var resp billing.SpendingLimitResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Equal(t, "free", resp.
-		PlanTier)
-	require.True(
-		t, resp.IsHardCapped,
-	)
-}
-
-func TestGetUsageHistory_MissingParams(t *testing.T) {
-	t.Parallel()
-
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-
-	tests := []struct {
-		name string
-		url  string
-	}{
-		{"missing_from", "/v1/usage/history?org_id=org-1&to=2025-01-31"},
-		{"missing_to", "/v1/usage/history?org_id=org-1&from=2025-01-01"},
-		{"missing_org_id", "/v1/usage/history?from=2025-01-01&to=2025-01-31"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			w := httptest.NewRecorder()
-			srv.ServeHTTP(w, authedRequest(http.MethodGet, tc.url, ""))
-			require.Equal(t, http.StatusBadRequest,
-				w.
-					Code)
-		})
-	}
-}
-
-func TestGetUsageForecast_Success(t *testing.T) {
-	t.Parallel()
-
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	req := authedRequest(http.MethodGet, "/v1/usage/forecast?org_id=org-1", "")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-}
-
-func TestGetProjectCosts_Success(t *testing.T) {
-	t.Parallel()
-
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	req := authedRequest(http.MethodGet, "/v1/usage/projects?org_id=org-1&from=2025-01-01&to=2025-01-31", "")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-}
-
-func TestGetDowngradePreview_InvalidTier_400(t *testing.T) {
-	t.Parallel()
-
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	req := authedRequest(http.MethodGet, "/v1/downgrade-preview?org_id=org-1&target_tier=nonexistent", "")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusBadRequest,
-		w.
-			Code)
-}
-
-func TestExportCSV_ReturnsValidCSV(t *testing.T) {
-	t.Parallel()
-
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2025-01-01&to=2025-01-31", "")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	assert.Equal(
-		t, "text/csv", w.
-			Header().Get("Content-Type"))
-	assert.NotEmpty(t, w.Header().Get("Content-Disposition"))
-}
-
-func TestAnomalyAlerts_NoHistoryReturnsEmpty(t *testing.T) {
-	t.Parallel()
-
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	req := authedRequest(http.MethodGet, "/v1/usage/anomalies?org_id=org-1", "")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	var alerts []billing.AnomalyAlert
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &alerts))
-	assert.Empty(t,
-		alerts)
-}
-
-func TestGetUsageHistory_APIKey_CrossTenantForbidden(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{"proj-1": "org-A"},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-
-	req := apiKeyRequest(http.MethodGet, "/v1/usage/history?org_id=org-B&from=2025-01-01&to=2025-01-31", "", "proj-1")
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
-}
-
-func TestUsageEndpoint_OIDC_NoRoleForbidden(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{"proj-1": "org-A"},
-	}
-	srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
-		enforcer: enforcer,
-		usageSvc: &mockUsageService{},
-	}, func(_ context.Context, _, _ string) ([]string, error) {
-		return nil, nil
-	})
-
-	req := oidcRequest(http.MethodGet, "/v1/usage/current?org_id=org-A", "", token, "proj-1")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
-}
-
-func TestUsageEndpoint_OIDC_ProjectReadRoleForbiddenForOrgBillingRead(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{"proj-1": "org-A"},
-	}
-	srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
-		enforcer: enforcer,
-		usageSvc: &mockUsageService{},
-	}, func(_ context.Context, projectID, userID string) ([]string, error) {
-		require.False(t, projectID !=
-			"proj-1" ||
-			userID != usageTestOIDCUserID,
-		)
-
-		return []string{domain.ScopeProjectsRead}, nil
-	})
-
-	req := oidcRequest(http.MethodGet, "/v1/usage/current?org_id=org-A", "", token, "proj-1")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
-}
-
-func TestUsageEndpoint_OIDC_MismatchedOrgForbidden(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{"proj-1": "org-A"},
-	}
-	srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
-		enforcer: enforcer,
-		usageSvc: &mockUsageService{},
-	}, func(_ context.Context, _, _ string) ([]string, error) {
-		return []string{domain.ScopeProjectsRead}, nil
-	})
-
-	req := oidcRequest(http.MethodGet, "/v1/usage/current?org_id=org-B", "", token, "proj-1")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
-}
-
-func TestUsageEndpoint_OIDC_MissingProjectContextForbidden(t *testing.T) {
-	t.Parallel()
-
-	srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
-		enforcer: &mockBillingEnforcer{},
-		usageSvc: &mockUsageService{},
-	}, func(_ context.Context, _, _ string) ([]string, error) {
-		return []string{domain.ScopeProjectsRead}, nil
-	})
-
-	req := oidcRequest(http.MethodGet, "/v1/usage/current?org_id=org-A", "", token, "")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
-}
-
-func TestUsageEndpoint_OIDC_DeletedProjectContextForbidden(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{"proj-1": "org-A"},
-		activeProjectOrgMap: map[string]string{
-			"proj-1": "",
-		},
-	}
-	srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
-		enforcer: enforcer,
-		usageSvc: &mockUsageService{},
-	}, func(_ context.Context, _, _ string) ([]string, error) {
-		return []string{domain.ScopeProjectsRead}, nil
-	})
-
-	req := oidcRequest(http.MethodGet, "/v1/usage/current?org_id=org-A", "", token, "proj-1")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
-}
-
-func TestSpendingLimit_OIDC_ReadRoleCannotMutate(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{"proj-1": "org-A"},
-	}
-	srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
-		enforcer: enforcer,
-		usageSvc: &mockUsageService{},
-	}, func(_ context.Context, _, _ string) ([]string, error) {
-		return []string{domain.ScopeProjectsRead}, nil
-	})
-
-	req := oidcRequest(http.MethodPut, "/v1/spending-limit?org_id=org-A", `{"limit_microusd":1000,"action":"reject"}`, token, "proj-1")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
-}
-
-func TestUsageEndpoint_APIKey_ReadScopeRequired(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{"proj-1": "org-A"},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-
-	req := apiKeyRequestWithScopes(http.MethodGet, "/v1/usage/current?org_id=org-A", "", "proj-1", []string{domain.ScopeJobsRead})
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
-}
-
-func TestUsageEndpoint_APIKey_ReadScopeAllowed(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{"proj-1": "org-A"},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-
-	req := apiKeyRequestWithScopes(http.MethodGet, "/v1/usage/current?org_id=org-A", "", "proj-1", []string{domain.ScopeProjectsRead})
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-}
-
 // internalSecretRequestWithProject creates an internal-secret request with a
 // project ID in the context, simulating an internal caller with project scope.
 // Uses the X-Project-Id header so the auth middleware sets the correct context.
@@ -743,361 +270,573 @@ func internalSecretRequestWithProject(method, url, body, projectID string) *http
 	return req
 }
 
+const usageHistoryQuery = "&from=2025-01-01&to=2025-01-31"
+
+func TestUsageEndpoint_APIKey_CrossTenantForbidden(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}), &mockCostService{})
+
+		req := apiKeyRequest(http.MethodGet, "/v1/usage/history?org_id=org-B"+usageHistoryQuery, "", "proj-1")
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
+func TestUsageEndpoint_APIKey_SameTenantAllowed(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}), &mockCostService{
+			history: []usage.CostHistoryEntry{{Date: "2025-01-01"}},
+		})
+
+		req := apiKeyRequest(http.MethodGet, "/v1/usage/history?org_id=org-A"+usageHistoryQuery, "", "proj-1")
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+
+		var resp []usage.CostHistoryEntry
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		require.Len(t, resp, 1)
+	})
+}
+
+func TestUsageEndpoint_InternalSecret_AllowsAnyOrg(t *testing.T) {
+	t.Parallel()
+
+	srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+
+	// Internal secret auth: no scopes in context (scopesFromContext returns nil).
+	req := authedRequest(http.MethodGet, "/v1/usage/history?org_id=any-org"+usageHistoryQuery, "")
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestUsageEndpoint_NotConfigured(t *testing.T) {
+	t.Parallel()
+
+	srv := newUsageTestServer(t, &APIStoreMock{}, nil)
+
+	req := authedRequest(http.MethodGet, "/v1/usage/history?org_id=org-1"+usageHistoryQuery, "")
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	require.Equal(t, http.StatusNotImplemented, w.Code)
+}
+
+func TestGetUsageHistory_Success(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		req := authedRequest(http.MethodGet, "/v1/usage/history?org_id=org-1"+usageHistoryQuery, "")
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
+func TestGetUsageHistory_MissingParams(t *testing.T) {
+	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
+		t.Parallel()
+
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+
+		tests := []struct {
+			name string
+			url  string
+		}{
+			{"missing_from", "/v1/usage/history?org_id=org-1&to=2025-01-31"},
+			{"missing_to", "/v1/usage/history?org_id=org-1&from=2025-01-01"},
+			{"missing_org_id", "/v1/usage/history?from=2025-01-01&to=2025-01-31"},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				w := httptest.NewRecorder()
+				srv.ServeHTTP(w, authedRequest(http.MethodGet, tc.url, ""))
+				require.Equal(t, http.StatusBadRequest, w.Code)
+			})
+		}
+	})
+}
+
+func TestGetProjectCosts_Success(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		req := authedRequest(http.MethodGet, "/v1/usage/projects?org_id=org-1"+usageHistoryQuery, "")
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
+func TestExportCSV_ReturnsValidCSV(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1"+usageHistoryQuery, "")
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "text/csv", w.Header().Get("Content-Type"))
+		assert.NotEmpty(t, w.Header().Get("Content-Disposition"))
+	})
+}
+
+func TestAnomalyAlerts_NoHistoryReturnsEmpty(t *testing.T) {
+	t.Parallel()
+
+	srv := newUsageTestServerFull(t, usageTestServerOpts{anomalySvc: &mockAnomalyService{}})
+	req := authedRequest(http.MethodGet, "/v1/usage/anomalies?org_id=org-1", "")
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var alerts []insights.AnomalyAlert
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &alerts))
+	assert.Empty(t, alerts)
+}
+
+func TestAnomalyEndpoints_NotConfigured(t *testing.T) {
+	t.Parallel()
+
+	srv := newUsageTestServerFull(t, usageTestServerOpts{})
+	for _, url := range []string{"/v1/usage/anomalies?org_id=org-1", "/v1/anomaly-config?org_id=org-1"} {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodGet, url, ""))
+		require.Equal(t, http.StatusNotImplemented, w.Code, url)
+	}
+}
+
+func TestGetUsageHistory_APIKey_CrossTenantForbidden(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}), &mockCostService{})
+
+		req := apiKeyRequest(http.MethodGet, "/v1/usage/history?org_id=org-B"+usageHistoryQuery, "", "proj-1")
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
+func TestUsageEndpoint_OIDC_NoRoleForbidden(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
+			store:   withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}),
+			costSvc: &mockCostService{},
+		}, func(_ context.Context, _, _ string) ([]string, error) {
+			return nil, nil
+		})
+
+		req := oidcRequest(http.MethodGet, "/v1/usage/history?org_id=org-A"+usageHistoryQuery, "", token, "proj-1")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
+func TestUsageEndpoint_OIDC_ProjectReadRoleForbiddenForOrgRead(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
+			store:   withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}),
+			costSvc: &mockCostService{},
+		}, func(_ context.Context, projectID, userID string) ([]string, error) {
+			require.False(t, projectID != "proj-1" || userID != usageTestOIDCUserID)
+
+			return []string{domain.ScopeProjectsRead}, nil
+		})
+
+		req := oidcRequest(http.MethodGet, "/v1/usage/history?org_id=org-A"+usageHistoryQuery, "", token, "proj-1")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
+func TestUsageEndpoint_OIDC_MismatchedOrgForbidden(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
+			store:   withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}),
+			costSvc: &mockCostService{},
+		}, func(_ context.Context, _, _ string) ([]string, error) {
+			return []string{domain.ScopeProjectsRead}, nil
+		})
+
+		req := oidcRequest(http.MethodGet, "/v1/usage/history?org_id=org-B"+usageHistoryQuery, "", token, "proj-1")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
+func TestUsageEndpoint_OIDC_MissingProjectContextForbidden(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
+			costSvc: &mockCostService{},
+		}, func(_ context.Context, _, _ string) ([]string, error) {
+			return []string{domain.ScopeProjectsRead}, nil
+		})
+
+		req := oidcRequest(http.MethodGet, "/v1/usage/history?org_id=org-A"+usageHistoryQuery, "", token, "")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
+func TestUsageEndpoint_OIDC_DeletedProjectContextForbidden(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		// The project is not in the org map, so the store reports it as not found.
+		srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
+			store:   withProjectOrgs(&APIStoreMock{}, map[string]string{}),
+			costSvc: &mockCostService{},
+		}, func(_ context.Context, _, _ string) ([]string, error) {
+			return []string{domain.ScopeProjectsRead}, nil
+		})
+
+		req := oidcRequest(http.MethodGet, "/v1/usage/history?org_id=org-A"+usageHistoryQuery, "", token, "proj-1")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
+func TestAnomalyConfig_OIDC_ReadRoleCannotMutate(t *testing.T) {
+	t.Run("INS-074 anomaly config reads need the read role and writes need more", func(t *testing.T) {
+		t.Parallel()
+
+		anomalySvc := &mockAnomalyService{}
+		srv, token := newOIDCUsageTestServer(t, usageTestServerOpts{
+			store:      withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}),
+			anomalySvc: anomalySvc,
+		}, func(_ context.Context, _, _ string) ([]string, error) {
+			return []string{domain.ScopeProjectsRead}, nil
+		})
+
+		req := oidcRequest(http.MethodPut, "/v1/anomaly-config?org_id=org-A", `{"warning_threshold":3,"critical_threshold":10}`, token, "proj-1")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+		require.Zero(t, anomalySvc.setCalls)
+	})
+}
+
+func TestUsageEndpoint_APIKey_ReadScopeRequired(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}), &mockCostService{})
+
+		req := apiKeyRequestWithScopes(http.MethodGet, "/v1/usage/history?org_id=org-A"+usageHistoryQuery, "", "proj-1", []string{domain.ScopeJobsRead})
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
+func TestUsageEndpoint_APIKey_ReadScopeAllowed(t *testing.T) {
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}), &mockCostService{})
+
+		req := apiKeyRequestWithScopes(http.MethodGet, "/v1/usage/history?org_id=org-A"+usageHistoryQuery, "", "proj-1", []string{domain.ScopeProjectsRead})
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
 // Project budget cross-tenant tests.
 
 func TestGetProjectBudget_InternalSecret_CrossOrgForbidden(t *testing.T) {
-	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{
-			"proj-A": "org-A",
-			"proj-B": "org-B",
-		},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-B", "", "proj-A")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
+	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), &mockCostService{})
+		req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-B", "", "proj-A")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
 }
 
 func TestGetProjectBudget_InternalSecret_SameOrgAllowed(t *testing.T) {
-	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{
-			"proj-A":  "org-A",
-			"proj-A2": "org-A",
-		},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-A2", "", "proj-A")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
+	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-A2": "org-A"}), &mockCostService{})
+		req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-A2", "", "proj-A")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+	})
 }
 
 func TestGetProjectBudget_APIKey_CrossOrgForbidden(t *testing.T) {
-	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{
-			"proj-A": "org-A",
-			"proj-B": "org-B",
-		},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	// Use X-Project-Id header to ensure the caller's project context is proj-A,
-	// not overwritten by the project_id query param in the auth middleware.
-	req := apiKeyRequest(http.MethodGet, "/v1/project-budget?project_id=proj-B", "", "proj-A")
-	req.Header.Set("X-Project-Id", "proj-A")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
+	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), &mockCostService{})
+		// Use X-Project-Id header to ensure the caller's project context is proj-A,
+		// not overwritten by the project_id query param in the auth middleware.
+		req := apiKeyRequest(http.MethodGet, "/v1/project-budget?project_id=proj-B", "", "proj-A")
+		req.Header.Set("X-Project-Id", "proj-A")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
 }
 
 func TestGetProjectBudget_APIKey_SameOrgAllowed(t *testing.T) {
-	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{
-			"proj-A": "org-A",
-		},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	req := apiKeyRequest(http.MethodGet, "/v1/project-budget?project_id=proj-A", "", "proj-A")
-	req.Header.Set("X-Project-Id", "proj-A")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
+	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockCostService{})
+		req := apiKeyRequest(http.MethodGet, "/v1/project-budget?project_id=proj-A", "", "proj-A")
+		req.Header.Set("X-Project-Id", "proj-A")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+	})
 }
 
 func TestUpdateProjectBudget_InternalSecret_CrossOrgForbidden(t *testing.T) {
-	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{
-			"proj-A": "org-A",
-			"proj-B": "org-B",
-		},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	body := `{"project_id":"proj-B","budget_microusd":1000000,"action":"notify"}`
-	req := internalSecretRequestWithProject(http.MethodPut, "/v1/project-budget", body, "proj-A")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
+	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
+		t.Parallel()
+		svc := &mockCostService{}
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), svc)
+		body := `{"project_id":"proj-B","budget_microusd":1000000,"action":"notify"}`
+		req := internalSecretRequestWithProject(http.MethodPut, "/v1/project-budget", body, "proj-A")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+		require.Empty(t, svc.budgetSets, "a cross-org write must not reach the service")
+	})
 }
 
 func TestUpdateProjectBudget_InternalSecret_SameOrgAllowed(t *testing.T) {
-	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{
-			"proj-A": "org-A",
-		},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	body := `{"project_id":"proj-A","budget_microusd":1000000,"action":"notify"}`
-	req := internalSecretRequestWithProject(http.MethodPut, "/v1/project-budget", body, "proj-A")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
+	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
+		t.Parallel()
+		svc := &mockCostService{}
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), svc)
+		body := `{"project_id":"proj-A","budget_microusd":1000000,"action":"notify"}`
+		req := internalSecretRequestWithProject(http.MethodPut, "/v1/project-budget", body, "proj-A")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Equal(t, []mockBudgetSet{{projectID: "proj-A", budgetMicro: 1000000, action: "notify"}}, svc.budgetSets)
+	})
 }
 
 // Edge cases.
 
 func TestGetProjectBudget_NoProjectContext_BadRequest(t *testing.T) {
 	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{"proj-A": "org-A"},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
+	srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockCostService{})
 	// Internal secret with no project_id at all: should get 400 (missing param).
 	req := authedRequest(http.MethodGet, "/v1/project-budget", "")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusBadRequest,
-		w.
-			Code)
+	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestGetProjectBudget_NonexistentProject_Forbidden(t *testing.T) {
-	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{"proj-A": "org-A"},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-nonexistent", "", "proj-A")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
+	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockCostService{})
+		req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-nonexistent", "", "proj-A")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
 }
 
 func TestUpdateProjectBudget_EmptyProjectID_BadRequest(t *testing.T) {
-	t.Parallel()
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	body := `{"project_id":"","budget_microusd":1000000,"action":"notify"}`
-	req := authedRequest(http.MethodPut, "/v1/project-budget", body)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusBadRequest,
-		w.
-			Code)
+	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		body := `{"project_id":"","budget_microusd":1000000,"action":"notify"}`
+		req := authedRequest(http.MethodPut, "/v1/project-budget", body)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
 }
 
 func TestUpdateProjectBudget_MissingBody_BadRequest(t *testing.T) {
-	t.Parallel()
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	req := authedRequest(http.MethodPut, "/v1/project-budget", "")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusBadRequest,
-		w.
-			Code)
+	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		req := authedRequest(http.MethodPut, "/v1/project-budget", "")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
 }
 
-func TestProjectBudget_NilEnforcer_WithProjectContext_Forbidden(t *testing.T) {
-	t.Parallel()
-	// Server with nil billing enforcer
-	srv := newUsageTestServer(t, nil, &mockUsageService{})
-	// Internal secret caller WITH project context
-	req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-A", "", "proj-caller")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
+// A caller that carries a project context but whose project cannot be
+// resolved is refused: the org check fails closed.
+func TestProjectBudget_UnresolvableCallerProject_Forbidden(t *testing.T) {
+	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-A", "", "proj-caller")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
 }
 
-func TestProjectBudget_NilEnforcer_NoProjectContext_Forbidden(t *testing.T) {
-	t.Parallel()
-	// Server with nil billing enforcer
-	srv := newUsageTestServer(t, nil, &mockUsageService{})
-	// Internal secret caller without explicit X-Project-Id header.
-	// The auth middleware extracts project_id from query params as fallback,
-	// so the caller ends up with project context from the query string.
-	// With nil enforcer + project context, the guard returns an error.
-	req := authedRequest(http.MethodGet, "/v1/project-budget?project_id=proj-A", "")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
-}
-
-func TestExportUsage_PDF_Format(t *testing.T) {
-	enforcer := &mockBillingEnforcer{}
-	usageSvc := &mockUsageService{
-		exportPDFData: []byte("%PDF-1.4 test content"),
-	}
-	srv := newUsageTestServer(t, enforcer, usageSvc)
-
-	req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-01-01&to=2026-01-31&format=pdf", "")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	assert.Equal(
-		t, "application/pdf",
-		w.Header().Get("Content-Type"))
-	assert.Equal(
-		t, "attachment; filename=usage_org-1.pdf",
-
-		w.Header().Get("Content-Disposition"),
-	)
-	assert.True(t,
-		strings.HasPrefix(w.Body.String(), "%PDF-"))
+func TestProjectBudget_StoreErrorFailsClosed(t *testing.T) {
+	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
+		t.Parallel()
+		ms := &APIStoreMock{
+			GetProjectFunc: func(context.Context, string) (*domain.Project, error) {
+				return nil, errors.New("store down")
+			},
+		}
+		srv := newUsageTestServer(t, ms, &mockCostService{})
+		req := authedRequest(http.MethodGet, "/v1/project-budget?project_id=proj-A", "")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
 }
 
 func TestExportUsage_DefaultFormat_CSV(t *testing.T) {
-	enforcer := &mockBillingEnforcer{}
-	usageSvc := &mockUsageService{}
-	srv := newUsageTestServer(t, enforcer, usageSvc)
+	t.Parallel()
+	srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
 
 	req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-01-01&to=2026-01-31", "")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	assert.Equal(
-		t, "text/csv", w.
-			Header().Get("Content-Type"))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "text/csv", w.Header().Get("Content-Type"))
 }
 
 func TestExportUsage_InvalidFormat(t *testing.T) {
-	enforcer := &mockBillingEnforcer{}
-	usageSvc := &mockUsageService{}
-	srv := newUsageTestServer(t, enforcer, usageSvc)
+	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
 
-	req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-01-01&to=2026-01-31&format=xml", "")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusBadRequest,
-		w.
-			Code)
+		for _, format := range []string{"xml", "pdf"} {
+			req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-01-01&to=2026-01-31&format="+format, "")
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, req)
+			require.Equal(t, http.StatusBadRequest, w.Code, format)
+		}
+	})
 }
 
 func TestExportUsage_RowLimitExceededReturns413(t *testing.T) {
-	t.Parallel()
+	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
+		t.Parallel()
 
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{
-		exportErr: billing.ErrUsageExportTooLarge,
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{exportErr: usage.ErrUsageExportTooLarge})
+		req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-01-01&to=2026-01-31&format=csv", "")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 	})
-	req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-01-01&to=2026-01-31&format=csv", "")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusRequestEntityTooLarge,
-
-		w.Code)
 }
 
 func TestExportUsage_CSV_ExplicitFormat(t *testing.T) {
 	t.Parallel()
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
+	srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
 	req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-01-01&to=2026-01-31&format=csv", "")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	assert.Equal(
-		t, "text/csv", w.
-			Header().Get("Content-Type"))
-	assert.Equal(
-		t, "attachment; filename=usage_org-1.csv",
-
-		w.Header().Get("Content-Disposition"),
-	)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "text/csv", w.Header().Get("Content-Type"))
+	assert.Equal(t, "attachment; filename=usage_org-1.csv", w.Header().Get("Content-Disposition"))
 }
 
 func TestExportUsage_MissingOrgID(t *testing.T) {
-	t.Parallel()
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	req := authedRequest(http.MethodGet, "/v1/usage/export?from=2026-01-01&to=2026-01-31", "")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusBadRequest,
-		w.
-			Code)
+	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		req := authedRequest(http.MethodGet, "/v1/usage/export?from=2026-01-01&to=2026-01-31", "")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
 }
 
 func TestExportUsage_MissingDateRange(t *testing.T) {
-	t.Parallel()
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1", "")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusBadRequest,
-		w.
-			Code)
+	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1", "")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
 }
 
 func TestExportUsage_APIKey_CrossTenantForbidden(t *testing.T) {
-	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{"proj-1": "org-A"},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	req := apiKeyRequest(http.MethodGet, "/v1/usage/export?org_id=org-B&from=2026-01-01&to=2026-01-31&format=csv", "", "proj-1")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-		w.Code,
-	)
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}), &mockCostService{})
+		req := apiKeyRequest(http.MethodGet, "/v1/usage/export?org_id=org-B&from=2026-01-01&to=2026-01-31&format=csv", "", "proj-1")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
 }
 
 func TestExportUsage_APIKey_SameTenantAllowed(t *testing.T) {
-	t.Parallel()
-	enforcer := &mockBillingEnforcer{
-		projectOrgMap: map[string]string{"proj-1": "org-A"},
-	}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	req := apiKeyRequest(http.MethodGet, "/v1/usage/export?org_id=org-A&from=2026-01-01&to=2026-01-31&format=pdf", "", "proj-1")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
+	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}), &mockCostService{})
+		req := apiKeyRequest(http.MethodGet, "/v1/usage/export?org_id=org-A&from=2026-01-01&to=2026-01-31&format=csv", "", "proj-1")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+	})
 }
 
 func TestExportUsage_NotConfigured(t *testing.T) {
 	t.Parallel()
-	srv := newUsageTestServer(t, nil, nil)
+	srv := newUsageTestServer(t, &APIStoreMock{}, nil)
 	req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-01-01&to=2026-01-31", "")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusNotImplemented,
-
-		w.Code)
+	require.Equal(t, http.StatusNotImplemented, w.Code)
 }
 
 func TestExportUsage_InvalidDateRange(t *testing.T) {
-	t.Parallel()
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{})
-	// to before from
-	req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-02-01&to=2026-01-01", "")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusBadRequest,
-		w.
-			Code)
-}
-
-func TestExportUsage_PDF_ResponseBody(t *testing.T) {
-	t.Parallel()
-	pdfContent := []byte("%PDF-1.4 test pdf with more content for size check")
-	srv := newUsageTestServer(t, &mockBillingEnforcer{}, &mockUsageService{
-		exportPDFData: pdfContent,
+	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		// to before from
+		req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-02-01&to=2026-01-01", "")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
 	})
-	req := authedRequest(http.MethodGet, "/v1/usage/export?org_id=org-1&from=2026-01-01&to=2026-01-31&format=pdf", "")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	assert.Equal(
-		t, len(pdfContent), w.Body.Len())
 }

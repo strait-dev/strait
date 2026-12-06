@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
+	"strait/internal/insights"
+	"strait/internal/usage"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -16,11 +17,18 @@ import (
 )
 
 // mockAnomalyMonitorStore implements AnomalyMonitorStore with function callbacks
-// for key methods and zero-value stubs for the rest of billing.Store.
+// for key methods and the org list, thresholds, and cost reads.
+// anomalyOrgSub carries the per-org anomaly thresholds the tests configure.
+type anomalyOrgSub struct {
+	OrgID                    string
+	AnomalyThresholdWarning  float64
+	AnomalyThresholdCritical float64
+}
+
 type mockAnomalyMonitorStore struct {
-	listAllSubscribedOrgIDsFn         func(ctx context.Context) ([]string, error)
-	getOrgSubscriptionFn              func(ctx context.Context, orgID string) (*billing.OrgSubscription, error)
-	getOrgUsageForPeriodFn            func(ctx context.Context, orgID string, from, to time.Time) ([]billing.UsageRecord, error)
+	listOrgIDsWithCostFn              func(ctx context.Context) ([]string, error)
+	getOrgSubscriptionFn              func(ctx context.Context, orgID string) (*anomalyOrgSub, error)
+	getOrgUsageForPeriodFn            func(ctx context.Context, orgID string, from, to time.Time) ([]usage.CostRecord, error)
 	listProjectsByOrgFn               func(ctx context.Context, orgID string) ([]string, error)
 	listEnabledNotificationChannelsFn func(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	createNotificationDeliveryFn      func(ctx context.Context, d *domain.NotificationDelivery) error
@@ -28,29 +36,29 @@ type mockAnomalyMonitorStore struct {
 
 // Key methods with callbacks.
 
-func (m *mockAnomalyMonitorStore) ListAllSubscribedOrgIDs(ctx context.Context) ([]string, error) {
-	if m.listAllSubscribedOrgIDsFn != nil {
-		return m.listAllSubscribedOrgIDsFn(ctx)
+func (m *mockAnomalyMonitorStore) ListOrgIDsWithCost(ctx context.Context, _ time.Time) ([]string, error) {
+	if m.listOrgIDsWithCostFn != nil {
+		return m.listOrgIDsWithCostFn(ctx)
 	}
 	return nil, nil
 }
 
-func (m *mockAnomalyMonitorStore) GetOrgSubscription(ctx context.Context, orgID string) (*billing.OrgSubscription, error) {
-	if m.getOrgSubscriptionFn != nil {
-		return m.getOrgSubscriptionFn(ctx, orgID)
+func (m *mockAnomalyMonitorStore) GetAnomalyThresholds(ctx context.Context, orgID string) (float64, float64, bool, error) {
+	if m.getOrgSubscriptionFn == nil {
+		return 0, 0, false, nil
 	}
-	return nil, nil
+	sub, err := m.getOrgSubscriptionFn(ctx, orgID)
+	if err != nil || sub == nil {
+		return 0, 0, false, err
+	}
+	return sub.AnomalyThresholdWarning, sub.AnomalyThresholdCritical, true, nil
 }
 
-func (m *mockAnomalyMonitorStore) GetOrgSubscriptionByStripeCustomerID(context.Context, string) (*billing.OrgSubscription, error) {
-	return nil, billing.ErrSubscriptionNotFound
+func (m *mockAnomalyMonitorStore) SetAnomalyThresholds(context.Context, string, float64, float64) error {
+	return nil
 }
 
-func (m *mockAnomalyMonitorStore) GetOrgSubscriptionByStripeSubscriptionID(context.Context, string) (*billing.OrgSubscription, error) {
-	return nil, billing.ErrSubscriptionNotFound
-}
-
-func (m *mockAnomalyMonitorStore) GetOrgUsageForPeriod(ctx context.Context, orgID string, from, to time.Time) ([]billing.UsageRecord, error) {
+func (m *mockAnomalyMonitorStore) GetOrgCostForPeriod(ctx context.Context, orgID string, from, to time.Time) ([]usage.CostRecord, error) {
 	if m.getOrgUsageForPeriodFn != nil {
 		return m.getOrgUsageForPeriodFn(ctx, orgID, from, to)
 	}
@@ -92,176 +100,6 @@ func (m *mockAnomalyMonitorStore) CreateNotificationDelivery(ctx context.Context
 	return nil
 }
 
-// Stub methods for the rest of billing.Store.
-
-func (m *mockAnomalyMonitorStore) UpdateEntitlements(context.Context, string, billing.OrgPlanLimits) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) EnsureOrgSubscription(context.Context, string) error { return nil }
-func (m *mockAnomalyMonitorStore) UpsertOrgSubscription(context.Context, *billing.OrgSubscription) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) UpdateOrgSubscriptionPlan(context.Context, string, string, string) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) UpdateOrgSubscriptionStatus(context.Context, string, string) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) UpdateOrgSubscriptionFull(context.Context, string, string, string, *time.Time, *time.Time) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) UpdateSpendingLimit(context.Context, string, int64, string) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) UpdateOverageDisabled(context.Context, string, bool) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) SetPendingPlanTier(context.Context, string, string) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) SetPendingDowngrade(context.Context, string, string, *time.Time, *time.Time) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) ClearPendingPlanTier(context.Context, string) error  { return nil }
-func (m *mockAnomalyMonitorStore) ApplyPendingDowngrade(context.Context, string) error { return nil }
-func (m *mockAnomalyMonitorStore) ListOrgsWithPendingDowngrade(context.Context) ([]billing.OrgSubscription, error) {
-	return nil, nil
-}
-func (m *mockAnomalyMonitorStore) GetProjectOrgID(context.Context, string) (string, error) {
-	return "", nil
-}
-func (m *mockAnomalyMonitorStore) GetActiveProjectOrgID(context.Context, string) (string, error) {
-	return "", nil
-}
-func (m *mockAnomalyMonitorStore) CountProjectsByOrg(context.Context, string) (int, error) {
-	return 0, nil
-}
-func (m *mockAnomalyMonitorStore) CountMembersByOrg(context.Context, string) (int, error) {
-	return 0, nil
-}
-func (m *mockAnomalyMonitorStore) CountOrgsByUser(context.Context, string) (int, error) {
-	return 0, nil
-}
-func (m *mockAnomalyMonitorStore) CountExecutingRunsByOrg(context.Context, string) (int, error) {
-	return 0, nil
-}
-func (m *mockAnomalyMonitorStore) BulkCountExecutingRunsByOrg(_ context.Context, orgIDs []string) (map[string]int, error) {
-	return make(map[string]int, len(orgIDs)), nil
-}
-func (m *mockAnomalyMonitorStore) SetProjectOrgID(context.Context, string, string) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) UpsertUsageRecord(context.Context, *billing.UsageRecord) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) GetProjectUsageForPeriod(_ context.Context, _ string, _, _ time.Time) ([]billing.UsageRecord, error) {
-	return nil, nil
-}
-func (m *mockAnomalyMonitorStore) GetOrgDailyUsage(_ context.Context, _ string, _ time.Time) ([]billing.UsageRecord, error) {
-	return nil, nil
-}
-func (m *mockAnomalyMonitorStore) SumOrgPeriodSpend(_ context.Context, _ string, _ time.Time) (int64, error) {
-	return 0, nil
-}
-func (m *mockAnomalyMonitorStore) GetProjectBudget(context.Context, string) (int64, string, error) {
-	return 0, "", nil
-}
-func (m *mockAnomalyMonitorStore) SetProjectBudget(context.Context, string, int64, string) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) GetProjectPeriodSpend(_ context.Context, _ string, _ time.Time) (int64, error) {
-	return 0, nil
-}
-func (m *mockAnomalyMonitorStore) UpdateAnomalyThresholds(context.Context, string, float64, float64) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) TryMarkBillingCapEvent(context.Context, string, billing.BillingCapEvent) (bool, error) {
-	return false, nil
-}
-func (m *mockAnomalyMonitorStore) UpdatePaymentStatus(context.Context, string, string, *time.Time) error {
-	return nil
-}
-func (m *mockAnomalyMonitorStore) ListOrgsInGracePeriod(context.Context) ([]billing.OrgSubscription, error) {
-	return nil, nil
-}
-func (m *mockAnomalyMonitorStore) ListStaleSubscriptions(context.Context) ([]billing.OrgSubscription, error) {
-	return nil, nil
-}
-func (m *mockAnomalyMonitorStore) IsProjectSuspended(context.Context, string) (bool, error) {
-	return false, nil
-}
-func (m *mockAnomalyMonitorStore) SuspendExcessProjects(context.Context, string, int) (int, error) {
-	return 0, nil
-}
-
-func (m *mockAnomalyMonitorStore) ListOrgAdminEmails(context.Context, string) ([]string, error) {
-	return nil, nil
-}
-
-func (m *mockAnomalyMonitorStore) HasSentUsageReport(context.Context, string, time.Time) (bool, error) {
-	return false, nil
-}
-
-func (m *mockAnomalyMonitorStore) RecordSentUsageReport(context.Context, string, time.Time) error {
-	return nil
-}
-
-func (m *mockAnomalyMonitorStore) UpdateMonthlyUsageEmail(context.Context, string, bool) error {
-	return nil
-}
-
-func (m *mockAnomalyMonitorStore) ListActiveAddons(context.Context, string) ([]billing.Addon, error) {
-	return nil, nil
-}
-
-func (m *mockAnomalyMonitorStore) CreateAddon(context.Context, *billing.Addon) error {
-	return nil
-}
-
-func (m *mockAnomalyMonitorStore) DeactivateAddon(context.Context, string) error {
-	return nil
-}
-
-func (m *mockAnomalyMonitorStore) CountActiveAddonsByType(context.Context, string, billing.AddonType) (int, error) {
-	return 0, nil
-}
-
-func (m *mockAnomalyMonitorStore) RecordProcessedWebhook(context.Context, string) error {
-	return nil
-}
-
-func (m *mockAnomalyMonitorStore) IsWebhookProcessed(context.Context, string) (bool, error) {
-	return false, nil
-}
-
-func (m *mockAnomalyMonitorStore) DeleteOldWebhookMessages(context.Context, time.Time) (int64, error) {
-	return 0, nil
-}
-
-func (m *mockAnomalyMonitorStore) GetEnterpriseContract(context.Context, string) (*billing.EnterpriseContract, error) {
-	return nil, billing.ErrContractNotFound
-}
-
-func (m *mockAnomalyMonitorStore) UpsertEnterpriseContract(context.Context, *billing.EnterpriseContract) error {
-	return nil
-}
-
-func (m *mockAnomalyMonitorStore) ListExpiringContracts(context.Context, int) ([]billing.EnterpriseContract, error) {
-	return nil, nil
-}
-
-func (m *mockAnomalyMonitorStore) PauseHTTPJobsByOrg(context.Context, string, string) ([]string, error) {
-	return nil, nil
-}
-
-func (m *mockAnomalyMonitorStore) UnpauseJobsByPauseReason(context.Context, string, string) (int64, error) {
-	return 0, nil
-}
-
-func (m *mockAnomalyMonitorStore) CountHTTPJobsByOrg(context.Context, string) (int, error) {
-	return 0, nil
-}
-
 // mockCooldown implements AnomalyCooldown for testing.
 type mockCooldown struct {
 	cooled map[string]bool
@@ -285,20 +123,20 @@ func (c *mockCooldown) SetCooldown(_ context.Context, orgID string) error {
 // buildSpikeUsage creates 7 days of historical usage at baseSpend each plus
 // today's usage at todaySpend. Each day has a single record for the given org
 // and project.
-func buildSpikeUsage(orgID, projectID string, baseSpend, todaySpend int64) []billing.UsageRecord {
+func buildSpikeUsage(orgID, projectID string, baseSpend, todaySpend int64) []usage.CostRecord {
 	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 
-	records := make([]billing.UsageRecord, 0, 8)
+	records := make([]usage.CostRecord, 0, 8)
 	for i := 7; i >= 1; i-- {
-		records = append(records, billing.UsageRecord{
+		records = append(records, usage.CostRecord{
 			OrgID:            orgID,
 			ProjectID:        projectID,
 			PeriodDate:       today.AddDate(0, 0, -i),
 			ComputeCostMicro: baseSpend,
 		})
 	}
-	records = append(records, billing.UsageRecord{
+	records = append(records, usage.CostRecord{
 		OrgID:            orgID,
 		ProjectID:        projectID,
 		PeriodDate:       today,
@@ -307,8 +145,8 @@ func buildSpikeUsage(orgID, projectID string, baseSpend, todaySpend int64) []bil
 	return records
 }
 
-func defaultOrgSub(orgID string) *billing.OrgSubscription {
-	return &billing.OrgSubscription{
+func defaultOrgSub(orgID string) *anomalyOrgSub {
+	return &anomalyOrgSub{
 		OrgID:                    orgID,
 		AnomalyThresholdWarning:  3.0,
 		AnomalyThresholdCritical: 10.0,
@@ -358,13 +196,13 @@ func TestAnomalyMonitor_SpikeDetected_AlertFires(t *testing.T) {
 
 	var deliveries []*domain.NotificationDelivery
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			return buildSpikeUsage(orgID, "proj-1", 1000, 5000), nil // 5x spike
 		},
 		listProjectsByOrgFn: func(_ context.Context, _ string) ([]string, error) {
@@ -395,13 +233,13 @@ func TestAnomalyMonitor_NoSpike_NoAlert(t *testing.T) {
 
 	deliveryCalled := false
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			// 1x ratio -- no spike
 			return buildSpikeUsage(orgID, "proj-1", 1000, 1000), nil
 		},
@@ -421,13 +259,13 @@ func TestAnomalyMonitor_Cooldown_SkipsRecentlyAlerted(t *testing.T) {
 
 	var deliveryCount int
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			return buildSpikeUsage(orgID, "proj-1", 1000, 5000), nil
 		},
 		listProjectsByOrgFn: func(_ context.Context, _ string) ([]string, error) {
@@ -458,13 +296,13 @@ func TestAnomalyMonitor_DefaultCooldownDeduplicatesTicks(t *testing.T) {
 
 	var deliveryCount int
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-default-cooldown"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-default-cooldown"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			return buildSpikeUsage(orgID, "proj-1", 1000, 5000), nil
 		},
 		listProjectsByOrgFn: func(_ context.Context, _ string) ([]string, error) {
@@ -491,13 +329,13 @@ func TestAnomalyMonitor_Cooldown_AlertsAfter4Hours(t *testing.T) {
 
 	var deliveryCount int
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			return buildSpikeUsage(orgID, "proj-1", 1000, 5000), nil
 		},
 		listProjectsByOrgFn: func(_ context.Context, _ string) ([]string, error) {
@@ -532,13 +370,13 @@ func TestAnomalyMonitor_CooldownKey_PerOrg(t *testing.T) {
 
 	var deliveries []*domain.NotificationDelivery
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1", "org-2"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, orgID string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, orgID string) (*anomalyOrgSub, error) {
 			return defaultOrgSub(orgID), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			return buildSpikeUsage(orgID, "proj-"+orgID, 1000, 5000), nil
 		},
 		listProjectsByOrgFn: func(_ context.Context, orgID string) ([]string, error) {
@@ -580,13 +418,13 @@ func TestAnomalyMonitor_WarningAt3x(t *testing.T) {
 
 	var deliveries []*domain.NotificationDelivery
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			// Exactly 3x spike -- should trigger warning.
 			return buildSpikeUsage(orgID, "proj-1", 1000, 3000), nil
 		},
@@ -613,7 +451,7 @@ func TestAnomalyMonitor_WarningAt3x(t *testing.T) {
 			&payload,
 		),
 	)
-	assert.Equal(t, string(billing.AnomalySeverityWarning), payload["severity"])
+	assert.Equal(t, string(insights.AnomalySeverityWarning), payload["severity"])
 }
 
 func TestAnomalyMonitor_ZeroAverage_Skipped(t *testing.T) {
@@ -621,13 +459,13 @@ func TestAnomalyMonitor_ZeroAverage_Skipped(t *testing.T) {
 
 	deliveryCalled := false
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			// 7 days of zero spend + today has spend. avg7d = 0, so no ratio.
 			return buildSpikeUsage(orgID, "proj-1", 0, 5000), nil
 		},
@@ -647,17 +485,17 @@ func TestAnomalyMonitor_NoHistorySkipped(t *testing.T) {
 
 	deliveryCalled := false
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, _ string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, _ string, _, _ time.Time) ([]usage.CostRecord, error) {
 			// Only today's data, no 7-day history.
 			now := time.Now().UTC()
 			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-			return []billing.UsageRecord{
+			return []usage.CostRecord{
 				{OrgID: "org-1", ProjectID: "proj-1", PeriodDate: today, ComputeCostMicro: 5000},
 			}, nil
 		},
@@ -677,7 +515,7 @@ func TestAnomalyMonitor_NoOrgsWithActivity_NoOp(t *testing.T) {
 
 	deliveryCalled := false
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return nil, nil
 		},
 		createNotificationDeliveryFn: func(_ context.Context, _ *domain.NotificationDelivery) error {
@@ -695,7 +533,7 @@ func TestAnomalyMonitor_StoreError_LogsContinues(t *testing.T) {
 	t.Parallel()
 
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return nil, errors.New("db down")
 		},
 	}
@@ -710,13 +548,13 @@ func TestAnomalyMonitor_MultipleOrgs_IndependentAlerts(t *testing.T) {
 
 	var deliveries []*domain.NotificationDelivery
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1", "org-2"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, orgID string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, orgID string) (*anomalyOrgSub, error) {
 			return defaultOrgSub(orgID), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			switch orgID {
 			case "org-1":
 				return buildSpikeUsage(orgID, "proj-1", 1000, 5000), nil // 5x spike
@@ -782,7 +620,7 @@ func TestAnomalyMonitor_Run_ChecksOnInterval(t *testing.T) {
 
 	checkCh := make(chan struct{}, 10)
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			select {
 			case checkCh <- struct{}{}:
 			default:
@@ -810,13 +648,13 @@ func TestAnomalyMonitor_NotificationDeliveryCreated(t *testing.T) {
 
 	var deliveries []*domain.NotificationDelivery
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			return buildSpikeUsage(orgID, "proj-1", 1000, 5000), nil
 		},
 		listProjectsByOrgFn: func(_ context.Context, _ string) ([]string, error) {
@@ -879,17 +717,17 @@ func TestAnomalyMonitor_CustomThresholds_Used(t *testing.T) {
 
 	var deliveries []*domain.NotificationDelivery
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
-			return &billing.OrgSubscription{
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
+			return &anomalyOrgSub{
 				OrgID:                    "org-1",
 				AnomalyThresholdWarning:  2.0, // custom lower warning threshold
 				AnomalyThresholdCritical: 10.0,
 			}, nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			// 2.5x spike -- above custom 2.0 warning but below default 3.0
 			return buildSpikeUsage(orgID, "proj-1", 1000, 2500), nil
 		},
@@ -916,13 +754,13 @@ func TestAnomalyMonitor_5xSpike_SendsEmail(t *testing.T) {
 
 	var deliveries []*domain.NotificationDelivery
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			return buildSpikeUsage(orgID, "proj-1", 1000, 5000), nil // 5x spike = high severity
 		},
 		listProjectsByOrgFn: func(_ context.Context, _ string) ([]string, error) {
@@ -959,13 +797,13 @@ func TestAnomalyMonitor_3xSpike_NoEmail(t *testing.T) {
 
 	var deliveries []*domain.NotificationDelivery
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			return buildSpikeUsage(orgID, "proj-1", 1000, 3000), nil // 3x spike = warning severity
 		},
 		listProjectsByOrgFn: func(_ context.Context, _ string) ([]string, error) {
@@ -999,13 +837,13 @@ func TestAnomalyMonitor_WebhookPayload_RedactsOrgWideAnomalyData(t *testing.T) {
 
 	var deliveries []*domain.NotificationDelivery
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			return append(
 				buildSpikeUsage(orgID, "proj-main", 1000, 5000),
 				buildSpikeUsage(orgID, "proj-other", 1000, 2000)...,
@@ -1053,13 +891,13 @@ func TestAnomalyMonitor_NoChannels_StillLogs(t *testing.T) {
 
 	deliveryCalled := false
 	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 			return []string{"org-1"}, nil
 		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
+		getOrgSubscriptionFn: func(_ context.Context, _ string) (*anomalyOrgSub, error) {
 			return defaultOrgSub("org-1"), nil
 		},
-		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]billing.UsageRecord, error) {
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
 			return buildSpikeUsage(orgID, "proj-1", 1000, 5000), nil
 		},
 		listProjectsByOrgFn: func(_ context.Context, _ string) ([]string, error) {

@@ -29,11 +29,10 @@ func newChunkStreamServer(t *testing.T, ms *APIStoreMock, pub *mockPublisher, ma
 		p = pub
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		PubSub:  p,
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
+		PubSub: p,
 	})
 	t.Cleanup(srv.Close)
 	return srv

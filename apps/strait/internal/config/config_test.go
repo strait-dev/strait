@@ -1,26 +1,17 @@
 package config
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// skipIfCommunity skips the test when running in a community build.
-// Tests that set STRAIT_EDITION=cloud require the cloud build tag.
-func skipIfCommunity(t *testing.T) {
-	t.Helper()
-	if domain.BuildEdition() != domain.EditionCloud {
-		t.Skip("requires cloud build tag")
-	}
-}
 
 // setRequiredEnv sets the minimum required env vars for a valid config.
 func setRequiredEnv(t *testing.T) {
@@ -130,10 +121,8 @@ func TestLoad_Defaults(t *testing.T) {
 		{"ClickHouseDatabase", cfg.ClickHouseDatabase, "strait"},
 		{"ClickHouseBatchSize", cfg.ClickHouseBatchSize, 1000},
 		{"ClickHouseFlushInterval", cfg.ClickHouseFlushInterval, 5 * time.Second},
-		{"TransactionalEmailTimeout", cfg.TransactionalEmailTimeout, 5 * time.Second},
 		{"ResendFromEmail", cfg.ResendFromEmail, "noreply@strait.dev"},
 		{"SentryEnvironment", cfg.SentryEnvironment, "development"},
-		{"Edition", cfg.Edition, "community"},
 		{"SequinBatchSize", cfg.SequinBatchSize, 200},
 		{"SequinWaitTimeMs", cfg.SequinWaitTimeMs, 5000},
 		{"SequinWebhookSecret", cfg.SequinWebhookSecret, ""},
@@ -175,7 +164,6 @@ func TestLoad_DefaultBooleans(t *testing.T) {
 		{"ClickHouseEnabled", cfg.ClickHouseEnabled},
 		{"ClickHouseExportEnabled", cfg.ClickHouseExportEnabled},
 		{"OTLPMetricEnabled", cfg.OTLPMetricEnabled},
-		{"BillingEnforcementEnabled", cfg.BillingEnforcementEnabled},
 		{"ProfilingEnabled", cfg.ProfilingEnabled},
 		{"ProfilingManagementEnabled", cfg.ProfilingManagementEnabled},
 	}
@@ -982,11 +970,7 @@ func TestLoad_StringOverrides(t *testing.T) {
 	t.Setenv("SENTRY_SCHEDULER_CHECKIN_PREFIX", "custom-scheduler")
 	t.Setenv("RESEND_API_KEY", "re_123")
 	t.Setenv("RESEND_FROM_EMAIL", "support@strait.dev")
-	t.Setenv("APP_INTERNAL_URL", "https://app.internal")
-	t.Setenv("TRANSACTIONAL_EMAIL_TIMEOUT", "9s")
 	t.Setenv("GRPC_BIND_ADDR", "0.0.0.0")
-	skipIfCommunity(t)
-	t.Setenv("STRAIT_EDITION", "cloud")
 	t.Setenv("WORKER_PARTITION_WEIGHTS", "critical:3,default:1")
 
 	cfg, err := Load()
@@ -1020,38 +1004,41 @@ func TestLoad_StringOverrides(t *testing.T) {
 
 		cfg.ResendFromEmail,
 	)
-	require.Equal(t, "https://app.internal", cfg.AppInternalURL)
-	require.Equal(t, 9*time.Second, cfg.TransactionalEmailTimeout)
 	require.Equal(t, "0.0.0.0",
 		cfg.GRPCBindAddr,
 	)
-	require.Equal(t, "cloud", cfg.
-		Edition)
 	require.Equal(t, "critical:3,default:1",
 
 		cfg.WorkerPartitionWeights,
 	)
 }
 
-func TestLoad_StripeBillingFields(t *testing.T) {
+func TestLoad_CFG_Q7_RemovedVariablesWarnOnceAndNeverFailStartup(t *testing.T) {
 	setRequiredEnv(t)
-	t.Setenv("STRIPE_SECRET_KEY", "sk_test_123")
-	t.Setenv("STRIPE_WEBHOOK_SECRET", "whsec_123")
-	t.Setenv("STRIPE_STARTER_MONTHLY_PRICE_ID", "price_starter_m")
-	t.Setenv("STRIPE_STARTER_YEARLY_PRICE_ID", "price_starter_y")
-	t.Setenv("STRIPE_PRO_MONTHLY_PRICE_ID", "price_pro_m")
-	t.Setenv("STRIPE_PRO_YEARLY_PRICE_ID", "price_pro_y")
+	t.Setenv("STRIPE_SECRET_KEY", "sk_test_value_must_not_be_logged")
 	t.Setenv("BILLING_ENFORCEMENT_ENABLED", "true")
+	t.Setenv("STRAIT_EDITION", "cloud")
 
-	cfg, err := Load()
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	_, err := Load()
 	require.NoError(t, err)
-	require.Equal(t, "sk_test_123",
-		cfg.StripeSecretKey,
-	)
-	require.Equal(t, "whsec_123",
-		cfg.StripeWebhookSecret,
-	)
-	require.True(t, cfg.BillingEnforcementEnabled)
+
+	out := logs.String()
+	for _, name := range []string{"STRIPE_SECRET_KEY", "BILLING_ENFORCEMENT_ENABLED", "STRAIT_EDITION"} {
+		assert.Equal(t, 1, strings.Count(out, "variable="+name), "one warning for %s", name)
+	}
+	assert.NotContains(t, out, "sk_test_value_must_not_be_logged")
+}
+
+func TestRemovedEnvVarsSet_IgnoresUnsetAndEmpty(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{"STRIPE_SECRET_KEY": "x", "POSTHOG_API_KEY": "", "DATABASE_URL": "y"}
+	got := RemovedEnvVarsSet(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	assert.Equal(t, []string{"STRIPE_SECRET_KEY"}, got)
 }
 
 func TestParseCSVEnv(t *testing.T) {

@@ -54,27 +54,6 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 	}
 
 	// Enforce plan gates on the cloned job's properties.
-	if err := s.checkHTTPModeAllowed(ctx, source.ExecutionMode, source.ProjectID); err != nil {
-		return nil, err
-	}
-	if err := s.checkJobChainingAllowed(ctx, source.ProjectID, source.OnCompleteTriggerJob, source.OnCompleteTriggerWorkflow); err != nil {
-		return nil, err
-	}
-	if err := s.checkJobChainingAllowed(ctx, source.ProjectID, source.OnFailureTriggerJob, source.OnFailureTriggerWorkflow); err != nil {
-		return nil, err
-	}
-	if err := s.checkCronOverlapPolicy(ctx, source.ProjectID, string(source.CronOverlapPolicy)); err != nil {
-		return nil, err
-	}
-	if err := s.checkCronMinInterval(ctx, source.ProjectID, source.Cron); err != nil {
-		return nil, err
-	}
-	if err := s.checkRunTTLLimit(ctx, source.ProjectID, source.RunTTLSecs); err != nil {
-		return nil, err
-	}
-	if err := s.checkPerJobConcurrencyLimit(ctx, source.ProjectID, source.MaxConcurrency, source.MaxConcurrencyPerKey); err != nil {
-		return nil, err
-	}
 
 	clone := &domain.Job{
 		ProjectID:                 source.ProjectID,
@@ -128,7 +107,7 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 		UpdatedBy:                 actorFromContext(ctx),
 	}
 
-	if err := s.createJobWithCronScheduleLimit(ctx, clone); err != nil {
+	if err := s.store.CreateJob(ctx, clone); err != nil {
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err

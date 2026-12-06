@@ -29,7 +29,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/httputil"
@@ -98,10 +97,6 @@ type claimedWebhookDeliveryUpdater interface {
 	UpdateClaimedWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) (bool, error)
 }
 
-type webhookDeliveryCostRecorder interface {
-	RecordWebhookDeliveryCost(ctx context.Context, orgID, projectID, deliveryID string) error
-}
-
 type DeliveryWorker struct {
 	client *http.Client
 	store  DeliveryStore
@@ -112,7 +107,6 @@ type DeliveryWorker struct {
 	circuitBreaker        WebhookCircuitBreaker
 	metrics               *telemetry.Metrics
 	chExporter            *clickhouse.Exporter
-	costRecorder          webhookDeliveryCostRecorder
 	secretDecryptor       SecretDecryptor
 	maxPayloadBytes       int64
 	batchByURL            bool
@@ -167,16 +161,6 @@ func WithMetrics(metrics *telemetry.Metrics) DeliveryWorkerOption {
 func WithChExporter(exporter *clickhouse.Exporter) DeliveryWorkerOption {
 	return func(w *DeliveryWorker) {
 		w.chExporter = exporter
-	}
-}
-
-// WithRunCostRecorder wires a billing cost recorder so that each successful
-// webhook delivery is recorded as a billable event (flat 20 micro-USD).
-// Failed deliveries that are retried and eventually succeed are billed once;
-// deliveries that never succeed are not billed.
-func WithRunCostRecorder(recorder *billing.RunCostRecorder) DeliveryWorkerOption {
-	return func(w *DeliveryWorker) {
-		w.costRecorder = recorder
 	}
 }
 
@@ -307,13 +291,6 @@ func (n *DeliveryWorker) maybeDecryptSecret(deliveryID, kind, secret string) str
 		return secret
 	}
 	return string(plain)
-}
-
-// SetRunCostRecorder sets the billing cost recorder after construction.
-// This allows wiring the recorder when it is created after the worker
-// (e.g. main.go creates the worker before the billing store is initialised).
-func (n *DeliveryWorker) SetRunCostRecorder(recorder *billing.RunCostRecorder) {
-	n.costRecorder = recorder
 }
 
 type runWebhookPayload struct {
@@ -843,11 +820,6 @@ func (n *DeliveryWorker) markSingleDelivered(ctx context.Context, d *domain.Webh
 		n.logger.Warn("skipped webhook delivered update after lost claim", "delivery_id", d.ID)
 		return
 	}
-	if n.costRecorder != nil && d.OrgID != "" && d.ProjectID != "" {
-		if err := n.costRecorder.RecordWebhookDeliveryCost(ctx, d.OrgID, d.ProjectID, d.ID); err != nil {
-			n.logger.Warn("failed to record webhook delivery cost", "delivery_id", d.ID, "error", err)
-		}
-	}
 	if n.metrics != nil {
 		n.metrics.WebhookDeliveriesTotal.Add(ctx, 1, metric.WithAttributes(
 			attribute.String("status", "delivered"),
@@ -1312,11 +1284,6 @@ func (n *DeliveryWorker) markDeliverySucceeded(
 		span.SetStatus(codes.Error, "webhook delivery claim lost before success update")
 		return
 	}
-	if n.costRecorder != nil && d.OrgID != "" && d.ProjectID != "" {
-		if err := n.costRecorder.RecordWebhookDeliveryCost(ctx, d.OrgID, d.ProjectID, d.ID); err != nil {
-			n.logger.Warn("failed to record webhook delivery cost", "delivery_id", d.ID, "error", err)
-		}
-	}
 	if n.metrics != nil {
 		n.metrics.WebhookDeliveriesTotal.Add(ctx, 1, metric.WithAttributes(
 			attribute.String("status", "delivered"),
@@ -1432,7 +1399,6 @@ func captureWebhookDeadLetter(ctx context.Context, d *domain.WebhookDelivery, re
 
 func applyWebhookDeadLetterSentryScope(scope *sentry.Scope, d *domain.WebhookDelivery, retryable bool, errMsg string) {
 	telemetry.ApplySentryRuntimeScope(scope, telemetry.SentryRuntime{
-		Edition:   string(domain.BuildEdition()),
 		Subsystem: telemetry.SubsystemWebhook,
 	})
 	telemetry.SetSentryTag(scope, telemetry.TagDeliveryID, d.ID)

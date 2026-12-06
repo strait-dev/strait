@@ -10,7 +10,6 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/debug"
-	"strait/internal/domain"
 	"strait/internal/ratelimit"
 	"strait/internal/telemetry"
 
@@ -31,7 +30,6 @@ type ProfilingHandlerDeps struct {
 	Config      *config.Config
 	RedisClient *redis.Client
 	Metrics     *telemetry.Metrics
-	Edition     domain.Edition
 	Version     string
 }
 
@@ -48,7 +46,6 @@ func NewProfilingHandler(deps ProfilingHandlerDeps) http.Handler {
 		config:      cfg,
 		metrics:     deps.Metrics,
 		authLimiter: ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
-		edition:     deps.Edition,
 		version:     deps.Version,
 		startedAt:   time.Now(),
 	}

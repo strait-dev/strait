@@ -33,7 +33,7 @@ func TestRevokeAPIKey_RateLimited(t *testing.T) {
 		RateLimitRequests:   10000, // global cap high; the per-route revoke cap is 10/min
 		RateLimitWindow:     time.Minute,
 	}
-	srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}, Edition: domain.EditionCommunity})
+	srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
 	t.Cleanup(srv.Close)
 
 	var got429 bool
@@ -160,9 +160,8 @@ func TestHandleRotateAPIKey_GRPCEnabledRequiresPubSubBeforeRotating(t *testing.T
 			JWTSigningKey:       testJWTSigningKey,
 			GRPCEnabled:         true,
 		},
-		Store:   ms,
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Store: ms,
+		Queue: &mockQueue{},
 	})
 	t.Cleanup(srv.Close)
 

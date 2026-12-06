@@ -10,7 +10,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/workflow"
@@ -37,10 +36,6 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 
 	if err := requireProjectMatch(ctx, wfRun.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
-	}
-
-	if err := s.checkFeatureAllowed(ctx, wfRun.ProjectID, billing.FeatureCompensatingTxns, "Compensating transactions"); err != nil {
-		return nil, err
 	}
 
 	if err := workflow.ValidateCompensationRequest(wfRun); err != nil {
@@ -199,10 +194,6 @@ func (s *Server) handleGetCompensationPlan(ctx context.Context, input *GetCompen
 
 	if err := requireProjectMatch(ctx, wfRun.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
-	}
-
-	if err := s.checkFeatureAllowed(ctx, wfRun.ProjectID, billing.FeatureCompensatingTxns, "Compensating transactions"); err != nil {
-		return nil, err
 	}
 
 	steps, err := s.store.ListStepsByWorkflowVersion(ctx, wfRun.WorkflowID, wfRun.WorkflowVersion)

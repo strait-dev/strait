@@ -669,7 +669,7 @@ func (q *Queries) GetProjectQuota(ctx context.Context, projectID string) (*Proje
 
 	query := `
 		SELECT project_id, max_queued_runs, max_executing_runs, max_jobs, timezone, max_cost_per_run_microusd, max_daily_cost_microusd,
-		       rate_limit_requests, rate_limit_window_secs, default_region, plan_tier,
+		       rate_limit_requests, rate_limit_window_secs, default_region,
 		       max_memory_per_key_bytes, max_memory_per_job_bytes, max_key_lifetime_days, cache_version
 		FROM project_quotas
 		WHERE project_id = $1`
@@ -684,7 +684,6 @@ func (q *Queries) GetProjectQuota(ctx context.Context, projectID string) (*Proje
 	var rateLimitRequests *int
 	var rateLimitWindowSecs *int
 	var defaultRegion *string
-	var planTier *string
 	var maxMemoryPerKeyBytes *int
 	var maxMemoryPerJobBytes *int
 	var maxKeyLifetimeDays *int
@@ -699,7 +698,6 @@ func (q *Queries) GetProjectQuota(ctx context.Context, projectID string) (*Proje
 		&rateLimitRequests,
 		&rateLimitWindowSecs,
 		&defaultRegion,
-		&planTier,
 		&maxMemoryPerKeyBytes,
 		&maxMemoryPerJobBytes,
 		&maxKeyLifetimeDays,
@@ -738,9 +736,6 @@ func (q *Queries) GetProjectQuota(ctx context.Context, projectID string) (*Proje
 	}
 	if defaultRegion != nil {
 		quota.DefaultRegion = *defaultRegion
-	}
-	if planTier != nil {
-		quota.PlanTier = *planTier
 	}
 	if maxMemoryPerKeyBytes != nil {
 		quota.MaxMemoryPerKeyBytes = *maxMemoryPerKeyBytes

@@ -172,52 +172,6 @@ func TestCheckTriggerLimitsInTx_UsesTransactionalCounts(t *testing.T) {
 	))
 }
 
-func TestCheckTriggerDispatchPrioritySkipsZeroPriority(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &triggerPriorityAdmissionEnforcer{
-		checkFunc: func(context.Context, string, int) error {
-			require.Fail(t,
-
-				"CheckMaxDispatchPriority must not run for zero-priority triggers")
-			return nil
-		},
-	}
-	srv := &Server{edition: domain.EditionCloud, billingEnforcer: enforcer}
-	require.NoError(t, srv.
-		checkTriggerDispatchPriority(context.
-			Background(), "project-1", 0))
-}
-
-func TestCheckTriggerDispatchPriorityMapsPlanErrorTo402(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &triggerPriorityAdmissionEnforcer{
-		checkFunc: func(_ context.Context, projectID string, priority int) error {
-			require.Equal(t, "project-1",
-				projectID,
-			)
-			require.Equal(t, 9, priority)
-
-			return errors.New("dispatch priority exceeds plan limit")
-		},
-	}
-	srv := &Server{edition: domain.EditionCloud, billingEnforcer: enforcer}
-
-	err := srv.checkTriggerDispatchPriority(context.Background(), "project-1", 9)
-	var statusErr huma.StatusError
-	require.ErrorAs(
-		t, err, &statusErr)
-	require.Equal(t, http.StatusPaymentRequired,
-
-		statusErr.
-			GetStatus(),
-	)
-	require.Contains(
-		t, err.
-			Error(), "dispatch priority exceeds plan limit")
-}
-
 func TestCheckTriggerDailyCostBudgetUsesUTCDefault(t *testing.T) {
 	t.Parallel()
 
@@ -426,15 +380,6 @@ func absInt(v int) int {
 		return -v
 	}
 	return v
-}
-
-type triggerPriorityAdmissionEnforcer struct {
-	tunableLimitsEnforcer
-	checkFunc func(context.Context, string, int) error
-}
-
-func (e *triggerPriorityAdmissionEnforcer) CheckMaxDispatchPriority(ctx context.Context, projectID string, priority int) error {
-	return e.checkFunc(ctx, projectID, priority)
 }
 
 type triggerAdmissionStoreMock struct {

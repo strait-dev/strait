@@ -5,9 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"strait/internal/billing"
 	straitcache "strait/internal/cache"
-	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -53,28 +51,25 @@ type ExecutorConfig struct {
 	EndpointHealthSuccessSampleInterval  time.Duration
 	EndpointCircuitSuccessSampleInterval time.Duration
 
-	RedisClient               redis.Cmdable
-	CacheBus                  *straitcache.Bus
-	CacheRegistry             *straitcache.Registry
-	MaxSnoozeCount            int
-	JWTSigningKey             string
-	ExternalAPIURL            string
-	DefaultRegion             string
-	Mode                      string
-	Version                   string
-	Edition                   domain.Edition
-	SentryEnvironment         string
-	BillingEnforcementEnabled bool
-	StripeWebhookSecret       string
-	WorkflowLookup            WorkflowLookup
-	WorkflowTriggerer         WorkflowTriggerer
-	JobLookup                 JobLookup
-	JobEnqueuer               JobEnqueuer
-	BillingEnforcer           *billing.Enforcer            // Optional: org-level billing enforcement (cloud only).
-	StripeUsageReporter       *billing.StripeUsageReporter // Optional: Stripe usage event reporting (cloud only).
-	RunCostRecorder           *billing.RunCostRecorder     // Optional: flat per-run cost recording (cloud only).
-	DLQCapEnforcer            *DLQCapEnforcer              // Optional: enforces DLQ caps before terminal dead-letter transitions.
-	SecretDecryptor           SecretDecryptor              // Optional: decrypts encrypted endpoint signing secrets.
+	RedisClient       redis.Cmdable
+	CacheBus          *straitcache.Bus
+	CacheRegistry     *straitcache.Registry
+	MaxSnoozeCount    int
+	JWTSigningKey     string
+	ExternalAPIURL    string
+	DefaultRegion     string
+	Mode              string
+	Version           string
+	WorkflowLookup    WorkflowLookup
+	WorkflowTriggerer WorkflowTriggerer
+	JobLookup         JobLookup
+	JobEnqueuer       JobEnqueuer
+	// RunAdmission, when set, is consulted before each run executes; see RunAdmission.
+	RunAdmission RunAdmission
+	// RunCostRecorder, when set, records the cost of each completed run; see RunCostRecorder.
+	RunCostRecorder RunCostRecorder
+	DLQCapEnforcer  *DLQCapEnforcer // Optional: enforces DLQ caps before terminal dead-letter transitions.
+	SecretDecryptor SecretDecryptor // Optional: decrypts encrypted endpoint signing secrets.
 	// QueueSnapshotter provides the set of queue names with active workers on
 	// this replica. When set, the poll loop performs a second dequeue pass
 	// for worker-mode runs filtered to those queues.
@@ -212,12 +207,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		defaultRegion:           cfg.DefaultRegion,
 		mode:                    cfg.Mode,
 		version:                 cfg.Version,
-		edition:                 cfg.Edition,
-		sentryEnvironment:       cfg.SentryEnvironment,
-		billingEnforcement:      cfg.BillingEnforcementEnabled,
-		stripeWebhookSecret:     cfg.StripeWebhookSecret,
-		billingEnforcer:         cfg.BillingEnforcer,
-		stripeUsageReporter:     cfg.StripeUsageReporter,
+		runAdmission:            cfg.RunAdmission,
 		runCostRecorder:         cfg.RunCostRecorder,
 		dlqCapEnforcer:          cfg.DLQCapEnforcer,
 		secretDecryptor:         cfg.SecretDecryptor,

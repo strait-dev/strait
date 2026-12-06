@@ -18,7 +18,6 @@ import (
 var undocumented = []string{
 	"api",
 	"apikeycache",
-	"billing",
 	"bundle",
 	"cache",
 	"cdc",
@@ -43,7 +42,6 @@ var undocumented = []string{
 	"store",
 	"telemetry",
 	"testutil",
-	"transactional",
 	"webhook",
 	"worker",
 	"workflow",

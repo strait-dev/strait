@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"strait/internal/config"
-	"strait/internal/domain"
 	"strait/internal/telemetry"
 
 	"github.com/alicebob/miniredis/v2"
@@ -28,10 +27,9 @@ func TestDebugStatsviz_RequiresAuth(t *testing.T) {
 			JWTSigningKey:  testJWTSigningKey,
 			DebugStatsviz:  true,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -79,10 +77,9 @@ func TestDebugStatsviz_Disabled_Returns404(t *testing.T) {
 			JWTSigningKey:  testJWTSigningKey,
 			DebugStatsviz:  false,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -104,10 +101,9 @@ func TestPprof_RequiresAuth(t *testing.T) {
 			JWTSigningKey:    testJWTSigningKey,
 			ProfilingEnabled: true,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -167,10 +163,9 @@ func TestPprof_ProfilingSecretOverridesInternalSecret(t *testing.T) {
 			ProfilingEnabled: true,
 			ProfilingSecret:  "pprof-secret-value",
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -216,7 +211,6 @@ func TestPprof_AuthLimiterScopeIsDedicated(t *testing.T) {
 		PubSub:         &mockPublisher{},
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 		RedisClient:    rdb,
-		Edition:        domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 
@@ -265,7 +259,6 @@ func TestPprof_AuthLimiterScopeIsDedicatedWithProfilingSecret(t *testing.T) {
 		PubSub:         &mockPublisher{},
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 		RedisClient:    rdb,
-		Edition:        domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 
@@ -312,7 +305,6 @@ func TestPprof_RequestsMetricRecordsEndpointAndStatus(t *testing.T) {
 			ProfilingEnabled: true,
 		},
 		Metrics: &telemetry.Metrics{PprofRequests: counter},
-		Edition: domain.EditionCloud,
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
@@ -341,10 +333,9 @@ func TestPprof_AllowedCIDRs(t *testing.T) {
 			ProfilingEnabled:      true,
 			ProfilingAllowedCIDRs: []string{"192.0.2.0/24"},
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -382,10 +373,9 @@ func TestPprof_TextDebugOutputRejected(t *testing.T) {
 			JWTSigningKey:    testJWTSigningKey,
 			ProfilingEnabled: true,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -407,10 +397,9 @@ func TestPprof_ExploratoryEndpointsNotExposed(t *testing.T) {
 			JWTSigningKey:    testJWTSigningKey,
 			ProfilingEnabled: true,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -434,7 +423,6 @@ func TestPprof_ManagementHandlerOnlyExposesPprofRoutes(t *testing.T) {
 			JWTSigningKey:    testJWTSigningKey,
 			ProfilingEnabled: true,
 		},
-		Edition: domain.EditionCloud,
 	})
 
 	tests := []struct {
@@ -473,10 +461,9 @@ func TestPprof_APIListenerCanBeDisabledForManagementOnly(t *testing.T) {
 			ProfilingMutexFraction:      100,
 			ProfilingBlockRate:          100000,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -497,10 +484,9 @@ func TestPprof_Disabled_Returns404(t *testing.T) {
 			JWTSigningKey:    testJWTSigningKey,
 			ProfilingEnabled: false,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 

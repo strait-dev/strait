@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"testing"
 
 	"strait/internal/domain"
@@ -18,6 +19,29 @@ func TestValidateWorkflowSteps_MaxStepLimit(t *testing.T) {
 
 	err := validateWorkflowSteps(steps)
 	require.Error(t, err)
+}
+
+func TestValidateWorkflowSteps_StepLimit(t *testing.T) {
+	t.Parallel()
+
+	build := func(n int) []workflowStepRequest {
+		steps := make([]workflowStepRequest, n)
+		for i := range steps {
+			steps[i] = workflowStepRequest{StepRef: fmt.Sprintf("s%d", i), JobID: "job-1"}
+		}
+		return steps
+	}
+
+	t.Run("PIPE-015 exactly the limit is accepted", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateWorkflowSteps(build(maxWorkflowSteps)))
+	})
+
+	t.Run("PIPE-015 one over the limit is rejected and names the limit", func(t *testing.T) {
+		t.Parallel()
+		err := validateWorkflowSteps(build(maxWorkflowSteps + 1))
+		require.ErrorContains(t, err, fmt.Sprintf("more than %d steps", maxWorkflowSteps))
+	})
 }
 
 func TestValidateWorkflowSteps_InvalidResourceClass(t *testing.T) {

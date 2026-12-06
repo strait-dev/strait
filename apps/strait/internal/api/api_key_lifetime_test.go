@@ -41,11 +41,10 @@ func newAPIKeyTestServer(t *testing.T, maxLifetimeDays int) *Server {
 		JWTSigningKey:       testJWTSigningKey,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 	return srv

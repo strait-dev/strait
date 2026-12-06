@@ -8,9 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/config"
-	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -29,10 +27,6 @@ func newTestServerWithAnalytics(t *testing.T, s APIStore, as AnalyticsStore, q *
 		Store:          s,
 		AnalyticsStore: as,
 		Queue:          q,
-		Edition:        domain.EditionCloud,
-		BillingEnforcer: &tunableLimitsEnforcer{
-			limits: billing.GetPlanLimits(domain.PlanEnterprise),
-		},
 	})
 	t.Cleanup(srv.Close)
 	return srv

@@ -10,7 +10,6 @@ import (
 
 type ProjectSettingsResponse struct {
 	ProjectID          string `json:"project_id"`
-	PlanTier           string `json:"plan_tier"`
 	MaxKeyLifetimeDays int    `json:"max_key_lifetime_days"`
 }
 type UpdateProjectSettingsRequest struct {
@@ -34,12 +33,9 @@ func (s *Server) handleGetProjectSettings(ctx context.Context, input *GetProject
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get project settings")
 	}
-	resp := ProjectSettingsResponse{ProjectID: projectID, PlanTier: string(domain.PlanFree)}
+	resp := ProjectSettingsResponse{ProjectID: projectID}
 	if quota != nil {
 		resp.MaxKeyLifetimeDays = quota.MaxKeyLifetimeDays
-		if quota.PlanTier != "" {
-			resp.PlanTier = quota.PlanTier
-		}
 	}
 	return &GetProjectSettingsOutput{Body: resp}, nil
 }

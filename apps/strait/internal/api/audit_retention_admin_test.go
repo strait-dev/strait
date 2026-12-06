@@ -27,9 +27,8 @@ func newTestServerWithRetentionConfig(t *testing.T, s APIStore, defaultDays int)
 		AuditRetentionDefaultDays: defaultDays,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   s,
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  s,
 	})
 	t.Cleanup(srv.Close)
 	return srv

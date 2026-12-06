@@ -135,8 +135,7 @@ type workerService struct {
 	runFinalizer    *atomic.Value
 	authLimiter     grpcAuthLimiter
 	apiKeyResolver  apiKeyResolver
-	billingEnforcer planLimitEnforcer
-	edition         domain.Edition
+	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
 }
 
@@ -333,7 +332,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 			&wg,
 			streamErr,
 			workerConnectionRenewer,
-			cfg.registered.orgID,
+			cfg.projectID,
 			cfg.registered.workerConnectionReservationID,
 			reg.WorkerId,
 		)
@@ -347,7 +346,6 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		cfg.stream,
 		reg.WorkerId,
 		cfg.projectID,
-		cfg.registered.orgID,
 		cfg.registered.workerConnectionReservationID,
 	)
 	return <-streamErr
@@ -365,18 +363,17 @@ func (s *workerService) subscribeWorkerDisconnect(ctx context.Context, projectID
 	return disconnectSub
 }
 
-func (s *workerService) workerConnectionRenewer(registered registeredWorkerStream) workerConnectionReservationEnforcer {
-	reserver, ok := s.billingEnforcer.(workerConnectionReservationEnforcer)
-	if !ok || registered.orgID == "" || registered.workerConnectionReservationID == "" {
+func (s *workerService) workerConnectionRenewer(registered registeredWorkerStream) ConnectionLimit {
+	if s.connectionLimit == nil || registered.workerConnectionReservationID == "" {
 		return nil
 	}
-	return reserver
+	return s.connectionLimit
 }
 
 type registeredWorkerStream struct {
-	worker                        *ConnectedWorker
-	sendCh                        chan *workerv1.ServerMessage
-	orgID                         string
+	worker *ConnectedWorker
+	sendCh chan *workerv1.ServerMessage
+	// workerConnectionReservationID is empty when no ConnectionLimit is set.
 	workerConnectionReservationID string
 }
 
@@ -388,14 +385,13 @@ func (s *workerService) registerWorkerStream(
 	pendingProjectID string,
 	pendingAPIKeyID string,
 ) (registeredWorkerStream, func(), error) {
-	workerConnectionReservationID := uuid.Must(uuid.NewV7()).String()
-	orgID, releaseWorkerConnection, err := s.checkPlanConnectionLimit(ctx, projectID, workerConnectionReservationID)
+	workerConnectionReservationID, releaseWorkerConnection, err := s.reserveWorkerConnection(ctx, projectID)
 	if err != nil {
 		return registeredWorkerStream{}, nil, err
 	}
 
 	sendCh := make(chan *workerv1.ServerMessage, 32)
-	cw := newConnectedWorkerFromRegistration(reg, apiKey, projectID, orgID, sendCh)
+	cw := newConnectedWorkerFromRegistration(reg, apiKey, projectID, sendCh)
 	s.registry.ReleasePendingStream(pendingProjectID, pendingAPIKeyID)
 	if err := s.registry.Register(cw); err != nil {
 		releaseWorkerConnection()
@@ -408,7 +404,6 @@ func (s *workerService) registerWorkerStream(
 	return registeredWorkerStream{
 		worker:                        cw,
 		sendCh:                        sendCh,
-		orgID:                         orgID,
 		workerConnectionReservationID: workerConnectionReservationID,
 	}, releaseWorkerConnection, nil
 }
@@ -463,13 +458,11 @@ func newConnectedWorkerFromRegistration(
 	reg *workerv1.WorkerRegistration,
 	apiKey *domain.APIKey,
 	projectID string,
-	orgID string,
 	sendCh chan *workerv1.ServerMessage,
 ) *ConnectedWorker {
 	return &ConnectedWorker{
 		WorkerID:       reg.WorkerId,
 		ProjectID:      projectID,
-		OrgID:          orgID,
 		EnvironmentID:  apiKey.EnvironmentID,
 		APIKeyID:       apiKey.ID,
 		Name:           reg.Name,
@@ -519,7 +512,6 @@ func (s *workerService) startWorkerRecvLoop(
 	stream workerv1.WorkerService_StreamTasksServer,
 	workerID string,
 	projectID string,
-	orgID string,
 	workerConnectionReservationID string,
 ) {
 	wg.Go(func() {
@@ -529,7 +521,7 @@ func (s *workerService) startWorkerRecvLoop(
 				streamErr <- err
 				return
 			}
-			if err := s.handleWorkerMessage(ctx, workerID, projectID, orgID, workerConnectionReservationID, msg); err != nil {
+			if err := s.handleWorkerMessage(ctx, workerID, projectID, workerConnectionReservationID, msg); err != nil {
 				slog.Warn("grpc handle worker message error",
 					"worker_id", workerID,
 					"error", err,
@@ -566,8 +558,8 @@ func (s *workerService) startWorkerConnectionReservationRenewal(
 	ctx context.Context,
 	wg *conc.WaitGroup,
 	streamErr chan<- error,
-	reserver workerConnectionReservationEnforcer,
-	orgID string,
+	reserver ConnectionLimit,
+	projectID string,
 	reservationID string,
 	workerID string,
 ) {
@@ -582,10 +574,10 @@ func (s *workerService) startWorkerConnectionReservationRenewal(
 				streamErr <- nil
 				return
 			case <-ticker.C:
-				if err := reserver.RenewWorkerConnection(ctx, orgID, reservationID, lease); err != nil {
+				if err := reserver.RenewConnection(ctx, projectID, reservationID, lease); err != nil {
 					slog.Warn("grpc worker connection reservation renewal failed; closing stream",
 						"worker_id", workerID,
-						"org_id", orgID,
+						"project_id", projectID,
 						"error", err,
 					)
 					streamErr <- errWorkerConnectionRenewalFailed
@@ -752,44 +744,22 @@ func streamDisconnectReason(err error) string {
 	}
 }
 
-// checkPlanConnectionLimit resolves the org for the supplied project and
-// rejects the registration with codes.ResourceExhausted if the org is at
-// or above its plan-tier worker connection cap. Returns the resolved orgID
-// (which may be empty only when the edition is ungated) so the caller can
-// attach it to the ConnectedWorker entry. Existing connections are never
-// evicted; this is a connect-time gate only.
-func (s *workerService) checkPlanConnectionLimit(ctx context.Context, projectID, reservationID string) (string, func(), error) {
-	releaseNoop := func() {}
-	if s.edition == domain.EditionCommunity {
-		return "", releaseNoop, nil
+// reserveWorkerConnection asks the ConnectionLimit for a slot and returns the
+// reservation ID and the release function. With no ConnectionLimit it returns
+// an empty reservation ID and a no-op release, so the stream is admitted.
+func (s *workerService) reserveWorkerConnection(ctx context.Context, projectID string) (string, func(), error) {
+	if s.connectionLimit == nil {
+		return "", func() {}, nil
 	}
-	if s.billingEnforcer == nil {
-		slog.Error("grpc registration: billing enforcer missing in gated edition", "project_id", projectID)
-		return "", releaseNoop, status.Error(codes.Unavailable, "worker connection plan lookup unavailable")
+	reservationID := uuid.Must(uuid.NewV7()).String()
+	release, err := s.connectionLimit.ReserveConnection(ctx, projectID, reservationID, s.workerConnectionLease())
+	if err != nil {
+		return "", func() {}, status.Errorf(codes.ResourceExhausted, "%v", err)
 	}
-	orgID, orgErr := s.billingEnforcer.GetActiveProjectOrgID(ctx, projectID)
-	if orgErr != nil {
-		slog.Error("grpc registration: project org lookup failed, failing closed",
-			"project_id", projectID, "error", orgErr)
-		return "", releaseNoop, status.Error(codes.Unavailable, "worker connection plan lookup unavailable")
+	if release == nil {
+		release = func() {}
 	}
-	if orgID == "" {
-		slog.Error("grpc registration: project org lookup returned empty org, failing closed",
-			"project_id", projectID)
-		return "", releaseNoop, status.Error(codes.Unavailable, "worker connection plan lookup unavailable")
-	}
-	if reserver, ok := s.billingEnforcer.(workerConnectionReservationEnforcer); ok {
-		release, err := reserver.ReserveWorkerConnection(ctx, orgID, reservationID, s.workerConnectionLease())
-		if err != nil {
-			return orgID, releaseNoop, status.Errorf(codes.ResourceExhausted, "%v", err)
-		}
-		return orgID, release, nil
-	}
-	currentActive := s.registry.CountByOrg(orgID)
-	if err := s.billingEnforcer.CheckWorkerConnectionLimit(ctx, orgID, currentActive); err != nil {
-		return orgID, releaseNoop, status.Errorf(codes.ResourceExhausted, "%v", err)
-	}
-	return orgID, releaseNoop, nil
+	return reservationID, release, nil
 }
 
 func (s *workerService) workerConnectionLease() time.Duration {
@@ -875,10 +845,10 @@ func (s *workerService) cleanupRegistration(projectID, workerID string, token ui
 }
 
 // handleWorkerMessage dispatches an incoming WorkerMessage to the appropriate handler.
-func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, projectID, orgID, workerConnectionReservationID string, msg *workerv1.WorkerMessage) error {
+func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, projectID, workerConnectionReservationID string, msg *workerv1.WorkerMessage) error {
 	switch p := msg.Payload.(type) {
 	case *workerv1.WorkerMessage_Heartbeat:
-		return s.handleHeartbeat(ctx, workerID, projectID, orgID, workerConnectionReservationID, p.Heartbeat)
+		return s.handleHeartbeat(ctx, workerID, projectID, workerConnectionReservationID, p.Heartbeat)
 	case *workerv1.WorkerMessage_TaskResult:
 		return s.handleTaskResult(ctx, workerID, projectID, p.TaskResult)
 	case *workerv1.WorkerMessage_LogLine:
@@ -927,14 +897,13 @@ func canAcknowledgeWorkerTaskStatus(status domain.WorkerTaskStatus) bool {
 // without changing observability — the dbSync row already carries the same
 // timestamp. The slot hint in hb is informational; the server is
 // authoritative on slot accounting via Increment/DecrementSlots.
-func (s *workerService) handleHeartbeat(ctx context.Context, workerID, projectID, orgID, workerConnectionReservationID string, hb *workerv1.Heartbeat) error {
+func (s *workerService) handleHeartbeat(ctx context.Context, workerID, projectID, workerConnectionReservationID string, hb *workerv1.Heartbeat) error {
 	return handleWorkerHeartbeat(
 		ctx,
 		s.queries,
-		s.billingEnforcer,
+		s.connectionLimit,
 		workerID,
 		projectID,
-		orgID,
 		workerConnectionReservationID,
 		s.workerConnectionLease(),
 		hb,
@@ -944,8 +913,8 @@ func (s *workerService) handleHeartbeat(ctx context.Context, workerID, projectID
 func handleWorkerHeartbeat(
 	ctx context.Context,
 	q workerHeartbeatQueries,
-	billingEnforcer planLimitEnforcer,
-	workerID, projectID, orgID, workerConnectionReservationID string,
+	connectionLimit ConnectionLimit,
+	workerID, projectID, workerConnectionReservationID string,
 	lease time.Duration,
 	hb *workerv1.Heartbeat,
 ) error {
@@ -956,10 +925,10 @@ func handleWorkerHeartbeat(
 		slog.Warn("grpc heartbeat: failed to renew worker stream lease",
 			"worker_id", workerID, "project_id", projectID, "error", err)
 	}
-	if reserver, ok := billingEnforcer.(workerConnectionReservationEnforcer); ok && orgID != "" && workerConnectionReservationID != "" {
-		if err := reserver.RenewWorkerConnection(ctx, orgID, workerConnectionReservationID, lease); err != nil {
+	if connectionLimit != nil && workerConnectionReservationID != "" {
+		if err := connectionLimit.RenewConnection(ctx, projectID, workerConnectionReservationID, lease); err != nil {
 			slog.Warn("grpc heartbeat: failed to renew worker connection reservation",
-				"worker_id", workerID, "org_id", orgID, "error", err)
+				"worker_id", workerID, "project_id", projectID, "error", err)
 		}
 	}
 	return nil

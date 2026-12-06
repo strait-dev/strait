@@ -588,15 +588,7 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Signed test ping sent to the job endpoint; result recorded.",
 	},
 
-	// Billing / usage.
-	AuditActionSpendingLimitUpdated: {
-		Required:    []string{"limit_microusd", "action"},
-		Description: "Org spending limit updated.",
-	},
-	AuditActionEmailPreferencesUpdated: {
-		Required:    []string{"monthly_usage_email"},
-		Description: "Org email preferences updated.",
-	},
+	// Usage exports, project budgets, and anomaly thresholds.
 	AuditActionUsageExported: {
 		Required:    []string{"format", "from", "to"},
 		Description: "Org usage report exported.",
@@ -634,16 +626,6 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionWorkerDeleteTimeout: {
 		Required:    []string{"worker_id", "timeout_ms"},
 		Description: "Worker force-disconnect request timed out waiting for worker-plane acknowledgement.",
-	},
-
-	// Billing-period enforcement lifecycle.
-	AuditActionSubscriptionChanged: {
-		Required:    []string{"org_id", "plan_tier"},
-		Description: "Org subscription changed (plan upgrade, downgrade, or renewal).",
-	},
-	AuditActionUsageThresholdReached: {
-		Required:    []string{"org_id", "plan_tier", "metric", "threshold_pct", "current", "limit"},
-		Description: "Org crossed an 80%, 90%, or 100% threshold of a metered quota in the current billing period. Emitted at most once per (org, metric, threshold) per period.",
 	},
 
 	// Internal-secret bypass.

@@ -144,10 +144,9 @@ func TestSDKTerminal_Complete_ResultExceedsMaxSize(t *testing.T) {
 		MaxResultSize:       10, // 10 bytes max
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -531,11 +530,10 @@ func TestSDKTerminal_Complete_VeryLargePayloadWithinLimit(t *testing.T) {
 		MaxResultSize:       1048576, // 1 MB
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
 	t.Cleanup(srv.Close)
 

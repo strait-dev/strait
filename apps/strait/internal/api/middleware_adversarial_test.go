@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/billing"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
@@ -545,11 +545,10 @@ func newTriggerTestServer(t *testing.T, ms *APIStoreMock) *Server {
 	}
 	var p pubsub.Publisher
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		PubSub:  p,
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
+		PubSub: p,
 	})
 	t.Cleanup(srv.Close)
 	return srv
@@ -738,14 +737,6 @@ func TestHandleCreateProject_DuplicateName_Adversarial(t *testing.T) {
 
 func TestHandleCreateProject_ProjectLimitExceeded_Adversarial(t *testing.T) {
 	t.Parallel()
-	limitErr := &billing.LimitError{
-		Code:         "project_limit_exceeded",
-		Message:      "project limit reached",
-		CurrentUsage: 5,
-		Limit:        5,
-		Plan:         "free",
-		UpgradeURL:   "https://example.com/upgrade",
-	}
 
 	cfg := &config.Config{
 		InternalSecret:      "test-secret-value",
@@ -754,7 +745,7 @@ func TestHandleCreateProject_ProjectLimitExceeded_Adversarial(t *testing.T) {
 	}
 
 	ms := &APIStoreMock{
-		// CreateProject should not be called when limit check fails.
+		// CreateProject should not be called when the limit check fails.
 		CreateProjectFunc: func(_ context.Context, _ *domain.Project) error {
 			require.Fail(t,
 
@@ -763,43 +754,22 @@ func TestHandleCreateProject_ProjectLimitExceeded_Adversarial(t *testing.T) {
 		},
 	}
 
-	enforcer := &adversarialBillingEnforcer{
-		checkProjectLimitFn: func(_ context.Context, _ string) error {
-			return limitErr
-		},
-	}
+	limit := &recordingProjectLimit{err: huma.Error402PaymentRequired("project limit reached")}
 
 	srv := NewServer(ServerDeps{
-		Config:          cfg,
-		Store:           ms,
-		Queue:           &mockQueue{},
-		Edition:         domain.EditionCloud,
-		BillingEnforcer: enforcer,
+		Config:       cfg,
+		Store:        ms,
+		Queue:        &mockQueue{},
+		ProjectLimit: limit,
 	})
 	t.Cleanup(srv.Close)
 
 	body := `{"id":"proj-new","org_id":"org-1","name":"Over Limit"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
-	require.Equal(t, http.StatusPaymentRequired,
-
-		w.
-			Code)
-
-	var resp QuotaExceededBody
-	require.NoError(t, json.Unmarshal(w.Body.
-		Bytes(), &resp))
-	require.Equal(t, "quota_exceeded",
-		resp.
-			Code)
-	require.Equal(t, "project_limit_exceeded",
-
-		resp.
-			Kind)
-	require.Equal(t, "project limit reached",
-
-		resp.
-			Message)
+	require.Equal(t, http.StatusPaymentRequired, w.Code)
+	require.Contains(t, w.Body.String(), "project limit reached")
+	require.Equal(t, []string{"org-1"}, limit.orgs)
 }
 
 func TestHandleCreateProject_InvalidBody_Adversarial(t *testing.T) {
@@ -1106,61 +1076,4 @@ func TestTriggerJob_ScheduledAtFarFuture(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest,
 
 		w.Code)
-}
-
-// Helper: mock billing enforcer
-
-// adversarialBillingEnforcer satisfies the BillingEnforcer interface for tests.
-type adversarialBillingEnforcer struct {
-	checkProjectLimitFn     func(ctx context.Context, orgID string) error
-	ensureOrgSubscriptionFn func(ctx context.Context, orgID string) error
-}
-
-func (m *adversarialBillingEnforcer) CheckProjectLimit(ctx context.Context, orgID string) error {
-	if m.checkProjectLimitFn != nil {
-		return m.checkProjectLimitFn(ctx, orgID)
-	}
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) CheckMemberLimit(_ context.Context, _ string) error {
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) CheckOrgCreationLimit(_ context.Context, _ string, _ domain.PlanTier) error {
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) CheckProjectBudgetLimit(_ context.Context, _ string) error {
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) GetProjectOrgID(_ context.Context, _ string) (string, error) {
-	return "", nil
-}
-
-func (m *adversarialBillingEnforcer) GetActiveProjectOrgID(_ context.Context, _ string) (string, error) {
-	return "", nil
-}
-
-func (m *adversarialBillingEnforcer) GetOrgPlanLimits(_ context.Context, _ string) (billing.OrgPlanLimits, error) {
-	return billing.OrgPlanLimits{}, nil
-}
-
-func (m *adversarialBillingEnforcer) GetMonthlyRunCount(_ context.Context, _ string) (int64, error) {
-	return 0, nil
-}
-
-func (m *adversarialBillingEnforcer) CheckMaxDispatchPriority(_ context.Context, _ string, _ int) error {
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) EnsureOrgSubscription(ctx context.Context, orgID string) error {
-	if m.ensureOrgSubscriptionFn != nil {
-		return m.ensureOrgSubscriptionFn(ctx, orgID)
-	}
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) DispatchBilling(_ context.Context, _ string, _ domain.PlanTier, _ string, _ map[string]any) {
 }

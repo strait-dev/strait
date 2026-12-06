@@ -37,7 +37,6 @@ func addWorkerRunBreadcrumb(ctx context.Context, category, message string, run *
 
 func (e *Executor) applyWorkerSentryScope(scope *sentry.Scope, run *domain.JobRun, data map[string]any) {
 	telemetry.ApplySentryRuntimeScope(scope, telemetry.SentryRuntime{
-		Edition:   string(domain.BuildEdition()),
 		Subsystem: telemetry.SubsystemWorker,
 		Mode:      e.mode,
 		Region:    e.defaultRegion,

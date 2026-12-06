@@ -48,8 +48,8 @@ func NewWorker(ns store.NotificationStore, client *http.Client, webhookOptions .
 }
 
 // NewWorkerWithEmail creates a notification worker and registers the email
-// sender when the transactional email client is configured.
-func NewWorkerWithEmail(ns store.NotificationStore, client *http.Client, emailClient TransactionalEmailClient, fromEmail string, webhookOptions ...WebhookSenderOption) *Worker {
+// sender when an email client is configured.
+func NewWorkerWithEmail(ns store.NotificationStore, client *http.Client, emailClient EmailClient, fromEmail string, webhookOptions ...WebhookSenderOption) *Worker {
 	w := NewWorker(ns, client, webhookOptions...)
 	if emailClient == nil {
 		return w

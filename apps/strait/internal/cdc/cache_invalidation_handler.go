@@ -15,7 +15,6 @@ const (
 	cacheNamespacePermission     = "permission"
 	cacheNamespacePermissionProj = "permission_project"
 	cacheNamespaceQuota          = "quota"
-	cacheNamespaceBillingOrg     = "billing_org_limits"
 	cacheNamespaceWorkerJob      = "worker_job"
 	cacheNamespaceJobDependency  = "api_job_dependencies"
 	defaultJobDependencyListSize = 1000
@@ -35,7 +34,6 @@ func NewCacheInvalidationHandlers(bus *straitcache.Bus, logger *slog.Logger) []H
 		newCacheInvalidationHandler("resource_policies", bus, logger, invalidatePermissionCache),
 		newCacheInvalidationHandler("tag_policies", bus, logger, invalidatePermissionCache),
 		newCacheInvalidationHandler("project_quotas", bus, logger, invalidateQuotaCache),
-		newCacheInvalidationHandler("organization_subscriptions", bus, logger, invalidateBillingOrgCache),
 		newCacheInvalidationHandler("jobs", bus, logger, invalidateWorkerJobCache),
 		newCacheInvalidationHandler("job_dependencies", bus, logger, invalidateJobDependencyCache),
 	}
@@ -134,14 +132,6 @@ func invalidateQuotaCache(ctx context.Context, bus *straitcache.Bus, record map[
 		return nil
 	}
 	return bus.PublishInvalidate(ctx, cacheNamespaceQuota, projectID, version)
-}
-
-func invalidateBillingOrgCache(ctx context.Context, bus *straitcache.Bus, record map[string]any, version int64) error {
-	orgID := stringField(record, "org_id")
-	if orgID == "" {
-		return nil
-	}
-	return bus.PublishInvalidate(ctx, cacheNamespaceBillingOrg, orgID, version)
 }
 
 func invalidateWorkerJobCache(ctx context.Context, bus *straitcache.Bus, record map[string]any, version int64) error {

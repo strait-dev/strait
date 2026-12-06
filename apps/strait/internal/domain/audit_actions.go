@@ -190,12 +190,10 @@ const (
 	AuditActionEndpointSet      = "endpoint.set"
 	AuditActionEndpointVerified = "endpoint.verified"
 
-	// Billing / usage / org settings.
-	AuditActionSpendingLimitUpdated    = "spending_limit.updated"
-	AuditActionEmailPreferencesUpdated = "email_preferences.updated"
-	AuditActionUsageExported           = "usage.exported"
-	AuditActionProjectBudgetUpdated    = "project_budget.updated"
-	AuditActionAnomalyConfigUpdated    = "anomaly_config.updated"
+	// Usage exports, project budgets, and anomaly thresholds.
+	AuditActionUsageExported        = "usage.exported"
+	AuditActionProjectBudgetUpdated = "project_budget.updated"
+	AuditActionAnomalyConfigUpdated = "anomaly_config.updated"
 
 	// Worker connections (gRPC streaming).
 	AuditActionWorkerConnected         = "worker.connected"
@@ -204,10 +202,6 @@ const (
 	AuditActionWorkerTaskRouted        = "worker.task_routed"
 	AuditActionWorkerDeleteAcked       = "worker.delete.acked"
 	AuditActionWorkerDeleteTimeout     = "worker.delete.timeout"
-
-	// Quota and cron lifecycle (billing-period enforcement).
-	AuditActionSubscriptionChanged   = "subscription.changed"
-	AuditActionUsageThresholdReached = "usage.threshold_reached"
 
 	// Internal-secret callers that skip the project_id requirement on
 	// otherwise project-scoped handlers. Recorded so a leaked
@@ -347,8 +341,6 @@ var allAuditActions = map[string]struct{}{
 	AuditActionDeploymentVersionRolledBack:     {},
 	AuditActionEndpointSet:                     {},
 	AuditActionEndpointVerified:                {},
-	AuditActionSpendingLimitUpdated:            {},
-	AuditActionEmailPreferencesUpdated:         {},
 	AuditActionUsageExported:                   {},
 	AuditActionProjectBudgetUpdated:            {},
 	AuditActionAnomalyConfigUpdated:            {},
@@ -358,8 +350,6 @@ var allAuditActions = map[string]struct{}{
 	AuditActionWorkerTaskRouted:                {},
 	AuditActionWorkerDeleteAcked:               {},
 	AuditActionWorkerDeleteTimeout:             {},
-	AuditActionSubscriptionChanged:             {},
-	AuditActionUsageThresholdReached:           {},
 	AuditActionInternalSecretBypass:            {},
 }
 

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
 	"github.com/getsentry/sentry-go"
@@ -36,7 +35,6 @@ func (s *Server) configureHTTPSentryScope(r *http.Request) {
 }
 
 type sentryHTTPMetadata struct {
-	edition string
 	mode    string
 	region  string
 	version string
@@ -44,7 +42,6 @@ type sentryHTTPMetadata struct {
 
 func (s *Server) sentryHTTPMetadata() sentryHTTPMetadata {
 	meta := sentryHTTPMetadata{
-		edition: stringValue(s.edition),
 		version: s.version,
 	}
 	if s.config != nil {
@@ -77,7 +74,6 @@ func applyHTTPSentryScope(scope *sentry.Scope, r *http.Request, meta sentryHTTPM
 func sentryHTTPContextTags(r *http.Request, meta sentryHTTPMetadata) map[telemetry.SentryTag]string {
 	ctx := r.Context()
 	tags := telemetry.RequiredSentryTags(
-		meta.edition,
 		telemetry.SubsystemAPI,
 		meta.mode,
 		meta.region,
@@ -150,11 +146,4 @@ func otelTraceIDs(ctx context.Context) (string, string) {
 		return traceID.String(), ""
 	}
 	return traceID.String(), spanID.String()
-}
-
-func stringValue(v any) string {
-	if s, ok := v.(interface{ String() string }); ok {
-		return s.String()
-	}
-	return fmt.Sprint(v)
 }

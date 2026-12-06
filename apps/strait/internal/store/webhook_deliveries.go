@@ -543,8 +543,7 @@ func scanWebhookDelivery(scanner scanTarget) (*domain.WebhookDelivery, error) {
 }
 
 // scanWebhookDeliveryWithOrg scans a delivery row that includes two extra trailing
-// columns: project_id and org_id (populated by ListPendingWebhookRetries for
-// billing cost recording).
+// columns: project_id and org_id (populated by ListPendingWebhookRetries).
 func scanWebhookDeliveryWithOrg(scanner scanTarget) (*domain.WebhookDelivery, error) {
 	var d domain.WebhookDelivery
 	var lastError *string

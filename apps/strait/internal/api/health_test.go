@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"strait/internal/config"
-	"strait/internal/domain"
 	"strait/internal/health"
 
 	"github.com/stretchr/testify/assert"
@@ -20,7 +19,6 @@ import (
 func TestHandleHealth_PublicFields(t *testing.T) {
 	t.Parallel()
 	s := &Server{
-		edition:   domain.EditionCommunity,
 		version:   "v1.2.3",
 		startedAt: time.Now().Add(-10 * time.Second),
 		config:    &config.Config{InternalSecret: "test-secret"},
@@ -67,7 +65,6 @@ func TestHandleHealth_InternalSecret_ShowsDetails(t *testing.T) {
 	reg.Register(health.NewChecker("redis", func(_ context.Context) error { return nil }))
 
 	s := &Server{
-		edition:        domain.EditionCommunity,
 		version:        "dev",
 		startedAt:      time.Now().Add(-10 * time.Second),
 		config:         &config.Config{InternalSecret: "test-secret"},
@@ -81,8 +78,8 @@ func TestHandleHealth_InternalSecret_ShowsDetails(t *testing.T) {
 
 	var resp map[string]any
 	_ = json.NewDecoder(rr.Body).Decode(&resp)
-	assert.Equal(
-		t, "community", resp["edition"])
+	_, hasEdition := resp["edition"]
+	assert.False(t, hasEdition, "health no longer reports an edition")
 
 	uptime, ok := resp["uptime_seconds"].(float64)
 	assert.False(
@@ -104,7 +101,6 @@ func TestHandleHealth_WrongSecret_NoDetails(t *testing.T) {
 	reg.Register(health.NewChecker("database", func(_ context.Context) error { return nil }))
 
 	s := &Server{
-		edition:        domain.EditionCommunity,
 		version:        "dev",
 		startedAt:      time.Now(),
 		config:         &config.Config{InternalSecret: "real-secret"},
@@ -134,7 +130,6 @@ func TestHandleHealth_WrongSecret_NoDetails(t *testing.T) {
 func TestHandleHealth_NoRegistry_NoSubsystems(t *testing.T) {
 	t.Parallel()
 	s := &Server{
-		edition:   domain.EditionCloud,
 		version:   "dev",
 		startedAt: time.Now(),
 		config:    &config.Config{InternalSecret: "test-secret"},
@@ -166,7 +161,6 @@ func TestHandleHealthReady_PublicHidesSubsystems(t *testing.T) {
 	reg.Register(health.NewChecker("redis", func(_ context.Context) error { return errors.New("redis is down") }))
 
 	s := &Server{
-		edition:        domain.EditionCommunity,
 		version:        "dev",
 		startedAt:      time.Now(),
 		config:         &config.Config{InternalSecret: "real-secret"},
@@ -206,7 +200,6 @@ func TestHandleHealthReady_InternalSecretShowsDetails(t *testing.T) {
 	reg.Register(health.NewChecker("redis", func(_ context.Context) error { return errors.New("redis is down") }))
 
 	s := &Server{
-		edition:        domain.EditionCommunity,
 		version:        "dev",
 		startedAt:      time.Now(),
 		config:         &config.Config{InternalSecret: "real-secret"},
@@ -240,7 +233,6 @@ func TestHandleHealth_DegradedSubsystem(t *testing.T) {
 	reg.Register(health.NewChecker("redis", func(_ context.Context) error { return errors.New("connection refused") }))
 
 	s := &Server{
-		edition:        domain.EditionCommunity,
 		version:        "dev",
 		startedAt:      time.Now(),
 		config:         &config.Config{InternalSecret: "test-secret"},

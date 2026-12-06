@@ -246,23 +246,3 @@ func TestDeepSec_UsageDateRangeRejectsMultiYearWindows(t *testing.T) {
 	_, _, err := parseDateRangeTyped("2024-01-01", "2026-01-01")
 	require.Error(t, err)
 }
-
-func TestDeepSec_ProjectScopedAPIKeyCannotMutateOrgSpendingLimit(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{activeProjectOrgMap: map[string]string{"proj-1": "org-1"}}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	ctx := context.WithValue(context.Background(), ctxScopesKey, []string{domain.ScopeProjectsManage})
-	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
-
-	_, err := srv.handleUpdateSpendingLimit(ctx, &UpdateSpendingLimitInput{
-		OrgID: "org-1",
-		Body:  updateSpendingLimitRequest{LimitMicrousd: 1000, Action: "reject"},
-	})
-	require.True(
-		t, isHumaStatusError(err,
-			http.
-				StatusForbidden,
-		))
-}

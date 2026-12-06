@@ -52,20 +52,6 @@ const (
 	WebhookEventWorkflowCompleted = "workflow.completed"
 	WebhookEventWorkflowFailed    = "workflow.failed"
 	WebhookEventSLOBudgetWarning  = "slo.budget_warning"
-
-	// Outbound billing-state events. Dispatched via the same
-	// webhook_subscriptions pipeline as run/workflow events, with HMAC
-	// signing, retries, and the circuit breaker.
-	WebhookEventBillingCapWarning            = "billing.cap_warning"
-	WebhookEventBillingCapReached            = "billing.cap_reached"
-	WebhookEventBillingCapDisabled           = "billing.cap_disabled"
-	WebhookEventBillingOverageDisabled       = "billing.overage_disabled"
-	WebhookEventBillingSuspended             = "billing.suspended"
-	WebhookEventBillingDelinquent            = "billing.delinquent"
-	WebhookEventBillingPaymentSucceeded      = "billing.payment_succeeded"
-	WebhookEventScheduleSuspended            = "schedule.suspended"
-	WebhookEventWorkflowRegistrationRejected = "workflow.registration_rejected"
-	WebhookEventSLACreditIssued              = "sla.credit_issued"
 )
 
 const (
@@ -76,15 +62,12 @@ const (
 )
 
 const (
-	NotificationEventApprovalRequested    = "approval.requested"
-	NotificationEventApprovalReminder     = "approval.reminder"
-	NotificationEventApprovalExpired      = "approval.expired"
-	NotificationEventApprovalCompleted    = "approval.completed"
-	NotificationEventBudgetThreshold      = "budget.threshold_reached"
-	NotificationEventCostAnomaly          = "cost.anomaly_detected"
-	NotificationEventSpendingLimitWarning = "spending.limit_warning"
-	NotificationEventSpendingLimitReached = "spending.limit_reached"
-	NotificationEventRunLimitApproaching  = "runs.limit_approaching"
+	NotificationEventApprovalRequested = "approval.requested"
+	NotificationEventApprovalReminder  = "approval.reminder"
+	NotificationEventApprovalExpired   = "approval.expired"
+	NotificationEventApprovalCompleted = "approval.completed"
+	NotificationEventBudgetThreshold   = "budget.threshold_reached"
+	NotificationEventCostAnomaly       = "cost.anomaly_detected"
 )
 
 // NotificationChannel represents a configured notification destination for a project.

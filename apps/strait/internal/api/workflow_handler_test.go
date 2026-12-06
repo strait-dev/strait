@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -335,90 +334,6 @@ func TestHandleGetWorkflow_NotFound(t *testing.T) {
 			Code)
 }
 
-func TestHandleListWorkflows_Success(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		ListWorkflowsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Workflow, error) {
-			return []domain.Workflow{{ID: "wf-1", ProjectID: projectID}, {ID: "wf-2", ProjectID: projectID}}, nil
-		},
-	}
-
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/workflows", "", "proj-1"))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-}
-
-func TestHandleListWorkflows_MissingProjectID(t *testing.T) {
-	t.Parallel()
-	srv := newWorkflowTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/workflows", ""))
-	require.Equal(t, http.StatusBadRequest,
-
-		w.Code)
-}
-
-func TestHandleCreateWorkflow_ScheduledWorkflowEnforcesScheduleLimit(t *testing.T) {
-	t.Parallel()
-	createCalled := false
-	ms := &APIStoreMock{
-		CountCronJobsByOrgFunc: func(_ context.Context, orgID string) (int, error) {
-			require.Equal(t, "org-1", orgID)
-
-			return 5, nil
-		},
-		CreateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
-			createCalled = true
-			return nil
-		},
-	}
-
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
-	srv.edition = domain.EditionCloud
-	srv.billingEnforcer = &mockBillingEnforcer{projectOrgMap: map[string]string{"proj-1": "org-1"}}
-	w := httptest.NewRecorder()
-	body := `{"project_id":"proj-1","name":"wf","slug":"wf","cron":"*/5 * * * *","steps":[{"job_id":"job-1","step_ref":"s1"}]}`
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflows", body))
-	require.Equal(t, http.StatusBadRequest,
-
-		w.Code)
-	require.False(t, createCalled)
-}
-
-func TestHandleCloneWorkflow_ScheduledWorkflowEnforcesScheduleLimit(t *testing.T) {
-	t.Parallel()
-	createCalled := false
-	ms := &APIStoreMock{
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, ProjectID: "proj-1", Name: "wf", Slug: "wf", Enabled: true, Cron: "*/5 * * * *"}, nil
-		},
-		ListStepsByWorkflowFunc: func(context.Context, string) ([]domain.WorkflowStep, error) {
-			return []domain.WorkflowStep{{ID: "s1", StepRef: "s1", JobID: "job-1"}}, nil
-		},
-		CountCronJobsByOrgFunc: func(_ context.Context, orgID string) (int, error) {
-			require.Equal(t, "org-1", orgID)
-
-			return 5, nil
-		},
-		CreateWorkflowFunc: func(context.Context, *domain.Workflow) error {
-			createCalled = true
-			return nil
-		},
-	}
-
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
-	srv.edition = domain.EditionCloud
-	srv.billingEnforcer = &mockBillingEnforcer{projectOrgMap: map[string]string{"proj-1": "org-1"}}
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflows/wf-1/clone", `{}`))
-	require.Equal(t, http.StatusBadRequest,
-
-		w.Code)
-	require.False(t, createCalled)
-}
-
 func TestHandleUpdateWorkflow_SuccessWithStepReplacement(t *testing.T) {
 	t.Parallel()
 	deleteCalled := false
@@ -464,72 +379,6 @@ func TestHandleUpdateWorkflow_SuccessWithStepReplacement(t *testing.T) {
 	require.True(
 		t, deleteCalled)
 	require.Equal(t, 1, createStepCalls)
-}
-
-func TestHandleUpdateWorkflow_RejectsUnknownStepType(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, ProjectID: "proj-1", Name: "wf", Slug: "wf"}, nil
-		},
-		UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
-			require.Fail(t,
-
-				"UpdateWorkflow must not be called for an unknown step_type")
-			return nil
-		},
-		DeleteStepsByWorkflowFunc: func(_ context.Context, _ string) error {
-			require.Fail(t,
-
-				"DeleteStepsByWorkflow must not be called for an unknown step_type")
-			return nil
-		},
-		CreateWorkflowStepFunc: func(_ context.Context, _ *domain.WorkflowStep) error {
-			require.Fail(t,
-
-				"CreateWorkflowStep must not be called for an unknown step_type")
-			return nil
-		},
-	}
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
-	w := httptest.NewRecorder()
-	body := `{"steps":[{"job_id":"job-1","step_ref":"s1","step_type":"approval_bypass"}]}`
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/workflows/wf-1", body, "proj-1"))
-	require.Equal(t, http.StatusBadRequest,
-
-		w.Code)
-	require.Contains(
-		t, w.Body.
-			String(), "invalid step_type")
-}
-
-func TestHandleUpdateWorkflow_AddingCronEnforcesScheduleLimit(t *testing.T) {
-	t.Parallel()
-	updateCalled := false
-	ms := &APIStoreMock{
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, ProjectID: "proj-1", Name: "wf", Slug: "wf", Enabled: true}, nil
-		},
-		CountCronJobsByOrgFunc: func(_ context.Context, orgID string) (int, error) {
-			require.Equal(t, "org-1", orgID)
-
-			return 5, nil
-		},
-		UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
-			updateCalled = true
-			return nil
-		},
-	}
-
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
-	srv.edition = domain.EditionCloud
-	srv.billingEnforcer = &mockBillingEnforcer{projectOrgMap: map[string]string{"proj-1": "org-1"}}
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/workflows/wf-1", `{"cron":"*/5 * * * *"}`))
-	require.Equal(t, http.StatusBadRequest,
-
-		w.Code)
-	require.False(t, updateCalled)
 }
 
 func TestHandleUpdateWorkflow_PolicyViolation(t *testing.T) {
@@ -3652,65 +3501,6 @@ func TestHandleUpsertWorkflowPolicy_WorkflowAuthorRejected(t *testing.T) {
 		))
 }
 
-func TestHandleUpsertWorkflowPolicy_ProFullRBACRejectsAdvancedPolicy(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetUserPermissionsFunc: func(_ context.Context, projectID, actorID string) ([]string, error) {
-			require.False(t, projectID !=
-				"proj-1" ||
-				actorID !=
-					"user-rbac-manager",
-			)
-
-			return []string{domain.ScopeRBACManage}, nil
-		},
-		UpsertWorkflowPolicyFunc: func(_ context.Context, _ *domain.WorkflowPolicy) error {
-			require.Fail(t,
-
-				"UpsertWorkflowPolicy must not run below Advanced RBAC")
-			return nil
-		},
-	}
-	enforcer := &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanPro)}
-	srv := newServerWithEnforcer(t, ms, &mockQueue{}, enforcer)
-	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
-	ctx = context.WithValue(ctx, ctxActorIDKey, "user-rbac-manager")
-	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRBACManage})
-
-	_, err := srv.handleUpsertWorkflowPolicy(ctx, &UpsertWorkflowPolicyInput{
-		ProjectID: "proj-1",
-		Body:      upsertWorkflowPolicyRequest{MaxFanOut: 2, MaxDepth: 3},
-	})
-	require.True(
-		t, isHumaStatusError(err, http.
-			StatusForbidden,
-		))
-}
-
-func TestHandleGetWorkflowPolicy_ProFullRBACRejectsAdvancedPolicy(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetWorkflowPolicyByProjectFunc: func(context.Context, string) (*domain.WorkflowPolicy, error) {
-			require.Fail(t,
-
-				"GetWorkflowPolicyByProject must not run below Advanced RBAC")
-			return nil, nil
-		},
-	}
-	enforcer := &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanPro)}
-	srv := newServerWithEnforcer(t, ms, &mockQueue{}, enforcer)
-	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
-
-	_, err := srv.handleGetWorkflowPolicy(ctx, &GetWorkflowPolicyInput{ProjectID: "proj-1"})
-	require.True(
-		t, isHumaStatusError(err, http.
-			StatusForbidden,
-		))
-}
-
 func TestHandleUpsertWorkflowPolicy_RBACManagerAllowed(t *testing.T) {
 	t.Parallel()
 
@@ -4133,4 +3923,66 @@ func TestPublishWorkflowRunHook_NilDelivery(t *testing.T) {
 		w.Code)
 
 	// Should succeed without panic when no webhook subscriptions exist.
+}
+
+func TestHandleListWorkflows_MissingProjectID(t *testing.T) {
+	t.Parallel()
+	srv := newWorkflowTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/workflows", ""))
+	require.Equal(t, http.StatusBadRequest,
+
+		w.Code)
+}
+
+func TestHandleListWorkflows_Success(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{
+		ListWorkflowsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Workflow, error) {
+			return []domain.Workflow{{ID: "wf-1", ProjectID: projectID}, {ID: "wf-2", ProjectID: projectID}}, nil
+		},
+	}
+
+	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/workflows", "", "proj-1"))
+	require.Equal(t, http.StatusOK,
+		w.Code)
+}
+
+func TestHandleUpdateWorkflow_RejectsUnknownStepType(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{
+		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+			return &domain.Workflow{ID: id, ProjectID: "proj-1", Name: "wf", Slug: "wf"}, nil
+		},
+		UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
+			require.Fail(t,
+
+				"UpdateWorkflow must not be called for an unknown step_type")
+			return nil
+		},
+		DeleteStepsByWorkflowFunc: func(_ context.Context, _ string) error {
+			require.Fail(t,
+
+				"DeleteStepsByWorkflow must not be called for an unknown step_type")
+			return nil
+		},
+		CreateWorkflowStepFunc: func(_ context.Context, _ *domain.WorkflowStep) error {
+			require.Fail(t,
+
+				"CreateWorkflowStep must not be called for an unknown step_type")
+			return nil
+		},
+	}
+	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
+	w := httptest.NewRecorder()
+	body := `{"steps":[{"job_id":"job-1","step_ref":"s1","step_type":"approval_bypass"}]}`
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/workflows/wf-1", body, "proj-1"))
+	require.Equal(t, http.StatusBadRequest,
+
+		w.Code)
+	require.Contains(
+		t, w.Body.
+			String(), "invalid step_type")
 }

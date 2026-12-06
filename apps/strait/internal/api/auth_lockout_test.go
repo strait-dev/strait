@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"strait/internal/config"
-	"strait/internal/domain"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -32,7 +31,6 @@ func newTestServerWithRedis(t *testing.T, s APIStore) *Server {
 		Queue:       &mockQueue{},
 		PubSub:      &mockPublisher{},
 		RedisClient: rdb,
-		Edition:     domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 	return srv

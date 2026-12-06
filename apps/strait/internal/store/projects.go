@@ -95,7 +95,7 @@ func (q *Queries) ListProjectsByOrg(ctx context.Context, orgID string) ([]domain
 
 // DeleteProject tombstones a project and cleans up active child records within
 // a transaction. Jobs are soft-disabled (not deleted) to avoid FK violations
-// from existing runs while preserving historical org mapping for billing.
+// from existing runs while preserving the historical org mapping used by cost records.
 func (q *Queries) DeleteProject(ctx context.Context, id string) error {
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {

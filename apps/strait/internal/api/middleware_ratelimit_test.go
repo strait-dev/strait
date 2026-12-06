@@ -2,13 +2,11 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/ratelimit"
@@ -49,63 +47,6 @@ func reqWithAPIKey(apiKeyID string, apiKey *domain.APIKey) *http.Request {
 		ctx = context.WithValue(ctx, ctxAuthKeyObjKey, apiKey)
 	}
 	return req.WithContext(ctx)
-}
-
-type rateLimitPlanEnforcer struct {
-	orgID     string
-	orgErr    error
-	limits    billing.OrgPlanLimits
-	limitsErr error
-	used      int64
-}
-
-func (e rateLimitPlanEnforcer) CheckProjectLimit(context.Context, string) error { return nil }
-func (e rateLimitPlanEnforcer) CheckMemberLimit(context.Context, string) error  { return nil }
-func (e rateLimitPlanEnforcer) CheckOrgCreationLimit(context.Context, string, domain.PlanTier) error {
-	return nil
-}
-func (e rateLimitPlanEnforcer) CheckMaxDispatchPriority(context.Context, string, int) error {
-	return nil
-}
-func (e rateLimitPlanEnforcer) GetProjectOrgID(context.Context, string) (string, error) {
-	if e.orgErr != nil {
-		return "", e.orgErr
-	}
-	return e.orgID, nil
-}
-func (e rateLimitPlanEnforcer) GetActiveProjectOrgID(context.Context, string) (string, error) {
-	return e.orgID, nil
-}
-func (e rateLimitPlanEnforcer) GetOrgPlanLimits(context.Context, string) (billing.OrgPlanLimits, error) {
-	if e.limitsErr != nil {
-		return billing.OrgPlanLimits{}, e.limitsErr
-	}
-	return e.limits, nil
-}
-func (e rateLimitPlanEnforcer) GetMonthlyRunCount(context.Context, string) (int64, error) {
-	return e.used, nil
-}
-func (e rateLimitPlanEnforcer) EnsureOrgSubscription(context.Context, string) error { return nil }
-func (e rateLimitPlanEnforcer) DispatchBilling(context.Context, string, domain.PlanTier, string, map[string]any) {
-}
-
-func TestSetUsageHeaders_UsesMonthlyRunAllowance(t *testing.T) {
-	t.Parallel()
-	limits := billing.GetPlanLimits(domain.PlanStarter)
-	srv := &Server{
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgID:  "org-1",
-			limits: limits,
-			used:   1234,
-		},
-	}
-	rr := httptest.NewRecorder()
-
-	srv.setUsageHeaders(context.Background(), rr, &limits, "proj-1")
-	require.Equal(t, "50000",
-		rr.Header().Get("X-Strait-Usage-Limit"))
-	require.Equal(t, "48766",
-		rr.Header().Get("X-Strait-Usage-Remaining"))
 }
 
 func TestProjectRateLimit_NoRedis_FailsOpen(t *testing.T) {
@@ -325,7 +266,7 @@ func TestProjectRateLimit_ProjectFallback_NoAPIKey(t *testing.T) {
 			Code)
 }
 
-func TestResolveRateLimit_UsesPlanLimitBeforeGlobalDefault(t *testing.T) {
+func TestResolveRateLimit_OrderIsAPIKeyThenProjectThenDefault(t *testing.T) {
 	t.Parallel()
 
 	s := &Server{
@@ -334,144 +275,33 @@ func TestResolveRateLimit_UsesPlanLimitBeforeGlobalDefault(t *testing.T) {
 			DefaultAPIKeyRateWindowSecs: 60,
 			RateLimitRequests:           1000,
 		},
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgID:  "org-free",
-			limits: billing.GetPlanLimits(domain.PlanFree),
-		},
 	}
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
 
-	rl := s.resolveRateLimit(req.Context(), req, "proj-free", "")
-	require.Equal(t, billing.
-		APIRateFree,
-		rl.limit)
-	require.Equal(t, 60, rl.
-		windowSecs)
-	require.Equal(t, "rl:plan:org-free",
-
-		rl.key)
-}
-
-func TestResolveRateLimit_UnlimitedPlanDoesNotFallBackToGlobalDefault(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{
-		config: &config.Config{
-			DefaultAPIKeyRateLimit:      1000,
-			DefaultAPIKeyRateWindowSecs: 60,
-			RateLimitRequests:           1000,
-		},
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgID:  "org-business",
-			limits: billing.GetPlanLimits(domain.PlanBusiness),
-		},
-	}
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
-
-	rl := s.resolveRateLimit(req.Context(), req, "proj-business", "")
-	require.False(t, rl.limit !=
-		0 || rl.
-		windowSecs != 0 ||
-		rl.key != "",
-	)
-}
-
-func TestResolveRateLimit_APIKeyOverrideCannotExceedPlanCap(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{
-		config: &config.Config{
-			DefaultAPIKeyRateLimit:      1000,
-			DefaultAPIKeyRateWindowSecs: 60,
-		},
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgID:  "org-free",
-			limits: billing.GetPlanLimits(domain.PlanFree),
-		},
-	}
-	req := reqWithAPIKey("key-1", &domain.APIKey{
-		RateLimitRequests:   1000,
-		RateLimitWindowSecs: 60,
+	t.Run("api key override wins", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		ctx := context.WithValue(req.Context(), ctxAuthKeyObjKey, &domain.APIKey{ID: "key-1", RateLimitRequests: 5, RateLimitWindowSecs: 30})
+		got := s.resolveRateLimit(ctx, req, "proj-1", "key-1")
+		require.Equal(t, 5, got.limit)
+		require.Equal(t, 30, got.windowSecs)
+		require.Equal(t, "rl:apikey:key-1", got.key)
 	})
 
-	rl := s.resolveRateLimit(req.Context(), req, "proj-free", "key-1")
-	require.Equal(t, billing.
-		APIRateFree,
-		rl.limit)
-	require.Equal(t, "rl:apikey:key-1",
+	t.Run("global default applies per api key without an override", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		got := s.resolveRateLimit(req.Context(), req, "proj-1", "key-1")
+		require.Equal(t, 1000, got.limit)
+		require.Equal(t, "rl:apikey:key-1", got.key)
+	})
 
-		rl.key)
-}
-
-func TestResolveRateLimit_ProjectOrgLookupErrorFailsClosed(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{
-		config: &config.Config{
-			DefaultAPIKeyRateLimit:      1000,
-			DefaultAPIKeyRateWindowSecs: 60,
-		},
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgErr: errors.New("database unavailable"),
-		},
-	}
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
-
-	rl := s.resolveRateLimit(req.Context(), req, "proj-free", "")
-	require.Error(t, rl.err)
-	require.False(t, rl.limit !=
-		0 || rl.
-		key != "")
-}
-
-func TestResolveRateLimit_PlanLimitLookupErrorFailsClosed(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{
-		config: &config.Config{
-			DefaultAPIKeyRateLimit:      1000,
-			DefaultAPIKeyRateWindowSecs: 60,
-		},
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgID:     "org-free",
-			limitsErr: errors.New("catalog unavailable"),
-		},
-	}
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
-
-	rl := s.resolveRateLimit(req.Context(), req, "proj-free", "")
-	require.Error(t, rl.err)
-	require.False(t, rl.limit !=
-		0 || rl.
-		key != "")
-}
-
-func TestProjectRateLimit_PlanLookupErrorReturnsServiceUnavailable(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{
-		config: &config.Config{
-			DefaultAPIKeyRateLimit:      1000,
-			DefaultAPIKeyRateWindowSecs: 60,
-		},
-		rateLimiter: ratelimit.NewRedisRateLimiter(nil, false),
-		billingEnforcer: rateLimitPlanEnforcer{
-			limitsErr: errors.New("catalog unavailable"),
-			orgID:     "org-free",
-		},
-	}
-	handler := s.projectRateLimit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
-	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-free")
-	req = req.WithContext(ctx)
-	rr := httptest.NewRecorder()
-
-	handler.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusServiceUnavailable,
-
-		rr.Code)
+	t.Run("global default applies per project without a key", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		got := s.resolveRateLimit(req.Context(), req, "proj-1", "")
+		require.Equal(t, 1000, got.limit)
+		require.Equal(t, "rl:project:proj-1", got.key)
+	})
 }
 
 func TestProjectRateLimit_InternalSecretAuth_Bypasses(t *testing.T) {

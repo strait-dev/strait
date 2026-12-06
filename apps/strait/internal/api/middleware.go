@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/ratelimit"
 	"strait/internal/store"
@@ -1028,10 +1027,6 @@ func (s *Server) userProjectPermissions(ctx context.Context, projectID, actorID 
 }
 
 func (s *Server) resourcePolicyAllows(r *http.Request, projectID, actorID, permission string) bool {
-	if !s.isRBACLevelAllowed(r.Context(), projectID, "advanced") {
-		return false
-	}
-
 	resType, resID := resourceFromRequest(r)
 	if resType == "" || resID == "" {
 		return false
@@ -1465,59 +1460,6 @@ func apiVersionHeader(next http.Handler) http.Handler {
 	})
 }
 
-// planUsageHeaders injects X-Strait-Plan and X-Strait-Usage-Limit into
-// responses for authenticated API key requests. Uses cached plan limits
-// from the billing enforcer, so no additional latency is added.
-func (s *Server) planUsageHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-
-		// Only for authenticated API key requests with a resolved project.
-		scopes := scopesFromContext(ctx)
-		projectID := projectIDFromContext(ctx)
-		// Internal-secret callers carry no scopes and are short-circuited here.
-		// (A separate actorType=="internal" guard previously followed this, but no
-		// middleware ever sets that actor type, so it was dead code and removed.)
-		if len(scopes) == 0 || projectID == "" || s.billingEnforcer == nil {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		limits, err := s.getOrgPlanLimits(ctx, projectID)
-		if err == nil && limits != nil {
-			w.Header().Set("X-Strait-Plan", string(limits.PlanTier))
-			s.setUsageHeaders(ctx, w, limits, projectID)
-		}
-
-		next.ServeHTTP(w, r)
-	})
-}
-
-// setUsageHeaders writes X-Strait-Usage-Limit and X-Strait-Usage-Remaining
-// for the monthly orchestration-run allowance.
-func (s *Server) setUsageHeaders(ctx context.Context, w http.ResponseWriter, limits *billing.OrgPlanLimits, projectID string) {
-	if limits.MaxRunsPerMonth == -1 {
-		w.Header().Set("X-Strait-Usage-Limit", "unlimited")
-		w.Header().Set("X-Strait-Usage-Remaining", "unlimited")
-		return
-	}
-
-	w.Header().Set("X-Strait-Usage-Limit", strconv.Itoa(limits.MaxRunsPerMonth))
-
-	orgID, _ := s.billingEnforcer.GetProjectOrgID(ctx, projectID)
-	if orgID == "" {
-		return
-	}
-
-	used, err := s.billingEnforcer.GetMonthlyRunCount(ctx, orgID)
-	if err != nil {
-		return
-	}
-
-	remaining := max(int64(limits.MaxRunsPerMonth)-used, 0)
-	w.Header().Set("X-Strait-Usage-Remaining", strconv.FormatInt(remaining, 10))
-}
-
 type resolvedRateLimit struct {
 	limit      int
 	windowSecs int
@@ -1526,35 +1468,12 @@ type resolvedRateLimit struct {
 }
 
 // resolveRateLimit determines the applicable rate limit by cascading through:
-// API key override → project quota → plan-based → global defaults → per-IP.
-// When a plan cap exists, API-key and project overrides can only lower it.
+// API key override → project quota → global defaults → per-IP.
 func (s *Server) resolveRateLimit(ctx context.Context, r *http.Request, projectID, apiKeyID string) resolvedRateLimit {
-	planLimit := 0
-	planResolved := false
-	planKey := ""
-	if projectID != "" && s.billingEnforcer != nil {
-		orgID, orgErr := s.billingEnforcer.GetProjectOrgID(ctx, projectID)
-		if orgErr != nil {
-			return resolvedRateLimit{err: fmt.Errorf("resolve project organization for rate limit: %w", orgErr)}
-		}
-		if orgID != "" {
-			limits, limErr := s.billingEnforcer.GetOrgPlanLimits(ctx, orgID)
-			if limErr != nil {
-				return resolvedRateLimit{err: fmt.Errorf("resolve plan limit for rate limit: %w", limErr)}
-			}
-			planLimit = limits.APIRateLimit
-			planResolved = true
-			planKey = "rl:plan:" + orgID
-		}
-	}
-
 	// 1. Try API key-level rate limit (from context, no DB hit).
 	if apiKeyID != "" {
 		if apiKey, ok := ctx.Value(ctxAuthKeyObjKey).(*domain.APIKey); ok && apiKeyHasRateLimit(apiKey) {
-			return capResolvedRateLimit(
-				resolvedRateLimit{limit: apiKey.RateLimitRequests, windowSecs: apiKey.RateLimitWindowSecs, key: "rl:apikey:" + apiKeyID},
-				planLimit,
-			)
+			return resolvedRateLimit{limit: apiKey.RateLimitRequests, windowSecs: apiKey.RateLimitWindowSecs, key: "rl:apikey:" + apiKeyID}
 		}
 	}
 
@@ -1562,32 +1481,21 @@ func (s *Server) resolveRateLimit(ctx context.Context, r *http.Request, projectI
 	if projectID != "" && s.quotaCache != nil {
 		quota, err := s.quotaCache.Get(ctx, projectID)
 		if err == nil && projectQuotaHasRateLimit(quota) {
-			return capResolvedRateLimit(
-				resolvedRateLimit{limit: quota.RateLimitRequests, windowSecs: quota.RateLimitWindowSecs, key: "rl:project:" + projectID},
-				planLimit,
-			)
+			return resolvedRateLimit{limit: quota.RateLimitRequests, windowSecs: quota.RateLimitWindowSecs, key: "rl:project:" + projectID}
 		}
 	}
 
-	// 3. Fall back to plan-based rate limit.
-	if projectID != "" && planLimit > 0 {
-		return resolvedRateLimit{limit: planLimit, windowSecs: 60, key: planKey}
-	}
-	if projectID != "" && planResolved && planLimit < 0 {
-		return resolvedRateLimit{}
-	}
-
-	// 4. Fall back to global default rate limit per API key.
+	// 3. Fall back to global default rate limit per API key.
 	if apiKeyID != "" && s.config.DefaultAPIKeyRateLimit > 0 {
 		return resolvedRateLimit{limit: s.config.DefaultAPIKeyRateLimit, windowSecs: s.config.DefaultAPIKeyRateWindowSecs, key: "rl:apikey:" + apiKeyID}
 	}
 
-	// 5. Fall back to global default rate limit per project.
+	// 4. Fall back to global default rate limit per project.
 	if projectID != "" && s.config.DefaultAPIKeyRateLimit > 0 {
 		return resolvedRateLimit{limit: s.config.DefaultAPIKeyRateLimit, windowSecs: s.config.DefaultAPIKeyRateWindowSecs, key: "rl:project:" + projectID}
 	}
 
-	// 6. Fall back to per-IP rate limit when no key/project limits matched.
+	// 5. Fall back to per-IP rate limit when no key/project limits matched.
 	if s.config.RateLimitRequests > 0 {
 		ip := clientIPFromRequest(r, s.trustedProxies)
 		return resolvedRateLimit{limit: s.config.RateLimitRequests, windowSecs: int(time.Minute.Seconds()), key: "rl:ip:" + ip}
@@ -1602,24 +1510,6 @@ func apiKeyHasRateLimit(apiKey *domain.APIKey) bool {
 
 func projectQuotaHasRateLimit(quota *store.ProjectQuota) bool {
 	return quota != nil && quota.RateLimitRequests > 0 && quota.RateLimitWindowSecs > 0
-}
-
-func capResolvedRateLimit(rl resolvedRateLimit, planLimitPerMinute int) resolvedRateLimit {
-	if !canCapResolvedRateLimit(rl, planLimitPerMinute) {
-		return rl
-	}
-	planLimitForWindow := planLimitPerMinute * rl.windowSecs / 60
-	if planLimitForWindow < 1 {
-		planLimitForWindow = 1
-	}
-	if rl.limit > planLimitForWindow {
-		rl.limit = planLimitForWindow
-	}
-	return rl
-}
-
-func canCapResolvedRateLimit(rl resolvedRateLimit, planLimitPerMinute int) bool {
-	return planLimitPerMinute > 0 && rl.limit > 0 && rl.windowSecs > 0
 }
 
 // auditVerifyRateLimit enforces a per-project rate limit on the audit chain

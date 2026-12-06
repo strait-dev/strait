@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/telemetry"
 
@@ -320,7 +319,6 @@ func (c *Consumer) captureBatchPublishFailure(ctx context.Context, err error, ba
 
 func (c *Consumer) applyBatchPublishFailureSentryScope(scope *sentry.Scope, batchCount int) {
 	telemetry.ApplySentryRuntimeScope(scope, telemetry.SentryRuntime{
-		Edition:   string(domain.BuildEdition()),
 		Subsystem: telemetry.SubsystemCDC,
 	})
 	telemetry.SetSentryTag(scope, telemetry.TagConsumer, c.config.ConsumerName)

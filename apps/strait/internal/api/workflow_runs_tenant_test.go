@@ -109,7 +109,6 @@ func newWorkflowRunTestServerWithCallback(t *testing.T, s APIStore) *Server {
 		Queue:            &mockQueue{},
 		WorkflowCallback: trigger,
 		WorkflowEngine:   trigger,
-		Edition:          domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 	return srv

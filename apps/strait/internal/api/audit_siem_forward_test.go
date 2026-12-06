@@ -36,7 +36,6 @@ func newServerWithSIEM(t *testing.T, s APIStore, endpoint string, batchSize int,
 	srv := NewServer(ServerDeps{
 		Config:    cfg,
 		Store:     s,
-		Edition:   domain.EditionCloud,
 		SIEMDrain: drain,
 	})
 	t.Cleanup(srv.Close)

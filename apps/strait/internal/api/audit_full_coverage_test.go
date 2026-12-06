@@ -137,8 +137,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 		"audit.exported",
 		// exports
 		"jobs.exported", "runs.exported", "workflows.exported", "usage.exported",
-		// billing
-		"email_preferences.updated", "spending_limit.updated",
+		// usage and insights
 		"project_budget.updated", "anomaly_config.updated",
 	}
 

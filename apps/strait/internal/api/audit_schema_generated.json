@@ -771,31 +771,6 @@
         "bearer"
       ]
     },
-    "email_preferences.updated": {
-      "type": "object",
-      "description": "Org email preferences updated.",
-      "properties": {
-        "monthly_usage_email": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["monthly_usage_email"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
     "endpoint.set": {
       "type": "object",
       "description": "Job HTTP endpoint URL updated; a fresh HMAC signing secret was generated.",
@@ -2601,35 +2576,6 @@
         "bearer"
       ]
     },
-    "spending_limit.updated": {
-      "type": "object",
-      "description": "Org spending limit updated.",
-      "properties": {
-        "action": {
-          "type": "string",
-          "description": "required"
-        },
-        "limit_microusd": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["limit_microusd", "action"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
     "sse_token.created": {
       "type": "object",
       "description": "Short-lived SSE token issued.",
@@ -2642,35 +2588,6 @@
       "required": ["expires_at"],
       "x-forbidden-keys": [
         "token",
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "subscription.changed": {
-      "type": "object",
-      "description": "Org subscription changed (plan upgrade, downgrade, or renewal).",
-      "properties": {
-        "org_id": {
-          "type": "string",
-          "description": "required"
-        },
-        "plan_tier": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["org_id", "plan_tier"],
-      "x-forbidden-keys": [
         "secret",
         "value",
         "password",
@@ -2758,58 +2675,6 @@
         }
       },
       "required": ["format", "from", "to"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "usage.threshold_reached": {
-      "type": "object",
-      "description": "Org crossed an 80%, 90%, or 100% threshold of a metered quota in the current billing period. Emitted at most once per (org, metric, threshold) per period.",
-      "properties": {
-        "current": {
-          "type": "string",
-          "description": "required"
-        },
-        "limit": {
-          "type": "string",
-          "description": "required"
-        },
-        "metric": {
-          "type": "string",
-          "description": "required"
-        },
-        "org_id": {
-          "type": "string",
-          "description": "required"
-        },
-        "plan_tier": {
-          "type": "string",
-          "description": "required"
-        },
-        "threshold_pct": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": [
-        "org_id",
-        "plan_tier",
-        "metric",
-        "threshold_pct",
-        "current",
-        "limit"
-      ],
       "x-forbidden-keys": [
         "secret",
         "value",

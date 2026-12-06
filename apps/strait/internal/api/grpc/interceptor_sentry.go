@@ -16,7 +16,6 @@ import (
 )
 
 type grpcSentryMetadata struct {
-	edition string
 	mode    string
 	region  string
 	version string
@@ -101,7 +100,6 @@ func configureGRPCSentryScope(ctx context.Context, meta grpcSentryMetadata, tags
 		telemetry.ApplySentryTags(scope, sentryGRPCContextTags(ctx, tags))
 		if meta.hasRequiredTags() {
 			telemetry.ApplySentryRuntimeScope(scope, telemetry.SentryRuntime{
-				Edition:   meta.edition,
 				Subsystem: telemetry.SubsystemGRPC,
 				Mode:      meta.mode,
 				Region:    meta.region,
@@ -256,7 +254,7 @@ func grpcPanicError(panicValue any) error {
 }
 
 func (m grpcSentryMetadata) hasRequiredTags() bool {
-	return m.edition != "" || m.mode != "" || m.region != "" || m.version != ""
+	return m.mode != "" || m.region != "" || m.version != ""
 }
 
 func grpcServiceName(fullMethod string) string {

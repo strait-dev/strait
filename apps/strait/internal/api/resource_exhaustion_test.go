@@ -284,10 +284,9 @@ func TestDoS_SSEConnectionLimitGlobal(t *testing.T) {
 		SSEMaxConnsPerProject: 100,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
 	})
 	t.Cleanup(srv.Close)
 	require.True(
@@ -320,10 +319,9 @@ func TestDoS_SSEConnectionLimitPerProject(t *testing.T) {
 		SSEMaxConnsPerProject: 2,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
 	})
 	t.Cleanup(srv.Close)
 	require.True(
@@ -350,10 +348,9 @@ func TestDoS_SSEConnectionLimitPerProjectConcurrent(t *testing.T) {
 		SSEMaxConnsPerProject: 1,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -395,11 +392,10 @@ func TestDoS_SSEConnectionLimit503Response(t *testing.T) {
 		SSEMaxConnsPerProject: 1,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  pub,
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: pub,
 	})
 	t.Cleanup(srv.Close)
 

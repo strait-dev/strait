@@ -45,12 +45,12 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	}
 	ec.Job = job
 
-	releaseBilling, ok := e.enforceDispatchBilling(ctx, run, job)
+	releaseAdmission, ok := e.admitRun(ctx, run, job)
 	if !ok {
 		return
 	}
-	if releaseBilling != nil {
-		defer releaseBilling()
+	if releaseAdmission != nil {
+		defer releaseAdmission()
 	}
 
 	switch job.ExecutionMode {

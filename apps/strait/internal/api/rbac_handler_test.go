@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -55,81 +54,6 @@ func TestHandleCreateRole_InvalidScope(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest,
 
 		w.Code)
-}
-
-func TestHandleCreateRole_StarterBasicRBACRejectsCustomRole(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{}
-	ms.CreateProjectRoleFunc = func(_ context.Context, _ *domain.ProjectRole) error {
-		require.Fail(t,
-
-			"CreateProjectRole must not run when RBAC level gate rejects")
-		return nil
-	}
-	enforcer := &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanStarter)}
-	srv := newServerWithEnforcer(t, ms, nil, enforcer)
-
-	body := `{"name":"deployer","description":"Can deploy","permissions":["jobs:write"]}`
-	req := authedRequest(http.MethodPost, "/v1/roles", body)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-
-		w.Code)
-	require.Contains(
-		t, w.Body.
-			String(), "requires full RBAC")
-}
-
-func TestHandleCreateResourcePolicy_ProFullRBACRejectsAdvancedPolicy(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{}
-	ms.CreateResourcePolicyFunc = func(context.Context, *domain.ResourcePolicy) error {
-		require.Fail(t,
-
-			"CreateResourcePolicy must not run below Advanced RBAC")
-		return nil
-	}
-	enforcer := &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanPro)}
-	srv := newServerWithEnforcer(t, ms, nil, enforcer)
-
-	body := `{"project_id":"test-project","resource_type":"job","resource_id":"job-1","user_id":"user-1","actions":["jobs:write"]}`
-	req := authedProjectRequest(http.MethodPost, "/v1/resource-policies", body, "test-project")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-
-		w.Code)
-	require.Contains(
-		t, w.Body.
-			String(), "requires advanced RBAC")
-}
-
-func TestHandleCreateTagPolicy_ProFullRBACRejectsAdvancedPolicy(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{}
-	ms.CreateTagPolicyFunc = func(context.Context, *domain.TagPolicy) error {
-		require.Fail(t,
-
-			"CreateTagPolicy must not run below Advanced RBAC")
-		return nil
-	}
-	enforcer := &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanPro)}
-	srv := newServerWithEnforcer(t, ms, nil, enforcer)
-
-	body := `{"project_id":"test-project","resource_type":"job","user_id":"user-1","tag_key":"team","tag_value":"billing","actions":["jobs:write"]}`
-	req := authedProjectRequest(http.MethodPost, "/v1/tag-policies", body, "test-project")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-
-		w.Code)
-	require.Contains(
-		t, w.Body.
-			String(), "requires advanced RBAC")
 }
 
 func TestHandleListRoles(t *testing.T) {

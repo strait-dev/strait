@@ -14,9 +14,6 @@ func (s *Server) loadBulkTriggerJob(ctx context.Context, jobID string) (*domain.
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkHTTPModeAllowed(ctx, job.ExecutionMode, job.ProjectID); err != nil {
-		return nil, err
-	}
 	if err := ensureJobTriggerable(job); err != nil {
 		return nil, err
 	}

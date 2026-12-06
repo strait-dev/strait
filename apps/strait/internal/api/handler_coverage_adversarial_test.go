@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
@@ -679,7 +678,6 @@ func advNewTestServerWithWorkflowEngine(t *testing.T, s APIStore, we WorkflowTri
 		Store:          s,
 		Queue:          &mockQueue{},
 		WorkflowEngine: we,
-		Edition:        domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 	return srv
@@ -787,187 +785,6 @@ func TestHandlerBulkReplayWorkflowRuns_MissingField(t *testing.T) {
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-replay", body, "proj-1"))
 	require.Equal(t, http.StatusUnprocessableEntity,
-
-		w.Code)
-}
-
-// 8. handleCheckOrgLimit
-
-type advMockBillingEnforcer struct {
-	checkOrgCreationLimitFn func(ctx context.Context, userID string, planTier domain.PlanTier) error
-	getActiveProjectOrgIDFn func(ctx context.Context, projectID string) (string, error)
-}
-
-func (m *advMockBillingEnforcer) CheckProjectLimit(_ context.Context, _ string) error { return nil }
-func (m *advMockBillingEnforcer) CheckMemberLimit(_ context.Context, _ string) error  { return nil }
-func (m *advMockBillingEnforcer) CheckProjectBudgetLimit(_ context.Context, _ string) error {
-	return nil
-}
-func (m *advMockBillingEnforcer) GetProjectOrgID(_ context.Context, _ string) (string, error) {
-	return "", nil
-}
-func (m *advMockBillingEnforcer) GetActiveProjectOrgID(ctx context.Context, projectID string) (string, error) {
-	if m.getActiveProjectOrgIDFn != nil {
-		return m.getActiveProjectOrgIDFn(ctx, projectID)
-	}
-	return "org-1", nil
-}
-func (m *advMockBillingEnforcer) GetOrgPlanLimits(_ context.Context, _ string) (billing.OrgPlanLimits, error) {
-	return billing.OrgPlanLimits{}, nil
-}
-func (m *advMockBillingEnforcer) GetMonthlyRunCount(_ context.Context, _ string) (int64, error) {
-	return 0, nil
-}
-func (m *advMockBillingEnforcer) EnsureOrgSubscription(_ context.Context, _ string) error { return nil }
-func (m *advMockBillingEnforcer) CheckMaxDispatchPriority(_ context.Context, _ string, _ int) error {
-	return nil
-}
-func (m *advMockBillingEnforcer) CheckOrgCreationLimit(ctx context.Context, userID string, planTier domain.PlanTier) error {
-	if m.checkOrgCreationLimitFn != nil {
-		return m.checkOrgCreationLimitFn(ctx, userID, planTier)
-	}
-	return nil
-}
-func (m *advMockBillingEnforcer) DispatchBilling(_ context.Context, _ string, _ domain.PlanTier, _ string, _ map[string]any) {
-}
-
-func advNewTestServerWithBilling(t *testing.T, s APIStore, be BillingEnforcer) *Server {
-	t.Helper()
-	cfg := &config.Config{
-		InternalSecret:      "test-secret-value",
-		MaxBulkTriggerItems: 500,
-		JWTSigningKey:       testJWTSigningKey,
-	}
-	srv := NewServer(ServerDeps{
-		Config:          cfg,
-		Store:           s,
-		Queue:           &mockQueue{},
-		BillingEnforcer: be,
-		Edition:         domain.EditionCloud,
-	})
-	t.Cleanup(srv.Close)
-	return srv
-}
-
-func TestHandlerCheckOrgLimit_HappyPath(t *testing.T) {
-	t.Parallel()
-	be := &advMockBillingEnforcer{}
-	srv := advNewTestServerWithBilling(t, &APIStoreMock{}, be)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1&plan_tier=free", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	var resp map[string]string
-	require.NoError(t, json.Unmarshal(w.Body.
-		Bytes(), &resp))
-	require.Equal(t, "allowed", resp["status"])
-}
-
-func TestHandlerCheckOrgLimit_MissingUserID(t *testing.T) {
-	t.Parallel()
-	be := &advMockBillingEnforcer{}
-	srv := advNewTestServerWithBilling(t, &APIStoreMock{}, be)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?plan_tier=free", ""))
-	require.Equal(t, http.StatusBadRequest,
-
-		w.Code)
-}
-
-func TestHandlerCheckOrgLimit_DefaultsToFreeTier(t *testing.T) {
-	t.Parallel()
-	var capturedTier domain.PlanTier
-	be := &advMockBillingEnforcer{
-		checkOrgCreationLimitFn: func(_ context.Context, _ string, tier domain.PlanTier) error {
-			capturedTier = tier
-			return nil
-		},
-	}
-	srv := advNewTestServerWithBilling(t, &APIStoreMock{}, be)
-
-	w := httptest.NewRecorder()
-	// No plan_tier parameter.
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	require.Equal(t, domain.PlanFree,
-		capturedTier,
-	)
-}
-
-func TestHandlerCheckOrgLimit_LimitExceeded(t *testing.T) {
-	t.Parallel()
-	be := &advMockBillingEnforcer{
-		checkOrgCreationLimitFn: func(_ context.Context, _ string, _ domain.PlanTier) error {
-			return &billing.LimitError{
-				Code:         "org_limit_exceeded",
-				Message:      "too many orgs",
-				CurrentUsage: 5,
-				Limit:        5,
-				Plan:         "free",
-			}
-		},
-	}
-	srv := advNewTestServerWithBilling(t, &APIStoreMock{}, be)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1&plan_tier=free", ""))
-	require.Equal(t, http.StatusPaymentRequired,
-
-		w.
-			Code)
-
-	var resp QuotaExceededBody
-	require.NoError(t, json.Unmarshal(w.Body.
-		Bytes(), &resp))
-	require.Equal(t, "quota_exceeded",
-		resp.
-			Code)
-	require.Equal(t, "org_limit_exceeded",
-		resp.
-			Kind,
-	)
-}
-
-func TestHandlerCheckOrgLimit_NoBillingEnforcer(t *testing.T) {
-	t.Parallel()
-	// Community edition has no cloud billing limits.
-	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-}
-
-func TestHandlerCheckOrgLimit_CloudNoBillingEnforcerFailsClosed(t *testing.T) {
-	t.Parallel()
-
-	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
-	srv.edition = domain.EditionCloud
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1", ""))
-	require.Equal(t, http.StatusServiceUnavailable,
-
-		w.Code)
-}
-
-func TestHandlerCheckOrgLimit_StoreError(t *testing.T) {
-	t.Parallel()
-	be := &advMockBillingEnforcer{
-		checkOrgCreationLimitFn: func(_ context.Context, _ string, _ domain.PlanTier) error {
-			return errors.New("database unavailable")
-		},
-	}
-	srv := advNewTestServerWithBilling(t, &APIStoreMock{}, be)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1", ""))
-	require.Equal(t, http.StatusInternalServerError,
 
 		w.Code)
 }

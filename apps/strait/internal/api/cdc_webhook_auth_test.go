@@ -8,7 +8,6 @@ import (
 
 	"strait/internal/cdc"
 	"strait/internal/config"
-	"strait/internal/domain"
 
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +23,6 @@ func TestCDCWebhookRouteRequiresInternalSecretAndSequinSignature(t *testing.T) {
 		Store:              &APIStoreMock{},
 		Queue:              &mockQueue{},
 		CDCWebhookReceiver: receiver,
-		Edition:            domain.EditionCloud,
 	})
 	t.Cleanup(srv.Close)
 

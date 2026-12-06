@@ -140,7 +140,6 @@ func TestRegisterCDCDeliveryHandlers_WiresLaunchCDCTables(t *testing.T) {
 		"resource_policies",
 		"tag_policies",
 		"project_quotas",
-		"organization_subscriptions",
 		"jobs",
 		"job_dependencies",
 	} {
@@ -181,7 +180,7 @@ func TestStartGRPCServer_RequiresPubsubWhenEnabled(t *testing.T) {
 		GRPCEnabled: true,
 	}
 
-	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, nil, "test", nil)
+	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, "test", nil)
 	require.Error(t, err)
 	require.Nil(t, srv)
 	require.Contains(t, err.Error(), "no pubsub publisher is configured")
@@ -223,7 +222,7 @@ func TestStartGRPCServer_DisabledReturnsNil(t *testing.T) {
 		GRPCEnabled: false,
 	}
 
-	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, nil, "test", nil)
+	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, "test", nil)
 	require.NoError(t, err)
 	require.Nil(t, srv)
 }

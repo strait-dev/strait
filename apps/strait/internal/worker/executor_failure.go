@@ -112,7 +112,7 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 		)
 		return false
 	}
-	e.recordTerminalRunBilling(ctx, job, run)
+	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(eventType, run, job, targetStatus, execTrace))
 	e.notifyWorkflowCallback(ctx, run)
 

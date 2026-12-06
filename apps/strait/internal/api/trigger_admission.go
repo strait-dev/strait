@@ -103,21 +103,11 @@ func (s *Server) prepareTriggerQueueRoute(ctx context.Context, job *domain.Job) 
 }
 
 func (s *Server) checkTriggerDispatchPriority(ctx context.Context, projectID string, priority int) error {
-	if priority <= 0 {
+	if priority <= 0 || s.priorityLimit == nil {
 		return nil
 	}
-	if !s.edition.RequiresHTTPModeGating() {
-		return nil
-	}
-	if s.billingEnforcer == nil {
-		return planGateUnavailable("dispatch_priority_enforcer", errors.New("billing enforcer not configured"))
-	}
-	if err := s.billingEnforcer.CheckMaxDispatchPriority(ctx, projectID, priority); err != nil {
-		var rse *rawStatusError
-		if converted := limitErrorTo402(err, ""); converted != nil && errors.As(converted, &rse) {
-			return converted
-		}
-		return huma.Error402PaymentRequired(err.Error())
+	if err := s.priorityLimit.CheckDispatchPriority(ctx, projectID, priority); err != nil {
+		return limitSeamError("dispatch_priority", err)
 	}
 	return nil
 }

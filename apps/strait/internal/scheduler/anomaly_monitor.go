@@ -8,13 +8,14 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
+	"strait/internal/insights"
 )
 
 // AnomalyMonitorStore defines the store operations needed by AnomalyMonitor.
 type AnomalyMonitorStore interface {
-	billing.Store
+	insights.Store
+	ListProjectsByOrg(ctx context.Context, orgID string) ([]string, error)
 	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	ListEnabledNotificationChannelsByProjectIDs(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error)
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
@@ -27,6 +28,10 @@ type AnomalyCooldown interface {
 	// SetCooldown marks the org as alerted, starting a cooldown window.
 	SetCooldown(ctx context.Context, orgID string) error
 }
+
+// anomalyLookbackDays bounds which orgs the monitor checks: an org with no cost
+// in the baseline window plus today cannot have a spike.
+const anomalyLookbackDays = 8
 
 // Advisory lock ID for the anomaly monitor (arbitrary unique constant).
 const anomalyMonitorLockID int64 = 900_100_003
@@ -93,9 +98,9 @@ func (am *AnomalyMonitor) check(ctx context.Context) {
 }
 
 func (am *AnomalyMonitor) checkLocked(ctx context.Context) error {
-	orgIDs, err := am.store.ListAllSubscribedOrgIDs(ctx)
+	orgIDs, err := am.store.ListOrgIDsWithCost(ctx, time.Now().UTC().AddDate(0, 0, -anomalyLookbackDays))
 	if err != nil {
-		am.logger.Warn("anomaly monitor: failed to list subscribed orgs", "error", err)
+		am.logger.Warn("anomaly monitor: failed to list orgs with cost", "error", err)
 		return nil
 	}
 
@@ -117,19 +122,19 @@ func (am *AnomalyMonitor) checkLocked(ctx context.Context) error {
 			}
 		}
 
-		// Load org-specific thresholds.
-		cfg := billing.DefaultAnomalyConfig()
-		sub, subErr := am.store.GetOrgSubscription(ctx, orgID)
-		if subErr == nil && sub != nil {
-			if sub.AnomalyThresholdWarning > 0 {
-				cfg.WarningThreshold = sub.AnomalyThresholdWarning
+		// Load org-specific thresholds. A lookup failure keeps the defaults so a
+		// settings outage does not silence detection.
+		cfg := insights.DefaultAnomalyConfig()
+		if warning, critical, ok, thErr := am.store.GetAnomalyThresholds(ctx, orgID); thErr == nil && ok {
+			if warning > 0 {
+				cfg.WarningThreshold = warning
 			}
-			if sub.AnomalyThresholdCritical > 0 {
-				cfg.CriticalThreshold = sub.AnomalyThresholdCritical
+			if critical > 0 {
+				cfg.CriticalThreshold = critical
 			}
 		}
 
-		detector := billing.NewAnomalyDetectorWithConfig(am.store, cfg)
+		detector := insights.NewAnomalyDetectorWithConfig(am.store, cfg)
 		alerts, detectErr := detector.DetectAnomalies(ctx, []string{orgID})
 		if detectErr != nil {
 			am.logger.Warn("anomaly monitor: detection failed",
@@ -163,7 +168,7 @@ func (am *AnomalyMonitor) checkLocked(ctx context.Context) error {
 	return nil
 }
 
-func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID string, alert billing.AnomalyAlert) {
+func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID string, alert insights.AnomalyAlert) {
 	// Get projects for this org to find notification channels.
 	projectIDs, err := am.store.ListProjectsByOrg(ctx, orgID)
 	if err != nil {
@@ -173,7 +178,7 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 	}
 
 	// Send email for high (5x+) and critical (10x+) spikes in addition to all channels.
-	isHighOrCritical := alert.Severity == billing.AnomalySeverityHigh || alert.Severity == billing.AnomalySeverityCritical
+	isHighOrCritical := alert.Severity == insights.AnomalySeverityHigh || alert.Severity == insights.AnomalySeverityCritical
 
 	// Bulk-fetch all channels for all projects in one query (eliminates N+1).
 	channelsByProject, chErr := am.store.ListEnabledNotificationChannelsByProjectIDs(ctx, projectIDs)
@@ -215,7 +220,7 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 	}
 }
 
-func projectScopedAnomalyPayload(projectID string, alert billing.AnomalyAlert) json.RawMessage {
+func projectScopedAnomalyPayload(projectID string, alert insights.AnomalyAlert) json.RawMessage {
 	payload, _ := json.Marshal(map[string]any{
 		"event":              domain.NotificationEventCostAnomaly,
 		"project_id":         projectID,

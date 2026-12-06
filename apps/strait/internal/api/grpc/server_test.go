@@ -18,14 +18,14 @@ func (fakeServerSecretDecryptor) Decrypt(ciphertext []byte) ([]byte, error) {
 	return ciphertext, nil
 }
 
-type fakeServerPlanEnforcer struct{}
+type fakeServerConnectionLimit struct{}
 
-func (*fakeServerPlanEnforcer) CheckWorkerConnectionLimit(_ context.Context, _ string, _ int) error {
-	return nil
+func (*fakeServerConnectionLimit) ReserveConnection(_ context.Context, _, _ string, _ time.Duration) (func(), error) {
+	return func() {}, nil
 }
 
-func (*fakeServerPlanEnforcer) GetActiveProjectOrgID(_ context.Context, projectID string) (string, error) {
-	return "org-" + projectID, nil
+func (*fakeServerConnectionLimit) RenewConnection(_ context.Context, _, _ string, _ time.Duration) error {
+	return nil
 }
 
 type fakeServerReadyRunEnqueuer struct{}
@@ -201,7 +201,7 @@ func TestNewServer_AppliesOptionsAndSkipsNilOption(t *testing.T) {
 	cfg := testConfig()
 	limiter := &fakeGRPCAuthLimiter{}
 	decryptor := fakeServerSecretDecryptor{}
-	enforcer := &fakeServerPlanEnforcer{}
+	limit := &fakeServerConnectionLimit{}
 	enqueuer := &fakeServerReadyRunEnqueuer{}
 
 	srv, err := NewServer(
@@ -212,7 +212,7 @@ func TestNewServer_AppliesOptionsAndSkipsNilOption(t *testing.T) {
 		WithAuthLimiter(limiter),
 		WithVersion("test-version"),
 		WithSecretDecryptor(decryptor),
-		WithBillingEnforcer(enforcer),
+		WithConnectionLimit(limit),
 		WithReadyRunEnqueuer(enqueuer),
 	)
 	require.NoError(t, err)
@@ -222,7 +222,7 @@ func TestNewServer_AppliesOptionsAndSkipsNilOption(t *testing.T) {
 	require.Same(t, limiter, srv.authLimiter)
 	require.Equal(t, "test-version", srv.version)
 	require.Equal(t, decryptor, srv.secretDecryptor)
-	require.Same(t, enforcer, srv.billingEnforcer)
+	require.Same(t, limit, srv.connectionLimit)
 	require.Same(t, enqueuer, srv.readyRunQueue)
 }
 
@@ -271,7 +271,6 @@ func TestServer_SentryMetadata(t *testing.T) {
 		t.Parallel()
 
 		meta := (&Server{version: "test-version"}).sentryMetadata()
-		require.Equal(t, string(domain.BuildEdition()), meta.edition)
 		require.Equal(t, "test-version", meta.version)
 		require.Empty(t, meta.mode)
 		require.Empty(t, meta.region)
@@ -285,7 +284,6 @@ func TestServer_SentryMetadata(t *testing.T) {
 		cfg.DefaultRegion = "test-region"
 
 		meta := (&Server{cfg: cfg, version: "test-version"}).sentryMetadata()
-		require.Equal(t, string(domain.BuildEdition()), meta.edition)
 		require.Equal(t, "test-version", meta.version)
 		require.Equal(t, "all", meta.mode)
 		require.Equal(t, "test-region", meta.region)

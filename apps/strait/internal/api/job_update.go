@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -82,7 +81,6 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 		return nil, err
 	}
 
-	addsCronSchedule := req.Cron != nil && *req.Cron != "" && job.Cron == ""
 	if err := s.applyJobBasicUpdate(ctx, job, req); err != nil {
 		return nil, err
 	}
@@ -102,7 +100,7 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 		return nil, err
 	}
 
-	if err := s.persistUpdatedJob(ctx, job, req, addsCronSchedule); err != nil {
+	if err := s.persistUpdatedJob(ctx, job, req); err != nil {
 		return nil, err
 	}
 
@@ -123,11 +121,6 @@ func (s *Server) applyJobBasicUpdate(ctx context.Context, job *domain.Job, req U
 		job.Description = *req.Description
 	}
 	if req.Cron != nil {
-		if *req.Cron != "" {
-			if err := s.checkCronMinInterval(ctx, job.ProjectID, *req.Cron); err != nil {
-				return err
-			}
-		}
 		job.Cron = *req.Cron
 	}
 	if req.PayloadSchema != nil {
@@ -194,24 +187,11 @@ func (s *Server) applyJobExecutionUpdate(ctx context.Context, job *domain.Job, r
 		}
 		job.TimeoutSecs = *req.TimeoutSecs
 	}
-	if req.MaxConcurrency != nil || req.MaxConcurrencyPerKey != nil {
-		newMax := job.MaxConcurrency
-		if req.MaxConcurrency != nil {
-			newMax = *req.MaxConcurrency
-		}
-		newPerKey := job.MaxConcurrencyPerKey
-		if req.MaxConcurrencyPerKey != nil {
-			newPerKey = *req.MaxConcurrencyPerKey
-		}
-		if err := s.checkPerJobConcurrencyLimit(ctx, job.ProjectID, newMax, newPerKey); err != nil {
-			return err
-		}
-		if req.MaxConcurrency != nil {
-			job.MaxConcurrency = *req.MaxConcurrency
-		}
-		if req.MaxConcurrencyPerKey != nil {
-			job.MaxConcurrencyPerKey = *req.MaxConcurrencyPerKey
-		}
+	if req.MaxConcurrency != nil {
+		job.MaxConcurrency = *req.MaxConcurrency
+	}
+	if req.MaxConcurrencyPerKey != nil {
+		job.MaxConcurrencyPerKey = *req.MaxConcurrencyPerKey
 	}
 	if req.ExecutionWindowCron != nil {
 		job.ExecutionWindowCron = *req.ExecutionWindowCron
@@ -229,9 +209,6 @@ func (s *Server) applyJobExecutionUpdate(ctx context.Context, job *domain.Job, r
 		job.DedupWindowSecs = *req.DedupWindowSecs
 	}
 	if req.RunTTLSecs != nil {
-		if err := s.checkRunTTLLimit(ctx, job.ProjectID, *req.RunTTLSecs); err != nil {
-			return err
-		}
 		job.RunTTLSecs = *req.RunTTLSecs
 	}
 	if req.RetryStrategy != nil {
@@ -269,16 +246,10 @@ func (s *Server) applyJobMetadataUpdate(ctx context.Context, job *domain.Job, re
 		job.ResultSchema = *req.ResultSchema
 	}
 	if req.CronOverlapPolicy != nil && *req.CronOverlapPolicy != "" {
-		if err := s.checkCronOverlapPolicy(ctx, job.ProjectID, *req.CronOverlapPolicy); err != nil {
-			return err
-		}
 		job.CronOverlapPolicy = domain.CronOverlapPolicy(*req.CronOverlapPolicy)
 	}
 	if req.ExecutionMode != nil {
 		mode := domain.ExecutionMode(*req.ExecutionMode)
-		if err := s.checkHTTPModeAllowed(ctx, mode, job.ProjectID); err != nil {
-			return err
-		}
 		job.ExecutionMode = mode
 	}
 	if req.QueueName != nil {
@@ -295,30 +266,18 @@ func (s *Server) applyJobMetadataUpdate(ctx context.Context, job *domain.Job, re
 
 func (s *Server) applyJobChainingUpdate(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
 	if req.OnCompleteTriggerWorkflow != nil {
-		if err := s.checkJobChainingAllowed(ctx, job.ProjectID, *req.OnCompleteTriggerWorkflow, ""); err != nil {
-			return err
-		}
 		job.OnCompleteTriggerWorkflow = *req.OnCompleteTriggerWorkflow
 	}
 	if req.OnCompleteTriggerJob != nil {
-		if err := s.checkJobChainingAllowed(ctx, job.ProjectID, *req.OnCompleteTriggerJob, ""); err != nil {
-			return err
-		}
 		job.OnCompleteTriggerJob = *req.OnCompleteTriggerJob
 	}
 	if req.OnCompletePayloadMapping != nil {
 		job.OnCompletePayloadMapping = *req.OnCompletePayloadMapping
 	}
 	if req.OnFailureTriggerJob != nil {
-		if err := s.checkJobChainingAllowed(ctx, job.ProjectID, *req.OnFailureTriggerJob, ""); err != nil {
-			return err
-		}
 		job.OnFailureTriggerJob = *req.OnFailureTriggerJob
 	}
 	if req.OnFailureTriggerWorkflow != nil {
-		if err := s.checkJobChainingAllowed(ctx, job.ProjectID, "", *req.OnFailureTriggerWorkflow); err != nil {
-			return err
-		}
 		job.OnFailureTriggerWorkflow = *req.OnFailureTriggerWorkflow
 	}
 	if req.OnFailurePayloadMapping != nil {
@@ -410,16 +369,10 @@ func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.
 	return nil
 }
 
-func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req UpdateJobRequest, addsCronSchedule bool) error {
+func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
 	job.UpdatedBy = actorFromContext(ctx)
 
-	var err error
-	if addsCronSchedule {
-		err = s.updateJobWithCronScheduleLimit(ctx, job)
-	} else {
-		err = s.store.UpdateJob(ctx, job)
-	}
-	if err != nil {
+	if err := s.store.UpdateJob(ctx, job); err != nil {
 		if errors.Is(err, store.ErrJobVersionConflict) {
 			return huma.Error409Conflict("job was modified concurrently -- retry with latest version")
 		}
@@ -440,27 +393,4 @@ func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req Upd
 	})
 
 	return nil
-}
-
-func (s *Server) updateJobWithCronScheduleLimit(ctx context.Context, job *domain.Job) error {
-	orgID, maxSchedules, displayName, err := s.resolveScheduleCreateLimit(ctx, job.ProjectID, job.Cron)
-	if err != nil {
-		return err
-	}
-
-	if updater, ok := s.store.(jobCronScheduleLimitUpdater); ok {
-		err = updater.UpdateJobWithCronScheduleLimit(ctx, job, orgID, maxSchedules)
-	} else {
-		if err := s.checkScheduleLimit(ctx, job.ProjectID, job.Cron); err != nil {
-			return err
-		}
-		err = s.store.UpdateJob(ctx, job)
-	}
-	if errors.Is(err, store.ErrCronScheduleLimitExceeded) {
-		s.dispatchWorkflowRegistrationRejected(ctx, job.ProjectID, "schedule_limit", maxSchedules, maxSchedules)
-		return huma.Error400BadRequest(
-			fmt.Sprintf("Your %s plan allows %d scheduled jobs. Upgrade at /settings/billing", displayName, maxSchedules),
-		)
-	}
-	return err
 }

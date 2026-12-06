@@ -3,12 +3,13 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync/atomic"
 	"testing"
 
 	"strait/internal/domain"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,12 +21,19 @@ func memberRoleFixture() *domain.ProjectMemberRole {
 	}
 }
 
-func TestAssignMemberRoleWithBillingLimit_CloudNilEnforcerFailsClosed(t *testing.T) {
-	t.Parallel()
+type recordingMemberLimit struct {
+	projects []string
+	err      error
+}
 
-	assignCalls := atomic.Int64{}
-	srv := &Server{
-		edition: domain.EditionCloud,
+func (r *recordingMemberLimit) CheckMemberAssign(_ context.Context, projectID string) error {
+	r.projects = append(r.projects, projectID)
+	return r.err
+}
+
+func newMemberAssignServer(limit MemberAssignLimit, assignCalls *atomic.Int64) *Server {
+	return &Server{
+		memberLimit: limit,
 		store: &APIStoreMock{
 			AssignMemberRoleFunc: func(context.Context, *domain.ProjectMemberRole) error {
 				assignCalls.Add(1)
@@ -33,114 +41,53 @@ func TestAssignMemberRoleWithBillingLimit_CloudNilEnforcerFailsClosed(t *testing
 			},
 		},
 	}
-
-	err := srv.assignMemberRoleWithBillingLimit(context.Background(), memberRoleFixture())
-	require.Error(t, err)
-	assert.Contains(t, err.
-		Error(), "billing enforcement unavailable",
-	)
-	require.EqualValues(t, 0, assignCalls.
-		Load())
 }
 
-func TestAssignMemberRoleWithBillingLimit_CommunityNilEnforcerAllows(t *testing.T) {
+func TestAssignMemberRoleWithLimit_NilLimitAllows(t *testing.T) {
 	t.Parallel()
 
-	assignCalls := atomic.Int64{}
-	srv := &Server{
-		edition: domain.EditionCommunity,
-		store: &APIStoreMock{
-			AssignMemberRoleFunc: func(context.Context, *domain.ProjectMemberRole) error {
-				assignCalls.Add(1)
-				return nil
-			},
-		},
-	}
-	require.NoError(t, srv.
-		assignMemberRoleWithBillingLimit(context.
-			Background(), memberRoleFixture()))
-	require.EqualValues(t, 1, assignCalls.
-		Load())
+	var assignCalls atomic.Int64
+	srv := newMemberAssignServer(nil, &assignCalls)
+
+	require.NoError(t, srv.assignMemberRoleWithLimit(context.Background(), memberRoleFixture()))
+	require.EqualValues(t, 1, assignCalls.Load())
 }
 
-func TestAssignMemberRoleWithBillingLimit_OrgLookupErrorFailsClosed(t *testing.T) {
+func TestAssignMemberRoleWithLimit_AllowedLimitAssigns(t *testing.T) {
 	t.Parallel()
 
-	assignCalls := atomic.Int64{}
-	srv := &Server{
-		edition:         domain.EditionCloud,
-		billingEnforcer: &tunableLimitsEnforcer{orgErr: errors.New("billing store down")},
-		store: &APIStoreMock{
-			AssignMemberRoleFunc: func(context.Context, *domain.ProjectMemberRole) error {
-				assignCalls.Add(1)
-				return nil
-			},
-		},
-	}
+	var assignCalls atomic.Int64
+	limit := &recordingMemberLimit{}
+	srv := newMemberAssignServer(limit, &assignCalls)
 
-	err := srv.assignMemberRoleWithBillingLimit(context.Background(), memberRoleFixture())
-	require.Error(t, err)
-	assert.Contains(t, err.
-		Error(), "billing enforcement unavailable",
-	)
-	require.EqualValues(t, 0, assignCalls.
-		Load())
+	require.NoError(t, srv.assignMemberRoleWithLimit(context.Background(), memberRoleFixture()))
+	require.Equal(t, []string{"proj-1"}, limit.projects)
+	require.EqualValues(t, 1, assignCalls.Load())
 }
 
-type emptyOrgMemberLimitEnforcer struct {
-	mockBillingEnforcer
-}
-
-func (e *emptyOrgMemberLimitEnforcer) GetActiveProjectOrgID(context.Context, string) (string, error) {
-	return "", nil
-}
-
-func TestAssignMemberRoleWithBillingLimit_EmptyOrgFailsClosed(t *testing.T) {
+func TestAssignMemberRoleWithLimit_RejectionBlocksAssign(t *testing.T) {
 	t.Parallel()
 
-	assignCalls := atomic.Int64{}
-	srv := &Server{
-		edition:         domain.EditionCloud,
-		billingEnforcer: &emptyOrgMemberLimitEnforcer{},
-		store: &APIStoreMock{
-			AssignMemberRoleFunc: func(context.Context, *domain.ProjectMemberRole) error {
-				assignCalls.Add(1)
-				return nil
-			},
-		},
-	}
+	var assignCalls atomic.Int64
+	srv := newMemberAssignServer(&recordingMemberLimit{err: huma.Error402PaymentRequired("member limit reached")}, &assignCalls)
 
-	err := srv.assignMemberRoleWithBillingLimit(context.Background(), memberRoleFixture())
-	require.Error(t, err)
-	assert.Contains(t, err.
-		Error(), "billing enforcement unavailable",
-	)
-	require.EqualValues(t, 0, assignCalls.
-		Load())
+	err := srv.assignMemberRoleWithLimit(context.Background(), memberRoleFixture())
+	var statusErr huma.StatusError
+	require.ErrorAs(t, err, &statusErr)
+	require.Equal(t, http.StatusPaymentRequired, statusErr.GetStatus())
+	require.EqualValues(t, 0, assignCalls.Load())
 }
 
-func TestAssignMemberRoleWithBillingLimit_PlanLookupErrorFailsClosed(t *testing.T) {
+func TestAssignMemberRoleWithLimit_SeamFailureFailsClosed(t *testing.T) {
 	t.Parallel()
 
-	assignCalls := atomic.Int64{}
-	srv := &Server{
-		edition: domain.EditionCloud,
-		billingEnforcer: &tunableLimitsEnforcer{
-			limitsErr: errors.New("plan lookup failed"),
-		},
-		store: &APIStoreMock{
-			AssignMemberRoleFunc: func(context.Context, *domain.ProjectMemberRole) error {
-				assignCalls.Add(1)
-				return nil
-			},
-		},
-	}
+	var assignCalls atomic.Int64
+	srv := newMemberAssignServer(&recordingMemberLimit{err: errors.New("limit store down")}, &assignCalls)
 
-	err := srv.assignMemberRoleWithBillingLimit(context.Background(), memberRoleFixture())
-	require.Error(t, err)
-	assert.Contains(t, err.
-		Error(), "billing enforcement unavailable",
-	)
-	require.EqualValues(t, 0, assignCalls.
-		Load())
+	err := srv.assignMemberRoleWithLimit(context.Background(), memberRoleFixture())
+	var statusErr huma.StatusError
+	require.ErrorAs(t, err, &statusErr)
+	require.Equal(t, http.StatusInternalServerError, statusErr.GetStatus())
+	require.NotContains(t, err.Error(), "limit store down")
+	require.EqualValues(t, 0, assignCalls.Load())
 }

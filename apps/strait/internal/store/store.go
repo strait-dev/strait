@@ -175,7 +175,6 @@ type ProjectQuota struct {
 	RateLimitRequests      int
 	RateLimitWindowSecs    int
 	DefaultRegion          string
-	PlanTier               string
 	MaxMemoryPerKeyBytes   int
 	MaxMemoryPerJobBytes   int
 	MaxKeyLifetimeDays     int

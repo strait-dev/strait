@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,4 +62,32 @@ func TestReaper_ReapStale_TransientDBFailure_ContinuesOnNextTick(t *testing.T) {
 	require.EqualValues(t, 1,
 		transitioned.
 			Load())
+}
+
+// RUNS-270: concurrent reap passes on one reaper complete without panic or
+// data corruption and each pass reads the stale run list.
+func TestReaper_ConcurrentReaping(t *testing.T) {
+	t.Parallel()
+
+	var staleCallCount atomic.Int32
+	ms := &mockReaperStore{
+		listStaleRunsFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
+			staleCallCount.Add(1)
+			return nil, nil
+		},
+	}
+
+	r := NewReaper(ms, time.Second, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil)
+
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r.ReapOnce(context.Background())
+		}()
+	}
+	wg.Wait()
+
+	require.GreaterOrEqual(t, staleCallCount.Load(), int32(5))
 }

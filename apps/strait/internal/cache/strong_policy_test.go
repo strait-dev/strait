@@ -11,7 +11,6 @@ func TestStrongNamespacePoliciesCoverRequiredNamespaces(t *testing.T) {
 		"authn_keys":           false,
 		"permission":           false,
 		"quota":                false,
-		"billing_org_limits":   false,
 		"worker_job":           false,
 		"api_job_dependencies": false,
 	}

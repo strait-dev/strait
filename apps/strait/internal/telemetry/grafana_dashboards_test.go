@@ -19,7 +19,7 @@ func TestGrafanaDashboards_JSONValidAndRegisteredMetrics(t *testing.T) {
 	dashboardPaths, err := filepath.Glob(filepath.Join(moduleRoot(t), "monitoring", "grafana", "*.json"))
 	require.NoError(t, err)
 	require.Len(t, dashboardPaths,
-		10,
+		9,
 	)
 
 	registeredMetrics := registeredMetricNames(t)

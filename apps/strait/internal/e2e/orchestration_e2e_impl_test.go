@@ -2,7 +2,7 @@
 
 package e2e_test
 
-// TestEndToEndWorkerMode, TestEndToEndHTTPMode, and TestEndToEndCapEnforcement.
+// TestEndToEndWorkerMode and TestEndToEndHTTPMode.
 //
 // These tests exercise the orchestration-only execution stack end-to-end using
 // the shared testEnv infrastructure that is set up in TestMain (e2e_test.go).
@@ -18,11 +18,6 @@ package e2e_test
 //     that the HMAC header (X-Strait-Signature) computed by the server matches
 //     what a real SDK would verify, and that completed runs produce cost rows.
 //
-//  3. Monthly-cap enforcement: when a project's org exhausts its monthly run
-//     quota, further trigger calls succeed at the API level (cap is enforced
-//     by the executor, not the trigger), but the billing enforcer correctly
-//     rejects excess runs when called directly — verifying the guard logic
-//     works independently of the HTTP transport layer.
 
 import (
 	"context"
@@ -30,7 +25,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -44,9 +38,9 @@ import (
 
 	grpcpkg "strait/internal/api/grpc"
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/usage"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
@@ -192,17 +186,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	queueName := "default"
 	const runCount = 10
 
-	// Insert org subscription so cost recording resolves the org.
-	if _, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO organization_subscriptions (id, org_id, plan_tier, status)
-		 VALUES (gen_random_uuid()::text, $1, 'free', 'active') ON CONFLICT DO NOTHING`,
-		orgID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert org subscription: %v", err)
-	}
-	// Map projectID → orgID in projects table (required for billing cost recording).
+	// Map projectID → orgID in projects table (required for cost recording).
 	if _, err := testEnv.DB.Pool.Exec(ctx,
 		`INSERT INTO projects (id, org_id, name, created_at, updated_at)
 		 VALUES ($1, $2, 'E2E Worker Project', NOW(), NOW())
@@ -274,14 +258,13 @@ func TestEndToEndWorkerMode(t *testing.T) {
 
 	// Build a WorkerDispatcher wired to the same registry and result channels.
 	dispatcher := grpcpkg.NewWorkerDispatcher(registry, store.New(testEnv.DB.Pool), "test-jwt-key", resultChannels)
-	billingStore := billing.NewPgStore(testEnv.DB.Pool)
+	costStore := usage.NewCostPGStore(testEnv.DB.Pool)
 	rdb := redis.NewClient(testEnv.Redis.Options())
 	t.Cleanup(func() { _ = rdb.Close() })
-	costRecorder := billing.NewRunCostRecorder(billingStore, rdb, nil, nil)
+	costRecorder := usage.NewRunCostRecorder(costStore, rdb, nil)
 
-	// We need the billing enforcer to resolve org IDs for cost recording.
-	// Since the executor's full billing enforcement is not wired in the e2e
-	// harness, we record costs directly to prove the cost row path works.
+	// The executor's cost recording is not wired in the e2e harness, so costs
+	// are recorded directly to prove the cost row path works.
 	var tasksReceived atomic.Int64
 
 	// Worker goroutine: drain assignments from sendCh, send back results.
@@ -391,7 +374,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 
 	// Assert: cost = 10 * 20 = 200 micro-USD (WorkerCostPerRunMicrousd = 20).
 	totalCost := sumUsageRecordCost(t, ctx, projectID)
-	expectedCost := int64(runCount) * billing.WorkerCostPerRunMicrousd
+	expectedCost := int64(runCount) * usage.WorkerCostPerRunMicrousd
 	assert.Equal(t, expectedCost,
 
 		totalCost)
@@ -429,15 +412,6 @@ func TestEndToEndHTTPMode(t *testing.T) {
 	const runCount = 5
 
 	// Seed org + project.
-	if _, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO organization_subscriptions (id, org_id, plan_tier, status)
-		 VALUES (gen_random_uuid()::text, $1, 'free', 'active') ON CONFLICT DO NOTHING`,
-		orgID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert org subscription: %v", err)
-	}
 	if _, err := testEnv.DB.Pool.Exec(ctx,
 		`INSERT INTO projects (id, org_id, name, created_at, updated_at)
 		 VALUES ($1, $2, 'E2E HTTP Project', NOW(), NOW())
@@ -483,10 +457,10 @@ func TestEndToEndHTTPMode(t *testing.T) {
 	}))
 	t.Cleanup(sdkServer.Close)
 
-	billingStore := billing.NewPgStore(testEnv.DB.Pool)
+	costStore := usage.NewCostPGStore(testEnv.DB.Pool)
 	rdb := redis.NewClient(testEnv.Redis.Options())
 	t.Cleanup(func() { _ = rdb.Close() })
-	costRecorder := billing.NewRunCostRecorder(billingStore, rdb, nil, nil)
+	costRecorder := usage.NewRunCostRecorder(costStore, rdb, nil)
 	runStore := store.New(testEnv.DB.Pool)
 
 	for _, runID := range runIDs {
@@ -532,7 +506,7 @@ func TestEndToEndHTTPMode(t *testing.T) {
 
 		// Simulate executor success path: advance run to completed.
 
-		// Record billing cost.
+		// Record run cost.
 
 	}
 	assert.Equal(t, int64(
@@ -555,142 +529,9 @@ func TestEndToEndHTTPMode(t *testing.T) {
 		totalRuns)
 
 	totalCost := sumUsageRecordCost(t, ctx, projectID)
-	expectedCost := int64(runCount) * billing.HTTPCostPerRunMicrousd
+	expectedCost := int64(runCount) * usage.HTTPCostPerRunMicrousd
 	assert.Equal(t, expectedCost,
 
 		totalCost)
-
-}
-
-// TestEndToEndCapEnforcement verifies billing quota enforcement mechanics:
-//
-//   - An org on the free plan has MaxRunsPerMonth = billing.MaxRunsPerMonthFree.
-//   - We pre-fill the Redis monthly counter to MaxRunsPerMonth - 3 so that only
-//     3 more runs are allowed.
-//   - Calls to billing.Enforcer.CheckMonthlyRunLimit for the first 3 invocations
-//     succeed; the 4th and 5th return a *billing.LimitError with Code="plan_cap_reached".
-//   - Calling PauseJobsForQuotaExceeded sets pause_reason='quota_exceeded' on
-//     the job; subsequent trigger calls return 409 (job is paused).
-//   - Quota.exceeded webhook event is emitted via the billing quota webhook adapter
-//     (verified by checking the enqueue_outbox or webhook_subscriptions path).
-//
-// This test exercises the billing enforcement and quota pause path directly,
-// which is where the cap is actually enforced (not at the HTTP trigger layer).
-func TestEndToEndCapEnforcement(t *testing.T) {
-	mustClean(t)
-
-	ctx := context.Background()
-
-	projectID := "proj-e2e-cap-" + newID()
-	orgID := "org-e2e-cap-" + newID()
-
-	// Seed org with free plan subscription.
-	if _, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO organization_subscriptions (id, org_id, plan_tier, status, overage_disabled)
-		 VALUES (gen_random_uuid()::text, $1, 'free', 'active', true) ON CONFLICT DO NOTHING`,
-		orgID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert org subscription: %v", err)
-	}
-	if _, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO projects (id, org_id, name, created_at, updated_at)
-		 VALUES ($1, $2, 'E2E Cap Project', NOW(), NOW())
-		 ON CONFLICT (id) DO UPDATE SET org_id = EXCLUDED.org_id`,
-		projectID, orgID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert project: %v", err)
-	}
-
-	// Create an HTTP-mode job with a public placeholder endpoint.
-	// PauseJobsForQuotaExceeded only affects HTTP-mode jobs — this is the
-	// production behavior: quota pause targets HTTP-mode jobs because they
-	// are the primary free-tier execution path; worker-mode jobs are not paused
-	// by this code path.
-	const capTestEndpoint = "https://example.com/strait-dispatch-cap"
-	jobResp := createHTTPJobWithSecret(t, projectID, "E2E Cap Job", "e2e-cap-job-"+newID(), capTestEndpoint, "")
-	jobID := asString(t, jobResp, "id")
-
-	// Trigger 3 runs (these should succeed at the trigger level).
-	for range 3 {
-		code, _ := triggerJobNoAssert(t, jobID)
-		require.Equal(t, http.
-			StatusCreated, code)
-
-	}
-
-	// Set up billing enforcer + Redis.
-	rdb := redis.NewClient(testEnv.Redis.Options())
-	t.Cleanup(func() { _ = rdb.Close() })
-
-	billingStore := billing.NewPgStore(testEnv.DB.Pool)
-	enforcer := billing.NewEnforcer(billingStore, rdb, nil)
-
-	freeLimits := billing.GetPlanLimits(domain.PlanFree)
-
-	// Pre-fill the monthly counter to the limit - 3, so exactly 3 remain.
-	// The counter key format is: strait:org_monthly_runs:<orgID>:<YYYY-MM>
-	// (matches monthlyRunKey in billing/enforcement.go).
-	now := time.Now().UTC()
-	monthKey := fmt.Sprintf("strait:org_monthly_runs:%s:%s", orgID, now.Format("2006-01"))
-	fillValue := int64(freeLimits.MaxRunsPerMonth) - 3
-	require.NoError(t, rdb.
-		Set(ctx, monthKey, fillValue, 40*24*time.Hour).Err())
-
-	// First 3 CheckMonthlyRunLimit calls should succeed.
-	for range 3 {
-		assert.NoError(t, enforcer.
-			CheckMonthlyRunLimit(ctx, orgID))
-
-	}
-
-	// The 4th call should fail with plan_cap_reached.
-	var capErrors int
-	for i := range 2 {
-		err := enforcer.CheckMonthlyRunLimit(ctx, orgID)
-		if err == nil {
-			assert.Failf(t, "test failure",
-
-				"post-cap run %d: CheckMonthlyRunLimit expected rejection, got nil", i+1)
-			continue
-		}
-		var le *billing.LimitError
-		if !errors.As(err, &le) {
-			assert.Failf(t, "test failure",
-
-				"post-cap run %d: expected *billing.LimitError, got %T: %v", i+1, err, err)
-			continue
-		}
-		assert.Equal(t, "plan_cap_reached",
-
-			le.Code)
-
-		capErrors++
-	}
-	assert.EqualValues(t, 2, capErrors)
-	require.NoError(t, enforcer.
-		PauseJobsForQuotaExceeded(ctx, orgID))
-
-	// Verify PauseJobsForQuotaExceeded sets pause_reason='quota_exceeded' on the job.
-
-	// After pausing, trigger attempt should return 409 (job is paused).
-	code, _ := triggerJobNoAssert(t, jobID)
-	assert.Equal(t, http.
-		StatusConflict,
-		code)
-
-	// Verify the job has pause_reason='quota_exceeded' in the DB.
-	var pauseReason string
-	err := testEnv.DB.Pool.QueryRow(ctx,
-		`SELECT COALESCE(pause_reason, '') FROM jobs WHERE id = $1`,
-		jobID,
-	).Scan(&pauseReason)
-	require.NoError(t, err)
-	assert.Equal(t, "quota_exceeded",
-
-		pauseReason)
 
 }

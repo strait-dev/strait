@@ -186,8 +186,7 @@ type Config struct {
 	PermissionCacheTTL time.Duration `env:"PERMISSION_CACHE_TTL" default:"5m"`
 
 	// ProjectQuotaCacheTTL bounds how long a cached project quota row may be
-	// reused before refetching. Quotas change rarely (admin updates, billing
-	// plan transitions) so a short TTL is a safe trade-off against fresh
+	// reused before refetching. Quotas change rarely (admin updates) so a short TTL is a safe trade-off against fresh
 	// reads on every trigger/SDK call. Set to 0 to disable caching.
 	ProjectQuotaCacheTTL time.Duration `env:"PROJECT_QUOTA_CACHE_TTL" default:"60s"`
 
@@ -301,57 +300,9 @@ type Config struct {
 	OTLPMetricEndpoint string `env:"OTLP_METRIC_ENDPOINT"`
 	OTLPMetricEnabled  bool   `env:"OTLP_METRIC_ENABLED" default:"false"`
 
-	// Stripe billing integration
-	StripeSecretKey                      string `env:"STRIPE_SECRET_KEY"`
-	StripeWebhookSecret                  string `env:"STRIPE_WEBHOOK_SECRET"`
-	StripeStarterMonthlyPriceID          string `env:"STRIPE_STARTER_MONTHLY_PRICE_ID"`
-	StripeStarterYearlyPriceID           string `env:"STRIPE_STARTER_YEARLY_PRICE_ID"`
-	StripeProMonthlyPriceID              string `env:"STRIPE_PRO_MONTHLY_PRICE_ID"`
-	StripeProYearlyPriceID               string `env:"STRIPE_PRO_YEARLY_PRICE_ID"`
-	StripeScaleMonthlyPriceID            string `env:"STRIPE_SCALE_MONTHLY_PRICE_ID"`
-	StripeScaleYearlyPriceID             string `env:"STRIPE_SCALE_YEARLY_PRICE_ID"`
-	StripeBusinessMonthlyPriceID         string `env:"STRIPE_BUSINESS_MONTHLY_PRICE_ID"`
-	StripeBusinessYearlyPriceID          string `env:"STRIPE_BUSINESS_YEARLY_PRICE_ID"`
-	StripeEnterpriseStarterYearlyPriceID string `env:"STRIPE_ENTERPRISE_STARTER_YEARLY_PRICE_ID"`
-	StripeEnterpriseGrowthYearlyPriceID  string `env:"STRIPE_ENTERPRISE_GROWTH_YEARLY_PRICE_ID"`
-	StripeEnterpriseLargeYearlyPriceID   string `env:"STRIPE_ENTERPRISE_LARGE_YEARLY_PRICE_ID"`
-	StripeMeterID                        string `env:"STRIPE_METER_ID"`
-	BillingEnforcementEnabled            bool   `env:"BILLING_ENFORCEMENT_ENABLED" default:"false"`
-	// BillingEntitlementsAuthoritative governs whether the Enforcer reads
-	// the persisted entitlements snapshot on the hot path (true, default)
-	// or always recomputes from the catalog + addons pipeline (false).
-	// Operators can flip this to false as an escape hatch if a bad
-	// migration/backfill writes corrupt snapshots.
-	BillingEntitlementsAuthoritative bool `env:"BILLING_ENTITLEMENTS_AUTHORITATIVE" default:"true"`
-
-	// Orchestration-only tier price IDs (new billing model).
-	// Set these to the Stripe Price IDs for each plan's flat monthly subscription.
-	StripeStarterPriceID    string `env:"STRIPE_STARTER_PRICE_ID"`
-	StripeProPriceID        string `env:"STRIPE_PRO_PRICE_ID"`
-	StripeScalePriceID      string `env:"STRIPE_SCALE_PRICE_ID"`
-	StripeEnterprisePriceID string `env:"STRIPE_ENTERPRISE_PRICE_ID"`
-	// Overage meter price IDs — one per paid tier, used for metered billing.
-	StripeStarterOveragePriceID string `env:"STRIPE_STARTER_OVERAGE_PRICE_ID"`
-	StripeProOveragePriceID     string `env:"STRIPE_PRO_OVERAGE_PRICE_ID"`
-	StripeScaleOveragePriceID   string `env:"STRIPE_SCALE_OVERAGE_PRICE_ID"`
-	// Prometheus uptime source for the SLA credit calculator. When
-	// PrometheusQueryURL is unset the SLACalculator falls back to a
-	// 100% StaticUptimeSource (no breaches), which keeps community /
-	// dev deployments quiet. The default query is service-level
-	// (Strait's `up` metric) — swap it in operators' env when a
-	// per-tenant aggregation is plumbed in.
-	PrometheusQueryURL    string `env:"PROMETHEUS_QUERY_URL"`
-	PrometheusUptimeQuery string `env:"PROMETHEUS_UPTIME_QUERY" default:"avg_over_time(up{job=\"strait\"}[30d]) * 100"`
-
-	// Transactional email integration
-	AppInternalURL            string        `env:"APP_INTERNAL_URL"`
-	TransactionalEmailTimeout time.Duration `env:"TRANSACTIONAL_EMAIL_TIMEOUT" default:"5s"`
-	ResendAPIKey              string        `env:"RESEND_API_KEY"`
-	ResendFromEmail           string        `env:"RESEND_FROM_EMAIL" default:"noreply@strait.dev"`
-
-	// PostHog product analytics (server-side revenue events)
-	PostHogAPIKey string `env:"POSTHOG_API_KEY"`
-	PostHogHost   string `env:"POSTHOG_HOST" default:"https://us.i.posthog.com"`
+	// Email notification channel sender
+	ResendAPIKey    string `env:"RESEND_API_KEY"`
+	ResendFromEmail string `env:"RESEND_FROM_EMAIL" default:"noreply@strait.dev"`
 
 	// Sentry error tracking
 	SentryDSN                     string  `env:"SENTRY_DSN"`
@@ -381,10 +332,6 @@ type Config struct {
 	ProfilingSecret             string   `env:"STRAIT_PROFILING_SECRET"`
 	ProfilingAllowedCIDRs       []string `env:"STRAIT_PROFILING_ALLOWED_CIDRS"`
 	DebugStatsviz               bool     `env:"DEBUG_STATSVIZ" default:"false"`
-
-	// Edition is determined at compile time via build tags (community vs cloud).
-	// This field exists for config logging but is ignored by domain.ParseEdition.
-	Edition string `env:"STRAIT_EDITION" default:"community"`
 
 	// gRPC server settings.
 	GRPCEnabled              bool          `env:"GRPC_ENABLED" default:"true"`
@@ -439,6 +386,8 @@ func Load() (*Config, error) {
 	if cfg.SecretEncryptionKey == "" {
 		cfg.SecretEncryptionKey = cfg.EncryptionKey
 	}
+
+	warnRemovedEnvVars(slog.Default(), os.LookupEnv)
 
 	if err := validateLoaded(&cfg); err != nil {
 		return nil, err
@@ -763,7 +712,6 @@ func (c *Config) Redacted() map[string]any {
 	return map[string]any{
 		"Mode":                   c.Mode,
 		"Port":                   c.Port,
-		"Edition":                c.Edition,
 		"WorkerConcurrency":      c.WorkerConcurrency,
 		"PollerInterval":         c.PollerInterval.String(),
 		"DBMaxConns":             c.DBMaxConns,
@@ -777,10 +725,7 @@ func (c *Config) Redacted() map[string]any {
 		"ProfilingSecret":        "[REDACTED]",
 		"JWTSigningKey":          "[REDACTED]",
 		"EncryptionKey":          "[REDACTED]",
-		"StripeSecretKey":        "[REDACTED]",
-		"StripeWebhookSecret":    "[REDACTED]",
 		"ResendAPIKey":           "[REDACTED]",
-		"PostHogAPIKey":          "[REDACTED]",
 		"SentryDSN":              "[REDACTED]",
 	}
 }

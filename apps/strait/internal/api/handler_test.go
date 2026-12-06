@@ -52,11 +52,10 @@ func newTestServer(t *testing.T, s APIStore, q *mockQueue, pub *mockPublisher) *
 		p = pub
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   s,
-		Queue:   q,
-		PubSub:  p,
-		Edition: domain.EditionCommunity,
+		Config: cfg,
+		Store:  s,
+		Queue:  q,
+		PubSub: p,
 	})
 	t.Cleanup(srv.Close)
 	return srv
@@ -129,10 +128,9 @@ func TestHandleHealth_PublicResponseFields(t *testing.T) {
 		JWTSigningKey:       testJWTSigningKey,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
 	})
 	t.Cleanup(srv.Close)
 
@@ -2776,7 +2774,6 @@ func TestMetrics_Unauthenticated_Returns401(t *testing.T) {
 		Config:         cfg,
 		Store:          &APIStoreMock{},
 		Queue:          &mockQueue{},
-		Edition:        domain.EditionCloud,
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	})
 	t.Cleanup(srv.Close)
@@ -2799,7 +2796,6 @@ func TestMetrics_Authenticated_Returns200(t *testing.T) {
 		Config:         cfg,
 		Store:          &APIStoreMock{},
 		Queue:          &mockQueue{},
-		Edition:        domain.EditionCloud,
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	})
 	t.Cleanup(srv.Close)
@@ -2822,7 +2818,6 @@ func TestMetrics_AuthorizationBearerInternalSecret_Returns200(t *testing.T) {
 		Config:         cfg,
 		Store:          &APIStoreMock{},
 		Queue:          &mockQueue{},
-		Edition:        domain.EditionCloud,
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	})
 	t.Cleanup(srv.Close)

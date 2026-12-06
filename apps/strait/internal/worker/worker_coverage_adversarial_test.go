@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 
@@ -297,66 +296,6 @@ func TestAdaptiveConcurrency_NegativeInterval_DefaultsGracefully(t *testing.T) {
 	// Negative interval should be treated as 10s default.
 	time.Sleep(50 * time.Millisecond)
 	cancel()
-}
-
-// executor_dispatch.go:ingestStripeUsageEvent -- Stripe usage event ingestion
-
-// mockBillingEnforcerForStripeUsage wraps billing.Enforcer methods needed by ingestStripeUsageEvent.
-// Since billing.Enforcer is a concrete type, we test ingestStripeUsageEvent via the
-// Executor struct directly, relying on nil checks for early returns.
-
-func TestIngestStripeUsageEvent_NilStripeUsageReporter(t *testing.T) {
-	t.Parallel()
-
-	pool := NewPool(1)
-	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
-
-	exec := NewExecutor(ExecutorConfig{
-		Pool:         pool,
-		Queue:        &mockExecQueue{},
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Millisecond,
-		// StripeUsageReporter is nil, BillingEnforcer is nil
-	})
-
-	// Should return immediately without panic.
-	exec.ingestStripeUsageEvent(context.Background(), "proj-1", "run-1", billing.HTTPCostPerRunMicrousd)
-}
-
-func TestIngestStripeUsageEvent_NilBillingEnforcer(t *testing.T) {
-	t.Parallel()
-
-	pool := NewPool(1)
-	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
-
-	exec := NewExecutor(ExecutorConfig{
-		Pool:                pool,
-		Queue:               &mockExecQueue{},
-		Store:               &mockExecutorStore{},
-		PollInterval:        time.Millisecond,
-		StripeUsageReporter: billing.NewStripeUsageReporter("sk_test_key", nil),
-		// BillingEnforcer is nil
-	})
-
-	// Should return immediately without panic.
-	exec.ingestStripeUsageEvent(context.Background(), "proj-1", "run-1", billing.HTTPCostPerRunMicrousd)
-}
-
-func TestIngestStripeUsageEvent_BothNil(t *testing.T) {
-	t.Parallel()
-
-	pool := NewPool(1)
-	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
-
-	exec := NewExecutor(ExecutorConfig{
-		Pool:         pool,
-		Queue:        &mockExecQueue{},
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Millisecond,
-	})
-
-	// Both nil: should silently return.
-	exec.ingestStripeUsageEvent(context.Background(), "proj-1", "run-1", billing.HTTPCostPerRunMicrousd)
 }
 
 // subscriber_clickhouse.go -- event transformation adversarial cases

@@ -25,7 +25,6 @@ func TestCacheVersion_SchemaCoversStrongAndStatusTables(t *testing.T) {
 		"resource_policies",
 		"tag_policies",
 		"project_quotas",
-		"organization_subscriptions",
 		"jobs",
 		"job_dependencies",
 		"job_runs",

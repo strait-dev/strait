@@ -60,7 +60,7 @@ func TestIntegration_Heartbeat_RenewsStreamLeaseWithoutTouchingLastSeen(t *testi
 		svc.handleHeartbeat(ctx, workerID,
 			projectID,
 
-			"", "", hb))
+			"", hb))
 
 	var afterTS time.Time
 	var leaseExpiresAt *time.Time

@@ -1213,16 +1213,18 @@ func TestEmailSender_XSSInPayloadFields(t *testing.T) {
 		Config: json.RawMessage(`{"to":"user@example.com"}`),
 	}
 
-	// Inject XSS via payload fields that get rendered in HTML.
+	// Payload fields are rendered into a plain-text body, never into markup.
 	payload, _ := json.Marshal(map[string]any{
-		"org_id":             `<script>alert("xss")</script>`,
-		"overage_pct":        80.0,
-		"spending_limit_usd": 100.0,
-		"current_spend_usd":  80.0,
+		"org_id":          `<script>alert("xss")</script>`,
+		"severity":        "high",
+		"spike_ratio":     3.5,
+		"today_spend":     50000.0,
+		"avg_7d_spend":    15000.0,
+		"top_contributor": "job-x",
 	})
 
 	delivery := &domain.NotificationDelivery{
-		EventType: domain.NotificationEventSpendingLimitWarning,
+		EventType: domain.NotificationEventCostAnomaly,
 		Payload:   payload,
 	}
 
@@ -1233,9 +1235,8 @@ func TestEmailSender_XSSInPayloadFields(t *testing.T) {
 	require.Len(t, mock.calls,
 		1)
 
-	assert.Equal(t, "notification.spending_limit_warning", string(mock.calls[0].Template))
-	props := transactionalPropsMap(t, mock.calls[0].Props)
-	assert.Equal(t, `<script>alert("xss")</script>`, props["orgId"])
+	assert.Equal(t, "Cost anomaly detected (high)", mock.calls[0].Subject)
+	assert.Contains(t, mock.calls[0].Text, `Organization: <script>alert("xss")</script>`)
 }
 
 func TestEmailSender_InvalidPayloadJSON(t *testing.T) {
@@ -1248,7 +1249,7 @@ func TestEmailSender_InvalidPayloadJSON(t *testing.T) {
 		Config: json.RawMessage(`{"to":"user@example.com"}`),
 	}
 	delivery := &domain.NotificationDelivery{
-		EventType: domain.NotificationEventSpendingLimitWarning,
+		EventType: domain.NotificationEventCostAnomaly,
 		Payload:   json.RawMessage(`{not valid json`),
 	}
 
@@ -1259,9 +1260,8 @@ func TestEmailSender_InvalidPayloadJSON(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, mock.calls,
 		1)
-	assert.Equal(t, "notification.generic", string(mock.calls[0].Template))
-	props := transactionalPropsMap(t, mock.calls[0].Props)
-	assert.Equal(t, "{not valid json", props["payload"])
+	assert.Equal(t, "Strait notification: "+domain.NotificationEventCostAnomaly, mock.calls[0].Subject)
+	assert.Contains(t, mock.calls[0].Text, "{not valid json")
 }
 
 func TestEmailSender_NilPayload(t *testing.T) {

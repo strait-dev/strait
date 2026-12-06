@@ -45,7 +45,6 @@ func TestComposeRuntimeContractIncludesRedisAndSequin(t *testing.T) {
 		"SEQUIN_API_TOKEN: ${SEQUIN_API_TOKEN:?run ./packages/scripts/selfhost-init.sh}",
 		"SECRET_KEY_BASE: ${SEQUIN_SECRET_KEY_BASE:?run ./packages/scripts/selfhost-init.sh}",
 		"VAULT_KEY: ${SEQUIN_VAULT_KEY:?run ./packages/scripts/selfhost-init.sh}",
-		"STRAIT_EDITION: community",
 	} {
 		requireContains(t, selfhost, want)
 	}

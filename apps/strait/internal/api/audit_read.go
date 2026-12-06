@@ -7,7 +7,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -31,10 +30,6 @@ func (s *Server) handleGetAuditEvent(ctx context.Context, input *GetAuditEventIn
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
 	if err := requireProjectWideAuditAccess(ctx); err != nil {
-		return nil, err
-	}
-
-	if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureAuditLogs, "Audit logs"); err != nil {
 		return nil, err
 	}
 

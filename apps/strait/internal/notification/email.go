@@ -6,34 +6,45 @@ import (
 	"fmt"
 
 	"strait/internal/domain"
-	"strait/internal/transactional"
 )
 
-const notificationEventUsageForecastWarning = "usage.forecast_warning"
-
-// TransactionalEmailClient is the narrow app-email surface used by notifications.
-type TransactionalEmailClient interface {
-	Send(ctx context.Context, req transactional.Request) error
+// EmailMessage is one plain-text email the notification worker asks an
+// EmailClient to send.
+type EmailMessage struct {
+	To      []string
+	From    string
+	Subject string
+	Text    string
+	// IdempotencyKey is stable for one delivery and event type so a retried
+	// delivery does not send twice.
+	IdempotencyKey string
 }
 
-// EmailSender sends notification email intents through apps/app.
+// EmailClient is the transport seam for the email channel. Strait ships no
+// transport: a deployment that wants email delivery supplies one.
+type EmailClient interface {
+	Send(ctx context.Context, msg EmailMessage) error
+}
+
+// EmailSender renders a notification delivery as an EmailMessage and sends it
+// through an EmailClient.
 type EmailSender struct {
-	client    TransactionalEmailClient
+	client    EmailClient
 	fromEmail string
 }
 
-// NewEmailSender creates a new EmailSender. Returns an error if the
-// transactional client is not configured.
-func NewEmailSender(client TransactionalEmailClient, fromEmail string) (*EmailSender, error) {
+// NewEmailSender creates a new EmailSender. It returns an error if the email
+// client is not configured.
+func NewEmailSender(client EmailClient, fromEmail string) (*EmailSender, error) {
 	if client == nil {
-		return nil, fmt.Errorf("transactional email client is required")
+		return nil, fmt.Errorf("email client is required")
 	}
 	return NewEmailSenderWithClient(client, fromEmail), nil
 }
 
-// NewEmailSenderWithClient creates an EmailSender with a custom transactional
-// email client. Useful for testing.
-func NewEmailSenderWithClient(client TransactionalEmailClient, fromEmail string) *EmailSender {
+// NewEmailSenderWithClient creates an EmailSender with a custom email client.
+// Useful for testing.
+func NewEmailSenderWithClient(client EmailClient, fromEmail string) *EmailSender {
 	if fromEmail == "" {
 		fromEmail = "noreply@strait.dev"
 	}
@@ -59,85 +70,56 @@ func (e *EmailSender) Send(ctx context.Context, channel *domain.NotificationChan
 		return fmt.Errorf("email recipient address is empty")
 	}
 
-	req := emailRequestForEvent([]string{cfg.To}, e.fromEmail, delivery.ID, delivery.EventType, delivery.Payload)
-	err := e.client.Send(ctx, req)
-	if err != nil {
-		return fmt.Errorf("send notification email through transactional endpoint: %w", err)
+	msg := emailMessageForEvent([]string{cfg.To}, e.fromEmail, delivery.ID, delivery.EventType, delivery.Payload)
+	if err := e.client.Send(ctx, msg); err != nil {
+		return fmt.Errorf("send notification email: %w", err)
 	}
 
 	return nil
 }
 
-func emailRequestForEvent(to []string, from, deliveryID, eventType string, payload json.RawMessage) transactional.Request {
+func emailMessageForEvent(to []string, from, deliveryID, eventType string, payload json.RawMessage) EmailMessage {
+	msg := EmailMessage{
+		To:             to,
+		From:           from,
+		IdempotencyKey: fmt.Sprintf("notification:%s:%s", deliveryID, eventType),
+	}
 	data, ok := payloadMap(payload)
 	if !ok {
-		return genericEmailTemplate(to, from, deliveryID, eventType, payload)
+		return genericEmailMessage(msg, eventType, payload)
 	}
 
 	switch eventType {
-	case domain.NotificationEventSpendingLimitWarning:
-		return transactional.NotificationSpendingLimitWarningRequest(
-			to,
-			from,
-			deliveryID,
-			eventType,
-			safeStr(data, "org_id"),
-			fmt.Sprintf("%.0f%%", safeFloat(data, "overage_pct")),
-			fmt.Sprintf("$%.2f", safeFloat(data, "spending_limit_usd")),
-			fmt.Sprintf("$%.2f", safeFloat(data, "current_spend_usd")),
-		)
-	case domain.NotificationEventSpendingLimitReached:
-		return transactional.NotificationSpendingLimitReachedRequest(
-			to,
-			from,
-			deliveryID,
-			eventType,
-			safeStr(data, "org_id"),
-			fmt.Sprintf("$%.2f", safeFloat(data, "spending_limit_usd")),
-			fmt.Sprintf("$%.2f", safeFloat(data, "current_spend_usd")),
-		)
 	case domain.NotificationEventCostAnomaly:
-		return transactional.NotificationCostAnomalyRequest(
-			to,
-			from,
-			deliveryID,
-			eventType,
-			safeStr(data, "org_id"),
-			safeStr(data, "severity"),
-			fmt.Sprintf("%.1fx", safeFloat(data, "spike_ratio")),
-			fmt.Sprintf("%d micro-USD", int64(safeFloat(data, "today_spend"))),
-			fmt.Sprintf("%d micro-USD", int64(safeFloat(data, "avg_7d_spend"))),
+		msg.Subject = fmt.Sprintf("Cost anomaly detected (%s)", safeStr(data, "severity"))
+		msg.Text = fmt.Sprintf(
+			"Spend is running at %.1fx the 7 day average.\nToday: %d micro-USD\n7 day average: %d micro-USD\nTop contributor: %s\nOrganization: %s\n",
+			safeFloat(data, "spike_ratio"),
+			int64(safeFloat(data, "today_spend")),
+			int64(safeFloat(data, "avg_7d_spend")),
 			safeStr(data, "top_contributor"),
-		)
-	case domain.NotificationEventBudgetThreshold:
-		return transactional.NotificationBudgetThresholdRequest(
-			to,
-			from,
-			deliveryID,
-			eventType,
-			safeStr(data, "project_id"),
-			fmt.Sprintf("%.0f%%", safeFloat(data, "threshold_pct")),
-			fmt.Sprintf("%d micro-USD", int64(safeFloat(data, "daily_cost_microusd"))),
-			fmt.Sprintf("%d micro-USD", int64(safeFloat(data, "limit_microusd"))),
-		)
-	case notificationEventUsageForecastWarning:
-		return transactional.NotificationUsageForecastWarningRequest(
-			to,
-			from,
-			deliveryID,
-			eventType,
 			safeStr(data, "org_id"),
-			int64(safeFloat(data, "days_until_limit")),
-			safeStr(data, "recommended_plan"),
-			int64(safeFloat(data, "projected_runs")),
 		)
+		return msg
+	case domain.NotificationEventBudgetThreshold:
+		msg.Subject = fmt.Sprintf("Budget threshold reached (%.0f%%)", safeFloat(data, "threshold_pct"))
+		msg.Text = fmt.Sprintf(
+			"Project %s reached %.0f%% of its budget.\nDaily cost: %d micro-USD\nLimit: %d micro-USD\n",
+			safeStr(data, "project_id"),
+			safeFloat(data, "threshold_pct"),
+			int64(safeFloat(data, "daily_cost_microusd")),
+			int64(safeFloat(data, "limit_microusd")),
+		)
+		return msg
 	default:
-		return genericEmailTemplate(to, from, deliveryID, eventType, payload)
+		return genericEmailMessage(msg, eventType, payload)
 	}
 }
 
-func genericEmailTemplate(to []string, from, deliveryID, eventType string, payload json.RawMessage) transactional.Request {
-	return transactional.NotificationGenericRequest(to, from, deliveryID, eventType, string(payload))
+func genericEmailMessage(msg EmailMessage, eventType string, payload json.RawMessage) EmailMessage {
+	msg.Subject = "Strait notification: " + eventType
+	msg.Text = fmt.Sprintf("Event: %s\n\n%s\n", eventType, string(payload))
+	return msg
 }
 
 func payloadMap(payload json.RawMessage) (map[string]any, bool) {

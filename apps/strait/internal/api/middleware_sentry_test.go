@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
-
-	"strait/internal/domain"
 )
 
 func TestHTTPSentryScope_AttachesActorProjectRouteAndTrace(t *testing.T) {
@@ -40,7 +38,6 @@ func TestHTTPSentryScope_AttachesActorProjectRouteAndTrace(t *testing.T) {
 
 	scope := sentry.NewScope()
 	applyHTTPSentryScope(scope, req, sentryHTTPMetadata{
-		edition: string(domain.EditionCloud),
 		mode:    "all",
 		region:  "iad",
 		version: "test-version",
@@ -57,7 +54,6 @@ func TestHTTPSentryScope_AttachesActorProjectRouteAndTrace(t *testing.T) {
 		"request_id":     "req-1",
 		"method":         http.MethodPost,
 		"route":          "/v1/runs/{runID}",
-		"edition":        "cloud",
 		"subsystem":      "api",
 		"mode":           "all",
 		"region":         "iad",
@@ -84,7 +80,7 @@ func TestHTTPSentryScope_AnonymousRequestKeepsRouteAndMethod(t *testing.T) {
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx))
 
 	scope := sentry.NewScope()
-	applyHTTPSentryScope(scope, req, sentryHTTPMetadata{edition: string(domain.EditionCommunity)})
+	applyHTTPSentryScope(scope, req, sentryHTTPMetadata{})
 	event := scope.ApplyToEvent(&sentry.Event{}, nil, nil)
 	require.NotNil(t, event)
 	require.Equal(t, http.MethodGet,
@@ -98,7 +94,7 @@ func TestHTTPSentryScope_AnonymousRequestKeepsRouteAndMethod(t *testing.T) {
 func TestSentryHTTPMiddlewareCreatesIsolatedHub(t *testing.T) {
 	t.Parallel()
 
-	srv := &Server{edition: domain.EditionCommunity}
+	srv := &Server{}
 	sentryHandler := sentryhttp.New(sentryhttp.Options{})
 	var firstHub, secondHub *sentry.Hub
 	handler := sentryHandler.Handle(srv.sentryScope(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

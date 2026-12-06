@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/billing"
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
@@ -650,11 +649,12 @@ type Server struct {
 	rateLimiter                *ratelimit.RedisRateLimiter
 	authLimiter                *ratelimit.AuthLimiter
 	encryptor                  Encryptor
-	stripeWebhook              http.Handler
-	billingEnforcer            BillingEnforcer
-	usageService               UsageService
+	projectLimit               ProjectCreateLimit
+	costService                CostService
+	anomalyService             AnomalyService
+	memberLimit                MemberAssignLimit
+	priorityLimit              DispatchPriorityLimit
 	chExporter                 *clickhouse.Exporter
-	edition                    domain.Edition
 	version                    string
 	startedAt                  time.Time
 	cdcWebhookReceiver         http.Handler
@@ -775,41 +775,6 @@ type Encryptor interface {
 	Decrypt(ciphertext []byte) ([]byte, error)
 }
 
-// BillingEnforcer checks org-level billing limits.
-type BillingEnforcer interface {
-	CheckProjectLimit(ctx context.Context, orgID string) error
-	CheckMemberLimit(ctx context.Context, orgID string) error
-	CheckOrgCreationLimit(ctx context.Context, userID string, planTier domain.PlanTier) error
-	CheckMaxDispatchPriority(ctx context.Context, projectID string, requestedPriority int) error
-	GetProjectOrgID(ctx context.Context, projectID string) (string, error)
-	GetActiveProjectOrgID(ctx context.Context, projectID string) (string, error)
-	GetOrgPlanLimits(ctx context.Context, orgID string) (billing.OrgPlanLimits, error)
-	GetMonthlyRunCount(ctx context.Context, orgID string) (int64, error)
-	EnsureOrgSubscription(ctx context.Context, orgID string) error
-	DispatchBilling(ctx context.Context, orgID string, planTier domain.PlanTier, eventType string, detail map[string]any)
-}
-
-// UsageService provides org usage data for the billing dashboard.
-type UsageService interface {
-	GetCurrentUsage(ctx context.Context, orgID string) (*billing.CurrentUsageResponse, error)
-	GetUsageHistory(ctx context.Context, orgID string, from, to time.Time) ([]billing.UsageHistoryEntry, error)
-	GetUsageForecast(ctx context.Context, orgID string) (*billing.UsageForecastResponse, error)
-	GetProjectCosts(ctx context.Context, orgID string, from, to time.Time) ([]billing.ProjectCostEntry, error)
-	ExportUsageCSV(ctx context.Context, orgID string, from, to time.Time) ([]byte, error)
-	ExportUsagePDF(ctx context.Context, orgID string, from, to time.Time) ([]byte, error)
-	GetSpendingLimit(ctx context.Context, orgID string) (*billing.SpendingLimitResponse, error)
-	SetSpendingLimit(ctx context.Context, orgID string, limitMicrousd int64, action string) error
-	SetOverageEnabled(ctx context.Context, orgID string, enabled bool) error
-	PreviewDowngrade(ctx context.Context, orgID string, targetTier domain.PlanTier) (*billing.DowngradeImpact, error)
-	DetectAnomalies(ctx context.Context, orgID string) ([]billing.AnomalyAlert, error)
-	GetProjectBudget(ctx context.Context, projectID string) (*billing.ProjectBudgetResponse, error)
-	SetProjectBudget(ctx context.Context, projectID string, budgetMicro int64, action string) error
-	GetAnomalyConfig(ctx context.Context, orgID string) (*billing.AnomalyConfigResponse, error)
-	SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64) error
-	GetEmailPreferences(ctx context.Context, orgID string) (*billing.EmailPreferencesResponse, error)
-	UpdateEmailPreferences(ctx context.Context, orgID string, enabled bool) error
-}
-
 // ServerDeps holds all dependencies required to construct a Server.
 type ServerDeps struct {
 	Config               *config.Config
@@ -830,11 +795,12 @@ type ServerDeps struct {
 	CacheBus             *straitcache.Bus         // Optional: enables cross-replica cache update/invalidation publishing.
 	CacheRegistry        *straitcache.Registry    // Optional: registers API cache namespaces for cachebus fanout.
 	Encryptor            Encryptor                // Optional: enables event source signature encryption.
-	StripeWebhook        http.Handler             // Optional: Stripe billing webhook handler.
-	BillingEnforcer      BillingEnforcer          // Optional: enables billing limit checks on project create.
-	UsageService         UsageService             // Optional: enables usage endpoint.
+	ProjectLimit         ProjectCreateLimit       // Optional: limit seam consulted before a project is created.
+	CostService          CostService              // Optional: run cost history, exports, and project budgets.
+	AnomalyService       AnomalyService           // Optional: cost spike detection and thresholds.
+	MemberLimit          MemberAssignLimit        // Optional: limit seam consulted before a member role is assigned.
+	PriorityLimit        DispatchPriorityLimit    // Optional: limit seam consulted for non-zero dispatch priorities.
 	CHExporter           *clickhouse.Exporter     // Optional: enables ClickHouse analytics export from API handlers.
-	Edition              domain.Edition           // Edition controls feature gating (community vs cloud).
 	Version              string                   // Build version (injected via ldflags).
 	CDCWebhookReceiver   http.Handler             // Required in production startup; handles CDC webhook push delivery.
 	AuditAsyncBufferSize int                      // Optional: overrides the audit async channel capacity (default 16384, minimum 256).
@@ -922,11 +888,12 @@ func NewServer(deps ServerDeps) *Server {
 		rateLimiter:                ratelimit.NewRedisRateLimiter(deps.RedisClient, deps.RedisClient != nil),
 		authLimiter:                ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
 		encryptor:                  deps.Encryptor,
-		stripeWebhook:              deps.StripeWebhook,
-		billingEnforcer:            deps.BillingEnforcer,
-		usageService:               deps.UsageService,
+		projectLimit:               deps.ProjectLimit,
+		costService:                deps.CostService,
+		anomalyService:             deps.AnomalyService,
+		memberLimit:                deps.MemberLimit,
+		priorityLimit:              deps.PriorityLimit,
 		chExporter:                 deps.CHExporter,
-		edition:                    deps.Edition,
 		version:                    deps.Version,
 		startedAt:                  time.Now(),
 		cdcWebhookReceiver:         deps.CDCWebhookReceiver,
@@ -1192,7 +1159,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if isInternal {
-			resp["edition"] = string(s.edition)
 			resp["uptime_seconds"] = int(time.Since(s.startedAt).Seconds())
 			subsystems := make(map[string]string)
 			for _, c := range result.Components {

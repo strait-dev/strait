@@ -3,12 +3,10 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -387,13 +385,6 @@ type CreateRoleInput struct{ Body createRoleRequest }
 type CreateRoleOutput struct{ Body *domain.ProjectRole }
 
 func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (*CreateRoleOutput, error) {
-	if err := s.checkFeatureAllowed(ctx, projectIDFromContext(ctx), billing.FeatureRBAC, "Role management"); err != nil {
-		return nil, err
-	}
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "full", "Custom roles"); err != nil {
-		return nil, err
-	}
-
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
@@ -494,13 +485,6 @@ type UpdateRoleInput struct {
 type UpdateRoleOutput struct{ Body *domain.ProjectRole }
 
 func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (*UpdateRoleOutput, error) {
-	if err := s.checkFeatureAllowed(ctx, projectIDFromContext(ctx), billing.FeatureRBAC, "Role management"); err != nil {
-		return nil, err
-	}
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "full", "Custom roles"); err != nil {
-		return nil, err
-	}
-
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
@@ -557,13 +541,6 @@ type DeleteRoleInput struct {
 }
 
 func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (*struct{}, error) {
-	if err := s.checkFeatureAllowed(ctx, projectIDFromContext(ctx), billing.FeatureRBAC, "Role management"); err != nil {
-		return nil, err
-	}
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "full", "Custom roles"); err != nil {
-		return nil, err
-	}
-
 	role, err := s.store.GetProjectRole(ctx, input.RoleID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
@@ -609,10 +586,6 @@ type bulkAssignMemberResult struct {
 type AssignMemberInput struct{ Body assignMemberRequest }
 type AssignMemberOutput struct{ Body *domain.ProjectMemberRole }
 
-type orgLimitedMemberAssigner interface {
-	AssignMemberRoleWithOrgLimit(ctx context.Context, m *domain.ProjectMemberRole, orgID string, maxMembers int) error
-}
-
 func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInput) (*AssignMemberOutput, error) {
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
@@ -641,10 +614,10 @@ func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInpu
 		return nil, err
 	}
 	m := &domain.ProjectMemberRole{ProjectID: projectIDFromContext(ctx), UserID: req.UserID, RoleID: req.RoleID, GrantedBy: caller}
-	if err := s.assignMemberRoleWithBillingLimit(ctx, m); err != nil {
-		var le *billing.LimitError
-		if errors.As(err, &le) {
-			return nil, le
+	if err := s.assignMemberRoleWithLimit(ctx, m); err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
 		}
 		return nil, huma.Error500InternalServerError("failed to assign role")
 	}
@@ -695,10 +668,10 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 			continue
 		}
 		m := &domain.ProjectMemberRole{ProjectID: projectID, UserID: item.UserID, RoleID: item.RoleID, GrantedBy: actor}
-		if err := s.assignMemberRoleWithBillingLimit(ctx, m); err != nil {
-			var le *billing.LimitError
-			if errors.As(err, &le) {
-				results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: le.Message})
+		if err := s.assignMemberRoleWithLimit(ctx, m); err != nil {
+			var statusErr huma.StatusError
+			if errors.As(err, &statusErr) {
+				results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: statusErr.Error()})
 				continue
 			}
 			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "failed to assign role"})
@@ -711,48 +684,14 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 	return &BulkAssignMembersOutput{Body: map[string]any{"results": results, "total": len(results)}}, nil
 }
 
-func (s *Server) assignMemberRoleWithBillingLimit(ctx context.Context, m *domain.ProjectMemberRole) error {
-	if s.billingEnforcer == nil {
-		if s.edition.RequiresHTTPModeGating() {
-			return planGateUnavailable("member_limit_enforcer", errors.New("billing enforcer not configured"))
+// assignMemberRoleWithLimit consults the member limit seam, then assigns the
+// role. The check runs before the insert and is not atomic with it: a seam that
+// must hold its limit under concurrent assignments serializes on its own lock.
+func (s *Server) assignMemberRoleWithLimit(ctx context.Context, m *domain.ProjectMemberRole) error {
+	if s.memberLimit != nil {
+		if err := s.memberLimit.CheckMemberAssign(ctx, m.ProjectID); err != nil {
+			return limitSeamError("member_assign", err)
 		}
-		return s.store.AssignMemberRole(ctx, m)
-	}
-
-	orgID, err := s.billingEnforcer.GetActiveProjectOrgID(ctx, m.ProjectID)
-	if err != nil {
-		return planGateUnavailable("member_limit_org_lookup", err)
-	}
-	if orgID == "" {
-		return planGateUnavailable("member_limit_org_lookup", errors.New("project organization not found"))
-	}
-
-	limits, err := s.billingEnforcer.GetOrgPlanLimits(ctx, orgID)
-	if err != nil {
-		return planGateUnavailable("member_limit_plan_lookup", err)
-	}
-	if limits.MaxMembersPerOrg == -1 {
-		return s.store.AssignMemberRole(ctx, m)
-	}
-
-	if assigner, ok := s.store.(orgLimitedMemberAssigner); ok {
-		if err := assigner.AssignMemberRoleWithOrgLimit(ctx, m, orgID, limits.MaxMembersPerOrg); err != nil {
-			if errors.Is(err, store.ErrMemberLimitReached) {
-				return &billing.LimitError{
-					Code:       "member_limit_reached",
-					Message:    fmt.Sprintf("Your %s plan allows %d members per organization. Upgrade to add more.", limits.DisplayName, limits.MaxMembersPerOrg),
-					Limit:      int64(limits.MaxMembersPerOrg),
-					Plan:       string(limits.PlanTier),
-					UpgradeURL: "/upgrade",
-				}
-			}
-			return err
-		}
-		return nil
-	}
-
-	if err := s.billingEnforcer.CheckMemberLimit(ctx, orgID); err != nil {
-		return err
 	}
 	return s.store.AssignMemberRole(ctx, m)
 }
@@ -851,9 +790,6 @@ func (s *Server) handleCreateResourcePolicy(ctx context.Context, input *CreateRe
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}
-	if err := s.checkRBACLevel(ctx, req.ProjectID, "advanced", "Resource policies"); err != nil {
-		return nil, err
-	}
 	for _, action := range req.Actions {
 		if !domain.ValidScopes[action] {
 			return nil, huma.Error400BadRequest("invalid action: " + action)
@@ -880,9 +816,6 @@ type ListResourcePoliciesInput struct {
 type ListResourcePoliciesOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListResourcePolicies(ctx context.Context, input *ListResourcePoliciesInput) (*ListResourcePoliciesOutput, error) {
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "advanced", "Resource policies"); err != nil {
-		return nil, err
-	}
 	if input.ResourceType == "" || input.ResourceID == "" {
 		return nil, huma.Error400BadRequest("resource_type and resource_id are required")
 	}
@@ -902,9 +835,6 @@ type DeleteResourcePolicyInput struct {
 }
 
 func (s *Server) handleDeleteResourcePolicy(ctx context.Context, input *DeleteResourcePolicyInput) (*struct{}, error) {
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "advanced", "Resource policies"); err != nil {
-		return nil, err
-	}
 	projectID, userID, err := s.store.DeleteResourcePolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
 	if err != nil {
 		if errors.Is(err, store.ErrResourcePolicyNotFound) {
@@ -939,9 +869,6 @@ func (s *Server) handleCreateTagPolicy(ctx context.Context, input *CreateTagPoli
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}
-	if err := s.checkRBACLevel(ctx, req.ProjectID, "advanced", "Tag policies"); err != nil {
-		return nil, err
-	}
 	if err := validateTags(map[string]string{req.TagKey: req.TagValue}); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
@@ -975,9 +902,6 @@ func (s *Server) handleListTagPolicies(ctx context.Context, input *ListTagPolici
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := s.checkRBACLevel(ctx, projectID, "advanced", "Tag policies"); err != nil {
-		return nil, err
-	}
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
@@ -994,9 +918,6 @@ type DeleteTagPolicyInput struct {
 }
 
 func (s *Server) handleDeleteTagPolicy(ctx context.Context, input *DeleteTagPolicyInput) (*struct{}, error) {
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "advanced", "Tag policies"); err != nil {
-		return nil, err
-	}
 	projectID, userID, err := s.store.DeleteTagPolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
 	if err != nil {
 		if errors.Is(err, store.ErrTagPolicyNotFound) {
@@ -1029,10 +950,6 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
 	if err := requireProjectWideAuditAccess(ctx); err != nil {
-		return nil, err
-	}
-
-	if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureAuditLogs, "Audit logs"); err != nil {
 		return nil, err
 	}
 
@@ -1115,10 +1032,6 @@ func (s *Server) handleVerifyAuditChain(ctx context.Context, input *VerifyAuditC
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
 	if err := requireProjectWideAuditAccess(ctx); err != nil {
-		return nil, err
-	}
-
-	if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureAuditLogs, "Audit logs"); err != nil {
 		return nil, err
 	}
 

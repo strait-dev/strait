@@ -81,12 +81,6 @@ func TestCacheInvalidationHandler_PublishesTargetedInvalidations(t *testing.T) {
 			key:       "proj-1",
 		},
 		{
-			table:     "organization_subscriptions",
-			record:    `{"org_id":"org-1","cache_version":12}`,
-			namespace: cacheNamespaceBillingOrg,
-			key:       "org-1",
-		},
-		{
 			table:     "jobs",
 			record:    `{"id":"job-1","cache_version":13}`,
 			namespace: cacheNamespaceWorkerJob,

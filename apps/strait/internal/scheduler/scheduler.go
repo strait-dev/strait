@@ -9,7 +9,6 @@ import (
 
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/queue"
@@ -37,21 +36,9 @@ type Scheduler struct {
 	debouncePoller           *DebouncePoller
 	batchFlusher             *BatchFlusher
 	statsAggregator          *StatsAggregator
-	budgetMonitor            *BudgetMonitor
 	anomalyMonitor           *AnomalyMonitor
-	usageFlusher             *UsageFlusher
-	concurrentReconciler     *ConcurrentReconciler
-	downgradeApplier         *DowngradeApplier
 	memoryCleanup            *MemoryCleanup
-	gracePeriodEnforcer      *GracePeriodEnforcer
-	quotaResumeEnforcer      *QuotaResumeEnforcer
-	staleSubscriptionChecker *StaleSubscriptionChecker
-	webhookMessageCleanup    *WebhookMessageCleanup
-	contractExpiryChecker    *ContractExpiryChecker
-	usageReportEmailer       *UsageReportEmailer
 	priorityPromoter         *PriorityPromoter
-	dunner                   DunnerRunner
-	slaCalculator            SLACalculatorRunner
 	counterReconciler        *CounterReconciler
 	readyRunReconciler       *ReadyRunReconciler
 	partitionEnsurer         *PartitionEnsurer
@@ -94,7 +81,6 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queu
 		debouncePoller:  NewDebouncePoller(s, q, cfg.DebouncePollerInterval),
 		batchFlusher:    NewBatchFlusher(s, q, cfg.BatchFlushInterval),
 		statsAggregator: NewStatsAggregator(s),
-		budgetMonitor:   NewBudgetMonitor(s, nil, 5*time.Minute),
 		memoryCleanup:   NewMemoryCleanup(s, 5*time.Minute),
 		tracker: componentTracker{sentry: sentrySchedulerMetadata{
 			mode:                 cfg.Mode,
@@ -164,34 +150,6 @@ func WithChExporter(e *clickhouse.Exporter) SchedulerOption {
 func WithRotationSecretDecryptor(d SecretDecryptor) SchedulerOption {
 	return func(s *Scheduler) {
 		s.reaper.WithRotationSecretDecryptor(d)
-	}
-}
-
-// WithBudgetWebhookEnqueuer sets the webhook enqueuer for the budget monitor.
-func WithBudgetWebhookEnqueuer(enqueuer BudgetMonitorWebhookEnqueuer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.budgetMonitor.enqueuer = enqueuer
-	}
-}
-
-// WithBudgetMonitoringStores wires the concrete billing stores into the
-// always-running budget monitor. Without this option the monitor loop runs but
-// has no spending/run-limit producers to evaluate.
-func WithBudgetMonitoringStores(spending SpendingLimitStore, runLimits RunLimitStore, enforcer *billing.Enforcer) SchedulerOption {
-	return func(s *Scheduler) {
-		if spending != nil {
-			s.budgetMonitor.WithSpendingLimitStore(spending)
-		}
-		if runLimits != nil && enforcer != nil {
-			s.budgetMonitor.WithRunLimitNotifications(runLimits, enforcer)
-		}
-	}
-}
-
-// WithConcurrentReconciler enables periodic reconciliation of concurrent run counters.
-func WithConcurrentReconciler(reconciler *ConcurrentReconciler) SchedulerOption {
-	return func(s *Scheduler) {
-		s.concurrentReconciler = reconciler
 	}
 }
 
@@ -289,55 +247,10 @@ func WithBackpressureSampler(s *BackpressureSampler) SchedulerOption {
 	}
 }
 
-// WithDowngradeApplier enables periodic application of pending plan downgrades.
-func WithDowngradeApplier(applier *DowngradeApplier) SchedulerOption {
-	return func(s *Scheduler) {
-		s.downgradeApplier = applier
-	}
-}
-
 // WithAnomalyMonitor sets an anomaly monitor for periodic cost anomaly detection.
 func WithAnomalyMonitor(monitor *AnomalyMonitor) SchedulerOption {
 	return func(s *Scheduler) {
 		s.anomalyMonitor = monitor
-	}
-}
-
-// DunnerRunner is the narrow interface the scheduler needs from a Dunner
-// (defined in internal/billing). Kept here so the scheduler does not have to
-// import the billing package just for a concrete type.
-type DunnerRunner interface {
-	Run(ctx context.Context)
-}
-
-// WithDunner registers a dunning-state-machine driver. The dunner is woken
-// on its own internal cadence; the scheduler only owns its lifecycle.
-func WithDunner(d DunnerRunner) SchedulerOption {
-	return func(s *Scheduler) {
-		s.dunner = d
-	}
-}
-
-// SLACalculatorRunner is the narrow interface the scheduler needs from the
-// SLA credit calculator (defined in internal/billing). Kept here so the
-// scheduler does not have to import the billing package.
-type SLACalculatorRunner interface {
-	Run(ctx context.Context)
-}
-
-// WithSLACalculator registers the SLA-credit calculator. Each tick reads
-// the previous month's per-org uptime, issues credit notes for breached
-// SLAs, and dispatches sla.credit_issued. Lifecycle owned by the scheduler.
-func WithSLACalculator(c SLACalculatorRunner) SchedulerOption {
-	return func(s *Scheduler) {
-		s.slaCalculator = c
-	}
-}
-
-// WithUsageFlusher sets a usage flusher for periodic usage record materialization.
-func WithUsageFlusher(flusher *UsageFlusher) SchedulerOption {
-	return func(s *Scheduler) {
-		s.usageFlusher = flusher
 	}
 }
 
@@ -348,53 +261,10 @@ func WithSLOEvaluator(evaluator *SLOEvaluator) SchedulerOption {
 	}
 }
 
-// WithGracePeriodEnforcer enables periodic enforcement of expired payment grace periods.
-func WithGracePeriodEnforcer(enforcer *GracePeriodEnforcer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.gracePeriodEnforcer = enforcer
-	}
-}
-
-// WithQuotaResumeEnforcer enables periodic resumption of jobs paused due to quota
-// exhaustion at the billing-period boundary.
-func WithQuotaResumeEnforcer(enforcer *QuotaResumeEnforcer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.quotaResumeEnforcer = enforcer
-	}
-}
-
-// WithStaleSubscriptionChecker enables periodic detection of stale subscriptions.
-func WithStaleSubscriptionChecker(checker *StaleSubscriptionChecker) SchedulerOption {
-	return func(s *Scheduler) {
-		s.staleSubscriptionChecker = checker
-	}
-}
-
-// WithWebhookMessageCleanup enables periodic cleanup of old processed webhook messages.
-func WithWebhookMessageCleanup(cleanup *WebhookMessageCleanup) SchedulerOption {
-	return func(s *Scheduler) {
-		s.webhookMessageCleanup = cleanup
-	}
-}
-
 // WithOrgRetentionResolver enables per-org plan-based data retention in the reaper.
 func WithOrgRetentionResolver(resolver OrgRetentionResolver) SchedulerOption {
 	return func(s *Scheduler) {
 		s.reaper = s.reaper.WithOrgRetention(resolver)
-	}
-}
-
-// WithContractExpiryChecker enables periodic enterprise contract expiry reminders.
-func WithContractExpiryChecker(checker *ContractExpiryChecker) SchedulerOption {
-	return func(s *Scheduler) {
-		s.contractExpiryChecker = checker
-	}
-}
-
-// WithUsageReportEmailer enables monthly usage report emails for opted-in paid orgs.
-func WithUsageReportEmailer(emailer *UsageReportEmailer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.usageReportEmailer = emailer
 	}
 }
 

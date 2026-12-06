@@ -306,7 +306,7 @@ func TestClaimPendingNotificationDeliveries(t *testing.T) {
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
 
-	d := makeDelivery(ch.ID, projectID, domain.NotificationEventSpendingLimitWarning, json.RawMessage(`{}`))
+	d := makeDelivery(ch.ID, projectID, domain.NotificationEventCostAnomaly, json.RawMessage(`{}`))
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
@@ -337,7 +337,7 @@ func TestConcurrentClaims_NoDoubleClaim(t *testing.T) {
 		ch))
 
 	// Create a single delivery.
-	d := makeDelivery(ch.ID, projectID, domain.NotificationEventSpendingLimitReached, json.RawMessage(`{}`))
+	d := makeDelivery(ch.ID, projectID, domain.NotificationEventBudgetThreshold, json.RawMessage(`{}`))
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
@@ -449,7 +449,7 @@ func TestDeliveryStatusLifecycle_PendingToDelivered(t *testing.T) {
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
 
-	d := makeDelivery(ch.ID, projectID, domain.NotificationEventSpendingLimitWarning, json.RawMessage(`{}`))
+	d := makeDelivery(ch.ID, projectID, domain.NotificationEventCostAnomaly, json.RawMessage(`{}`))
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
@@ -640,7 +640,7 @@ func TestWorkerProcessesDeliveryFromRealDB(t *testing.T) {
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
 
-	d := makeDelivery(ch.ID, projectID, domain.NotificationEventSpendingLimitWarning, json.RawMessage(`{"org_id":"org-1"}`))
+	d := makeDelivery(ch.ID, projectID, domain.NotificationEventCostAnomaly, json.RawMessage(`{"org_id":"org-1"}`))
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
@@ -675,7 +675,7 @@ func TestWorkerSkipsQueuedDeliveryAfterChannelDisabled(t *testing.T) {
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
 
-	d := makeDelivery(ch.ID, projectID, domain.NotificationEventSpendingLimitWarning, json.RawMessage(`{"org_id":"org-disabled"}`))
+	d := makeDelivery(ch.ID, projectID, domain.NotificationEventCostAnomaly, json.RawMessage(`{"org_id":"org-disabled"}`))
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
@@ -720,8 +720,8 @@ func TestWorkerDispatchesFastDeliveryWhileSlowEndpointBlocks(t *testing.T) {
 
 	}
 
-	dSlow := makeDelivery(chSlow.ID, chSlow.ProjectID, domain.NotificationEventSpendingLimitWarning, json.RawMessage(`{"org_id":"slow"}`))
-	dFast := makeDelivery(chFast.ID, chFast.ProjectID, domain.NotificationEventSpendingLimitWarning, json.RawMessage(`{"org_id":"fast"}`))
+	dSlow := makeDelivery(chSlow.ID, chSlow.ProjectID, domain.NotificationEventCostAnomaly, json.RawMessage(`{"org_id":"slow"}`))
+	dFast := makeDelivery(chFast.ID, chFast.ProjectID, domain.NotificationEventCostAnomaly, json.RawMessage(`{"org_id":"fast"}`))
 	for _, d := range []*domain.NotificationDelivery{dSlow, dFast} {
 		require.NoError(t, st.CreateNotificationDelivery(ctx,
 			d))

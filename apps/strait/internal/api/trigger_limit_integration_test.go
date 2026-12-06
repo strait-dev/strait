@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -28,7 +27,6 @@ import (
 
 var (
 	triggerLimitTestDB     *testutil.TestDB
-	triggerLimitTestRedis  *testutil.TestRedis
 	triggerLimitTestDBOnce sync.Once
 )
 
@@ -37,11 +35,6 @@ func getTriggerLimitTestDB(t *testing.T) *testutil.TestDB {
 	triggerLimitTestDBOnce.Do(func() {
 		var err error
 		triggerLimitTestDB, err = testutil.SetupSharedTestDB(context.Background(), "../../migrations", "api-trigger-limit")
-		require.NoError(
-			t,
-			err)
-
-		triggerLimitTestRedis, err = testutil.SetupSharedTestRedis(context.Background(), "api-trigger-limit")
 		require.NoError(
 			t,
 			err)
@@ -55,23 +48,6 @@ func getTriggerLimitTestDB(t *testing.T) *testutil.TestDB {
 			nil)
 
 	return triggerLimitTestDB
-}
-
-func newTriggerLimitBillingEnforcer(t *testing.T, ctx context.Context, db *testutil.TestDB) *billing.Enforcer {
-	t.Helper()
-	require.False(t,
-
-		triggerLimitTestRedis ==
-			nil ||
-			triggerLimitTestRedis.
-				Client ==
-				nil)
-	require.NoError(
-		t,
-		triggerLimitTestRedis.
-			FlushAll(ctx))
-
-	return billing.NewEnforcer(billing.NewPgStore(db.Pool), triggerLimitTestRedis.Client, nil)
 }
 
 func newTriggerLimitPgQueQueue(t *testing.T, db *testutil.TestDB) *queue.PgQueQueue {
@@ -100,10 +76,8 @@ func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
 			MaxBulkTriggerItems: 500,
 			JWTSigningKey:       testJWTSigningKey,
 		},
-		Store:           st,
-		Queue:           q,
-		BillingEnforcer: newTriggerLimitBillingEnforcer(t, ctx, db),
-		Edition:         domain.EditionCloud,
+		Store: st,
+		Queue: q,
 	})
 	t.Cleanup(srv.Close)
 
@@ -185,9 +159,8 @@ func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit(t *testing.T) {
 			MaxBulkTriggerItems: 500,
 			JWTSigningKey:       testJWTSigningKey,
 		},
-		Store:   st,
-		Queue:   q,
-		Edition: domain.EditionCloud,
+		Store: st,
+		Queue: q,
 	})
 	t.Cleanup(srv.Close)
 
@@ -256,8 +229,7 @@ func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs(t *testi
 	q := newTriggerLimitPgQueQueue(t, db)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
-		Store:  st, Queue: q, Edition: domain.EditionCloud,
-	})
+		Store:  st, Queue: q})
 	t.Cleanup(srv.Close)
 
 	projectID := "project-" + uuid.Must(uuid.NewV7()).String()
@@ -327,8 +299,7 @@ func TestIntegration_BulkTriggerLimitGuard_RejectsBatchBeyondQueuedQuota(t *test
 	q := newTriggerLimitPgQueQueue(t, db)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
-		Store:  st, Queue: q, BillingEnforcer: newTriggerLimitBillingEnforcer(t, ctx, db), Edition: domain.EditionCloud,
-	})
+		Store:  st, Queue: q})
 	t.Cleanup(srv.Close)
 
 	projectID := "project-" + uuid.Must(uuid.NewV7()).String()

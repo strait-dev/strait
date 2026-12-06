@@ -15,11 +15,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
@@ -173,19 +171,30 @@ func seedGRPCAPIKeyWithExpiry(t *testing.T, ctx context.Context, q *store.Querie
 
 }
 
-func newLifecycleBillingEnforcer(t *testing.T, env *testutil.TestEnv) *billing.Enforcer {
-	t.Helper()
-	require.False(t,
-		env ==
-			nil ||
-			env.Redis ==
-				nil ||
-			env.
-				Redis.Client ==
-				nil,
-	)
+// lifecycleConnectionLimit is an in-memory ConnectionLimit that tracks active
+// reservations, so lifecycle tests exercise reserve, renew, and release.
+type lifecycleConnectionLimit struct {
+	mu     sync.Mutex
+	active map[string]struct{}
+}
 
-	return billing.NewEnforcer(billing.NewPgStore(env.DB.Pool), env.Redis.Client, nil)
+func newLifecycleConnectionLimit() *lifecycleConnectionLimit {
+	return &lifecycleConnectionLimit{active: make(map[string]struct{})}
+}
+
+func (l *lifecycleConnectionLimit) ReserveConnection(_ context.Context, _, reservationID string, _ time.Duration) (func(), error) {
+	l.mu.Lock()
+	l.active[reservationID] = struct{}{}
+	l.mu.Unlock()
+	return func() {
+		l.mu.Lock()
+		delete(l.active, reservationID)
+		l.mu.Unlock()
+	}, nil
+}
+
+func (l *lifecycleConnectionLimit) RenewConnection(context.Context, string, string, time.Duration) error {
+	return nil
 }
 
 func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker(t *testing.T) {
@@ -208,7 +217,7 @@ func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker(t *testing.T) {
 		pub:             failingSubscribePublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	err := svc.StreamTasks(stream)
@@ -263,7 +272,7 @@ func TestIntegration_StreamTasks_APIKeyRevokeReturnsWithoutClientRecv(t *testing
 		pub:             &noopPublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -329,7 +338,7 @@ func TestIntegration_StreamTasks_RevokeBeforeRegistrationRejectsWorker(t *testin
 		pub:             pub,
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -432,7 +441,7 @@ func TestIntegration_StreamTasks_APIKeyExpiryClosesRegisteredStream(t *testing.T
 		pub:             &noopPublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -515,7 +524,7 @@ func TestIntegration_StreamTasks_APIKeyRotationGraceSignalClosesRegisteredStream
 		pub:             pub,
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -590,7 +599,7 @@ func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker(t *
 		pub:             &noopPublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -651,7 +660,7 @@ func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration(t *te
 		pub:             &noopPublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -726,7 +735,7 @@ func TestIntegration_StreamTasks_PreRegistrationStreamsCountTowardAPIKeyQuota(t 
 		pub:             &noopPublisher{},
 		registry:        registry,
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	firstCtx, firstCancel := context.WithCancel(ctx)

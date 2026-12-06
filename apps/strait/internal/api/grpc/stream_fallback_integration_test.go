@@ -381,7 +381,7 @@ func TestIntegration_HandleAck_MarksOpenWorkerTaskAccepted(t *testing.T) {
 
 		svc.handleWorkerMessage(ctx, workerID,
 			projectID,
-			"", "", msg,
+			"", msg,
 		))
 
 	task, err := q.GetWorkerTask(ctx, taskID)
