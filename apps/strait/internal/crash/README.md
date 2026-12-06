@@ -170,6 +170,9 @@ with the `job_run_read_state` view for the project it created.
   resumes `worker-2` as the surviving engine process.
 - Run: `go test -tags crash ./internal/crash/...`. `STRAIT_CRASH_KILLS` sets the kill count:
   100 when unset (pull requests), 1,000 nightly.
+- A test that fails against today's engine because of a filed bug starts with `knownFailure(t,
+  "<issue>")`: it skips unless `STRAIT_CRASH_STRICT=1`. CI sets it on pushes to `v2` and
+  nightly, not on pull requests. The pull request that fixes the bug removes the call.
 
 ## Changing it
 

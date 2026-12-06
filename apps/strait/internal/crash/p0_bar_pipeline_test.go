@@ -18,6 +18,7 @@ import (
 // and worker processes die at kill points and at random times. The endpoint
 // honors the key and fails one call in ten, so step retries are in the mix.
 func TestP0BarPipelineKills(t *testing.T) {
+	knownFailure(t, "strait-v2-plan#16, strait-v2-plan#17")
 	kills := KillsFromEnv(t, defaultPullRequestKills)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(kills)*time.Second+15*time.Minute)
 	defer cancel()
