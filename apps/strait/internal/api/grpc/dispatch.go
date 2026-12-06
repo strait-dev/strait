@@ -76,6 +76,11 @@ type resultChannelEntry struct {
 
 var ErrResultChannelAlreadyRegistered = errors.New("result channel already registered")
 
+// ErrWorkerTaskRequeued is returned by WorkerDispatch when the worker's stream
+// ended and the disconnect cleanup already requeued the run. The run needs no
+// further transition from the caller.
+var ErrWorkerTaskRequeued = errors.New("worker disconnected and its task was requeued")
+
 // NewResultChannelRegistry creates an empty registry.
 func NewResultChannelRegistry() *ResultChannelRegistry {
 	return &ResultChannelRegistry{
@@ -131,6 +136,49 @@ func (r *ResultChannelRegistry) Deregister(runID string) {
 	r.mu.Lock()
 	delete(r.channels, runID)
 	r.mu.Unlock()
+}
+
+// DeregisterAssignment removes the channel for runID only when it still belongs
+// to the given assignment. A dispatcher whose wait was aborted by a disconnect
+// must not remove the channel of the dispatch that replaced it.
+func (r *ResultChannelRegistry) DeregisterAssignment(runID, assignmentID string) {
+	lock := r.lockForRun(runID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if entry, ok := r.channels[runID]; ok && entry.assignmentID == assignmentID {
+		delete(r.channels, runID)
+	}
+}
+
+// AbortWorker closes and removes the result channel of every run waiting on
+// the given worker, so each waiting dispatcher returns at once and the run can
+// be dispatched again. A result already buffered in a channel is still
+// delivered before the close is seen. It returns the aborted run IDs.
+func (r *ResultChannelRegistry) AbortWorker(projectID, workerID string) []string {
+	r.mu.Lock()
+	var runIDs []string
+	for runID, entry := range r.channels {
+		if entry.workerID == workerID && entry.projectID == projectID {
+			runIDs = append(runIDs, runID)
+		}
+	}
+	r.mu.Unlock()
+
+	for _, runID := range runIDs {
+		lock := r.lockForRun(runID)
+		lock.Lock()
+		r.mu.Lock()
+		if entry, ok := r.channels[runID]; ok && entry.workerID == workerID && entry.projectID == projectID {
+			delete(r.channels, runID)
+			close(entry.ch)
+		}
+		r.mu.Unlock()
+		lock.Unlock()
+	}
+	return runIDs
 }
 
 // Send delivers a TaskResult to the channel for the given run ID, ONLY if the
@@ -313,7 +361,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		trace.Result = "result_channel_duplicate"
 		return nil, ErrResultChannelAlreadyRegistered
 	}
-	defer d.resultChannels.Deregister(run.ID)
+	defer d.resultChannels.DeregisterAssignment(run.ID, task.ID)
 
 	// Build and send the TaskAssignment.
 	assignment, err := d.buildAssignment(run, job, task.ID)
@@ -342,8 +390,14 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	// Wait for the TaskResult or context cancellation.
 	select {
 	case result, open := <-resultCh:
+		if !open {
+			// The worker's stream ended and the disconnect cleanup requeued the
+			// run. The slot belonged to that stream, so it is not credited.
+			trace.Result = "worker_disconnected"
+			return nil, ErrWorkerTaskRequeued
+		}
 		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
-		if !open || result == nil {
+		if result == nil {
 			trace.Result = "result_channel_closed"
 			return nil, fmt.Errorf("worker dispatch: result channel closed for run %s", run.ID)
 		}

@@ -51,6 +51,8 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 
 		Status: domain.WorkerTaskStatusAssigned}))
 
+	attemptBefore := run.Attempt
+
 	count, err := q.RequeueOpenWorkerTasks(ctx, workerID, projectID, "worker disconnected before reporting result")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
@@ -61,6 +63,9 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 		StatusQueued,
 		gotRun.
 			Status)
+	// DUR-047: the attempt that the disconnected worker lost counts, so the
+	// requeued dispatch is a new attempt.
+	require.Equal(t, attemptBefore+1, gotRun.Attempt)
 	require.Equal(t, "worker disconnected before reporting result",
 
 		gotRun.Error)

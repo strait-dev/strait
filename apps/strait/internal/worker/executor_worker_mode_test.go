@@ -803,3 +803,23 @@ func assertQueuedResetFields(t *testing.T, fields map[string]any) {
 		require.Nil(t, value)
 	}
 }
+
+func TestExecuteWorkerMode_DisconnectRequeueLeavesRunAlone(t *testing.T) {
+	t.Parallel()
+	dispatcher := &fakeWorkerDispatcher{err: workergrpc.ErrWorkerTaskRequeued}
+	ms := &mockExecutorStore{
+		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
+			return workerModeJob(3), nil
+		},
+	}
+	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+
+	exec.executeWorkerMode(context.Background(), testRun(1), workerModeJob(3))
+
+	t.Run("DUR-045 a run the disconnect cleanup requeued gets no second transition or lost attempt", func(t *testing.T) {
+		updates := ms.statusUpdates()
+		require.Len(t, updates, 1, "only the move to executing; the cleanup owns the requeue")
+		require.Equal(t, domain.StatusExecuting, updates[0].to)
+		require.Empty(t, ms.scheduleRetries())
+	})
+}
