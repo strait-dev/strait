@@ -45,7 +45,9 @@ Also confirm the dashboard's `STRAIT_API_URL` points at a URL the dashboard can 
 
 ## Migrations failed
 
-Migrations run automatically on startup. A failed migration leaves the schema marked dirty, and the next boot refuses to proceed rather than run against an inconsistent schema. The internal `/health/ready` view reports the `migrations` check as down.
+Migrations run automatically on startup when `MIGRATION_MODE` is `auto`. A migration file that fails is rolled back as a whole and the recorded version stays at the last good migration, so the next boot retries it once you fix the cause. A file that cannot run in one transaction, such as a `CREATE INDEX CONCURRENTLY`, can fail partway: that leaves the schema marked dirty, and the next boot refuses to proceed rather than run against an inconsistent schema until you resolve it by hand. The internal `/health/ready` view reports the `migrations` check as down.
+
+If the log says the database schema is behind this binary and names a missing migration, the binary needs a migration that has not been applied. Set `MIGRATION_MODE=auto` or apply the migrations with `strait migrate up`. A database that is ahead of the binary is fine: old instances keep serving while a rolling deploy finishes.
 
 Find the failing migration in the logs:
 
@@ -57,7 +59,7 @@ Resolve the underlying SQL error, then restart. Do not edit historical migration
 
 ## Live updates and SSE stopped working
 
-Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on Redis and Sequin. If `/health/ready` shows `redis` or `sequin_cdc` as `down`, readiness fails because Strait requires both services at runtime.
+Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on Redis and Sequin. If `/health/ready` shows `redis` as `down`, readiness fails. If it shows `sequin_cdc` as `down`, readiness reports `degraded` and Strait keeps serving runs, but dashboard updates driven by change data capture pause until Sequin connects again.
 
 - Verify `REDIS_URL` and that Redis is reachable.
 - Verify `SEQUIN_BASE_URL`, `SEQUIN_CONSUMER_NAME`, `SEQUIN_API_TOKEN`, and that the configured Sequin sink is active and connected to PostgreSQL with logical replication enabled. See [Real-time updates](/concepts/real-time).

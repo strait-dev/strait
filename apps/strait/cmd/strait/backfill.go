@@ -52,7 +52,7 @@ func runBackfillHistory(ctx context.Context, batchSize int, dryRun bool) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	poolCfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	poolCfg, err := store.NewPoolConfig(cfg)
 	if err != nil {
 		return fmt.Errorf("parse database url: %w", err)
 	}
