@@ -99,7 +99,7 @@ func secSecretsStoredFields(t *testing.T) []string {
 	}
 	// Environment variable values are secrets whatever the variable is named.
 	found["Environment.Variables"] = true
-	var out []string
+	out := make([]string, 0, len(found))
 	for name := range found {
 		out = append(out, name)
 	}
@@ -115,9 +115,7 @@ func secSecretsLeaks(text string, fields []string) []string {
 			leaks = append(leaks, secSweepCanary+"-"+name)
 		}
 	}
-	for _, m := range regexp.MustCompile(regexp.QuoteMeta(secSweepRequestSecret)+`[-\w]*`).FindAllString(text, -1) {
-		leaks = append(leaks, m)
-	}
+	leaks = append(leaks, regexp.MustCompile(regexp.QuoteMeta(secSweepRequestSecret)+`[-\w]*`).FindAllString(text, -1)...)
 	return leaks
 }
 
@@ -268,10 +266,7 @@ func TestSecuritySecretsSweep(t *testing.T) {
 					continue
 				}
 				writes++
-				var leaked []string
-				for _, m := range regexp.MustCompile(regexp.QuoteMeta(secSweepRequestSecret)+`[-\w]*`).FindAllString(w.Dump, -1) {
-					leaked = append(leaked, m)
-				}
+				leaked := regexp.MustCompile(regexp.QuoteMeta(secSweepRequestSecret)+`[-\w]*`).FindAllString(w.Dump, -1)
 				assert.Empty(t, leaked, "%s: %s stored a submitted secret in plaintext", o.name, w.Method)
 			}
 		}
@@ -287,6 +282,7 @@ func TestSecurityErrorBodies(t *testing.T) {
 	internals := []string{canary, "goroutine ", "runtime/debug", ".go:", "pgx", "panic"}
 
 	run := func(t *testing.T, setup func(st *secSweepStore)) (checked, failures int) {
+		t.Helper()
 		srv, st := newSecSweepServer(t)
 		setup(st)
 		bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
@@ -351,7 +347,7 @@ func secFillDeep(v reflect.Value, depth int) {
 	if depth > 6 {
 		return
 	}
-	switch v.Kind() {
+	switch v.Kind() { //nolint:exhaustive // only these kinds can hold text; the others carry none
 	case reflect.Pointer:
 		if v.IsNil() {
 			v.Set(reflect.New(v.Type().Elem()))

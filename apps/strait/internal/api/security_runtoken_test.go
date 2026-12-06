@@ -67,6 +67,7 @@ func secRunTokenPath(route string) string {
 
 func TestSecurityRunToken(t *testing.T) {
 	newServer := func(t *testing.T, status domain.RunStatus, attempt int) (*Server, *secSweepStore) {
+		t.Helper()
 		srv, st := newSecSweepServer(t)
 		st.SetRunTokenStateFunc(func(context.Context, string) (domain.RunStatus, int, string, error) {
 			return status, attempt, secSweepOwner, nil

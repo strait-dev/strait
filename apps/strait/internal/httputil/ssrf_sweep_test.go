@@ -107,7 +107,7 @@ func TestSecuritySweepEncodedHosts(t *testing.T) {
 	}
 	for _, h := range hosts {
 		t.Run("SEC-022 "+h.name+" is refused", func(t *testing.T) {
-			assert.Error(t, ValidateExternalURL("http://"+h.host+"/"), "create time")
+			require.Error(t, ValidateExternalURL("http://"+h.host+"/"), "create time")
 			_, err := SafeDialContext(false)(context.Background(), "tcp", net.JoinHostPort(strings.Trim(h.host, "[]"), "80"))
 			assert.Error(t, err, "call time")
 		})
@@ -150,7 +150,7 @@ func TestSecuritySweepDNSRebinding(t *testing.T) {
 
 	t.Run("SEC-020 one public answer does not hide a private one", func(t *testing.T) {
 		withSweepDNS(t, map[string][]string{"mixed.example": {"93.184.216.34", "169.254.169.254"}})
-		assert.Error(t, ValidateExternalURL("https://mixed.example/"))
+		require.Error(t, ValidateExternalURL("https://mixed.example/"))
 		_, err := SafeDialContext(false)(context.Background(), "tcp", "mixed.example:443")
 		assert.Error(t, err)
 	})

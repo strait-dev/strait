@@ -168,7 +168,7 @@ func TestSecurityConstantTimeCompare(t *testing.T) {
 				fset := token.NewFileSet()
 				file, perr := parser.ParseFile(fset, path, nil, 0)
 				if perr != nil {
-					return nil
+					return nil //nolint:nilerr // a file that does not parse is skipped, not a test failure
 				}
 				scanned++
 				ast.Inspect(file, func(n ast.Node) bool {
@@ -225,7 +225,7 @@ func TestSecurityConstantTimeCompare(t *testing.T) {
 		for pos := range len(good) {
 			bad := []byte(good)
 			bad[pos] ^= 0x01
-			assert.Error(t, ValidateSignature("hmac-sha256", secret, body, "sha256="+string(bad)), "a difference at %d is caught", pos)
+			require.Error(t, ValidateSignature("hmac-sha256", secret, body, "sha256="+string(bad)), "a difference at %d is caught", pos)
 		}
 		assert.NoError(t, ValidateSignature("hmac-sha256", secret, body, "sha256="+good))
 	})

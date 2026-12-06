@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -45,11 +46,10 @@ type secSigHarness struct {
 	srv *Server
 	st  *secSweepStore
 
-	mu          sync.Mutex
-	claimed     map[string]bool
-	claimCalls  int
-	subsListed  int
-	mutationIdx int
+	mu         sync.Mutex
+	claimed    map[string]bool
+	claimCalls int
+	subsListed int
 }
 
 func newSecSigHarness(t *testing.T, src *domain.EventSource, withEncryptor bool) *secSigHarness {
@@ -183,7 +183,7 @@ func TestSecurityInboundSignatures(t *testing.T) {
 					}
 					tampered := []byte(secSigPayload)
 					tampered[i] ^= 0x01
-					if string(tampered) == secSigPayload || strings.ContainsRune(string(tampered), '\\') {
+					if string(tampered) == secSigPayload || bytes.ContainsRune(tampered, '\\') {
 						continue
 					}
 					h := newSecSigHarness(t, src, true)
@@ -276,6 +276,7 @@ func TestSecurityInboundSignatures(t *testing.T) {
 // settings are broken refuses events rather than accepting them unverified.
 func TestSecuritySignatureFailsClosed(t *testing.T) {
 	good := func(t *testing.T) *domain.EventSource {
+		t.Helper()
 		return secSigSource(t, "hmac-sha256", "X-Sig", []byte(secSigSecret))
 	}
 	signed := "sha256=" + secSigHMAC(secSigSecret, secSigPayload)
@@ -285,32 +286,38 @@ func TestSecuritySignatureFailsClosed(t *testing.T) {
 		withEncryptor bool
 	}{
 		"algorithm without a header": {func(t *testing.T) *domain.EventSource {
+			t.Helper()
 			s := good(t)
 			s.SignatureHeader = ""
 			return s
 		}, true},
 		"algorithm without a secret": {func(t *testing.T) *domain.EventSource {
+			t.Helper()
 			s := good(t)
 			s.SignatureSecretEnc = nil
 			return s
 		}, true},
 		"secret that does not decrypt": {func(t *testing.T) *domain.EventSource {
+			t.Helper()
 			s := good(t)
 			s.SignatureSecretEnc = []byte("not-ciphertext")
 			return s
 		}, true},
 		"no encryptor on the server": {good, false},
 		"unsupported algorithm": {func(t *testing.T) *domain.EventSource {
+			t.Helper()
 			s := good(t)
 			s.SignatureAlgorithm = "md5"
 			return s
 		}, true},
 		"header without an algorithm": {func(t *testing.T) *domain.EventSource {
+			t.Helper()
 			s := good(t)
 			s.SignatureAlgorithm = ""
 			return s
 		}, true},
 		"secret without an algorithm": {func(t *testing.T) *domain.EventSource {
+			t.Helper()
 			s := good(t)
 			s.SignatureAlgorithm = ""
 			s.SignatureHeader = ""

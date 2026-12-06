@@ -44,7 +44,7 @@ func secTestFuncs(t *testing.T) map[string]string {
 		}
 		file, perr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 		if perr != nil {
-			return nil
+			return nil //nolint:nilerr // a file that does not parse is skipped, not a test failure
 		}
 		for _, decl := range file.Decls {
 			if fn, ok := decl.(*ast.FuncDecl); ok && strings.HasPrefix(fn.Name.Name, "Test") {
