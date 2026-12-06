@@ -132,6 +132,26 @@ _In code today_: `api` (REST API and the gRPC worker plane), `worker` (executor,
 loops, notification and log drain workers), and `all` (both). See
 [architecture/overview.md](architecture/overview.md#modes).
 
+**Gateway**:
+The Strait process whose gRPC server holds connected workers' streams and sends them runs.
+_Avoid_: Worker (that is the customer's process), broker
+_In code today_: an `all` process with `GRPC_ENABLED=true`. The registry of streams is in
+process memory, so only the executor in the same process dispatches worker-mode runs to them
+(`internal/api/grpc`).
+
+**Ready event**:
+The PgQue event that makes a queued run claimable. A run that is queued without one waits
+until the ready-run reconciler sends it again.
+_Avoid_: Queue message, job message
+_In code today_: sent by `internal/queue` (`pgque_ready.go`) with a marker row in
+`strait_pgque_ready_events`; the reconciler is `internal/scheduler/ready_run_reconciler.go`.
+
+**Drain**:
+What a process does on SIGTERM: it stops taking new work and waits for work in flight,
+up to a timeout, before it exits.
+_Avoid_: Graceful kill, shutdown (for the waiting part)
+_In code today_: `WORKER_DRAIN_TIMEOUT` and the executor drain in `internal/worker`.
+
 ## Testing
 
 **Crash harness**:
@@ -146,3 +166,16 @@ so the crash harness can stop a process at an exact step instead of a random mom
 _Avoid_: Failpoint, breakpoint
 _In code today_: `crashpoint.Hit(name)` in `internal/crashpoint`, a no-op without
 `-tags crash`, armed through `STRAIT_CRASHPOINTS`.
+
+**Gate**:
+A crash harness stand-in between a job and the fake HTTP endpoint that records each call as
+it arrives and can hold or fail calls, so a test can kill or stall the process that made a
+call while the call is in flight.
+_Avoid_: Proxy (for this rig), mock endpoint
+_In code today_: `crash.Gate` in `internal/crash/gate.go`.
+
+**Fake worker**:
+A crash harness stand-in for a customer worker that connects to a gateway over gRPC, records
+each run it is given, and can hold, answer, drop its connection, or die.
+_Avoid_: Mock worker, worker process (for this rig)
+_In code today_: `crash.WorkerClient` in `internal/crash/grpcworker.go`.
