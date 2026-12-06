@@ -762,7 +762,7 @@ func TestRedisCooldown_InCooldown_KeyNotFound(t *testing.T) {
 	t.Parallel()
 	client := &advMockRedisClient{
 		getFn: func(_ context.Context, _ string) (string, error) {
-			return "", errors.New("redis: nil")
+			return "", ErrCooldownKeyMissing
 		},
 	}
 	rc := NewRedisCooldown(client, time.Hour)

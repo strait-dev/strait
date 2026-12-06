@@ -5,15 +5,47 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
 	"strconv"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/notification"
 	"strait/internal/store"
 	"strait/internal/usage"
 
 	"github.com/danielgtaylor/huma/v2"
 )
+
+// emailChannelTransportConfigured reports whether the server can send email.
+// An email channel is accepted only then, so a delivery is never queued for a
+// channel that cannot send.
+func (s *Server) emailChannelTransportConfigured() bool {
+	return s.config != nil && s.config.ResendAPIKey != ""
+}
+
+func (s *Server) validateNotificationChannel(channelType string, config json.RawMessage) error {
+	if channelType == domain.ChannelTypeEmail && !s.emailChannelTransportConfigured() {
+		return notification.ErrEmailTransportNotConfigured
+	}
+	return validateNotificationChannelConfig(channelType, config)
+}
+
+func validateEmailChannelConfig(parsed map[string]any) error {
+	raw, ok := parsed["to"]
+	if !ok {
+		return fmt.Errorf("to is required in config")
+	}
+	to, ok := raw.(string)
+	if !ok || to == "" {
+		return fmt.Errorf("to must be a non-empty string")
+	}
+	addr, err := mail.ParseAddress(to)
+	if err != nil || addr.Address != to {
+		return fmt.Errorf("to must be a plain email address")
+	}
+	return nil
+}
 
 func validateNotificationChannelConfig(channelType string, config json.RawMessage) error {
 	var parsed map[string]any
@@ -22,6 +54,8 @@ func validateNotificationChannelConfig(channelType string, config json.RawMessag
 	}
 	var urlField string
 	switch channelType {
+	case domain.ChannelTypeEmail:
+		return validateEmailChannelConfig(parsed)
 	case domain.ChannelTypeSlack, domain.ChannelTypeDiscord:
 		urlField = "webhook_url"
 	case domain.ChannelTypeWebhook:
@@ -41,7 +75,7 @@ func validateNotificationChannelConfig(channelType string, config json.RawMessag
 }
 
 type CreateNotificationChannelRequest struct {
-	ChannelType string          `json:"channel_type" validate:"required,oneof=slack discord webhook"`
+	ChannelType string          `json:"channel_type" validate:"required,oneof=slack discord webhook email"`
 	Name        string          `json:"name" validate:"required,max=255"`
 	Config      json.RawMessage `json:"config" validate:"required"`
 	Enabled     *bool           `json:"enabled,omitempty"`
@@ -112,7 +146,7 @@ func (s *Server) handleCreateNotificationChannel(ctx context.Context, input *Cre
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := validateNotificationChannelConfig(req.ChannelType, req.Config); err != nil {
+	if err := s.validateNotificationChannel(req.ChannelType, req.Config); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	ch := &domain.NotificationChannel{ProjectID: projectID, ChannelType: req.ChannelType, Name: req.Name, Config: req.Config, Enabled: enabled}
@@ -203,7 +237,7 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 		ch.Enabled = *req.Enabled
 	}
 	if req.Config != nil || req.ChannelType != nil {
-		if err := validateNotificationChannelConfig(ch.ChannelType, ch.Config); err != nil {
+		if err := s.validateNotificationChannel(ch.ChannelType, ch.Config); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 	}
