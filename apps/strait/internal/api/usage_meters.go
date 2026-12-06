@@ -16,6 +16,7 @@ type UsageReader interface {
 	Report(ctx context.Context, projectID string, from, to time.Time) (*usage.Report, error)
 	Status(ctx context.Context, projectID string, meter usage.Meter) ([]usage.PeriodStatus, error)
 	RESTRateLimit(projectID string, keyPerMinute int64) usage.RateLimit
+	PipelineStepLimit(projectID string) (int, bool)
 }
 
 // UsageMeterTotal is one meter's total over the window.
