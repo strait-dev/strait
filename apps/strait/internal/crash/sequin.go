@@ -31,11 +31,8 @@ func newFakeSequin() *httptest.Server {
 	mux.HandleFunc("POST /api/http_pull_consumers/{name}/{op}", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("op") == "receive" {
 			// Hold the long poll briefly so the consumer loop does not spin.
-			wait := 500 * time.Millisecond
-			select {
-			case <-r.Context().Done():
+			if err := sleepCtx(r.Context(), 500*time.Millisecond); err != nil {
 				return
-			case <-time.After(wait):
 			}
 			writeJSON(w, map[string]any{"data": []any{}})
 			return
