@@ -195,12 +195,11 @@ func (e *WorkflowEngine) startStep(
 	// caller that wins the claim goes on to enqueue it.
 	claimer, hasClaimer := e.store.(stepStartClaimer)
 	if hasClaimer {
-		claimed, err := claimer.ClaimStepRunStart(ctx, stepRun.ID, stepStartClaimLease)
+		claimed, err := e.claimStepStart(ctx, claimer, stepRun.ID, step.StepRef)
 		if err != nil {
-			return fmt.Errorf("claim step %s for start: %w", step.StepRef, err)
+			return err
 		}
 		if !claimed {
-			e.logger.Debug("step already claimed or started by another caller", "step_run_id", stepRun.ID, "step_ref", step.StepRef)
 			return nil
 		}
 	}
@@ -282,6 +281,45 @@ const stepStartClaimLease = 10 * time.Second
 type stepStartClaimer interface {
 	ClaimStepRunStart(ctx context.Context, id string, lease time.Duration) (bool, error)
 	ReleaseStepRunStartClaim(ctx context.Context, id string) error
+	StepRunNotStarted(ctx context.Context, id string) (bool, error)
+}
+
+// stepStartClaimPoll is how often a caller that lost the claim checks whether
+// the winner has started the step.
+const stepStartClaimPoll = 50 * time.Millisecond
+
+// claimStepStart takes the right to start a step. A caller that loses the claim
+// waits for the holder: when the step is running or final it returns false and
+// the holder did the work. When the claim lapses because the holder died before
+// the step ran, the caller takes it over, so a retried progression event is not
+// dropped as already handled.
+func (e *WorkflowEngine) claimStepStart(ctx context.Context, claimer stepStartClaimer, stepRunID, stepRef string) (bool, error) {
+	deadline := time.Now().Add(stepStartClaimLease + time.Second)
+	for {
+		claimed, err := claimer.ClaimStepRunStart(ctx, stepRunID, stepStartClaimLease)
+		if err != nil {
+			return false, fmt.Errorf("claim step %s for start: %w", stepRef, err)
+		}
+		if claimed {
+			return true, nil
+		}
+		notStarted, err := claimer.StepRunNotStarted(ctx, stepRunID)
+		if err != nil {
+			return false, fmt.Errorf("check step %s start: %w", stepRef, err)
+		}
+		if !notStarted {
+			e.logger.Debug("step started by another caller", "step_run_id", stepRunID, "step_ref", stepRef)
+			return false, nil
+		}
+		if time.Now().After(deadline) {
+			return false, fmt.Errorf("step %s start is held by another caller", stepRef)
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(stepStartClaimPoll):
+		}
+	}
 }
 
 // stepApprovalWaiter is implemented by a store that can put a step in `waiting`

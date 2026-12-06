@@ -260,5 +260,8 @@ func TestWorkflowStepDurability(t *testing.T) {
 		won, err = q.ClaimStepRunStart(ctx, stepRun.ID, 30*time.Second)
 		require.NoError(t, err)
 		assert.False(t, won, "a running step is never claimed")
+		notStarted, err := q.StepRunNotStarted(ctx, stepRun.ID)
+		require.NoError(t, err)
+		assert.False(t, notStarted, "a running step is started")
 	})
 }

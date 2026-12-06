@@ -2,11 +2,13 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"strait/internal/domain"
 
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 )
 
@@ -220,4 +222,22 @@ func (q *Queries) ReleaseStepRunStartClaim(ctx context.Context, id string) error
 		return fmt.Errorf("release step run start claim: %w", err)
 	}
 	return nil
+}
+
+// StepRunNotStarted reports whether a step run is still waiting to be started,
+// which is true while another caller holds the start claim and has not yet moved
+// the step to running.
+func (q *Queries) StepRunNotStarted(ctx context.Context, id string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.StepRunNotStarted")
+	defer span.End()
+
+	var notStarted bool
+	err := q.db.QueryRow(ctx, `SELECT status IN ('pending', 'waiting') FROM workflow_step_runs WHERE id = $1`, id).Scan(&notStarted)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("step run not started: %w", err)
+	}
+	return notStarted, nil
 }
