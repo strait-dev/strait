@@ -401,18 +401,25 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		resume := m.pauseWorker2(t)
 		runID := queue()
 		st := m.waitStepCall(ctx, t, runID, ref)
-		require.NoError(t, m.w1.Pause())
-		pausedAt := time.Now()
+		// worker-2 runs again before worker-1 is paused, so a lock worker-2 holds
+		// cannot be taken for worker-1's.
 		resume()
+		require.NoError(t, m.s.PauseOutsideReaperCycle(ctx, m.w1))
+		pausedAt := time.Now()
 		wctx, wcancel := context.WithTimeout(ctx, takeoverWait())
 		before, err := m.s.WaitPipeline(wctx, runID, stable)
 		wcancel()
 		got := stall{step: ref, jobRunID: st.JobRunID, before: before, tookOver: err == nil}
 		got.paused = time.Since(pausedAt)
 		got.callsAtResume = len(m.tap.CallsFor(st.JobRunID))
+		// Read while worker-1 is still paused: what it holds is the evidence.
+		var diag string
+		if err != nil {
+			diag = m.s.DescribeDatabase(ctx, st.JobRunID)
+		}
 		require.NoError(t, m.w1.Resume())
 		if err != nil {
-			t.Errorf("DUR-033 finding: step %s was not taken over while worker-1 was paused for %s: %v", ref, got.paused, err)
+			t.Errorf("DUR-033 finding: step %s was not taken over while worker-1 was paused for %s: %v\n%s", ref, got.paused, err, diag)
 			return runID, got
 		}
 		require.NoError(t, sleepCtx(ctx, settle))

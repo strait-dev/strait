@@ -264,9 +264,11 @@ func TestJobStalledWorker(t *testing.T) {
 	_, err = gate.WaitCalls(ctx, 1)
 	require.NoError(t, err)
 
-	require.NoError(t, stalled.Pause())
-	pausedAt := time.Now()
+	// The survivor runs again before the stalled worker is paused, so the
+	// pause cannot catch the stalled worker inside a reaper cycle.
 	require.NoError(t, survivor.Resume())
+	require.NoError(t, s.PauseOutsideReaperCycle(ctx, stalled))
+	pausedAt := time.Now()
 	gate.Release()
 
 	_, err = s.WaitRunStatus(ctx, runID, isTerminal)
