@@ -132,17 +132,35 @@ jobs:
       - name: Start Strait
         working-directory: apps/strait
         env:
+          # sslmode=disable and an optional Sequin webhook secret are only accepted
+          # outside production, which is the default stage.
+          STRAIT_ENV: development
           DATABASE_URL: postgres://strait:strait@localhost:5432/strait?sslmode=disable
           REDIS_URL: redis://localhost:6379
+          # Config requires the Sequin settings. This job runs no Sequin: change
+          # data capture only feeds the dashboard, and the server starts and runs
+          # jobs while Sequin is unreachable.
+          SEQUIN_BASE_URL: http://127.0.0.1:7376
+          SEQUIN_CONSUMER_NAME: strait-cdc
+          SEQUIN_API_TOKEN: ci-loadtest-sequin-token
           INTERNAL_SECRET: ci-loadtest-secret-that-is-32chars
           JWT_SIGNING_KEY: ci-jwt-key-that-is-at-least-32chars
+          ENCRYPTION_KEY: Y2ktbG9hZHRlc3QtZW5jcnlwdGlvbi1rZXktMzJieSE=
           ALLOW_PRIVATE_ENDPOINTS: "true"
           RATE_LIMIT_REQUESTS: "100000"
           TRIGGER_RATE_LIMIT_REQUESTS: "100000"
         run: |
-          go run ./cmd/strait --mode all &
-          sleep 10
-          curl -sf http://localhost:8080/health
+          go run ./cmd/strait --mode all > strait-server.log 2>&1 &
+          for _ in $(seq 1 120); do
+            if curl -sf http://localhost:8080/health > /dev/null; then
+              echo "strait is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "strait did not become healthy within 120s"
+          cat strait-server.log
+          exit 1
 
       - name: Run quick validation
         working-directory: apps/strait
@@ -178,6 +196,7 @@ jobs:
           path: |
             apps/strait/quick-validation.jsonl
             apps/strait/quick-validation-summary.md
+            apps/strait/strait-server.log
 
   # ---------------------------------------------------------------------------
   # Integration load tests — split into two parallel jobs
