@@ -1306,7 +1306,7 @@ func (q *Queries) requeueActiveClaimRunState(
 			  ON c.run_id = s.run_id
 			 AND c.ready_generation = s.ready_generation
 			WHERE s.run_id = $2
-				  AND s.status = 'queued'
+				  AND s.status IN ('queued', 'delayed')
 				  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
 				  AND ($3::int IS NULL OR c.attempt = $3)
 				FOR UPDATE OF s

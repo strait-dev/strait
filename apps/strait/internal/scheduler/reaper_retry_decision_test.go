@@ -3,11 +3,13 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"strait/internal/domain"
+	storepkg "strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -122,6 +124,35 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 
 		assert.EqualValues(t, 1, requeued.Load())
 		assert.Zero(t, crashed.Load())
+	})
+
+	t.Run("DUR-089 a run the requeue cannot move is crashed, not left executing", func(t *testing.T) {
+		t.Parallel()
+
+		var crashed atomic.Int32
+		store := &mockReaperStore{
+			listStaleRunsFn: func(context.Context, time.Duration) ([]domain.JobRun, error) {
+				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting, Attempt: 1}}, nil
+			},
+			getJobFn: func(context.Context, string) (*domain.Job, error) {
+				return &domain.Job{MaxAttempts: 10}, nil
+			},
+			scheduleRetryFn: func(context.Context, string, time.Time, int) error { return nil },
+			updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
+				if to == domain.StatusQueued {
+					return fmt.Errorf("requeue: %w", storepkg.ErrRunConflict)
+				}
+				if to == domain.StatusCrashed {
+					crashed.Add(1)
+				}
+				return nil
+			},
+		}
+
+		reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
+		reaper.reapStale(context.Background())
+
+		require.EqualValues(t, 1, crashed.Load())
 	})
 
 	t.Run("DUR-089 a run with no attempts left is still crashed", func(t *testing.T) {

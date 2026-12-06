@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -1112,6 +1113,13 @@ func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) staleRet
 		"error_class":  "transient",
 	}
 	if err := r.store.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusQueued, fields); err != nil {
+		if errors.Is(err, store.ErrRunConflict) {
+			// The run is not in a state the requeue can move. Retrying every
+			// pass would leave it executing forever, so end it the way a run
+			// with no attempts left is ended.
+			slog.Warn("stale run cannot be requeued; crashing it", "run_id", run.ID, "job_id", run.JobID, "error", err)
+			return staleRetryExhausted
+		}
 		slog.Error("failed to requeue stale run; leaving the run for the next pass", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		return staleRetryDeferred
 	}
