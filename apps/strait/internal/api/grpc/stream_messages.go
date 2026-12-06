@@ -67,6 +67,11 @@ var (
 		reason: "stalled",
 		msg:    "worker stopped reading its stream",
 	}
+	errWorkerHeartbeatTimeout = &streamCloseError{
+		code:   codes.DeadlineExceeded,
+		reason: "heartbeat_timeout",
+		msg:    "worker sent nothing for longer than the heartbeat timeout",
+	}
 	errCancelUndeliverable = &streamCloseError{
 		code:   codes.Unavailable,
 		reason: "cancel_undeliverable",
@@ -338,11 +343,22 @@ type workerStreamGuard struct {
 	logs       messageBucket
 	control    messageBucket
 	superseded <-chan struct{}
-	logDrops   int
+	// touch records that a message arrived; it feeds the silent-stream check.
+	touch    func()
+	logDrops int
 }
 
 func newWorkerStreamGuard(superseded <-chan struct{}) *workerStreamGuard {
 	return newWorkerStreamGuardWithClock(superseded, time.Now)
+}
+
+// newWorkerStreamGuardForWorker builds the guard for a registered stream. Its
+// revoke signal also ends heartbeats from a replaced stream, and every message
+// counts as proof the worker is alive.
+func newWorkerStreamGuardForWorker(cw *ConnectedWorker) *workerStreamGuard {
+	g := newWorkerStreamGuard(cw.revokeCh)
+	g.touch = cw.touchMessage
+	return g
 }
 
 func newWorkerStreamGuardWithClock(superseded <-chan struct{}, now func() time.Time) *workerStreamGuard {
@@ -359,6 +375,9 @@ func newWorkerStreamGuardWithClock(superseded <-chan struct{}, now func() time.T
 // admit decides what the receive loop does with msg. It returns true when the
 // message must be handled. A non-nil error closes the stream.
 func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *workerv1.WorkerMessage) (bool, error) {
+	if g.touch != nil {
+		g.touch()
+	}
 	kind := workerMessageKindOf(msg)
 	switch workerMessageRuleFor(workerStreamRegistered, kind) {
 	case workerMessageIgnore:

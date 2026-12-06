@@ -473,6 +473,98 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		assert.Equal(t, domain.WorkerTaskStatusFailed, queries.snapshotStatusUpdates()[0].status, "the task is closed before the cancel is sent")
 	})
 
+	t.Run("WRK-067 a worker whose last message is older than the cutoff is aborted and a recent one is not", func(t *testing.T) {
+		t.Parallel()
+
+		registry := NewConnectionRegistry()
+		silent := makeWorker("silent", "proj", "key-1", []string{"q"}, 2)
+		chatty := makeWorker("chatty", "proj", "key-1", []string{"q"}, 2)
+		require.NoError(t, registry.Register(silent))
+		require.NoError(t, registry.Register(chatty))
+
+		silent.lastMessageAt.Store(time.Now().Add(-31 * time.Second).UnixNano())
+		chatty.lastMessageAt.Store(time.Now().Add(-29 * time.Second).UnixNano())
+
+		assert.Equal(t, 1, registry.AbortSilentStreams(time.Now().Add(-30*time.Second)))
+		select {
+		case <-silent.abortCh:
+			require.ErrorIs(t, silent.abortReason(), errWorkerHeartbeatTimeout)
+		default:
+			require.FailNow(t, "the silent stream was not aborted")
+		}
+		select {
+		case <-chatty.abortCh:
+			require.FailNow(t, "a worker inside the window was aborted")
+		default:
+		}
+
+		// A message on a stream renews its window.
+		silent2 := makeWorker("silent2", "proj", "key-1", []string{"q"}, 2)
+		require.NoError(t, registry.Register(silent2))
+		silent2.lastMessageAt.Store(time.Now().Add(-time.Hour).UnixNano())
+		newWorkerStreamGuardForWorker(silent2).touch()
+		assert.Zero(t, registry.AbortSilentStreams(time.Now().Add(-30*time.Second)), "a stream that just sent a message is not silent")
+	})
+
+	t.Run("WRK-068 an idle silent worker leaves selection once its stream is aborted", func(t *testing.T) {
+		t.Parallel()
+
+		registry := NewConnectionRegistry()
+		idle := makeWorker("idle", "proj", "key-1", []string{"q"}, 2)
+		require.NoError(t, registry.Register(idle))
+		_, _, ok := registry.ReserveWorkerForQueue("proj", "q", "")
+		require.True(t, ok)
+		registry.IncrementProjectSlots("proj", "idle")
+
+		idle.lastMessageAt.Store(time.Now().Add(-time.Minute).UnixNano())
+		require.Equal(t, 1, registry.AbortSilentStreams(time.Now().Add(-30*time.Second)))
+		require.ErrorIs(t, idle.abortReason(), errWorkerHeartbeatTimeout)
+		assert.Equal(t, "heartbeat_timeout", streamDisconnectReason(idle.abortReason()))
+
+		// The aborted stream's cleanup deregisters the worker, which removes it
+		// from selection.
+		require.True(t, registry.Deregister("idle", idle.regToken))
+		_, _, ok = registry.ReserveWorkerForQueue("proj", "q", "")
+		assert.False(t, ok, "a stale worker takes no new work")
+	})
+
+	t.Run("WRK-130 two projects with the same worker id never see each other's dispatch or abort", func(t *testing.T) {
+		t.Parallel()
+
+		registry := NewConnectionRegistry()
+		a := makeWorker("shared-id", "proj-a", "key-a", []string{"q"}, 2)
+		require.NoError(t, registry.Register(a))
+
+		_, _, ok := registry.ReserveWorkerForQueue("proj-b", "q", "")
+		assert.False(t, ok, "project B has no worker, so a dispatch for B finds none even though A has a free slot")
+
+		b := makeWorker("shared-id", "proj-b", "key-b", []string{"q"}, 2)
+		require.NoError(t, registry.Register(b))
+		require.Len(t, registry.Snapshot(), 2, "the same id in two projects is two registrations")
+
+		id, sendCh, ok := registry.ReserveWorkerForQueue("proj-a", "q", "")
+		require.True(t, ok)
+		assert.Equal(t, "shared-id", id)
+		sendCh <- &workerv1.ServerMessage{}
+		assert.Len(t, a.SendCh, 1, "A's dispatch lands on A's channel")
+		assert.Empty(t, b.SendCh, "and never on B's")
+		assert.EqualValues(t, 1, a.SlotsAvailable)
+		assert.EqualValues(t, 2, b.SlotsAvailable, "B's credits are untouched")
+
+		require.True(t, registry.AbortStream("proj-b", "shared-id", errCancelUndeliverable))
+		select {
+		case <-b.abortCh:
+		default:
+			require.FailNow(t, "B was not aborted")
+		}
+		select {
+		case <-a.abortCh:
+			require.FailNow(t, "an abort for project B reached project A")
+		default:
+		}
+		assert.False(t, registry.AbortStream("proj-c", "shared-id", errCancelUndeliverable), "a project with no such worker aborts nothing")
+	})
+
 	t.Run("WRK-161 a panic in one message handler leaves the stream and other workers up", func(t *testing.T) {
 		t.Parallel()
 

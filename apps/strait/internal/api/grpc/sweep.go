@@ -67,6 +67,14 @@ func sweepOnce(
 	readyRunQueue ReadyRunEnqueuer,
 ) {
 	cutoff := time.Now().Add(-heartbeatTimeout)
+	// A stream that stayed connected but silent past the heartbeat window is
+	// stale: end it so its cleanup requeues the open calls and removes the
+	// worker from selection.
+	if registry != nil {
+		if n := registry.AbortSilentStreams(cutoff); n > 0 {
+			slog.Warn("grpc sweep: closed streams silent past the heartbeat timeout", "count", n)
+		}
+	}
 	recoverDurableResultHandoffs(ctx, q, finalizer, cutoff)
 	connectedWorkers := connectedWorkerRefs(registry)
 	recoveredRunIDs, listErr := q.ListRecoverableStaleWorkerTaskRunIDs(ctx, cutoff, connectedWorkers)

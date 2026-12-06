@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -301,7 +300,7 @@ func TestResolveAPIKeyWithResolver_RejectsUnresolvedKeys(t *testing.T) {
 		{
 			name: "resolver reports the key as unknown",
 			resolver: apiKeyResolverFunc(func(context.Context, string) (*domain.APIKey, error) {
-				return nil, fmt.Errorf("lookup: %w", store.ErrAPIKeyNotFound)
+				return nil, store.ErrAPIKeyNotFound
 			}),
 		},
 		{

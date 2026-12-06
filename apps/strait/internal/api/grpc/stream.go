@@ -196,6 +196,11 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		if errors.Is(err, errAPIKeyRevoked) || errors.Is(err, errAPIKeyExpired) {
 			return err
 		}
+		// A transport status, such as ResourceExhausted for an oversize message,
+		// is the typed reason the worker can act on; keep it.
+		if _, isStatus := status.FromError(err); isStatus && status.Code(err) != codes.OK {
+			return err
+		}
 		return status.Errorf(codes.Internal, "recv registration: %v", err)
 	}
 	apiKey, err = resolveAPIKeyFromContextWithResolver(ctx, s.apiKeyLookupResolver())
@@ -361,7 +366,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		reg.WorkerId,
 		cfg.projectID,
 		cfg.registered.workerConnectionReservationID,
-		withStreamGuard(newWorkerStreamGuard(cw.revokeCh)),
+		withStreamGuard(newWorkerStreamGuardForWorker(cw)),
 	)
 	return <-streamErr
 }
