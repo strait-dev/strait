@@ -199,17 +199,6 @@ func (r retryResult) duplicated() []string {
 	return out
 }
 
-// lostIDs lists the runs whose retry never fired.
-func (r retryResult) lostIDs() []string {
-	var out []string
-	for _, id := range r.ids {
-		if r.secondCalls(id) == 0 {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
 // lost lists runs whose retry never fired.
 func (r retryResult) lost() []string {
 	var out []string
@@ -224,44 +213,19 @@ func (r retryResult) lost() []string {
 // check asserts that every run's retry fired exactly once and that every run
 // completed, and that the due-time and gap percentiles are over one sample per
 // retry: a percentile over only the retries that fired would pass while the
-// others never ran. A retry already due when it is written can be promoted
-// before its requeue commits, and the run then waits for its expiry; lostBug
-// names the filed bug when the scenario is known to lose retries that way,
-// and "" asserts there are none.
-func (r retryResult) check(ctx context.Context, t *testing.T, s *Stack, id, lostBug string) {
+// others never ran.
+func (r retryResult) check(ctx context.Context, t *testing.T, s *Stack, id string) {
 	t.Helper()
 	assert.Empty(t, r.duplicated(), "retries that fired more than once")
 	lost := r.lost()
-	rep := r.report
-	// skip is the runs whose retry is a tolerated known miss: they have no
-	// second call, so no failed-answer-to-retry-call sample, and one that
-	// expired before its first attempt has no retry row either.
-	var skip []string
 	if len(lost) > 0 {
 		t.Logf("%s finding: %d of %d retries never fired", id, len(lost), len(r.ids))
 		r.explain(ctx, t, s, lost)
-		if lostBug != "" {
-			// The lost runs are reported once, here; later checks of the stack
-			// skip them, in strict mode too, so one miss is not reported again by
-			// every subtest after it.
-			s.Exclude(r.lostIDs()...)
-		}
-		if lostBug != "" && !knownMiss(t, lostBug) {
-			// Outside strict mode the samples and the report are checked without
-			// the lost runs.
-			ids := r.lostIDs()
-			skip = ids
-			rep.NotCompleted = slices.DeleteFunc(slices.Clone(rep.NotCompleted), func(rs RunState) bool { return slices.Contains(ids, rs.ID) })
-			lost = nil
-		}
 	}
 	assert.Empty(t, lost, "retries that never fired")
-	// Each retry row is written when the attempt fails, whether or not the
-	// retry later fires, so every run has a due-time sample; only a run whose
-	// retry never fired has no gap sample.
-	assert.Empty(t, without(without(r.ids, r.shiftIDs), skip), "runs without a due-time sample")
-	assert.Empty(t, without(without(r.ids, r.gapIDs), skip), "runs without a failed-answer-to-retry-call sample")
-	assert.Empty(t, rep.Problems(), rep.String())
+	assert.Empty(t, without(r.ids, r.shiftIDs), "runs without a due-time sample")
+	assert.Empty(t, without(r.ids, r.gapIDs), "runs without a failed-answer-to-retry-call sample")
+	assert.Empty(t, r.report.Problems(), r.report.String())
 }
 
 func (r retryResult) String() string {
@@ -412,7 +376,7 @@ func TestEngineProcessClocks(t *testing.T) {
 
 		rr := p.retries(ctx, t, s, "skew5-retry", 20)
 		t.Logf("retry timer: %s", rr)
-		rr.check(ctx, t, s, "DUR-092", "strait-v2-plan#29")
+		rr.check(ctx, t, s, "DUR-092")
 
 		inside := stall(ctx, t, s, p.okEP, p.okJob, "skew5-inside", 5, w1, w2, clockPauseInside, 3*time.Second, false)
 		assert.Empty(t, inside.takenOverBeforeResume(), "runs of a +5 s process taken over inside the lease")
@@ -443,9 +407,7 @@ func TestEngineProcessClocks(t *testing.T) {
 		reset := setClocks(t, clocks, map[string]time.Duration{"worker-1": -time.Hour, "worker-2": -time.Hour})
 		defer reset()
 		rr := p.retries(ctx, t, s, "jump-retry", 20)
-		// Checked first: it reports the retries the jump lost and excludes them
-		// from the checks after it.
-		rr.check(ctx, t, s, "DUR-093", "strait-v2-plan#29")
+		rr.check(ctx, t, s, "DUR-093")
 		require.NoError(t, waitUntil(ctx, first.Add(10*time.Second)))
 		finished, err := s.WaitFinished(ctx, nil, 2*time.Minute)
 		require.NoError(t, err)
@@ -494,7 +456,7 @@ func TestEngineProcessClocks(t *testing.T) {
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
 		assert.Less(t, samplePercentile(t, late, len(wakes), 99, "delayed wake"), timerWakeBound, "delayed wake p99")
-		rr.check(ctx, t, s, "DUR-094", "")
+		rr.check(ctx, t, s, "DUR-094")
 	})
 
 	t.Run("DUR-095 expiry and due decisions use the database clock, not the engine process clock", func(t *testing.T) {
@@ -507,18 +469,13 @@ func TestEngineProcessClocks(t *testing.T) {
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Less(t, samplePercentile(t, late, len(wakes), 100, "delayed wake"), timerWakeBound, "delayed wake on engine clocks 1 h behind the database")
 
-		// Runs a clock miss ends expired are excluded from every check after the
-		// one that reports them.
-		const clockBug = "strait-v2-plan#29"
 		inside := stall(ctx, t, s, p.okEP, p.okJob, "dbclock-inside", 5, w1, w2, clockPauseInside, 3*time.Second, false)
 		assert.Empty(t, inside.takenOverBeforeResume(), "runs taken over inside the lease on engine clocks 1 h behind the database")
-		excludeClockExpired(t, s, &inside.report, clockBug)
 		assert.Empty(t, inside.report.Problems(), inside.report.String())
 
 		rr := p.retries(ctx, t, s, "dbclock-retry", 10)
-		excludeClockExpired(t, s, &rr.report, clockBug)
 		t.Logf("retry timer: %s", rr)
-		rr.check(ctx, t, s, "DUR-095", clockBug)
+		rr.check(ctx, t, s, "DUR-095")
 		require.NotEmpty(t, rr.shifts)
 		checkBar(t, "DUR-095", absDuration(Percentile(rr.shifts, 50)), timerWakeBound, "retry due time shift from the database clock with engine clocks at -1 h")
 

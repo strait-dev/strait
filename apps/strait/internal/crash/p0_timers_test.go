@@ -150,13 +150,7 @@ func TestP0BarTimerWake(t *testing.T) {
 		require.Len(t, wakes, timers)
 		assert.Empty(t, unwoken, "timers that never woke")
 		checkBar(t, "DUR-007", samplePercentile(t, late, timers, 99, "timer wake"), timerWakeBound, "timer wake p99")
-		// Woken timers whose run expired unrun are the filed bug of
-		// strait-v2-plan#29; they are also what makes the report's problems
-		// non-empty, so the report is asserted when none expired or in strict
-		// mode.
-		if len(notCompleted(wakes)) == 0 || knownMiss(t, "strait-v2-plan#29") {
-			assert.Empty(t, rep.Problems(), rep.String())
-		}
+		assert.Empty(t, rep.Problems(), rep.String())
 	})
 }
 
