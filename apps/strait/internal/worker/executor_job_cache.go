@@ -16,7 +16,7 @@ type executorJobCache interface {
 }
 
 type tierJobCache struct {
-	tier *straitcache.Tier[string, *domain.Job]
+	tier *straitcache.Tier[string, *cachedJob]
 	bus  *straitcache.Bus
 }
 
@@ -30,15 +30,15 @@ func newTierJobCache(ttl time.Duration, depsOpt ...workerCacheDeps) *tierJobCach
 	if len(depsOpt) > 0 {
 		deps = depsOpt[0]
 	}
-	var l2 straitcache.L2[string, *domain.Job]
+	var l2 straitcache.L2[string, *cachedJob]
 	if deps.Redis != nil {
-		l2 = straitcache.NewRedisL2[string, *domain.Job](straitcache.RedisL2Config[string, *domain.Job]{
+		l2 = straitcache.NewRedisL2[string, *cachedJob](straitcache.RedisL2Config[string, *cachedJob]{
 			Client:    deps.Redis,
 			Namespace: workerJobCacheNamespace,
 		})
 	}
 	c := &tierJobCache{bus: deps.Bus}
-	c.tier = straitcache.NewTier[string, *domain.Job](straitcache.TierConfig[string, *domain.Job]{
+	c.tier = straitcache.NewTier[string, *cachedJob](straitcache.TierConfig[string, *cachedJob]{
 		Name:        workerJobCacheNamespace,
 		L2:          l2,
 		Consistency: straitcache.Strong,
@@ -47,10 +47,10 @@ func newTierJobCache(ttl time.Duration, depsOpt ...workerCacheDeps) *tierJobCach
 		TTLJitter:   0.1,
 		DisableL1:   l2 != nil,
 		DisableL2:   l2 == nil,
-		Clone:       cloneJob,
+		Clone:       cloneCachedJob,
 	})
 	if deps.Registry != nil {
-		deps.Registry.Register(workerJobCacheNamespace, straitcache.UpdatingStringTierHandler[*domain.Job]{Tier: c.tier})
+		deps.Registry.Register(workerJobCacheNamespace, straitcache.UpdatingStringTierHandler[*cachedJob]{Tier: c.tier})
 	}
 	return c
 }
@@ -59,7 +59,15 @@ func (c *tierJobCache) Get(ctx context.Context, key string) (*domain.Job, error)
 	if c == nil || c.tier == nil {
 		return nil, straitcache.ErrCacheMiss
 	}
-	return c.tier.Get(ctx, key, nil)
+	entry, err := c.tier.Get(ctx, key, nil)
+	if err != nil {
+		return nil, err
+	}
+	job := entry.job()
+	if job == nil {
+		return nil, straitcache.ErrCacheMiss
+	}
+	return job, nil
 }
 
 func (c *tierJobCache) Load(
@@ -70,18 +78,22 @@ func (c *tierJobCache) Load(
 	if c == nil || c.tier == nil {
 		return loader(ctx, key)
 	}
-	versionedLoader := func(loadCtx context.Context, loadKey string) (straitcache.Versioned[*domain.Job], error) {
+	versionedLoader := func(loadCtx context.Context, loadKey string) (straitcache.Versioned[*cachedJob], error) {
 		job, err := loader(loadCtx, loadKey)
 		if err != nil {
-			return straitcache.Versioned[*domain.Job]{}, err
+			return straitcache.Versioned[*cachedJob]{}, err
 		}
-		return straitcache.Versioned[*domain.Job]{Value: job, Version: jobCacheVersion(job)}, nil
+		return straitcache.Versioned[*cachedJob]{Value: newCachedJob(job), Version: jobCacheVersion(job)}, nil
 	}
 	got, err := c.tier.GetConsistentVersioned(ctx, key, 0, versionedLoader)
 	if err != nil {
 		return nil, err
 	}
-	return got.Value, nil
+	if job := got.Value.job(); job != nil {
+		return job, nil
+	}
+	// The cached entry has no usable signing secret (a legacy plaintext row).
+	return loader(ctx, key)
 }
 
 func (c *tierJobCache) Set(ctx context.Context, key string, job *domain.Job) error {
@@ -93,7 +105,7 @@ func (c *tierJobCache) Set(ctx context.Context, key string, job *domain.Job) err
 		workerCachePolicy(workerJobCacheNamespace),
 		key,
 		key,
-		job,
+		newCachedJob(job),
 		jobCacheVersion(job),
 		c.bus,
 	)

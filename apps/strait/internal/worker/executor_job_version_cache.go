@@ -23,7 +23,7 @@ type executorVersionedJobCache interface {
 const workerJobVersionCacheNamespace = "worker_job_version"
 
 type tierVersionedJobCache struct {
-	tier *straitcache.Tier[jobVersionKey, *domain.Job]
+	tier *straitcache.Tier[jobVersionKey, *cachedJob]
 }
 
 func newTierVersionedJobCache(ttl time.Duration, depsOpt ...workerCacheDeps) *tierVersionedJobCache {
@@ -35,7 +35,7 @@ func newTierVersionedJobCache(ttl time.Duration, depsOpt ...workerCacheDeps) *ti
 		deps = depsOpt[0]
 	}
 	l2 := newWorkerJobVersionL2(deps.Redis)
-	tier := straitcache.NewTier[jobVersionKey, *domain.Job](straitcache.TierConfig[jobVersionKey, *domain.Job]{
+	tier := straitcache.NewTier[jobVersionKey, *cachedJob](straitcache.TierConfig[jobVersionKey, *cachedJob]{
 		Name:        workerJobVersionCacheNamespace,
 		L2:          l2,
 		Consistency: straitcache.Immutable,
@@ -43,17 +43,17 @@ func newTierVersionedJobCache(ttl time.Duration, depsOpt ...workerCacheDeps) *ti
 		TTL:         ttl,
 		TTLJitter:   0.1,
 		DisableL2:   l2 == nil,
-		Clone:       cloneJob,
+		Clone:       cloneCachedJob,
 	})
 	return &tierVersionedJobCache{tier: tier}
 }
 
-func newWorkerJobVersionL2(redis redis.Cmdable) straitcache.L2[jobVersionKey, *domain.Job] {
+func newWorkerJobVersionL2(redis redis.Cmdable) straitcache.L2[jobVersionKey, *cachedJob] {
 	if redis == nil {
 		return nil
 	}
-	return straitcache.NewRedisL2[jobVersionKey, *domain.Job](
-		straitcache.RedisL2Config[jobVersionKey, *domain.Job]{
+	return straitcache.NewRedisL2[jobVersionKey, *cachedJob](
+		straitcache.RedisL2Config[jobVersionKey, *cachedJob]{
 			Client:    redis,
 			Namespace: workerJobVersionCacheNamespace,
 			Key:       workerJobVersionKeyString,
@@ -87,5 +87,20 @@ func (c *tierVersionedJobCache) Load(
 	if c == nil || c.tier == nil {
 		return loader(ctx, key)
 	}
-	return c.tier.Get(ctx, key, loader)
+	wrapped := func(loadCtx context.Context, loadKey jobVersionKey) (*cachedJob, error) {
+		job, err := loader(loadCtx, loadKey)
+		if err != nil {
+			return nil, err
+		}
+		return newCachedJob(job), nil
+	}
+	got, err := c.tier.Get(ctx, key, wrapped)
+	if err != nil {
+		return nil, err
+	}
+	if job := got.job(); job != nil {
+		return job, nil
+	}
+	// The cached entry has no usable signing secret (a legacy plaintext row).
+	return loader(ctx, key)
 }
