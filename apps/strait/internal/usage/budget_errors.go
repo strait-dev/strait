@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Budget errors live in this file so the cost budget code can replace or extend them
+// Budget errors live in this file so the cost budget code can extend them
 // without touching the limit errors.
 var (
 	ErrBudgetExhausted = errors.New("budget exhausted")
@@ -30,6 +30,17 @@ type BudgetError struct {
 	BudgetIDs []string
 	// Reason is a short reason code for the receipt.
 	Reason string
+	// LimitMicro and SpendMicro are the budget and the spend when a project
+	// budget refused the call. Both are zero for errors that carry no amounts.
+	LimitMicro int64
+	SpendMicro int64
+}
+
+// WithAmounts records the budget and the spend that caused the refusal.
+func (e *BudgetError) WithAmounts(limitMicro, spendMicro int64) *BudgetError {
+	e.LimitMicro = limitMicro
+	e.SpendMicro = spendMicro
+	return e
 }
 
 // NewBudgetExhausted returns the error for a block budget that is used up.
@@ -49,6 +60,9 @@ func NewBudgetInvalid(reason string) *BudgetError {
 
 // Error implements error.
 func (e *BudgetError) Error() string {
+	if e.LimitMicro != 0 || e.SpendMicro != 0 {
+		return fmt.Sprintf("%v: %s (spent %d of %d microusd)", e.kind, e.Reason, e.SpendMicro, e.LimitMicro)
+	}
 	if len(e.BudgetIDs) == 0 {
 		return fmt.Sprintf("%v: %s", e.kind, e.Reason)
 	}

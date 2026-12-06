@@ -2,8 +2,10 @@
 
 The Usage module. It records usage meters per project (runs, turns, actions, compute cost,
 token cost) in one Postgres table, `usage_daily`, and decides whether a per-project limit from
-config lets an operation through. Runs, workers, projects, pipelines, and the REST layer
-call it; pricing happens outside Strait, which only exposes the meters.
+config lets an operation through. It also records the cost of each completed run, holds the
+per-project monthly cost budget check, and serves the cost reads (history, per-project costs,
+CSV export). Runs, workers, projects, pipelines, and the REST layer call it; pricing happens
+outside Strait, which only exposes the meters and the costs.
 
 ## Interface
 
@@ -38,8 +40,23 @@ the count cache follows the committed row. Skipping it is safe.
 |---|---|---|---|
 | `*OverLimitError` | `ErrOverLimit` | a limit refused the call; carries `Kind`, `Meter`, `Limit`, `Used`, `ResetAt` | 429, `limit_exceeded` |
 | `*DegradedError` | `ErrServiceDegraded` | the usage store could not answer; unwraps to the cause | 503, `service_degraded` |
-| `*BudgetError` (`budget_errors.go`) | `ErrBudgetExhausted`, `ErrBudgetHeld`, `ErrBudgetInvalid` | cost budget outcomes | defined for budgets |
+| `*BudgetError` (`budget_errors.go`) | `ErrBudgetExhausted`, `ErrBudgetHeld`, `ErrBudgetInvalid` | a project cost budget refused the run; `WithAmounts` adds the budget and the spend | the executor fails the run as a system failure at dispatch |
 | `*ConfigError` | none | a limit value in config is invalid; start fails | start error |
+
+**Cost budgets** (`budget.go`, `budget_threshold.go`):
+
+- `BudgetChecker.CheckProjectBudgetLimit(ctx, projectID) error`: refuses when the project's
+  budget for the current UTC month is reached and its action is `block` or `reject`. A project
+  with no budget (stored as `-1`), a `notify` action, or an empty project ID is allowed. A
+  blocking budget fails closed: a store failure returns `*DegradedError`.
+- `ThresholdNotifier`: emits one event per project, period, and percentage crossed (once each,
+  deduplicated in Redis) to a sink. The server's sink only logs today.
+- `CostService` (`cost_service.go`): `GetCostHistory`, `GetProjectCosts`, `ExportCostCSV`,
+  `GetProjectBudget`, and `SetProjectBudget`. `ExportCSV` neutralises spreadsheet formulas.
+- `RunCostRecorder` (`cost_recorder.go`): `RecordHTTPRunCost`, `RecordWorkerRunCost`, and
+  `RecordRunCost`. Each completed run adds a flat 20 microusd row. The write is retried with
+  backoff and deduplicated by run ID in Redis and in the durable `billing_cost_events` table,
+  so a retry never double counts.
 
 **Limits config** (`limits.go`): `ParseLimits(json)`. Keys: `<meter>_per_day` and
 `<meter>_per_month` for each meter, the counted resources (`jobs`, `environments`, `members`,
@@ -61,18 +78,27 @@ How limits are checked (advisory locks, windows, which limit is reported), the s
 - **Meter sink** (`Store`): `PGStore` (Postgres, the source of truth) and `MemoryStore` (the
   fake). Real: two adapters.
 - **Count cache** (`CacheBackend`): `MemoryCache` and `RedisCache`. Real: two adapters.
+- **Cost store** (`CostStore`, `BudgetStore`): `CostPGStore` over Postgres; fakes in tests.
+  Hypothetical: one real adapter.
 
 ## Edges
 
 Imports `pgx`, `go-redis`, and OpenTelemetry; no other `internal` package. `internal/config`
-imports it to validate the limits config at start. Other modules call it; none of its types
-leak a store.
+imports it to validate the limits config at start. `internal/worker` calls the run cost
+recorder and the budget check through its `RunCostRecorder` and `RunAdmission` seams;
+`internal/insights` reads cost rows through `CostPGStore`; `internal/api` serves the cost
+routes through `CostService`. None of its types leak a store.
 
 ## Data
 
 Owns `usage_daily` (`project_id`, `day`, `meter`, `amount`; PK `project_id, day, meter`;
 migration 000346). Writes are upserts in the caller's transaction. It reads no other table:
 callers pass a `count` function for counted resources.
+
+The cost side reads and writes `usage_records` (daily run cost per organization and project),
+`billing_cost_events` (one row per costed run, the durable dedup and the source for cost
+analytics; the name predates the removal of billing), and the budget columns of
+`project_quotas`. These are separate from the `usage_daily` meters.
 
 ## How it works
 
@@ -109,7 +135,8 @@ callers pass a `count` function for counted resources.
 
 Unit tests use `MemoryStore`, `MemoryCache`, and miniredis, with a fake clock (`Options.Now`).
 Integration tests (`-tags integration`) run `PGStore` against Postgres: rollback, concurrent
-admission at limit minus one, and counted-resource races. Scenario ID prefix: `USE`
+admission at limit minus one, and counted-resource races. The cost side uses an in-memory
+`CostStore` and `BudgetStore` fake and miniredis. Scenario ID prefix: `USE`
 (also `CFG`, `REST`, and `RUNS` rows where the test names them).
 
 ## Changing it
