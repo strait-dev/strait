@@ -178,7 +178,7 @@ func LintDir(dir string) ([]Violation, error) {
 		}
 		out = append(out, LintFile(path, content)...)
 	}
-	return out, nil
+	return withV2Rules(dir, out)
 }
 
 // LintPairs walks `dir` and returns one violation per orphaned migration:
