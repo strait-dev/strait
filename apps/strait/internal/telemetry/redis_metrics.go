@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -16,11 +17,24 @@ type redisMetricsHook struct {
 	metrics  redisRuntimeMetrics
 	poolName string
 	stats    redisPoolStatsProvider
+	waits    *redisPoolWaitState
 }
 
 type redisRuntimeMetrics struct {
 	commandDuration metric.Float64Histogram
 	poolActive      metric.Int64Gauge
+	poolWaits       metric.Int64Counter
+	poolWaitSeconds metric.Float64Counter
+	poolTimeouts    metric.Int64Counter
+}
+
+// redisPoolWaitState remembers the cumulative pool counters last reported, so
+// each command records only the growth since the previous one.
+type redisPoolWaitState struct {
+	mu       sync.Mutex
+	waits    uint32
+	waitNs   int64
+	timeouts uint32
 }
 
 type redisPoolStatsProvider interface {
@@ -43,9 +57,25 @@ func newRedisRuntimeMetrics(meter metric.Meter) redisRuntimeMetrics {
 		metric.WithDescription("Redis active connections in the client pool"),
 		metric.WithUnit("1"),
 	)
+	poolWaits, _ := meter.Int64Counter(
+		"strait_redis_pool_waits_total",
+		metric.WithDescription("Times a Redis command waited for a free pooled connection"),
+	)
+	poolWaitSeconds, _ := meter.Float64Counter(
+		"strait_redis_pool_wait_seconds_total",
+		metric.WithDescription("Total time Redis commands waited for a free pooled connection"),
+		metric.WithUnit("s"),
+	)
+	poolTimeouts, _ := meter.Int64Counter(
+		"strait_redis_pool_timeouts_total",
+		metric.WithDescription("Times a Redis command gave up waiting for a pooled connection"),
+	)
 	return redisRuntimeMetrics{
 		commandDuration: commandDuration,
 		poolActive:      poolActive,
+		poolWaits:       poolWaits,
+		poolWaitSeconds: poolWaitSeconds,
+		poolTimeouts:    poolTimeouts,
 	}
 }
 
@@ -58,6 +88,7 @@ func newRedisMetricsHook(metrics redisRuntimeMetrics, poolName string, stats red
 		metrics:  metrics,
 		poolName: poolName,
 		stats:    stats,
+		waits:    &redisPoolWaitState{},
 	}
 }
 
@@ -104,7 +135,24 @@ func (h redisMetricsHook) recordPool(ctx context.Context) {
 	if stats.TotalConns > stats.IdleConns {
 		active = int64(stats.TotalConns - stats.IdleConns)
 	}
-	h.metrics.poolActive.Record(ctx, active, metric.WithAttributes(attribute.String("pool", h.poolName)))
+	attrs := metric.WithAttributes(attribute.String("pool", h.poolName))
+	h.metrics.poolActive.Record(ctx, active, attrs)
+
+	h.waits.mu.Lock()
+	waits, timeouts := stats.WaitCount-h.waits.waits, stats.Timeouts-h.waits.timeouts
+	waitNs := stats.WaitDurationNs - h.waits.waitNs
+	h.waits.waits, h.waits.timeouts, h.waits.waitNs = stats.WaitCount, stats.Timeouts, stats.WaitDurationNs
+	h.waits.mu.Unlock()
+
+	if waits > 0 && h.metrics.poolWaits != nil {
+		h.metrics.poolWaits.Add(ctx, int64(waits), attrs)
+	}
+	if waitNs > 0 && h.metrics.poolWaitSeconds != nil {
+		h.metrics.poolWaitSeconds.Add(ctx, time.Duration(waitNs).Seconds(), attrs)
+	}
+	if timeouts > 0 && h.metrics.poolTimeouts != nil {
+		h.metrics.poolTimeouts.Add(ctx, int64(timeouts), attrs)
+	}
 }
 
 func normalizeRedisCommand(command string) string {

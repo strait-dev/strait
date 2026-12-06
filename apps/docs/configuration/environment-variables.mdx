@@ -201,9 +201,10 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | Variable | Default | Description |
 |---|---|---|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | - | OpenTelemetry endpoint for traces and logs. |
+| `OTEL_TRACES_SAMPLE_RATE` | `1` | Fraction of traces exported, from `0.0` to `1.0`. The choice is made by trace id, so one trace is exported whole or not at all. Spans that end in error are exported whatever the rate. The export queue holds 4096 spans and drops the oldest when a collector is slow or down; drops are counted in `strait_trace_spans_dropped_total`. |
 | `OTEL_LOGS_EXPORTER` | `none` recommended locally | Set to `none` for local development when no OTLP logs endpoint is available, otherwise the collector may emit repeated OTLP log ingestion errors. |
-| `OTLP_METRIC_ENDPOINT` | - | OpenTelemetry endpoint for metrics, if different. |
-| `OTLP_METRIC_ENABLED` | `false` | Enable OTLP metric export. |
+| `OTLP_METRIC_ENDPOINT` | - | Reserved. Metrics are exposed on `/metrics` in Prometheus format and are not pushed over OTLP. |
+| `OTLP_METRIC_ENABLED` | `false` | Reserved. Has no effect; metrics are exposed on `/metrics`. |
 | `DB_TRACE_STATEMENTS` | `false` | Enable per-SQL-statement pgx tracing and Sentry breadcrumbs. Keep disabled on hot production paths unless diagnosing database behavior. |
 | `SENTRY_DSN` | - | Sentry DSN for error reporting. |
 | `SENTRY_ENVIRONMENT` | - | Environment tag for Sentry and OTel resources, such as `production` or `staging`. |

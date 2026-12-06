@@ -21,6 +21,20 @@ import (
 // Returns a shutdown function that should be deferred.
 // If endpoint is empty, tracing is disabled (noop).
 func Init(ctx context.Context, serviceName, endpoint, environment string) (func(context.Context) error, error) {
+	return InitWithOptions(ctx, serviceName, endpoint, environment, TraceOptions{SampleRate: 1})
+}
+
+// TraceOptions tunes trace export.
+type TraceOptions struct {
+	// SampleRate is the fraction of traces exported, chosen by trace id.
+	// Error spans are exported whatever the rate. See NewTraceSampler.
+	SampleRate float64
+	// QueueSize bounds the export queue; zero means DefaultSpanQueueSize.
+	QueueSize int
+}
+
+// InitWithOptions is Init with a sampling rate and a queue bound.
+func InitWithOptions(ctx context.Context, serviceName, endpoint, environment string, opts TraceOptions) (func(context.Context) error, error) {
 	if endpoint == "" {
 		slog.Info("otel tracing disabled (no endpoint configured)")
 		return func(context.Context) error { return nil }, nil
@@ -30,13 +44,13 @@ func Init(ctx context.Context, serviceName, endpoint, environment string) (func(
 	if err != nil {
 		return nil, otlpEndpointParseError("trace", err)
 	}
-	opts := []otlptracehttp.Option{
+	exporterOpts := []otlptracehttp.Option{
 		otlptracehttp.WithEndpoint(u.Host),
 	}
 	if u.Scheme == "http" {
-		opts = append(opts, otlptracehttp.WithInsecure())
+		exporterOpts = append(exporterOpts, otlptracehttp.WithInsecure())
 	}
-	exporter, err := otlptracehttp.New(ctx, opts...)
+	exporter, err := otlptracehttp.New(ctx, exporterOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("create otlp exporter: %w", err)
 	}
@@ -60,7 +74,8 @@ func Init(ctx context.Context, serviceName, endpoint, environment string) (func(
 	}
 
 	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter),
+		sdktrace.WithSampler(NewTraceSampler(opts.SampleRate)),
+		sdktrace.WithSpanProcessor(NewBoundedSpanProcessor(exporter, opts.QueueSize, otel.Meter("strait/telemetry"), slog.Default())),
 		sdktrace.WithResource(res),
 	)
 

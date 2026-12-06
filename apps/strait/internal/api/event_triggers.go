@@ -139,7 +139,7 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 	s.publishTriggerStatusChange(ctx, trigger)
 	s.enqueueEventTriggerRecord(trigger, domain.EventTriggerStatusReceived)
 	if s.metrics != nil {
-		attrs := metric.WithAttributes(attribute.String("source_type", trigger.SourceType), attribute.String("project_id", trigger.ProjectID))
+		attrs := metric.WithAttributes(attribute.String("source_type", trigger.SourceType))
 		s.metrics.EventTriggersReceived.Add(ctx, 1, attrs)
 		s.metrics.EventTriggerWaitDuration.Record(ctx, now.Sub(trigger.RequestedAt).Seconds(), attrs)
 	}
@@ -396,7 +396,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 		}
 	}
 	if s.metrics != nil {
-		attrs := metric.WithAttributes(attribute.String("source_type", trigger.SourceType), attribute.String("project_id", trigger.ProjectID))
+		attrs := metric.WithAttributes(attribute.String("source_type", trigger.SourceType))
 		s.metrics.EventTriggersTimedOut.Add(ctx, 1, attrs)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventTriggerCancelled, "event_trigger", trigger.ID, map[string]any{
@@ -668,7 +668,7 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	}
 	if s.metrics != nil {
 		for _, t := range resolved {
-			attrs := metric.WithAttributes(attribute.String("source_type", t.SourceType), attribute.String("project_id", t.ProjectID))
+			attrs := metric.WithAttributes(attribute.String("source_type", t.SourceType))
 			s.metrics.EventTriggersReceived.Add(ctx, 1, attrs)
 			s.metrics.EventTriggerWaitDuration.Record(ctx, now.Sub(t.RequestedAt).Seconds(), attrs)
 		}

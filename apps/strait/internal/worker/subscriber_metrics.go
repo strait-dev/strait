@@ -47,7 +47,6 @@ func recordTerminalMetrics(ctx context.Context, m *telemetry.Metrics, event RunL
 			statusAttr := attribute.String("status", string(event.ToStatus))
 			m.RunDuration.Record(ctx, dur, metric.WithAttributes(
 				statusAttr,
-				attribute.String("project_id", run.ProjectID),
 			))
 
 			// Per-tenant job duration tagged with execution mode for cost attribution.
@@ -56,7 +55,6 @@ func recordTerminalMetrics(ctx context.Context, m *telemetry.Metrics, event RunL
 			if run.ProjectID != "" {
 				m.JobDuration.Record(ctx, dur, metric.WithAttributes(
 					statusAttr,
-					attribute.String("project_id", run.ProjectID),
 					attribute.String("tier", executionModeTier(event)),
 				))
 			}
@@ -75,9 +73,7 @@ func recordTerminalMetrics(ctx context.Context, m *telemetry.Metrics, event RunL
 
 	// Per-tenant queue lag: time the run waited before execution began.
 	if event.QueueWait > 0 && run.ProjectID != "" {
-		m.QueueLag.Record(ctx, event.QueueWait.Seconds(), metric.WithAttributes(
-			attribute.String("project_id", run.ProjectID),
-		))
+		m.QueueLag.Record(ctx, event.QueueWait.Seconds(), metric.WithAttributes())
 	}
 }
 
