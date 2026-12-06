@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1642,14 +1641,13 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 			continue
 		}
 		rawKey := "strait_" + hex.EncodeToString(rawBytes)
-		keyHash := sha256.Sum256([]byte(rawKey))
 
 		newKey := &domain.APIKey{
 			ID:                    uuid.Must(uuid.NewV7()).String(),
 			ProjectID:             oldKey.ProjectID,
 			OrgID:                 oldKey.OrgID,
 			Name:                  oldKey.Name + " (auto-rotated)",
-			KeyHash:               hex.EncodeToString(keyHash[:]),
+			KeyHash:               straitcrypto.HashAPIKey(rawKey),
 			KeyPrefix:             rawKey[:domain.APIKeyPrefixLen],
 			Scopes:                oldKey.Scopes,
 			ExpiresAt:             expiresAt,

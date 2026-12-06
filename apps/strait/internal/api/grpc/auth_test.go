@@ -2,13 +2,12 @@ package grpc
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -26,15 +25,12 @@ func (a fakePeerAddr) Network() string { return "test" }
 
 func (a fakePeerAddr) String() string { return string(a) }
 
-// TestHashGRPCAPIKey verifies that hashGRPCAPIKey produces a stable SHA-256 hex digest.
+// TestHashGRPCAPIKey verifies that the worker plane stores and looks up the same
+// hash as the HTTP API.
 func TestHashGRPCAPIKey(t *testing.T) {
 	key := "sk_test_abc123"
-	h := sha256.Sum256([]byte(key))
-	expected := hex.EncodeToString(h[:])
 
-	got := hashGRPCAPIKey(key)
-	assert.Equal(t,
-		expected, got)
+	assert.Equal(t, crypto.HashAPIKey(key), hashGRPCAPIKey(key))
 }
 
 // TestHashGRPCAPIKey_Deterministic verifies that the same key always hashes the same way.

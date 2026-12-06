@@ -4,13 +4,12 @@ package store_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"strait/internal/crypto"
 	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -18,8 +17,7 @@ import (
 )
 
 func storedDeviceCodeForTest(deviceCode string) string {
-	sum := sha256.Sum256([]byte(deviceCode))
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return "sha256:" + crypto.HashToken(crypto.TokenKindDeviceCode, deviceCode)
 }
 
 func TestCreateDeviceCode(t *testing.T) {

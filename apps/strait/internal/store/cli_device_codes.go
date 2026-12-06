@@ -2,12 +2,12 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"strait/internal/crypto"
 
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
@@ -258,8 +258,7 @@ func (q *Queries) classifyFailedDeviceCodeExchange(ctx context.Context, deviceCo
 }
 
 func hashDeviceCode(deviceCode string) string {
-	sum := sha256.Sum256([]byte(deviceCode))
-	return hashedDeviceCodePrefix + hex.EncodeToString(sum[:])
+	return hashedDeviceCodePrefix + crypto.HashToken(crypto.TokenKindDeviceCode, deviceCode)
 }
 
 // CleanupExpiredDeviceCodes deletes device codes that have passed their expiration time.

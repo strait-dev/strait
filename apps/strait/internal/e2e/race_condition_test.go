@@ -4,8 +4,6 @@ package e2e_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/testutil"
 
@@ -268,8 +267,7 @@ func TestRace_ConcurrentAPIKeyRotation(t *testing.T) {
 	projectID := "proj-rotate-" + newID()
 
 	rawKey := "sk_test_" + newID()
-	h := sha256.Sum256([]byte(rawKey))
-	keyHash := hex.EncodeToString(h[:])
+	keyHash := crypto.HashAPIKey(rawKey)
 
 	apiKey := &domain.APIKey{
 		ID:        uuid.Must(uuid.NewV7()).String(),

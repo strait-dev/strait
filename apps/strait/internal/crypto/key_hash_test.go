@@ -69,7 +69,7 @@ func TestOneCanonicalKeyHash(t *testing.T) {
 	t.Run("CRY-026 the one hash function gives one value for one key", func(t *testing.T) {
 		t.Parallel()
 		key := "strait_0123456789abcdef"
-		assert.Equal(t, HashAPIKey(key), SHA256Hex([]byte(key)))
+		assert.Equal(t, HashAPIKey(key), HashToken(TokenKindAPIKey, key))
 		assert.Equal(t, HashAPIKey(key), HashAPIKey("strait_0123456789abcdef"))
 	})
 }
@@ -95,7 +95,7 @@ func TestHashAPIKeyEdgeInputs(t *testing.T) {
 
 	t.Run("CRY-027 the hash of a known key equals a vector computed outside this code", func(t *testing.T) {
 		t.Parallel()
-		// echo -n strait_abc123 | sha256sum
-		assert.Equal(t, "b00acebbe9a4c654153109d8f2639a98b8087b9e2aeae8e2ff6c3e6ff34423a6", HashAPIKey("strait_abc123"))
+		// printf 'strait/token/v1\0api_key\0strait_abc123' | sha256sum
+		assert.Equal(t, "05de3e2bf7f588e56633d91be893544aebbdbcc1e769060fd9006be7639a9e7b", HashAPIKey("strait_abc123"))
 	})
 }
