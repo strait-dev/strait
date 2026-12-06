@@ -84,8 +84,11 @@ func TestRunsRetryRows(t *testing.T) {
 		scheduled := store.scheduleRetries()
 		require.Len(t, scheduled, 1)
 		assert.Equal(t, 2, scheduled[0].attempt)
-		assert.False(t, scheduled[0].at.Before(before.Add(5*time.Second)),
-			"the retry waits at least the policy's initial delay")
+		// The policy delay carries up to 20 percent jitter.
+		assert.False(t, scheduled[0].at.Before(before.Add(4*time.Second)),
+			"the retry waits about the policy's initial delay")
+		assert.True(t, scheduled[0].at.Before(before.Add(7*time.Second)),
+			"the retry does not wait much longer than the policy's initial delay")
 	})
 
 	t.Run("RUNS-119 the same error three times in a row ends the run as a poison pill", func(t *testing.T) {
