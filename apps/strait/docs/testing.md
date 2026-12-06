@@ -83,6 +83,11 @@ Rules:
 - A known gap a test observes but does not fail on is logged with its ID
   (`t.Logf("DUR-079 finding: ...")`), so the log search finds it next to the proofs.
 
+`cmd/coveragecheck` (see [internal/coveragecheck/README.md](../internal/coveragecheck/README.md))
+checks the plan's coverage matrices against the tests: a covered row must cite a test that
+carries its ID, and a test that names an ID with no row fails. Run it as
+`go run ./cmd/coveragecheck -coverage ../../docs/coverage -src .`.
+
 ## Crash tests
 
 The crash harness starts the real `strait` binary as separate processes, kills them with
