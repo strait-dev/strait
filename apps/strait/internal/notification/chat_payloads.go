@@ -27,12 +27,20 @@ func boundedPayloadText(payload []byte) string {
 	return string(payload[:cut]) + notificationTruncatedMarker
 }
 
+// slackTextEscaper escapes the three characters Slack reads as control
+// syntax, so event text cannot open a mention (<!channel>, <@U123>) or a
+// disguised link (<https://example.com|label>).
+var slackTextEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 func marshalSlackPayload(eventType string, payload []byte) ([]byte, error) {
-	return json.Marshal(slackPayload{Text: chatPayloadText(eventType, payload)})
+	return json.Marshal(slackPayload{Text: slackTextEscaper.Replace(chatPayloadText(eventType, payload))})
 }
 
 func marshalDiscordPayload(eventType string, payload []byte) ([]byte, error) {
-	return json.Marshal(discordPayload{Content: chatPayloadText(eventType, payload)})
+	return json.Marshal(discordPayload{
+		Content:         chatPayloadText(eventType, payload),
+		AllowedMentions: discordAllowedMentions{Parse: []string{}},
+	})
 }
 
 type slackPayload struct {
@@ -41,6 +49,14 @@ type slackPayload struct {
 
 type discordPayload struct {
 	Content string `json:"content"`
+
+	// AllowedMentions with an empty parse list stops Discord from pinging
+	// @everyone, @here, a role, or a user named in the event text.
+	AllowedMentions discordAllowedMentions `json:"allowed_mentions"`
+}
+
+type discordAllowedMentions struct {
+	Parse []string `json:"parse"`
 }
 
 func chatPayloadText(eventType string, payload []byte) string {
