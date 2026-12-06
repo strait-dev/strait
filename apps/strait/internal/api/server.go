@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
+	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/health"
 	"strait/internal/httputil"
@@ -1166,7 +1166,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	// Detailed subsystem checks are only exposed to authenticated internal callers.
 	// The public endpoint returns a minimal status to prevent infrastructure fingerprinting.
 	secret := r.Header.Get("X-Internal-Secret")
-	isInternal := secret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(s.config.InternalSecret)) == 1
+	isInternal := secret != "" && crypto.ConstantTimeEqualString(secret, s.config.InternalSecret)
 
 	if s.healthRegistry != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
@@ -1198,7 +1198,7 @@ func (s *Server) handleHealthReady(w http.ResponseWriter, r *http.Request) {
 	// learn which dependency is currently degraded.
 	secret := r.Header.Get("X-Internal-Secret")
 	isInternal := secret != "" && s.config != nil && s.config.InternalSecret != "" &&
-		subtle.ConstantTimeCompare([]byte(secret), []byte(s.config.InternalSecret)) == 1
+		crypto.ConstantTimeEqualString(secret, s.config.InternalSecret)
 
 	if s.healthRegistry != nil {
 		result := s.healthRegistry.CheckAll(r.Context())
