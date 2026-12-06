@@ -127,7 +127,7 @@ func (s *secSweepStore) answer(name string, ft reflect.Type, args []reflect.Valu
 		owner = s.ownerOf(id)
 	}
 	out := make([]reflect.Value, ft.NumOut())
-	scopedMiss := namesCaller && !namesOwner
+	scopedMiss := namesCaller && !namesOwner && owner != secSweepCaller
 	for i := range ft.NumOut() {
 		rt := ft.Out(i)
 		out[i] = reflect.Zero(rt)
@@ -366,6 +366,95 @@ func schemaType(schema map[string]any) string {
 	return ""
 }
 
+// urlFields lists the JSON paths of every property that carries a customer
+// URL in a request body: a name that is "url" or ends in "_url". An array
+// level is written "[]".
+func (b *secSweepBodies) urlFields(method, route string) [][]string {
+	paths, _ := b.doc["paths"].(map[string]any)
+	item, _ := paths[strings.TrimSuffix(route, "/")].(map[string]any)
+	if item == nil {
+		item, _ = paths[route].(map[string]any)
+	}
+	op, _ := item[strings.ToLower(method)].(map[string]any)
+	rb, _ := op["requestBody"].(map[string]any)
+	content, _ := rb["content"].(map[string]any)
+	js, _ := content["application/json"].(map[string]any)
+	schema, _ := js["schema"].(map[string]any)
+	if schema == nil {
+		return nil
+	}
+	var out [][]string
+	b.collectURLFields(schema, nil, 0, &out)
+	return out
+}
+
+func (b *secSweepBodies) collectURLFields(schema map[string]any, prefix []string, depth int, out *[][]string) {
+	schema = b.resolve(schema)
+	if depth > 5 {
+		return
+	}
+	switch schemaType(schema) {
+	case "object":
+		props, _ := schema["properties"].(map[string]any)
+		for name, p := range props {
+			pm, _ := p.(map[string]any)
+			rp := b.resolve(pm)
+			next := append(slices.Clone(prefix), name)
+			if schemaType(rp) == "string" && (name == "url" || strings.HasSuffix(name, "_url")) {
+				*out = append(*out, next)
+				continue
+			}
+			b.collectURLFields(pm, next, depth+1, out)
+		}
+	case "array":
+		items, _ := schema["items"].(map[string]any)
+		if items != nil {
+			b.collectURLFields(items, append(slices.Clone(prefix), "[]"), depth+1, out)
+		}
+	}
+}
+
+// forcedBody builds the minimal valid body and sets the property at path.
+func (b *secSweepBodies) forcedBody(method, route string, path []string, value string) string {
+	paths, _ := b.doc["paths"].(map[string]any)
+	item, _ := paths[strings.TrimSuffix(route, "/")].(map[string]any)
+	if item == nil {
+		item, _ = paths[route].(map[string]any)
+	}
+	op, _ := item[strings.ToLower(method)].(map[string]any)
+	rb, _ := op["requestBody"].(map[string]any)
+	content, _ := rb["content"].(map[string]any)
+	js, _ := content["application/json"].(map[string]any)
+	schema, _ := js["schema"].(map[string]any)
+	out, err := json.Marshal(b.forced(schema, path, value, 0))
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+func (b *secSweepBodies) forced(schema map[string]any, path []string, value string, depth int) any {
+	schema = b.resolve(schema)
+	if len(path) == 0 {
+		return value
+	}
+	switch schemaType(schema) {
+	case "array":
+		items, _ := schema["items"].(map[string]any)
+		return []any{b.forced(items, path[1:], value, depth+1)}
+	case "object":
+		base, _ := b.value(schema, depth).(map[string]any)
+		if base == nil {
+			base = map[string]any{}
+		}
+		props, _ := schema["properties"].(map[string]any)
+		child, _ := props[path[0]].(map[string]any)
+		base[path[0]] = b.forced(child, path[1:], value, depth+1)
+		return base
+	}
+	return b.value(schema, depth)
+}
+
 func (b *secSweepBodies) resolve(schema map[string]any) map[string]any {
 	ref, _ := schema["$ref"].(string)
 	if ref == "" {
@@ -397,6 +486,9 @@ func (b *secSweepBodies) value(schema map[string]any, depth int) any {
 			name, _ := r.(string)
 			if p, ok := props[name].(map[string]any); ok {
 				out[name] = b.value(p, depth+1)
+				if name == "project_id" && b.projectValue != "" {
+					out[name] = b.projectValue
+				}
 			}
 		}
 		if b.foreignIDs || b.mixedIDs {
