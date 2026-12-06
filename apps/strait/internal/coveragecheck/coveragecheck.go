@@ -32,13 +32,14 @@ const (
 	RuleUnmapped    = "unmapped"
 	RuleStyle       = "style"
 	RuleInput       = "input"
+	RulePhaseEnd    = "phase-end"
 )
 
 // Rules lists every rule name, for the -skip flag and the usage text.
 var Rules = []string{
 	RuleSections, RuleRowFormat, RuleIDDuplicate, RuleIDPrefix, RuleIDRetired, RuleSummary,
 	RuleIndex, RuleProof, RuleProofID, RuleOrphanID, RuleMissingTest, RulePartialNote,
-	RuleNAReason, RuleNAApproval, RulePhase, RuleQuestion, RuleUnmapped, RuleStyle, RuleInput,
+	RuleNAReason, RuleNAApproval, RulePhase, RuleQuestion, RuleUnmapped, RuleStyle, RuleInput, RulePhaseEnd,
 }
 
 // Problem is one thing wrong with the matrices.
@@ -78,6 +79,9 @@ type Options struct {
 	CodeownersFile string
 	// Skip lists rule names whose problems are dropped.
 	Skip []string
+	// PhaseEnd names the phase that is closing. When set, every missing or
+	// partial row of that phase or an earlier one is a problem.
+	PhaseEnd string
 }
 
 // Result is the outcome of one Check.
@@ -195,6 +199,7 @@ func Check(opts Options) Result {
 	problems = append(problems, st.checkTestNames()...)
 	problems = append(problems, st.checkUnmapped()...)
 	problems = append(problems, st.checkNAApproval()...)
+	problems = append(problems, st.checkPhaseEnd()...)
 	if readme != nil {
 		problems = append(problems, checkIndex(readmePath, readme, st.matrices)...)
 	} else {
