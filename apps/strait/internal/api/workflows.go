@@ -754,6 +754,9 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 	if wf == nil {
 		return nil, huma.Error404NotFound("workflow not found")
 	}
+	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
+		return nil, huma.Error404NotFound("workflow not found")
+	}
 
 	steps, err := s.store.ListStepsByWorkflowVersion(ctx, workflowID, wf.Version)
 	if err != nil {
@@ -1099,6 +1102,9 @@ type GetActiveVersionsOutput struct {
 }
 
 func (s *Server) handleGetActiveVersions(ctx context.Context, input *GetActiveVersionsInput) (*GetActiveVersionsOutput, error) {
+	if err := s.requireOwnedWorkflow(ctx, input.WorkflowID); err != nil {
+		return nil, err
+	}
 	versions, err := s.store.ListActiveWorkflowVersions(ctx, input.WorkflowID)
 	if err != nil {
 		slog.Error("failed to list active versions", "workflow_id", input.WorkflowID, "error", err)
