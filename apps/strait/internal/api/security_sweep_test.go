@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -52,6 +53,10 @@ type secSweepCall struct {
 	Method string
 	Args   []string
 	Failed bool
+
+	// Dump holds every string and byte slice reachable from the call's
+	// arguments, including fields hidden from JSON, for secret scans.
+	Dump string
 }
 
 // secSweepStore is an APIStore whose every method answers as if tenant A
@@ -69,6 +74,12 @@ type secSweepStore struct {
 	// tenant A. A scoped statement that names the caller never finds a
 	// foreign id.
 	ownerOf func(id string) string
+
+	// failWith, when set, makes every method return it as its error.
+	failWith error
+
+	// panicWith, when set, makes every method panic with it.
+	panicWith any
 }
 
 func newSecSweepStore() *secSweepStore {
@@ -111,10 +122,31 @@ func (s *secSweepStore) answer(name string, ft reflect.Type, args []reflect.Valu
 			}
 		}
 	}
+	var dump strings.Builder
+	for _, a := range args {
+		if a.Type().Implements(reflect.TypeFor[context.Context]()) {
+			continue
+		}
+		secSweepDump(&dump, a, 0)
+	}
 	s.mu.Lock()
-	s.calls = append(s.calls, secSweepCall{Method: name, Args: strArgs})
+	s.calls = append(s.calls, secSweepCall{Method: name, Args: strArgs, Dump: dump.String()})
 	callIdx := len(s.calls) - 1
 	s.mu.Unlock()
+
+	if s.panicWith != nil {
+		panic(s.panicWith)
+	}
+	if s.failWith != nil {
+		out := make([]reflect.Value, ft.NumOut())
+		for i := range ft.NumOut() {
+			out[i] = reflect.Zero(ft.Out(i))
+			if ft.Out(i) == reflect.TypeFor[error]() {
+				out[i] = reflect.ValueOf(s.failWith)
+			}
+		}
+		return out
+	}
 
 	id := ""
 	for _, a := range args {
@@ -197,6 +229,47 @@ func fillOwned(v reflect.Value, id, owner string) {
 			f.SetString(id)
 		case f.Kind() == reflect.String && f.Type() == reflect.TypeFor[string]():
 			f.SetString(secSweepCanary + "-" + name)
+		case f.Type() == reflect.TypeFor[[]byte]():
+			f.SetBytes([]byte(secSweepCanary + "-" + name))
+		case f.Type() == reflect.TypeFor[map[string]string]():
+			f.Set(reflect.ValueOf(map[string]string{"key": secSweepCanary + "-" + name}))
+		}
+	}
+}
+
+// secSweepDump appends every string and byte slice reachable from v, whether
+// or not the field is exported or visible in JSON.
+func secSweepDump(sb *strings.Builder, v reflect.Value, depth int) {
+	if depth > 8 || !v.IsValid() {
+		return
+	}
+	switch v.Kind() {
+	case reflect.String:
+		sb.WriteString(v.String())
+		sb.WriteByte('\n')
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			secSweepDump(sb, v.Elem(), depth+1)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			secSweepDump(sb, v.Field(i), depth+1)
+		}
+	case reflect.Slice, reflect.Array:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			if v.Kind() == reflect.Slice {
+				sb.Write(v.Bytes())
+				sb.WriteByte('\n')
+			}
+			return
+		}
+		for i := range v.Len() {
+			secSweepDump(sb, v.Index(i), depth+1)
+		}
+	case reflect.Map:
+		for _, k := range v.MapKeys() {
+			secSweepDump(sb, k, depth+1)
+			secSweepDump(sb, v.MapIndex(k), depth+1)
 		}
 	}
 }
@@ -320,7 +393,18 @@ type secSweepBodies struct {
 
 	// projectValue, when set, fills every project_id property.
 	projectValue string
+
+	// secretFields fills every optional property that carries a secret with a
+	// request canary, so a scan can find where a submitted secret travels.
+	secretFields bool
 }
+
+// secSweepRequestSecret is the value submitted for secret properties.
+const secSweepRequestSecret = "REQ-SECRET-CANARY"
+
+// secSweepSecretProp matches the names of request properties that carry a
+// secret.
+var secSweepSecretProp = regexp.MustCompile(`(?i)(secret|password|token|credential|api_?key|private_key|signing|auth_config|^value$|^key$)`)
 
 func newSecSweepBodies(t *testing.T, spec []byte) *secSweepBodies {
 	t.Helper()
@@ -488,6 +572,20 @@ func (b *secSweepBodies) value(schema map[string]any, depth int) any {
 				out[name] = b.value(p, depth+1)
 				if name == "project_id" && b.projectValue != "" {
 					out[name] = b.projectValue
+				}
+			}
+		}
+		if b.secretFields {
+			for name, p := range props {
+				pm := b.resolve(p.(map[string]any))
+				if !secSweepSecretProp.MatchString(name) {
+					continue
+				}
+				switch schemaType(pm) {
+				case "string":
+					out[name] = secSweepRequestSecret + "-" + name
+				case "object":
+					out[name] = map[string]any{"token": secSweepRequestSecret + "-" + name}
 				}
 			}
 		}
