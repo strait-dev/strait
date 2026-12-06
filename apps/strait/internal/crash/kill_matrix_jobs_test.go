@@ -398,7 +398,7 @@ func TestJobGracefulDrain(t *testing.T) {
 func TestJobCronOverlapUnderCrash(t *testing.T) {
 	// cronFireLostBug names the miss behind a fire time that made no
 	// run after a worker kill 50 ms past it (DUR-057).
-	const cronFireLostBug = "strait-v2-plan#43"
+	const cronFireLostBug = "strait-v2-plan#23"
 	const fires = 3
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
