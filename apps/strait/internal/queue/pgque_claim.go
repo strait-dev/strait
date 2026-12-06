@@ -6,6 +6,7 @@ import (
 
 	"strait/internal/dbscan"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -372,9 +373,63 @@ func (q *PgQueQueue) claimRunsUnconstrained(ctx context.Context, req pgQueClaimR
 	return scanPgQueClaimedRuns(rows, req.Limit, "pgque claim unconstrained")
 }
 
+// claimRunsWithConcurrency claims runs of jobs that have a concurrency limit.
+// The per-job advisory locks are taken in their own statement before the claim
+// statement runs. A statement reads the snapshot it took when it started, so a
+// lock taken inside the claim statement would be granted after a competing
+// claim committed, while the statement still counted the active claims from
+// before that commit and admitted a run over the limit. Taking the locks first
+// makes the claim statement start after every earlier claim of the same job
+// has committed.
 func (q *PgQueQueue) claimRunsWithConcurrency(ctx context.Context, req pgQueClaimRunRequest) ([]domain.JobRun, error) {
+	beginner, ok := q.db.(store.TxBeginner)
+	if !ok {
+		return q.claimRunsWithConcurrencyOn(ctx, q.db, req)
+	}
+
+	tx, err := beginner.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("pgque claim runs: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := lockLimitedClaimJobs(ctx, tx, req.RunIDs); err != nil {
+		return nil, err
+	}
+	runs, err := q.claimRunsWithConcurrencyOn(ctx, tx, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("pgque claim runs: commit: %w", err)
+	}
+	return runs, nil
+}
+
+// lockLimitedClaimJobs takes the advisory lock of every job in runIDs that has
+// a concurrency limit, in job id order so two claims never wait on each other.
+// The locks last until the transaction ends.
+func lockLimitedClaimJobs(ctx context.Context, tx store.DBTX, runIDs []string) error {
+	if _, err := tx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(hashtextextended(limited.job_id, 0))
+		FROM (
+			SELECT DISTINCT s.job_id
+			FROM job_run_state s
+			WHERE s.run_id = ANY($1::text[])
+			  AND (COALESCE(s.job_max_concurrency, 0) > 0
+			       OR COALESCE(s.job_max_concurrency_per_key, 0) > 0)
+			ORDER BY s.job_id
+		) limited`,
+		runIDs,
+	); err != nil {
+		return fmt.Errorf("pgque claim runs: lock limited jobs: %w", err)
+	}
+	return nil
+}
+
+func (q *PgQueQueue) claimRunsWithConcurrencyOn(ctx context.Context, db store.DBTX, req pgQueClaimRunRequest) ([]domain.JobRun, error) {
 	workerArgs := req.Filter.workerArgs()
-	rows, err := q.db.Query(ctx, fmt.Sprintf(`
+	rows, err := db.Query(ctx, fmt.Sprintf(`
 		WITH input AS (
 			SELECT *
 			FROM unnest($1::text[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
