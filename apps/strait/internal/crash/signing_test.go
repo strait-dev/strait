@@ -46,7 +46,7 @@ func TestJobDispatchIsSignedFromJobCache(t *testing.T) {
 	})
 
 	t.Run("every call is signed, including those served from the job cache", func(t *testing.T) {
-		knownFailure(t, "unfiled: the job cache drops the endpoint signing secret")
+		knownFailure(t, "strait-v2-plan#13")
 		unsigned := 0
 		for _, c := range s.Endpoint.Calls() {
 			if !c.Signed {
