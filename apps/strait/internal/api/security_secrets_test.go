@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 
 	"strait/internal/config"
 	straitcrypto "strait/internal/crypto"
+	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,7 +82,7 @@ func secSecretsStoredFields(t *testing.T) []string {
 			hidden := f.Tag.Get("json") == "-"
 			bytesOrString := f.Type.Kind() == reflect.String || f.Type == reflect.TypeFor[[]byte]() || f.Type == reflect.TypeFor[map[string]string]()
 			if _, benign := secSecretsNotSecret[f.Name]; bytesOrString && !benign && (hidden || secSecretsFieldName.MatchString(f.Name)) {
-				found[f.Name] = true
+				found[rt.Name()+"."+f.Name] = true
 			}
 			walk(f.Type)
 		}
@@ -94,6 +97,8 @@ func secSecretsStoredFields(t *testing.T) []string {
 			walk(f.Type.Out(j))
 		}
 	}
+	// Environment variable values are secrets whatever the variable is named.
+	found["Environment.Variables"] = true
 	var out []string
 	for name := range found {
 		out = append(out, name)
@@ -124,6 +129,8 @@ var secSecretsSealedInStore = map[string]string{
 	"UpdateLogDrain":            "store/log_drains.go seals auth_config (log_drains_sealing_test.go)",
 	"CreateNotificationChannel": "store/notification_channels.go encrypts config",
 	"UpdateNotificationChannel": "store/notification_channels.go encrypts config",
+	"CreateEnvironment":         "store/environments.go seals variables (environments_unit_test.go)",
+	"UpdateEnvironment":         "store/environments.go seals variables (environments_unit_test.go)",
 }
 
 // secSecretsStream reports whether a route is a long-lived event stream,
@@ -188,6 +195,14 @@ func TestSecuritySecretsSweep(t *testing.T) {
 	}
 	require.Greater(t, len(all), 100, "the sweep must reach the route table")
 
+	t.Run("SEC-031 the scanner finds a planted secret", func(t *testing.T) {
+		assert.Contains(t, fields, "JobSecret.Value")
+		assert.Contains(t, fields, "Job.EndpointSigningSecret")
+		assert.NotEmpty(t, secSecretsLeaks(`{"a":"`+secSweepCanary+`-JobSecret.Value"}`, fields))
+		assert.NotEmpty(t, secSecretsLeaks(`{"a":"`+secSweepRequestSecret+`-secret"}`, fields))
+		assert.Empty(t, secSecretsLeaks(`{"a":"`+secSweepCanary+`-JobSecret.ValueSuffix"}`, fields), "a longer field name is a different field")
+	})
+
 	t.Run("SEC-031 no response returns a stored or submitted secret", func(t *testing.T) {
 		reached := 0
 		for _, o := range all {
@@ -220,6 +235,28 @@ func TestSecuritySecretsSweep(t *testing.T) {
 			}
 		}
 		assert.Positive(t, audits, "the sweep must reach audit writes")
+	})
+
+	t.Run("SEC-037 environment routes name their variables and never show a value", func(t *testing.T) {
+		reached := 0
+		for _, o := range all {
+			if !strings.Contains(o.name, "/v1/environments") || o.code >= 300 || o.code == http.StatusNoContent {
+				continue
+			}
+			reached++
+			assert.NotContains(t, o.body, secSweepCanary+"-Environment.Variables", "%s returned a variable value", o.name)
+			assert.NotContains(t, o.body, secSweepRequestSecret, "%s returned a submitted variable value", o.name)
+		}
+		assert.GreaterOrEqual(t, reached, 4, "the sweep must reach the environment routes")
+
+		for _, o := range all {
+			for _, w := range o.writes {
+				if w.Method == "CreateAuditEvent" && strings.Contains(o.name, "/v1/environments") {
+					assert.NotContains(t, w.Dump, secSweepCanary+"-Environment.Variables", "%s audited a variable value", o.name)
+					assert.NotContains(t, w.Dump, secSweepRequestSecret, "%s audited a submitted variable value", o.name)
+				}
+			}
+		}
 	})
 
 	t.Run("SEC-044 no write persists a submitted secret in plaintext", func(t *testing.T) {
@@ -304,5 +341,69 @@ func TestSecurityQueryStringLogs(t *testing.T) {
 		assert.NotContains(t, logs.String(), secSweepRequestSecret)
 		assert.Contains(t, logs.String(), `"path":"/v1/jobs"`, "the request log must record the route")
 		assert.Contains(t, logs.String(), `"query"`, "the request log must record the query keys")
+	})
+}
+
+// secFillDeep sets every string, byte slice, and string map reachable from v
+// to the canary for its field name, so a response can be scanned for the
+// fields that must stay hidden.
+func secFillDeep(v reflect.Value, depth int) {
+	if depth > 6 {
+		return
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		if v.IsNil() {
+			v.Set(reflect.New(v.Type().Elem()))
+		}
+		secFillDeep(v.Elem(), depth+1)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			f := v.Field(i)
+			if !f.CanSet() || v.Type().Field(i).Type.PkgPath() == "time" {
+				continue
+			}
+			canary := secSweepCanary + "-" + v.Type().Name() + "." + v.Type().Field(i).Name
+			switch {
+			case f.Kind() == reflect.String:
+				f.SetString(canary)
+			case f.Type() == reflect.TypeFor[json.RawMessage]():
+				f.Set(reflect.ValueOf(json.RawMessage(`"` + canary + `"`)))
+			case f.Type() == reflect.TypeFor[[]byte]():
+				f.SetBytes([]byte(canary))
+			case f.Type() == reflect.TypeFor[map[string]string]():
+				f.Set(reflect.ValueOf(map[string]string{"key": canary}))
+			case f.Kind() == reflect.Slice && f.Type().Elem().Kind() == reflect.Struct:
+				sl := reflect.MakeSlice(f.Type(), 1, 1)
+				secFillDeep(sl.Index(0), depth+1)
+				f.Set(sl)
+			case f.Kind() == reflect.Pointer && f.Type().Elem().Kind() == reflect.Struct:
+				secFillDeep(f, depth+1)
+			}
+		}
+	}
+}
+
+// TestSecurityDebugBundle exports a run's debug bundle from a store row whose
+// every field holds a canary, and checks the secret-bearing ones stay out.
+func TestSecurityDebugBundle(t *testing.T) {
+	t.Run("SEC-038 the debug bundle holds no secret field", func(t *testing.T) {
+		fields := secSecretsStoredFields(t)
+		srv, st := newSecSecretsServer(t)
+		st.GetDebugBundleFunc = func(_ context.Context, runID string) (*domain.DebugBundle, error) {
+			bundle := &domain.DebugBundle{}
+			secFillDeep(reflect.ValueOf(bundle).Elem(), 0)
+			bundle.Run.ID = runID
+			bundle.Run.ProjectID = secSweepOwner
+			return bundle, nil
+		}
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, secSweepRequest(http.MethodGet, "/v1/runs/run-1/debug-bundle", secSweepOwner, ""))
+
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), "run-1", "the bundle must carry the run")
+		assert.Contains(t, w.Body.String(), secSweepCanary+"-", "the bundle must carry the run's own fields")
+		assert.Empty(t, secSecretsLeaks(w.Body.String(), fields), "the bundle exposed a secret field: %s", w.Body.String())
 	})
 }

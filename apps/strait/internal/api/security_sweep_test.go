@@ -222,17 +222,18 @@ func fillOwned(v reflect.Value, id, owner string) {
 			continue
 		}
 		name := v.Type().Field(i).Name
+		canary := secSweepCanary + "-" + v.Type().Name() + "." + name
 		switch {
 		case f.Kind() == reflect.String && name == "ProjectID":
 			f.SetString(owner)
 		case f.Kind() == reflect.String && name == "ID":
 			f.SetString(id)
 		case f.Kind() == reflect.String && f.Type() == reflect.TypeFor[string]():
-			f.SetString(secSweepCanary + "-" + name)
+			f.SetString(canary)
 		case f.Type() == reflect.TypeFor[[]byte]():
-			f.SetBytes([]byte(secSweepCanary + "-" + name))
+			f.SetBytes([]byte(canary))
 		case f.Type() == reflect.TypeFor[map[string]string]():
-			f.Set(reflect.ValueOf(map[string]string{"key": secSweepCanary + "-" + name}))
+			f.Set(reflect.ValueOf(map[string]string{"key": canary}))
 		}
 	}
 }
@@ -404,7 +405,7 @@ const secSweepRequestSecret = "REQ-SECRET-CANARY"
 
 // secSweepSecretProp matches the names of request properties that carry a
 // secret.
-var secSweepSecretProp = regexp.MustCompile(`(?i)(secret|password|token|credential|api_?key|private_key|signing|auth_config|^value$|^key$)`)
+var secSweepSecretProp = regexp.MustCompile(`(?i)(secret|password|token|credential|api_?key|private_key|signing|auth_config|^variables$|^value$|^key$)`)
 
 func newSecSweepBodies(t *testing.T, spec []byte) *secSweepBodies {
 	t.Helper()

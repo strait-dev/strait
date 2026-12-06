@@ -258,3 +258,19 @@ func TestCostService_GetCostHistory(t *testing.T) {
 		require.ErrorIs(t, err, boom)
 	})
 }
+
+func TestExportCSVEscapesFormulaCells(t *testing.T) {
+	t.Run("SEC-042 a project id that is a formula is escaped in the usage export", func(t *testing.T) {
+		rows := exportRows(t, newBoundedStore(
+			CostRecord{ProjectID: "=HYPERLINK(\"https://evil.example\")", PeriodDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), RunsCount: 1, ComputeCostMicro: 1},
+			CostRecord{ProjectID: "@SUM(1+1)", PeriodDate: time.Date(2026, 1, 16, 0, 0, 0, 0, time.UTC), RunsCount: 1, ComputeCostMicro: 1},
+			CostRecord{ProjectID: "+cmd", PeriodDate: time.Date(2026, 1, 17, 0, 0, 0, 0, time.UTC), RunsCount: 1, ComputeCostMicro: 1},
+			CostRecord{ProjectID: "-1", PeriodDate: time.Date(2026, 1, 18, 0, 0, 0, 0, time.UTC), RunsCount: 1, ComputeCostMicro: 1},
+		))
+
+		require.Len(t, rows, 5)
+		for _, row := range rows[1:] {
+			assert.True(t, strings.HasPrefix(row[1], "'"), "project cell %q must be escaped", row[1])
+		}
+	})
+}
