@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/queue"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func TestBackpressure_FirstConsumeSucceeds(t *testing.T) {
 		DefaultRefillPerSec: 1,
 	}, true)
 	assert.NoError(t, bp.TryConsume(ctx,
-		"proj-bp-first",
+		testutil.ID("proj-bp-first"),
 	))
 
 }
@@ -39,7 +40,7 @@ func TestBackpressure_ExhaustionThrottles(t *testing.T) {
 		DefaultMaxTokens:    3,
 		DefaultRefillPerSec: 1,
 	}, true)
-	project := "proj-bp-exhaust"
+	project := testutil.ID("proj-bp-exhaust")
 
 	// Consume 3 tokens — all should succeed.
 	for range 3 {
@@ -67,18 +68,18 @@ func TestBackpressure_ProjectIsolation(t *testing.T) {
 		DefaultRefillPerSec: 1,
 	}, true)
 	require.NoError(t, bp.TryConsume(
-		ctx, "proj-bp-iso-a",
+		ctx, testutil.ID("proj-bp-iso-a"),
 	))
 
 	// Project A drains its bucket.
 
-	if _, ok := queue.AsThrottled(bp.TryConsume(ctx, "proj-bp-iso-a")); !ok {
+	if _, ok := queue.AsThrottled(bp.TryConsume(ctx, testutil.ID("proj-bp-iso-a"))); !ok {
 		assert.Fail(t,
 
 			"A should be throttled")
 	}
 	assert.NoError(t, bp.TryConsume(ctx,
-		"proj-bp-iso-b",
+		testutil.ID("proj-bp-iso-b"),
 	))
 
 	// Project B unaffected.
@@ -94,7 +95,7 @@ func TestBackpressure_RefillAfterWait(t *testing.T) {
 		DefaultMaxTokens:    1,
 		DefaultRefillPerSec: 10, // 10/sec → 100ms per token
 	}, true)
-	project := "proj-bp-refill"
+	project := testutil.ID("proj-bp-refill")
 	require.NoError(t, bp.TryConsume(
 		ctx, project,
 	))
@@ -122,7 +123,7 @@ func TestBackpressure_PreservesPartialRefillAcrossSuccessfulConsume(t *testing.T
 		DefaultMaxTokens:    2,
 		DefaultRefillPerSec: 2, // 2/sec -> 500ms per token
 	}, true)
-	project := "proj-bp-partial-refill"
+	project := testutil.ID("proj-bp-partial-refill")
 
 	require.NoError(t, bp.TryConsume(ctx, project))
 
@@ -149,7 +150,7 @@ func TestBackpressure_DisabledIsNoOp(t *testing.T) {
 	// Hammer 1000 times; none should throttle.
 	for range 1000 {
 		require.NoError(t, bp.TryConsume(
-			ctx, "proj-bp-off",
+			ctx, testutil.ID("proj-bp-off"),
 		),
 		)
 
@@ -165,7 +166,7 @@ func TestBackpressure_ConcurrentConsumers(t *testing.T) {
 		DefaultMaxTokens:    10,
 		DefaultRefillPerSec: 0, // no refill so the cap is deterministic within the run
 	}, true)
-	project := "proj-bp-concurrent"
+	project := testutil.ID("proj-bp-concurrent")
 
 	var allowed, throttled atomic.Int64
 	var wg sync.WaitGroup

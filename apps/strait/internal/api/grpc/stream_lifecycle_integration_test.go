@@ -18,6 +18,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
@@ -202,9 +203,9 @@ func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker(t *testing.T) {
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-subscribe-failure"
-		apiKeyID  = "key-subscribe-failure"
+	var (
+		projectID = testutil.ID("proj-subscribe-failure")
+		apiKeyID  = testutil.ID("key-subscribe-failure")
 		rawKey    = "strait_subscribeFailureKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -242,10 +243,10 @@ func TestIntegration_StreamTasks_APIKeyRevokeReturnsWithoutClientRecv(t *testing
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-stream-revoke"
+	var (
+		projectID = testutil.ID("proj-stream-revoke")
 		workerID  = "worker-stream-revoke"
-		apiKeyID  = "key-stream-revoke"
+		apiKeyID  = testutil.ID("key-stream-revoke")
 		rawKey    = "strait_streamRevokeTestKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -321,10 +322,10 @@ func TestIntegration_StreamTasks_RevokeBeforeRegistrationRejectsWorker(t *testin
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-pre-registration-revoke"
+	var (
+		projectID = testutil.ID("proj-pre-registration-revoke")
 		workerID  = "worker-pre-registration-revoke"
-		apiKeyID  = "key-pre-registration-revoke"
+		apiKeyID  = testutil.ID("key-pre-registration-revoke")
 		rawKey    = "strait_preRegistrationRevokeKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -410,10 +411,10 @@ func TestIntegration_StreamTasks_APIKeyExpiryClosesRegisteredStream(t *testing.T
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-stream-expiry"
+	var (
+		projectID = testutil.ID("proj-stream-expiry")
 		workerID  = "worker-stream-expiry"
-		apiKeyID  = "key-stream-expiry"
+		apiKeyID  = testutil.ID("key-stream-expiry")
 		rawKey    = "strait_streamExpiryTestKey"
 	)
 	expiresAt := time.Now().Add(750 * time.Millisecond)
@@ -493,10 +494,10 @@ func TestIntegration_StreamTasks_APIKeyRotationGraceSignalClosesRegisteredStream
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-stream-rotation-expiry"
+	var (
+		projectID = testutil.ID("proj-stream-rotation-expiry")
 		workerID  = "worker-stream-rotation-expiry"
-		apiKeyID  = "key-stream-rotation-expiry"
+		apiKeyID  = testutil.ID("key-stream-rotation-expiry")
 		rawKey    = "strait_streamRotationExpiryKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -583,9 +584,9 @@ func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker(t *
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-pre-registration-expiry"
-		apiKeyID  = "key-pre-registration-expiry"
+	var (
+		projectID = testutil.ID("proj-pre-registration-expiry")
+		apiKeyID  = testutil.ID("key-pre-registration-expiry")
 		rawKey    = "strait_preRegistrationExpiryKey"
 	)
 	expiresAt := time.Now().Add(250 * time.Millisecond)
@@ -644,10 +645,10 @@ func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration(t *te
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-registration-revalidate"
+	var (
+		projectID = testutil.ID("proj-registration-revalidate")
 		workerID  = "worker-registration-revalidate"
-		apiKeyID  = "key-registration-revalidate"
+		apiKeyID  = testutil.ID("key-registration-revalidate")
 		rawKey    = "strait_registrationRevalidateKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -720,9 +721,9 @@ func TestIntegration_StreamTasks_PreRegistrationStreamsCountTowardAPIKeyQuota(t 
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-pre-registration-quota"
-		apiKeyID  = "key-pre-registration-quota"
+	var (
+		projectID = testutil.ID("proj-pre-registration-quota")
+		apiKeyID  = testutil.ID("key-pre-registration-quota")
 		rawKey    = "strait_preRegistrationQuotaKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)

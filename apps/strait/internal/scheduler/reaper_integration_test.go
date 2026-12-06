@@ -12,6 +12,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/scheduler"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -168,7 +169,7 @@ func TestIntegration_MonitorQueueDepth_WithItems(t *testing.T) {
 		listFn: func(_ context.Context) ([]store.QueueJobDepth, error) {
 			called.Store(true)
 			return []store.QueueJobDepth{
-				{JobID: "job-1", QueuedCount: 42, QueueDepthAlertThreshold: 10},
+				{JobID: testutil.ID("job-1"), QueuedCount: 42, QueueDepthAlertThreshold: 10},
 			}, nil
 		},
 	}
@@ -227,7 +228,7 @@ func TestIntegration_MonitorDLQDepth_WithFailedRuns(t *testing.T) {
 		listFn: func(_ context.Context) ([]scheduler.DLQJobDepth, error) {
 			called.Store(true)
 			return []scheduler.DLQJobDepth{
-				{JobID: "job-dlq-1", WebhookURL: "https://example.com", DLQCount: 5, DLQAlertThreshold: 3},
+				{JobID: testutil.ID("job-dlq-1"), WebhookURL: "https://example.com", DLQCount: 5, DLQAlertThreshold: 3},
 			}, nil
 		},
 	}
@@ -302,7 +303,7 @@ func TestIntegration_ReapOrphanedStepRuns_CompletedParent(t *testing.T) {
 	var completedCalls atomic.Int32
 	wfCallback := &intMockWorkflowCallback{
 		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
-			assert.Equal(t, "jr-1", run.ID)
+			assert.Equal(t, testutil.ID("jr-1"), run.ID)
 			assert.Equal(t, domain.StatusCompleted, run.Status)
 			completedCalls.Add(1)
 			return nil
@@ -313,10 +314,10 @@ func TestIntegration_ReapOrphanedStepRuns_CompletedParent(t *testing.T) {
 		listOrphansFn: func(_ context.Context) ([]store.OrphanedStepRun, error) {
 			return []store.OrphanedStepRun{
 				{
-					StepRunID:     "sr-1",
+					StepRunID:     testutil.ID("sr-1"),
 					StepRef:       "step-a",
-					WorkflowRunID: "wfr-1",
-					JobRunID:      "jr-1",
+					WorkflowRunID: testutil.ID("wfr-1"),
+					JobRunID:      testutil.ID("jr-1"),
 					JobStatus:     domain.StatusCompleted,
 				},
 			}, nil
@@ -335,7 +336,7 @@ func TestIntegration_ReapOrphanedStepRuns_FailedParent(t *testing.T) {
 	var failedCalls atomic.Int32
 	wfCallback := &intMockWorkflowCallback{
 		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
-			assert.Equal(t, "jr-2", run.ID)
+			assert.Equal(t, testutil.ID("jr-2"), run.ID)
 			assert.Equal(t, domain.StatusFailed, run.Status)
 			failedCalls.Add(1)
 			return nil
@@ -346,10 +347,10 @@ func TestIntegration_ReapOrphanedStepRuns_FailedParent(t *testing.T) {
 		listOrphansFn: func(_ context.Context) ([]store.OrphanedStepRun, error) {
 			return []store.OrphanedStepRun{
 				{
-					StepRunID:     "sr-2",
+					StepRunID:     testutil.ID("sr-2"),
 					StepRef:       "step-b",
-					WorkflowRunID: "wfr-2",
-					JobRunID:      "jr-2",
+					WorkflowRunID: testutil.ID("wfr-2"),
+					JobRunID:      testutil.ID("jr-2"),
 					JobStatus:     domain.StatusFailed,
 				},
 			}, nil
@@ -486,7 +487,7 @@ func TestIntegration_RecordCronDrift_ValidCronExpr(t *testing.T) {
 	q := intTestQueue(t)
 
 	// Create a cron job so LoadJobs picks it up.
-	_ = intCreateJob(t, ctx, st, "proj-drift", func(j *domain.Job) {
+	_ = intCreateJob(t, ctx, st, testutil.ID("proj-drift"), func(j *domain.Job) {
 		j.Cron = "* * * * *"
 	})
 

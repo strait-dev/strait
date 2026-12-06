@@ -31,7 +31,7 @@ func TestIntegration_RunsRateLimitWindowSlides(t *testing.T) {
 	})
 	t.Cleanup(srv.Close)
 
-	projectID := "project-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	_, err := db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "rate window project")
 	require.NoError(t, err)
 	job := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})

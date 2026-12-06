@@ -83,7 +83,7 @@ func newIdemTxHarness(t *testing.T, afterCommit func(h *idemTxHarness)) *idemTxH
 
 	st := store.NewWithContextRouting(db.Pool)
 	st.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
-	h := &idemTxHarness{db: db, projectID: "project-" + uuid.Must(uuid.NewV7()).String()}
+	h := &idemTxHarness{db: db, projectID: testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())}
 	h.srv = NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 		Store:  st,

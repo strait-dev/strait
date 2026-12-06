@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/scheduler"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -93,9 +94,9 @@ func TestReapAuditEvents_HonorsPerProjectOverride(t *testing.T) {
 	q := intTestStore(t)
 	pool := getTestDB(t).Pool
 
-	const (
-		projA = "proj-retention-a" // 30-day override
-		projB = "proj-retention-b" // no override, falls to default 365
+	var (
+		projA = testutil.ID("proj-retention-a") // 30-day override
+		projB = testutil.ID("proj-retention-b") // no override, falls to default 365
 	)
 	seedProjectQuotaRetention(t, ctx, pool, projA, 30)
 
@@ -122,7 +123,7 @@ func TestReapAuditEvents_ZeroDaysDisables(t *testing.T) {
 	q := intTestStore(t)
 	pool := getTestDB(t).Pool
 
-	const projID = "proj-retention-zero"
+	var projID = testutil.ID("proj-retention-zero")
 	seedProjectQuotaRetention(t, ctx, pool, projID, 0)
 
 	// Older than default. Without the disable, the default sweep would trim it.
@@ -145,7 +146,7 @@ func TestReapAuditEvents_DefaultQuotaRowInheritsDefaultRetention(t *testing.T) {
 	q := intTestStore(t)
 	pool := getTestDB(t).Pool
 
-	const projID = "proj-retention-default-row"
+	var projID = testutil.ID("proj-retention-default-row")
 	seedDefaultQuotaRow(t, ctx, pool, projID)
 
 	old := time.Now().UTC().Add(-400 * 24 * time.Hour)
@@ -167,7 +168,7 @@ func TestReapAuditEvents_MetricEmitted(t *testing.T) {
 	q := intTestStore(t)
 	pool := getTestDB(t).Pool
 
-	const projID = "proj-retention-metric"
+	var projID = testutil.ID("proj-retention-metric")
 	seedProjectQuotaRetention(t, ctx, pool, projID, 7)
 
 	old := time.Now().UTC().Add(-30 * 24 * time.Hour)

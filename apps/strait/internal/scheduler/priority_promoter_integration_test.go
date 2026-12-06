@@ -37,7 +37,7 @@ func createJobAndQueuedRuns(t *testing.T, st *store.Queries, q promoterEnqueuer,
 	ctx := context.Background()
 	job := &domain.Job{
 		ID:          uuid.Must(uuid.NewV7()).String(),
-		ProjectID:   "promoter-test-" + uuid.Must(uuid.NewV7()).String(),
+		ProjectID:   testutil.ID("promoter-test-" + uuid.Must(uuid.NewV7()).String()),
 		Name:        "promoter-job",
 		Slug:        "promoter-job-" + uuid.Must(uuid.NewV7()).String()[:8],
 		EndpointURL: "https://example.com/x",

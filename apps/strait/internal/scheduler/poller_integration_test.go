@@ -11,6 +11,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/scheduler"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
@@ -72,7 +73,7 @@ func TestIntegration_DelayedPoller_ImmediateActivation(t *testing.T) {
 	ctx := context.Background()
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-poller-immediate")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-poller-immediate"))
 	intCreateDelayedRun(t, ctx, st, job, time.Now().Add(-time.Minute))
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -94,7 +95,7 @@ func TestIntegration_DelayedPoller_DrainsMultipleBatchesPerTick(t *testing.T) {
 	ctx := context.Background()
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-poller-backlog")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-poller-backlog"))
 	for range 7 {
 		intCreateDelayedRun(t, ctx, st, job, time.Now().Add(-time.Minute))
 	}
@@ -121,7 +122,7 @@ func TestIntegration_DelayedPoller_RespectsPerTickBound(t *testing.T) {
 	ctx := context.Background()
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-poller-bound")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-poller-bound"))
 	for range 8 {
 		intCreateDelayedRun(t, ctx, st, job, time.Now().Add(-time.Minute))
 	}
@@ -152,7 +153,7 @@ func TestIntegration_DelayedPoller_KeepsFutureRunsDelayed(t *testing.T) {
 	ctx := context.Background()
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-poller-future")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-poller-future"))
 	for range 2 {
 		intCreateDelayedRun(t, ctx, st, job, time.Now().Add(-time.Minute))
 	}
@@ -186,7 +187,7 @@ func TestIntegration_DelayedPoller_ConcurrentPollersShareBacklog(t *testing.T) {
 	ctx := context.Background()
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-poller-concurrent")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-poller-concurrent"))
 	for range 10 {
 		intCreateDelayedRun(t, ctx, st, job, time.Now().Add(-time.Minute))
 	}

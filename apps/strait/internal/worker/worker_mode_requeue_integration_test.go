@@ -14,6 +14,7 @@ import (
 	workergrpc "strait/internal/api/grpc"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 	"strait/internal/worker"
 
 	"github.com/stretchr/testify/require"
@@ -101,7 +102,7 @@ func TestWorkerModePollClaimsAndDispatchesWithWorkerPlane(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateWorkerModeJob(t, ctx, st, "project-worker-mode-dispatch")
+	job := mustCreateWorkerModeJob(t, ctx, st, testutil.ID("project-worker-mode-dispatch"))
 
 	run := &domain.JobRun{
 		ID:            newID(),
@@ -175,7 +176,7 @@ func TestWorkerModeNoWorkerAvailableRequeuesWithCleanQueuedFields(t *testing.T) 
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateWorkerModeJob(t, ctx, st, "project-worker-mode-requeue")
+	job := mustCreateWorkerModeJob(t, ctx, st, testutil.ID("project-worker-mode-requeue"))
 
 	run := &domain.JobRun{
 		ID:            newID(),
@@ -248,7 +249,7 @@ func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateWorkerModeJob(t, ctx, st, "project-worker-mode-timeout")
+	job := mustCreateWorkerModeJob(t, ctx, st, testutil.ID("project-worker-mode-timeout"))
 	job.TimeoutSecs = 1
 	require.NoError(t, st.UpdateJob(ctx,
 		job))

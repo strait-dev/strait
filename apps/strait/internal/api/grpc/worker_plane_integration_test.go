@@ -146,8 +146,8 @@ func TestIntegration_WorkerPlane_HeartbeatWindow(t *testing.T) {
 
 	t.Run("WRK-067 a connected stream that sent a message inside the window stays and a silent one is closed", func(t *testing.T) {
 		const window = 250 * time.Millisecond
-		projectID := "proj-" + uuid.Must(uuid.NewV7()).String()
-		seedGRPCAPIKey(t, ctx, q, projectID, "key-"+projectID, "strait_heartbeatWindowKey0001")
+		projectID := testutil.ID("proj-" + uuid.Must(uuid.NewV7()).String())
+		seedGRPCAPIKey(t, ctx, q, projectID, testutil.ID("key-"+projectID), "strait_heartbeatWindowKey0001")
 		svc := newIntegrationService(q, &noopPublisher{})
 
 		silent := startLiveStream(t, svc, "strait_heartbeatWindowKey0001", "silent-worker", []string{"default"}, 2)
@@ -172,8 +172,8 @@ func TestIntegration_WorkerPlane_HeartbeatWindow(t *testing.T) {
 	t.Run("WRK-068 an idle silent worker is marked stale and removed from selection and no run is affected", func(t *testing.T) {
 		const window = 200 * time.Millisecond
 		projectID, otherWorker, otherRun, otherTask := seedRunWithTask(t, ctx, q, env)
-		keyProject := "proj-" + uuid.Must(uuid.NewV7()).String()
-		seedGRPCAPIKey(t, ctx, q, keyProject, "key-"+keyProject, "strait_idleSilentWorkerKey01")
+		keyProject := testutil.ID("proj-" + uuid.Must(uuid.NewV7()).String())
+		seedGRPCAPIKey(t, ctx, q, keyProject, testutil.ID("key-"+keyProject), "strait_idleSilentWorkerKey01")
 		svc := newIntegrationService(q, &noopPublisher{})
 
 		idle := startLiveStream(t, svc, "strait_idleSilentWorkerKey01", "idle-worker", []string{"default"}, 4)
@@ -238,9 +238,9 @@ func TestIntegration_WorkerPlane_SameWorkerTwoStreams(t *testing.T) {
 	q := store.New(env.DB.Pool)
 
 	t.Run("WRK-129 the newer registration wins and the older stream is closed", func(t *testing.T) {
-		projectID := "proj-" + uuid.Must(uuid.NewV7()).String()
+		projectID := testutil.ID("proj-" + uuid.Must(uuid.NewV7()).String())
 		const rawKey = "strait_twoStreamsSameWorker01"
-		seedGRPCAPIKey(t, ctx, q, projectID, "key-"+projectID, rawKey)
+		seedGRPCAPIKey(t, ctx, q, projectID, testutil.ID("key-"+projectID), rawKey)
 		svc := newIntegrationService(q, &noopPublisher{})
 
 		older := startLiveStream(t, svc, rawKey, "dup-worker", []string{"old-queue"}, 2)
@@ -306,9 +306,9 @@ func TestIntegration_WorkerPlane_ControlMessagesAcrossGatewayProcesses(t *testin
 	}
 
 	t.Run("WRK-131 a force disconnect reaches the process that holds the stream", func(t *testing.T) {
-		projectID := "proj-" + uuid.Must(uuid.NewV7()).String()
+		projectID := testutil.ID("proj-" + uuid.Must(uuid.NewV7()).String())
 		const rawKey = "strait_forceDisconnectKey0001"
-		seedGRPCAPIKey(t, ctx, q, projectID, "key-"+projectID, rawKey)
+		seedGRPCAPIKey(t, ctx, q, projectID, testutil.ID("key-"+projectID), rawKey)
 
 		onA := startLiveStream(t, nodeA, rawKey, "worker-on-a", []string{"q"}, 1)
 		onB := startLiveStream(t, nodeB, rawKey, "worker-on-b", []string{"q"}, 1)
@@ -325,17 +325,17 @@ func TestIntegration_WorkerPlane_ControlMessagesAcrossGatewayProcesses(t *testin
 
 		// The local case: a signal raised inside the process holding the stream.
 		local := startLiveStream(t, nodeA, rawKey, "worker-local", []string{"q"}, 1)
-		nodeA.registry.CloseByAPIKey("key-" + projectID)
+		nodeA.registry.CloseByAPIKey(testutil.ID("key-" + projectID))
 		require.ErrorIs(t, local.requireEnds(t, 3*time.Second), errAPIKeyRevoked)
 	})
 
 	t.Run("WRK-149 a revoked key closes its streams on every gateway process and no other key's", func(t *testing.T) {
-		projectID := "proj-" + uuid.Must(uuid.NewV7()).String()
+		projectID := testutil.ID("proj-" + uuid.Must(uuid.NewV7()).String())
 		const revokedRaw = "strait_revokedAcrossNodes0001"
 		const otherRaw = "strait_otherKeyAcrossNodes0001"
-		seedGRPCAPIKey(t, ctx, q, projectID, "key-revoked", revokedRaw)
+		seedGRPCAPIKey(t, ctx, q, projectID, testutil.ID("key-revoked"), revokedRaw)
 		require.NoError(t, q.CreateAPIKey(ctx, &domain.APIKey{
-			ID: "key-other", ProjectID: projectID, Name: "other", KeyHash: hashGRPCAPIKey(otherRaw),
+			ID: testutil.ID("key-other"), ProjectID: projectID, Name: "other", KeyHash: hashGRPCAPIKey(otherRaw),
 			KeyPrefix: "strait", Scopes: []string{"*"},
 		}))
 
@@ -343,7 +343,7 @@ func TestIntegration_WorkerPlane_ControlMessagesAcrossGatewayProcesses(t *testin
 		onB := startLiveStream(t, nodeB, revokedRaw, "revoked-on-b", []string{"q"}, 1)
 		bystander := startLiveStream(t, nodeB, otherRaw, "bystander-on-b", []string{"q"}, 1)
 
-		errs := publishUntilEnds(t, apiKeyRevokedChannel("key-revoked"), []byte("key-revoked"), onA, onB)
+		errs := publishUntilEnds(t, apiKeyRevokedChannel(testutil.ID("key-revoked")), []byte(testutil.ID("key-revoked")), onA, onB)
 		for _, err := range errs {
 			require.ErrorIs(t, err, errAPIKeyRevoked)
 			assert.Equal(t, "revoked", streamDisconnectReason(err))
@@ -382,13 +382,13 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(capture, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	projectID := "proj-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("proj-" + uuid.Must(uuid.NewV7()).String())
 	const (
 		rawKey     = "strait_scriptedSessionKey000001"
 		workerID   = "scripted-worker"
 		signingKey = "scripted-session-jwt-signing-key-0001"
 	)
-	seedGRPCAPIKey(t, ctx, q, projectID, "key-"+projectID, rawKey)
+	seedGRPCAPIKey(t, ctx, q, projectID, testutil.ID("key-"+projectID), rawKey)
 	job := testutil.BuildJob(&testutil.JobOpts{ProjectID: &projectID})
 	job.Queue = "default"
 	require.NoError(t, q.CreateJob(ctx, job))

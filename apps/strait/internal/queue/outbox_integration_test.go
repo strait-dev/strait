@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -21,7 +22,7 @@ func TestOutbox_WriteInTxHappyPath(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-outbox-happy")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-outbox-happy"))
 
 	tx, err := testDB.Pool.Begin(ctx)
 	require.NoError(t, err)
@@ -52,7 +53,7 @@ func TestOutbox_RollbackLeavesNothing(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-outbox-rollback")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-outbox-rollback"))
 
 	tx, err := testDB.Pool.Begin(ctx)
 	require.NoError(t, err)
@@ -72,7 +73,7 @@ func TestOutbox_IdempotentOnIDConflict(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-outbox-idem")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-outbox-idem"))
 
 	fixedID := newID()
 	for range 3 {
@@ -97,7 +98,7 @@ func TestOutbox_ClaimMarkCycle(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-outbox-claim")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-outbox-claim"))
 
 	// Write 3 entries.
 	tx, _ := testDB.Pool.Begin(ctx)
@@ -136,7 +137,7 @@ func TestOutbox_OldestAge(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-outbox-age")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-outbox-age"))
 
 	tx, _ := testDB.Pool.Begin(ctx)
 	_ = queue.WriteOutboxInTx(ctx, tx, []queue.OutboxEntry{{
@@ -163,8 +164,8 @@ func TestOutbox_ValidationErrors(t *testing.T) {
 	defer tx.Rollback(ctx)
 
 	cases := []queue.OutboxEntry{
-		{JobID: "j1"},     // missing project
-		{ProjectID: "p1"}, // missing job
+		{JobID: testutil.ID("j1")},     // missing project
+		{ProjectID: testutil.ID("p1")}, // missing job
 	}
 	for _, e := range cases {
 		assert.Error(t, queue.WriteOutboxInTx(ctx, tx,
@@ -193,7 +194,7 @@ func TestOutbox_ConcurrentFlushersDoNotDuplicate(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-outbox-concurrent")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-outbox-concurrent"))
 
 	// Write 20 entries.
 	tx, _ := testDB.Pool.Begin(ctx)

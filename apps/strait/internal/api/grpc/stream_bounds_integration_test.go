@@ -15,6 +15,7 @@ import (
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // TestIntegration_HandleTaskResult_OversizedRunIDRejected ensures a malicious
@@ -97,7 +98,7 @@ func TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const projectID = "proj-registration-bounds"
+	var projectID = testutil.ID("proj-registration-bounds")
 
 	cases := []struct {
 		name   string
@@ -130,7 +131,7 @@ func TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			workerID := fmt.Sprintf("worker-registration-bounds-%d", i)
-			apiKeyID := fmt.Sprintf("key-registration-bounds-%d", i)
+			apiKeyID := testutil.ID(fmt.Sprintf("key-registration-bounds-%d", i))
 			rawKey := fmt.Sprintf("strait_registrationBoundsKey%d", i)
 			seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
 

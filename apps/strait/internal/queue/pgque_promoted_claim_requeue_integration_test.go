@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func TestPgQue_RequeueOfAPromotedTimerClaimedByADeadWorker(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
 		q := mustPgQueQueue(t)
-		job := mustCreateJob(t, ctx, st, "project-pgque-promoted-requeue-"+newID())
+		job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-promoted-requeue-"+newID()))
 		past := time.Now().UTC().Add(-time.Minute)
 		run := &domain.JobRun{
 			ID:          newID(),

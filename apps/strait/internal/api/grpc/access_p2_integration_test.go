@@ -14,6 +14,7 @@ import (
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // startRegisteredStream registers a worker stream under apiKeyID and returns the
@@ -52,11 +53,11 @@ func TestIntegration_ACC057_RotationAndRevokeCloseWorkerConnections(t *testing.T
 	t.Run("ACC-057 a revoke notice on the API channel closes the registered worker stream at once", func(t *testing.T) {
 		var wg conc.WaitGroup
 		defer wg.Wait()
-		const (
-			apiKeyID = "key-acc057-revoke"
+		var (
+			apiKeyID = testutil.ID("key-acc057-revoke")
 			rawKey   = "strait_acc057RevokeTestKey"
 		)
-		seedGRPCAPIKey(t, ctx, q, "proj-acc057-revoke", apiKeyID, rawKey)
+		seedGRPCAPIKey(t, ctx, q, testutil.ID("proj-acc057-revoke"), apiKeyID, rawKey)
 		pub := newTestRevocationPublisher()
 		svc := &workerService{
 			queries: q, pub: pub, registry: NewConnectionRegistry(),
@@ -80,11 +81,11 @@ func TestIntegration_ACC057_RotationAndRevokeCloseWorkerConnections(t *testing.T
 	t.Run("ACC-057 a rotation notice closes the registered worker stream at the grace deadline, not before", func(t *testing.T) {
 		var wg conc.WaitGroup
 		defer wg.Wait()
-		const (
-			apiKeyID = "key-acc057-grace"
+		var (
+			apiKeyID = testutil.ID("key-acc057-grace")
 			rawKey   = "strait_acc057GraceTestKey"
 		)
-		seedGRPCAPIKey(t, ctx, q, "proj-acc057-grace", apiKeyID, rawKey)
+		seedGRPCAPIKey(t, ctx, q, testutil.ID("proj-acc057-grace"), apiKeyID, rawKey)
 		pub := newTestRevocationPublisher()
 		svc := &workerService{
 			queries: q, pub: pub, registry: NewConnectionRegistry(),

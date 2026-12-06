@@ -58,7 +58,7 @@ func TestPgQue_EnqueueInTxRollbackLeavesNoClaimableEvent(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-rollback")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-rollback"))
 	q := mustPgQueQueue(t)
 
 	tx, err := testDB.Pool.Begin(ctx)
@@ -86,7 +86,7 @@ func TestPgQue_EnqueueInTxWorkerRunOnFreshRouteIsClaimable(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	projectID := "project-pgque-worker-tx-" + newID()
+	projectID := testutil.ID("project-pgque-worker-tx-" + newID())
 	queueName := "tx-worker-" + newID()
 	job := mustCreateJob(t, ctx, st, projectID)
 	markWorkerJobQueue(t, ctx, job, queueName)
@@ -132,7 +132,7 @@ func TestPgQue_EnqueueReadyRunRecordsEmitMarker(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-ready-marker")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-ready-marker"))
 	q := mustPgQueQueue(t)
 
 	run := &domain.JobRun{
@@ -170,7 +170,7 @@ func TestPgQue_ReconcileReadyRunsReemitsUnmarkedReadyRunOnce(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-ready-repair")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-ready-repair"))
 	q := mustPgQueQueue(t)
 
 	run := &domain.JobRun{
@@ -214,7 +214,7 @@ func TestPgQue_CreatesRouteIdempotently(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-route")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-route"))
 	q := mustPgQueQueue(t)
 
 	for range 2 {
@@ -248,7 +248,7 @@ func TestPgQue_MaintainRotatesEventTables(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-maintenance")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-maintenance"))
 	consumerName := "test-" + newID()
 	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
 		TickInterval:        10 * time.Millisecond,
@@ -375,7 +375,7 @@ func TestPgQue_DoesNotCreateLegacyQueueEntries(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-no-legacy-queue-entry")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-no-legacy-queue-entry"))
 	q := mustPgQueQueue(t)
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
@@ -438,7 +438,7 @@ func TestPgQue_ReplayedDeadLetterRunBecomesClaimable(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-dlq-replay")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-dlq-replay"))
 	q := mustPgQueQueue(t)
 
 	run := &domain.JobRun{
@@ -515,7 +515,7 @@ func TestPgQue_ActivateDueRunsAppendsReadyEventWithoutMutatingState(t *testing.T
 	mustClean(t, ctx)
 	st := mustStore(t)
 	q := mustPgQueQueue(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-delayed-promotion")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-delayed-promotion"))
 	past := time.Now().UTC().Add(-time.Minute)
 	run := &domain.JobRun{
 		ID:          newID(),
@@ -633,7 +633,7 @@ func TestPgQue_WorkerRecoveredReadyEventOverridesDelayedSchedule(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 	q := mustPgQueQueue(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-worker-recovered")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-worker-recovered"))
 	future := time.Now().UTC().Add(time.Hour)
 	run := &domain.JobRun{
 		ID:          newID(),
@@ -706,7 +706,7 @@ func TestPgQue_RequeuePausedJobRunsAppendsReadyEventWithoutStatusFlip(t *testing
 	st := mustStore(t)
 	q := mustPgQueQueue(t)
 
-	projectID := "project-pgque-paused-requeue"
+	projectID := testutil.ID("project-pgque-paused-requeue")
 	wf := testutil.MustCreateWorkflow(t, ctx, st, &testutil.WorkflowOpts{ProjectID: &projectID})
 	stepJob := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
 	step := testutil.MustCreateWorkflowStep(t, ctx, st, wf.ID, &testutil.WorkflowStepOpts{JobID: &stepJob.ID})
@@ -880,7 +880,7 @@ func TestPgQue_ActivateDueRunsPromotesReadyRetries(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 	q := mustPgQueQueue(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-ready-retry")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-ready-retry"))
 	run := &domain.JobRun{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -991,7 +991,7 @@ func TestPgQue_ActivateDueRunsPromotesRetriesWithDelayedBacklog(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 	q := mustPgQueQueue(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-retry-fairness")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-retry-fairness"))
 
 	past := time.Now().UTC().Add(-time.Minute)
 	delayedIDs := make([]string, 0, 2)
@@ -1082,7 +1082,7 @@ func TestPgQue_DequeueWindowDoesNotLoseUnseenBatchMessages(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-window")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-window"))
 	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "test-" + newID(),
@@ -1128,7 +1128,7 @@ func TestPgQue_DequeueNFillsCapacityAcrossReceiveWindows(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-fill-window")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-fill-window"))
 	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "test-" + newID(),
@@ -1164,7 +1164,7 @@ func TestPgQue_DequeueCatchesUpAcrossEmptyTickLag(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-empty-tick-lag")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-empty-tick-lag"))
 	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "test-" + newID(),
@@ -1194,7 +1194,7 @@ func TestPgQue_ConcurrentDequeueDrainsSingleBatchWithoutDuplicates(t *testing.T)
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-concurrent-batch")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-concurrent-batch"))
 	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "test-" + newID(),
@@ -1284,7 +1284,7 @@ func TestPgQue_DequeueUsesAppendOnlyPriorityEvents(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-priority-events")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-priority-events"))
 	q := mustPgQueQueue(t)
 
 	low := &domain.JobRun{
@@ -1345,7 +1345,7 @@ func TestPgQue_ClaimUsesRunStateNotFatLedger(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-state-claim")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-state-claim"))
 	q := mustPgQueQueue(t)
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
@@ -1435,7 +1435,7 @@ func TestPgQue_TerminalTransitionCompletesActiveClaimWithoutUpdatingHotState(t *
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-active-claim-terminal")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-active-claim-terminal"))
 	q := mustPgQueQueue(t)
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
@@ -1513,7 +1513,7 @@ func TestPgQue_ActiveClaimEnforcesLimitedConcurrencyWithoutCounterWrites(t *test
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-active-claim-counts")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-active-claim-counts"))
 	q := mustPgQueQueue(t)
 
 	runs := []*domain.JobRun{
@@ -1617,7 +1617,7 @@ func TestPgQue_ConcurrentLimitedClaimsSerializeOnActiveClaims(t *testing.T) {
 		defer cancel()
 		mustClean(t, ctx)
 		st := mustStore(t)
-		job := mustCreateJob(t, ctx, st, "project-pgque-active-claim-serialized")
+		job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-active-claim-serialized"))
 		q := mustPgQueQueue(t)
 
 		for range 2 {
@@ -1696,7 +1696,7 @@ func TestPgQue_StaleGenerationEventIsIgnored(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-stale-generation")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-stale-generation"))
 	q := mustPgQueQueue(t)
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
@@ -1722,7 +1722,7 @@ func TestPgQue_DequeueNForWorkerQueuesFiltersByEnvironment(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	projectID := "project-pgque-worker-env"
+	projectID := testutil.ID("project-pgque-worker-env")
 	prodEnvID := mustCreateEnvironment(t, ctx, st, projectID, "production")
 	stagingEnvID := mustCreateEnvironment(t, ctx, st, projectID, "staging")
 	prodJob := mustCreateJob(t, ctx, st, projectID)
@@ -1760,7 +1760,7 @@ func TestPgQue_ReconcileReadyRunsPreservesWorkerEnvironmentRoutes(t *testing.T) 
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	projectID := "project-pgque-worker-repair-env"
+	projectID := testutil.ID("project-pgque-worker-repair-env")
 	prodEnvID := mustCreateEnvironment(t, ctx, st, projectID, "production")
 	stagingEnvID := mustCreateEnvironment(t, ctx, st, projectID, "staging")
 	prodJob := mustCreateJob(t, ctx, st, projectID)
@@ -1843,7 +1843,7 @@ func TestPgQue_WorkerEnvironmentClaimsAreUniqueAndComplete(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	projectID := "project-pgque-worker-env-invariants"
+	projectID := testutil.ID("project-pgque-worker-env-invariants")
 	prodEnvID := mustCreateEnvironment(t, ctx, st, projectID, "production")
 	stagingEnvID := mustCreateEnvironment(t, ctx, st, projectID, "staging")
 	prodJob := mustCreateJob(t, ctx, st, projectID)
@@ -1991,7 +1991,7 @@ func TestPgQue_MaxConcurrencyEnforcedFromRunState(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-concurrency")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-concurrency"))
 	q := mustPgQueQueue(t)
 
 	runs := []*domain.JobRun{

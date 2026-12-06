@@ -14,6 +14,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/notification"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,14 +64,14 @@ func TestEmailChannelDeliversNotificationAndAnomalyEmailEndToEnd(t *testing.T) {
 	client, err := notification.NewResendClient("re_test", notification.WithResendBaseURL(srv.URL))
 	require.NoError(t, err)
 
-	projectID := "proj-email-e2e"
+	projectID := testutil.ID("proj-email-e2e")
 	ch := makeChannel(projectID, domain.ChannelTypeEmail, "ops", json.RawMessage(`{"to":"ops@example.com"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx, ch))
 
 	anomaly := makeDelivery(ch.ID, projectID, domain.NotificationEventCostAnomaly,
-		json.RawMessage(`{"event":"cost.anomaly","project_id":"proj-email-e2e","severity":"critical","is_top_contributor":true}`))
+		json.RawMessage(`{"event":"cost.anomaly","project_id":"`+projectID+`","severity":"critical","is_top_contributor":true}`))
 	budget := makeDelivery(ch.ID, projectID, domain.NotificationEventBudgetThreshold,
-		json.RawMessage(`{"project_id":"proj-email-e2e","threshold_pct":80,"daily_cost_microusd":80000,"limit_microusd":100000}`))
+		json.RawMessage(`{"project_id":"`+projectID+`","threshold_pct":80,"daily_cost_microusd":80000,"limit_microusd":100000}`))
 	require.NoError(t, st.CreateNotificationDelivery(ctx, anomaly))
 	require.NoError(t, st.CreateNotificationDelivery(ctx, budget))
 
@@ -101,7 +102,7 @@ func TestEmailChannelWithoutTransportEndsFailedWithReason(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-email-none"
+	projectID := testutil.ID("proj-email-none")
 	ch := makeChannel(projectID, domain.ChannelTypeEmail, "ops", json.RawMessage(`{"to":"ops@example.com"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx, ch))
 	d := makeDelivery(ch.ID, projectID, domain.NotificationEventCostAnomaly, json.RawMessage(`{"severity":"high"}`))

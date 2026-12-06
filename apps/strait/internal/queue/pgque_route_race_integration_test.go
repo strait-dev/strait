@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func TestPgQue_ConcurrentFirstEnqueuesForANewProjectAllSucceed(t *testing.T) {
 		defer cancel()
 		mustClean(t, ctx)
 		st := mustStore(t)
-		projectID := "project-pgque-first-" + newID()
+		projectID := testutil.ID("project-pgque-first-" + newID())
 		job := mustCreateJob(t, ctx, st, projectID)
 
 		// One queue per process: each has its own route cache, as separate

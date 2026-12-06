@@ -44,9 +44,9 @@ func TestApproveDeviceCodeRaceNoOrphans(t *testing.T) {
 		t,
 		tdb.CleanTables(ctx))
 
-	const (
+	var (
 		userCode  = "RACE1234"
-		projectID = "proj-fix-07-race"
+		projectID = testutil.ID("proj-fix-07-race")
 	)
 	deviceCode := uuid.Must(uuid.NewV7()).String()
 	require.NoError(

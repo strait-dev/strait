@@ -19,6 +19,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 	"strait/internal/usage"
 )
 
@@ -44,7 +45,7 @@ func TestIntegration_MemberLimit_SerializesAssignments(t *testing.T) {
 	})
 	t.Cleanup(srv.Close)
 
-	projectID := "project-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	_, err = db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "member limit project")
 	require.NoError(t, err)
 	require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))

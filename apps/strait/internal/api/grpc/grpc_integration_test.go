@@ -28,7 +28,7 @@ func TestIntegration_DBSync_WorkerVisible(t *testing.T) {
 
 	q := store.New(env.DB.Pool)
 	reg := NewConnectionRegistry()
-	w := makeWorker("sync-worker", "proj-1", "key-sync", []string{"q1"}, 4)
+	w := makeWorker("sync-worker", testutil.ID("proj-1"), testutil.ID("key-sync"), []string{"q1"}, 4)
 	require.NoError(t,
 
 		reg.Register(w))
@@ -40,14 +40,12 @@ func TestIntegration_DBSync_WorkerVisible(t *testing.T) {
 	var id string
 	err := env.DB.Pool.QueryRow(ctx,
 		`SELECT id FROM workers WHERE id = $1 AND project_id = $2`,
-		"sync-worker", "proj-1",
+		"sync-worker", testutil.ID("proj-1"),
 	).Scan(&id)
 	require.NoError(t,
 
 		err)
-	assert.Equal(t, "sync-worker",
-
-		id)
+	assert.Equal(t, "sync-worker", id)
 
 }
 
@@ -62,9 +60,9 @@ func TestIntegration_Sweep_EvictsStaleWorkers(t *testing.T) {
 	// Insert a worker with a very old last_seen_at directly (workers table has no FK to projects).
 	_, err := env.DB.Pool.Exec(ctx, `
 		INSERT INTO workers (id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at)
-		VALUES ('stale-worker', 'proj-stale', 'q1', 'host1', '1.0', 'active', NOW() - INTERVAL '1 hour', NOW() - INTERVAL '1 hour')
+		VALUES ('stale-worker', $1, 'q1', 'host1', '1.0', 'active', NOW() - INTERVAL '1 hour', NOW() - INTERVAL '1 hour')
 		ON CONFLICT (project_id, id) DO UPDATE SET last_seen_at = NOW() - INTERVAL '1 hour', status = 'active'
-	`)
+	`, testutil.ID("proj-stale"))
 	require.NoError(t,
 
 		err)
@@ -83,7 +81,7 @@ func TestIntegration_Sweep_EvictsStaleWorkers(t *testing.T) {
 	var status string
 	err = env.DB.Pool.QueryRow(ctx,
 		`SELECT status FROM workers WHERE id = $1 AND project_id = $2`,
-		"stale-worker", "proj-stale",
+		"stale-worker", testutil.ID("proj-stale"),
 	).Scan(&status)
 	require.NoError(t,
 
@@ -105,8 +103,8 @@ func TestIntegration_CloseByAPIKey_ViaRevokeCh(t *testing.T) {
 	reg := NewConnectionRegistry()
 
 	// Register workers under the same API key.
-	w1 := makeWorker("w1", "proj-a", "key-revoke", []string{"q"}, 4)
-	w2 := makeWorker("w2", "proj-a", "key-revoke", []string{"q"}, 4)
+	w1 := makeWorker("w1", testutil.ID("proj-a"), testutil.ID("key-revoke"), []string{"q"}, 4)
+	w2 := makeWorker("w2", testutil.ID("proj-a"), testutil.ID("key-revoke"), []string{"q"}, 4)
 	require.NoError(t,
 
 		reg.Register(w1))
@@ -115,7 +113,7 @@ func TestIntegration_CloseByAPIKey_ViaRevokeCh(t *testing.T) {
 		reg.Register(w2))
 
 	// Simulate revocation signal.
-	reg.CloseByAPIKey("key-revoke")
+	reg.CloseByAPIKey(testutil.ID("key-revoke"))
 
 	// Both workers' revokeCh must be closed.
 	for _, w := range []*ConnectedWorker{w1, w2} {
@@ -142,7 +140,7 @@ func TestIntegration_Registry_DBSync_Roundtrip(t *testing.T) {
 	for i := range 3 {
 		w := makeWorker(
 			workerIDFromIndex(i),
-			"proj-rt",
+			testutil.ID("proj-rt"),
 			keyIDFromIndex(i),
 			[]string{"q"},
 			4,
@@ -159,7 +157,7 @@ func TestIntegration_Registry_DBSync_Roundtrip(t *testing.T) {
 	// All 3 workers should be in the DB.
 	var count int
 	err := env.DB.Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM workers WHERE project_id = 'proj-rt'`,
+		`SELECT COUNT(*) FROM workers WHERE project_id = $1`, testutil.ID("proj-rt"),
 	).Scan(&count)
 	require.NoError(t,
 
@@ -204,7 +202,7 @@ func workerIDFromIndex(i int) string {
 }
 
 func keyIDFromIndex(i int) string {
-	return "rt-key-" + itoa(i)
+	return testutil.ID("rt-key-" + itoa(i))
 }
 
 func itoa(i int) string {
@@ -233,7 +231,7 @@ func TestIntegration_CrossReplica_WorkerDisconnect(t *testing.T) {
 	pub := pubsub.NewRedisPublisher(client)
 
 	workerID := "cross-replica-worker-1"
-	projectID := "proj-cross-replica"
+	projectID := testutil.ID("proj-cross-replica")
 	channel := workerDisconnectChannel(projectID, workerID)
 
 	sub, err := pub.Subscribe(ctx, channel)
@@ -283,7 +281,7 @@ func TestIntegration_CrossReplica_APIKeyRevoke(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 	pub := pubsub.NewRedisPublisher(client)
 
-	apiKeyID := "key-revoke-cross-replica"
+	apiKeyID := testutil.ID("key-revoke-cross-replica")
 	channel := fmt.Sprintf("apikey:revoked:%s", apiKeyID)
 
 	sub, err := pub.Subscribe(ctx, channel)
@@ -332,13 +330,13 @@ func TestIntegration_CrossReplica_APIKeyRevoke_RegistryCloseByAPIKey(t *testing.
 	t.Cleanup(func() { _ = client.Close() })
 	pub := pubsub.NewRedisPublisher(client)
 
-	apiKeyID := "key-full-revoke-flow"
+	apiKeyID := testutil.ID("key-full-revoke-flow")
 	channel := fmt.Sprintf("apikey:revoked:%s", apiKeyID)
 
 	// Set up registry with workers under the key being revoked.
 	reg := NewConnectionRegistry()
-	w1 := makeWorker("w-full-1", "proj-b", apiKeyID, []string{"q"}, 2)
-	w2 := makeWorker("w-full-2", "proj-b", apiKeyID, []string{"q"}, 2)
+	w1 := makeWorker("w-full-1", testutil.ID("proj-b"), apiKeyID, []string{"q"}, 2)
+	w2 := makeWorker("w-full-2", testutil.ID("proj-b"), apiKeyID, []string{"q"}, 2)
 	require.NoError(t,
 
 		reg.Register(w1))

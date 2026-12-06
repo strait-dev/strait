@@ -11,6 +11,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -30,7 +31,7 @@ func newTrigCronFixture(t *testing.T, ctx context.Context) trigCronFixture {
 	pq := queue.NewPgQueQueue(tdb.Pool, queue.NewPostgresRunWriter(tdb.Pool), queue.PgQueConfig{})
 
 	project := &domain.Project{
-		ID:    "cron-state-" + uuid.Must(uuid.NewV7()).String(),
+		ID:    testutil.ID("cron-state-" + uuid.Must(uuid.NewV7()).String()),
 		OrgID: "org-" + uuid.Must(uuid.NewV7()).String(),
 		Name:  "cron schedule state",
 	}

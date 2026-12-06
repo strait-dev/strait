@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/queue"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -36,7 +37,7 @@ func TestHealthSampler_HappyPath(t *testing.T) {
 
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-health-sampler-happy")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-sampler-happy"))
 	q := mustQueue(t)
 
 	for range 10 {
@@ -97,7 +98,7 @@ func TestHealthSampler_OldestQueuedAgeObservedAfterEnqueue(t *testing.T) {
 
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-health-sampler-age")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-sampler-age"))
 	q := mustQueue(t)
 	mustEnqueueRun(t, ctx, q, job)
 

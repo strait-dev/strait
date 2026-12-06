@@ -229,7 +229,7 @@ func TestExecutorDrainsBurstWithoutRepeatedWake(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-burst-drain", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-burst-drain"), srv.URL)
 
 	const (
 		runCount  = 24
@@ -286,7 +286,7 @@ func TestExecutorDrainsBurstAfterSaturatedBatchCompletes(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-saturated-burst-drain", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-saturated-burst-drain"), srv.URL)
 	runIDs := enqueueHTTPRuns(t, ctx, q, job, runCount)
 	require.NoError(t, q.ForceTick(ctx,
 		"http"))
@@ -336,7 +336,7 @@ func TestExecutorEnqueuesRunCompletedWebhookSubscription(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-run-webhook-subscription", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-run-webhook-subscription"), srv.URL)
 	sub := &domain.WebhookSubscription{
 		ID:         newID(),
 		ProjectID:  job.ProjectID,
@@ -399,7 +399,7 @@ func TestJobExecutionEndToEnd(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-e2e", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-e2e"), srv.URL)
 
 	run := &domain.JobRun{
 		ID:        newID(),
@@ -451,7 +451,7 @@ func TestHeartbeatWithRealRedis(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-heartbeat", "https://example.com/noop")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-heartbeat"), "https://example.com/noop")
 
 	// Create a run in executing state so heartbeats can be written.
 	run := &domain.JobRun{
@@ -512,7 +512,7 @@ func TestDispatchWithRealQueue(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-dispatch", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-dispatch"), srv.URL)
 
 	const runCount = 5
 	runIDs := make([]string, runCount)
@@ -604,7 +604,7 @@ func TestConcurrentJobExecution(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-concurrent", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-concurrent"), srv.URL)
 
 	const runCount = 8
 	for i := range runCount {
@@ -670,7 +670,7 @@ func TestFailedJobHandling(t *testing.T) {
 	// Create a job with max_attempts=1 so it immediately fails without retries.
 	job := &domain.Job{
 		ID:          newID(),
-		ProjectID:   "project-failed",
+		ProjectID:   testutil.ID("project-failed"),
 		Name:        "failing-job-" + newID(),
 		Slug:        "slug-fail-" + newID(),
 		EndpointURL: srv.URL,
@@ -745,7 +745,7 @@ func TestWorkerGracefulShutdown(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-shutdown", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-shutdown"), srv.URL)
 
 	run := &domain.JobRun{
 		ID:        newID(),
@@ -832,7 +832,7 @@ func TestEndToEndWithPayloadAndResult(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-payload", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-payload"), srv.URL)
 
 	payload := json.RawMessage(`{"key":"value","numbers":[1,2,3]}`)
 	run := &domain.JobRun{

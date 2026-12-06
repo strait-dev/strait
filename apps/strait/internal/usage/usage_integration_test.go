@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func newProject() string { return "proj-" + uuid.NewString() }
+func newProject() string { return testutil.ID("proj-" + uuid.NewString()) }
 
 func newService(t *testing.T, limits string, now func() time.Time) *usage.Service {
 	t.Helper()

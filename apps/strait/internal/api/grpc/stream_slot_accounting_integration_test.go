@@ -9,6 +9,7 @@ import (
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +34,7 @@ func registerWorkerInRegistry(t *testing.T, reg *ConnectionRegistry, workerID, p
 	w := &ConnectedWorker{
 		WorkerID:       workerID,
 		ProjectID:      projectID,
-		APIKeyID:       "key-" + workerID,
+		APIKeyID:       testutil.ID("key-" + workerID),
 		Queues:         []string{"default"},
 		SlotsTotal:     slotsTotal,
 		SlotsAvailable: slotsTotal,

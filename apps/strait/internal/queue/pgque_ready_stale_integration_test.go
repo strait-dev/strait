@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,7 +24,7 @@ func TestPgQue_ReconcileReadyRunsReemitsARunWhoseReadyEventWasLost(t *testing.T)
 		defer cancel()
 		mustClean(t, ctx)
 		st := mustStore(t)
-		job := mustCreateJob(t, ctx, st, "project-pgque-lost-event-"+newID())
+		job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-lost-event-"+newID()))
 		q := mustPgQueQueue(t)
 
 		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Status: domain.StatusQueued, Priority: 5}
@@ -56,7 +57,7 @@ func TestPgQue_ReconcileReadyRunsReemitsARunWhoseReadyEventWasLost(t *testing.T)
 		defer cancel()
 		mustClean(t, ctx)
 		st := mustStore(t)
-		job := mustCreateJob(t, ctx, st, "project-pgque-fresh-event-"+newID())
+		job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-fresh-event-"+newID()))
 		q := mustPgQueQueue(t)
 
 		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Status: domain.StatusQueued, Priority: 5}
