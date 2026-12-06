@@ -56,11 +56,12 @@ run_lint_parallel() {
 
   start_lint community "$tmpdir/community.log" "$@"
   start_lint cloud "$tmpdir/cloud.log" --build-tags=cloud "$@"
+  start_lint crash "$tmpdir/crash.log" --build-tags=crash "$@"
 
   (
     while true; do
       sleep 30
-      echo "==> golangci-lint: waiting for community and cloud checks..."
+      echo "==> golangci-lint: waiting for community, cloud, and crash checks..."
     done
   ) &
   heartbeat_pid="$!"
@@ -104,6 +105,7 @@ case "${STRAIT_LINT_EDITION:-all}" in
     if [[ "${STRAIT_LINT_PARALLEL:-1}" == "0" ]]; then
       run_lint community "$@"
       run_lint cloud --build-tags=cloud "$@"
+      run_lint crash --build-tags=crash "$@"
     else
       run_lint_parallel "$@"
     fi
@@ -114,8 +116,11 @@ case "${STRAIT_LINT_EDITION:-all}" in
   cloud)
     run_lint cloud --build-tags=cloud "$@"
     ;;
+  crash)
+    run_lint crash --build-tags=crash "$@"
+    ;;
   *)
-    echo "STRAIT_LINT_EDITION must be one of: all, community, cloud" >&2
+    echo "STRAIT_LINT_EDITION must be one of: all, community, cloud, crash" >&2
     exit 2
     ;;
 esac
