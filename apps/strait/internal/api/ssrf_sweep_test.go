@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -227,5 +228,63 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 		on.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs/", `{"project_id":"`+secSweepCaller+`","name":"job","slug":"job","endpoint_url":"http://127.0.0.1:9000/hook"}`, secSweepCaller))
 		assert.Less(t, w.Code, 300, "with the operator option set, a private target is accepted: %s", w.Body.String())
 		globalAllowPrivateEndpoints.Store(false)
+	})
+}
+
+// TestSecurityOutboundRedirects drives the two handlers that call a customer
+// URL on request. They follow redirects only through a hook that validates
+// every hop with the same validator as the first, and caps the chain.
+func TestSecurityOutboundRedirects(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+		body string
+	}{
+		{"webhook test", "/v1/webhooks/test", `{"url":"%s"}`},
+		{"job endpoint verify", "/v1/jobs/job-1/endpoint/verify", `{}`},
+	} {
+		t.Run("SEC-021 the "+tc.name+" re-checks and caps every redirect hop", func(t *testing.T) {
+			// With the operator switch on, loopback is a permitted first hop, so
+			// the hook is exercised through its hop cap: a receiver that
+			// redirects to itself forever is stopped after a few requests.
+			var hits atomic.Int32
+			var front *httptest.Server
+			front = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				http.Redirect(w, r, front.URL+"/again", http.StatusFound)
+			}))
+			defer front.Close()
+
+			srv, st := newSSRFSweepServer(t, func(c *config.Config) { c.AllowPrivateEndpoints = true })
+			t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
+			st.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) {
+				j := testEnabledJob(id)
+				j.ProjectID = secSweepCaller
+				j.EndpointURL = front.URL
+				return j, nil
+			}
+			body := strings.Replace(tc.body, "%s", front.URL, 1)
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, tc.path, body, secSweepCaller))
+
+			assert.LessOrEqual(t, int(hits.Load()), 4, "the redirect chain must stop at the hop cap: %s", w.Body.String())
+			assert.NotContains(t, w.Body.String(), `"success":true`)
+		})
+	}
+
+	t.Run("SEC-023 the webhook test route refuses an internal receiver by default", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		api, _ := newSSRFSweepServer(t, nil)
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhooks/test", `{"url":"`+srv.URL+`"}`, secSweepCaller))
+
+		assert.Contains(t, []int{http.StatusBadRequest, http.StatusUnprocessableEntity}, w.Code, w.Body.String())
+		assert.EqualValues(t, 0, hits.Load(), "the receiver must see no request")
 	})
 }
