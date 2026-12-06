@@ -263,6 +263,9 @@ func (s *Stack) check(runs []RunState, accepted map[string]string, opts checkOpt
 	effects := make(map[string]int)
 	for _, e := range endpoints {
 		for key, n := range e.Effects() {
+			if s.isExcluded(key) {
+				continue
+			}
 			effects[key] += n
 		}
 	}
@@ -285,6 +288,9 @@ func (s *Stack) check(runs []RunState, accepted map[string]string, opts checkOpt
 	answered := make(map[string]bool)
 	for _, e := range endpoints {
 		for _, c := range e.Calls() {
+			if s.isExcluded(c.Key) {
+				continue
+			}
 			rep.Calls++
 			if c.Key == "" {
 				continue
