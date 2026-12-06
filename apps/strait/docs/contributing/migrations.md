@@ -76,3 +76,29 @@ match: a `down` file that leaves a column default, index or constraint behind fa
 
 Done when `migrate status` lists the new migration as applied, both files are in the commit,
 and the integration tests pass.
+
+## Statements the linter refuses
+
+In a folder that holds the baseline file `000001_extensions_pgque.up.sql`, every `up` file
+numbered above `migrationlint.BaselineCutoff` also follows these rules.
+
+| Rule | Refused | Write instead |
+|---|---|---|
+| `add-foreign-key-without-not-valid`, `add-check-without-not-valid` | A foreign key or `CHECK` added to an existing table without `NOT VALID` | Add it `NOT VALID`, then `VALIDATE CONSTRAINT` in a later migration |
+| `alter-column-type` | `ALTER COLUMN ... TYPE` | A new column, a batched backfill, and a code switch |
+| `alter-type-add-value` | `ALTER TYPE ... ADD VALUE` beside other statements | The statement alone in its own file |
+| `drop-table` | `DROP TABLE` of a table the file did not create | Stop using the table in one release and drop it later, annotated |
+| `add-column-volatile-default` | A new column with a volatile default, `serial`, identity or a generated value | The column without it, `SET DEFAULT`, and a batched backfill |
+| `pgque-schema` | A change to an object of the `pgque` schema | The PgQue update step. Calling a `pgque` function is fine |
+| `hot-table-settings` | `RESET` of autovacuum or fill factor, or autovacuum off, on a hot table | `SET` new values |
+| `big-table-foreign-key` | Any foreign key on a big table such as runs, run events or the outbox | A check in the application, with retention deleting children first |
+| `tenant-index` | An index on a table with `project_id` that does not start with it | `project_id` as the first column |
+
+The hot and big tables are listed in `internal/migrationlint/rules_v2.go`.
+
+Two kinds of index on a tenant table cannot start with `project_id`: a lookup by secret hash,
+made before the project is known, and a scan that claims queued work across projects. Mark the
+statement with `-- tenant-index: secret-hash` or `-- tenant-index: queue-scan`.
+
+A statement that a reviewer has accepted carries `-- safety-ok: <reason>`, which silences every
+rule for that statement. The reason says why it cannot block or break a running process.
