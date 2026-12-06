@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,17 @@ type TestServer struct {
 	stats        ServerStats
 	started      time.Time
 	wg           conc.WaitGroup
+
+	// ledger counts deliveries per run ID while a chaos scenario runs. It is
+	// nil outside a scenario so long endurance runs do not grow a map without
+	// bound.
+	ledger atomic.Pointer[dispatchLedger]
+}
+
+// dispatchLedger counts how many times each run was delivered to the endpoint.
+type dispatchLedger struct {
+	mu     sync.Mutex
+	counts map[string]int64
 }
 
 type TestServerOption func(*TestServer)
@@ -142,10 +154,49 @@ func (ts *TestServer) URL(path string) string {
 	return fmt.Sprintf("http://%s%s", ts.addr, path)
 }
 
+// StartDispatchLedger begins counting deliveries per run ID, dropping any
+// earlier counts. Deliveries are keyed by the X-Run-ID header Strait sets on
+// every HTTP dispatch.
+func (ts *TestServer) StartDispatchLedger() {
+	ts.ledger.Store(&dispatchLedger{counts: make(map[string]int64)})
+}
+
+// StopDispatchLedger stops counting deliveries and drops the counts.
+func (ts *TestServer) StopDispatchLedger() {
+	ts.ledger.Store(nil)
+}
+
+// DispatchCount reports how many times the run was delivered while the ledger
+// was running. A count above one means the engine delivered the run again.
+func (ts *TestServer) DispatchCount(runID string) int64 {
+	l := ts.ledger.Load()
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.counts[runID]
+}
+
+func (ts *TestServer) recordDispatch(r *http.Request) {
+	l := ts.ledger.Load()
+	if l == nil {
+		return
+	}
+	runID := r.Header.Get("X-Run-ID")
+	if runID == "" {
+		return
+	}
+	l.mu.Lock()
+	l.counts[runID]++
+	l.mu.Unlock()
+}
+
 func (ts *TestServer) requireDispatchSignature(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ts.hmacSecret == "" {
 			if ts.unsigned {
+				ts.recordDispatch(r)
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -153,6 +204,7 @@ func (ts *TestServer) requireDispatchSignature(next http.Handler) http.Handler {
 			return
 		}
 		if ts.unsigned {
+			ts.recordDispatch(r)
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -166,6 +218,7 @@ func (ts *TestServer) requireDispatchSignature(next http.Handler) http.Handler {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
+		ts.recordDispatch(r)
 		next.ServeHTTP(w, r)
 	})
 }

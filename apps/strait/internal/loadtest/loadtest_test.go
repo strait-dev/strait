@@ -45,6 +45,10 @@ func setupHarness(t *testing.T) *loadtest.Harness {
 		RedisURL:        envOrDefault("LOADTEST_REDIS_URL", os.Getenv("REDIS_URL")),
 		TestServerPort:  9000,
 		MetricsInterval: 5 * time.Second,
+		// A fixed secret lets a later test process reuse jobs an earlier one
+		// created; the default is a fresh secret per process.
+		EndpointSigningSecret: os.Getenv("LOADTEST_ENDPOINT_SIGNING_SECRET"),
+		UnsignedDispatch:      os.Getenv("LOADTEST_UNSIGNED_DISPATCH") == "true",
 	})
 
 	ctx := context.Background()
@@ -563,63 +567,87 @@ func TestTestServerEndpoints(t *testing.T) {
 	t.Logf("server stats: total=%d", snap.Total)
 }
 
-// TestChaosScenarios runs each chaos scenario as an individual subtest.
+// chaosScenarioTitles names each chaos subtest after the durability scenarios
+// (docs/coverage/durability.md) it proves. The scenario name stays in the
+// title so -run TestChaosScenarios/worker_sigkill still selects it.
+var chaosScenarioTitles = map[string]string{
+	"worker_sigkill":             "DUR-098 worker_sigkill loses no run and settles within 5 minutes of restart",
+	"database_failover":          "DUR-072 DUR-099 database_failover loses no run and is down under 30 s",
+	"redis_total_failure":        "DUR-067 DUR-100 redis_total_failure loses no run and realtime resumes under 10 s",
+	"connection_pool_exhaustion": "DUR-073 DUR-101 connection_pool_exhaustion backpressures without a crash and recovers under 30 s",
+	"disk_pressure":              "DUR-075 DUR-102 disk_pressure keeps runs working without a partial write",
+	"clock_skew":                 "DUR-091 DUR-103 clock_skew keeps future-dated runs and does not deliver them early",
+	"cascading_failure":          "DUR-104 cascading_failure loses no run and settles within 10 minutes",
+	"advisory_lock_hold":         "DUR-074 advisory_lock_hold does not deadlock and the leader returns under 45 s",
+}
+
+func newChaosEngine(h *loadtest.Harness) *loadtest.ChaosEngine {
+	return loadtest.NewChaosEngine(h, 100, loadtestProjectID, resolveJobID("loadtest-fast-echo")).
+		WithRealtimeProbeJob(resolveJobID("loadtest-slow-process"))
+}
+
+func logChaosResult(t *testing.T, r loadtest.ChaosResult) {
+	t.Helper()
+	t.Logf("CHAOS: %s | VERDICT: %s", r.Scenario, r.Verdict)
+	t.Logf("Load: ~%d runs/sec | accepted before fault: %d | accepted: %d | rejected: %d (%v)",
+		r.LoadRate, r.InFlight, r.Accepted, r.Rejected, r.RejectedBy)
+	t.Logf("Lost: %d | Repeated: %d | Completed: %d | Ended not completed: %d (%v)",
+		r.Lost, r.Repeated, r.Completed, r.EndedNotCompleted, r.EndedBy)
+	t.Logf("Fault: %s | progress during fault: %d | first progress after clear: %s (%v) | last finish after start: %s, after clear: %s",
+		r.FaultDuration, r.ProgressDuringFault, r.FirstProgressAfterClear, r.ProgressAfterClear, r.LastFinishAfterStart, r.LastFinishAfterClear)
+	t.Logf("Action: %s | settle: %s | queue peak: %d | healthy after: %v | measurements: %+v",
+		r.RecoveryTime, r.DrainTime, r.QueuePeak, r.HealthyAfter, r.Measurements)
+	for _, v := range r.Violations {
+		t.Logf("VIOLATION: %s", v)
+	}
+}
+
+// TestChaosScenarios runs each chaos scenario as an individual subtest against
+// the chaos stack (make loadtest-chaos-stack-up). Each verdict counts lost and
+// repeated runs from Postgres and the endpoint's dispatch ledger.
 // Use: go test -tags=loadtest -run TestChaosScenarios -timeout 4h ./internal/loadtest/...
 // Or run a single scenario: go test -tags=loadtest -run TestChaosScenarios/worker_sigkill -timeout 30m.
 func TestChaosScenarios(t *testing.T) {
 	h := setupHarness(t)
-	ce := loadtest.NewChaosEngine(h, 100, loadtestProjectID, resolveJobID("loadtest-fast-echo"))
+	ce := newChaosEngine(h)
 
 	for _, scenario := range loadtest.AllChaosScenarios() {
-		t.Run(scenario.Name, func(t *testing.T) {
+		title, ok := chaosScenarioTitles[scenario.Name]
+		require.True(t, ok, "chaos scenario %q has no scenario title", scenario.Name)
+		t.Run(title, func(t *testing.T) {
 			result := ce.RunScenario(context.Background(), scenario)
-
-			t.Logf("CHAOS: %s", result.Scenario)
-			t.Logf("Load: ~%d runs/sec | In-flight: %d", result.LoadRate, result.InFlight)
-			t.Logf("Lost: %d | Recovered: %d | Recovery: %s", result.Lost, result.Recovered, result.RecoveryTime)
-			t.Logf("Queue peak: %d | Drain: %s | VERDICT: %s", result.QueuePeak, result.DrainTime, result.Verdict)
-			assert.Equal(t, "PASS",
-
-				result.Verdict,
-			)
-			assert.NoError(t, h.WriteResult("chaos_"+
-				scenario.
-					Name+
-				".json", result,
-			))
-
+			logChaosResult(t, result)
+			require.NoError(t, h.WriteResult("chaos_"+scenario.Name+".json", result))
+			assert.Empty(t, result.Violations)
+			assert.Equal(t, "PASS", result.Verdict)
 		})
 	}
 }
 
-// TestChaosAll runs all 8 chaos scenarios sequentially with background load.
+// TestChaosAll runs every chaos scenario in sequence under background load.
 // Use: go test -tags=loadtest -run TestChaosAll -timeout 4h ./internal/loadtest/...
 func TestChaosAll(t *testing.T) {
-	h := setupHarness(t)
-	ce := loadtest.NewChaosEngine(h, 100, loadtestProjectID, resolveJobID("loadtest-fast-echo"))
+	t.Run("DUR-105 every chaos scenario passes in sequence under background load", func(t *testing.T) {
+		h := setupHarness(t)
+		ce := newChaosEngine(h)
 
-	results, err := ce.RunAll(context.Background())
-	require.NoError(t, err)
+		results, err := ce.RunAll(context.Background())
+		require.NoError(t, err)
+		require.Len(t, results, len(loadtest.AllChaosScenarios()))
 
-	passed := 0
-	failed := 0
-	for _, r := range results {
-		t.Logf("CHAOS: %-25s | Lost: %d | Recovery: %s | Verdict: %s",
-			r.Scenario, r.Lost, r.RecoveryTime, r.Verdict)
-		if r.Verdict == "PASS" {
-			passed++
-		} else {
-			failed++
-			assert.Fail(t, r.Error)
+		passed := 0
+		for _, r := range results {
+			logChaosResult(t, r)
+			if r.Verdict == "PASS" {
+				passed++
+				continue
+			}
+			assert.Failf(t, "chaos scenario failed", "%s: %v", r.Scenario, r.Violations)
 		}
-	}
 
-	t.Logf("=== CHAOS SUMMARY: %d/%d passed ===", passed, len(results))
-	assert.NoError(t, h.WriteResult("chaos_all.json",
-
-		results,
-	))
-
+		t.Logf("=== CHAOS SUMMARY: %d/%d passed ===", passed, len(results))
+		assert.NoError(t, h.WriteResult("chaos_all.json", results))
+	})
 }
 
 // TestEnduranceWeekend runs at 70% of throughput ceiling for 72 hours.
