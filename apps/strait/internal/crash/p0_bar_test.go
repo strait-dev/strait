@@ -61,18 +61,13 @@ func assertSelfKills(t *testing.T, stats KillStats, kills int, points ...crashpo
 	}
 }
 
-// recoveryBound is how long every run may take to finish after the last
-// kill. It covers the stale threshold, the reaper interval, and the stale
-// retry backoff of a run that lost several attempts in a row.
-const recoveryBound = 3 * time.Minute
-
 // TestP0BarJobKills runs the P0 pass bar for job runs: hard kills of the API
 // and worker processes, at kill points on the run path and at random times,
 // under a steady trigger load. The endpoint honors the key and fails one call
 // in ten, so the retry path is in the mix.
 func TestP0BarJobKills(t *testing.T) {
 	kills := KillsFromEnv(t, defaultPullRequestKills)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(kills)*time.Second+15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(time.Duration(kills)*time.Second+15*time.Minute))
 	defer cancel()
 
 	workerArmed := map[string]string{crashpoint.EnvVar: mixWorkerSpec}

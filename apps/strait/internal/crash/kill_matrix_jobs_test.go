@@ -77,7 +77,7 @@ func keysOf(arrivals []Call) []string {
 // flight. The second worker is paused until the kill, so the killed worker is
 // the only one that can own the call.
 func TestJobKillMidCall(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
 
 	s := Start(t, Config{Processes: jobKillProcesses(nil), Endpoint: EndpointConfig{Dedupe: true}})
@@ -124,7 +124,7 @@ func TestJobKillMidCall(t *testing.T) {
 // run is claimed but not yet called, and while it waits for a retry. The other
 // worker is paused until the kill, so the dead worker is the only owner.
 func TestJobKillClaimHolder(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
 	defer cancel()
 
 	s := Start(t, Config{
@@ -870,7 +870,7 @@ func answered(tasks []Task) int {
 // TestJobWorkerKilled kills a connected worker while it holds a worker-mode
 // run, with a second worker connected to take the retry.
 func TestJobWorkerKilled(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
 	g := startGatewayStack(ctx, t, 1)
 
@@ -918,7 +918,7 @@ func TestJobWorkerKilled(t *testing.T) {
 // the worker runs a worker-mode run. The worker reconnects to the other
 // gateway.
 func TestJobGatewayKilled(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
 	g := startGatewayStack(ctx, t, 2)
 	first := g.Process("gateway-1")
@@ -951,7 +951,7 @@ func TestJobGatewayKilled(t *testing.T) {
 		assert.Equal(t, g.addrs[0], tasks[0].Gateway)
 		assert.Equal(t, g.addrs[1], tasks[len(tasks)-1].Gateway)
 		assert.Equal(t, 1, answered(tasks), "results for the run")
-		assert.Less(t, finished, failoverBound, "failover bar")
+		takeoverBar(t, finished, "failover bar")
 	})
 }
 

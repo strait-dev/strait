@@ -329,18 +329,6 @@ type stallResult struct {
 	report Report
 }
 
-// calledMoreThanTwice lists runs with more than two calls: the old attempt, its
-// takeover, and a third that only a late write of the stalled process can make.
-func (r stallResult) calledMoreThanTwice() []string {
-	var out []string
-	for _, id := range r.ids {
-		if len(r.calls[id]) > 2 {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
 // takenOverBeforeResume lists runs that got a call from another process
 // while the owner was paused.
 func (r stallResult) takenOverBeforeResume() []string {

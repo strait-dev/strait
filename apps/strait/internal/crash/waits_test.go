@@ -162,6 +162,6 @@ func TestTimerDueDuringFailover(t *testing.T) {
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
 		assert.Less(t, samplePercentile(t, late, timers, 100, "timer wake"), failoverBound, "latest timer wake")
 		assert.Greater(t, maxLate, downtime, "no timer came due while both workers were down")
-		assert.Empty(t, rep.Problems(), rep.String())
+		assertNoProblems(t, rep, crashedWithAttemptsLeft)
 	})
 }

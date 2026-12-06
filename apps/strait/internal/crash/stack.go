@@ -149,6 +149,34 @@ type Stack struct {
 	// invariant check counts the effects and calls of all of them.
 	endpointMu sync.Mutex
 	endpoints  []*Endpoint
+
+	// excluded holds runs a test already reported as a known engine miss, so
+	// the checks that follow in the same stack do not report them again.
+	excludeMu sync.Mutex
+	excluded  map[string]bool
+}
+
+// Exclude drops runs from every later invariant check of this stack. A test
+// that found a run lost to a filed bug, and reported it once, uses it so the
+// checks of the subtests after it measure their own runs.
+func (s *Stack) Exclude(runIDs ...string) {
+	s.excludeMu.Lock()
+	defer s.excludeMu.Unlock()
+	if s.excluded == nil {
+		s.excluded = make(map[string]bool)
+	}
+	for _, id := range runIDs {
+		s.excluded[id] = true
+	}
+}
+
+func (s *Stack) dropExcluded(runs []RunState) []RunState {
+	s.excludeMu.Lock()
+	defer s.excludeMu.Unlock()
+	if len(s.excluded) == 0 {
+		return runs
+	}
+	return slices.DeleteFunc(slices.Clone(runs), func(r RunState) bool { return s.excluded[r.ID] })
 }
 
 // NewEndpoint starts another fake customer endpoint, for a job that needs its
