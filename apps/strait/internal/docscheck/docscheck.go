@@ -93,9 +93,14 @@ func containsGo(dir string) (bool, error) {
 // that is missing or out of order. Headings inside fenced code blocks are
 // ignored. An empty result means the README passes.
 func CheckREADME(pkg, content string) []string {
-	h1, h2s := headings(content)
+	h1, h2s, scanErr := headings(content)
 
 	var problems []string
+	if scanErr != nil {
+		// Headings after the failed line were never read, so every message
+		// below would be noise; report the cause alone.
+		return []string{fmt.Sprintf("cannot read the README: %v", scanErr)}
+	}
 	if want := "# " + pkg; h1 != want {
 		if h1 == "" {
 			problems = append(problems, fmt.Sprintf("first heading must be %q, found none", want))
@@ -119,11 +124,17 @@ func CheckREADME(pkg, content string) []string {
 	return problems
 }
 
+// maxLineBytes is the longest README line headings reads. A longer line makes
+// the scan fail loudly instead of hiding the headings after it.
+const maxLineBytes = 1 << 20
+
 // headings returns the first heading line of any level, trimmed, and the text
-// of every level-two heading, skipping fenced code blocks.
-func headings(content string) (first string, level2 []string) {
+// of every level-two heading, skipping fenced code blocks. It returns the scan
+// error when a line is longer than maxLineBytes.
+func headings(content string) (first string, level2 []string, err error) {
 	var fence string
 	scanner := bufio.NewScanner(strings.NewReader(content))
+	scanner.Buffer(make([]byte, 0, 64*1024), maxLineBytes)
 	for scanner.Scan() {
 		line := strings.TrimRight(scanner.Text(), " \t")
 		trimmed := strings.TrimLeft(line, " ")
@@ -146,7 +157,10 @@ func headings(content string) (first string, level2 []string) {
 			level2 = append(level2, strings.TrimSpace(text))
 		}
 	}
-	return first, level2
+	if err := scanner.Err(); err != nil {
+		return "", nil, fmt.Errorf("scan headings: %w", err)
+	}
+	return first, level2, nil
 }
 
 // fenceMarker returns the run of backticks or tildes that opens or closes a
