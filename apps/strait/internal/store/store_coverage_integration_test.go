@@ -429,6 +429,11 @@ func TestListOrphanedStepRuns(t *testing.T) {
 		stepRun.ID, jobRun.ID,
 	)
 	require.NoError(t, err)
+	_, err = testDB.Pool.Exec(ctx,
+		`UPDATE workflow_step_runs SET job_run_id = $1 WHERE id = $2`,
+		jobRun.ID, stepRun.ID,
+	)
+	require.NoError(t, err)
 
 	orphaned, err := q.ListOrphanedStepRuns(ctx)
 	require.NoError(t, err)
