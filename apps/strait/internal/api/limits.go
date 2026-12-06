@@ -98,6 +98,22 @@ type AnomalyService interface {
 	SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64) error
 }
 
+// checkPipelineStepLimit refuses a pipeline with more steps than the project's pipeline_steps
+// limit allows. A pipeline with exactly that many steps is accepted. A project with no limit
+// keeps only the fixed cap in validateWorkflowSteps.
+func (s *Server) checkPipelineStepLimit(projectID string, steps int) error {
+	if s.usageReader == nil || projectID == "" {
+		return nil
+	}
+	limit, ok := s.usageReader.PipelineStepLimit(projectID)
+	if !ok || steps <= limit {
+		return nil
+	}
+	return usageAPIError(&usage.OverLimitError{
+		ProjectID: projectID, Kind: string(usage.LimitPipelineSteps), Limit: int64(limit), Used: int64(steps),
+	})
+}
+
 // admitCreateJob applies the job limit, and the cron schedule limit when the job has a cron
 // expression, before the job row is inserted.
 func (s *Server) admitCreateJob(ctx context.Context, job *domain.Job) error {

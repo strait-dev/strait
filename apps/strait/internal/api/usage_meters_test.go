@@ -166,3 +166,36 @@ func TestGetUsageMeters(t *testing.T) {
 		assert.Equal(t, http.StatusNotImplemented, w.Code)
 	})
 }
+
+func TestCheckPipelineStepLimit(t *testing.T) {
+	t.Parallel()
+
+	newServer := func(limits string) *Server {
+		parsed, err := usage.ParseLimits(limits)
+		require.NoError(t, err)
+		svc, err := usage.New(usage.Options{Store: usage.NewMemoryStore(), Limits: parsed})
+		require.NoError(t, err)
+		return &Server{usageReader: svc}
+	}
+
+	t.Run("PIPE-015 exactly the configured limit is accepted", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, newServer(`{"default":{"pipeline_steps":20}}`).checkPipelineStepLimit("p1", 20))
+	})
+
+	t.Run("PIPE-015 one over is 429 and names the limit", func(t *testing.T) {
+		t.Parallel()
+		err := newServer(`{"default":{"pipeline_steps":20}}`).checkPipelineStepLimit("p1", 21)
+		var typed *typedAPIError
+		require.ErrorAs(t, err, &typed)
+		assert.Equal(t, http.StatusTooManyRequests, typed.GetStatus())
+		assert.Equal(t, "pipeline_steps", typed.apiError.Kind)
+		require.NotNil(t, typed.apiError.Limit)
+		assert.Equal(t, int64(20), *typed.apiError.Limit)
+	})
+
+	t.Run("a project with no configured limit keeps only the fixed cap", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, newServer(`{"projects":{"other":{"pipeline_steps":1}}}`).checkPipelineStepLimit("p1", 900))
+	})
+}

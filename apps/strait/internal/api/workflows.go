@@ -129,6 +129,9 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 	if err := validateWorkflowSteps(req.Steps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
+	if err := s.checkPipelineStepLimit(req.ProjectID, len(req.Steps)); err != nil {
+		return nil, err
+	}
 	if err := s.validateWorkflowStepProjectReferences(ctx, req.ProjectID, req.Steps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
@@ -366,6 +369,9 @@ func (s *Server) prepareWorkflowStepUpdate(ctx context.Context, state *updateWor
 	wf := state.workflow
 	if err := validateWorkflowSteps(*req.Steps); err != nil {
 		return huma.Error400BadRequest(err.Error())
+	}
+	if err := s.checkPipelineStepLimit(wf.ProjectID, len(*req.Steps)); err != nil {
+		return err
 	}
 	if err := s.validateWorkflowStepProjectReferences(ctx, wf.ProjectID, *req.Steps); err != nil {
 		return huma.Error400BadRequest(err.Error())
