@@ -1049,26 +1049,43 @@ func (r *Reaper) reapStale(ctx context.Context) {
 	r.recordOperation(ctx, operation, "success")
 
 	for _, run := range runs {
-		if r.retryStaleRun(ctx, &run) {
+		switch r.retryStaleRun(ctx, &run) {
+		case staleRetryRequeued, staleRetryDeferred:
 			continue
+		case staleRetryExhausted:
+			r.crashStaleRun(ctx, &run)
 		}
-		r.crashStaleRun(ctx, &run)
 	}
 }
 
-func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) bool {
+// staleRetryOutcome is the reaper's decision for one stale run.
+type staleRetryOutcome int
+
+const (
+	// staleRetryRequeued means the run went back to queued for another attempt.
+	staleRetryRequeued staleRetryOutcome = iota
+	// staleRetryExhausted means no attempt is left (or the job is gone), so the
+	// run ends crashed.
+	staleRetryExhausted
+	// staleRetryDeferred means the retry decision could not be made or recorded
+	// because of an error. The run stays executing and the next pass decides
+	// again; crashing it here would end a run that still has attempts left.
+	staleRetryDeferred
+)
+
+func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) staleRetryOutcome {
 	retryStore, ok := r.store.(staleRunRetryStore)
 	if !ok {
-		return false
+		return staleRetryExhausted
 	}
 
 	job, err := retryStore.GetJob(ctx, run.JobID)
 	if err != nil {
-		slog.Warn("failed to load job for stale run retry decision", "run_id", run.ID, "job_id", run.JobID, "error", err)
-		return false
+		slog.Warn("failed to load job for stale run retry decision; leaving the run for the next pass", "run_id", run.ID, "job_id", run.JobID, "error", err)
+		return staleRetryDeferred
 	}
 	if job == nil {
-		return false
+		return staleRetryExhausted
 	}
 
 	maxAttempts := job.MaxAttempts
@@ -1076,14 +1093,14 @@ func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) bool {
 		maxAttempts = 1
 	}
 	if run.Attempt >= maxAttempts {
-		return false
+		return staleRetryExhausted
 	}
 
 	nextAttempt := run.Attempt + 1
 	retryAt := nextStaleRunRetryAt(run.Attempt)
 	if err := retryStore.ScheduleRetry(ctx, run.ID, retryAt, nextAttempt); err != nil {
-		slog.Error("failed to schedule stale run retry", "run_id", run.ID, "job_id", run.JobID, "error", err)
-		return false
+		slog.Error("failed to schedule stale run retry; leaving the run for the next pass", "run_id", run.ID, "job_id", run.JobID, "error", err)
+		return staleRetryDeferred
 	}
 
 	fields := map[string]any{
@@ -1095,14 +1112,14 @@ func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) bool {
 		"error_class":  "transient",
 	}
 	if err := r.store.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusQueued, fields); err != nil {
-		slog.Error("failed to requeue stale run", "run_id", run.ID, "job_id", run.JobID, "error", err)
-		return false
+		slog.Error("failed to requeue stale run; leaving the run for the next pass", "run_id", run.ID, "job_id", run.JobID, "error", err)
+		return staleRetryDeferred
 	}
 
 	run.Attempt = nextAttempt
 	run.Status = domain.StatusQueued
 	slog.Warn("stale run requeued after heartbeat loss", "run_id", run.ID, "job_id", run.JobID, "attempt", nextAttempt, "next_retry_at", retryAt)
-	return true
+	return staleRetryRequeued
 }
 
 func (r *Reaper) crashStaleRun(ctx context.Context, run *domain.JobRun) {

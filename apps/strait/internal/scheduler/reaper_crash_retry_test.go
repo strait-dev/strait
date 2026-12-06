@@ -52,7 +52,7 @@ func TestReaper_RetryStaleRunUsesBackoffAndKeepsWorkflowCallbackSilent(t *testin
 	}
 	reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, callback)
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting, Attempt: 1}
-	require.True(t, reaper.
+	require.Equal(t, staleRetryRequeued, reaper.
 		retryStaleRun(context.
 			Background(), run))
 	require.Equal(t, 2,
@@ -82,7 +82,7 @@ func TestReaper_RetryStaleRunStopsWhenAttemptsExhausted(t *testing.T) {
 	}
 	reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting, Attempt: 2}
-	require.False(t, reaper.
+	require.Equal(t, staleRetryExhausted, reaper.
 		retryStaleRun(
 			context.
 				Background(), run))
@@ -103,7 +103,7 @@ func TestReaper_RetryStaleRunStopsWhenJobMissing(t *testing.T) {
 	reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
 	run := &domain.JobRun{ID: "run-1", JobID: "job-missing", Status: domain.StatusExecuting, Attempt: 1}
 
-	require.False(t, reaper.retryStaleRun(context.Background(), run))
+	require.Equal(t, staleRetryExhausted, reaper.retryStaleRun(context.Background(), run))
 }
 
 func FuzzNextStaleRunRetryAt(f *testing.F) {
