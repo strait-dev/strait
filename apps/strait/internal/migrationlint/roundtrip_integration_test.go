@@ -28,8 +28,11 @@ package migrationlint_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +43,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/migrationlint"
 	"strait/internal/testutil"
 )
 
@@ -551,6 +555,78 @@ func TestMigrationData_000348_UsageRecordsMoveToUsageDaily(t *testing.T) {
 // TestMigrationRoundtrip_All runs the orchestration migrations as a group on a
 // single shared DB, verifying the combined up→(all-down to 226)→up roundtrip.
 // This catches ordering dependencies across the migration sequence.
+// TestMigrationRoundtrip_EveryMigration applies each migration above the baseline cutoff on its
+// own: up, then its down, then up again. After the down the schema equals the one before the
+// migration, and after the second up it equals the first up. It discovers the migrations from the
+// folder, so a new migration is covered the day it is added, with no test to write.
+func TestMigrationRoundtrip_EveryMigration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	tdb, err := testutil.SetupSharedTestDB(ctx, migrationsRelPath, "migrationlint-roundtrip-every")
+	require.NoError(t, err)
+	defer tdb.Cleanup(ctx)
+
+	versions := migrationVersionsAbove(t, migrationlint.BaselineCutoff)
+	require.NotEmpty(t, versions, "there must be migrations above the cutoff")
+
+	resetPublicSchema(t, ctx, tdb)
+	migrateToVersion(t, tdb.ConnStr, migrationlint.BaselineCutoff)
+
+	for _, v := range versions {
+		t.Run("TOOL-016 migration "+strconv.FormatUint(uint64(v), 10)+" round trips", func(t *testing.T) {
+			before := schemaShape(ctx, t, tdb.Pool)
+
+			migrateToVersion(t, tdb.ConnStr, v)
+			afterUp := schemaShape(ctx, t, tdb.Pool)
+
+			migrateToVersion(t, tdb.ConnStr, v-1)
+			assertNoUnexplainedDrift(t, "down", shapeDiff(before, schemaShape(ctx, t, tdb.Pool)), v)
+
+			migrateToVersion(t, tdb.ConnStr, v)
+			assert.Empty(t, shapeDiff(afterUp, schemaShape(ctx, t, tdb.Pool)), "the second up must reproduce the first")
+		})
+	}
+}
+
+// migrationVersionsAbove returns the sorted numbers of the migrations in the folder above floor.
+func migrationVersionsAbove(t *testing.T, floor uint) []uint {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join("..", "..", "migrations"))
+	require.NoError(t, err)
+	seen := map[uint]bool{}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".up.sql") {
+			continue
+		}
+		num, _, ok := strings.Cut(name, "_")
+		require.True(t, ok, name)
+		n, err := strconv.ParseUint(num, 10, 32)
+		require.NoError(t, err, name)
+		if uint(n) > floor {
+			seen[uint(n)] = true
+		}
+	}
+	out := make([]uint, 0, len(seen))
+	for n := range seen {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func assertNoUnexplainedDrift(t *testing.T, label string, diff []string, version uint) {
+	t.Helper()
+	var unexplained []string
+	for _, d := range diff {
+		if !slices.Contains(knownDownDriftByVersion[version], d) {
+			unexplained = append(unexplained, d)
+		}
+	}
+	assert.Emptyf(t, unexplained, "%s: the schema after the down file must equal the schema before the migration", label)
+}
+
 func TestMigrationRoundtrip_All(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()

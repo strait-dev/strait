@@ -12,13 +12,8 @@ import (
 // Unit tests for the migration safety linter.
 
 // baselineCutoff is the migration number up to which historical violations
-// are tolerated. New migrations (> this number) must pass clean. Raise the
-// cutoff over time as legacy migrations get annotated with `-- safety-ok`.
-//
-// Raised from 234 to 326: the RuleDropIndexNonConcurrent negRe previously
-// exempted IF EXISTS (incorrectly); migrations 235-326 contain DROP INDEX IF
-// EXISTS without CONCURRENTLY and were written before that bug was fixed.
-const baselineCutoff = 326
+// are tolerated. New migrations (> this number) must pass clean.
+const baselineCutoff = BaselineCutoff
 
 func TestLint_NewMigrationsPassClean(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
