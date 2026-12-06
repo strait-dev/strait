@@ -124,6 +124,7 @@ func (m *mockAnomalyService) SetAnomalyConfig(_ context.Context, _ string, _, _ 
 type usageTestServerOpts struct {
 	costSvc    CostService
 	anomalySvc AnomalyService
+	usageSvc   UsageReader
 	store      *APIStoreMock
 	config     *config.Config
 }
@@ -168,6 +169,9 @@ func newUsageTestServerFull(t *testing.T, opts usageTestServerOpts) *Server {
 	}
 	if opts.anomalySvc != nil {
 		deps.AnomalyService = opts.anomalySvc
+	}
+	if opts.usageSvc != nil {
+		deps.UsageReader = opts.usageSvc
 	}
 	srv := NewServer(deps)
 	t.Cleanup(srv.Close)

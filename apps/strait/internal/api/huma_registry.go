@@ -93,6 +93,12 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleExportUsage)
 
 	RegisterTypedOp(api, OpMeta{
+		ID: "get-usage-meters", Method: http.MethodGet, Path: "/v1/usage/meters",
+		Summary: "Get usage meters", Description: "Returns a project's meter totals and daily amounts over a UTC date range, and where it stands against its configured limits.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501, 503},
+	}, s.handleGetUsageMeters)
+
+	RegisterTypedOp(api, OpMeta{
 		ID: "get-project-budget", Method: http.MethodGet, Path: "/v1/project-budget",
 		Summary: "Get project budget", Description: "Returns the monthly budget and current spend of a project.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
