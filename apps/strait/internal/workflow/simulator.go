@@ -11,8 +11,14 @@ import (
 type SimulationMode string
 
 const (
-	SimModeDryRun           SimulationMode = "dry_run"
-	SimModeSandbox          SimulationMode = "sandbox"
+	// SimModeDryRun plans the run from the definition alone: nothing is called
+	// and nothing is injected.
+	SimModeDryRun SimulationMode = "dry_run"
+	// SimModeSandbox is an alias of SimModeDryRun. It produces the same plan,
+	// graph, duration, and cost and only reports its own mode name.
+	SimModeSandbox SimulationMode = "sandbox"
+	// SimModeFailureInjection plans the run and applies the requested step
+	// failures to report the failure paths.
 	SimModeFailureInjection SimulationMode = "failure_injection"
 )
 

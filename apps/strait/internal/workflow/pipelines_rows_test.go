@@ -7,11 +7,14 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"strait/internal/domain"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -294,5 +297,49 @@ func TestPipelineSimulation(t *testing.T) {
 		sandbox.Mode = dry.Mode
 		assert.Equal(t, dry, sandbox, "sandbox is an alias of dry_run: same plan, graph, duration, and cost")
 		assert.Empty(t, sandbox.FailurePaths, "nothing is injected and nothing is called")
+	})
+}
+
+func TestPipelineDefinitionCache(t *testing.T) {
+	t.Parallel()
+
+	t.Run("PIPE-183 a second read hits the cache, callers cannot change the cached steps, and a second layer is shared", func(t *testing.T) {
+		t.Parallel()
+		mr := miniredis.RunT(t)
+		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+		t.Cleanup(func() { _ = rdb.Close() })
+		cacheCfg := WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: time.Minute}
+
+		var storeReads atomic.Int32
+		steps := []domain.WorkflowStep{{ID: "s1", StepRef: "a", DependsOn: []string{"root"}, Payload: []byte(`{"k":1}`)}}
+		engine := NewWorkflowEngine(&mockEngineStore{
+			listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
+				storeReads.Add(1)
+				return steps, nil
+			},
+		}, &mockEngineQueue{}, slog.Default()).WithDefinitionCaches(cacheCfg)
+
+		first, err := engine.listStepsByWorkflowVersion(t.Context(), "wf-1", 2)
+		require.NoError(t, err)
+		first[0].DependsOn[0] = "poisoned"
+		first[0].Payload[0] = '['
+		second, err := engine.listStepsByWorkflowVersion(t.Context(), "wf-1", 2)
+		require.NoError(t, err)
+
+		assert.EqualValues(t, 1, storeReads.Load(), "the second read is served from the cache")
+		assert.Equal(t, []string{"root"}, second[0].DependsOn, "a caller change does not reach the cached steps")
+		assert.JSONEq(t, `{"k":1}`, string(second[0].Payload))
+
+		var otherReads atomic.Int32
+		other := NewWorkflowEngine(&mockEngineStore{
+			listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
+				otherReads.Add(1)
+				return nil, errors.New("must be served by the shared layer")
+			},
+		}, &mockEngineQueue{}, slog.Default()).WithDefinitionCaches(cacheCfg)
+		shared, err := other.listStepsByWorkflowVersion(t.Context(), "wf-1", 2)
+		require.NoError(t, err)
+		assert.Zero(t, otherReads.Load(), "another process reads the version through the shared layer")
+		assert.Equal(t, "a", shared[0].StepRef)
 	})
 }
