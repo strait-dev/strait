@@ -147,6 +147,12 @@ Owns no table. Each stack creates and drops its own database and reads `job_runs
   an idempotent outcome asserts on effects (`RepeatedEffects`).
 - A known miss never skips a test: `knownMiss(t, bug)` reports strict mode and the caller asserts
   only then, so the assertions after it still run. `knownFailure` skips a whole test.
+- Each test binary starts its own Postgres and Redis containers: `TestMain` sets
+  `STRAIT_TEST_CONTAINER_SCOPE` to a per-process value unless the caller set one. The shared
+  test containers are keyed by the module path, so without a scope every `go test` in the checkout
+  reuses one pair, the process that created it removes it on exit, and a stack still using it
+  loses its database (calls stop, every later test fails at once with "connection refused"). Two
+  runs also shared one Redis database that each flushed when a stack stopped.
 - One engine process reaps at a time, through a session advisory lock it holds for a whole reaper
   cycle. A process paused with SIGSTOP inside a cycle keeps the lock, and no other process reaps
   until it resumes, so a test that expects another process to take over a stalled one's runs
