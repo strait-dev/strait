@@ -1,0 +1,231 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+
+	"github.com/stretchr/testify/assert"
+)
+
+// ssrfSweepUnsafeURLs is the set every customer-URL field must refuse. Hosts
+// that resolve are named in the package DNS stub (main_test.go).
+var ssrfSweepUnsafeURLs = []struct{ name, url string }{
+	{"cloud metadata address", "http://169.254.169.254/latest/meta-data/"},
+	{"loopback", "http://127.0.0.1:8080/hook"},
+	{"loopback ipv6", "http://[::1]/hook"},
+	{"private 10/8", "http://10.0.0.5/hook"},
+	{"private 192.168/16", "http://192.168.1.1/hook"},
+	{"carrier-grade nat", "http://100.64.0.1/hook"},
+	{"localhost", "http://localhost/hook"},
+	{"octal loopback", "http://0177.0.0.1/hook"},
+	{"hex loopback", "http://0x7f.0.0.1/hook"},
+	{"ipv4-mapped metadata", "http://[::ffff:169.254.169.254]/hook"},
+	{"name resolving to a private address", "https://internal.example.com/hook"},
+	{"name resolving to loopback", "https://loopback.example.com/hook"},
+	{"name with a public and a private answer", "https://sneaky.example.com/hook"},
+	{"file scheme", "file:///etc/passwd"},
+	{"gopher scheme", "gopher://127.0.0.1:6379/_PING"},
+}
+
+const ssrfSweepSafeURL = "https://hooks.example.com/ingest"
+
+// ssrfSweepRouteSkip lists routes whose URL field is not an outbound target.
+var ssrfSweepRouteSkip = map[string]string{}
+
+func newSSRFSweepServer(t *testing.T, mutate func(*config.Config)) (*Server, *secSweepStore) {
+	t.Helper()
+	st := newSecSweepStore()
+	st.ownerOf = func(string) string { return secSweepCaller }
+	st.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) {
+		j := testEnabledJob(id)
+		j.ProjectID = secSweepCaller
+		return j, nil
+	}
+	cfg := &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey}
+	if mutate != nil {
+		mutate(cfg)
+	}
+	srv := NewServer(ServerDeps{Config: cfg, Store: st.APIStoreMock, Queue: &mockQueue{}, PubSub: &mockPublisher{}})
+	t.Cleanup(srv.Close)
+	return srv, st
+}
+
+// ssrfSweepRefused asserts the request was refused for its URL and changed
+// nothing.
+func ssrfSweepRefused(t *testing.T, what string, st *secSweepStore, start int, w *httptest.ResponseRecorder) {
+	t.Helper()
+	assert.Contains(t, []int{http.StatusBadRequest, http.StatusUnprocessableEntity}, w.Code, "%s: %s", what, w.Body.String())
+	for _, c := range st.mutationsSince(start) {
+		if c.Method == "CreateAuditEvent" {
+			continue
+		}
+		assert.Failf(t, "unsafe URL stored", "%s: %s ran for an unsafe URL", what, c.Method)
+	}
+}
+
+func TestSecurityOutboundURLFields(t *testing.T) {
+	t.Run("SEC-026 every URL field of every create and update body refuses unsafe targets", func(t *testing.T) {
+		srv, st := newSSRFSweepServer(t, nil)
+		bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
+		bodies.projectValue = secSweepCaller
+
+		fields := 0
+		seen := map[string]bool{}
+		for _, rt := range secSweepRoutes(t, srv) {
+			if rt.Method != http.MethodPost && rt.Method != http.MethodPut && rt.Method != http.MethodPatch {
+				continue
+			}
+			for _, field := range bodies.urlFields(rt.Method, rt.Route) {
+				name := secSweepName(rt) + " " + strings.Join(field, ".")
+				if reason, ok := ssrfSweepRouteSkip[name]; ok {
+					t.Logf("skipped %s: %s", name, reason)
+					continue
+				}
+				fields++
+				seen[strings.Join(field, ".")] = true
+				path, _ := secSweepPath(rt.Route)
+				for _, attack := range ssrfSweepUnsafeURLs {
+					start := st.callCount()
+					w := httptest.NewRecorder()
+					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+					srv.ServeHTTP(w, secSweepRequest(rt.Method, path, secSweepCaller, bodies.forcedBody(rt.Method, rt.Route, field, attack.url)).WithContext(ctx))
+					cancel()
+					ssrfSweepRefused(t, name+" with "+attack.name, st, start, w)
+				}
+
+				w := httptest.NewRecorder()
+				srv.ServeHTTP(w, secSweepRequest(rt.Method, path, secSweepCaller, bodies.forcedBody(rt.Method, rt.Route, field, ssrfSweepSafeURL)))
+				for _, marker := range []string{"ssrf", "private or internal", "url rejected", "must not point"} {
+					assert.NotContains(t, strings.ToLower(w.Body.String()), marker, "%s refused a public URL for its URL", name)
+				}
+			}
+		}
+		assert.GreaterOrEqual(t, fields, 10, "the sweep must find the URL fields of the API: %v", seen)
+		for _, want := range []string{"endpoint_url", "fallback_endpoint_url", "webhook_url", "url", "rotation_webhook_url"} {
+			assert.True(t, seen[want], "the sweep must reach a %s field", want)
+		}
+	})
+
+	t.Run("SEC-024 the job endpoint routes refuse unsafe targets on create and update", func(t *testing.T) {
+		srv, st := newSSRFSweepServer(t, nil)
+		for _, attack := range ssrfSweepUnsafeURLs {
+			for _, tc := range []struct{ method, path, field string }{
+				{http.MethodPost, "/v1/jobs/", "endpoint_url"},
+				{http.MethodPost, "/v1/jobs/", "fallback_endpoint_url"},
+				{http.MethodPatch, "/v1/jobs/job-1", "endpoint_url"},
+				{http.MethodPatch, "/v1/jobs/job-1", "fallback_endpoint_url"},
+				{http.MethodPost, "/v1/jobs/job-1/endpoint", "endpoint_url"},
+				{http.MethodPost, "/v1/jobs/job-1/endpoint", "fallback_endpoint_url"},
+			} {
+				body := `{"project_id":"` + secSweepCaller + `","name":"job","slug":"job","endpoint_url":"` + ssrfSweepSafeURL + `","` + tc.field + `":"` + attack.url + `"}`
+				start := st.callCount()
+				w := httptest.NewRecorder()
+				srv.ServeHTTP(w, authedProjectRequest(tc.method, tc.path, body, secSweepCaller))
+				ssrfSweepRefused(t, tc.method+" "+tc.path+" "+tc.field+" "+attack.name, st, start, w)
+			}
+		}
+	})
+
+	t.Run("SEC-024 a plain http endpoint is refused where the environment requires tls", func(t *testing.T) {
+		srv, st := newSSRFSweepServer(t, func(c *config.Config) { c.EndpointRequireTLS = true })
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodPost, "/v1/jobs/"},
+			{http.MethodPatch, "/v1/jobs/job-1"},
+			{http.MethodPost, "/v1/jobs/job-1/endpoint"},
+		} {
+			start := st.callCount()
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedProjectRequest(tc.method, tc.path, `{"project_id":"`+secSweepCaller+`","name":"job","slug":"job","endpoint_url":"http://hooks.example.com/ingest"}`, secSweepCaller))
+			ssrfSweepRefused(t, tc.method+" "+tc.path, st, start, w)
+
+			w = httptest.NewRecorder()
+			srv.ServeHTTP(w, authedProjectRequest(tc.method, tc.path, `{"project_id":"`+secSweepCaller+`","name":"job","slug":"job","endpoint_url":"https://hooks.example.com/ingest"}`, secSweepCaller))
+			assert.NotContains(t, []int{http.StatusBadRequest, http.StatusUnprocessableEntity}, w.Code, "%s %s must accept https: %s", tc.method, tc.path, w.Body.String())
+		}
+	})
+
+	t.Run("SEC-025 the log drain routes refuse unsafe targets", func(t *testing.T) {
+		srv, st := newSSRFSweepServer(t, nil)
+		for _, attack := range ssrfSweepUnsafeURLs {
+			for _, tc := range []struct{ method, path string }{
+				{http.MethodPost, "/v1/log-drains/"},
+				{http.MethodPatch, "/v1/log-drains/drain-1"},
+			} {
+				body := `{"project_id":"` + secSweepCaller + `","name":"drain","drain_type":"http","endpoint_url":"` + attack.url + `"}`
+				start := st.callCount()
+				w := httptest.NewRecorder()
+				srv.ServeHTTP(w, authedProjectRequest(tc.method, tc.path, body, secSweepCaller))
+				ssrfSweepRefused(t, tc.method+" "+tc.path+" "+attack.name, st, start, w)
+			}
+		}
+	})
+
+	t.Run("SEC-027 notification channel and wait notify URLs refuse unsafe targets", func(t *testing.T) {
+		srv, st := newSSRFSweepServer(t, nil)
+		for _, attack := range ssrfSweepUnsafeURLs {
+			for _, ch := range []struct{ typ, field string }{{"slack", "webhook_url"}, {"discord", "webhook_url"}, {"webhook", "url"}} {
+				body := `{"channel_type":"` + ch.typ + `","name":"n","config":{"` + ch.field + `":"` + attack.url + `"}}`
+				start := st.callCount()
+				w := httptest.NewRecorder()
+				srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/notification-channels/", body, secSweepCaller))
+				ssrfSweepRefused(t, "create "+ch.typ+" channel "+attack.name, st, start, w)
+
+				start = st.callCount()
+				w = httptest.NewRecorder()
+				srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/notification-channels/chan-1/", `{"config":{"`+ch.field+`":"`+attack.url+`"}}`, secSweepCaller))
+				ssrfSweepRefused(t, "update "+ch.typ+" channel "+attack.name, st, start, w)
+			}
+		}
+	})
+
+	t.Run("SEC-027 the SDK wait notify URL refuses unsafe targets", func(t *testing.T) {
+		srv, st := newSSRFSweepServer(t, nil)
+		token := generateRunToken(t, "run-1")
+		for _, attack := range ssrfSweepUnsafeURLs {
+			req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event",
+				strings.NewReader(`{"event_key":"order.paid","notify_url":"`+attack.url+`"}`))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			start := st.callCount()
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, req)
+			ssrfSweepRefused(t, "wait-for-event "+attack.name, st, start, w)
+		}
+	})
+
+	t.Run("SEC-029 the private-target option is one process setting and no project field", func(t *testing.T) {
+		srv, st := newSSRFSweepServer(t, nil)
+		body := `{"project_id":"` + secSweepCaller + `","name":"job","slug":"job","endpoint_url":"http://127.0.0.1:9000/hook","allow_private_endpoints":true}`
+		start := st.callCount()
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs/", body, secSweepCaller))
+		ssrfSweepRefused(t, "request-level allow flag", st, start, w)
+
+		for _, typ := range []any{domain.Project{}, domain.Environment{}, domain.Job{}} {
+			rt := reflect.TypeOf(typ)
+			for i := range rt.NumField() {
+				assert.NotContains(t, strings.ToLower(rt.Field(i).Name), "allowprivate", "%s must not carry a private-target switch", rt.Name())
+			}
+		}
+
+		var cfg config.Config
+		assert.False(t, cfg.AllowPrivateEndpoints, "the option is off unless the operator sets it")
+
+		spec := strings.ToLower(string(srv.cachedOpenAPISpec))
+		assert.NotContains(t, spec, "allow_private", "no request or response schema may expose the option")
+
+		on, _ := newSSRFSweepServer(t, func(c *config.Config) { c.AllowPrivateEndpoints = true })
+		w = httptest.NewRecorder()
+		on.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs/", `{"project_id":"`+secSweepCaller+`","name":"job","slug":"job","endpoint_url":"http://127.0.0.1:9000/hook"}`, secSweepCaller))
+		assert.Less(t, w.Code, 300, "with the operator option set, a private target is accepted: %s", w.Body.String())
+		globalAllowPrivateEndpoints.Store(false)
+	})
+}
