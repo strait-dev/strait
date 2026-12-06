@@ -137,8 +137,20 @@ func (c pgQueClient) nack(ctx context.Context, msg pgQueMessage, delay time.Dura
 	return nil
 }
 
+// createQueue creates the PgQue queue when it does not exist. pgque.create_queue
+// checks for the queue and then inserts it, so two processes creating the same
+// queue at once both pass the check and the loser fails on the unique queue
+// name. A transaction-scoped advisory lock keyed on the queue name, taken in
+// the same statement ahead of the create, makes the second creator wait for the
+// first to commit and then find the queue. The lock is released when the
+// statement's transaction ends, or with the caller's transaction when there is
+// one.
 func (c pgQueClient) createQueue(ctx context.Context, queueName string) error {
-	if _, err := c.db.Exec(ctx, `SELECT pgque.create_queue($1)`, queueName); err != nil {
+	if _, err := c.db.Exec(ctx, `
+		WITH guard AS MATERIALIZED (
+			SELECT pg_advisory_xact_lock(hashtextextended('strait.pgque.create_queue:' || $1::text, 0))
+		)
+		SELECT pgque.create_queue($1) FROM guard`, queueName); err != nil {
 		return fmt.Errorf("pgque create queue %s: %w", queueName, err)
 	}
 	return nil
