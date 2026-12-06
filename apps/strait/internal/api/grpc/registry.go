@@ -50,6 +50,12 @@ type ConnectedWorker struct {
 	// Pointer-typed so the surrounding struct stays copyable (Snapshot copies
 	// ConnectedWorker by value); sync.Once carries a noCopy guard.
 	revokeOnce *sync.Once
+	// abortCh is closed by AbortStream to end this stream with abortErr. It is
+	// separate from revokeCh so a gateway-side abort is not reported as a key
+	// revocation.
+	abortCh   chan struct{}
+	abortOnce *sync.Once
+	abortErr  error
 	// regToken is the per-registration token assigned by the registry. It is
 	// passed back to Deregister so a stale stream goroutine's deferred cleanup
 	// cannot evict a live replacement that registered under the same WorkerID
@@ -140,6 +146,12 @@ func (r *ConnectionRegistry) ReleasePendingStream(projectID, apiKeyID string) {
 func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	if w.revokeOnce == nil {
 		w.revokeOnce = &sync.Once{}
+	}
+	if w.abortOnce == nil {
+		w.abortOnce = &sync.Once{}
+	}
+	if w.abortCh == nil {
+		w.abortCh = make(chan struct{})
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -263,6 +275,33 @@ func (r *ConnectionRegistry) CloseByAPIKey(apiKeyID string) {
 	for _, w := range workers {
 		w.revokeOnce.Do(func() { close(w.revokeCh) })
 	}
+}
+
+// AbortStream ends the live stream of one worker with err. It returns false
+// when the worker is not registered on this replica. The stream's send loop
+// reads the reason through abortReason after abortCh closes.
+func (r *ConnectionRegistry) AbortStream(projectID, workerID string, err error) bool {
+	r.mu.Lock()
+	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
+	if !ok || w.abortCh == nil || w.abortOnce == nil {
+		r.mu.Unlock()
+		return false
+	}
+	if w.abortErr == nil {
+		w.abortErr = err
+	}
+	r.mu.Unlock()
+	w.abortOnce.Do(func() { close(w.abortCh) })
+	return true
+}
+
+// abortReason is the error AbortStream recorded. Call it only after abortCh is
+// closed.
+func (w *ConnectedWorker) abortReason() error {
+	if w.abortErr != nil {
+		return w.abortErr
+	}
+	return errCancelUndeliverable
 }
 
 // MarkDraining transitions a worker to draining status.
