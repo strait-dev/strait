@@ -130,6 +130,7 @@
                   "concepts/compensating-transactions",
                   "concepts/adaptive-concurrency",
                   "concepts/canary-deployments",
+                  "concepts/cost-budgets",
                   "concepts/slos"
                 ]
               },

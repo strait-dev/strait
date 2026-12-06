@@ -7,6 +7,7 @@ import {
   statsQueryOptions as statsQueryOptionsFn,
 } from "@/hooks/api/use-dashboard";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
+import { projectCostsQueryOptions } from "@/hooks/usage/use-project-costs";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
@@ -17,14 +18,16 @@ export const Route = createFileRoute("/app/dashboard")({
   loader: async ({ context }) => {
     const { session } = context as AppRouteContext;
     const hasProject = !!session.user.activeProjectId;
+    const activeProjectId = session.user.activeProjectId ?? null;
     if (hasProject) {
       await Promise.allSettled([
         context.queryClient.ensureQueryData(statsQueryOptions),
         context.queryClient.ensureQueryData(analyticsQueryOptions),
         context.queryClient.ensureQueryData(runsQueryOptions({ limit: 20 })),
+        context.queryClient.ensureQueryData(projectCostsQueryOptions()),
       ]);
     }
-    return { hasProject };
+    return { hasProject, activeProjectId };
   },
   head: () => ({ meta: seo({ title: "Dashboard" }) }),
   errorComponent: ErrorComponent,
@@ -33,7 +36,12 @@ export const Route = createFileRoute("/app/dashboard")({
 
 function RouteComponent() {
   usePageEvent("dashboard_viewed");
-  const { hasProject } = Route.useLoaderData();
+  const { hasProject, activeProjectId } = Route.useLoaderData();
 
-  return <DashboardContent hasProject={hasProject} />;
+  return (
+    <DashboardContent
+      activeProjectId={activeProjectId}
+      hasProject={hasProject}
+    />
+  );
 }

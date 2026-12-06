@@ -23,6 +23,7 @@ const ROUTE_LABELS: Record<string, string> = {
   settings: "Settings",
   org: "Organization",
   analytics: "Analytics",
+  usage: "Usage",
   new: "New",
 };
 

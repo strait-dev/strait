@@ -61,6 +61,13 @@ export const queryKeys = createQueryKeyStore({
     list: null,
   },
 
+  usage: {
+    projectCosts: null,
+    projectBudget: (projectId: string) => [projectId],
+    anomalyAlerts: null,
+    anomalyConfig: null,
+  },
+
   projects: {
     list: (organizationId: string) => [organizationId],
     detail: (id: string) => [id],

@@ -80,7 +80,8 @@ Related: https://docs.strait.dev/guides/private-workers
 - Compensating Transactions: https://docs.strait.dev/concepts/compensating-transactions
 - Adaptive Concurrency: https://docs.strait.dev/concepts/adaptive-concurrency
 - Canary Deployments: https://docs.strait.dev/concepts/canary-deployments
-- SLOs: https://docs.strait.dev/concepts/slos
+- Cost Budgets: https://docs.strait.dev/concepts/cost-budgets
+- SLOs and Anomaly Detection: https://docs.strait.dev/concepts/slos
 - Debug Bundles: https://docs.strait.dev/concepts/debug-bundles
 - Workflow Simulator: https://docs.strait.dev/concepts/workflow-simulator
 - Workflow Test Suites: https://docs.strait.dev/concepts/workflow-test-suites

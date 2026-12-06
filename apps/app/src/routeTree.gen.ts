@@ -27,6 +27,7 @@ import { Route as authForgotPasswordRouteImport } from './routes/(auth)/forgot-p
 import { Route as authDeviceRouteImport } from './routes/(auth)/device'
 import { Route as AppWorkflowsIndexRouteImport } from './routes/app/workflows/index'
 import { Route as AppWebhooksIndexRouteImport } from './routes/app/webhooks/index'
+import { Route as AppUsageIndexRouteImport } from './routes/app/usage/index'
 import { Route as AppSettingsIndexRouteImport } from './routes/app/settings/index'
 import { Route as AppSchedulesIndexRouteImport } from './routes/app/schedules/index'
 import { Route as AppRunsIndexRouteImport } from './routes/app/runs/index'
@@ -134,6 +135,11 @@ const AppWorkflowsIndexRoute = AppWorkflowsIndexRouteImport.update({
 const AppWebhooksIndexRoute = AppWebhooksIndexRouteImport.update({
   id: '/webhooks/',
   path: '/webhooks/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppUsageIndexRoute = AppUsageIndexRouteImport.update({
+  id: '/usage/',
+  path: '/usage/',
   getParentRoute: () => AppLayoutRoute,
 } as any)
 const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
@@ -262,6 +268,7 @@ export interface FileRoutesByFullPath {
   '/app/runs/': typeof AppRunsIndexRoute
   '/app/schedules/': typeof AppSchedulesIndexRoute
   '/app/settings/': typeof AppSettingsIndexRoute
+  '/app/usage/': typeof AppUsageIndexRoute
   '/app/webhooks/': typeof AppWebhooksIndexRoute
   '/app/workflows/': typeof AppWorkflowsIndexRoute
   '/app/projects/$projectId/settings': typeof AppProjectsProjectIdSettingsRoute
@@ -299,6 +306,7 @@ export interface FileRoutesByTo {
   '/app/runs': typeof AppRunsIndexRoute
   '/app/schedules': typeof AppSchedulesIndexRoute
   '/app/settings': typeof AppSettingsIndexRoute
+  '/app/usage': typeof AppUsageIndexRoute
   '/app/webhooks': typeof AppWebhooksIndexRoute
   '/app/workflows': typeof AppWorkflowsIndexRoute
   '/app/projects/$projectId/settings': typeof AppProjectsProjectIdSettingsRoute
@@ -338,6 +346,7 @@ export interface FileRoutesById {
   '/app/runs/': typeof AppRunsIndexRoute
   '/app/schedules/': typeof AppSchedulesIndexRoute
   '/app/settings/': typeof AppSettingsIndexRoute
+  '/app/usage/': typeof AppUsageIndexRoute
   '/app/webhooks/': typeof AppWebhooksIndexRoute
   '/app/workflows/': typeof AppWorkflowsIndexRoute
   '/app/projects/$projectId/settings': typeof AppProjectsProjectIdSettingsRoute
@@ -378,6 +387,7 @@ export interface FileRouteTypes {
     | '/app/runs/'
     | '/app/schedules/'
     | '/app/settings/'
+    | '/app/usage/'
     | '/app/webhooks/'
     | '/app/workflows/'
     | '/app/projects/$projectId/settings'
@@ -415,6 +425,7 @@ export interface FileRouteTypes {
     | '/app/runs'
     | '/app/schedules'
     | '/app/settings'
+    | '/app/usage'
     | '/app/webhooks'
     | '/app/workflows'
     | '/app/projects/$projectId/settings'
@@ -453,6 +464,7 @@ export interface FileRouteTypes {
     | '/app/runs/'
     | '/app/schedules/'
     | '/app/settings/'
+    | '/app/usage/'
     | '/app/webhooks/'
     | '/app/workflows/'
     | '/app/projects/$projectId/settings'
@@ -605,6 +617,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWebhooksIndexRouteImport
       parentRoute: typeof AppLayoutRoute
     }
+    '/app/usage/': {
+      id: '/app/usage/'
+      path: '/usage'
+      fullPath: '/app/usage/'
+      preLoaderRoute: typeof AppUsageIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
     '/app/settings/': {
       id: '/app/settings/'
       path: '/settings'
@@ -752,6 +771,7 @@ interface AppLayoutRouteChildren {
   AppRunsIndexRoute: typeof AppRunsIndexRoute
   AppSchedulesIndexRoute: typeof AppSchedulesIndexRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
+  AppUsageIndexRoute: typeof AppUsageIndexRoute
   AppWebhooksIndexRoute: typeof AppWebhooksIndexRoute
   AppWorkflowsIndexRoute: typeof AppWorkflowsIndexRoute
   AppProjectsProjectIdSettingsRoute: typeof AppProjectsProjectIdSettingsRoute
@@ -775,6 +795,7 @@ const AppLayoutRouteChildren: AppLayoutRouteChildren = {
   AppRunsIndexRoute: AppRunsIndexRoute,
   AppSchedulesIndexRoute: AppSchedulesIndexRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
+  AppUsageIndexRoute: AppUsageIndexRoute,
   AppWebhooksIndexRoute: AppWebhooksIndexRoute,
   AppWorkflowsIndexRoute: AppWorkflowsIndexRoute,
   AppProjectsProjectIdSettingsRoute: AppProjectsProjectIdSettingsRoute,

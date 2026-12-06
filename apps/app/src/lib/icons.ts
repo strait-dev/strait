@@ -29,6 +29,7 @@ import {
   ChartIncreaseIcon,
   CheckmarkCircle01Icon,
   Clock01Icon,
+  Coins01Icon,
   Delete02Icon,
   File01Icon,
   GitBranchIcon,
@@ -112,6 +113,7 @@ export const BuildingIcon = Building01Icon;
 export const SettingsOutlineIcon = Settings01Icon;
 
 // Commerce
+export const CoinsIcon = Coins01Icon;
 export const StoreIcon = Store01Icon;
 
 // Misc
