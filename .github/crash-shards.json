@@ -1,0 +1,32 @@
+[
+  {
+    "name": "core",
+    "run": "^(TestHarness|TestP0BarJobKills|TestAllEngineProcessesKilled)$"
+  },
+  {
+    "name": "jobs-slow",
+    "run": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills)$"
+  },
+  {
+    "name": "jobs",
+    "run": "^TestJob",
+    "skip": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills)$"
+  },
+  {
+    "name": "pipelines",
+    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills)$"
+  },
+  {
+    "name": "timers",
+    "run": "^(TestP0Bar(TimerWake|SimulatedThreeDayWait|Failover|StalledEngineProcess)|TestTimer.*|TestEngineProcessClocks)$"
+  },
+  {
+    "name": "production-lease",
+    "run": "^(TestP0BarJobKills|TestJob(KillMidCall|KillClaimHolder|WorkerKilled|GatewayKilled))$",
+    "nightly": true,
+    "lease": "production",
+    "kills": "20",
+    "timeout_minutes": 240,
+    "go_test_timeout": "230m"
+  }
+]
