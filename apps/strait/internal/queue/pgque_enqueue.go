@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -56,6 +57,7 @@ func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain
 	if !ready {
 		return nil
 	}
+	crashpoint.Hit(crashpoint.QueueBeforeReadyEvent)
 	return q.sendFreshReadyEvent(ctx, tx, run)
 }
 
@@ -130,6 +132,7 @@ func (q *PgQueQueue) EnqueueExisting(ctx context.Context, run *domain.JobRun) er
 	if err := q.ensureRunRouteCached(ctx, run); err != nil {
 		return err
 	}
+	crashpoint.Hit(crashpoint.QueueBeforeEnqueueExisting)
 	if err := q.sendReadyEvent(ctx, q.db, run); err != nil {
 		return err
 	}
