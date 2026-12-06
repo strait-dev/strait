@@ -334,18 +334,16 @@ func TestApprovalRowsE2E(t *testing.T) {
 					wins++
 				}
 			}
-			assert.Equal(t, 1, wins, "round %d: exactly one decision wins, got %v", round, errs)
+			require.Equal(t, 1, wins, "round %d: exactly one decision wins, got %v", round, errs)
 
 			approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
 			require.NoError(t, err)
 			step := stepRunByRef(t, runID, "G")
-			switch approval.Status {
-			case domain.ApprovalStatusApproved:
-				assert.Equal(t, domain.StepCompleted, step.Status, "round %d", round)
-			case domain.ApprovalStatusRejected:
-				assert.Equal(t, domain.StepSkipped, step.Status, "round %d", round)
-			default:
-				t.Fatalf("round %d: approval ended %q", round, approval.Status)
+			if errs[0] == nil {
+				assert.Equal(t, domain.StepCompleted, step.Status, "round %d: approve won", round)
+				assert.Equal(t, domain.ApprovalStatusApproved, approval.Status, "round %d", round)
+			} else {
+				assert.Equal(t, domain.StepSkipped, step.Status, "round %d: the skip won", round)
 			}
 			d := stepRunByRef(t, runID, "D")
 			assert.Equal(t, 1, jobRunCount(t, d.ID), "round %d: the dependent runs once", round)

@@ -583,7 +583,10 @@ func (s *StepCallback) ApproveStep(ctx context.Context, workflowRunID, stepRef, 
 	if err := s.store.UpdateWorkflowStepApproval(ctx, approval.ID, domain.ApprovalStatusApproved, approver, &now, ""); err != nil {
 		return fmt.Errorf("update approval: %w", err)
 	}
-	if err := s.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepCompleted, map[string]any{"finished_at": now}); err != nil {
+	// The step moves from the status this call read. A skip, a timeout, or a
+	// second approval that moved it first makes this a conflict, not an
+	// overwrite, so the step's dependents are started once.
+	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, domain.StepCompleted, map[string]any{"finished_at": now}); err != nil {
 		return fmt.Errorf("complete approval step run: %w", err)
 	}
 	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepCompleted))
@@ -681,7 +684,7 @@ func (s *StepCallback) SkipStep(ctx context.Context, workflowRunID, stepRef, rea
 	if reason != "" {
 		fields["error"] = reason
 	}
-	if err := s.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepSkipped, fields); err != nil {
+	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, domain.StepSkipped, fields); err != nil {
 		return fmt.Errorf("skip step: %w", err)
 	}
 	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepSkipped))
