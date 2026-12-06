@@ -30,6 +30,9 @@ Everything except `doc.go` builds only with `-tags crash`.
 - `Kill()` (SIGKILL, bounded wait), `TryKill()` (also says whether it sent a signal; false
   when the process had already exited), `Terminate(ctx)` (SIGTERM, then SIGKILL),
   `Pause()` and `Resume()` (SIGSTOP and SIGCONT).
+- `Stack.PauseOutsideReaperCycle(ctx, p)` pauses `p` at a moment it does not hold the reaper's
+  advisory lock; `Stack.ReaperLockHeld(ctx)` reads the lock and `Stack.DescribeDatabase(ctx,
+  runIDs...)` reports open transactions, advisory locks, and run state for a failure message.
 - `Running()`, `Exited()`, `SelfKilled()` (the last exit was a kill point), `CrashpointHits()`,
   `Starts()`, `LogTail()`, `SetEnv(key, value)` and `UnsetEnv(key)` (from the next start).
 
@@ -144,6 +147,10 @@ Owns no table. Each stack creates and drops its own database and reads `job_runs
   an idempotent outcome asserts on effects (`RepeatedEffects`).
 - A known miss never skips a test: `knownMiss(t, bug)` reports strict mode and the caller asserts
   only then, so the assertions after it still run. `knownFailure` skips a whole test.
+- One engine process reaps at a time, through a session advisory lock it holds for a whole reaper
+  cycle. A process paused with SIGSTOP inside a cycle keeps the lock, and no other process reaps
+  until it resumes, so a test that expects another process to take over a stalled one's runs
+  pauses it with `PauseOutsideReaperCycle`, which checks the lock is not the paused process's.
 - Lease timings: `HEARTBEAT_INTERVAL=1s`, `STALE_THRESHOLD=4s`, `REAPER_INTERVAL=1s` (the config
   validator needs `STALE_THRESHOLD >= 3 x HEARTBEAT_INTERVAL`). A run killed many times retries
   with the reaper's stale backoff, so recovery after a long loop takes minutes.

@@ -283,7 +283,9 @@ func TestP0BarFailover(t *testing.T) {
 
 		moved := make(map[string]time.Duration)
 		for len(moved) < len(ids) {
-			require.NoError(t, ctx.Err(), "round %d: %d of %d runs moved", round, len(moved), len(ids))
+			if ctx.Err() != nil {
+				t.Fatalf("round %d: %d of %d runs moved: %v\n%s", round, len(moved), len(ids), ctx.Err(), s.DescribeDatabase(context.Background(), ids...))
+			}
 			for id, calls := range ByKey(ep.Calls()) {
 				if _, done := moved[id]; done || !slices.Contains(ids, id) {
 					continue
@@ -354,7 +356,7 @@ func stall(ctx context.Context, t *testing.T, s *Stack, ep *Endpoint, jobID, pre
 	t.Helper()
 	ep.Hold()
 	ids := ownedRuns(ctx, t, s, ep, jobID, prefix, n, survivor)
-	require.NoError(t, victim.Pause())
+	require.NoError(t, s.PauseOutsideReaperCycle(ctx, victim))
 	if holdTakeover {
 		ep.HoldFrom(2)
 	} else {
