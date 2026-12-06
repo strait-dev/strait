@@ -92,8 +92,12 @@ type SequinReadinessClient interface {
 	SinkConsumerHealth(ctx context.Context) error
 }
 
+// NewSequinChecker reports Sequin health as a non-critical component. Change data
+// capture feeds the dashboard and observers, not run execution, so an unreachable
+// Sequin makes readiness "degraded" and never "down": a node that fails readiness
+// for it is restarted, and the restart cannot bring Sequin back.
 func NewSequinChecker(client SequinReadinessClient) Checker {
-	return NewCriticalChecker("sequin_cdc", true, func(ctx context.Context) error {
+	return NewCriticalChecker("sequin_cdc", false, func(ctx context.Context) error {
 		if err := client.Health(ctx); err != nil {
 			return fmt.Errorf("sequin health failed: %w", err)
 		}

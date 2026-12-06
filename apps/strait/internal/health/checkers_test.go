@@ -175,7 +175,7 @@ func TestNewSequinChecker(t *testing.T) {
 		t.Parallel()
 		checker := NewSequinChecker(mockSequinReadinessClient{})
 		require.NoError(t, checker.Check(context.Background()))
-		assert.True(t, IsCritical(checker))
+		assert.False(t, IsCritical(checker), "Sequin down must degrade readiness, never fail it")
 	})
 
 	t.Run("unhealthy sequin process", func(t *testing.T) {
@@ -184,7 +184,7 @@ func TestNewSequinChecker(t *testing.T) {
 		err := checker.Check(context.Background())
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "sequin health failed")
-		assert.True(t, IsCritical(checker))
+		assert.False(t, IsCritical(checker), "Sequin down must degrade readiness, never fail it")
 	})
 
 	t.Run("unhealthy sink consumer", func(t *testing.T) {
@@ -193,7 +193,7 @@ func TestNewSequinChecker(t *testing.T) {
 		err := checker.Check(context.Background())
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "sequin sink consumer health failed")
-		assert.True(t, IsCritical(checker))
+		assert.False(t, IsCritical(checker), "Sequin down must degrade readiness, never fail it")
 	})
 }
 

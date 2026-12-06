@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -35,17 +34,12 @@ import (
 	"strait/internal/webhook"
 	"strait/internal/worker"
 	"strait/internal/workflow"
-	"strait/migrations"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/exaring/otelpgx"
-	"github.com/golang-migrate/migrate/v4"
-	pgmigrate "github.com/golang-migrate/migrate/v4/database/postgres"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/multitracer"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -129,50 +123,15 @@ func logProfilingStartup(logger *slog.Logger, cfg *config.Config) {
 // connectDatabase creates and verifies a Postgres connection pool.
 // It retries with exponential backoff up to 5 times on transient failures.
 func connectDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
-	poolConfig, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	poolConfig, err := store.NewPoolConfig(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("parse postgres config: %w", err)
-	}
-	if cfg.DBPgBouncerMode && !cfg.DBPgBouncerPrepared {
-		poolConfig.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
-	}
-	poolConfig.MaxConns = cfg.DBMaxConns
-	poolConfig.MinConns = cfg.DBMinConns
-	poolConfig.MaxConnLifetime = cfg.DBMaxConnLifetime
-	poolConfig.MaxConnIdleTime = cfg.DBMaxConnIdleTime
-	if cfg.DBHealthCheckPeriod > 0 {
-		poolConfig.HealthCheckPeriod = cfg.DBHealthCheckPeriod
+		return nil, err
 	}
 	if cfg.DBTraceStatements {
 		poolConfig.ConnConfig.Tracer = multitracer.New(
 			otelpgx.NewTracer(),
 			telemetry.SentryPGXTracer{},
 		)
-	}
-
-	// These MVCC horizon guardrails and timeouts are applied to every connection in the pool via pgx's
-	// StartupMessage. They prevent stray long transactions from pinning pg_xmin
-	// and blocking autovacuum on hot queue tables.
-	if poolConfig.ConnConfig.RuntimeParams == nil {
-		poolConfig.ConnConfig.RuntimeParams = make(map[string]string)
-	}
-	config.ApplyDBRuntimeParams(poolConfig.ConnConfig.RuntimeParams, cfg)
-	// transaction_timeout is Postgres 17+; set via AfterConnect and ignore errors
-	// so the pool still boots on older servers.
-	if cfg.DBTransactionTimeout > 0 {
-		prevAfterConnect := poolConfig.AfterConnect
-		timeoutMs := cfg.DBTransactionTimeout.Milliseconds()
-		poolConfig.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-			if prevAfterConnect != nil {
-				if err := prevAfterConnect(ctx, conn); err != nil {
-					return err
-				}
-			}
-			if _, err := conn.Exec(ctx, fmt.Sprintf("SET transaction_timeout = %d", timeoutMs)); err != nil {
-				slog.Debug("transaction_timeout unsupported on this postgres version", "error", err)
-			}
-			return nil
-		}
 	}
 
 	const maxRetries = 5
@@ -202,6 +161,11 @@ func connectDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, er
 				return nil, fmt.Errorf("ping postgres cancelled: %w", err)
 			}
 			continue
+		}
+
+		if err := store.CheckPoolTimeouts(ctx, pool, cfg); err != nil {
+			slog.Warn("database timeouts are not applied to pooled connections", "error", err,
+				"pgbouncer_mode", cfg.DBPgBouncerMode)
 		}
 
 		slog.Info("connected to postgres",
@@ -259,26 +223,47 @@ func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *r
 	return nil, nil, fmt.Errorf("ping redis: failed after %d retries", maxRetries)
 }
 
-func waitForSequin(ctx context.Context, client *cdc.Client) error {
-	const maxRetries = 5
-	var lastErr error
-	for attempt := range maxRetries {
-		if err := client.Health(ctx); err != nil {
-			lastErr = err
-			slog.Warn("failed to reach sequin, retrying",
-				"attempt", attempt+1,
-				"max_retries", maxRetries,
-				"error", err,
-			)
-			if err := retrySleep(ctx, attempt); err != nil {
-				return fmt.Errorf("sequin health check cancelled: %w", err)
+// cdcLink is the part of the Sequin client that bringing the consumer up needs.
+type cdcLink interface {
+	Health(ctx context.Context) error
+	EnsureConsumer(ctx context.Context, tables []string) error
+}
+
+// cdcConnectDelay is the wait before connect attempt n+1: 1s, 2s, 4s, and so on up to 30s.
+func cdcConnectDelay(attempt int) time.Duration {
+	return min(time.Second<<uint(min(max(attempt, 0), 5)), 30*time.Second)
+}
+
+// connectCDC waits until Sequin answers its health check and the consumer exists. It
+// retries without a limit and returns only when the work is done or ctx ends, because
+// change data capture feeds the dashboard and observers, not run execution: Strait
+// serves runs while Sequin is down and picks capture up again when it returns.
+func connectCDC(ctx context.Context, link cdcLink, consumerName string, delay func(attempt int) time.Duration) error {
+	for attempt := 0; ; attempt++ {
+		err := link.Health(ctx)
+		if err == nil {
+			err = link.EnsureConsumer(ctx, cdc.RequiredConsumerTables())
+			if err != nil {
+				err = fmt.Errorf("ensure sequin consumer %q: %w", consumerName, err)
 			}
-			continue
 		}
-		slog.Info("connected to sequin")
-		return nil
+		if err == nil {
+			slog.Info("connected to sequin")
+			return nil
+		}
+		if ctx.Err() != nil {
+			return fmt.Errorf("connect to sequin cancelled: %w", ctx.Err())
+		}
+		slog.Warn("sequin is not ready, retrying; runs are served without change data capture until it connects",
+			"attempt", attempt+1,
+			"error", err,
+		)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("connect to sequin cancelled: %w", ctx.Err())
+		case <-time.After(delay(attempt)):
+		}
 	}
-	return fmt.Errorf("connect to sequin: failed after %d retries: %w", maxRetries, lastErr)
 }
 
 // retrySleep sleeps with exponential backoff: 1s, 2s, 4s, 8s, 16s.
@@ -320,22 +305,16 @@ func registerCDCDeliveryHandlers(registrar cdcHandlerRegistrar, pub pubsub.Publi
 	}
 }
 
-// startCDCConsumer registers and starts the required Sequin CDC consumer.
-func startCDCConsumer(ctx context.Context, g *pool.ContextPool, cfg *config.Config, pub pubsub.Publisher, queries *store.Queries, chExporter *clickhouse.Exporter, rdb *redis.Client, cacheBus *straitcache.Bus) (*cdc.WebhookReceiver, error) {
+// startCDCConsumer registers the Sequin CDC consumer and returns the webhook receiver. It
+// never blocks startup on Sequin: the connect loop and the consumer run in the group and
+// start capture once Sequin is reachable.
+func startCDCConsumer(g *pool.ContextPool, cfg *config.Config, pub pubsub.Publisher, queries *store.Queries, chExporter *clickhouse.Exporter, rdb *redis.Client, cacheBus *straitcache.Bus) *cdc.WebhookReceiver {
 	cdcClient := cdc.NewClient(
 		cfg.SequinBaseURL,
 		cfg.SequinConsumerName,
 		cfg.SequinAPIToken,
 		cdc.WithDatabaseName(cfg.SequinDatabaseName),
 	)
-	if err := waitForSequin(ctx, cdcClient); err != nil {
-		return nil, err
-	}
-
-	// Auto-provision the Sequin consumer if it does not exist.
-	if err := cdcClient.EnsureConsumer(ctx, cdc.RequiredConsumerTables()); err != nil {
-		return nil, fmt.Errorf("ensure sequin consumer %q: %w", cfg.SequinConsumerName, err)
-	}
 
 	cdcConsumer := cdc.NewConsumer(cdcClient, cdc.ConsumerConfig{
 		BaseURL:      cfg.SequinBaseURL,
@@ -350,6 +329,10 @@ func startCDCConsumer(ctx context.Context, g *pool.ContextPool, cfg *config.Conf
 	registerCDCDeliveryHandlers(cdcConsumer, pub, queries, chExporter, cacheHandlers, cacheBus, sharedDedupe)
 
 	g.Go(func(ctx context.Context) error {
+		if err := connectCDC(ctx, cdcClient, cfg.SequinConsumerName, cdcConnectDelay); err != nil {
+			slog.Info("cdc consumer not started", "reason", err)
+			return nil
+		}
 		cdcConsumer.Run(ctx)
 		return nil
 	})
@@ -382,7 +365,7 @@ func startCDCConsumer(ctx context.Context, g *pool.ContextPool, cfg *config.Conf
 		"consumer", cfg.SequinConsumerName,
 	)
 
-	return webhookReceiver, nil
+	return webhookReceiver
 }
 
 func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *webhook.DeliveryWorker) {
@@ -1273,79 +1256,11 @@ func applyWorkerPlaneToExecutorConfig(execCfg *worker.ExecutorConfig, workerPlan
 }
 
 func runMigrations(databaseURL, mode string, lockTimeout time.Duration) error {
-	switch mode {
-	case "manual":
-		slog.Info("migration mode is manual, skipping migrations")
-		return nil
-	case "validate", "auto":
-		// continue below
-	default:
-		return fmt.Errorf("unknown migration mode: %s", mode)
-	}
-
-	// Use pgx/v5/stdlib shim for database/sql compatibility
-	db, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		return fmt.Errorf("open sql connection: %w", err)
-	}
-	defer db.Close()
-
-	ctx := context.Background()
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("open migration connection: %w", err)
-	}
-	defer conn.Close()
-
-	// Set lock_timeout on the same connection used by golang-migrate's
-	// PostgreSQL driver. A pool-level SET can land on a different connection
-	// and leave migration DDL waiting indefinitely on locks.
-	if lockTimeout > 0 {
-		lockTimeoutMs := lockTimeout.Milliseconds()
-		if _, execErr := conn.ExecContext(ctx, fmt.Sprintf("SET lock_timeout = '%dms'", lockTimeoutMs)); execErr != nil {
-			return fmt.Errorf("set lock_timeout: %w", execErr)
-		}
-		slog.Info("migration lock timeout set", "timeout_ms", lockTimeoutMs)
-	}
-
-	driver, err := pgmigrate.WithConnection(ctx, conn, &pgmigrate.Config{
-		MigrationsTable: "strait_schema_migrations",
+	return store.RunMigrations(context.Background(), store.MigrationOptions{
+		DatabaseURL: databaseURL,
+		Mode:        mode,
+		LockTimeout: lockTimeout,
 	})
-	if err != nil {
-		return fmt.Errorf("create migration driver: %w", err)
-	}
-
-	source, err := iofs.New(migrations.FS, ".")
-	if err != nil {
-		return fmt.Errorf("create migration source: %w", err)
-	}
-
-	m, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
-	if err != nil {
-		return fmt.Errorf("create migrator: %w", err)
-	}
-
-	version, dirty, vErr := m.Version()
-	if vErr != nil && !errors.Is(vErr, migrate.ErrNilVersion) {
-		return fmt.Errorf("check migration version: %w", vErr)
-	}
-	slog.Info("current migration state", "version", version, "dirty", dirty)
-
-	if dirty {
-		return fmt.Errorf("database has dirty migration at version %d; resolve manually", version)
-	}
-
-	if mode == "validate" {
-		slog.Info("migration mode is validate, skipping apply")
-		return nil
-	}
-
-	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("apply migrations: %w", err)
-	}
-
-	slog.Info("migrations applied")
-	return nil
 }
 
 func startMaintenanceWorker(g *pool.ContextPool, queries *store.Queries) {

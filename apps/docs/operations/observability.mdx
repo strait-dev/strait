@@ -51,7 +51,7 @@ curl "http://localhost:8080/debug/pprof/goroutine" \
   -H "X-Internal-Secret: $INTERNAL_SECRET"
 ```
 
-Set `STRAIT_PROFILING_SECRET` to require a profiling-specific secret instead of `INTERNAL_SECRET`. Set `STRAIT_PROFILING_ALLOWED_CIDRS` to restrict profiling access to specific scraper networks. The startup log reports whether a separate secret and CIDR allowlist are configured, but it does not log secret or CIDR values.
+`STRAIT_PROFILING_SECRET` is required, with at least 16 characters, when `STRAIT_PROFILING_ENABLED=true`: start fails without it. Callers present it instead of `INTERNAL_SECRET`. Set `STRAIT_PROFILING_ALLOWED_CIDRS` to restrict profiling access to specific scraper networks. The startup log reports whether a separate secret and CIDR allowlist are configured, but it does not log secret or CIDR values.
 
 By default, pprof is exposed on the API listener when `STRAIT_PROFILING_ENABLED=true`. To move pprof to a local management listener, set:
 

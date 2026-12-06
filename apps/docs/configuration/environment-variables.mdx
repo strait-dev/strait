@@ -55,7 +55,7 @@ export STRAIT_ENV="production"
 | `LOG_FORMAT` | `json` | Log output format. Use `json` in production and `text` for local development. |
 | `REQUEST_TIMEOUT` | `30s` | Max time for incoming HTTP requests. |
 | `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. |
-| `MIGRATION_MODE` | `auto` | Startup migration behavior. Use `auto`, `manual`, or `validate`. |
+| `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. |
 | `MIGRATION_LOCK_TIMEOUT` | `30s` | How long startup waits for the migration advisory lock. |
 
 ## Scheduler
@@ -216,17 +216,18 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `SENTRY_STRICT_TRACE_CONTINUATION` | `false` | Require incoming Sentry baggage org IDs to match before continuing third-party traces. |
 | `SENTRY_SCHEDULER_CHECKINS` | `false` | Emit Sentry monitor check-ins for scheduler components when enabled. |
 | `SENTRY_SCHEDULER_CHECKIN_PREFIX` | `strait-scheduler` | Prefix used for scheduler component monitor slugs. |
-| `STRAIT_PROFILING_ENABLED` | `false` | Expose internal-secret-protected Go pprof endpoints under `/debug/pprof`. |
+| `STRAIT_PROFILING_ENABLED` | `false` | Expose secret-protected Go pprof endpoints under `/debug/pprof`. Requires `STRAIT_PROFILING_SECRET`. |
 | `STRAIT_PROFILING_API_ENABLED` | `true` | Expose pprof on the API listener when profiling is enabled. |
 | `STRAIT_PROFILING_MANAGEMENT_ENABLED` | `false` | Start a separate listener that serves only pprof routes. |
 | `STRAIT_PROFILING_MANAGEMENT_BIND_ADDR` | `127.0.0.1` | Bind address for the pprof management listener. |
 | `STRAIT_PROFILING_MANAGEMENT_PORT` | `18080` | Port for the pprof management listener. |
 | `STRAIT_PROFILING_MUTEX_FRACTION` | `100` | Go runtime mutex profile sampling fraction. `0` disables mutex profiling after restart. |
 | `STRAIT_PROFILING_BLOCK_RATE` | `100000` | Go runtime block profile sampling rate. `0` disables block profiling after restart. |
-| `STRAIT_PROFILING_SECRET` | - | Optional pprof-specific secret. When set, pprof requires this secret instead of `INTERNAL_SECRET`. |
+| `STRAIT_PROFILING_SECRET` | - | Secret that pprof callers present instead of `INTERNAL_SECRET`. At least 16 characters, and required when `STRAIT_PROFILING_ENABLED` is `true`. |
 | `STRAIT_PROFILING_ALLOWED_CIDRS` | - | Optional comma-separated CIDR/IP allowlist for pprof callers. |
 | `PYROSCOPE_ENDPOINT` | - | Pyroscope endpoint for profiling. |
 | `PYROSCOPE_AUTH_TOKEN` | - | Optional Pyroscope authentication token. |
+| `STRAIT_CONFIG_STRICT` | `false` | Fail start when an environment variable starting with `STRAIT_` is not one Strait reads. When `false`, each unknown name is logged as a warning and ignored. |
 | `DEBUG_STATSVIZ` | `false` | Enables internal-secret-protected statsviz debug routes. Keep disabled in production unless diagnosing runtime behavior. |
 
 ## SSE
@@ -302,8 +303,10 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `SEQUIN_DATABASE_NAME` | `strait-db` | Sequin database name from the mounted Sequin config. |
 | `SEQUIN_API_TOKEN` | - | Bearer token used for Sequin API calls. |
 | `SEQUIN_WEBHOOK_SECRET` | - | HMAC-SHA256 secret used to verify Sequin push webhook request bodies. Required outside development and test environments. |
-| `SEQUIN_BATCH_SIZE` | `200` | Max CDC messages fetched per pull request. `CDC_BATCH_SIZE` is accepted as an alias. |
-| `SEQUIN_WAIT_TIME_MS` | `5000` | Sequin long-poll wait time in milliseconds. `CDC_WAIT_TIME_MS` is accepted as an alias. |
+| `SEQUIN_BATCH_SIZE` | `200` | Deprecated name of `CDC_BATCH_SIZE`. Used, with a startup warning, when only this one is set. Setting both to different values fails start. |
+| `SEQUIN_WAIT_TIME_MS` | `5000` | Deprecated name of `CDC_WAIT_TIME_MS`. Same rules as `SEQUIN_BATCH_SIZE`. |
+| `CDC_BATCH_SIZE` | `200` | Max CDC messages fetched per pull request. |
+| `CDC_WAIT_TIME_MS` | `5000` | Sequin long-poll wait time in milliseconds. |
 
 ## Retention
 
@@ -370,8 +373,8 @@ Use these when running connected workers.
 | `DB_LONG_TXN_ALERT_THRESHOLD` | `60s` | Age threshold for long-transaction warnings. |
 | `DB_WATCHDOG_INTERVAL` | `15s` | Interval for the database watchdog sampler. |
 | `DB_WATCHDOG_ENABLED` | `true` | Enable database guardrail monitoring. |
-| `DB_PGBOUNCER_MODE` | `false` | Use simple protocol for PgBouncer transaction pooling when prepared statements are not available. |
-| `DB_PGBOUNCER_PREPARED_STATEMENTS` | `false` | Keep pgx prepared statement caching on when PgBouncer 1.21 or newer has `max_prepared_statements` configured. |
+| `DB_PGBOUNCER_MODE` | `false` | Run behind a transaction-mode PgBouncer. The pool sends no timeouts in the startup message and issues no session `SET`, because the pooler drops the first and shares each server connection between clients. Set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the database role with `ALTER ROLE ... SET`; startup logs a warning when a pooled connection does not carry the configured values. Without `DB_PGBOUNCER_PREPARED_STATEMENTS`, pgx uses the simple protocol, which fails queries that bind raw JSON to a `jsonb` column. |
+| `DB_PGBOUNCER_PREPARED_STATEMENTS` | `false` | Keep pgx prepared statement caching on when PgBouncer 1.21 or newer has `max_prepared_statements` configured. Use this with `DB_PGBOUNCER_MODE=true`. |
 | `REDIS_POOL_SIZE` | `30` | Maximum Redis connections per Strait process. |
 | `REDIS_MIN_IDLE_CONNS` | `5` | Minimum warm Redis connections per Strait process. |
 | `REDIS_READ_TIMEOUT` | `3s` | Redis read timeout. |

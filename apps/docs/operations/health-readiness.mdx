@@ -92,11 +92,11 @@ Each subsystem check is either critical or non-critical. A failing critical chec
 |---|---|---|
 | `database` | Critical | PostgreSQL is unreachable. Readiness fails. |
 | `redis` | Critical | Redis is unreachable. Readiness fails. |
-| `sequin_cdc` | Critical | Sequin CDC is unreachable, unauthenticated, inactive, or unhealthy. A newly provisioned active sink that is waiting for first traffic is ready. |
+| `sequin_cdc` | Non-critical | Sequin CDC is unreachable, unauthenticated, inactive, or unhealthy. Readiness reports `degraded` and still returns `200`. A newly provisioned active sink that is waiting for first traffic is ready. |
 | `worker_pool` | Critical | The executor pool is exhausted with no available slots. |
 | `queue_depth` | Critical | Pending work exceeds the configured threshold. |
 
-`degraded` is reserved for non-core probes such as audit posture. Losing Redis or Sequin removes core runtime capacity, so readiness reports `down`.
+`degraded` is reserved for probes that do not decide whether the instance can run work, such as audit posture and Sequin CDC. Strait starts and serves runs while Sequin is down, retries the Sequin connection in the background, and resumes change data capture when Sequin answers. Losing PostgreSQL or Redis removes core runtime capacity, so readiness reports `down`.
 
 ## Wiring probes
 

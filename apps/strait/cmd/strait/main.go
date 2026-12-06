@@ -429,14 +429,11 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if err := scheduler.EnsureQueueTriggersPresent(ctx, dbPool); err != nil {
 		return fmt.Errorf("queue trigger check: %w", err)
 	}
-	if err := queries.CheckSchemaVersion(ctx, domain.ExpectedSchemaVersion); err != nil {
-		return fmt.Errorf("schema version: %w", err)
+	if err := queries.CheckMigrationState(ctx, nil); err != nil {
+		return fmt.Errorf("migration state: %w", err)
 	}
 
-	cdcWebhookReceiver, err := startCDCConsumer(ctx, g, cfg, pub, queries, chExporter, rdb, cacheBus)
-	if err != nil {
-		return err
-	}
+	cdcWebhookReceiver := startCDCConsumer(g, cfg, pub, queries, chExporter, rdb, cacheBus)
 	startWebhookWorker(g, cfg, eventNotifier)
 	startNotificationWorker(g, cfg, queries, metrics)
 	startLogDrainWorker(g, cfg, queries, metrics)
