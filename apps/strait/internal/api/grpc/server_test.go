@@ -359,3 +359,30 @@ func TestServer_ServeReturnsNilAfterGracefulStop(t *testing.T) {
 		t.Fatal("Serve did not return after context cancellation")
 	}
 }
+
+// TestServer_ServeReturnsNilWhenStoppedBeforeServing pins the shutdown race in
+// which a cancelled context reaches GracefulStop before Serve starts: Serve
+// reports a clean stop, not grpc.ErrServerStopped.
+func TestServer_ServeReturnsNilWhenStoppedBeforeServing(t *testing.T) {
+	t.Parallel()
+
+	cfg := testConfig()
+	cfg.GRPCAllowPlaintext = true
+	cfg.WorkerDBSyncInterval = time.Hour
+	cfg.WorkerDisconnectSweepInterval = time.Hour
+	srv, err := NewServer(cfg, nil, noopPub{})
+	require.NoError(t, err)
+	srv.GracefulStop()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Serve(ctx) }()
+
+	select {
+	case err := <-errCh:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Serve did not return on a stopped server")
+	}
+}

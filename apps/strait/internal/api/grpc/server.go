@@ -4,6 +4,7 @@ package grpc
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -300,7 +301,9 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 	})
 
-	if err := s.gs.Serve(ln); err != nil {
+	// A context cancelled right after start can reach GracefulStop before
+	// Serve runs; Serve then returns ErrServerStopped, which is a clean stop.
+	if err := s.gs.Serve(ln); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 		return fmt.Errorf("grpc serve: %w", err)
 	}
 	return nil
