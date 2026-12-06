@@ -166,8 +166,10 @@ Every error response follows the same shape:
 |`validation_failed`|422|Request body failed schema or field-level validation. See `details`.|
 |`rate_limited`|429|Too many requests. Wait and retry.|
 |`enqueue_throttled`|429|Per-job or per-project enqueue throttle exceeded. Retry with backoff.|
+|`limit_exceeded`|429|A per-project limit from `USAGE_LIMITS` refused the call. The body names the limit. See [Usage API](/api-reference/usage).|
 |`internal_error`|500|Unexpected server-side failure. Quote `request_id` when reporting.|
 |`service_unavailable`|503|Dependency degraded or shedding load. Retry with backoff.|
+|`service_degraded`|503|The usage store could not answer, so a limit could not be checked. Nothing was written. Retry with backoff.|
 
 ## Workflow and Dependency Endpoints
 

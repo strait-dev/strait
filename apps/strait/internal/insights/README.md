@@ -32,7 +32,7 @@ see alerts and a config, not rows.
 
 ## Seams
 
-- **Cost reader** (`CostReader`): `usage.CostPGStore` reads `usage_records`. Fakes in tests.
+- **Cost reader** (`CostReader`): `usage.CostPGStore` reads the cost meters in `usage_daily`. Fakes in tests.
   Hypothetical: one real adapter.
 - **Settings store** (`SettingsStore`): `PgStore` reads and writes `anomaly_settings`. Fakes in
   tests. Hypothetical: one real adapter.
@@ -46,7 +46,7 @@ anomaly monitor, the API's analytics routes, and `cmd/strait` wiring import it.
 
 Owns `anomaly_settings` (`org_id` primary key, `warning_threshold`, `critical_threshold`,
 timestamps; migration 000347, which copied the old per-org thresholds out of the dropped
-subscriptions table). It reads `usage_records` and `projects` through the usage cost store.
+subscriptions table). It reads `usage_daily` and `projects` through the usage cost store.
 
 ## How it works
 
@@ -65,7 +65,7 @@ subscriptions table). It reads `usage_records` and `projects` through the usage 
 - A threshold of zero or below in a stored row is ignored and the default applies.
 - Thresholds are per organization, not per project. The organization is the `org_id` on the
   project.
-- Cost comes from `usage_records`, not from `usage_daily`; the two are not the same meter.
+- Cost comes from the `compute_cost` and `token_cost` meters in `usage_daily`; the run count in the cost reads comes from `job_runs`.
 
 ## Testing
 
