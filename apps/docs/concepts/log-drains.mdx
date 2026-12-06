@@ -118,8 +118,26 @@ Fields: timestamp (ISO 8601), level (debug/info/warn/error), message, run_id, jo
 | `LOG_DRAIN_WORKER_INTERVAL` | `60s` | Interval at which the delivery worker polls for pending log events. |
 
 <Info>
-Log drains use at-least-once delivery. Events are buffered and flushed on the configured interval. If delivery fails, events are retried. Your endpoint may receive duplicate events during retries. Use the `run_id` + `timestamp` combination for deduplication.
+Log drains use at-least-once delivery. Events are buffered and flushed on the configured interval. If delivery fails, events are retried. Your endpoint may receive duplicate events during retries. Use the `Idempotency-Key` request header, or the `run_id` + `timestamp` combination, for deduplication.
 </Info>
+
+## Delivery and Retries
+
+Each request carries an `Idempotency-Key` header. Every attempt to send the same batch of events to the same drain carries the same value, so your endpoint can drop a batch it has already stored. A drain's own `auth_config` cannot override this header.
+
+| Endpoint answer | What Strait does |
+| :--- | :--- |
+| `2xx` | The batch is delivered. |
+| Timeout, connection failure, `5xx`, `408`, `429` | Retried with a short backoff, then again on the next worker pass. The run stays in front of the drain's position until it is delivered. |
+| Other `4xx`, and any `3xx` | Not retried. Redirects are never followed. The run is settled as dead: its events are not sent again, the error is logged with the drain, run, and status, and the dead events are counted under `status="dead"` in the log drain events metric. |
+
+A run that keeps failing for a reason that is not a client error is skipped after three failed passes so it cannot block the drain.
+
+Strait never writes drain credentials or the query string of the endpoint URL to its logs or to error messages.
+
+## Who Can Change a Drain
+
+A log drain forwards the events of every environment in the project. Creating, updating, or deleting a drain therefore needs a project-wide API key; a key bound to one environment is refused with `403`.
 
 ## Related Concepts
 

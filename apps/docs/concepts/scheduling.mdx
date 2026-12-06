@@ -36,6 +36,20 @@ Strait uses standard five-field cron expressions:
 
 If no timezone is set, schedules run in UTC.
 
+### Daylight saving time
+
+A schedule fires at its wall-clock time in the schedule's timezone. On the days the clocks change:
+
+- **A time that does not exist** (for example `30 2 * * *` on the spring-forward day, when 02:00 to 03:00 is skipped) fires once, at the first valid minute after the gap.
+- **A time that happens twice** (for example `30 1 * * *` on the fall-back day) fires once, at its first occurrence.
+- **An hourly or finer schedule** keeps firing every hour or minute in real time and does not skip or repeat an instant.
+
+Zones with half-hour or 45-minute offsets use the time zone database in the running server, so a change to a zone's rules by law takes effect when the server's time zone data is updated.
+
+### Pausing, resuming, and deleting
+
+A paused job does not fire and does not claim fires. Resuming schedules the next matching time; fires missed while the job was paused are not replayed. Runs that are already in flight are not changed by pausing, resuming, or clearing the schedule. A schedule change or delete takes effect for the next fire, even before the scheduler's own minute-by-minute reload.
+
 <Note>
   A disabled job does not create scheduled runs.
 </Note>
