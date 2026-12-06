@@ -22,7 +22,10 @@ type dispatchPrefetch struct {
 	healthScore    *domain.EndpointHealthScore
 	healthAllowed  bool
 	healthErr      error
-	adaptiveStats  *store.JobHealthStats
+	// healthProbe marks a call admitted to an unhealthy endpoint as its probe.
+	// A probe answer is never cached: the next call must ask again.
+	healthProbe   bool
+	adaptiveStats *store.JobHealthStats
 }
 
 func (e *Executor) prefetchDispatchGuards(
@@ -50,6 +53,16 @@ func (e *Executor) prefetchDispatchGuards(
 	})
 	prefetchWG.Go(func() {
 		result.healthScore, result.healthAllowed, result.healthErr = e.healthScorer.CheckHealth(ctx, endpointKey)
+		if result.healthErr == nil && !result.healthAllowed {
+			claimed, claimErr := e.healthScorer.ClaimProbe(ctx, endpointKey)
+			switch {
+			case claimErr != nil:
+				result.healthErr = claimErr
+			case claimed:
+				result.healthAllowed = true
+				result.healthProbe = true
+			}
+		}
 	})
 	if e.shouldLoadAdaptiveTimeoutStats(policy) {
 		prefetchWG.Go(func() {
@@ -57,7 +70,9 @@ func (e *Executor) prefetchDispatchGuards(
 		})
 	}
 	prefetchWG.Wait()
-	e.endpointGuardCache.setAllowed(endpointKey, now, result)
+	if !result.healthProbe {
+		e.endpointGuardCache.setAllowed(endpointKey, now, result)
+	}
 	return result
 }
 

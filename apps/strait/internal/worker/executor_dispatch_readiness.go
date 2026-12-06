@@ -55,7 +55,9 @@ func (e *Executor) acquireHTTPDispatchSlot(
 }
 
 func httpDispatchConcurrencyLimit(job *domain.Job, prefetch dispatchPrefetch) int {
-	if prefetch.healthScore == nil {
+	// The probe is the one call an unhealthy endpoint is owed; throttling it to
+	// zero slots would waste the claim.
+	if prefetch.healthScore == nil || prefetch.healthProbe {
 		return job.MaxConcurrency
 	}
 	return ThrottledConcurrency(prefetch.healthScore, job.MaxConcurrency)
@@ -63,6 +65,10 @@ func httpDispatchConcurrencyLimit(job *domain.Job, prefetch dispatchPrefetch) in
 
 func (e *Executor) dispatchTimeout(job *domain.Job, policy executionPolicy, stats *store.JobHealthStats) time.Duration {
 	timeout := time.Duration(policy.timeoutSecs) * time.Second
+	if timeout <= 0 {
+		// A job saved without a timeout must not start with an expired context.
+		timeout = defaultExecutorHTTPTimeout
+	}
 	if stats == nil || stats.P95DurationSecs <= 0 {
 		return timeout
 	}

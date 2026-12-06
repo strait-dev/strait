@@ -214,6 +214,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		healthScorer: NewHealthScorer(
 			cfg.Store,
 			WithHealthSuccessSampleInterval(cfg.EndpointHealthSuccessSampleInterval),
+			WithHealthProbeCooldown(defaultCircuitOpenDuration),
 		),
 		circuitSuccessSampleInterval: cfg.EndpointCircuitSuccessSampleInterval,
 		lastCircuitSuccess:           make(map[string]time.Time),

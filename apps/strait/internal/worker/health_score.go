@@ -31,6 +31,9 @@ const (
 type HealthScoreStore interface {
 	GetEndpointHealthScore(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
 	UpsertEndpointHealthScore(ctx context.Context, score *domain.EndpointHealthScore) error
+	// ClaimEndpointHealthProbe admits one call to an unhealthy endpoint per
+	// cooldown across all engine nodes.
+	ClaimEndpointHealthProbe(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
 	AtomicRecordHealthResult(
 		ctx context.Context,
 		endpointURL string,
@@ -52,6 +55,7 @@ type DispatchResult struct {
 // HealthScorer calculates and manages endpoint health scores using EWMA.
 type HealthScorer struct {
 	store                 HealthScoreStore
+	probeCooldown         time.Duration
 	successSampleInterval time.Duration
 	successMu             sync.Mutex
 	lastSuccess           map[string]time.Time
@@ -65,6 +69,15 @@ func WithHealthSuccessSampleInterval(interval time.Duration) HealthScorerOption 
 			hs.successSampleInterval = interval
 			hs.lastSuccess = make(map[string]time.Time)
 		}
+	}
+}
+
+// WithHealthProbeCooldown sets how long an unhealthy endpoint stays closed to
+// traffic before one probe call is admitted. Zero disables probing, which leaves
+// an unhealthy endpoint closed until its score is changed some other way.
+func WithHealthProbeCooldown(cooldown time.Duration) HealthScorerOption {
+	return func(hs *HealthScorer) {
+		hs.probeCooldown = cooldown
 	}
 }
 
@@ -123,6 +136,17 @@ func (hs *HealthScorer) RecordResult(ctx context.Context, result DispatchResult)
 		return nil, fmt.Errorf("record health result: %w", err)
 	}
 
+	// A success from an endpoint that is still unhealthy is the half-open probe
+	// answering. Lift the score to the unhealthy threshold so the endpoint is open
+	// again, throttled like any degraded endpoint, and recovers by the EWMA from
+	// there instead of earning each step back with one probe per cooldown.
+	if result.Success && score.HealthScore < healthScoreUnhealthy {
+		score.HealthScore = healthScoreUnhealthy
+		if upsertErr := hs.store.UpsertEndpointHealthScore(ctx, score); upsertErr != nil {
+			return nil, fmt.Errorf("lift recovered endpoint health: %w", upsertErr)
+		}
+	}
+
 	return score, nil
 }
 
@@ -176,6 +200,20 @@ func (hs *HealthScorer) CheckHealth(ctx context.Context, endpointURL string) (*d
 	}
 
 	return score, true, nil
+}
+
+// ClaimProbe reports whether this caller may send the one probe call that an
+// unhealthy endpoint is owed. Only one caller across all engine nodes wins per
+// cooldown. A store error is returned so the caller can fail open.
+func (hs *HealthScorer) ClaimProbe(ctx context.Context, endpointURL string) (bool, error) {
+	if hs == nil || hs.probeCooldown <= 0 {
+		return false, nil
+	}
+	claimed, err := hs.store.ClaimEndpointHealthProbe(ctx, endpointURL, hs.probeCooldown)
+	if err != nil {
+		return false, fmt.Errorf("claim health probe: %w", err)
+	}
+	return claimed, nil
 }
 
 // ThrottledConcurrency returns the effective max concurrency for a given

@@ -39,6 +39,7 @@ type ExecutorStore interface {
 	InsertEvent(ctx context.Context, event *domain.RunEvent) error
 	GetEndpointHealthScore(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
 	UpsertEndpointHealthScore(ctx context.Context, score *domain.EndpointHealthScore) error
+	ClaimEndpointHealthProbe(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
 	AtomicRecordHealthResult(
 		ctx context.Context,
 		endpointURL string,

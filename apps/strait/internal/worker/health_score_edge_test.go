@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -30,6 +31,10 @@ func (f *failingHealthScoreStore) GetEndpointHealthScore(_ context.Context, _ st
 
 func (f *failingHealthScoreStore) UpsertEndpointHealthScore(_ context.Context, _ *domain.EndpointHealthScore) error {
 	return f.upsertErr
+}
+
+func (f *failingHealthScoreStore) ClaimEndpointHealthProbe(_ context.Context, _ string, _ time.Duration) (bool, error) {
+	return false, f.getErr
 }
 
 func (f *failingHealthScoreStore) AtomicRecordHealthResult(
