@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -271,7 +272,12 @@ type RedisCooldown struct {
 	ttl    time.Duration
 }
 
+// ErrCooldownKeyMissing is what a RedisCooldownClient returns from Get when the
+// key does not exist. It is the only Get error that means "not in cooldown".
+var ErrCooldownKeyMissing = errors.New("anomaly cooldown key not found")
+
 // RedisCooldownClient is the minimal Redis interface needed by RedisCooldown.
+// Get returns ErrCooldownKeyMissing for an absent key.
 type RedisCooldownClient interface {
 	Get(ctx context.Context, key string) (string, error)
 	Set(ctx context.Context, key string, value any, ttl time.Duration) error
@@ -292,8 +298,12 @@ func cooldownKey(orgID string) string {
 func (r *RedisCooldown) InCooldown(ctx context.Context, orgID string) (bool, error) {
 	val, err := r.client.Get(ctx, cooldownKey(orgID))
 	if err != nil {
-		// Treat "key not found" as not in cooldown.
-		return false, nil //nolint:nilerr // intentional: Redis key-not-found means no cooldown
+		if errors.Is(err, ErrCooldownKeyMissing) {
+			return false, nil
+		}
+		// Any other failure is a store failure: the monitor skips the org for
+		// this tick instead of repeating an alert it cannot rule out.
+		return false, fmt.Errorf("read anomaly cooldown: %w", err)
 	}
 	return val != "", nil
 }

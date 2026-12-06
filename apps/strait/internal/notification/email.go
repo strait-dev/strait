@@ -20,8 +20,9 @@ type EmailMessage struct {
 	IdempotencyKey string
 }
 
-// EmailClient is the transport seam for the email channel. Strait ships no
-// transport: a deployment that wants email delivery supplies one.
+// EmailClient is the transport seam for the email channel. The server wires
+// ResendClient when RESEND_API_KEY is set; without a transport the email
+// channel cannot be created and no email sender is registered.
 type EmailClient interface {
 	Send(ctx context.Context, msg EmailMessage) error
 }
@@ -92,6 +93,17 @@ func emailMessageForEvent(to []string, from, deliveryID, eventType string, paylo
 	switch eventType {
 	case domain.NotificationEventCostAnomaly:
 		msg.Subject = fmt.Sprintf("Cost anomaly detected (%s)", safeStr(data, "severity"))
+		if _, orgWide := data["spike_ratio"]; !orgWide {
+			// The anomaly monitor sends a project-scoped payload that holds no
+			// organization-wide spend figures; render only what it carries.
+			msg.Text = fmt.Sprintf(
+				"A cost anomaly with %s severity was detected.\nProject: %s\nThis project is the top contributor: %t\n",
+				safeStr(data, "severity"),
+				safeStr(data, "project_id"),
+				data["is_top_contributor"] == true,
+			)
+			return msg
+		}
 		msg.Text = fmt.Sprintf(
 			"Spend is running at %.1fx the 7 day average.\nToday: %d micro-USD\n7 day average: %d micro-USD\nTop contributor: %s\nOrganization: %s\n",
 			safeFloat(data, "spike_ratio"),
