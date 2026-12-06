@@ -1612,81 +1612,83 @@ func TestPgQue_ActiveClaimEnforcesLimitedConcurrencyWithoutCounterWrites(t *test
 }
 
 func TestPgQue_ConcurrentLimitedClaimsSerializeOnActiveClaims(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	mustClean(t, ctx)
-	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-pgque-active-claim-serialized")
-	q := mustPgQueQueue(t)
+	t.Run("RUNS-187 concurrent claims at the limit admit exactly the limit (strait-v2-plan#9)", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		mustClean(t, ctx)
+		st := mustStore(t)
+		job := mustCreateJob(t, ctx, st, "project-pgque-active-claim-serialized")
+		q := mustPgQueQueue(t)
 
-	for range 2 {
-		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
-		require.NoError(t, q.Enqueue(ctx,
-			run))
+		for range 2 {
+			run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
+			require.NoError(t, q.Enqueue(ctx,
+				run))
 
-	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_run_state SET job_max_concurrency = 1 WHERE job_id = $1`, job.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set max concurrency: %v", err)
-	}
-	require.NoError(t, q.ForceTick(ctx,
-		"http"))
-
-	start := make(chan struct{})
-	errCh := make(chan error, 8)
-	claimedCh := make(chan []domain.JobRun, 8)
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-start
-			claimed, err := q.DequeueN(ctx, 1)
-			if err != nil {
-				errCh <- err
-				return
-			}
-			claimedCh <- claimed
-		}()
-	}
-	close(start)
-	wg.Wait()
-	close(errCh)
-	close(claimedCh)
-
-	for err := range errCh {
-		require.Failf(t, "test failure",
-
-			"DequeueN: %v", err)
-	}
-	claimedIDs := make(map[string]struct{})
-	for claimed := range claimedCh {
-		for _, run := range claimed {
-			if _, ok := claimedIDs[run.ID]; ok {
-				require.Failf(t, "test failure",
-
-					"duplicate claim for run %s", run.ID)
-			}
-			claimedIDs[run.ID] = struct{}{}
 		}
-	}
-	require.Len(t, claimedIDs,
+		if _, err := testDB.Pool.Exec(ctx, `UPDATE job_run_state SET job_max_concurrency = 1 WHERE job_id = $1`, job.ID); err != nil {
+			require.Failf(t, "test failure",
 
-		1)
+				"set max concurrency: %v", err)
+		}
+		require.NoError(t, q.ForceTick(ctx,
+			"http"))
 
-	var count int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
+		start := make(chan struct{})
+		errCh := make(chan error, 8)
+		claimedCh := make(chan []domain.JobRun, 8)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				claimed, err := q.DequeueN(ctx, 1)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				claimedCh <- claimed
+			}()
+		}
+		close(start)
+		wg.Wait()
+		close(errCh)
+		close(claimedCh)
+
+		for err := range errCh {
+			require.Failf(t, "test failure",
+
+				"DequeueN: %v", err)
+		}
+		claimedIDs := make(map[string]struct{})
+		for claimed := range claimedCh {
+			for _, run := range claimed {
+				if _, ok := claimedIDs[run.ID]; ok {
+					require.Failf(t, "test failure",
+
+						"duplicate claim for run %s", run.ID)
+				}
+				claimedIDs[run.ID] = struct{}{}
+			}
+		}
+		require.Len(t, claimedIDs,
+
+			1)
+
+		var count int
+		require.NoError(t, testDB.
+			Pool.QueryRow(ctx,
+			`
 		SELECT COALESCE(SUM(count), 0)
 		FROM job_active_counts
 		WHERE job_id = $1`,
 
-		job.
-			ID).Scan(&count))
-	require.EqualValues(t, 0, count)
+			job.
+				ID).Scan(&count))
+		require.EqualValues(t, 0, count)
 
+	})
 }
 
 func TestPgQue_StaleGenerationEventIsIgnored(t *testing.T) {
