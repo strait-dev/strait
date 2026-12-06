@@ -77,6 +77,16 @@ func New(opts Options) (*Service, error) {
 	return s, nil
 }
 
+// txOrDB returns tx, or the service's own connection when the caller has no transaction.
+// Without a transaction the lock is released as soon as the statement ends, so a caller
+// that needs the check and its write to be atomic must pass its transaction.
+func (s *Service) txOrDB(tx DBTX) DBTX {
+	if tx == nil {
+		return s.db
+	}
+	return tx
+}
+
 // Mode returns the enforcement mode.
 func (s *Service) Mode() Mode { return s.mode }
 
@@ -145,6 +155,7 @@ func (s *Service) Record(ctx context.Context, tx DBTX, projectID string, meter M
 	if projectID == "" {
 		return errors.New("usage: project id is required")
 	}
+	tx = s.txOrDB(tx)
 	if err := s.store.Add(ctx, tx, projectID, meter, s.now(), amount); err != nil {
 		return degraded("record "+string(meter), err)
 	}
@@ -179,6 +190,7 @@ func (s *Service) Admit(ctx context.Context, tx DBTX, projectID string, meter Me
 		return Receipt{}, errors.New("usage: project id is required")
 	}
 
+	tx = s.txOrDB(tx)
 	now := s.now()
 	limits := s.periodLimits(projectID, meter, now)
 	if s.mode != ModeDisabled && len(limits) > 0 {
@@ -310,6 +322,7 @@ func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, 
 	if !ok {
 		return nil
 	}
+	tx = s.txOrDB(tx)
 
 	if err := s.store.Lock(ctx, tx, "usage:"+projectID+":"+string(key)); err != nil {
 		return s.checkFailed("lock", err)
