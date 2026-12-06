@@ -393,20 +393,29 @@ func TestWorker_Tick_DeliveryErrorContinuesToNextRun(t *testing.T) {
 	ctx := context.Background()
 	w.tick(ctx)
 
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, 2,
-		callCount)
+	calls := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return callCount
+	}
+	assert.Equal(t, 2, calls())
 
-	// run-1 fails, run-2 succeeds - both should be attempted.
-
-	// Checkpoint should advance past run-2 (success) but not run-1 (failure).
+	// run-1 fails, run-2 succeeds: both are attempted in this pass.
+	// The checkpoint stays in front of the failed run so the next tick offers
+	// it again, and run-2 is not sent a second time.
 	w.mu.Lock()
 	cp := w.checkpoints["drain-1"]
 	w.mu.Unlock()
-	assert.True(t, cp.
-		FinishedAt.Equal(
-		f2))
+	assert.True(t, cp.FinishedAt.IsZero(), "the checkpoint must not pass the failed run")
+
+	w.tick(ctx)
+	assert.Equal(t, 3, calls(), "only the failed run is sent again")
+
+	w.mu.Lock()
+	cp = w.checkpoints["drain-1"]
+	w.mu.Unlock()
+	assert.True(t, cp.FinishedAt.Equal(f2))
+	assert.Equal(t, "run-2", cp.RunID)
 }
 
 func TestWorker_Tick_NoEventsSkipsDelivery(t *testing.T) {

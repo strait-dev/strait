@@ -2,6 +2,7 @@ package logdrain
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -42,8 +43,9 @@ type Worker struct {
 	done     chan struct{}
 
 	mu            sync.Mutex
-	checkpoints   map[string]drainCursor // drain ID -> composite cursor
-	failCounts    map[string]int         // "drainID:runID" -> consecutive failure count
+	checkpoints   map[string]drainCursor         // drain ID -> composite cursor
+	failCounts    map[string]int                 // "drainID:runID" -> consecutive failure count
+	delivered     map[string]map[string]struct{} // drain ID -> run IDs delivered ahead of the checkpoint
 	eventsCounter metric.Int64Counter
 }
 
@@ -56,6 +58,7 @@ func NewWorker(store DrainStore, service *Service, interval time.Duration) *Work
 		done:        make(chan struct{}),
 		checkpoints: make(map[string]drainCursor),
 		failCounts:  make(map[string]int),
+		delivered:   make(map[string]map[string]struct{}),
 	}
 }
 
@@ -123,14 +126,22 @@ func (w *Worker) processDrain(ctx context.Context, drain *domain.LogDrain) {
 	// matches everything, and ORDER BY ... ASC LIMIT efficiently scans from earliest.
 	// This ensures no data is lost on restart.
 
+	// cursor is the checkpoint: it never moves past a run that still has to be
+	// retried, so a failed run is offered again on the next tick even when
+	// later runs in the same page were delivered. pageCursor only walks the
+	// pages of this pass and moves past every run it has looked at.
+	pageCursor := cursor
+	blocked := false
+
 	for {
-		runs, err := w.store.ListFinishedRunsSince(ctx, drain.ProjectID, cursor.FinishedAt, cursor.RunID, defaultBatchSize)
+		runs, err := w.store.ListFinishedRunsSince(ctx, drain.ProjectID, pageCursor.FinishedAt, pageCursor.RunID, defaultBatchSize)
 		if err != nil {
 			slog.Error("log drain worker: list finished runs",
 				"drain_id", drain.ID,
 				"project_id", drain.ProjectID,
 				"error", err,
 			)
+			w.saveCursor(drain.ID, cursor)
 			return
 		}
 
@@ -140,96 +151,153 @@ func (w *Worker) processDrain(ctx context.Context, drain *domain.LogDrain) {
 
 		for i := range runs {
 			if err := ctx.Err(); err != nil {
+				w.saveCursor(drain.ID, cursor)
 				return
 			}
 			run := &runs[i]
-
-			failKey := drain.ID + ":" + run.ID
-			w.mu.Lock()
-			failures := w.failCounts[failKey]
-			w.mu.Unlock()
-
-			if failures >= maxRunRetries {
-				slog.Error("log drain worker: skipping poison run after max retries",
-					"drain_id", drain.ID,
-					"run_id", run.ID,
-					"retries", failures,
-				)
-				w.mu.Lock()
-				delete(w.failCounts, failKey)
-				w.mu.Unlock()
-				// Advance past the poison run.
-				if run.FinishedAt != nil {
-					cursor = advanceCursor(cursor, *run.FinishedAt, run.ID)
-				}
-				continue
-			}
-
-			events, evErr := w.fetchAllEvents(ctx, run.ID)
-			if evErr != nil {
-				slog.Error("log drain worker: list events",
-					"drain_id", drain.ID,
-					"run_id", run.ID,
-					"error", evErr,
-				)
-				// Do NOT advance cursor past this run.
-				continue
-			}
-
-			if len(events) == 0 {
-				// Safe to advance — no events to lose.
-				if run.FinishedAt != nil {
-					cursor = advanceCursor(cursor, *run.FinishedAt, run.ID)
-				}
-				continue
-			}
-
-			if drainErr := w.service.DrainRunEvents(ctx, drain, events); drainErr != nil {
-				slog.Error("log drain worker: drain events",
-					"drain_id", drain.ID,
-					"run_id", run.ID,
-					"endpoint", drain.EndpointURL,
-					"error", drainErr,
-				)
-				if w.eventsCounter != nil {
-					w.eventsCounter.Add(ctx, int64(len(events)), metric.WithAttributes(attribute.String("status", "error")))
-				}
-				w.mu.Lock()
-				w.failCounts[failKey]++
-				w.mu.Unlock()
-				// Continue to next run instead of returning.
-				continue
-			}
-
-			if w.eventsCounter != nil {
-				w.eventsCounter.Add(ctx, int64(len(events)), metric.WithAttributes(attribute.String("status", "success")))
-			}
-
-			// Success — advance cursor and clear fail count.
-			w.mu.Lock()
-			delete(w.failCounts, failKey)
-			w.mu.Unlock()
-
 			if run.FinishedAt != nil {
+				pageCursor = advanceCursor(pageCursor, *run.FinishedAt, run.ID)
+			}
+
+			resolved := w.drainRun(ctx, drain, run)
+			if !resolved {
+				blocked = true
+				continue
+			}
+			if !blocked && run.FinishedAt != nil {
 				cursor = advanceCursor(cursor, *run.FinishedAt, run.ID)
 			}
-
-			slog.Debug("log drain worker: drained events",
-				"drain_id", drain.ID,
-				"run_id", run.ID,
-				"event_count", len(events),
-			)
 		}
 
 		// Persist cursor progress after each page.
-		w.mu.Lock()
-		w.checkpoints[drain.ID] = cursor
-		w.mu.Unlock()
+		w.saveCursor(drain.ID, cursor)
 
 		if len(runs) < defaultBatchSize {
 			break // last page
 		}
 	}
+
+	if !blocked {
+		w.mu.Lock()
+		delete(w.delivered, drain.ID)
+		w.mu.Unlock()
+	}
+}
+
+func (w *Worker) saveCursor(drainID string, cursor drainCursor) {
+	w.mu.Lock()
+	w.checkpoints[drainID] = cursor
+	w.mu.Unlock()
+}
+
+// drainRun delivers one run's events and reports whether the run is settled:
+// delivered, empty, dead, or skipped as a poison run. An unsettled run keeps
+// the checkpoint in front of it so the next tick retries it.
+func (w *Worker) drainRun(ctx context.Context, drain *domain.LogDrain, run *domain.JobRun) bool {
+	failKey := drain.ID + ":" + run.ID
+
+	w.mu.Lock()
+	failures := w.failCounts[failKey]
+	_, alreadySent := w.delivered[drain.ID][run.ID]
+	w.mu.Unlock()
+
+	if alreadySent {
+		return true
+	}
+
+	if failures >= maxRunRetries {
+		slog.Error("log drain worker: skipping poison run after max retries",
+			"drain_id", drain.ID,
+			"run_id", run.ID,
+			"retries", failures,
+		)
+		w.mu.Lock()
+		delete(w.failCounts, failKey)
+		w.mu.Unlock()
+		return true
+	}
+
+	events, evErr := w.fetchAllEvents(ctx, run.ID)
+	if evErr != nil {
+		slog.Error("log drain worker: list events",
+			"drain_id", drain.ID,
+			"run_id", run.ID,
+			"error", evErr,
+		)
+		w.mu.Lock()
+		w.failCounts[failKey]++
+		w.mu.Unlock()
+		return false
+	}
+
+	if len(events) == 0 {
+		// Safe to advance: no events to lose.
+		return true
+	}
+
+	if drainErr := w.service.DrainRunEvents(ctx, drain, events); drainErr != nil {
+		var statusErr *drainStatusError
+		permanent := errors.As(drainErr, &statusErr) && statusErr.permanent()
+
+		endpoint := redactedEndpoint(parseOrEmpty(drain.EndpointURL))
+		if permanent {
+			// The endpoint refused the batch in a way a repeat cannot fix. The
+			// run is settled as dead: it is not retried, and the counter and
+			// this error line are what an operator sees.
+			slog.Error("log drain worker: run marked dead, endpoint refused the events",
+				"drain_id", drain.ID,
+				"project_id", drain.ProjectID,
+				"run_id", run.ID,
+				"endpoint", endpoint,
+				"status_code", statusErr.statusCode,
+				"event_count", len(events),
+				"error", drainErr,
+			)
+			if w.eventsCounter != nil {
+				w.eventsCounter.Add(ctx, int64(len(events)), metric.WithAttributes(attribute.String("status", "dead")))
+			}
+			w.mu.Lock()
+			delete(w.failCounts, failKey)
+			w.mu.Unlock()
+			return true
+		}
+
+		slog.Error("log drain worker: drain events",
+			"drain_id", drain.ID,
+			"run_id", run.ID,
+			"endpoint", endpoint,
+			"error", drainErr,
+		)
+		if w.eventsCounter != nil {
+			w.eventsCounter.Add(ctx, int64(len(events)), metric.WithAttributes(attribute.String("status", "error")))
+		}
+		w.mu.Lock()
+		w.failCounts[failKey]++
+		w.mu.Unlock()
+		return false
+	}
+
+	if w.eventsCounter != nil {
+		w.eventsCounter.Add(ctx, int64(len(events)), metric.WithAttributes(attribute.String("status", "success")))
+	}
+
+	// Remember the delivery for the rest of this pass: if an earlier run keeps
+	// the checkpoint back, this run is not sent again before the checkpoint
+	// passes it.
+	w.mu.Lock()
+	delete(w.failCounts, failKey)
+	if w.delivered[drain.ID] == nil {
+		w.delivered[drain.ID] = make(map[string]struct{})
+	}
+	w.delivered[drain.ID][run.ID] = struct{}{}
+	w.mu.Unlock()
+
+	slog.Debug("log drain worker: drained events",
+		"drain_id", drain.ID,
+		"run_id", run.ID,
+		"event_count", len(events),
+	)
+	return true
 }
 
 // fetchAllEvents paginates forward through all events for a run using a
