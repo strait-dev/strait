@@ -157,6 +157,10 @@ make loadtest-chaos-stack-down
   reads `chaos.go` to keep it that way. Database faults stay in the test database.
 - `killAndRestart` starts the container with a context detached from the scenario's, so a
   canceled scenario still brings it back for the next one.
+- After `cascading_failure` kills Redis, Sequin's health check answers 500 until Sequin is
+  restarted, and `strait-api` exits at startup once its retries for Sequin run out. The chaos
+  stack does not restart Sequin, so the scenario leaves Strait down on it; run
+  `docker restart strait-sequin` before the next scenario.
 - The test server listens on port 9000 and falls back to an OS-assigned port when it is taken.
 
 ## Testing
