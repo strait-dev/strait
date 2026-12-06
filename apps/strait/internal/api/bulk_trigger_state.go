@@ -298,13 +298,38 @@ func (b *bulkTriggerState) enqueuePendingRuns() error {
 	if len(b.pendingRuns) == 0 {
 		return nil
 	}
-	if _, err := b.server.queue.EnqueueBatch(b.ctx, b.pendingRuns); err != nil {
+	if _, err := b.enqueueBatch(); err != nil {
 		if apiErr := enqueueAPIError(err); apiErr != nil {
 			return apiErr
 		}
 		return huma.Error500InternalServerError("failed to enqueue batch")
 	}
 	return nil
+}
+
+// bulkTriggerTxEnqueuer is implemented by queues that can store a batch of runs
+// on a caller-owned transaction.
+type bulkTriggerTxEnqueuer interface {
+	EnqueueBatchInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) (int64, error)
+}
+
+// enqueueBatch stores the pending runs on the transaction that already holds
+// the batch row and the admission locks: the guard's transaction when there is
+// one, otherwise the request's. The runs reference the batch row, which is not
+// visible to any other connection until that transaction commits.
+func (b *bulkTriggerState) enqueueBatch() (int64, error) {
+	if txEnqueuer, ok := b.server.queue.(bulkTriggerTxEnqueuer); ok {
+		tx := b.tx
+		if tx == nil {
+			if requestTx, inRequestTx := store.TxFromContext(b.ctx); inRequestTx {
+				tx = requestTx
+			}
+		}
+		if tx != nil {
+			return txEnqueuer.EnqueueBatchInTx(b.ctx, tx, b.pendingRuns)
+		}
+	}
+	return b.server.queue.EnqueueBatch(b.ctx, b.pendingRuns)
 }
 
 func (b *bulkTriggerState) appendExistingRun(run *domain.JobRun, idempotencyHit bool) {
