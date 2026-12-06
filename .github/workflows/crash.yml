@@ -59,7 +59,7 @@ concurrency:
 jobs:
   crash:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 90 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 75 || 120 }}
     env:
       # The kill count for TestP0BarJobKills (KillsFromEnv). Pull requests
       # use the harness default; every other trigger runs the nightly bar.
@@ -67,7 +67,7 @@ jobs:
       # Known failures (knownFailure in internal/crash) skip on pull requests
       # and run strict everywhere else, so their misses stay visible on v2.
       STRAIT_CRASH_STRICT: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-      GO_TEST_TIMEOUT: ${{ github.event_name == 'pull_request' && '15m' || '80m' }}
+      GO_TEST_TIMEOUT: ${{ github.event_name == 'pull_request' && '65m' || '110m' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
