@@ -27,7 +27,26 @@ type sloEvaluationStore interface {
 	GetJobHealthCounts(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
 	GetJobHealthStats(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
 	InsertSLOEvaluation(ctx context.Context, eval *domain.JobSLOEvaluation) error
-	PruneSLOEvaluations(ctx context.Context, keepPerSLO int) (int64, error)
+	PruneSLOEvaluationsBefore(ctx context.Context, cutoff time.Time) (int64, error)
+}
+
+// sloEvaluationRetention is how long an evaluation row is kept. Rows older than
+// this are deleted at the end of each evaluation cycle.
+const sloEvaluationRetention = 90 * 24 * time.Hour
+
+const (
+	// sloBudgetWarningThreshold is the remaining error budget under which an
+	// evaluation raises slo.budget_warning. A budget at the threshold does not.
+	sloBudgetWarningThreshold = 0.2
+
+	// sloBudgetEpsilon absorbs float rounding in the budget formulas, so a
+	// budget that is exactly 0.2 by the arithmetic (1 - 8/10 is
+	// 0.19999999999999996 in float64) is not read as under it.
+	sloBudgetEpsilon = 1e-9
+)
+
+func budgetBelowWarning(budget float64) bool {
+	return budget < sloBudgetWarningThreshold-sloBudgetEpsilon
 }
 
 // sloEvaluatorLockID is the advisory lock key for single-leader SLO evaluation.
@@ -96,8 +115,7 @@ func (e *SLOEvaluator) Evaluate(ctx context.Context) error {
 		}
 	}
 
-	// Prune old evaluations (keep 288 per SLO = 24h at 5m intervals).
-	pruned, err := e.store.PruneSLOEvaluations(ctx, 288)
+	pruned, err := e.store.PruneSLOEvaluationsBefore(ctx, now.Add(-sloEvaluationRetention))
 	if err != nil {
 		e.logger.Warn("failed to prune slo evaluations", "error", err)
 	} else if pruned > 0 {
@@ -164,7 +182,7 @@ func (e *SLOEvaluator) evaluateSLO(ctx context.Context, slo domain.JobSLO, now t
 		return fmt.Errorf("insert evaluation: %w", err)
 	}
 
-	if budget < 0.2 {
+	if budgetBelowWarning(budget) {
 		e.logger.Warn("slo budget depleting",
 			"slo_id", slo.ID,
 			"job_id", slo.JobID,

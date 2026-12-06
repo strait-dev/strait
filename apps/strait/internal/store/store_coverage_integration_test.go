@@ -866,7 +866,7 @@ func TestAtomicRecordHealthResult(t *testing.T) {
 	// First call inserts a new row.
 	result, err := q.AtomicRecordHealthResult(ctx,
 		endpoint,
-		1.0, 0.0, 1.0, // success, timeout, latency signals
+		1.0, 0.0, 0.0, 1.0, // success, timeout, error, latency signals
 		0.3,           // alpha (EMA weight)
 		0.5, 0.3, 0.2, // weights: success, timeout, latency
 		42.0, // last latency ms
@@ -888,7 +888,7 @@ func TestAtomicRecordHealthResult(t *testing.T) {
 	// Second call should update (upsert).
 	result2, err := q.AtomicRecordHealthResult(ctx,
 		endpoint,
-		1.0, 0.0, 0.8,
+		1.0, 0.0, 0.0, 0.8,
 		0.3,
 		0.5, 0.3, 0.2,
 		55.0,
@@ -909,9 +909,9 @@ func TestAtomicRecordHealthResult(t *testing.T) {
 
 }
 
-// SLO: PruneSLOEvaluations
+// SLO: PruneSLOEvaluationsBefore
 
-func TestPruneSLOEvaluations(t *testing.T) {
+func TestINS066_PruneSLOEvaluationsBefore(t *testing.T) {
 	ctx := context.Background()
 	q := covStore(t)
 	covClean(t, ctx)
@@ -929,30 +929,26 @@ func TestPruneSLOEvaluations(t *testing.T) {
 	}
 	require.NoError(t, q.CreateJobSLO(ctx, slo))
 
-	// Insert 5 evaluations.
-	for i := range 5 {
-		eval := &domain.JobSLOEvaluation{
+	now := time.Now().UTC()
+	ages := []time.Duration{0, 24 * time.Hour, 89 * 24 * time.Hour, 91 * 24 * time.Hour, 200 * 24 * time.Hour}
+	for _, age := range ages {
+		require.NoError(t, q.InsertSLOEvaluation(ctx, &domain.JobSLOEvaluation{
 			ID:              covID(),
 			SLOID:           slo.ID,
-			CurrentValue:    99.0 + float64(i)*0.1,
-			BudgetRemaining: 0.5 - float64(i)*0.1,
-			EvaluatedAt:     time.Now().UTC().Add(time.Duration(i) * time.Second),
-		}
-		require.NoError(t, q.InsertSLOEvaluation(ctx,
-			eval))
-
+			CurrentValue:    99.0,
+			BudgetRemaining: 0.5,
+			EvaluatedAt:     now.Add(-age),
+		}))
 	}
 
-	// Prune to keep 2.
-	pruned, err := q.PruneSLOEvaluations(ctx, 2)
+	// INS-066: rows older than 90 days go, the others stay.
+	pruned, err := q.PruneSLOEvaluationsBefore(ctx, now.Add(-90*24*time.Hour))
 	require.NoError(t, err)
-	require.EqualValues(t, 3, pruned)
+	require.EqualValues(t, 2, pruned)
 
-	// Prune again with keepPerSLO=2 should delete nothing.
-	pruned2, err := q.PruneSLOEvaluations(ctx, 2)
+	pruned2, err := q.PruneSLOEvaluationsBefore(ctx, now.Add(-90*24*time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 0, pruned2)
-
 }
 
 // GetCostOutliers.

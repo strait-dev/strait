@@ -547,10 +547,10 @@ func TestIntegration_SLOEvaluation(t *testing.T) {
 	// budget = 1 - ((1-0.8)/(1-0.99)) = 1 - (0.2/0.01) = 1 - 20 = clamped to 0
 
 	// Verify pruning works without error.
-	pruned, err := st.PruneSLOEvaluations(ctx, 1)
+	pruned, err := st.PruneSLOEvaluationsBefore(ctx, time.Now().Add(-90*24*time.Hour))
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, pruned)
 
-	// We only have 1 evaluation and keep=1, so nothing should be pruned.
+	// The only evaluation is fresh, so nothing is pruned.
 
 }

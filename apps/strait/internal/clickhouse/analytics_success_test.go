@@ -28,8 +28,15 @@ type scriptedQuery struct {
 	rowsErr error
 }
 
+// recordedStatement is one query the scripted driver received.
+type recordedStatement struct {
+	sql  string
+	args []driver.Value
+}
+
 type scriptedSQLState struct {
 	mu           sync.Mutex
+	statements   []recordedStatement
 	queries      []scriptedQuery
 	queryIndex   int
 	execErr      error
@@ -75,9 +82,15 @@ func (*scriptedConn) CheckNamedValue(*driver.NamedValue) error {
 	return nil
 }
 
-func (c *scriptedConn) QueryContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
+func (c *scriptedConn) QueryContext(_ context.Context, statement string, args []driver.NamedValue) (driver.Rows, error) {
 	c.state.mu.Lock()
 	defer c.state.mu.Unlock()
+
+	recorded := recordedStatement{sql: statement, args: make([]driver.Value, len(args))}
+	for i, a := range args {
+		recorded.args[i] = a.Value
+	}
+	c.state.statements = append(c.state.statements, recorded)
 
 	if c.state.queryIndex >= len(c.state.queries) {
 		return nil, fmt.Errorf("unexpected query %d", c.state.queryIndex+1)

@@ -672,6 +672,7 @@ type EndpointHealthScore struct {
 	HealthScore   float64   `json:"health_score"`
 	SuccessRate   float64   `json:"success_rate"`
 	TimeoutRate   float64   `json:"timeout_rate"`
+	ErrorRate     float64   `json:"error_rate"`
 	LatencyScore  float64   `json:"latency_score"`
 	TotalRequests int64     `json:"total_requests"`
 	LastLatencyMs float64   `json:"last_latency_ms"`

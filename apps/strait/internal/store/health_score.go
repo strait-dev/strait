@@ -16,7 +16,7 @@ func (q *Queries) GetEndpointHealthScore(ctx context.Context, endpointURL string
 	defer span.End()
 
 	const sql = `
-		SELECT endpoint_url, health_score, success_rate, timeout_rate, latency_score,
+		SELECT endpoint_url, health_score, success_rate, timeout_rate, COALESCE(error_rate, 0.0), latency_score,
 		       total_requests, last_latency_ms, updated_at, created_at
 		FROM endpoint_health_scores
 		WHERE endpoint_url = $1
@@ -28,6 +28,7 @@ func (q *Queries) GetEndpointHealthScore(ctx context.Context, endpointURL string
 		&s.HealthScore,
 		&s.SuccessRate,
 		&s.TimeoutRate,
+		&s.ErrorRate,
 		&s.LatencyScore,
 		&s.TotalRequests,
 		&s.LastLatencyMs,
@@ -50,13 +51,14 @@ func (q *Queries) UpsertEndpointHealthScore(ctx context.Context, score *domain.E
 
 	const sql = `
 		INSERT INTO endpoint_health_scores (
-			endpoint_url, health_score, success_rate, timeout_rate, latency_score,
+			endpoint_url, health_score, success_rate, timeout_rate, error_rate, latency_score,
 			total_requests, last_latency_ms, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+		) VALUES ($1, $2, $3, $4, $8, $5, $6, $7, NOW())
 		ON CONFLICT (endpoint_url) DO UPDATE SET
 			health_score = EXCLUDED.health_score,
 			success_rate = EXCLUDED.success_rate,
 			timeout_rate = EXCLUDED.timeout_rate,
+			error_rate = EXCLUDED.error_rate,
 			latency_score = EXCLUDED.latency_score,
 			total_requests = EXCLUDED.total_requests,
 			last_latency_ms = EXCLUDED.last_latency_ms,
@@ -64,6 +66,7 @@ func (q *Queries) UpsertEndpointHealthScore(ctx context.Context, score *domain.E
 		WHERE endpoint_health_scores.health_score IS DISTINCT FROM EXCLUDED.health_score
 		   OR endpoint_health_scores.success_rate IS DISTINCT FROM EXCLUDED.success_rate
 		   OR endpoint_health_scores.timeout_rate IS DISTINCT FROM EXCLUDED.timeout_rate
+		   OR endpoint_health_scores.error_rate IS DISTINCT FROM EXCLUDED.error_rate
 		   OR endpoint_health_scores.latency_score IS DISTINCT FROM EXCLUDED.latency_score
 		   OR endpoint_health_scores.total_requests IS DISTINCT FROM EXCLUDED.total_requests
 		   OR endpoint_health_scores.last_latency_ms IS DISTINCT FROM EXCLUDED.last_latency_ms
@@ -77,6 +80,7 @@ func (q *Queries) UpsertEndpointHealthScore(ctx context.Context, score *domain.E
 		score.LatencyScore,
 		score.TotalRequests,
 		score.LastLatencyMs,
+		score.ErrorRate,
 	); err != nil {
 		return fmt.Errorf("upsert endpoint health score: %w", err)
 	}
@@ -86,13 +90,13 @@ func (q *Queries) UpsertEndpointHealthScore(ctx context.Context, score *domain.E
 
 // AtomicRecordHealthResult computes EWMA health scores server-side in a single
 // INSERT ... ON CONFLICT DO UPDATE to prevent lost-update races under concurrent
-// writes. Parameters: successVal/timeoutVal/latencyVal are the raw signal values
+// writes. Parameters: successVal/timeoutVal/errorVal/latencyVal are the raw signal values
 // (0.0 or 1.0), alpha is the EWMA smoothing factor, and the weight parameters
 // control how each component contributes to the composite score.
 func (q *Queries) AtomicRecordHealthResult(
 	ctx context.Context,
 	endpointURL string,
-	successVal, timeoutVal, latencyVal, alpha float64,
+	successVal, timeoutVal, errorVal, latencyVal, alpha float64,
 	weightSuccess, weightTimeout, weightLatency float64,
 	lastLatencyMs float64,
 ) (*domain.EndpointHealthScore, error) {
@@ -101,21 +105,30 @@ func (q *Queries) AtomicRecordHealthResult(
 
 	// $1=endpoint_url $2=successVal $3=timeoutVal $4=latencyVal
 	// $5=alpha $6=wSuccess $7=wTimeout $8=wLatency $9=lastLatencyMs
+	// $10=errorVal
+	//
+	// The wTimeout weight applies to the share of dispatches that neither failed
+	// by timeout nor failed otherwise: timeout and error are exclusive outcomes,
+	// so (1 - timeout_rate - error_rate) keeps the composite score identical to
+	// one that counted every failure as a timeout, while timeout_rate itself
+	// reports timeouts only.
 	//
 	// All parameter references are explicitly cast to float8 to avoid
 	// "operator is not unique: unknown * unknown" on PostgreSQL 18+.
 	const atomicSQL = `
 		INSERT INTO endpoint_health_scores AS ehs (
-			endpoint_url, success_rate, timeout_rate, latency_score,
+			endpoint_url, success_rate, timeout_rate, error_rate, latency_score,
 			health_score, total_requests, last_latency_ms, updated_at
 		) VALUES (
 			$1,
 			$5::float8 * $2::float8 + (1.0 - $5::float8) * 1.0,
 			$5::float8 * $3::float8 + (1.0 - $5::float8) * 0.0,
+			$5::float8 * $10::float8 + (1.0 - $5::float8) * 0.0,
 			$5::float8 * $4::float8 + (1.0 - $5::float8) * 1.0,
 			LEAST(100.0, GREATEST(0.0,
 				($6::float8 * ($5::float8 * $2::float8 + (1.0 - $5::float8) * 1.0) +
-				 $7::float8 * (1.0 - ($5::float8 * $3::float8 + (1.0 - $5::float8) * 0.0)) +
+				 $7::float8 * (1.0 - ($5::float8 * $3::float8 + (1.0 - $5::float8) * 0.0)
+				               - ($5::float8 * $10::float8 + (1.0 - $5::float8) * 0.0)) +
 				 $8::float8 * ($5::float8 * $4::float8 + (1.0 - $5::float8) * 1.0)) * 100.0
 			)),
 			1,
@@ -125,16 +138,18 @@ func (q *Queries) AtomicRecordHealthResult(
 		ON CONFLICT (endpoint_url) DO UPDATE SET
 			success_rate  = $5::float8 * $2::float8 + (1.0 - $5::float8) * ehs.success_rate,
 			timeout_rate  = $5::float8 * $3::float8 + (1.0 - $5::float8) * ehs.timeout_rate,
+			error_rate    = $5::float8 * $10::float8 + (1.0 - $5::float8) * COALESCE(ehs.error_rate, 0.0),
 			latency_score = $5::float8 * $4::float8 + (1.0 - $5::float8) * ehs.latency_score,
 			health_score  = LEAST(100.0, GREATEST(0.0,
 				($6::float8 * ($5::float8 * $2::float8 + (1.0 - $5::float8) * ehs.success_rate) +
-				 $7::float8 * (1.0 - ($5::float8 * $3::float8 + (1.0 - $5::float8) * ehs.timeout_rate)) +
+				 $7::float8 * (1.0 - ($5::float8 * $3::float8 + (1.0 - $5::float8) * ehs.timeout_rate)
+				               - ($5::float8 * $10::float8 + (1.0 - $5::float8) * COALESCE(ehs.error_rate, 0.0))) +
 				 $8::float8 * ($5::float8 * $4::float8 + (1.0 - $5::float8) * ehs.latency_score)) * 100.0
 			)),
 			total_requests = ehs.total_requests + 1,
 			last_latency_ms = $9::float8,
 			updated_at = NOW()
-		RETURNING endpoint_url, health_score, success_rate, timeout_rate, latency_score,
+		RETURNING endpoint_url, health_score, success_rate, timeout_rate, COALESCE(error_rate, 0.0), latency_score,
 		          total_requests, last_latency_ms, updated_at, created_at
 	`
 
@@ -149,11 +164,13 @@ func (q *Queries) AtomicRecordHealthResult(
 		weightTimeout, // $7
 		weightLatency, // $8
 		lastLatencyMs, // $9
+		errorVal,      // $10
 	).Scan(
 		&s.EndpointURL,
 		&s.HealthScore,
 		&s.SuccessRate,
 		&s.TimeoutRate,
+		&s.ErrorRate,
 		&s.LatencyScore,
 		&s.TotalRequests,
 		&s.LastLatencyMs,
