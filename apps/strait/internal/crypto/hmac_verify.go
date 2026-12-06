@@ -24,8 +24,8 @@ const (
 // the window is chosen by the caller (CRY-Q5: 24 hours, as for API keys). A
 // zero PreviousValidUntil means the previous secret is not accepted.
 type SigningSecrets struct {
-	Current            []byte
-	Previous           []byte
+	Current            Secret
+	Previous           Secret
 	PreviousValidUntil time.Time
 }
 
@@ -43,7 +43,7 @@ type SigningSecrets struct {
 // is accepted again inside the tolerance. Receivers deduplicate on the delivery
 // id header or the idempotency key.
 func VerifyWebhookSignature(secrets SigningSecrets, timestamp string, body []byte, header string, now time.Time) error {
-	if len(secrets.Current) == 0 {
+	if secrets.Current.Len() == 0 {
 		return ErrMissingSecret
 	}
 	if header == "" || timestamp == "" {
@@ -65,11 +65,11 @@ func VerifyWebhookSignature(secrets SigningSecrets, timestamp string, body []byt
 		return ErrStale
 	}
 
-	if webhookMACMatches(secrets.Current, timestamp, body, sig) {
+	if webhookMACMatches(secrets.Current.Reveal(), timestamp, body, sig) {
 		return nil
 	}
-	if len(secrets.Previous) > 0 && now.Before(secrets.PreviousValidUntil) &&
-		webhookMACMatches(secrets.Previous, timestamp, body, sig) {
+	if secrets.Previous.Len() > 0 && now.Before(secrets.PreviousValidUntil) &&
+		webhookMACMatches(secrets.Previous.Reveal(), timestamp, body, sig) {
 		return nil
 	}
 	return ErrBadSignature

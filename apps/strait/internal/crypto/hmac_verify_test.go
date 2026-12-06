@@ -36,7 +36,7 @@ func TestVerifyWebhookSignature(t *testing.T) {
 
 	t.Run("CRY-011 a fresh correct signature verifies", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, good, now.Add(time.Second)))
+		require.NoError(t, VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, body, good, now.Add(time.Second)))
 	})
 
 	t.Run("CRY-008 the signature covers the bytes sent, not a re-serialized object", func(t *testing.T) {
@@ -45,17 +45,17 @@ func TestVerifyWebhookSignature(t *testing.T) {
 		compact := []byte(`{"event":"run.completed"}`)
 		sig := testV1Header(secret, ts, spaced)
 
-		require.NoError(t, VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, spaced, sig, now))
-		err := VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, compact, sig, now)
+		require.NoError(t, VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, spaced, sig, now))
+		err := VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, compact, sig, now)
 		require.ErrorIs(t, err, ErrBadSignature, "same JSON value with different bytes must not verify")
 	})
 
 	t.Run("CRY-012 wrong secret, changed body and changed timestamp return the same error", func(t *testing.T) {
 		t.Parallel()
-		wrongSecret := VerifyWebhookSignature(SigningSecrets{Current: []byte("other")}, ts, body, good, now)
-		changedBody := VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, []byte(`{"event":"x"}`), good, now)
+		wrongSecret := VerifyWebhookSignature(SigningSecrets{Current: NewSecret([]byte("other"))}, ts, body, good, now)
+		changedBody := VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, []byte(`{"event":"x"}`), good, now)
 		freshOtherTS := testUnix(now.Add(5 * time.Second))
-		changedTimestamp := VerifyWebhookSignature(SigningSecrets{Current: secret}, freshOtherTS, body, good, now)
+		changedTimestamp := VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, freshOtherTS, body, good, now)
 
 		for name, err := range map[string]error{"secret": wrongSecret, "body": changedBody, "timestamp": changedTimestamp} {
 			require.ErrorIs(t, err, ErrBadSignature, name)
@@ -68,12 +68,12 @@ func TestVerifyWebhookSignature(t *testing.T) {
 		t.Parallel()
 		tol := WebhookTimestampTolerance
 		require.Equal(t, 300*time.Second, tol)
-		require.NoError(t, VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, good, now.Add(tol)))
-		err := VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, good, now.Add(tol+time.Second))
+		require.NoError(t, VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, body, good, now.Add(tol)))
+		err := VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, body, good, now.Add(tol+time.Second))
 		require.ErrorIs(t, err, ErrStale)
 		// The same bound holds for a timestamp in the future.
-		require.NoError(t, VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, good, now.Add(-tol)))
-		err = VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, good, now.Add(-tol-time.Second))
+		require.NoError(t, VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, body, good, now.Add(-tol)))
+		err = VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, body, good, now.Add(-tol-time.Second))
 		require.ErrorIs(t, err, ErrStale)
 	})
 
@@ -81,13 +81,13 @@ func TestVerifyWebhookSignature(t *testing.T) {
 		t.Parallel()
 		for _, raw := range []string{"0", "-1", strconv.FormatInt(1<<63-1, 10), strconv.FormatInt(-1<<63, 10)} {
 			sig := testV1Header(secret, raw, body)
-			err := VerifyWebhookSignature(SigningSecrets{Current: secret}, raw, body, sig, now)
+			err := VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, raw, body, sig, now)
 			require.ErrorIs(t, err, ErrStale, raw)
 		}
 		// A value that does not fit int64 or is not decimal is malformed.
 		for _, raw := range []string{"99999999999999999999", "1.5e9", "abc", " 1800000000", "0x10"} {
 			sig := testV1Header(secret, raw, body)
-			err := VerifyWebhookSignature(SigningSecrets{Current: secret}, raw, body, sig, now)
+			err := VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, raw, body, sig, now)
 			require.ErrorIs(t, err, ErrMalformedHeader, raw)
 		}
 	})
@@ -96,7 +96,7 @@ func TestVerifyWebhookSignature(t *testing.T) {
 		t.Parallel()
 		// A signature cannot know it was used before. Receivers deduplicate on the
 		// delivery id header or the idempotency key; verify only bounds the age.
-		s := SigningSecrets{Current: secret}
+		s := SigningSecrets{Current: NewSecret(secret)}
 		require.NoError(t, VerifyWebhookSignature(s, ts, body, good, now.Add(time.Second)))
 		require.NoError(t, VerifyWebhookSignature(s, ts, body, good, now.Add(2*time.Second)))
 		require.ErrorIs(t, VerifyWebhookSignature(s, ts, body, good, now.Add(WebhookTimestampTolerance+time.Second)), ErrStale)
@@ -104,7 +104,7 @@ func TestVerifyWebhookSignature(t *testing.T) {
 
 	t.Run("CRY-016 a missing header has its own error and malformed forms are rejected", func(t *testing.T) {
 		t.Parallel()
-		s := SigningSecrets{Current: secret}
+		s := SigningSecrets{Current: NewSecret(secret)}
 		require.ErrorIs(t, VerifyWebhookSignature(s, ts, body, "", now), ErrMissingHeader)
 		require.ErrorIs(t, VerifyWebhookSignature(s, "", body, good, now), ErrMissingHeader)
 		hexPart := strings.TrimPrefix(good, "v1=")
@@ -121,7 +121,7 @@ func TestVerifyWebhookSignature(t *testing.T) {
 
 	t.Run("CRY-017 upper-case hex and unknown version prefixes are rejected", func(t *testing.T) {
 		t.Parallel()
-		s := SigningSecrets{Current: secret}
+		s := SigningSecrets{Current: NewSecret(secret)}
 		hexPart := strings.TrimPrefix(good, "v1=")
 		require.ErrorIs(t, VerifyWebhookSignature(s, ts, body, "v1="+strings.ToUpper(hexPart), now), ErrMalformedHeader,
 			"the scheme is lower-case hex only")
@@ -135,7 +135,7 @@ func TestVerifyWebhookSignature(t *testing.T) {
 		oldSecret := []byte("whsec_old")
 		sig := testV1Header(oldSecret, ts, body)
 		windowEnd := now.Add(24 * time.Hour)
-		both := SigningSecrets{Current: secret, Previous: oldSecret, PreviousValidUntil: windowEnd}
+		both := SigningSecrets{Current: NewSecret(secret), Previous: NewSecret(oldSecret), PreviousValidUntil: windowEnd}
 
 		require.NoError(t, VerifyWebhookSignature(both, ts, body, good, now), "current secret")
 		require.NoError(t, VerifyWebhookSignature(both, ts, body, sig, now), "previous secret inside the window")
@@ -150,7 +150,7 @@ func TestVerifyWebhookSignature(t *testing.T) {
 		require.NoError(t, VerifyWebhookSignature(both, okTS, body, testV1Header(oldSecret, okTS, body), lateOK))
 
 		// No window set means no previous secret is accepted.
-		noWindow := SigningSecrets{Current: secret, Previous: oldSecret}
+		noWindow := SigningSecrets{Current: NewSecret(secret), Previous: NewSecret(oldSecret)}
 		require.ErrorIs(t, VerifyWebhookSignature(noWindow, ts, body, sig, now), ErrBadSignature)
 	})
 
@@ -159,8 +159,8 @@ func TestVerifyWebhookSignature(t *testing.T) {
 		forged := testV1Header(nil, ts, body)
 		for name, s := range map[string]SigningSecrets{
 			"nil":           {},
-			"empty":         {Current: []byte{}},
-			"previous only": {Previous: []byte("x"), PreviousValidUntil: now.Add(time.Hour)},
+			"empty":         {Current: NewSecret([]byte{})},
+			"previous only": {Previous: NewSecret([]byte("x")), PreviousValidUntil: now.Add(time.Hour)},
 		} {
 			require.ErrorIs(t, VerifyWebhookSignature(s, ts, body, forged, now), ErrMissingSecret, name)
 		}
@@ -181,10 +181,10 @@ func TestWebhookTypedErrors(t *testing.T) {
 		want error
 	}{
 		"MissingSecret":   {VerifyWebhookSignature(SigningSecrets{}, ts, body, good, now), ErrMissingSecret},
-		"MissingHeader":   {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, "", now), ErrMissingHeader},
-		"MalformedHeader": {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, "v1=zz", now), ErrMalformedHeader},
-		"Stale":           {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, good, now.Add(time.Hour)), ErrStale},
-		"BadSignature":    {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, []byte("x"), good, now), ErrBadSignature},
+		"MissingHeader":   {VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, body, "", now), ErrMissingHeader},
+		"MalformedHeader": {VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, body, "v1=zz", now), ErrMalformedHeader},
+		"Stale":           {VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, body, good, now.Add(time.Hour)), ErrStale},
+		"BadSignature":    {VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)}, ts, []byte("x"), good, now), ErrBadSignature},
 		"NilRequest":      {SignWebhookRequest(nil, secret, body, "id", ts), ErrNilRequest},
 	}
 	seen := map[string]string{}
@@ -216,7 +216,7 @@ func TestSignThenVerifyRequest(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
 		require.NoError(t, SignWebhookRequest(req, secret, body, "del-1", ts))
 
-		err := VerifyWebhookSignature(SigningSecrets{Current: secret},
+		err := VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)},
 			req.Header.Get("X-Strait-Timestamp"), body, req.Header.Get("X-Strait-Signature"), now)
 		require.NoError(t, err)
 	})

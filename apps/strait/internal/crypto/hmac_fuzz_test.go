@@ -26,7 +26,7 @@ func FuzzSignThenVerify(f *testing.F) {
 		}
 		now := time.Unix(ts, 0)
 		tsText, header := signForTest(secret, ts, body)
-		s := SigningSecrets{Current: secret}
+		s := SigningSecrets{Current: NewSecret(secret)}
 		if err := VerifyWebhookSignature(s, tsText, body, header, now); err != nil {
 			t.Fatalf("verify(sign(x)) failed: %v", err)
 		}
@@ -39,7 +39,7 @@ func FuzzSignThenVerify(f *testing.F) {
 			}
 		}
 		other := append(append([]byte(nil), secret...), 'x')
-		if err := VerifyWebhookSignature(SigningSecrets{Current: other}, tsText, body, header, now); err == nil {
+		if err := VerifyWebhookSignature(SigningSecrets{Current: NewSecret(other)}, tsText, body, header, now); err == nil {
 			t.Fatal("a changed secret verified")
 		}
 	})
@@ -64,7 +64,7 @@ func TestSignVerifyProperty(t *testing.T) {
 			ts := int64(1_700_000_000 + rng.IntN(100_000_000))
 			now := time.Unix(ts, 0)
 			tsText, header := signForTest(secret, ts, body)
-			s := SigningSecrets{Current: secret}
+			s := SigningSecrets{Current: NewSecret(secret)}
 
 			require.NoError(t, VerifyWebhookSignature(s, tsText, body, header, now), "iteration %d", i)
 
@@ -75,7 +75,7 @@ func TestSignVerifyProperty(t *testing.T) {
 			}
 			flippedSecret := append([]byte(nil), secret...)
 			flippedSecret[rng.IntN(len(flippedSecret))] ^= 1 << rng.UintN(8)
-			require.ErrorIs(t, VerifyWebhookSignature(SigningSecrets{Current: flippedSecret}, tsText, body, header, now), ErrBadSignature, "secret bit, iteration %d", i)
+			require.ErrorIs(t, VerifyWebhookSignature(SigningSecrets{Current: NewSecret(flippedSecret)}, tsText, body, header, now), ErrBadSignature, "secret bit, iteration %d", i)
 
 			otherTS := strconv.FormatInt(ts+1, 10)
 			require.ErrorIs(t, VerifyWebhookSignature(s, otherTS, body, header, now), ErrBadSignature, "timestamp, iteration %d", i)

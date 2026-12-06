@@ -34,7 +34,7 @@ func TestConstantTimeEqual(t *testing.T) {
 
 		// The signature check uses it too.
 		before := calls
-		secrets := SigningSecrets{Current: []byte("s")}
+		secrets := SigningSecrets{Current: NewSecret([]byte("s"))}
 		_ = VerifyWebhookSignature(secrets, "1800000000", []byte("b"), testV1Header([]byte("s"), "1800000000", []byte("b")), unixTime(1_800_000_000))
 		assert.Greater(t, calls, before, "signature comparison must use the primitive")
 	})

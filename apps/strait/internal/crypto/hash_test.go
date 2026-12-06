@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -63,5 +64,53 @@ func TestSHA256Hex(t *testing.T) {
 		got, err := SHA256HexReader(iotest.ErrReader(io.ErrUnexpectedEOF))
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		assert.Empty(t, got)
+	})
+}
+
+func TestHashHiddenField(t *testing.T) {
+	t.Parallel()
+
+	projectA, err := NewHiddenFieldKey()
+	require.NoError(t, err)
+	projectB, err := NewHiddenFieldKey()
+	require.NoError(t, err)
+
+	t.Run("CRY-030 a four digit code cannot be recovered without the project key", func(t *testing.T) {
+		t.Parallel()
+		stored, err := HashHiddenField(projectA, []byte("4821"))
+		require.NoError(t, err)
+
+		// An attacker with the stored hash and every other project's key tries
+		// every code, both with the keyed hash and with plain digests.
+		for code := range 10_000 {
+			guess := fmt.Appendf(nil, "%04d", code)
+			withOtherKey, err := HashHiddenField(projectB, guess)
+			require.NoError(t, err)
+			require.NotEqual(t, stored, withOtherKey, "code %s", guess)
+			require.NotEqual(t, stored, "hmac-sha256:"+SHA256Hex(guess), "code %s", guess)
+		}
+	})
+
+	t.Run("CRY-030 the hash is stable per project and differs between projects", func(t *testing.T) {
+		t.Parallel()
+		first, err := HashHiddenField(projectA, []byte("4821"))
+		require.NoError(t, err)
+		again, err := HashHiddenField(projectA, []byte("4821"))
+		require.NoError(t, err)
+		other, err := HashHiddenField(projectB, []byte("4821"))
+		require.NoError(t, err)
+
+		assert.Equal(t, first, again)
+		assert.NotEqual(t, first, other)
+		assert.Regexp(t, `^hmac-sha256:[0-9a-f]{64}$`, first)
+	})
+
+	t.Run("CRY-030 a missing or short project key is refused", func(t *testing.T) {
+		t.Parallel()
+		for name, key := range map[string]Secret{"missing": {}, "short": NewSecret(make([]byte, 31))} {
+			got, err := HashHiddenField(key, []byte("4821"))
+			require.ErrorIs(t, err, ErrHiddenFieldKey, name)
+			assert.Empty(t, got, name)
+		}
 	})
 }
