@@ -1,0 +1,152 @@
+{
+  "description": "Golden vectors for Strait request signing, read by the server tests and by every SDK verifier. All strings are signed as their UTF-8 bytes, with no Unicode normalization. X-Strait-Signature is v1=<hex of HMAC-SHA256(secret, timestamp + '.' + body)>; X-Strait-Signature-256 is sha256=<hex of HMAC-SHA256(secret, body)>. A verifier accepts every entry of vectors when its clock equals the timestamp, and refuses every entry of rejected with the named error.",
+  "tolerance_seconds": 300,
+  "vectors": [
+    {
+      "name": "ascii body",
+      "secret": "whsec_test_secret",
+      "timestamp": "1700000000",
+      "body": "{\"event\":\"run.completed\",\"run_id\":\"run_123\"}",
+      "signature_v1": "v1=0bd9091718249b0aa5d314b1d79d2511b26bbd78452188975174b9af6c63bad1",
+      "signature_sha256": "sha256=cfdd3acc99497d9566e8c97fd8669ea59dae4ad4db5c423b7cd0bf3fcc9a8263"
+    },
+    {
+      "name": "empty body",
+      "secret": "whsec_test_secret",
+      "timestamp": "1700000000",
+      "body": "",
+      "signature_v1": "v1=316b9ab98c15bfa039d243f3196acee619cf29749a91a634e6a8154e2f7b6727",
+      "signature_sha256": "sha256=c6c175a074d482e2b94a0f8c5619f3abd861a511ec3ea7603b906811fd3d9d30"
+    },
+    {
+      "name": "unicode body",
+      "secret": "k",
+      "timestamp": "1800000000",
+      "body": "{\"name\":\"café ☃\"}",
+      "signature_v1": "v1=bfbc489905f634eefbcf1182d5b56a05530b3124fae5cb9db6f4b0e6a709fec8",
+      "signature_sha256": "sha256=89017eed322cf770ff42fdf9a12f9d8bd6bf189b63ad71e561bf5ea2c666967d"
+    },
+    {
+      "name": "newline and dot in body",
+      "secret": "secret-with-dash",
+      "timestamp": "1",
+      "body": "line1\nline2.v1=ab",
+      "signature_v1": "v1=7471718fdc66ced64b27b1e9b9ffa8380958a89e63bd000e610bfa4227182a0c",
+      "signature_sha256": "sha256=4fb6c0355bbb9e929b80312e4ddbbe28f140c5a0382de06cc4c8ff5ce5f7061b"
+    },
+    {
+      "name": "non-ascii secret",
+      "secret": "sécrèt-ключ-鍵",
+      "timestamp": "1800000000",
+      "body": "{\"event\":\"run.completed\"}",
+      "signature_v1": "v1=fe1fc77f62d0d77629935db6951952ed37f12a13df8d8216825ad8cf4aaec31f",
+      "signature_sha256": "sha256=702d2fa6e953ff34931e50319ad02d397e8a7e2688db97c7c4495af3ecc1f999"
+    },
+    {
+      "name": "non-ascii secret and body",
+      "secret": "sécrèt-ключ-鍵",
+      "timestamp": "1800000000",
+      "body": "{\"note\":\"héllo ✓ 世界\"}",
+      "signature_v1": "v1=9ab113cf9c1a34d956adb7d37242e6703b691ce87e0fbf2503bbd149a1c71def",
+      "signature_sha256": "sha256=dc45f995a39669de688fd2188f7bd340e89a507e265ffdc94e97a2dc4f34f4d6"
+    },
+    {
+      "name": "characters outside the basic multilingual plane",
+      "secret": "whsec_𠮷",
+      "timestamp": "1800000000",
+      "body": "{\"name\":\"𠮷𝄞\"}",
+      "signature_v1": "v1=47c0e877e064537e58d472d2c48b50bb7e00af6ba2093136097c96c929b8a2a8",
+      "signature_sha256": "sha256=153c26f6d8b24aede8187ee8de9b200ee2fe09c51049f315c360901d0a73b49e"
+    },
+    {
+      "name": "composed character",
+      "secret": "whsec_test_secret",
+      "timestamp": "1800000000",
+      "body": "{\"city\":\"São\"}",
+      "signature_v1": "v1=410da7a9a1e04470150fc07abc13593109134ae46e289b72ebac682062b7744c",
+      "signature_sha256": "sha256=452ddf3fd2fa8c277996e3e0978a3c3d9d093336fc8f9cb202bedba7ab99d446"
+    },
+    {
+      "name": "decomposed character is signed as sent",
+      "secret": "whsec_test_secret",
+      "timestamp": "1800000000",
+      "body": "{\"city\":\"São\"}",
+      "signature_v1": "v1=605af46bb4187211bf2272433f4259b6466cde666d20c6310d6e011bf5169554",
+      "signature_sha256": "sha256=84ff2d223cbe187676f003a715c982afd89fafb29ae34328c8f7e3eaa20adaab"
+    }
+  ],
+  "rejected": [
+    {
+      "name": "wrong secret",
+      "secret": "whsec_other",
+      "timestamp": "1700000000",
+      "body": "{\"event\":\"run.completed\"}",
+      "signature_v1": "v1=98e389676e4d6f4449d75ee162179b1f2f1254aca17c07de7b69fa21d8bff2cf",
+      "now": 1700000000,
+      "error": "bad_signature"
+    },
+    {
+      "name": "changed body",
+      "secret": "whsec_test_secret",
+      "timestamp": "1700000000",
+      "body": "{\"event\":\"run.completed\"} ",
+      "signature_v1": "v1=98e389676e4d6f4449d75ee162179b1f2f1254aca17c07de7b69fa21d8bff2cf",
+      "now": 1700000000,
+      "error": "bad_signature"
+    },
+    {
+      "name": "one second past the tolerance",
+      "secret": "whsec_test_secret",
+      "timestamp": "1700000000",
+      "body": "{\"event\":\"run.completed\"}",
+      "signature_v1": "v1=98e389676e4d6f4449d75ee162179b1f2f1254aca17c07de7b69fa21d8bff2cf",
+      "now": 1700000301,
+      "error": "stale"
+    },
+    {
+      "name": "one second before the tolerance",
+      "secret": "whsec_test_secret",
+      "timestamp": "1700000000",
+      "body": "{\"event\":\"run.completed\"}",
+      "signature_v1": "v1=98e389676e4d6f4449d75ee162179b1f2f1254aca17c07de7b69fa21d8bff2cf",
+      "now": 1699999699,
+      "error": "stale"
+    },
+    {
+      "name": "upper-case hex",
+      "secret": "whsec_test_secret",
+      "timestamp": "1700000000",
+      "body": "{\"event\":\"run.completed\"}",
+      "signature_v1": "v1=98E389676E4D6F4449D75EE162179B1F2F1254ACA17C07DE7B69FA21D8BFF2CF",
+      "now": 1700000000,
+      "error": "malformed_header"
+    },
+    {
+      "name": "body-only scheme in the timestamped header",
+      "secret": "whsec_test_secret",
+      "timestamp": "1700000000",
+      "body": "{\"event\":\"run.completed\"}",
+      "signature_v1": "sha256=8cd5760d233e37b940ee3ce501180ea8829ef3a1626b1e4434bcc325a53a79a5",
+      "now": 1700000000,
+      "error": "malformed_header"
+    },
+    {
+      "name": "missing signature",
+      "secret": "whsec_test_secret",
+      "timestamp": "1700000000",
+      "body": "{\"event\":\"run.completed\"}",
+      "signature_v1": "",
+      "now": 1700000000,
+      "error": "missing_header"
+    },
+    {
+      "name": "empty secret",
+      "secret": "",
+      "timestamp": "1700000000",
+      "body": "{\"event\":\"run.completed\"}",
+      "signature_v1": "v1=55faa61fcaf3b1c6efc086937198812a6472bf17a37fe9c7322f24f40a7c5b2c",
+      "now": 1700000000,
+      "error": "missing_secret"
+    }
+  ]
+}

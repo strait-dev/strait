@@ -14,7 +14,7 @@ import (
 func TestSignHTTPDispatchGoldenVectors(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile("../crypto/testdata/signing_vectors.json")
+	raw, err := os.ReadFile("../../testdata/signing-vectors.json")
 	require.NoError(t, err)
 	var file struct {
 		Vectors []struct {
