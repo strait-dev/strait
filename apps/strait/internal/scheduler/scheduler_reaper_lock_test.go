@@ -195,7 +195,10 @@ func (m *reaperFallbackAdvisoryLocker) TryAdvisoryLock(_ context.Context, lockID
 		m.releaseSignal = make(chan struct{}, 1)
 	}
 	m.tryLockID = lockID
-	m.tryCalled <- struct{}{}
+	// The reaper ticks every millisecond, so a cycle can start after the
+	// test has read its signal and cancelled the context. A blocking send
+	// would park that cycle forever and hang the test cleanup.
+	signalReaperLockTest(m.tryCalled)
 	if m.tryErr != nil && m.cancel != nil {
 		m.cancel()
 	}
@@ -208,11 +211,20 @@ func (m *reaperFallbackAdvisoryLocker) ReleaseAdvisoryLock(_ context.Context, lo
 	}
 	m.releaseLockID = lockID
 	m.releaseCalled = true
-	m.releaseSignal <- struct{}{}
+	signalReaperLockTest(m.releaseSignal)
 	if m.cancel != nil {
 		m.cancel()
 	}
 	return m.releaseErr
+}
+
+// signalReaperLockTest notifies the test without blocking: the channel holds
+// one signal and later cycles add nothing.
+func signalReaperLockTest(ch chan<- struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
 }
 
 type mockAdvisoryLockRunner struct {
