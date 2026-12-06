@@ -29,6 +29,7 @@ linters:
     - errcheck         # checks that returned errors are handled
     - errname          # checks that sentinel errors are prefixed with Err
     - errorlint        # finds code that will cause problems with error wrapping
+    - forbidigo        # only internal/config reads the environment (see settings)
     - exhaustive       # checks exhaustiveness of enum switch statements
     - fatcontext       # detects nested contexts in loops
     - gocheckcompilerdirectives # validates go compiler directive comments
@@ -73,6 +74,10 @@ linters:
     - revive           # broad style analyzer; too noisy for regular lint
 
   settings:
+    forbidigo:
+      forbid:
+        - pattern: '^os\.(Getenv|LookupEnv|Environ|ExpandEnv)$'
+          msg: read settings through internal/config; only config, cmd and the test harness packages read the environment
     govet:
       enable-all: true
       disable:
@@ -109,6 +114,10 @@ linters:
       - common-false-positives
       - comments
     rules:
+      - path: ^(internal/config/|cmd/|internal/api/grpc/replica_id\.go|internal/crash/|internal/crashpoint/|internal/loadtest/|internal/testutil/|test/)
+        linters: [forbidigo]
+      - path: _test\.go
+        linters: [forbidigo]
       - text: 'comment on exported \S+ \S+ should be of the form'
         source: '// ?(nolint|TODO)'
         linters: [staticcheck]

@@ -1,0 +1,150 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"reflect"
+	"regexp"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// sentinelFor returns the marker written into a secret field.
+func sentinelFor(field string) string { return "SENTINEL-" + field + "-VALUE" }
+
+// configWithSecrets sets every field tagged secret:"true" to a unique marker.
+func configWithSecrets(t *testing.T) (*Config, []string) {
+	t.Helper()
+	cfg := &Config{Mode: "all", Port: 8080}
+	v := reflect.ValueOf(cfg).Elem()
+	var sentinels []string
+	for i := range v.NumField() {
+		f := v.Type().Field(i)
+		if f.Tag.Get("secret") != "true" {
+			continue
+		}
+		s := sentinelFor(f.Name)
+		sentinels = append(sentinels, s)
+		switch v.Field(i).Kind() {
+		case reflect.String:
+			v.Field(i).SetString(s)
+		case reflect.Slice:
+			v.Field(i).Set(reflect.ValueOf([]string{s}))
+		default:
+			t.Fatalf("secret field %s has unsupported kind %s", f.Name, v.Field(i).Kind())
+		}
+	}
+	require.NotEmpty(t, sentinels)
+	return cfg, sentinels
+}
+
+func TestCFG021SecretsAreRedactedInEveryForm(t *testing.T) {
+	cfg, sentinels := configWithSecrets(t)
+
+	forms := map[string]func() string{
+		"String":            cfg.String,
+		"pointer %v":        func() string { return fmt.Sprintf("%v", cfg) },
+		"pointer %+v":       func() string { return fmt.Sprintf("%+v", cfg) },
+		"pointer %#v":       func() string { return fmt.Sprintf("%#v", cfg) },
+		"pointer %s":        func() string { return fmt.Sprint(cfg) },
+		"value %v":          func() string { return fmt.Sprintf("%v", *cfg) },
+		"value %+v":         func() string { return fmt.Sprintf("%+v", *cfg) },
+		"value %#v":         func() string { return fmt.Sprintf("%#v", *cfg) },
+		"error with %v":     func() string { return fmt.Errorf("load failed: %v", cfg).Error() },
+		"wrapped error":     func() string { return errors.Join(fmt.Errorf("cfg %+v", *cfg)).Error() },
+		"Redacted map %v":   func() string { return fmt.Sprintf("%v", cfg.Redacted()) },
+		"json pointer":      func() string { b, err := json.Marshal(cfg); require.NoError(t, err); return string(b) },
+		"json value":        func() string { b, err := json.Marshal(*cfg); require.NoError(t, err); return string(b) },
+		"json indent":       func() string { b, err := json.MarshalIndent(cfg, "", " "); require.NoError(t, err); return string(b) },
+		"slog json pointer": func() string { return slogOutput(slog.NewJSONHandler, cfg) },
+		"slog json value":   func() string { return slogOutput(slog.NewJSONHandler, *cfg) },
+		"slog text pointer": func() string { return slogOutput(slog.NewTextHandler, cfg) },
+		"slog text value":   func() string { return slogOutput(slog.NewTextHandler, *cfg) },
+	}
+	for name, render := range forms {
+		t.Run("CFG-021 "+name, func(t *testing.T) {
+			out := render()
+			require.NotEmpty(t, out)
+			for _, s := range sentinels {
+				assert.NotContains(t, out, s)
+			}
+			assert.Contains(t, out, redactedValue)
+		})
+	}
+}
+
+func slogOutput[H slog.Handler](newHandler func(w io.Writer, o *slog.HandlerOptions) H, v any) string {
+	var buf bytes.Buffer
+	slog.New(newHandler(&buf, nil)).Info("config", "config", v)
+	return buf.String()
+}
+
+func TestCFG022PublicFieldsAreVisibleInEveryForm(t *testing.T) {
+	cfg := &Config{Mode: "api", Port: 9191}
+	assert.Contains(t, cfg.String(), "Mode=api")
+	assert.Contains(t, cfg.String(), "Port=9191")
+	b, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"Mode":"api"`)
+	assert.Contains(t, string(b), `"Port":9191`)
+}
+
+var secretLikeName = regexp.MustCompile(`(?i)(key|secret|token|password|dsn)`)
+
+// publicSecretLikeNames lists fields whose name looks secret but holds a public
+// or non-sensitive value. Each is tagged secret:"false"; a new entry here needs a reason.
+var publicSecretLikeNames = map[string]string{
+	"OIDCPublicKeyPEM":             "a public key",
+	"GRPCTLSKeyPath":               "a file path, not the key",
+	"DefaultAPIKeyRateLimit":       "a request count",
+	"DefaultAPIKeyRateWindowSecs":  "a number of seconds",
+	"APIKeyCacheTTL":               "a duration",
+	"BackpressureDefaultMaxTokens": "a count of rate limit tokens, not credentials",
+}
+
+func TestCFG023EverySecretLikeFieldIsMarked(t *testing.T) {
+	typ := reflect.TypeFor[Config]()
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		tag, tagged := f.Tag.Lookup("secret")
+		if tagged {
+			require.Contains(t, []string{"true", "false"}, tag, "field %s: secret tag must be true or false", f.Name)
+		}
+		if !secretLikeName.MatchString(f.Name) {
+			continue
+		}
+		t.Run("CFG-023 "+f.Name, func(t *testing.T) {
+			require.True(t, tagged, "field %s looks secret: tag it secret:\"true\", or secret:\"false\" with a reason in publicSecretLikeNames", f.Name)
+			if tag == "false" {
+				_, listed := publicSecretLikeNames[f.Name]
+				assert.True(t, listed, "field %s is tagged secret:\"false\" without a reason", f.Name)
+			}
+		})
+	}
+	for name := range publicSecretLikeNames {
+		f, ok := typ.FieldByName(name)
+		require.True(t, ok, "publicSecretLikeNames lists %s, which is not a Config field", name)
+		assert.Equal(t, "false", f.Tag.Get("secret"), name)
+	}
+}
+
+func TestCFG023EveryTaggedSecretIsHiddenFromRedacted(t *testing.T) {
+	cfg, _ := configWithSecrets(t)
+	r := cfg.Redacted()
+	typ := reflect.TypeFor[Config]()
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		if f.Tag.Get("secret") == "true" {
+			assert.Equal(t, redactedValue, r[f.Name], f.Name)
+		} else {
+			assert.NotEqual(t, redactedValue, r[f.Name], f.Name)
+		}
+	}
+	assert.Contains(t, cfg.String(), "DatabaseURL="+redactedValue)
+}

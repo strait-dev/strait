@@ -29,6 +29,6 @@ func usageConfigError(field string, err error) error {
 
 // UsageLimitsConfig parses UsageLimits. Config load already validated it, so an error
 // here means a Config built by hand.
-func (c *Config) UsageLimitsConfig() (*usage.Limits, error) {
+func (c Config) UsageLimitsConfig() (*usage.Limits, error) {
 	return usage.ParseLimits(c.UsageLimits)
 }

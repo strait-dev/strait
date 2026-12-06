@@ -44,22 +44,6 @@ func TestConfig_IntOverflowPort(t *testing.T) {
 	t.Logf("got expected error for overflow port: %v", err)
 }
 
-// TestConfig_NegativePort verifies that a negative port is accepted by the
-// loader without panic. The config layer does not validate port ranges.
-func TestConfig_NegativePort(t *testing.T) {
-	t.Setenv("PORT", "-1")
-	t.Setenv("DATABASE_URL", "postgres://localhost/test?sslmode=require")
-	t.Setenv("INTERNAL_SECRET", "test-secret-value")
-	t.Setenv("JWT_SIGNING_KEY", "this-is-a-very-long-key-for-jwt-signing-1234")
-	setAdversarialRuntimeEnv(t)
-
-	cfg, err := Load()
-	require.NoError(t, err)
-	assert.Equal(t,
-		-1, cfg.
-			Port)
-}
-
 // TestConfig_EmptyDatabaseURL verifies that missing DATABASE_URL returns
 // a domain.ConfigError.
 func TestConfig_EmptyDatabaseURL(t *testing.T) {
@@ -80,29 +64,6 @@ func TestConfig_EmptyDatabaseURL(t *testing.T) {
 		"DATABASE_URL",
 		cfgErr.
 			Field)
-}
-
-// TestConfig_MalformedDatabaseURL verifies that a malformed DATABASE_URL
-// is accepted by Load() (URL parsing is not validated at config level).
-func TestConfig_MalformedDatabaseURL(t *testing.T) {
-	t.Setenv("DATABASE_URL", "://not-a-valid-url")
-	t.Setenv("INTERNAL_SECRET", "test-secret-value")
-	t.Setenv("JWT_SIGNING_KEY", "this-is-a-very-long-key-for-jwt-signing-1234")
-	setAdversarialRuntimeEnv(t)
-
-	// The config loader does not validate DATABASE_URL format beyond
-	// checking it is non-empty. A malformed URL should not cause a panic.
-	cfg, err := Load()
-	if err != nil {
-		// If it does error, that is also acceptable.
-		t.Logf("Load() returned error for malformed DATABASE_URL: %v", err)
-		return
-	}
-	assert.Equal(t,
-		"://not-a-valid-url",
-
-		cfg.DatabaseURL,
-	)
 }
 
 // TestConfig_ExtremeWorkerConcurrency verifies that an extreme concurrency

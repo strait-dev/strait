@@ -25,7 +25,7 @@ import (
 // Validate returns nil if the config is internally consistent and
 // compatible with the queue reliability contract. On failure it returns
 // an errors.Join wrapping every individual invariant violation.
-func (c *Config) Validate() error {
+func (c Config) Validate() error {
 	var errs []error
 
 	if c.DatabaseURL == "" {
