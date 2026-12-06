@@ -24,7 +24,7 @@ The delay doubles with each attempt, capped at the maximum delay.
 - **Example** (initial 1s): 1s, 2s, 4s, 8s, ...
 - **Use it for**: temporary outages, network failures, and rate-limited endpoints.
 
-This is the default. Every job uses exponential backoff with a 1 second initial delay capped at 1 hour.
+This is the default. A job without a `retry_strategy` uses exponential backoff with a 1 second initial delay capped at 1 hour.
 
 ### Fixed
 
@@ -55,16 +55,27 @@ Strait records the next retry time on the run and leaves it queued until that ti
 
 ### Job level
 
-Set `max_attempts` to control how many times a run is retried before it stops. Job runs use exponential backoff with the default 1 second initial delay and 1 hour cap.
+Set `max_attempts` to control how many times a run is retried before it stops, and `retry_strategy` to choose the delay between attempts.
+
+| `retry_strategy` | Delay before each retry |
+| :--- | :--- |
+| `exponential` (default) | `1s * 2^(attempt-1)`, capped at 1 hour. |
+| `linear` | `1s * attempt`, capped at 1 hour. |
+| `fixed` | 1 second every attempt. |
+| `custom` | The `retry_delays_secs` entry for the attempt, in seconds. Attempts past the end of the list reuse the last entry. |
+
+Every delay gets the +-20% jitter described below and is never shorter than 1 second.
 
 ```json
 {
-  "max_attempts": 5
+  "max_attempts": 5,
+  "retry_strategy": "custom",
+  "retry_delays_secs": [5, 30, 120]
 }
 ```
 
 <Note>
-A job's backoff shape is fixed to exponential today. To use fixed backoff or to change the initial and maximum delays, configure retries on a workflow step. The `retry_strategy` and `retry_delays_secs` job fields are accepted for forward compatibility but are not yet applied; runs use exponential backoff regardless of their value.
+A workflow step that sets its own backoff (see below) overrides the job's `retry_strategy` for that step's runs.
 </Note>
 
 ### Workflow step level

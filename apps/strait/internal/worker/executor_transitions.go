@@ -87,7 +87,7 @@ func newTimeoutRunTransition(run *domain.JobRun, job *domain.Job, policy executi
 	if run.Attempt < policy.maxAttempts {
 		return timeoutRunTransition{
 			retry:   true,
-			retryAt: NextRetryAtWithPolicy(run.Attempt, policy.retryBackoff, policy.retryInitialSecs, policy.retryMaxSecs),
+			retryAt: policy.nextRetryAt(run.Attempt),
 			fields:  retryStatusFields(run, job, executionTimedOutError, domain.ErrorClassTransient),
 		}
 	}
