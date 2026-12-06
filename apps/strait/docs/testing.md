@@ -139,9 +139,14 @@ The path filter is, under `apps/strait`: `cmd/strait`, `migrations`, and `intern
 
 | Trigger | Kills | Job timeout |
 |---|---|---|
-| Pull request touching those paths | 100 | 45 min per shard |
+| Pull request into `master` touching those paths | 100 | 45 min per shard |
 | Push to `v2` touching those paths | 1,000 | 120 min per shard |
 | Nightly at 05:00 UTC, and manual runs | 1,000, plus the production-lease shard | 120 min per shard |
+
+Pull requests into `v2` do not run crash CI. Before one merges, the full crash package runs
+in a Boat sandbox twice: once on 16 vCPU and once on 4 vCPU, the GitHub runner size, where
+timing bugs show first (`cd apps/strait && go test -tags crash -count=1 -timeout 70m
+./internal/crash/...`). The push that merges it then runs the 1,000 kill suite in CI.
 
 The `production-lease` shard runs only nightly and on manual dispatch. It runs
 `TestP0BarJobKills` and the job kill rows (`TestJobKillMidCall`, `TestJobKillClaimHolder`,

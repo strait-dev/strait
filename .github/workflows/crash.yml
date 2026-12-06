@@ -2,8 +2,11 @@ name: Crash
 
 # The crash harness (apps/strait/internal/crash) kills real strait processes
 # with SIGKILL under load and checks from the database that no run is lost,
-# stuck, or repeated. Pull requests that touch the engine run a short kill
-# loop; the nightly schedule, pushes to v2, and manual runs use 1,000 kills.
+# stuck, or repeated. Pull requests into master that touch the engine run a
+# short kill loop; the nightly schedule, pushes to v2, and manual runs use
+# 1,000 kills. Pull requests into v2 do not run it: a v2 pull request is gated
+# on full crash runs in a Boat sandbox (16 vCPU and 4 vCPU) before it merges,
+# and the push that merges it runs the 1,000 kill suite here.
 # The schedule and workflow_dispatch only fire from the default branch, so
 # while this file lives on v2 alone the push trigger carries the long run.
 #
@@ -16,6 +19,8 @@ name: Crash
 
 on:
   pull_request:
+    branches:
+      - master
     paths:
       - "apps/strait/cmd/strait/**"
       - "apps/strait/internal/api/**"
