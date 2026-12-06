@@ -45,12 +45,12 @@ func TestP0BarPipelineKills(t *testing.T) {
 	pipesAccepted, pipesFailed := pipeLoad.Stop()
 	require.NoError(t, killErr, stats.String())
 
-	rep, err := s.WaitPipelinesFinished(ctx, pipesAccepted, recoveryBound)
+	rep, err := s.WaitPipelinesFinished(ctx, pipesAccepted, recoveryBound, AllowAnyTerminal())
 	approved, calls := approver.Stop()
 	require.NoError(t, err)
 	// Every job run is terminal now, so this read only adds the accepted job
 	// keys to the check.
-	jobs, err := s.WaitFinished(ctx, jobsAccepted, time.Minute)
+	jobs, err := s.WaitFinished(ctx, jobsAccepted, time.Minute, AllowAnyTerminal())
 	require.NoError(t, err)
 	t.Logf("kill loop: %s", stats)
 	t.Logf("pipelines: %s", rep)

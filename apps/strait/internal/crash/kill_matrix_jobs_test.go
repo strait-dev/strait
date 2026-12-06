@@ -623,7 +623,9 @@ func TestJobCountersAfterKills(t *testing.T) {
 	for k, v := range doomedAccepted {
 		accepted[k] = v
 	}
-	rep, err := s.WaitFinished(ctx, accepted, recoveryBound)
+	// The doomed job's calls always fail into the dead letter queue, and runs of
+	// either job can expire after many lost attempts.
+	rep, err := s.WaitFinished(ctx, accepted, recoveryBound, AllowAnyTerminal())
 	require.NoError(t, err)
 	t.Logf("kill loop: %s", stats)
 	t.Logf("runs: %s", rep)

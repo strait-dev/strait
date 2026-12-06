@@ -396,6 +396,11 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		before   PipelineRunState
 		after    PipelineRunState
 		tookOver bool
+		// callsAtResume and callsAfter count the calls through the tap for the
+		// step's job run when the paused process resumed and after it had
+		// settle to act on its late reply.
+		callsAtResume int
+		callsAfter    int
 	}
 	// stallMidCall queues a step with worker-1 alone, SIGSTOPs worker-1 while
 	// the step's call is in flight, waits until worker-2 has moved the
@@ -412,6 +417,7 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		wcancel()
 		got := stall{step: ref, jobRunID: st.JobRunID, before: before, tookOver: err == nil}
 		got.paused = time.Since(pausedAt)
+		got.callsAtResume = len(m.tap.Calls(st.JobRunID))
 		require.NoError(t, m.w1.Resume())
 		if err != nil {
 			t.Errorf("DUR-033 finding: step %s was not taken over while worker-1 was paused for %s: %v", ref, got.paused, err)
@@ -422,6 +428,7 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 		got.after = after
+		got.callsAfter = len(m.tap.Calls(st.JobRunID))
 		return runID, got
 	}
 
@@ -450,6 +457,9 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 			assert.Greater(t, st.paused, staleThreshold, "step %s: the pause did not pass the lease", st.step)
 			assert.Empty(t, cmp.Diff(st.before, st.after), "step %s: the late reply changed the pipeline history", st.step)
 			assert.Equal(t, 1, effects[st.jobRunID], "step %s job run %s: effects at the endpoint", st.step, st.jobRunID)
+			// The endpoint dedupes, so effects cannot repeat; the late reply
+			// repeats work only if it makes the step dispatch again.
+			assert.Equal(t, st.callsAtResume, st.callsAfter, "step %s job run %s: calls made after the paused process resumed", st.step, st.jobRunID)
 		}
 		assert.Equal(t, rounds, rep.ByStatus[domain.WfStatusCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
