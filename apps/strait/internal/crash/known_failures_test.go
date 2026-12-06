@@ -47,12 +47,6 @@ func knownMiss(t *testing.T, bug string) bool {
 	return false
 }
 
-// crashedWithAttemptsLeft names the unfiled bug behind runs that end crashed
-// at attempt 1 after their worker process is killed, although the job allows
-// ten attempts: the reaper requeues a stale run only when its retry decision
-// succeeds and crashes it otherwise.
-const crashedWithAttemptsLeft = "unfiled: stale runs with attempts left end crashed"
-
 // assertNoProblems asserts rep.Problems() is empty. Runs that finished without
 // completing are the one problem a known bug may explain: when there are any
 // and bug is not asserted (outside strict mode), they are logged with the bug
