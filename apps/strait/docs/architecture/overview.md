@@ -117,6 +117,7 @@ itself; check there first.
 | `migrationlint/` | Safety linter for SQL migrations |
 | `crypto/` | Secret encryption, API key hashing, HMAC signing |
 | `ratelimit/` | Per-job, per-IP, and per-project limits |
+| `usage/` | Usage meters per project and per-project limits from config; see [usage and limits](usage-and-limits.md) |
 | `telemetry/` | OpenTelemetry tracing, Prometheus metrics, Pyroscope, Sentry |
 | `errors/` | Typed error helpers |
 | `httputil/` | HTTP client helpers: SSRF guards, timeouts |

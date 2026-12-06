@@ -191,6 +191,14 @@ type Config struct {
 	// reads on every trigger/SDK call. Set to 0 to disable caching.
 	ProjectQuotaCacheTTL time.Duration `env:"PROJECT_QUOTA_CACHE_TTL" default:"60s"`
 
+	// UsageLimits is the per-project usage limit config as JSON: an instance-wide
+	// "default" set and a "projects" map keyed by project id. Empty means no limits.
+	// See internal/usage for the keys. A bad value fails start.
+	UsageLimits string `env:"USAGE_LIMITS"`
+	// UsageEnforcement is enforce (refuse past a limit), warn (allow and report), or
+	// disabled (skip the check; meters are still recorded).
+	UsageEnforcement string `env:"USAGE_ENFORCEMENT" default:"enforce"`
+
 	// Worker/Executor timeouts
 	WebhookTimeout             time.Duration `env:"WEBHOOK_TIMEOUT" default:"10s"`
 	WebhookIdleConnTimeout     time.Duration `env:"WEBHOOK_IDLE_CONN_TIMEOUT" default:"1m"`
@@ -469,6 +477,7 @@ func validateLoaded(cfg *Config) error {
 		validateCORSConfig,
 		validateAuditConfig,
 		validateWorkerStreamConfig,
+		validateUsageConfig,
 	}
 	for _, validate := range validators {
 		if err := validate(cfg); err != nil {

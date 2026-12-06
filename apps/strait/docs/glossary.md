@@ -283,3 +283,18 @@ failover bound. A test asserts the bar; a miss is recorded as a finding and gate
 _Avoid_: SLO (that is a promise to a customer), threshold (that is a setting)
 _In code today_: `checkBar`, `failoverBound`, and `recoveryBound` in `internal/crash`, and the
 `*Bar` constants in `test/loadtest`.
+
+## Usage
+
+**Usage meter**:
+A counter Strait records for a project per UTC day: runs, turns, actions, compute cost, or
+token cost. Cost meters hold integer microusd. Pricing happens outside Strait, which exposes
+the meters through the API.
+_Avoid_: Billing, quota (limits are per-project config)
+_In code today_: `usage.Meter` and the `usage_daily` table.
+
+**Usage limit**:
+A per-project cap read from config at start: a meter amount per UTC day or month, or a count
+of a resource a project may hold. A project with no limit, and no instance default, has none.
+_Avoid_: Quota, plan limit, entitlement
+_In code today_: `usage.Limits`, set with `USAGE_LIMITS`; refused calls return `usage.ErrOverLimit`.
