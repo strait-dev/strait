@@ -161,10 +161,10 @@ func TestIdempotencyTx_RejectedRequestReleasesItsKey(t *testing.T) {
 		id     string
 		status int
 	}{
-		{"DUR-079 a rate limited request (429)", http.StatusTooManyRequests},
-		{"DUR-079 a bad request (400)", http.StatusBadRequest},
-		{"DUR-079 a missing resource (404)", http.StatusNotFound},
-		{"DUR-079 a server error (500)", http.StatusInternalServerError},
+		{"RUNS-289 a rate limited request (429)", http.StatusTooManyRequests},
+		{"RUNS-289 a bad request (400)", http.StatusBadRequest},
+		{"RUNS-289 a missing resource (404)", http.StatusNotFound},
+		{"RUNS-289 a server error (500)", http.StatusInternalServerError},
 	} {
 		t.Run(tc.id+" leaves no pending key", func(t *testing.T) {
 			h := newIdemTxHarness(t, nil)
