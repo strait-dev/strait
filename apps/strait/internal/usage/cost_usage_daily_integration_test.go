@@ -30,6 +30,12 @@ func TestCostStoreUsageDaily(t *testing.T) {
 	store := usage.NewCostPGStore(testDB.Pool)
 	today := usage.Day(time.Now())
 
+	t.Run("USE-052 a project with no projects row has no organization and no error", func(t *testing.T) {
+		orgID, err := store.GetProjectOrgID(ctx, newProject())
+		require.NoError(t, err)
+		assert.Empty(t, orgID)
+	})
+
 	t.Run("USE-052 a recorded run cost lands in usage_daily as compute_cost", func(t *testing.T) {
 		orgID, projectID := newOrgProject(t)
 		rec := &usage.CostRecord{

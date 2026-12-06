@@ -40,6 +40,11 @@ func (s *CostPGStore) GetProjectOrgID(ctx context.Context, projectID string) (st
 	err := s.pool.QueryRow(ctx, `
 		SELECT org_id FROM projects WHERE id = $1
 	`, projectID).Scan(&orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A run can name a project that has no projects row (projects created
+		// only through the internal API). It has no organization, so no cost.
+		return "", nil
+	}
 	if err != nil {
 		return "", fmt.Errorf("getting project org_id: %w", err)
 	}
