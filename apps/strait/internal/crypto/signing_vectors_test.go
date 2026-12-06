@@ -43,7 +43,7 @@ func TestSigningGoldenVectors(t *testing.T) {
 			t.Parallel()
 			req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
 
-			SignWebhookRequest(req, []byte(v.Secret), []byte(v.Body), "delivery-1", v.Timestamp)
+			require.NoError(t, SignWebhookRequest(req, []byte(v.Secret), []byte(v.Body), "delivery-1", v.Timestamp))
 
 			assert.Equal(t, v.SignatureV1, req.Header.Get("X-Strait-Signature"))
 			assert.Equal(t, v.SignatureSHA256, req.Header.Get("X-Strait-Signature-256"))
