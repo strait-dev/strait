@@ -125,6 +125,7 @@ func TestMain(m *testing.M) {
 
 	cancelTicker()
 	ts.Close()
+	removeP0Binary()
 	testEnv.Cleanup(ctx)
 	os.Exit(code)
 }

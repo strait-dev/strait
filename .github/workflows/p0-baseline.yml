@@ -1,9 +1,10 @@
 name: P0 Baseline
 
 # Latency and throughput baseline of the engine (LOAD-001, LOAD-002,
-# LOAD-009, LOAD-010, LOAD-025, DUR-008). The quick tier runs on engine
-# changes; the full tier runs nightly and on demand. Recorded numbers and
-# hardware live in the v2 plan (research/10-baseline.md).
+# LOAD-009, LOAD-010, LOAD-025, DUR-008). The quick tier runs on a push to any
+# branch that touches the engine paths below (there is no pull_request
+# trigger); the full tier runs nightly at 03:17 UTC and on demand. Recorded
+# numbers and hardware live in the v2 plan (research/10-baseline.md).
 
 on:
   push:
@@ -34,8 +35,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: p0-baseline-${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  # The event is in the group so a push to the branch never cancels the
+  # nightly full-tier run; only a newer push replaces an older push run.
+  group: p0-baseline-${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   baseline:

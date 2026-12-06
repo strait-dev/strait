@@ -1,0 +1,95 @@
+name: Chaos
+
+# The load test chaos suite (apps/strait/internal/loadtest) SIGKILLs and restarts
+# the Postgres, Redis, and Strait containers of a chaos stack under steady load
+# and judges each scenario from the database and the endpoint's dispatch ledger
+# (no run lost, none repeated where repeats are not allowed, recovery inside the
+# scenario's bar). The scenarios are listed in the package README. It runs
+# weekly on the default branch and on demand: the suite runs its scenarios one
+# after another, each with minutes of fault and settle time.
+
+on:
+  schedule:
+    # 04:23 UTC on Sundays.
+    - cron: "23 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      flood_events:
+        description: "Run events the run_event_flood scenario inserts"
+        required: false
+        default: "2000000"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chaos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  chaos:
+    name: chaos suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 270
+    env:
+      # A smaller flood than the 10 million local default keeps the runner's
+      # disk free; the scenario judges whether the insert lands whole, not how
+      # many rows it holds.
+      LOADTEST_RUN_EVENT_FLOOD_EVENTS: ${{ inputs.flood_events || '2000000' }}
+      # The chaos jobs are created without a signing secret: dispatches served
+      # from the worker's job cache carry no signature headers.
+      LOADTEST_UNSIGNED_DISPATCH: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-go
+
+      - name: Start the chaos stack
+        working-directory: apps/strait
+        run: make loadtest-chaos-stack-up
+
+      - name: Run the chaos suite
+        working-directory: apps/strait
+        run: |
+          set -o pipefail
+          make loadtest-chaos 2>&1 | tee chaos-test.log
+
+      - name: Collect container logs
+        if: always()
+        working-directory: apps/strait
+        run: |
+          mkdir -p chaos-logs
+          for container in strait-api strait-postgres strait-redis strait-sequin; do
+            docker logs --tail 2000 "$container" > "chaos-logs/$container.log" 2>&1 || true
+          done
+
+      - name: Publish chaos summary
+        if: always()
+        working-directory: apps/strait
+        run: |
+          {
+            echo "## Chaos suite"
+            echo
+            echo '```text'
+            grep -E '^(=== RUN|\s*--- (PASS|FAIL|SKIP)|ok |FAIL|PASS)|CHAOS:|VERDICT|VIOLATION|CHAOS SUMMARY' chaos-test.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload chaos results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: chaos-results
+          if-no-files-found: ignore
+          path: |
+            apps/strait/chaos-test.log
+            apps/strait/chaos-logs/
+            apps/strait/internal/loadtest/loadtest-results/
+
+      - name: Stop the chaos stack
+        if: always()
+        working-directory: apps/strait
+        run: make loadtest-chaos-stack-down

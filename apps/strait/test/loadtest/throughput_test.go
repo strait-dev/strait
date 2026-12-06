@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"runtime"
 	"strconv"
 	"testing"
@@ -145,8 +146,9 @@ type ceilingStep struct {
 // depth under 10,000, and every run started and completed. The ceiling is the
 // highest sustained step, recorded per vCPU.
 //
-// LOADTEST_BASELINE_RUNS_PER_VCPU sets the floor a later phase must reach on
-// the same instance class (E2E-Q1). Unset, the test records the number.
+// The test fails when the ceiling per vCPU falls below the floor.
+// LOADTEST_BASELINE_RUNS_PER_VCPU overrides the floor (default
+// ceilingFloorPerVCPU); compare against the same instance class (E2E-Q1).
 func TestP0ThroughputCeiling(t *testing.T) {
 	tier := p0TierFromEnv()
 
@@ -214,9 +216,29 @@ func TestP0ThroughputCeiling(t *testing.T) {
 		t.Logf("LOAD-001 %s ceiling=%d runs/s on %d vCPU = %.2f runs/s per vCPU", tier.Name, ceiling, runtime.NumCPU(), perVCPU)
 
 		require.Positivef(t, ceiling, "the first step (%d/s) was not sustained", tier.CeilingSteps[0])
-		baseline := envFloat("LOADTEST_BASELINE_RUNS_PER_VCPU", 0)
-		assert.GreaterOrEqual(t, perVCPU, baseline)
+		baseline := ceilingFloor(tier, runtime.NumCPU())
+		assert.GreaterOrEqualf(t, perVCPU, baseline,
+			"LOAD-001 ceiling %d runs/s on %d vCPU is below the floor of %.2f runs/s per vCPU", ceiling, runtime.NumCPU(), baseline)
 	})
+}
+
+// ceilingFloorPerVCPU is the default LOAD-001 floor: one third of the lowest
+// ceiling recorded on a 4 vCPU runner (300 runs/s, 75 per vCPU), so run to run
+// variation on a shared runner does not trip it but a collapsed engine does.
+const ceilingFloorPerVCPU = 25.0
+
+// ceilingFloor returns the floor in runs per second per vCPU: the
+// LOADTEST_BASELINE_RUNS_PER_VCPU override when set, else the default capped by
+// what the tier's ramp can reach.
+func ceilingFloor(tier p0Tier, vcpus int) float64 {
+	if os.Getenv("LOADTEST_BASELINE_RUNS_PER_VCPU") != "" {
+		return envFloat("LOADTEST_BASELINE_RUNS_PER_VCPU", ceilingFloorPerVCPU)
+	}
+	floor := ceilingFloorPerVCPU
+	if tier.CeilingFloorCap > 0 {
+		floor = min(floor, float64(tier.CeilingFloorCap)/float64(max(vcpus, 1)))
+	}
+	return floor
 }
 
 func ceilingFailure(step ceilingStep, startP99 time.Duration) string {

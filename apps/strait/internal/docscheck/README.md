@@ -13,7 +13,8 @@ runs as part of `go test ./...`.
   code anywhere in their tree, sorted. It skips `.`, `_`, and `testdata` directories, as the
   go tool does.
 - `CheckREADME(pkg, content) []string`: one message per problem; empty means the README
-  passes.
+  passes. A line over 1 MiB makes it return the single message "cannot read the README"
+  instead of silently skipping the headings after that line.
 
 ## Hides
 

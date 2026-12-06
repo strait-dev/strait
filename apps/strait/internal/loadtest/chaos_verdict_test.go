@@ -136,32 +136,32 @@ func TestChaosVerdict(t *testing.T) {
 			},
 		},
 		{
-			name:     "DUR-102 disk_pressure passes when every event lands",
-			scenario: "disk_pressure",
+			name:     "DUR-102 run_event_flood passes when every event lands",
+			scenario: "run_event_flood",
 			mutate: func(r *ChaosResult) {
-				r.Measurements = ChaosMeasurements{PressureEvents: 10_000_000, PressureEventsStored: 10_000_000}
+				r.Measurements = ChaosMeasurements{FloodEvents: 10_000_000, FloodEventsStored: 10_000_000}
 			},
 		},
 		{
-			name:     "DUR-102 disk_pressure fails on a partial insert",
-			scenario: "disk_pressure",
+			name:     "DUR-102 run_event_flood fails on a partial insert",
+			scenario: "run_event_flood",
 			mutate: func(r *ChaosResult) {
-				r.Measurements = ChaosMeasurements{PressureEvents: 10_000_000, PressureEventsStored: 9_999_999}
+				r.Measurements = ChaosMeasurements{FloodEvents: 10_000_000, FloodEventsStored: 9_999_999}
 			},
 			want: "stored 9999999 of 10000000 events",
 		},
 		{
-			name:     "DUR-075 disk_pressure passes on a graceful insert error that stored nothing",
-			scenario: "disk_pressure",
+			name:     "DUR-075 run_event_flood passes on a graceful insert error that stored nothing",
+			scenario: "run_event_flood",
 			mutate: func(r *ChaosResult) {
-				r.Measurements = ChaosMeasurements{PressureEvents: 10_000_000, PressureInsertError: "could not extend file"}
+				r.Measurements = ChaosMeasurements{FloodEvents: 10_000_000, FloodInsertError: "could not extend file"}
 			},
 		},
 		{
-			name:     "DUR-075 disk_pressure fails when runs stop completing under pressure",
-			scenario: "disk_pressure",
+			name:     "DUR-075 run_event_flood fails when runs stop completing during the flood",
+			scenario: "run_event_flood",
 			mutate: func(r *ChaosResult) {
-				r.Measurements = ChaosMeasurements{PressureEvents: 10, PressureEventsStored: 10}
+				r.Measurements = ChaosMeasurements{FloodEvents: 10, FloodEventsStored: 10}
 				r.ProgressDuringFault = 0
 			},
 			want: "no run completed while the fault was on",
@@ -218,10 +218,28 @@ func TestChaosVerdict(t *testing.T) {
 			want: "reaper ran again 50s after the lock holder died, over 45s",
 		},
 		{
-			name:     "DUR-105 a scenario with no accepted run fails instead of passing empty",
-			scenario: "disk_pressure",
+			name:     "DUR-075 run_event_flood fails when an accepted run ends failed",
+			scenario: "run_event_flood",
 			mutate: func(r *ChaosResult) {
-				*r = ChaosResult{Scenario: "disk_pressure", HealthyAfter: true, ProgressDuringFault: 1}
+				r.Completed = 999
+				r.EndedNotCompleted = 1
+				r.EndedBy = map[string]int64{"completed": 999, "failed": 1}
+			},
+			want: "1 of 1000 accepted runs ended without completing",
+		},
+		{
+			name:     "DUR-098 worker_sigkill allows a run that ended failed after a hard kill mid-call",
+			scenario: "worker_sigkill",
+			mutate: func(r *ChaosResult) {
+				r.Completed = 999
+				r.EndedNotCompleted = 1
+			},
+		},
+		{
+			name:     "DUR-105 a scenario with no accepted run fails instead of passing empty",
+			scenario: "run_event_flood",
+			mutate: func(r *ChaosResult) {
+				*r = ChaosResult{Scenario: "run_event_flood", HealthyAfter: true, ProgressDuringFault: 1}
 			},
 			want: "no trigger was accepted",
 		},
@@ -444,4 +462,15 @@ func TestDUR074_ParseReaperCyclesSumsStaleRunPasses(t *testing.T) {
 	n, err = parseReaperCycles(strings.NewReader("# no reaper yet\n"))
 	require.NoError(t, err)
 	assert.Zero(t, n)
+}
+
+func TestDUR098_ScenarioWithoutDispatchLedgerFailsInsteadOfCountingNoRepeats(t *testing.T) {
+	t.Parallel()
+
+	ce := NewChaosEngine(&Harness{}, 1, "project", "job")
+	r := ce.RunScenario(context.Background(), ChaosScenario{Name: "worker_sigkill"})
+
+	assert.Equal(t, "FAIL", r.Verdict)
+	require.Len(t, r.Violations, 1)
+	assert.Contains(t, r.Violations[0], "cannot be counted")
 }

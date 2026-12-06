@@ -118,6 +118,18 @@ _Avoid_: Compensation, saga, rollback
 _In code today_: named compensation (`domain.CompensationRun`, `internal/workflow`
 compensation files).
 
+**Approval**:
+A person's yes or no on one pipeline step that waits for it. The step stays open until an
+approver answers or the approval expires.
+_Avoid_: Review, sign-off
+_In code today_: `domain.WorkflowStepApproval`, table `workflow_step_approvals`, answered
+through `POST /v1/workflow-runs/{id}/steps/{ref}/approve`.
+
+**Approver**:
+A person allowed to answer an approval, named on the step.
+_Avoid_: Reviewer, signer
+_In code today_: the step's `approval_approvers` list; the actor comes from `X-Actor-Id`.
+
 **Audit event**:
 One entry in the tamper-proof record of what happened.
 _Avoid_: Log entry, history item
@@ -183,24 +195,30 @@ _In code today_: `crashpoint.Hit(name)` in `internal/crashpoint`, a no-op withou
 `-tags crash`, armed through `STRAIT_CRASHPOINTS`.
 
 **Call tap**:
-A proxy the crash harness puts in front of its fake endpoint to see each call while it is
-in flight, so a test can kill or pause a process in the middle of a call.
-_Avoid_: Interceptor, sniffer
+A server the crash harness puts in front of its fake endpoint that only watches: it records
+when each call starts and ends, so a test can kill or pause a process in the middle of a call.
+A gate does the same and can also hold or fail calls.
+_Avoid_: Interceptor, sniffer, proxy
 _In code today_: `crash.CallTap`, from `Stack.NewCallTap()`.
 
 **Postgres failover**:
 The loss of the Postgres primary and the switch to a replica: every connection drops, the
 database is unreachable for a short outage, then it answers again with every committed
 transaction kept.
-_Avoid_: Database restart, DB blip
-_In code today_: simulated in the crash harness by `crash.PostgresProxy.Failover`, a TCP proxy
-that drops and refuses connections for the outage.
+_Avoid_: Database restart, DB blip (as names for the event; a restart is how the chaos
+scenario causes it)
+_In code today_: simulated three ways. The crash harness drops and refuses connections for the
+outage with `crash.PostgresProxy.Failover` (a TCP proxy between the engine processes and
+Postgres) or `Stack.DatabaseOutage` (`ALLOW_CONNECTIONS false` plus a backend kill). The
+load test chaos scenario `database_failover` (`internal/loadtest`) SIGKILLs the only Postgres
+container and starts it again, so the database recovers from its log with no replica.
 
 **Gate**:
 A crash harness stand-in between a job and the fake HTTP endpoint that records each call as
 it arrives and can hold or fail calls, so a test can kill or stall the process that made a
-call while the call is in flight.
-_Avoid_: Proxy (for this rig), mock endpoint
+call while the call is in flight. Calls it lets through reach the endpoint, so the endpoint's
+ledger still decides effects.
+_Avoid_: Mock endpoint, proxy
 _In code today_: `crash.Gate` in `internal/crash/gate.go`.
 
 **Fake worker**:
@@ -215,3 +233,53 @@ database and the other processes keep the real one.
 _Avoid_: Fake clock (that replaces time inside one test process)
 _In code today_: `crash.ClockBinary`, built with `go build -overlay` over `time.Now`; the
 offset comes from the file named by `STRAIT_CRASH_CLOCK_FILE` (`crash.Clock`).
+
+**Stack**:
+The set of engine processes plus the Postgres, Redis, fake Sequin, and fake customer endpoint
+a crash test runs against. The chaos suite's container version is built by
+`make loadtest-chaos-stack-up`.
+_Avoid_: Cluster, environment (that is a product word)
+_In code today_: `crash.Stack`, from `crash.Start`.
+
+**Engine process**:
+One Strait process in `api`, `worker`, or `all` mode, as opposed to a customer worker. Tests
+kill, pause, and restart engine processes by name.
+_Avoid_: Worker (for the process), node, instance
+_In code today_: `crash.Process`, started from the one `strait` binary.
+
+**Ledger**:
+The record a fake of the customer's side keeps of every call or task it receives, in the test
+process so killing an engine process never touches it. The invariant check reads it to decide
+what was lost or repeated.
+_Avoid_: Log, audit trail (that is the audit event)
+_In code today_: `Endpoint.Calls()`, the fake worker's tasks, and the load test server's
+dispatch ledger (`TestServer.DispatchCount`), which counts every delivery of a run.
+
+**Effect**:
+The one result a key may have at the customer endpoint: the first successful call for the key
+(every successful call when the endpoint does not deduplicate). A second effect for one key
+means the run was repeated.
+_Avoid_: Side effect (alone), delivery (that counts calls, not effects)
+_In code today_: `crash.Endpoint.Effects()`; the `RepeatedEffects` and
+`CompletedWithoutEffect` fields of the crash `Report`.
+
+**Wake**:
+The moment a stored timer makes its run claimable: a delayed run's first move from `delayed`
+to `queued`. Lateness is the wake time minus the due time, both on the database clock.
+_Avoid_: Fire (alone), trigger (that starts a run)
+_In code today_: `crash.TimerWake`, read by `Stack.TimerWakes`.
+
+**Stall**:
+An engine process that is alive but makes no progress, such as one paused with SIGSTOP, so its
+heartbeats stop and its claim lease can run out while its connections stay open. After it
+resumes, its late writes must change nothing.
+_Avoid_: Hang, freeze, crash (a crash is a dead process)
+_In code today_: `Process.Pause` and `Process.Resume`, used by the stalled worker and stalled
+engine process tests.
+
+**Bar**:
+A measured pass bound for a scenario, such as timer wake p99 under 2 s or takeover within the
+failover bound. A test asserts the bar; a miss is recorded as a finding and gated, not hidden.
+_Avoid_: SLO (that is a promise to a customer), threshold (that is a setting)
+_In code today_: `checkBar`, `failoverBound`, and `recoveryBound` in `internal/crash`, and the
+`*Bar` constants in `test/loadtest`.

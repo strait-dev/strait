@@ -33,7 +33,6 @@ var undocumented = []string{
 	"eventfilter",
 	"health",
 	"httputil",
-	"loadtest",
 	"logdrain",
 	"migrationlint",
 	"notification",
@@ -189,6 +188,27 @@ func TestCheckREADME(t *testing.T) {
 			assert.Equal(t, tt.want, CheckREADME(tt.pkg, tt.content))
 		})
 	}
+}
+
+func TestCheckREADMELongLines(t *testing.T) {
+	t.Parallel()
+
+	valid := validREADME("runs")
+
+	t.Run("a long line under the limit does not hide later headings", func(t *testing.T) {
+		t.Parallel()
+		content := strings.Replace(valid, "What it owns.", strings.Repeat("x", maxLineBytes/2), 1)
+		assert.Empty(t, CheckREADME("runs", content))
+	})
+
+	t.Run("a line over the limit fails instead of passing or hiding headings", func(t *testing.T) {
+		t.Parallel()
+		content := strings.Replace(valid, "What it owns.", strings.Repeat("x", maxLineBytes+1), 1)
+		got := CheckREADME("runs", content)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "cannot read the README")
+		assert.Contains(t, got[0], "token too long")
+	})
 }
 
 func missingAll() []string {

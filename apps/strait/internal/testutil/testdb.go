@@ -172,10 +172,10 @@ type sharedPostgres struct {
 }
 
 var (
-	sharedPostgresMu               sync.Mutex
-	sharedPostgresVal              *sharedPostgres
-	persistentTestcontainersOnce   sync.Once
-	persistentTestcontainersSetErr error
+	sharedPostgresMu              sync.Mutex
+	sharedPostgresVal             *sharedPostgres
+	persistentTestcontainersOnce  sync.Once
+	errPersistentContainersConfig error
 )
 
 func getSharedPostgres(ctx context.Context) (*sharedPostgres, error) {
@@ -227,12 +227,12 @@ func configurePersistentTestcontainers() error {
 			return
 		}
 		if v := os.Getenv("TESTCONTAINERS_RYUK_DISABLED"); v != "" && v != "true" {
-			persistentTestcontainersSetErr = fmt.Errorf("STRAIT_TEST_PERSIST_CONTAINERS=1 requires TESTCONTAINERS_RYUK_DISABLED to be unset or true, got %q", v)
+			errPersistentContainersConfig = fmt.Errorf("STRAIT_TEST_PERSIST_CONTAINERS=1 requires TESTCONTAINERS_RYUK_DISABLED to be unset or true, got %q", v)
 			return
 		}
 		_ = os.Setenv("TESTCONTAINERS_RYUK_DISABLED", "true")
 	})
-	return persistentTestcontainersSetErr
+	return errPersistentContainersConfig
 }
 
 func waitForPostgresReady(ctx context.Context, connStr string) error {
