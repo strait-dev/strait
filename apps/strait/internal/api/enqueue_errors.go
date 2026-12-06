@@ -9,6 +9,9 @@ import (
 )
 
 func enqueueAPIError(err error) error {
+	if usageErr := usageAPIError(err); usageErr != nil {
+		return usageErr
+	}
 	throttled, ok := queue.AsThrottled(err)
 	if !ok {
 		return nil
