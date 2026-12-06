@@ -480,9 +480,72 @@ func TestMigrationRoundtrip_000347_DropBillingTables(t *testing.T) {
 		}
 		assert.False(t, postUp.columns["project_quotas.plan_tier"], "post-up: project_quotas.plan_tier should not exist")
 		assert.True(t, postUp.tables["anomaly_settings"], "post-up: anomaly_settings should exist")
-		assert.True(t, postUp.tables["usage_records"], "post-up: usage_records is kept")
 		assert.True(t, postUp.tables["billing_cost_events"], "post-up: billing_cost_events is kept for cost budgets")
 	})
+}
+
+// TestMigrationRoundtrip_000348_DropUsageRecords pins the usage_records retirement:
+// the table is gone after up and comes back after down.
+func TestMigrationRoundtrip_000348_DropUsageRecords(t *testing.T) {
+	runRoundtrip(t, 348, func(t *testing.T, postUp schemaState) {
+		t.Helper()
+		assert.False(t, postUp.tables["usage_records"], "post-up: usage_records should not exist")
+		assert.True(t, postUp.tables["usage_daily"], "post-up: usage_daily is the usage table")
+		assert.True(t, postUp.tables["billing_cost_events"], "post-up: billing_cost_events is kept for cost budgets")
+	})
+}
+
+// TestMigrationData_000348_UsageRecordsMoveToUsageDaily pins where each usage_records
+// column lands, that amounts add to rows usage_daily already has, and that down rebuilds
+// usage_records from usage_daily with the organization read from the project.
+func TestMigrationData_000348_UsageRecordsMoveToUsageDaily(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+
+	tdb, err := testutil.SetupSharedTestDB(ctx, migrationsRelPath, "migrationlint-roundtrip")
+	require.NoError(t, err)
+	defer tdb.Cleanup(ctx)
+	resetPublicSchema(t, ctx, tdb)
+	migrateToVersion(t, tdb.ConnStr, 347)
+
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		_, execErr := tdb.Pool.Exec(ctx, sql, args...)
+		require.NoError(t, execErr)
+	}
+	exec(`INSERT INTO projects (id, org_id, name) VALUES ('p1', 'org1', 'one')`)
+	exec(`INSERT INTO usage_records (org_id, project_id, period_date, runs_count, compute_cost_microusd, usage_tokens_total, usage_cost_microusd)
+		VALUES ('org1', 'p1', '2026-03-01', 7, 140, 999, 5),
+		       ('org1', 'p1', '2026-03-02', 0, 0, 0, 0)`)
+	exec(`INSERT INTO usage_daily (project_id, day, meter, amount) VALUES ('p1', '2026-03-01', 'runs', 3)`)
+
+	migrateToVersion(t, tdb.ConnStr, 348)
+
+	amount := func(day, meter string) int64 {
+		t.Helper()
+		var n int64
+		queryErr := tdb.Pool.QueryRow(ctx,
+			`SELECT COALESCE(SUM(amount), 0) FROM usage_daily WHERE project_id = 'p1' AND day = $1 AND meter = $2`,
+			day, meter).Scan(&n)
+		require.NoError(t, queryErr)
+		return n
+	}
+	assert.Equal(t, int64(10), amount("2026-03-01", "runs"), "runs add to the existing usage_daily row")
+	assert.Equal(t, int64(140), amount("2026-03-01", "compute_cost"))
+	assert.Equal(t, int64(5), amount("2026-03-01", "token_cost"))
+	assert.Equal(t, int64(0), amount("2026-03-02", "runs"), "an all-zero day writes nothing")
+
+	migrateToVersion(t, tdb.ConnStr, 347)
+
+	var orgID string
+	var runs, compute, token int64
+	require.NoError(t, tdb.Pool.QueryRow(ctx, `
+		SELECT org_id, runs_count, compute_cost_microusd, usage_cost_microusd
+		FROM usage_records WHERE project_id = 'p1' AND period_date = '2026-03-01'`).Scan(&orgID, &runs, &compute, &token))
+	assert.Equal(t, "org1", orgID)
+	assert.Equal(t, int64(10), runs)
+	assert.Equal(t, int64(140), compute)
+	assert.Equal(t, int64(5), token)
 }
 
 // TestMigrationRoundtrip_All runs the orchestration migrations as a group on a

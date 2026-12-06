@@ -547,7 +547,7 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		job_runs, job_secrets, job_dependencies, jobs, job_groups,
 		environments, endpoint_circuit_state, project_quotas,
 		run_checkpoints, run_outputs,
-		projects, usage_records,
+		projects, usage_daily,
 		queue_entries, queue_batch_ticks, queue_batches, queue_batch_seal_state,
 		job_active_counts, dlq_counts, job_run_heartbeats, job_run_queue,
 		job_run_active_claims, job_run_lifecycle_events, job_run_ready_events,

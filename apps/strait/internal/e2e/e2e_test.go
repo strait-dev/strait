@@ -22,6 +22,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/usage"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -71,6 +72,7 @@ func resetE2EHarness(ctx context.Context) error {
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "e2e-" + uuid.Must(uuid.NewV7()).String(),
 		ReceiveWindow: 100,
+		RunAdmission:  e2eRunAdmission(),
 	})
 	go testQueue.RunTicker(queueCtx)
 
@@ -119,9 +121,20 @@ func newIsolatedQueue(t testing.TB) *queue.PgQueQueue {
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "e2e-" + uuid.Must(uuid.NewV7()).String(),
 		ReceiveWindow: 100,
+		RunAdmission:  e2eRunAdmission(),
 	})
 	go q.RunTicker(ctx)
 	return q
+}
+
+// e2eRunAdmission meters runs into usage_daily the way the server does, with no limits, so
+// the e2e runs prove the meter counts each run once.
+func e2eRunAdmission() queue.RunAdmission {
+	svc, err := usage.New(usage.Options{Store: usage.PGStore{}, DB: testEnv.DB.Pool})
+	if err != nil {
+		panic(fmt.Sprintf("e2e usage service: %v", err))
+	}
+	return queue.UsageRunAdmission(svc)
 }
 
 func primeHTTPQueue(t testing.TB, q *queue.PgQueQueue) {

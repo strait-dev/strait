@@ -34,7 +34,7 @@ type durableCostStore interface {
 	RecordCostEvent(ctx context.Context, rec *CostRecord, idempotencyKey, executionMode string) (bool, error)
 }
 
-// RunCostRecorder writes the flat per-run cost to the usage_records table.
+// RunCostRecorder writes the flat per-run cost to usage_daily as compute_cost.
 // Project budgets and the usage reads sum these rows.
 //
 // All execution modes (HTTP and Worker) record the flat rate of
