@@ -1,6 +1,9 @@
 package grpc
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 // streamHandlerGate serializes one stream's inbound message handlers against
 // the stream's disconnect cleanup. A worker that sends its result and closes
@@ -8,9 +11,18 @@ import "sync"
 // handler is still writing; cleanup would requeue the run that the result
 // completes. closeAndWait blocks until a running handler returns and makes
 // every later message a no-op, so cleanup always sees the committed result.
+//
+// The gate also tracks the receive loop. The stream can end through the send
+// loop or a listener before the receive loop has read a result that arrived
+// ahead of the close; awaitRecvDone lets cleanup wait, for a bounded time, for
+// the receive loop to read everything the transport still holds.
 type streamHandlerGate struct {
 	mu     sync.Mutex
 	closed bool
+
+	doneInit sync.Once
+	doneEnd  sync.Once
+	done     chan struct{}
 }
 
 // run calls fn unless the gate is closed. It reports whether fn ran.
@@ -37,4 +49,35 @@ func (g *streamHandlerGate) closeAndWait() {
 	g.mu.Lock()
 	g.closed = true
 	g.mu.Unlock()
+}
+
+func (g *streamHandlerGate) doneChan() chan struct{} {
+	g.doneInit.Do(func() { g.done = make(chan struct{}) })
+	return g.done
+}
+
+// markRecvDone records that the receive loop has returned. It is safe to call
+// more than once.
+func (g *streamHandlerGate) markRecvDone() {
+	if g == nil {
+		return
+	}
+	done := g.doneChan()
+	g.doneEnd.Do(func() { close(done) })
+}
+
+// awaitRecvDone waits up to timeout for the receive loop to return and reports
+// whether it did. A nil gate has no receive loop to wait for.
+func (g *streamHandlerGate) awaitRecvDone(timeout time.Duration) bool {
+	if g == nil {
+		return true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-g.doneChan():
+		return true
+	case <-timer.C:
+		return false
+	}
 }

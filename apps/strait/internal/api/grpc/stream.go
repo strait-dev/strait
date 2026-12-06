@@ -355,7 +355,35 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		cfg.projectID,
 		cfg.registered.workerConnectionReservationID,
 	)
-	return <-streamErr
+	firstErr := <-streamErr
+	if workerStreamEndedByTransport(cfg.ctx, firstErr) {
+		// The send loop or a listener can report the end of the stream before
+		// the receive loop has read a result that arrived ahead of the close.
+		// Let the receive loop read what the transport still holds so cleanup
+		// does not requeue a run whose result is already on the wire.
+		if !cfg.handlerGate.awaitRecvDone(workerRecvDrainTimeout) {
+			slog.Warn("grpc worker stream: receive loop still reading after drain timeout",
+				"worker_id", reg.WorkerId,
+				"project_id", cfg.projectID,
+			)
+		}
+	}
+	return firstErr
+}
+
+// workerStreamEndedByTransport reports whether the stream ended because the
+// worker or the connection went away, as opposed to the server closing it on
+// purpose. Server-initiated ends leave the receive loop blocked on a live
+// stream until the handler returns, so waiting for it would only delay cleanup.
+func workerStreamEndedByTransport(ctx context.Context, err error) bool {
+	switch {
+	case errors.Is(err, errForceDisconnected),
+		errors.Is(err, errAPIKeyRevoked),
+		errors.Is(err, errAPIKeyExpired),
+		errors.Is(err, errWorkerConnectionRenewalFailed):
+		return false
+	}
+	return err != nil || ctx.Err() != nil
 }
 
 func (s *workerService) subscribeWorkerDisconnect(ctx context.Context, projectID, workerID string) *pubsub.Subscription {
@@ -523,6 +551,7 @@ func (s *workerService) startWorkerRecvLoop(
 	workerConnectionReservationID string,
 ) {
 	wg.Go(func() {
+		defer gate.markRecvDone()
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
@@ -856,6 +885,12 @@ func (s *workerService) cleanupRegistration(projectID, workerID string, token ui
 		s.finalizeDisconnect(projectID, workerID)
 	}
 }
+
+// workerRecvDrainTimeout bounds how long cleanup waits for the receive loop to
+// read the messages a closed stream still holds. A closed transport returns
+// them and then an error within milliseconds; the bound only guards against a
+// receive loop that does not return.
+const workerRecvDrainTimeout = 2 * time.Second
 
 // taskResultWriteTimeout bounds the database work for one received task result.
 const taskResultWriteTimeout = 10 * time.Second
