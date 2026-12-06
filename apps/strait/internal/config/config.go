@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +15,8 @@ import (
 )
 
 type Config struct {
-	DatabaseURL               string        `env:"DATABASE_URL"`
-	RedisURL                  string        `env:"REDIS_URL"`
+	DatabaseURL               string        `env:"DATABASE_URL" secret:"true"`
+	RedisURL                  string        `env:"REDIS_URL" secret:"true"`
 	RedisSentinelMaster       string        `env:"REDIS_SENTINEL_MASTER"`
 	RedisSentinelAddrs        []string      `env:"REDIS_SENTINEL_ADDRS"`
 	RedisPoolSize             int           `env:"REDIS_POOL_SIZE" default:"30"`
@@ -28,15 +27,15 @@ type Config struct {
 	Mode                      string        `env:"MODE" default:"all"`
 	Port                      int           `env:"PORT" default:"8080"`
 	WorkerConcurrency         int           `env:"WORKER_CONCURRENCY" default:"25"`
-	InternalSecret            string        `env:"INTERNAL_SECRET"`
-	JWTSigningKey             string        `env:"JWT_SIGNING_KEY"`
-	SecretEncryptionKey       string        `env:"SECRET_ENCRYPTION_KEY"`
-	EncryptionKey             string        `env:"ENCRYPTION_KEY"`
-	EncryptionKeyOld          []string      `env:"ENCRYPTION_KEY_OLD"`
+	InternalSecret            string        `env:"INTERNAL_SECRET" secret:"true"`
+	JWTSigningKey             string        `env:"JWT_SIGNING_KEY" secret:"true"`
+	SecretEncryptionKey       string        `env:"SECRET_ENCRYPTION_KEY" secret:"true"`
+	EncryptionKey             string        `env:"ENCRYPTION_KEY" secret:"true"`
+	EncryptionKeyOld          []string      `env:"ENCRYPTION_KEY_OLD" secret:"true"`
 	OIDCEnabled               bool          `env:"OIDC_ENABLED" default:"false"`
 	OIDCIssuer                string        `env:"OIDC_ISSUER"`
 	OIDCAudience              string        `env:"OIDC_AUDIENCE"`
-	OIDCPublicKeyPEM          string        `env:"OIDC_PUBLIC_KEY_PEM"`
+	OIDCPublicKeyPEM          string        `env:"OIDC_PUBLIC_KEY_PEM" secret:"false"`
 	LogLevel                  string        `env:"LOG_LEVEL" default:"info"`
 	LogFormat                 string        `env:"LOG_FORMAT" default:"json"`
 	DeploymentEnvironment     string        `env:"STRAIT_ENV" default:"production"`
@@ -52,8 +51,8 @@ type Config struct {
 	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
 	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
 	AuditAsyncBufferSize      int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
-	AuditSIEMEndpoint         string        `env:"AUDIT_SIEM_ENDPOINT"`
-	AuditSIEMAuthToken        string        `env:"AUDIT_SIEM_AUTH_TOKEN"`
+	AuditSIEMEndpoint         string        `env:"AUDIT_SIEM_ENDPOINT" secret:"true"`
+	AuditSIEMAuthToken        string        `env:"AUDIT_SIEM_AUTH_TOKEN" secret:"true"`
 	AuditSIEMBatchSize        int           `env:"AUDIT_SIEM_BATCH_SIZE" default:"100"`
 	AuditSIEMFlushInterval    time.Duration `env:"AUDIT_SIEM_FLUSH_INTERVAL" default:"10s"`
 	AuditDLQReclaimBatch      int           `env:"AUDIT_DLQ_RECLAIM_BATCH" default:"200"`
@@ -107,8 +106,8 @@ type Config struct {
 	RateLimitRequests int           `env:"RATE_LIMIT_REQUESTS" default:"100"`
 	RateLimitWindow   time.Duration `env:"RATE_LIMIT_WINDOW" default:"1m"`
 
-	DefaultAPIKeyRateLimit      int `env:"DEFAULT_API_KEY_RATE_LIMIT" default:"0"`
-	DefaultAPIKeyRateWindowSecs int `env:"DEFAULT_API_KEY_RATE_WINDOW_SECS" default:"60"`
+	DefaultAPIKeyRateLimit      int `env:"DEFAULT_API_KEY_RATE_LIMIT" default:"0" secret:"false"`
+	DefaultAPIKeyRateWindowSecs int `env:"DEFAULT_API_KEY_RATE_WINDOW_SECS" default:"60" secret:"false"`
 
 	TriggerRateLimitRequests int           `env:"TRIGGER_RATE_LIMIT_REQUESTS" default:"10"`
 	TriggerRateLimitWindow   time.Duration `env:"TRIGGER_RATE_LIMIT_WINDOW" default:"1m"`
@@ -121,8 +120,8 @@ type Config struct {
 	SequinBaseURL       string `env:"SEQUIN_BASE_URL"`
 	SequinConsumerName  string `env:"SEQUIN_CONSUMER_NAME"`
 	SequinDatabaseName  string `env:"SEQUIN_DATABASE_NAME" default:"strait-db"`
-	SequinAPIToken      string `env:"SEQUIN_API_TOKEN"`
-	SequinWebhookSecret string `env:"SEQUIN_WEBHOOK_SECRET"`
+	SequinAPIToken      string `env:"SEQUIN_API_TOKEN" secret:"true"`
+	SequinWebhookSecret string `env:"SEQUIN_WEBHOOK_SECRET" secret:"true"`
 	SequinBatchSize     int    `env:"SEQUIN_BATCH_SIZE" default:"200"`
 	SequinWaitTimeMs    int    `env:"SEQUIN_WAIT_TIME_MS" default:"5000"`
 
@@ -171,7 +170,7 @@ type Config struct {
 
 	// BackpressureDefaultMaxTokens controls the initial burst capacity for
 	// projects without an explicit project_rate_limits row.
-	BackpressureDefaultMaxTokens int `env:"BACKPRESSURE_DEFAULT_MAX_TOKENS" default:"1000"`
+	BackpressureDefaultMaxTokens int `env:"BACKPRESSURE_DEFAULT_MAX_TOKENS" default:"1000" secret:"false"`
 
 	// BackpressureDefaultRefillPerSec controls the steady-state accepted enqueue
 	// rate per project for projects without an explicit project_rate_limits row.
@@ -267,7 +266,7 @@ type Config struct {
 	JobCacheTTL                time.Duration `env:"JOB_CACHE_TTL" default:"5m"`
 	VersionCacheTTL            time.Duration `env:"VERSION_CACHE_TTL" default:"30m"`
 	RunVersionCacheTTL         time.Duration `env:"RUN_VERSION_CACHE_TTL" default:"10m"`
-	APIKeyCacheTTL             time.Duration `env:"API_KEY_CACHE_TTL" default:"60s"`
+	APIKeyCacheTTL             time.Duration `env:"API_KEY_CACHE_TTL" default:"60s" secret:"false"`
 	JobHealthCacheTTL          time.Duration `env:"JOB_HEALTH_CACHE_TTL" default:"5m"`
 	EndpointGuardCacheTTL      time.Duration `env:"ENDPOINT_GUARD_CACHE_TTL" default:"1s"`
 
@@ -296,7 +295,7 @@ type Config struct {
 
 	// ClickHouse (optional analytics)
 	ClickHouseEnabled       bool          `env:"CLICKHOUSE_ENABLED" default:"false"`
-	ClickHouseURL           string        `env:"CLICKHOUSE_URL"`
+	ClickHouseURL           string        `env:"CLICKHOUSE_URL" secret:"true"`
 	ClickHouseDatabase      string        `env:"CLICKHOUSE_DATABASE" default:"strait"`
 	ClickHouseBatchSize     int           `env:"CLICKHOUSE_BATCH_SIZE" default:"1000"`
 	ClickHouseFlushInterval time.Duration `env:"CLICKHOUSE_FLUSH_INTERVAL" default:"5s"`
@@ -307,11 +306,11 @@ type Config struct {
 	OTLPMetricEnabled  bool   `env:"OTLP_METRIC_ENABLED" default:"false"`
 
 	// Email notification channel sender
-	ResendAPIKey    string `env:"RESEND_API_KEY"`
+	ResendAPIKey    string `env:"RESEND_API_KEY" secret:"true"`
 	ResendFromEmail string `env:"RESEND_FROM_EMAIL" default:"noreply@strait.dev"`
 
 	// Sentry error tracking
-	SentryDSN                     string  `env:"SENTRY_DSN"`
+	SentryDSN                     string  `env:"SENTRY_DSN" secret:"true"`
 	SentryEnvironment             string  `env:"SENTRY_ENVIRONMENT" default:"development"`
 	SentryTracesSampleRate        float64 `env:"SENTRY_TRACES_SAMPLE_RATE" default:"0.1"`
 	SentryRelease                 string  `env:"SENTRY_RELEASE"`
@@ -325,7 +324,7 @@ type Config struct {
 
 	// Pyroscope continuous profiling
 	PyroscopeEndpoint  string `env:"PYROSCOPE_ENDPOINT"`
-	PyroscopeAuthToken string `env:"PYROSCOPE_AUTH_TOKEN"`
+	PyroscopeAuthToken string `env:"PYROSCOPE_AUTH_TOKEN" secret:"true"`
 
 	// Debug tools
 	ProfilingEnabled            bool     `env:"STRAIT_PROFILING_ENABLED" default:"false"`
@@ -335,9 +334,13 @@ type Config struct {
 	ProfilingManagementPort     int      `env:"STRAIT_PROFILING_MANAGEMENT_PORT" default:"18080"`
 	ProfilingMutexFraction      int      `env:"STRAIT_PROFILING_MUTEX_FRACTION" default:"100"`
 	ProfilingBlockRate          int      `env:"STRAIT_PROFILING_BLOCK_RATE" default:"100000"`
-	ProfilingSecret             string   `env:"STRAIT_PROFILING_SECRET"`
+	ProfilingSecret             string   `env:"STRAIT_PROFILING_SECRET" secret:"true"`
 	ProfilingAllowedCIDRs       []string `env:"STRAIT_PROFILING_ALLOWED_CIDRS"`
 	DebugStatsviz               bool     `env:"DEBUG_STATSVIZ" default:"false"`
+
+	// ConfigStrict turns an unknown STRAIT_ environment variable from a startup
+	// warning into a startup error.
+	ConfigStrict bool `env:"STRAIT_CONFIG_STRICT" default:"false"`
 
 	// gRPC server settings.
 	GRPCEnabled              bool          `env:"GRPC_ENABLED" default:"true"`
@@ -345,7 +348,7 @@ type Config struct {
 	GRPCPort                 int           `env:"GRPC_PORT" default:"50051"`
 	GRPCAllowPlaintext       bool          `env:"GRPC_ALLOW_PLAINTEXT" default:"false"`
 	GRPCTLSCertPath          string        `env:"GRPC_TLS_CERT_PATH"`
-	GRPCTLSKeyPath           string        `env:"GRPC_TLS_KEY_PATH"`
+	GRPCTLSKeyPath           string        `env:"GRPC_TLS_KEY_PATH" secret:"false"`
 	GRPCKeepaliveTime        time.Duration `env:"GRPC_KEEPALIVE_TIME" default:"30s"`
 	GRPCKeepaliveTimeout     time.Duration `env:"GRPC_KEEPALIVE_TIMEOUT" default:"10s"`
 	GRPCPubsubStartupTimeout time.Duration `env:"GRPC_PUBSUB_STARTUP_TIMEOUT" default:"30s"`
@@ -367,6 +370,10 @@ func Load() (*Config, error) {
 	})
 	if err := loader.Load(); err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
+	}
+
+	if err := checkLegacyEnvNames(slog.Default(), os.LookupEnv); err != nil {
+		return nil, err
 	}
 
 	// Post-load: parse ENCRYPTION_KEY_OLD with whitespace trimming.
@@ -394,6 +401,9 @@ func Load() (*Config, error) {
 	}
 
 	warnRemovedEnvVars(slog.Default(), os.LookupEnv)
+	if err := checkUnknownStraitEnv(slog.Default(), os.Environ(), cfg.ConfigStrict); err != nil {
+		return nil, err
+	}
 
 	if err := validateLoaded(&cfg); err != nil {
 		return nil, err
@@ -421,13 +431,17 @@ func Load() (*Config, error) {
 func validateLoaded(cfg *Config) error {
 	validators := []func(*Config) error{
 		validateRequiredConfig,
+		validatePortConfig,
 		validateProfilingConfig,
+		validateProfilingSecretRequired,
 		validateAuthConfig,
 		validateRedisConfig,
 		validateMigrationConfig,
+		validateDatabaseURLShape,
 		validateDatabaseConfig,
 		validateSequinConfig,
 		validateClickHouseConfig,
+		validateClickHouseURLShape,
 		validateEncryptionConfig,
 		validateCORSConfig,
 		validateAuditConfig,
@@ -710,49 +724,6 @@ func validateProfilingConfig(cfg *Config) error {
 		return &domain.ConfigError{Field: "STRAIT_PROFILING_BLOCK_RATE", Message: "must be >= 0"}
 	}
 	return nil
-}
-
-// Redacted returns a map of config field names to values with secrets masked.
-// Includes all operationally useful fields while hiding credentials and keys.
-func (c *Config) Redacted() map[string]any {
-	return map[string]any{
-		"Mode":                   c.Mode,
-		"Port":                   c.Port,
-		"WorkerConcurrency":      c.WorkerConcurrency,
-		"PollerInterval":         c.PollerInterval.String(),
-		"DBMaxConns":             c.DBMaxConns,
-		"SentryEnvironment":      c.SentryEnvironment,
-		"SentryTracesSampleRate": c.SentryTracesSampleRate,
-		"SentryRelease":          c.SentryRelease,
-		"DefaultAPIKeyRateLimit": c.DefaultAPIKeyRateLimit,
-		"DatabaseURL":            "[REDACTED]",
-		"RedisURL":               "[REDACTED]",
-		"InternalSecret":         "[REDACTED]",
-		"ProfilingSecret":        "[REDACTED]",
-		"JWTSigningKey":          "[REDACTED]",
-		"EncryptionKey":          "[REDACTED]",
-		"ResendAPIKey":           "[REDACTED]",
-		"SentryDSN":              "[REDACTED]",
-	}
-}
-
-// String returns a redacted string representation of the config for logging.
-// Keys are sorted for deterministic output.
-func (c *Config) String() string {
-	r := c.Redacted()
-	keys := make([]string, 0, len(r))
-	for k := range r {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	var sb strings.Builder
-	for _, k := range keys {
-		if sb.Len() > 0 {
-			sb.WriteString(" ")
-		}
-		fmt.Fprintf(&sb, "%s=%v", k, r[k])
-	}
-	return sb.String()
 }
 
 func parseCSVEnv(key string) []string {

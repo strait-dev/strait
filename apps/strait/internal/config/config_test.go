@@ -752,14 +752,15 @@ func TestLoad_CDCSequinFallback(t *testing.T) {
 		)
 	})
 
-	t.Run("explicit CDC overrides Sequin", func(t *testing.T) {
+	t.Run("CFG-037 a CDC value and a different Sequin value is an error", func(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("CDC_BATCH_SIZE", "25")
 		t.Setenv("SEQUIN_BATCH_SIZE", "50")
 
-		cfg, err := Load()
-		require.NoError(t, err)
-		require.Equal(t, 25, cfg.CDCBatchSize)
+		_, err := Load()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "CDC_BATCH_SIZE")
+		assert.Contains(t, err.Error(), "SEQUIN_BATCH_SIZE")
 	})
 }
 
@@ -775,16 +776,24 @@ func TestLoad_EventTriggerRetentionDaysLegacy(t *testing.T) {
 		require.Equal(t, want, cfg.EventTriggerRetention)
 	})
 
-	t.Run("explicit duration takes precedence over days", func(t *testing.T) {
+	t.Run("CFG-037 a duration and a different day count is an error", func(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("EVENT_TRIGGER_RETENTION", "168h")
 		t.Setenv("EVENT_TRIGGER_RETENTION_DAYS", "14")
 
+		_, err := Load()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "EVENT_TRIGGER_RETENTION")
+	})
+
+	t.Run("CFG-037 a duration and the same period in days is accepted, the duration wins", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("EVENT_TRIGGER_RETENTION", "336h")
+		t.Setenv("EVENT_TRIGGER_RETENTION_DAYS", "14")
+
 		cfg, err := Load()
 		require.NoError(t, err)
-
-		want := 168 * time.Hour
-		require.Equal(t, want, cfg.EventTriggerRetention)
+		require.Equal(t, 336*time.Hour, cfg.EventTriggerRetention)
 	})
 }
 
