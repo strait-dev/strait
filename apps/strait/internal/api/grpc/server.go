@@ -27,6 +27,14 @@ import (
 	"google.golang.org/grpc/keepalive"
 )
 
+// Message size caps on the worker stream. The receive cap keeps a hostile worker
+// from sending a huge message; a message over it closes the stream with
+// ResourceExhausted.
+const (
+	maxWorkerRecvMsgBytes = 1 * 1024 * 1024 // 1 MiB
+	maxWorkerSendMsgBytes = 4 * 1024 * 1024 // 4 MiB
+)
+
 // Server wraps the gRPC server and all its dependencies.
 type Server struct {
 	cfg             *config.Config
@@ -177,15 +185,11 @@ func (s *Server) buildServer() (*grpc.Server, error) {
 		PermitWithoutStream: true,
 	}
 
-	// Cap inbound message size so a malicious worker cannot send 4 GB protos.
-	const maxRecvBytes = 1 * 1024 * 1024 // 1 MiB
-	const maxSendBytes = 4 * 1024 * 1024 // 4 MiB
-
 	opts := []grpc.ServerOption{
 		grpc.KeepaliveParams(kpParams),
 		grpc.KeepaliveEnforcementPolicy(kpPolicy),
-		grpc.MaxRecvMsgSize(maxRecvBytes),
-		grpc.MaxSendMsgSize(maxSendBytes),
+		grpc.MaxRecvMsgSize(maxWorkerRecvMsgBytes),
+		grpc.MaxSendMsgSize(maxWorkerSendMsgBytes),
 		grpc.ChainUnaryInterceptor(unaryInterceptorChainWithMetadata(s.sentryMetadata())...),
 		grpc.ChainStreamInterceptor(streamInterceptorChainWithMetadata(s.sentryMetadata())...),
 	}

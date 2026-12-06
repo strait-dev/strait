@@ -193,8 +193,7 @@ func TestAdversarial_SendChannelDeadlock(t *testing.T) {
 	require.NoError(t, r.
 		Register(w))
 
-	// sendCancel waits a bounded time on a full channel and then reports that
-	// the cancel was not queued; it must never block forever.
+	// sendCancel waits a bounded time on a full channel, reports it did not queue, and never blocks forever.
 	d := &WorkerDispatcher{registry: r, cancelEnqueueTimeout: 20 * time.Millisecond}
 	done := make(chan struct{})
 	concWG.Go(func() {

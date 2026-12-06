@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
@@ -56,6 +57,9 @@ type ConnectedWorker struct {
 	abortCh   chan struct{}
 	abortOnce *sync.Once
 	abortErr  error
+	// lastMessageAt is the unix-nanosecond time of the last message the worker
+	// sent on this stream. A pointer so Snapshot can copy the struct.
+	lastMessageAt *atomic.Int64
 	// regToken is the per-registration token assigned by the registry. It is
 	// passed back to Deregister so a stale stream goroutine's deferred cleanup
 	// cannot evict a live replacement that registered under the same WorkerID
@@ -153,6 +157,10 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	if w.abortCh == nil {
 		w.abortCh = make(chan struct{})
 	}
+	if w.lastMessageAt == nil {
+		w.lastMessageAt = &atomic.Int64{}
+	}
+	w.lastMessageAt.Store(time.Now().UnixNano())
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := workerRegistryKey(w.ProjectID, w.WorkerID)
@@ -293,6 +301,42 @@ func (r *ConnectionRegistry) AbortStream(projectID, workerID string, err error) 
 	r.mu.Unlock()
 	w.abortOnce.Do(func() { close(w.abortCh) })
 	return true
+}
+
+// AbortSilentStreams ends every stream whose worker has sent nothing since
+// cutoff, and returns how many it ended. The stream's cleanup then marks the
+// worker offline and requeues its open calls, which are lost attempts that
+// retry with the same key.
+func (r *ConnectionRegistry) AbortSilentStreams(cutoff time.Time) int {
+	r.mu.RLock()
+	silent := make([]*ConnectedWorker, 0)
+	for _, w := range r.workers {
+		if w.lastMessageAt == nil || w.lastMessageAt.Load() >= cutoff.UnixNano() {
+			continue
+		}
+		select {
+		case <-w.abortCh:
+			// Already told to close; its cleanup has not run yet.
+		default:
+			silent = append(silent, w)
+		}
+	}
+	r.mu.RUnlock()
+
+	aborted := 0
+	for _, w := range silent {
+		if r.AbortStream(w.ProjectID, w.WorkerID, errWorkerHeartbeatTimeout) {
+			aborted++
+		}
+	}
+	return aborted
+}
+
+// touchMessage records that the worker just sent a message.
+func (w *ConnectedWorker) touchMessage() {
+	if w.lastMessageAt != nil {
+		w.lastMessageAt.Store(time.Now().UnixNano())
+	}
 }
 
 // abortReason is the error AbortStream recorded. Call it only after abortCh is
