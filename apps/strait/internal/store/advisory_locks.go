@@ -99,5 +99,5 @@ func AcquireAdvisoryLock(ctx context.Context, q *Queries, namespace, key string)
 		case <-t.C:
 		}
 	}
-	return fmt.Errorf("acquire advisory lock %s%s: timed out after %d attempts", namespace, key, maxAttempts)
+	return fmt.Errorf("acquire advisory lock %s%s: %w: timed out after %d attempts", namespace, key, ErrLockTimeout, maxAttempts)
 }

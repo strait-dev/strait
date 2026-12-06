@@ -91,7 +91,7 @@ func (c *ctxAwareDBTX) Begin(ctx context.Context) (pgx.Tx, error) {
 	}
 	beginner, ok := c.pool.(TxBeginner)
 	if !ok {
-		return nil, fmt.Errorf("underlying db does not support transactions")
+		return nil, noTxSupportError("begin")
 	}
 	return beginner.Begin(ctx)
 }
@@ -105,7 +105,7 @@ func (c *ctxAwareDBTX) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx,
 	}
 	beginner, ok := c.pool.(TxBeginnerOptions)
 	if !ok {
-		return nil, fmt.Errorf("underlying db does not support transaction options")
+		return nil, noTxSupportError("begin with options")
 	}
 	return beginner.BeginTx(ctx, opts)
 }

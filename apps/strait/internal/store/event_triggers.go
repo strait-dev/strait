@@ -764,7 +764,7 @@ func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, triggerID strin
 		// requeuing the run must happen atomically. Return an error instead
 		// of executing two separate operations that could leave the system
 		// in an inconsistent state if the second one fails.
-		return fmt.Errorf("receive event and requeue run requires transaction support")
+		return fmt.Errorf("receive event and requeue run requires transaction support: %w", ErrTransactionUnsupported)
 	}
 
 	return q.withTx(ctx, func(txQ *Queries) error {
