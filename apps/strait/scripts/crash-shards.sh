@@ -16,6 +16,12 @@
 # patterns in shards.json avoid constructs RE2 and ERE read differently.
 set -euo pipefail
 
+# The shards file path is given relative to the caller's directory; resolve it
+# before changing into apps/strait.
+if [[ "${1:-}" == "check" && -n "${2:-}" && "${2}" != /* ]]; then
+  set -- "$1" "$PWD/$2"
+fi
+
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # list_tests prints the tests matching run and not skip, or nothing.
