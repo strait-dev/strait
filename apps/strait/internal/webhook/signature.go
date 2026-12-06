@@ -75,6 +75,15 @@ func hmacHexString(mac hash.Hash) string {
 // Signed payload: <timestamp>.<body>
 // Rejects signatures older than 5 minutes.
 func validateStripeV1(secret string, body []byte, headerValue string) error {
+	return validateStripeV1At(time.Now(), secret, body, headerValue)
+}
+
+// stripeV1ToleranceSecs is how far the signed timestamp may sit from the
+// verifier's clock, in either direction, before the signature is rejected.
+const stripeV1ToleranceSecs = 300
+
+// validateStripeV1At is validateStripeV1 against an explicit verifier clock.
+func validateStripeV1At(now time.Time, secret string, body []byte, headerValue string) error {
 	var ts string
 	var firstSignature string
 	var extraSignatures []string
@@ -105,8 +114,8 @@ func validateStripeV1(secret string, body []byte, headerValue string) error {
 	if err != nil {
 		return fmt.Errorf("invalid stripe-v1 timestamp: %w", err)
 	}
-	age := math.Abs(float64(time.Now().Unix() - tsInt))
-	if age > 300 {
+	age := math.Abs(float64(now.Unix() - tsInt))
+	if age > stripeV1ToleranceSecs {
 		return fmt.Errorf("stripe-v1 timestamp too old: %ds", int(age))
 	}
 

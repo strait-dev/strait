@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"strait/internal/domain"
 	"strait/internal/eventfilter"
 	"strait/internal/store"
+	"strait/internal/usage"
 	"strait/internal/webhook"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -403,10 +405,24 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 	}
 
 	dispatched := 0
+	failed := 0
 	for _, sub := range subs {
-		if s.dispatchEventSubscription(ctx, source, req, sub) {
+		switch s.dispatchEventSubscription(ctx, source, req, sub) {
+		case eventDispatchStarted:
 			dispatched++
+		case eventDispatchFailed:
+			failed++
+		case eventDispatchSkipped:
 		}
+	}
+	if failed > 0 {
+		// An event is accepted only when every matching subscription was written.
+		// Release the replay claim and answer with a retryable status so the sender
+		// redelivers instead of the event being lost.
+		s.releaseEventSourceSignatureReplay(ctx, source.ProjectID, replayKey)
+		slog.Error("event dispatch: subscriptions failed, event not accepted",
+			"source_id", source.ID, "project_id", source.ProjectID, "failed", failed, "dispatched", dispatched)
+		return nil, huma.Error503ServiceUnavailable("failed to dispatch event to every matching subscription; retry")
 	}
 
 	s.emitAuditEventAsync(ctx, domain.AuditActionEventSourceDispatched, "event_source", source.ID, map[string]any{
@@ -424,7 +440,13 @@ func (s *Server) loadDispatchEventSource(ctx context.Context, req DispatchEventR
 	}
 	source, err := s.store.GetEventSourceByName(ctx, req.ProjectID, req.Source)
 	if err != nil {
-		return nil, huma.Error404NotFound("event source not found")
+		if errors.Is(err, store.ErrEventSourceNotFound) {
+			return nil, huma.Error404NotFound("event source not found")
+		}
+		// A store failure is not a missing source: answer with a retryable status
+		// so the sender keeps the event and tries again.
+		slog.Error("event dispatch: event source lookup failed", "project_id", req.ProjectID, "error", err)
+		return nil, huma.Error503ServiceUnavailable("event source lookup unavailable")
 	}
 	if !source.Enabled {
 		return nil, huma.Error400BadRequest("event source is disabled")
@@ -548,22 +570,34 @@ func eventSourceSignatureReplayKey(sourceID, algorithm, sigHeader string) string
 	return string(out[:])
 }
 
+// eventDispatchOutcome is the result of dispatching one event to one
+// subscription. A skipped subscription was dropped by design (disabled, filter
+// mismatch, paused or disabled target, admission limit). A failed one hit an
+// infrastructure error the sender can recover from by redelivering.
+type eventDispatchOutcome int
+
+const (
+	eventDispatchSkipped eventDispatchOutcome = iota
+	eventDispatchStarted
+	eventDispatchFailed
+)
+
 func (s *Server) dispatchEventSubscription(
 	ctx context.Context,
 	source *domain.EventSource,
 	req DispatchEventRequest,
 	sub domain.EventSubscription,
-) bool {
+) eventDispatchOutcome {
 	if !sub.Enabled {
-		return false
+		return eventDispatchSkipped
 	}
 	match, err := eventfilter.Eval(sub.FilterExpr, req.Payload)
 	if err != nil {
 		slog.Error("filter eval failed", "subscription_id", sub.ID, "source_id", source.ID, "project_id", source.ProjectID, "error", err)
-		return false
+		return eventDispatchSkipped
 	}
 	if !match {
-		return false
+		return eventDispatchSkipped
 	}
 
 	switch sub.TargetType {
@@ -572,8 +606,27 @@ func (s *Server) dispatchEventSubscription(
 	case "workflow":
 		return s.dispatchEventToWorkflow(ctx, source, req.Payload, sub)
 	default:
+		return eventDispatchSkipped
+	}
+}
+
+// eventDispatchErrorIsRetryable separates infrastructure failures, which the
+// sender should retry, from admission outcomes and caller errors, which are
+// final for this event.
+func eventDispatchErrorIsRetryable(err error) bool {
+	switch {
+	case errors.Is(err, errTriggerProjectQueuedQuotaExceeded),
+		errors.Is(err, errTriggerProjectExecutingQuotaExceeded),
+		errors.Is(err, errTriggerJobRateLimitExceeded),
+		errors.Is(err, domain.ErrIdempotencyConflict),
+		errors.Is(err, usage.ErrOverLimit):
 		return false
 	}
+	var statusErr huma.StatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.GetStatus() >= http.StatusInternalServerError
+	}
+	return true
 }
 
 func (s *Server) dispatchEventToJob(
@@ -581,46 +634,49 @@ func (s *Server) dispatchEventToJob(
 	source *domain.EventSource,
 	payload json.RawMessage,
 	sub domain.EventSubscription,
-) bool {
+) eventDispatchOutcome {
 	if !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
 		slog.Warn("event dispatch: caller lacks job trigger permission", "subscription_id", sub.ID, "project_id", source.ProjectID)
-		return false
+		return eventDispatchSkipped
 	}
 
 	job, err := s.store.GetJob(ctx, sub.TargetID)
 	if err != nil {
 		slog.Error("event dispatch: target job lookup failed", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
+		if errors.Is(err, store.ErrJobNotFound) {
+			return eventDispatchSkipped
+		}
+		return eventDispatchFailed
 	}
 	if job == nil {
 		slog.Error("event dispatch: target job not found", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID)
-		return false
+		return eventDispatchSkipped
 	}
 	if !job.Enabled {
 		slog.Error("event dispatch: target job disabled", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID)
-		return false
+		return eventDispatchSkipped
 	}
 	if job.ProjectID != source.ProjectID {
 		slog.Warn("event dispatch: target job project mismatch", "target_id", sub.TargetID, "subscription_id", sub.ID, "source_project_id", source.ProjectID, "target_project_id", job.ProjectID)
-		return false
+		return eventDispatchSkipped
 	}
 	if job.Paused {
 		slog.Info("event dispatch: target job is paused, skipping", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID)
-		return false
+		return eventDispatchSkipped
 	}
 
 	projectQuota, err := s.quotaCache.Get(ctx, job.ProjectID)
 	if err != nil {
 		slog.Error("event dispatch: quota load failed", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
+		return eventDispatchFailed
 	}
 	if err := s.checkTriggerDispatchPriority(ctx, job.ProjectID, 0); err != nil {
 		slog.Warn("event dispatch: dispatch priority blocked", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
+		return eventDispatchSkipped
 	}
 	if err := s.checkTriggerDailyCostBudget(ctx, job.ProjectID, projectQuota); err != nil {
 		slog.Warn("event dispatch: daily cost budget blocked", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
+		return eventDispatchSkipped
 	}
 
 	run := &domain.JobRun{
@@ -637,9 +693,12 @@ func (s *Server) dispatchEventToJob(
 		return s.enqueueTriggerRun(guardCtx, tx, run)
 	}); err != nil {
 		slog.Error("event dispatch: enqueue failed", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
+		if eventDispatchErrorIsRetryable(err) {
+			return eventDispatchFailed
+		}
+		return eventDispatchSkipped
 	}
-	return true
+	return eventDispatchStarted
 }
 
 func (s *Server) dispatchEventToWorkflow(
@@ -647,16 +706,19 @@ func (s *Server) dispatchEventToWorkflow(
 	source *domain.EventSource,
 	payload json.RawMessage,
 	sub domain.EventSubscription,
-) bool {
+) eventDispatchOutcome {
 	if !s.hasProjectPermission(ctx, domain.ScopeWorkflowsTrigger) {
 		slog.Warn("event dispatch: caller lacks workflow trigger permission", "subscription_id", sub.ID, "project_id", source.ProjectID)
-		return false
+		return eventDispatchSkipped
 	}
 
 	wf, err := s.store.GetWorkflow(ctx, sub.TargetID)
 	if err != nil {
-		slog.Error("event dispatch: target workflow not found", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
+		slog.Error("event dispatch: target workflow lookup failed", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
+		if errors.Is(err, store.ErrWorkflowNotFound) {
+			return eventDispatchSkipped
+		}
+		return eventDispatchFailed
 	}
 	if wf == nil || wf.ProjectID != source.ProjectID {
 		targetProjectID := ""
@@ -664,14 +726,21 @@ func (s *Server) dispatchEventToWorkflow(
 			targetProjectID = wf.ProjectID
 		}
 		slog.Warn("event dispatch: target workflow project mismatch", "target_id", sub.TargetID, "subscription_id", sub.ID, "source_project_id", source.ProjectID, "target_project_id", targetProjectID)
-		return false
+		return eventDispatchSkipped
 	}
 	if s.workflowEngine == nil {
-		return false
+		return eventDispatchSkipped
+	}
+	if !wf.Enabled {
+		slog.Info("event dispatch: target workflow is disabled, skipping", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID)
+		return eventDispatchSkipped
 	}
 	if _, err := s.workflowEngine.TriggerWorkflow(ctx, sub.TargetID, source.ProjectID, payload, "event", nil, nil); err != nil {
 		slog.Error("event dispatch: workflow trigger failed", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
+		if eventDispatchErrorIsRetryable(err) {
+			return eventDispatchFailed
+		}
+		return eventDispatchSkipped
 	}
-	return true
+	return eventDispatchStarted
 }

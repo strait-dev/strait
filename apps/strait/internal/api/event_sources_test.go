@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -411,7 +410,7 @@ func TestHandleDispatchEvent_TargetJobUnavailableSkipsDispatch(t *testing.T) {
 		job    *domain.Job
 		jobErr error
 	}{
-		{name: "lookup error", jobErr: errors.New("lookup failed")},
+		{name: "job deleted", jobErr: store.ErrJobNotFound},
 		{name: "missing job"},
 		{name: "disabled job", job: &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: false}},
 	}
