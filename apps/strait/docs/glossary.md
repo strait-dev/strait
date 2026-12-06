@@ -146,3 +146,17 @@ so the crash harness can stop a process at an exact step instead of a random mom
 _Avoid_: Failpoint, breakpoint
 _In code today_: `crashpoint.Hit(name)` in `internal/crashpoint`, a no-op without
 `-tags crash`, armed through `STRAIT_CRASHPOINTS`.
+
+**Call tap**:
+A proxy the crash harness puts in front of its fake endpoint to see each call while it is
+in flight, so a test can kill or pause a process in the middle of a call.
+_Avoid_: Interceptor, sniffer
+_In code today_: `crash.CallTap`, from `Stack.NewCallTap()`.
+
+**Postgres failover**:
+The loss of the Postgres primary and the switch to a replica: every connection drops, the
+database is unreachable for a short outage, then it answers again with every committed
+transaction kept.
+_Avoid_: Database restart, DB blip
+_In code today_: simulated in the crash harness by `crash.PostgresProxy.Failover`, a TCP proxy
+that drops and refuses connections for the outage.
