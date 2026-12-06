@@ -32,6 +32,10 @@ type Config struct {
 	SecretEncryptionKey       string        `env:"SECRET_ENCRYPTION_KEY" secret:"true"`
 	EncryptionKey             string        `env:"ENCRYPTION_KEY" secret:"true"`
 	EncryptionKeyOld          []string      `env:"ENCRYPTION_KEY_OLD" secret:"true"`
+	KeyProvider               string        `env:"KEY_PROVIDER" default:"local" secret:"false"`
+	KMSRequired               bool          `env:"KMS_REQUIRED" default:"false"`
+	KMSKeyID                  string        `env:"KMS_KEY_ID" secret:"false"`
+	KMSEnvironmentKeyIDs      []string      `env:"KMS_ENVIRONMENT_KEY_IDS" secret:"false"`
 	OIDCEnabled               bool          `env:"OIDC_ENABLED" default:"false"`
 	OIDCIssuer                string        `env:"OIDC_ISSUER"`
 	OIDCAudience              string        `env:"OIDC_AUDIENCE"`
@@ -376,8 +380,9 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	// Post-load: parse ENCRYPTION_KEY_OLD with whitespace trimming.
+	// Post-load: parse comma-separated lists with whitespace trimming.
 	cfg.EncryptionKeyOld = parseCSVEnv("ENCRYPTION_KEY_OLD")
+	cfg.KMSEnvironmentKeyIDs = parseCSVEnv("KMS_ENVIRONMENT_KEY_IDS")
 
 	// CDC fallback to Sequin settings when CDC-specific vars are not set.
 	if os.Getenv("CDC_BATCH_SIZE") == "" && os.Getenv("SEQUIN_BATCH_SIZE") != "" {
@@ -443,6 +448,7 @@ func validateLoaded(cfg *Config) error {
 		validateClickHouseConfig,
 		validateClickHouseURLShape,
 		validateEncryptionConfig,
+		validateKeyProviderConfig,
 		validateCORSConfig,
 		validateAuditConfig,
 		validateWorkerStreamConfig,
