@@ -213,7 +213,7 @@ func (q *Queries) FinalizeDeploymentVersion(ctx context.Context, deploymentID, p
 
 	query := `
 		UPDATE deployment_versions
-		SET status = 'finalized',
+		SET status = CASE WHEN status = 'promoted' THEN 'promoted' ELSE 'finalized' END,
 			finalized_at = COALESCE(finalized_at, NOW()),
 			updated_by = COALESCE(NULLIF($3, ''), updated_by),
 			updated_at = NOW()
@@ -292,6 +292,7 @@ func (q *Queries) promoteDeploymentVersion(ctx context.Context, deploymentID, pr
 					ELSE rollback_from_deployment_id
 				END
 			WHERE id = $1 AND project_id = $2 AND environment = $3
+				AND status IN ('finalized', 'promoted')
 			RETURNING ` + deploymentVersionColumns
 
 		rollbackFromID := ""
@@ -314,6 +315,17 @@ func (q *Queries) promoteDeploymentVersion(ctx context.Context, deploymentID, pr
 		)
 		if promoteErr != nil {
 			if errors.Is(promoteErr, pgx.ErrNoRows) {
+				// Either no such deployment in this project and environment, or a
+				// draft that has not been finalized yet.
+				var status string
+				statusErr := txQ.db.QueryRow(
+					ctx,
+					`SELECT status FROM deployment_versions WHERE id = $1 AND project_id = $2 AND environment = $3`,
+					deploymentID, projectID, environment,
+				).Scan(&status)
+				if statusErr == nil {
+					return ErrDeploymentVersionNotFinalized
+				}
 				return ErrDeploymentVersionNotFound
 			}
 			return fmt.Errorf("promote deployment version: %w", promoteErr)
