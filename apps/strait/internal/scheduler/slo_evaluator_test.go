@@ -219,7 +219,7 @@ type mockSLOEvaluationStore struct {
 	statsCalls  int
 	inserted    []*domain.JobSLOEvaluation
 	pruneCalls  int
-	keepPerSLO  int
+	pruneCutoff time.Time
 }
 
 func (m *mockSLOEvaluationStore) ListAllJobSLOs(context.Context) ([]domain.JobSLO, error) {
@@ -253,9 +253,9 @@ func (m *mockSLOEvaluationStore) InsertSLOEvaluation(_ context.Context, eval *do
 	return nil
 }
 
-func (m *mockSLOEvaluationStore) PruneSLOEvaluations(_ context.Context, keepPerSLO int) (int64, error) {
+func (m *mockSLOEvaluationStore) PruneSLOEvaluationsBefore(_ context.Context, cutoff time.Time) (int64, error) {
 	m.pruneCalls++
-	m.keepPerSLO = keepPerSLO
+	m.pruneCutoff = cutoff
 	if m.pruneErr != nil {
 		return 0, m.pruneErr
 	}
@@ -446,7 +446,7 @@ func TestSLOEvaluator_EvaluateSkipsSLOsWithoutUsableData(t *testing.T) {
 			require.Equal(t, tt.wantCounts, store.countsCalls)
 			require.Equal(t, tt.wantStats, store.statsCalls)
 			require.Equal(t, 1, store.pruneCalls)
-			require.Equal(t, 288, store.keepPerSLO)
+			require.WithinDuration(t, time.Now().Add(-90*24*time.Hour), store.pruneCutoff, time.Minute)
 		})
 	}
 }
@@ -480,7 +480,7 @@ func TestSLOEvaluator_EvaluateSuccessRateRecordsAndNotifiesLowBudget(t *testing.
 	require.InDelta(t, 0.90, store.inserted[0].CurrentValue, 1e-9)
 	require.InDelta(t, 0, store.inserted[0].BudgetRemaining, 1e-9)
 	require.Equal(t, 1, store.pruneCalls)
-	require.Equal(t, 288, store.keepPerSLO)
+	require.WithinDuration(t, time.Now().Add(-90*24*time.Hour), store.pruneCutoff, time.Minute)
 	require.Len(t, notifier.calls, 1)
 	require.Equal(t, "proj-1", notifier.calls[0].projectID)
 

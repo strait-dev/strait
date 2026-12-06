@@ -277,7 +277,7 @@ func (m *mockExecutorStore) UpsertEndpointHealthScore(_ context.Context, _ *doma
 func (m *mockExecutorStore) AtomicRecordHealthResult(
 	_ context.Context,
 	endpointURL string,
-	_, _, _, _ float64,
+	_, _, _, _, _ float64,
 	_, _, _ float64,
 	_ float64,
 ) (*domain.EndpointHealthScore, error) {

@@ -42,7 +42,7 @@ type ExecutorStore interface {
 	AtomicRecordHealthResult(
 		ctx context.Context,
 		endpointURL string,
-		successVal, timeoutVal, latencyVal, alpha float64,
+		successVal, timeoutVal, errorVal, latencyVal, alpha float64,
 		weightSuccess, weightTimeout, weightLatency float64,
 		lastLatencyMs float64,
 	) (*domain.EndpointHealthScore, error)

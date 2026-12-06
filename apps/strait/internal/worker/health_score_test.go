@@ -47,7 +47,7 @@ func (m *mockHealthScoreStore) UpsertEndpointHealthScore(_ context.Context, scor
 func (m *mockHealthScoreStore) AtomicRecordHealthResult(
 	_ context.Context,
 	endpointURL string,
-	successVal, timeoutVal, latencyVal, alpha float64,
+	successVal, timeoutVal, errorVal, latencyVal, alpha float64,
 	wSuccess, wTimeout, wLatency float64,
 	lastLatencyMs float64,
 ) (*domain.EndpointHealthScore, error) {
@@ -58,19 +58,22 @@ func (m *mockHealthScoreStore) AtomicRecordHealthResult(
 	existing := m.scores[endpointURL]
 	prevSuccess := 1.0
 	prevTimeout := 0.0
+	prevError := 0.0
 	prevLatency := 1.0
 	var totalReqs int64
 	if existing != nil {
 		prevSuccess = existing.SuccessRate
 		prevTimeout = existing.TimeoutRate
+		prevError = existing.ErrorRate
 		prevLatency = existing.LatencyScore
 		totalReqs = existing.TotalRequests
 	}
 
 	newSuccess := alpha*successVal + (1-alpha)*prevSuccess
 	newTimeout := alpha*timeoutVal + (1-alpha)*prevTimeout
+	newError := alpha*errorVal + (1-alpha)*prevError
 	newLatency := alpha*latencyVal + (1-alpha)*prevLatency
-	composite := (wSuccess*newSuccess + wTimeout*(1-newTimeout) + wLatency*newLatency) * 100.0
+	composite := (wSuccess*newSuccess + wTimeout*(1-newTimeout-newError) + wLatency*newLatency) * 100.0
 	if composite < 0 {
 		composite = 0
 	}
@@ -83,6 +86,7 @@ func (m *mockHealthScoreStore) AtomicRecordHealthResult(
 		HealthScore:   composite,
 		SuccessRate:   newSuccess,
 		TimeoutRate:   newTimeout,
+		ErrorRate:     newError,
 		LatencyScore:  newLatency,
 		TotalRequests: totalReqs + 1,
 		LastLatencyMs: lastLatencyMs,

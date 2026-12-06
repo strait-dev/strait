@@ -2,12 +2,27 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 )
+
+// requireProjectWideAnalytics rejects an environment-scoped key on every
+// analytics route. Analytics rows are keyed by project and carry no environment
+// column, so a query cannot be narrowed to one environment; a key bound to one
+// environment must not read the totals of the others.
+func (s *Server) requireProjectWideAnalytics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if environmentIDFromContext(r.Context()) != "" {
+			respondError(w, r, http.StatusForbidden, "analytics requires a project-wide key")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 type PerformanceAnalyticsInput struct {
 	PeriodHours int `query:"period_hours"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"strait/internal/domain"
 
@@ -151,22 +152,15 @@ func (q *Queries) InsertSLOEvaluation(ctx context.Context, eval *domain.JobSLOEv
 	return nil
 }
 
-// PruneSLOEvaluations removes old evaluations, keeping the latest N per SLO.
-func (q *Queries) PruneSLOEvaluations(ctx context.Context, keepPerSLO int) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.PruneSLOEvaluations")
+// PruneSLOEvaluationsBefore deletes evaluations recorded before cutoff and
+// returns how many rows it removed.
+func (q *Queries) PruneSLOEvaluationsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.PruneSLOEvaluationsBefore")
 	defer span.End()
 
-	const sql = `
-		DELETE FROM job_slo_evaluations
-		WHERE id IN (
-			SELECT id FROM (
-				SELECT id, ROW_NUMBER() OVER (PARTITION BY slo_id ORDER BY evaluated_at DESC) AS rn
-				FROM job_slo_evaluations
-			) ranked WHERE rn > $1
-		)
-	`
+	const sql = `DELETE FROM job_slo_evaluations WHERE evaluated_at < $1`
 
-	tag, err := q.db.Exec(ctx, sql, keepPerSLO)
+	tag, err := q.db.Exec(ctx, sql, cutoff)
 	if err != nil {
 		return 0, fmt.Errorf("prune slo evaluations: %w", err)
 	}
