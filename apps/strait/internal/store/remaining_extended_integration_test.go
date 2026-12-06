@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -85,7 +86,7 @@ func TestStore_WithTx_NestedCreateAndRead(t *testing.T) {
 
 	jobID := newID()
 	err := store.WithTx(ctx, testDB.Pool, func(q *store.Queries) error {
-		job := baseJob(jobID, "project-withtx-nested")
+		job := baseJob(jobID, testutil.ID("project-withtx-nested"))
 		return q.CreateJob(ctx, job)
 	})
 	require.NoError(t, err)

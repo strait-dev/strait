@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -31,7 +32,7 @@ func TestGetEventSubscription_FoundAndNotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID: "project-get-sub-" + newID(),
+		ProjectID: testutil.ID("project-get-sub-" + newID()),
 		Name:      "sub-source-" + newID(),
 		Enabled:   true,
 	}
@@ -68,7 +69,7 @@ func TestGetEventSubscription_FoundAndNotFound(t *testing.T) {
 	require.True(t, got.Enabled)
 
 	// Not-found path.
-	if _, err := q.GetEventSubscription(ctx, "sub-does-not-exist-"+newID()); !errors.Is(err, store.ErrEventSubscriptionNotFound) {
+	if _, err := q.GetEventSubscription(ctx, testutil.ID("sub-does-not-exist-"+newID())); !errors.Is(err, store.ErrEventSubscriptionNotFound) {
 		require.Failf(t, "test failure",
 
 			"not-found err = %v, want ErrEventSubscriptionNotFound", err)
@@ -82,7 +83,7 @@ func TestGetJobDependency_FoundAndNotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-get-dep-" + newID()
+	projectID := testutil.ID("project-get-dep-" + newID())
 	job := mustCreateJob(t, ctx, q, projectID)
 	depJob := mustCreateJob(t, ctx, q, projectID)
 
@@ -108,7 +109,7 @@ func TestGetJobDependency_FoundAndNotFound(t *testing.T) {
 	)
 
 	// Not-found path.
-	if _, err := q.GetJobDependency(ctx, "dep-does-not-exist-"+newID()); !errors.Is(err, store.ErrJobDependencyNotFound) {
+	if _, err := q.GetJobDependency(ctx, testutil.ID("dep-does-not-exist-"+newID())); !errors.Is(err, store.ErrJobDependencyNotFound) {
 		require.Failf(t, "test failure",
 
 			"not-found err = %v, want ErrJobDependencyNotFound", err)
@@ -128,13 +129,13 @@ func TestCountEnvironmentsByOrg_CrossOrgAndSoftDelete(t *testing.T) {
 	// Two projects in org A with 2 environments each.
 	projectsA := make([]*domain.Project, 0, 2)
 	for range 2 {
-		p := &domain.Project{ID: "proj-a-" + newID(), Name: "A", OrgID: orgA}
+		p := &domain.Project{ID: testutil.ID("proj-a-" + newID()), Name: "A", OrgID: orgA}
 		require.NoError(t, q.CreateProject(ctx, p))
 
 		projectsA = append(projectsA, p)
 		for range 2 {
 			env := &domain.Environment{
-				ID:        "env-" + newID(),
+				ID:        testutil.ID("env-" + newID()),
 				ProjectID: p.ID,
 				Name:      "env-" + newID(),
 				Slug:      "env-" + newID(),
@@ -146,11 +147,11 @@ func TestCountEnvironmentsByOrg_CrossOrgAndSoftDelete(t *testing.T) {
 	}
 
 	// One project in org B with 1 environment.
-	projB := &domain.Project{ID: "proj-b-" + newID(), Name: "B", OrgID: orgB}
+	projB := &domain.Project{ID: testutil.ID("proj-b-" + newID()), Name: "B", OrgID: orgB}
 	require.NoError(t, q.CreateProject(ctx, projB))
 
 	envB := &domain.Environment{
-		ID:        "env-" + newID(),
+		ID:        testutil.ID("env-" + newID()),
 		ProjectID: projB.ID,
 		Name:      "env-" + newID(),
 		Slug:      "env-" + newID(),
@@ -198,10 +199,10 @@ func TestCountWebhookSubscriptionsByOrg_CrossOrgAndActiveFilter(t *testing.T) {
 	orgA := "org-ws-a-" + newID()
 	orgB := "org-ws-b-" + newID()
 
-	projA := &domain.Project{ID: "proj-a-" + newID(), Name: "A", OrgID: orgA}
+	projA := &domain.Project{ID: testutil.ID("proj-a-" + newID()), Name: "A", OrgID: orgA}
 	require.NoError(t, q.CreateProject(ctx, projA))
 
-	projB := &domain.Project{ID: "proj-b-" + newID(), Name: "B", OrgID: orgB}
+	projB := &domain.Project{ID: testutil.ID("proj-b-" + newID()), Name: "B", OrgID: orgB}
 	require.NoError(t, q.CreateProject(ctx, projB))
 
 	// Seed three subscriptions in project A: two active, one inactive.

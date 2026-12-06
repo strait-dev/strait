@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -16,7 +17,7 @@ func TestCreateJobDependency(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-job-dep-create"
+	projectID := testutil.ID("project-job-dep-create")
 	job := mustCreateJob(t, ctx, q, projectID)
 	depJob := mustCreateJob(t, ctx, q, projectID)
 
@@ -41,7 +42,7 @@ func TestCreateJobDependency_SelfDependency(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-job-dep-self")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-dep-self"))
 
 	dep := &domain.JobDependency{
 		JobID:          job.ID,
@@ -57,7 +58,7 @@ func TestListJobDependencies(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-job-dep-list"
+	projectID := testutil.ID("project-job-dep-list")
 	job := mustCreateJob(t, ctx, q, projectID)
 	depA := mustCreateJob(t, ctx, q, projectID)
 	depB := mustCreateJob(t, ctx, q, projectID)
@@ -83,7 +84,7 @@ func TestDeleteJobDependency(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-job-dep-delete"
+	projectID := testutil.ID("project-job-dep-delete")
 	job := mustCreateJob(t, ctx, q, projectID)
 	depJob := mustCreateJob(t, ctx, q, projectID)
 
@@ -107,7 +108,7 @@ func TestListDependentsByDependencyJob(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-job-dep-dependents"
+	projectID := testutil.ID("project-job-dep-dependents")
 	depJob := mustCreateJob(t, ctx, q, projectID)
 	jobA := mustCreateJob(t, ctx, q, projectID)
 	jobB := mustCreateJob(t, ctx, q, projectID)
@@ -140,7 +141,7 @@ func TestListWaitingRunsByJobIDs(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-waiting-runs-by-job-ids"
+	projectID := testutil.ID("project-waiting-runs-by-job-ids")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	run := baseRun(job, newID())
@@ -164,7 +165,7 @@ func TestAreJobDependenciesSatisfied_NoDeps(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-deps-satisfied-no-deps")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-deps-satisfied-no-deps"))
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run))

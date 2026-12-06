@@ -22,7 +22,7 @@ func TestSLO_ListJobSLOs_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-slo-list")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-slo-list"))
 	slo := &domain.JobSLO{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -63,7 +63,7 @@ func TestSLO_ListJobSLOs_WithEvaluation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-slo-eval")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-slo-eval"))
 	slo := &domain.JobSLO{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -103,7 +103,7 @@ func TestSLO_DeleteJobSLO_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-slo-delete")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-slo-delete"))
 	slo := &domain.JobSLO{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -136,7 +136,7 @@ func TestSLO_DeleteJobSLO_Idempotent(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-slo-delete-idem")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-slo-delete-idem"))
 	slo := &domain.JobSLO{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -162,7 +162,7 @@ func TestSLO_GetJobSLO_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-slo-get")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-slo-get"))
 	slo := &domain.JobSLO{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -203,14 +203,14 @@ func TestSLO_ListAllJobSLOs_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job1 := mustCreateJob(t, ctx, q, "project-slo-all-1")
-	job2 := mustCreateJob(t, ctx, q, "project-slo-all-2")
+	job1 := mustCreateJob(t, ctx, q, testutil.ID("project-slo-all-1"))
+	job2 := mustCreateJob(t, ctx, q, testutil.ID("project-slo-all-2"))
 
 	for _, jid := range []string{job1.ID, job2.ID} {
 		slo := &domain.JobSLO{
 			ID:          newID(),
 			JobID:       jid,
-			ProjectID:   "project-slo-all-1",
+			ProjectID:   testutil.ID("project-slo-all-1"),
 			Metric:      "success_rate",
 			Target:      99.0,
 			WindowHours: 24,
@@ -426,7 +426,7 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-bootstrap-" + newID()
+	projectID := testutil.ID("project-wf-bootstrap-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -466,7 +466,7 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_MultipleSteps(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-bootstrap-multi-" + newID()
+	projectID := testutil.ID("project-wf-bootstrap-multi-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -503,7 +503,7 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_NoSteps(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-bootstrap-no-steps-" + newID()
+	projectID := testutil.ID("project-wf-bootstrap-no-steps-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -529,7 +529,7 @@ func TestWorkflowRun_ListStalledWorkflowRuns_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-stalled-" + newID()
+	projectID := testutil.ID("project-wf-stalled-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -563,7 +563,7 @@ func TestWorkflowRun_ListStalledWorkflowRuns_ExcludesRecentRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-stalled-recent-" + newID()
+	projectID := testutil.ID("project-wf-stalled-recent-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -607,7 +607,7 @@ func TestWorkflowRun_CountActiveWorkflowRunsByVersion_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-count-ver-" + newID()
+	projectID := testutil.ID("project-wf-count-ver-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -633,7 +633,7 @@ func TestWorkflowRun_CountActiveWorkflowRunsByVersion_ExcludesTerminal(t *testin
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-count-terminal-" + newID()
+	projectID := testutil.ID("project-wf-count-terminal-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -677,12 +677,12 @@ func TestWorkflowRun_ListActiveWorkflowVersions_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-active-ver-" + newID()
+	projectID := testutil.ID("project-wf-active-ver-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
-	vID1 := "v1-" + newID()
-	vID2 := "v2-" + newID()
+	vID1 := testutil.ID("v1-" + newID())
+	vID2 := testutil.ID("v2-" + newID())
 
 	for _, vid := range []string{vID1, vID2} {
 		run := testutil.BuildWorkflowRun(wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
@@ -718,7 +718,7 @@ func TestWorkflowRun_ListActiveWorkflowVersions_StatusCounts(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-ver-counts-" + newID()
+	projectID := testutil.ID("project-wf-ver-counts-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -765,7 +765,7 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-snapshot-" + newID()
+	projectID := testutil.ID("project-wf-snapshot-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -814,7 +814,7 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_CrossTenant(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	ownerProject := "project-wf-snap-owner-" + newID()
+	ownerProject := testutil.ID("project-wf-snap-owner-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(ownerProject),
 	})
@@ -831,7 +831,7 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_CrossTenant(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, owned)
 
-	other, err := q.GetWorkflowSnapshot(ctx, "project-wf-snap-attacker-"+newID(), snapshot.ID)
+	other, err := q.GetWorkflowSnapshot(ctx, testutil.ID("project-wf-snap-attacker-"+newID()), snapshot.ID)
 	require.NoError(t, err)
 	require.Nil(t, other, "snapshot must not resolve under a different project")
 }
@@ -845,7 +845,7 @@ func TestWorkflowSnapshot_VersionlessDedup(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-wf-snap-versionless-" + newID()
+	projectID := testutil.ID("proj-wf-snap-versionless-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -872,7 +872,7 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_Dedup(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-snapshot-dedup-" + newID()
+	projectID := testutil.ID("project-wf-snapshot-dedup-" + newID())
 	versionID := "vid-" + newID()
 	require.NoError(t, q.SetProjectContext(ctx,
 		projectID))
@@ -907,7 +907,7 @@ func TestWorkflowSnapshot_DedupIncludesStepOverrides(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-snapshot-override-" + newID()
+	projectID := testutil.ID("project-wf-snapshot-override-" + newID())
 	versionID := "vid-" + newID()
 	require.NoError(t, q.SetProjectContext(ctx,
 		projectID))
@@ -962,7 +962,7 @@ func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-replay")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-replay"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	original, err := q.EnqueueRunWebhook(ctx, job, run, 3)
@@ -990,7 +990,7 @@ func TestWebhookDelivery_ReplayWebhookDelivery_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.ReplayWebhookDelivery(ctx, "missing-project", newID())
+	_, err := q.ReplayWebhookDelivery(ctx, testutil.ID("missing-project"), newID())
 	require.Error(t, err)
 
 }
@@ -1000,7 +1000,7 @@ func TestWebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-replay-job")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-replay-job"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	original, err := q.EnqueueRunWebhook(ctx, job, run, 3)
@@ -1022,7 +1022,7 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-count")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-count"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	if _, err := q.EnqueueRunWebhook(ctx, job, run, 3); err != nil {
@@ -1056,7 +1056,7 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered(t *test
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-count-delivered")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-count-delivered"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	delivery, err := q.EnqueueRunWebhook(ctx, job, run, 3)

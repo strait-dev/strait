@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +21,7 @@ func TestCreateNotificationChannel(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-create-nc-" + newID()
+	projectID := testutil.ID("proj-create-nc-" + newID())
 	ch := &domain.NotificationChannel{
 		ProjectID:   projectID,
 		ChannelType: domain.ChannelTypeWebhook,
@@ -66,7 +67,7 @@ func TestCreateNotificationChannel_CustomID(t *testing.T) {
 	customID := newID()
 	ch := &domain.NotificationChannel{
 		ID:          customID,
-		ProjectID:   "proj-nc-custom-" + newID(),
+		ProjectID:   testutil.ID("proj-nc-custom-" + newID()),
 		ChannelType: domain.ChannelTypeEmail,
 		Name:        "email-ch",
 		Config:      []byte(`{"to":"team@example.com"}`),
@@ -86,7 +87,7 @@ func TestCreateNotificationChannel_InvalidEncryptionKeyFailsClosed(t *testing.T)
 	mustClean(t, ctx)
 
 	ch := &domain.NotificationChannel{
-		ProjectID:   "proj-create-nc-invalid-key-" + newID(),
+		ProjectID:   testutil.ID("proj-create-nc-invalid-key-" + newID()),
 		ChannelType: domain.ChannelTypeWebhook,
 		Name:        "ops-webhook",
 		Config:      []byte(`{"url":"https://example.com/hooks/ops"}`),
@@ -107,7 +108,7 @@ func TestUpdateNotificationChannel_InvalidEncryptionKeyFailsClosed(t *testing.T)
 	mustClean(t, ctx)
 
 	ch := &domain.NotificationChannel{
-		ProjectID:   "proj-update-nc-invalid-key-" + newID(),
+		ProjectID:   testutil.ID("proj-update-nc-invalid-key-" + newID()),
 		ChannelType: domain.ChannelTypeWebhook,
 		Name:        "ops-webhook",
 		Config:      []byte(`{"url":"https://example.com/hooks/ops"}`),
@@ -126,7 +127,7 @@ func TestGetNotificationChannel_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetNotificationChannel(ctx, newID(), "proj-missing")
+	_, err := q.GetNotificationChannel(ctx, newID(), testutil.ID("proj-missing"))
 	require.True(t, errors.Is(err, store.
 		ErrNotificationChannelNotFound,
 	))
@@ -138,8 +139,8 @@ func TestListNotificationChannels(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-list-nc-" + newID()
-	otherProjectID := "proj-list-nc-other-" + newID()
+	projectID := testutil.ID("proj-list-nc-" + newID())
+	otherProjectID := testutil.ID("proj-list-nc-other-" + newID())
 
 	for range 3 {
 		ch := &domain.NotificationChannel{
@@ -193,7 +194,7 @@ func TestListEnabledNotificationChannels(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-enabled-nc-" + newID()
+	projectID := testutil.ID("proj-enabled-nc-" + newID())
 
 	enabled := &domain.NotificationChannel{
 		ProjectID:   projectID,
@@ -228,8 +229,8 @@ func TestListEnabledNotificationChannelsByProjectIDs(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-nc-multi-a-" + newID()
-	projB := "proj-nc-multi-b-" + newID()
+	projA := testutil.ID("proj-nc-multi-a-" + newID())
+	projB := testutil.ID("proj-nc-multi-b-" + newID())
 
 	chA := &domain.NotificationChannel{
 		ProjectID:   projA,
@@ -276,7 +277,7 @@ func TestUpdateNotificationChannel(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-update-nc-" + newID()
+	projectID := testutil.ID("proj-update-nc-" + newID())
 	ch := &domain.NotificationChannel{
 		ProjectID:   projectID,
 		ChannelType: domain.ChannelTypeWebhook,
@@ -317,7 +318,7 @@ func TestUpdateNotificationChannel_NotFound(t *testing.T) {
 
 	ch := &domain.NotificationChannel{
 		ID:          newID(),
-		ProjectID:   "proj-nc-missing",
+		ProjectID:   testutil.ID("proj-nc-missing"),
 		ChannelType: domain.ChannelTypeWebhook,
 		Name:        "ghost",
 		Config:      []byte(`{}`),
@@ -335,7 +336,7 @@ func TestDeleteNotificationChannel(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-delete-nc-" + newID()
+	projectID := testutil.ID("proj-delete-nc-" + newID())
 	ch := &domain.NotificationChannel{
 		ProjectID:   projectID,
 		ChannelType: domain.ChannelTypeWebhook,
@@ -358,7 +359,7 @@ func TestDeleteNotificationChannel_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	if err := q.DeleteNotificationChannel(ctx, newID(), "proj-missing"); !errors.Is(err, store.ErrNotificationChannelNotFound) {
+	if err := q.DeleteNotificationChannel(ctx, newID(), testutil.ID("proj-missing")); !errors.Is(err, store.ErrNotificationChannelNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteNotificationChannel(missing) error = %v, want ErrNotificationChannelNotFound", err)
@@ -370,7 +371,7 @@ func TestCreateNotificationDelivery(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-create-nd-" + newID()
+	projectID := testutil.ID("proj-create-nd-" + newID())
 	ch := &domain.NotificationChannel{
 		ProjectID:   projectID,
 		ChannelType: domain.ChannelTypeWebhook,
@@ -402,7 +403,7 @@ func TestCreateNotificationDelivery_DedupeKeySkipsDuplicate(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-create-nd-dedupe-" + newID()
+	projectID := testutil.ID("proj-create-nd-dedupe-" + newID())
 	ch := &domain.NotificationChannel{
 		ProjectID:   projectID,
 		ChannelType: domain.ChannelTypeWebhook,
@@ -442,7 +443,7 @@ func TestClaimPendingNotificationDeliveries(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-claim-nd-" + newID()
+	projectID := testutil.ID("proj-claim-nd-" + newID())
 	ch := &domain.NotificationChannel{
 		ProjectID:   projectID,
 		ChannelType: domain.ChannelTypeWebhook,
@@ -508,7 +509,7 @@ func TestUpdateClaimedNotificationDelivery(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-update-nd-" + newID()
+	projectID := testutil.ID("proj-update-nd-" + newID())
 	ch := &domain.NotificationChannel{
 		ProjectID:   projectID,
 		ChannelType: domain.ChannelTypeWebhook,
@@ -556,8 +557,8 @@ func TestListNotificationDeliveries(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-list-nd-" + newID()
-	otherProjectID := "proj-list-nd-other-" + newID()
+	projectID := testutil.ID("proj-list-nd-" + newID())
+	otherProjectID := testutil.ID("proj-list-nd-other-" + newID())
 
 	ch := &domain.NotificationChannel{
 		ProjectID:   projectID,

@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -31,7 +32,7 @@ func TestRunsTerminalMoves(t *testing.T) {
 
 	t.Run("RUNS-152 a result that arrives after the run was canceled is rejected and leaves the canceled run untouched", func(t *testing.T) {
 		mustClean(t, ctx)
-		run := executingRun(t, ctx, q, "project-runs-152")
+		run := executingRun(t, ctx, q, testutil.ID("project-runs-152"))
 
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCanceled,
 			map[string]any{"finished_at": time.Now(), "error": "canceled by user"}))
@@ -51,7 +52,7 @@ func TestRunsTerminalMoves(t *testing.T) {
 	t.Run("RUNS-155 cancel and completion racing leave exactly one final state", func(t *testing.T) {
 		mustClean(t, ctx)
 		for round := range 10 {
-			run := executingRun(t, ctx, q, "project-runs-155")
+			run := executingRun(t, ctx, q, testutil.ID("project-runs-155"))
 
 			start := make(chan struct{})
 			results := make(chan error, 2)
@@ -98,7 +99,7 @@ func TestRunsTerminalMoves(t *testing.T) {
 	t.Run("RUNS-130 a run timeout and a completion racing leave exactly one final state and one winner's fields", func(t *testing.T) {
 		mustClean(t, ctx)
 		for round := range 10 {
-			run := executingRun(t, ctx, q, "project-runs-130")
+			run := executingRun(t, ctx, q, testutil.ID("project-runs-130"))
 
 			start := make(chan struct{})
 			results := make(chan error, 3)

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestGetEventTriggerStats_Empty(t *testing.T) {
@@ -14,7 +16,7 @@ func TestGetEventTriggerStats_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	stats, err := q.GetEventTriggerStats(ctx, "project-event-trigger-stats-empty", "")
+	stats, err := q.GetEventTriggerStats(ctx, testutil.ID("project-event-trigger-stats-empty"), "")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, stats.
 		TotalCount,

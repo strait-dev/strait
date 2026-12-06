@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ func TestIntegration_GetRunTokenState_ReturnsStatusAttemptAndProject(t *testing.
 	env := mustEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const projectID = "proj-run-token-state"
+	var projectID = testutil.ID("proj-run-token-state")
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{
 		ID: projectID, OrgID: "org-1",
@@ -36,7 +37,7 @@ func TestIntegration_GetRunTokenState_ReturnsStatusAttemptAndProject(t *testing.
 		job))
 
 	run := &domain.JobRun{
-		ID:        "run-token-state",
+		ID:        testutil.ID("run-token-state"),
 		JobID:     job.ID,
 		ProjectID: projectID,
 		Status:    domain.StatusExecuting,
@@ -65,7 +66,7 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 	env := mustEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const projectID = "proj-run-token-state-split"
+	var projectID = testutil.ID("proj-run-token-state-split")
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{
 		ID: projectID, OrgID: "org-1",
@@ -84,7 +85,7 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 		job))
 
 	run := &domain.JobRun{
-		ID:        "run-token-state-split",
+		ID:        testutil.ID("run-token-state-split"),
 		JobID:     job.ID,
 		ProjectID: projectID,
 		Status:    domain.StatusQueued,

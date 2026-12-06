@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,12 +27,12 @@ func TestAuditReclaimer_ListAndDeleteDeadletter(t *testing.T) {
 	// Insert 3 deadletter events.
 	for i := range 3 {
 		ev := &domain.AuditEvent{
-			ProjectID:    "proj-reclaim",
+			ProjectID:    testutil.ID("proj-reclaim"),
 			ActorID:      "actor-1",
 			ActorType:    "user",
 			Action:       domain.AuditActionJobTriggered,
 			ResourceType: "job",
-			ResourceID:   "job-1",
+			ResourceID:   testutil.ID("job-1"),
 			Details:      json.RawMessage(`{}`),
 			CreatedAt:    time.Now().UTC().Truncate(time.Microsecond),
 		}
@@ -61,7 +62,7 @@ func TestAuditReclaimer_ListAndDeleteDeadletter(t *testing.T) {
 	assert.EqualValues(t, 0, count)
 
 	// Primary chain should be valid.
-	vc, err := q.VerifyAuditChain(ctx, "proj-reclaim")
+	vc, err := q.VerifyAuditChain(ctx, testutil.ID("proj-reclaim"))
 	require.NoError(t, err)
 	assert.True(t, vc.Valid)
 	assert.EqualValues(t, 3, vc.EventsChecked)

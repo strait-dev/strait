@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +27,7 @@ func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls(t *testing.T) {
 	store.SetAPIKeyTouchCooldownForTest(t, time.Hour)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-touch-throttle-" + newID(),
+		ProjectID: testutil.ID("proj-touch-throttle-" + newID()),
 		Name:      "throttle",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_thr",
@@ -71,7 +72,7 @@ func TestTouchAPIKeyLastUsed_ReissuesAfterCooldown(t *testing.T) {
 	store.SetAPIKeyTouchCooldownForTest(t, 10*time.Millisecond)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-touch-cooldown-" + newID(),
+		ProjectID: testutil.ID("proj-touch-cooldown-" + newID()),
 		Name:      "cooldown",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_cool",
@@ -115,7 +116,7 @@ func TestTouchAPIKeyLastUsed_BurstCoalescedIntoSingleUpdate(t *testing.T) {
 	store.SetAPIKeyTouchCooldownForTest(t, time.Hour)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-touch-burst-" + newID(),
+		ProjectID: testutil.ID("proj-touch-burst-" + newID()),
 		Name:      "burst",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_burst",

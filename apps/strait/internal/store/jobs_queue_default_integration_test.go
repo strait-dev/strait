@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ func TestIntegration_CreateJob_DefaultsEmptyQueueName(t *testing.T) {
 	env := mustEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	projectID := "proj-default-queue"
+	projectID := testutil.ID("proj-default-queue")
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{
 		ID: projectID, OrgID: "org-1",

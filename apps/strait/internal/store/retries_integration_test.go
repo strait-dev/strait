@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestRetries_Schedule_Clear_Ready(t *testing.T) {
@@ -16,7 +18,7 @@ func TestRetries_Schedule_Clear_Ready(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runID := "retry-test-" + newID()
+	runID := testutil.ID("retry-test-" + newID())
 
 	// Schedule a retry in the past → it should be "ready".
 	past := time.Now().UTC().Add(-1 * time.Second)
@@ -59,7 +61,7 @@ func TestRetries_FutureRetry_NotReady(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runID := "retry-future-" + newID()
+	runID := testutil.ID("retry-future-" + newID())
 	future := time.Now().UTC().Add(1 * time.Hour)
 	require.NoError(t, q.ScheduleRetry(ctx, runID,
 		future,
@@ -79,7 +81,7 @@ func TestRetries_LatestScheduleWins(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runID := "retry-latest-" + newID()
+	runID := testutil.ID("retry-latest-" + newID())
 	require.NoError(t, q.ScheduleRetry(ctx, runID,
 		time.Now().UTC().
 			Add(-1*time.Second), 1))
@@ -123,7 +125,7 @@ func TestRetries_ScheduleRetrySkipsIdenticalLatest(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runID := "retry-noop-" + newID()
+	runID := testutil.ID("retry-noop-" + newID())
 	retryAt := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
 	require.NoError(t, q.ScheduleRetry(ctx, runID,
 		retryAt,
@@ -183,8 +185,8 @@ func TestRetries_ClearRetriesAppendsTombstones(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	firstID := "retry-clear-batch-a-" + newID()
-	secondID := "retry-clear-batch-b-" + newID()
+	firstID := testutil.ID("retry-clear-batch-a-" + newID())
+	secondID := testutil.ID("retry-clear-batch-b-" + newID())
 	past := time.Now().UTC().Add(-time.Second)
 	for _, runID := range []string{firstID, secondID} {
 		require.NoError(t, q.ScheduleRetry(ctx, runID,
@@ -245,7 +247,7 @@ func TestRetries_ClearAlreadyClearedRetryDoesNotAppendTombstone(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runID := "retry-clear-idempotent-" + newID()
+	runID := testutil.ID("retry-clear-idempotent-" + newID())
 	require.NoError(t, q.ScheduleRetry(ctx, runID,
 		time.Now().UTC().
 			Add(-time.Second), 1))
@@ -278,7 +280,7 @@ func TestRetries_OrderedByNextRetryAt(t *testing.T) {
 	mustClean(t, ctx)
 
 	base := time.Now().UTC().Add(-10 * time.Second)
-	ids := []string{"a-" + newID(), "b-" + newID(), "c-" + newID()}
+	ids := []string{testutil.ID("a-" + newID()), testutil.ID("b-" + newID()), testutil.ID("c-" + newID())}
 	for i, id := range ids {
 		require.NoError(t, q.ScheduleRetry(ctx, id,
 			base.Add(time.
@@ -297,7 +299,7 @@ func TestRetries_ClearNonexistentIsNoOp(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runID := "no-such-run-" + newID()
+	runID := testutil.ID("no-such-run-" + newID())
 	assert.NoError(t, q.ClearRetry(ctx,
 		runID))
 
@@ -327,8 +329,8 @@ func TestRetries_CompactSupersededKeepsLatestRows(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	firstID := "retry-compact-a-" + newID()
-	secondID := "retry-compact-b-" + newID()
+	firstID := testutil.ID("retry-compact-a-" + newID())
+	secondID := testutil.ID("retry-compact-b-" + newID())
 	require.NoError(t, q.ScheduleRetry(ctx, firstID,
 		time.Now().UTC().
 			Add(time.Hour), 1))
@@ -382,7 +384,7 @@ func TestRetries_RunRetryBlockedUsesLatestRow(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runID := "retry-blocked-" + newID()
+	runID := testutil.ID("retry-blocked-" + newID())
 	require.NoError(t, q.ScheduleRetry(ctx, runID,
 		time.Now().UTC().
 			Add(time.Hour), 1))
@@ -434,7 +436,7 @@ func TestRetries_HOTUpdateOnScheduleDoesNotChurnJobRuns(t *testing.T) {
 
 	// Schedule 100 retries via the side table.
 	for range 100 {
-		_ = q.ScheduleRetry(ctx, "churn-"+newID(), time.Now().UTC().Add(1*time.Hour), 1)
+		_ = q.ScheduleRetry(ctx, testutil.ID("churn-"+newID()), time.Now().UTC().Add(1*time.Hour), 1)
 	}
 
 	_, _ = testDB.Pool.Exec(ctx, "SELECT pg_stat_clear_snapshot()")

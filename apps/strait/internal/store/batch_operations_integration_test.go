@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
@@ -19,7 +20,7 @@ func TestCreateBatchOperation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-create")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-create"))
 
 	op := &domain.BatchOperation{
 		ID:        newID(),
@@ -64,7 +65,7 @@ func TestFinalizeBatchOperation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-finalize")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-finalize"))
 
 	op := &domain.BatchOperation{
 		ID:        newID(),
@@ -93,7 +94,7 @@ func TestGetBatchOperation_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetBatchOperation(ctx, newID(), "nonexistent-project")
+	_, err := q.GetBatchOperation(ctx, newID(), testutil.ID("nonexistent-project"))
 	require.Error(t, err)
 	require.True(t, errors.Is(err, pgx.
 		ErrNoRows,
@@ -106,7 +107,7 @@ func TestListBatchOperations(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-list")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-list"))
 
 	for i := range 3 {
 		op := &domain.BatchOperation{
@@ -143,8 +144,8 @@ func TestListBatchOperations_CrossProject(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	jobA := mustCreateJob(t, ctx, q, "project-batch-a")
-	jobB := mustCreateJob(t, ctx, q, "project-batch-b")
+	jobA := mustCreateJob(t, ctx, q, testutil.ID("project-batch-a"))
+	jobB := mustCreateJob(t, ctx, q, testutil.ID("project-batch-b"))
 
 	opA := &domain.BatchOperation{
 		ID:        newID(),

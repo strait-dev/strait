@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ func TestPauseJob_Success(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-pause-store")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-pause-store"))
 	require.NoError(t, q.PauseJob(ctx,
 		job.ID, "investigating spike",
 	))
@@ -44,7 +45,7 @@ func TestPauseJob_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.PauseJob(ctx, "nonexistent-job-id", "reason")
+	err := q.PauseJob(ctx, testutil.ID("nonexistent-job-id"), "reason")
 	require.Error(t, err)
 
 }
@@ -54,7 +55,7 @@ func TestResumeJob_Success(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-resume-store")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-resume-store"))
 	require.NoError(t, q.PauseJob(ctx,
 		job.ID, "pausing first",
 	))
@@ -78,7 +79,7 @@ func TestPauseJob_SkipsDuplicateSameReasonWrite(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-pause-noop")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-pause-noop"))
 	require.NoError(t, q.PauseJob(ctx,
 		job.ID, "incident",
 	))
@@ -144,7 +145,7 @@ func TestResumeJob_SkipsDuplicateWrite(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-resume-noop")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-resume-noop"))
 	require.NoError(t, q.PauseJob(ctx,
 		job.ID, "temporary",
 	),
@@ -191,7 +192,7 @@ func TestResumeJob_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.ResumeJob(ctx, "nonexistent-job-id")
+	err := q.ResumeJob(ctx, testutil.ID("nonexistent-job-id"))
 	require.Error(t, err)
 
 }
@@ -201,7 +202,7 @@ func TestCreateJob_DefaultPausedFalse(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-default-pause")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-default-pause"))
 
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
@@ -220,7 +221,7 @@ func TestUpdateJob_PreservesPauseState(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-update-pause")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-pause"))
 	require.NoError(t, q.PauseJob(ctx,
 		job.ID, "preserve this",
 	))
@@ -252,7 +253,7 @@ func TestListCronJobs_ExcludesPausedJobs(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cron-pause")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cron-pause"))
 
 	// Verify the cron job appears before pausing.
 	jobsBefore, err := q.ListCronJobs(ctx)
@@ -288,7 +289,7 @@ func TestListCronJobs_ResumedJobReappears(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cron-resume")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cron-resume"))
 	require.NoError(t, q.PauseJob(ctx,
 		job.ID, "temporary pause",
 	))
@@ -316,7 +317,7 @@ func TestListCronJobs_MixedPausedAndActive(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cron-mixed"
+	projectID := testutil.ID("project-cron-mixed")
 	pausedJob := mustCreateJob(t, ctx, q, projectID)
 	activeJob := mustCreateJob(t, ctx, q, projectID)
 	require.NoError(t, q.PauseJob(ctx,
@@ -346,7 +347,7 @@ func TestListCronJobs_LongPauseNoCronAccumulation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cron-longpause")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cron-longpause"))
 	require.NoError(t, q.PauseJob(ctx,
 		job.ID, "long maintenance window",
 	))
@@ -392,12 +393,12 @@ func TestGroupPause_ExcludesCronJobs(t *testing.T) {
 	// Create a group and a cron job in it.
 	group := &domain.JobGroup{
 		ID:        newID(),
-		ProjectID: "project-group-cron",
+		ProjectID: testutil.ID("project-group-cron"),
 		Name:      "test-group",
 	}
 	require.NoError(t, q.CreateJobGroup(ctx, group))
 
-	job := baseJob(newID(), "project-group-cron")
+	job := baseJob(newID(), testutil.ID("project-group-cron"))
 	job.GroupID = group.ID
 	require.NoError(t, q.CreateJob(ctx,
 		job))
@@ -442,7 +443,7 @@ func TestPauseJobsByGroup_SkipsDuplicateGroupPauseWrites(t *testing.T) {
 
 	group := &domain.JobGroup{
 		ID:        newID(),
-		ProjectID: "project-group-pause-noop",
+		ProjectID: testutil.ID("project-group-pause-noop"),
 		Name:      "test-group",
 	}
 	require.NoError(t, q.CreateJobGroup(ctx, group))

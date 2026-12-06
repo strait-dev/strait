@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,7 +32,7 @@ func TestUpdateWorkflowRunStatus_WrongFromStatus_ReturnsConflictError(t *testing
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-run-status-conflict-" + newID()
+	projectID := testutil.ID("project-wf-run-status-conflict-" + newID())
 	wf := &domain.Workflow{
 		ID:        newID(),
 		ProjectID: projectID,
@@ -65,7 +66,7 @@ func TestUpdateWorkflowRunStatus_AlreadyInTargetStatus_ReturnsNil(t *testing.T) 
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-run-status-idempotent-" + newID()
+	projectID := testutil.ID("project-wf-run-status-idempotent-" + newID())
 	wf := &domain.Workflow{
 		ID:        newID(),
 		ProjectID: projectID,

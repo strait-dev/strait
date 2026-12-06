@@ -16,7 +16,7 @@ func TestCreateWorkflowRunLabels(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-run-labels-create"
+	projectID := testutil.ID("project-wf-run-labels-create")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -48,7 +48,7 @@ func TestCreateWorkflowRunLabels_Upsert(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-run-labels-upsert"
+	projectID := testutil.ID("project-wf-run-labels-upsert")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -75,7 +75,7 @@ func TestCreateWorkflowRunLabels_SameValueNoOpDoesNotRewrite(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-run-labels-no-op"
+	projectID := testutil.ID("project-wf-run-labels-no-op")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})

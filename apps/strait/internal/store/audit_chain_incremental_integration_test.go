@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func TestVerifyAuditChainIncremental_ColdPath(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("incremental-cold")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-incremental-cold"
+	projectID := testutil.ID("proj-incremental-cold")
 	insertTestChain(ctx, t, q, projectID, 5)
 
 	result, err := q.VerifyAuditChainIncremental(ctx, projectID)
@@ -62,7 +63,7 @@ func TestVerifyAuditChainIncremental_WarmPath_RevalidatesPrefix(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("incremental-warm")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-incremental-warm"
+	projectID := testutil.ID("proj-incremental-warm")
 	insertTestChain(ctx, t, q, projectID, 10)
 
 	// First verify: cold path, scans all 10.
@@ -104,7 +105,7 @@ func TestVerifyAuditChainIncremental_HistoricalTamperBeforeCheckpoint(t *testing
 	key, _ := store.DeriveAuditSigningKey("incremental-prefix-tamper")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-incremental-prefix-tamper"
+	projectID := testutil.ID("proj-incremental-prefix-tamper")
 	ids := insertTestChain(ctx, t, q, projectID, 5)
 
 	if _, err := q.VerifyAuditChainIncremental(ctx, projectID); err != nil {
@@ -147,7 +148,7 @@ func TestVerifyAuditChainIncremental_TailTampered(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("incremental-tamper")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-incremental-tamper"
+	projectID := testutil.ID("proj-incremental-tamper")
 	insertTestChain(ctx, t, q, projectID, 3)
 
 	// First verify anchors the checkpoint at event 3.
@@ -215,7 +216,7 @@ func TestVerifyAuditChainIncremental_CheckpointTrimmed(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("incremental-trim")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-incremental-trim"
+	projectID := testutil.ID("proj-incremental-trim")
 	insertTestChain(ctx, t, q, projectID, 5)
 
 	if _, err := q.VerifyAuditChainIncremental(ctx, projectID); err != nil {

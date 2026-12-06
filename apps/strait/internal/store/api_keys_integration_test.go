@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -20,14 +21,14 @@ func TestCreateAPIKey(t *testing.T) {
 
 	expires := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Microsecond)
 	key := &domain.APIKey{
-		ProjectID:          "proj-create-apikey-" + newID(),
+		ProjectID:          testutil.ID("proj-create-apikey-" + newID()),
 		OrgID:              "org-create-apikey-" + newID(),
 		Name:               "test-key",
 		KeyHash:            "hash-" + newID(),
 		KeyPrefix:          "sk_test_",
 		Scopes:             []string{"jobs:read", "jobs:trigger"},
 		ExpiresAt:          &expires,
-		EnvironmentID:      "env-" + newID(),
+		EnvironmentID:      testutil.ID("env-" + newID()),
 		RotationWebhookURL: "https://example.com/rotate",
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
@@ -92,10 +93,10 @@ func TestCreateAPIKey_DuplicateHash(t *testing.T) {
 	mustClean(t, ctx)
 
 	hash := "hash-dup-" + newID()
-	key1 := &domain.APIKey{ProjectID: "proj-dup-hash", Name: "k1", KeyHash: hash, KeyPrefix: "sk_1", Scopes: []string{"read"}}
+	key1 := &domain.APIKey{ProjectID: testutil.ID("proj-dup-hash"), Name: "k1", KeyHash: hash, KeyPrefix: "sk_1", Scopes: []string{"read"}}
 	require.NoError(t, q.CreateAPIKey(ctx, key1))
 
-	key2 := &domain.APIKey{ProjectID: "proj-dup-hash", Name: "k2", KeyHash: hash, KeyPrefix: "sk_2", Scopes: []string{"read"}}
+	key2 := &domain.APIKey{ProjectID: testutil.ID("proj-dup-hash"), Name: "k2", KeyHash: hash, KeyPrefix: "sk_2", Scopes: []string{"read"}}
 	require.Error(t, q.CreateAPIKey(ctx,
 		key2))
 
@@ -107,7 +108,7 @@ func TestGetAPIKeyByHash(t *testing.T) {
 	mustClean(t, ctx)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-get-hash-" + newID(),
+		ProjectID: testutil.ID("proj-get-hash-" + newID()),
 		Name:      "by-hash",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_h",
@@ -133,7 +134,7 @@ func TestAPIKeyCacheVersion_RoundTripAndMutationBump(t *testing.T) {
 	mustClean(t, ctx)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-cache-version-" + newID(),
+		ProjectID: testutil.ID("proj-cache-version-" + newID()),
 		Name:      "cache-version",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_cv",
@@ -174,8 +175,8 @@ func TestListAPIKeysByProject(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-list-apikeys-" + newID()
-	otherProjectID := "proj-list-apikeys-other-" + newID()
+	projectID := testutil.ID("proj-list-apikeys-" + newID())
+	otherProjectID := testutil.ID("proj-list-apikeys-other-" + newID())
 
 	for i := range 3 {
 		key := &domain.APIKey{
@@ -235,7 +236,7 @@ func TestListAPIKeysByOrg(t *testing.T) {
 	otherOrgID := "org-list-apikeys-other-" + newID()
 
 	key1 := &domain.APIKey{
-		ProjectID: "proj-orgkeys-" + newID(),
+		ProjectID: testutil.ID("proj-orgkeys-" + newID()),
 		OrgID:     orgID,
 		Name:      "k1",
 		KeyHash:   "hash-" + newID(),
@@ -245,7 +246,7 @@ func TestListAPIKeysByOrg(t *testing.T) {
 	require.NoError(t, q.CreateAPIKey(ctx, key1))
 
 	key2 := &domain.APIKey{
-		ProjectID: "proj-orgkeys-" + newID(),
+		ProjectID: testutil.ID("proj-orgkeys-" + newID()),
 		OrgID:     orgID,
 		Name:      "k2",
 		KeyHash:   "hash-" + newID(),
@@ -256,7 +257,7 @@ func TestListAPIKeysByOrg(t *testing.T) {
 
 	// Key in other org.
 	otherKey := &domain.APIKey{
-		ProjectID: "proj-orgkeys-other-" + newID(),
+		ProjectID: testutil.ID("proj-orgkeys-other-" + newID()),
 		OrgID:     otherOrgID,
 		Name:      "other",
 		KeyHash:   "hash-" + newID(),
@@ -284,7 +285,7 @@ func TestListAPIKeysByOrg_CanRunWithClearedProjectRLSContext(t *testing.T) {
 
 	orgID := "org-rls-apikeys-" + newID()
 	key1 := &domain.APIKey{
-		ProjectID: "proj-orgkeys-rls-1-" + newID(),
+		ProjectID: testutil.ID("proj-orgkeys-rls-1-" + newID()),
 		OrgID:     orgID,
 		Name:      "k1",
 		KeyHash:   "hash-" + newID(),
@@ -292,7 +293,7 @@ func TestListAPIKeysByOrg_CanRunWithClearedProjectRLSContext(t *testing.T) {
 		Scopes:    []string{"api-keys:manage"},
 	}
 	key2 := &domain.APIKey{
-		ProjectID: "proj-orgkeys-rls-2-" + newID(),
+		ProjectID: testutil.ID("proj-orgkeys-rls-2-" + newID()),
 		OrgID:     orgID,
 		Name:      "k2",
 		KeyHash:   "hash-" + newID(),
@@ -343,7 +344,7 @@ func TestRevokeAPIKey(t *testing.T) {
 	mustClean(t, ctx)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-revoke-" + newID(),
+		ProjectID: testutil.ID("proj-revoke-" + newID()),
 		Name:      "revoke-me",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_rev",
@@ -379,7 +380,7 @@ func TestTouchAPIKeyLastUsed(t *testing.T) {
 	mustClean(t, ctx)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-touch-" + newID(),
+		ProjectID: testutil.ID("proj-touch-" + newID()),
 		Name:      "touch",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_t",
@@ -408,7 +409,7 @@ func TestMarkAPIKeyRotated_Lifecycle(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-rotate-" + newID()
+	projectID := testutil.ID("proj-rotate-" + newID())
 	old := &domain.APIKey{ProjectID: projectID, Name: "old", KeyHash: "hash-" + newID(), KeyPrefix: "sk_old", Scopes: []string{"jobs:read"}}
 	new_ := &domain.APIKey{ProjectID: projectID, Name: "new", KeyHash: "hash-" + newID(), KeyPrefix: "sk_new", Scopes: []string{"jobs:read"}}
 	require.NoError(t, q.CreateAPIKey(ctx, old))
@@ -460,7 +461,7 @@ func TestListAPIKeysDueRotation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-due-rotation-" + newID()
+	projectID := testutil.ID("proj-due-rotation-" + newID())
 	rotDays := 30
 	pastRotation := time.Now().UTC().Add(-1 * time.Hour).Truncate(time.Microsecond)
 	futureRotation := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Microsecond)
@@ -527,7 +528,7 @@ func TestDisableAPIKeyAutoRotationClearsSchedulerEligibility(t *testing.T) {
 	rotDays := 30
 	pastRotation := time.Now().UTC().Add(-1 * time.Hour).Truncate(time.Microsecond)
 	key := &domain.APIKey{
-		ProjectID:            "proj-disable-rotation-" + newID(),
+		ProjectID:            testutil.ID("proj-disable-rotation-" + newID()),
 		Name:                 "due-without-webhook",
 		KeyHash:              "hash-" + newID(),
 		KeyPrefix:            "sk_dis",
@@ -561,7 +562,7 @@ func TestListAPIKeysExpiringSoon(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-expiring-" + newID()
+	projectID := testutil.ID("proj-expiring-" + newID())
 
 	// Key expiring in 3 days.
 	soonExpiry := time.Now().UTC().Add(3 * 24 * time.Hour).Truncate(time.Microsecond)

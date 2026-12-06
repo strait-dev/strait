@@ -22,7 +22,7 @@ func TestRuns_GetLatestCheckpoint_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-latest-checkpoint")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-latest-checkpoint"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	cp1 := &domain.RunCheckpoint{RunID: run.ID, Source: "sdk", State: json.RawMessage(`{"step":1}`)}
@@ -47,7 +47,7 @@ func TestRuns_GetLatestCheckpoint_NoCheckpoints(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-latest-checkpoint-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-latest-checkpoint-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	latest, err := q.GetLatestCheckpoint(ctx, run.ID)
@@ -74,7 +74,7 @@ func TestRuns_ListFinishedRunsSince_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-finished-runs-since"
+	projectID := testutil.ID("project-finished-runs-since")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	cutoff := time.Now().UTC().Add(-1 * time.Hour)
@@ -108,7 +108,7 @@ func TestRuns_ListFinishedRunsSince_ExcludesBeforeCutoff(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-finished-runs-before"
+	projectID := testutil.ID("project-finished-runs-before")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	// Create a run finished before cutoff - use direct SQL to control finished_at.
@@ -137,7 +137,7 @@ func TestRuns_ListFinishedRunsSince_ExcludesNonTerminal(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-finished-runs-nonterminal"
+	projectID := testutil.ID("project-finished-runs-nonterminal")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	r1 := baseRun(job, newID())
@@ -159,7 +159,7 @@ func TestRuns_ListDLQDepthByJob_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-dlq-depth"
+	projectID := testutil.ID("project-dlq-depth")
 	job := baseJob(newID(), projectID)
 	threshold := 2
 	job.DLQAlertThreshold = &threshold
@@ -211,7 +211,7 @@ func TestRuns_ListDLQDepthByJob_BelowThreshold(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-dlq-below-threshold"
+	projectID := testutil.ID("project-dlq-below-threshold")
 	job := baseJob(newID(), projectID)
 	threshold := 5
 	job.DLQAlertThreshold = &threshold
@@ -248,7 +248,7 @@ func TestRuns_ListQueueDepthByJob_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-queue-depth"
+	projectID := testutil.ID("project-queue-depth")
 	job := baseJob(newID(), projectID)
 	threshold := 2
 	job.QueueDepthAlertThreshold = &threshold
@@ -290,7 +290,7 @@ func TestRuns_ListQueueDepthByJob_ExcludesExecuting(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-queue-depth-exclude"
+	projectID := testutil.ID("project-queue-depth-exclude")
 	job := baseJob(newID(), projectID)
 	threshold := 1
 	job.QueueDepthAlertThreshold = &threshold
@@ -318,7 +318,7 @@ func TestRuns_GetRunsByIDs_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-runs-by-ids")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-by-ids"))
 	r1 := mustCreateRun(t, ctx, q, job)
 	r2 := mustCreateRun(t, ctx, q, job)
 
@@ -338,7 +338,7 @@ func TestRuns_GetRunsByIDs_ReadsSplitRunState(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-runs-by-ids-state")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-by-ids-state"))
 	run := mustCreateRun(t, ctx, q, job)
 	if _, err := testDB.Pool.Exec(ctx,
 		`UPDATE job_runs SET status = 'executing', priority = 1 WHERE id = $1`,
@@ -379,7 +379,7 @@ func TestRuns_GetRunsByIDs_SomeMissing(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-runs-by-ids-missing")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-by-ids-missing"))
 	r1 := mustCreateRun(t, ctx, q, job)
 	missingID := newID()
 
@@ -411,7 +411,7 @@ func TestRuns_GetRunErrorClass_WithErrorClass(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-error-class")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-error-class"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -440,7 +440,7 @@ func TestRuns_GetRunErrorClass_WithoutErrorClass(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-error-class-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-error-class-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	ec, err := q.GetRunErrorClass(ctx, run.ID)
@@ -466,7 +466,7 @@ func TestRuns_CancelJobRunsByWorkflowRun_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cancel-wf-runs"
+	projectID := testutil.ID("project-cancel-wf-runs")
 
 	// Create workflow, step, run, step run linked to a job run.
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
@@ -532,7 +532,7 @@ func TestRuns_CancelJobRunsByWorkflowRun_SkipsAlreadyTerminal(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cancel-wf-terminal"
+	projectID := testutil.ID("project-cancel-wf-terminal")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -571,7 +571,7 @@ func TestRuns_CancelJobRunsByWorkflowRun_UnrelatedUntouched(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cancel-wf-unrelated"
+	projectID := testutil.ID("project-cancel-wf-unrelated")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	// Create an unrelated executing run.
@@ -602,7 +602,7 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-pause-wf-runs"
+	projectID := testutil.ID("project-pause-wf-runs")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -705,7 +705,7 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_SkipsNonExecuting(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-pause-wf-skip"
+	projectID := testutil.ID("project-pause-wf-skip")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -759,7 +759,7 @@ func seedPgQueClaimedWorkflowStepRun(
 ) pgQueClaimedWorkflowFixture {
 	t.Helper()
 
-	projectID := "project-pgque-workflow-" + suffix
+	projectID := testutil.ID("project-pgque-workflow-" + suffix)
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: new(projectID)})
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(stepJob.ID)})
@@ -861,7 +861,7 @@ func TestRuns_RequeuePausedJobRuns_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-requeue-paused"
+	projectID := testutil.ID("project-requeue-paused")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -948,7 +948,7 @@ func TestRuns_ActivateDueRuns_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-activate-due")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-activate-due"))
 
 	// Create a delayed run scheduled in the past.
 	r := baseRun(job, newID())
@@ -1021,7 +1021,7 @@ func TestRuns_ActivateDueRuns_KeepsFuture(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-activate-future")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-activate-future"))
 
 	future := time.Now().UTC().Add(1 * time.Hour)
 	r := baseRun(job, newID())
@@ -1054,7 +1054,7 @@ func TestRuns_BulkCancelRuns_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-bulk-cancel")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-bulk-cancel"))
 	r1 := baseRun(job, newID())
 	r1.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -1081,7 +1081,7 @@ func TestRuns_BulkCancelRuns_ReleasesActiveCounterWithoutMutatingHotState(t *tes
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-bulk-cancel-counter")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-bulk-cancel-counter"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -1134,7 +1134,7 @@ func TestRuns_BulkCancelRuns_DoesNotRewriteZeroActiveCounter(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-bulk-cancel-zero-counter")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-bulk-cancel-zero-counter"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -1192,7 +1192,7 @@ func TestRuns_BulkCancelRuns_SkipsTerminal(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-bulk-cancel-terminal")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-bulk-cancel-terminal"))
 	r := baseRun(job, newID())
 	r.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -1285,7 +1285,7 @@ func TestRuns_CancelChildRunsByParentIDs_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cancel-children")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cancel-children"))
 	parent := mustCreateRun(t, ctx, q, job)
 
 	child := baseRun(job, newID())
@@ -1337,7 +1337,7 @@ func TestRuns_BulkReplayDeadLetterRuns_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-bulk-replay")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-bulk-replay"))
 
 	r := baseRun(job, newID())
 	r.Status = domain.StatusExecuting
@@ -1366,7 +1366,7 @@ func TestRuns_BulkReplayDeadLetterRuns_ByProjectID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-bulk-replay-project"
+	projectID := testutil.ID("project-bulk-replay-project")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	for range 3 {
@@ -1396,7 +1396,7 @@ func TestRuns_BulkReplayDeadLetterRuns_NoneAvailable(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.BulkReplayDeadLetterRuns(ctx, nil, "nonexistent-project", 100)
+	_, err := q.BulkReplayDeadLetterRuns(ctx, nil, testutil.ID("nonexistent-project"), 100)
 	require.Error(t, err)
 
 }
@@ -1408,7 +1408,7 @@ func TestRuns_BatchUpdateHeartbeat_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-heartbeat")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-heartbeat"))
 	r1 := mustCreateRun(t, ctx, q, job)
 	r2 := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.BatchUpdateHeartbeat(ctx,
@@ -1456,7 +1456,7 @@ func BenchmarkHeartbeatWritePath(b *testing.B) {
 		b.Fatalf("CleanTables() error = %v", err)
 	}
 
-	job := baseJob(newID(), "project-heartbeat-bench")
+	job := baseJob(newID(), testutil.ID("project-heartbeat-bench"))
 	if err := q.CreateJob(ctx, job); err != nil {
 		b.Fatalf("CreateJob() error = %v", err)
 	}
@@ -1504,7 +1504,7 @@ func TestRuns_ResetRunIdempotencyKey_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reset-idemp")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reset-idemp"))
 	r := baseRun(job, newID())
 	r.IdempotencyKey = "unique-key-123"
 	require.NoError(t, q.CreateRun(ctx,
@@ -1525,7 +1525,7 @@ func TestRuns_ResetRunIdempotencyKey_AlreadyEmpty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reset-idemp-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reset-idemp-empty"))
 	r := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.ResetRunIdempotencyKey(
 		ctx, r.ID))
@@ -1551,7 +1551,7 @@ func TestRuns_RescheduleRun_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reschedule")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reschedule"))
 	r := baseRun(job, newID())
 	r.Status = domain.StatusQueued
 	require.NoError(t, q.CreateRun(ctx,
@@ -1596,7 +1596,7 @@ func TestRuns_RescheduleRun_SameDelayedScheduleDoesNotRewriteState(t *testing.T)
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reschedule-noop")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reschedule-noop"))
 	scheduledAt := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Microsecond)
 	r := baseRun(job, newID())
 	r.Status = domain.StatusDelayed
@@ -1656,7 +1656,7 @@ func TestRuns_RescheduleRun_SamePayloadDoesNotRewriteLedger(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reschedule-payload-noop")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reschedule-payload-noop"))
 	scheduledAt := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Microsecond)
 	payload := json.RawMessage(`{"kind":"same","value":1}`)
 	r := baseRun(job, newID())
@@ -1760,7 +1760,7 @@ func TestRuns_UpdateRunStatus_SameLedgerPayloadDoesNotRewriteJobRuns(t *testing.
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-status-ledger-payload-noop")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-status-ledger-payload-noop"))
 	payload := json.RawMessage(`{"kind":"same","value":1}`)
 	unchanged := baseRun(job, newID())
 	unchanged.Status = domain.StatusExecuting
@@ -1869,7 +1869,7 @@ func TestRuns_RescheduleRun_CannotRescheduleExecuting(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reschedule-exec")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reschedule-exec"))
 	r := baseRun(job, newID())
 	r.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -1887,7 +1887,7 @@ func TestRuns_BulkCancelByFilter_ByJobID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-bulk-cancel-filter"
+	projectID := testutil.ID("project-bulk-cancel-filter")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	r1 := baseRun(job, newID())
@@ -1913,7 +1913,7 @@ func TestRuns_BulkCancelByFilter_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	ids, err := q.BulkCancelByFilter(ctx, "nonexistent-project", store.BulkCancelFilter{}, time.Now().UTC(), "cancel")
+	ids, err := q.BulkCancelByFilter(ctx, testutil.ID("nonexistent-project"), store.BulkCancelFilter{}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.Len(t, ids, 0)
 
@@ -1924,7 +1924,7 @@ func TestRuns_BulkCancelByFilter_ExcludesExecuting(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-bulk-cancel-filter-exec"
+	projectID := testutil.ID("project-bulk-cancel-filter-exec")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	r := baseRun(job, newID())
@@ -1945,7 +1945,7 @@ func TestRuns_CountActiveRunsForJob_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-count-active")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-count-active"))
 
 	r1 := baseRun(job, newID())
 	r1.Status = domain.StatusQueued
@@ -1993,8 +1993,8 @@ func TestRuns_CountActiveRunsForJob_CrossJobIsolation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job1 := mustCreateJob(t, ctx, q, "project-count-active-iso")
-	job2 := mustCreateJob(t, ctx, q, "project-count-active-iso")
+	job1 := mustCreateJob(t, ctx, q, testutil.ID("project-count-active-iso"))
+	job2 := mustCreateJob(t, ctx, q, testutil.ID("project-count-active-iso"))
 
 	r1 := baseRun(job1, newID())
 	r1.Status = domain.StatusQueued
@@ -2019,11 +2019,11 @@ func TestRuns_CancelActiveRunsForJob_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cancel-active")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cancel-active"))
 
 	r1 := baseRun(job, newID())
 	r1.Status = domain.StatusQueued
-	r1.WorkflowStepRunID = "step-run-cancel-active"
+	r1.WorkflowStepRunID = testutil.ID("step-run-cancel-active")
 	r1.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
 		r1))
@@ -2043,7 +2043,7 @@ func TestRuns_CancelActiveRunsForJob_HappyPath(t *testing.T) {
 	for _, cr := range canceled {
 		byID[cr.ID] = cr
 	}
-	if got := byID[r1.ID]; got.WorkflowStepRunID != "step-run-cancel-active" || got.JobID != job.ID || got.ProjectID != job.ProjectID || got.ExecutionMode != domain.ExecutionModeWorker {
+	if got := byID[r1.ID]; got.WorkflowStepRunID != testutil.ID("step-run-cancel-active") || got.JobID != job.ID || got.ProjectID != job.ProjectID || got.ExecutionMode != domain.ExecutionModeWorker {
 		require.Failf(t, "test failure",
 
 			"canceled run metadata = %+v", got)
@@ -2057,7 +2057,7 @@ func TestRuns_CancelActiveRunsForJobExcept_PreservesReplacementRun(t *testing.T)
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cancel-active-except")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cancel-active-except"))
 
 	oldRun := baseRun(job, newID())
 	oldRun.Status = domain.StatusExecuting
@@ -2103,7 +2103,7 @@ func TestRuns_CancelActiveRunsForJob_SkipsTerminal(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cancel-active-terminal")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cancel-active-terminal"))
 	r := baseRun(job, newID())
 	r.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -2130,7 +2130,7 @@ func TestRuns_CountRunIterations_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-count-iterations")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-count-iterations"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	for i := range 3 {
@@ -2151,7 +2151,7 @@ func TestRuns_CountRunIterations_NoIterations(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-count-iterations-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-count-iterations-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	count, err := q.CountRunIterations(ctx, run.ID)
@@ -2178,7 +2178,7 @@ func TestRuns_CreateRunIteration_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-create-iteration")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-create-iteration"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	iter := &domain.RunIteration{RunID: run.ID, Iteration: 1, Description: "first iteration"}
@@ -2197,7 +2197,7 @@ func TestRuns_CreateRunIteration_AutoID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-create-iteration-autoid")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-create-iteration-autoid"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	iter := &domain.RunIteration{RunID: run.ID, Iteration: 1}
@@ -2214,7 +2214,7 @@ func TestRuns_CreateRunIteration_CustomID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-create-iteration-custom")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-create-iteration-custom"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	customID := newID()
@@ -2235,7 +2235,7 @@ func TestRunState_ListRunState_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-run-state")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-run-state"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	s1 := &domain.RunState{RunID: run.ID, StateKey: "alpha", Value: json.RawMessage(`"hello"`)}
@@ -2264,7 +2264,7 @@ func TestRunState_UpsertSameValueDoesNotRewrite(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-noop")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-noop"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	state := &domain.RunState{RunID: run.ID, StateKey: "cursor", Value: json.RawMessage(`{"page":1}`)}
@@ -2330,7 +2330,7 @@ func TestRunState_ListRunState_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-run-state-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-run-state-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	items, err := q.ListRunState(ctx, run.ID)
@@ -2344,7 +2344,7 @@ func TestRunState_ListRunState_CrossRunIsolation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-run-state-iso")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-run-state-iso"))
 	run1 := mustCreateRun(t, ctx, q, job)
 	run2 := mustCreateRun(t, ctx, q, job)
 
@@ -2367,7 +2367,7 @@ func TestRunState_CopyRunState_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-copy-run-state")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-copy-run-state"))
 	source := mustCreateRun(t, ctx, q, job)
 	target := mustCreateRun(t, ctx, q, job)
 
@@ -2390,7 +2390,7 @@ func TestRunState_CopyRunState_DoesNotOverwriteExisting(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-copy-no-overwrite")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-copy-no-overwrite"))
 	source := mustCreateRun(t, ctx, q, job)
 	target := mustCreateRun(t, ctx, q, job)
 
@@ -2417,7 +2417,7 @@ func TestRunState_CopyRunState_EmptySource(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-copy-empty-source")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-copy-empty-source"))
 	source := mustCreateRun(t, ctx, q, job)
 	target := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.CopyRunState(ctx, source.
@@ -2436,7 +2436,7 @@ func TestRunResource_CreateRunResourceSnapshot_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-resource-snapshot")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-resource-snapshot"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	snap := &domain.RunResourceSnapshot{
@@ -2461,7 +2461,7 @@ func TestRunResource_CreateRunResourceSnapshot_AutoID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-resource-snapshot-autoid")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-resource-snapshot-autoid"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	snap := &domain.RunResourceSnapshot{RunID: run.ID, CPUPercent: 10}
@@ -2477,7 +2477,7 @@ func TestRunResource_CreateRunResourceSnapshot_CustomID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-resource-snapshot-custom")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-resource-snapshot-custom"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	customID := newID()
@@ -2497,7 +2497,7 @@ func TestRunResource_ListRunResourceSnapshots_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-snapshots")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-snapshots"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	for i := range 3 {
@@ -2523,7 +2523,7 @@ func TestRunResource_ListRunResourceSnapshots_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-snapshots-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-snapshots-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	snapshots, err := q.ListRunResourceSnapshots(ctx, run.ID, nil, nil, 10)
@@ -2539,7 +2539,7 @@ func TestRunResource_ListRunResourceSnapshots_TimeFilter(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-snapshots-time")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-snapshots-time"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	for range 3 {

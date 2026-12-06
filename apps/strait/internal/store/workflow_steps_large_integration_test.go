@@ -17,7 +17,7 @@ func TestIntegration_ListStepsByWorkflow_ReturnsMoreThanFiveHundredSteps(t *test
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-large-workflow-" + newID()
+	projectID := testutil.ID("project-large-workflow-" + newID())
 	require.NoError(t, q.SetProjectContext(ctx,
 		projectID,
 	))

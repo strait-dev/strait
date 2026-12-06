@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,7 +58,7 @@ func TestIntegration_PROJ024_EnvironmentSlugIsUniquePerProject(t *testing.T) {
 	mustClean(t, ctx)
 	q := mustStore(t)
 
-	projectID := "proj-024-" + newID()
+	projectID := testutil.ID("proj-024-" + newID())
 	first := &domain.Environment{ProjectID: projectID, Name: "Staging", Slug: "staging"}
 	require.NoError(t, q.CreateEnvironment(ctx, first))
 
@@ -66,7 +67,7 @@ func TestIntegration_PROJ024_EnvironmentSlugIsUniquePerProject(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, store.ErrEnvironmentSlugTaken), "got %v", err)
 
-	other := &domain.Environment{ProjectID: "proj-024-other-" + newID(), Name: "Staging", Slug: "staging"}
+	other := &domain.Environment{ProjectID: testutil.ID("proj-024-other-" + newID()), Name: "Staging", Slug: "staging"}
 	assert.NoError(t, q.CreateEnvironment(ctx, other), "the same slug in another project is allowed")
 
 	second := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
@@ -82,7 +83,7 @@ func TestIntegration_PROJ047_DuplicateSecretNameInOneScope(t *testing.T) {
 	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
 	mustClean(t, ctx)
 
-	projectID := "proj-047-" + newID()
+	projectID := testutil.ID("proj-047-" + newID())
 	env := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
 	require.NoError(t, q.CreateEnvironment(ctx, env))
 	jobA := mustCreateJob(t, ctx, q, projectID)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -18,7 +19,7 @@ func TestIntegration_CompensationRunsTrackTerminalJobResult(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-compensation-runs"
+	projectID := testutil.ID("project-compensation-runs")
 	require.NoError(t, q.SetProjectContext(ctx,
 		projectID))
 

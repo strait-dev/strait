@@ -15,11 +15,12 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 func accProject(t *testing.T, ctx context.Context, q *store.Queries) string {
 	t.Helper()
-	id := "proj-acc-" + newID()
+	id := testutil.ID("proj-acc-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: id, Name: "acc " + id}))
 	return id
 }

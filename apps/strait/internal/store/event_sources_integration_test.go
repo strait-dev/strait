@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +21,7 @@ func TestCreateEventSource(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID:   "project-event-src-create",
+		ProjectID:   testutil.ID("project-event-src-create"),
 		Name:        "webhook-events",
 		Description: "Incoming webhooks",
 		Schema:      json.RawMessage(`{"type":"object"}`),
@@ -69,7 +70,7 @@ func TestGetEventSource_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetEventSource(ctx, newID(), "project-not-found")
+	_, err := q.GetEventSource(ctx, newID(), testutil.ID("project-not-found"))
 	require.True(t, errors.Is(err, store.
 		ErrEventSourceNotFound,
 	))
@@ -82,7 +83,7 @@ func TestGetEventSourceByName(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID:   "project-event-src-byname",
+		ProjectID:   testutil.ID("project-event-src-byname"),
 		Name:        "deploy-events",
 		Description: "Deployment events",
 		Enabled:     true,
@@ -103,7 +104,7 @@ func TestListEventSources(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-event-src-list"
+	projectID := testutil.ID("project-event-src-list")
 
 	src1 := &domain.EventSource{
 		ProjectID: projectID,
@@ -143,7 +144,7 @@ func TestUpdateEventSource(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID:   "project-event-src-update",
+		ProjectID:   testutil.ID("project-event-src-update"),
 		Name:        "update-me",
 		Description: "Original desc",
 		Enabled:     true,
@@ -179,7 +180,7 @@ func TestDeleteEventSource(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID: "project-event-src-delete",
+		ProjectID: testutil.ID("project-event-src-delete"),
 		Name:      "delete-me",
 		Enabled:   true,
 	}
@@ -202,7 +203,7 @@ func TestCreateEventSubscription(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID: "project-event-sub-create",
+		ProjectID: testutil.ID("project-event-sub-create"),
 		Name:      "sub-source",
 		Enabled:   true,
 	}
@@ -254,7 +255,7 @@ func TestDeleteEventSubscription(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID: "project-event-sub-delete",
+		ProjectID: testutil.ID("project-event-sub-delete"),
 		Name:      "sub-delete-source",
 		Enabled:   true,
 	}

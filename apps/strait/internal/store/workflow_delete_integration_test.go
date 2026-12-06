@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +20,7 @@ func TestDeleteWorkflow_DeletesTerminalRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-delete-workflow-" + newID()
+	projectID := testutil.ID("project-delete-workflow-" + newID())
 	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "delete-workflow", Slug: "delete-workflow-" + newID(), Enabled: true, Version: 1}
 	require.NoError(t, q.CreateWorkflow(ctx, wf))
 
@@ -64,7 +65,7 @@ func TestDeleteWorkflow_RejectsActiveRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-delete-active-workflow-" + newID()
+	projectID := testutil.ID("project-delete-active-workflow-" + newID())
 	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "delete-active-workflow", Slug: "delete-active-workflow-" + newID(), Enabled: true, Version: 1}
 	require.NoError(t, q.CreateWorkflow(ctx, wf))
 

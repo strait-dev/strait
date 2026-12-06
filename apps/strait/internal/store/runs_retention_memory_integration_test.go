@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,7 +42,7 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 
 	t.Run("RUNS-256 a run that waited longer than the retention is kept for the full retention from its finish time", func(t *testing.T) {
 		mustClean(t, ctx)
-		job := mustCreateJob(t, ctx, q, "project-runs-256")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-256"))
 
 		waitedThenFinishedNow := endedRun(t, ctx, q, job, 100*day, 0)
 		finishedLongAgo := endedRun(t, ctx, q, job, 100*day, 40*day)
@@ -56,7 +57,7 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 
 	t.Run("RUNS-261 a repeated or interrupted retention pass leaves no orphan rows and the next pass finishes", func(t *testing.T) {
 		mustClean(t, ctx)
-		job := mustCreateJob(t, ctx, q, "project-runs-261")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-261"))
 		var old []*domain.JobRun
 		for range 5 {
 			old = append(old, endedRun(t, ctx, q, job, 100*day, 40*day))
@@ -90,7 +91,7 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 
 	t.Run("RUNS-248 the sweep deletes expired memory and keeps keys without a TTL", func(t *testing.T) {
 		mustClean(t, ctx)
-		job := mustCreateJob(t, ctx, q, "project-runs-248")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-248"))
 		insert := func(key string, expires *time.Time) {
 			_, err := testDB.Pool.Exec(ctx, `
 				INSERT INTO job_memory (job_id, project_id, memory_key, value, size_bytes, ttl_expires_at)
@@ -119,8 +120,8 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 
 	t.Run("RUNS-251 memory is deleted with its job and another job's memory stays", func(t *testing.T) {
 		mustClean(t, ctx)
-		doomed := mustCreateJob(t, ctx, q, "project-runs-251")
-		other := mustCreateJob(t, ctx, q, "project-runs-251")
+		doomed := mustCreateJob(t, ctx, q, testutil.ID("project-runs-251"))
+		other := mustCreateJob(t, ctx, q, testutil.ID("project-runs-251"))
 		for _, job := range []*domain.Job{doomed, other} {
 			require.NoError(t, q.UpsertJobMemory(ctx, &domain.JobMemory{
 				JobID: job.ID, ProjectID: job.ProjectID, MemoryKey: "k", Value: []byte(`"v"`), SizeBytes: 3,

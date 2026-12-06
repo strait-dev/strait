@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // Integration tests for the idempotency foursome, which had zero
@@ -27,7 +28,7 @@ func TestIdempotency_TryAcquire_NewKey_Acquired(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	status, code, _, body, err := q.TryAcquireIdempotencyKey(ctx, "proj-idem-"+newID(), "key-"+newID(), time.Hour)
+	status, code, _, body, err := q.TryAcquireIdempotencyKey(ctx, testutil.ID("proj-idem-"+newID()), "key-"+newID(), time.Hour)
 	require.NoError(t, err)
 	require.Equal(t, store.
 		IdempotencyAcquired,
@@ -45,7 +46,7 @@ func TestIdempotency_TryAcquire_Pending_ReturnsPending(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-idem-" + newID()
+	projectID := testutil.ID("proj-idem-" + newID())
 	key := "key-" + newID()
 
 	// First call wins and acquires.
@@ -73,7 +74,7 @@ func TestIdempotency_TryAcquire_Completed_ReturnsCachedResponse(t *testing.T) {
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
-	projectID := "proj-idem-" + newID()
+	projectID := testutil.ID("proj-idem-" + newID())
 	key := "key-" + newID()
 
 	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour); err != nil {
@@ -115,7 +116,7 @@ func TestIdempotency_TryAcquire_ExpiredReacquire(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-idem-" + newID()
+	projectID := testutil.ID("proj-idem-" + newID())
 	key := "key-" + newID()
 
 	// Acquire with a TTL that's already in the past by the time the row
@@ -142,7 +143,7 @@ func TestIdempotency_TryAcquire_RaceBetweenGoroutines(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-idem-race-" + newID()
+	projectID := testutil.ID("proj-idem-race-" + newID())
 	key := "key-race-" + newID()
 
 	const goroutines = 50
@@ -199,7 +200,7 @@ func TestIdempotency_Complete_UpdatesRow(t *testing.T) {
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
-	projectID := "proj-idem-" + newID()
+	projectID := testutil.ID("proj-idem-" + newID())
 	key := "key-" + newID()
 
 	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour); err != nil {
@@ -240,7 +241,7 @@ func TestIdempotency_Complete_NotFound_NoError(t *testing.T) {
 	// rows). The function does not differentiate this from "row with
 	// status != pending" — both are silently ignored, which is the
 	// correct behavior for an idempotent retry path.
-	err := q.CompleteIdempotencyKey(ctx, "proj-missing-"+newID(), "key-missing", 200, nil, []byte(`"ok"`))
+	err := q.CompleteIdempotencyKey(ctx, testutil.ID("proj-missing-"+newID()), "key-missing", 200, nil, []byte(`"ok"`))
 	require.NoError(t, err)
 
 }
@@ -252,7 +253,7 @@ func TestIdempotency_Delete_RemovesRow(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-idem-" + newID()
+	projectID := testutil.ID("proj-idem-" + newID())
 	key := "key-" + newID()
 
 	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour); err != nil {
@@ -280,7 +281,7 @@ func TestIdempotency_Delete_NotFound_Zero(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	rows, err := q.DeleteIdempotencyKey(ctx, "proj-missing-"+newID(), "key-missing")
+	rows, err := q.DeleteIdempotencyKey(ctx, testutil.ID("proj-missing-"+newID()), "key-missing")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, rows)
 
@@ -293,7 +294,7 @@ func TestIdempotency_CleanExpired_DeletesOnlyExpired(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-idem-cleanup-" + newID()
+	projectID := testutil.ID("proj-idem-cleanup-" + newID())
 
 	// 25 expired rows.
 	for i := range 25 {

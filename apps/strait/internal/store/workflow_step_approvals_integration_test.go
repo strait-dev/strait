@@ -23,7 +23,7 @@ func TestUpdateWorkflowStepApproval(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-update-approval", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-update-approval"), domain.StepPending)
 
 	approval := &domain.WorkflowStepApproval{
 		ID:                newID(),
@@ -64,7 +64,7 @@ func TestUpdateWorkflowStepApproval_RejectsStaleDecision(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-update-approval-stale", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-update-approval-stale"), domain.StepPending)
 
 	approval := &domain.WorkflowStepApproval{
 		ID:                newID(),
@@ -108,7 +108,7 @@ func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner(t *testing
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-update-approval-race", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-update-approval-race"), domain.StepPending)
 
 	approval := &domain.WorkflowStepApproval{
 		ID:                newID(),
@@ -160,7 +160,7 @@ func TestListApprovalsPastReminderPoint(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-approvals-reminder", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-approvals-reminder"), domain.StepPending)
 
 	// Create an approval that is past the 50% reminder point.
 	requestedAt := time.Now().UTC().Add(-30 * time.Minute)
@@ -192,7 +192,7 @@ func TestGetApprovalStats(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-approval-stats"
+	projectID := testutil.ID("project-approval-stats")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -245,7 +245,7 @@ func TestGetStepRunByWorkflowRunAndRef_LookupAndNotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-step-run-by-ref", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-step-run-by-ref"), domain.StepPending)
 
 	got, err := q.GetStepRunByWorkflowRunAndRef(ctx, wfRun.ID, stepRun.StepRef)
 	require.NoError(t, err)
@@ -275,7 +275,7 @@ func TestListExpiredWorkflowStepApprovals_Integration(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-expired-approvals", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-expired-approvals"), domain.StepPending)
 
 	// Already expired.
 	expired := time.Now().UTC().Add(-1 * time.Minute)

@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,7 +24,7 @@ func TestBUN067_DeploymentStateMovesInOrder(t *testing.T) {
 	mustClean(t, ctx)
 
 	t.Run("BUN-067 a draft cannot be promoted and stays a draft", func(t *testing.T) {
-		dep := newDeployment("proj-bun067-a", "production", "node")
+		dep := newDeployment(testutil.ID("proj-bun067-a"), "production", "node")
 		require.NoError(t, q.CreateDeploymentVersion(ctx, dep))
 
 		_, err := q.PromoteDeploymentVersion(ctx, dep.ID, dep.ProjectID, dep.Environment, "op")
@@ -36,8 +37,8 @@ func TestBUN067_DeploymentStateMovesInOrder(t *testing.T) {
 	})
 
 	t.Run("BUN-067 a failed promote leaves the currently promoted deployment promoted", func(t *testing.T) {
-		live := newDeployment("proj-bun067-b", "production", "node")
-		draft := newDeployment("proj-bun067-b", "production", "node")
+		live := newDeployment(testutil.ID("proj-bun067-b"), "production", "node")
+		draft := newDeployment(testutil.ID("proj-bun067-b"), "production", "node")
 		require.NoError(t, q.CreateDeploymentVersion(ctx, live))
 		require.NoError(t, q.CreateDeploymentVersion(ctx, draft))
 		_, err := q.FinalizeDeploymentVersion(ctx, live.ID, live.ProjectID, "op")
@@ -55,7 +56,7 @@ func TestBUN067_DeploymentStateMovesInOrder(t *testing.T) {
 	})
 
 	t.Run("BUN-067 draft then finalized then promoted, and finalize never demotes a promoted deployment", func(t *testing.T) {
-		dep := newDeployment("proj-bun067-c", "production", "node")
+		dep := newDeployment(testutil.ID("proj-bun067-c"), "production", "node")
 		require.NoError(t, q.CreateDeploymentVersion(ctx, dep))
 
 		fin, err := q.FinalizeDeploymentVersion(ctx, dep.ID, dep.ProjectID, "op")
@@ -76,19 +77,19 @@ func TestBUN067_DeploymentStateMovesInOrder(t *testing.T) {
 	})
 
 	t.Run("BUN-067 promote of a missing or foreign deployment is not found", func(t *testing.T) {
-		dep := newDeployment("proj-bun067-d", "production", "node")
+		dep := newDeployment(testutil.ID("proj-bun067-d"), "production", "node")
 		require.NoError(t, q.CreateDeploymentVersion(ctx, dep))
 		_, err := q.FinalizeDeploymentVersion(ctx, dep.ID, dep.ProjectID, "op")
 		require.NoError(t, err)
 
-		_, err = q.PromoteDeploymentVersion(ctx, dep.ID, "proj-other", dep.Environment, "op")
+		_, err = q.PromoteDeploymentVersion(ctx, dep.ID, testutil.ID("proj-other"), dep.Environment, "op")
 		require.ErrorIs(t, err, store.ErrDeploymentVersionNotFound)
-		_, err = q.PromoteDeploymentVersion(ctx, "missing", dep.ProjectID, dep.Environment, "op")
+		_, err = q.PromoteDeploymentVersion(ctx, testutil.ID("missing"), dep.ProjectID, dep.Environment, "op")
 		require.ErrorIs(t, err, store.ErrDeploymentVersionNotFound)
 	})
 
 	t.Run("BUN-067 an old promoted deployment survives every retention sweep", func(t *testing.T) {
-		dep := newDeployment("proj-bun067-e", "production", "node")
+		dep := newDeployment(testutil.ID("proj-bun067-e"), "production", "node")
 		require.NoError(t, q.CreateDeploymentVersion(ctx, dep))
 		_, err := q.FinalizeDeploymentVersion(ctx, dep.ID, dep.ProjectID, "op")
 		require.NoError(t, err)

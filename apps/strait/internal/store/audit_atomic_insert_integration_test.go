@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -32,7 +33,7 @@ func TestCreateAuditEvent_CrashBetweenInsertAndSignature_DoesNotBreakChain(t *te
 	key, _ := store.DeriveAuditSigningKey("atomic-insert-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-atomic-insert"
+	projectID := testutil.ID("proj-atomic-insert")
 	// Seed a handful of healthy rows so the chain has a tail for the
 	// aborted insert to fail against.
 	insertTestChain(ctx, t, q, projectID, 3)
@@ -55,7 +56,7 @@ func TestCreateAuditEvent_CrashBetweenInsertAndSignature_DoesNotBreakChain(t *te
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "aborted",
+		ResourceID:   testutil.ID("aborted"),
 		Details:      json.RawMessage(`{"aborted":true}`),
 	}
 	err := q.CreateAuditEvent(ctx, ev)
@@ -99,11 +100,11 @@ func TestCreateAuditEvent_FailedAttemptDoesNotPinRotationEpoch(t *testing.T) {
 	rootKey, _ := store.DeriveAuditSigningKey("stale-epoch-retry-secret")
 	q.SetAuditSigningKey(rootKey)
 
-	projectID := "proj-stale-epoch-retry"
+	projectID := testutil.ID("proj-stale-epoch-retry")
 	require.NoError(t, q.CreateAuditEvent(ctx, &domain.AuditEvent{ProjectID: projectID,
 
 		ActorID: "actor", ActorType: "user", Action: domain.
-				AuditActionJobCreated, ResourceType: "job", ResourceID: "seed", Details: json.RawMessage(`{"seed":true}`)}))
+				AuditActionJobCreated, ResourceType: "job", ResourceID: testutil.ID("seed"), Details: json.RawMessage(`{"seed":true}`)}))
 
 	if _, err := q.RotateAuditSigningKey(ctx, projectID, "rotator-1"); err != nil {
 		require.Failf(t, "test failure",
@@ -123,7 +124,7 @@ func TestCreateAuditEvent_FailedAttemptDoesNotPinRotationEpoch(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "retry-after-rotation",
+		ResourceID:   testutil.ID("retry-after-rotation"),
 		Details:      json.RawMessage(`{"retry":true}`),
 	}
 	err := q.CreateAuditEvent(ctx, ev)

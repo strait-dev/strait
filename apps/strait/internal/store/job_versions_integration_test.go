@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +21,7 @@ func TestCreateJobVersion(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-job-version-create")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-create"))
 
 	v := &domain.JobVersion{
 		ID:          newID(),
@@ -45,7 +46,7 @@ func TestGetJobVersion(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-job-version-get")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-get"))
 
 	v := &domain.JobVersion{
 		ID:            newID(),
@@ -81,7 +82,7 @@ func TestListJobVersionsByJob(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-job-version-list")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-list"))
 
 	for i := 1; i <= 3; i++ {
 		v := &domain.JobVersion{
@@ -122,7 +123,7 @@ func TestGetJobVersionByVersionID_LookupByNanoid(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-job-version-by-vid")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-by-vid"))
 
 	v := &domain.JobVersion{
 		ID:          newID(),
@@ -156,7 +157,7 @@ func TestGetJobAtVersion_SnapshotAndFallback(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-job-at-version")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-at-version"))
 
 	v := &domain.JobVersion{
 		ID:          newID(),
@@ -192,7 +193,7 @@ func TestGetJobAtVersion_PreservesExecutionSnapshot(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-job-version-execution-snapshot")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-execution-snapshot"))
 
 	poisonPinned := 7
 	job.Name = "pinned-execution-config"
@@ -310,7 +311,7 @@ func TestUpdateJob_StaleVersionDoesNotCreateSnapshot(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-job-version-stale-snapshot")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-stale-snapshot"))
 	stale := *job
 
 	job.Name = "winner"
@@ -354,7 +355,7 @@ func TestUpdateJob_StaleVersionDoesNotBlockFutureSnapshot(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-job-version-stale-future")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-stale-future"))
 	stale := *job
 
 	job.Name = "winner-before-stale"

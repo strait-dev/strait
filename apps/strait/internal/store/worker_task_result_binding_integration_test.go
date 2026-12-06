@@ -33,7 +33,7 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 	}{
 		{name: "wrong task", taskID: uuid.Must(uuid.NewV7()).String(), workerID: workerID, projectID: projectID, runID: runID, attempt: 3},
 		{name: "wrong worker", taskID: taskID, workerID: "worker-other", projectID: projectID, runID: runID, attempt: 3},
-		{name: "wrong project", taskID: taskID, workerID: workerID, projectID: "project-other", runID: runID, attempt: 3},
+		{name: "wrong project", taskID: taskID, workerID: workerID, projectID: testutil.ID("project-other"), runID: runID, attempt: 3},
 		{name: "wrong run", taskID: taskID, workerID: workerID, projectID: projectID, runID: uuid.Must(uuid.NewV7()).String(), attempt: 3},
 		{name: "wrong attempt", taskID: taskID, workerID: workerID, projectID: projectID, runID: runID, attempt: 2},
 		{name: "missing attempt", taskID: taskID, workerID: workerID, projectID: projectID, runID: runID, attempt: 0},
@@ -296,7 +296,7 @@ func TestIntegration_UpdateWorkerTaskStatus_SkipsDuplicateStatusWrites(t *testin
 func seedWorkerTaskForBinding(t *testing.T, ctx context.Context, q *store.Queries, attempt int) (projectID, workerID, runID, taskID string) {
 	t.Helper()
 
-	projectID = "project-" + uuid.Must(uuid.NewV7()).String()
+	projectID = testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	workerID = "worker-" + uuid.Must(uuid.NewV7()).String()
 	runID = uuid.Must(uuid.NewV7()).String()
 	taskID = uuid.Must(uuid.NewV7()).String()

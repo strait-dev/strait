@@ -24,7 +24,7 @@ func TestJobs_DeleteJob_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-delete-job")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-job"))
 	require.NoError(t, q.DeleteJob(ctx,
 		job.ID))
 
@@ -52,7 +52,7 @@ func TestJobs_DeleteJob_BlockedByActiveRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-delete-job-active")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-job-active"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -73,7 +73,7 @@ func TestJobs_BulkCountExecutingRunsByOrg_HappyPath(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-bulk-exec-" + newID()
-	projectID := "project-bulk-exec-" + newID()
+	projectID := testutil.ID("project-bulk-exec-" + newID())
 
 	project := &domain.Project{ID: projectID, OrgID: orgID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
@@ -112,7 +112,7 @@ func TestJobs_BulkCountExecutingRunsByOrg_NoExecuting(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-bulk-no-exec-" + newID()
-	projectID := "project-bulk-no-exec-" + newID()
+	projectID := testutil.ID("project-bulk-no-exec-" + newID())
 
 	project := &domain.Project{ID: projectID, OrgID: orgID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
@@ -137,7 +137,7 @@ func TestJobs_ListOrgsWithExecutingRuns_HappyPath(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-exec-list-" + newID()
-	projectID := "project-exec-list-" + newID()
+	projectID := testutil.ID("project-exec-list-" + newID())
 
 	project := &domain.Project{ID: projectID, OrgID: orgID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
@@ -173,7 +173,7 @@ func TestJobs_ListOrgsWithExecutingRuns_Distinct(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-exec-distinct-" + newID()
-	projectID := "project-exec-distinct-" + newID()
+	projectID := testutil.ID("project-exec-distinct-" + newID())
 
 	project := &domain.Project{ID: projectID, OrgID: orgID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
@@ -207,7 +207,7 @@ func TestJobs_UpdateProjectDefaultRegion_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-default-region-" + newID()
+	projectID := testutil.ID("project-default-region-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, projectID,
@@ -230,7 +230,7 @@ func TestJobs_UpdateProjectDefaultRegion_Upsert(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-region-upsert-" + newID()
+	projectID := testutil.ID("project-region-upsert-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, projectID,
@@ -257,7 +257,7 @@ func TestJobs_UpdateProjectMaxKeyLifetimeDays_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-key-lifetime-" + newID()
+	projectID := testutil.ID("project-key-lifetime-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 	require.NoError(t, q.UpdateProjectMaxKeyLifetimeDays(ctx, projectID,
@@ -278,7 +278,7 @@ func TestJobs_UpdateProjectMaxKeyLifetimeDays_Upsert(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-key-lifetime-upsert-" + newID()
+	projectID := testutil.ID("project-key-lifetime-upsert-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 	require.NoError(t, q.UpdateProjectMaxKeyLifetimeDays(ctx, projectID,
@@ -301,7 +301,7 @@ func TestJobs_UpdateProjectQuotaSettings_SameValueNoOpDoesNotRewrite(t *testing.
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-quota-settings-no-op-" + newID()
+	projectID := testutil.ID("project-quota-settings-no-op-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
@@ -403,7 +403,7 @@ func TestBatch_InsertBatchBufferItem_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-insert")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-insert"))
 	item := &domain.BatchBufferItem{
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
@@ -428,7 +428,7 @@ func TestBatch_InsertBatchBufferItem_CustomID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-custom-id")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-custom-id"))
 	customID := newID()
 	item := &domain.BatchBufferItem{
 		ID:          customID,
@@ -454,7 +454,7 @@ func TestBatch_InsertBatchBufferItem_MultipleItems(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-multi")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-multi"))
 	for i := range 3 {
 		item := &domain.BatchBufferItem{
 			JobID:       job.ID,
@@ -494,7 +494,7 @@ func TestBatch_CountBatchBufferItems_FiltersByBatchKey(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-count-filter")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-count-filter"))
 	for _, key := range []string{"alpha", "alpha", "beta"} {
 		item := &domain.BatchBufferItem{
 			JobID:       job.ID,
@@ -526,7 +526,7 @@ func TestBatch_DrainBatchBuffer_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-drain-batch")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-drain-batch"))
 	for range 3 {
 		item := &domain.BatchBufferItem{
 			JobID:       job.ID,
@@ -559,7 +559,7 @@ func TestBatch_DrainBatchBuffer_LimitRespected(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-drain-limit")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-drain-limit"))
 	for range 5 {
 		item := &domain.BatchBufferItem{
 			JobID:       job.ID,
@@ -590,10 +590,10 @@ func TestBatch_DrainBatchBuffer_SkipsRowsLockedByConcurrentDrain(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-drain-locked")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-drain-locked"))
 	for i := range 4 {
 		item := &domain.BatchBufferItem{
-			ID:          "locked-batch-item-" + newID(),
+			ID:          testutil.ID("locked-batch-item-" + newID()),
 			JobID:       job.ID,
 			ProjectID:   job.ProjectID,
 			BatchKey:    "locked-key",
@@ -663,7 +663,7 @@ func TestBatch_ListFlushableBatches_ByMaxSize(t *testing.T) {
 	mustClean(t, ctx)
 
 	// Create a job with batch_max_size = 2.
-	job := baseJob(newID(), "project-flushable-max-size")
+	job := baseJob(newID(), testutil.ID("project-flushable-max-size"))
 	job.BatchMaxSize = 2
 	require.NoError(t, q.CreateJob(ctx,
 		job))
@@ -703,7 +703,7 @@ func TestBatch_ListFlushableBatches_EmptyWhenNotReady(t *testing.T) {
 	mustClean(t, ctx)
 
 	// Create a job with batch_max_size = 10 but only insert 1 item.
-	job := baseJob(newID(), "project-flushable-not-ready")
+	job := baseJob(newID(), testutil.ID("project-flushable-not-ready"))
 	job.BatchMaxSize = 10
 	require.NoError(t, q.CreateJob(ctx,
 		job))
@@ -737,7 +737,7 @@ func TestEvents_ListEventsAsc_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-events-asc")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-events-asc"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	for i := range 3 {
@@ -768,7 +768,7 @@ func TestEvents_ListEventsAsc_WithCursor(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-events-asc-cursor")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-events-asc-cursor"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	var firstEvent *domain.RunEvent
@@ -816,7 +816,7 @@ func TestProjects_DeleteProject_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-delete-" + newID()
+	projectID := testutil.ID("project-delete-" + newID())
 	project := &domain.Project{ID: projectID, Name: "to-delete", OrgID: "org-delete"}
 	require.NoError(t, q.CreateProject(ctx, project))
 	require.NoError(t, q.DeleteProject(ctx, projectID))
@@ -833,7 +833,7 @@ func TestProjects_DeleteProject_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.DeleteProject(ctx, "nonexistent-project-"+newID())
+	err := q.DeleteProject(ctx, testutil.ID("nonexistent-project-"+newID()))
 	require.True(t, errors.Is(err, store.
 		ErrProjectNotFound,
 	))
@@ -845,7 +845,7 @@ func TestProjects_DeleteProject_DisablesJobs(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-delete-disables-" + newID()
+	projectID := testutil.ID("project-delete-disables-" + newID())
 	project := &domain.Project{ID: projectID, Name: "to-delete", OrgID: "org-delete"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
@@ -867,7 +867,7 @@ func TestJobs_ListJobsByOrg_HappyPath(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-list-jobs-" + newID()
-	projectID := "project-list-jobs-org-" + newID()
+	projectID := testutil.ID("project-list-jobs-org-" + newID())
 
 	project := &domain.Project{ID: projectID, OrgID: orgID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
@@ -899,7 +899,7 @@ func TestJobs_ListJobsByOrg_WithCursor(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-list-jobs-cursor-" + newID()
-	projectID := "project-list-jobs-cursor-" + newID()
+	projectID := testutil.ID("project-list-jobs-cursor-" + newID())
 
 	project := &domain.Project{ID: projectID, OrgID: orgID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
@@ -929,7 +929,7 @@ func TestJobs_ListRunsByOrg_HappyPath(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-list-runs-" + newID()
-	projectID := "project-list-runs-org-" + newID()
+	projectID := testutil.ID("project-list-runs-org-" + newID())
 
 	project := &domain.Project{ID: projectID, OrgID: orgID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
@@ -962,7 +962,7 @@ func TestJobs_ListRunsByOrg_ExcludesDeletedProjects(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-list-runs-deleted-" + newID()
-	projectID := "project-list-runs-deleted-" + newID()
+	projectID := testutil.ID("project-list-runs-deleted-" + newID())
 
 	project := &domain.Project{ID: projectID, OrgID: orgID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
@@ -983,7 +983,7 @@ func TestJobs_ListRunsByOrg_ExcludesRetentionMaskedRuns(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-list-runs-masked-" + newID()
-	projectID := "project-list-runs-masked-" + newID()
+	projectID := testutil.ID("project-list-runs-masked-" + newID())
 
 	project := &domain.Project{ID: projectID, OrgID: orgID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
@@ -1012,7 +1012,7 @@ func TestLogDrains_ListEnabledLogDrains_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-log-drains-" + newID()
+	projectID := testutil.ID("project-log-drains-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
@@ -1073,7 +1073,7 @@ func TestLogDrains_ListEnabledLogDrains_AllDisabled(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-log-drains-all-disabled-" + newID()
+	projectID := testutil.ID("project-log-drains-all-disabled-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 

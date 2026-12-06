@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,7 @@ import (
 func createDrainForDelete(t *testing.T, ctx context.Context, q *store.Queries, projectID, name string) *domain.LogDrain {
 	t.Helper()
 	drain := &domain.LogDrain{
-		ID:          "drain-" + newID(),
+		ID:          testutil.ID("drain-" + newID()),
 		ProjectID:   projectID,
 		Name:        name,
 		DrainType:   "http",
@@ -39,7 +40,7 @@ func TestDeleteLogDrain_RemovesRow(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-drain-del-" + newID()
+	projectID := testutil.ID("proj-drain-del-" + newID())
 	drain := createDrainForDelete(t, ctx, q, projectID, "deleteme")
 	require.NoError(t, q.DeleteLogDrain(ctx, drain.
 		ID, projectID,
@@ -57,7 +58,7 @@ func TestDeleteLogDrain_NotFound_ReturnsErr(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.DeleteLogDrain(ctx, "drain-does-not-exist", "proj-"+newID())
+	err := q.DeleteLogDrain(ctx, testutil.ID("drain-does-not-exist"), testutil.ID("proj-"+newID()))
 	require.True(t, errors.Is(err, store.
 		ErrLogDrainNotFound,
 	))
@@ -69,8 +70,8 @@ func TestDeleteLogDrain_WrongProject_NoOp(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectA := "proj-drain-a-" + newID()
-	projectB := "proj-drain-b-" + newID()
+	projectA := testutil.ID("proj-drain-a-" + newID())
+	projectB := testutil.ID("proj-drain-b-" + newID())
 
 	drain := createDrainForDelete(t, ctx, q, projectA, "a-drain")
 

@@ -12,7 +12,9 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
+	"github.com/google/uuid"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,13 +31,13 @@ func TestAuditDeadletter_RoundTrip(t *testing.T) {
 	q.SetAuditSigningKey(signingKey)
 
 	ev := &domain.AuditEvent{
-		ID:           "dlq-ev-1",
-		ProjectID:    "proj-dlq",
+		ID:           testutil.ID("dlq-ev-1"),
+		ProjectID:    testutil.ID("proj-dlq"),
 		ActorID:      "actor-1",
 		ActorType:    "user",
 		Action:       domain.AuditActionJobTriggered,
 		ResourceType: "job",
-		ResourceID:   "job-1",
+		ResourceID:   testutil.ID("job-1"),
 		Details:      json.RawMessage(`{"run_id":"r1"}`),
 		CreatedAt:    time.Now().UTC(),
 	}
@@ -56,7 +58,7 @@ func TestAuditDeadletter_RoundTrip(t *testing.T) {
 		FROM audit_events_deadletter WHERE id = $1
 	`,
 
-		"dlq-ev-1").Scan(&storedAction, &lastErr, &retryCount))
+		testutil.ID("dlq-ev-1")).Scan(&storedAction, &lastErr, &retryCount))
 	assert.Equal(t, domain.
 		AuditActionJobTriggered,
 
@@ -69,7 +71,7 @@ func TestAuditDeadletter_RoundTrip(t *testing.T) {
 
 	// Round-trip via the main chain is unaffected — deadletter does not
 	// participate in the signed chain.
-	vc, err := q.VerifyAuditChain(ctx, "proj-dlq")
+	vc, err := q.VerifyAuditChain(ctx, testutil.ID("proj-dlq"))
 	require.NoError(t, err)
 	assert.True(t, vc.Valid)
 	assert.EqualValues(t, 0, vc.EventsChecked)
@@ -85,11 +87,11 @@ func TestAuditDeadletter_AttemptCountIncrement(t *testing.T) {
 	q := mustStore(t)
 
 	ev := &domain.AuditEvent{
-		ID:        "dlq-attempt-1",
-		ProjectID: "proj-attempt",
+		ID:        testutil.ID("dlq-attempt-1"),
+		ProjectID: testutil.ID("proj-attempt"),
 		ActorID:   "a", ActorType: "user",
 		Action:       domain.AuditActionJobTriggered,
-		ResourceType: "job", ResourceID: "j1",
+		ResourceType: "job", ResourceID: testutil.ID("j1"),
 		Details:   json.RawMessage(`{"run_id":"r1"}`),
 		CreatedAt: time.Now().UTC(),
 	}
@@ -108,7 +110,7 @@ func TestAuditDeadletter_AttemptCountIncrement(t *testing.T) {
 
 	// Three increments → attempt_count = 3.
 	for range 3 {
-		require.NoError(t, q.IncrementAuditDeadletterAttempt(ctx, "dlq-attempt-1"))
+		require.NoError(t, q.IncrementAuditDeadletterAttempt(ctx, testutil.ID("dlq-attempt-1")))
 
 	}
 	_, _, infos, err = q.ListAuditEventsDeadletterWithAttempts(ctx, 100)
@@ -126,22 +128,22 @@ func TestAuditDeadletter_MarkReclaimed_PersistsMarker(t *testing.T) {
 	q := mustStore(t)
 
 	ev := &domain.AuditEvent{
-		ID:        "dlq-marker-1",
-		ProjectID: "proj-marker",
+		ID:        testutil.ID("dlq-marker-1"),
+		ProjectID: testutil.ID("proj-marker"),
 		ActorID:   "a", ActorType: "user",
 		Action:       domain.AuditActionJobTriggered,
-		ResourceType: "job", ResourceID: "j1",
+		ResourceType: "job", ResourceID: testutil.ID("j1"),
 		Details:   json.RawMessage(`{"run_id":"r1"}`),
 		CreatedAt: time.Now().UTC(),
 	}
 	require.NoError(t, q.CreateAuditEventDeadletter(ctx, ev, "down",
 		1))
-	require.NoError(t, q.MarkAuditDeadletterReclaimed(ctx, "dlq-marker-1",
+	require.NoError(t, q.MarkAuditDeadletterReclaimed(ctx, testutil.ID("dlq-marker-1"),
 
-		"ev-new-1",
+		testutil.ID("ev-new-1"),
 	))
 
-	got, err := q.GetAuditEventDeadletter(ctx, "dlq-marker-1", "proj-marker")
+	got, err := q.GetAuditEventDeadletter(ctx, testutil.ID("dlq-marker-1"), testutil.ID("proj-marker"))
 	require.NoError(t, err)
 	require.Nil(t, got)
 
@@ -152,7 +154,7 @@ func TestAuditDeadletter_MarkReclaimed_PersistsMarker(t *testing.T) {
 			ReclaimedEventID ==
 			nil ||
 		*infos[0].ReclaimedEventID !=
-			"ev-new-1")
+			testutil.ID("ev-new-1"))
 
 }
 
@@ -168,13 +170,13 @@ func TestReplayAuditEventDeadletter_ConcurrentReplayInsertsOnce(t *testing.T) {
 	q.SetAuditSigningKey(signingKey)
 
 	ev := &domain.AuditEvent{
-		ID:           "dlq-atomic-1",
-		ProjectID:    "proj-dlq-atomic",
+		ID:           testutil.ID("dlq-atomic-1"),
+		ProjectID:    testutil.ID("proj-dlq-atomic"),
 		ActorID:      "actor",
 		ActorType:    "user",
 		Action:       domain.AuditActionJobTriggered,
 		ResourceType: "job",
-		ResourceID:   "job-1",
+		ResourceID:   testutil.ID("job-1"),
 		Details:      json.RawMessage(`{"run_id":"r1"}`),
 		CreatedAt:    time.Now().UTC(),
 	}
@@ -188,7 +190,7 @@ func TestReplayAuditEventDeadletter_ConcurrentReplayInsertsOnce(t *testing.T) {
 	start := make(chan struct{})
 	results := make(chan outcome, 2)
 	var wg sync.WaitGroup
-	for _, newID := range []string{"audit-replayed-1", "audit-replayed-2"} {
+	for _, newID := range []string{testutil.ID("audit-replayed-1"), testutil.ID("audit-replayed-2")} {
 		wg.Add(1)
 		{
 			newID := newID
@@ -250,13 +252,13 @@ func TestReplayAuditEventDeadletter_ContextRoutedStoreUsesAmbientTx(t *testing.T
 	q.SetAuditSigningKey(signingKey)
 
 	ev := &domain.AuditEvent{
-		ID:           "dlq-context-routed-1",
-		ProjectID:    "proj-dlq-context",
+		ID:           testutil.ID("dlq-context-routed-1"),
+		ProjectID:    testutil.ID("proj-dlq-context"),
 		ActorID:      "actor",
 		ActorType:    "user",
 		Action:       domain.AuditActionJobTriggered,
 		ResourceType: "job",
-		ResourceID:   "job-1",
+		ResourceID:   testutil.ID("job-1"),
 		Details:      json.RawMessage(`{"run_id":"r1"}`),
 		CreatedAt:    time.Now().UTC(),
 	}
@@ -269,13 +271,13 @@ func TestReplayAuditEventDeadletter_ContextRoutedStoreUsesAmbientTx(t *testing.T
 	defer tx.Rollback(ctx) //nolint:errcheck
 	txCtx := store.ContextWithTx(ctx, tx)
 
-	replayedEvent, replayed, err := q.ReplayAuditEventDeadletter(txCtx, ev.ID, ev.ProjectID, "audit-context-routed-1")
+	replayedEvent, replayed, err := q.ReplayAuditEventDeadletter(txCtx, ev.ID, ev.ProjectID, testutil.ID("audit-context-routed-1"))
 	require.NoError(t, err)
 	require.False(t, !replayed ||
 		replayedEvent ==
 			nil || replayedEvent.
 		ID !=
-		"audit-context-routed-1",
+		testutil.ID("audit-context-routed-1"),
 	)
 	require.NoError(t, tx.Commit(ctx))
 
@@ -288,7 +290,7 @@ func TestReplayAuditEventDeadletter_ContextRoutedStoreUsesAmbientTx(t *testing.T
 			(SELECT COUNT(*) FROM audit_events_deadletter WHERE id = $3 AND project_id = $2)
 	`,
 
-		"audit-context-routed-1",
+		testutil.ID("audit-context-routed-1"),
 		ev.ProjectID, ev.ID).
 		Scan(&chainRows, &dlqRows))
 	require.False(t, chainRows !=
@@ -303,9 +305,10 @@ func TestListAuditEventsDeadletterByProject_PaginatesSameQueuedAtRows(t *testing
 	mustClean(t, ctx)
 	q := mustStore(t)
 
-	projectID := "proj-dlq-page-tie"
+	projectID := testutil.ID("proj-dlq-page-tie")
 	queuedAt := time.Now().UTC().Truncate(time.Microsecond)
-	ids := []string{"dlq-page-tie-1", "dlq-page-tie-2", "dlq-page-tie-3"}
+	// Rows with one queued_at page in id order, so the ids must be time ordered.
+	ids := []string{uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String()}
 	for _, id := range ids {
 		ev := &domain.AuditEvent{
 			ID:           id,
@@ -314,7 +317,7 @@ func TestListAuditEventsDeadletterByProject_PaginatesSameQueuedAtRows(t *testing
 			ActorType:    "user",
 			Action:       domain.AuditActionJobTriggered,
 			ResourceType: "job",
-			ResourceID:   "job-1",
+			ResourceID:   testutil.ID("job-1"),
 			Details:      json.RawMessage(`{}`),
 			CreatedAt:    time.Now().UTC(),
 		}
@@ -353,8 +356,8 @@ func TestDropAuditEventDeadletterWithAudit_InsertsAuditAndDeletesRow(t *testing.
 
 	q.SetAuditSigningKey(signingKey)
 
-	projectID := "proj-dlq-atomic-drop"
-	dlqID := "dlq-atomic-drop-1"
+	projectID := testutil.ID("proj-dlq-atomic-drop")
+	dlqID := testutil.ID("dlq-atomic-drop-1")
 	ev := &domain.AuditEvent{
 		ID:           dlqID,
 		ProjectID:    projectID,
@@ -362,7 +365,7 @@ func TestDropAuditEventDeadletterWithAudit_InsertsAuditAndDeletesRow(t *testing.
 		ActorType:    "user",
 		Action:       domain.AuditActionJobTriggered,
 		ResourceType: "job",
-		ResourceID:   "job-1",
+		ResourceID:   testutil.ID("job-1"),
 		Details:      json.RawMessage(`{}`),
 		CreatedAt:    time.Now().UTC(),
 	}
@@ -370,14 +373,14 @@ func TestDropAuditEventDeadletterWithAudit_InsertsAuditAndDeletesRow(t *testing.
 		0))
 
 	auditEvent := &domain.AuditEvent{
-		ID:           "audit-dlq-drop-1",
+		ID:           testutil.ID("audit-dlq-drop-1"),
 		ProjectID:    projectID,
 		ActorID:      "internal:admin",
 		ActorType:    "internal",
 		Action:       domain.AuditActionDeadletterDropped,
 		ResourceType: "audit_deadletter",
 		ResourceID:   dlqID,
-		Details:      json.RawMessage(`{"deadletter_id":"dlq-atomic-drop-1","reason":"corrupt_payload"}`),
+		Details:      json.RawMessage(`{"deadletter_id":"` + dlqID + `","reason":"corrupt_payload"}`),
 		CreatedAt:    time.Now().UTC(),
 	}
 	dropped, err := q.DropAuditEventDeadletterWithAudit(ctx, dlqID, projectID, auditEvent)
@@ -420,7 +423,7 @@ func TestAuditDeadletter_DeleteOlderThan_PerProjectCounts(t *testing.T) {
 		ev := &domain.AuditEvent{
 			ID: id, ProjectID: project, ActorID: "a", ActorType: "user",
 			Action:       domain.AuditActionJobTriggered,
-			ResourceType: "job", ResourceID: "j",
+			ResourceType: "job", ResourceID: testutil.ID("j"),
 			Details:   json.RawMessage(`{}`),
 			CreatedAt: when,
 		}
@@ -428,21 +431,21 @@ func TestAuditDeadletter_DeleteOlderThan_PerProjectCounts(t *testing.T) {
 			0))
 
 	}
-	mk("old-a-1", "proj-a", old)
-	mk("old-a-2", "proj-a", old)
-	mk("young-a-1", "proj-a", young)
-	mk("old-b-1", "proj-b", old)
+	mk(testutil.ID("old-a-1"), testutil.ID("proj-a"), old)
+	mk(testutil.ID("old-a-2"), testutil.ID("proj-a"), old)
+	mk(testutil.ID("young-a-1"), testutil.ID("proj-a"), young)
+	mk(testutil.ID("old-b-1"), testutil.ID("proj-b"), old)
 
 	cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour)
 	dropped, err := q.DeleteAuditDeadletterOlderThan(ctx, cutoff)
 	require.NoError(t, err)
 
-	if got, want := dropped["proj-a"], int64(2); got != want {
+	if got, want := dropped[testutil.ID("proj-a")], int64(2); got != want {
 		assert.Failf(t, "test failure",
 
 			"proj-a dropped = %d, want %d", got, want)
 	}
-	if got, want := dropped["proj-b"], int64(1); got != want {
+	if got, want := dropped[testutil.ID("proj-b")], int64(1); got != want {
 		assert.Failf(t, "test failure",
 
 			"proj-b dropped = %d, want %d", got, want)
@@ -474,7 +477,7 @@ func TestAuditDeadletter_DeleteOlderThanWithAudit_WritesMarkersBeforeDeleting(t 
 			ActorType:    "user",
 			Action:       domain.AuditActionJobTriggered,
 			ResourceType: "job",
-			ResourceID:   "j",
+			ResourceID:   testutil.ID("j"),
 			Details:      json.RawMessage(`{}`),
 			CreatedAt:    when,
 		}
@@ -482,21 +485,21 @@ func TestAuditDeadletter_DeleteOlderThanWithAudit_WritesMarkersBeforeDeleting(t 
 			0))
 
 	}
-	mk("old-a-with-audit-1", "proj-retention-a", old)
-	mk("old-a-with-audit-2", "proj-retention-a", old)
-	mk("young-a-with-audit-1", "proj-retention-a", young)
-	mk("old-b-with-audit-1", "proj-retention-b", old)
+	mk(testutil.ID("old-a-with-audit-1"), testutil.ID("proj-retention-a"), old)
+	mk(testutil.ID("old-a-with-audit-2"), testutil.ID("proj-retention-a"), old)
+	mk(testutil.ID("young-a-with-audit-1"), testutil.ID("proj-retention-a"), young)
+	mk(testutil.ID("old-b-with-audit-1"), testutil.ID("proj-retention-b"), old)
 
 	cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour)
 	dropped, err := q.DeleteAuditDeadletterOlderThanWithAudit(ctx, cutoff, 30)
 	require.NoError(t, err)
 
-	if got, want := dropped["proj-retention-a"], int64(2); got != want {
+	if got, want := dropped[testutil.ID("proj-retention-a")], int64(2); got != want {
 		assert.Failf(t, "test failure",
 
 			"proj-retention-a dropped = %d, want %d", got, want)
 	}
-	if got, want := dropped["proj-retention-b"], int64(1); got != want {
+	if got, want := dropped[testutil.ID("proj-retention-b")], int64(1); got != want {
 		assert.Failf(t, "test failure",
 
 			"proj-retention-b dropped = %d, want %d", got, want)
@@ -553,12 +556,12 @@ func TestAuditDeadletter_DeleteOlderThanWithAudit_WritesMarkersBeforeDeleting(t 
 
 			"marker count = %d, want %d", got, want)
 	}
-	if got, want := markers["proj-retention-a"].droppedCount, float64(2); got != want {
+	if got, want := markers[testutil.ID("proj-retention-a")].droppedCount, float64(2); got != want {
 		assert.Failf(t, "test failure",
 
 			"proj-retention-a marker dropped_count = %v, want %v", got, want)
 	}
-	if got, want := markers["proj-retention-b"].droppedCount, float64(1); got != want {
+	if got, want := markers[testutil.ID("proj-retention-b")].droppedCount, float64(1); got != want {
 		assert.Failf(t, "test failure",
 
 			"proj-retention-b marker dropped_count = %v, want %v", got, want)
@@ -585,13 +588,13 @@ func TestAuditDeadletter_DeleteOlderThanWithAudit_RollsBackWhenMarkerFails(t *te
 	q.SetAuditSigningKey(signingKey)
 
 	ev := &domain.AuditEvent{
-		ID:           "old-rollback-with-audit-1",
-		ProjectID:    "proj-retention-rollback",
+		ID:           testutil.ID("old-rollback-with-audit-1"),
+		ProjectID:    testutil.ID("proj-retention-rollback"),
 		ActorID:      "a",
 		ActorType:    "user",
 		Action:       domain.AuditActionJobTriggered,
 		ResourceType: "job",
-		ResourceID:   "j",
+		ResourceID:   testutil.ID("j"),
 		Details:      json.RawMessage(`{}`),
 		CreatedAt:    time.Now().UTC().Add(-90 * 24 * time.Hour),
 	}
@@ -632,9 +635,9 @@ func TestAuditDeadletter_DeleteOlderThan_SkipsZeroCreatedAtRows(t *testing.T) {
 	q := mustStore(t)
 
 	ev := &domain.AuditEvent{
-		ID: "zero-created-at-dlq", ProjectID: "proj-zero-created", ActorID: "a", ActorType: "user",
+		ID: testutil.ID("zero-created-at-dlq"), ProjectID: testutil.ID("proj-zero-created"), ActorID: "a", ActorType: "user",
 		Action:       domain.AuditActionJobTriggered,
-		ResourceType: "job", ResourceID: "j",
+		ResourceType: "job", ResourceID: testutil.ID("j"),
 		Details: json.RawMessage(`{}`),
 	}
 	require.NoError(t, q.CreateAuditEventDeadletter(ctx, ev, "x",

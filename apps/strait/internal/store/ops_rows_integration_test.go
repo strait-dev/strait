@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -110,7 +111,7 @@ func TestINS052_JobHealthStatsForAWindow(t *testing.T) {
 	mustClean(t, ctx)
 
 	t.Run("INS-052 ten runs in 24 h give total, success rate, p95 and p99", func(t *testing.T) {
-		job := mustCreateJob(t, ctx, q, "project-ins-052")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-ins-052"))
 		now := time.Now().UTC()
 		// Durations 1..10 seconds; runs 1-8 complete and 9-10 fail.
 		for i := 1; i <= 10; i++ {

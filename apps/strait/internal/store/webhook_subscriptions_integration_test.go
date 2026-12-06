@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +20,7 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 	mustClean(t, ctx)
 
 	sub := &domain.WebhookSubscription{
-		ProjectID:  "project-webhook-subscriptions",
+		ProjectID:  testutil.ID("project-webhook-subscriptions"),
 		WebhookURL: "https://example.com/hook",
 		EventTypes: []string{"run.completed", "run.failed"},
 		Secret:     "secret-1",

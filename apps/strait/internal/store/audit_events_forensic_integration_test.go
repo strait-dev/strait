@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func TestAuditForensic_RoundTrip(t *testing.T) {
 
 	q.SetAuditSigningKey(signingKey)
 
-	projectID := "proj-forensic-" + newID()
+	projectID := testutil.ID("proj-forensic-" + newID())
 
 	ev := &domain.AuditEvent{
 		ProjectID:     projectID,
@@ -33,7 +34,7 @@ func TestAuditForensic_RoundTrip(t *testing.T) {
 		ActorType:     "user",
 		Action:        domain.AuditActionJobCreated,
 		ResourceType:  "job",
-		ResourceID:    "job-1",
+		ResourceID:    testutil.ID("job-1"),
 		Details:       json.RawMessage(`{"name":"test-job"}`),
 		RemoteIP:      "198.51.100.42",
 		UserAgent:     "TestAgent/1.0",
@@ -95,7 +96,7 @@ func TestAuditForensic_ChainVerifiesWithForensicFields(t *testing.T) {
 
 	q.SetAuditSigningKey(signingKey)
 
-	projectID := "proj-forensic-chain-" + newID()
+	projectID := testutil.ID("proj-forensic-chain-" + newID())
 
 	for i := range 5 {
 		ev := &domain.AuditEvent{
@@ -104,7 +105,7 @@ func TestAuditForensic_ChainVerifiesWithForensicFields(t *testing.T) {
 			ActorType:     "user",
 			Action:        domain.AuditActionJobCreated,
 			ResourceType:  "job",
-			ResourceID:    "job-" + newID(),
+			ResourceID:    testutil.ID("job-" + newID()),
 			Details:       json.RawMessage(`{"seq":` + strconv.Itoa(i) + `}`),
 			RemoteIP:      "10.0.0.1",
 			UserAgent:     "ChainTest/2.0",
@@ -137,7 +138,7 @@ func TestAuditForensic_DefaultsForOldEvents(t *testing.T) {
 
 	q.SetAuditSigningKey(signingKey)
 
-	projectID := "proj-forensic-compat-" + newID()
+	projectID := testutil.ID("proj-forensic-compat-" + newID())
 
 	ev := &domain.AuditEvent{
 		ProjectID:     projectID,
@@ -145,7 +146,7 @@ func TestAuditForensic_DefaultsForOldEvents(t *testing.T) {
 		ActorType:     "user",
 		Action:        domain.AuditActionJobCreated,
 		ResourceType:  "job",
-		ResourceID:    "job-compat",
+		ResourceID:    testutil.ID("job-compat"),
 		Details:       json.RawMessage(`{"legacy":true}`),
 		SchemaVersion: 1,
 	}

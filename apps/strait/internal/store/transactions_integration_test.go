@@ -145,7 +145,7 @@ func TestDB038GoroutineOutlivingTheTransaction(t *testing.T) {
 		pool := newTxTestPool(t, 2)
 		q := store.NewWithContextRouting(pool)
 
-		job := baseJob(newID(), "project-db038")
+		job := baseJob(newID(), testutil.ID("project-db038"))
 		var leaked context.Context
 		//nolint:fatcontext // the test keeps the transaction context on purpose to use it after the transaction ends
 		require.NoError(t, q.WithTx(ctx, func(txCtx context.Context, _ store.DBTX) error {
@@ -178,7 +178,7 @@ func TestDB039PoolOfOneNestedQuery(t *testing.T) {
 		pool := newTxTestPool(t, 1)
 		q := store.NewWithContextRouting(pool)
 
-		job := baseJob(newID(), "project-db039")
+		job := baseJob(newID(), testutil.ID("project-db039"))
 		bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		err := q.WithTx(bounded, func(txCtx context.Context, _ store.DBTX) error {
@@ -206,14 +206,14 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 			ActorType:    "user",
 			Action:       domain.AuditActionJobCreated,
 			ResourceType: "job",
-			ResourceID:   "job-" + project,
+			ResourceID:   testutil.ID("job-" + project),
 			Details:      json.RawMessage(`{"i":` + itoaBench(i) + `}`),
 		}
 	}
 
 	t.Run("DB-043 the second appender waits for the first to commit, then chains from the new head", func(t *testing.T) {
 		mustClean(t, ctx)
-		project := "project-db043-wait"
+		project := testutil.ID("project-db043-wait")
 		q := mustStore(t)
 		key, err := store.DeriveAuditSigningKey("db043-secret")
 		require.NoError(t, err)
@@ -257,7 +257,7 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 
 	t.Run("DB-043 concurrent appenders produce one dense chain", func(t *testing.T) {
 		mustClean(t, ctx)
-		project := "project-db043-dense"
+		project := testutil.ID("project-db043-dense")
 		q := mustStore(t)
 		key, err := store.DeriveAuditSigningKey("db043-dense-secret")
 		require.NoError(t, err)
@@ -287,7 +287,7 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 
 	t.Run("DB-043 a lock timeout while the head is held gives a typed error and no hang", func(t *testing.T) {
 		mustClean(t, ctx)
-		project := "project-db043-timeout"
+		project := testutil.ID("project-db043-timeout")
 		q := mustStore(t)
 		key, err := store.DeriveAuditSigningKey("db043-timeout-secret")
 		require.NoError(t, err)
@@ -338,7 +338,7 @@ func TestDB044BootstrapIsOneUnit(t *testing.T) {
 		mustClean(t, ctx)
 		q := mustStore(t)
 
-		projectID := "project-db044"
+		projectID := testutil.ID("project-db044")
 		wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: new(projectID)})
 		stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 		step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(stepJob.ID), StepRef: new("only-step")})
@@ -365,7 +365,7 @@ func TestDB044BootstrapIsOneUnit(t *testing.T) {
 		mustClean(t, ctx)
 		q := mustStore(t)
 
-		projectID := "project-db044-ok"
+		projectID := testutil.ID("project-db044-ok")
 		wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: new(projectID)})
 		stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 		step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(stepJob.ID), StepRef: new("only-step")})

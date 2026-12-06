@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -22,7 +23,7 @@ func TestCreateEnvironment(t *testing.T) {
 	mustClean(t, ctx)
 
 	env := &domain.Environment{
-		ProjectID: "proj-create-env-" + newID(),
+		ProjectID: testutil.ID("proj-create-env-" + newID()),
 		Name:      "Production",
 		Slug:      "production",
 		Variables: map[string]string{"DB_HOST": "db.prod", "LOG_LEVEL": "info"},
@@ -77,7 +78,7 @@ func TestCreateEnvironment_WithParent(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-env-parent-" + newID()
+	projectID := testutil.ID("proj-env-parent-" + newID())
 	parent := &domain.Environment{ProjectID: projectID, Name: "Base", Slug: "base"}
 	require.NoError(t, q.CreateEnvironment(ctx,
 		parent))
@@ -104,7 +105,7 @@ func TestGetEnvironment_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetEnvironment(ctx, newID(), "proj-missing")
+	_, err := q.GetEnvironment(ctx, newID(), testutil.ID("proj-missing"))
 	require.True(t, errors.Is(err, store.
 		ErrEnvironmentNotFound,
 	))
@@ -116,7 +117,7 @@ func TestListEnvironments(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-list-envs-" + newID()
+	projectID := testutil.ID("proj-list-envs-" + newID())
 
 	for i := range 3 {
 		env := &domain.Environment{
@@ -153,7 +154,7 @@ func TestListEnvironments(t *testing.T) {
 	require.Len(t, page2, 1)
 
 	// Empty project.
-	empty, err := q.ListEnvironments(ctx, "proj-envs-empty-"+newID(), 100, nil)
+	empty, err := q.ListEnvironments(ctx, testutil.ID("proj-envs-empty-"+newID()), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, empty, 0)
 
@@ -165,7 +166,7 @@ func TestUpdateEnvironment(t *testing.T) {
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
-	projectID := "proj-update-env-" + newID()
+	projectID := testutil.ID("proj-update-env-" + newID())
 	env := &domain.Environment{
 		ProjectID: projectID,
 		Name:      "Original",
@@ -209,7 +210,7 @@ func TestEnvironmentVariablesRequireEncryptionKey(t *testing.T) {
 	mustClean(t, ctx)
 
 	env := &domain.Environment{
-		ProjectID: "proj-env-require-encryption-" + newID(),
+		ProjectID: testutil.ID("proj-env-require-encryption-" + newID()),
 		Name:      "Secrets",
 		Slug:      "secrets",
 		Variables: map[string]string{"API_TOKEN": "plaintext-must-not-persist"},
@@ -254,7 +255,7 @@ func TestUpdateEnvironment_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	env := &domain.Environment{ID: newID(), ProjectID: "proj-missing", Name: "ghost", Slug: "ghost"}
+	env := &domain.Environment{ID: newID(), ProjectID: testutil.ID("proj-missing"), Name: "ghost", Slug: "ghost"}
 	if err := q.UpdateEnvironment(ctx, env); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
@@ -268,7 +269,7 @@ func TestDeleteEnvironment(t *testing.T) {
 	mustClean(t, ctx)
 
 	env := &domain.Environment{
-		ProjectID: "proj-delete-env-" + newID(),
+		ProjectID: testutil.ID("proj-delete-env-" + newID()),
 		Name:      "to-delete",
 		Slug:      "to-delete",
 	}
@@ -288,7 +289,7 @@ func TestDeleteEnvironment_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	if err := q.DeleteEnvironment(ctx, newID(), "proj-missing"); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if err := q.DeleteEnvironment(ctx, newID(), testutil.ID("proj-missing")); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteEnvironment(missing) error = %v, want ErrEnvironmentNotFound", err)
@@ -300,7 +301,7 @@ func TestDeleteEnvironment_StandardProtected(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-env-std-protect-" + newID()
+	projectID := testutil.ID("proj-env-std-protect-" + newID())
 	require.NoError(t, q.CreateStandardEnvironments(ctx, projectID))
 
 	envs, err := q.ListEnvironments(ctx, projectID, 100, nil)
@@ -320,7 +321,7 @@ func TestCreateStandardEnvironments(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-std-envs-" + newID()
+	projectID := testutil.ID("proj-std-envs-" + newID())
 	require.NoError(t, q.CreateStandardEnvironments(ctx, projectID))
 
 	envs, err := q.ListEnvironments(ctx, projectID, 100, nil)
@@ -351,7 +352,7 @@ func TestGetResolvedEnvironmentVariables(t *testing.T) {
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
-	projectID := "proj-resolve-vars-" + newID()
+	projectID := testutil.ID("proj-resolve-vars-" + newID())
 
 	parent := &domain.Environment{
 		ProjectID: projectID,
@@ -401,7 +402,7 @@ func TestEnvironmentVariablesEncryptedWithoutPlaintextCopy(t *testing.T) {
 	mustClean(t, ctx)
 
 	env := &domain.Environment{
-		ProjectID: "proj-env-encrypted-" + newID(),
+		ProjectID: testutil.ID("proj-env-encrypted-" + newID()),
 		Name:      "Encrypted",
 		Slug:      "encrypted",
 		Variables: map[string]string{"API_TOKEN": "super-secret-token"},
@@ -441,7 +442,7 @@ func TestEnvironmentVariablesDoNotFallbackToPlaintextOnDecryptFailure(t *testing
 	mustClean(t, ctx)
 
 	env := &domain.Environment{
-		ProjectID: "proj-env-no-plaintext-fallback-" + newID(),
+		ProjectID: testutil.ID("proj-env-no-plaintext-fallback-" + newID()),
 		Name:      "No Fallback",
 		Slug:      "no-fallback",
 		Variables: map[string]string{"API_TOKEN": "encrypted-token"},
@@ -482,7 +483,7 @@ func TestEnvironmentVariablesRejectLegacyPlaintextWithoutCiphertext(t *testing.T
 	mustClean(t, ctx)
 
 	env := &domain.Environment{
-		ProjectID: "proj-env-legacy-plaintext-" + newID(),
+		ProjectID: testutil.ID("proj-env-legacy-plaintext-" + newID()),
 		Name:      "Legacy Plaintext",
 		Slug:      "legacy-plaintext",
 	}
@@ -519,7 +520,7 @@ func TestResolvedEnvironmentVariablesUseEncryptedParentChain(t *testing.T) {
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
-	projectID := "proj-env-encrypted-chain-" + newID()
+	projectID := testutil.ID("proj-env-encrypted-chain-" + newID())
 	parent := &domain.Environment{
 		ProjectID: projectID,
 		Name:      "Parent",
@@ -579,8 +580,8 @@ func TestGetResolvedEnvironmentVariables_CrossTenantSeedReturnsNotFound(t *testi
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
-	ownerProject := "proj-owner-" + newID()
-	attackerProject := "proj-attacker-" + newID()
+	ownerProject := testutil.ID("proj-owner-" + newID())
+	attackerProject := testutil.ID("proj-attacker-" + newID())
 
 	env := &domain.Environment{
 		ProjectID: ownerProject,
@@ -612,7 +613,7 @@ func TestGetResolvedEnvironmentVariables_MaxDepthChainResolves(t *testing.T) {
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
-	projectID := "proj-env-maxdepth-ok-" + newID()
+	projectID := testutil.ID("proj-env-maxdepth-ok-" + newID())
 	const chainLen = 10 // matches the maxDepth constant in environments.go
 
 	var parentID string
@@ -653,7 +654,7 @@ func TestGetResolvedEnvironmentVariables_TruncatedChainErrors(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-env-maxdepth-overflow-" + newID()
+	projectID := testutil.ID("proj-env-maxdepth-overflow-" + newID())
 	const chainLen = 12 // strictly longer than maxDepth=10
 
 	var parentID string
