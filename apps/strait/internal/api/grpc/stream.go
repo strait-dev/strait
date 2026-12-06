@@ -259,7 +259,9 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		s.cleanupRegistration(projectID, reg.WorkerId, myToken)
 	}()
 
+	handlerGate := &streamHandlerGate{}
 	firstErr := s.runWorkerStreamLoops(workerStreamLoopConfig{
+		handlerGate:                 handlerGate,
 		ctx:                         ctx,
 		stream:                      stream,
 		registered:                  registered,
@@ -274,11 +276,15 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		closeExpireSubOnEarlyReturn: &closeExpireSubOnEarlyReturn,
 	})
 	streamEndErr = firstErr
+	// A result the worker sent just before it closed the stream is still being
+	// recorded by its handler; let it commit before cleanup requeues open tasks.
+	handlerGate.closeAndWait()
 	s.cleanupRegistration(projectID, reg.WorkerId, myToken)
 	return firstErr
 }
 
 type workerStreamLoopConfig struct {
+	handlerGate                 *streamHandlerGate
 	ctx                         context.Context
 	stream                      workerv1.WorkerService_StreamTasksServer
 	registered                  registeredWorkerStream
@@ -341,6 +347,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	startWorkerSendLoop(cfg.ctx, &wg, streamErr, cfg.registered.sendCh, cfg.stream)
 	s.startWorkerRecvLoop(
 		cfg.ctx,
+		cfg.handlerGate,
 		&wg,
 		streamErr,
 		cfg.stream,
@@ -507,6 +514,7 @@ func startWorkerSendLoop(
 
 func (s *workerService) startWorkerRecvLoop(
 	ctx context.Context,
+	gate *streamHandlerGate,
 	wg *conc.WaitGroup,
 	streamErr chan<- error,
 	stream workerv1.WorkerService_StreamTasksServer,
@@ -521,11 +529,16 @@ func (s *workerService) startWorkerRecvLoop(
 				streamErr <- err
 				return
 			}
-			if err := s.handleWorkerMessage(ctx, workerID, projectID, workerConnectionReservationID, msg); err != nil {
-				slog.Warn("grpc handle worker message error",
-					"worker_id", workerID,
-					"error", err,
-				)
+			ran := gate.run(func() {
+				if err := s.handleWorkerMessage(ctx, workerID, projectID, workerConnectionReservationID, msg); err != nil {
+					slog.Warn("grpc handle worker message error",
+						"worker_id", workerID,
+						"error", err,
+					)
+				}
+			})
+			if !ran {
+				return
 			}
 		}
 	})
@@ -844,6 +857,9 @@ func (s *workerService) cleanupRegistration(projectID, workerID string, token ui
 	}
 }
 
+// taskResultWriteTimeout bounds the database work for one received task result.
+const taskResultWriteTimeout = 10 * time.Second
+
 // handleWorkerMessage dispatches an incoming WorkerMessage to the appropriate handler.
 func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, projectID, workerConnectionReservationID string, msg *workerv1.WorkerMessage) error {
 	switch p := msg.Payload.(type) {
@@ -944,6 +960,11 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	if tr == nil || tr.RunId == "" {
 		return nil
 	}
+	// A worker may close the stream right after it sends a result, which
+	// cancels the stream context. The result is already received, so its
+	// durable write must not depend on the stream staying open.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskResultWriteTimeout)
+	defer cancel()
 	// Bound RunId so a malicious worker can't use it as a pubsub-channel
 	// amplifier or DB-key blow-up vector.
 	if len(tr.RunId) > maxRunIDLen {
