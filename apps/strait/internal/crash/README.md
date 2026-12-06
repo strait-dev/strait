@@ -243,7 +243,8 @@ with the `job_run_read_state` view for the project it created.
 - `p0_timers_test.go` holds the timer, failover, 3-day wait, and stall bars (DUR-006, DUR-007,
   DUR-009, DUR-010, DUR-011); `waits_test.go` the timer fire-once and failover rows (DUR-088,
   DUR-089); `clock_test.go` the clock rows (DUR-092 to DUR-095). Bars today's engine misses are
-  listed in `knownMisses` with the measured number and log a finding instead of failing.
+  listed in `knownMisses` with their bug and measured number: they log the finding, then go
+  through `knownFailure`.
 - Run: `go test -tags crash ./internal/crash/...`. `STRAIT_CRASH_KILLS` sets the kill count:
   100 when unset (pull requests), 1,000 nightly.
 - A test that fails against today's engine because of a filed bug starts with `knownFailure(t,

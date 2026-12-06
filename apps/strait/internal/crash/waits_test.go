@@ -12,9 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// failoverBound is the P0 failover bar (DUR-006): the longest a surviving or
-// restarted engine process may take to pick up work after a hard kill.
-const failoverBound = 45 * time.Second
 
 // scheduleSpread returns n keys with due times spread evenly over
 // [first, first+window).

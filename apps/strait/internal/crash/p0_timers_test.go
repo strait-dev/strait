@@ -44,42 +44,49 @@ var stallLeaseEnv = map[string]string{
 	"REAPER_INTERVAL":         "1s",
 }
 
-// knownMisses lists the P0 bars today's engine misses, with the number
-// measured on a 4 vCPU sandbox. P0 measures today's engine and fixes nothing
-// (ticket 10), so a listed bar logs a finding instead of failing; the
-// coverage row records the same number. A bar not listed fails the test when
-// missed. Remove an entry when the phase that fixes it lands.
-var knownMisses = map[string]string{
-	"DUR-007": "10,000 timers due within a minute with dispatch on 2 workers: wake p99 2.56 s on the worse of two runs (95 ms on the other)",
-	"DUR-006": "shipped lease timings: takeover waits STALE_THRESHOLD 60 s plus up to REAPER_INTERVAL 30 s; measured first progress 62 s, 62 s, 92 s over 3 kills",
-	"DUR-010": "the stalled process's late retry write requeues a run another process took over; 5 of 5 runs called attempt 2 a second time 60 s after SIGCONT",
-	"DUR-095": "a retry's due time is stamped from the failing engine process's clock and a run's expiry from the API process's clock; with those clocks at -1 h both sit -1h0m0s from the database clock",
+// knownMiss is a P0 bar today's engine misses: the filed bug that fixes it and
+// the number measured on a 4 vCPU sandbox. The coverage row records the same
+// number. A listed bar logs its finding and then goes through knownFailure, so
+// it skips on pull requests and fails under STRAIT_CRASH_STRICT=1. A bar not
+// listed always fails when missed. Remove the entry in the fix.
+type knownMiss struct {
+	bug  string
+	note string
 }
 
-// checkFinding asserts ok, or logs a finding for a known miss.
+var knownMisses = map[string]knownMiss{
+	"DUR-007": {"strait-v2-plan#26", "10,000 timers due within a minute with dispatch on 2 workers: wake p99 2.56 s on the worse of two runs (95 ms on the other)"},
+	"DUR-006": {"strait-v2-plan#25", "shipped lease timings: takeover waits STALE_THRESHOLD 60 s plus up to REAPER_INTERVAL 30 s; measured first progress 62 s, 62 s, 92 s over 3 kills"},
+	"DUR-010": {"strait-v2-plan#27", "the stalled process's late retry write requeues a run another process took over; 5 of 5 runs called attempt 2 a second time 60 s after SIGCONT"},
+	"DUR-095": {"strait-v2-plan#28", "a retry's due time is stamped from the failing engine process's clock and a run's expiry from the API process's clock; with those clocks at -1 h both sit -1h0m0s from the database clock"},
+}
+
+// checkFinding asserts ok; for a known miss it logs the finding first and
+// asserts only under STRAIT_CRASH_STRICT=1.
 func checkFinding(t *testing.T, id string, ok bool, what string) {
 	t.Helper()
-	if note, known := knownMisses[id]; known {
+	if m, known := knownMisses[id]; known {
 		if ok {
-			t.Logf("%s now holds (%s); remove it from knownMisses (%s)", id, what, note)
-			return
+			t.Logf("%s now holds (%s); remove it from knownMisses (%s)", id, what, m.note)
+		} else {
+			t.Logf("%s finding: %s (%s)", id, what, m.note)
 		}
-		t.Logf("%s finding: %s (%s)", id, what, note)
-		return
+		knownFailure(t, m.bug)
 	}
 	assert.True(t, ok, "%s %s", id, what)
 }
 
-// checkBar asserts measured < bound, or logs a finding for a known miss.
+// checkBar asserts measured < bound; for a known miss it logs the finding
+// first and asserts only under STRAIT_CRASH_STRICT=1.
 func checkBar(t *testing.T, id string, measured, bound time.Duration, what string) {
 	t.Helper()
-	if note, known := knownMisses[id]; known {
+	if m, known := knownMisses[id]; known {
 		if measured < bound {
-			t.Logf("%s met its bar in this run (%s %s < %s); remove it from knownMisses once it holds on repeated runs (%s)", id, what, measured.Round(time.Millisecond), bound, note)
-			return
+			t.Logf("%s met its bar in this run (%s %s < %s); remove it from knownMisses once it holds on repeated runs (%s)", id, what, measured.Round(time.Millisecond), bound, m.note)
+		} else {
+			t.Logf("%s finding: %s %s, bar %s (%s)", id, what, measured.Round(time.Millisecond), bound, m.note)
 		}
-		t.Logf("%s finding: %s %s, bar %s (%s)", id, what, measured.Round(time.Millisecond), bound, note)
-		return
+		knownFailure(t, m.bug)
 	}
 	assert.Less(t, measured, bound, "%s %s", id, what)
 }
