@@ -45,6 +45,10 @@ jobs:
         working-directory: apps/strait
         run: ./scripts/lint-go.sh
 
+      - name: Run buf lint
+        working-directory: apps/strait
+        run: go run github.com/bufbuild/buf/cmd/buf@v1.76.0 lint
+
       - name: Publish lint summary
         if: always()
         working-directory: apps/strait
