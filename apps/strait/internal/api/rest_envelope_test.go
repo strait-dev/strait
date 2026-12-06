@@ -113,7 +113,7 @@ func TestRESTRequestTimeout(t *testing.T) {
 		assert.Equal(t, ErrorCodeGatewayTimeout, env.Error.Code)
 		select {
 		case err := <-interrupted:
-			assert.ErrorIs(t, err, context.DeadlineExceeded, "the module call sees its context end")
+			require.ErrorIs(t, err, context.DeadlineExceeded, "the module call sees its context end")
 		case <-time.After(2 * time.Second):
 			t.Fatal("the slow module call was never interrupted")
 		}

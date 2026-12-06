@@ -32,9 +32,13 @@ func sdkRequestWithToken(t *testing.T, method, path, runID, token, body string) 
 func TestSDKRunTokenOnEveryCall(t *testing.T) {
 	t.Parallel()
 
+	validToken := generateRunToken(t, "run-1")
+	expiredToken := generateExpiredRunToken(t, "run-1")
+	otherRunToken := generateRunToken(t, "run-2")
+
 	cases := []struct {
 		name       string
-		token      func(t *testing.T) string
+		token      string
 		runStatus  domain.RunStatus
 		runAttempt int
 		wantStatus int
@@ -42,7 +46,7 @@ func TestSDKRunTokenOnEveryCall(t *testing.T) {
 	}{
 		{
 			name:       "a valid token for the executing attempt is accepted",
-			token:      func(t *testing.T) string { return generateRunToken(t, "run-1") },
+			token:      validToken,
 			runStatus:  domain.StatusExecuting,
 			runAttempt: 1,
 			wantStatus: http.StatusOK,
@@ -50,28 +54,28 @@ func TestSDKRunTokenOnEveryCall(t *testing.T) {
 		},
 		{
 			name:       "an expired token is rejected",
-			token:      func(t *testing.T) string { return generateExpiredRunToken(t, "run-1") },
+			token:      expiredToken,
 			runStatus:  domain.StatusExecuting,
 			runAttempt: 1,
 			wantStatus: http.StatusUnauthorized,
 		},
 		{
 			name:       "a token issued for another run is rejected",
-			token:      func(t *testing.T) string { return generateRunToken(t, "run-2") },
+			token:      otherRunToken,
 			runStatus:  domain.StatusExecuting,
 			runAttempt: 1,
 			wantStatus: http.StatusForbidden,
 		},
 		{
 			name:       "a token for a terminal run is rejected",
-			token:      func(t *testing.T) string { return generateRunToken(t, "run-1") },
+			token:      validToken,
 			runStatus:  domain.StatusCompleted,
 			runAttempt: 1,
 			wantStatus: http.StatusGone,
 		},
 		{
 			name:       "a token from a stale attempt is rejected",
-			token:      func(t *testing.T) string { return generateRunToken(t, "run-1") },
+			token:      validToken,
 			runStatus:  domain.StatusExecuting,
 			runAttempt: 2,
 			wantStatus: http.StatusUnauthorized,
@@ -94,7 +98,7 @@ func TestSDKRunTokenOnEveryCall(t *testing.T) {
 			srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
 
 			rec := httptest.NewRecorder()
-			srv.ServeHTTP(rec, sdkRequestWithToken(t, http.MethodPost, "/sdk/v1/runs/run-1/heartbeat", "run-1", tc.token(t), ""))
+			srv.ServeHTTP(rec, sdkRequestWithToken(t, http.MethodPost, "/sdk/v1/runs/run-1/heartbeat", "run-1", tc.token, ""))
 
 			assert.Equal(t, tc.wantStatus, rec.Code)
 			if tc.wantRuns {
