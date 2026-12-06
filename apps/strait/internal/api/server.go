@@ -542,10 +542,16 @@ type ErrorResponse struct {
 // APIError describes a single error with a machine-readable code, a
 // human-readable message, and optional supplemental detail strings.
 type APIError struct {
-	Code string `json:"code" enum:"bad_request,authentication_required,forbidden,not_found,conflict,validation_failed,rate_limited,enqueue_throttled,internal_error,service_unavailable" doc:"Canonical Strait error code"`
+	Code string `json:"code" enum:"bad_request,authentication_required,forbidden,not_found,conflict,validation_failed,rate_limited,limit_exceeded,enqueue_throttled,internal_error,service_unavailable,service_degraded" doc:"Canonical Strait error code"`
 
 	Message string   `json:"message" doc:"Human-readable error message"`
 	Details []string `json:"details,omitempty" doc:"Optional supplemental error details (e.g. per-field validation messages)"`
+
+	// The fields below are set only on a limit_exceeded error.
+	Kind    string     `json:"kind,omitempty" doc:"The limit that was reached, such as runs_per_month or jobs"`
+	Limit   *int64     `json:"limit,omitempty" doc:"The configured limit"`
+	Current *int64     `json:"current,omitempty" doc:"The amount used when the call was refused"`
+	ResetAt *time.Time `json:"reset_at,omitempty" doc:"When the limit window resets. Absent for a counted resource, which has no period"`
 }
 
 // Canonical error codes. Each maps 1:1 to a default HTTP status via
@@ -558,9 +564,11 @@ const (
 	ErrorCodeConflict               = "conflict"
 	ErrorCodeValidationFailed       = "validation_failed"
 	ErrorCodeRateLimited            = "rate_limited"
+	ErrorCodeLimitExceeded          = "limit_exceeded"
 	ErrorCodeEnqueueThrottled       = "enqueue_throttled"
 	ErrorCodeInternalError          = "internal_error"
 	ErrorCodeServiceUnavailable     = "service_unavailable"
+	ErrorCodeServiceDegraded        = "service_degraded"
 )
 
 // AnalyticsStore is the subset of analytics query methods that can be backed

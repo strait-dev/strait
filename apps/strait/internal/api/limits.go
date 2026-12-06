@@ -45,6 +45,9 @@ func limitSeamError(check string, err error) error {
 	if errors.As(err, &statusErr) {
 		return err
 	}
+	if usageErr := usageAPIError(err); usageErr != nil {
+		return usageErr
+	}
 	slog.Error("limit check failed", "check", check, "error", err)
 	return huma.Error500InternalServerError("limit check failed")
 }
