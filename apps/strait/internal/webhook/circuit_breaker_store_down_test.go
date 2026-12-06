@@ -116,6 +116,7 @@ func TestEVT130_BreakerStoreDownFailsOpen(t *testing.T) {
 		worker := trigNewWorker(&mockDeliveryStore{})
 		worker.circuitBreaker = NewRedisWebhookCircuitBreaker(trigDownRedis(t), true)
 		_, span := noop.NewTracerProvider().Tracer("test").Start(context.Background(), "batch")
+		defer span.End()
 		deferred := worker.checkBatchCircuitBreaker(context.Background(), "https://example.com/hook",
 			[]domain.WebhookDelivery{*trigNewDelivery("https://example.com/hook", 5)}, time.Now(), span)
 		assert.False(t, deferred, "a store error must not defer the batch")

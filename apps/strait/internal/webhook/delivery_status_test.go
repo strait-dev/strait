@@ -124,6 +124,7 @@ func TestEVT090_ResponseStatusBoundaries(t *testing.T) {
 	t.Run("EVT-090 a final status below 200 is a retryable fault, not a delivery", func(t *testing.T) {
 		t.Parallel()
 		_, span := noop.NewTracerProvider().Tracer("test").Start(context.Background(), "status")
+		defer span.End()
 		d := trigNewDelivery("http://example.invalid", 5)
 		d.Attempts = 1
 		trigNewWorker(&mockDeliveryStore{}).handleDeliveryResponse(context.Background(), d, time.Now(), domain.WebhookRetryPolicyExponential, 199, 0, span)
@@ -218,6 +219,7 @@ func TestEVT091_TooManyRequestsIsRetriedAfterTheReceiverAsks(t *testing.T) {
 	t.Run("EVT-091 a batch answered with 429 schedules each delivery after Retry-After", func(t *testing.T) {
 		t.Parallel()
 		_, span := noop.NewTracerProvider().Tracer("test").Start(context.Background(), "batch")
+		defer span.End()
 		first, second := trigNewDelivery("http://example.invalid", 5), trigNewDelivery("http://example.invalid", 5)
 		first.Attempts, second.Attempts = 1, 1
 		deliveries := []domain.WebhookDelivery{*first, *second}

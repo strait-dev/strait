@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func trigStripeHeader(secret string, signedAt time.Time, body []byte) string {
@@ -64,7 +65,7 @@ func TestTRIG061_SignatureTimestampWindow(t *testing.T) {
 	t.Run("TRIG-061 the public entry point uses the wall clock", func(t *testing.T) {
 		t.Parallel()
 		fresh := trigStripeHeader(secret, time.Now(), body)
-		assert.NoError(t, ValidateSignature("stripe-v1", secret, body, fresh))
+		require.NoError(t, ValidateSignature("stripe-v1", secret, body, fresh))
 		stale := trigStripeHeader(secret, time.Now().Add(-10*time.Minute), body)
 		assert.Error(t, ValidateSignature("stripe-v1", secret, body, stale))
 	})
