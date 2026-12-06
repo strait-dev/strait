@@ -1002,8 +1002,16 @@ func (r *Reaper) reapStalledWorkflows(ctx context.Context) {
 				slog.Warn("stalled workflow reconcile requested without callback", "workflow_run_id", run.ID)
 				continue
 			}
-			if err := r.workflowCallback.ResumeWorkflowRun(ctx, run.ID); err != nil {
-				slog.Error("failed to reconcile stalled workflow run", "workflow_run_id", run.ID, "error", err)
+			// A stalled run is `running`, which ResumeWorkflowRun refuses (it
+			// resumes a paused run), so reconcile it in place.
+			var reconcileErr error
+			if rec, ok := r.workflowCallback.(workflowReconciler); ok {
+				reconcileErr = rec.ReconcileWorkflowRun(ctx, run.ID)
+			} else {
+				reconcileErr = r.workflowCallback.ResumeWorkflowRun(ctx, run.ID)
+			}
+			if reconcileErr != nil {
+				slog.Error("failed to reconcile stalled workflow run", "workflow_run_id", run.ID, "error", reconcileErr)
 			} else {
 				slog.Info("reconciled stalled workflow run", "workflow_run_id", run.ID)
 			}
@@ -1451,6 +1459,31 @@ func (r *Reaper) monitorDLQDepth(ctx context.Context) {
 	}
 }
 
+// stepRepairGrace keeps the step repairs clear of a step that its own process
+// is still advancing.
+const stepRepairGrace = 30 * time.Second
+
+// StepRepairStore is the optional store the reaper uses to repair pipeline
+// steps whose advance was lost to a kill: a completed step with no progression
+// event, and a waiting step with no wait row.
+type StepRepairStore interface {
+	ListStepRunsMissingProgression(ctx context.Context, grace time.Duration, limit int) ([]store.StepRunMissingProgression, error)
+	CreateWorkflowProgressionEvent(ctx context.Context, workflowRunID, stepRunID, stepRef, status string) error
+	ListWaitingStepRunsWithoutWait(ctx context.Context, grace time.Duration, limit int) ([]store.ApprovalStepMissingApproval, error)
+	ReopenWaitingStepRun(ctx context.Context, id string) (bool, error)
+}
+
+// workflowReconciler is the optional callback the reaper uses to advance a
+// running pipeline run that has nothing in flight.
+type workflowReconciler interface {
+	ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error
+}
+
+// reapOrphanedStepRuns finishes steps that are still `running` after their job
+// run reached a terminal state, which is what a kill between the job run's
+// completion write and the step's update leaves behind. It hands the terminal
+// job run to the callback, which maps its status onto the step, applies the
+// retry and failure policy, and queues the progression event.
 func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 	reconciler, ok := r.store.(ReconciliationStore)
 	if !ok {
@@ -1470,14 +1503,71 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 			"job_run_id", o.JobRunID,
 			"job_status", o.JobStatus,
 		)
+		if r.workflowCallback == nil {
+			continue
+		}
+		jobRun, getErr := r.store.GetRun(ctx, o.JobRunID)
+		if getErr != nil || jobRun == nil {
+			r.logger.Error("failed to load job run for orphaned step run", "step_run_id", o.StepRunID, "job_run_id", o.JobRunID, "error", getErr)
+			continue
+		}
+		if err := r.workflowCallback.OnJobRunTerminal(ctx, jobRun); err != nil {
+			r.logger.Error("failed to reconcile orphaned step run", "step_run_id", o.StepRunID, "job_run_id", o.JobRunID, "error", err)
+		}
+	}
 
-		if o.JobStatus == domain.StatusCompleted {
-			if r.workflowCallback != nil {
-				r.workflowCallback.OnStepCompleted(ctx, o.WorkflowRunID, o.StepRunID)
-			}
-		} else {
-			if r.workflowCallback != nil {
-				r.workflowCallback.OnStepFailed(ctx, o.WorkflowRunID, o.StepRunID)
+	r.repairStepProgression(ctx)
+	r.repairWaitingStepsWithoutWait(ctx)
+}
+
+// repairStepProgression queues the progression event for a completed step that
+// has none, so the run advances to the step's dependents.
+func (r *Reaper) repairStepProgression(ctx context.Context) {
+	repair, ok := r.store.(StepRepairStore)
+	if !ok {
+		return
+	}
+	missing, err := repair.ListStepRunsMissingProgression(ctx, stepRepairGrace, 100)
+	if err != nil {
+		r.logger.Error("failed to list step runs missing progression", "error", err)
+		return
+	}
+	for _, m := range missing {
+		r.logger.Warn("queueing progression for completed step",
+			"step_run_id", m.StepRunID, "workflow_run_id", m.WorkflowRunID, "step_ref", m.StepRef)
+		if err := repair.CreateWorkflowProgressionEvent(ctx, m.WorkflowRunID, m.StepRunID, m.StepRef, string(domain.StepCompleted)); err != nil {
+			r.logger.Error("failed to queue progression for completed step", "step_run_id", m.StepRunID, "error", err)
+		}
+	}
+}
+
+// repairWaitingStepsWithoutWait restarts a step that waits with neither an
+// approval row nor an event trigger. Nothing can settle such a step, so it goes
+// back to `pending` and the run starts it again, which writes the wait row.
+func (r *Reaper) repairWaitingStepsWithoutWait(ctx context.Context) {
+	repair, ok := r.store.(StepRepairStore)
+	if !ok {
+		return
+	}
+	waiting, err := repair.ListWaitingStepRunsWithoutWait(ctx, stepRepairGrace, 100)
+	if err != nil {
+		r.logger.Error("failed to list waiting step runs without a wait row", "error", err)
+		return
+	}
+	for _, w := range waiting {
+		reopened, err := repair.ReopenWaitingStepRun(ctx, w.StepRunID)
+		if err != nil {
+			r.logger.Error("failed to reopen waiting step run", "step_run_id", w.StepRunID, "error", err)
+			continue
+		}
+		if !reopened {
+			continue
+		}
+		r.logger.Warn("restarting step that waited with no wait row",
+			"step_run_id", w.StepRunID, "workflow_run_id", w.WorkflowRunID)
+		if rec, ok := r.workflowCallback.(workflowReconciler); ok {
+			if err := rec.ReconcileWorkflowRun(ctx, w.WorkflowRunID); err != nil {
+				r.logger.Error("failed to restart reopened step", "step_run_id", w.StepRunID, "error", err)
 			}
 		}
 	}

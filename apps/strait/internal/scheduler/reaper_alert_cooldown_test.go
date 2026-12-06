@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
@@ -188,8 +189,17 @@ func TestMonitorQueueDepth_StoreErrorDoesNotChangeCooldowns(t *testing.T) {
 func TestReapOrphanedStepRuns_DispatchesTerminalCallbacks(t *testing.T) {
 	t.Parallel()
 
+	mock := &mockReaperStore{
+		getRunFn: func(_ context.Context, id string) (*domain.JobRun, error) {
+			status := domain.StatusCompleted
+			if id == "run-2" {
+				status = domain.StatusFailed
+			}
+			return &domain.JobRun{ID: id, Status: status}, nil
+		},
+	}
 	store := &alertMonitorStore{
-		mockReaperStore: &mockReaperStore{},
+		mockReaperStore: mock,
 		orphans: []store.OrphanedStepRun{
 			{
 				StepRunID:     "step-complete",
@@ -205,14 +215,14 @@ func TestReapOrphanedStepRuns_DispatchesTerminalCallbacks(t *testing.T) {
 			},
 		},
 	}
-	var completed []string
-	var failed []string
+	var handed []string
 	callback := &mockWorkflowCallback{
-		onStepCompletedFn: func(_ context.Context, workflowRunID string, stepRunID string) {
-			completed = append(completed, workflowRunID+":"+stepRunID)
+		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
+			handed = append(handed, run.ID+":"+string(run.Status))
+			return nil
 		},
-		onStepFailedFn: func(_ context.Context, workflowRunID string, stepRunID string) {
-			failed = append(failed, workflowRunID+":"+stepRunID)
+		onStepCompletedFn: func(context.Context, string, string) {
+			require.Fail(t, "OnStepCompleted does not move a running step, the terminal job run must go to OnJobRunTerminal")
 		},
 	}
 	r := NewReaper(store, time.Second, 30*time.Second, 0, 0, false, callback)
@@ -220,8 +230,7 @@ func TestReapOrphanedStepRuns_DispatchesTerminalCallbacks(t *testing.T) {
 	r.reapOrphanedStepRuns(context.Background())
 
 	require.Equal(t, 1, store.orphansCalled)
-	require.Equal(t, []string{"workflow-1:step-complete"}, completed)
-	require.Equal(t, []string{"workflow-2:step-failed"}, failed)
+	require.Equal(t, []string{"run-1:completed", "run-2:failed"}, handed)
 }
 
 func TestReapOrphanedStepRuns_StoreErrorSkipsCallbacks(t *testing.T) {

@@ -298,7 +298,6 @@ func TestDUR031PipelineClaimHolderKilled(t *testing.T) {
 // Postgres failovers and checks that the engine processes reconnect and every
 // pipeline run completes with no lost and no repeated effect.
 func TestDUR032PipelinePostgresFailover(t *testing.T) {
-	knownFailure(t, "strait-v2-plan#16")
 	const (
 		failovers = 3
 		outage    = 5 * time.Second
@@ -470,7 +469,6 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 // checks that every drain exits inside the grace and no pipeline work is
 // lost.
 func TestDUR034PipelineGracefulDrain(t *testing.T) {
-	knownFailure(t, "strait-v2-plan#16")
 	const (
 		drains = 6
 		grace  = 15 * time.Second

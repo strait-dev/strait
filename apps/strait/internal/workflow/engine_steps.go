@@ -70,11 +70,6 @@ func (e *WorkflowEngine) startStep(
 
 	now := time.Now()
 	if step.StepType == domain.WorkflowStepTypeApproval {
-		if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
-			return fmt.Errorf("set approval step waiting: %w", err)
-		}
-		recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
-
 		approval := &domain.WorkflowStepApproval{
 			ID:                workflowApprovalID(stepRun.ID),
 			WorkflowRunID:     wfRun.ID,
@@ -87,9 +82,10 @@ func (e *WorkflowEngine) startStep(
 			expiresAt := now.Add(time.Duration(step.ApprovalTimeoutSecs) * time.Second)
 			approval.ExpiresAt = &expiresAt
 		}
-		if err := e.store.CreateWorkflowStepApproval(ctx, approval); err != nil {
-			return fmt.Errorf("create workflow step approval: %w", err)
+		if err := e.markStepWaitingWithApproval(ctx, stepRun.ID, now, approval, "set approval step waiting", "create workflow step approval"); err != nil {
+			return err
 		}
+		recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
 
 		// Create a parallel event trigger for unified tracking.
 		eventKey := workflowApprovalEventKey(wfRun.ID, step.StepRef)
@@ -148,11 +144,6 @@ func (e *WorkflowEngine) startStep(
 	if step.CostGateThresholdMicrousd > 0 && step.JobID != "" {
 		estimate, err := e.store.GetJobCostEstimate(ctx, step.JobID)
 		if err == nil && estimate != nil && estimate.AvgCostMicrousd > step.CostGateThresholdMicrousd {
-			if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
-				return fmt.Errorf("set cost gate step waiting: %w", err)
-			}
-			recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
-
 			timeoutSecs := step.CostGateTimeoutSecs
 			if timeoutSecs <= 0 {
 				timeoutSecs = domain.DefaultEventTimeoutSecs
@@ -171,9 +162,10 @@ func (e *WorkflowEngine) startStep(
 				RequestedAt:       now,
 				ExpiresAt:         &expiresAt,
 			}
-			if err := e.store.CreateWorkflowStepApproval(ctx, approval); err != nil {
-				return fmt.Errorf("create cost gate approval: %w", err)
+			if err := e.markStepWaitingWithApproval(ctx, stepRun.ID, now, approval, "set cost gate step waiting", "create cost gate approval"); err != nil {
+				return err
 			}
+			recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
 
 			stepRun.Status = domain.StepWaiting
 			stepRun.StartedAt = &now
@@ -254,6 +246,28 @@ func (e *WorkflowEngine) startStep(
 		"job_run_id":      jobRun.ID,
 	})
 
+	return nil
+}
+
+// stepApprovalWaiter is implemented by a store that can put a step in `waiting`
+// and create its approval row in one transaction.
+type stepApprovalWaiter interface {
+	MarkApprovalStepWaiting(ctx context.Context, stepRunID string, startedAt time.Time, approval *domain.WorkflowStepApproval) error
+}
+
+// markStepWaitingWithApproval makes a step wait and creates the approval it
+// waits for as one write. The status and the row never exist apart: a run that
+// waits on an approval always has the approval row a person can decide.
+func (e *WorkflowEngine) markStepWaitingWithApproval(ctx context.Context, stepRunID string, startedAt time.Time, approval *domain.WorkflowStepApproval, waitingErr, createErr string) error {
+	if waiter, ok := e.store.(stepApprovalWaiter); ok {
+		return waiter.MarkApprovalStepWaiting(ctx, stepRunID, startedAt, approval)
+	}
+	if err := e.store.UpdateStepRunStatus(ctx, stepRunID, domain.StepWaiting, map[string]any{"started_at": startedAt}); err != nil {
+		return fmt.Errorf("%s: %w", waitingErr, err)
+	}
+	if err := e.store.CreateWorkflowStepApproval(ctx, approval); err != nil {
+		return fmt.Errorf("%s: %w", createErr, err)
+	}
 	return nil
 }
 
