@@ -14,10 +14,9 @@ import (
 	"time"
 )
 
-// JobSpec describes a job the harness creates. Failed attempts retry on the
-// engine's own policy for job runs (1 s doubling with 20 % jitter): the worker
-// ignores a job's retry_strategy and retry_delays_secs, so the harness does not
-// send them.
+// JobSpec describes a job the harness creates. The harness sends no retry
+// strategy, so failed attempts retry on the engine's default policy for job
+// runs (1 s doubling with 20 % jitter).
 type JobSpec struct {
 	Name string
 	// MaxAttempts bounds attempts per run, including attempts lost to kills.
