@@ -93,7 +93,7 @@ func TestTimersFireOnceWithTwoEngineProcesses(t *testing.T) {
 		require.Len(t, wakes, timers)
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
-		assert.Zero(t, rep.RepeatedCalls, "endpoint calls that repeated a run: %s", rep)
+		assert.Empty(t, rep.RepeatedCallKeys, "runs dispatched again after a successful call: %s", rep)
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
 }

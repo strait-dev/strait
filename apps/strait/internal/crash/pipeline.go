@@ -11,7 +11,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -568,8 +567,9 @@ type PipelineReport struct {
 	// NotFinished lists pipeline runs that never reached a terminal state.
 	NotFinished []string
 	// NotCompleted lists pipeline runs that finished in another state than
-	// completed. The fake endpoint succeeds within the attempt budget, so
-	// every run should complete.
+	// completed, unless the check allowed any terminal state (AllowAnyTerminal).
+	// The fake endpoint succeeds within the attempt budget, so every run should
+	// complete.
 	NotCompleted []string
 	// DuplicateTriggers lists trigger keys that created more than one
 	// pipeline run.
@@ -646,53 +646,48 @@ func (r PipelineReport) String() string {
 		r.RecoveryTime.Round(time.Millisecond), r.Jobs)
 }
 
+// pipelineSnapshot is one read of every pipeline run and job run of the
+// project.
+type pipelineSnapshot struct {
+	pipes []PipelineRunState
+	runs  []RunState
+}
+
+func (s *Stack) readPipelineSnapshot(ctx context.Context) (pipelineSnapshot, error) {
+	pipes, err := s.PipelineRuns(ctx)
+	if err != nil {
+		return pipelineSnapshot{}, err
+	}
+	runs, err := s.Runs(ctx)
+	if err != nil {
+		return pipelineSnapshot{}, err
+	}
+	return pipelineSnapshot{pipes: pipes, runs: runs}, nil
+}
+
+func (p pipelineSnapshot) allTerminal() bool {
+	return !slices.ContainsFunc(p.pipes, func(r PipelineRunState) bool { return !r.Status.IsTerminal() }) && allTerminal(p.runs)
+}
+
 // WaitPipelinesFinished polls until every pipeline run and every job run of
 // the project is terminal or timeout passes, then checks the invariants.
 // accepted maps each pipeline trigger key to the run ID the trigger returned.
-func (s *Stack) WaitPipelinesFinished(ctx context.Context, accepted map[string]string, timeout time.Duration) (PipelineReport, error) {
-	start := time.Now()
-	deadline := start.Add(timeout)
-	for {
-		pipes, perr := s.PipelineRuns(ctx)
-		runs, rerr := s.Runs(ctx)
-		if err := firstErr(perr, rerr); err != nil {
-			if time.Now().After(deadline) {
-				return PipelineReport{}, err
-			}
-			if err := sleepCtx(ctx, 250*time.Millisecond); err != nil {
-				return PipelineReport{}, err
-			}
-			continue
-		}
-		allDone := true
-		for _, p := range pipes {
-			if !p.Status.IsTerminal() {
-				allDone = false
-				break
-			}
-		}
-		for _, r := range runs {
-			if !allDone {
-				break
-			}
-			if !r.Status.IsTerminal() {
-				allDone = false
-			}
-		}
-		if allDone || time.Now().After(deadline) {
-			rep := s.checkPipelines(pipes, accepted)
-			rep.Jobs = s.check(runs, nil)
-			rep.RecoveryTime = time.Since(start)
-			rep.Jobs.RecoveryTime = rep.RecoveryTime
-			return rep, nil
-		}
-		if err := sleepCtx(ctx, 250*time.Millisecond); err != nil {
-			return PipelineReport{}, err
-		}
+// Every finished pipeline run and job run must have completed unless opts
+// allow its state.
+func (s *Stack) WaitPipelinesFinished(ctx context.Context, accepted map[string]string, timeout time.Duration, opts ...CheckOption) (PipelineReport, error) {
+	snap, took, err := pollUntil(ctx, timeout, s.readPipelineSnapshot, pipelineSnapshot.allTerminal)
+	if err != nil {
+		return PipelineReport{}, err
 	}
+	o := newCheckOptions(opts)
+	rep := s.checkPipelines(snap.pipes, accepted, o)
+	rep.Jobs = s.check(snap.runs, nil, o)
+	rep.RecoveryTime = took
+	rep.Jobs.RecoveryTime = took
+	return rep, nil
 }
 
-func (s *Stack) checkPipelines(pipes []PipelineRunState, accepted map[string]string) PipelineReport {
+func (s *Stack) checkPipelines(pipes []PipelineRunState, accepted map[string]string, opts checkOptions) PipelineReport {
 	rep := PipelineReport{
 		Accepted:           len(accepted),
 		Created:            len(pipes),
@@ -749,12 +744,12 @@ func (s *Stack) checkPipelines(pipes []PipelineRunState, accepted map[string]str
 			rep.Missing = append(rep.Missing, id)
 		}
 	}
-	sort.Strings(rep.Missing)
-	sort.Strings(rep.NotFinished)
-	sort.Strings(rep.NotCompleted)
-	sort.Strings(rep.WrongSteps)
-	sort.Strings(rep.StepJobMismatch)
-	sort.Strings(rep.ApprovalWithoutRow)
+	slices.Sort(rep.Missing)
+	slices.Sort(rep.NotFinished)
+	slices.Sort(rep.NotCompleted)
+	slices.Sort(rep.WrongSteps)
+	slices.Sort(rep.StepJobMismatch)
+	slices.Sort(rep.ApprovalWithoutRow)
 	return rep
 }
 
@@ -827,23 +822,5 @@ func (s *Stack) WaitPipeline(ctx context.Context, pipelineRunID string, done fun
 		if err := sleepCtx(ctx, 100*time.Millisecond); err != nil {
 			return PipelineRunState{}, fmt.Errorf("wait for pipeline run %s: %w", pipelineRunID, err)
 		}
-	}
-}
-
-func firstErr(errs ...error) error {
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func sleepCtx(ctx context.Context, d time.Duration) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(d):
-		return nil
 	}
 }

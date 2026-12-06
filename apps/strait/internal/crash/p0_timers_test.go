@@ -227,6 +227,7 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 		assert.Empty(t, firedMoreThanOnce(wakes), "runs that woke more than once")
 		assert.Less(t, maxLate, timerWakeBound, "latest wake after the simulated due time")
 		assert.Equal(t, runs, rep.ByStatus[domain.StatusCompleted], rep.String())
+		assert.Empty(t, rep.RepeatedCallKeys, "runs dispatched again after a successful call: %s", rep)
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
 }
