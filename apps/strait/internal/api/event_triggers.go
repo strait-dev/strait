@@ -616,6 +616,9 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 		return nil, huma.Error400BadRequest(errMsg)
 	}
 	req := input.Body
+	if err := validatePayloadSize(req.Payload); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")

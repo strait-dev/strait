@@ -60,6 +60,11 @@ func TypedHandler[I any, O any](s *Server, status int, handler func(ctx context.
 		}
 		if hasBodyField(&input) {
 			if err := decodeBody(s, r, &input); err != nil {
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) {
+					respondError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes", tooLarge.Limit))
+					return
+				}
 				respondError(w, r, http.StatusBadRequest, "invalid request body: "+err.Error())
 				return
 			}
@@ -215,7 +220,9 @@ func decodeBody(s *Server, r *http.Request, input any) error {
 		return nil
 	}
 	defer r.Body.Close()
-	dec := json.NewDecoder(&nullByteStrippingReader{r: io.LimitReader(r.Body, s.maxRequestBodySize)})
+	// MaxBytesReader reports an over-limit body as an error, so it is refused
+	// with 413 and not read as a truncated, malformed document.
+	dec := json.NewDecoder(&nullByteStrippingReader{r: http.MaxBytesReader(nil, r.Body, s.maxRequestBodySize)})
 	err := dec.Decode(bodyField.Addr().Interface())
 	if errors.Is(err, io.EOF) {
 		return nil // empty body is OK -- fields stay at zero values
