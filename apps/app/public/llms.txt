@@ -4,7 +4,7 @@
 
 Strait coordinates work that runs on your infrastructure. It handles job triggers, retries, schedules, workflow steps, approvals, live run updates, and `dead_letter` recovery. Use it when a message queue or cron job no longer gives you enough control over execution history and failure handling.
 
-Strait ships as a single Go binary with PostgreSQL as the source of truth and Redis for live updates. It never runs your code itself: jobs reach your services over an HTTP endpoint Strait calls, or over a long-lived worker that connects to the API by gRPC and keeps your code inside a private network. The binary runs in `api`, `worker`, or `all` mode, and comes in a community (self-hosted) and a cloud edition.
+Strait ships as a single Go binary with PostgreSQL as the source of truth and Redis for live updates. It never runs your code itself: jobs reach your services over an HTTP endpoint Strait calls, or over a long-lived worker that connects to the API by gRPC and keeps your code inside a private network. The binary runs in `api`, `worker`, or `all` mode, and the same build serves self-hosted installs and Strait Cloud.
 
 ## Start Here
 
@@ -85,7 +85,6 @@ Strait ships as a single Go binary with PostgreSQL as the source of truth and Re
 - CLI: https://docs.strait.dev/cli/overview
 - Environment Variables: https://docs.strait.dev/configuration/environment-variables
 - Architecture: https://docs.strait.dev/architecture
-- Pricing: https://docs.strait.dev/billing/pricing
 
 ## Links
 

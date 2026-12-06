@@ -1,6 +1,5 @@
 import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Support } from "@strait/transactional";
 import { Button } from "@strait/ui/components/button";
 import {
   Credenza,
@@ -34,6 +33,7 @@ import { Controller, useForm } from "react-hook-form";
 import type z from "zod/v4";
 import { startCooldown, useCooldownTime } from "@/hooks/use-cooldown-time";
 import { getPostHog } from "@/lib/analytics";
+import { supportEmail } from "@/lib/emails";
 import { HelpCircleIcon } from "@/lib/icons";
 import { enforceRateLimit } from "@/lib/rate-limit.server";
 import { getResend } from "@/lib/resend.server";
@@ -62,7 +62,7 @@ const supportAction = createServerFn({ method: "POST" })
       from: "Support <hello@usestrait.com>",
       to: "leo@strait.dev",
       subject: `Support — ${email}`,
-      react: Support({
+      ...supportEmail({
         ...data,
         email,
         name: context.user.name,
@@ -213,7 +213,6 @@ const SupportDialog = ({ user }: Props) => {
                           <SelectItem value="technical">
                             Technical issue
                           </SelectItem>
-                          <SelectItem value="billing">Billing</SelectItem>
                           <SelectItem value="account">Account</SelectItem>
                           <SelectItem value="other">Other</SelectItem>
                         </SelectContent>

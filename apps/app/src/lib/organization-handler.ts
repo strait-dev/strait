@@ -1,7 +1,3 @@
-import {
-  OrganizationDeleted,
-  OrganizationVerificationCode,
-} from "@strait/transactional";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { nanoid } from "nanoid";
@@ -9,6 +5,10 @@ import z from "zod/v4";
 import { apiPath } from "@/lib/api-client.server";
 import { getAuth, getAuthPool } from "@/lib/auth.server";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
+import {
+  organizationDeletedEmail,
+  organizationVerificationCodeEmail,
+} from "@/lib/emails";
 import { kvGet, kvGetDelete, kvSet, kvSetIfAbsent } from "@/lib/kv.server";
 import { ensureProjectTable } from "@/lib/project-handler";
 import { getResend } from "@/lib/resend.server";
@@ -269,7 +269,7 @@ export const requestOrganizationDeletionServerFn = createServerFn({
       from: "Strait <noreply@strait.dev>",
       to: context.user.email,
       subject: `Verification code for organization deletion of ${organization.name}`,
-      react: OrganizationVerificationCode({
+      ...organizationVerificationCodeEmail({
         name: context.user.name,
         organizationName: organization.name,
         verificationCode,
@@ -406,7 +406,7 @@ export const deleteOrganizationWithTokenServerFn = createServerFn({
       from: "Strait <hello@usestrait.com>",
       to: context.user.email,
       subject: "Organization deleted successfully",
-      react: OrganizationDeleted({
+      ...organizationDeletedEmail({
         name: context.user.name,
       }),
     });
@@ -482,7 +482,7 @@ export const resendOrganizationDeletionCodeServerFn = createServerFn({
       from: "Strait <hello@usestrait.com>",
       to: context.user.email,
       subject: `Verification code for organization deletion of ${organization.name}`,
-      react: OrganizationVerificationCode({
+      ...organizationVerificationCodeEmail({
         name: context.user.name,
         organizationName: organization.name,
         verificationCode,
@@ -569,7 +569,7 @@ export const deleteLastOrganizationWithTokenServerFn = createServerFn({
         from: "Strait <hello@usestrait.com>",
         to: context.user.email,
         subject: "Organization deleted successfully",
-        react: OrganizationDeleted({
+        ...organizationDeletedEmail({
           name: context.user.name,
         }),
       });

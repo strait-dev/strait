@@ -1,6 +1,5 @@
 import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Feedback } from "@strait/transactional";
 import { Button } from "@strait/ui/components/button";
 import {
   Credenza,
@@ -34,6 +33,7 @@ import { Controller, useForm } from "react-hook-form";
 import type z from "zod/v4";
 import { startCooldown, useCooldownTime } from "@/hooks/use-cooldown-time";
 import { getPostHog } from "@/lib/analytics";
+import { feedbackEmail } from "@/lib/emails";
 import { ChatIcon } from "@/lib/icons";
 import { enforceRateLimit } from "@/lib/rate-limit.server";
 import { getResend } from "@/lib/resend.server";
@@ -62,7 +62,7 @@ const feedbackAction = createServerFn({ method: "POST" })
       from: "Feedback <hello@usestrait.com>",
       to: "leo@strait.dev",
       subject: `Feedback — ${email}`,
-      react: Feedback({
+      ...feedbackEmail({
         ...data,
         email,
         name: context.user.name,

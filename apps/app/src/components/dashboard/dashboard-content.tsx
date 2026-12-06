@@ -2,11 +2,8 @@ import { CHART_COLORS } from "@strait/ui/components/chart";
 import { MetricCard } from "@strait/ui/components/metric-card";
 import { Shell } from "@strait/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
-import InlineError from "@/components/common/inline-error";
-import { QueryErrorBoundary } from "@/components/common/query-error-boundary";
 import FailedRunsByJobChart from "@/components/dashboard/failed-runs-by-job-chart";
 import LiveActivityFeed from "@/components/dashboard/live-activity-feed";
-import ProjectCostCard from "@/components/dashboard/project-cost-card";
 import QueueHealthChart from "@/components/dashboard/queue-health-chart";
 import RecentRunsTable from "@/components/dashboard/recent-runs-table";
 import RunDurationTrendsChart from "@/components/dashboard/run-duration-trends-chart";
@@ -28,13 +25,7 @@ import {
 const statsQueryOptions = statsQueryOptionsFn();
 const analyticsQueryOptions = analyticsQueryOptionsFn(24);
 
-const DashboardContent = ({
-  hasProject,
-  activeProjectId,
-}: {
-  hasProject: boolean;
-  activeProjectId: string | null;
-}) => {
+const DashboardContent = ({ hasProject }: { hasProject: boolean }) => {
   const { data: stats } = useQuery({
     ...statsQueryOptions,
     enabled: hasProject,
@@ -100,20 +91,6 @@ const DashboardContent = ({
         </div>
         <StatusDistributionChart hasProject={hasProject} />
       </div>
-
-      {/* Project Cost Card */}
-      {activeProjectId && (
-        <QueryErrorBoundary
-          fallback={({ resetErrorBoundary }) => (
-            <InlineError
-              message="Failed to load project costs"
-              onRetry={resetErrorBoundary}
-            />
-          )}
-        >
-          <ProjectCostCard activeProjectId={activeProjectId} />
-        </QueryErrorBoundary>
-      )}
 
       {/* Row 3: Failed runs by Job + Duration Trends */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

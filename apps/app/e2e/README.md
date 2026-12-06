@@ -145,7 +145,7 @@ e2e/
     auth.ts               # Sign in and persist storageState
     db.ts                 # Ensure test users, org, project, RBAC rows exist
   support/
-    auth-db.ts            # Grant the unlimited e2e plan directly against the auth DB
+    auth-db.ts            # Seed users, organizations, and projects directly against the auth DB
     env.ts                 # Load .env / .dev.vars for the Playwright process
     fake-endpoint-server.mjs # Managed local fake job endpoint
     navigation.ts          # Shared navigation helpers
@@ -171,7 +171,6 @@ e2e/
     workflows/            # Workflows list
     schedules/            # Schedules list
     webhooks/             # Webhooks list
-    billing/              # Billing tabs
     settings/             # Account, project settings
     org/                   # Org settings and operations
     projects/              # Project settings and switching

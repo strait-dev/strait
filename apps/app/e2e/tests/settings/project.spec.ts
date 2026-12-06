@@ -18,14 +18,6 @@ test.describe("Settings - Project", () => {
     }
   });
 
-  test("billing tab is accessible from settings", async ({ page }) => {
-    await page.goto("/app/settings");
-    const billingTab = page.getByRole("tab", { name: /usage|billing/i });
-    if (await billingTab.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(billingTab).toBeVisible();
-    }
-  });
-
   test("authorized apps tab exists", async ({ page }) => {
     await page.goto("/app/settings");
     const tab = page.getByRole("tab", { name: /authorized/i });

@@ -22,7 +22,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@strait/ui/components/empty";
-import { FeatureLock } from "@strait/ui/components/feature-lock";
 import { IdCell } from "@strait/ui/components/id-cell";
 import {
   Item,
@@ -41,7 +40,7 @@ import {
   TabsTrigger,
 } from "@strait/ui/components/tabs";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import {
   type ColumnDef,
   getCoreRowModel,
@@ -78,7 +77,6 @@ import {
   type ProjectPermissionFlags,
   useProjectPermissions,
 } from "@/hooks/auth/use-project-permissions";
-import { useCurrentPlan } from "@/hooks/billing/use-current-plan";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
@@ -92,7 +90,6 @@ import {
   TagIcon,
   WorkflowIcon,
 } from "@/lib/icons";
-import { canUseFeature } from "@/lib/plan-tiers";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
@@ -292,33 +289,6 @@ function FailureSummaryCard({ failedRuns }: { failedRuns: number }) {
   );
 }
 
-type LockedDAGFeature = {
-  title: string;
-  description: string;
-};
-
-function getLockedDAGFeature(
-  currentPlan: string,
-  hasApprovalGate: boolean,
-  hasSubWorkflow: boolean
-): LockedDAGFeature | null {
-  if (hasApprovalGate && !canUseFeature(currentPlan, "approval_gates")) {
-    return {
-      title: "Approval gates",
-      description: "Requires the Pro plan or higher",
-    };
-  }
-
-  if (hasSubWorkflow && !canUseFeature(currentPlan, "sub_workflows")) {
-    return {
-      title: "Sub-Workflows",
-      description: "Requires the Pro plan or higher",
-    };
-  }
-
-  return null;
-}
-
 function WorkflowActions({
   permissions,
   workflow,
@@ -368,8 +338,6 @@ function WorkflowActions({
 function WorkflowDetailPage() {
   const { id } = Route.useParams();
   const { session } = Route.useLoaderData();
-  const navigate = useNavigate();
-  const currentPlan = useCurrentPlan();
   usePageEvent("workflow_detail_viewed", { workflow_id: id });
   const { data: workflow } = useSuspenseQuery(workflowQueryOptions(id)) as {
     data: Workflow | undefined;
@@ -413,13 +381,6 @@ function WorkflowDetailPage() {
     totalRuns > 0 ? Math.round((successfulRuns / totalRuns) * 100) : 0;
   const avgDuration = averageWorkflowRunDuration(runs);
   const recentRuns = (runs ?? []).slice(0, 5);
-  const hasApprovalGate = dagSteps.some((step) => step.type === "approval");
-  const hasSubWorkflow = dagSteps.some((step) => step.type === "sub_workflow");
-  const lockedDAGFeature = getLockedDAGFeature(
-    currentPlan,
-    hasApprovalGate,
-    hasSubWorkflow
-  );
 
   if (!workflow) {
     return (
@@ -546,28 +507,11 @@ function WorkflowDetailPage() {
 
         {/* DAG Tab */}
         <TabsContent className="mt-6 space-y-4" value="dag">
-          <FeatureLock
-            action={
-              lockedDAGFeature ? (
-                <Button
-                  onClick={() => navigate({ to: "/app/upgrade" })}
-                  variant="default"
-                >
-                  Upgrade
-                </Button>
-              ) : null
-            }
-            description={lockedDAGFeature?.description}
-            locked={Boolean(lockedDAGFeature)}
-            planLabel={lockedDAGFeature ? "Pro" : undefined}
-            title={lockedDAGFeature?.title}
-          >
-            <Card>
-              <CardContent className="p-0">
-                <WorkflowDAGFlow steps={dagSteps} />
-              </CardContent>
-            </Card>
-          </FeatureLock>
+          <Card>
+            <CardContent className="p-0">
+              <WorkflowDAGFlow steps={dagSteps} />
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* Recent runs Tab */}

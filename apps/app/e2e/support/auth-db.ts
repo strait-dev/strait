@@ -31,41 +31,6 @@ async function withAuthPool<T>(fn: (pool: pg.Pool) => Promise<T>) {
   }
 }
 
-/** Give a local e2e org enough backend quota for full-suite browser runs. */
-export async function ensureUnlimitedE2EPlan(orgId: string) {
-  loadE2EEnv();
-  const databaseUrl = process.env.DATABASE_URL ?? process.env.AUTH_DATABASE_URL;
-  if (!databaseUrl) {
-    return;
-  }
-
-  const pool = new pg.Pool({ connectionString: databaseUrl });
-  try {
-    await pool.query(
-      `
-        INSERT INTO organization_subscriptions (
-          id,
-          org_id,
-          plan_tier,
-          status,
-          entitlements,
-          created_at,
-          updated_at
-        )
-        VALUES ($1, $2, 'enterprise', 'active', '{}'::jsonb, NOW(), NOW())
-        ON CONFLICT (org_id) DO UPDATE SET
-          plan_tier = 'enterprise',
-          status = 'active',
-          entitlements = '{}'::jsonb,
-          updated_at = NOW()
-      `,
-      [crypto.randomUUID(), orgId]
-    );
-  } finally {
-    await pool.end();
-  }
-}
-
 /** Point the e2e user's active project at a specific project id. */
 export async function setE2EUserActiveProjectId(projectId: string | null) {
   const userId = readRunContext()?.userId;
@@ -154,7 +119,6 @@ export async function createIsolatedOrgProject(
   }
 
   await api.createProject({ id: projectId, org_id: orgId, name: projectName });
-  await ensureUnlimitedE2EPlan(orgId);
   return { orgId, projectId, projectName };
 }
 

@@ -89,8 +89,7 @@ starting the full stack.
 
 ## Exclusions
 
-This dogfood pass intentionally excludes Stripe checkout, hosted billing flows,
-email magic links, SSO, passkeys, marketing/contact forms, and third-party
+This dogfood pass intentionally excludes email magic links, SSO, passkeys, marketing/contact forms, and third-party
 provider callback wiring. Those need separate staged or provider-contract
 checks.
 

@@ -404,13 +404,11 @@ function writeLocalDogfoodEnv() {
     SEQUIN_CONSUMER_NAME: "strait-cdc",
     STRAIT_API_URL: straitApiUrl,
     STRAIT_ENV: "development",
-    STRIPE_SECRET_KEY: "",
     VITE_BASE_URL: appUrl,
     VITE_DISABLE_DEVTOOLS: "1",
     VITE_POSTHOG_HOST: "",
     VITE_POSTHOG_KEY: "",
     VITE_SENTRY_DSN: "",
-    VITE_STRAIT_EDITION: "community",
   };
 
   fs.writeFileSync(

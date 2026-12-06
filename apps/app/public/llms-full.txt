@@ -26,7 +26,7 @@ Strait never runs your code itself. Job code lives on your infrastructure and is
 - HTTP dispatch: Strait sends an HTTP POST to an endpoint you expose.
 - Worker plane: a long-lived worker process connects to the API over gRPC and streams runs back, keeping your code inside a private network with no inbound ports.
 
-The binary runs in `api`, `worker`, or `all` mode, so a single deployment can serve the API and process work, or the roles can scale independently. Two editions are selected at compile time: community (self-hosted, open source, no billing) and cloud (the hosted orchestrator at strait.dev with Stripe billing, multi-region, and advanced analytics). In every edition, customer job code runs on customer infrastructure.
+The binary runs in `api`, `worker`, or `all` mode, so a single deployment can serve the API and process work, or the roles can scale independently. The same build serves self-hosted installs and Strait Cloud. Customer job code always runs on customer infrastructure.
 
 Learn more: https://docs.strait.dev/architecture
 
@@ -122,8 +122,7 @@ Learn more: https://docs.strait.dev/concepts/projects
 
 - Adaptive Concurrency: https://docs.strait.dev/concepts/adaptive-concurrency
 - Canary Deployments: https://docs.strait.dev/concepts/canary-deployments
-- Cost Budgets: https://docs.strait.dev/concepts/cost-budgets
-- SLOs and Anomaly Detection: https://docs.strait.dev/concepts/slos
+- SLOs: https://docs.strait.dev/concepts/slos
 - Debug Bundles: https://docs.strait.dev/concepts/debug-bundles
 - Health and Readiness: https://docs.strait.dev/operations/health-readiness
 - Observability: https://docs.strait.dev/operations/observability
@@ -185,11 +184,6 @@ Use SDKs to trigger jobs, report progress, manage runs, and define workflows fro
 - Backup and Restore: https://docs.strait.dev/guides/self-host-backup-restore
 - Upgrades: https://docs.strait.dev/guides/self-host-upgrades
 - Environment Variables: https://docs.strait.dev/configuration/environment-variables
-
-## Billing
-
-- Pricing: https://docs.strait.dev/billing/pricing
-- Billing FAQ: https://docs.strait.dev/billing/faq
 
 ## Integrations
 

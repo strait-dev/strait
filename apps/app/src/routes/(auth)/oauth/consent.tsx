@@ -411,8 +411,7 @@ function PermissionsList({
       <FramePanel>
         <p className="text-muted-foreground text-xs">
           This app will <span className="font-medium text-foreground">not</span>{" "}
-          be able to manage API keys, change account settings, or access billing
-          information.
+          be able to manage API keys or change account settings.
         </p>
       </FramePanel>
     </Frame>

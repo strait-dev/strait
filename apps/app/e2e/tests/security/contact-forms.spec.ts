@@ -56,35 +56,4 @@ test.describe("Contact form validation", () => {
 
     await expect(page.getByRole("button", { name: "Get help" })).toBeDisabled();
   });
-
-  test("enterprise inquiry renders the required sales intake fields", async ({
-    page,
-  }) => {
-    await page.goto("/app/enterprise-contact");
-
-    await expect(
-      page.getByRole("heading", { name: "Contact enterprise sales" })
-    ).toBeVisible();
-    await expect(page.getByLabel("Name")).toBeVisible();
-    await expect(page.getByLabel("Email")).toBeVisible();
-    await expect(page.getByLabel("Company")).toBeVisible();
-    await expect(
-      page.getByRole("combobox", { name: "Team size" })
-    ).toBeVisible();
-    await expect(page.getByLabel("Message")).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Send inquiry" })
-    ).toBeVisible();
-  });
-
-  test("enterprise inquiry keeps navigation actions available", async ({
-    page,
-  }) => {
-    await page.goto("/app/enterprise-contact");
-
-    await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Send inquiry" })
-    ).toBeEnabled();
-  });
 });

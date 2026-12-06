@@ -126,7 +126,7 @@ export function buildSidebarCommandGroups(
           label: "Organization settings",
           url: orgSettingsRoute,
           icon: SettingsOutlineIcon,
-          keywords: ["org", "team", "billing", "subscription", "members"],
+          keywords: ["org", "team", "members"],
         },
       ],
     },

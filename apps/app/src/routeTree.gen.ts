@@ -14,9 +14,6 @@ import { Route as AppLayoutRouteImport } from './routes/app/layout'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppIndexRouteImport } from './routes/app/index'
 import { Route as InvitationIdRouteImport } from './routes/invitation/$id'
-import { Route as InternalTransactionalEmailRouteImport } from './routes/internal/transactional-email'
-import { Route as AppUpgradeRouteImport } from './routes/app/upgrade'
-import { Route as AppEnterpriseContactRouteImport } from './routes/app/enterprise-contact'
 import { Route as AppDashboardRouteImport } from './routes/app/dashboard'
 import { Route as AppAnalyticsRouteImport } from './routes/app/analytics'
 import { Route as authVerifyEmailRouteImport } from './routes/(auth)/verify-email'
@@ -37,13 +34,11 @@ import { Route as AppLogsIndexRouteImport } from './routes/app/logs/index'
 import { Route as AppJobsIndexRouteImport } from './routes/app/jobs/index'
 import { Route as AppEventsIndexRouteImport } from './routes/app/events/index'
 import { Route as AppDlqIndexRouteImport } from './routes/app/dlq/index'
-import { Route as AppBillingIndexRouteImport } from './routes/app/billing/index'
 import { Route as AppWorkflowsIdRouteImport } from './routes/app/workflows/$id'
 import { Route as AppWebhooksNewRouteImport } from './routes/app/webhooks/new'
 import { Route as AppWebhooksIdRouteImport } from './routes/app/webhooks/$id'
 import { Route as AppSchedulesIdRouteImport } from './routes/app/schedules/$id'
 import { Route as AppRunsIdRouteImport } from './routes/app/runs/$id'
-import { Route as AppPricingCompareRouteImport } from './routes/app/pricing/compare'
 import { Route as AppOrgIdRouteImport } from './routes/app/org/$id'
 import { Route as AppJobsIdRouteImport } from './routes/app/jobs/$id'
 import { Route as ApiAuthJwksRouteImport } from './routes/api/auth/jwks'
@@ -75,22 +70,6 @@ const InvitationIdRoute = InvitationIdRouteImport.update({
   id: '/invitation/$id',
   path: '/invitation/$id',
   getParentRoute: () => rootRouteImport,
-} as any)
-const InternalTransactionalEmailRoute =
-  InternalTransactionalEmailRouteImport.update({
-    id: '/internal/transactional-email',
-    path: '/internal/transactional-email',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const AppUpgradeRoute = AppUpgradeRouteImport.update({
-  id: '/upgrade',
-  path: '/upgrade',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppEnterpriseContactRoute = AppEnterpriseContactRouteImport.update({
-  id: '/enterprise-contact',
-  path: '/enterprise-contact',
-  getParentRoute: () => AppLayoutRoute,
 } as any)
 const AppDashboardRoute = AppDashboardRouteImport.update({
   id: '/dashboard',
@@ -192,11 +171,6 @@ const AppDlqIndexRoute = AppDlqIndexRouteImport.update({
   path: '/dlq/',
   getParentRoute: () => AppLayoutRoute,
 } as any)
-const AppBillingIndexRoute = AppBillingIndexRouteImport.update({
-  id: '/billing/',
-  path: '/billing/',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
 const AppWorkflowsIdRoute = AppWorkflowsIdRouteImport.update({
   id: '/workflows/$id',
   path: '/workflows/$id',
@@ -220,11 +194,6 @@ const AppSchedulesIdRoute = AppSchedulesIdRouteImport.update({
 const AppRunsIdRoute = AppRunsIdRouteImport.update({
   id: '/runs/$id',
   path: '/runs/$id',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppPricingCompareRoute = AppPricingCompareRouteImport.update({
-  id: '/pricing/compare',
-  path: '/pricing/compare',
   getParentRoute: () => AppLayoutRoute,
 } as any)
 const AppOrgIdRoute = AppOrgIdRouteImport.update({
@@ -274,9 +243,6 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof authVerifyEmailRoute
   '/app/analytics': typeof AppAnalyticsRoute
   '/app/dashboard': typeof AppDashboardRoute
-  '/app/enterprise-contact': typeof AppEnterpriseContactRoute
-  '/app/upgrade': typeof AppUpgradeRoute
-  '/internal/transactional-email': typeof InternalTransactionalEmailRoute
   '/invitation/$id': typeof InvitationIdRoute
   '/app/': typeof AppIndexRoute
   '/oauth/consent': typeof authOauthConsentRoute
@@ -284,13 +250,11 @@ export interface FileRoutesByFullPath {
   '/api/auth/jwks': typeof ApiAuthJwksRoute
   '/app/jobs/$id': typeof AppJobsIdRoute
   '/app/org/$id': typeof AppOrgIdRoute
-  '/app/pricing/compare': typeof AppPricingCompareRoute
   '/app/runs/$id': typeof AppRunsIdRoute
   '/app/schedules/$id': typeof AppSchedulesIdRoute
   '/app/webhooks/$id': typeof AppWebhooksIdRoute
   '/app/webhooks/new': typeof AppWebhooksNewRoute
   '/app/workflows/$id': typeof AppWorkflowsIdRoute
-  '/app/billing/': typeof AppBillingIndexRoute
   '/app/dlq/': typeof AppDlqIndexRoute
   '/app/events/': typeof AppEventsIndexRoute
   '/app/jobs/': typeof AppJobsIndexRoute
@@ -316,9 +280,6 @@ export interface FileRoutesByTo {
   '/verify-email': typeof authVerifyEmailRoute
   '/app/analytics': typeof AppAnalyticsRoute
   '/app/dashboard': typeof AppDashboardRoute
-  '/app/enterprise-contact': typeof AppEnterpriseContactRoute
-  '/app/upgrade': typeof AppUpgradeRoute
-  '/internal/transactional-email': typeof InternalTransactionalEmailRoute
   '/invitation/$id': typeof InvitationIdRoute
   '/app': typeof AppIndexRoute
   '/oauth/consent': typeof authOauthConsentRoute
@@ -326,13 +287,11 @@ export interface FileRoutesByTo {
   '/api/auth/jwks': typeof ApiAuthJwksRoute
   '/app/jobs/$id': typeof AppJobsIdRoute
   '/app/org/$id': typeof AppOrgIdRoute
-  '/app/pricing/compare': typeof AppPricingCompareRoute
   '/app/runs/$id': typeof AppRunsIdRoute
   '/app/schedules/$id': typeof AppSchedulesIdRoute
   '/app/webhooks/$id': typeof AppWebhooksIdRoute
   '/app/webhooks/new': typeof AppWebhooksNewRoute
   '/app/workflows/$id': typeof AppWorkflowsIdRoute
-  '/app/billing': typeof AppBillingIndexRoute
   '/app/dlq': typeof AppDlqIndexRoute
   '/app/events': typeof AppEventsIndexRoute
   '/app/jobs': typeof AppJobsIndexRoute
@@ -360,9 +319,6 @@ export interface FileRoutesById {
   '/(auth)/verify-email': typeof authVerifyEmailRoute
   '/app/analytics': typeof AppAnalyticsRoute
   '/app/dashboard': typeof AppDashboardRoute
-  '/app/enterprise-contact': typeof AppEnterpriseContactRoute
-  '/app/upgrade': typeof AppUpgradeRoute
-  '/internal/transactional-email': typeof InternalTransactionalEmailRoute
   '/invitation/$id': typeof InvitationIdRoute
   '/app/': typeof AppIndexRoute
   '/(auth)/oauth/consent': typeof authOauthConsentRoute
@@ -370,13 +326,11 @@ export interface FileRoutesById {
   '/api/auth/jwks': typeof ApiAuthJwksRoute
   '/app/jobs/$id': typeof AppJobsIdRoute
   '/app/org/$id': typeof AppOrgIdRoute
-  '/app/pricing/compare': typeof AppPricingCompareRoute
   '/app/runs/$id': typeof AppRunsIdRoute
   '/app/schedules/$id': typeof AppSchedulesIdRoute
   '/app/webhooks/$id': typeof AppWebhooksIdRoute
   '/app/webhooks/new': typeof AppWebhooksNewRoute
   '/app/workflows/$id': typeof AppWorkflowsIdRoute
-  '/app/billing/': typeof AppBillingIndexRoute
   '/app/dlq/': typeof AppDlqIndexRoute
   '/app/events/': typeof AppEventsIndexRoute
   '/app/jobs/': typeof AppJobsIndexRoute
@@ -405,9 +359,6 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/app/analytics'
     | '/app/dashboard'
-    | '/app/enterprise-contact'
-    | '/app/upgrade'
-    | '/internal/transactional-email'
     | '/invitation/$id'
     | '/app/'
     | '/oauth/consent'
@@ -415,13 +366,11 @@ export interface FileRouteTypes {
     | '/api/auth/jwks'
     | '/app/jobs/$id'
     | '/app/org/$id'
-    | '/app/pricing/compare'
     | '/app/runs/$id'
     | '/app/schedules/$id'
     | '/app/webhooks/$id'
     | '/app/webhooks/new'
     | '/app/workflows/$id'
-    | '/app/billing/'
     | '/app/dlq/'
     | '/app/events/'
     | '/app/jobs/'
@@ -447,9 +396,6 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/app/analytics'
     | '/app/dashboard'
-    | '/app/enterprise-contact'
-    | '/app/upgrade'
-    | '/internal/transactional-email'
     | '/invitation/$id'
     | '/app'
     | '/oauth/consent'
@@ -457,13 +403,11 @@ export interface FileRouteTypes {
     | '/api/auth/jwks'
     | '/app/jobs/$id'
     | '/app/org/$id'
-    | '/app/pricing/compare'
     | '/app/runs/$id'
     | '/app/schedules/$id'
     | '/app/webhooks/$id'
     | '/app/webhooks/new'
     | '/app/workflows/$id'
-    | '/app/billing'
     | '/app/dlq'
     | '/app/events'
     | '/app/jobs'
@@ -490,9 +434,6 @@ export interface FileRouteTypes {
     | '/(auth)/verify-email'
     | '/app/analytics'
     | '/app/dashboard'
-    | '/app/enterprise-contact'
-    | '/app/upgrade'
-    | '/internal/transactional-email'
     | '/invitation/$id'
     | '/app/'
     | '/(auth)/oauth/consent'
@@ -500,13 +441,11 @@ export interface FileRouteTypes {
     | '/api/auth/jwks'
     | '/app/jobs/$id'
     | '/app/org/$id'
-    | '/app/pricing/compare'
     | '/app/runs/$id'
     | '/app/schedules/$id'
     | '/app/webhooks/$id'
     | '/app/webhooks/new'
     | '/app/workflows/$id'
-    | '/app/billing/'
     | '/app/dlq/'
     | '/app/events/'
     | '/app/jobs/'
@@ -532,7 +471,6 @@ export interface RootRouteChildren {
   authSsoRoute: typeof authSsoRoute
   authTwoFactorRoute: typeof authTwoFactorRoute
   authVerifyEmailRoute: typeof authVerifyEmailRoute
-  InternalTransactionalEmailRoute: typeof InternalTransactionalEmailRoute
   InvitationIdRoute: typeof InvitationIdRoute
   authOauthConsentRoute: typeof authOauthConsentRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -575,27 +513,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/invitation/$id'
       preLoaderRoute: typeof InvitationIdRouteImport
       parentRoute: typeof rootRouteImport
-    }
-    '/internal/transactional-email': {
-      id: '/internal/transactional-email'
-      path: '/internal/transactional-email'
-      fullPath: '/internal/transactional-email'
-      preLoaderRoute: typeof InternalTransactionalEmailRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app/upgrade': {
-      id: '/app/upgrade'
-      path: '/upgrade'
-      fullPath: '/app/upgrade'
-      preLoaderRoute: typeof AppUpgradeRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/enterprise-contact': {
-      id: '/app/enterprise-contact'
-      path: '/enterprise-contact'
-      fullPath: '/app/enterprise-contact'
-      preLoaderRoute: typeof AppEnterpriseContactRouteImport
-      parentRoute: typeof AppLayoutRoute
     }
     '/app/dashboard': {
       id: '/app/dashboard'
@@ -737,13 +654,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDlqIndexRouteImport
       parentRoute: typeof AppLayoutRoute
     }
-    '/app/billing/': {
-      id: '/app/billing/'
-      path: '/billing'
-      fullPath: '/app/billing/'
-      preLoaderRoute: typeof AppBillingIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
     '/app/workflows/$id': {
       id: '/app/workflows/$id'
       path: '/workflows/$id'
@@ -777,13 +687,6 @@ declare module '@tanstack/react-router' {
       path: '/runs/$id'
       fullPath: '/app/runs/$id'
       preLoaderRoute: typeof AppRunsIdRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/pricing/compare': {
-      id: '/app/pricing/compare'
-      path: '/pricing/compare'
-      fullPath: '/app/pricing/compare'
-      preLoaderRoute: typeof AppPricingCompareRouteImport
       parentRoute: typeof AppLayoutRoute
     }
     '/app/org/$id': {
@@ -834,18 +737,14 @@ declare module '@tanstack/react-router' {
 interface AppLayoutRouteChildren {
   AppAnalyticsRoute: typeof AppAnalyticsRoute
   AppDashboardRoute: typeof AppDashboardRoute
-  AppEnterpriseContactRoute: typeof AppEnterpriseContactRoute
-  AppUpgradeRoute: typeof AppUpgradeRoute
   AppIndexRoute: typeof AppIndexRoute
   AppJobsIdRoute: typeof AppJobsIdRoute
   AppOrgIdRoute: typeof AppOrgIdRoute
-  AppPricingCompareRoute: typeof AppPricingCompareRoute
   AppRunsIdRoute: typeof AppRunsIdRoute
   AppSchedulesIdRoute: typeof AppSchedulesIdRoute
   AppWebhooksIdRoute: typeof AppWebhooksIdRoute
   AppWebhooksNewRoute: typeof AppWebhooksNewRoute
   AppWorkflowsIdRoute: typeof AppWorkflowsIdRoute
-  AppBillingIndexRoute: typeof AppBillingIndexRoute
   AppDlqIndexRoute: typeof AppDlqIndexRoute
   AppEventsIndexRoute: typeof AppEventsIndexRoute
   AppJobsIndexRoute: typeof AppJobsIndexRoute
@@ -861,18 +760,14 @@ interface AppLayoutRouteChildren {
 const AppLayoutRouteChildren: AppLayoutRouteChildren = {
   AppAnalyticsRoute: AppAnalyticsRoute,
   AppDashboardRoute: AppDashboardRoute,
-  AppEnterpriseContactRoute: AppEnterpriseContactRoute,
-  AppUpgradeRoute: AppUpgradeRoute,
   AppIndexRoute: AppIndexRoute,
   AppJobsIdRoute: AppJobsIdRoute,
   AppOrgIdRoute: AppOrgIdRoute,
-  AppPricingCompareRoute: AppPricingCompareRoute,
   AppRunsIdRoute: AppRunsIdRoute,
   AppSchedulesIdRoute: AppSchedulesIdRoute,
   AppWebhooksIdRoute: AppWebhooksIdRoute,
   AppWebhooksNewRoute: AppWebhooksNewRoute,
   AppWorkflowsIdRoute: AppWorkflowsIdRoute,
-  AppBillingIndexRoute: AppBillingIndexRoute,
   AppDlqIndexRoute: AppDlqIndexRoute,
   AppEventsIndexRoute: AppEventsIndexRoute,
   AppJobsIndexRoute: AppJobsIndexRoute,
@@ -902,7 +797,6 @@ const rootRouteChildren: RootRouteChildren = {
   authSsoRoute: authSsoRoute,
   authTwoFactorRoute: authTwoFactorRoute,
   authVerifyEmailRoute: authVerifyEmailRoute,
-  InternalTransactionalEmailRoute: InternalTransactionalEmailRoute,
   InvitationIdRoute: InvitationIdRoute,
   authOauthConsentRoute: authOauthConsentRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,

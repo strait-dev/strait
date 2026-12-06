@@ -11,8 +11,6 @@ const BLOCKED_DOMAINS = [
   "apis.google.com",
   "ngrok.com",
   "ngrok-free.dev",
-  "stripe.com",
-  "js.stripe.com",
 ];
 
 /**

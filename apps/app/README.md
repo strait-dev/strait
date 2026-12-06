@@ -96,7 +96,7 @@ Required environment variables:
 | `STRAIT_API_URL` | Public Strait API base URL. A Vercel-hosted dashboard cannot call `localhost`. |
 | `OIDC_ISSUER` / `OIDC_AUDIENCE` / `OIDC_PRIVATE_KEY_PEM` | Required for dashboard-issued OIDC tokens. Must match the Go backend public key config. |
 
-Optional variables enable OAuth, billing, email, Sentry, and PostHog. OAuth callback URLs must use the deployed dashboard origin from `BETTER_AUTH_URL`.
+Optional variables enable OAuth, email, Sentry, and PostHog. OAuth callback URLs must use the deployed dashboard origin from `BETTER_AUTH_URL`.
 
 ### Deploy to Cloudflare Workers
 
@@ -130,9 +130,8 @@ can prompt users to override them.
 | TanStack Router | File-based routing with loaders |
 | TanStack Query | Server state management |
 | Better Auth | Authentication (PostgreSQL + organization plugin) |
-| Stripe | Billing, subscriptions, and usage-based metering |
 | Effect | Error handling |
-| Recharts (via @strait/ui) | Dashboard and billing charts |
+| Recharts (via @strait/ui) | Dashboard charts |
 | Biome | Linting and formatting |
 
 ## Project Structure
@@ -145,13 +144,11 @@ src/
     api/               Backend-style route handlers
       auth/            Better Auth catch-all handler and JWKS endpoint
     app/               Authenticated app shell
-      billing/        Billing overview
       dlq/            Failed run review
       events/         Event stream
       jobs/            Job list + detail
       logs/            Log viewer
       org/             Organization settings
-      pricing/         Pricing/plan comparison
       projects/        Project settings
         $projectId/     Per-project settings routes
       runs/            Run list + detail
@@ -159,12 +156,10 @@ src/
       settings/        User/account settings
       webhooks/        Webhook management
       workflows/       Workflow list + detail
-    internal/         Internal endpoints called by the Go service (transactional email)
     invitation/       Org invitation accept flow
   components/         UI components organized by domain
     (auth)/            Auth form components
     (settings)/        Settings page components
-    billing/           Billing dashboard, budgets, alerts, charts
     common/            Sidebar, error states, skeletons, theme toggle
     dashboard/         Dashboard charts, detail sheets, status badge
     events/            Event and log detail renderers
@@ -173,23 +168,18 @@ src/
     organization/      Org creation, switching
     project/           Project creation, settings, switcher
     providers/         PostHog provider
-    subscription/      Subscription state cards (payment pending, upgrade success)
     tables/            Column definitions for data tables
-    upgrade/           Plan selection, pricing calculator
     workflows/         Workflow create/edit dialog
   hooks/              Server functions + TanStack Query hooks
     api/               Entity hooks (jobs, runs, events, webhooks, etc.)
     analytics/         Analytics/PostHog event hooks
     auth/              Auth hooks (account, org, members, permissions)
-    billing/           Billing hooks (usage, budget, limits, forecasts)
-    subscription/      Subscription state management
     (top-level files)  Shared hook utilities (query keys, table pagination, hydration)
   lib/                Shared utilities
     api-client.server  Server-only HTTP client for Go API
     effect-api.server  Effect-based API layer with Sentry reporting
     auth.server         Better Auth server instance
-    edition             Build-time community/cloud edition gate
-    stripe.server        Stripe client
+    emails               Plain HTML bodies for auth, invitation, and help emails
     status               Centralized status constants for all entities
     sentry               Sentry initialization and error capture
     kv.server            Upstash Redis KV client
@@ -241,43 +231,17 @@ secrets out of git.
 | `STRAIT_API_URL` | Go API backend URL (default: `http://localhost:8080`) |
 | `INTERNAL_SECRET` | Shared secret for app-to-backend requests |
 | `VITE_BASE_URL` | Frontend base URL |
-| `VITE_STRAIT_EDITION` | Build-time edition flag (`src/lib/edition.ts`) that gates billing and Stripe UI. Defaults to `cloud` when unset; the Dockerfile overrides it to `community` for the self-host image. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth |
 | `VITE_GOOGLE_CLIENT_ID` | Google One Tap (client-side) |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth |
-| `STRIPE_SECRET_KEY` | Stripe API secret key |
-| `RESEND_API_KEY` | Transactional email via Resend |
-| `RESEND_FROM_EMAIL` | Default sender for internal transactional emails |
-| `RESEND_SUPPORT_EMAIL` | Fallback sender for support and auth emails |
+| `RESEND_API_KEY` | Email delivery through Resend |
+| `RESEND_SUPPORT_EMAIL` | Sender for auth, invitation, and help emails |
 | `VITE_SENTRY_DSN` | Sentry client-side DSN |
 | `VITE_SENTRY_ENVIRONMENT` | Sentry environment tag reported by the client |
 | `SENTRY_ORG` | Sentry organization slug, used when uploading sourcemaps |
 | `SENTRY_PROJECT` | Sentry project slug, used when uploading sourcemaps |
 | `SENTRY_AUTH_TOKEN` | Auth token for the Sentry sourcemap upload step (`bun run deploy`) |
 | `VITE_POSTHOG_KEY` / `VITE_POSTHOG_HOST` | PostHog analytics |
-
-### Internal Transactional Email Endpoint
-
-The Go service sends billing, notification, and monthly usage-report emails by
-calling `POST /internal/transactional-email` on this app. The endpoint renders
-templates from `@strait/transactional` and sends them through Resend.
-
-Required app-side variables:
-
-| Variable | Purpose |
-|---|---|
-| `INTERNAL_SECRET` | Validates `X-Internal-Secret` from the Go service. Must match the Go service value. |
-| `RESEND_API_KEY` | Resend API key used by the app endpoint. |
-| `RESEND_FROM_EMAIL` | Primary sender for transactional emails. |
-| `RESEND_SUPPORT_EMAIL` | Fallback sender for app-owned auth and support emails. |
-
-Required Go-side variables for the same flow:
-
-| Variable | Purpose |
-|---|---|
-| `APP_INTERNAL_URL` | Base URL for this app, used to reach `/internal/transactional-email`. |
-| `INTERNAL_SECRET` | Same shared secret configured on the app. |
-| `TRANSACTIONAL_EMAIL_TIMEOUT` | HTTP timeout for the Go-to-app email request. Defaults to `5s`. |
 
 ## Architecture
 
@@ -300,16 +264,11 @@ The `authMiddleware` validates sessions and attaches `user`, `session`, and `act
 
 Server functions use Effect for typed error handling, consumed via TanStack Query. See `src/hooks/` for examples.
 
-### Billing
-
-Billing is handled through Stripe. The dashboard includes usage tracking, spending limits, and plan management.
-
 ### Workspace Dependencies
 
 | Package | Path | Purpose |
 |---|---|---|
 | `@strait/ui` | npm package | Shared component library (Tailwind v4, Base UI) |
-| `@strait/transactional` | `packages/transactional` | Email templates (React Email) |
 
 ## Validation
 

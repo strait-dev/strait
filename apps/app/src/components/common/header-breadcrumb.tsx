@@ -22,13 +22,8 @@ const ROUTE_LABELS: Record<string, string> = {
   webhooks: "Webhooks",
   settings: "Settings",
   org: "Organization",
-  upgrade: "Upgrade",
-  billing: "Billing",
   analytics: "Analytics",
-  pricing: "Plans",
-  compare: "Compare plans",
   new: "New",
-  "enterprise-contact": "Contact sales",
 };
 
 const HeaderBreadcrumb = () => {

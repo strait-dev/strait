@@ -18,23 +18,8 @@ vi.mock("pg", () => ({
   },
 }));
 
-vi.mock("@react-email/render", () => ({
-  render: vi.fn().mockResolvedValue("<html></html>"),
-}));
-
-vi.mock("@strait/transactional", () => ({
-  ConfirmAccount: vi.fn(),
-  MagicLink: vi.fn(),
-  OrganizationInvite: vi.fn(),
-  ResetPassword: vi.fn(),
-}));
-
 vi.mock("@/lib/resend.server", () => ({
   getResend: () => ({ emails: { send: vi.fn() } }),
-}));
-
-vi.mock("@/lib/stripe.server", () => ({
-  findOrCreateCustomerForOrg: vi.fn(),
 }));
 
 describe("getAuthConnectionString", () => {

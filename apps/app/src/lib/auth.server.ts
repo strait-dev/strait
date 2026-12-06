@@ -14,13 +14,6 @@
 import "reflect-metadata";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { passkey } from "@better-auth/passkey";
-import { render } from "@react-email/render";
-import {
-  ConfirmAccount,
-  MagicLink,
-  OrganizationInvite,
-  ResetPassword,
-} from "@strait/transactional";
 import { betterAuth } from "better-auth";
 import {
   jwt,
@@ -32,7 +25,12 @@ import {
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { importPKCS8, SignJWT } from "jose";
 import { Pool as PgPool, type Pool } from "pg";
-import { isCommunityEdition } from "@/lib/edition";
+import {
+  confirmAccountEmail,
+  magicLinkEmail,
+  organizationInviteEmail,
+  resetPasswordEmail,
+} from "@/lib/emails";
 import {
   ALL_OAUTH_SCOPES,
   DEFAULT_REGISTRATION_SCOPES,
@@ -44,7 +42,6 @@ import {
 } from "@/lib/oauth-scopes";
 import { getResend } from "@/lib/resend.server";
 import { captureException } from "@/lib/sentry";
-import { findOrCreateCustomerForOrg } from "@/lib/stripe.server";
 
 /**
  * Resolve the auth database connection string.
@@ -85,36 +82,6 @@ const getOIDCPrivateKey = (): Promise<CryptoKey> => {
     });
   }
   return oidcPrivateKeyPromise;
-};
-
-/**
- * Create a Stripe customer for a newly signed-up user.
- * Links the org_id in metadata so the Go webhook handler can resolve orgs.
- * Best-effort: errors are logged but never fail signup.
- */
-const createStripeCustomer = async (
-  user: { id: string; email: string; name: string },
-  orgId: string
-): Promise<void> => {
-  // Community edition: no Stripe, no customer record, nothing to do.
-  // Gating here rather than at the call site so every future signup
-  // code path is safe by construction.
-  if (isCommunityEdition) {
-    return;
-  }
-  if (!process.env.STRIPE_SECRET_KEY) {
-    return;
-  }
-  try {
-    await findOrCreateCustomerForOrg({
-      email: user.email,
-      name: user.name || undefined,
-      orgId,
-      userId: user.id,
-    });
-  } catch (err) {
-    console.error("Failed to create Stripe customer for user", user.id, err);
-  }
 };
 
 const createDefaultProject = async (
@@ -220,24 +187,26 @@ const createAuth = () => {
       enabled: true,
       requireEmailVerification: true,
       sendResetPassword: async ({ user, url }) => {
-        const html = await render(ResetPassword({ name: user.name, url }));
+        const { html, text } = resetPasswordEmail({ name: user.name, url });
         await resend.emails.send({
           from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
           to: user.email,
           subject: "Reset your Strait password",
           html,
+          text,
         });
       },
     },
     emailVerification: {
       sendOnSignUp: true,
       sendVerificationEmail: async ({ user, url }) => {
-        const html = await render(ConfirmAccount({ name: user.name, url }));
+        const { html, text } = confirmAccountEmail({ name: user.name, url });
         await resend.emails.send({
           from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
           to: user.email,
           subject: "Verify your email for Strait",
           html,
+          text,
         });
       },
     },
@@ -273,29 +242,29 @@ const createAuth = () => {
         allowUserToCreateOrganization: true,
         sendInvitationEmail: async (data) => {
           const inviteLink = `${process.env.BETTER_AUTH_URL}/invitation/${data.id}`;
-          const html = await render(
-            OrganizationInvite({
-              name: data.inviter.user.name,
-              orgName: data.organization.name,
-              inviteLink,
-            })
-          );
+          const { html, text } = organizationInviteEmail({
+            name: data.inviter.user.name,
+            orgName: data.organization.name,
+            inviteLink,
+          });
           await resend.emails.send({
             from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
             to: data.email,
             subject: `You've been invited to ${data.organization.name}`,
             html,
+            text,
           });
         },
       }),
       magicLink({
         sendMagicLink: async ({ email, url }) => {
-          const html = await render(MagicLink({ email, url }));
+          const { html, text } = magicLinkEmail({ email, url });
           await resend.emails.send({
             from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
             to: email,
             subject: "Sign in to Strait",
             html,
+            text,
           });
         },
       }),
@@ -368,11 +337,9 @@ const createAuth = () => {
           openidConfig: true,
         },
       }),
-      // SSO is not a launch entitlement. Keep the Better Auth SSO plugin
-      // disabled until product status changes and its ESM issue is resolved.
+      // SSO is not offered. Keep the Better Auth SSO plugin disabled until
+      // product status changes and its ESM issue is resolved.
       // See https://github.com/better-auth/better-auth/issues/8620.
-      // Stripe billing is handled via standalone server functions (checkout,
-      // portal) and a Go backend webhook handler, not through Better Auth plugins.
       tanstackStartCookies(),
     ],
     databaseHooks: {
@@ -380,8 +347,8 @@ const createAuth = () => {
         create: {
           after: async (user) => {
             // Auto-create a workspace (organization) for every new user.
-            // This ensures users always have an org for billing enforcement
-            // and project creation, without requiring an onboarding step.
+            // This ensures users always have an org for project creation,
+            // without requiring an onboarding step.
             try {
               const workspaceName = user.name
                 ? `${user.name}'s Workspace`
@@ -398,9 +365,6 @@ const createAuth = () => {
                   `UPDATE "user" SET "defaultOrganizationId" = $1 WHERE id = $2`,
                   [org.id, user.id]
                 );
-
-                // Create a Stripe customer (best-effort, don't fail signup).
-                await createStripeCustomer(user, org.id);
 
                 // Auto-create a default project so the user lands on a
                 // ready-to-use dashboard instead of an empty "Create project" screen.

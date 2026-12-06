@@ -16,11 +16,10 @@
 #      This matches the security posture of apps/strait/Dockerfile
 #      (see its runtime-stage comment at line 49).
 #
-# Build context is the repo root (not apps/app) because the TanStack
-# Start app depends on workspace package @strait/transactional.
-# Copy only the app and package source needed for the build
-# so untracked local secret files in the repo root are not copied into
-# builder layers.
+# Build context is the repo root (not apps/app) because the app is a
+# member of the Bun workspace. Copy only the app and package source needed
+# for the build so untracked local secret files in the repo root are not
+# copied into builder layers.
 
 FROM --platform=$BUILDPLATFORM oven/bun:1.3.14-alpine AS builder
 WORKDIR /repo
@@ -33,9 +32,7 @@ COPY package.json bun.lock turbo.json ./
 COPY apps/app/package.json apps/app/
 COPY apps/docs/package.json apps/docs/
 COPY apps/strait/package.json apps/strait/
-COPY packages/billing/package.json packages/billing/
 COPY packages/config/package.json packages/config/
-COPY packages/transactional/package.json packages/transactional/
 
 RUN bun install --frozen-lockfile
 
@@ -51,8 +48,7 @@ ARG COMMIT=none
 ARG DATE=unknown
 ENV VITE_APP_VERSION=$VERSION \
     VITE_APP_COMMIT=$COMMIT \
-    VITE_APP_DATE=$DATE \
-    VITE_STRAIT_EDITION=community
+    VITE_APP_DATE=$DATE
 
 RUN cd apps/app && bun run build:node && bun run build:migrate && find .output -name '*.map' -type f -delete
 

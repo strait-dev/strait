@@ -23,16 +23,6 @@ export const ONBOARDING_EVENTS = {
   VALIDATION_ERROR: "onboarding_validation_error",
 } as const;
 
-export const SUBSCRIPTION_EVENTS = {
-  CHECKOUT_STARTED: "subscription_checkout_started",
-  CHECKOUT_COMPLETED: "subscription_checkout_completed",
-  PLAN_CHANGED: "subscription_plan_changed",
-  CANCELLED: "subscription_cancelled",
-  BILLING_INTERVAL_CHANGED: "subscription_billing_interval_changed",
-  UPGRADE_PAGE_VIEWED: "subscription_upgrade_page_viewed",
-  PORTAL_OPENED: "subscription_portal_opened",
-} as const;
-
 export const PRODUCT_EVENTS = {
   JOB_TRIGGERED: "job_triggered",
   JOB_PAUSED: "job_paused",
@@ -89,19 +79,9 @@ export const NAVIGATION_EVENTS = {
   EVENTS_VIEWED: "events_viewed",
   WEBHOOKS_VIEWED: "webhooks_viewed",
   SETTINGS_VIEWED: "settings_viewed",
-  BILLING_VIEWED: "billing_viewed",
-  UPGRADE_PAGE_VIEWED: "upgrade_page_viewed",
-  PRICING_COMPARED: "pricing_compared",
   FEEDBACK_SUBMITTED: "feedback_submitted",
   SUPPORT_OPENED: "support_opened",
   SUPPORT_SUBMITTED: "support_submitted",
-} as const;
-
-export const BILLING_EVENTS = {
-  SPENDING_LIMIT_UPDATED: "spending_limit_updated",
-  USAGE_EXPORT_CSV: "usage_export_csv",
-  USAGE_EXPORT_PDF: "usage_export_pdf",
-  BILLING_PORTAL_OPENED: "billing_portal_opened",
 } as const;
 
 export type AuthEventProperties = {
@@ -110,10 +90,6 @@ export type AuthEventProperties = {
 
 export type OnboardingEventProperties = {
   [K in keyof typeof ONBOARDING_EVENTS]?: Record<string, unknown>;
-};
-
-export type SubscriptionEventProperties = {
-  [K in keyof typeof SUBSCRIPTION_EVENTS]?: Record<string, unknown>;
 };
 
 export type ProductEventProperties = {
@@ -126,8 +102,4 @@ export type TeamEventProperties = {
 
 export type NavigationEventProperties = {
   [K in keyof typeof NAVIGATION_EVENTS]?: Record<string, unknown>;
-};
-
-export type BillingEventProperties = {
-  [K in keyof typeof BILLING_EVENTS]?: Record<string, unknown>;
 };

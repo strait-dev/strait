@@ -4,13 +4,8 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@strait/ui/components/sidebar";
-import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
-import { zodValidator } from "@tanstack/zod-adapter";
 import { useEffect, useRef } from "react";
-import * as z from "zod";
-import PaymentStatusBanner from "@/components/billing/payment-status-banner";
-import UpgradeNudgeBanner from "@/components/billing/upgrade-nudge-banner";
 import ErrorComponent from "@/components/common/error-component";
 import HeaderBreadcrumb from "@/components/common/header-breadcrumb";
 import HeaderUserMenu from "@/components/common/header-user-menu";
@@ -24,10 +19,6 @@ import {
   organizationQueryOptions,
   organizationsQueryOptions,
 } from "@/hooks/auth/use-organization";
-import {
-  subscriptionQueryOptions,
-  subscriptionStateQueryOptions,
-} from "@/hooks/subscription/use-subscription";
 import { ensureSession } from "@/lib/auth-handler";
 import { setSentryUser } from "@/lib/sentry";
 import { consumeUtmParams, utmToSetOnce } from "@/lib/utm";
@@ -37,13 +28,8 @@ export type AppRouteContext = RouterContext & {
   session: NonNullable<Session>;
 };
 
-const appSearchSchema = z.object({
-  checkout_success: z.coerce.boolean().optional(),
-});
-
 export const Route = createFileRoute("/app")({
   codeSplitGroupings: [],
-  validateSearch: zodValidator(appSearchSchema),
   beforeLoad: async ({ context, location }) => {
     if (!context.isAuthenticated) {
       throw redirect({
@@ -100,8 +86,6 @@ export const Route = createFileRoute("/app")({
             projectsQueryOptions(defaultOrgId)
           )
         : Promise.resolve(),
-      context.queryClient.ensureQueryData(subscriptionQueryOptions()),
-      context.queryClient.ensureQueryData(subscriptionStateQueryOptions()),
     ]);
 
     // If the org query failed, mark organization as unavailable
@@ -124,39 +108,21 @@ function RouteComponent() {
   const posthog = usePostHog();
   const hasIdentifiedRef = useRef(false);
 
-  const { data: subscription } = useQuery(subscriptionQueryOptions());
-  const { data: subscriptionState } = useQuery(subscriptionStateQueryOptions());
-
   useEffect(() => {
-    if (
-      hasIdentifiedRef.current ||
-      !posthog ||
-      !session?.user?.id ||
-      !subscriptionState
-    ) {
+    if (hasIdentifiedRef.current || !posthog || !session?.user?.id) {
       return;
     }
 
-    const plan = subscriptionState.planSlug ?? "none";
-    const isTrialing = subscriptionState.isTrialing ?? false;
-    const trialEnd = subscriptionState.trialInfo?.trialEnd ?? null;
     const organizationId = session.user.defaultOrganizationId;
 
     posthog.identify(session.user.id, {
       email: session.user.email,
       name: session.user.name || undefined,
-      plan,
-      is_trialing: isTrialing,
-      trial_ends_at: trialEnd,
       organization_id: organizationId || undefined,
     });
 
     if (organizationId) {
-      posthog.group("organization", organizationId, {
-        plan,
-        is_trialing: isTrialing,
-        subscription_status: subscription?.status || "none",
-      });
+      posthog.group("organization", organizationId, {});
     }
 
     const utm = consumeUtmParams();
@@ -167,32 +133,7 @@ function RouteComponent() {
     posthog.setPersonProperties({}, setOnce);
 
     hasIdentifiedRef.current = true;
-  }, [posthog, session, subscription, subscriptionState]);
-
-  useEffect(() => {
-    if (!(posthog && hasIdentifiedRef.current && subscriptionState)) {
-      return;
-    }
-
-    const plan = subscriptionState.planSlug ?? "none";
-    const isTrialing = subscriptionState.isTrialing ?? false;
-    const trialEnd = subscriptionState.trialInfo?.trialEnd ?? null;
-
-    posthog.setPersonProperties({
-      plan,
-      is_trialing: isTrialing,
-      trial_ends_at: trialEnd,
-    });
-
-    const organizationId = session.user.defaultOrganizationId;
-    if (organizationId) {
-      posthog.group("organization", organizationId, {
-        plan,
-        is_trialing: isTrialing,
-        subscription_status: subscription?.status || "none",
-      });
-    }
-  }, [posthog, session, subscription, subscriptionState]);
+  }, [posthog, session]);
 
   return (
     <SidebarProvider>
@@ -223,10 +164,6 @@ function RouteComponent() {
           className="flex flex-1 flex-col gap-4 pt-0"
           {...{ "vaul-drawer-wrapper": "" }}
         >
-          <div className="space-y-2 px-4 pt-2">
-            <PaymentStatusBanner />
-            <UpgradeNudgeBanner />
-          </div>
           <Outlet />
         </div>
       </SidebarInset>

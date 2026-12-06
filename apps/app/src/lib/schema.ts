@@ -8,7 +8,7 @@ const FEEDBACK_SUBJECTS = [
   "other",
 ] as const;
 
-const SUPPORT_SUBJECTS = ["technical", "billing", "account", "other"] as const;
+const SUPPORT_SUBJECTS = ["technical", "account", "other"] as const;
 
 export const FeedbackFormSchema = z.object({
   email: z.email("Invalid email").max(254, "Email is too long"),

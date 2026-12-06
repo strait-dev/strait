@@ -34,23 +34,13 @@ import {
   SidebarRail,
   SidebarSeparator,
 } from "@strait/ui/components/sidebar";
-import { useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Suspense, useEffect, useState } from "react";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
-import { subscriptionStateQueryOptions } from "@/hooks/subscription/use-subscription";
-import { isCommunityEdition } from "@/lib/edition";
-import {
-  ChevronDownIcon,
-  CreditCardIcon,
-  HelpCircleIcon,
-  SearchIcon,
-} from "@/lib/icons";
+import { ChevronDownIcon, HelpCircleIcon, SearchIcon } from "@/lib/icons";
 import type { Session } from "@/routes/__root";
 import OrganizationDropdownMenu from "../organization/organization-dropdown-menu";
 import ProjectSwitcher from "../project/project-switcher";
-import PaymentPendingCard from "../subscription/payment-pending-card";
-import TemporaryAccessUpgradeCard from "../subscription/temporary-access-upgrade-card";
 import {
   buildQuickCreateCommands,
   buildSidebarCommandGroups,
@@ -67,10 +57,6 @@ type Props = {
 
 const AppSidebar = ({ session }: Props) => {
   const navigate = useNavigate();
-  const { data: subscriptionState } = useSuspenseQuery(
-    subscriptionStateQueryOptions()
-  );
-  const { shouldShowUpgrade, hasPendingPayment } = subscriptionState;
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
   const [commandOpen, setCommandOpen] = useState(false);
 
@@ -291,36 +277,7 @@ const AppSidebar = ({ session }: Props) => {
             </CollapsibleContent>
           </Collapsible>
         </SidebarGroup>
-
-        {isCommunityEdition ? null : (
-          <SidebarGroup>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  active={
-                    pathname === "/app/billing" ||
-                    pathname.startsWith("/app/billing/")
-                  }
-                  render={<Link reloadDocument to="/app/billing" />}
-                  tooltip="Billing"
-                >
-                  <HugeiconsIcon
-                    className="text-muted-foreground group-data-[active=true]/menu-button:text-primary"
-                    icon={CreditCardIcon}
-                    size={22}
-                  />
-                  <span>Billing</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroup>
-        )}
       </SidebarContent>
-
-      {!isCommunityEdition && hasPendingPayment ? <PaymentPendingCard /> : null}
-      {!isCommunityEdition && shouldShowUpgrade ? (
-        <TemporaryAccessUpgradeCard />
-      ) : null}
 
       <SidebarSeparator />
       <SidebarFooter className="flex flex-col">

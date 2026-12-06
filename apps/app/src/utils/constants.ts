@@ -19,11 +19,6 @@ export const MILLISECONDS_PER_SECOND = 1000;
 export const TIMER_INTERVAL_MS = 1000;
 
 /**
- * Percentage conversion factor (to convert decimal to percentage)
- */
-export const PERCENTAGE_MULTIPLIER = 100;
-
-/**
  * Default pincode length
  */
 export const DEFAULT_PINCODE_LENGTH = 6;

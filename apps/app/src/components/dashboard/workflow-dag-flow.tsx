@@ -1,7 +1,6 @@
 import { Badge } from "@strait/ui/components/badge";
 import { Card, CardContent } from "@strait/ui/components/card";
 import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { FeatureBadge } from "@strait/ui/components/feature-lock";
 import { StatusBadge } from "@strait/ui/components/status-badge";
 import {
   Background,
@@ -17,13 +16,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useEffect } from "react";
 import type { StepRunStatus, WorkflowStepType } from "@/hooks/api/types";
-import { useCurrentPlan } from "@/hooks/billing/use-current-plan";
 import { WorkflowIcon } from "@/lib/icons";
-import {
-  canUseFeature,
-  getFeatureMinimumPlanLabel,
-  type PlanFeature,
-} from "@/lib/plan-tiers";
 
 type WorkflowDAGFlowProps = {
   steps: {
@@ -60,22 +53,7 @@ const TYPE_BADGE_VARIANTS: Record<
   sleep: "outline",
 };
 
-function renderFeatureBadge(currentPlan: string, feature: PlanFeature) {
-  if (canUseFeature(currentPlan, feature)) {
-    return null;
-  }
-
-  return (
-    <FeatureBadge
-      className="ml-1.5"
-      plan={getFeatureMinimumPlanLabel(feature)}
-      size="xs"
-    />
-  );
-}
-
 const WorkflowStepNode = ({ data }: { data: StepNodeData }) => {
-  const currentPlan = useCurrentPlan();
   const badgeVariant = TYPE_BADGE_VARIANTS[data.stepType] ?? "secondary";
 
   return (
@@ -93,10 +71,6 @@ const WorkflowStepNode = ({ data }: { data: StepNodeData }) => {
             <Badge size="xs" variant={badgeVariant}>
               {TYPE_LABELS[data.stepType] ?? data.stepType}
             </Badge>
-            {data.stepType === "approval" &&
-              renderFeatureBadge(currentPlan, "approval_gates")}
-            {data.stepType === "sub_workflow" &&
-              renderFeatureBadge(currentPlan, "sub_workflows")}
           </span>
         </CardContent>
       </Card>
