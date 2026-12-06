@@ -4,9 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -208,5 +217,427 @@ func TestSecuritySweepAllowPrivate(t *testing.T) {
 
 	t.Run("SEC-029 the option never relaxes create-time validation by itself", func(t *testing.T) {
 		assert.Error(t, ValidateExternalURL(srv.URL), "ValidateExternalURL has no allow flag; callers choose to skip it")
+	})
+}
+
+// operatorEndpoints are the only files that build an outbound client without the
+// guard. Each one calls a URL the operator configures, never a project's.
+var operatorEndpoints = map[string]string{
+	"cmd/strait/root.go":                    "the health command calls the URL given on its command line",
+	"internal/cdc/client.go":                "the Sequin base URL is operator configuration",
+	"internal/notification/email_resend.go": "the Resend API base URL is operator configuration",
+	"internal/telemetry/sentry.go":          "the Sentry DSN is operator configuration",
+}
+
+// unsweptDirs are the guard itself and the suites that call servers they start.
+var unsweptDirs = []string{
+	"internal/crash/",
+	"internal/e2e/",
+	"internal/httputil/",
+	"internal/loadtest/",
+	"internal/testutil/",
+}
+
+// unguardedCall is one place that could reach a URL without the guard.
+type unguardedCall struct {
+	file string
+	line int
+	what string
+}
+
+// sweepPackage is the parsed non-test files of one directory.
+type sweepPackage struct {
+	files map[string]*ast.File
+	// constructors are the package level names that return a guarded transport.
+	constructors map[string]bool
+}
+
+// sweepOutboundCalls reads every non-test Go file under the cmd and internal
+// directories of root and returns each client, transport, or dial that does not
+// go through this package.
+func sweepOutboundCalls(root string) ([]unguardedCall, error) {
+	fset := token.NewFileSet()
+	packages := map[string]*sweepPackage{}
+	for _, top := range []string{"cmd", "internal"} {
+		dir := filepath.Join(root, top)
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+				return nil
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return fmt.Errorf("relative path of %s: %w", path, err)
+			}
+			rel = filepath.ToSlash(rel)
+			if slices.ContainsFunc(unsweptDirs, func(p string) bool { return strings.HasPrefix(rel, p) }) {
+				return nil
+			}
+			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				return fmt.Errorf("parse %s: %w", rel, err)
+			}
+			key := filepath.ToSlash(filepath.Dir(rel))
+			if packages[key] == nil {
+				packages[key] = &sweepPackage{files: map[string]*ast.File{}, constructors: map[string]bool{}}
+			}
+			packages[key].files[rel] = file
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("walk %s: %w", dir, err)
+		}
+	}
+
+	var out []unguardedCall
+	for _, pkg := range packages {
+		pkg.findConstructors()
+		for name, file := range pkg.files {
+			for _, c := range pkg.unguarded(file) {
+				c.file, c.line = name, fset.Position(token.Pos(c.line)).Line
+				out = append(out, c)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b unguardedCall) int {
+		if n := strings.Compare(a.file, b.file); n != 0 {
+			return n
+		}
+		return a.line - b.line
+	})
+	return out, nil
+}
+
+// importNames maps the local name of each import of file to its path.
+func importNames(file *ast.File) map[string]string {
+	out := map[string]string{}
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		name := path[strings.LastIndex(path, "/")+1:]
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		out[name] = path
+	}
+	return out
+}
+
+// qualified returns "importpath.Name" for a selector on an imported package.
+func qualified(imports map[string]string, e ast.Expr) string {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	ident, ok := sel.X.(*ast.Ident)
+	if !ok || imports[ident.Name] == "" {
+		return ""
+	}
+	return imports[ident.Name] + "." + sel.Sel.Name
+}
+
+const (
+	guardedTransport = "strait/internal/httputil.NewExternalTransport"
+	tracedTransport  = "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp.NewTransport"
+)
+
+// findConstructors records package variables that alias the guarded constructor,
+// then the functions that only ever return a guarded transport.
+func (p *sweepPackage) findConstructors() {
+	for _, file := range p.files {
+		imports := importNames(file)
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				value, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, v := range value.Values {
+					if i < len(value.Names) && qualified(imports, v) == guardedTransport {
+						p.constructors[value.Names[i].Name] = true
+					}
+				}
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, file := range p.files {
+			imports := importNames(file)
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Recv != nil || fn.Body == nil || p.constructors[fn.Name.Name] {
+					continue
+				}
+				returns, guarded := 0, 0
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if ret, ok := n.(*ast.ReturnStmt); ok {
+						returns++
+						if len(ret.Results) == 1 && p.guarded(imports, fn.Body, ret.Results[0]) {
+							guarded++
+						}
+					}
+					return true
+				})
+				if returns > 0 && returns == guarded {
+					p.constructors[fn.Name.Name] = true
+					changed = true
+				}
+			}
+		}
+	}
+}
+
+// guarded reports whether e is a transport built by this package. A local
+// variable counts only when every value assigned to it in body is guarded.
+func (p *sweepPackage) guarded(imports map[string]string, body ast.Node, e ast.Expr) bool {
+	switch x := e.(type) {
+	case *ast.ParenExpr:
+		return p.guarded(imports, body, x.X)
+	case *ast.CallExpr:
+		if qualified(imports, x.Fun) == guardedTransport {
+			return true
+		}
+		if ident, ok := x.Fun.(*ast.Ident); ok {
+			return p.constructors[ident.Name]
+		}
+		return qualified(imports, x.Fun) == tracedTransport && len(x.Args) > 0 && p.guarded(imports, body, x.Args[0])
+	case *ast.Ident:
+		if body == nil {
+			return false
+		}
+		assigned, safe := 0, 0
+		ast.Inspect(body, func(n ast.Node) bool {
+			assign, ok := n.(*ast.AssignStmt)
+			if !ok {
+				return true
+			}
+			for i, lhs := range assign.Lhs {
+				ident, ok := lhs.(*ast.Ident)
+				if !ok || ident.Name != x.Name {
+					continue
+				}
+				assigned++
+				if i < len(assign.Rhs) {
+					if _, self := assign.Rhs[i].(*ast.Ident); !self && p.guarded(imports, body, assign.Rhs[i]) {
+						safe++
+					}
+				}
+			}
+			return true
+		})
+		return assigned > 0 && assigned == safe
+	}
+	return false
+}
+
+// unguarded returns the offending nodes of file, with the position in line.
+func (p *sweepPackage) unguarded(file *ast.File) []unguardedCall {
+	imports := importNames(file)
+	var out []unguardedCall
+	report := func(n ast.Node, what string) {
+		out = append(out, unguardedCall{line: int(n.Pos()), what: what})
+	}
+	for _, decl := range file.Decls {
+		var body ast.Node
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			body = fn.Body
+		}
+		ast.Inspect(decl, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.CompositeLit:
+				switch qualified(imports, x.Type) {
+				case "net/http.Transport":
+					report(x, "builds an http.Transport")
+				case "net/http.Client":
+					safe := slices.ContainsFunc(x.Elts, func(elt ast.Expr) bool {
+						kv, ok := elt.(*ast.KeyValueExpr)
+						if !ok {
+							return false
+						}
+						key, ok := kv.Key.(*ast.Ident)
+						return ok && key.Name == "Transport" && p.guarded(imports, body, kv.Value)
+					})
+					if !safe {
+						report(x, "builds an http.Client without the guarded transport")
+					}
+				}
+			case *ast.ValueSpec:
+				switch qualified(imports, x.Type) {
+				case "net/http.Client", "net/http.Transport":
+					report(x, "declares a zero value client or transport")
+				}
+			case *ast.CallExpr:
+				if ident, ok := x.Fun.(*ast.Ident); ok && ident.Name == "new" && len(x.Args) == 1 {
+					switch qualified(imports, x.Args[0]) {
+					case "net/http.Client", "net/http.Transport":
+						report(x, "allocates a zero value client or transport")
+					}
+				}
+			case *ast.AssignStmt:
+				for i, lhs := range x.Lhs {
+					sel, ok := lhs.(*ast.SelectorExpr)
+					if !ok {
+						continue
+					}
+					switch sel.Sel.Name {
+					case "DialContext", "DialTLSContext", "Proxy":
+						report(x, "replaces "+sel.Sel.Name+" on a transport")
+					case "Transport":
+						if i >= len(x.Rhs) || !p.guarded(imports, body, x.Rhs[i]) {
+							report(x, "replaces a transport with an unguarded one")
+						}
+					}
+				}
+			case *ast.SelectorExpr:
+				switch name := qualified(imports, x); name {
+				case "net/http.DefaultClient", "net/http.DefaultTransport", "net/http.Get",
+					"net/http.Post", "net/http.PostForm", "net/http.Head":
+					report(x, "uses "+name)
+				case "net.Dial", "net.DialTimeout", "net.DialIP", "net.DialTCP", "net.DialUDP",
+					"net.DialUnix", "net.Dialer", "crypto/tls.Dial", "crypto/tls.DialWithDialer", "crypto/tls.Dialer":
+					report(x, "dials with "+name)
+				}
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func TestSecuritySweepOutboundClients(t *testing.T) {
+	root := filepath.Join("..", "..")
+	calls, err := sweepOutboundCalls(root)
+	require.NoError(t, err)
+
+	t.Run("SEC-016 every outbound client goes through the guard", func(t *testing.T) {
+		for _, c := range calls {
+			if _, operator := operatorEndpoints[c.file]; !operator {
+				t.Errorf("%s:%d %s; give it httputil.NewExternalTransport", c.file, c.line, c.what)
+			}
+		}
+	})
+
+	t.Run("SEC-016 every operator endpoint exception is still needed", func(t *testing.T) {
+		for file := range operatorEndpoints {
+			assert.True(t, slices.ContainsFunc(calls, func(c unguardedCall) bool { return c.file == file }),
+				"%s builds no unguarded client any more; remove its exception", file)
+		}
+	})
+
+	t.Run("SEC-016 the sweep sees each way around the guard", func(t *testing.T) {
+		fixture := t.TempDir()
+		write := func(rel, body string) {
+			full := filepath.Join(fixture, filepath.FromSlash(rel))
+			require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+			require.NoError(t, os.WriteFile(full, []byte(body), 0o600))
+		}
+		write("internal/a/bad.go", `package a
+
+import (
+	"net"
+	web "net/http"
+)
+
+var zero web.Client
+
+func f(url string, rt web.RoundTripper) {
+	_ = &web.Client{}
+	_ = &web.Client{Transport: &web.Transport{}}
+	_ = &web.Client{Transport: rt}
+	_ = web.DefaultClient
+	_, _ = web.Get(url)
+	_, _ = net.Dial("tcp", url)
+	_ = new(web.Client)
+	c := &web.Client{}
+	c.Transport = rt
+}
+`)
+		found, err := sweepOutboundCalls(fixture)
+		require.NoError(t, err)
+		lines := map[int]bool{}
+		for _, c := range found {
+			lines[c.line] = true
+		}
+		for _, line := range []int{8, 11, 12, 13, 14, 15, 16, 17, 18, 19} {
+			assert.True(t, lines[line], "line %d was not reported: %v", line, found)
+		}
+	})
+
+	t.Run("SEC-016 the sweep accepts the guarded forms", func(t *testing.T) {
+		fixture := t.TempDir()
+		full := filepath.Join(fixture, "internal", "a", "good.go")
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(`package a
+
+import (
+	"net/http"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"strait/internal/httputil"
+)
+
+var newTransport = httputil.NewExternalTransport
+
+func tuned() *http.Transport {
+	t := httputil.NewExternalTransport(false)
+	t.MaxIdleConns = 1
+	return t
+}
+
+var shared = &http.Client{Transport: otelhttp.NewTransport(tuned())}
+
+func f(tune bool) {
+	_ = &http.Client{Transport: httputil.NewExternalTransport(false)}
+	_ = &http.Client{Transport: newTransport(false)}
+	t := newTransport(false)
+	if tune {
+		t = httputil.NewExternalTransport(true)
+	}
+	_ = &http.Client{Transport: t}
+}
+`), 0o600))
+		found, err := sweepOutboundCalls(fixture)
+		require.NoError(t, err)
+		assert.Empty(t, found)
+	})
+
+	t.Run("SEC-016 the lint fails the build on the unguarded helpers", func(t *testing.T) {
+		bin, err := exec.LookPath("golangci-lint")
+		if err != nil {
+			t.Skip("golangci-lint is not installed")
+		}
+		config, err := os.ReadFile(filepath.Join(root, ".golangci.yml"))
+		require.NoError(t, err)
+		fixture := t.TempDir()
+		for name, body := range map[string]string{
+			"go.mod":        "module strait\n\ngo 1.26\n",
+			".golangci.yml": string(config),
+			"internal/runs/a.go": "package runs\n\nimport (\n\t\"net\"\n\t\"net/http\"\n)\n\n" +
+				"func F() {\n\t_, _ = http.Get(\"x\")\n\t_ = http.DefaultClient\n\t_, _ = net.Dial(\"tcp\", \"x\")\n}\n",
+		} {
+			full := filepath.Join(fixture, filepath.FromSlash(name))
+			require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+			require.NoError(t, os.WriteFile(full, []byte(body), 0o600))
+		}
+		cmd := exec.CommandContext(t.Context(), bin, "run", "--enable-only", "forbidigo", "--allow-parallel-runners", "./...")
+		cmd.Dir = fixture
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOLANGCI_LINT_CACHE="+filepath.Join(t.TempDir(), "cache"))
+		out, err := cmd.CombinedOutput()
+		require.Error(t, err, string(out))
+		for _, symbol := range []string{"http.Get", "http.DefaultClient", "net.Dial"} {
+			assert.Contains(t, string(out), symbol)
+		}
 	})
 }
