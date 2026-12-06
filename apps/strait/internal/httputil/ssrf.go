@@ -64,6 +64,20 @@ var blockedHosts = []string{
 	"metadata.google.internal",
 }
 
+// isBlockedHost reports whether host names a blocked internal hostname. A
+// fully qualified name with a trailing dot ("localhost.") is the same host, so
+// the dot is dropped before the comparison and the guard does not depend on
+// the resolver to refuse it.
+func isBlockedHost(host string) bool {
+	host = strings.TrimSuffix(host, ".")
+	for _, blocked := range blockedHosts {
+		if strings.EqualFold(host, blocked) {
+			return true
+		}
+	}
+	return false
+}
+
 // lookupHost is the DNS resolver function, replaceable in tests.
 var lookupHost = net.LookupHost
 
@@ -96,10 +110,8 @@ func SafeDialContext(allowPrivate bool) func(context.Context, string, string) (n
 		if host == "" || port == "" {
 			return nil, fmt.Errorf("ssrf: invalid dial address")
 		}
-		for _, blocked := range blockedHosts {
-			if strings.EqualFold(host, blocked) {
-				return nil, fmt.Errorf("ssrf: blocked internal host")
-			}
+		if isBlockedHost(host) {
+			return nil, fmt.Errorf("ssrf: blocked internal host")
 		}
 		if looksLikeNonStandardIP(host) {
 			return nil, fmt.Errorf("ssrf: host uses non-standard IP notation")
@@ -304,10 +316,8 @@ func ValidateExternalURL(rawURL string) error {
 	host := u.Hostname()
 
 	// Block well-known internal hostnames.
-	for _, blocked := range blockedHosts {
-		if strings.EqualFold(host, blocked) {
-			return fmt.Errorf("URL must not point to internal host")
-		}
+	if isBlockedHost(host) {
+		return fmt.Errorf("URL must not point to internal host")
 	}
 
 	// Reject ambiguous IP representations that Go's net.ParseIP does not
