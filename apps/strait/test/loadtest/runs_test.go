@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
@@ -19,7 +20,7 @@ import (
 
 func TestRuns_ListRuns(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lr-" + newID()
+	projectID := testutil.ID("proj-lr-" + newID())
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
@@ -44,7 +45,7 @@ func TestRuns_ListRuns(t *testing.T) {
 
 func TestRuns_ListRunsByStatus(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lrs-" + newID()
+	projectID := testutil.ID("proj-lrs-" + newID())
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
@@ -69,7 +70,7 @@ func TestRuns_ListRunsByStatus(t *testing.T) {
 
 func TestRuns_ListRunsPaginated(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lrp-" + newID()
+	projectID := testutil.ID("proj-lrp-" + newID())
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
@@ -94,7 +95,7 @@ func TestRuns_ListRunsPaginated(t *testing.T) {
 
 func TestRuns_GetRun(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-gr-" + newID()
+	projectID := testutil.ID("proj-gr-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, _ := seedRun(t, jobID)
 
@@ -119,7 +120,7 @@ func TestRuns_GetRun(t *testing.T) {
 
 func TestRuns_CancelRun(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-cr-" + newID()
+	projectID := testutil.ID("proj-cr-" + newID())
 	jobID := seedJob(t, projectID)
 	runIDs := seedManyRuns(t, jobID, 200)
 
@@ -152,7 +153,7 @@ func TestRuns_CancelRun(t *testing.T) {
 
 func TestRuns_ReplayRun(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-rr-" + newID()
+	projectID := testutil.ID("proj-rr-" + newID())
 	jobID := seedJob(t, projectID)
 
 	failedIDs := make([]string, 50)
@@ -190,7 +191,7 @@ func TestRuns_ReplayRun(t *testing.T) {
 
 func TestRuns_ListDLQ(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-dlq-" + newID()
+	projectID := testutil.ID("proj-dlq-" + newID())
 	jobID := seedJob(t, projectID)
 	ctx := context.Background()
 
@@ -227,7 +228,7 @@ func TestRuns_ListDLQ(t *testing.T) {
 
 func TestRuns_BulkCancel(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-bc-" + newID()
+	projectID := testutil.ID("proj-bc-" + newID())
 	jobID := seedJob(t, projectID)
 	runIDs := seedManyRuns(t, jobID, 100)
 
@@ -267,7 +268,7 @@ func TestRuns_BulkCancel(t *testing.T) {
 
 func TestRuns_ListRunEvents(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-re-" + newID()
+	projectID := testutil.ID("proj-re-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -298,7 +299,7 @@ func TestRuns_ListRunEvents(t *testing.T) {
 
 func TestRuns_ListChildRuns(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-child-" + newID()
+	projectID := testutil.ID("proj-child-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, _ := seedRun(t, jobID)
 
@@ -323,7 +324,7 @@ func TestRuns_ListChildRuns(t *testing.T) {
 
 func TestRuns_ListCheckpoints(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-ckpt-" + newID()
+	projectID := testutil.ID("proj-ckpt-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -354,7 +355,7 @@ func TestRuns_ListCheckpoints(t *testing.T) {
 
 func TestRuns_ListOutputs(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-out-" + newID()
+	projectID := testutil.ID("proj-out-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -385,7 +386,7 @@ func TestRuns_ListOutputs(t *testing.T) {
 
 func TestRuns_ListByMetadata(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-meta-" + newID()
+	projectID := testutil.ID("proj-meta-" + newID())
 	jobID := seedJob(t, projectID)
 
 	for range 10 {
@@ -422,7 +423,7 @@ func TestRuns_ListByMetadata(t *testing.T) {
 
 func TestRuns_DebugBundle(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-debug-bundle-" + newID()
+	projectID := testutil.ID("proj-debug-bundle-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, _ := seedRun(t, jobID)
 
@@ -448,7 +449,7 @@ func TestRuns_DebugBundle(t *testing.T) {
 
 func TestRuns_SetDebugMode(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-set-debug-mode-" + newID()
+	projectID := testutil.ID("proj-set-debug-mode-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, _ := seedRun(t, jobID)
 
@@ -475,7 +476,7 @@ func TestRuns_SetDebugMode(t *testing.T) {
 
 func TestRuns_Lineage(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-run-lineage-" + newID()
+	projectID := testutil.ID("proj-run-lineage-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, _ := seedRun(t, jobID)
 
@@ -500,7 +501,7 @@ func TestRuns_Lineage(t *testing.T) {
 
 func TestRuns_BulkDLQReplay(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-bulk-dlq-replay-" + newID()
+	projectID := testutil.ID("proj-bulk-dlq-replay-" + newID())
 	jobID := seedJob(t, projectID)
 	ctx := context.Background()
 

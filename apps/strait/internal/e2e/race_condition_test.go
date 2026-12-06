@@ -98,7 +98,7 @@ func TestRace_ConcurrentJobPauseAndTrigger(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-pause-" + newID()
+	projectID := testutil.ID("proj-pause-" + newID())
 	job := createJob(t, projectID, "pause-race-job", "pause-race-slug-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -225,7 +225,7 @@ func TestRace_CacheInvalidationDuringRead(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-cache-" + newID()
+	projectID := testutil.ID("proj-cache-" + newID())
 	jobResp := createJob(t, projectID, "cache-job", "cache-slug-"+newID())
 	jobID := asString(t, jobResp, "id")
 
@@ -264,7 +264,7 @@ func TestRace_ConcurrentAPIKeyRotation(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-rotate-" + newID()
+	projectID := testutil.ID("proj-rotate-" + newID())
 
 	rawKey := "sk_test_" + newID()
 	keyHash := crypto.HashAPIKey(rawKey)

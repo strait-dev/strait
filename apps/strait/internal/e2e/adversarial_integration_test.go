@@ -26,7 +26,7 @@ import (
 func TestAdversarial_SQLInjectionThruAPI(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-sqli-" + newID()
+	projectID := testutil.ID("proj-sqli-" + newID())
 	injectionName := "'; DROP TABLE jobs; --"
 	slug := "sqli-slug-" + newID()
 
@@ -98,7 +98,7 @@ func TestAdversarial_ConcurrentDequeueSameRun(t *testing.T) {
 func TestAdversarial_TagSpecialCharsFullPipeline(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-tags-" + newID()
+	projectID := testutil.ID("proj-tags-" + newID())
 	slug := "tag-job-" + newID()
 
 	body := fmt.Sprintf(`{
@@ -143,7 +143,7 @@ func TestAdversarial_TagSpecialCharsFullPipeline(t *testing.T) {
 func TestAdversarial_CronOverlapSkipConcurrent(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-overlap-" + newID()
+	projectID := testutil.ID("proj-overlap-" + newID())
 	slug := "overlap-slug-" + newID()
 
 	body := fmt.Sprintf(`{
@@ -196,7 +196,7 @@ func TestAdversarial_EventTriggerAdversarialKeys(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-evt-" + newID()
+	projectID := testutil.ID("proj-evt-" + newID())
 	job := testutil.MustCreateJob(t, ctx, testStore, &testutil.JobOpts{
 		ProjectID: &projectID,
 	})
@@ -289,7 +289,7 @@ func TestAdversarial_JobMemoryQuotaConcurrentWrites(t *testing.T) {
 func TestAdversarial_BudgetEnforcementConcurrentSpend(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-budget-" + newID()
+	projectID := testutil.ID("proj-budget-" + newID())
 	job := createJob(t, projectID, "budget-job", "budget-slug-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -325,7 +325,7 @@ func TestAdversarial_BudgetEnforcementConcurrentSpend(t *testing.T) {
 func TestAdversarial_WebhookSubscriptionURLReal(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-webhook-" + newID()
+	projectID := testutil.ID("proj-webhook-" + newID())
 
 	blockedURLs := []string{
 		"http://localhost/callback",

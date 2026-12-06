@@ -18,6 +18,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/testutil"
 	"strait/internal/worker"
 
 	"github.com/sourcegraph/conc"
@@ -28,7 +29,7 @@ import (
 func TestSTR526CreateJobWebhookSecretPersistsEncryptedSigningSecret(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-str526-create-" + newID()
+	projectID := testutil.ID("proj-str526-create-" + newID())
 	secret := "integration-serve-secret-32-bytes!!"
 	body := fmt.Sprintf(`{
 		"project_id": %q,
@@ -54,7 +55,7 @@ func TestSTR526CreateJobWebhookSecretPersistsEncryptedSigningSecret(t *testing.T
 func TestSTR526CreateJobWebhookSecretWinsOverEndpointSigningSecret(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-str526-conflict-" + newID()
+	projectID := testutil.ID("proj-str526-conflict-" + newID())
 	webhookSecret := "sdk-supplied-secret-32-bytes-ok"
 	endpointSecret := "ignored-endpoint-secret-32-bytes"
 	body := fmt.Sprintf(`{
@@ -80,7 +81,7 @@ func TestSTR526CreateJobWebhookSecretWinsOverEndpointSigningSecret(t *testing.T)
 func TestSTR526BatchCreateJobsPersistsWebhookSecretAlias(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-str526-batch-" + newID()
+	projectID := testutil.ID("proj-str526-batch-" + newID())
 	endpointSecret := "batch-endpoint-secret-32-bytes"
 	webhookSecret := "batch-webhook-secret-32-bytes-ok"
 	endpointSlug := "str526-batch-endpoint-" + newID()
@@ -122,7 +123,7 @@ func TestSTR526BatchCreateJobsPersistsWebhookSecretAlias(t *testing.T) {
 func TestSTR526UpdateJobWebhookSecretRotatesPersistedSigningSecret(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-str526-update-" + newID()
+	projectID := testutil.ID("proj-str526-update-" + newID())
 	initialSecret := "initial-endpoint-secret-32-bytes"
 	rotatedSecret := "rotated-webhook-secret-32-bytes"
 	body := fmt.Sprintf(`{
@@ -154,7 +155,7 @@ func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-str526-http-dispatch-" + newID()
+	projectID := testutil.ID("proj-str526-http-dispatch-" + newID())
 	secret := "http-dispatch-secret-32-bytes-ok"
 	payload := `{"source":"str526","mode":"http"}`
 
@@ -255,7 +256,7 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-str526-worker-dispatch-" + newID()
+	projectID := testutil.ID("proj-str526-worker-dispatch-" + newID())
 	queueName := "str526-worker-" + newID()
 	secret := "worker-assignment-secret-32-bytes"
 	payload := `{"source":"str526","mode":"worker"}`
@@ -293,7 +294,7 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 		Register(&grpcpkg.
 			ConnectedWorker{WorkerID: workerID,
 			ProjectID: projectID,
-			APIKeyID:  "str526-api-key",
+			APIKeyID:  testutil.ID("str526-api-key"),
 
 			Queues: []string{queueName}, SlotsTotal: 1, SlotsAvailable: 1, Status: "active",
 			SendCh: sendCh}))

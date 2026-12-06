@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -18,7 +19,7 @@ import (
 func TestE2E_DLQ_ListDeadLetterRuns(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-dlq-list-" + newID()
+	projectID := testutil.ID("proj-dlq-list-" + newID())
 
 	// Create a job
 	job := createJob(t, projectID, "DLQ Job", "dlq-job-"+newID())
@@ -64,7 +65,7 @@ func TestE2E_DLQ_ListDeadLetterRuns(t *testing.T) {
 func TestE2E_DLQ_ReplayDeadLetterRun(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-dlq-replay-" + newID()
+	projectID := testutil.ID("proj-dlq-replay-" + newID())
 	job := createJob(t, projectID, "DLQ Replay", "dlq-replay-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -99,7 +100,7 @@ func TestE2E_DLQ_ReplayDeadLetterRun(t *testing.T) {
 func TestE2E_DLQ_ReplayNonDLQRun_Fails(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-dlq-fail-" + newID()
+	projectID := testutil.ID("proj-dlq-fail-" + newID())
 	job := createJob(t, projectID, "DLQ NonDLQ", "dlq-nondlq-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -124,7 +125,7 @@ func TestE2E_DLQ_ReplayNonDLQRun_Fails(t *testing.T) {
 func TestE2E_DLQ_FeatureFlag_Disabled(t *testing.T) {
 	// DLQ is enabled in our config, so this verifies the endpoint exists.
 	// When disabled, it returns 404. We test by confirming 200/400 (not 404).
-	w := doRequest(t, http.MethodGet, "/v1/runs/dlq", "", "nonexistent")
+	w := doRequest(t, http.MethodGet, "/v1/runs/dlq", "", testutil.ID("nonexistent"))
 	require.NotEqual(t, http.
 		StatusNotFound,
 		w.
@@ -135,7 +136,7 @@ func TestE2E_DLQ_FeatureFlag_Disabled(t *testing.T) {
 func TestE2E_DebugBundle_GetBundle(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-debug-" + newID()
+	projectID := testutil.ID("proj-debug-" + newID())
 	job := createJob(t, projectID, "Debug Job", "debug-job-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -163,7 +164,7 @@ func TestE2E_DebugBundle_GetBundle(t *testing.T) {
 }
 
 func TestE2E_DebugBundle_NotFound(t *testing.T) {
-	w := doRequest(t, http.MethodGet, "/v1/runs/nonexistent-run-id/debug-bundle", "")
+	w := doRequest(t, http.MethodGet, "/v1/runs/"+testutil.ID("nonexistent-run-id")+"/debug-bundle", "")
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code,
@@ -174,7 +175,7 @@ func TestE2E_DebugBundle_NotFound(t *testing.T) {
 func TestE2E_Debug_SetDebugMode(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-debug-mode-" + newID()
+	projectID := testutil.ID("proj-debug-mode-" + newID())
 	job := createJob(t, projectID, "Debug Mode", "debug-mode-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -222,7 +223,7 @@ func TestE2E_Debug_SetDebugMode(t *testing.T) {
 func TestE2E_RunContinuation_SDKContinue(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-continue-" + newID()
+	projectID := testutil.ID("proj-continue-" + newID())
 	job := createJob(t, projectID, "Continue Job", "continue-job-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -272,7 +273,7 @@ func TestE2E_RunContinuation_SDKContinue(t *testing.T) {
 func TestE2E_RunContinuation_InheritsPayload(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-continue-inherit-" + newID()
+	projectID := testutil.ID("proj-continue-inherit-" + newID())
 	job := createJob(t, projectID, "Inherit Job", "inherit-job-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -313,7 +314,7 @@ func TestE2E_RunContinuation_InheritsPayload(t *testing.T) {
 func TestE2E_RunContinuation_RejectsNonExecutingRun(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-continue-reject-" + newID()
+	projectID := testutil.ID("proj-continue-reject-" + newID())
 	job := createJob(t, projectID, "Reject Job", "reject-job-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -341,7 +342,7 @@ func TestE2E_RunContinuation_RejectsNonExecutingRun(t *testing.T) {
 func TestE2E_RunContinuation_Lineage(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-lineage-" + newID()
+	projectID := testutil.ID("proj-lineage-" + newID())
 	job := createJob(t, projectID, "Lineage Job", "lineage-job-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -383,7 +384,7 @@ func TestE2E_AdaptiveTimeout_FeatureFlagEnabled(t *testing.T) {
 	// that the health stats endpoint works.
 	mustClean(t)
 
-	projectID := "proj-adaptive-" + newID()
+	projectID := testutil.ID("proj-adaptive-" + newID())
 	job := createJob(t, projectID, "Adaptive Job", "adaptive-job-"+newID())
 	jobID := asString(t, job, "id")
 

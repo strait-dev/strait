@@ -40,6 +40,7 @@ import (
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 	"strait/internal/usage"
 
 	"github.com/redis/go-redis/v9"
@@ -181,7 +182,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 
 	ctx := context.Background()
 
-	projectID := "proj-e2e-worker-" + newID()
+	projectID := testutil.ID("proj-e2e-worker-" + newID())
 	orgID := "org-e2e-worker-" + newID()
 	queueName := "default"
 	const runCount = 10
@@ -233,7 +234,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	worker := &grpcpkg.ConnectedWorker{
 		WorkerID:       workerID,
 		ProjectID:      projectID,
-		APIKeyID:       "e2e-api-key",
+		APIKeyID:       testutil.ID("e2e-api-key"),
 		Queues:         []string{queueName},
 		SlotsTotal:     int32(runCount),
 		SlotsAvailable: int32(runCount),
@@ -406,7 +407,7 @@ func TestEndToEndHTTPMode(t *testing.T) {
 
 	ctx := context.Background()
 
-	projectID := "proj-e2e-http-" + newID()
+	projectID := testutil.ID("proj-e2e-http-" + newID())
 	orgID := "org-e2e-http-" + newID()
 	const secret = "test-signing-secret-for-e2e-http-mode"
 	const runCount = 5

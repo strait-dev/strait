@@ -9,11 +9,13 @@ import (
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 func TestSecrets_Create(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-secret-create-" + newID()
+	projectID := testutil.ID("proj-secret-create-" + newID())
 
 	tgt := newTargeter("POST", "/v1/secrets/", func() []byte {
 		secretKey := "secret-" + newID()
@@ -42,7 +44,7 @@ func TestSecrets_Create(t *testing.T) {
 
 func TestSecrets_List(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-secret-list-" + newID()
+	projectID := testutil.ID("proj-secret-list-" + newID())
 	for range 20 {
 		seedSecret(t, projectID)
 	}
@@ -68,7 +70,7 @@ func TestSecrets_List(t *testing.T) {
 
 func TestSecrets_Delete(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-secret-delete-" + newID()
+	projectID := testutil.ID("proj-secret-delete-" + newID())
 	secretIDs := make([]string, 200)
 	for i := range 200 {
 		secretIDs[i] = seedSecret(t, projectID)

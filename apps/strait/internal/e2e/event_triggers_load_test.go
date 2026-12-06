@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -28,9 +29,9 @@ func TestEventTriggerLoadCreate(t *testing.T) {
 	start := time.Now()
 	for i := range count {
 		trigger := &domain.EventTrigger{
-			ID:          fmt.Sprintf("load-create-%d-%d", time.Now().UnixNano(), i),
+			ID:          testutil.ID(fmt.Sprintf("load-create-%d-%d", time.Now().UnixNano(), i)),
 			EventKey:    fmt.Sprintf("load:create:%d:%d", time.Now().UnixNano(), i),
-			ProjectID:   "proj-load-test",
+			ProjectID:   testutil.ID("proj-load-test"),
 			SourceType:  domain.EventSourceJobRun,
 			TriggerType: "event",
 			Status:      domain.EventTriggerStatusWaiting,
@@ -59,9 +60,9 @@ func TestEventTriggerLoadSendConcurrent(t *testing.T) {
 	triggers := make([]*domain.EventTrigger, concurrency)
 	for i := range concurrency {
 		triggers[i] = &domain.EventTrigger{
-			ID:          fmt.Sprintf("load-send-%d-%d", time.Now().UnixNano(), i),
+			ID:          testutil.ID(fmt.Sprintf("load-send-%d-%d", time.Now().UnixNano(), i)),
 			EventKey:    fmt.Sprintf("load:send:%d:%d", time.Now().UnixNano(), i),
-			ProjectID:   "proj-load-test",
+			ProjectID:   testutil.ID("proj-load-test"),
 			SourceType:  domain.EventSourceJobRun,
 			TriggerType: "event",
 			Status:      domain.EventTriggerStatusWaiting,

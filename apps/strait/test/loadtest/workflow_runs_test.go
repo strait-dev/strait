@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
@@ -17,7 +18,7 @@ import (
 
 func TestWorkflowRuns_Get(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-wf-run-get-" + newID()
+	projectID := testutil.ID("proj-wf-run-get-" + newID())
 	workflowRunID := seedWorkflowRun(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/workflow-runs/"+workflowRunID+"/", nil)
@@ -41,7 +42,7 @@ func TestWorkflowRuns_Get(t *testing.T) {
 
 func TestWorkflowRuns_ListSteps(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-wf-run-steps-" + newID()
+	projectID := testutil.ID("proj-wf-run-steps-" + newID())
 	workflowRunID := seedWorkflowRun(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/workflow-runs/"+workflowRunID+"/steps", nil)
@@ -65,7 +66,7 @@ func TestWorkflowRuns_ListSteps(t *testing.T) {
 
 func TestWorkflowRuns_GetLabels(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-wf-run-labels-" + newID()
+	projectID := testutil.ID("proj-wf-run-labels-" + newID())
 	workflowRunID := seedWorkflowRun(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/workflow-runs/"+workflowRunID+"/labels", nil)
@@ -89,7 +90,7 @@ func TestWorkflowRuns_GetLabels(t *testing.T) {
 
 func TestWorkflowRuns_Cancel(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-wf-run-cancel-" + newID()
+	projectID := testutil.ID("proj-wf-run-cancel-" + newID())
 	workflowRunIDs := make([]string, 200)
 	for i := range 200 {
 		workflowRunIDs[i] = seedWorkflowRun(t, projectID)
@@ -124,7 +125,7 @@ func TestWorkflowRuns_Cancel(t *testing.T) {
 
 func TestWorkflowRuns_PauseResume(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-wf-run-pause-resume-" + newID()
+	projectID := testutil.ID("proj-wf-run-pause-resume-" + newID())
 	workflowRunIDs := make([]string, 1000)
 	for i := range 1000 {
 		workflowRunIDs[i] = seedWorkflowRun(t, projectID)

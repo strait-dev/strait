@@ -4,11 +4,13 @@ package loadtest
 
 import (
 	"testing"
+
+	"strait/internal/testutil"
 )
 
 func TestAnalytics_GetPerformance(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-perf-" + newID()
+	projectID := testutil.ID("proj-perf-" + newID())
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
@@ -33,7 +35,7 @@ func TestAnalytics_GetPerformance(t *testing.T) {
 
 func TestAnalytics_GetPerformanceWithPeriod(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-perf-period-" + newID()
+	projectID := testutil.ID("proj-perf-period-" + newID())
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 

@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/scheduler"
+	"strait/internal/testutil"
 	"strait/internal/workflow"
 
 	"github.com/stretchr/testify/require"
@@ -22,7 +23,7 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 	srv := wfSetup(t)
 	ctx := context.Background()
 
-	projectID := "proj-evt-complete-" + newID()
+	projectID := testutil.ID("proj-evt-complete-" + newID())
 
 	// Create a workflow with a wait_for_event step.
 	wf := wfCreateWorkflow(t, srv, projectID, "Event Wait Workflow", "wf-evt-wait-"+newID(), []map[string]any{
@@ -121,7 +122,7 @@ func TestE2E_WaitForEventStep_TimeoutViaReaper(t *testing.T) {
 	srv := wfSetup(t)
 	ctx := context.Background()
 
-	projectID := "proj-evt-timeout-" + newID()
+	projectID := testutil.ID("proj-evt-timeout-" + newID())
 
 	wf := wfCreateWorkflow(t, srv, projectID, "Event Timeout Workflow", "wf-evt-timeout-"+newID(), []map[string]any{
 		{
@@ -203,7 +204,7 @@ func TestE2E_WaitForEventStep_ChainedDependencies(t *testing.T) {
 	srv := wfSetup(t)
 	ctx := context.Background()
 
-	projectID := "proj-evt-chain-" + newID()
+	projectID := testutil.ID("proj-evt-chain-" + newID())
 	job := wfCreateJob(t, srv, projectID, "Chain Job", "wf-chain-job-"+newID())
 
 	wf := wfCreateWorkflow(t, srv, projectID, "Chained Workflow", "wf-chain-"+newID(), []map[string]any{
@@ -279,7 +280,7 @@ func TestE2E_SendEvent_AlreadyReceived_Returns409(t *testing.T) {
 	mustCleanWf(t)
 	srv := wfSetup(t)
 
-	projectID := "proj-evt-conflict-" + newID()
+	projectID := testutil.ID("proj-evt-conflict-" + newID())
 	eventKey := "conflict-check:" + newID()
 
 	wf := wfCreateWorkflow(t, srv, projectID, "Conflict Workflow", "wf-conflict-"+newID(), []map[string]any{
@@ -314,7 +315,7 @@ func TestE2E_ApprovalStepWithParallelEventTrigger(t *testing.T) {
 	srv := wfSetup(t)
 	ctx := context.Background()
 
-	projectID := "proj-evt-approval-" + newID()
+	projectID := testutil.ID("proj-evt-approval-" + newID())
 
 	wf := wfCreateWorkflow(t, srv, projectID, "Approval Workflow", "wf-approval-"+newID(), []map[string]any{
 		{

@@ -15,6 +15,7 @@ import (
 	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/testutil"
 	"strait/internal/workflow"
 
 	"github.com/stretchr/testify/require"
@@ -168,7 +169,7 @@ func TestE2E_WorkflowRetryFromFailed(t *testing.T) {
 	srv := wfSetup(t)
 	ctx := context.Background()
 
-	projectID := "proj-wf-retry-" + newID()
+	projectID := testutil.ID("proj-wf-retry-" + newID())
 	jobA := wfCreateJob(t, srv, projectID, "Step A Job", "wf-step-a-"+newID())
 	jobB := wfCreateJob(t, srv, projectID, "Step B Job", "wf-step-b-"+newID())
 
@@ -251,7 +252,7 @@ func TestE2E_WorkflowSkipStep(t *testing.T) {
 	srv := wfSetup(t)
 	ctx := context.Background()
 
-	projectID := "proj-wf-skip-" + newID()
+	projectID := testutil.ID("proj-wf-skip-" + newID())
 	wf := wfCreateWorkflow(t, srv, projectID, "Skip Workflow", "wf-skip-"+newID(), []map[string]any{
 		{"step_ref": "A", "step_type": "approval", "approval_approvers": []string{"approver@example.com"}},
 	})
@@ -288,7 +289,7 @@ func TestE2E_WorkflowForceCompleteStep(t *testing.T) {
 	srv := wfSetup(t)
 	ctx := context.Background()
 
-	projectID := "proj-wf-force-complete-" + newID()
+	projectID := testutil.ID("proj-wf-force-complete-" + newID())
 	wf := wfCreateWorkflow(t, srv, projectID, "Force Complete Workflow", "wf-force-complete-"+newID(), []map[string]any{
 		{"step_ref": "A", "step_type": "approval", "approval_approvers": []string{"approver@example.com"}},
 	})
@@ -325,7 +326,7 @@ func TestE2E_WorkflowClone(t *testing.T) {
 	mustCleanWf(t)
 	srv := wfSetup(t)
 
-	projectID := "proj-wf-clone-" + newID()
+	projectID := testutil.ID("proj-wf-clone-" + newID())
 	jobA := wfCreateJob(t, srv, projectID, "Clone Step A", "wf-clone-a-"+newID())
 	jobB := wfCreateJob(t, srv, projectID, "Clone Step B", "wf-clone-b-"+newID())
 
@@ -389,7 +390,7 @@ func TestE2E_WorkflowRunLabels(t *testing.T) {
 	srv := wfSetup(t)
 	ctx := context.Background()
 
-	projectID := "proj-wf-labels-" + newID()
+	projectID := testutil.ID("proj-wf-labels-" + newID())
 	job := wfCreateJob(t, srv, projectID, "Labels Job", "wf-labels-job-"+newID())
 	wf := wfCreateWorkflow(t, srv, projectID, "Labels Workflow", "wf-labels-"+newID(), []map[string]any{
 		{"step_ref": "A", "job_id": asString(t, job, "id")},
@@ -436,7 +437,7 @@ func TestE2E_WorkflowTemplateSubstitution(t *testing.T) {
 	srv := wfSetup(t)
 	ctx := context.Background()
 
-	projectID := "proj-wf-template-" + newID()
+	projectID := testutil.ID("proj-wf-template-" + newID())
 	job := wfCreateJob(t, srv, projectID, "Template Job", "wf-template-job-"+newID())
 	wf := wfCreateWorkflow(t, srv, projectID, "Template Workflow", "wf-template-"+newID(), []map[string]any{
 		{
@@ -484,7 +485,7 @@ func TestE2E_WorkflowStepOverrides(t *testing.T) {
 	srv := wfSetup(t)
 	ctx := context.Background()
 
-	projectID := "proj-wf-overrides-" + newID()
+	projectID := testutil.ID("proj-wf-overrides-" + newID())
 	jobA := wfCreateJob(t, srv, projectID, "Override A", "wf-override-a-"+newID())
 	jobB := wfCreateJob(t, srv, projectID, "Override B", "wf-override-b-"+newID())
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ import (
 func TestLoadPipeline_TriggerDequeueComplete(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
-	projectID := "proj-lp-full-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lp-full-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume() / 5
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
@@ -79,7 +80,7 @@ func TestLoadPipeline_TriggerDequeueComplete(t *testing.T) {
 func TestLoadPipeline_ConcurrentFullLifecycle(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
-	projectID := "proj-lp-conc-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lp-conc-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"pipe-conc","slug":"pipe-conc-%d","endpoint_url":"https://example.com/pipe","max_attempts":1,"timeout_secs":30}`,
@@ -138,7 +139,7 @@ func TestLoadPipeline_ConcurrentFullLifecycle(t *testing.T) {
 func TestLoadPipeline_MultiJobParallel(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
-	projectID := "proj-lp-multi-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lp-multi-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	const jobCount = 5
 	const runsPerJob = 50
@@ -203,7 +204,7 @@ func TestLoadPipeline_MultiJobParallel(t *testing.T) {
 func TestLoadPipeline_FailureRecovery(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
-	projectID := "proj-lp-fail-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lp-fail-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"pipe-fail","slug":"pipe-fail-%d","endpoint_url":"https://example.com/fail","max_attempts":3,"timeout_secs":30}`,

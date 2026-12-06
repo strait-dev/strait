@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 func TestRBAC_CreateRole(t *testing.T) {
@@ -214,7 +216,7 @@ func TestRBAC_RemoveMember(t *testing.T) {
 
 func TestRBAC_CreateAPIKey(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-apikey-" + newID()
+	projectID := testutil.ID("proj-apikey-" + newID())
 
 	tgt := newTargeter("POST", "/v1/api-keys/", func() []byte {
 		return fmt.Appendf(nil,
@@ -237,7 +239,7 @@ func TestRBAC_CreateAPIKey(t *testing.T) {
 
 func TestRBAC_ListAPIKeys(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-apikey-list-" + newID()
+	projectID := testutil.ID("proj-apikey-list-" + newID())
 	for range 10 {
 		seedAPIKey(t, projectID, []string{"jobs:read"})
 	}
@@ -258,7 +260,7 @@ func TestRBAC_ListAPIKeys(t *testing.T) {
 
 func TestRBAC_RotateAPIKey(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-apikey-rot-" + newID()
+	projectID := testutil.ID("proj-apikey-rot-" + newID())
 	keyID, _ := seedAPIKey(t, projectID, []string{"jobs:read"})
 
 	tgt := newTargeter("POST", "/v1/api-keys/"+keyID+"/rotate", nil)
@@ -272,7 +274,7 @@ func TestRBAC_RotateAPIKey(t *testing.T) {
 
 func TestRBAC_RevokeAPIKey(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-apikey-rev-" + newID()
+	projectID := testutil.ID("proj-apikey-rev-" + newID())
 
 	keyIDs := make([]string, 200)
 	for i := range 200 {
@@ -300,7 +302,7 @@ func TestRBAC_RevokeAPIKey(t *testing.T) {
 
 func TestRBAC_ListAuditEvents(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-audit-" + newID()
+	projectID := testutil.ID("proj-audit-" + newID())
 	seedJob(t, projectID)
 	for range 10 {
 		seedRole(t)
@@ -327,7 +329,7 @@ func TestRBAC_ListAuditEvents(t *testing.T) {
 
 func TestRBAC_SeedSystemRoles(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-seed-" + newID()
+	projectID := testutil.ID("proj-seed-" + newID())
 	seedJob(t, projectID)
 
 	tgt := newProjectTargeter("POST", "/v1/seed-roles", projectID, nil)
@@ -341,12 +343,12 @@ func TestRBAC_SeedSystemRoles(t *testing.T) {
 
 func TestRBAC_CreateResourcePolicy(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-rp-" + newID()
+	projectID := testutil.ID("proj-rp-" + newID())
 	seedJob(t, projectID)
 
 	tgt := newProjectTargeter("POST", "/v1/resource-policies", projectID, func() []byte {
 		return fmt.Appendf(nil,
-			`{"project_id":"%s","resource_type":"job","resource_id":"job-%s","user_id":"user-%s","actions":["jobs:read"]}`,
+			`{"project_id":"%s","resource_type":"job","resource_id":"%s","user_id":"user-%s","actions":["jobs:read"]}`,
 			projectID, newID(), newID(),
 		)
 	})
@@ -365,10 +367,10 @@ func TestRBAC_CreateResourcePolicy(t *testing.T) {
 
 func TestRBAC_ListResourcePolicies(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lrp-" + newID()
+	projectID := testutil.ID("proj-lrp-" + newID())
 	seedJob(t, projectID)
 
-	tgt := newProjectTargeter("GET", "/v1/resource-policies?resource_type=job&resource_id=job-test", projectID, nil)
+	tgt := newProjectTargeter("GET", "/v1/resource-policies?resource_type=job&resource_id="+testutil.ID("job-test"), projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-resource-policies", tgt)
@@ -384,7 +386,7 @@ func TestRBAC_ListResourcePolicies(t *testing.T) {
 
 func TestRBAC_CreateTagPolicy(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-tp-" + newID()
+	projectID := testutil.ID("proj-tp-" + newID())
 	seedJob(t, projectID)
 
 	tgt := newProjectTargeter("POST", "/v1/tag-policies", projectID, func() []byte {
@@ -408,7 +410,7 @@ func TestRBAC_CreateTagPolicy(t *testing.T) {
 
 func TestRBAC_ListTagPolicies(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-ltp-" + newID()
+	projectID := testutil.ID("proj-ltp-" + newID())
 	seedJob(t, projectID)
 
 	tgt := newProjectTargeter("GET", "/v1/tag-policies", projectID, nil)
@@ -450,7 +452,7 @@ func TestRBAC_BulkAssignMembers(t *testing.T) {
 
 func TestRBAC_APIKeyAuth(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-apikey-auth-" + newID()
+	projectID := testutil.ID("proj-apikey-auth-" + newID())
 	seedJob(t, projectID)
 	_, rawKey := seedAPIKey(t, projectID, []string{"jobs:read", "runs:read"})
 

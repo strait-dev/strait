@@ -353,7 +353,7 @@ func triggerJob(t *testing.T, jobID, body string, idempotencyKey string) map[str
 func TestE2E_CreateJob(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-create-" + newID()
+	projectID := testutil.ID("proj-create-" + newID())
 	resp := createJob(t, projectID, "create-job", "create-job-"+newID())
 	require.NotEqual(t, "",
 
@@ -371,7 +371,7 @@ func TestE2E_CreateJob(t *testing.T) {
 func TestE2E_GetJob(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-get-" + newID()
+	projectID := testutil.ID("proj-get-" + newID())
 	slug := "get-job-" + newID()
 	created := createJob(t, projectID, "Get Job", slug)
 	jobID := asString(t, created, "id")
@@ -404,7 +404,7 @@ func TestE2E_GetJob(t *testing.T) {
 func TestE2E_ListJobs(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-list-jobs-" + newID()
+	projectID := testutil.ID("proj-list-jobs-" + newID())
 	createJob(t, projectID, "job-one", "job-one-"+newID())
 	createJob(t, projectID, "job-two", "job-two-"+newID())
 	createJob(t, projectID, "job-three", "job-three-"+newID())
@@ -424,7 +424,7 @@ func TestE2E_ListJobs(t *testing.T) {
 func TestE2E_ListJobsByTag(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-list-jobs-tag-" + newID()
+	projectID := testutil.ID("proj-list-jobs-tag-" + newID())
 	teamCoreSlug := "job-core-" + newID()
 	teamOpsSlug := "job-ops-" + newID()
 
@@ -464,7 +464,7 @@ func TestE2E_ListJobsByTag(t *testing.T) {
 func TestE2E_UpdateJob(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-update-" + newID()
+	projectID := testutil.ID("proj-update-" + newID())
 	created := createJob(t, projectID, "Old Name", "update-job-"+newID())
 	jobID := asString(t, created, "id")
 
@@ -487,7 +487,7 @@ func TestE2E_UpdateJob(t *testing.T) {
 func TestE2E_DeleteJob(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-delete-" + newID()
+	projectID := testutil.ID("proj-delete-" + newID())
 	created := createJob(t, projectID, "Delete Job", "delete-job-"+newID())
 	jobID := asString(t, created, "id")
 
@@ -508,7 +508,7 @@ func TestE2E_DeleteJob(t *testing.T) {
 func TestE2E_TriggerJob(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-trigger-" + newID()
+	projectID := testutil.ID("proj-trigger-" + newID())
 	job := createJob(t, projectID, "Trigger Job", "trigger-job-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -534,7 +534,7 @@ func TestE2E_TriggerJob(t *testing.T) {
 func TestE2E_TriggerAndVerifyRun(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-trigger-verify-" + newID()
+	projectID := testutil.ID("proj-trigger-verify-" + newID())
 	job := createJob(t, projectID, "Verify Run", "verify-run-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -572,7 +572,7 @@ func TestE2E_TriggerAndVerifyRun(t *testing.T) {
 func TestE2E_FullLifecycle(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-full-lifecycle-" + newID()
+	projectID := testutil.ID("proj-full-lifecycle-" + newID())
 	job := createJob(t, projectID, "Full Lifecycle", "full-lifecycle-"+newID())
 	triggerResp := triggerJob(t, asString(t, job, "id"), `{"payload":{"flow":"full"}}`, "")
 	runID := asString(t, triggerResp, "id")
@@ -617,7 +617,7 @@ func TestE2E_FullLifecycle(t *testing.T) {
 func TestE2E_IdempotentTrigger(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-idempotent-" + newID()
+	projectID := testutil.ID("proj-idempotent-" + newID())
 	job := createJob(t, projectID, "Idempotent", "idempotent-"+newID())
 	jobID := asString(t, job, "id")
 	idempotencyKey := "idem-" + newID()
@@ -645,7 +645,7 @@ func TestE2E_IdempotentTrigger(t *testing.T) {
 func TestE2E_DelayedRun(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-delayed-" + newID()
+	projectID := testutil.ID("proj-delayed-" + newID())
 	job := createJob(t, projectID, "Delayed", "delayed-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -680,7 +680,7 @@ func TestE2E_DelayedRun(t *testing.T) {
 func TestE2E_PriorityOrdering(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-priority-" + newID()
+	projectID := testutil.ID("proj-priority-" + newID())
 	job := createJob(t, projectID, "Priority", "priority-"+newID())
 	jobID := asString(t, job, "id")
 	q := newIsolatedQueue(t)
@@ -707,7 +707,7 @@ func TestE2E_PriorityOrdering(t *testing.T) {
 func TestE2E_ListRunsByProject(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-list-runs-" + newID()
+	projectID := testutil.ID("proj-list-runs-" + newID())
 	job1 := createJob(t, projectID, "Runs A", "runs-a-"+newID())
 	job2 := createJob(t, projectID, "Runs B", "runs-b-"+newID())
 	triggerJob(t, asString(t, job1, "id"), `{"payload":{"j":1}}`, "")
@@ -728,7 +728,7 @@ func TestE2E_ListRunsByProject(t *testing.T) {
 func TestE2E_ListRunsFilterByStatus(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-filter-status-" + newID()
+	projectID := testutil.ID("proj-filter-status-" + newID())
 	job := createJob(t, projectID, "Filter Status", "filter-status-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -761,7 +761,7 @@ func TestE2E_ListRunsFilterByStatus(t *testing.T) {
 func TestE2E_ReplayRun(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-replay-" + newID()
+	projectID := testutil.ID("proj-replay-" + newID())
 	job := createJob(t, projectID, "Replay", "replay-"+newID())
 	jobID := asString(t, job, "id")
 	idempotencyKey := "idem-" + newID()
@@ -827,7 +827,7 @@ func TestE2E_ReplayRun(t *testing.T) {
 func TestE2E_ListRunsPagination(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-pagination-" + newID()
+	projectID := testutil.ID("proj-pagination-" + newID())
 	job := createJob(t, projectID, "Pagination", "pagination-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -866,7 +866,7 @@ func TestE2E_ListRunsPagination(t *testing.T) {
 func TestE2E_RunEvents(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-events-" + newID()
+	projectID := testutil.ID("proj-events-" + newID())
 	job := createJob(t, projectID, "Events", "events-"+newID())
 	triggerResp := triggerJob(t, asString(t, job, "id"), `{"payload":{"events":true}}`, "")
 	runID := asString(t, triggerResp, "id")
@@ -897,7 +897,7 @@ func TestE2E_RunEvents(t *testing.T) {
 func TestE2E_RunAnnotations(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-annotations-" + newID()
+	projectID := testutil.ID("proj-annotations-" + newID())
 	job := createJob(t, projectID, "Annotations", "annotations-"+newID())
 	triggerResp := triggerJob(t, asString(t, job, "id"), `{"payload":{"annotations":true}}`, "")
 	runID := asString(t, triggerResp, "id")
@@ -932,7 +932,7 @@ func TestE2E_RunAnnotations(t *testing.T) {
 func TestE2E_ListRunsFilterByMetadata(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-filter-metadata-" + newID()
+	projectID := testutil.ID("proj-filter-metadata-" + newID())
 	job := createJob(t, projectID, "Filter Metadata", "filter-metadata-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -1013,7 +1013,7 @@ func TestE2E_HealthReady(t *testing.T) {
 func TestE2E_Stats(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-stats-" + newID()
+	projectID := testutil.ID("proj-stats-" + newID())
 	job := createJob(t, projectID, "Stats", "stats-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -1070,7 +1070,7 @@ func TestE2E_AuthInvalidSecret(t *testing.T) {
 func TestE2E_APIKeyLifecycle(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-api-key-" + newID()
+	projectID := testutil.ID("proj-api-key-" + newID())
 	createBody := fmt.Sprintf(`{"project_id":"%s","name":"e2e-key","scopes":["jobs:read","stats:read"],"expires_in_days":30}`, projectID)
 	w := doRequest(t, http.MethodPost, "/v1/api-keys/", createBody)
 	require.Equal(t, http.
@@ -1113,7 +1113,7 @@ func TestE2E_APIKeyLifecycle(t *testing.T) {
 func TestE2E_ScopeEnforcement(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-scope-enforce-" + newID()
+	projectID := testutil.ID("proj-scope-enforce-" + newID())
 	// Create a job first (via internal secret).
 	created := createJob(t, projectID, "Scope Test Job", "scope-test-"+newID())
 	jobID := asString(t, created, "id")
@@ -1165,7 +1165,7 @@ func TestE2E_ScopeEnforcement(t *testing.T) {
 func TestE2E_EmptyScopesRejected(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-empty-scopes-" + newID()
+	projectID := testutil.ID("proj-empty-scopes-" + newID())
 	keyBody := fmt.Sprintf(`{"project_id":"%s","name":"full-access","scopes":[]}`, projectID)
 	kw := doRequest(t, http.MethodPost, "/v1/api-keys/", keyBody)
 	require.Equal(t, http.
@@ -1178,7 +1178,7 @@ func TestE2E_EmptyScopesRejected(t *testing.T) {
 func TestE2E_JobVersionID(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-vid-e2e-" + newID()
+	projectID := testutil.ID("proj-vid-e2e-" + newID())
 	created := createJob(t, projectID, "VID Job", "vid-job-"+newID())
 
 	vid1 := asString(t, created, "version_id")
@@ -1208,7 +1208,7 @@ func TestE2E_JobVersionID(t *testing.T) {
 func TestE2E_VersionPolicyDefault(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-vpol-e2e-" + newID()
+	projectID := testutil.ID("proj-vpol-e2e-" + newID())
 	created := createJob(t, projectID, "VPol Job", "vpol-job-"+newID())
 
 	policy := asString(t, created, "version_policy")
@@ -1221,7 +1221,7 @@ func TestE2E_VersionPolicyDefault(t *testing.T) {
 func TestE2E_UpdateJobVersionIncrement(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-ver-inc-e2e-" + newID()
+	projectID := testutil.ID("proj-ver-inc-e2e-" + newID())
 	created := createJob(t, projectID, "Inc Job", "inc-job-"+newID())
 	jobID := asString(t, created, "id")
 	require.EqualValues(t, 1, asInt(t, created,
@@ -1255,7 +1255,7 @@ func TestE2E_UpdateJobVersionIncrement(t *testing.T) {
 func TestE2E_JobCreatedBy(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-created-by-" + newID()
+	projectID := testutil.ID("proj-created-by-" + newID())
 	slug := "created-by-" + newID()
 	body := fmt.Sprintf(`{"project_id":"%s","name":"Created By Job","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60}`, projectID, slug, slug)
 
@@ -1373,7 +1373,7 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 func TestE2E_TagFilteringWorkflows(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-wf-tags-e2e-" + newID()
+	projectID := testutil.ID("proj-wf-tags-e2e-" + newID())
 	slug1 := "wf-tagged-1-" + newID()
 	slug2 := "wf-tagged-2-" + newID()
 
@@ -1407,7 +1407,7 @@ func TestE2E_TagFilteringWorkflows(t *testing.T) {
 func TestE2E_IdempotencyKeyHitReturnsOriginal(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-idem-hit-" + newID()
+	projectID := testutil.ID("proj-idem-hit-" + newID())
 	job := createJob(t, projectID, "IdemHit", "idem-hit-"+newID())
 	jobID := asString(t, job, "id")
 	key := "idem-" + newID()
@@ -1436,7 +1436,7 @@ func TestE2E_IdempotencyKeyHitReturnsOriginal(t *testing.T) {
 func TestE2E_IdempotencyKeyPerJobScoping(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-idem-scope-" + newID()
+	projectID := testutil.ID("proj-idem-scope-" + newID())
 	jobA := createJob(t, projectID, "IdemA", "idem-a-"+newID())
 	jobB := createJob(t, projectID, "IdemB", "idem-b-"+newID())
 	key := "idem-shared-" + newID()
@@ -1457,7 +1457,7 @@ func TestE2E_IdempotencyKeyReusableAfterTerminal(t *testing.T) {
 	// original completed run (not create a new one).
 	mustClean(t)
 
-	projectID := "proj-idem-reuse-" + newID()
+	projectID := testutil.ID("proj-idem-reuse-" + newID())
 	job := createJob(t, projectID, "IdemReuse", "idem-reuse-"+newID())
 	jobID := asString(t, job, "id")
 	key := "idem-" + newID()
@@ -1515,7 +1515,7 @@ func TestE2E_IdempotencyKeyReusableAfterTerminal(t *testing.T) {
 func TestE2E_IdempotencyKeyTooLong(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-idem-long-" + newID()
+	projectID := testutil.ID("proj-idem-long-" + newID())
 	job := createJob(t, projectID, "IdemLong", "idem-long-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -1534,7 +1534,7 @@ func TestE2E_IdempotencyKeyTooLong(t *testing.T) {
 func TestE2E_IdempotencyBulkPerItem(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-idem-bulk-" + newID()
+	projectID := testutil.ID("proj-idem-bulk-" + newID())
 	job := createJob(t, projectID, "IdemBulk", "idem-bulk-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -1576,7 +1576,7 @@ func TestE2E_IdempotencyBulkPerItem(t *testing.T) {
 func TestAnalyticsEndpoint_ReturnsMetrics(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-analytics-metrics-" + newID()
+	projectID := testutil.ID("proj-analytics-metrics-" + newID())
 	keyW := doRequest(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"analytics-metrics-key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeStatsRead))
 	require.Equal(t, http.
 		StatusCreated,
@@ -1649,7 +1649,7 @@ func TestAnalyticsEndpoint_ReturnsMetrics(t *testing.T) {
 func TestAnalyticsEndpoint_PeriodHoursParam(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-analytics-period-" + newID()
+	projectID := testutil.ID("proj-analytics-period-" + newID())
 	keyW := doRequest(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"analytics-period-key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeStatsRead))
 	require.Equal(t, http.
 		StatusCreated,
@@ -1691,7 +1691,7 @@ func TestAnalyticsEndpoint_PeriodHoursParam(t *testing.T) {
 func TestAnalyticsEndpoint_EmptyData(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-analytics-empty-" + newID()
+	projectID := testutil.ID("proj-analytics-empty-" + newID())
 	keyW := doRequest(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"analytics-empty-key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeStatsRead))
 	require.Equal(t, http.
 		StatusCreated,
@@ -1736,7 +1736,7 @@ func TestAnalyticsEndpoint_EmptyData(t *testing.T) {
 func TestBulkCancel_WithChildRuns(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-bulk-cancel-children-" + newID()
+	projectID := testutil.ID("proj-bulk-cancel-children-" + newID())
 	parentJob := createJob(t, projectID, "Parent Bulk Cancel", "parent-bulk-cancel-"+newID())
 	childSlug := "child-bulk-cancel-" + newID()
 	createJob(t, projectID, "Child Bulk Cancel", childSlug)
@@ -1818,7 +1818,7 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 func TestSDK_Heartbeat(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-sdk-heartbeat-" + newID()
+	projectID := testutil.ID("proj-sdk-heartbeat-" + newID())
 	job := createJob(t, projectID, "SDK Heartbeat", "sdk-heartbeat-"+newID())
 	triggered := triggerJob(t, asString(t, job, "id"), `{"payload":{"hb":true}}`, "")
 	runID := asString(t, triggered, "id")
@@ -1849,7 +1849,7 @@ func TestSDK_Heartbeat(t *testing.T) {
 func TestSDK_LogAndProgress(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-sdk-log-progress-" + newID()
+	projectID := testutil.ID("proj-sdk-log-progress-" + newID())
 	job := createJob(t, projectID, "SDK Log Progress", "sdk-log-progress-"+newID())
 	triggered := triggerJob(t, asString(t, job, "id"), `{"payload":{"sdk":true}}`, "")
 	runID := asString(t, triggered, "id")
@@ -1894,7 +1894,7 @@ func TestSDK_LogAndProgress(t *testing.T) {
 func TestDebugMode_CapturesTrace(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-debug-mode-" + newID()
+	projectID := testutil.ID("proj-debug-mode-" + newID())
 	job := createJob(t, projectID, "Debug Mode", "debug-mode-"+newID())
 	q := newIsolatedQueue(t)
 	primeHTTPQueue(t, q)

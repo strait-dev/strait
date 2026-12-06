@@ -8,11 +8,13 @@ import (
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 func TestEvents_ListEventTriggers(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-evt-list-" + newID()
+	projectID := testutil.ID("proj-evt-list-" + newID())
 	for range 10 {
 		seedEventTrigger(t, projectID)
 	}
@@ -38,7 +40,7 @@ func TestEvents_ListEventTriggers(t *testing.T) {
 
 func TestEvents_GetEventTrigger(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-evt-get-" + newID()
+	projectID := testutil.ID("proj-evt-get-" + newID())
 	_, eventKey := seedEventTrigger(t, projectID)
 
 	tgt := newProjectTargeter("GET", "/v1/events/"+eventKey, projectID, nil)
@@ -62,7 +64,7 @@ func TestEvents_GetEventTrigger(t *testing.T) {
 
 func TestEvents_GetEventTriggerStats(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-evt-stats-" + newID()
+	projectID := testutil.ID("proj-evt-stats-" + newID())
 	for range 10 {
 		seedEventTrigger(t, projectID)
 	}
@@ -88,7 +90,7 @@ func TestEvents_GetEventTriggerStats(t *testing.T) {
 
 func TestEvents_SendEvent(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-evt-send-" + newID()
+	projectID := testutil.ID("proj-evt-send-" + newID())
 	_, eventKey := seedEventTrigger(t, projectID)
 
 	tgt := newProjectTargeter("POST", "/v1/events/"+eventKey+"/send", projectID, func() []byte {
@@ -108,7 +110,7 @@ func TestEvents_SendEvent(t *testing.T) {
 
 func TestEvents_SendEventByPrefix(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-evt-pfx-" + newID()
+	projectID := testutil.ID("proj-evt-pfx-" + newID())
 	for range 5 {
 		seedEventTrigger(t, projectID)
 	}
@@ -130,7 +132,7 @@ func TestEvents_SendEventByPrefix(t *testing.T) {
 
 func TestEvents_CancelEventTrigger(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-evt-cancel-" + newID()
+	projectID := testutil.ID("proj-evt-cancel-" + newID())
 
 	eventKeys := make([]string, 200)
 	for i := range 200 {
@@ -160,7 +162,7 @@ func TestEvents_CancelEventTrigger(t *testing.T) {
 
 func TestEvents_PurgeEventTriggers(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-evt-purge-" + newID()
+	projectID := testutil.ID("proj-evt-purge-" + newID())
 	for range 10 {
 		seedEventTrigger(t, projectID)
 	}
