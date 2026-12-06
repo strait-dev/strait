@@ -49,6 +49,13 @@ jobs:
         working-directory: apps/strait
         run: ./scripts/lint-go.sh
 
+      # These tests run golangci-lint on fixture modules to prove the import and
+      # forbidden-call rules fire. The Test workflow has no golangci-lint, so
+      # they skip there.
+      - name: Test the lint rules
+        working-directory: apps/strait
+        run: go test -count=1 -timeout=10m ./internal/depguardcheck/ ./internal/httputil/
+
       - name: Run buf lint
         working-directory: apps/strait
         run: go run github.com/bufbuild/buf/cmd/buf@v1.76.0 lint
@@ -63,6 +70,6 @@ jobs:
             echo ""
             echo "- Packages linted: **${pkg_count}**"
             echo "- Build contexts: **default, crash**"
-            echo "- Tests executed in this action: **0**"
+            echo "- Tests executed in this action: the lint rule fixtures"
             echo "- Notes: test counts and per-package coverage are published by the Test workflow."
           } >> "$GITHUB_STEP_SUMMARY"
