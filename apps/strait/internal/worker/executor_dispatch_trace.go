@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http/httptrace"
 	"sync"
 	"time"
@@ -116,7 +115,7 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 	}
 
 	if secretsErr != nil {
-		return nil, nil, fmt.Errorf("load job %s secrets: %w", job.ID, secretsErr)
+		return nil, nil, secretsErr
 	}
 
 	extraHeaders, err := e.buildDispatchHeaders(job, run, inputs.secrets, inputs.checkpoint)

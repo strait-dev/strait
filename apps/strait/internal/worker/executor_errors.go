@@ -3,9 +3,12 @@ package worker
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -84,6 +87,25 @@ func isConnectionError(err error) bool {
 		strings.Contains(msg, "broken pipe") ||
 		strings.Contains(msg, "no such host") ||
 		strings.Contains(msg, "i/o timeout") {
+		return true
+	}
+	// A response cut off before it was complete, a name that does not exist, and a
+	// failed TLS handshake are all "the target could not be reached".
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	var certVerifyErr *tls.CertificateVerificationError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var certInvalid x509.CertificateInvalidError
+	var recordHeader tls.RecordHeaderError
+	if errors.As(err, &certVerifyErr) || errors.As(err, &unknownAuthority) ||
+		errors.As(err, &hostnameErr) || errors.As(err, &certInvalid) ||
+		errors.As(err, &recordHeader) || strings.Contains(msg, "tls: ") {
 		return true
 	}
 	var opErr *net.OpError

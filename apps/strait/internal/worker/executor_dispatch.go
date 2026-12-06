@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
+	"strait/internal/httputil"
 
 	"go.opentelemetry.io/otel"
 )
@@ -86,6 +87,11 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	crashpoint.Hit(crashpoint.WorkerAfterDispatch)
 	populateExecutionTraceRunTimings(execTrace, run, executeStart, time.Now())
 	if err != nil {
+		var setupErr *dispatchSetupError
+		if errors.As(err, &setupErr) {
+			e.handleDispatchSetupFailure(ctx, run, job, setupErr)
+			return
+		}
 		fallbackResult, fallbackErr, fallbackOK := e.tryFallbackDispatch(execCtx, job, run, err)
 		if fallbackOK {
 			e.handleSuccessWithStats(ctx, run, job, fallbackResult, execTrace, readiness.prefetch.adaptiveStats)
@@ -105,6 +111,25 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 
 	e.recordHTTPRunCost(ctx, job, run)
 	e.handleSuccessWithStats(ctx, run, job, result, execTrace, readiness.prefetch.adaptiveStats)
+}
+
+// handleDispatchSetupFailure ends an attempt whose call was never built. No
+// request was sent, so neither the endpoint circuit nor its health score is
+// touched and no attempt is spent on a retry.
+func (e *Executor) handleDispatchSetupFailure(ctx context.Context, run *domain.JobRun, job *domain.Job, setupErr *dispatchSetupError) {
+	e.logger.Error("dispatch setup failed, no request sent",
+		"run_id", run.ID,
+		"job_id", run.JobID,
+		"endpoint", httputil.RedactURLForLog(job.EndpointURL),
+		"permanent", setupErr.permanent,
+		"error", setupErr,
+	)
+	if setupErr.permanent {
+		e.handleSystemFailureWithJob(ctx, run, job, "dispatch setup failed")
+		return
+	}
+	retryAt := NextRetryAt(run.Attempt)
+	e.snoozeRunFromExecuting(ctx, run, "dispatch inputs unavailable", &retryAt)
 }
 
 func (e *Executor) transitionRunToExecuting(ctx context.Context, run *domain.JobRun) bool {

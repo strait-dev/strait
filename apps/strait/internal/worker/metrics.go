@@ -82,9 +82,19 @@ func recordHeartbeatLag(ctx context.Context, lag time.Duration) {
 }
 
 func recordDispatchAttempt(ctx context.Context, mode dispatchMode, outcome dispatchOutcome) {
+	recordDispatchAttemptWithClass(ctx, mode, outcome, "")
+}
+
+// recordDispatchAttemptWithClass counts one attempt. errorClass is one of the
+// bounded domain error classes (never a URL or message); a success has none.
+func recordDispatchAttemptWithClass(ctx context.Context, mode dispatchMode, outcome dispatchOutcome, errorClass string) {
+	if errorClass == "" {
+		errorClass = "none"
+	}
 	workerMetrics.Load().dispatchAttempts.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("mode", string(mode)),
 		attribute.String("outcome", string(outcome)),
+		attribute.String("error_class", errorClass),
 	))
 }
 
