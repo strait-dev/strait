@@ -52,6 +52,7 @@ type secSweepRoute struct {
 type secSweepCall struct {
 	Method string
 	Args   []string
+	Ints   []int64
 	Failed bool
 
 	// Dump holds every string and byte slice reachable from the call's
@@ -105,7 +106,11 @@ func (s *secSweepStore) answer(name string, ft reflect.Type, args []reflect.Valu
 	namesCaller := false
 	namesOwner := false
 	var idList []string
+	var intArgs []int64
 	for _, a := range args {
+		if a.CanInt() {
+			intArgs = append(intArgs, a.Int())
+		}
 		if a.Kind() == reflect.Slice && a.Type().Elem().Kind() == reflect.String {
 			for j := range a.Len() {
 				idList = append(idList, a.Index(j).String())
@@ -130,7 +135,7 @@ func (s *secSweepStore) answer(name string, ft reflect.Type, args []reflect.Valu
 		secSweepDump(&dump, a, 0)
 	}
 	s.mu.Lock()
-	s.calls = append(s.calls, secSweepCall{Method: name, Args: strArgs, Dump: dump.String()})
+	s.calls = append(s.calls, secSweepCall{Method: name, Args: strArgs, Ints: intArgs, Dump: dump.String()})
 	callIdx := len(s.calls) - 1
 	s.mu.Unlock()
 
