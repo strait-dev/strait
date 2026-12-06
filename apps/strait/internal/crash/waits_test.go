@@ -108,7 +108,7 @@ func TestTimersFireOnceWithTwoEngineProcesses(t *testing.T) {
 }
 
 // TestTimerDueDuringFailover kills the worker processes while their timers
-// come due. Today's engine has no timer leader: every worker runs the delayed
+// come due. The engine has no timer leader: every worker runs the delayed
 // poller, so "the holder" is every live worker. The test kills both workers
 // at the first due time and keeps them down for downtime, then runs a random
 // kill loop over them through the rest of the due window. Timers due while

@@ -64,11 +64,10 @@ var (
 // directories, for TestMain. A binary named by BinaryEnv is not the harness's
 // to delete.
 func removeBuiltBinaries() {
-	for _, dir := range []string{binaryDir, clockBinaryDir} {
-		if dir != "" {
-			_ = os.RemoveAll(dir)
-		}
+	if binaryDir != "" {
+		_ = os.RemoveAll(binaryDir)
 	}
+	clockBuildDirs.removeAll()
 }
 
 // Binary returns the path of a strait binary built with -tags crash, so kill
@@ -145,6 +144,30 @@ type Stack struct {
 	DB *pgxpool.Pool
 	// Endpoint is the fake customer endpoint jobs dispatch to.
 	Endpoint *Endpoint
+
+	// endpoints is Endpoint and every endpoint NewEndpoint made; the
+	// invariant check counts the effects and calls of all of them.
+	endpointMu sync.Mutex
+	endpoints  []*Endpoint
+}
+
+// NewEndpoint starts another fake customer endpoint, for a job that needs its
+// own answers, latency, or hold. It closes with the stack, and the invariant
+// check counts its calls and effects with the default endpoint's.
+func (s *Stack) NewEndpoint(cfg EndpointConfig) *Endpoint {
+	e := newEndpoint(cfg)
+	s.endpointMu.Lock()
+	s.endpoints = append(s.endpoints, e)
+	s.endpointMu.Unlock()
+	s.addCloser(e.close)
+	return e
+}
+
+// allEndpoints returns the default endpoint and every endpoint made since.
+func (s *Stack) allEndpoints() []*Endpoint {
+	s.endpointMu.Lock()
+	defer s.endpointMu.Unlock()
+	return slices.Clone(s.endpoints)
 }
 
 // Start brings a stack up and registers Stop with tb.Cleanup. It fails the
@@ -166,10 +189,11 @@ func Start(tb testing.TB, cfg Config) *Stack {
 		byName:    make(map[string]*Process),
 		http:      &http.Client{Timeout: 10 * time.Second},
 		projectID: "proj-crash-" + uuid.NewString(),
-		Endpoint:  newEndpoint(cfg.Endpoint),
 
 		internalSecret: randomSecret(),
 	}
+	s.Endpoint = newEndpoint(cfg.Endpoint)
+	s.endpoints = []*Endpoint{s.Endpoint}
 	tb.Cleanup(s.Stop)
 	if err := s.createDatabase(ctx); err != nil {
 		tb.Fatalf("crash harness: %v", err)

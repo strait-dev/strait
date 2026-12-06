@@ -44,7 +44,7 @@ func TestHarness(t *testing.T) {
 		assert.Empty(t, rep.Problems(), rep.String())
 		assert.Equal(t, 3, rep.ByStatus[domain.StatusCompleted], rep.String())
 		effects := s.Endpoint.Effects()
-		calls := callsByKey(s.Endpoint.Calls())
+		calls := ByKey(s.Endpoint.Calls())
 		for _, runID := range accepted {
 			assert.Equal(t, 1, effects[runID], "effects for run %s", runID)
 			assert.Len(t, calls[runID], 1, "calls for run %s", runID)
@@ -93,6 +93,13 @@ func TestHarness(t *testing.T) {
 		assert.False(t, w.Running())
 		assert.False(t, w.SelfKilled())
 		require.NoError(t, w.Start(ctx))
+	})
+
+	t.Run("a run that never finishes reports ErrRunNotFinished", func(t *testing.T) {
+		wctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		_, err := s.WaitRunStatus(wctx, "no-such-run", func(domain.RunStatus) bool { return false })
+		require.ErrorIs(t, err, ErrRunNotFinished)
 	})
 
 	t.Run("a kill point kills the worker and the loop counts it", func(t *testing.T) {

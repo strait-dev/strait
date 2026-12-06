@@ -230,9 +230,9 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 // ownedRuns triggers n runs while survivor is paused, so victim claims every
 // one, and waits until each call is held at the endpoint. It returns the run
 // IDs. The endpoint must hold attempt 1 (Hold or HoldFrom(1)) before the call.
-func ownedRuns(ctx context.Context, t *testing.T, s *Stack, ep *TimerEndpoint, jobID, prefix string, n int, survivor *Process) []string {
+func ownedRuns(ctx context.Context, t *testing.T, s *Stack, ep *Endpoint, jobID, prefix string, n int, survivor *Process) []string {
 	t.Helper()
-	before := len(ep.Arrivals())
+	before := len(ep.Calls())
 	require.NoError(t, survivor.Pause())
 	ids := make([]string, 0, n)
 	for i := range n {
@@ -242,18 +242,10 @@ func ownedRuns(ctx context.Context, t *testing.T, s *Stack, ep *TimerEndpoint, j
 	}
 	wctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	require.NoError(t, ep.WaitArrivals(wctx, before+n))
+	_, err := ep.WaitCalls(wctx, before+n)
+	require.NoError(t, err)
 	require.NoError(t, survivor.Resume())
 	return ids
-}
-
-// callsByRun groups endpoint arrivals by run ID.
-func callsByRun(arrivals []TimerCall) map[string][]TimerCall {
-	out := make(map[string][]TimerCall)
-	for _, a := range arrivals {
-		out[a.Key] = append(out[a.Key], a)
-	}
-	return out
 }
 
 // TestP0BarFailover measures failover after a hard kill with the shipped
@@ -261,7 +253,7 @@ func callsByRun(arrivals []TimerCall) map[string][]TimerCall {
 // of a batch of runs; the test kills it with SIGKILL and measures how long the
 // surviving worker takes to call the endpoint again for those runs. The
 // killed worker stays down until every run moved, so only the survivor can
-// make the progress. In today's engine the survivor's reaper takes a run
+// make the progress. In the engine the survivor's reaper takes a run
 // over once its last heartbeat is older than STALE_THRESHOLD (60 s), checked
 // every REAPER_INTERVAL (30 s).
 func TestP0BarFailover(t *testing.T) {
@@ -273,8 +265,8 @@ func TestP0BarFailover(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Env: productionLeaseEnv})
-	ep := NewTimerEndpoint(t, TimerEndpointConfig{})
-	jobID, err := s.CreateTimerJob(ctx, TimerJobSpec{Name: "failover", URL: ep.URL(), TimeoutSecs: 600})
+	ep := s.NewEndpoint(EndpointConfig{})
+	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "failover", TimeoutSecs: 600}, JobOptions{EndpointURL: ep.URL()})
 	require.NoError(t, err)
 	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
 
@@ -292,7 +284,7 @@ func TestP0BarFailover(t *testing.T) {
 		moved := make(map[string]time.Duration)
 		for len(moved) < len(ids) {
 			require.NoError(t, ctx.Err(), "round %d: %d of %d runs moved", round, len(moved), len(ids))
-			for id, calls := range callsByRun(ep.Arrivals()) {
+			for id, calls := range ByKey(ep.Calls()) {
 				if _, done := moved[id]; done || !slices.Contains(ids, id) {
 					continue
 				}
@@ -329,7 +321,7 @@ func TestP0BarFailover(t *testing.T) {
 // owned.
 type stallResult struct {
 	ids   []string
-	calls map[string][]TimerCall
+	calls map[string][]Call
 	runs  map[string]RunState
 	// resumedAt is when the stalled process got SIGCONT.
 	resumedAt time.Time
@@ -370,7 +362,7 @@ func (r stallResult) takenOverBeforeResume() []string {
 // When holdTakeover is set, calls of a later attempt (another process's
 // takeover) stay held until the victim has resumed and had settle to write,
 // so the victim's late writes land while the takeover attempt runs.
-func stall(ctx context.Context, t *testing.T, s *Stack, ep *TimerEndpoint, jobID, prefix string, n int, victim, survivor *Process, pause, settle time.Duration, holdTakeover bool) stallResult {
+func stall(ctx context.Context, t *testing.T, s *Stack, ep *Endpoint, jobID, prefix string, n int, victim, survivor *Process, pause, settle time.Duration, holdTakeover bool) stallResult {
 	t.Helper()
 	ep.Hold()
 	ids := ownedRuns(ctx, t, s, ep, jobID, prefix, n, survivor)
@@ -395,7 +387,7 @@ func stall(ctx context.Context, t *testing.T, s *Stack, ep *TimerEndpoint, jobID
 	for _, r := range runs {
 		res.runs[r.ID] = r
 	}
-	res.calls = callsByRun(ep.Arrivals())
+	res.calls = ByKey(ep.Calls())
 	return res
 }
 
@@ -413,8 +405,8 @@ func TestP0BarStalledEngineProcess(t *testing.T) {
 	victim, survivor := s.Process("worker-1"), s.Process("worker-2")
 
 	t.Run("DUR-011 a process paused inside its lease keeps its runs and repeats no call", func(t *testing.T) {
-		ep := NewTimerEndpoint(t, TimerEndpointConfig{})
-		jobID, err := s.CreateTimerJob(ctx, TimerJobSpec{Name: "stall-inside", URL: ep.URL(), TimeoutSecs: 600})
+		ep := s.NewEndpoint(EndpointConfig{})
+		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "stall-inside", TimeoutSecs: 600}, JobOptions{EndpointURL: ep.URL()})
 		require.NoError(t, err)
 		res := stall(ctx, t, s, ep, jobID, "inside", perStall, victim, survivor, 30*time.Second, 5*time.Second, false)
 		for _, id := range res.ids {
@@ -430,8 +422,8 @@ func TestP0BarStalledEngineProcess(t *testing.T) {
 		// Attempt 1 fails, so the stalled process's late write is a retry
 		// request for an attempt that another process already took over. A
 		// write that is not fenced requeues the run and makes a third call.
-		ep := NewTimerEndpoint(t, TimerEndpointConfig{FailAttempts: 1})
-		jobID, err := s.CreateTimerJob(ctx, TimerJobSpec{Name: "stall-past", URL: ep.URL(), TimeoutSecs: 600})
+		ep := s.NewEndpoint(EndpointConfig{FailAttempts: 1})
+		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "stall-past", TimeoutSecs: 600}, JobOptions{EndpointURL: ep.URL()})
 		require.NoError(t, err)
 		res := stall(ctx, t, s, ep, jobID, "past", perStall, victim, survivor, 40*time.Second, 10*time.Second, true)
 		taken := res.takenOverBeforeResume()
