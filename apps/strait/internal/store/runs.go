@@ -1180,12 +1180,18 @@ func (q *Queries) tryUpdateRunStateStatus(ctx context.Context, id string, from, 
 		}
 	}
 
+	// A run whose terminal state is already stored never takes this path: its
+	// job_run_state row keeps the status it had when the terminal row was added,
+	// so without this guard a late or competing terminal move would match that
+	// stale status, report success, and write its fields over the run's final
+	// state.
+	const notTerminal = " AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = job_run_state.run_id)"
 	var query string
 	if attempt != nil {
-		query = fmt.Sprintf("UPDATE job_run_state SET %s WHERE run_id = $2 AND status = $3 AND attempt = $%d", strings.Join(stateSet, ", "), stateParam)
+		query = fmt.Sprintf("UPDATE job_run_state SET %s WHERE run_id = $2 AND status = $3 AND attempt = $%d", strings.Join(stateSet, ", "), stateParam) + notTerminal
 		stateArgs = append(stateArgs, *attempt)
 	} else {
-		query = fmt.Sprintf("UPDATE job_run_state SET %s WHERE run_id = $2 AND status = $3", strings.Join(stateSet, ", "))
+		query = fmt.Sprintf("UPDATE job_run_state SET %s WHERE run_id = $2 AND status = $3", strings.Join(stateSet, ", ")) + notTerminal
 	}
 	tag, err := q.db.Exec(ctx, query, stateArgs...)
 	if err != nil {

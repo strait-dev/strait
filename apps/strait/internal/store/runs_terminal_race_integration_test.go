@@ -1,0 +1,152 @@
+//go:build integration
+
+package store_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func executingRun(t *testing.T, ctx context.Context, q *store.Queries, projectID string) *domain.JobRun {
+	t.Helper()
+	job := mustCreateJob(t, ctx, q, projectID)
+	run := baseRun(job, newID())
+	run.Status = domain.StatusExecuting
+	require.NoError(t, q.CreateRun(ctx, run))
+	return run
+}
+
+func TestRunsTerminalMoves(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+
+	t.Run("RUNS-152 a result that arrives after the run was canceled is rejected and leaves the canceled run untouched", func(t *testing.T) {
+		mustClean(t, ctx)
+		run := executingRun(t, ctx, q, "project-runs-152")
+
+		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCanceled,
+			map[string]any{"finished_at": time.Now(), "error": "canceled by user"}))
+
+		err := q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted,
+			map[string]any{"finished_at": time.Now(), "result": []byte(`{"late":true}`)})
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, store.ErrRunConflict), "the late move is a conflict, got %v", err)
+
+		got, err := q.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.StatusCanceled, got.Status)
+		assert.Equal(t, "canceled by user", got.Error)
+		assert.Empty(t, got.Result, "the late result is not stored")
+	})
+
+	t.Run("RUNS-155 cancel and completion racing leave exactly one final state", func(t *testing.T) {
+		mustClean(t, ctx)
+		for round := range 10 {
+			run := executingRun(t, ctx, q, "project-runs-155")
+
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			var wg conc.WaitGroup
+			wg.Go(func() {
+				<-start
+				results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCanceled,
+					map[string]any{"finished_at": time.Now(), "error": "canceled by user"})
+			})
+			wg.Go(func() {
+				<-start
+				results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted,
+					map[string]any{"finished_at": time.Now(), "result": []byte(`{"ok":true}`)})
+			})
+			close(start)
+			wg.Wait()
+			close(results)
+
+			succeeded, conflicts := 0, 0
+			for err := range results {
+				switch {
+				case err == nil:
+					succeeded++
+				case errors.Is(err, store.ErrRunConflict):
+					conflicts++
+				default:
+					require.NoError(t, err, "round %d", round)
+				}
+			}
+			assert.Equal(t, 1, succeeded, "round %d: exactly one move wins", round)
+			assert.Equal(t, 1, conflicts, "round %d: the loser is a conflict", round)
+
+			got, err := q.GetRun(ctx, run.ID)
+			require.NoError(t, err)
+			require.Contains(t, []domain.RunStatus{domain.StatusCanceled, domain.StatusCompleted}, got.Status)
+			if got.Status == domain.StatusCanceled {
+				assert.Empty(t, got.Result, "round %d: a canceled run carries no result", round)
+			} else {
+				assert.Empty(t, got.Error, "round %d: a completed run carries no cancel error", round)
+			}
+		}
+	})
+
+	t.Run("RUNS-130 a run timeout and a completion racing leave exactly one final state and one winner's fields", func(t *testing.T) {
+		mustClean(t, ctx)
+		for round := range 10 {
+			run := executingRun(t, ctx, q, "project-runs-130")
+
+			start := make(chan struct{})
+			results := make(chan error, 3)
+			var wg conc.WaitGroup
+			wg.Go(func() {
+				<-start
+				results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusTimedOut,
+					map[string]any{"finished_at": time.Now(), "error": "execution timed out"})
+			})
+			wg.Go(func() {
+				<-start
+				results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted,
+					map[string]any{"finished_at": time.Now(), "result": []byte(`{"ok":true}`)})
+			})
+			wg.Go(func() {
+				<-start
+				results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCanceled,
+					map[string]any{"finished_at": time.Now(), "error": "canceled by user"})
+			})
+			close(start)
+			wg.Wait()
+			close(results)
+
+			succeeded := 0
+			for err := range results {
+				if err == nil {
+					succeeded++
+					continue
+				}
+				assert.True(t, errors.Is(err, store.ErrRunConflict), "round %d: a loser is a conflict, got %v", round, err)
+			}
+			assert.Equal(t, 1, succeeded, "round %d: exactly one writer wins", round)
+
+			got, err := q.GetRun(ctx, run.ID)
+			require.NoError(t, err)
+			require.True(t, got.Status.IsTerminal(), "round %d: status %s", round, got.Status)
+			switch got.Status {
+			case domain.StatusCompleted:
+				assert.Empty(t, got.Error)
+			case domain.StatusTimedOut:
+				assert.Equal(t, "execution timed out", got.Error)
+				assert.Empty(t, got.Result)
+			case domain.StatusCanceled:
+				assert.Equal(t, "canceled by user", got.Error)
+				assert.Empty(t, got.Result)
+			default:
+				require.Failf(t, "unexpected final state", "round %d: %s", round, got.Status)
+			}
+		}
+	})
+}
