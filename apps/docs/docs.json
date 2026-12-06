@@ -244,6 +244,7 @@
                   "api-reference/event-sources",
                   "api-reference/workers",
                   "api-reference/projects",
+                  "api-reference/usage",
                   "api-reference/admin-ops",
                   "api-reference/generated-fields"
                 ]

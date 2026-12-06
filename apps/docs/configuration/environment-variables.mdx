@@ -136,10 +136,13 @@ A limit value is a positive integer or the word `"unlimited"`. Zero, negative, f
 | `runs_per_day`, `runs_per_month` | Runs started. Retries and idempotent repeats do not count. |
 | `turns_per_day`, `turns_per_month`, `actions_per_day`, `actions_per_month` | Model turns and actions. |
 | `compute_cost_per_day`, `compute_cost_per_month`, `token_cost_per_day`, `token_cost_per_month` | Cost in microusd. |
-| `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules`, `workers` | Rows a project may hold at once. |
+| `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules`, `workers` | Rows a project may hold at once. A create at the limit returns `429` with code `limit_exceeded`. |
+| `projects` | Live projects an organization may hold. Set it under `default`; the count is per organization. |
+| `max_dispatch_priority` | The highest dispatch priority a project may use. A higher priority returns `429`. |
+| `pipeline_steps` | The most steps one pipeline may have. |
 | `concurrency` | Runs executing at once. |
 | `run_retention_days`, `record_retention_days` | Days finished runs and the Record are kept. |
-| `rest_requests_per_minute` | REST requests per minute. |
+| `rest_requests_per_minute` | REST requests per minute for the project, shared by all of its keys. It replaces the quota and default limits for that project, and a key limit can lower it but never raise it. |
 
 ```json
 {

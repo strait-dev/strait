@@ -39,9 +39,26 @@ no refusal.
 `usage.BudgetChecker.CheckProjectBudgetLimit` before the run executes. A project whose monthly
 cost budget is reached, with action `block` or `reject`, has the run failed as a system failure
 with a budget error class. A `notify` budget never blocks. After a completed run the executor's
-`RunCostRecorder` seam adds a flat cost row (`usage.RunCostRecorder`). Budgets, run cost rows,
-and the cost reads (`/v1/analytics/costs`, project costs, CSV export) are separate from the
-`usage_daily` meters: they read `usage_records`, `billing_cost_events`, and `project_quotas`.
+`RunCostRecorder` seam adds the flat cost to the `compute_cost` meter in `usage_daily`
+(`usage.RunCostRecorder`). Budgets and the cost reads (`/v1/analytics/costs`, project costs,
+CSV export) sum `usage_daily` cost meters; the durable dedup for the recorder is
+`billing_cost_events`, and budgets live on `project_quotas`. `usage_records` no longer exists.
+
+**A project is read.** `GET /v1/usage/meters?project_id=...&from=...&to=...` returns the
+per-meter totals, the daily rows, and the standing against each configured limit (`usage.Report`
+and `usage.Status`). Authenticated project responses add `X-Usage-Meter`, `X-Usage-Limit`,
+`X-Usage-Remaining`, and `X-Usage-Reset` for the tightest run limit. A project with no run
+limit gets none.
+
+**A run is created.** Every creation path ends in the queue, whose `RunAdmission` hook
+(`queue.UsageRunAdmission`) calls `usage.Admit` on the `runs` meter after the run insert and in
+the same transaction. The one path that stores a run without the queue, a run waiting on its
+dependencies, calls the same hook in the trigger handler. Retries are not counted. See the
+usage module README for how each caller treats a refusal.
+
+**A counted resource is created.** The environment, log drain, notification channel, job, and
+cron schedule create handlers call `usage.AdmitCreate` with the request's own transaction. A
+worker stream registers through `usage.ConnectionLimiter`.
 
 ## Failure rules
 
