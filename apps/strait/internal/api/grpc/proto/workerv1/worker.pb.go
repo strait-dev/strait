@@ -470,8 +470,10 @@ type TaskAssignment struct {
 	Metadata      map[string]string      `protobuf:"bytes,9,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	AssignmentId  string                 `protobuf:"bytes,10,opt,name=assignment_id,json=assignmentId,proto3" json:"assignment_id,omitempty"`
 	Attempt       int32                  `protobuf:"varint,11,opt,name=attempt,proto3" json:"attempt,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The same on every attempt of one run, so the task handler can dedupe.
+	IdempotencyKey string `protobuf:"bytes,12,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *TaskAssignment) Reset() {
@@ -579,6 +581,13 @@ func (x *TaskAssignment) GetAttempt() int32 {
 		return x.Attempt
 	}
 	return 0
+}
+
+func (x *TaskAssignment) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
 }
 
 type TaskResult struct {
@@ -933,7 +942,7 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\voutput_json\x18\x04 \x01(\fR\n" +
 	"outputJson\x12#\n" +
 	"\rassignment_id\x18\x05 \x01(\tR\fassignmentId\x12\x18\n" +
-	"\aattempt\x18\x06 \x01(\x05R\aattempt\"\xd8\x03\n" +
+	"\aattempt\x18\x06 \x01(\x05R\aattempt\"\x81\x04\n" +
 	"\x0eTaskAssignment\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x19\n" +
 	"\bjob_slug\x18\x02 \x01(\tR\ajobSlug\x12\x14\n" +
@@ -946,7 +955,8 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\bmetadata\x18\t \x03(\v2..strait.worker.v1.TaskAssignment.MetadataEntryR\bmetadata\x12#\n" +
 	"\rassignment_id\x18\n" +
 	" \x01(\tR\fassignmentId\x12\x18\n" +
-	"\aattempt\x18\v \x01(\x05R\aattempt\x1a;\n" +
+	"\aattempt\x18\v \x01(\x05R\aattempt\x12'\n" +
+	"\x0fidempotency_key\x18\f \x01(\tR\x0eidempotencyKey\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe1\x01\n" +
