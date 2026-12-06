@@ -1148,7 +1148,7 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 	}
 	if repairer, ok := deps.queue.(scheduler.ReadyRunRepairer); ok {
 		opts = append(opts, scheduler.WithReadyRunReconciler(
-			scheduler.NewReadyRunReconciler(repairer, 5*time.Minute, 1000),
+			scheduler.NewReadyRunReconciler(repairer, scheduler.DefaultReadyRunReconcileInterval, 1000),
 		))
 	}
 	return opts

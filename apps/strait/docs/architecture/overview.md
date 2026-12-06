@@ -67,7 +67,7 @@ maintenance, and the database and queue samplers.
 
 The scheduler loops recover what the path above can drop: the reaper retries or fails runs
 whose executor went stale and expires old ones (`reaper.go`), the ready-run reconciler re-emits
-missing PgQue ready events, the counter reconciler repairs counters, and retention loops delete
+missing or stale PgQue ready events every 10 seconds, the counter reconciler repairs counters, and retention loops delete
 old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
 
 ## The monorepo

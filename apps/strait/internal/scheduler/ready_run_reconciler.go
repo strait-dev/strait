@@ -13,6 +13,16 @@ type ReadyRunRepairer interface {
 	ReconcileReadyRuns(ctx context.Context, limit int) (int64, error)
 }
 
+// DefaultReadyRunReconcileInterval is how often the reconciler looks for runs
+// that lost their ready event. A run's default start deadline is its job
+// timeout plus 60 seconds, so no run expires sooner than 61 seconds after it
+// is created. The interval plus queue.ReadyEmitStaleAfter is the longest a
+// lost event waits for repair, and it must fit inside that deadline with
+// room for a second attempt, or a run lost to a crash expires instead of
+// being recovered. A run created with a start deadline shorter than this
+// bound can still expire first.
+const DefaultReadyRunReconcileInterval = 10 * time.Second
+
 // ReadyRunReconciler periodically re-emits missing ready events for PgQue.
 type ReadyRunReconciler struct {
 	interval  time.Duration
@@ -21,10 +31,11 @@ type ReadyRunReconciler struct {
 	repairMax int
 }
 
-// NewReadyRunReconciler creates a reconciler; zero interval defaults to 5m.
+// NewReadyRunReconciler creates a reconciler; zero interval defaults to
+// DefaultReadyRunReconcileInterval.
 func NewReadyRunReconciler(repairer ReadyRunRepairer, interval time.Duration, repairMax int) *ReadyRunReconciler {
 	if interval <= 0 {
-		interval = 5 * time.Minute
+		interval = DefaultReadyRunReconcileInterval
 	}
 	if repairMax <= 0 {
 		repairMax = 1000

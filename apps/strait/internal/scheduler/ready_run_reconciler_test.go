@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/queue"
+
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 )
@@ -28,7 +30,7 @@ func (f *fakeReadyRunRepairer) ReconcileReadyRuns(_ context.Context, limit int) 
 func TestReadyRunReconciler_Defaults(t *testing.T) {
 	r := NewReadyRunReconciler(&fakeReadyRunRepairer{}, 0, 0)
 
-	require.Equal(t, 5*time.Minute, r.interval)
+	require.Equal(t, DefaultReadyRunReconcileInterval, r.interval)
 	require.Equal(t, 1000, r.repairMax)
 	require.NotNil(t, r.logger)
 }
@@ -104,4 +106,21 @@ func TestReadyRunReconciler_RunLogsRepairError(t *testing.T) {
 	case <-time.After(time.Second):
 		require.Fail(t, "ready run reconciler did not stop")
 	}
+}
+
+// TestReadyRunReconciler_FirstRepairLandsInsideTheDefaultStartDeadline pins
+// RUNS-291: a run that lost its ready event is repaired before its default
+// start deadline expires it. The shortest default deadline is the job timeout
+// floor (1 s) plus the 60 s grace every trigger path adds.
+func TestReadyRunReconciler_FirstRepairLandsInsideTheDefaultStartDeadline(t *testing.T) {
+	t.Run("RUNS-291 the reconciler repairs a lost ready event well inside the default start deadline", func(t *testing.T) {
+		const shortestDefaultStartDeadline = time.Second + 60*time.Second
+
+		// Worst case: the marker turns stale just after a pass, then the next
+		// pass runs one interval later.
+		worstCaseRepair := queue.ReadyEmitStaleAfter + DefaultReadyRunReconcileInterval
+
+		require.LessOrEqual(t, 2*worstCaseRepair, shortestDefaultStartDeadline,
+			"a repair must fit twice inside the shortest default start deadline")
+	})
 }

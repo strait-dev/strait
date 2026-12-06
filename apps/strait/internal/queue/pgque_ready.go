@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"strait/internal/dbscan"
 	"strait/internal/domain"
@@ -386,9 +387,21 @@ type pgQueReadyRun struct {
 	routeKey string
 }
 
+// ReadyEmitStaleAfter is how long a ready marker is trusted. A consumer
+// can finish a batch without claiming every event in it (a batch another
+// process already finished, a nack that finds no batch), and the marker then
+// outlives an event that no longer exists. A run still queued with no claim
+// this long after its marker is treated as having lost its event. The value
+// sits well inside the shortest default start deadline (the job timeout plus
+// 60 seconds) so a lost event is repaired before the run expires.
+const ReadyEmitStaleAfter = 20 * time.Second
+
 // ReconcileReadyRuns re-emits PgQue ready events for currently claimable runs
-// whose ready generation is missing a PgQue emit marker. Active claims remain
-// the execution ownership guard, so re-emitted events cannot duplicate a run.
+// whose ready generation is missing a PgQue emit marker, or whose marker is
+// older than ReadyEmitStaleAfter. A re-emit refreshes the marker, so a run
+// that is only waiting its turn is re-sent at most once per stale period. Active
+// claims remain the execution ownership guard, so re-emitted events cannot
+// duplicate a run.
 func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
@@ -415,7 +428,7 @@ func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, 
 		WHERE rs.status = 'queued'
 		  AND claim.run_id IS NULL
 		  AND terminal.run_id IS NULL
-		  AND emit.run_id IS NULL
+		  AND (emit.run_id IS NULL OR emit.emitted_at < NOW() - make_interval(secs => $2::double precision))
 		  AND COALESCE(rs.job_enabled, true) = true
 		  AND COALESCE(rs.job_paused, false) = false
 		  AND (
@@ -428,7 +441,7 @@ func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, 
 		  )
 		  AND NOT strait_run_retry_blocked(rs.run_id)
 		ORDER BY rs.priority DESC, s.updated_at ASC, rs.run_id ASC
-		LIMIT $1`, limit)
+		LIMIT $1`, limit, ReadyEmitStaleAfter.Seconds())
 	if err != nil {
 		return 0, fmt.Errorf("pgque reconcile ready runs: query: %w", err)
 	}
@@ -920,9 +933,9 @@ func (q *PgQueQueue) recordReadyEmitBatch(ctx context.Context, db store.DBTX, ru
 	}
 	if _, err := db.Exec(ctx, `
 		INSERT INTO strait_pgque_ready_events (run_id, ready_generation)
-		SELECT run_id, ready_generation
+		SELECT DISTINCT run_id, ready_generation
 		FROM unnest($1::text[], $2::bigint[]) AS input(run_id, ready_generation)
-		ON CONFLICT (run_id, ready_generation) DO NOTHING`, runIDs, readyGenerations); err != nil {
+		ON CONFLICT (run_id, ready_generation) DO UPDATE SET emitted_at = NOW()`, runIDs, readyGenerations); err != nil {
 		return fmt.Errorf("pgque record ready emits: %w", err)
 	}
 	return nil

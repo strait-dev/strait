@@ -152,8 +152,10 @@ process memory, so only the executor in the same process dispatches worker-mode 
 (`internal/api/grpc`).
 
 **Ready event**:
-The PgQue event that makes a queued run claimable. A run that is queued without one waits
-until the ready-run reconciler sends it again.
+The PgQue event that makes a queued run claimable. A run that is queued without one, or
+whose marker is older than 20 seconds with no claim (its event was lost), waits until the
+ready-run reconciler sends it again. The reconciler runs every 10 seconds, so a lost event
+is repaired well inside the shortest default start deadline (job timeout plus 60 seconds).
 _Avoid_: Queue message, job message
 _In code today_: sent by `internal/queue` (`pgque_ready.go`) with a marker row in
 `strait_pgque_ready_events`; the reconciler is `internal/scheduler/ready_run_reconciler.go`.
