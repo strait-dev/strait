@@ -272,8 +272,14 @@ func (h sloRunLogHandler) Enabled(context.Context, slog.Level) bool {
 	return true
 }
 
+// Handle never blocks: the evaluator logs every cycle, and a blocking send
+// would park its loop in the logger once the buffer fills, so it could not see
+// the context cancel the test waits on.
 func (h sloRunLogHandler) Handle(_ context.Context, record slog.Record) error {
-	h.records <- record.Message
+	select {
+	case h.records <- record.Message:
+	default:
+	}
 	return nil
 }
 
