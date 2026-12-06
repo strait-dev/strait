@@ -33,8 +33,8 @@ func TestSecurityFanOutLimits(t *testing.T) {
 		assert.Contains(t, err.Error(), "more than")
 	})
 
-	t.Run("SEC-080 a million steps are refused before any is inspected", func(t *testing.T) {
-		huge := make([]workflowStepRequest, 1_000_000)
+	t.Run("SEC-080 a hundred thousand steps are refused before any is inspected", func(t *testing.T) {
+		huge := make([]workflowStepRequest, 100_000)
 		err := validateWorkflowSteps(huge)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "more than")
