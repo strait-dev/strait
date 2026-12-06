@@ -667,12 +667,16 @@ func TestJobCountersAfterKills(t *testing.T) {
 	}
 	t.Logf("run states per job: %v", byJob)
 	// A leaked active count holds the job at its limit until the hourly
-	// counter reconciler runs, so its queued runs expire. Whether a kill
-	// lands where it leaks is random, so the drift is recorded, not asserted.
+	// counter reconciler runs, so its queued runs expire.
 	if activeDrift != 0 || activeRows != 0 {
 		t.Logf("DUR-062 finding: after %d kills the limited job's active count is off by %d with no run active (%d nonzero counter rows); run states %v",
 			kills, activeDrift, activeRows, byJob["limited"])
 	}
+	t.Run("DUR-062 the active counter returns to zero after crashes", func(t *testing.T) {
+		knownFailure(t, "strait-v2-plan#22")
+		assert.Zero(t, activeDrift, "active counter drift with no run active")
+		assert.Zero(t, activeRows, "nonzero active counter rows with no run active")
+	})
 
 	t.Run("DUR-062 the dead_letter counter equals the run table after crashes", func(t *testing.T) {
 		require.Positive(t, rep.ByStatus[domain.StatusDeadLetter], "no run reached dead_letter")
@@ -785,15 +789,16 @@ func TestJobTriggerResponseLost(t *testing.T) {
 	t.Logf("DUR-079 finding: %d retries with key %s over %d s got statuses %v; run %s exists and is %v",
 		retries, key, retries, statuses, runID, rep.ByStatus)
 
-	// Today the pending key row outlives the killed request and blocks the key
-	// for its 24 h TTL. This test pins that behavior so the fix flips it: when
-	// a retry returns the run, change the assertions to expect runID and mark
-	// DUR-079 covered.
-	t.Run("DUR-079 known finding: retries after the API died before saving the key result get 409, never the run", func(t *testing.T) {
-		assert.Equal(t, map[int]int{409: retries}, statuses, "retry statuses")
-		assert.Empty(t, learned, "a retry returned a run ID")
+	t.Run("DUR-079 the lost response made exactly one run and it finished", func(t *testing.T) {
 		assert.Len(t, runs, 1, "the lost response made one run")
 		assert.Empty(t, rep.Problems(), rep.String())
+	})
+	// Today the pending key row outlives the killed request and blocks the key
+	// for its 24 h TTL, so every retry gets 409.
+	t.Run("DUR-079 a retry after the API died before saving the key result returns the run", func(t *testing.T) {
+		knownFailure(t, "strait-v2-plan#19")
+		assert.Equal(t, runID, learned, "no retry returned the run ID; statuses %v", statuses)
+		assert.Zero(t, statuses[409], "retries got 409: %v", statuses)
 	})
 }
 
@@ -983,11 +988,10 @@ func TestJobWorkerResultThenDrop(t *testing.T) {
 	// Today the server receives the result but hands it off on the stream's
 	// context, which the drop cancels; the disconnect then requeues the task,
 	// and the next dispatch fails with "result channel already registered"
-	// until the first dispatch gives up, burning attempts. This pins that so
-	// the fix flips it: when every result wins, expect lost == 0 and mark
-	// DUR-045 covered.
-	t.Run("DUR-045 known finding: a result sent just before the stream drops can lose to a requeue", func(t *testing.T) {
-		assert.Positive(t, lost, "every result won: flip this test and mark DUR-045 covered")
+	// until the first dispatch gives up, burning attempts.
+	t.Run("DUR-045 a result sent just before the stream drops wins over the requeue", func(t *testing.T) {
+		knownFailure(t, "strait-v2-plan#20")
+		assert.Zero(t, lost, "results lost to a requeue: %+v", outcomes)
 	})
 }
 
@@ -1066,6 +1070,10 @@ func TestJobWorkerStaleReconnect(t *testing.T) {
 		t.Logf("DUR-046 finding: in %d of %d rounds the run did not reach the newer stream within %s after it replaced the older one; StaleTasks in the rounds above shows whether the server sent it to the older stream it closes on the second registration",
 			missed, rounds, dispatchWait)
 	}
+	t.Run("DUR-046 every run reaches the newer stream after it replaces the older one", func(t *testing.T) {
+		knownFailure(t, "strait-v2-plan#21")
+		assert.Zero(t, missed, "rounds where the run never reached the newer stream: %+v", results)
+	})
 
 	t.Run("DUR-046 dropping a stale stream does not requeue work the newer stream owns", func(t *testing.T) {
 		reached := 0
