@@ -93,6 +93,8 @@ func (s *Stack) ReaperLockHeld(ctx context.Context) (bool, error) {
 // lock held throughout is p's, taken just before the signal, so it resumes p
 // and tries again. The other process holds the lock only for the length of a
 // reaper cycle, so a lock free in any sample is not p's.
+// A pause inside the cycle is strait-v2-plan#44: no other process reaps until
+// p resumes.
 func (s *Stack) PauseOutsideReaperCycle(ctx context.Context, p *Process) error {
 	const (
 		attempts = 30

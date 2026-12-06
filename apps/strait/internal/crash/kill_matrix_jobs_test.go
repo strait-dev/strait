@@ -396,9 +396,9 @@ func TestJobGracefulDrain(t *testing.T) {
 // overlap policy, whose calls the gate holds so each run stays active across
 // fire times, and kills a worker just after each fire time.
 func TestJobCronOverlapUnderCrash(t *testing.T) {
-	// cronFireLostBug names the unfiled miss behind a fire time that made no
+	// cronFireLostBug names the miss behind a fire time that made no
 	// run after a worker kill 50 ms past it (DUR-057).
-	const cronFireLostBug = "DUR-057, unfiled"
+	const cronFireLostBug = "strait-v2-plan#43"
 	const fires = 3
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
