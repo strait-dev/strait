@@ -26,7 +26,7 @@ func InitLogBridge(ctx context.Context, serviceName, endpoint, environment strin
 
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse otel log endpoint: %w", err)
+		return nil, nil, otlpEndpointParseError("log", err)
 	}
 	opts := []otlploghttp.Option{
 		otlploghttp.WithEndpoint(u.Host),
