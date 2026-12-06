@@ -506,7 +506,9 @@ func TestErrorScenarios(t *testing.T) {
 
 // TestTestServerEndpoints validates the test HTTP server works correctly.
 func TestTestServerEndpoints(t *testing.T) {
-	srv := loadtest.NewTestServer(19000)
+	// The smoke test checks that each endpoint answers; signature verification has
+	// its own coverage in security_test.go.
+	srv := loadtest.NewTestServer(0, loadtest.WithUnsignedDispatch())
 	require.NoError(t, srv.
 		Start())
 
@@ -532,7 +534,7 @@ func TestTestServerEndpoints(t *testing.T) {
 
 	for _, ep := range endpoints {
 		t.Run(ep.name, func(t *testing.T) {
-			url := fmt.Sprintf("http://localhost:19000%s", ep.path)
+			url := fmt.Sprintf("http://%s%s", srv.Addr(), ep.path)
 			var req *http.Request
 			var err error
 
