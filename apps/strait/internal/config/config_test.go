@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/domain"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1200,4 +1202,34 @@ func TestLoad_DebugStatsvizOffByDefaultAndSetByFlag(t *testing.T) {
 	cfg, err = Load()
 	require.NoError(t, err)
 	assert.True(t, cfg.DebugStatsviz)
+}
+
+// TestDISP072_RunTokenKeyIsRequiredAtStart proves the server refuses to start
+// without a run token signing key, so Dispatch never runs without one.
+func TestDISP072_RunTokenKeyIsRequiredAtStart(t *testing.T) {
+	for name, key := range map[string]string{
+		"DISP-072 a missing key refuses to start":   "",
+		"DISP-072 a too short key refuses to start": "short-key",
+		"DISP-072 a 31 character key is refused":    strings.Repeat("k", 31),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://localhost/test?sslmode=require")
+			t.Setenv("INTERNAL_SECRET", "test-secret-value")
+			t.Setenv("JWT_SIGNING_KEY", key)
+
+			_, err := Load()
+
+			require.Error(t, err)
+			var cfgErr *domain.ConfigError
+			require.ErrorAs(t, err, &cfgErr)
+			require.Equal(t, "JWT_SIGNING_KEY", cfgErr.Field)
+		})
+	}
+
+	t.Run("DISP-072 a 32 character key starts", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("JWT_SIGNING_KEY", strings.Repeat("k", 32))
+		_, err := Load()
+		require.NoError(t, err)
+	})
 }
