@@ -33,6 +33,10 @@ Strait stores the first request for the key and returns the same run for later r
 If you trigger with the same idempotency key but a different payload, Strait returns the original run. The new payload is ignored.
 </Note>
 
+### Retrying after a failed or rejected request
+
+A trigger the API rejects before it creates a run, such as a `429` from the rate limiter, does not hold its key: retry with the same key once the limit clears. If the API process dies after it created the run, the retry with the same key returns that run. A retry that arrives while the first request is still being processed gets `409 Conflict`; wait and retry.
+
 ## Payload-Based Deduplication
 
 For cases where you cannot control the caller (retry loops, webhook retries), configure automatic deduplication on the job itself with `dedup_window_secs`. Strait normalizes the JSON payload (sorting keys, stripping whitespace), hashes it, and checks for a matching run within the configured window.
