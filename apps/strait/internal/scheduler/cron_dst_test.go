@@ -148,7 +148,7 @@ func TestTRIG017_FallBackAmbiguousHour(t *testing.T) {
 			got[i] = f.In(ny).Format("2006-01-02 15:04")
 		}
 		assert.Equal(t, []string{"2026-11-01 01:00", "2026-11-01 01:30", "2026-11-02 01:00", "2026-11-02 01:30"}, got)
-		assert.Equal(t, 4, len(trigUniqueInstants(fires)))
+		assert.Len(t, trigUniqueInstants(fires), 4)
 	})
 
 	t.Run("TRIG-017 the scheduler registers entries that follow the same rule", func(t *testing.T) {
@@ -195,7 +195,7 @@ func TestTRIG018_HourlyAcrossDST(t *testing.T) {
 				assert.Equal(t, time.Hour, fires[i].Sub(fires[i-1]),
 					"gap between fire %d (%s) and fire %d (%s)", i-1, fires[i-1].UTC(), i, fires[i].UTC())
 			}
-			assert.Equal(t, len(fires), len(trigUniqueInstants(fires)))
+			assert.Len(t, trigUniqueInstants(fires), len(fires))
 		})
 	}
 
@@ -314,7 +314,7 @@ func TestTRIG021_MonthEnd(t *testing.T) {
 	t.Run("TRIG-021 day 31 skips months without that day", func(t *testing.T) {
 		t.Parallel()
 		fires := trigNextFires(t, "0 0 31 * *", time.Date(2026, time.January, 31, 0, 0, 0, 0, time.UTC), 7)
-		var months []time.Month
+		months := make([]time.Month, 0, len(fires))
 		for _, f := range fires {
 			assert.Equal(t, 31, f.Day())
 			months = append(months, f.Month())
@@ -414,7 +414,7 @@ func TestTrigDSTSchedule_NeverReturnsAnInstantNotAfterTheReference(t *testing.T)
 				ref := base.Add(time.Duration(step*7) * time.Minute)
 				next := schedule.Next(ref)
 				require.True(t, next.After(ref), "%s: next %s not after %s", expr, next.In(ny), ref.In(ny))
-				require.True(t, next.Sub(ref) <= 25*time.Hour, "%s: next %s too far from %s", expr, next.In(ny), ref.In(ny))
+				require.LessOrEqual(t, next.Sub(ref), 25*time.Hour, "%s: next %s too far from %s", expr, next.In(ny), ref.In(ny))
 			}
 		}
 	}

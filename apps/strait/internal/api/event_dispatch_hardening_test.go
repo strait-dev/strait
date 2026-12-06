@@ -346,7 +346,7 @@ func TestTRIG068_EventsDuringAnOutageAreRetryable(t *testing.T) {
 		w := trigDispatch(t, srv, `{"type":"deploy"}`, nil)
 
 		require.Equal(t, http.StatusOK, w.Code)
-		assert.Equal(t, trigDispatched(t, w), len(rec.jobIDs()), "dispatched counts only written runs")
+		assert.Len(t, rec.jobIDs(), trigDispatched(t, w), "dispatched counts only written runs")
 	})
 
 	t.Run("TRIG-068 an admission limit is a final answer, not a retry", func(t *testing.T) {
@@ -418,7 +418,7 @@ func TestTRIG078_SubscriptionToggleTakesEffectOnTheNextEvent(t *testing.T) {
 		assert.Equal(t, 1, send(5))
 		ids := rec.jobIDs()
 		assert.Equal(t, "job-2", ids[len(ids)-1])
-		assert.Equal(t, before+1, len(ids))
+		assert.Len(t, ids, before+1)
 	})
 }
 
