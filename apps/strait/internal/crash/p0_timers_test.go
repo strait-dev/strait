@@ -20,17 +20,6 @@ import (
 // timerWakeBound is the P0 timer bar (DUR-007): p99 of wake minus due time.
 const timerWakeBound = 2 * time.Second
 
-// productionLeaseEnv restores the shipped lease timings (config defaults and
-// .env.example) over the harness's short ones, so failover is measured as a
-// default deployment sees it.
-var productionLeaseEnv = map[string]string{
-	"HEARTBEAT_INTERVAL":      "10s",
-	"WORKER_DB_SYNC_INTERVAL": "15s",
-	"STALE_THRESHOLD":         "60s",
-	"REAPER_INTERVAL":         "30s",
-	"POLLER_INTERVAL":         "1s",
-}
-
 // stallLease is the claim lease the stall tests set: STALE_THRESHOLD, the age
 // a run's last heartbeat must pass before the reaper takes the run over. It
 // sits between the pauses of DUR-011 (30 s, inside) and DUR-010 (40 s, past),

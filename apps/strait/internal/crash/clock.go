@@ -23,6 +23,7 @@ const ClockFileEnv = "STRAIT_CRASH_CLOCK_FILE"
 var (
 	clockBinaryOnce sync.Once
 	clockBinaryPath string
+	clockBinaryDir  string
 	errClockBinary  error
 )
 
@@ -145,6 +146,7 @@ func buildClockBinary() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("create clock binary dir: %w", err)
 	}
+	clockBinaryDir = dir
 	patchedPath := filepath.Join(dir, "time.go")
 	addedPath := filepath.Join(dir, "zz_strait_crash_clock.go")
 	if err := os.WriteFile(patchedPath, []byte(patched), 0o600); err != nil {

@@ -88,8 +88,8 @@ type retryResult struct {
 	// report is the invariant report once every run was terminal.
 	report Report
 	ids    []string
-	calls map[string][]TimerCall
-	runs  map[string]RunState
+	calls  map[string][]TimerCall
+	runs   map[string]RunState
 	// shifts is, per scheduled retry, how far its due time sits from the
 	// database clock: next_retry_at (stamped by the engine process that
 	// failed the attempt) minus scheduled_at (the database's NOW() in the

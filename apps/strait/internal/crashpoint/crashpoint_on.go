@@ -13,19 +13,16 @@ import (
 	"syscall"
 )
 
-// Enabled reports whether this binary was built with -tags crash.
-const Enabled = true
-
 var (
 	loadOnce sync.Once
-	points   map[string]float64
+	points   map[Point]float64
 )
 
 // Hit kills the current process with SIGKILL when STRAIT_CRASHPOINTS names
 // this point and a random draw falls under its probability. A bad spec ends
 // the process with exit code 2 on the first Hit, so a typo never silently
 // turns the kills off.
-func Hit(name string) {
+func Hit(name Point) {
 	loadOnce.Do(load)
 	p, ok := points[name]
 	if !ok || p <= 0 {
@@ -34,8 +31,13 @@ func Hit(name string) {
 	if p < 1 && rand.Float64() >= p { //nolint:gosec // kill timing needs no cryptographic randomness
 		return
 	}
-	_, _ = os.Stderr.WriteString(HitMarker + name + "\n")
-	_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	_, _ = os.Stderr.WriteString(HitMarker + string(name) + "\n")
+	if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+		// A process that cannot signal itself still has to die here, or the run
+		// would continue past the point it was meant to stop at. 137 is the
+		// status a shell reports for SIGKILL.
+		os.Exit(137)
+	}
 	// SIGKILL cannot be caught; block so no more code on the run path runs
 	// while the kernel tears the process down.
 	select {}
@@ -55,16 +57,16 @@ func load() {
 // A later entry overrides an earlier one, so "*=0.01,worker.after_claim=0.5"
 // raises one point above the rest. Unknown names and probabilities outside
 // [0, 1] are errors.
-func Parse(spec string) (map[string]float64, error) {
-	out := make(map[string]float64)
+func Parse(spec string) (map[Point]float64, error) {
+	out := make(map[Point]float64)
 	known := Names()
 	for entry := range strings.SplitSeq(spec, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
 		}
-		name, rawProb, hasProb := strings.Cut(entry, "=")
-		name = strings.TrimSpace(name)
+		rawName, rawProb, hasProb := strings.Cut(entry, "=")
+		name := Point(strings.TrimSpace(rawName))
 		prob := 1.0
 		if hasProb {
 			v, err := strconv.ParseFloat(strings.TrimSpace(rawProb), 64)
