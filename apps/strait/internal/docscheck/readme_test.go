@@ -26,7 +26,6 @@ var undocumented = []string{
 	"crypto",
 	"dbscan",
 	"debug",
-	"domain",
 	"e2e",
 	"errors",
 	"eventfilter",

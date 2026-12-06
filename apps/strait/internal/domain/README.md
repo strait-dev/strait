@@ -1,0 +1,83 @@
+# domain
+
+The shared package of types that every module speaks: projects, jobs, runs, pipelines, keys and
+audit events, plus the rules that need no input or output: ids, state moves, size limits and
+errors. Almost every package under `internal/` imports it; it imports none of them.
+
+## Interface
+
+Two run models live here. Stored runs and every caller use `RunStatus`, `ValidateTransition`,
+`ErrorClassEnum` and the `ver_` ids of `NewVersionID`. The types below have no caller yet.
+
+| Concern | Names |
+|---|---|
+| Public ids | `IDPrefix`, `EncodeID`, `ParseID`, `DecodeID`, `NewID`, `IDGenerator`, `IDTime`, `RetentionCutoffID` |
+| Run states | `RunStateName`, `TransitionRun`, `CheckRunMove`, `NextRunStates` and the state predicates |
+| Failure reasons | `FailureReason`, `CheckRunFailureReason`, `CheckStepFailureReason`, `NeverRetry` |
+| Step and action states | `StepState`, `TransitionStep`, `ActionState`, `ActionMode`, `TransitionAction`, `CheckActionRunState` |
+| Run kind and risk tier | `RunKind`, `CheckRunDefinition`, `RiskTier` |
+| Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |
+| Secrets | `SealedValue` |
+
+Typed errors implement `TaggedError` (a unique tag, an `ErrorKind`, a JSON form that
+`DecodeError` reads back): `InvalidIDError`, `UnknownValueError`, `InvalidTransitionError`,
+`InvalidFailureReasonError`, `HeldActionRunStateError`, `RunDefinitionError`, `InvalidTagError`,
+`PayloadTooLargeError`, `InvalidAmountError`, `InvalidMetadataError`, `RunNotFoundError` and
+`UndecodableError`. `TransitionError`, `UnknownStatusError`, `EndpointError`, `FieldError` and
+`ConfigError` carry no tag.
+
+A transport maps `ErrorKind` to its own status codes; no error holds an HTTP status.
+
+## Hides
+
+The base32 layout of a public id, the move tables, and how the id generator stays ordered.
+
+## Seams
+
+`NewIDGenerator` takes the clock. There are no interfaces with adapters.
+
+## Edges
+
+Imports only the standard library, `google/uuid` and `matoous/go-nanoid`. It imports no other
+package of this module.
+
+## Data
+
+None. It owns no table. Types with `Scan` and `Value` are written and read by `internal/store`.
+
+## How it works
+
+1. A public id is `<prefix>_<26 base32 characters>`. The database holds the bare UUID.
+2. A state change goes through `TransitionRun`, `TransitionStep` or `TransitionAction`, which
+   check the move and, for runs and steps, the failure reason that goes with it.
+3. A refusal is a typed error that a caller finds with `errors.As`.
+
+## Invariants and gotchas
+
+- An id has one spelling. Upper case is rejected, not folded, so logs and caches agree.
+- Only UUIDv7 and the nil UUID are accepted. The nil UUID is never generated.
+- A wrong prefix has `ErrorKindNotFound`, the same answer as a missing row.
+- Ids increase within one process only. Do not order rows from two processes by id and expect
+  commit order.
+- `RetentionCutoffID` rounds down to the millisecond, so `id < cutoff` never removes a row that
+  is newer than the instant given.
+- `waiting` to `queued` exists so a snoozed run passes the concurrency limiter again.
+- A run is `waiting` while a live action is held. A held draft action does not hold its run,
+  and no draft move leads to `running`.
+- The zero `RiskTier` is unclassified, never `read`.
+- Errors never repeat the input that caused them, which may hold a secret.
+- `SealedValue` cannot be decoded, so the `[sealed]` placeholder is never stored as a secret.
+- `RunState` is the key and value state a run keeps; the lifecycle state is `RunStateName`.
+
+## Testing
+
+Unit and fuzz tests, no fakes. Test names carry `DOM` and `RUNS` scenario ids.
+`testdata/run_state_moves.md` is the written move table that `run_state_test.go` compares with
+the code. `error_tags_test.go` parses the whole module to keep error tags unique.
+
+## Changing it
+
+A new run state or move changes `run_state.go`, `testdata/run_state_moves.md` and the state
+list in `run_state_test.go`. A new public id needs a prefix in `ids.go`. A new tagged error
+goes in `taggedErrors` so `DecodeError` can read it. New words go in the
+[glossary](../../docs/glossary.md).

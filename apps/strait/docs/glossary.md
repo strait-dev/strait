@@ -134,6 +134,60 @@ One entry in the tamper-proof record of what happened.
 _Avoid_: Log entry, history item
 _In code today_: `domain.AuditEvent`, hash-chained per project in `internal/store`.
 
+## States and ids
+
+**Public id**:
+An id as a client sees it: a short prefix naming the kind, an underscore, and a UUIDv7 in
+base32, such as `run_01h455vb4pex5vsknk084sn02q`.
+_Avoid_: Slug, external id
+_In code today_: `domain.EncodeID` and `domain.ParseID`; the REST API does not use them.
+
+**Run state**:
+Where a run is in its life: scheduled, queued, running, waiting, paused, completed, failed,
+timed_out, expired, canceled, or dead_letter.
+_Avoid_: Status values outside this list, such as delayed, dequeued, or crashed
+_In code today_: `domain.RunStateName`; stored job runs still hold `domain.RunStatus`.
+
+**Failure reason**:
+Why a run ended failed or dead_letter, or a step ended failed: job_error, system_error, crash,
+non_retryable, unreachable, or code_changed.
+_Avoid_: Extra states for kinds of failure, error class
+_In code today_: `domain.FailureReason`; stored job runs still hold an error class.
+
+**Run kind**:
+What a run executes: job, workflow, pipeline, agent, or external (an agent that runs outside
+Strait).
+_Avoid_: Run type
+_In code today_: `domain.RunKind`.
+
+**Step state**:
+Where a workflow step is in its life: running, waiting, completed, or failed.
+_Avoid_: Run states for steps
+_In code today_: `domain.StepState`; pipeline steps use `domain.StepRunStatus`.
+
+**Action state**:
+Where one proposed tool call is in its life: proposed, held, approved, rejected, blocked,
+running, done, or failed.
+_Avoid_: Run states for actions
+_In code today_: `domain.ActionState`.
+
+**Draft mode**:
+A way of handling actions in which each one is held and shown as what would have happened, and
+none runs.
+_Avoid_: Dry run, sandbox
+_In code today_: `domain.ActionModeDraft`.
+
+**Risk tier**:
+How risky a tool is: read, write, or critical. A tool nobody has classified is unclassified,
+which is not the same as read.
+_Avoid_: Risk level, sensitivity
+_In code today_: `domain.RiskTier`.
+
+**Sealed value**:
+A secret wrapped so that printing, logging, or encoding it shows `[sealed]`.
+_Avoid_: Masked value, redacted string
+_In code today_: `domain.SealedValue`.
+
 ## Engine
 
 **Mode**:
