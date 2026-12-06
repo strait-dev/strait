@@ -1,0 +1,57 @@
+//go:build integration
+
+package grpc
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+)
+
+// TestIntegration_ResultThenDrop covers a worker that sends its result and
+// closes the stream at once: the stream context is already cancelled when the
+// result handler runs.
+func TestIntegration_ResultThenDrop(t *testing.T) {
+	ctx := context.Background()
+	env := cleanIntegrationEnv(t, ctx)
+	q := store.New(env.DB.Pool)
+	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+
+	svc := fallbackService(q)
+	resultCh, ok := svc.resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	require.True(t, ok)
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.NoError(t, svc.handleTaskResult(cancelled, workerID, projectID, assignedTaskResult(runID, taskID, "success")))
+
+	t.Run("DUR-045 a result received on a dropped stream reaches the waiting dispatcher", func(t *testing.T) {
+		select {
+		case got := <-resultCh:
+			require.NotNil(t, got)
+			assert.Equal(t, "success", got.Status)
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "the result was lost: the dispatcher never received it")
+		}
+		task, err := q.GetWorkerTask(ctx, taskID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.WorkerTaskStatusResultReceived, task.Status)
+	})
+
+	t.Run("DUR-045 disconnect cleanup does not requeue a run whose result was received", func(t *testing.T) {
+		svc.finalizeDisconnect(projectID, workerID)
+
+		run, err := q.GetRun(ctx, runID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.StatusExecuting, run.Status, "the run was requeued after its result arrived")
+		task, err := q.GetWorkerTask(ctx, taskID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.WorkerTaskStatusResultReceived, task.Status)
+	})
+}
