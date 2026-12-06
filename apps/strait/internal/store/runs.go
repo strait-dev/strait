@@ -1185,7 +1185,11 @@ func (q *Queries) tryUpdateRunStateStatus(ctx context.Context, id string, from, 
 	// so without this guard a late or competing terminal move would match that
 	// stale status, report success, and write its fields over the run's final
 	// state.
-	const notTerminal = " AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = job_run_state.run_id)"
+	notTerminal := " AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = job_run_state.run_id)"
+	if to == domain.StatusExpired {
+		// A start deadline expiry never applies to a run a worker already claimed.
+		notTerminal += " AND NOT EXISTS (SELECT 1 FROM job_run_active_claims c WHERE c.run_id = job_run_state.run_id AND c.ready_generation = job_run_state.ready_generation)"
+	}
 	var query string
 	if attempt != nil {
 		query = fmt.Sprintf("UPDATE job_run_state SET %s WHERE run_id = $2 AND status = $3 AND attempt = $%d", strings.Join(stateSet, ", "), stateParam) + notTerminal
@@ -1408,6 +1412,21 @@ func (q *Queries) appendRunTerminalState(ctx context.Context, id string, from, t
 		query = appendRunTerminalStateForAttemptQuery
 	}
 
+	if to == domain.StatusExpired {
+		// A claim holds this row lock while it records its active claim. The
+		// append statement below reads claims from its own snapshot, so the lock
+		// is taken by a statement of its own: once it is granted, the next
+		// statement sees a claim that committed first and refuses the expiry.
+		var locked string
+		err := q.db.QueryRow(ctx, `SELECT run_id FROM job_run_state WHERE run_id = $1 FOR UPDATE`, id).Scan(&locked)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, 0, nil
+			}
+			return false, 0, fmt.Errorf("lock run state before expiry: %w", err)
+		}
+	}
+
 	var eventAttempt int
 	err := q.db.QueryRow(ctx, query, args...).Scan(&eventAttempt)
 	if err != nil {
@@ -1526,6 +1545,8 @@ const appendRunTerminalStateQuery = `
 		      OR ($2 = 'queued' AND s.status = 'delayed' AND ready.reason IN ('delayed_due', 'worker_recovered'))
 		  )
 		  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
+		  -- A start deadline expiry never applies to a run a worker already claimed.
+		  AND NOT ($3 = 'expired' AND c.run_id IS NOT NULL)
 		FOR UPDATE OF s
 	),
 	inserted AS (
@@ -1644,6 +1665,8 @@ const appendRunTerminalStateForAttemptQuery = `
 		      OR ($2 = 'queued' AND s.status = 'delayed' AND ready.reason IN ('delayed_due', 'worker_recovered'))
 		  )
 		  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
+		  -- A start deadline expiry never applies to a run a worker already claimed.
+		  AND NOT ($3 = 'expired' AND c.run_id IS NOT NULL)
 		FOR UPDATE OF s
 	),
 	inserted AS (
