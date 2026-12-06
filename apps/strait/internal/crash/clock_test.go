@@ -39,18 +39,18 @@ const (
 // retry timer.
 type clockProbe struct {
 	okJob   string
-	okEP    *TimerEndpoint
-	retryEP *TimerEndpoint
+	okEP    *Endpoint
+	retryEP *Endpoint
 }
 
 func newClockProbe(ctx context.Context, t *testing.T, s *Stack, name string) clockProbe {
 	t.Helper()
 	p := clockProbe{
-		okEP:    NewTimerEndpoint(t, TimerEndpointConfig{}),
-		retryEP: NewTimerEndpoint(t, TimerEndpointConfig{FailAttempts: 1}),
+		okEP:    s.NewEndpoint(EndpointConfig{}),
+		retryEP: s.NewEndpoint(EndpointConfig{FailAttempts: 1}),
 	}
 	var err error
-	p.okJob, err = s.CreateTimerJob(ctx, TimerJobSpec{Name: name + "-ok", URL: p.okEP.URL(), TimeoutSecs: 600})
+	p.okJob, err = s.CreateJobWith(ctx, JobSpec{Name: name + "-ok", TimeoutSecs: 600}, JobOptions{EndpointURL: p.okEP.URL()})
 	require.NoError(t, err)
 	return p
 }
@@ -88,7 +88,7 @@ type retryResult struct {
 	// report is the invariant report once every run was terminal.
 	report Report
 	ids    []string
-	calls  map[string][]TimerCall
+	calls  map[string][]Call
 	runs   map[string]RunState
 	// shifts is, per scheduled retry, how far its due time sits from the
 	// database clock: next_retry_at (stamped by the engine process that
@@ -218,7 +218,7 @@ func (p clockProbe) retries(ctx context.Context, t *testing.T, s *Stack, prefix 
 	res := retryResult{want: n}
 	for i := range n {
 		key := fmt.Sprintf("%s-%03d", prefix, i)
-		jobID, err := s.CreateTimerJob(ctx, TimerJobSpec{Name: key, URL: p.retryEP.URL() + "/" + key})
+		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: key}, JobOptions{EndpointURL: p.retryEP.URL() + "/" + key})
 		require.NoError(t, err)
 		id, err := s.TriggerRun(ctx, jobID, key)
 		require.NoError(t, err)
@@ -233,7 +233,7 @@ func (p clockProbe) retries(ctx context.Context, t *testing.T, s *Stack, prefix 
 	for _, r := range runs {
 		res.runs[r.ID] = r
 	}
-	res.calls = callsByRun(p.retryEP.Arrivals())
+	res.calls = ByKey(p.retryEP.Calls())
 	for _, id := range res.ids {
 		var failedAt, retriedAt time.Time
 		for _, c := range res.calls[id] {
@@ -279,20 +279,25 @@ func clockStack(ctx context.Context, t *testing.T) (*Stack, map[string]*Clock) {
 	return s, clocks
 }
 
-// setClocks sets each named clock and returns a func that puts every clock
-// back to zero.
+// setClocks sets each named clock, waits until its process confirms it applied
+// the offset, and returns a func that puts every clock back to zero and waits
+// the same way.
 func setClocks(t *testing.T, clocks map[string]*Clock, offsets map[string]time.Duration) func() {
 	t.Helper()
-	for name, d := range offsets {
-		require.NoError(t, clocks[name].Set(d))
+	apply := func(c *Clock, d time.Duration) {
+		t.Helper()
+		require.NoError(t, c.Set(d))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		require.NoError(t, c.WaitApplied(ctx))
 	}
-	// The processes read their offset file every 50 ms.
-	time.Sleep(200 * time.Millisecond)
+	for name, d := range offsets {
+		apply(clocks[name], d)
+	}
 	return func() {
 		for _, c := range clocks {
-			require.NoError(t, c.Set(0))
+			apply(c, 0)
 		}
-		time.Sleep(200 * time.Millisecond)
 	}
 }
 
@@ -310,7 +315,7 @@ func absDuration(d time.Duration) time.Duration {
 // time.Now adds an offset the test sets live; monotonic time stays real, as
 // it does when an operating system steps its clock.
 //
-// Which clock decides what, in today's engine: a delayed run comes due when
+// Which clock decides what, in the engine: a delayed run comes due when
 // the database's NOW() passes its scheduled_at, and a claim's lease expires
 // when the database's NOW() passes its last heartbeat (also stamped with
 // NOW()) by STALE_THRESHOLD. A retry's due time is stamped by the engine
