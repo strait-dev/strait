@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/usage"
 	"strait/internal/workflow"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -170,6 +171,12 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 	}
 	if err := validateWorkflowConfig(wf.Cron, wf.CronTimezone, wf.MaxParallelSteps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	if wf.Cron != "" {
+		if err := s.admitCreate(ctx, wf.ProjectID, usage.LimitCronSchedules); err != nil {
+			return nil, err
+		}
 	}
 
 	var steps []domain.WorkflowStep

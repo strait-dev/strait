@@ -105,6 +105,10 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 			UpdatedBy:             actorFromContext(ctx),
 		}
 
+		if err := s.admitCreateJob(ctx, job); err != nil {
+			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
+			continue
+		}
 		if err := s.store.CreateJob(ctx, job); err != nil {
 			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
 			continue

@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/usage"
 )
 
 type CreateEnvironmentRequest struct {
@@ -80,6 +81,9 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvir
 		Variables: req.Variables,
 	}
 
+	if err := s.admitCreate(ctx, req.ProjectID, usage.LimitEnvironments); err != nil {
+		return nil, err
+	}
 	if err := s.store.CreateEnvironment(ctx, env); err != nil {
 		return nil, huma.Error500InternalServerError("failed to create environment")
 	}

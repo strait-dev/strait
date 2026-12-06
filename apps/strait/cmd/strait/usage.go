@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/api"
 	"strait/internal/config"
+	"strait/internal/queue"
 	"strait/internal/usage"
 )
 
@@ -101,6 +102,20 @@ func usagePriorityLimit(rt *usageRuntime) api.DispatchPriorityLimit {
 }
 
 func usageReader(rt *usageRuntime) api.UsageReader {
+	if rt == nil {
+		return nil
+	}
+	return rt.svc
+}
+
+func usageRunAdmission(rt *usageRuntime) queue.RunAdmission {
+	if rt == nil {
+		return nil
+	}
+	return queue.UsageRunAdmission(rt.svc)
+}
+
+func usageResourceLimit(rt *usageRuntime) api.ResourceLimit {
 	if rt == nil {
 		return nil
 	}
