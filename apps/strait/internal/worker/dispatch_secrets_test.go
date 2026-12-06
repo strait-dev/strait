@@ -101,7 +101,7 @@ func TestDISP138_RotatedSecretIsPickedUpWithinTheCacheTTL(t *testing.T) {
 			}()
 		}
 		wg.Wait()
-		assert.EqualValues(t, before+1, loads.Load())
+		assert.Equal(t, before+1, loads.Load())
 	})
 }
 
@@ -278,7 +278,7 @@ func TestDISP141_SecretsStayOutOfEverySink(t *testing.T) {
 	sinks := map[string]string{"logs": logs.String()}
 	var stored strings.Builder
 	for _, call := range store.statusUpdates() {
-		stored.WriteString(fmt.Sprint(call.fields))
+		fmt.Fprint(&stored, call.fields)
 	}
 	sinks["stored attempt fields"] = stored.String()
 
@@ -364,10 +364,10 @@ func TestDISP158_DispatchMetricsAndBoundedLabels(t *testing.T) {
 			for _, dp := range dps {
 				for _, kv := range dp.Attributes.ToSlice() {
 					assert.True(t, allowed[string(kv.Key)], "%s has unexpected label %s", name, kv.Key)
-					assert.NotContains(t, kv.Value.Emit(), "://", "%s label %s holds a URL", name, kv.Key)
-					assert.NotContains(t, kv.Value.Emit(), "/", "%s label %s holds a path", name, kv.Key)
-					assert.NotContains(t, kv.Value.Emit(), "zzz", "%s label %s holds a token", name, kv.Key)
-					assert.Less(t, len(kv.Value.Emit()), 24, "%s label %s is not a bounded value", name, kv.Key)
+					assert.NotContains(t, kv.Value.String(), "://", "%s label %s holds a URL", name, kv.Key)
+					assert.NotContains(t, kv.Value.String(), "/", "%s label %s holds a path", name, kv.Key)
+					assert.NotContains(t, kv.Value.String(), "zzz", "%s label %s holds a token", name, kv.Key)
+					assert.Less(t, len(kv.Value.String()), 24, "%s label %s is not a bounded value", name, kv.Key)
 				}
 			}
 		}

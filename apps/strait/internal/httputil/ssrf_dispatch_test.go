@@ -287,7 +287,8 @@ func TestDISP047_PropertyBlockedRangesInEveryEmbeddedForm(t *testing.T) {
 
 	t.Run("DISP-047 every address in a blocked range is blocked", func(t *testing.T) {
 		for _, network := range privateRanges {
-			samples := []net.IP{network.IP, lastIn(network)}
+			samples := make([]net.IP, 0, 202)
+			samples = append(samples, network.IP, lastIn(network))
 			for range 200 {
 				samples = append(samples, randomIn(network))
 			}
@@ -302,7 +303,8 @@ func TestDISP047_PropertyBlockedRangesInEveryEmbeddedForm(t *testing.T) {
 			if network.IP.To4() == nil {
 				continue
 			}
-			samples := []net.IP{network.IP.To4(), lastIn(network).To4()}
+			samples := make([]net.IP, 0, 102)
+			samples = append(samples, network.IP.To4(), lastIn(network).To4())
 			for range 100 {
 				samples = append(samples, randomIn(network).To4())
 			}
@@ -466,7 +468,7 @@ func TestDISP052_TLSNameStaysTheHostname(t *testing.T) {
 		_, err := newClient().Get("https://not-in-the-certificate.example.org/")
 		require.Error(t, err)
 		var hostErr x509.HostnameError
-		assert.True(t, errors.As(err, &hostErr), "want a hostname mismatch, got %v", err)
+		assert.ErrorAs(t, err, &hostErr, "want a hostname mismatch")
 	})
 
 	t.Run("DISP-052 a certificate for the IP only is not accepted for a name", func(t *testing.T) {

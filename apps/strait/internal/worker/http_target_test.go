@@ -627,7 +627,7 @@ func TestDISP084_085_AttemptTimeoutBoundary(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Nil(t, result, "a late 200 is not delivered")
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, domain.ErrorClassTimeout, classifyError(err))
 		require.Eventually(t, closed.Load, 2*time.Second, 10*time.Millisecond, "the server must see the connection closed")
 	})
@@ -687,7 +687,7 @@ func TestDISP086_TimeoutPhases(t *testing.T) {
 		t.Cleanup(srv.Close)
 		err := run(t, srv.Client(), srv.URL)
 		require.Error(t, err)
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, domain.ErrorClassTimeout, classifyError(err))
 	})
 }
@@ -788,9 +788,15 @@ func TestDISP091_092_093_ResponseBodyLimits(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			hj, ok := w.(http.Hijacker)
-			require.True(t, ok)
+			if !ok {
+				t.Error("response writer cannot hijack")
+				return
+			}
 			conn, buf, err := hj.Hijack()
-			require.NoError(t, err)
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
 			defer conn.Close()
 			_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n")
 			_, _ = buf.Write(bytes.Repeat([]byte("b"), 4*readLimit))
@@ -901,7 +907,10 @@ func TestDISP102_103_104_NetworkFailures(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			hj := w.(http.Hijacker)
 			conn, buf, err := hj.Hijack()
-			require.NoError(t, err)
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
 			_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npartial")
 			_ = buf.Flush()
 			if tcp, ok := conn.(*net.TCPConn); ok {
@@ -921,7 +930,10 @@ func TestDISP102_103_104_NetworkFailures(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			hj := w.(http.Hijacker)
 			conn, buf, err := hj.Hijack()
-			require.NoError(t, err)
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
 			_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npartial")
 			_ = buf.Flush()
 			_ = conn.Close() // FIN with 993 bytes missing
@@ -930,7 +942,7 @@ func TestDISP102_103_104_NetworkFailures(t *testing.T) {
 		e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
 		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
 		require.Error(t, err)
-		assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		retried(t, err)
 	})
 
@@ -938,7 +950,10 @@ func TestDISP102_103_104_NetworkFailures(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			conn, _, err := w.(http.Hijacker).Hijack()
-			require.NoError(t, err)
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
 			_ = conn.Close()
 		}))
 		t.Cleanup(srv.Close)
