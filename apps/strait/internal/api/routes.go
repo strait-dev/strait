@@ -44,6 +44,8 @@ func (s *Server) routes() chi.Router {
 		MaxAge:           300,
 	}))
 	r.Use(s.securityHeaders)
+	r.NotFound(notFoundHandler)
+	r.MethodNotAllowed(methodNotAllowedHandler(r))
 
 	r.Use(chimw.RequestID)
 	r.Use(otelchi.Middleware("strait", otelchi.WithChiRoutes(r)))
@@ -238,7 +240,7 @@ func (s *Server) routes() chi.Router {
 		r.Use(requireJSONContentType)
 		r.Use(s.projectRateLimit)
 		r.Use(s.rlsTxMiddleware)
-		r.Use(chimw.Timeout(requestTimeout))
+		r.Use(requestTimeoutMiddleware(requestTimeout))
 		r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/runs", TypedHandler(s, http.StatusOK, s.handleListOrgRuns))
 		r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/jobs", TypedHandler(s, http.StatusOK, s.handleListOrgJobs))
 	})
@@ -250,7 +252,7 @@ func (s *Server) routes() chi.Router {
 		r.Use(s.projectRateLimit)
 		r.Use(s.usageHeaders)
 		r.Use(s.rlsTxMiddleware)
-		r.Use(chimw.Timeout(requestTimeout))
+		r.Use(requestTimeoutMiddleware(requestTimeout))
 		r.Route("/secrets", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeSecretsWrite), s.idempotencyMiddleware, rateLimit(20, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateSecret))
 			r.With(s.requirePermission(domain.ScopeSecretsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListSecrets))

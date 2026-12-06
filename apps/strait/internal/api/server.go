@@ -542,7 +542,7 @@ type ErrorResponse struct {
 // APIError describes a single error with a machine-readable code, a
 // human-readable message, and optional supplemental detail strings.
 type APIError struct {
-	Code string `json:"code" enum:"bad_request,authentication_required,forbidden,not_found,conflict,validation_failed,rate_limited,limit_exceeded,enqueue_throttled,internal_error,service_unavailable,service_degraded" doc:"Canonical Strait error code"`
+	Code string `json:"code" enum:"bad_request,authentication_required,forbidden,not_found,conflict,validation_failed,rate_limited,limit_exceeded,enqueue_throttled,internal_error,service_unavailable,service_degraded,method_not_allowed,gateway_timeout" doc:"Canonical Strait error code"`
 
 	Message string   `json:"message" doc:"Human-readable error message"`
 	Details []string `json:"details,omitempty" doc:"Optional supplemental error details (e.g. per-field validation messages)"`
@@ -569,6 +569,8 @@ const (
 	ErrorCodeInternalError          = "internal_error"
 	ErrorCodeServiceUnavailable     = "service_unavailable"
 	ErrorCodeServiceDegraded        = "service_degraded"
+	ErrorCodeMethodNotAllowed       = "method_not_allowed"
+	ErrorCodeGatewayTimeout         = "gateway_timeout"
 )
 
 // AnalyticsStore is the subset of analytics query methods that can be backed
@@ -1324,6 +1326,10 @@ func defaultErrorCode(status int) string {
 		return ErrorCodeRateLimited
 	case http.StatusServiceUnavailable:
 		return ErrorCodeServiceUnavailable
+	case http.StatusMethodNotAllowed:
+		return ErrorCodeMethodNotAllowed
+	case http.StatusGatewayTimeout:
+		return ErrorCodeGatewayTimeout
 	default:
 		return ErrorCodeInternalError
 	}
