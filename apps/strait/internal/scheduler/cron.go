@@ -15,6 +15,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
+	"strait/internal/usage"
 
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
@@ -418,7 +419,8 @@ func isCronAdmissionLimitError(err error) bool {
 	return errors.Is(err, errCronProjectQueuedQuotaExceeded) ||
 		errors.Is(err, errCronProjectExecutingQuotaExceeded) ||
 		errors.Is(err, errCronProjectDailyCostQuotaExceeded) ||
-		errors.Is(err, errCronJobRateLimitExceeded)
+		errors.Is(err, errCronJobRateLimitExceeded) ||
+		errors.Is(err, usage.ErrOverLimit)
 }
 
 func (cs *CronScheduler) triggerWorkflow(ctx context.Context, workflow domain.Workflow) {
