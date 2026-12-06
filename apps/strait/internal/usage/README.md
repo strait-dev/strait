@@ -121,12 +121,11 @@ types leak a store.
 ## Data
 
 Owns `usage_daily` (`project_id`, `day`, `meter`, `amount`; PK `project_id, day, meter`;
-migration 000346). Writes are upserts in the caller's transaction. It reads no other table:
+migration `000008_usage`). Writes are upserts in the caller's transaction. It reads no other table:
 callers pass a `count` function for counted resources.
 
 Run cost lives in `usage_daily` too (`compute_cost`, `token_cost`, in microusd). The cost reads
 join it to `projects` for the organization, and take the per-day run count from `job_runs`.
-`usage_records` is gone (migration 000348 moves its rows into `usage_daily` and drops it).
 `billing_cost_events` stays: it is the durable dedup for the cost recorder and `store/runs.go`
 and `store/cost_analytics.go` still read it. The budget columns of `project_quotas` are separate
 from the meters.

@@ -163,7 +163,7 @@ All configuration is via environment variables. `internal/config/config.go` is t
 
 ## Database and migrations
 
-Migrations live in `migrations/` as numbered `.up.sql` / `.down.sql` pairs, embedded in the binary via `//go:embed`. Migrations run automatically on startup.
+Migrations live in `migrations/` as numbered `.up.sql` / `.down.sql` pairs, embedded in the binary via `//go:embed`. Migrations run automatically on startup. Files `000001` to `000010` are the baseline, one per schema area; `migrations/v1/` holds the frozen v1 history, which is not embedded. See [docs/contributing/migrations.md](docs/contributing/migrations.md).
 
 **Rules:**
 

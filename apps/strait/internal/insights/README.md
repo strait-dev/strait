@@ -45,8 +45,7 @@ anomaly monitor, the API's analytics routes, and `cmd/strait` wiring import it.
 ## Data
 
 Owns `anomaly_settings` (`org_id` primary key, `warning_threshold`, `critical_threshold`,
-timestamps; migration 000347, which copied the old per-org thresholds out of the dropped
-subscriptions table). It reads `usage_daily` and `projects` through the usage cost store.
+timestamps; migration `000008_usage`). It reads `usage_daily` and `projects` through the usage cost store.
 
 ## How it works
 

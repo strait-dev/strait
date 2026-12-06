@@ -20,11 +20,10 @@ import (
 	"strings"
 )
 
-// BaselineCutoff is the migration number up to which historical violations are tolerated.
-// Migrations numbered above it must lint clean, and the migration drill rolls exactly those
-// back and forward again on a real database. Raise it only by annotating legacy migrations
-// with `-- safety-ok`.
-const BaselineCutoff = 326
+// BaselineCutoff is the number of the last baseline migration. The baseline files create every
+// table from zero on an empty database, where no statement can block a running process, so the
+// rules do not apply to them. Every migration numbered above it must lint clean.
+const BaselineCutoff = 10
 
 // Rule identifies a single lint rule.
 type Rule string

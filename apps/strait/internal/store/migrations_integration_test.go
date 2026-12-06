@@ -20,6 +20,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 // blankDatabase creates an empty database on the shared test server and returns
@@ -115,7 +118,7 @@ func embeddedUpTo(t *testing.T, max uint) fstest.MapFS {
 	return src
 }
 
-const pgqueVendorVersion = 306
+const pgqueVendorVersion = 1
 
 func TestDBFullDeploy(t *testing.T) {
 	ctx := context.Background()
@@ -139,7 +142,7 @@ func TestDBFullDeploy(t *testing.T) {
 			}
 			assert.False(t, touches, "%s must not create, alter, or drop PgQue objects", f.Name)
 		}
-		require.Equal(t, "000306_pgque_vendor", vendorStem)
+		require.Equal(t, "000001_extensions_pgque", vendorStem)
 
 		require.NoError(t, store.RunMigrations(ctx, migrationOptions(connStr, store.MigrationModeAuto, embeddedUpTo(t, pgqueVendorVersion))))
 		afterInstall := columnSignature(t, pool, "pgque")
@@ -478,5 +481,74 @@ func TestDB071And072SchemaVersusBinary(t *testing.T) {
 		pool, _ := blankDatabase(t)
 
 		require.NoError(t, store.New(pool).CheckMigrationState(ctx, three), "no migrations table: the schema is managed elsewhere")
+	})
+}
+
+func TestDB073ServerOlderThan18IsRefused(t *testing.T) {
+	t.Run("DB-073 a PostgreSQL 17 server fails naming uuidv7() before any table is created", func(t *testing.T) {
+		ctx := context.Background()
+		container, err := tcpostgres.Run(ctx, "postgres:17-alpine",
+			tcpostgres.WithDatabase("testdb"),
+			tcpostgres.WithUsername("test"),
+			tcpostgres.WithPassword("test"),
+			testcontainers.WithWaitStrategy(
+				wait.ForLog("database system is ready to accept connections").
+					WithOccurrence(2).
+					WithStartupTimeout(180*time.Second),
+			),
+		)
+		testcontainers.CleanupContainer(t, container)
+		require.NoError(t, err)
+		connStr, err := container.ConnectionString(ctx, "sslmode=disable")
+		require.NoError(t, err)
+		pool, err := pgxpool.New(ctx, connStr)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+
+		for _, mode := range []string{store.MigrationModeAuto, store.MigrationModeValidate} {
+			err := store.RunMigrations(ctx, migrationOptions(connStr, mode, nil))
+
+			require.ErrorIs(t, err, store.ErrMigrationServerTooOld, mode)
+			assert.Contains(t, err.Error(), "uuidv7()", mode)
+		}
+
+		var created int
+		require.NoError(t, pool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname IN ('public', 'pgque')`).Scan(&created))
+		assert.Zero(t, created, "not even the migration version table was created")
+	})
+}
+
+func TestDB088V1DatabaseIsRefused(t *testing.T) {
+	ctx := context.Background()
+	// A v1 database records a version far above the v2 history, which would
+	// otherwise read as a schema that is merely ahead of the binary.
+	v1Database := func(t *testing.T) (*pgxpool.Pool, string) {
+		t.Helper()
+		pool, connStr := blankDatabase(t)
+		_, err := pool.Exec(ctx, `
+			CREATE TABLE strait_schema_migrations (version bigint NOT NULL PRIMARY KEY, dirty boolean NOT NULL);
+			INSERT INTO strait_schema_migrations VALUES (349, false);`)
+		require.NoError(t, err)
+		return pool, connStr
+	}
+
+	for _, mode := range []string{store.MigrationModeAuto, store.MigrationModeValidate} {
+		t.Run("DB-088 "+mode+" mode refuses a v1 database and applies nothing", func(t *testing.T) {
+			pool, connStr := v1Database(t)
+
+			err := store.RunMigrations(ctx, migrationOptions(connStr, mode, nil))
+
+			require.ErrorIs(t, err, store.ErrMigrationV1Database)
+			assert.False(t, tableExists(t, pool, store.MigrationsTable))
+			assert.False(t, tableExists(t, pool, "jobs"))
+		})
+	}
+
+	t.Run("DB-088 the startup check refuses a v1 database in manual mode too", func(t *testing.T) {
+		pool, _ := v1Database(t)
+
+		require.ErrorIs(t, store.New(pool).CheckMigrationState(ctx, nil), store.ErrMigrationV1Database)
 	})
 }

@@ -23,7 +23,7 @@ import (
 )
 
 // MigrationsTable is the table the runner records the applied version in.
-const MigrationsTable = "strait_schema_migrations"
+const MigrationsTable = "strait_migrations"
 
 // Migration modes. MigrationModeAuto applies pending migrations, MigrationModeValidate
 // refuses to continue when any is pending, and MigrationModeManual leaves the schema alone.
@@ -124,6 +124,9 @@ func RunMigrations(ctx context.Context, opts MigrationOptions) error {
 	if err != nil {
 		return err
 	}
+	if err := CheckMigrationDatabaseURL(opts.DatabaseURL); err != nil {
+		return err
+	}
 
 	db, err := sql.Open("pgx", opts.DatabaseURL)
 	if err != nil {
@@ -136,6 +139,10 @@ func RunMigrations(ctx context.Context, opts MigrationOptions) error {
 		return fmt.Errorf("open migration connection: %w", err)
 	}
 	defer conn.Close()
+
+	if err := CheckMigrationTarget(ctx, conn); err != nil {
+		return err
+	}
 
 	// Set lock_timeout on the same connection golang-migrate's PostgreSQL driver
 	// uses. A pool-level SET can land on a different connection and leave
@@ -260,8 +267,9 @@ func migrationPendingError(files []MigrationFile, version uint) error {
 // the source's latest file. A database behind the source fails with
 // ErrMigrationsPending naming the first missing migration. A database ahead of
 // the source passes, so instances from the previous release keep serving after
-// an additive migration. When the migrations table does not exist, the schema is
-// managed outside this runner and the check passes. A nil src uses the embedded
+// an additive migration. A database that holds the Strait v1 version table fails
+// with ErrMigrationV1Database. When neither table exists, the schema is managed
+// outside this runner and the check passes. A nil src uses the embedded
 // migrations.
 func (q *Queries) CheckMigrationState(ctx context.Context, src fs.FS) error {
 	files, err := MigrationFiles(src)
@@ -277,6 +285,9 @@ func (q *Queries) CheckMigrationState(ctx context.Context, src fs.FS) error {
 		var pgErr *pgconn.PgError
 		switch {
 		case errors.As(err, &pgErr) && pgErr.Code == "42P01":
+			if v1Err := q.checkNotV1Database(ctx); v1Err != nil {
+				return v1Err
+			}
 			slog.Warn("migration table not found; skipping the schema version check", "table", MigrationsTable)
 			return nil
 		case errors.Is(err, pgx.ErrNoRows):
@@ -289,4 +300,15 @@ func (q *Queries) CheckMigrationState(ctx context.Context, src fs.FS) error {
 		return fmt.Errorf("%w at version %d; resolve manually", ErrMigrationDirty, version)
 	}
 	return migrationPendingError(files, uint(max(version, 0))) //nolint:gosec // version is clamped to non-negative above
+}
+
+func (q *Queries) checkNotV1Database(ctx context.Context) error {
+	var hasV1Table bool
+	if err := q.db.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, v1MigrationsTable).Scan(&hasV1Table); err != nil {
+		return fmt.Errorf("check for a v1 database: %w", err)
+	}
+	if hasV1Table {
+		return fmt.Errorf("%w (found table %s)", ErrMigrationV1Database, v1MigrationsTable)
+	}
+	return nil
 }

@@ -130,3 +130,22 @@ func TestFinalSchemaRetiredNames(t *testing.T) {
 		assert.True(t, found, "a planted retired name must be matched by the pattern")
 	})
 }
+
+func retiredUsageColumnNames() []string {
+	return []string{
+		"cost_stats_hourly.deprecated_token_count",
+		"jobs.deprecated_agent_token_cap",
+		"jobs.deprecated_agent_tool_call_cap",
+		"jobs.deprecated_agent_iteration_cap",
+		"jobs.deprecated_agent_allowed_tool_names",
+		"jobs.deprecated_agent_blocked_tool_names",
+		"job_versions.deprecated_agent_token_cap",
+		"job_versions.deprecated_agent_tool_call_cap",
+		"job_versions.deprecated_agent_iteration_cap",
+		"job_versions.deprecated_agent_allowed_tool_names",
+		"job_versions.deprecated_agent_blocked_tool_names",
+		"project_quotas.deprecated_agent_token_cap",
+		"project_quotas.deprecated_agent_tool_call_cap",
+		"project_quotas.deprecated_agent_iteration_cap",
+	}
+}

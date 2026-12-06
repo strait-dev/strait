@@ -55,7 +55,7 @@ export STRAIT_ENV="production"
 | `LOG_FORMAT` | `json` | Log output format. Use `json` in production and `text` for local development. |
 | `REQUEST_TIMEOUT` | `30s` | Max time for incoming HTTP requests. |
 | `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. |
-| `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. |
+| `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. `auto` and `validate` refuse a `DATABASE_URL` on a connection pooler port (`6432` or `6543`), because migrations need a direct connection; behind a pooler, use `manual` and run `strait migrate up` against the direct port. Every mode refuses a database created by Strait v1. Migrations need PostgreSQL 18 or newer. |
 | `MIGRATION_LOCK_TIMEOUT` | `30s` | How long startup waits for the migration advisory lock. |
 
 ## Scheduler

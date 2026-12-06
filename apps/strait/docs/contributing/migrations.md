@@ -4,6 +4,29 @@ Schema changes are embedded SQL files in `apps/strait/migrations`, applied in or
 (or by hand with the commands below). `internal/migrationlint` flags statements that are
 dangerous on a live database.
 
+## The history
+
+Files `000001` to `000010` are the baseline: they build the whole schema on an empty database,
+one file per area.
+
+| File | Holds |
+|---|---|
+| `000001_extensions_pgque` | `pgcrypto` and the vendored PgQue SQL |
+| `000002_projects_access` | projects, environments, API keys, roles, project settings |
+| `000003_jobs` | jobs, versions, groups, secrets, canaries |
+| `000004_runs` | runs, queue tables, the enqueue outbox, workers |
+| `000005_pipelines` | workflows and their runs and steps |
+| `000006_events_sinks` | event sources and triggers, webhooks, notifications, log drains |
+| `000007_audit` | the audit chain |
+| `000008_usage` | usage meters and cost tables |
+| `000009_insights_bundles_misc` | SLOs, health scores, statistics |
+| `000010_rls` | row level security policies |
+
+New migrations are numbered after the baseline. `migrations/v1/` holds the history of Strait
+v1. It is frozen: it is not embedded in the binary, nothing applies it to a deployment, and its
+files are never edited. There is no in-place upgrade from a v1 database; the runner refuses one,
+so point the binary at a new, empty database.
+
 ## Rules
 
 - Ship every migration as a pair: `NNNNNN_name.up.sql` and `NNNNNN_name.down.sql`.
@@ -12,12 +35,13 @@ dangerous on a live database.
 - Leave applied migrations as they are. A fix to an old migration is a new migration.
 - Put a `CREATE INDEX CONCURRENTLY` alone in its own file. Postgres refuses it inside the
   transaction a multi-statement file runs in.
-- Only `000306_pgque_vendor` creates or changes the `pgque` schema. Other migrations leave the
-  PgQue tables as that file installed them.
+- Only `000001_extensions_pgque` creates or changes the `pgque` schema. Other migrations leave
+  the PgQue tables as that file installed them.
 
 ## How the runner behaves
 
-`store.RunMigrations` applies the files and `MIGRATION_MODE` picks what it does:
+`store.RunMigrations` applies the files and records the version in the `strait_migrations`
+table. `MIGRATION_MODE` picks what it does:
 
 | Mode | Database behind the binary | Database ahead of the binary |
 |---|---|---|
@@ -28,6 +52,16 @@ dangerous on a live database.
 A database ahead of the binary is the normal state while old instances run after an additive
 migration, so it never blocks startup.
 
+Before it applies or validates anything, the runner (and `strait migrate`) refuses:
+
+- A `DATABASE_URL` on a connection pooler port (`6432` or `6543`). Migrations hold a session
+  advisory lock, which a transaction pooler does not keep. Connect to the server's direct port,
+  or set `MIGRATION_MODE=manual` on the pooled service and run `strait migrate up` against the
+  direct port.
+- A server older than PostgreSQL 18, which has no `uuidv7()`.
+- A database that holds the Strait v1 version table. The startup check refuses it in `manual`
+  mode too.
+
 A file runs as one transaction. When it fails, Postgres rolls back the whole file, the runner
 resets the recorded version to the last good migration, and a corrected file applies on the next
 run. A file with a statement that cannot run in a transaction (`CONCURRENTLY`, `VACUUM`,
@@ -36,9 +70,9 @@ until an operator resolves it.
 
 ## The drill
 
-`TestMigrationDrill_UpDownUp` applies every migration, rolls back every migration after the
-PgQue install, and applies them again. The schema after the second `up` must equal the schema
-before the rollback. Down files before the PgQue install are frozen history and are not run.
+`TestMigrationDrill_UpDownUp` applies every migration, rolls every migration back, and applies
+them again. The rollback must leave an empty database, and the schema after the second `up`
+must equal the schema before the rollback.
 
 ## Steps
 
@@ -69,10 +103,12 @@ before the rollback. Down files before the PgQue install are frozen history and 
    cd apps/strait && go run ./cmd/migrationlint -dir migrations
    ```
 
-The linter reports migrations numbered above `migrationlint.BaselineCutoff`. The migration
-drill (`go test -tags integration -run 'TestMigrationDrill|TestMigrationRoundtrip_EveryMigration' ./internal/migrationlint`)
-rolls each of those migrations back and forward on a real Postgres and requires the schema to
-match: a `down` file that leaves a column default, index or constraint behind fails it.
+The linter reports migrations numbered above `migrationlint.BaselineCutoff`, the last baseline
+file. The baseline creates every table from zero, so rules about live tables do not apply to it.
+`TestMigrationRoundtrip_EveryMigration` rolls each migration back and forward on a real Postgres
+and requires the schema to match, so a `down` file that leaves a column default, index or
+constraint behind fails it. `TestSchemaEquivalence` requires the baseline to build the same
+database as the `v1` history.
 
 Done when `migrate status` lists the new migration as applied, both files are in the commit,
 and the integration tests pass.

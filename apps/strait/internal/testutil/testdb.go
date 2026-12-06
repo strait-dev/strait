@@ -37,6 +37,18 @@ type TestDB struct {
 	cleanup   func(context.Context) error
 }
 
+// defaultPostgresImage is the PostgreSQL release Strait targets.
+const defaultPostgresImage = "postgres:19-alpine"
+
+// PostgresImage is the container image test databases run on. Set
+// STRAIT_TEST_POSTGRES_IMAGE to run the suites on another supported release.
+func PostgresImage() string {
+	if image := os.Getenv("STRAIT_TEST_POSTGRES_IMAGE"); image != "" {
+		return image
+	}
+	return defaultPostgresImage
+}
+
 // SetupTestDB returns an isolated migrated database. By default it reuses a
 // process-local/testcontainers Postgres container and clones a migrated
 // template database, so callers keep isolation without paying container and
@@ -104,7 +116,7 @@ func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*
 func SetupFreshTestDB(ctx context.Context, migrationsPath string) (*TestDB, error) {
 	defer testTiming("SetupFreshTestDB")()
 
-	pgContainer, err := postgres.Run(ctx, "postgres:18-alpine",
+	pgContainer, err := postgres.Run(ctx, PostgresImage(),
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
@@ -188,7 +200,7 @@ func getSharedPostgres(ctx context.Context) (*sharedPostgres, error) {
 		return nil, err
 	}
 
-	container, err := postgres.Run(ctx, "postgres:18-alpine",
+	container, err := postgres.Run(ctx, PostgresImage(),
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
@@ -367,6 +379,10 @@ func migrationHash(migrationsPath string) (string, error) {
 		if err != nil {
 			return err
 		}
+		// Only the folder itself is applied; subfolders hold frozen history.
+		if d.IsDir() && path != migrationsPath {
+			return fs.SkipDir
+		}
 		if d.IsDir() || !strings.HasSuffix(path, ".sql") {
 			return nil
 		}
@@ -421,7 +437,9 @@ func sharedContainerName(kind string) string {
 func sharedContainerConfigVersion(kind string) string {
 	switch kind {
 	case "postgres":
-		return "postgres18-template-v2"
+		// The image is part of the name, so a reused container never serves
+		// another release.
+		return PostgresImage() + "-template-v2"
 	case "redis":
 		return "redis8-db4096-v2"
 	default:
