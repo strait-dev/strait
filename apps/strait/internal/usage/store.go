@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -60,7 +61,7 @@ func (PGStore) Lock(ctx context.Context, tx DBTX, key string) error {
 func (PGStore) Used(ctx context.Context, tx DBTX, projectID string, meter Meter, from, to time.Time) (int64, error) {
 	var used int64
 	err := tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(amount), 0)::bigint
+		SELECT LEAST(COALESCE(SUM(amount), 0), 9223372036854775807)::bigint
 		FROM usage_daily
 		WHERE project_id = $1 AND meter = $2 AND day >= $3 AND day < $4`,
 		projectID, string(meter), from.UTC(), to.UTC(),
@@ -71,13 +72,17 @@ func (PGStore) Used(ctx context.Context, tx DBTX, projectID string, meter Meter,
 	return used, nil
 }
 
-// Add upserts one usage_daily row, adding amount to the day's total.
+// Add upserts one usage_daily row, adding amount to the day's total. The total
+// saturates at the largest int64 instead of failing the write or wrapping.
 func (PGStore) Add(ctx context.Context, tx DBTX, projectID string, meter Meter, day time.Time, amount int64) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO usage_daily (project_id, day, meter, amount)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (project_id, day, meter)
-		DO UPDATE SET amount = usage_daily.amount + EXCLUDED.amount, updated_at = NOW()`,
+		DO UPDATE SET amount = CASE
+			WHEN usage_daily.amount > 9223372036854775807 - EXCLUDED.amount THEN 9223372036854775807
+			ELSE usage_daily.amount + EXCLUDED.amount
+		END, updated_at = NOW()`,
 		projectID, Day(day), string(meter), amount,
 	)
 	if err != nil {
@@ -173,7 +178,7 @@ func (m *MemoryStore) Used(_ context.Context, _ DBTX, projectID string, meter Me
 	var sum int64
 	for k, v := range m.rows {
 		if k.project == projectID && k.meter == meter && !k.day.Before(from.UTC()) && k.day.Before(to.UTC()) {
-			sum += v
+			sum = saturatingAdd(sum, v)
 		}
 	}
 	return sum, nil
@@ -189,7 +194,8 @@ func (m *MemoryStore) Add(_ context.Context, _ DBTX, projectID string, meter Met
 	if m.failAdd != nil {
 		return m.failAdd
 	}
-	m.rows[memoryKey{project: projectID, day: Day(day), meter: meter}] += amount
+	key := memoryKey{project: projectID, day: Day(day), meter: meter}
+	m.rows[key] = saturatingAdd(m.rows[key], amount)
 	return nil
 }
 
@@ -217,4 +223,13 @@ func sortDaily(rows []DailyAmount) {
 		}
 		return strings.Compare(string(a.Meter), string(b.Meter))
 	})
+}
+
+// saturatingAdd adds two non-negative amounts and stops at the largest int64
+// instead of wrapping to a negative number.
+func saturatingAdd(a, b int64) int64 {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }

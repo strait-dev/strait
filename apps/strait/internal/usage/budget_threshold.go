@@ -94,19 +94,25 @@ type ThresholdEvent struct {
 	Limit     int64
 }
 
+// ThresholdSink delivers one crossing. A non-nil error means the crossing was
+// not delivered: the notifier forgets it so the next check reports it again.
+type ThresholdSink func(context.Context, ThresholdEvent) error
+
 // ThresholdNotifier reports the first time a counter crosses 80, 90, or 100
 // percent of its limit in a period. A Redis SETNX dedupes each (project,
 // metric, percent, period) so concurrent callers and repeated checks report a
-// crossing once. Without Redis it reports nothing: the reports are advisory.
+// crossing once; when the sink fails, the claim is released and the crossing is
+// reported again on the next check. Without Redis it reports nothing: the
+// reports are advisory.
 type ThresholdNotifier struct {
 	rdb    redis.Cmdable
-	sink   func(context.Context, ThresholdEvent)
+	sink   ThresholdSink
 	logger *slog.Logger
 }
 
 // NewThresholdNotifier returns a notifier that calls sink for each new
 // crossing. rdb may be nil, which disables reporting.
-func NewThresholdNotifier(rdb redis.Cmdable, sink func(context.Context, ThresholdEvent), logger *slog.Logger) *ThresholdNotifier {
+func NewThresholdNotifier(rdb redis.Cmdable, sink ThresholdSink, logger *slog.Logger) *ThresholdNotifier {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -170,15 +176,35 @@ func (n *ThresholdNotifier) Emit(ctx context.Context, projectID, metric, period 
 		"current", current,
 		"limit", limit,
 	)
-	if n.sink != nil {
-		n.sink(ctx, ThresholdEvent{
-			ProjectID: projectID,
-			Metric:    metric,
-			Period:    period,
-			Percent:   highest,
-			Current:   current,
-			Limit:     limit,
-		})
+	if n.sink == nil {
+		return
+	}
+	err = n.sink(ctx, ThresholdEvent{
+		ProjectID: projectID,
+		Metric:    metric,
+		Period:    period,
+		Percent:   highest,
+		Current:   current,
+		Limit:     limit,
+	})
+	if err == nil {
+		return
+	}
+	// Release the claim so the next check delivers this crossing again. Use a
+	// context that outlives a canceled request, or the release is lost with it.
+	n.logger.Error("usage threshold delivery failed; will retry on the next check",
+		"project_id", projectID,
+		"metric", metric,
+		"threshold_pct", highest,
+		"error", err,
+	)
+	if delErr := n.rdb.Del(context.WithoutCancel(ctx), key).Err(); delErr != nil {
+		n.logger.Error("usage threshold claim release failed; this crossing will not be retried",
+			"project_id", projectID,
+			"metric", metric,
+			"threshold_pct", highest,
+			"error", delErr,
+		)
 	}
 }
 

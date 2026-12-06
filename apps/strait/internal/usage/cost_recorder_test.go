@@ -88,15 +88,23 @@ func TestRunCostRecorder_Idempotency(t *testing.T) {
 		assert.Len(t, store.records, 2)
 	})
 
-	t.Run("USE-012 an empty run id records every call without dedup", func(t *testing.T) {
+	t.Run("USE-012 an empty run id is refused and nothing is recorded", func(t *testing.T) {
 		_, rdb := newMiniredisClient(t)
 		store := newFakeCostStore()
 		r := newTestRecorder(t, store, rdb)
 
-		require.NoError(t, r.RecordHTTPRunCost(ctx, "org-1", "proj-1", ""))
-		require.NoError(t, r.RecordHTTPRunCost(ctx, "org-1", "proj-1", ""))
+		require.ErrorIs(t, r.RecordHTTPRunCost(ctx, "org-1", "proj-1", ""), ErrRunIDRequired)
+		require.ErrorIs(t, r.RecordWorkerRunCost(ctx, "org-1", "proj-1", ""), ErrRunIDRequired)
 
-		assert.Equal(t, 2, store.upsertCalls)
+		assert.Zero(t, store.upsertCalls, "an unguarded call could bill the same run twice")
+	})
+
+	t.Run("USE-012 an empty run id is refused without redis too", func(t *testing.T) {
+		store := newFakeCostStore()
+		r := newTestRecorder(t, store, nil)
+
+		require.ErrorIs(t, r.RecordHTTPRunCost(ctx, "org-1", "proj-1", ""), ErrRunIDRequired)
+		assert.Zero(t, store.upsertCalls)
 	})
 }
 

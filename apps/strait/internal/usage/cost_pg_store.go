@@ -224,7 +224,7 @@ func (s *CostPGStore) SetProjectBudget(ctx context.Context, projectID string, bu
 func (s *CostPGStore) GetProjectPeriodSpend(ctx context.Context, projectID string, from time.Time) (int64, error) {
 	var sum int64
 	err := s.pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(amount), 0)::bigint
+		SELECT LEAST(COALESCE(SUM(amount), 0), 9223372036854775807)::bigint
 		FROM usage_daily
 		WHERE project_id = $1 AND meter = 'compute_cost' AND day >= $2
 	`, projectID, Day(from)).Scan(&sum)

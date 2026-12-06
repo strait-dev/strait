@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -18,6 +19,11 @@ const (
 	// worker execution mode run.
 	WorkerCostPerRunMicrousd int64 = 20
 )
+
+// ErrRunIDRequired is returned when a run cost is recorded without a run id.
+// The run id is the idempotency key that keeps a retried completion from being
+// billed twice, so a call without one is refused instead of recorded unguarded.
+var ErrRunIDRequired = errors.New("usage: run id is required to record a run cost")
 
 // costRecordedTTL is the Redis key TTL for the idempotency guard. 48 hours
 // covers any realistic retry window (worker reconnect, dispatcher requeue,
@@ -114,9 +120,9 @@ func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID st
 	var idempotencyKey string
 	idempotencyClaimed := false
 	if runID == "" {
-		r.logger.Warn("usage cost recorder: empty runID, skipping idempotency guard",
-			"org_id", orgID, "project_id", projectID, "execution_mode", executionMode)
-	} else if r.rdb != nil {
+		return ErrRunIDRequired
+	}
+	if r.rdb != nil {
 		idempotencyKey = "strait:cost_recorded:" + runID
 		set, err := r.rdb.SetNX(ctx, idempotencyKey, "1", costRecordedTTL).Result()
 		if err != nil {
@@ -129,7 +135,7 @@ func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID st
 			return nil
 		}
 		idempotencyClaimed = err == nil
-	} else if runID != "" {
+	} else {
 		idempotencyKey = "strait:cost_recorded:" + runID
 	}
 

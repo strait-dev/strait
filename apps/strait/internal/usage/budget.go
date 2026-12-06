@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"strait/internal/domain"
 )
 
 // Project budget actions. A budget with action "block" or "reject" refuses new
@@ -19,6 +21,16 @@ const (
 // budget refused a run.
 const ReasonProjectBudgetReached = "project_budget_reached"
 
+// ReasonRunEstimateExceedsBudget is the BudgetError reason when a job's average
+// run cost is more than what is left of the project's monthly budget.
+const ReasonRunEstimateExceedsBudget = "run_estimate_exceeds_budget"
+
+// JobCostEstimator returns the average cost of a job's recent runs. A estimate
+// with a zero sample count is a flat-rate placeholder, not history.
+type JobCostEstimator interface {
+	GetJobCostEstimate(ctx context.Context, jobID string) (*domain.JobCostEstimate, error)
+}
+
 // BudgetChecker decides whether a project may start another run given its
 // monthly budget. The budget lives on the project and the spend is the sum of
 // the project's run cost records since the first day of the UTC month.
@@ -26,6 +38,7 @@ type BudgetChecker struct {
 	store      BudgetStore
 	logger     *slog.Logger
 	thresholds *ThresholdNotifier
+	estimator  JobCostEstimator
 	now        func() time.Time
 }
 
@@ -51,6 +64,26 @@ func (b *BudgetChecker) WithThresholds(n *ThresholdNotifier) *BudgetChecker {
 	return b
 }
 
+// WithEstimator makes CheckRunBudget refuse a run whose job's average cost is
+// more than the budget that is left. Without it only the spend is checked.
+func (b *BudgetChecker) WithEstimator(e JobCostEstimator) *BudgetChecker {
+	if b != nil {
+		b.estimator = e
+	}
+	return b
+}
+
+// CheckRunBudget is CheckProjectBudgetLimit plus the cost estimate gate: when
+// the budget blocks, the job has run history, and spend plus the job's average
+// run cost would pass the budget, the run is refused with
+// ReasonRunEstimateExceedsBudget before it starts. A job with no history is
+// allowed, because its estimate is a flat placeholder. An estimate that cannot
+// be read is logged and skipped: it is a forecast, and the spend check above it
+// still holds. A "notify" budget never blocks on an estimate.
+func (b *BudgetChecker) CheckRunBudget(ctx context.Context, projectID, jobID string) error {
+	return b.check(ctx, projectID, jobID)
+}
+
 // CheckProjectBudgetLimit refuses the run when the project crossed its monthly
 // budget and the budget action is "block" or "reject". It returns a
 // *BudgetError (ErrBudgetExhausted) with the budget and spend, or a
@@ -58,6 +91,10 @@ func (b *BudgetChecker) WithThresholds(n *ThresholdNotifier) *BudgetChecker {
 // fails closed. A project with no budget row, no budget, or a "notify" action
 // is allowed. An empty projectID is allowed so callers need no guard.
 func (b *BudgetChecker) CheckProjectBudgetLimit(ctx context.Context, projectID string) error {
+	return b.check(ctx, projectID, "")
+}
+
+func (b *BudgetChecker) check(ctx context.Context, projectID, jobID string) error {
 	if b == nil || projectID == "" {
 		return nil
 	}
@@ -93,6 +130,24 @@ func (b *BudgetChecker) CheckProjectBudgetLimit(ctx context.Context, projectID s
 
 	if blocks && budgetReached(budget, spend) {
 		return NewBudgetExhausted(ReasonProjectBudgetReached).WithAmounts(budget, spend)
+	}
+	if blocks && jobID != "" && b.estimator != nil && budget > 0 {
+		return b.checkEstimate(ctx, jobID, budget, spend)
+	}
+	return nil
+}
+
+func (b *BudgetChecker) checkEstimate(ctx context.Context, jobID string, budget, spend int64) error {
+	est, err := b.estimator.GetJobCostEstimate(ctx, jobID)
+	if err != nil {
+		b.logger.Warn("failed to read job cost estimate; skipping the estimate gate", "job_id", jobID, "error", err)
+		return nil
+	}
+	if est == nil || est.SampleCount <= 0 || est.AvgCostMicrousd <= 0 {
+		return nil
+	}
+	if saturatingAdd(spend, est.AvgCostMicrousd) > budget {
+		return NewBudgetExhausted(ReasonRunEstimateExceedsBudget).WithAmounts(budget, spend)
 	}
 	return nil
 }

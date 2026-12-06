@@ -116,10 +116,10 @@ func emailMessageForEvent(to []string, from, deliveryID, eventType string, paylo
 	case domain.NotificationEventBudgetThreshold:
 		msg.Subject = fmt.Sprintf("Budget threshold reached (%.0f%%)", safeFloat(data, "threshold_pct"))
 		msg.Text = fmt.Sprintf(
-			"Project %s reached %.0f%% of its budget.\nDaily cost: %d micro-USD\nLimit: %d micro-USD\n",
+			"Project %s reached %.0f%% of its budget.\nSpend this period: %d micro-USD\nLimit: %d micro-USD\n",
 			safeStr(data, "project_id"),
 			safeFloat(data, "threshold_pct"),
-			int64(safeFloat(data, "daily_cost_microusd")),
+			int64(firstFloat(data, "spend_microusd", "daily_cost_microusd")),
 			int64(safeFloat(data, "limit_microusd")),
 		)
 		return msg
@@ -174,4 +174,14 @@ func safeFloat(data map[string]any, key string) float64 {
 	default:
 		return 0
 	}
+}
+
+// firstFloat returns the first of keys that is present in data.
+func firstFloat(data map[string]any, keys ...string) float64 {
+	for _, k := range keys {
+		if _, ok := data[k]; ok {
+			return safeFloat(data, k)
+		}
+	}
+	return 0
 }
