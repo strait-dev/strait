@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/api"
+	grpcserver "strait/internal/api/grpc"
 	"strait/internal/cdc"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
@@ -21,6 +22,7 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
+	"strait/internal/usage"
 	"strait/internal/webhook"
 	"strait/internal/workflow"
 
@@ -300,16 +302,21 @@ func runServe(ctx context.Context, modeOverride string) error {
 		dbPool,
 		queue.WithBackpressureController(bp),
 	)
-	q := queue.NewPgQueQueue(dbPool, runWriter, queue.PgQueConfig{
-		MaintenanceInterval: cfg.QueuePgQueMaintenanceInterval,
-		RotationPeriod:      cfg.QueuePgQueRotationPeriod,
-	})
-
 	pub, rdb, err := connectRedis(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer rdb.Close()
+
+	usageRT, err := newUsageRuntime(cfg, dbPool, rdb)
+	if err != nil {
+		return err
+	}
+	q := queue.NewPgQueQueue(dbPool, runWriter, queue.PgQueConfig{
+		MaintenanceInterval: cfg.QueuePgQueMaintenanceInterval,
+		RotationPeriod:      cfg.QueuePgQueRotationPeriod,
+		RunAdmission:        queue.UsageRunAdmission(usageRT.svc),
+	})
 
 	g := concpool.New().WithContext(ctx).WithFailFast()
 	g.Go(func(ctx context.Context) error {
@@ -320,6 +327,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		q.RunTicker(ctx)
 		return nil
 	})
+	startUsageReconcile(g, usageRT)
 
 	webhookOptions := []webhook.DeliveryWorkerOption{
 		webhook.WithCircuitBreaker(webhook.NewRedisWebhookCircuitBreaker(rdb, true)),
@@ -440,7 +448,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if chClient != nil {
 		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(dbPool))
 	}
-	workerPlane, err := startGRPCServer(g, cfg, queries, pub, rdb, q, version, apiEncryptor)
+	workerPlane, err := startGRPCServer(g, cfg, queries, pub, rdb, q, version, apiEncryptor,
+		grpcserver.WithConnectionLimit(usage.NewConnectionLimiter(usageRT.svc, rdb)))
 	if err != nil {
 		return fmt.Errorf("starting grpc server: %w", err)
 	}
@@ -464,6 +473,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		analyticsStore:     chAnalytics,
 		clickHouseExporter: chExporter,
 		cdcWebhookReceiver: cdcWebhookReceiver,
+		usage:              usageRT,
 	})
 	startWorker(workerRuntimeDeps{
 		group:              g,
@@ -484,6 +494,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		clickHouseExporter: chExporter,
 		workerPlane:        workerPlane,
 		encryptor:          apiEncryptor,
+		usage:              usageRT,
 	})
 	startProfilingServer(g, cfg, rdb, metrics, version)
 
