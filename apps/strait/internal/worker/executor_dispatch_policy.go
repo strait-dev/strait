@@ -15,6 +15,8 @@ func defaultExecutionPolicy(job *domain.Job) executionPolicy {
 		retryBackoff:     domain.RetryBackoffExponential,
 		retryInitialSecs: 1,
 		retryMaxSecs:     3600,
+		retryStrategy:    job.RetryStrategy,
+		retryDelaysSecs:  job.RetryDelaysSecs,
 	}
 }
 
@@ -54,12 +56,15 @@ func (e *Executor) resolveExecutionPolicy(ctx context.Context, run *domain.JobRu
 		}
 		if step.RetryBackoff != "" {
 			fallback.retryBackoff = step.RetryBackoff
+			fallback.retryStrategy, fallback.retryDelaysSecs = "", nil
 		}
 		if step.RetryInitialDelaySecs > 0 {
 			fallback.retryInitialSecs = step.RetryInitialDelaySecs
+			fallback.retryStrategy, fallback.retryDelaysSecs = "", nil
 		}
 		if step.RetryMaxDelaySecs > 0 {
 			fallback.retryMaxSecs = step.RetryMaxDelaySecs
+			fallback.retryStrategy, fallback.retryDelaysSecs = "", nil
 		}
 		if step.TimeoutSecsOverride > 0 {
 			fallback.timeoutSecs = step.TimeoutSecsOverride

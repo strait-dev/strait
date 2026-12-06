@@ -76,7 +76,7 @@ func newFailureRunTransition(
 		}
 		return failureRunTransition{
 			retry:    true,
-			retryAt:  NextRetryAtWithPolicy(run.Attempt, policy.retryBackoff, policy.retryInitialSecs, policy.retryMaxSecs),
+			retryAt:  policy.nextRetryAt(run.Attempt),
 			errMsg:   errMsg,
 			errClass: errClass,
 			fields:   fields,
