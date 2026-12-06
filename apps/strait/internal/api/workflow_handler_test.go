@@ -738,6 +738,9 @@ func TestHandleUpdateWorkflow_CountActiveRunsError(t *testing.T) {
 func TestHandleGetActiveVersions_ReturnsVersionBreakdown(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+			return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+		},
 		ListActiveWorkflowVersionsFunc: func(_ context.Context, workflowID string) ([]store.ActiveVersion, error) {
 			require.Equal(t, "wf-1", workflowID)
 
@@ -772,6 +775,9 @@ func TestHandleGetActiveVersions_ReturnsVersionBreakdown(t *testing.T) {
 func TestHandleGetActiveVersions_Empty(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+			return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+		},
 		ListActiveWorkflowVersionsFunc: func(_ context.Context, _ string) ([]store.ActiveVersion, error) {
 			return nil, nil
 		},
@@ -798,6 +804,9 @@ func TestHandleGetActiveVersions_Empty(t *testing.T) {
 func TestHandleGetActiveVersions_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+			return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+		},
 		ListActiveWorkflowVersionsFunc: func(_ context.Context, _ string) ([]store.ActiveVersion, error) {
 			return nil, fmt.Errorf("db error")
 		},
@@ -2546,6 +2555,9 @@ func TestHandleGetWorkflowVersion(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
+			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+			},
 			GetWorkflowVersionByVersionIDFunc: func(_ context.Context, workflowID, versionID string) (*domain.WorkflowVersion, error) {
 				require.False(t, workflowID !=
 					"wf-1" ||
@@ -2565,6 +2577,9 @@ func TestHandleGetWorkflowVersion(t *testing.T) {
 	t.Run("not found", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
+			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+			},
 			GetWorkflowVersionByVersionIDFunc: func(_ context.Context, _, _ string) (*domain.WorkflowVersion, error) {
 				return nil, store.ErrWorkflowVersionNotFound
 			},
@@ -2580,6 +2595,9 @@ func TestHandleGetWorkflowVersion(t *testing.T) {
 	t.Run("store error", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
+			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+			},
 			GetWorkflowVersionByVersionIDFunc: func(_ context.Context, _, _ string) (*domain.WorkflowVersion, error) {
 				return nil, errors.New("db down")
 			},
@@ -2599,6 +2617,9 @@ func TestHandleListWorkflowVersionSteps(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
+			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+			},
 			GetWorkflowVersionByVersionIDFunc: func(_ context.Context, _, _ string) (*domain.WorkflowVersion, error) {
 				return &domain.WorkflowVersion{ID: "v2", Version: 2}, nil
 			},
@@ -2626,6 +2647,9 @@ func TestHandleListWorkflowVersionSteps(t *testing.T) {
 	t.Run("version not found", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
+			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+			},
 			GetWorkflowVersionByVersionIDFunc: func(_ context.Context, _, _ string) (*domain.WorkflowVersion, error) {
 				return nil, store.ErrWorkflowVersionNotFound
 			},
@@ -2641,6 +2665,9 @@ func TestHandleListWorkflowVersionSteps(t *testing.T) {
 	t.Run("list steps error", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
+			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+			},
 			GetWorkflowVersionByVersionIDFunc: func(_ context.Context, _, _ string) (*domain.WorkflowVersion, error) {
 				return &domain.WorkflowVersion{ID: "v1", Version: 1}, nil
 			},

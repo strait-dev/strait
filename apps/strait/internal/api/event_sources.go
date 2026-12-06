@@ -384,6 +384,10 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 		return nil, newValidationError(err)
 	}
 
+	if err := validatePayloadSize(req.Payload); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
 	source, err := s.loadDispatchEventSource(ctx, req)
 	if err != nil {
 		return nil, err
