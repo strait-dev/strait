@@ -45,16 +45,19 @@ func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		start := make(chan struct{})
+		runCtx, stop := context.WithCancel(ctx)
 		var wg conc.WaitGroup
 		for range 2 {
-			reaper := scheduler.NewReaper(st, time.Second, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil)
-			wg.Go(func() {
-				<-start
-				reaper.ReapOnce(ctx)
-			})
+			reaper := scheduler.NewReaper(st, 50*time.Millisecond, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil).
+				WithAdvisoryLocker(st)
+			wg.Go(func() { reaper.Run(runCtx) })
 		}
-		close(start)
+		require.Eventually(t, func() bool {
+			var moved int
+			return pool.QueryRow(ctx, `SELECT count(*) FROM job_retries WHERE run_id = ANY($1) AND cleared = FALSE`, ids).Scan(&moved) == nil && moved >= total
+		}, 20*time.Second, 50*time.Millisecond, "the stale runs are reaped")
+		time.Sleep(500 * time.Millisecond)
+		stop()
 		wg.Wait()
 
 		for _, id := range ids {

@@ -1,7 +1,6 @@
 package errors
 
 import (
-	stderrors "errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -26,9 +25,9 @@ func TestDOM089_CauseChainSurvivesDeepWrapping(t *testing.T) {
 	}
 
 	var found *layerErr
-	require.True(t, stderrors.As(err, &found), "errors.As reaches the root through %d layers", depth)
+	require.ErrorAs(t, err, &found, "errors.As reaches the root through %d layers", depth)
 	assert.Same(t, root, found)
-	assert.ErrorIs(t, err, root)
+	require.ErrorIs(t, err, root)
 
 	oopsErr, ok := oops.AsOops(err)
 	require.True(t, ok)
@@ -83,8 +82,8 @@ func TestDOM093_ContextIsSafeUnderConcurrentUse(t *testing.T) {
 func TestDOM094_NilStaysNil(t *testing.T) {
 	t.Parallel()
 
-	assert.True(t, Wrap(nil, "msg") == nil, "Wrap(nil) is the nil interface")
-	assert.True(t, Wrapf(nil, "msg %d", 1) == nil, "Wrapf(nil) is the nil interface")
-	assert.True(t, In("worker").Wrap(nil) == nil, "a builder wrap of nil is the nil interface")
-	assert.True(t, In("worker").With("run_id", "r").Wrapf(nil, "msg") == nil)
+	assert.Equal(t, error(nil), Wrap(nil, "msg"), "Wrap(nil) is the nil interface")
+	assert.Equal(t, error(nil), Wrapf(nil, "msg %d", 1), "Wrapf(nil) is the nil interface")
+	assert.Equal(t, error(nil), In("worker").Wrap(nil), "a builder wrap of nil is the nil interface")
+	assert.Equal(t, error(nil), In("worker").With("run_id", "r").Wrapf(nil, "msg"))
 }

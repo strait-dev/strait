@@ -1412,11 +1412,13 @@ func (q *Queries) appendRunTerminalState(ctx context.Context, id string, from, t
 		query = appendRunTerminalStateForAttemptQuery
 	}
 
-	if to == domain.StatusExpired {
-		// A claim holds this row lock while it records its active claim. The
-		// append statement below reads claims from its own snapshot, so the lock
-		// is taken by a statement of its own: once it is granted, the next
-		// statement sees a claim that committed first and refuses the expiry.
+	if to == domain.StatusExpired && attempt == nil {
+		// A claim holds this row lock while it records its active claim, and
+		// its candidate check cannot see a terminal row added after its
+		// statement began. Each step below is a statement of its own so it reads
+		// a fresh snapshot: wait for the lock, refuse a run a claim already
+		// owns, then move the ready generation so a claim that locks the row
+		// afterwards no longer matches the generation it was handed.
 		var locked string
 		err := q.db.QueryRow(ctx, `SELECT run_id FROM job_run_state WHERE run_id = $1 FOR UPDATE`, id).Scan(&locked)
 		if err != nil {
@@ -1424,6 +1426,23 @@ func (q *Queries) appendRunTerminalState(ctx context.Context, id string, from, t
 				return false, 0, nil
 			}
 			return false, 0, fmt.Errorf("lock run state before expiry: %w", err)
+		}
+		err = q.db.QueryRow(ctx, `
+			UPDATE job_run_state s
+			SET ready_generation = s.ready_generation + 1
+			WHERE s.run_id = $1
+			  AND s.status = $2
+			  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
+			  AND NOT EXISTS (
+			      SELECT 1 FROM job_run_active_claims c
+			      WHERE c.run_id = s.run_id AND c.ready_generation = s.ready_generation
+			  )
+			RETURNING s.run_id`, id, from).Scan(&locked)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, 0, nil
+			}
+			return false, 0, fmt.Errorf("move ready generation before expiry: %w", err)
 		}
 	}
 
