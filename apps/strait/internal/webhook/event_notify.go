@@ -711,7 +711,7 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 	statusCode := resp.StatusCode
 	span.SetAttributes(attribute.Int("status_code", statusCode))
 
-	if n.handleBatchResponseStatus(ctx, webhookURL, deliveries, now, statusCode, span) {
+	if n.handleBatchResponseStatus(ctx, webhookURL, deliveries, now, statusCode, retryAfterDelay(resp.Header, now), span) {
 		return
 	}
 
@@ -757,8 +757,27 @@ func (n *DeliveryWorker) handleBatchResponseStatus(
 	deliveries []domain.WebhookDelivery,
 	now time.Time,
 	statusCode int,
+	retryAfter time.Duration,
 	span trace.Span,
 ) bool {
+	if statusCode < http.StatusOK {
+		errMsg := fmt.Sprintf("unexpected informational status %d", statusCode)
+		for i := range deliveries {
+			deliveries[i].LastStatusCode = &statusCode
+			n.recordFailure(ctx, &deliveries[i], now, true, errMsg)
+		}
+		span.SetStatus(codes.Error, errMsg)
+		return true
+	}
+	if statusCode == http.StatusTooManyRequests {
+		errMsg := fmt.Sprintf("rate limited: status %d", statusCode)
+		for i := range deliveries {
+			deliveries[i].LastStatusCode = &statusCode
+			n.recordFailureAfter(ctx, &deliveries[i], now, true, errMsg, retryAfter)
+		}
+		span.SetStatus(codes.Error, errMsg)
+		return true
+	}
 	if statusCode >= 500 {
 		if n.circuitBreaker != nil {
 			n.circuitBreaker.RecordFailure(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
@@ -1109,7 +1128,7 @@ func (n *DeliveryWorker) attemptDelivery(ctx context.Context, d *domain.WebhookD
 	}
 	defer closeDeliveryResponseBody(resp)
 
-	n.handleDeliveryResponse(ctx, d, now, retryPolicy, resp.StatusCode, span)
+	n.handleDeliveryResponse(ctx, d, now, retryPolicy, resp.StatusCode, retryAfterDelay(resp.Header, now), span)
 }
 
 type preparedDeliveryRequest struct {
@@ -1230,10 +1249,28 @@ func (n *DeliveryWorker) handleDeliveryResponse(
 	now time.Time,
 	retryPolicy string,
 	statusCode int,
+	retryAfter time.Duration,
 	span trace.Span,
 ) {
 	span.SetAttributes(attribute.Int("status_code", statusCode))
 	d.LastStatusCode = &statusCode
+
+	if statusCode < http.StatusOK {
+		// A final response below 200 is a protocol fault, not an acknowledgement.
+		errMsg := fmt.Sprintf("unexpected informational status %d", statusCode)
+		n.recordFailure(ctx, d, now, true, errMsg)
+		span.SetStatus(codes.Error, errMsg)
+		return
+	}
+	if statusCode == http.StatusTooManyRequests {
+		// The receiver is asking for less traffic, not reporting a fault: retry
+		// after the longer of its Retry-After and our own backoff, and keep the
+		// circuit breaker out of it.
+		errMsg := fmt.Sprintf("rate limited: status %d", statusCode)
+		n.recordFailureAfter(ctx, d, now, true, errMsg, retryAfter)
+		span.SetStatus(codes.Error, errMsg)
+		return
+	}
 
 	if statusCode >= 500 {
 		if n.circuitBreaker != nil {
@@ -1300,6 +1337,13 @@ func (n *DeliveryWorker) markDeliverySucceeded(
 // the next attempt with exponential backoff. For non-retryable errors or exhausted
 // attempts, marks the delivery as dead (DLQ).
 func (n *DeliveryWorker) recordFailure(ctx context.Context, d *domain.WebhookDelivery, now time.Time, retryable bool, errMsg string) {
+	n.recordFailureAfter(ctx, d, now, retryable, errMsg, 0)
+}
+
+// recordFailureAfter is recordFailure with a receiver-requested minimum wait
+// before the next attempt. The wait only lengthens the scheduled retry; it never
+// shortens the policy backoff and never changes whether the delivery is dead.
+func (n *DeliveryWorker) recordFailureAfter(ctx context.Context, d *domain.WebhookDelivery, now time.Time, retryable bool, errMsg string, minDelay time.Duration) {
 	d.LastError = errMsg
 	retryPolicy := n.retryPolicyForDelivery(d)
 	metricStatus := "failed"
@@ -1335,7 +1379,7 @@ func (n *DeliveryWorker) recordFailure(ctx context.Context, d *domain.WebhookDel
 		return
 	}
 
-	backoff := backoffForRetryPolicy(retryPolicy, d.Attempts)
+	backoff := max(backoffForRetryPolicy(retryPolicy, d.Attempts), minDelay)
 	nextAttempt := now.Add(backoff)
 	d.NextRetryAt = &nextAttempt
 	d.Status = domain.WebhookStatusPending
