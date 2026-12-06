@@ -1,0 +1,77 @@
+# Imports that break the allowed edges today, one per line:
+#
+#   importing-directory  import-path  phase  owner
+#
+# "owner" is the module whose work removes the edge, and "phase" is when. The
+# list only shrinks: remove a line when its import goes away, then run
+# `go run ./cmd/depguardcheck -write`. A new edge between modules is a change to
+# the allowed edges table, not a new line here.
+
+internal/api github.com/jackc/pgx/v5/pgconn P7 rest
+internal/api strait/internal/apikeycache P3 access
+internal/api strait/internal/cache P7 rest
+internal/api strait/internal/clickhouse P6 insights
+internal/api strait/internal/debug P7 rest
+internal/api strait/internal/eventfilter P3 triggers
+internal/api strait/internal/health P6 insights
+internal/api strait/internal/httputil P7 rest
+internal/api strait/internal/insights P7 rest
+internal/api strait/internal/logdrain P6 events
+internal/api strait/internal/notification P6 events
+internal/api strait/internal/pubsub P6 events
+internal/api strait/internal/queue P3 runs
+internal/api strait/internal/ratelimit P7 rest
+internal/api strait/internal/usage P7 rest
+internal/api strait/internal/webhook P6 events
+internal/api strait/internal/worker P3 runs
+internal/api strait/internal/workflow P5 pipelines
+internal/api/grpc strait/internal/apikeycache P4 workers
+internal/api/grpc strait/internal/cache P4 workers
+internal/api/grpc strait/internal/pubsub P4 workers
+internal/api/grpc strait/internal/ratelimit P4 workers
+internal/apikeycache strait/internal/cache P3 access
+internal/cache strait/internal/pubsub P6 events
+internal/cdc strait/internal/cache P3 events
+internal/cdc strait/internal/clickhouse P3 events
+internal/cdc strait/internal/httputil P3 events
+internal/cdc strait/internal/pubsub P3 events
+internal/clickhouse github.com/jackc/pgx/v5/pgxpool P6 events
+internal/config strait/internal/usage P3 usage
+internal/insights github.com/jackc/pgx/v5 P6 insights
+internal/insights github.com/jackc/pgx/v5/pgxpool P6 insights
+internal/insights strait/internal/usage P6 insights
+internal/queue github.com/jackc/pgx/v5 P3 runs
+internal/queue github.com/jackc/pgx/v5/pgconn P3 runs
+internal/queue github.com/jackc/pgx/v5/pgtype P3 runs
+internal/queue strait/internal/dbscan P6 insights
+internal/queue strait/internal/usage P3 runs
+internal/scheduler github.com/jackc/pgx/v5 P3 runs
+internal/scheduler github.com/jackc/pgx/v5/pgconn P3 runs
+internal/scheduler github.com/jackc/pgx/v5/pgxpool P3 runs
+internal/scheduler strait/internal/clickhouse P6 events
+internal/scheduler strait/internal/httputil P3 runs
+internal/scheduler strait/internal/insights P6 insights
+internal/scheduler strait/internal/queue P3 runs
+internal/scheduler strait/internal/usage P3 usage
+internal/store strait/internal/dbscan P6 insights
+internal/telemetry github.com/jackc/pgx/v5 P6 insights
+internal/telemetry github.com/jackc/pgx/v5/pgconn P6 insights
+internal/telemetry github.com/jackc/pgx/v5/pgxpool P6 insights
+internal/telemetry strait/internal/queue P6 insights
+internal/testutil strait/internal/queue P3 runs
+internal/usage github.com/jackc/pgx/v5 P3 usage
+internal/usage github.com/jackc/pgx/v5/pgconn P3 usage
+internal/usage github.com/jackc/pgx/v5/pgxpool P3 usage
+internal/webhook strait/internal/clickhouse P6 events
+internal/worker github.com/jackc/pgx/v5/pgconn P3 runs
+internal/worker strait/internal/api/grpc P4 workers
+internal/worker strait/internal/cache P3 runs
+internal/worker strait/internal/clickhouse P6 events
+internal/worker strait/internal/httputil P3 dispatch
+internal/worker strait/internal/pubsub P6 events
+internal/worker strait/internal/queue P3 runs
+internal/worker strait/internal/webhook P6 events
+internal/workflow strait/internal/cache P5 pipelines
+internal/workflow strait/internal/clickhouse P5 pipelines
+internal/workflow strait/internal/queue P5 pipelines
+internal/workflow strait/internal/worker P5 pipelines

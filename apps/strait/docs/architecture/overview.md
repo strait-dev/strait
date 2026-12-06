@@ -114,6 +114,8 @@ itself; check there first.
 | `bundle/` | Export and import of jobs and pipelines as portable bundles |
 | `debug/` | Debug bundles for support |
 | `migrationlint/` | Safety linter for SQL migrations |
+| `depguardcheck/` | The import rules between packages and their allow-list |
+| `skiplocklint/` | The lint that keeps queues off row locks that skip locked rows |
 | `crypto/` | Secret encryption, API key hashing, HMAC signing |
 | `ratelimit/` | Per-job, per-IP, and per-project limits |
 | `usage/` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets; see [usage and limits](usage-and-limits.md) |
@@ -135,13 +137,54 @@ Grafana dashboards).
 
 ## Imports between packages
 
-No lint rule restricts imports between packages today, and some packages reach deep into
-others (for example `worker` imports `usage`, `store`, and `api/grpc`). Before adding an
-import between two packages, list the current edges and keep the graph free of cycles:
+A module is one package under `internal/`, and modules reach each other only along the edges
+below. `depguard` in golangci-lint enforces them; the rules in `.golangci.yml` are generated
+by [`internal/depguardcheck`](../../internal/depguardcheck/README.md).
 
-```bash
-cd apps/strait && go list -f '{{.ImportPath}}: {{join .Imports " "}}' ./internal/... | grep 'strait/internal/<package>'
-```
+### Allowed edges
+
+| Module | May import |
+|---|---|
+| `runs` | `dispatch`, `usage`, `events`, `record`, `projects` |
+| `dispatch` | `workers`, `projects` |
+| `triggers` | `runs` |
+| `pipelines` | `runs`, `dispatch`, `approvals` |
+| `workflows` | `runs`, `dispatch` |
+| `actions` | `runs`, `rules`, `approvals`, `dispatch`, `record`, `usage` |
+| `rules` | nothing (pure; its loader in `rules/loader` reads tables and principals) |
+| `approvals` | `events`, `record`, `access` |
+| `record` | `projects` |
+| `agents` | `runs`, `actions` |
+| `entities` | `runs`, `dispatch`, `events` |
+| `principals`, `access`, `projects`, `usage`, `insights`, `bundles`, `debug` | shared packages only |
+| `events` | shared packages and its sinks |
+| `workers` | `access` |
+| `rest`, `mcp` | any module |
+
+Around the table:
+
+- Every module may use the shared packages: `domain`, `store`, the generated worker protocol
+  types, `crypto`, `config`, `telemetry`, `testutil`, `errors`, and `crashpoint`. `rules`
+  keeps only `domain` and `errors`, and may not read the clock, the network, or the process.
+- `domain`, `crypto`, and `errors` import no module.
+- Only `internal/store` imports the database driver (`pgx`).
+- `httputil`, the SSRF-guarded client, is imported only by `dispatch` and the sinks.
+  `cache` and `ratelimit` are imported by `runs`, `rest`, and `access`.
+- `cmd/strait` may import anything, but only its wiring files use the store and the driver.
+- The end-to-end, load, and crash suites, test files, and generated protocol code are exempt.
+- The `workers` module's code is in `internal/api/grpc` today.
+
+Much of the server does not fit the table yet: `api`, `worker`, `queue`, `scheduler`,
+`workflow`, and the other packages that are not modules may use the shared packages, and each
+of their other internal imports is a line in
+[`allowlist.txt`](../../internal/depguardcheck/allowlist.txt) with the module whose work
+removes it. That list only shrinks.
+
+### Queues
+
+No package builds a queue on `SELECT ... FOR UPDATE SKIP LOCKED`. The remaining uses are
+listed in [`internal/skiplocklint`](../../internal/skiplocklint/README.md), and that list only
+shrinks.
 
 ## One build
 
