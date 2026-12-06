@@ -3181,7 +3181,7 @@ func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, runID string) erro
 
 	_, ok := q.db.(TxBeginner)
 	if !ok {
-		return fmt.Errorf("reset idempotency key requires transaction support")
+		return fmt.Errorf("reset idempotency key requires transaction support: %w", ErrTransactionUnsupported)
 	}
 
 	return q.withTx(ctx, func(txQ *Queries) error {

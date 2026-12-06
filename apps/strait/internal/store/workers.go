@@ -225,7 +225,7 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 
 	_, ok := q.db.(TxBeginner)
 	if !ok {
-		return 0, fmt.Errorf("recover stale worker tasks requires transaction support")
+		return 0, fmt.Errorf("recover stale worker tasks requires transaction support: %w", ErrTransactionUnsupported)
 	}
 
 	var affected int64
@@ -841,7 +841,7 @@ func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 
 	_, ok := q.db.(TxBeginner)
 	if !ok {
-		return 0, fmt.Errorf("requeue open worker tasks requires transaction support")
+		return 0, fmt.Errorf("requeue open worker tasks requires transaction support: %w", ErrTransactionUnsupported)
 	}
 
 	var affected int64

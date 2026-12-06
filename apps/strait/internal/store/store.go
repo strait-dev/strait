@@ -522,7 +522,7 @@ func (q *Queries) withTx(ctx context.Context, fn func(q *Queries) error) error {
 	}
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return fmt.Errorf("with transaction: underlying db does not support transactions")
+		return noTxSupportError("with transaction")
 	}
 	return withTx(ctx, beginner, q, fn)
 }
@@ -539,7 +539,7 @@ func withTx(ctx context.Context, db TxBeginner, parent *Queries, fn func(q *Quer
 	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
+		return fmt.Errorf("begin transaction: %w", classifyBeginError(err))
 	}
 
 	committed := false
@@ -561,7 +561,7 @@ func withTx(ctx context.Context, db TxBeginner, parent *Queries, fn func(q *Quer
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
+		return fmt.Errorf("commit transaction: %w", ClassifyDBError(err))
 	}
 	committed = true
 
@@ -583,12 +583,12 @@ func (q *Queries) WithTx(ctx context.Context, fn func(context.Context, DBTX) err
 	}
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return fmt.Errorf("with transaction: underlying db does not support transactions")
+		return noTxSupportError("with transaction")
 	}
 
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
+		return fmt.Errorf("begin transaction: %w", classifyBeginError(err))
 	}
 
 	committed := false
@@ -606,7 +606,7 @@ func (q *Queries) WithTx(ctx context.Context, fn func(context.Context, DBTX) err
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
+		return fmt.Errorf("commit transaction: %w", ClassifyDBError(err))
 	}
 	committed = true
 	return nil
@@ -629,7 +629,7 @@ func (q *Queries) withTxOptions(ctx context.Context, opts pgx.TxOptions, fn func
 	}
 	beginner, ok := q.db.(TxBeginnerOptions)
 	if !ok {
-		return fmt.Errorf("with transaction options: underlying db does not support transactions")
+		return noTxSupportError("with transaction options")
 	}
 	return withTxOptions(ctx, beginner, opts, q, fn)
 }
@@ -640,7 +640,7 @@ func withTxOptions(ctx context.Context, db TxBeginnerOptions, opts pgx.TxOptions
 	}
 	tx, err := db.BeginTx(ctx, opts)
 	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
+		return fmt.Errorf("begin transaction: %w", classifyBeginError(err))
 	}
 
 	committed := false
@@ -662,7 +662,7 @@ func withTxOptions(ctx context.Context, db TxBeginnerOptions, opts pgx.TxOptions
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
+		return fmt.Errorf("commit transaction: %w", ClassifyDBError(err))
 	}
 	committed = true
 
