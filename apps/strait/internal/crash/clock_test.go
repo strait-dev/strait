@@ -65,8 +65,9 @@ func (p clockProbe) delayed(ctx context.Context, t *testing.T, s *Stack, prefix 
 	require.NoError(t, err)
 	require.Less(t, time.Now(), first, "scheduling took longer than the lead time")
 	require.NoError(t, waitUntil(ctx, first.Add(window)))
-	_, err = s.WaitFinished(ctx, nil, 2*time.Minute)
+	rep, err := s.WaitFinished(ctx, nil, 2*time.Minute)
 	require.NoError(t, err)
+	assert.Empty(t, rep.Problems(), rep.String())
 	all, err := s.TimerWakes(ctx)
 	require.NoError(t, err)
 	var out []TimerWake
@@ -82,7 +83,11 @@ func (p clockProbe) delayed(ctx context.Context, t *testing.T, s *Stack, prefix 
 // retryResult is what the retry timer did for a batch of runs whose first
 // attempt failed.
 type retryResult struct {
-	ids   []string
+	// want is how many retries the batch should have fired, one per run.
+	want int
+	// report is the invariant report once every run was terminal.
+	report Report
+	ids    []string
 	calls map[string][]TimerCall
 	runs  map[string]RunState
 	// shifts is, per scheduled retry, how far its due time sits from the
@@ -168,17 +173,28 @@ func (r retryResult) lost() []string {
 	return out
 }
 
-// check asserts that no retry fired twice, the clock rows' bar, and logs
-// retries that never fired as a finding with each run's history: a retry
-// already due when it is written can be promoted before its requeue commits,
-// and the run then waits for its expiry.
-func (r retryResult) check(ctx context.Context, t *testing.T, s *Stack, id string) {
+// check asserts that every run's retry fired exactly once and that every run
+// completed, and that the due-time and gap percentiles are over one sample per
+// retry: a percentile over only the retries that fired would pass while the
+// others never ran. A retry already due when it is written can be promoted
+// before its requeue commits, and the run then waits for its expiry; lostBug
+// names the filed bug when the scenario is known to lose retries that way,
+// and "" asserts there are none.
+func (r retryResult) check(ctx context.Context, t *testing.T, s *Stack, id, lostBug string) {
 	t.Helper()
 	assert.Empty(t, r.duplicated(), "retries that fired more than once")
-	if lost := r.lost(); len(lost) > 0 {
+	lost := r.lost()
+	if len(lost) > 0 {
 		t.Logf("%s finding: %d of %d retries never fired", id, len(lost), len(r.ids))
 		r.explain(ctx, t, s, lost)
+		if lostBug != "" && !knownMiss(t, lostBug) {
+			return
+		}
 	}
+	assert.Empty(t, lost, "retries that never fired")
+	assert.Len(t, r.shifts, r.want, "retries with a due-time sample")
+	assert.Len(t, r.gaps, r.want, "retries with a failed-answer-to-retry-call sample")
+	assert.Empty(t, r.report.Problems(), r.report.String())
 }
 
 func (r retryResult) String() string {
@@ -199,7 +215,7 @@ func (r retryResult) String() string {
 // snooze the retries for a minute.
 func (p clockProbe) retries(ctx context.Context, t *testing.T, s *Stack, prefix string, n int) retryResult {
 	t.Helper()
-	res := retryResult{}
+	res := retryResult{want: n}
 	for i := range n {
 		key := fmt.Sprintf("%s-%03d", prefix, i)
 		jobID, err := s.CreateTimerJob(ctx, TimerJobSpec{Name: key, URL: p.retryEP.URL() + "/" + key})
@@ -208,8 +224,9 @@ func (p clockProbe) retries(ctx context.Context, t *testing.T, s *Stack, prefix 
 		require.NoError(t, err)
 		res.ids = append(res.ids, id)
 	}
-	_, err := s.WaitFinished(ctx, nil, 2*time.Minute)
+	rep, err := s.WaitFinished(ctx, nil, 2*time.Minute)
 	require.NoError(t, err)
+	res.report = rep
 	runs, err := s.Runs(ctx)
 	require.NoError(t, err)
 	res.runs = make(map[string]RunState)
@@ -316,11 +333,11 @@ func TestEngineProcessClocks(t *testing.T) {
 		t.Logf("delayed: late p50=%s p99=%s max=%s", Percentile(late, 50).Round(time.Millisecond), Percentile(late, 99).Round(time.Millisecond), Percentile(late, 100).Round(time.Millisecond))
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
-		assert.Less(t, Percentile(late, 99), timerWakeBound, "delayed wake p99")
+		assert.Less(t, samplePercentile(t, late, len(wakes), 99, "delayed wake"), timerWakeBound, "delayed wake p99")
 
 		rr := p.retries(ctx, t, s, "skew5-retry", 20)
 		t.Logf("retry timer: %s", rr)
-		rr.check(ctx, t, s, "DUR-092")
+		rr.check(ctx, t, s, "DUR-092", "")
 
 		inside := stall(ctx, t, s, p.okEP, p.okJob, "skew5-inside", 5, w1, w2, clockPauseInside, 3*time.Second, false)
 		assert.Empty(t, inside.takenOverBeforeResume(), "runs of a +5 s process taken over inside the lease")
@@ -328,11 +345,17 @@ func TestEngineProcessClocks(t *testing.T) {
 			assert.Len(t, inside.calls[id], 1, "calls for run %s inside the lease", id)
 			assert.Equal(t, domain.StatusCompleted, inside.runs[id].Status, "run %s", id)
 		}
+		assert.Empty(t, inside.report.Problems(), inside.report.String())
 		past := stall(ctx, t, s, p.okEP, p.okJob, "skew5-past", 5, w2, w1, clockPausePast, 3*time.Second, false)
 		assert.Len(t, past.takenOverBeforeResume(), 5, "runs of a -5 s process taken over past the lease")
 		for _, id := range past.ids {
 			assert.LessOrEqual(t, len(past.calls[id]), 2, "calls for run %s past the lease", id)
 			assert.True(t, past.runs[id].Status.IsTerminal(), "run %s ends %s", id, past.runs[id].Status)
+		}
+		// A third call is the late write of the stalled process (DUR-010); it
+		// is also what puts the report's problems on that filed bug.
+		if len(past.calledMoreThanTwice()) == 0 || knownMiss(t, knownMisses["DUR-010"].bug) {
+			assert.Empty(t, past.report.Problems(), past.report.String())
 		}
 	})
 
@@ -346,8 +369,9 @@ func TestEngineProcessClocks(t *testing.T) {
 		defer reset()
 		rr := p.retries(ctx, t, s, "jump-retry", 20)
 		require.NoError(t, waitUntil(ctx, first.Add(10*time.Second)))
-		_, err = s.WaitFinished(ctx, nil, 2*time.Minute)
+		finished, err := s.WaitFinished(ctx, nil, 2*time.Minute)
 		require.NoError(t, err)
+		assert.Empty(t, finished.Problems(), finished.String())
 		all, err := s.TimerWakes(ctx)
 		require.NoError(t, err)
 		var wakes []TimerWake
@@ -366,8 +390,8 @@ func TestEngineProcessClocks(t *testing.T) {
 		require.Len(t, wakes, 300)
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
-		assert.Less(t, Percentile(late, 100), timerWakeBound, "latest delayed wake after the jump")
-		rr.check(ctx, t, s, "DUR-093")
+		assert.Less(t, samplePercentile(t, late, len(wakes), 100, "delayed wake after the jump"), timerWakeBound, "latest delayed wake after the jump")
+		rr.check(ctx, t, s, "DUR-093", "")
 		assert.Less(t, Percentile(rr.gaps, 100), 5*time.Second, "slowest retry after the jump")
 	})
 
@@ -392,8 +416,8 @@ func TestEngineProcessClocks(t *testing.T) {
 
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
-		assert.Less(t, Percentile(late, 99), timerWakeBound, "delayed wake p99")
-		rr.check(ctx, t, s, "DUR-094")
+		assert.Less(t, samplePercentile(t, late, len(wakes), 99, "delayed wake"), timerWakeBound, "delayed wake p99")
+		rr.check(ctx, t, s, "DUR-094", "")
 	})
 
 	t.Run("DUR-095 expiry and due decisions use the database clock, not the engine process clock", func(t *testing.T) {
@@ -404,14 +428,15 @@ func TestEngineProcessClocks(t *testing.T) {
 		wakes := p.delayed(ctx, t, s, "dbclock", 100, 10*time.Second)
 		late, unwoken := lateness(wakes)
 		assert.Empty(t, unwoken, "timers that never woke")
-		assert.Less(t, Percentile(late, 100), timerWakeBound, "delayed wake on engine clocks 1 h behind the database")
+		assert.Less(t, samplePercentile(t, late, len(wakes), 100, "delayed wake"), timerWakeBound, "delayed wake on engine clocks 1 h behind the database")
 
 		inside := stall(ctx, t, s, p.okEP, p.okJob, "dbclock-inside", 5, w1, w2, clockPauseInside, 3*time.Second, false)
 		assert.Empty(t, inside.takenOverBeforeResume(), "runs taken over inside the lease on engine clocks 1 h behind the database")
+		assert.Empty(t, inside.report.Problems(), inside.report.String())
 
 		rr := p.retries(ctx, t, s, "dbclock-retry", 10)
 		t.Logf("retry timer: %s", rr)
-		rr.check(ctx, t, s, "DUR-095")
+		rr.check(ctx, t, s, "DUR-095", "")
 		require.NotEmpty(t, rr.shifts)
 		checkBar(t, "DUR-095", absDuration(Percentile(rr.shifts, 50)), timerWakeBound, "retry due time shift from the database clock with engine clocks at -1 h")
 
@@ -428,7 +453,8 @@ func TestEngineProcessClocks(t *testing.T) {
 		shift := time.Duration(expiryShift * float64(time.Second))
 		t.Logf("run expiry stamped by an API process at -1 h: expires_at sits %s from the database clock", shift.Round(time.Millisecond))
 		checkBar(t, "DUR-095", absDuration(shift), timerWakeBound, "run expiry shift from the database clock with the API clock at -1 h")
-		_, err = s.WaitFinished(ctx, nil, 2*time.Minute)
+		finished, err := s.WaitFinished(ctx, nil, 2*time.Minute)
 		require.NoError(t, err)
+		assert.Empty(t, finished.Problems(), finished.String())
 	})
 }
