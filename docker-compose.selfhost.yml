@@ -32,7 +32,6 @@ services:
       - "8080:8080"
     environment:
       SEQUIN_API_TOKEN: ${SEQUIN_API_TOKEN:?run ./packages/scripts/selfhost-init.sh}
-      STRAIT_EDITION: community
       ALLOW_PRIVATE_ENDPOINTS: "false"
 
   strait-app-migrate:

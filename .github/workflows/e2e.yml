@@ -55,7 +55,6 @@ jobs:
       BETTER_AUTH_SECRET: e2e-better-auth-secret-for-testing-only
       BETTER_AUTH_URL: http://localhost:5173
       STRAIT_API_URL: http://localhost:8080
-      STRAIT_EDITION: community
       MODE: all
       PORT: 8080
       E2E_USER_EMAIL: e2e-test@strait.dev

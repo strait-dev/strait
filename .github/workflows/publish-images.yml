@@ -94,9 +94,9 @@ jobs:
             }
             core.setFailed('Timed out waiting for CI workflows to complete.');
 
-  community-api:
+  api:
     needs: check-ci
-    name: Community API Image
+    name: API Image
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -145,8 +145,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           sbom: true
           provenance: mode=max
-          cache-from: type=gha,scope=strait-community
-          cache-to: type=gha,mode=max,scope=strait-community
+          cache-from: type=gha,scope=strait-api
+          cache-to: type=gha,mode=max,scope=strait-api
           build-args: |
             VERSION=${{ github.ref_name }}
             COMMIT=${{ github.sha }}
@@ -237,147 +237,6 @@ jobs:
             docker buildx imagetools inspect "$tag" > /dev/null
           done <<< "$TAGS"
 
-  cloud-api:
-    needs: check-ci
-    name: Cloud API Image
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-      id-token: write # keyless cosign signing via Fulcio OIDC
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a # v4.0.0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
-
-      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-
-      - uses: docker/metadata-action@030e881283bb7a6894de51c315a6bfe6a94e05cf # v6.0.0
-        id: meta
-        with:
-          images: ${{ env.REGISTRY }}/strait-dev/strait-cloud
-          # Only publish the immutable semver tag. ArgoCD Image Updater uses
-          # the semver strategy and consumes {{version}} directly; {{major}}.{{minor}}
-          # and latest are mutable tags with no consumer here and only add
-          # verification footguns.
-          tags: |
-            type=semver,pattern={{version}}
-
-      - name: Build and push (multi-arch)
-        id: build
-        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
-        with:
-          context: apps/strait
-          file: apps/strait/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          sbom: true
-          provenance: mode=max
-          cache-from: type=gha,scope=strait-cloud
-          cache-to: type=gha,mode=max,scope=strait-cloud
-          build-args: |
-            VERSION=${{ github.ref_name }}
-            COMMIT=${{ github.sha }}
-            DATE=${{ github.event.head_commit.timestamp }}
-            BUILD_TAGS=cloud
-
-      - name: Scan pushed image with Trivy (amd64)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ env.REGISTRY }}/strait-dev/strait-cloud@${{ steps.build.outputs.digest }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-          timeout: 10m
-          trivyignores: ./.trivyignore
-
-      - name: Scan pushed image with Trivy (arm64)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_PLATFORM: linux/arm64
-        with:
-          image-ref: ${{ env.REGISTRY }}/strait-dev/strait-cloud@${{ steps.build.outputs.digest }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-          timeout: 10m
-          trivyignores: ./.trivyignore
-
-      - name: Sign image and attestations (keyless)
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-          REGISTRY: ${{ env.REGISTRY }}
-        run: |
-          set -euo pipefail
-          # --recursive walks the OCI index and signs every per-arch child
-          # manifest AND the attestation manifests (SBOM + SLSA provenance).
-          # Without it, cosign signs only the index digest, which Kyverno
-          # rejects once it resolves to a per-arch child at admission time.
-          #
-          # Rekor transparency log entries provide the timestamp proof the
-          # Kyverno policy verifies. An additional RFC 3161 TSA is a future
-          # enhancement but is currently incompatible with cosign 2.6+'s
-          # signing-config auto-discovery — it needs all service URLs
-          # specified together (fulcio, rekor, oidc, tsa) rather than just
-          # one. Tracked as a follow-up.
-          # The OIDC issuer is auto-discovered from the GitHub Actions
-          # runner environment (token.actions.githubusercontent.com). In
-          # cosign 2.6+, passing --oidc-issuer explicitly conflicts with
-          # the TUF-based signing config and errors with "cannot specify
-          # service URLs and use signing config". The default identity
-          # still matches the Kyverno policy's certificate-identity-regexp.
-          cosign sign --yes --recursive \
-            --timeout=3m \
-            "${REGISTRY}/strait-dev/strait-cloud@${DIGEST}"
-
-      - name: Verify signature
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-          REGISTRY: ${{ env.REGISTRY }}
-        run: |
-          set -euo pipefail
-          cosign verify \
-            --certificate-identity-regexp="https://github.com/strait-dev/strait/.github/workflows/publish-images.yml@refs/tags/.*" \
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-            "${REGISTRY}/strait-dev/strait-cloud@${DIGEST}"
-
-      # See the note on the community-api job: BuildKit attestations
-      # (sbom + provenance) are not readable by cosign verify-attestation.
-      # The Kyverno policy only verifies signatures, so the cosign verify
-      # step above is sufficient. imagetools inspect validates the
-      # attestation manifests exist.
-
-      - name: Verify pushed tags are pullable from GHCR
-        env:
-          TAGS: ${{ steps.meta.outputs.tags }}
-        run: |
-          set -euo pipefail
-          while IFS= read -r tag; do
-            [ -z "$tag" ] && continue
-            echo "Verifying $tag..."
-            docker buildx imagetools inspect "$tag" > /dev/null
-          done <<< "$TAGS"
-
   strait-app:
     needs: check-ci
     name: Strait App Image
@@ -413,7 +272,7 @@ jobs:
         id: meta
         with:
           images: ${{ env.REGISTRY }}/strait-dev/strait-app
-          # Mirror the community-api tag strategy. docker-compose.selfhost.yml
+          # Mirror the api tag strategy. docker-compose.selfhost.yml
           # pins to a specific minor version; the floating `:0`, `:0.1`, and
           # `:latest` tags let users opt into broader update windows.
           tags: |
@@ -427,8 +286,8 @@ jobs:
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
         with:
           # Context is the repo root, not apps/app. The TanStack Start
-          # app depends on workspace packages @strait/transactional and
-          # @strait/ui — bun install has to see the full graph.
+          # app is a Bun workspace member, so bun install has to see the
+          # full workspace graph.
           context: .
           file: apps/app/Dockerfile
           platforms: linux/amd64,linux/arm64
@@ -476,9 +335,9 @@ jobs:
           REGISTRY: ${{ env.REGISTRY }}
         run: |
           set -euo pipefail
-          # See community-api for the rationale behind --recursive and the
+          # See the api job for the rationale behind --recursive and the
           # OIDC issuer / TSA compatibility notes. Same Kyverno policy
-          # applies to all three images.
+          # applies to both images.
           cosign sign --yes --recursive \
             --timeout=3m \
             "${REGISTRY}/strait-dev/strait-app@${DIGEST}"
@@ -507,20 +366,18 @@ jobs:
 
   release-gate:
     name: Release Gate
-    needs: [community-api, cloud-api, strait-app]
+    needs: [api, strait-app]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require all image jobs to have succeeded
         run: |
-          community="${{ needs.community-api.result }}"
-          cloud="${{ needs.cloud-api.result }}"
+          api="${{ needs.api.result }}"
           app="${{ needs.strait-app.result }}"
-          echo "community-api=$community"
-          echo "cloud-api=$cloud"
+          echo "api=$api"
           echo "strait-app=$app"
-          if [[ "$community" != "success" || "$cloud" != "success" || "$app" != "success" ]]; then
+          if [[ "$api" != "success" || "$app" != "success" ]]; then
             echo "::error::one or more image jobs did not succeed"
             exit 1
           fi
@@ -591,7 +448,7 @@ jobs:
             return 0
           }
 
-          for image in strait strait-cloud strait-app; do
+          for image in strait strait-app; do
             CUR_TAG="${CURRENT#v}"
             PREV_TAG="${PREV#v}"
 
