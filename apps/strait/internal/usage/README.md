@@ -38,7 +38,7 @@ the count cache follows the committed row. Skipping it is safe.
 |---|---|---|---|
 | `*OverLimitError` | `ErrOverLimit` | a limit refused the call; carries `Kind`, `Meter`, `Limit`, `Used`, `ResetAt` | 429, `limit_exceeded` |
 | `*DegradedError` | `ErrServiceDegraded` | the usage store could not answer; unwraps to the cause | 503, `service_degraded` |
-| `*BudgetError` | `ErrBudgetExhausted`, `ErrBudgetHeld`, `ErrBudgetInvalid` | cost budget outcomes | defined for budgets |
+| `*BudgetError` (`budget_errors.go`) | `ErrBudgetExhausted`, `ErrBudgetHeld`, `ErrBudgetInvalid` | cost budget outcomes | defined for budgets |
 | `*ConfigError` | none | a limit value in config is invalid; start fails | start error |
 
 **Limits config** (`limits.go`): `ParseLimits(json)`. Keys: `<meter>_per_day` and

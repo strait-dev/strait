@@ -11,18 +11,12 @@ import (
 var (
 	ErrOverLimit       = errors.New("usage limit exceeded")
 	ErrServiceDegraded = errors.New("usage service degraded")
-	ErrBudgetExhausted = errors.New("budget exhausted")
-	ErrBudgetHeld      = errors.New("budget held")
-	ErrBudgetInvalid   = errors.New("budget invalid")
 )
 
 // Error codes carried by the typed errors. REST maps them to the response body.
 const (
 	CodeLimitExceeded   = "limit_exceeded"
 	CodeServiceDegraded = "service_degraded"
-	CodeBudgetExhausted = "budget_exhausted"
-	CodeBudgetHeld      = "budget_held"
-	CodeBudgetInvalid   = "budget_invalid"
 )
 
 // OverLimitError says a per-project limit from config refused an operation. It matches
@@ -83,46 +77,6 @@ func (e *DegradedError) Is(target error) bool { return target == ErrServiceDegra
 func (e *DegradedError) Code() string { return CodeServiceDegraded }
 
 func degraded(op string, err error) error { return &DegradedError{Op: op, Err: err} }
-
-// BudgetError is the shared shape of the budget errors. Budgets are built after P1; the
-// types exist now so callers and REST can match them.
-type BudgetError struct {
-	kind error
-	code string
-	// BudgetIDs lists every budget that caused the refusal (USE-Q6).
-	BudgetIDs []string
-	// Reason is a short reason code for the receipt.
-	Reason string
-}
-
-// NewBudgetExhausted returns the error for a block budget that is used up.
-func NewBudgetExhausted(reason string, budgetIDs ...string) *BudgetError {
-	return &BudgetError{kind: ErrBudgetExhausted, code: CodeBudgetExhausted, BudgetIDs: budgetIDs, Reason: reason}
-}
-
-// NewBudgetHeld returns the error for a hold budget that holds the call for a person.
-func NewBudgetHeld(reason string, budgetIDs ...string) *BudgetError {
-	return &BudgetError{kind: ErrBudgetHeld, code: CodeBudgetHeld, BudgetIDs: budgetIDs, Reason: reason}
-}
-
-// NewBudgetInvalid returns the error for a budget definition that is rejected.
-func NewBudgetInvalid(reason string) *BudgetError {
-	return &BudgetError{kind: ErrBudgetInvalid, code: CodeBudgetInvalid, Reason: reason}
-}
-
-// Error implements error.
-func (e *BudgetError) Error() string {
-	if len(e.BudgetIDs) == 0 {
-		return fmt.Sprintf("%v: %s", e.kind, e.Reason)
-	}
-	return fmt.Sprintf("%v: %s (budgets %s)", e.kind, e.Reason, strings.Join(e.BudgetIDs, ", "))
-}
-
-// Is matches the sentinel for this kind of budget error.
-func (e *BudgetError) Is(target error) bool { return target == e.kind }
-
-// Code is the stable machine code for the REST body.
-func (e *BudgetError) Code() string { return e.code }
 
 // ConfigError says a usage limit value in config is invalid. Start fails with it and
 // nothing is applied (USE-127). Key names the config key at fault.
