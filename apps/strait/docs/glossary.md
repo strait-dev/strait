@@ -152,6 +152,21 @@ up to a timeout, before it exits.
 _Avoid_: Graceful kill, shutdown (for the waiting part)
 _In code today_: `WORKER_DRAIN_TIMEOUT` and the executor drain in `internal/worker`.
 
+**Timer**:
+A stored due time after which the engine wakes a run: a delayed run's `scheduled_at`, or a
+failed attempt's retry. Timers are rows, not in-memory state, so they survive restarts.
+_Avoid_: Cron (that is a schedule), sleep (for the stored row)
+_In code today_: delayed runs are promoted by the delayed poller (`scheduler.DelayedPoller`,
+every worker runs one) against the database's `NOW()`; retries are `job_retries` rows whose
+`next_retry_at` the failing engine process stamps from its own clock.
+
+**Claim lease**:
+How long a claimed run may go without a heartbeat before another engine process takes it
+over.
+_Avoid_: Lock, timeout (that is the call's limit)
+_In code today_: `STALE_THRESHOLD`; the reaper requeues an `executing` run whose last
+heartbeat (stamped with the database's `NOW()`) is older than it.
+
 ## Testing
 
 **Crash harness**:
@@ -193,3 +208,10 @@ A crash harness stand-in for a customer worker that connects to a gateway over g
 each run it is given, and can hold, answer, drop its connection, or die.
 _Avoid_: Mock worker, worker process (for this rig)
 _In code today_: `crash.WorkerClient` in `internal/crash/grpcworker.go`.
+
+**Clock binary**:
+A crash build of the Strait binary whose wall clock a test can skew or step while the
+database and the other processes keep the real one.
+_Avoid_: Fake clock (that replaces time inside one test process)
+_In code today_: `crash.ClockBinary`, built with `go build -overlay` over `time.Now`; the
+offset comes from the file named by `STRAIT_CRASH_CLOCK_FILE` (`crash.Clock`).

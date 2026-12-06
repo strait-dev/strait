@@ -58,8 +58,30 @@ concurrency:
 
 jobs:
   crash:
+    name: crash (${{ matrix.shard.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 75 || 120 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 120 }}
+    strategy:
+      fail-fast: false
+      # Each shard runs a slice of internal/crash in its own job. The rest
+      # shard skips every name the other shards run, so a new crash test runs
+      # there until it is given a shard: no test is ever left out.
+      matrix:
+        shard:
+          - name: core
+            run: '^(TestHarness|TestP0BarJobKills|TestAllEngineProcessesKilled)$'
+          - name: jobs-slow
+            run: '^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills)$'
+          - name: jobs
+            run: '^TestJob'
+            skip: '^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills)$'
+          - name: pipelines
+            run: '^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills)$'
+          - name: timers
+            run: '^(TestP0Bar(TimerWake|SimulatedThreeDayWait|Failover|StalledEngineProcess)|TestTimer.*|TestEngineProcessClocks)$'
+          - name: rest
+            run: '.'
+            skip: '^(TestHarness|TestP0BarJobKills|TestAllEngineProcessesKilled|TestJob.*|TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestP0Bar(TimerWake|SimulatedThreeDayWait|Failover|StalledEngineProcess)|TestTimer.*|TestEngineProcessClocks)$'
     env:
       # The kill count for TestP0BarJobKills (KillsFromEnv). Pull requests
       # use the harness default; every other trigger runs the nightly bar.
@@ -67,7 +89,10 @@ jobs:
       # Known failures (knownFailure in internal/crash) skip on pull requests
       # and run strict everywhere else, so their misses stay visible on v2.
       STRAIT_CRASH_STRICT: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-      GO_TEST_TIMEOUT: ${{ github.event_name == 'pull_request' && '65m' || '110m' }}
+      GO_TEST_TIMEOUT: ${{ github.event_name == 'pull_request' && '40m' || '110m' }}
+      SHARD_NAME: ${{ matrix.shard.name }}
+      SHARD_RUN: ${{ matrix.shard.run }}
+      SHARD_SKIP: ${{ matrix.shard.skip }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -95,13 +120,13 @@ jobs:
             fi
           done
 
-      # The whole package runs, so a new crash test needs no workflow edit.
       - name: Run crash tests
         working-directory: apps/strait
         run: |
           set -o pipefail
-          echo "STRAIT_CRASH_KILLS=$STRAIT_CRASH_KILLS"
+          echo "shard=$SHARD_NAME STRAIT_CRASH_KILLS=$STRAIT_CRASH_KILLS STRAIT_CRASH_STRICT=$STRAIT_CRASH_STRICT"
           go test -tags crash -count=1 -v -timeout="$GO_TEST_TIMEOUT" \
+            -run "$SHARD_RUN" -skip "${SHARD_SKIP:-^$}" \
             ./internal/crash/... 2>&1 | tee crash-test.log
 
       - name: Publish crash summary
@@ -109,7 +134,7 @@ jobs:
         working-directory: apps/strait
         run: |
           {
-            echo "## Crash tests (STRAIT_CRASH_KILLS=$STRAIT_CRASH_KILLS)"
+            echo "## Crash tests: $SHARD_NAME (STRAIT_CRASH_KILLS=$STRAIT_CRASH_KILLS)"
             echo
             echo '```text'
             grep -E '^(=== RUN|--- (PASS|FAIL|SKIP)|ok |FAIL|PASS)|kill loop:|runs:|DUR-079 finding' crash-test.log || true
@@ -120,7 +145,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: crash-test-log
+          name: crash-test-log-${{ matrix.shard.name }}
           if-no-files-found: ignore
           path: apps/strait/crash-test.log
 
