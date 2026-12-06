@@ -195,4 +195,26 @@ func TestWorkflowStepDurability(t *testing.T) {
 		assert.Equal(t, stepRun.ID, orphans[0].StepRunID)
 		assert.Equal(t, run.ID, orphans[0].JobRunID)
 	})
+
+	t.Run("PIPE-060 a bootstrap that fails part way leaves no run and no step runs", func(t *testing.T) {
+		mustClean(t, ctx)
+		wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: new("project-bootstrap-rollback")})
+		job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new("project-bootstrap-rollback")})
+		step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(job.ID), StepRef: new("first")})
+		run := testutil.BuildWorkflowRun(wf.ID, &testutil.WorkflowRunOpts{ProjectID: new("project-bootstrap-rollback")})
+		good := testutil.BuildWorkflowStepRun(run.ID, step.ID, &testutil.WorkflowStepRunOpts{StepRef: new("first")})
+		// The second step run points at a step that does not exist, so its insert fails
+		// after the run and the first step run were already written in the transaction.
+		bad := testutil.BuildWorkflowStepRun(run.ID, "no-such-step", &testutil.WorkflowStepRunOpts{StepRef: new("second")})
+
+		err := q.CreateWorkflowRunBootstrap(ctx, run, []domain.WorkflowStepRun{*good, *bad}, time.Now())
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "create workflow step run bootstrap second", "the error is wrapped and names the step")
+		var runs, stepRuns int
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_runs WHERE id = $1`, run.ID).Scan(&runs))
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_step_runs WHERE workflow_run_id = $1`, run.ID).Scan(&stepRuns))
+		assert.Zero(t, runs, "no partial run")
+		assert.Zero(t, stepRuns, "no partial step runs")
+	})
 }
