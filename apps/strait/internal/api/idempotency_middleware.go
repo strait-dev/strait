@@ -317,7 +317,7 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 					return
 				}
 				registerTxCompletionHooks(r.Context(), func(context.Context) {
-					crashpoint.Hit(crashpoint.APIBeforeIdempotencyComplete)
+					crashpoint.Hit(crashpoint.APIAfterIdempotencyCommit)
 				}, nil)
 				return
 			}

@@ -51,11 +51,14 @@ const (
 	// QueueBeforeReadyEvent fires inside the enqueue transaction, after the
 	// run row is written and before its PgQue ready event is sent.
 	QueueBeforeReadyEvent Point = "queue.before_ready_event"
+	// APIAfterIdempotencyCommit fires after a request that holds a pending
+	// idempotency key succeeded inside a request transaction and that
+	// transaction committed: the work and the key's saved result are both
+	// durable, and the response has not been written.
+	APIAfterIdempotencyCommit Point = "api.after_idempotency_commit"
 	// APIBeforeIdempotencyComplete fires after a request that holds a pending
-	// idempotency key succeeded. The result is saved on the request's own
-	// transaction, so the point sits after that commit and the key already
-	// holds the result; on the path without a request transaction it sits
-	// before the result is saved.
+	// idempotency key succeeded without a request transaction, before the
+	// result is saved on the key.
 	APIBeforeIdempotencyComplete Point = "api.before_idempotency_complete"
 	// QueueBeforeEnqueueExisting fires when a run already moved back to
 	// queued is about to get its ready event, before the event is sent.
@@ -73,6 +76,7 @@ func Names() []Point {
 		WorkerBeforeRetrySchedule,
 		WorkerAfterRetrySchedule,
 		QueueBeforeReadyEvent,
+		APIAfterIdempotencyCommit,
 		APIBeforeIdempotencyComplete,
 		QueueBeforeEnqueueExisting,
 	}

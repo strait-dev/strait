@@ -758,9 +758,9 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 	})
 }
 
-// TestJobTriggerResponseLost kills the API after the trigger committed its run
-// and before the idempotency middleware saved the result on the key, then
-// retries with the same key.
+// TestJobTriggerResponseLost kills the API after the trigger's transaction
+// committed its run and the key's saved result, before the response was
+// written, then retries with the same key.
 func TestJobTriggerResponseLost(t *testing.T) {
 	const retries = 10
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -770,7 +770,7 @@ func TestJobTriggerResponseLost(t *testing.T) {
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "response-lost"})
 	require.NoError(t, err)
 	api := s.Process("api")
-	api.SetEnv(crashpoint.EnvVar, string(crashpoint.APIBeforeIdempotencyComplete))
+	api.SetEnv(crashpoint.EnvVar, string(crashpoint.APIAfterIdempotencyCommit))
 	require.NoError(t, api.Restart(ctx))
 
 	const key = "lost-1"
@@ -779,7 +779,7 @@ func TestJobTriggerResponseLost(t *testing.T) {
 	wctx, wcancel := context.WithTimeout(ctx, 30*time.Second)
 	require.NoError(t, waitExit(wctx, api))
 	wcancel()
-	require.Equal(t, 1, api.CrashpointHits()[crashpoint.APIBeforeIdempotencyComplete])
+	require.Equal(t, 1, api.CrashpointHits()[crashpoint.APIAfterIdempotencyCommit])
 	api.UnsetEnv(crashpoint.EnvVar)
 	require.NoError(t, api.Start(ctx))
 

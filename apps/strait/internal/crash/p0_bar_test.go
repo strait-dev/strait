@@ -26,9 +26,10 @@ const mixWorkerSpec = "*=0.01," +
 	string(crashpoint.WorkerAfterRetrySchedule) + "=0.1"
 
 // mixAPISpec arms the kill point of the trigger transaction in the API process
-// of the kill mixes. APIBeforeIdempotencyComplete is armed only in
+// of the kill mixes. APIAfterIdempotencyCommit is armed only in
 // TestJobTriggerResponseLost, which owns the row about a trigger whose
-// response is lost; no mix claims it.
+// response is lost; no mix claims it. APIBeforeIdempotencyComplete is on the
+// path without a request transaction, which no trigger takes.
 const mixAPISpec = string(crashpoint.QueueBeforeReadyEvent) + "=0.01"
 
 // mixPoints are the kill points the kill mixes arm and every run reaches, so a
