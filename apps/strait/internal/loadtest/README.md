@@ -76,8 +76,8 @@ a unit test can replace it.
 
 ## Edges
 
-Imports `internal/domain` and the generated worker-plane protobuf package
-(`api/grpc/proto/workerv1`) only; it reaches Strait through HTTP, Postgres, and Redis. Imported
+Imports `internal/domain`, `internal/testutil` (the deterministic `ID` for fixture ids), and the
+generated worker-plane protobuf package (`api/grpc/proto/workerv1`) only; it reaches Strait through HTTP, Postgres, and Redis. Imported
 by its own tests and `cmd/report`. It does not import `internal/api`, so a harness bug cannot
 share a defect with the code it measures.
 
@@ -86,7 +86,8 @@ share a defect with the code it measures.
 Owns no tables. It reads `job_run_read_state` for run outcomes and `pg_stat_activity`,
 `pg_locks`, and the reaper counter `strait_reaper_operations_total` from `/metrics`. Chaos
 scenarios insert and then delete their own rows in `job_runs` and `run_events`, marked
-`loadtest-clock-skew-*` and `loadtest-flood-*` or `loadtest_flood`.
+by the `clock_skew` or `run_event_flood` scenario in their JSON or by the `loadtest_flood`
+event type; the ids are UUIDs.
 
 ## How it works
 
