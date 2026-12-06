@@ -99,6 +99,25 @@ func TestConfigRateLimit(t *testing.T) {
 		assert.Empty(t, rr.Header().Get("X-RateLimit-Limit"), "no limit means no limit headers")
 	})
 
+	t.Run("REST-107 a project with no configured limit is not throttled by a built-in default", func(t *testing.T) {
+		t.Parallel()
+		// The config a fresh install loads: both env limits are zero (see TestLoad_RESTRateLimitDefaults).
+		ts := newUsageRLServer(t, `{"projects":{"other":{"rest_requests_per_minute":1}}}`, &config.Config{DefaultAPIKeyRateWindowSecs: 60})
+
+		got := statuses(ts, 1500, func() *http.Request { return projectRequest("p1", "k1", &domain.APIKey{}) })
+
+		assert.NotContains(t, got, limited)
+	})
+
+	t.Run("REST-107 an instance default in USAGE_LIMITS limits a project with no limit of its own", func(t *testing.T) {
+		t.Parallel()
+		ts := newUsageRLServer(t, `{"default":{"rest_requests_per_minute":2}}`, nil)
+
+		got := statuses(ts, 3, func() *http.Request { return projectRequest("p1", "k1", &domain.APIKey{}) })
+
+		assert.Equal(t, []int{ok, ok, limited}, got)
+	})
+
 	t.Run("REST-108 a key limit above the project limit is capped at the project limit", func(t *testing.T) {
 		t.Parallel()
 		ts := newUsageRLServer(t, `{"projects":{"p1":{"rest_requests_per_minute":3}}}`, nil)
