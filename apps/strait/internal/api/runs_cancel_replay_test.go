@@ -1,0 +1,249 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var runsTerminalStatuses = []domain.RunStatus{
+	domain.StatusCompleted,
+	domain.StatusFailed,
+	domain.StatusTimedOut,
+	domain.StatusCrashed,
+	domain.StatusSystemFailed,
+	domain.StatusCanceled,
+	domain.StatusExpired,
+	domain.StatusDeadLetter,
+}
+
+func TestRunsCancelOfAnEndedRun(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range runsTerminalStatuses {
+		t.Run("RUNS-153 cancel of a "+string(status)+" run is rejected and changes nothing", func(t *testing.T) {
+			t.Parallel()
+			var moves atomic.Int32
+			ms := &APIStoreMock{
+				GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: status}, nil
+				},
+				UpdateRunStatusFunc: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+					moves.Add(1)
+					return nil
+				},
+			}
+			srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-1", ""))
+
+			assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+			assert.Contains(t, w.Body.String(), "run already in terminal state")
+			assert.Zero(t, moves.Load(), "no state move for an ended run")
+		})
+	}
+}
+
+func TestRunsCancelOfAnotherProjectsRun(t *testing.T) {
+	t.Parallel()
+
+	var moves atomic.Int32
+	ms := &APIStoreMock{
+		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+			return &domain.JobRun{ID: id, ProjectID: "proj-bbb", Status: domain.StatusQueued}, nil
+		},
+		UpdateRunStatusFunc: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+			moves.Add(1)
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-aaa")
+	_, err := srv.handleCancelRun(ctx, &CancelRunInput{RunID: "run-1"})
+
+	require.Error(t, err)
+	assert.True(t, isHumaStatusError(err, http.StatusNotFound), "RUNS-158 a run of another project is not found, got %v", err)
+	assert.Zero(t, moves.Load(), "RUNS-158 the other project's run is not canceled")
+}
+
+func TestRunsCancelReachesEveryDescendant(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	var cancelCalls [][]string
+	getRunCalls := 0
+	ms := &APIStoreMock{
+		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			getRunCalls++
+			if getRunCalls == 1 {
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			}
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusCanceled}, nil
+		},
+		UpdateRunStatusFunc: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+			return nil
+		},
+		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			cancelCalls = append(cancelCalls, append([]string(nil), parentIDs...))
+			switch len(cancelCalls) {
+			case 1, 2:
+				return 1, nil
+			default:
+				return 0, nil
+			}
+		},
+		ListChildRunsFunc: func(_ context.Context, parentID string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+			if cursor != nil {
+				return nil, nil
+			}
+			switch parentID {
+			case "run-parent":
+				return []domain.JobRun{{ID: "run-child", CreatedAt: time.Now()}}, nil
+			case "run-child":
+				return []domain.JobRun{{ID: "run-grandchild", CreatedAt: time.Now()}}, nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-parent", ""))
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.GreaterOrEqual(t, len(cancelCalls), 2)
+	assert.Equal(t, []string{"run-parent"}, cancelCalls[0], "RUNS-233 the children of the canceled parent are canceled")
+	assert.Equal(t, []string{"run-child"}, cancelCalls[1], "RUNS-233 the grandchildren follow")
+}
+
+func TestRunsBulkCancelRepeatChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	runs := map[string]*domain.JobRun{
+		"run-a": {ID: "run-a", ProjectID: "proj-1", Status: domain.StatusQueued},
+		"run-b": {ID: "run-b", ProjectID: "proj-1", Status: domain.StatusExecuting},
+	}
+	var bulkCalls atomic.Int32
+	ms := &APIStoreMock{
+		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			out := make(map[string]*domain.JobRun, len(ids))
+			for _, id := range ids {
+				if run, ok := runs[id]; ok {
+					copied := *run
+					out[id] = &copied
+				}
+			}
+			return out, nil
+		},
+		BulkCancelRunsFunc: func(_ context.Context, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
+			bulkCalls.Add(1)
+			mu.Lock()
+			defer mu.Unlock()
+			results := make([]store.BulkCancelResult, 0, len(ids))
+			for _, id := range ids {
+				previous := runs[id].Status
+				runs[id].Status = domain.StatusCanceled
+				results = append(results, store.BulkCancelResult{ID: id, PreviousStatus: previous, Canceled: true})
+			}
+			return results, nil
+		},
+		CancelChildRunsByParentIDsFunc: func(context.Context, []string, time.Time, string) (int64, error) { return 0, nil },
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	call := func() BulkCancelResponse {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/bulk-cancel", `{"run_ids":["run-a","run-b"]}`))
+		require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+		var resp BulkCancelResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		return resp
+	}
+
+	first := call()
+	assert.Equal(t, 2, first.Canceled)
+	assert.Equal(t, int32(1), bulkCalls.Load())
+
+	second := call()
+	assert.Zero(t, second.Canceled, "RUNS-246 the repeat cancels nothing")
+	assert.Equal(t, 2, second.Failed, "RUNS-246 the repeat reports each run as not changed")
+	assert.Equal(t, int32(1), bulkCalls.Load(), "RUNS-246 the repeat makes no store move")
+	for _, result := range second.Results {
+		assert.Equal(t, string(domain.StatusCanceled), result.Status)
+		assert.Equal(t, "run already in terminal state", result.Error)
+	}
+}
+
+func TestRunsReplayCopiesPriorityTagsAndConcurrencyKey(t *testing.T) {
+	t.Parallel()
+
+	original := &domain.JobRun{
+		ID:             "run-orig",
+		JobID:          "job-1",
+		ProjectID:      "proj-1",
+		Status:         domain.StatusFailed,
+		Payload:        json.RawMessage(`{"a":1}`),
+		Priority:       7,
+		Tags:           map[string]string{"team": "billing"},
+		ConcurrencyKey: "tenant-9",
+		IdempotencyKey: "idem-orig",
+		JobVersion:     3,
+	}
+	var enqueued []*domain.JobRun
+	ms := &APIStoreMock{
+		GetRunFunc: func(context.Context, string) (*domain.JobRun, error) {
+			copied := *original
+			return &copied, nil
+		},
+		GetJobFunc: func(context.Context, string) (*domain.Job, error) {
+			return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
+		},
+	}
+	mq := &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
+		enqueued = append(enqueued, run)
+		return nil
+	}}
+	srv := newTestServer(t, ms, mq, nil)
+
+	for range 2 {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-orig/replay", ""))
+		require.Equal(t, http.StatusCreated, w.Code, "body: %s", w.Body.String())
+	}
+
+	require.Len(t, enqueued, 2, "RUNS-179 two replays make two runs")
+	assert.NotSame(t, enqueued[0], enqueued[1])
+	for _, replay := range enqueued {
+		assert.NotEqual(t, "run-orig", replay.ID, "RUNS-179 the replay is its own run")
+		assert.Equal(t, 7, replay.Priority, "RUNS-180")
+		assert.Equal(t, map[string]string{"team": "billing"}, replay.Tags, "RUNS-180")
+		assert.Equal(t, "tenant-9", replay.ConcurrencyKey, "RUNS-180")
+		assert.Empty(t, replay.IdempotencyKey, "RUNS-180 the idempotency key is not copied")
+		assert.Equal(t, "job-1", replay.JobID)
+		assert.JSONEq(t, `{"a":1}`, string(replay.Payload))
+	}
+	assert.Equal(t, domain.StatusFailed, original.Status, "RUNS-179 the original is unchanged")
+}

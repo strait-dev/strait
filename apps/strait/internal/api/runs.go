@@ -304,6 +304,8 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 		Payload:     payload,
 		TriggeredBy: domain.TriggerManual,
 		Priority:    originalRun.Priority,
+		// The concurrency key stays so the replay counts against the same per-key limit.
+		ConcurrencyKey: originalRun.ConcurrencyKey,
 		// Deliberately do NOT copy IdempotencyKey: replays are independent
 		// operations. Copying the key would conflict with any active run
 		// that shares the same key (the DB unique partial index only covers
