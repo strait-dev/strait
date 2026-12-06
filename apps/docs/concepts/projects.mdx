@@ -143,6 +143,8 @@ curl -X POST "$STRAIT_BASE_URL/v1/api-keys/{keyID}/rotate" \
   -d '{ "grace_period_minutes": 120 }'
 ```
 
+A key can be rotated once. Rotating a key that is already rotated, or revoked, returns `409`, so two callers racing to rotate the same key produce one replacement. A key stops working at the instant of its `expires_at`, and a rotated key stops at the instant its grace period ends.
+
 Revoke a key immediately with `DELETE /v1/api-keys/{keyID}`. See [Authentication](/guides/authentication) for the full key lifecycle.
 
 ---
