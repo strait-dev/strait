@@ -142,9 +142,9 @@ func (s *Server) handleExportRuns(ctx context.Context, input *ExportRunsInput) (
 				finishedAt = run.FinishedAt.Format(time.RFC3339Nano)
 			}
 			return cw.Write([]string{
-				run.ID, run.JobID, string(run.Status), strconv.Itoa(run.Attempt),
-				run.TriggeredBy, run.CreatedAt.Format(time.RFC3339Nano),
-				startedAt, finishedAt, run.Error,
+				sanitizeCSVCell(run.ID), sanitizeCSVCell(run.JobID), sanitizeCSVCell(string(run.Status)), strconv.Itoa(run.Attempt),
+				sanitizeCSVCell(run.TriggeredBy), run.CreatedAt.Format(time.RFC3339Nano),
+				startedAt, finishedAt, sanitizeCSVCell(run.Error),
 			})
 		}); err != nil {
 			slog.Error("export stream interrupted", "type", "runs", "format", "csv", "project_id", projectID, "error", err)
