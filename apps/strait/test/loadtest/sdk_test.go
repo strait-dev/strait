@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
@@ -59,7 +60,7 @@ func seedManyExecutingRuns(t *testing.T, jobID string, n int) ([]string, []strin
 
 func TestSDK_Log(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-log-" + newID()
+	projectID := testutil.ID("proj-sdk-log-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -88,7 +89,7 @@ func TestSDK_Log(t *testing.T) {
 
 func TestSDK_Progress(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-prog-" + newID()
+	projectID := testutil.ID("proj-sdk-prog-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -121,7 +122,7 @@ func TestSDK_Progress(t *testing.T) {
 
 func TestSDK_Annotate(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-ann-" + newID()
+	projectID := testutil.ID("proj-sdk-ann-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -152,7 +153,7 @@ func TestSDK_Annotate(t *testing.T) {
 
 func TestSDK_Heartbeat(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-hb-" + newID()
+	projectID := testutil.ID("proj-sdk-hb-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -179,7 +180,7 @@ func TestSDK_Heartbeat(t *testing.T) {
 
 func TestSDK_Checkpoint(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-ckpt-" + newID()
+	projectID := testutil.ID("proj-sdk-ckpt-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -210,7 +211,7 @@ func TestSDK_Checkpoint(t *testing.T) {
 
 func TestSDK_Output(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-out-" + newID()
+	projectID := testutil.ID("proj-sdk-out-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -244,7 +245,7 @@ func TestSDK_Output(t *testing.T) {
 
 func TestSDK_Complete(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-comp-" + newID()
+	projectID := testutil.ID("proj-sdk-comp-" + newID())
 	jobID := seedJob(t, projectID)
 
 	// Each complete request consumes a run (terminal transition), so we need
@@ -279,7 +280,7 @@ func TestSDK_Complete(t *testing.T) {
 
 func TestSDK_Fail(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-fail-" + newID()
+	projectID := testutil.ID("proj-sdk-fail-" + newID())
 	jobID := seedJob(t, projectID)
 
 	const poolSize = 500
@@ -309,7 +310,7 @@ func TestSDK_Fail(t *testing.T) {
 
 func TestSDK_Spawn(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-spawn-" + newID()
+	projectID := testutil.ID("proj-sdk-spawn-" + newID())
 	// Parent job for spawning
 	parentJobID := seedJob(t, projectID)
 	// Child job that gets spawned — must exist before spawn call
@@ -343,7 +344,7 @@ func TestSDK_Spawn(t *testing.T) {
 
 func TestSDK_Continue(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-cont-" + newID()
+	projectID := testutil.ID("proj-sdk-cont-" + newID())
 	jobID := seedJob(t, projectID)
 
 	// Continue is a terminal-like operation: it completes the current run and
@@ -375,7 +376,7 @@ func TestSDK_Continue(t *testing.T) {
 
 func TestSDK_WaitForEvent(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-wfe-" + newID()
+	projectID := testutil.ID("proj-sdk-wfe-" + newID())
 	jobID := seedJob(t, projectID)
 
 	// Each wait-for-event transitions run to waiting (one-time operation per run),
@@ -408,7 +409,7 @@ func TestSDK_WaitForEvent(t *testing.T) {
 
 func TestSDK_ConcurrentMixedOperations(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-mix-" + newID()
+	projectID := testutil.ID("proj-sdk-mix-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -462,7 +463,7 @@ func TestSDK_ConcurrentMixedOperations(t *testing.T) {
 
 func TestSDK_RapidHeartbeat(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-rhb-" + newID()
+	projectID := testutil.ID("proj-sdk-rhb-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -485,7 +486,7 @@ func TestSDK_RapidHeartbeat(t *testing.T) {
 
 func TestSDK_MultiRunLogFanOut(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-sdk-fanout-" + newID()
+	projectID := testutil.ID("proj-sdk-fanout-" + newID())
 	jobID := seedJob(t, projectID)
 
 	const numRuns = 50

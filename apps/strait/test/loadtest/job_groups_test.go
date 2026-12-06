@@ -9,11 +9,13 @@ import (
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 func TestJobGroups_Create(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-jg-create-" + newID()
+	projectID := testutil.ID("proj-jg-create-" + newID())
 
 	tgt := newTargeter("POST", "/v1/job-groups/", func() []byte {
 		slug := "grp-" + newID()
@@ -46,7 +48,7 @@ func TestJobGroups_Create(t *testing.T) {
 
 func TestJobGroups_List(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-jg-list-" + newID()
+	projectID := testutil.ID("proj-jg-list-" + newID())
 	for range 20 {
 		seedJobGroup(t, projectID)
 	}
@@ -72,7 +74,7 @@ func TestJobGroups_List(t *testing.T) {
 
 func TestJobGroups_Get(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-jg-get-" + newID()
+	projectID := testutil.ID("proj-jg-get-" + newID())
 	groupID := seedJobGroup(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/job-groups/"+groupID+"/", nil)
@@ -96,7 +98,7 @@ func TestJobGroups_Get(t *testing.T) {
 
 func TestJobGroups_Update(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-jg-upd-" + newID()
+	projectID := testutil.ID("proj-jg-upd-" + newID())
 	groupID := seedJobGroup(t, projectID)
 
 	var counter atomic.Int64
@@ -124,7 +126,7 @@ func TestJobGroups_Update(t *testing.T) {
 
 func TestJobGroups_Delete(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-jg-del-" + newID()
+	projectID := testutil.ID("proj-jg-del-" + newID())
 
 	groupIDs := make([]string, 200)
 	for i := range 200 {
@@ -152,7 +154,7 @@ func TestJobGroups_Delete(t *testing.T) {
 
 func TestJobGroups_ListJobsByGroup(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-jg-jobs-" + newID()
+	projectID := testutil.ID("proj-jg-jobs-" + newID())
 	groupID := seedJobGroup(t, projectID)
 	for range 10 {
 		seedJob(t, projectID)
@@ -174,7 +176,7 @@ func TestJobGroups_ListJobsByGroup(t *testing.T) {
 
 func TestJobGroups_PauseAll(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-jg-pause-" + newID()
+	projectID := testutil.ID("proj-jg-pause-" + newID())
 	groupID := seedJobGroup(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/job-groups/"+groupID+"/pause-all", nil)
@@ -188,7 +190,7 @@ func TestJobGroups_PauseAll(t *testing.T) {
 
 func TestJobGroups_ResumeAll(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-jg-resume-" + newID()
+	projectID := testutil.ID("proj-jg-resume-" + newID())
 	groupID := seedJobGroup(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/job-groups/"+groupID+"/resume-all", nil)
@@ -202,7 +204,7 @@ func TestJobGroups_ResumeAll(t *testing.T) {
 
 func TestJobGroups_Stats(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-jg-stats-" + newID()
+	projectID := testutil.ID("proj-jg-stats-" + newID())
 	groupID := seedJobGroup(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/job-groups/"+groupID+"/stats", nil)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -19,7 +20,7 @@ import (
 
 func TestLoadWorker_BulkTriggerThroughput(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lw-bulk-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lw-bulk-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume()
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
@@ -48,7 +49,7 @@ func TestLoadWorker_BulkTriggerThroughput(t *testing.T) {
 
 func TestLoadWorker_ConcurrentTriggers(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lw-conc-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lw-conc-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"worker-conc","slug":"worker-conc-%d","endpoint_url":"https://example.com/conc","max_attempts":1,"timeout_secs":30}`,
@@ -96,7 +97,7 @@ func TestLoadWorker_ConcurrentTriggers(t *testing.T) {
 func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
-	projectID := "proj-lw-hb-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lw-hb-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"worker-hb","slug":"worker-hb-%d","endpoint_url":"https://example.com/hb","max_attempts":1,"timeout_secs":60}`,
@@ -151,7 +152,7 @@ func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 
 func TestLoadWorker_RunCreationAndListing(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lw-list-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lw-list-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume()
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(

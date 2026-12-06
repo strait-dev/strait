@@ -15,6 +15,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
@@ -61,7 +62,7 @@ func TestDoS_ConnectionPoolSaturation(t *testing.T) {
 	shortCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
-	_, err := testStore.GetRun(shortCtx, "nonexistent-run-id")
+	_, err := testStore.GetRun(shortCtx, testutil.ID("nonexistent-run-id"))
 	// We expect either a timeout error or a "not found" (if the last
 	// connection was available). Either is acceptable; a hang is not.
 	if err != nil {
@@ -122,7 +123,7 @@ func TestDoS_AdvisoryLockExhaustion(t *testing.T) {
 	}
 
 	// Verify the system is still operational.
-	projectID := "proj-lock-exhaust-" + newID()
+	projectID := testutil.ID("proj-lock-exhaust-" + newID())
 	job := createJob(t, projectID, "Lock Exhaust", "lock-exhaust-"+newID())
 	require.NotEqual(t, "",
 
@@ -141,7 +142,7 @@ func TestDoS_AdvisoryLockExhaustion(t *testing.T) {
 func TestDoS_ConcurrentSSEConnections(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-sse-conc-" + newID()
+	projectID := testutil.ID("proj-sse-conc-" + newID())
 	job := createJob(t, projectID, "SSE Concurrent", "sse-conc-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -233,7 +234,7 @@ func TestDoS_CacheEvictionStorm(t *testing.T) {
 func TestDoS_WebhookDeliveryQueueOverflow(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-wh-overflow-" + newID()
+	projectID := testutil.ID("proj-wh-overflow-" + newID())
 	job := createJob(t, projectID, "WH Overflow", "wh-overflow-"+newID())
 	jobID := asString(t, job, "id")
 	run := triggerJob(t, jobID, `{"payload":{"overflow":true}}`, "")

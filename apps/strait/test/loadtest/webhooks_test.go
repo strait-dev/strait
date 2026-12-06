@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
@@ -18,7 +19,7 @@ import (
 
 func TestWebhooks_ListDeliveries(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-whd-list-" + newID()
+	projectID := testutil.ID("proj-whd-list-" + newID())
 	seedJob(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/webhooks/deliveries/?project_id="+projectID, nil)
@@ -42,7 +43,7 @@ func TestWebhooks_ListDeliveries(t *testing.T) {
 
 func TestWebhooks_ListDeliveriesLegacyRoute(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-whd-leg-" + newID()
+	projectID := testutil.ID("proj-whd-leg-" + newID())
 	seedJob(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/webhook-deliveries?project_id="+projectID, nil)
@@ -61,7 +62,7 @@ func TestWebhooks_ListDeliveriesLegacyRoute(t *testing.T) {
 
 func TestWebhookSubscriptions_Create(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-whs-create-" + newID()
+	projectID := testutil.ID("proj-whs-create-" + newID())
 
 	tgt := newTargeter("POST", "/v1/webhooks/subscriptions/", func() []byte {
 		return fmt.Appendf(nil,
@@ -89,7 +90,7 @@ func TestWebhookSubscriptions_Create(t *testing.T) {
 
 func TestWebhookSubscriptions_List(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-whs-list-" + newID()
+	projectID := testutil.ID("proj-whs-list-" + newID())
 	for range 15 {
 		seedWebhookSubscription(t, projectID)
 	}
@@ -115,7 +116,7 @@ func TestWebhookSubscriptions_List(t *testing.T) {
 
 func TestWebhookSubscriptions_Delete(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-whs-del-" + newID()
+	projectID := testutil.ID("proj-whs-del-" + newID())
 
 	subIDs := make([]string, 200)
 	for i := range 200 {
@@ -143,7 +144,7 @@ func TestWebhookSubscriptions_Delete(t *testing.T) {
 
 func TestWebhooks_GetDelivery(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-webhook-delivery-get-" + newID()
+	projectID := testutil.ID("proj-webhook-delivery-get-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, _ := seedRun(t, jobID)
 
@@ -199,7 +200,7 @@ func TestWebhooks_GetDelivery(t *testing.T) {
 
 func TestWebhooks_RetryDelivery(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-webhook-delivery-retry-" + newID()
+	projectID := testutil.ID("proj-webhook-delivery-retry-" + newID())
 	jobID := seedJob(t, projectID)
 	runID, _ := seedRun(t, jobID)
 

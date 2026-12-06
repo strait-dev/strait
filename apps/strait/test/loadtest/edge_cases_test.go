@@ -11,18 +11,20 @@ import (
 	"time"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 func TestEdge_NotFoundResponses(t *testing.T) {
 	mustClean(t)
 
 	notFoundPaths := []string{
-		"/v1/jobs/nonexistent-job-id/",
-		"/v1/runs/nonexistent-run-id/",
-		"/v1/workflows/nonexistent-wf-id/",
-		"/v1/environments/nonexistent-env-id/",
-		"/v1/job-groups/nonexistent-group-id/",
-		"/v1/roles/nonexistent-role-id",
+		"/v1/jobs/" + testutil.ID("nonexistent-job-id") + "/",
+		"/v1/runs/" + testutil.ID("nonexistent-run-id") + "/",
+		"/v1/workflows/" + testutil.ID("nonexistent-wf-id") + "/",
+		"/v1/environments/" + testutil.ID("nonexistent-env-id") + "/",
+		"/v1/job-groups/" + testutil.ID("nonexistent-group-id") + "/",
+		"/v1/roles/" + testutil.ID("nonexistent-role-id"),
 	}
 
 	var counter atomic.Int64
@@ -210,7 +212,7 @@ func TestEdge_MalformedJSON(t *testing.T) {
 
 func TestEdge_LargePayload(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-edge-large-" + newID()
+	projectID := testutil.ID("proj-edge-large-" + newID())
 	jobID := seedJob(t, projectID)
 
 	// 100KB payload
@@ -267,7 +269,7 @@ func TestEdge_EmptyBody(t *testing.T) {
 
 func TestEdge_DuplicateSlug(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-edge-dup-" + newID()
+	projectID := testutil.ID("proj-edge-dup-" + newID())
 	slug := "dup-slug-" + newID()
 
 	httpDo(t, "POST", "/v1/jobs/", fmt.Sprintf(
@@ -295,7 +297,7 @@ func TestEdge_DuplicateSlug(t *testing.T) {
 
 func TestEdge_ConcurrentDeleteSameResource(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-edge-cdel-" + newID()
+	projectID := testutil.ID("proj-edge-cdel-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := func(tgt *vegeta.Target) error {
@@ -315,7 +317,7 @@ func TestEdge_ConcurrentDeleteSameResource(t *testing.T) {
 
 func TestEdge_RapidCreateDelete(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-edge-rcd-" + newID()
+	projectID := testutil.ID("proj-edge-rcd-" + newID())
 
 	var counter atomic.Int64
 	tgt := func(tgt *vegeta.Target) error {
@@ -375,7 +377,7 @@ func TestEdge_MethodNotAllowed(t *testing.T) {
 
 func TestEdge_PaginationLimits(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-edge-page-" + newID()
+	projectID := testutil.ID("proj-edge-page-" + newID())
 	seedManyJobs(t, projectID, 50)
 
 	pageSizes := []string{"1", "10", "50", "100", "500"}
@@ -406,7 +408,7 @@ func TestEdge_PaginationLimits(t *testing.T) {
 
 func TestEdge_IdempotencyKey(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-edge-idem-" + newID()
+	projectID := testutil.ID("proj-edge-idem-" + newID())
 	jobID := seedJob(t, projectID)
 
 	idempotencyKey := "idem-" + newID()

@@ -10,11 +10,13 @@ import (
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestLoadWorkflow_CreateThroughput(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwf-create-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwf-create-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume()
 
 	start := time.Now()
@@ -34,7 +36,7 @@ func TestLoadWorkflow_CreateThroughput(t *testing.T) {
 
 func TestLoadWorkflow_TriggerThroughput(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwf-trig-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwf-trig-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume() / 2
 
 	w := doRequest(t, "POST", "/v1/workflows/", fmt.Sprintf(
@@ -63,7 +65,7 @@ func TestLoadWorkflow_TriggerThroughput(t *testing.T) {
 
 func TestLoadWorkflow_ConcurrentTrigger(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwf-ctrig-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwf-ctrig-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/workflows/", fmt.Sprintf(
 		`{"project_id":"%s","name":"ctrig-wf","slug":"ctrig-wf-%d","enabled":true}`,
@@ -104,7 +106,7 @@ func TestLoadWorkflow_ConcurrentTrigger(t *testing.T) {
 
 func TestLoadWorkflow_ListRunsPaginated(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwf-lruns-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwf-lruns-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume() / 5
 
 	w := doRequest(t, "POST", "/v1/workflows/", fmt.Sprintf(
@@ -148,7 +150,7 @@ func TestLoadWorkflow_MultiWorkflowCreation(t *testing.T) {
 	for p := range projectCount {
 		projIdx := p
 		wg.Go(func() {
-			projectID := fmt.Sprintf("proj-lwf-multi-%d-%d", time.Now().UnixNano(), projIdx)
+			projectID := testutil.ID(fmt.Sprintf("proj-lwf-multi-%d-%d", time.Now().UnixNano(), projIdx))
 			for i := range wfPerProject {
 				resp := doRequest(t, "POST", "/v1/workflows/", fmt.Sprintf(
 					`{"project_id":"%s","name":"mwf-%d","slug":"mwf-%d-%d-%d","enabled":true}`,

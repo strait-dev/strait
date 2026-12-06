@@ -11,11 +11,13 @@ import (
 	"time"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 func TestTriggers_BasicTrigger(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-basic-" + newID()
+	projectID := testutil.ID("proj-trig-basic-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
@@ -41,7 +43,7 @@ func TestTriggers_BasicTrigger(t *testing.T) {
 
 func TestTriggers_WithUniqueIdempotencyKeys(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-idem-" + newID()
+	projectID := testutil.ID("proj-trig-idem-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := func(tgt *vegeta.Target) error {
@@ -75,7 +77,7 @@ func TestTriggers_WithUniqueIdempotencyKeys(t *testing.T) {
 
 func TestTriggers_SameIdempotencyKey(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-idem-same-" + newID()
+	projectID := testutil.ID("proj-trig-idem-same-" + newID())
 	jobID := seedJob(t, projectID)
 	fixedKey := "idem-fixed-" + newID()
 
@@ -108,7 +110,7 @@ func TestTriggers_SameIdempotencyKey(t *testing.T) {
 
 func TestTriggers_DelayedScheduling(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-delayed-" + newID()
+	projectID := testutil.ID("proj-trig-delayed-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
@@ -135,7 +137,7 @@ func TestTriggers_DelayedScheduling(t *testing.T) {
 
 func TestTriggers_WithPriority(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-prio-" + newID()
+	projectID := testutil.ID("proj-trig-prio-" + newID())
 	jobID := seedJob(t, projectID)
 
 	var counter atomic.Int64
@@ -164,7 +166,7 @@ func TestTriggers_WithPriority(t *testing.T) {
 
 func TestTriggers_BulkTrigger(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-bulk-" + newID()
+	projectID := testutil.ID("proj-trig-bulk-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger/bulk", func() []byte {
@@ -197,7 +199,7 @@ func TestTriggers_BulkTrigger(t *testing.T) {
 
 func TestTriggers_ConcurrentSameJob(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-conc-same-" + newID()
+	projectID := testutil.ID("proj-trig-conc-same-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
@@ -213,7 +215,7 @@ func TestTriggers_ConcurrentSameJob(t *testing.T) {
 
 func TestTriggers_ConcurrentDifferentJobs(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-conc-diff-" + newID()
+	projectID := testutil.ID("proj-trig-conc-diff-" + newID())
 	jobIDs := seedManyJobs(t, projectID, 10)
 
 	var counter atomic.Int64
@@ -248,7 +250,7 @@ func TestTriggers_ConcurrentDifferentJobs(t *testing.T) {
 
 func TestTriggers_AfterJobUpdate(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-upd-" + newID()
+	projectID := testutil.ID("proj-trig-upd-" + newID())
 	jobID := seedJob(t, projectID)
 
 	httpDo(t, "PATCH", "/v1/jobs/"+jobID+"/", `{"name":"updated-v2","max_attempts":5}`, nil)
@@ -276,7 +278,7 @@ func TestTriggers_AfterJobUpdate(t *testing.T) {
 
 func TestTriggers_LargePayload(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-large-" + newID()
+	projectID := testutil.ID("proj-trig-large-" + newID())
 	jobID := seedJob(t, projectID)
 
 	largeValue := strings.Repeat("x", 10000)
@@ -303,7 +305,7 @@ func TestTriggers_LargePayload(t *testing.T) {
 
 func TestTriggers_RapidFire(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-trig-rapid-" + newID()
+	projectID := testutil.ID("proj-trig-rapid-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {

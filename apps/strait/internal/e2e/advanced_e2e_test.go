@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -122,7 +123,7 @@ func advDoSDKReq(t *testing.T, method, path, runToken, body string) *httptest.Re
 
 func TestE2E_JobVersioning_IncrementOnUpdate(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-ver-inc")
+	projectID := testutil.ID(advUnique("proj-ver-inc"))
 	job := advCreateJob(t, projectID, advUnique("job-ver-inc"), "Versioned Job", "", 0)
 	jobID := job["id"].(string)
 	require.EqualValues(t, 1, int(job["version"].(float64)))
@@ -149,7 +150,7 @@ func TestE2E_JobVersioning_IncrementOnUpdate(t *testing.T) {
 
 func TestE2E_JobVersioning_VersionHistory(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-ver-history")
+	projectID := testutil.ID(advUnique("proj-ver-history"))
 	job := advCreateJob(t, projectID, advUnique("job-ver-history"), "History Base", "", 0)
 	jobID := job["id"].(string)
 
@@ -187,7 +188,7 @@ func TestE2E_JobVersioning_VersionHistory(t *testing.T) {
 
 func TestE2E_JobVersioning_RunStamped(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-run-stamped")
+	projectID := testutil.ID(advUnique("proj-run-stamped"))
 	job := advCreateJob(t, projectID, advUnique("job-run-stamped"), "Stamped Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -217,7 +218,7 @@ func TestE2E_JobVersioning_RunStamped(t *testing.T) {
 
 func TestE2E_APIKey_CreateAndList(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-api-key")
+	projectID := testutil.ID(advUnique("proj-api-key"))
 
 	cw := advDoReq(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"My Key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeJobsRead))
 	require.Equal(t, http.
@@ -262,7 +263,7 @@ func TestE2E_APIKey_CreateAndList(t *testing.T) {
 
 func TestE2E_APIKey_Authenticate(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-api-auth")
+	projectID := testutil.ID(advUnique("proj-api-auth"))
 	advCreateJob(t, projectID, advUnique("job-api-auth"), "API Auth Job", "", 0)
 
 	cw := advDoReq(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"Auth Key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeJobsRead))
@@ -286,7 +287,7 @@ func TestE2E_APIKey_Authenticate(t *testing.T) {
 
 func TestE2E_APIKey_Revoke(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-api-revoke")
+	projectID := testutil.ID(advUnique("proj-api-revoke"))
 
 	cw := advDoReq(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"Revoke Key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeJobsRead))
 	require.Equal(t, http.
@@ -317,7 +318,7 @@ func TestE2E_APIKey_Revoke(t *testing.T) {
 
 func TestE2E_BulkTrigger(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-bulk-trigger")
+	projectID := testutil.ID(advUnique("proj-bulk-trigger"))
 	job := advCreateJob(t, projectID, advUnique("job-bulk-trigger"), "Bulk Trigger Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -366,7 +367,7 @@ func TestE2E_BulkTrigger(t *testing.T) {
 
 func TestE2E_BulkTrigger_Validation(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-bulk-trigger-validation")
+	projectID := testutil.ID(advUnique("proj-bulk-trigger-validation"))
 	job := advCreateJob(t, projectID, advUnique("job-bulk-trigger-validation"), "Bulk Validation Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -380,7 +381,7 @@ func TestE2E_BulkTrigger_Validation(t *testing.T) {
 
 func TestE2E_BulkCancel(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-bulk-cancel")
+	projectID := testutil.ID(advUnique("proj-bulk-cancel"))
 	job := advCreateJob(t, projectID, advUnique("job-bulk-cancel"), "Bulk Cancel Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -412,7 +413,7 @@ func TestE2E_BulkCancel(t *testing.T) {
 
 func TestE2E_BulkCancel_PartialFailure(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-bulk-cancel-partial")
+	projectID := testutil.ID(advUnique("proj-bulk-cancel-partial"))
 	job := advCreateJob(t, projectID, advUnique("job-bulk-cancel-partial"), "Bulk Cancel Partial Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -438,7 +439,7 @@ func TestE2E_BulkCancel_PartialFailure(t *testing.T) {
 
 func TestE2E_CancelPropagation(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-cancel-prop")
+	projectID := testutil.ID(advUnique("proj-cancel-prop"))
 	parentSlug := advUnique("job-parent")
 	childSlug := advUnique("job-child")
 	parentJob := advCreateJob(t, projectID, parentSlug, "Parent Job", "", 0)
@@ -483,7 +484,7 @@ func TestE2E_CancelPropagation(t *testing.T) {
 
 func TestE2E_EventLogging(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-events")
+	projectID := testutil.ID(advUnique("proj-events"))
 	job := advCreateJob(t, projectID, advUnique("job-events"), "Events Job", "", 0)
 	trigger := advTriggerRun(t, job["id"].(string))
 	runID := trigger["id"].(string)
@@ -515,7 +516,7 @@ func TestE2E_EventLogging(t *testing.T) {
 
 func TestE2E_EventFiltering(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-events-filter")
+	projectID := testutil.ID(advUnique("proj-events-filter"))
 	job := advCreateJob(t, projectID, advUnique("job-events-filter"), "Events Filter Job", "", 0)
 	trigger := advTriggerRun(t, job["id"].(string))
 	runID := trigger["id"].(string)
@@ -551,7 +552,7 @@ func TestE2E_EventFiltering(t *testing.T) {
 
 func TestE2E_RunTTL(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-run-ttl")
+	projectID := testutil.ID(advUnique("proj-run-ttl"))
 	job := advCreateJob(t, projectID, advUnique("job-run-ttl"), "Run TTL Job", "", 3600)
 	jobID := job["id"].(string)
 
@@ -585,7 +586,7 @@ func TestE2E_RunTTL(t *testing.T) {
 
 func TestE2E_CronJob(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-cron")
+	projectID := testutil.ID(advUnique("proj-cron"))
 	cronExpr := "*/5 * * * *"
 	cronJob := advCreateJob(t, projectID, advUnique("job-cron-enabled"), "Cron Enabled", cronExpr, 0)
 	plainJob := advCreateJob(t, projectID, advUnique("job-cron-empty"), "No Cron", "", 0)
@@ -623,7 +624,7 @@ func TestE2E_CronJob(t *testing.T) {
 
 func TestE2E_WebhookDeliveries(t *testing.T) {
 	mustCleanAdv(t)
-	w := advDoReq(t, http.MethodGet, "/v1/webhook-deliveries", "", "proj-webhook-test")
+	w := advDoReq(t, http.MethodGet, "/v1/webhook-deliveries", "", testutil.ID("proj-webhook-test"))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -633,7 +634,7 @@ func TestE2E_WebhookDeliveries(t *testing.T) {
 
 func TestE2E_TriggerDisabledJob(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-disabled-job")
+	projectID := testutil.ID(advUnique("proj-disabled-job"))
 	job := advCreateJob(t, projectID, advUnique("job-disabled"), "Disabled Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -653,7 +654,7 @@ func TestE2E_TriggerDisabledJob(t *testing.T) {
 
 func TestE2E_GetNonexistentRun(t *testing.T) {
 	mustCleanAdv(t)
-	w := advDoReq(t, http.MethodGet, "/v1/runs/nonexistent-id", "")
+	w := advDoReq(t, http.MethodGet, "/v1/runs/"+testutil.ID("nonexistent-id"), "")
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code,
@@ -663,7 +664,7 @@ func TestE2E_GetNonexistentRun(t *testing.T) {
 
 func TestE2E_CancelTerminalRun(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-cancel-terminal")
+	projectID := testutil.ID(advUnique("proj-cancel-terminal"))
 	job := advCreateJob(t, projectID, advUnique("job-cancel-terminal"), "Cancel Terminal Job", "", 0)
 	trigger := advTriggerRun(t, job["id"].(string))
 	runID := trigger["id"].(string)

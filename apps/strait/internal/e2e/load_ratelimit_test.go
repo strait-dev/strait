@@ -11,11 +11,13 @@ import (
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestLoadRateLimit_BurstTrigger(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lrl-burst-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lrl-burst-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"rl-burst","slug":"rl-burst-%d","endpoint_url":"https://example.com/rl","max_attempts":1,"timeout_secs":30}`,
@@ -51,7 +53,7 @@ func TestLoadRateLimit_BurstTrigger(t *testing.T) {
 
 func TestLoadRateLimit_SustainedRead(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lrl-read-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lrl-read-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"rl-read","slug":"rl-read-%d","endpoint_url":"https://example.com/rl","max_attempts":1,"timeout_secs":30}`,
@@ -91,7 +93,7 @@ func TestLoadRateLimit_SustainedRead(t *testing.T) {
 
 func TestLoadRateLimit_MixedBurstReadWrite(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lrl-mix-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lrl-mix-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"rl-mix","slug":"rl-mix-%d","endpoint_url":"https://example.com/rl","max_attempts":1,"timeout_secs":30}`,

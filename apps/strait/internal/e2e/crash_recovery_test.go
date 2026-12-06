@@ -13,6 +13,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
@@ -45,7 +46,7 @@ func TestCrashRecovery_MigrationIdempotency(t *testing.T) {
 func TestCrashRecovery_TransactionIsolation(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-txn-iso-" + newID()
+	projectID := testutil.ID("proj-txn-iso-" + newID())
 	job := createJob(t, projectID, "Txn Iso", "txn-iso-"+newID())
 	jobID := asString(t, job, "id")
 	run := triggerJob(t, jobID, `{"payload":{"iso":true}}`, "")
@@ -126,7 +127,7 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-quota-atom-" + newID()
+	projectID := testutil.ID("proj-quota-atom-" + newID())
 
 	// Create project and quota.
 	_, err := testEnv.DB.Pool.Exec(ctx,
@@ -171,7 +172,7 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 func TestCrashRecovery_JobDependencyRace(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-dep-race-" + newID()
+	projectID := testutil.ID("proj-dep-race-" + newID())
 	job1 := createJob(t, projectID, "Dep Parent", "dep-parent-"+newID())
 	job1ID := asString(t, job1, "id")
 	job2 := createJob(t, projectID, "Dep Child", "dep-child-"+newID())
@@ -224,7 +225,7 @@ func TestCrashRecovery_WorkflowRunVersionUpdate(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-wf-version-" + newID()
+	projectID := testutil.ID("proj-wf-version-" + newID())
 
 	// Create project.
 	_, err := testEnv.DB.Pool.Exec(ctx,

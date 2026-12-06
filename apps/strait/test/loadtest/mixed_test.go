@@ -9,11 +9,13 @@ import (
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 func TestMixed_ReadHeavyWorkload(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-mix-read-" + newID()
+	projectID := testutil.ID("proj-mix-read-" + newID())
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 	wfID := seedWorkflow(t, projectID)
@@ -65,7 +67,7 @@ func TestMixed_ReadHeavyWorkload(t *testing.T) {
 
 func TestMixed_WriteHeavyWorkload(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-mix-write-" + newID()
+	projectID := testutil.ID("proj-mix-write-" + newID())
 	jobID := seedJob(t, projectID)
 
 	var counter atomic.Int64
@@ -127,7 +129,7 @@ func TestMixed_WriteHeavyWorkload(t *testing.T) {
 
 func TestMixed_ReadWriteRatio(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-mix-rw-" + newID()
+	projectID := testutil.ID("proj-mix-rw-" + newID())
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
@@ -182,7 +184,7 @@ func TestMixed_ReadWriteRatio(t *testing.T) {
 
 func TestMixed_CrossModuleWorkload(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-mix-cross-" + newID()
+	projectID := testutil.ID("proj-mix-cross-" + newID())
 	jobID := seedJob(t, projectID)
 	wfID := seedWorkflow(t, projectID)
 	groupID := seedJobGroup(t, projectID)
@@ -273,7 +275,7 @@ func TestMixed_HealthEndpoints(t *testing.T) {
 
 func TestMixed_Stats(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-mix-stats-" + newID()
+	projectID := testutil.ID("proj-mix-stats-" + newID())
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
@@ -298,7 +300,7 @@ func TestMixed_Stats(t *testing.T) {
 
 func TestMixed_Secrets(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-mix-sec-" + newID()
+	projectID := testutil.ID("proj-mix-sec-" + newID())
 
 	tgt := newTargeter("POST", "/v1/secrets/", func() []byte {
 		return fmt.Appendf(nil,

@@ -9,11 +9,13 @@ import (
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 func TestEnvironments_Create(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-env-create-" + newID()
+	projectID := testutil.ID("proj-env-create-" + newID())
 
 	tgt := newTargeter("POST", "/v1/environments/", func() []byte {
 		slug := "env-" + newID()
@@ -42,7 +44,7 @@ func TestEnvironments_Create(t *testing.T) {
 
 func TestEnvironments_List(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-env-list-" + newID()
+	projectID := testutil.ID("proj-env-list-" + newID())
 	for range 15 {
 		seedEnvironment(t, projectID)
 	}
@@ -68,7 +70,7 @@ func TestEnvironments_List(t *testing.T) {
 
 func TestEnvironments_Get(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-env-get-" + newID()
+	projectID := testutil.ID("proj-env-get-" + newID())
 	envID := seedEnvironment(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/environments/"+envID+"/", nil)
@@ -92,7 +94,7 @@ func TestEnvironments_Get(t *testing.T) {
 
 func TestEnvironments_Update(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-env-upd-" + newID()
+	projectID := testutil.ID("proj-env-upd-" + newID())
 	envID := seedEnvironment(t, projectID)
 
 	var counter atomic.Int64
@@ -120,7 +122,7 @@ func TestEnvironments_Update(t *testing.T) {
 
 func TestEnvironments_Delete(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-env-del-" + newID()
+	projectID := testutil.ID("proj-env-del-" + newID())
 
 	envIDs := make([]string, 200)
 	for i := range 200 {
@@ -148,7 +150,7 @@ func TestEnvironments_Delete(t *testing.T) {
 
 func TestEnvironments_GetResolvedVariables(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-env-vars-" + newID()
+	projectID := testutil.ID("proj-env-vars-" + newID())
 	envID := seedEnvironment(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/environments/"+envID+"/variables", nil)
@@ -172,7 +174,7 @@ func TestEnvironments_GetResolvedVariables(t *testing.T) {
 
 func TestEnvironments_NestedInheritance(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-env-nest-" + newID()
+	projectID := testutil.ID("proj-env-nest-" + newID())
 
 	parentSlug := "parent-" + newID()
 	parentResp := httpDo(t, "POST", "/v1/environments/", fmt.Sprintf(

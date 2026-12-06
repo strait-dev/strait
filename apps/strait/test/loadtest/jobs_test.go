@@ -11,13 +11,15 @@ import (
 
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 // Jobs CRUD load tests
 
 func TestJobs_CreateJob(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-cj-" + newID()
+	projectID := testutil.ID("proj-cj-" + newID())
 
 	tgt := newTargeter("POST", "/v1/jobs/", func() []byte {
 		slug := "load-" + newID()
@@ -46,7 +48,7 @@ func TestJobs_CreateJob(t *testing.T) {
 
 func TestJobs_ListJobs(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lj-" + newID()
+	projectID := testutil.ID("proj-lj-" + newID())
 	seedManyJobs(t, projectID, 30)
 
 	tgt := newTargeter("GET", "/v1/jobs/?project_id="+projectID+"&limit=50", nil)
@@ -70,7 +72,7 @@ func TestJobs_ListJobs(t *testing.T) {
 
 func TestJobs_GetJob(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-gj-" + newID()
+	projectID := testutil.ID("proj-gj-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/jobs/"+jobID+"/", nil)
@@ -94,7 +96,7 @@ func TestJobs_GetJob(t *testing.T) {
 
 func TestJobs_UpdateJob(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-uj-" + newID()
+	projectID := testutil.ID("proj-uj-" + newID())
 	jobID := seedJob(t, projectID)
 
 	var counter atomic.Int64
@@ -122,7 +124,7 @@ func TestJobs_UpdateJob(t *testing.T) {
 
 func TestJobs_DeleteJob(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-dj-" + newID()
+	projectID := testutil.ID("proj-dj-" + newID())
 	// Pre-seed many jobs for deletion.
 	jobIDs := seedManyJobs(t, projectID, 200)
 
@@ -155,7 +157,7 @@ func TestJobs_DeleteJob(t *testing.T) {
 
 func TestJobs_TriggerJob(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-tj-" + newID()
+	projectID := testutil.ID("proj-tj-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
@@ -181,7 +183,7 @@ func TestJobs_TriggerJob(t *testing.T) {
 
 func TestJobs_BulkTrigger(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-bt-" + newID()
+	projectID := testutil.ID("proj-bt-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger/bulk", func() []byte {
@@ -214,7 +216,7 @@ func TestJobs_BulkTrigger(t *testing.T) {
 
 func TestJobs_BatchCreate(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-bc-" + newID()
+	projectID := testutil.ID("proj-bc-" + newID())
 
 	tgt := newTargeter("POST", "/v1/jobs/batch", func() []byte {
 		var jobs strings.Builder
@@ -250,7 +252,7 @@ func TestJobs_BatchCreate(t *testing.T) {
 
 func TestJobs_CloneJob(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-clone-" + newID()
+	projectID := testutil.ID("proj-clone-" + newID())
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/clone", func() []byte {
@@ -277,7 +279,7 @@ func TestJobs_CloneJob(t *testing.T) {
 
 func TestJobs_ListVersions(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lv-" + newID()
+	projectID := testutil.ID("proj-lv-" + newID())
 	jobID := seedJob(t, projectID)
 
 	// Create several versions by updating the job.
@@ -306,7 +308,7 @@ func TestJobs_ListVersions(t *testing.T) {
 
 func TestJobs_GetJobHealth(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-jh-" + newID()
+	projectID := testutil.ID("proj-jh-" + newID())
 	jobID := seedJob(t, projectID)
 	// Seed some runs to generate health data.
 	seedManyRuns(t, jobID, 10)
@@ -332,7 +334,7 @@ func TestJobs_GetJobHealth(t *testing.T) {
 
 func TestJobs_ListByTag(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lt-" + newID()
+	projectID := testutil.ID("proj-lt-" + newID())
 	for range 10 {
 		seedJobWithTags(t, projectID, map[string]string{"team": "core", "env": "prod"})
 	}
@@ -361,7 +363,7 @@ func TestJobs_ListByTag(t *testing.T) {
 
 func TestJobs_CreateDependency(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-dep-" + newID()
+	projectID := testutil.ID("proj-dep-" + newID())
 	jobID := seedJob(t, projectID)
 
 	// Each request creates a dependency to a freshly seeded job.
@@ -394,7 +396,7 @@ func TestJobs_CreateDependency(t *testing.T) {
 
 func TestJobs_ListDependencies(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-ld-" + newID()
+	projectID := testutil.ID("proj-ld-" + newID())
 	jobID := seedJob(t, projectID)
 
 	// Add some dependencies.
@@ -425,7 +427,7 @@ func TestJobs_ListDependencies(t *testing.T) {
 
 func TestJobs_BatchEnableDisable(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-bed-" + newID()
+	projectID := testutil.ID("proj-bed-" + newID())
 	jobIDs := seedManyJobs(t, projectID, 20)
 
 	// Build a JSON array of job IDs.
@@ -468,7 +470,7 @@ func TestJobs_BatchEnableDisable(t *testing.T) {
 
 func TestJobs_ConcurrentReadWrite(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-rw-" + newID()
+	projectID := testutil.ID("proj-rw-" + newID())
 	jobIDs := seedManyJobs(t, projectID, 10)
 
 	// Round-robin reads across existing jobs.
@@ -506,7 +508,7 @@ func TestJobs_ConcurrentReadWrite(t *testing.T) {
 
 func TestJobs_DeleteDependency(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-delete-dep-" + newID()
+	projectID := testutil.ID("proj-delete-dep-" + newID())
 	jobID := seedJob(t, projectID)
 
 	depIDs := make([]string, 200)

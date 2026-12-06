@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -22,9 +23,9 @@ func BenchmarkListExpiredEventTriggers(b *testing.B) {
 	// Seed 1000 expired waiting triggers.
 	for i := range 1000 {
 		trigger := &domain.EventTrigger{
-			ID:          fmt.Sprintf("bench-exp-%d", i),
+			ID:          testutil.ID(fmt.Sprintf("bench-exp-%d", i)),
 			EventKey:    fmt.Sprintf("bench:expired:%d", i),
-			ProjectID:   "bench-proj",
+			ProjectID:   testutil.ID("bench-proj"),
 			SourceType:  domain.EventSourceWorkflowStep,
 			TriggerType: domain.TriggerTypeEvent,
 			Status:      domain.EventTriggerStatusWaiting,
@@ -55,9 +56,9 @@ func BenchmarkListByKeyPrefix(b *testing.B) {
 	// Seed 1000 waiting triggers with common prefix.
 	for i := range 1000 {
 		trigger := &domain.EventTrigger{
-			ID:          fmt.Sprintf("bench-pfx-%d", i),
+			ID:          testutil.ID(fmt.Sprintf("bench-pfx-%d", i)),
 			EventKey:    fmt.Sprintf("bench:prefix:%d", i),
-			ProjectID:   "bench-proj",
+			ProjectID:   testutil.ID("bench-proj"),
 			SourceType:  domain.EventSourceWorkflowStep,
 			TriggerType: domain.TriggerTypeEvent,
 			Status:      domain.EventTriggerStatusWaiting,
@@ -72,7 +73,7 @@ func BenchmarkListByKeyPrefix(b *testing.B) {
 
 	b.ResetTimer()
 	for range b.N {
-		triggers, err := testStore.ListEventTriggersByKeyPrefix(ctx, "bench-proj", "bench:prefix:")
+		triggers, err := testStore.ListEventTriggersByKeyPrefix(ctx, "bench:prefix:", testutil.ID("bench-proj"))
 		if err != nil {
 			b.Fatalf("ListEventTriggersByKeyPrefix: %v", err)
 		}
@@ -85,9 +86,9 @@ func TestEventTriggerBench_SeedAndQuery(t *testing.T) {
 	ctx := context.Background()
 
 	trigger := &domain.EventTrigger{
-		ID:             "bench-verify-1",
+		ID:             testutil.ID("bench-verify-1"),
 		EventKey:       "bench:verify:1",
-		ProjectID:      "bench-proj",
+		ProjectID:      testutil.ID("bench-proj"),
 		SourceType:     domain.EventSourceWorkflowStep,
 		TriggerType:    domain.TriggerTypeEvent,
 		Status:         domain.EventTriggerStatusWaiting,

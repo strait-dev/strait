@@ -42,6 +42,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 const (
@@ -221,7 +223,7 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 
 	stack := &p0Stack{
 		URL:       fmt.Sprintf("http://127.0.0.1:%d", port),
-		ProjectID: "proj-p0-" + newID(),
+		ProjectID: testutil.ID("proj-p0-" + newID()),
 		Endpoint:  recorder,
 		client: &http.Client{
 			Timeout:   p0AttackTimeout,

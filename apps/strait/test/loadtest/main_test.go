@@ -585,7 +585,7 @@ func seedWebhookSubscription(t *testing.T, projectID string) string {
 // seedEventTrigger creates an event trigger in the store directly.
 func seedEventTrigger(t *testing.T, projectID string) (triggerID, eventKey string) {
 	t.Helper()
-	triggerID = "evt-" + newID()
+	triggerID = testutil.ID("evt-" + newID())
 	eventKey = "load:" + newID()
 	trigger := &domain.EventTrigger{
 		ID:          triggerID,

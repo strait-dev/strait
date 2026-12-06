@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 	"strait/internal/webhook"
 
 	"github.com/sourcegraph/conc"
@@ -24,7 +25,7 @@ func TestE2E_WebhookDeliveryWorker_ProcessesPendingDeliveries(t *testing.T) {
 	defer concWG.Wait()
 	mustClean(t)
 
-	projectID := "proj-webhook-worker-" + newID()
+	projectID := testutil.ID("proj-webhook-worker-" + newID())
 	job := createJob(t, projectID, "Webhook Worker", "webhook-worker-"+newID())
 	jobID := asString(t, job, "id")
 	run := triggerJob(t, jobID, `{"payload":{"webhook":true}}`, "")
@@ -87,7 +88,7 @@ func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {
 	defer concWG.Wait()
 	t.Parallel()
 
-	store := &mockDeliveryStoreE2E{deliveries: []domain.WebhookDelivery{newPendingDelivery("blocked", "http://example.com/hook")}}
+	store := &mockDeliveryStoreE2E{deliveries: []domain.WebhookDelivery{newPendingDelivery(testutil.ID("blocked"), "http://example.com/hook")}}
 	breaker := &alwaysOpenBreaker{}
 	worker := webhook.NewDeliveryWorker(store, slog.Default(), webhook.WithCircuitBreaker(breaker))
 
@@ -124,7 +125,7 @@ func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {
 func TestE2E_BulkDLQReplay_RequeuesRuns(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-bulk-dlq-" + newID()
+	projectID := testutil.ID("proj-bulk-dlq-" + newID())
 	job := createJob(t, projectID, "Bulk DLQ", "bulk-dlq-"+newID())
 	jobID := asString(t, job, "id")
 

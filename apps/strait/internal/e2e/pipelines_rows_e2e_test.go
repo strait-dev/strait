@@ -16,6 +16,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/scheduler"
 	"strait/internal/store"
+	"strait/internal/testutil"
 	"strait/internal/workflow"
 
 	"github.com/stretchr/testify/assert"
@@ -116,7 +117,7 @@ func TestPipelineRowsE2E(t *testing.T) {
 	t.Run("PIPE-089 two parents that finish at the same moment start their dependent once", func(t *testing.T) {
 		mustCleanWf(t)
 		rig := newPipelineRig(t)
-		projectID := "proj-p89-" + newID()
+		projectID := testutil.ID("proj-p89-" + newID())
 		jobA := wfCreateJob(t, rig.srv, projectID, "A", "p89-a-"+newID())
 		jobB := wfCreateJob(t, rig.srv, projectID, "B", "p89-b-"+newID())
 		jobC := wfCreateJob(t, rig.srv, projectID, "C", "p89-c-"+newID())
@@ -167,7 +168,7 @@ func TestPipelineRowsE2E(t *testing.T) {
 	t.Run("PIPE-107 a wait that times out fails its step and the failure policy applies", func(t *testing.T) {
 		mustCleanWf(t)
 		rig := newPipelineRig(t)
-		projectID := "proj-p107-" + newID()
+		projectID := testutil.ID("proj-p107-" + newID())
 		job := wfCreateJob(t, rig.srv, projectID, "After", "p107-job-"+newID())
 		wf := wfCreateWorkflow(t, rig.srv, projectID, "Wait timeout", "p107-wf-"+newID(), []map[string]any{
 			{"step_ref": "W", "step_type": "wait_for_event", "event_key": "p107:" + newID(), "event_timeout_secs": 60},
@@ -200,7 +201,7 @@ func TestPipelineRowsE2E(t *testing.T) {
 		t.Run("PIPE-120 an approval that times out applies the "+string(policy)+" policy", func(t *testing.T) {
 			mustCleanWf(t)
 			rig := newPipelineRig(t)
-			projectID := "proj-p120-" + newID()
+			projectID := testutil.ID("proj-p120-" + newID())
 			job := wfCreateJob(t, rig.srv, projectID, "After", "p120-job-"+newID())
 			wf := wfCreateWorkflow(t, rig.srv, projectID, "Approval timeout", "p120-wf-"+newID(), []map[string]any{
 				{"step_ref": "G", "step_type": "approval", "approval_approvers": []string{"approver@example.com"}, "approval_timeout_secs": 3600, "on_failure": string(policy)},
@@ -244,7 +245,7 @@ func TestPipelineRowsE2E(t *testing.T) {
 	t.Run("PIPE-199 a run created while the pipeline is edited uses a version that exists", func(t *testing.T) {
 		mustCleanWf(t)
 		rig := newPipelineRig(t)
-		projectID := "proj-p199-" + newID()
+		projectID := testutil.ID("proj-p199-" + newID())
 		job := wfCreateJob(t, rig.srv, projectID, "Job", "p199-job-"+newID())
 		wf := wfCreateWorkflow(t, rig.srv, projectID, "Race", "p199-wf-"+newID(), []map[string]any{
 			{"step_ref": "A", "job_id": asString(t, job, "id")},
@@ -308,7 +309,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 		mustCleanWf(t)
 		rig := newPipelineRig(t)
 		for round := range 8 {
-			projectID := "proj-a28-" + newID()
+			projectID := testutil.ID("proj-a28-" + newID())
 			runID, g := rig.approvalGate(t, projectID, []string{"ann@example.com"}, 3600)
 
 			var wg sync.WaitGroup
@@ -354,7 +355,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 		mustCleanWf(t)
 		rig := newPipelineRig(t)
 		for round := range 8 {
-			projectID := "proj-a29-" + newID()
+			projectID := testutil.ID("proj-a29-" + newID())
 			runID, g := rig.approvalGate(t, projectID, []string{"ann@example.com"}, 3600)
 			_, err := testEnv.DB.Pool.Exec(ctx,
 				`UPDATE workflow_step_approvals SET expires_at = NOW() - interval '1 second' WHERE workflow_step_run_id = $1`, g.ID)
@@ -399,7 +400,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 	t.Run("APPR-037 one second before expiry the approval is still pending and not listed", func(t *testing.T) {
 		mustCleanWf(t)
 		rig := newPipelineRig(t)
-		_, g := rig.approvalGate(t, "proj-a37-"+newID(), []string{"ann@example.com"}, 3600)
+		_, g := rig.approvalGate(t, testutil.ID("proj-a37-"+newID()), []string{"ann@example.com"}, 3600)
 
 		listed := listExpiredAt(t, g.ID, "interval '1 second'", "+")
 
@@ -412,7 +413,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 	t.Run("APPR-038 exactly at expiry the approval expires and the timeout applies once", func(t *testing.T) {
 		mustCleanWf(t)
 		rig := newPipelineRig(t)
-		runID, g := rig.approvalGate(t, "proj-a38-"+newID(), []string{"ann@example.com"}, 3600)
+		runID, g := rig.approvalGate(t, testutil.ID("proj-a38-"+newID()), []string{"ann@example.com"}, 3600)
 
 		listed := listExpiredAt(t, g.ID, "interval '0 seconds'", "-")
 		require.Contains(t, listed, g.ID, "expires_at <= now includes the boundary")
@@ -446,7 +447,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 			{"7 days after halfway", 7 * 24 * time.Hour, 85 * time.Hour, true},
 		}
 		for _, tc := range cases {
-			_, g := rig.approvalGate(t, "proj-a46-"+newID(), []string{"ann@example.com"}, 3600)
+			_, g := rig.approvalGate(t, testutil.ID("proj-a46-"+newID()), []string{"ann@example.com"}, 3600)
 			_, err := testEnv.DB.Pool.Exec(ctx, `
 				UPDATE workflow_step_approvals
 				SET requested_at = NOW() - make_interval(secs => $2),
@@ -494,7 +495,7 @@ func TestPipelineTriggerIdempotencyE2E(t *testing.T) {
 	t.Run("PIPE-065 a repeated trigger with the same key inside 24 hours returns the existing run", func(t *testing.T) {
 		mustCleanWf(t)
 		rig := newPipelineRig(t)
-		projectID := "proj-p65-" + newID()
+		projectID := testutil.ID("proj-p65-" + newID())
 		job := wfCreateJob(t, rig.srv, projectID, "A", "p65-job-"+newID())
 		wf := wfCreateWorkflow(t, rig.srv, projectID, "Idem", "p65-wf-"+newID(), []map[string]any{
 			{"step_ref": "A", "job_id": asString(t, job, "id")},
@@ -543,7 +544,7 @@ func TestPipelineNoChangeSaveE2E(t *testing.T) {
 	t.Run("PIPE-023 saving a pipeline with the same definition keeps its version and snapshots", func(t *testing.T) {
 		mustCleanWf(t)
 		rig := newPipelineRig(t)
-		projectID := "proj-p23-" + newID()
+		projectID := testutil.ID("proj-p23-" + newID())
 		jobA := wfCreateJob(t, rig.srv, projectID, "A", "p23-a-"+newID())
 		jobB := wfCreateJob(t, rig.srv, projectID, "B", "p23-b-"+newID())
 		steps := []map[string]any{

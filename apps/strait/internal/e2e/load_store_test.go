@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -19,7 +20,7 @@ import (
 func TestLoadStore_CreateJobThroughput(t *testing.T) {
 	mustClean(t)
 	volume := loadVolume()
-	projectID := "proj-ls-cjob-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-cjob-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	start := time.Now()
 	for i := range volume {
@@ -38,7 +39,7 @@ func TestLoadStore_CreateJobThroughput(t *testing.T) {
 
 func TestLoadStore_ConcurrentJobCreation(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-ls-ccjob-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-ccjob-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	const workers = 20
 	perWorker := loadVolume() / workers
@@ -81,12 +82,12 @@ func TestLoadStore_EventTriggerThroughput(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
 	volume := loadVolume()
-	projectID := "proj-ls-evt-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-evt-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	start := time.Now()
 	for i := range volume {
 		trigger := &domain.EventTrigger{
-			ID:          fmt.Sprintf("ls-evt-%d-%d", time.Now().UnixNano(), i),
+			ID:          testutil.ID(fmt.Sprintf("ls-evt-%d-%d", time.Now().UnixNano(), i)),
 			EventKey:    fmt.Sprintf("ls:evt:%d:%d", time.Now().UnixNano(), i),
 			ProjectID:   projectID,
 			SourceType:  domain.EventSourceJobRun,
@@ -109,7 +110,7 @@ func TestLoadStore_RunStatusTransitions(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
 	volume := loadVolume() / 5
-	projectID := "proj-ls-trans-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-trans-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"store-trans","slug":"store-trans-%d","endpoint_url":"https://example.com/trans","max_attempts":1,"timeout_secs":30}`,
@@ -162,7 +163,7 @@ func TestLoadStore_ConcurrentStatusTransitions(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
 	volume := loadVolume() / 5
-	projectID := "proj-ls-ctrans-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-ctrans-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"store-ctrans","slug":"store-ctrans-%d","endpoint_url":"https://example.com/ctrans","max_attempts":1,"timeout_secs":30}`,
@@ -224,7 +225,7 @@ func TestLoadStore_ConcurrentStatusTransitions(t *testing.T) {
 
 func TestLoadStore_ListingWithPagination(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-ls-page-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-page-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume()
 
 	for i := range volume {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) 
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-worker-routing-" + newID()
+	projectID := testutil.ID("proj-worker-routing-" + newID())
 	queueName := "priority"
 	runCount := 3
 
