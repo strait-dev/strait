@@ -3,6 +3,7 @@
 package crash
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -23,9 +24,32 @@ const ClockFileEnv = "STRAIT_CRASH_CLOCK_FILE"
 var (
 	clockBinaryOnce sync.Once
 	clockBinaryPath string
-	clockBinaryDir  string
 	errClockBinary  error
 )
+
+// clockBuildDirs are the temporary directories the clock overlay builds went
+// to, removed by removeBuiltBinaries.
+var clockBuildDirs dirList
+
+type dirList struct {
+	mu   sync.Mutex
+	dirs []string
+}
+
+func (l *dirList) add(dir string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.dirs = append(l.dirs, dir)
+}
+
+func (l *dirList) removeAll() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, dir := range l.dirs {
+		_ = os.RemoveAll(dir)
+	}
+	l.dirs = nil
+}
 
 // clockNowCall is the first line of time.Now in the Go standard library. The
 // overlay adds the offset right after it, so only the wall clock moves: the
@@ -38,8 +62,9 @@ const clockNowCall = "func Now() Time {\n\tsec, nsec, mono := runtimeNow()\n"
 // syscall and no stack growth is allowed, so time.Now only loads the offset.
 // A goroutine that package time starts at init, only when ClockFileEnv is
 // set, rereads the offset file every 50 ms, so a test can step a running
-// process's clock by rewriting the file. It uses only packages that package
-// time already imports.
+// process's clock by rewriting the file. Each time the offset changes it writes
+// the value it applied to the file's ".applied" sibling, which Clock.WaitApplied
+// reads. It uses only packages that package time already imports.
 const clockOverlaySource = `package time
 
 import (
@@ -47,24 +72,72 @@ import (
 	"syscall"
 )
 
-var straitCrashClockOffset atomic.Int64
+var (
+	straitCrashClockOffset atomic.Int64
+	straitCrashClockActed  atomic.Bool
+)
 
 func init() {
 	path, ok := syscall.Getenv("` + ClockFileEnv + `")
 	if !ok || path == "" {
 		return
 	}
-	if v, ok := straitCrashClockRead(path); ok {
-		straitCrashClockOffset.Store(v)
-	}
+	straitCrashClockApply(path)
 	go func() {
 		for {
 			Sleep(50 * Millisecond)
-			if v, ok := straitCrashClockRead(path); ok {
-				straitCrashClockOffset.Store(v)
-			}
+			straitCrashClockApply(path)
 		}
 	}()
+}
+
+// straitCrashClockApply reads the offset file, applies a new offset, and
+// reports it in the ".applied" file, so the harness knows the process sees it.
+func straitCrashClockApply(path string) {
+	v, ok := straitCrashClockRead(path)
+	if !ok {
+		return
+	}
+	if straitCrashClockActed.Load() && v == straitCrashClockOffset.Load() {
+		return
+	}
+	straitCrashClockOffset.Store(v)
+	straitCrashClockActed.Store(true)
+	straitCrashClockAck(path, v)
+}
+
+func straitCrashClockAck(path string, v int64) {
+	var buf [24]byte
+	i := len(buf)
+	i--
+	buf[i] = '\n'
+	n := v
+	if n < 0 {
+		n = -n
+	}
+	for {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+		if n == 0 {
+			break
+		}
+	}
+	if v < 0 {
+		i--
+		buf[i] = '-'
+	}
+	tmp := path + ".applied.tmp"
+	fd, err := syscall.Open(tmp, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_TRUNC, 0o600)
+	if err != nil {
+		return
+	}
+	_, werr := syscall.Write(fd, buf[i:])
+	syscall.Close(fd)
+	if werr != nil {
+		return
+	}
+	syscall.Rename(tmp, path+".applied")
 }
 
 //go:nosplit
@@ -119,7 +192,7 @@ func straitCrashClockRead(path string) (int64, bool) {
 func ClockBinary(tb testing.TB) string {
 	tb.Helper()
 	clockBinaryOnce.Do(func() {
-		clockBinaryPath, errClockBinary = buildClockBinary()
+		clockBinaryPath, errClockBinary = buildClockBinary("strait/cmd/strait")
 	})
 	if errClockBinary != nil {
 		tb.Fatalf("crash harness: %v", errClockBinary)
@@ -127,7 +200,9 @@ func ClockBinary(tb testing.TB) string {
 	return clockBinaryPath
 }
 
-func buildClockBinary() (string, error) {
+// buildClockBinary builds target with the clock overlay into a new temporary
+// directory and returns the binary's path.
+func buildClockBinary(target string) (string, error) {
 	out, err := exec.Command("go", "env", "GOROOT").Output()
 	if err != nil {
 		return "", fmt.Errorf("find GOROOT: %w", err)
@@ -146,7 +221,7 @@ func buildClockBinary() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("create clock binary dir: %w", err)
 	}
-	clockBinaryDir = dir
+	clockBuildDirs.add(dir)
 	patchedPath := filepath.Join(dir, "time.go")
 	addedPath := filepath.Join(dir, "zz_strait_crash_clock.go")
 	if err := os.WriteFile(patchedPath, []byte(patched), 0o600); err != nil {
@@ -167,7 +242,7 @@ func buildClockBinary() (string, error) {
 		return "", fmt.Errorf("write overlay: %w", err)
 	}
 	bin := filepath.Join(dir, "strait")
-	cmd := exec.Command("go", "build", "-tags", "crash", "-overlay", overlayPath, "-o", bin, "strait/cmd/strait")
+	cmd := exec.Command("go", "build", "-tags", "crash", "-overlay", overlayPath, "-o", bin, target)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("build strait clock binary: %w\n%s", err, out)
 	}
@@ -176,7 +251,8 @@ func buildClockBinary() (string, error) {
 
 // Clock is the wall clock offset of one process started from ClockBinary.
 // Set rewrites the offset file, and the running process picks the new
-// offset up within 50 ms, so Set both skews a clock and steps it.
+// offset up within 50 ms, so Set both skews a clock and steps it. WaitApplied
+// returns once the process confirms it sees the offset.
 type Clock struct {
 	path string
 	mu   sync.Mutex
@@ -210,11 +286,24 @@ func (c *Clock) Set(offset time.Duration) error {
 	return nil
 }
 
-// Offset returns the offset last set.
-func (c *Clock) Offset() time.Duration {
+// WaitApplied waits until the process that reads this clock has applied the
+// offset last set, which its ".applied" file confirms, or ctx ends. It fails
+// for a clock whose process is not running.
+func (c *Clock) WaitApplied(ctx context.Context) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.set
+	want := int64(c.set / time.Second)
+	c.mu.Unlock()
+	for {
+		raw, err := os.ReadFile(c.path + ".applied")
+		if err == nil {
+			if got, perr := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); perr == nil && got == want {
+				return nil
+			}
+		}
+		if err := sleepCtx(ctx, 10*time.Millisecond); err != nil {
+			return fmt.Errorf("wait for the process to apply clock offset %ds: %w", want, err)
+		}
+	}
 }
 
 // UseClock makes p start from the clock binary and read its offset from c,
