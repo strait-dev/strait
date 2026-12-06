@@ -271,6 +271,18 @@ type reconciliationStore struct {
 	resetWebhooksFn func(ctx context.Context) (int64, error)
 }
 
+// GetRun returns the terminal job run an orphaned step is waiting on, in the
+// status the orphan row reports.
+func (s *reconciliationStore) GetRun(ctx context.Context, id string) (*domain.JobRun, error) {
+	orphans, _ := s.ListOrphanedStepRuns(ctx)
+	for _, o := range orphans {
+		if o.JobRunID == id {
+			return &domain.JobRun{ID: id, Status: o.JobStatus, WorkflowStepRunID: o.StepRunID}, nil
+		}
+	}
+	return nil, nil
+}
+
 func (s *reconciliationStore) ListOrphanedStepRuns(ctx context.Context) ([]store.OrphanedStepRun, error) {
 	if s.listOrphansFn != nil {
 		return s.listOrphansFn(ctx)
@@ -289,13 +301,11 @@ func TestIntegration_ReapOrphanedStepRuns_CompletedParent(t *testing.T) {
 	ctx := context.Background()
 	var completedCalls atomic.Int32
 	wfCallback := &intMockWorkflowCallback{
-		onStepCompletedFn: func(_ context.Context, wfRunID, stepRunID string) {
-			assert.False(t, wfRunID !=
-				"wfr-1" ||
-				stepRunID !=
-					"sr-1")
-
+		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
+			assert.Equal(t, "jr-1", run.ID)
+			assert.Equal(t, domain.StatusCompleted, run.Status)
 			completedCalls.Add(1)
+			return nil
 		},
 	}
 
@@ -324,13 +334,11 @@ func TestIntegration_ReapOrphanedStepRuns_FailedParent(t *testing.T) {
 	ctx := context.Background()
 	var failedCalls atomic.Int32
 	wfCallback := &intMockWorkflowCallback{
-		onStepFailedFn: func(_ context.Context, wfRunID, stepRunID string) {
-			assert.False(t, wfRunID !=
-				"wfr-2" ||
-				stepRunID !=
-					"sr-2")
-
+		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
+			assert.Equal(t, "jr-2", run.ID)
+			assert.Equal(t, domain.StatusFailed, run.Status)
 			failedCalls.Add(1)
+			return nil
 		},
 	}
 

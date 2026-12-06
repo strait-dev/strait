@@ -790,6 +790,40 @@ func (s *StepCallback) ResumeWorkflowRun(ctx context.Context, workflowRunID stri
 	return nil
 }
 
+// ReconcileWorkflowRun advances a running pipeline run that has nothing in
+// flight: it counts the dependencies of every step already completed or
+// skipped, starts the steps that are ready, and closes the run when every step
+// is final. It is safe to repeat, because the counts come from step statuses
+// and a started step is never started again. A paused or final run is left
+// alone.
+func (s *StepCallback) ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.ReconcileWorkflowRun")
+	defer span.End()
+
+	wc, err := s.loadWfCtx(ctx, workflowRunID)
+	if err != nil {
+		return err
+	}
+	if workflowProgressionShouldStop(wc.run.Status) {
+		return nil
+	}
+	statuses, err := s.store.ListStepRunStatusesByWorkflowRun(ctx, workflowRunID)
+	if err != nil {
+		return fmt.Errorf("list step run statuses by workflow run: %w", err)
+	}
+	resolved := make([]string, 0, len(statuses))
+	for ref, status := range statuses {
+		if status == domain.StepCompleted || status == domain.StepSkipped {
+			resolved = append(resolved, ref)
+		}
+	}
+	slices.Sort(resolved)
+	if err := s.fanInBatchAndStartReadyChildren(ctx, workflowRunID, resolved, wc); err != nil {
+		return fmt.Errorf("reconcile workflow run %s: %w", workflowRunID, err)
+	}
+	return s.checkWorkflowCompletion(ctx, workflowRunID, wc)
+}
+
 func (s *StepCallback) requeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {
 	if s.engine != nil {
 		if requeuer, ok := s.engine.queue.(pausedRunQueueRequeuer); ok {

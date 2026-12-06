@@ -80,6 +80,12 @@ type pausedRunQueueRequeuer interface {
 	RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error)
 }
 
+// stepProgressionCompleter is implemented by a store that can complete a step
+// and queue its progression event in one transaction.
+type stepProgressionCompleter interface {
+	CompleteStepRunWithProgression(ctx context.Context, id string, from, to domain.StepRunStatus, fields map[string]any, workflowRunID, stepRef string) error
+}
+
 type progressionEventCreator interface {
 	CreateWorkflowProgressionEvent(ctx context.Context, workflowRunID, stepRunID, stepRef, status string) error
 }
@@ -330,7 +336,16 @@ func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun)
 	finishedAt := time.Now()
 	fields["finished_at"] = finishedAt
 	previousStatus := stepRun.Status
-	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, stepStatus, fields); err != nil {
+	progressionQueued := false
+	if err := func() error {
+		// A completed step and its progression event are one write, so a kill
+		// between them cannot leave a completed step that nothing advances.
+		if completer, ok := s.store.(stepProgressionCompleter); ok && stepStatus == domain.StepCompleted {
+			progressionQueued = true
+			return completer.CompleteStepRunWithProgression(ctx, stepRun.ID, stepRun.Status, stepStatus, fields, stepRun.WorkflowRunID, stepRun.StepRef)
+		}
+		return s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, stepStatus, fields)
+	}(); err != nil {
 		s.logger.Error("failed to update step run terminal status", "step_run_id", stepRun.ID, "from", stepRun.Status, "status", stepStatus, "error", err)
 		return fmt.Errorf("update step run terminal status: %w", err)
 	}
@@ -368,6 +383,9 @@ func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun)
 		// Auto-emit event if step has event_emit_key configured.
 		s.tryEmitEvent(ctx, stepRun, wc)
 
+		if progressionQueued {
+			return nil
+		}
 		creator, ok := s.store.(progressionEventCreator)
 		if !ok {
 			return fmt.Errorf("workflow progression event store not available")
