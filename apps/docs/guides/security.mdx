@@ -48,7 +48,7 @@ To restrict outbound traffic, Strait only allows webhooks on standard and common
 Strait rate-limits requests at multiple levels.
 
 ### Global Rate Limit
-Controlled by the `RATE_LIMIT_REQUESTS` environment variable. This fallback limits the total number of requests a single IP can make within the `RATE_LIMIT_WINDOW` when no project or API-key limit applies.
+Controlled by the `RATE_LIMIT_REQUESTS` environment variable, which is `0` (off) until an operator sets it. When set, it limits the total number of requests a single IP can make within the `RATE_LIMIT_WINDOW`. A project with no configured limit is not throttled by any built-in value; set `default.rest_requests_per_minute` in `USAGE_LIMITS` to cap every project.
 
 ### Per-Trigger Rate Limit
 Controlled by `TRIGGER_RATE_LIMIT_REQUESTS`. This specifically limits the `/trigger` endpoints to prevent accidental or malicious job flooding.
@@ -59,7 +59,7 @@ Mutating RBAC endpoints (role, member, and policy management) have stricter per-
 ## Request Protections
 
 ### Timeouts
-The request timeout ensures no API request hangs indefinitely. The default is 30 seconds.
+The request timeout ensures no API request hangs indefinitely. The default is 30 seconds (`REQUEST_TIMEOUT`). A request that runs past it is ended with a `504` and the `gateway_timeout` error code, and the work behind it is interrupted.
 
 ### Body Size Limits
 The maximum allowed request body size prevents denial-of-service attacks via large payloads.

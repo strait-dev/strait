@@ -55,7 +55,7 @@ List endpoints use cursor-based pagination.
 
 API rate limits apply per project or API key when the request resolves to one.
 
-When no project or API key limit can be resolved, Strait falls back to the server-wide IP limit configured by `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW`.
+When no project or API key limit can be resolved, requests are not limited unless the operator set the server-wide IP limit with `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW`. Both are off by default.
 
 Additional endpoint-specific limits:
 - **Job Trigger**: 10 triggers per minute.
@@ -161,7 +161,8 @@ Every error response follows the same shape:
 |`bad_request`|400|Malformed JSON, invalid value, or other request-level problem.|
 |`authentication_required`|401|Missing or invalid authentication.|
 |`forbidden`|403|Authenticated but insufficient permissions.|
-|`not_found`|404|The requested resource does not exist.|
+|`not_found`|404|The requested resource or route does not exist.|
+|`method_not_allowed`|405|The route exists but not for this method. The `Allow` header lists the methods it accepts.|
 |`conflict`|409|Idempotency key conflict: a run with this key already exists.|
 |`validation_failed`|422|Request body failed schema or field-level validation. See `details`.|
 |`rate_limited`|429|Too many requests. Wait and retry.|
@@ -169,6 +170,7 @@ Every error response follows the same shape:
 |`limit_exceeded`|429|A per-project limit from `USAGE_LIMITS` refused the call. The body names the limit. See [Usage API](/api-reference/usage).|
 |`internal_error`|500|Unexpected server-side failure. Quote `request_id` when reporting.|
 |`service_unavailable`|503|Dependency degraded or shedding load. Retry with backoff.|
+|`gateway_timeout`|504|The request ran past `REQUEST_TIMEOUT` and was ended. The work was interrupted. Retry with backoff.|
 |`service_degraded`|503|The usage store could not answer, so a limit could not be checked. Nothing was written. Retry with backoff.|
 
 ## Workflow and Dependency Endpoints
