@@ -35,6 +35,18 @@ type CronStore interface {
 	TryAcquireCronFire(ctx context.Context, projectID, key string, ttl time.Duration) (bool, error)
 }
 
+// cronJobReader and cronWorkflowReader are optional CronStore capabilities. When
+// the store has them, a fire re-reads its definition so a pause, disable,
+// delete, or update that landed after the last reload is honored at fire time
+// instead of up to one reload interval later.
+type cronJobReader interface {
+	GetJob(ctx context.Context, id string) (*domain.Job, error)
+}
+
+type cronWorkflowReader interface {
+	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
+}
+
 type cronCancelExceptStore interface {
 	CancelActiveRunsForJobExcept(ctx context.Context, jobID string, excludeRunID string, reason string) ([]store.CanceledRun, error)
 }
@@ -75,17 +87,19 @@ type CronScheduler struct {
 	driftSchedules    map[string]cron.Schedule
 	scheduleMu        sync.Mutex
 	entryIDs          []cron.EntryID
+	now               func() time.Time
 }
 
 // NewCronScheduler creates a new cron-based job and workflow scheduler.
 func NewCronScheduler(ctx context.Context, s CronStore, q queue.Queue, workflowTrigger WorkflowTrigger) *CronScheduler {
 	return &CronScheduler{
 		ctx:             ctx,
-		cron:            cron.New(),
+		cron:            cron.New(cron.WithParser(newTrigDSTParser())),
 		store:           s,
 		queue:           q,
 		workflowTrigger: workflowTrigger,
 		driftSchedules:  make(map[string]cron.Schedule),
+		now:             time.Now,
 	}
 }
 
@@ -175,9 +189,52 @@ func (cs *CronScheduler) LoadJobs(ctx context.Context) error {
 }
 
 func (cs *CronScheduler) triggerJob(ctx context.Context, job domain.Job) {
+	current, ok := cs.currentJobForFire(ctx, job)
+	if !ok {
+		return
+	}
+	job = current
 	cs.withCronFireLock(ctx, job.ProjectID, "job", job.ID, func(lockCtx context.Context, fireKey string) {
 		cs.triggerJobLocked(lockCtx, job, fireKey)
 	})
+}
+
+// currentJobForFire returns the definition a fire must use and whether the
+// fire may proceed. A job that was deleted, disabled, paused, or stripped of its
+// schedule after the last reload does not fire. A failed lookup keeps the loaded
+// definition so a store blip does not drop a due fire.
+func (cs *CronScheduler) currentJobForFire(ctx context.Context, loaded domain.Job) (domain.Job, bool) {
+	reader, ok := cs.store.(cronJobReader)
+	if !ok {
+		return loaded, true
+	}
+	current, err := reader.GetJob(ctx, loaded.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrJobNotFound) {
+			slog.Info("skipping cron fire: job no longer exists", "job_id", loaded.ID, "project_id", loaded.ProjectID)
+			cs.recordCronTrigger(ctx, "skipped")
+			return loaded, false
+		}
+		slog.Warn("cron fire could not re-read job; using loaded definition", "job_id", loaded.ID, "project_id", loaded.ProjectID, "error", err)
+		return loaded, true
+	}
+	if current == nil {
+		return loaded, true
+	}
+	if current.Paused || !current.Enabled || current.Cron == "" {
+		slog.Info("skipping cron fire: schedule is paused, disabled, or removed",
+			"job_id", loaded.ID, "project_id", loaded.ProjectID,
+			"paused", current.Paused, "enabled", current.Enabled)
+		cs.recordCronTrigger(ctx, "skipped")
+		return loaded, false
+	}
+	return *current, true
+}
+
+func (cs *CronScheduler) recordCronTrigger(ctx context.Context, status string) {
+	if cs.metrics != nil {
+		cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", status)))
+	}
 }
 
 func (cs *CronScheduler) triggerJobLocked(ctx context.Context, job domain.Job, fireKey string) {
@@ -424,9 +481,42 @@ func isCronAdmissionLimitError(err error) bool {
 }
 
 func (cs *CronScheduler) triggerWorkflow(ctx context.Context, workflow domain.Workflow) {
+	current, ok := cs.currentWorkflowForFire(ctx, workflow)
+	if !ok {
+		return
+	}
+	workflow = current
 	cs.withCronFireLock(ctx, workflow.ProjectID, "workflow", workflow.ID, func(lockCtx context.Context, fireKey string) {
 		cs.triggerWorkflowLocked(lockCtx, workflow, fireKey)
 	})
+}
+
+// currentWorkflowForFire is the workflow counterpart of currentJobForFire.
+func (cs *CronScheduler) currentWorkflowForFire(ctx context.Context, loaded domain.Workflow) (domain.Workflow, bool) {
+	reader, ok := cs.store.(cronWorkflowReader)
+	if !ok {
+		return loaded, true
+	}
+	current, err := reader.GetWorkflow(ctx, loaded.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrWorkflowNotFound) {
+			slog.Info("skipping cron fire: workflow no longer exists", "workflow_id", loaded.ID, "project_id", loaded.ProjectID)
+			cs.recordCronTrigger(ctx, "skipped")
+			return loaded, false
+		}
+		slog.Warn("cron fire could not re-read workflow; using loaded definition", "workflow_id", loaded.ID, "project_id", loaded.ProjectID, "error", err)
+		return loaded, true
+	}
+	if current == nil {
+		return loaded, true
+	}
+	if !current.Enabled || current.Cron == "" {
+		slog.Info("skipping cron fire: workflow is disabled or has no schedule",
+			"workflow_id", loaded.ID, "project_id", loaded.ProjectID, "enabled", current.Enabled)
+		cs.recordCronTrigger(ctx, "skipped")
+		return loaded, false
+	}
+	return *current, true
 }
 
 func (cs *CronScheduler) triggerWorkflowLocked(ctx context.Context, workflow domain.Workflow, fireKey string) {
@@ -519,7 +609,7 @@ func cronExpressionWithValidatedTimezone(expr, timezone string) (string, error) 
 }
 
 func (cs *CronScheduler) withCronFireLock(ctx context.Context, projectID, kind, id string, fn func(context.Context, string)) {
-	fireKey := cronFireKey(kind, id, time.Now().UTC())
+	fireKey := cronFireKey(kind, id, cs.now().UTC())
 	acquiredFire, err := cs.store.TryAcquireCronFire(ctx, projectID, fireKey, cronFireDedupeTTL())
 	if err != nil {
 		slog.Warn("cron fire idempotency claim failed", "kind", kind, "id", id, "project_id", projectID, "fire_key", fireKey, "error", err)
