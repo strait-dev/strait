@@ -247,8 +247,8 @@ func ownedRuns(ctx context.Context, t *testing.T, s *Stack, ep *TimerEndpoint, j
 }
 
 // callsByRun groups endpoint arrivals by run ID.
-func callsByRun(arrivals []Arrival) map[string][]Arrival {
-	out := make(map[string][]Arrival)
+func callsByRun(arrivals []TimerCall) map[string][]TimerCall {
+	out := make(map[string][]TimerCall)
 	for _, a := range arrivals {
 		out[a.Key] = append(out[a.Key], a)
 	}
@@ -328,7 +328,7 @@ func TestP0BarFailover(t *testing.T) {
 // owned.
 type stallResult struct {
 	ids   []string
-	calls map[string][]Arrival
+	calls map[string][]TimerCall
 	runs  map[string]RunState
 	// resumedAt is when the stalled process got SIGCONT.
 	resumedAt time.Time

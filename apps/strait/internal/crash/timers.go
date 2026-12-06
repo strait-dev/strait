@@ -239,8 +239,8 @@ type TimerEndpointConfig struct {
 	FailAttempts int
 }
 
-// Arrival is one call a TimerEndpoint received.
-type Arrival struct {
+// TimerCall is one call a TimerEndpoint received.
+type TimerCall struct {
 	// Key is the run ID the call carried (KeyHeader).
 	Key     string
 	Attempt int
@@ -263,7 +263,7 @@ type TimerEndpoint struct {
 	server *httptest.Server
 
 	mu    sync.Mutex
-	calls []Arrival
+	calls []TimerCall
 	// holdFrom is the lowest attempt that waits; 0 holds nothing. changed is
 	// closed and replaced on every change, so held calls look again.
 	holdFrom int
@@ -304,7 +304,7 @@ func (e *TimerEndpoint) HoldFrom(n int) {
 func (e *TimerEndpoint) Release() { e.HoldFrom(0) }
 
 // Arrivals returns a copy of every call so far, in arrival order.
-func (e *TimerEndpoint) Arrivals() []Arrival {
+func (e *TimerEndpoint) Arrivals() []TimerCall {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Clone(e.calls)
@@ -334,7 +334,7 @@ func (e *TimerEndpoint) serve(w http.ResponseWriter, r *http.Request) {
 	attempt, _ := strconv.Atoi(r.Header.Get("X-Attempt"))
 	e.mu.Lock()
 	idx := len(e.calls)
-	e.calls = append(e.calls, Arrival{Key: r.Header.Get(KeyHeader), Attempt: attempt, At: time.Now()})
+	e.calls = append(e.calls, TimerCall{Key: r.Header.Get(KeyHeader), Attempt: attempt, At: time.Now()})
 	e.mu.Unlock()
 
 	for {

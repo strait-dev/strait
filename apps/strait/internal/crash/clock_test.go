@@ -83,7 +83,7 @@ func (p clockProbe) delayed(ctx context.Context, t *testing.T, s *Stack, prefix 
 // attempt failed.
 type retryResult struct {
 	ids   []string
-	calls map[string][]Arrival
+	calls map[string][]TimerCall
 	runs  map[string]RunState
 	// shifts is, per scheduled retry, how far its due time sits from the
 	// database clock: next_retry_at (stamped by the engine process that
