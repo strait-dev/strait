@@ -96,11 +96,36 @@ func (q *PgQueQueue) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (i
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	txRunWriter := NewPostgresRunWriter(tx)
+	inserted, err := q.enqueueBatchOnTx(ctx, tx, runs)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("pgque enqueue batch: commit: %w", err)
+	}
+	return inserted, nil
+}
+
+// EnqueueBatchInTx stores a batch of runs, meters them, and sends their ready
+// events on the caller's transaction. The caller owns the commit, so the runs
+// become visible together with whatever else the transaction wrote (a batch
+// row the runs reference, for example) and vanish with it on rollback.
+func (q *PgQueQueue) EnqueueBatchInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) (int64, error) {
+	if len(runs) == 0 {
+		return 0, nil
+	}
+	normalizePgQueEnqueueStatuses(runs)
+	if err := q.ensureRunRoutesCached(ctx, runs); err != nil {
+		return 0, err
+	}
+	return q.enqueueBatchOnTx(ctx, tx, runs)
+}
+
+func (q *PgQueQueue) enqueueBatchOnTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) (int64, error) {
 	if err := q.markPgQueStorage(ctx, tx); err != nil {
 		return 0, err
 	}
-	inserted, err := txRunWriter.EnqueueBatch(ctx, runs)
+	inserted, err := NewPostgresRunWriter(tx).EnqueueBatch(ctx, runs)
 	if err != nil {
 		return 0, err
 	}
@@ -109,9 +134,6 @@ func (q *PgQueQueue) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (i
 	}
 	if err := q.sendFreshReadyEvents(ctx, tx, runs); err != nil {
 		return 0, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("pgque enqueue batch: commit: %w", err)
 	}
 	return inserted, nil
 }
