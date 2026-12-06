@@ -35,7 +35,14 @@ type WorkerDispatcher struct {
 	jwtSigningKey   string
 	resultChannels  *ResultChannelRegistry
 	secretDecryptor SecretDecryptor
+	// cancelEnqueueTimeout bounds how long a cancel waits for room in a full
+	// worker send queue before the stream is closed. Zero uses the default.
+	cancelEnqueueTimeout time.Duration
 }
+
+// defaultCancelEnqueueTimeout is how long a cancel waits for room in a full
+// worker send queue before the worker's stream is closed.
+const defaultCancelEnqueueTimeout = 5 * time.Second
 
 type SecretDecryptor interface {
 	Decrypt([]byte) ([]byte, error)
@@ -415,9 +422,19 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		return &WorkerTaskResult{TaskID: task.ID, Result: result}, nil
 
 	case <-ctx.Done():
-		// Best-effort cancellation: notify the worker.
-		d.sendCancel(sendCh, run.ID)
+		// The task closes first so a result the worker still sends is rejected
+		// as unassigned. A cancel that cannot be queued closes the stream, so
+		// the worker reconnects and reconciles instead of running a canceled
+		// run to completion.
 		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		if !d.sendCancel(sendCh, run.ID) {
+			slog.Warn("worker dispatch: cancel could not be queued; closing the worker stream",
+				"run_id", run.ID,
+				"worker_id", workerID,
+				"project_id", run.ProjectID,
+			)
+			d.registry.AbortStream(run.ProjectID, workerID, errCancelUndeliverable)
+		}
 		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
 		trace.Result = "wait_cancelled"
 		return nil, ctx.Err()
@@ -549,11 +566,13 @@ func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, t
 	}
 }
 
-// sendCancel sends a CancelTask message to the worker. Non-blocking; errors
-// are silently dropped because the worker may have already disconnected.
-func (d *WorkerDispatcher) sendCancel(sendCh chan<- *workerv1.ServerMessage, runID string) {
+// sendCancel queues a CancelTask message for the worker. It tries without
+// waiting first, then waits up to the cancel enqueue timeout for room in a full
+// send queue. It reports false when the cancel could not be queued, so the
+// caller closes the stream and the cancel is never lost silently.
+func (d *WorkerDispatcher) sendCancel(sendCh chan<- *workerv1.ServerMessage, runID string) bool {
 	if sendCh == nil {
-		return
+		return true
 	}
 	cancelMsg := &workerv1.ServerMessage{
 		Payload: &workerv1.ServerMessage_CancelTask{
@@ -565,7 +584,20 @@ func (d *WorkerDispatcher) sendCancel(sendCh chan<- *workerv1.ServerMessage, run
 	}
 	select {
 	case sendCh <- cancelMsg:
+		return true
 	default:
+	}
+	wait := d.cancelEnqueueTimeout
+	if wait <= 0 {
+		wait = defaultCancelEnqueueTimeout
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case sendCh <- cancelMsg:
+		return true
+	case <-timer.C:
+		return false
 	}
 }
 

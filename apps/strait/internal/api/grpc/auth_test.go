@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -298,9 +299,9 @@ func TestResolveAPIKeyWithResolver_RejectsUnresolvedKeys(t *testing.T) {
 			resolver: nil,
 		},
 		{
-			name: "resolver error",
+			name: "resolver reports the key as unknown",
 			resolver: apiKeyResolverFunc(func(context.Context, string) (*domain.APIKey, error) {
-				return nil, errors.New("lookup failed")
+				return nil, fmt.Errorf("lookup: %w", store.ErrAPIKeyNotFound)
 			}),
 		},
 		{

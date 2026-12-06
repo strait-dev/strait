@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -314,12 +316,14 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	workerConnectionRenewer := s.workerConnectionRenewer(cfg.registered)
 
 	var wg conc.WaitGroup
+	// One extra slot: the send stall watchdog reports from a timer callback in
+	// addition to the loop goroutines, and no sender may ever block.
 	streamErr := make(chan error, workerStreamGoroutineCount(
 		disconnectSub,
 		cfg.revokeKeySub,
 		cfg.apiKeyHasExpiry || cfg.expireKeySub != nil,
 		workerConnectionRenewer != nil,
-	))
+	)+1)
 
 	if disconnectSub != nil {
 		listenForWorkerForceDisconnect(cfg.ctx, &wg, streamErr, disconnectSub, reg.WorkerId, cfg.projectID)
@@ -344,7 +348,10 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		)
 	}
 
-	startWorkerSendLoop(cfg.ctx, &wg, streamErr, cfg.registered.sendCh, cfg.stream)
+	cw := cfg.registered.worker
+	startWorkerSendLoop(cfg.ctx, &wg, streamErr, cfg.registered.sendCh, cfg.stream,
+		withSendAbort(cw.abortCh, cw.abortReason),
+	)
 	s.startWorkerRecvLoop(
 		cfg.ctx,
 		cfg.handlerGate,
@@ -354,6 +361,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		reg.WorkerId,
 		cfg.projectID,
 		cfg.registered.workerConnectionReservationID,
+		withStreamGuard(newWorkerStreamGuard(cw.revokeCh)),
 	)
 	firstErr := <-streamErr
 	if workerStreamEndedByTransport(cfg.ctx, firstErr) {
@@ -510,34 +518,139 @@ func newConnectedWorkerFromRegistration(
 		Status:         "active",
 		SendCh:         sendCh,
 		revokeCh:       make(chan struct{}),
+		abortCh:        make(chan struct{}),
 	}
 }
 
+// sendLoopOption tunes startWorkerSendLoop.
+type sendLoopOption func(*sendLoopConfig)
+
+type sendLoopConfig struct {
+	stallTimeout time.Duration
+	abort        <-chan struct{}
+	abortErr     func() error
+}
+
+// withSendAbort closes the send loop with abortErr() when abort is closed.
+func withSendAbort(abort <-chan struct{}, abortErr func() error) sendLoopOption {
+	return func(c *sendLoopConfig) {
+		c.abort = abort
+		c.abortErr = abortErr
+	}
+}
+
+// withSendStallTimeout overrides how long a worker may stop reading while its
+// send buffer is full before the stream is closed.
+func withSendStallTimeout(d time.Duration) sendLoopOption {
+	return func(c *sendLoopConfig) { c.stallTimeout = d }
+}
+
+// startWorkerSendLoop forwards queued server messages to the worker. A worker
+// that stops reading blocks stream.Send; once that has lasted the stall
+// timeout with the send buffer full, the stream is closed so a stuck worker
+// cannot hold dispatchers and credits forever.
 func startWorkerSendLoop(
 	ctx context.Context,
 	wg *conc.WaitGroup,
 	streamErr chan<- error,
 	sendCh <-chan *workerv1.ServerMessage,
 	stream workerv1.WorkerService_StreamTasksServer,
+	opts ...sendLoopOption,
 ) {
+	cfg := sendLoopConfig{stallTimeout: workerSendStallTimeout}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	var watch *sendStallWatch
+	if cfg.stallTimeout > 0 {
+		watch = newSendStallWatch(cfg.stallTimeout, sendCh, streamErr)
+	}
 	wg.Go(func() {
+		defer watch.disarm()
 		for {
 			select {
 			case <-ctx.Done():
 				streamErr <- nil
+				return
+			case <-cfg.abort:
+				streamErr <- cfg.abortErr()
 				return
 			case msg, open := <-sendCh:
 				if !open {
 					streamErr <- nil
 					return
 				}
-				if err := stream.Send(msg); err != nil {
+				watch.arm()
+				err := stream.Send(msg)
+				watch.disarm()
+				if err != nil {
 					streamErr <- fmt.Errorf("send: %w", err)
 					return
 				}
 			}
 		}
 	})
+}
+
+// sendStallWatch reports errWorkerSendStalled when one Send stays blocked for
+// the stall timeout while the send buffer is full. Ending the stream then
+// cancels its context, which unblocks the Send.
+type sendStallWatch struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	armed   bool
+	stall   time.Duration
+	recheck time.Duration
+}
+
+func newSendStallWatch(stall time.Duration, sendCh <-chan *workerv1.ServerMessage, streamErr chan<- error) *sendStallWatch {
+	w := &sendStallWatch{stall: stall, recheck: max(stall/10, time.Millisecond)}
+	// The callback only runs after arm, which happens after w.timer is set.
+	w.timer = time.AfterFunc(time.Hour, func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if !w.armed {
+			return
+		}
+		if len(sendCh) < cap(sendCh) {
+			w.timer.Reset(w.recheck)
+			return
+		}
+		select {
+		case streamErr <- errWorkerSendStalled:
+		default:
+		}
+	})
+	w.timer.Stop()
+	return w
+}
+
+func (w *sendStallWatch) arm() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.armed = true
+	w.timer.Reset(w.stall)
+}
+
+func (w *sendStallWatch) disarm() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.armed = false
+	w.timer.Stop()
+}
+
+// recvLoopOption tunes startWorkerRecvLoop.
+type recvLoopOption func(*workerStreamGuard) *workerStreamGuard
+
+// withStreamGuard replaces the default per-stream guard.
+func withStreamGuard(g *workerStreamGuard) recvLoopOption {
+	return func(*workerStreamGuard) *workerStreamGuard { return g }
 }
 
 func (s *workerService) startWorkerRecvLoop(
@@ -549,7 +662,12 @@ func (s *workerService) startWorkerRecvLoop(
 	workerID string,
 	projectID string,
 	workerConnectionReservationID string,
+	opts ...recvLoopOption,
 ) {
+	guard := newWorkerStreamGuard(nil)
+	for _, opt := range opts {
+		guard = opt(guard)
+	}
 	wg.Go(func() {
 		defer gate.markRecvDone()
 		for {
@@ -558,8 +676,16 @@ func (s *workerService) startWorkerRecvLoop(
 				streamErr <- err
 				return
 			}
+			handle, closeErr := guard.admit(ctx, workerID, msg)
+			if closeErr != nil {
+				streamErr <- closeErr
+				return
+			}
+			if !handle {
+				continue
+			}
 			ran := gate.run(func() {
-				if err := s.handleWorkerMessage(ctx, workerID, projectID, workerConnectionReservationID, msg); err != nil {
+				if err := s.handleWorkerMessageRecovered(ctx, workerID, projectID, workerConnectionReservationID, msg); err != nil {
 					slog.Warn("grpc handle worker message error",
 						"worker_id", workerID,
 						"error", err,
@@ -571,6 +697,29 @@ func (s *workerService) startWorkerRecvLoop(
 			}
 		}
 	})
+}
+
+// handleWorkerMessageRecovered runs one message handler and turns a panic into
+// an error, so a defect in one handler does not close the stream or touch any
+// other worker. The panic is logged with its stack; the message value is not.
+func (s *workerService) handleWorkerMessageRecovered(
+	ctx context.Context,
+	workerID, projectID, workerConnectionReservationID string,
+	msg *workerv1.WorkerMessage,
+) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("grpc worker message handler panicked; stream stays open",
+				"worker_id", workerID,
+				"project_id", projectID,
+				"message", string(workerMessageKindOf(msg)),
+				"panic", r,
+				"stack", string(debug.Stack()),
+			)
+			err = fmt.Errorf("worker message handler panicked: %v", r)
+		}
+	}()
+	return s.handleWorkerMessage(ctx, workerID, projectID, workerConnectionReservationID, msg)
 }
 
 func listenForWorkerForceDisconnect(
@@ -766,7 +915,10 @@ func parseAPIKeyExpirySignal(payload []byte) (time.Time, error) {
 }
 
 func streamDisconnectReason(err error) string {
+	var closeErr *streamCloseError
 	switch {
+	case errors.As(err, &closeErr):
+		return closeErr.reason
 	case err == nil:
 		return "graceful"
 	case errors.Is(err, context.DeadlineExceeded):
@@ -1015,9 +1167,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 		return nil
 	}
 	// Cap error message so a worker can't bloat DB rows or page logs.
-	if len(tr.ErrorMessage) > maxErrorMsgBytes {
-		tr.ErrorMessage = tr.ErrorMessage[:maxErrorMsgBytes]
-	}
+	tr.ErrorMessage = truncateWithMarker(tr.ErrorMessage, maxErrorMsgBytes)
 	if taskResultOutputInvalid(tr.Status, tr.OutputJson) {
 		slog.Warn("grpc task result: invalid output_json for success result - treating as failure",
 			"worker_id", workerID,
@@ -1241,14 +1391,8 @@ func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID s
 			"worker_id", workerID, "run_id", ll.RunId)
 		return nil
 	}
-	msg := ll.Message
-	if len(msg) > maxLogMessageBytes {
-		msg = msg[:maxLogMessageBytes]
-	}
-	level := ll.Level
-	if len(level) > maxLogLevelBytes {
-		level = level[:maxLogLevelBytes]
-	}
+	msg := truncateUTF8(ll.Message, maxLogMessageBytes)
+	level := truncateUTF8(ll.Level, maxLogLevelBytes)
 	// Worker-supplied level is free-form over the wire; normalize it to a known
 	// allowlist so a hostile worker cannot inject arbitrary level strings that
 	// downstream SSE consumers might mis-render or use to spoof severity.
@@ -1309,9 +1453,7 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			)
 			continue
 		}
-		if len(t.ErrorMessage) > maxErrorMsgBytes {
-			t.ErrorMessage = t.ErrorMessage[:maxErrorMsgBytes]
-		}
+		t.ErrorMessage = truncateWithMarker(t.ErrorMessage, maxErrorMsgBytes)
 		if taskResultOutputInvalid(t.Status, t.OutputJson) {
 			slog.Warn("grpc reconcile: invalid output_json for completed task - treating as failure",
 				"worker_id", workerID,

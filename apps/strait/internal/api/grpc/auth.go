@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -77,7 +78,11 @@ func resolveAPIKeyFromContextWithLimitAndResolver(ctx context.Context, resolver 
 
 	apiKey, err := resolveAPIKeyFromContextWithResolver(ctx, resolver)
 	if err != nil {
-		limiter.RecordFailureScoped(ctx, ip, ratelimit.AuthScopeGRPCWorker)
+		// A store outage is not a bad credential: it must not push the address
+		// toward the failure block.
+		if status.Code(err) != codes.Unavailable {
+			limiter.RecordFailureScoped(ctx, ip, ratelimit.AuthScopeGRPCWorker)
+		}
 		return nil, err
 	}
 	limiter.ResetScoped(ctx, ip, ratelimit.AuthScopeGRPCWorker)
@@ -141,7 +146,14 @@ func resolveAPIKeyFromContextWithResolver(ctx context.Context, resolver apiKeyRe
 	}
 	apiKey, err := resolver.LookupAPIKeyByHash(ctx, keyHash)
 	if err != nil {
-		return nil, status.Error(codes.Unauthenticated, "invalid api key")
+		if errors.Is(err, store.ErrAPIKeyNotFound) {
+			return nil, status.Error(codes.Unauthenticated, "invalid api key")
+		}
+		// The store could not answer. Fail closed with a retryable status so
+		// a healthy worker backs off and reconnects, instead of an
+		// unauthenticated answer it would treat as a permanent refusal.
+		slog.Warn("grpc worker auth lookup failed", "error", err)
+		return nil, status.Error(codes.Unavailable, "authentication temporarily unavailable; retry")
 	}
 	if apiKey == nil {
 		return nil, status.Error(codes.Unauthenticated, "invalid api key")
