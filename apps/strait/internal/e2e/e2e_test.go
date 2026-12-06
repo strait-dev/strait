@@ -1058,7 +1058,7 @@ func TestE2E_AuthInvalidSecret(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/jobs/", nil)
 	req.Header.Set("X-Internal-Secret", "wrong-secret")
-	req.Header.Set("X-Project-Id", "proj")
+	req.Header.Set("X-Project-Id", testutil.ID("proj"))
 	testServer.ServeHTTP(w, req)
 	require.Equal(t, http.
 		StatusUnauthorized,
