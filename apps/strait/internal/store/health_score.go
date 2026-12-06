@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"strait/internal/domain"
 
@@ -182,4 +183,26 @@ func (q *Queries) AtomicRecordHealthResult(
 	}
 
 	return &s, nil
+}
+
+// ClaimEndpointHealthProbe lets one caller through to an unhealthy endpoint.
+// It succeeds only when the score has not been touched for cooldown, and it
+// touches the score in the same statement, so across every engine node exactly
+// one probe is admitted per cooldown. Without a probe an unhealthy endpoint
+// would receive no traffic and its score could never recover.
+func (q *Queries) ClaimEndpointHealthProbe(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimEndpointHealthProbe")
+	defer span.End()
+
+	const sql = `
+		UPDATE endpoint_health_scores
+		SET updated_at = NOW()
+		WHERE endpoint_url = $1
+		  AND updated_at <= NOW() - make_interval(secs => $2::float8)
+	`
+	tag, err := q.db.Exec(ctx, sql, endpointURL, cooldown.Seconds())
+	if err != nil {
+		return false, fmt.Errorf("claim endpoint health probe: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }

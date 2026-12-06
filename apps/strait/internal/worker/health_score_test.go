@@ -44,6 +44,17 @@ func (m *mockHealthScoreStore) UpsertEndpointHealthScore(_ context.Context, scor
 	return nil
 }
 
+func (m *mockHealthScoreStore) ClaimEndpointHealthProbe(_ context.Context, endpointURL string, cooldown time.Duration) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.scores[endpointURL]
+	if !ok || time.Since(s.UpdatedAt) < cooldown {
+		return false, nil
+	}
+	s.UpdatedAt = time.Now()
+	return true, nil
+}
+
 func (m *mockHealthScoreStore) AtomicRecordHealthResult(
 	_ context.Context,
 	endpointURL string,
@@ -90,6 +101,7 @@ func (m *mockHealthScoreStore) AtomicRecordHealthResult(
 		LatencyScore:  newLatency,
 		TotalRequests: totalReqs + 1,
 		LastLatencyMs: lastLatencyMs,
+		UpdatedAt:     time.Now(),
 	}
 	cp := *score
 	m.scores[endpointURL] = &cp

@@ -46,6 +46,7 @@ type mockExecutorStore struct {
 	getProjectQuotaFn        func(ctx context.Context, projectID string) (*orcstore.ProjectQuota, error)
 	insertEventFn            func(ctx context.Context, event *domain.RunEvent) error
 	getEndpointHealthScoreFn func(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
+	claimHealthProbeFn       func(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
 	recordHealthResultErr    error
 
 	mu                 sync.Mutex
@@ -272,6 +273,13 @@ func (m *mockExecutorStore) GetEndpointHealthScore(ctx context.Context, endpoint
 
 func (m *mockExecutorStore) UpsertEndpointHealthScore(_ context.Context, _ *domain.EndpointHealthScore) error {
 	return nil
+}
+
+func (m *mockExecutorStore) ClaimEndpointHealthProbe(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error) {
+	if m.claimHealthProbeFn != nil {
+		return m.claimHealthProbeFn(ctx, endpointURL, cooldown)
+	}
+	return false, nil
 }
 
 func (m *mockExecutorStore) AtomicRecordHealthResult(
