@@ -86,8 +86,8 @@ func TestTransactionRequestOnADatabaseWithoutTransactions(t *testing.T) {
 		t.Parallel()
 
 		for _, other := range []error{ErrDBUnavailable, ErrPoolTimeout, ErrStatementTimeout, ErrLockTimeout, ErrIdleInTransactionTimeout} {
-			assert.NotErrorIs(t, ErrTransactionUnsupported, other)
-			assert.NotErrorIs(t, ClassifyDBError(ErrTransactionUnsupported), other)
+			require.NotErrorIs(t, ErrTransactionUnsupported, other)
+			require.NotErrorIs(t, ClassifyDBError(ErrTransactionUnsupported), other)
 		}
 	})
 }

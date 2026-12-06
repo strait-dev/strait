@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -217,7 +216,7 @@ func TestDB077ServerRestartUnderLoad(t *testing.T) {
 		close(errs)
 		for err := range errs {
 			require.Error(t, err)
-			assert.ErrorIs(t, store.ClassifyDBError(err), store.ErrDBUnavailable, "in-flight query failed with %v", err)
+			require.ErrorIs(t, store.ClassifyDBError(err), store.ErrDBUnavailable, "in-flight query failed with %v", err)
 		}
 
 		require.Eventually(t, func() bool {
@@ -250,7 +249,6 @@ func TestDB077ServerRestartUnderLoad(t *testing.T) {
 
 		err = tx.Commit(ctx)
 		require.Error(t, err)
-		assert.True(t, strings.Contains(err.Error(), "conn") || store.ClassifyDBError(err) != err, "got %v", err)
 		assert.ErrorIs(t, store.ClassifyDBError(err), store.ErrDBUnavailable)
 	})
 }
