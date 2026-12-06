@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -487,4 +488,90 @@ func listExpiredAt(t *testing.T, stepRunID, offset, sign string) []string {
 		ids = append(ids, a.WorkflowStepRunID)
 	}
 	return ids
+}
+
+func TestPipelineTriggerIdempotencyE2E(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("PIPE-065 a repeated trigger with the same key inside 24 hours returns the existing run", func(t *testing.T) {
+		mustCleanWf(t)
+		rig := newPipelineRig(t)
+		projectID := "proj-p65-" + newID()
+		job := wfCreateJob(t, rig.srv, projectID, "A", "p65-job-"+newID())
+		wf := wfCreateWorkflow(t, rig.srv, projectID, "Idem", "p65-wf-"+newID(), []map[string]any{
+			{"step_ref": "A", "job_id": asString(t, job, "id")},
+		})
+		wfID := asString(t, wf, "id")
+		key := "key-" + newID()
+		trigger := func() *httptest.ResponseRecorder {
+			req := authedRequest(http.MethodPost, "/v1/workflows/"+wfID+"/trigger", mustJSON(t, map[string]any{"project_id": projectID}), projectID)
+			req.Header.Set("X-Actor-Id", "test:e2e-actor")
+			req.Header.Set("Idempotency-Key", key)
+			w := httptest.NewRecorder()
+			rig.srv.ServeHTTP(w, req)
+			return w
+		}
+		countRuns := func() int {
+			var n int
+			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = $1`, wfID).Scan(&n))
+			return n
+		}
+
+		first := trigger()
+		require.Equal(t, http.StatusCreated, first.Code, first.Body.String())
+		second := trigger()
+		require.Equal(t, http.StatusCreated, second.Code, second.Body.String())
+
+		assert.Equal(t, "true", second.Header().Get("Idempotency-Replayed"))
+		assert.Equal(t, asString(t, mustDecodeObject(t, first), "id"), asString(t, mustDecodeObject(t, second), "id"), "the existing run is returned")
+		assert.Equal(t, 1, countRuns(), "the repeat created no run")
+
+		var ttl time.Duration
+		require.NoError(t, testEnv.DB.Pool.QueryRow(ctx,
+			`SELECT MAX(expires_at) - NOW() FROM idempotency_keys WHERE project_id = $1`, projectID).Scan(&ttl))
+		assert.InDelta(t, (24 * time.Hour).Seconds(), ttl.Seconds(), 120, "the key is kept for 24 hours")
+
+		_, err := testEnv.DB.Pool.Exec(ctx, `UPDATE idempotency_keys SET expires_at = NOW() - interval '1 minute' WHERE project_id = $1`, projectID)
+		require.NoError(t, err)
+		third := trigger()
+		require.Equal(t, http.StatusCreated, third.Code, third.Body.String())
+		assert.Equal(t, 2, countRuns(), "after the key expires the same key starts a new run")
+	})
+}
+
+func TestPipelineNoChangeSaveE2E(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("PIPE-023 saving a pipeline with the same definition keeps its version and snapshots", func(t *testing.T) {
+		mustCleanWf(t)
+		rig := newPipelineRig(t)
+		projectID := "proj-p23-" + newID()
+		jobA := wfCreateJob(t, rig.srv, projectID, "A", "p23-a-"+newID())
+		jobB := wfCreateJob(t, rig.srv, projectID, "B", "p23-b-"+newID())
+		steps := []map[string]any{
+			{"step_ref": "A", "job_id": asString(t, jobA, "id")},
+			{"step_ref": "B", "job_id": asString(t, jobB, "id"), "depends_on": []string{"A"}},
+		}
+		wf := wfCreateWorkflow(t, rig.srv, projectID, "Same", "p23-wf-"+newID(), steps)
+		wfID := asString(t, wf, "id")
+		versionOf := func() (int, int) {
+			var version, snapshots int
+			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT version FROM workflows WHERE id = $1`, wfID).Scan(&version))
+			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_versions WHERE workflow_id = $1`, wfID).Scan(&snapshots))
+			return version, snapshots
+		}
+		version, snapshots := versionOf()
+
+		w := wfDoReq(t, rig.srv, http.MethodPatch, "/v1/workflows/"+wfID, mustJSON(t, map[string]any{"name": "Same", "steps": steps}))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		gotVersion, gotSnapshots := versionOf()
+		assert.Equal(t, version, gotVersion, "no new version")
+		assert.Equal(t, snapshots, gotSnapshots, "no new snapshot")
+
+		w = wfDoReq(t, rig.srv, http.MethodPatch, "/v1/workflows/"+wfID, mustJSON(t, map[string]any{"description": "now different"}))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		gotVersion, _ = versionOf()
+		assert.Equal(t, version+1, gotVersion, "a real change still cuts a version")
+	})
 }
