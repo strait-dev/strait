@@ -223,7 +223,7 @@ func Start(tb testing.TB, cfg Config) *Stack {
 		sequin:    sequin,
 		byName:    make(map[string]*Process),
 		http:      &http.Client{Timeout: 10 * time.Second},
-		projectID: "proj-crash-" + uuid.NewString(),
+		projectID: testutil.ID("proj-crash-" + uuid.NewString()),
 
 		internalSecret: randomSecret(),
 	}

@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,7 +99,7 @@ func TestHarness(t *testing.T) {
 	t.Run("a run that never finishes reports ErrRunNotFinished", func(t *testing.T) {
 		wctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		defer cancel()
-		_, err := s.WaitRunStatus(wctx, "no-such-run", func(domain.RunStatus) bool { return false })
+		_, err := s.WaitRunStatus(wctx, testutil.ID("no-such-run"), func(domain.RunStatus) bool { return false })
 		require.ErrorIs(t, err, ErrRunNotFinished)
 	})
 

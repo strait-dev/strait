@@ -112,10 +112,10 @@ func TestEnduranceLongRunsUseTriggerAndWait(t *testing.T) {
 
 	source := string(data)
 	require.True(t, strings.Contains(source,
-		"h.TriggerAndWait(ctx, \"loadtest-project\", slowProcessJobID",
+		"h.TriggerAndWait(ctx, testutil.ID(\"loadtest-project\"), slowProcessJobID",
 	))
 	require.False(t, strings.Contains(source,
-		"h.TriggerJob(ctx, \"loadtest-project\", slowProcessJobID",
+		"h.TriggerJob(ctx, testutil.ID(\"loadtest-project\"), slowProcessJobID",
 	),
 	)
 

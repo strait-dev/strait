@@ -40,7 +40,7 @@ func TestDUR075_RunEventFloodUsesCurrentSchema(t *testing.T) {
 		"run_events (id, run_id, type, level, message, data, created_at)",
 		"'loadtest_flood'",
 		"job_runs (id, job_id, project_id, status, payload, triggered_by, created_at)",
-		"'loadtest-clock-skew-'",
+		"'scenario', 'clock_skew'",
 	} {
 		assert.Contains(t, source, required)
 	}

@@ -22,6 +22,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+
+	"strait/internal/testutil"
 )
 
 // ExecutionMode controls which type of jobs the harness creates and triggers.
@@ -184,7 +186,7 @@ func (h *Harness) Setup(ctx context.Context) error {
 		OutputDir: filepath.Join(h.ResultsDir, "raw"),
 		Interval:  h.Config.MetricsInterval,
 		Harness:   h,
-		ProjectID: "loadtest-project",
+		ProjectID: testutil.ID("loadtest-project"),
 	})
 	if err != nil {
 		return fmt.Errorf("creating metrics collector: %w", err)
@@ -217,7 +219,7 @@ func (h *Harness) Teardown() error {
 	// Flush queued/running runs left over from load tests
 	if h.Pool != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, err := h.Pool.Exec(ctx, "DELETE FROM job_runs WHERE status IN ('queued', 'running') AND project_id = 'loadtest-project'")
+		_, err := h.Pool.Exec(ctx, "DELETE FROM job_runs WHERE status IN ('queued', 'running') AND project_id = $1", testutil.ID("loadtest-project"))
 		cancel()
 		setErr(err)
 	}

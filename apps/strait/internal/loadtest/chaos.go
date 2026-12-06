@@ -21,6 +21,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/testutil"
 )
 
 // ChaosScenario defines a single chaos test.
@@ -751,7 +753,7 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	floodRunID := "loadtest-flood-" + suffix
+	floodRunID := testutil.ID("loadtest-flood-" + suffix)
 	events := ce.runEventFloodEvents
 	if events <= 0 {
 		events = defaultRunEventFloodEvents
@@ -762,7 +764,7 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 		INSERT INTO job_runs (id, job_id, project_id, status, payload, triggered_by, created_at)
 		SELECT $3, id, project_id, 'completed', '{}'::jsonb, 'loadtest', NOW()
 		FROM jobs
-		WHERE project_id = $1 AND (slug = $2 OR id = $2)
+		WHERE project_id = $1 AND (slug = $2 OR id::text = $2)
 		LIMIT 1`,
 		ce.projectID,
 		ce.jobSlug,
@@ -803,7 +805,7 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 	insertStart := time.Now()
 	_, insertErr := ce.harness.Pool.Exec(ctx, `
 		INSERT INTO run_events (id, run_id, type, level, message, data, created_at)
-		SELECT gen_random_uuid()::text,
+		SELECT gen_random_uuid(),
 		       $1,
 		       'loadtest_flood',
 		       'info',
@@ -856,11 +858,11 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 		`WITH target_job AS (
 			SELECT id, project_id
 			FROM jobs
-			WHERE project_id = $1 AND (slug = $2 OR id = $2)
+			WHERE project_id = $1 AND (slug = $2 OR id::text = $2)
 			LIMIT 1
 		)
 		INSERT INTO job_runs (id, job_id, project_id, status, payload, triggered_by, created_at)
-		SELECT 'loadtest-clock-skew-' || gen_random_uuid()::text,
+		SELECT gen_random_uuid(),
 		       id,
 		       project_id,
 		       'pending',
@@ -915,7 +917,7 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 	_, _ = ce.harness.Pool.Exec(cleanupCtx,
 		`DELETE FROM job_runs
 		 WHERE project_id = $1
-		   AND id LIKE 'loadtest-clock-skew-%'
+		   AND payload @> '{"source":"loadtest","scenario":"clock_skew"}'::jsonb
 		   AND created_at > NOW() + INTERVAL '23 hours'`,
 		ce.projectID,
 	)

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"strait/internal/testutil"
+
 	"github.com/sourcegraph/conc"
 )
 
@@ -307,7 +309,7 @@ func GenerateTenants(count int) []TenantProfile {
 		}
 
 		tenants[i] = TenantProfile{
-			ID:              fmt.Sprintf("tenant-%04d", i),
+			ID:              testutil.ID(fmt.Sprintf("tenant-%04d", i)),
 			Plan:            plan,
 			RunsPerMinute:   runsPerMin,
 			BurstProb:       0.05, // 5% chance of burst

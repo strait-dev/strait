@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/testutil"
 )
 
 // EnduranceConfig configures the endurance test runner.
@@ -121,7 +123,7 @@ func (er *EnduranceRunner) Run(ctx context.Context, h *Harness) (*EnduranceResul
 			}
 
 			startTrackedLoadtestTrigger(ctx, &triggerWG, triggerSlots, func(ctx context.Context) error {
-				return h.TriggerJob(ctx, "loadtest-project", fastEchoJobID, map[string]any{
+				return h.TriggerJob(ctx, testutil.ID("loadtest-project"), fastEchoJobID, map[string]any{
 					"timestamp": time.Now().UnixMilli(),
 				})
 			}, func() {
@@ -162,7 +164,7 @@ func (er *EnduranceRunner) Run(ctx context.Context, h *Harness) (*EnduranceResul
 	var longRunCompleted, longRunFailed atomic.Int32
 	for range er.config.LongRunJobs {
 		wg.Go(func() {
-			_, status, _, err := h.TriggerAndWait(ctx, "loadtest-project", slowProcessJobID, map[string]any{
+			_, status, _, err := h.TriggerAndWait(ctx, testutil.ID("loadtest-project"), slowProcessJobID, map[string]any{
 				"work_duration": er.config.LongRunMinutes * 60,
 				"timestamp":     time.Now().UnixMilli(),
 			}, longRunWaitTimeout(er.config.LongRunMinutes))

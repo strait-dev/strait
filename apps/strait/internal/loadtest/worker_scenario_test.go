@@ -19,6 +19,7 @@ import (
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/loadtest"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -93,7 +94,7 @@ func (s *echoWorkerServer) StreamTasks(stream workerv1.WorkerService_StreamTasks
 			// Quota exhausted; return nil to close the stream gracefully so workers exit.
 			return nil
 		}
-		runID := fmt.Sprintf("run-%d", n)
+		runID := testutil.ID(fmt.Sprintf("run-%d", n))
 		if err := stream.Send(&workerv1.ServerMessage{
 			Payload: &workerv1.ServerMessage_TaskAssignment{
 				TaskAssignment: &workerv1.TaskAssignment{

@@ -231,7 +231,7 @@ loadtest-all: loadtest-quick loadtest-throughput loadtest-concurrency
 
 loadtest-flush:
 	@echo "Flushing queued and running load test runs..."
-	@docker exec $$(docker ps -q --filter "ancestor=postgres:18-alpine" | head -1) psql -U strait -d strait -c "DELETE FROM job_runs WHERE status IN ('queued', 'running') AND project_id = 'loadtest-project';"
+	@docker exec $$(docker ps -q --filter "ancestor=postgres:18-alpine" | head -1) psql -U strait -d strait -c "DELETE FROM job_runs WHERE status IN ('queued', 'running') AND project_id = 'cab3c4ba-e78d-79e8-a699-16c59ce34f4b';"
 	@echo "Done. Queue is clear."
 
 loadtest-report:

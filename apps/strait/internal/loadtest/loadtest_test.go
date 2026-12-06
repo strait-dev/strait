@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"strait/internal/loadtest"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,7 +27,7 @@ func envOrDefault(key, def string) string {
 	return def
 }
 
-const loadtestProjectID = "loadtest-project"
+var loadtestProjectID = testutil.ID("loadtest-project")
 
 // jobIDs maps slug -> UUID for jobs created during setup.
 var (
@@ -308,7 +309,7 @@ func TestBreakingPoint(t *testing.T) {
 				Duration:       30 * time.Minute,
 			},
 			func(ctx context.Context, tenant loadtest.TenantProfile, jobType string) error {
-				return h.TriggerJob(ctx, tenant.ID, "loadtest-fast-echo", map[string]any{
+				return h.TriggerJob(ctx, tenant.ID, testutil.ID("loadtest-fast-echo"), map[string]any{
 					"tenant":    tenant.ID,
 					"timestamp": time.Now().UnixMilli(),
 				})
