@@ -978,10 +978,9 @@ func TestJobWorkerResultThenDrop(t *testing.T) {
 	t.Logf("DUR-045 finding: %d of %d results sent just before the stream dropped lost to a requeue; outcomes after %s: %+v",
 		lost, runs, settle, outcomes)
 
-	// Today the server receives the result but hands it off on the stream's
-	// context, which the drop cancels; the disconnect then requeues the task,
-	// and the next dispatch fails with "result channel already registered"
-	// until the first dispatch gives up, burning attempts.
+	// The server records a result received before the drop on a detached
+	// context, and stream cleanup waits for that write, so the requeue finds
+	// the run already finished.
 	t.Run("DUR-045 a result sent just before the stream drops wins over the requeue", func(t *testing.T) {
 		assert.Zero(t, lost, "results lost to a requeue: %+v", outcomes)
 	})

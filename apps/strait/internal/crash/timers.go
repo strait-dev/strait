@@ -32,9 +32,9 @@ const scheduleConcurrency = 8
 const scheduleRate = 400
 
 // TimerJobSpec describes a job for the timer, failover, stall, and clock
-// tests. Unlike JobSpec it names its endpoint. Failed attempts retry on the
-// engine's default policy for job runs, 1 s doubling with jitter: today's
-// worker ignores a job's retry_strategy and retry_delays_secs.
+// tests. Unlike JobSpec it names its endpoint. The spec sets no retry
+// strategy, so failed attempts retry on the engine's default policy for job
+// runs, 1 s doubling with jitter.
 type TimerJobSpec struct {
 	Name string
 	// URL is the endpoint the job calls. The default is the stack's Endpoint.
