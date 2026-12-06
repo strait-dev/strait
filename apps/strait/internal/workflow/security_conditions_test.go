@@ -66,7 +66,7 @@ func TestSecurityConditionLanguage(t *testing.T) {
 		}
 	})
 
-	t.Run("SEC-072 a regex runs in linear time and within its length limits", func(t *testing.T) {
+	t.Run("SEC-075 a regex runs in linear time and within its length limits", func(t *testing.T) {
 		subject := strings.Repeat("a", maxRegexInputLen-1) + "!"
 		for _, pattern := range []string{`(a+)+$`, `(a|aa)+$`, `(a*)*b`, `^(([a-z])+.)+[A-Z]([a-z])+$`, `(.*a){20}`} {
 			secCondWithin(t, 5*time.Second, func() {
