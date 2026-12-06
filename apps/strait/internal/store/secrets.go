@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 )
 
@@ -82,6 +83,10 @@ func (q *Queries) CreateJobSecret(ctx context.Context, secret *domain.JobSecret)
 		secret.KeyVersion,
 	).Scan(&secret.CreatedAt, &secret.UpdatedAt)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return ErrJobSecretExists
+		}
 		return fmt.Errorf("create job secret: %w", err)
 	}
 

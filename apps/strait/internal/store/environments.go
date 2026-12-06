@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	"strait/internal/dbscan"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 )
 
@@ -47,6 +49,9 @@ func (q *Queries) CreateEnvironment(ctx context.Context, env *domain.Environment
 		env.IsStandard,
 	).Scan(&env.CreatedAt, &env.UpdatedAt)
 	if err != nil {
+		if isEnvironmentSlugConflict(err) {
+			return ErrEnvironmentSlugTaken
+		}
 		return fmt.Errorf("create environment: %w", err)
 	}
 
@@ -157,6 +162,17 @@ func (q *Queries) ListEnvironments(ctx context.Context, projectID string, limit 
 	return envs, nil
 }
 
+// isEnvironmentSlugConflict reports a unique violation on the (project_id,
+// slug) key. Only the slug key maps to ErrEnvironmentSlugTaken, so another
+// unique violation is never reported as a slug conflict.
+func isEnvironmentSlugConflict(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		return false
+	}
+	return pgErr.ConstraintName == "" || strings.Contains(pgErr.ConstraintName, "slug")
+}
+
 func (q *Queries) UpdateEnvironment(ctx context.Context, env *domain.Environment) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEnvironment")
 	defer span.End()
@@ -191,6 +207,9 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, env *domain.Environment
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrEnvironmentNotFound
+		}
+		if isEnvironmentSlugConflict(err) {
+			return ErrEnvironmentSlugTaken
 		}
 		return fmt.Errorf("update environment: %w", err)
 	}

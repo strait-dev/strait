@@ -1040,6 +1040,7 @@ func applyDeliverySignatureHeaders(
 	body []byte,
 	signatureTimestamp string,
 	secrets deliverySigningSecrets,
+	now time.Time,
 ) {
 	req.Header.Set("X-Strait-Idempotency-Key", ComputeIdempotencyKey([]byte(secrets.current), d.ID, d.Attempts))
 	req.Header.Set("X-Strait-Replay-Key", ComputeReplayKey([]byte(secrets.current), d.ID))
@@ -1050,7 +1051,7 @@ func applyDeliverySignatureHeaders(
 	sig := ComputeTimestampedHMACSHA256(secrets.current, signatureTimestamp, body)
 	req.Header.Set("X-Strait-Signature", "v1="+sig)
 	req.Header.Set("X-Webhook-Signature", "v1="+sig)
-	if secrets.previous != "" && secrets.previousGraceExpires != nil && time.Now().Before(*secrets.previousGraceExpires) {
+	if secrets.previous != "" && secrets.previousGraceExpires != nil && now.Before(*secrets.previousGraceExpires) {
 		oldSig := ComputeTimestampedHMACSHA256(secrets.previous, signatureTimestamp, body)
 		req.Header.Set("X-Strait-Signature-Old", "v1="+oldSig)
 		req.Header.Set("X-Webhook-Signature-Old", "v1="+oldSig)
@@ -1149,7 +1150,7 @@ func (n *DeliveryWorker) prepareDeliveryRequest(
 		span.SetStatus(codes.Error, errMsg)
 		return preparedDeliveryRequest{}, false
 	}
-	applyDeliverySignatureHeaders(req, d, body, signatureTimestamp, secrets)
+	applyDeliverySignatureHeaders(req, d, body, signatureTimestamp, secrets, now)
 	return preparedDeliveryRequest{request: req, cancel: cancel}, true
 }
 
