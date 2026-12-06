@@ -192,6 +192,6 @@ func TestSecretDuplicateNameP2(t *testing.T) {
 		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/secrets",
 			`{"project_id":"proj-1","secret_key":"API_TOKEN","value":"hunter2-super-secret","environment":"production"}`, "proj-1"))
 		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
-		assert.False(t, strings.Contains(w.Body.String(), "hunter2-super-secret"), "the conflict response must not echo the value")
+		assert.NotContains(t, strings.ToLower(w.Body.String()), "hunter2-super-secret", "the conflict response must not echo the value")
 	})
 }
