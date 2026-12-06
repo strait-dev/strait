@@ -7244,6 +7244,7 @@ export type components = {
       batch_key?: string;
       concurrency_key?: string;
       debounce_key?: string;
+      debug_mode?: boolean;
       dry_run?: boolean;
       payload?: unknown;
       /** Format: int64 */
