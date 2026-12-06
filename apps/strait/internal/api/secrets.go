@@ -64,6 +64,9 @@ func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInpu
 	}
 
 	if err := s.store.CreateJobSecret(ctx, secret); err != nil {
+		if errors.Is(err, store.ErrJobSecretExists) {
+			return nil, huma.Error409Conflict("a secret with this key already exists in this scope")
+		}
 		slog.Error("failed to create secret", "error", err)
 		return nil, huma.Error500InternalServerError("failed to create secret")
 	}

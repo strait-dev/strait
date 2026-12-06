@@ -28,9 +28,15 @@ var (
 	// would violate the partial unique index on (project_id, webhook_url) where
 	// active=true. Callers must surface a 409 instead of retrying — replaying
 	// the create response would re-expose the one-shot plaintext signing secret.
-	ErrWebhookSubscriptionDuplicate     = errors.New("webhook subscription already exists for project and url")
-	ErrEnvironmentNotFound              = errors.New("environment not found")
-	ErrEnvironmentLimitExceeded         = errors.New("environment limit exceeded")
+	ErrWebhookSubscriptionDuplicate = errors.New("webhook subscription already exists for project and url")
+	ErrEnvironmentNotFound          = errors.New("environment not found")
+	ErrEnvironmentLimitExceeded     = errors.New("environment limit exceeded")
+	// ErrEnvironmentSlugTaken means another environment of the same project
+	// already uses the slug (UNIQUE (project_id, slug)).
+	ErrEnvironmentSlugTaken = errors.New("environment slug already in use in this project")
+	// ErrJobSecretExists means a secret with the same key already exists in the
+	// same project, environment, and job scope.
+	ErrJobSecretExists                  = errors.New("job secret already exists")
 	ErrJobSecretNotFound                = errors.New("job secret not found")
 	ErrAuditEventNotFound               = errors.New("audit event not found")
 	ErrRunNotFound                      = errors.New("run not found")

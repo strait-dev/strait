@@ -85,6 +85,9 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvir
 		return nil, err
 	}
 	if err := s.store.CreateEnvironment(ctx, env); err != nil {
+		if errors.Is(err, store.ErrEnvironmentSlugTaken) {
+			return nil, huma.Error409Conflict("environment slug already in use in this project")
+		}
 		return nil, huma.Error500InternalServerError("failed to create environment")
 	}
 
@@ -230,6 +233,9 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 	if err := s.store.UpdateEnvironment(ctx, env); err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
+		}
+		if errors.Is(err, store.ErrEnvironmentSlugTaken) {
+			return nil, huma.Error409Conflict("environment slug already in use in this project")
 		}
 		return nil, huma.Error500InternalServerError("failed to update environment")
 	}
