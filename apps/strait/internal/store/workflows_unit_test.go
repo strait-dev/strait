@@ -375,8 +375,16 @@ func TestUpdateWorkflow(t *testing.T) {
 		wf.Version = 7
 		wf.VersionPolicy = domain.VersionPolicyMinor
 
+		var statements []string
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+				statements = append(statements, sql)
+				if strings.Contains(sql, "FOR UPDATE") {
+					return &mockRow{scanFn: func(dest ...any) error {
+						*(dest[0].(*bool)) = true
+						return nil
+					}}
+				}
 				require.Contains(t, sql, "workflow_versions")
 				require.Contains(t, sql, "version = version + 1")
 				capturedArgs = append([]any(nil), args...)
@@ -393,7 +401,10 @@ func TestUpdateWorkflow(t *testing.T) {
 		require.Equal(t, updatedAt, wf.UpdatedAt)
 		require.Equal(t, 8, wf.Version)
 		require.Equal(t, "version-new", wf.VersionID)
-		require.Equal(t, "workflow-1:v7-pre", capturedArgs[16])
+		require.Len(t, statements, 2, "the row is locked before the update statement")
+		require.Contains(t, statements[0], "FOR UPDATE")
+		require.Contains(t, statements[1], "|| ':v' || version || '-pre'", "the snapshot is named from the locked row, not the caller copy")
+		require.Len(t, capturedArgs, 16)
 		require.NotEmpty(t, capturedArgs[12])
 		require.Equal(t, string(domain.VersionPolicyMinor), capturedArgs[14])
 	})

@@ -177,6 +177,23 @@ func (q *Queries) UpdateWorkflow(ctx context.Context, w *domain.Workflow) error 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateWorkflow")
 	defer span.End()
 
+	if _, ok := q.db.(TxBeginner); ok {
+		return q.withTx(ctx, func(tx *Queries) error {
+			return tx.updateWorkflowLocked(ctx, w)
+		})
+	}
+	return q.updateWorkflowLocked(ctx, w)
+}
+
+func (q *Queries) updateWorkflowLocked(ctx context.Context, w *domain.Workflow) error {
+	var locked bool
+	if err := q.db.QueryRow(ctx, `SELECT TRUE FROM workflows WHERE id = $1 FOR UPDATE`, w.ID).Scan(&locked); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrWorkflowNotFound
+		}
+		return fmt.Errorf("update workflow lock: %w", err)
+	}
+
 	newVersionID := domain.NewVersionID()
 
 	tagsJSON, err := marshalTags(w.Tags)
@@ -184,8 +201,10 @@ func (q *Queries) UpdateWorkflow(ctx context.Context, w *domain.Workflow) error 
 		return fmt.Errorf("update workflow: %w", err)
 	}
 
-	snapshotID := fmt.Sprintf("%s:v%d-pre", w.ID, w.Version)
-
+	// The snapshot is named from the row's version, not the caller's copy, and
+	// the row is locked before the statement starts. Two concurrent edits then
+	// queue on the row and each snapshots the version it actually replaces,
+	// instead of colliding on the snapshot key.
 	query := `
 		WITH snapshot AS (
 			INSERT INTO workflow_versions (
@@ -193,11 +212,11 @@ func (q *Queries) UpdateWorkflow(ctx context.Context, w *domain.Workflow) error 
 				timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
 				backwards_compatible, created_by, updated_by
 			)
-			SELECT $17, id, version, project_id, name, slug, description, enabled,
+			SELECT id || ':v' || version || '-pre', id, version, project_id, name, slug, description, enabled,
 			       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
 			       backwards_compatible, created_by, updated_by
 			FROM workflows WHERE id = $11
-			ON CONFLICT (workflow_id, version) DO NOTHING
+			ON CONFLICT DO NOTHING
 		)
 		UPDATE workflows
 		SET name = $1,
@@ -239,7 +258,6 @@ func (q *Queries) UpdateWorkflow(ctx context.Context, w *domain.Workflow) error 
 		dbscan.NilIfEmptyString(w.UpdatedBy),
 		string(w.VersionPolicy),
 		w.BackwardsCompatible,
-		snapshotID,
 	).Scan(&w.UpdatedAt, &w.Version, &w.VersionID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
