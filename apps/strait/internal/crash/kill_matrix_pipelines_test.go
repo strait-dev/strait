@@ -93,9 +93,9 @@ func (m pipelineMatrix) pauseWorker2(t *testing.T) func() {
 
 // armWorker1 restarts worker-1 with one kill point armed at probability 1,
 // for this incarnation only.
-func (m pipelineMatrix) armWorker1(ctx context.Context, t *testing.T, point string) {
+func (m pipelineMatrix) armWorker1(ctx context.Context, t *testing.T, point crashpoint.Point) {
 	t.Helper()
-	m.w1.SetEnv(crashpoint.EnvVar, point)
+	m.w1.SetEnv(crashpoint.EnvVar, string(point))
 	require.NoError(t, m.w1.Restart(ctx))
 	m.w1.UnsetEnv(crashpoint.EnvVar)
 }
@@ -159,7 +159,7 @@ func (k takeover) String() string {
 // measures how long the surviving engine process took.
 func (m pipelineMatrix) observeTakeover(ctx context.Context, t *testing.T, runID, ref string, killAt time.Time) takeover {
 	t.Helper()
-	wctx, cancel := context.WithTimeout(ctx, 2*failoverBound)
+	wctx, cancel := context.WithTimeout(ctx, takeoverWait())
 	defer cancel()
 	st, err := m.s.WaitStep(wctx, runID, ref, stepIs(domain.StepCompleted))
 	require.NoError(t, err, "step %s of pipeline run %s did not complete after the kill", ref, runID)
@@ -230,7 +230,7 @@ func TestDUR029PipelineKillMidCall(t *testing.T) {
 			assert.NotEmpty(t, calls[k.JobRunID], "step %s job run %s: no call reached the endpoint with the run's key", k.Step, k.JobRunID)
 			assert.Equal(t, 1, effects[k.JobRunID], "step %s job run %s: effects at the endpoint", k.Step, k.JobRunID)
 			assert.Positive(t, k.FirstProgress, "step %s: no call after the kill", k.Step)
-			assert.Less(t, k.FirstProgress, failoverBound, "step %s: takeover slower than the failover bound", k.Step)
+			takeoverBar(t, k.FirstProgress, "step "+k.Step+": takeover slower than the failover bound")
 		}
 		assert.Equal(t, rounds, rep.ByStatus[domain.WfStatusCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
@@ -295,7 +295,7 @@ func TestDUR031PipelineClaimHolderKilled(t *testing.T) {
 		assert.Equal(t, 2*rounds, m.w1.CrashpointHits()[crashpoint.WorkerAfterClaim], "kills at the claim")
 		for _, k := range kills {
 			assert.Positive(t, k.FirstProgress, "step %s: no call after the kill", k.Step)
-			assert.Less(t, k.FirstProgress, failoverBound, "step %s: takeover slower than the failover bound", k.Step)
+			takeoverBar(t, k.FirstProgress, "step "+k.Step+": takeover slower than the failover bound")
 		}
 		assert.Equal(t, rounds, rep.ByStatus[domain.WfStatusCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
@@ -412,7 +412,7 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		require.NoError(t, m.w1.Pause())
 		pausedAt := time.Now()
 		resume()
-		wctx, wcancel := context.WithTimeout(ctx, 2*failoverBound)
+		wctx, wcancel := context.WithTimeout(ctx, takeoverWait())
 		before, err := m.s.WaitPipeline(wctx, runID, stable)
 		wcancel()
 		got := stall{step: ref, jobRunID: st.JobRunID, before: before, tookOver: err == nil}

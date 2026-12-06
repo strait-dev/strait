@@ -17,6 +17,50 @@ import (
 // the pull request count of DUR-Q4. The nightly run sets 1,000.
 const defaultPullRequestKills = 100
 
+// mixWorkerSpec arms every kill point in the worker processes of the kill mixes
+// at 1 %, and the two retry points at 10 %: only the one call in ten that
+// fails reaches them, so at 1 % they would rarely fire in a run of a hundred
+// kills.
+const mixWorkerSpec = "*=0.01," +
+	string(crashpoint.WorkerBeforeRetrySchedule) + "=0.1," +
+	string(crashpoint.WorkerAfterRetrySchedule) + "=0.1"
+
+// mixAPISpec arms the kill point of the trigger transaction in the API process
+// of the kill mixes. APIBeforeIdempotencyComplete is armed only in
+// TestJobTriggerResponseLost: a kill there leaves its idempotency key pending
+// for 24 h (strait-v2-plan#19), so a load that armed it would wait out the
+// trigger timeout on every such key.
+const mixAPISpec = string(crashpoint.QueueBeforeReadyEvent) + "=0.01"
+
+// mixPoints are the kill points the kill mixes arm and every run reaches, so a
+// run of defaultPullRequestKills kills expects each to fire. The retry points
+// and QueueBeforeEnqueueExisting (a worker disconnect requeue, armed by
+// TestJobRunWithoutReadyEvent) are armed or left to their own tests but not
+// required here.
+var mixPoints = []crashpoint.Point{
+	crashpoint.WorkerAfterClaim,
+	crashpoint.WorkerBeforeDispatch,
+	crashpoint.WorkerAfterDispatch,
+	crashpoint.WorkerBeforeComplete,
+	crashpoint.WorkerAfterComplete,
+	crashpoint.QueueBeforeReadyEvent,
+}
+
+// assertSelfKills asserts the kill loop's self-kills include every named
+// point, so a row that claims to kill at a point proves the point fired, not
+// only that some point did. Fewer kills than the pull request count are too
+// few to expect every point to fire, and are only logged.
+func assertSelfKills(t *testing.T, stats KillStats, kills int, points ...crashpoint.Point) {
+	t.Helper()
+	if kills < defaultPullRequestKills {
+		t.Logf("%d kills are too few to expect every kill point to fire; self-kills per point: %v", kills, stats.ByPoint)
+		return
+	}
+	for _, point := range points {
+		assert.Positive(t, stats.ByPoint[point], "kill point %s never fired: %s", point, stats)
+	}
+}
+
 // recoveryBound is how long every run may take to finish after the last
 // kill. It covers the stale threshold, the reaper interval, and the stale
 // retry backoff of a run that lost several attempts in a row.
@@ -31,12 +75,12 @@ func TestP0BarJobKills(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(kills)*time.Second+15*time.Minute)
 	defer cancel()
 
-	armed := map[string]string{crashpoint.EnvVar: "*=0.01"}
+	workerArmed := map[string]string{crashpoint.EnvVar: mixWorkerSpec}
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
-			{Name: "api", Mode: ModeAPI},
-			{Name: "worker-1", Mode: ModeWorker, Env: armed},
-			{Name: "worker-2", Mode: ModeWorker, Env: armed},
+			{Name: "api", Mode: ModeAPI, Env: map[string]string{crashpoint.EnvVar: mixAPISpec}},
+			{Name: "worker-1", Mode: ModeWorker, Env: workerArmed},
+			{Name: "worker-2", Mode: ModeWorker, Env: workerArmed},
 		},
 		Endpoint: EndpointConfig{Dedupe: true, FailRate: 0.1, MaxLatency: 50 * time.Millisecond},
 	})
@@ -63,6 +107,7 @@ func TestP0BarJobKills(t *testing.T) {
 		assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
 		assert.Positive(t, stats.Crashpoint, "no kill point fired: %s", stats)
 		assert.Positive(t, stats.Harness, "no random kill happened: %s", stats)
+		assertSelfKills(t, stats, kills, mixPoints...)
 	})
 
 	// A trigger that never got a run ID is not a created run, so DUR-001 does

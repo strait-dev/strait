@@ -7,6 +7,11 @@
 // probability given there. See README.md for the spec format.
 package crashpoint
 
+// Point names one kill point. Hit takes a Point, so a caller outside this
+// package can only pass one of the constants below or an untyped string
+// literal; TestEveryPointHasOneCallSite rejects a literal at a call site.
+type Point string
+
 // EnvVar names the environment variable a crash build reads its kill points
 // from.
 const EnvVar = "STRAIT_CRASHPOINTS"
@@ -19,42 +24,44 @@ const HitMarker = "strait crashpoint hit: "
 const (
 	// WorkerAfterClaim fires after the executor claimed a batch of runs from
 	// the queue and before any of them is handed to the pool.
-	WorkerAfterClaim = "worker.after_claim"
+	WorkerAfterClaim Point = "worker.after_claim"
 	// WorkerBeforeDispatch fires after the run moved to executing and before
 	// the HTTP call to the endpoint.
-	WorkerBeforeDispatch = "worker.before_dispatch"
+	WorkerBeforeDispatch Point = "worker.before_dispatch"
 	// WorkerAfterDispatch fires after the endpoint replied and before the
 	// result is saved.
-	WorkerAfterDispatch = "worker.after_dispatch"
-	// WorkerBeforeComplete fires inside the terminal completion write, before
-	// the transaction that saves the final state.
-	WorkerBeforeComplete = "worker.before_complete"
-	// WorkerAfterComplete fires after the terminal completion write committed.
-	WorkerAfterComplete = "worker.after_complete"
+	WorkerAfterDispatch Point = "worker.after_dispatch"
+	// WorkerBeforeComplete fires before the terminal completion write, for
+	// every outcome (completed, failed, timed out, and the rest), so it also
+	// fires when the write then fails and is retried.
+	WorkerBeforeComplete Point = "worker.before_complete"
+	// WorkerAfterComplete fires only after the terminal completion write
+	// succeeded, for every outcome.
+	WorkerAfterComplete Point = "worker.after_complete"
 	// WorkerBeforeRetrySchedule fires before a retry is scheduled for a failed
 	// attempt.
-	WorkerBeforeRetrySchedule = "worker.before_retry_schedule"
+	WorkerBeforeRetrySchedule Point = "worker.before_retry_schedule"
 	// WorkerAfterRetrySchedule fires after the retry row is written and before
 	// the run moves back to queued.
-	WorkerAfterRetrySchedule = "worker.after_retry_schedule"
+	WorkerAfterRetrySchedule Point = "worker.after_retry_schedule"
 )
 
 // Kill points on the trigger and requeue paths, outside the worker.
 const (
 	// QueueBeforeReadyEvent fires inside the enqueue transaction, after the
 	// run row is written and before its PgQue ready event is sent.
-	QueueBeforeReadyEvent = "queue.before_ready_event"
+	QueueBeforeReadyEvent Point = "queue.before_ready_event"
 	// APIBeforeIdempotencyComplete fires after a request that holds a pending
 	// idempotency key succeeded and before its result is saved on the key.
-	APIBeforeIdempotencyComplete = "api.before_idempotency_complete"
+	APIBeforeIdempotencyComplete Point = "api.before_idempotency_complete"
 	// QueueBeforeEnqueueExisting fires when a run already moved back to
 	// queued is about to get its ready event, before the event is sent.
-	QueueBeforeEnqueueExisting = "queue.before_enqueue_existing"
+	QueueBeforeEnqueueExisting Point = "queue.before_enqueue_existing"
 )
 
 // Names returns every kill point, in run path order.
-func Names() []string {
-	return []string{
+func Names() []Point {
+	return []Point{
 		WorkerAfterClaim,
 		WorkerBeforeDispatch,
 		WorkerAfterDispatch,

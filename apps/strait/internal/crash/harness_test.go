@@ -97,7 +97,7 @@ func TestHarness(t *testing.T) {
 
 	t.Run("a kill point kills the worker and the loop counts it", func(t *testing.T) {
 		w := s.Process("worker")
-		w.SetEnv(crashpoint.EnvVar, crashpoint.WorkerBeforeDispatch)
+		w.SetEnv(crashpoint.EnvVar, string(crashpoint.WorkerBeforeDispatch))
 		require.NoError(t, w.Restart(ctx))
 		w.UnsetEnv(crashpoint.EnvVar)
 
