@@ -14,7 +14,7 @@ plaintext.
 
 ## Sealing
 
-`internal/projects` seals a value with envelope encryption. No table stores sealed values:
+`internal/projects` seals a value with envelope encryption. No table stores envelopes:
 the columns above use the application key directly.
 
 1. `Sealer.Seal(ctx, scope, plain)` asks the key provider for a new data key. Every value
@@ -57,7 +57,7 @@ disabled, deleted, access denied).
 
 ### What a database dump reveals
 
-A dump of sealed values holds no usable key. It shows, per value: the provider name, the key
+A dump of envelopes holds no usable key. It shows, per envelope: the provider name, the key
 id (a KMS ARN or `local`), the key version, an encrypted data key, a nonce, and a ciphertext
 whose length follows the value's. Opening one needs permission to use the KMS key, or the
 application key; the database has neither. With the local provider, someone who holds a dump

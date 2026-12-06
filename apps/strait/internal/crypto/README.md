@@ -50,7 +50,7 @@ See [security](../../docs/architecture/security.md).
 ## Invariants and gotchas
 
 - Token labels (`TokenKind`) and the local provider's derivation strings are part of stored
-  data. Changing one makes stored hashes or sealed values unreadable.
+  data. Changing one makes stored hashes or envelopes unreadable.
 - KMS errors keep the error code only. Service messages can quote the request, which holds
   key material.
 - A wrapped key is bound to its scope, and a provider unwraps only its own.

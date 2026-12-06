@@ -236,10 +236,11 @@ heartbeat (stamped with the database's `NOW()`) is older than it.
 
 ## Secrets
 
-**Sealed value**:
-A secret encrypted with its own data key, stored together with that key in wrapped form. A
-column that holds one ends in `_sealed`.
-_Avoid_: Encrypted blob, ciphertext (that is one part of it)
+**Envelope**:
+A secret encrypted with its own data key, kept together with that key in wrapped form. Making
+one is sealing; a column that holds one ends in `_sealed`.
+_Avoid_: Sealed value (that is the printing wrapper), encrypted blob, ciphertext (one part
+of an envelope)
 _In code today_: `projects.Sealed`; no table stores one.
 
 **Data key**:
@@ -252,8 +253,8 @@ from the application key.
 _Avoid_: Vault, key manager
 _In code today_: `crypto.KeyProvider`.
 
-**Scope** (of a sealed value):
-The project and environment a sealed value belongs to and is the only one that can open it.
+**Scope** (of an envelope):
+The project and environment an envelope belongs to. Only that scope opens it.
 _Avoid_: Context
 _In code today_: `crypto.KeyScope`, `projects.Scope`. API key scopes are a different thing.
 
