@@ -176,6 +176,23 @@ groups:
             process-local memory because Redis SETNX failed. Cross-replica
             duplicate suppression is degraded until Redis recovers.
 
+  - name: strait.secrets
+    interval: 30s
+    rules:
+      - alert: StraitSealKeyVersionUnavailable
+        expr: sum(increase(strait_seal_key_version_unavailable_total[5m])) > 0
+        for: 1m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: Sealed values cannot be opened because a key version is gone
+          description: |
+            A value was sealed with a key version that the key provider no
+            longer has. The server log names the key id and version. Restore
+            the KMS key, or put the old local key back in ENCRYPTION_KEY_OLD.
+
   - name: strait.queue
     interval: 30s
     rules:

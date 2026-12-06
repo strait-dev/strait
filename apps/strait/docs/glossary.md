@@ -234,6 +234,29 @@ _Avoid_: Lock, timeout (that is the call's limit)
 _In code today_: `STALE_THRESHOLD`; the reaper requeues an `executing` run whose last
 heartbeat (stamped with the database's `NOW()`) is older than it.
 
+## Secrets
+
+**Sealed value**:
+A secret encrypted with its own data key, stored together with that key in wrapped form. A
+column that holds one ends in `_sealed`.
+_Avoid_: Encrypted blob, ciphertext (that is one part of it)
+_In code today_: `projects.Sealed`; no table stores one.
+
+**Data key**:
+The key that encrypts exactly one value.
+_Avoid_: Session key, secret key
+
+**Key provider**:
+The seam to the key store that wraps and unwraps data keys: AWS KMS or a local key derived
+from the application key.
+_Avoid_: Vault, key manager
+_In code today_: `crypto.KeyProvider`.
+
+**Scope** (of a sealed value):
+The project and environment a sealed value belongs to and is the only one that can open it.
+_Avoid_: Context
+_In code today_: `crypto.KeyScope`, `projects.Scope`. API key scopes are a different thing.
+
 ## Testing
 
 **Crash harness**:

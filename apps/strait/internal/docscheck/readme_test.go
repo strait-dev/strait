@@ -23,7 +23,6 @@ var undocumented = []string{
 	"cdc",
 	"clickhouse",
 	"config",
-	"crypto",
 	"dbscan",
 	"debug",
 	"e2e",
