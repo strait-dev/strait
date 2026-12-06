@@ -49,7 +49,7 @@ func (s *Stack) ProxyPostgres(ctx context.Context) (*PostgresProxy, error) {
 	}
 	p := &PostgresProxy{listener: l, target: u.Host, conns: make(map[net.Conn]struct{})}
 	p.wg.Go(p.acceptLoop)
-	s.tb.Cleanup(p.Close)
+	s.addCloser(p.Close)
 
 	proxied := *u
 	proxied.Host = l.Addr().String()
@@ -107,6 +107,10 @@ func (p *PostgresProxy) Close() {
 	p.wg.Wait()
 }
 
+// acceptBackoff is how long the proxy waits after an accept error that is not
+// its own close.
+const acceptBackoff = 50 * time.Millisecond
+
 func (p *PostgresProxy) acceptLoop() {
 	for {
 		client, err := p.listener.Accept()
@@ -114,6 +118,9 @@ func (p *PostgresProxy) acceptLoop() {
 			if errors.Is(err, net.ErrClosed) {
 				return
 			}
+			// A transient accept error, such as running out of file
+			// descriptors, would spin this loop without a pause.
+			time.Sleep(acceptBackoff)
 			continue
 		}
 		p.mu.Lock()
