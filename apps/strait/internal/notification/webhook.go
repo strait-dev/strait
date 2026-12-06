@@ -106,7 +106,9 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 
 		if cfg.Secret != "" {
 			timestamp := time.Now().UTC().Format(time.RFC3339)
-			straitcrypto.SignWebhookRequest(req, []byte(cfg.Secret), body, delivery.ID, timestamp)
+			if err := straitcrypto.SignWebhookRequest(req, []byte(cfg.Secret), body, delivery.ID, timestamp); err != nil {
+				return nil, fmt.Errorf("sign webhook request: %w", err)
+			}
 		}
 
 		return w.client.Do(req)

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	straitcrypto "strait/internal/crypto"
 )
 
 func computeHMACSHA256(secret string, data []byte) string {
@@ -191,7 +193,7 @@ func TestValidateSignature_HMACSHA256_EmptySecret(t *testing.T) {
 	body := []byte(`test payload`)
 	sig := computeHMACSHA256("", body)
 	err := ValidateSignature("hmac-sha256", "", body, "sha256="+sig)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, straitcrypto.ErrMissingSecret)
 }
 
 func TestValidateSignature_StripeV1_InvalidTimestamp(t *testing.T) {

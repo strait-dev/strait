@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/ratelimit"
 	"strait/internal/store"
@@ -718,7 +718,7 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 		}
 
 		secret := internalSecretFromRequest(r)
-		if secret == "" || subtle.ConstantTimeCompare([]byte(secret), []byte(s.config.InternalSecret)) != 1 {
+		if secret == "" || !crypto.ConstantTimeEqualString(secret, s.config.InternalSecret) {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
 			recordAuthDecision(r.Context(), "internal_secret", "failure")
 			respondError(w, r, http.StatusUnauthorized, "invalid or missing internal secret")

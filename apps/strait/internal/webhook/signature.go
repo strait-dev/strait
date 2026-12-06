@@ -11,13 +11,23 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	straitcrypto "strait/internal/crypto"
 )
 
 var timestampedHMACSeparator = []byte{'.'}
 
 // ValidateSignature verifies the HMAC signature of a webhook body.
 // Supported algorithms: "hmac-sha256", "stripe-v1", "github-sha256".
+//
+// An empty secret is refused with crypto.ErrMissingSecret for every algorithm,
+// so a source whose secret decrypts to nothing cannot be satisfied by a
+// signature made with an empty key. An unknown algorithm wraps
+// crypto.ErrUnsupportedAlgorithm.
 func ValidateSignature(algorithm, secret string, body []byte, headerValue string) error {
+	if secret == "" {
+		return straitcrypto.ErrMissingSecret
+	}
 	switch algorithm {
 	case "hmac-sha256":
 		return validateHMACSHA256(secret, body, headerValue)
@@ -26,7 +36,7 @@ func ValidateSignature(algorithm, secret string, body []byte, headerValue string
 	case "github-sha256":
 		return validateGitHubSHA256(secret, body, headerValue)
 	default:
-		return fmt.Errorf("unsupported signature algorithm: %s", algorithm)
+		return fmt.Errorf("%w: %s", straitcrypto.ErrUnsupportedAlgorithm, algorithm)
 	}
 }
 

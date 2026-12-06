@@ -2,13 +2,13 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"strait/internal/config"
+	"strait/internal/crypto"
 	"strait/internal/debug"
 	"strait/internal/ratelimit"
 	"strait/internal/telemetry"
@@ -85,7 +85,7 @@ func (s *Server) profilingAuth(next http.Handler) http.Handler {
 		}
 
 		secret := internalSecretFromRequest(r)
-		if secret == "" || subtle.ConstantTimeCompare([]byte(secret), []byte(expectedSecret)) != 1 {
+		if secret == "" || !crypto.ConstantTimeEqualString(secret, expectedSecret) {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeProfiling)
 			recordAuthDecision(r.Context(), pprofAuthKind, "failure")
 			respondError(w, r, http.StatusUnauthorized, "invalid or missing profiling secret")

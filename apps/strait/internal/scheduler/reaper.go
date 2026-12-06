@@ -1706,7 +1706,9 @@ func (r *Reaper) notifyRotationWebhookRequest(ctx context.Context, webhook apiKe
 	}
 	deliveryID := uuid.Must(uuid.NewV7()).String()
 	timestamp := time.Now().UTC().Format(time.RFC3339)
-	straitcrypto.SignWebhookRequest(req, signingSecret, payload, deliveryID, timestamp)
+	if err := straitcrypto.SignWebhookRequest(req, signingSecret, payload, deliveryID, timestamp); err != nil {
+		return fmt.Errorf("sign rotation webhook request: %w", err)
+	}
 
 	client := r.rotationWebhookClientForRequest()
 	requestClient := *client
