@@ -755,8 +755,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-log-drain", Method: http.MethodPost, Path: "/v1/log-drains",
-		Summary: "Create a log drain", Description: "Creates a new log drain to forward job execution logs to an external destination.",
-		Tags: []string{"Log Drains"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Summary: "Create a log drain", Description: "Creates a new log drain to forward job execution logs to an external destination. Requires a project-wide API key; a key bound to one environment is refused with 403.",
+		Tags: []string{"Log Drains"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500},
 	}, s.handleCreateLogDrain)
 
 	RegisterTypedOp(api, OpMeta{
@@ -767,14 +767,14 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-log-drain", Method: http.MethodPatch, Path: "/v1/log-drains/{drainID}",
-		Summary: "Update a log drain", Description: "Updates an existing log drain's configuration.",
-		Tags: []string{"Log Drains"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Summary: "Update a log drain", Description: "Updates an existing log drain's configuration. Requires a project-wide API key.",
+		Tags: []string{"Log Drains"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleUpdateLogDrain)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-log-drain", Method: http.MethodDelete, Path: "/v1/log-drains/{drainID}",
-		Summary: "Delete a log drain", Description: "Permanently deletes a log drain.",
-		Tags: []string{"Log Drains"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Summary: "Delete a log drain", Description: "Permanently deletes a log drain. Requires a project-wide API key.",
+		Tags: []string{"Log Drains"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleDeleteLogDrain)
 
 	// -- API Keys --
@@ -1419,8 +1419,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Events --
 	RegisterTypedOp(api, OpMeta{
 		ID: "dispatch-event", Method: http.MethodPost, Path: "/v1/events/dispatch",
-		Summary: "Dispatch an event", Description: "Dispatches an event that triggers matching subscriptions.",
-		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Summary: "Dispatch an event", Description: "Dispatches an event that triggers matching subscriptions. A 503 means the event was not accepted for every matching subscription; send the same event again.",
+		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
 	}, s.handleDispatchEvent)
 
 	RegisterTypedOp(api, OpMeta{

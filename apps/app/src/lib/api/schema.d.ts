@@ -1907,7 +1907,7 @@ export type paths = {
     put?: never;
     /**
      * Dispatch an event
-     * @description Dispatches an event that triggers matching subscriptions.
+     * @description Dispatches an event that triggers matching subscriptions. A 503 means the event was not accepted for every matching subscription; send the same event again.
      */
     post: operations["dispatch-event"];
     delete?: never;
@@ -2603,7 +2603,7 @@ export type paths = {
     put?: never;
     /**
      * Create a log drain
-     * @description Creates a new log drain to forward job execution logs to an external destination.
+     * @description Creates a new log drain to forward job execution logs to an external destination. Requires a project-wide API key; a key bound to one environment is refused with 403.
      */
     post: operations["create-log-drain"];
     delete?: never;
@@ -2628,14 +2628,14 @@ export type paths = {
     post?: never;
     /**
      * Delete a log drain
-     * @description Permanently deletes a log drain.
+     * @description Permanently deletes a log drain. Requires a project-wide API key.
      */
     delete: operations["delete-log-drain"];
     options?: never;
     head?: never;
     /**
      * Update a log drain
-     * @description Updates an existing log drain's configuration.
+     * @description Updates an existing log drain's configuration. Requires a project-wide API key.
      */
     patch: operations["update-log-drain"];
     trace?: never;
@@ -11055,6 +11055,15 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       /** @description Conflict */
       409: {
         headers: {
@@ -12203,6 +12212,15 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       /** @description Not Found */
       404: {
         headers: {
@@ -12912,6 +12930,15 @@ export interface operations {
       };
       /** @description Internal Server Error */
       500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -28056,6 +28083,15 @@ export interface operations {
       };
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
         headers: {
           [name: string]: unknown;
         };

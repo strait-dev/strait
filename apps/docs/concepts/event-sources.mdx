@@ -84,6 +84,14 @@ Send events into the system via `POST /v1/events/dispatch`:
 A disabled event source rejects all dispatches. Subscriptions with `enabled: false` are also skipped, even if their filter expression would match.
 </Warning>
 
+### When a dispatch is not accepted
+
+An event is accepted when every matching subscription was written. If Strait cannot look up the source or cannot write a run for a matching subscription because of a database or queue fault, the dispatch answers `503` and releases the signature replay claim, so the sender can send the same signed event again. Send it again after a short wait.
+
+A subscription that is dropped by design does not cause a `503`: a disabled or paused target, a deleted target, a filter that does not match, and an over-quota or over-limit project are skipped and the dispatch still answers `200`.
+
+A retry after a `503` can start a second run for a subscription that already started one, so make targets safe to run twice for the same event.
+
 ## Schema Validation
 
 The optional `schema` field on an event source accepts a JSON Schema definition. When set, inbound event payloads are validated against this schema before subscriptions are evaluated, catching malformed payloads early.
