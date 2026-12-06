@@ -164,11 +164,11 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `RATE_LIMIT_REQUESTS` | `100` | Global requests allowed per window. |
+| `RATE_LIMIT_REQUESTS` | `0` | Requests allowed per IP per window. `0` turns the limit off. |
 | `RATE_LIMIT_WINDOW` | `1m` | Global rate-limit window. |
 | `TRIGGER_RATE_LIMIT_REQUESTS` | `10` | Trigger requests allowed per window. |
 | `TRIGGER_RATE_LIMIT_WINDOW` | `1m` | Trigger rate-limit window. |
-| `DEFAULT_API_KEY_RATE_LIMIT` | `1000` | Default requests per API key window when no lower quota applies. |
+| `DEFAULT_API_KEY_RATE_LIMIT` | `0` | Requests per API key window for a key whose project has no configured limit. `0` turns the limit off. |
 | `DEFAULT_API_KEY_RATE_WINDOW_SECS` | `60` | Default API key rate-limit window in seconds. |
 | `MAX_BULK_TRIGGER_ITEMS` | `500` | Max items in one bulk trigger request. |
 | `IDEMPOTENCY_FAIL_OPEN` | `false` | When `false`, idempotent writes return `503` if the idempotency store is unavailable instead of risking duplicate execution. |

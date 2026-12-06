@@ -98,10 +98,13 @@ type Config struct {
 	DLQMaxPerJob      int    `env:"DLQ_MAX_PER_JOB" default:"1000"`
 	DLQOverflowPolicy string `env:"DLQ_OVERFLOW_POLICY" default:"drop_oldest"`
 
-	RateLimitRequests int           `env:"RATE_LIMIT_REQUESTS" default:"100"`
+	// The per-IP and per-key request limits below are off until an operator sets them: a
+	// project with no configured limit is not throttled by a built-in number (REST-107). The
+	// supported way to cap every project is `default.rest_requests_per_minute` in USAGE_LIMITS.
+	RateLimitRequests int           `env:"RATE_LIMIT_REQUESTS" default:"0"`
 	RateLimitWindow   time.Duration `env:"RATE_LIMIT_WINDOW" default:"1m"`
 
-	DefaultAPIKeyRateLimit      int `env:"DEFAULT_API_KEY_RATE_LIMIT" default:"1000"`
+	DefaultAPIKeyRateLimit      int `env:"DEFAULT_API_KEY_RATE_LIMIT" default:"0"`
 	DefaultAPIKeyRateWindowSecs int `env:"DEFAULT_API_KEY_RATE_WINDOW_SECS" default:"60"`
 
 	TriggerRateLimitRequests int           `env:"TRIGGER_RATE_LIMIT_REQUESTS" default:"10"`

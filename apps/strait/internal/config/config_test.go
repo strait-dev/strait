@@ -59,7 +59,8 @@ func TestLoad_Defaults(t *testing.T) {
 		{"DBBackpressureSampleInterval", cfg.DBBackpressureSampleInterval, 100 * time.Millisecond},
 		{"DBBackpressureAcquireWaitThreshold", cfg.DBBackpressureAcquireWaitThreshold, 50 * time.Millisecond},
 		{"DBBackpressureOccupancyThreshold", cfg.DBBackpressureOccupancyThreshold, 0.90},
-		{"RateLimitRequests", cfg.RateLimitRequests, 100},
+		{"RateLimitRequests", cfg.RateLimitRequests, 0},
+		{"DefaultAPIKeyRateLimit", cfg.DefaultAPIKeyRateLimit, 0},
 		{"RateLimitWindow", cfg.RateLimitWindow, time.Minute},
 		{"TriggerRateLimitRequests", cfg.TriggerRateLimitRequests, 10},
 		{"TriggerRateLimitWindow", cfg.TriggerRateLimitWindow, time.Minute},
@@ -140,6 +141,30 @@ func TestLoad_Defaults(t *testing.T) {
 			require.Equal(t, tt.want, tt.got)
 		})
 	}
+}
+
+func TestLoad_RESTRateLimitDefaults(t *testing.T) {
+	t.Run("REST-107 no request limit is on until an operator sets one", func(t *testing.T) {
+		setRequiredEnv(t)
+
+		cfg, err := Load()
+		require.NoError(t, err)
+
+		assert.Zero(t, cfg.RateLimitRequests, "the per-IP limit has no built-in value")
+		assert.Zero(t, cfg.DefaultAPIKeyRateLimit, "the per-key limit has no built-in value")
+	})
+
+	t.Run("REST-107 an operator can still set both explicitly", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("RATE_LIMIT_REQUESTS", "250")
+		t.Setenv("DEFAULT_API_KEY_RATE_LIMIT", "500")
+
+		cfg, err := Load()
+		require.NoError(t, err)
+
+		assert.Equal(t, 250, cfg.RateLimitRequests)
+		assert.Equal(t, 500, cfg.DefaultAPIKeyRateLimit)
+	})
 }
 
 func TestLoad_DefaultBooleans(t *testing.T) {
