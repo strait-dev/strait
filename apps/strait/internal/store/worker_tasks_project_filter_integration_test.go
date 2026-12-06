@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,8 +29,8 @@ func TestIntegration_ListWorkerTasksByWorker_ProjectFilter(t *testing.T) {
 	q := store.New(env.DB.Pool)
 
 	const workerID = "shared-id"
-	const projectA = "proj-A"
-	const projectB = "proj-B"
+	var projectA = testutil.ID("proj-A")
+	var projectB = testutil.ID("proj-B")
 	require.NoError(t, q.RegisterWorker(ctx, &domain.
 		Worker{
 		ID: workerID, ProjectID: projectA,
@@ -37,10 +38,10 @@ func TestIntegration_ListWorkerTasksByWorker_ProjectFilter(t *testing.T) {
 		Hostname:  "host-a", Version: "1.0", Status: domain.WorkerStatusActive}))
 
 	// Two tasks for project A under this worker.
-	for _, taskID := range []string{"task-a1", "task-a2"} {
-		require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: taskID, WorkerID: workerID, RunID: "run-" +
+	for _, taskID := range []string{testutil.ID("task-a1"), testutil.ID("task-a2")} {
+		require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: taskID, WorkerID: workerID, RunID: testutil.ID("run-" +
 
-			taskID, ProjectID: projectA, Status: domain.WorkerTaskStatusAssigned}))
+			taskID), ProjectID: projectA, Status: domain.WorkerTaskStatusAssigned}))
 
 	}
 

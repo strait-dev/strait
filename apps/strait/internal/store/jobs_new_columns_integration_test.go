@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -16,7 +17,7 @@ func TestCreateJob_WithNewColumns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-job-new-cols")
+	job := baseJob(newID(), testutil.ID("project-job-new-cols"))
 	job.MaxConcurrencyPerKey = 5
 	job.RateLimitKeys = []domain.RateLimitKey{{Name: "api", Max: 10, WindowSecs: 60}}
 	job.DefaultRunMetadata = map[string]string{"env": "prod"}
@@ -55,7 +56,7 @@ func TestUpdateJob_NewColumns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-update-new-cols")
+	job := baseJob(newID(), testutil.ID("project-update-new-cols"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -120,7 +121,7 @@ func TestUpdateJob_ClearNewColumns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-clear-new-cols")
+	job := baseJob(newID(), testutil.ID("project-clear-new-cols"))
 	job.MaxConcurrencyPerKey = 10
 	job.RateLimitKeys = []domain.RateLimitKey{{Name: "global", Max: 50, WindowSecs: 300}}
 	job.DefaultRunMetadata = map[string]string{"source": "test"}

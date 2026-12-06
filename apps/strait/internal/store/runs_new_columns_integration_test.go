@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ func TestCreateRun_WithBatchIDAndConcurrencyKey(t *testing.T) {
 	mustClean(t, ctx)
 
 	q := mustStore(t)
-	job := mustCreateJob(t, ctx, q, "project-run-new-cols")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-new-cols"))
 
 	batchOp := &domain.BatchOperation{
 		ID:        newID(),
@@ -53,7 +54,7 @@ func TestCreateRun_NilBatchIDAndConcurrencyKey(t *testing.T) {
 	mustClean(t, ctx)
 
 	q := mustStore(t)
-	job := mustCreateJob(t, ctx, q, "project-run-nil-cols")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-nil-cols"))
 
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
@@ -76,7 +77,7 @@ func TestListRunsByProject_TriggeredByFilter(t *testing.T) {
 	mustClean(t, ctx)
 
 	q := mustStore(t)
-	job := mustCreateJob(t, ctx, q, "project-triggered-filter")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-triggered-filter"))
 
 	manualRun := baseRun(job, newID())
 	manualRun.TriggeredBy = domain.TriggerManual
@@ -105,7 +106,7 @@ func TestListRunsByProject_PayloadContainsFilter(t *testing.T) {
 	mustClean(t, ctx)
 
 	q := mustStore(t)
-	job := mustCreateJob(t, ctx, q, "project-payload-filter")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-payload-filter"))
 
 	run1 := baseRun(job, newID())
 	run1.Payload = json.RawMessage(`{"hello":"world","extra":"data"}`)
@@ -132,32 +133,32 @@ func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T)
 	mustClean(t, ctx)
 
 	q := mustStore(t)
-	projectID := "project-filtered-runs"
+	projectID := testutil.ID("project-filtered-runs")
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{ID: projectID,
 		OrgID: "org-filtered-runs",
 		Name:  "Filtered Runs"}))
 	require.NoError(t, q.CreateEnvironment(ctx,
-		&domain.Environment{ID: "env-prod",
+		&domain.Environment{ID: testutil.ID("env-prod"),
 
 			ProjectID: projectID,
 
 			Name: "Production", Slug: "production"}))
 	require.NoError(t, q.CreateEnvironment(ctx,
-		&domain.Environment{ID: "env-staging",
+		&domain.Environment{ID: testutil.ID("env-staging"),
 
 			ProjectID: projectID,
 
 			Name: "Staging", Slug: "staging"}))
 
 	prodJob := baseJob(newID(), projectID)
-	prodJob.EnvironmentID = "env-prod"
+	prodJob.EnvironmentID = testutil.ID("env-prod")
 	require.NoError(t, q.CreateJob(ctx,
 		prodJob),
 	)
 
 	stagingJob := baseJob(newID(), projectID)
-	stagingJob.EnvironmentID = "env-staging"
+	stagingJob.EnvironmentID = testutil.ID("env-staging")
 	require.NoError(t, q.CreateJob(ctx,
 		stagingJob,
 	))
@@ -188,7 +189,7 @@ func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T)
 		wrongStatus,
 	))
 
-	envID := "env-prod"
+	envID := testutil.ID("env-prod")
 	runs, err := q.ListRunsByProjectFiltered(
 		ctx,
 		projectID,

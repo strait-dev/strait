@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -32,7 +33,7 @@ func seedDatedChain(ctx context.Context, t *testing.T, q *store.Queries, project
 			ActorType:    "user",
 			Action:       domain.AuditActionJobCreated,
 			ResourceType: "job",
-			ResourceID:   "job",
+			ResourceID:   testutil.ID("job"),
 			Details:      json.RawMessage(`{"i":` + itoaBench(i) + `}`),
 		}
 		require.NoError(t, q.CreateAuditEvent(ctx, ev))
@@ -75,7 +76,7 @@ func TestDeleteAuditEventsBefore_WritesTombstone(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tombstone-test-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-tombstone-writes"
+	projectID := testutil.ID("proj-tombstone-writes")
 	// 10 events: hours 0..9 (older → newer). Cutoff between index 5 and 6.
 	base := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Hour)
 	seedDatedChain(ctx, t, q, projectID, 10, base, key)
@@ -190,7 +191,7 @@ func TestDeleteAuditEventsBefore_NoRowsTrimmed_NoTombstone(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tombstone-noop-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-tombstone-noop"
+	projectID := testutil.ID("proj-tombstone-noop")
 	base := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Hour)
 	seedDatedChain(ctx, t, q, projectID, 3, base, key)
 	cutoff := base.Add(-1 * time.Hour) // earlier than every row
@@ -225,7 +226,7 @@ func TestVerifyAuditChain_AcceptsTombstoneAnchor(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tombstone-verify-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-tombstone-verify"
+	projectID := testutil.ID("proj-tombstone-verify")
 	base := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Hour)
 	seedDatedChain(ctx, t, q, projectID, 8, base, key)
 	cutoff := base.Add(4 * time.Hour)
@@ -245,7 +246,7 @@ func TestVerifyAuditChain_AcceptsTombstoneAnchor(t *testing.T) {
 			ActorType:    "user",
 			Action:       domain.AuditActionJobUpdated,
 			ResourceType: "job",
-			ResourceID:   "job",
+			ResourceID:   testutil.ID("job"),
 			Details:      json.RawMessage(`{"changes":"x"}`),
 		}
 		require.NoError(t, q.CreateAuditEvent(ctx, ev))
@@ -277,7 +278,7 @@ func TestVerifyAuditChain_RejectsDeletedPrefixWithoutTombstone(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tombstone-prefix-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-prefix-delete"
+	projectID := testutil.ID("proj-prefix-delete")
 	base := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Hour)
 	ids := seedDatedChain(ctx, t, q, projectID, 5, base, key)
 
@@ -313,7 +314,7 @@ func TestVerifyAuditChain_RejectsAdditionalPrefixDeleteAfterTombstone(t *testing
 	key, _ := store.DeriveAuditSigningKey("tombstone-bound-prefix-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-prefix-delete-after-tombstone"
+	projectID := testutil.ID("proj-prefix-delete-after-tombstone")
 	base := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Hour)
 	ids := seedDatedChain(ctx, t, q, projectID, 8, base, key)
 
@@ -356,9 +357,9 @@ func TestDeleteAuditEventsBeforeExcluding_EmitsTombstonePerAffectedProject(t *te
 	q.SetAuditSigningKey(key)
 
 	base := time.Now().UTC().Add(-72 * time.Hour).Truncate(time.Hour)
-	pA := "proj-bulk-a"
-	pB := "proj-bulk-b"
-	pC := "proj-bulk-c-excluded"
+	pA := testutil.ID("proj-bulk-a")
+	pB := testutil.ID("proj-bulk-b")
+	pC := testutil.ID("proj-bulk-c-excluded")
 
 	seedDatedChain(ctx, t, q, pA, 5, base, key)
 	seedDatedChain(ctx, t, q, pB, 5, base, key)
@@ -413,7 +414,7 @@ func TestDeleteAuditEventsBefore_HappyPathRowCount(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tombstone-happy-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-atomic-good"
+	projectID := testutil.ID("proj-atomic-good")
 	base := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Hour)
 	seedDatedChain(ctx, t, q, projectID, 5, base, key)
 
@@ -459,7 +460,7 @@ func TestDeleteAuditEventsBefore_AtomicWithTombstone(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tombstone-atomic-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-atomic-rollback"
+	projectID := testutil.ID("proj-atomic-rollback")
 	base := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Hour)
 	const n = 5
 	seedDatedChain(ctx, t, q, projectID, n, base, key)
@@ -511,8 +512,8 @@ func TestDeleteAuditEventsBeforeExcluding_AtomicWithTombstone(t *testing.T) {
 	q.SetAuditSigningKey(key)
 
 	base := time.Now().UTC().Add(-72 * time.Hour).Truncate(time.Hour)
-	pA := "proj-bulk-atomic-a"
-	pB := "proj-bulk-atomic-b"
+	pA := testutil.ID("proj-bulk-atomic-a")
+	pB := testutil.ID("proj-bulk-atomic-b")
 	const perProject = 5
 	seedDatedChain(ctx, t, q, pA, perProject, base, key)
 	seedDatedChain(ctx, t, q, pB, perProject, base, key)
@@ -572,7 +573,7 @@ func TestDeleteAuditEventsBefore_RejectsEmptyProjectID(t *testing.T) {
 	// Seed one row in a real project so the table is non-empty. If the
 	// old buggy path ever re-emerged it would delete this row; we rely
 	// on that as a secondary safety check below.
-	projectID := "proj-reject-empty-sentinel"
+	projectID := testutil.ID("proj-reject-empty-sentinel")
 	base := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Hour)
 	seedDatedChain(ctx, t, q, projectID, 1, base, key)
 
@@ -615,7 +616,7 @@ func TestTombstoneDoesNotRaceWithRotation(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tombstone-rotation-race-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-tomb-vs-rotate"
+	projectID := testutil.ID("proj-tomb-vs-rotate")
 	// Seed enough rows that the trim has work to do.
 	base := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Hour)
 	seedDatedChain(ctx, t, q, projectID, 12, base, key)

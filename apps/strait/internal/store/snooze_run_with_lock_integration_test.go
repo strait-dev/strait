@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -24,7 +25,7 @@ func TestSnoozeRunWithLock_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-happy")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-happy"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusDequeued
 	require.NoError(t, q.CreateRun(ctx,
@@ -50,7 +51,7 @@ func TestSnoozeRunWithLock_RequeuesActiveClaimOverlay(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-active-claim")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-active-claim"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusQueued
 	require.NoError(t, q.CreateRun(ctx, run))
@@ -119,7 +120,7 @@ func TestSnoozeRunWithLock_StatusConflictReturnsConflict(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-conflict")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-conflict"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusCompleted
 	require.NoError(t, q.CreateRun(ctx,
@@ -140,7 +141,7 @@ func TestSnoozeRunWithLock_LockedRowReturnsErrRunLocked(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-locked")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-locked"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusDequeued
 	require.NoError(t, q.CreateRun(ctx,
@@ -183,7 +184,7 @@ func TestSnoozeRunWithLock_ConcurrentSnoozesExactlyOneWinner(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-concurrent")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-concurrent"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusDequeued
 	require.NoError(t, q.CreateRun(ctx,
@@ -243,7 +244,7 @@ func TestSnoozeRunWithLock_RacesWithCompletion(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-race-completion")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-race-completion"))
 
 	const n = 10
 	runs := make([]*domain.JobRun, n)
@@ -320,7 +321,7 @@ func TestSnoozeRunWithLock_HighContention_NoDeadlock(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-high-contention")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-high-contention"))
 
 	const numRuns = 5
 	runs := make([]*domain.JobRun, numRuns)

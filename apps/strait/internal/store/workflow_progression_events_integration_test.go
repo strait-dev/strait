@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestWorkflowProgressionEvents_ClaimAndAck(t *testing.T) {
@@ -16,13 +18,13 @@ func TestWorkflowProgressionEvents_ClaimAndAck(t *testing.T) {
 	mustClean(t, ctx)
 	q := mustStore(t)
 	require.NoError(t, q.CreateWorkflowProgressionEvent(ctx,
-		"wf-run-1",
+		testutil.ID("wf-run-1"),
 
-		"step-run-1", "step-a", "completed"))
+		testutil.ID("step-run-1"), "step-a", "completed"))
 	require.NoError(t, q.CreateWorkflowProgressionEvent(ctx,
-		"wf-run-1",
+		testutil.ID("wf-run-1"),
 
-		"step-run-1", "step-a", "completed"))
+		testutil.ID("step-run-1"), "step-a", "completed"))
 
 	events, err := q.ClaimWorkflowProgressionEvents(ctx, 10)
 	require.NoError(t, err)
@@ -129,13 +131,13 @@ func TestWorkflowProgressionEvents_ReleaseSkipsUnlockedEvents(t *testing.T) {
 	mustClean(t, ctx)
 	q := mustStore(t)
 	require.NoError(t, q.CreateWorkflowProgressionEvent(ctx,
-		"wf-run-release",
+		testutil.ID("wf-run-release"),
 
-		"step-run-release-single", "step-a", "completed"))
+		testutil.ID("step-run-release-single"), "step-a", "completed"))
 	require.NoError(t, q.CreateWorkflowProgressionEvent(ctx,
-		"wf-run-release",
+		testutil.ID("wf-run-release"),
 
-		"step-run-release-batch", "step-b", "completed"))
+		testutil.ID("step-run-release-batch"), "step-b", "completed"))
 
 	eventID := func(stepRunID string) int64 {
 		t.Helper()
@@ -172,8 +174,8 @@ func TestWorkflowProgressionEvents_ReleaseSkipsUnlockedEvents(t *testing.T) {
 		return xmin, locked
 	}
 
-	singleID := eventID("step-run-release-single")
-	batchID := eventID("step-run-release-batch")
+	singleID := eventID(testutil.ID("step-run-release-single"))
+	batchID := eventID(testutil.ID("step-run-release-batch"))
 	singleXminBefore, singleLocked := eventState(singleID)
 	require.False(t, singleLocked)
 
@@ -246,9 +248,9 @@ func TestWorkflowProgressionEvents_StaleSideClaimIsReclaimed(t *testing.T) {
 	mustClean(t, ctx)
 	q := mustStore(t)
 	require.NoError(t, q.CreateWorkflowProgressionEvent(ctx,
-		"wf-run-stale",
+		testutil.ID("wf-run-stale"),
 
-		"step-run-stale", "step-a", "completed"))
+		testutil.ID("step-run-stale"), "step-a", "completed"))
 
 	events, err := q.ClaimWorkflowProgressionEvents(ctx, 1)
 	require.NoError(t, err)
@@ -314,9 +316,9 @@ func TestWorkflowProgressionEvents_DeleteProcessedUsesSideStateAndLegacyState(t 
 	mustClean(t, ctx)
 	q := mustStore(t)
 	require.NoError(t, q.CreateWorkflowProgressionEvent(ctx,
-		"wf-run-delete",
+		testutil.ID("wf-run-delete"),
 
-		"step-run-side", "step-a", "completed"))
+		testutil.ID("step-run-side"), "step-a", "completed"))
 
 	sideEvents, err := q.ClaimWorkflowProgressionEvents(ctx, 1)
 	require.NoError(t, err)
@@ -339,9 +341,9 @@ func TestWorkflowProgressionEvents_DeleteProcessedUsesSideStateAndLegacyState(t 
 			"age side processed event: %v", err)
 	}
 	require.NoError(t, q.CreateWorkflowProgressionEvent(ctx,
-		"wf-run-delete",
+		testutil.ID("wf-run-delete"),
 
-		"step-run-legacy", "step-b", "completed"))
+		testutil.ID("step-run-legacy"), "step-b", "completed"))
 
 	var legacyID int64
 	require.NoError(t, testDB.
@@ -349,9 +351,9 @@ func TestWorkflowProgressionEvents_DeleteProcessedUsesSideStateAndLegacyState(t 
 		`
 		UPDATE workflow_progression_events
 		SET processed_at = $1
-		WHERE step_run_id = 'step-run-legacy'
+		WHERE step_run_id = $2
 		RETURNING id`,
-		oldProcessedAt).Scan(&legacyID))
+		oldProcessedAt, testutil.ID("step-run-legacy")).Scan(&legacyID))
 
 	deleted, err := q.DeleteProcessedWorkflowProgressionEvents(ctx, 30*time.Minute, 10)
 	require.NoError(t, err)

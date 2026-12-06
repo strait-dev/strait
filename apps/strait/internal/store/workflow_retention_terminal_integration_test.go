@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +20,7 @@ func TestDeleteWorkflowRunsFinishedBefore_IncludesAllTerminalStatuses(t *testing
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-retention-terminal-" + newID()
+	projectID := testutil.ID("project-wf-retention-terminal-" + newID())
 	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-retention-terminal", Slug: "wf-retention-terminal-" + newID(), Enabled: true, Version: 1}
 	require.NoError(t, q.CreateWorkflow(ctx, wf))
 
@@ -79,7 +80,7 @@ func TestDeleteWorkflowRunsByOrgOlderThan_IncludesAllTerminalStatuses(t *testing
 	mustClean(t, ctx)
 
 	orgID := "org-wf-retention-terminal-" + newID()
-	projectID := "proj-wf-retention-terminal-" + newID()
+	projectID := testutil.ID("proj-wf-retention-terminal-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{ID: projectID,
 		OrgID: orgID, Name: "P"}))

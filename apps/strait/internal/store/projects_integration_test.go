@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -92,7 +93,7 @@ func TestGetProject_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	_, err := st.GetProject(ctx, "nonexistent-project")
+	_, err := st.GetProject(ctx, testutil.ID("nonexistent-project"))
 	require.True(t, errors.Is(err, store.
 		ErrProjectNotFound,
 	))
@@ -223,7 +224,7 @@ func TestDeleteProject_NonExistent(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	err := st.DeleteProject(ctx, "nonexistent-project")
+	err := st.DeleteProject(ctx, testutil.ID("nonexistent-project"))
 	require.True(t, errors.Is(err, store.
 		ErrProjectNotFound,
 	))

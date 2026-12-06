@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +34,7 @@ func FuzzCreateRunPayload(f *testing.F) {
 		q := mustStore(t)
 		mustClean(t, ctx)
 
-		job := mustCreateJob(t, ctx, q, "project-fuzz-payload")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-fuzz-payload"))
 		run := baseRun(job, newID())
 		run.Payload = payload
 		if err := q.CreateRun(ctx, run); err != nil {
@@ -61,7 +62,7 @@ func FuzzInsertEventMessage(f *testing.F) {
 		q := mustStore(t)
 		mustClean(t, ctx)
 
-		job := mustCreateJob(t, ctx, q, "project-fuzz-event")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-fuzz-event"))
 		run := mustCreateRun(t, ctx, q, job)
 
 		ev := &domain.RunEvent{
@@ -97,7 +98,7 @@ func FuzzBatchBufferPayload(f *testing.F) {
 		q := mustStore(t)
 		mustClean(t, ctx)
 
-		job := mustCreateJob(t, ctx, q, "project-fuzz-batch")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-fuzz-batch"))
 		item := &domain.BatchBufferItem{
 			JobID:       job.ID,
 			ProjectID:   job.ProjectID,
@@ -137,7 +138,7 @@ func FuzzJobMemoryValue(f *testing.F) {
 		q := mustStore(t)
 		mustClean(t, ctx)
 
-		job := mustCreateJob(t, ctx, q, "project-fuzz-memory")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-fuzz-memory"))
 		mem := &domain.JobMemory{
 			JobID:     job.ID,
 			ProjectID: job.ProjectID,
@@ -179,7 +180,7 @@ func FuzzJobSlugLookup(f *testing.F) {
 		q := mustStore(t)
 		mustClean(t, ctx)
 
-		projectID := "project-fuzz-slug"
+		projectID := testutil.ID("project-fuzz-slug")
 		job := baseJob(newID(), projectID)
 		job.Slug = slug
 		if err := q.CreateJob(ctx, job); err != nil {

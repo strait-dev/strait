@@ -67,7 +67,7 @@ func TestBulkCancelWorkflowRuns(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-bulk-cancel-" + covID()
+	projectID := testutil.ID("proj-bulk-cancel-" + covID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-bulk-cancel"),
@@ -117,7 +117,7 @@ func TestBulkCancelWorkflowRuns_SkipsEveryTerminalStatus(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-bulk-cancel-terminal-" + covID()
+	projectID := testutil.ID("proj-bulk-cancel-terminal-" + covID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-bulk-cancel-terminal"),
@@ -190,7 +190,7 @@ func TestBulkCancelWorkflowRuns_EmptyIDs(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	canceled, err := q.BulkCancelWorkflowRuns(ctx, "nonexistent-project", []string{}, time.Now().UTC())
+	canceled, err := q.BulkCancelWorkflowRuns(ctx, testutil.ID("nonexistent-project"), []string{}, time.Now().UTC())
 	require.NoError(t, err)
 	require.Len(t, canceled,
 
@@ -203,7 +203,7 @@ func TestListWorkflowRunLabels(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-wf-labels-" + covID()
+	projectID := testutil.ID("proj-wf-labels-" + covID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-labels"),
@@ -250,7 +250,7 @@ func TestListWorkflowSnapshotsByWorkflow(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-wf-snap-" + covID()
+	projectID := testutil.ID("proj-wf-snap-" + covID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-snap"),
@@ -299,7 +299,7 @@ func TestListWorkflowStepDecisions(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-step-decisions-" + covID()
+	projectID := testutil.ID("proj-step-decisions-" + covID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-decisions"),
@@ -389,7 +389,7 @@ func TestListOrphanedStepRuns(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-orphaned-" + covID()
+	projectID := testutil.ID("proj-orphaned-" + covID())
 
 	// Create a workflow with a step, a run, and a step run.
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
@@ -457,7 +457,7 @@ func TestDeleteExpiredJobMemory(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-expire-mem-" + covID()
+	projectID := testutil.ID("proj-expire-mem-" + covID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 
 	// Insert a memory row with an already-expired TTL.
@@ -499,7 +499,7 @@ func TestGetEventTriggerStats(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-trigger-stats-" + covID()
+	projectID := testutil.ID("proj-trigger-stats-" + covID())
 
 	// Empty stats should return zero counts.
 	stats, err := q.GetEventTriggerStats(ctx, projectID, "")
@@ -566,7 +566,7 @@ func TestStreamAuditEvents(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-stream-audit-" + covID()
+	projectID := testutil.ID("proj-stream-audit-" + covID())
 
 	now := time.Now().UTC()
 
@@ -631,8 +631,8 @@ func TestGetAuditEvent(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectA := "proj-a-" + covID()
-	projectB := "proj-b-" + covID()
+	projectA := testutil.ID("proj-a-" + covID())
+	projectB := testutil.ID("proj-b-" + covID())
 
 	ev := &domain.AuditEvent{
 		ProjectID:    projectA,
@@ -660,7 +660,7 @@ func TestGetAuditEvent(t *testing.T) {
 	))
 
 	// Unknown id.
-	_, err = q.GetAuditEvent(ctx, projectA, "ev-does-not-exist")
+	_, err = q.GetAuditEvent(ctx, projectA, testutil.ID("ev-does-not-exist"))
 	require.True(t, errors.Is(err, store.
 		ErrAuditEventNotFound,
 	))
@@ -708,7 +708,7 @@ func TestDeleteRunState(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-del-state-" + covID()
+	projectID := testutil.ID("proj-del-state-" + covID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 	run := testutil.BuildRun(job, nil)
 	require.NoError(t, q.CreateRun(ctx,
@@ -778,10 +778,10 @@ func TestGetWebhookSubscription(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-webhook-sub-" + covID()
+	projectID := testutil.ID("proj-webhook-sub-" + covID())
 
 	// Not found.
-	_, err := q.GetWebhookSubscription(ctx, "nonexistent-id")
+	_, err := q.GetWebhookSubscription(ctx, testutil.ID("nonexistent-id"))
 	require.True(t, errors.Is(err, store.
 		ErrWebhookSubscriptionNotFound,
 	))
@@ -817,7 +817,7 @@ func TestResetStuckWebhookDeliveries(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-stuck-webhooks-" + covID()
+	projectID := testutil.ID("proj-stuck-webhooks-" + covID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 	run := testutil.BuildRun(job, nil)
 	require.NoError(t, q.CreateRun(ctx,
@@ -921,7 +921,7 @@ func TestINS066_PruneSLOEvaluationsBefore(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	projectID := "proj-slo-prune-" + covID()
+	projectID := testutil.ID("proj-slo-prune-" + covID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 
 	slo := &domain.JobSLO{
@@ -966,7 +966,7 @@ func TestGetCostOutliers_EmptyResult(t *testing.T) {
 	from := time.Now().UTC().Add(-24 * time.Hour)
 	to := time.Now().UTC()
 
-	outliers, err := q.GetCostOutliers(ctx, "nonexistent-project", from, to, 2.0)
+	outliers, err := q.GetCostOutliers(ctx, testutil.ID("nonexistent-project"), from, to, 2.0)
 	require.NoError(t, err)
 	require.Len(t, outliers,
 
@@ -983,15 +983,15 @@ func TestScanAll(t *testing.T) {
 	q := covStore(t)
 
 	// Create two jobs.
-	testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new("proj-scanall")})
-	testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new("proj-scanall")})
+	testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(testutil.ID("proj-scanall"))})
+	testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(testutil.ID("proj-scanall"))})
 
 	type idRow struct {
 		ID string `db:"id"`
 	}
 
 	results, err := store.ScanAll[idRow](ctx, testDB.Pool,
-		"SELECT id FROM jobs WHERE project_id = $1 ORDER BY id", "proj-scanall")
+		"SELECT id FROM jobs WHERE project_id = $1 ORDER BY id", testutil.ID("proj-scanall"))
 	require.NoError(t, err)
 	require.Len(t, results,
 

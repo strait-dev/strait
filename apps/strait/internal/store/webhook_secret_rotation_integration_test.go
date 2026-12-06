@@ -13,6 +13,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // Integration tests for RotateWebhookSecret, which was previously only
@@ -39,7 +40,7 @@ func TestRotateWebhookSecret_ReplacesCurrentKeepsPrevious(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-rot-" + newID()
+	projectID := testutil.ID("proj-rot-" + newID())
 	sub := createSubForRotation(t, ctx, q, projectID, "secret-original")
 
 	gracePoint := time.Now().Add(time.Hour).UTC()
@@ -73,7 +74,7 @@ func TestRotateWebhookSecret_ChainedRotation_LatestTwoSecretsRetained(t *testing
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-rot-chain-" + newID()
+	projectID := testutil.ID("proj-rot-chain-" + newID())
 	sub := createSubForRotation(t, ctx, q, projectID, "secret-v1")
 	require.NoError(t, q.RotateWebhookSecret(ctx,
 		sub.ID,
@@ -106,7 +107,7 @@ func TestRotateWebhookSecret_NotFound_ReturnsErr(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.RotateWebhookSecret(ctx, "sub-does-not-exist-"+newID(), "secret-x", time.Now().Add(time.Hour))
+	err := q.RotateWebhookSecret(ctx, testutil.ID("sub-does-not-exist-"+newID()), "secret-x", time.Now().Add(time.Hour))
 	require.True(t, errors.Is(err, store.
 		ErrWebhookSubscriptionNotFound,
 	))
@@ -118,7 +119,7 @@ func TestRotateWebhookSecret_ConcurrentRotations_BothSucceedFinalStateConsistent
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-rot-conc-" + newID()
+	projectID := testutil.ID("proj-rot-conc-" + newID())
 	sub := createSubForRotation(t, ctx, q, projectID, "secret-original")
 
 	// Two goroutines race to rotate. Both UPDATEs will succeed (there's

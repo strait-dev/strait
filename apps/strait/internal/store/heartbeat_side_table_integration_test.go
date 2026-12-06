@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,7 +21,7 @@ func TestHeartbeatSideTable_UpsertCreatesAndUpdates(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runID := "test-hb-upsert-" + newID()
+	runID := testutil.ID("test-hb-upsert-" + newID())
 	require.NoError(t, q.UpsertHeartbeatSideTable(ctx, runID))
 
 	var ts1 time.Time
@@ -69,7 +70,7 @@ func TestHeartbeatSideTable_BatchUpsertAll(t *testing.T) {
 
 	ids := make([]string, 100)
 	for i := range ids {
-		ids[i] = "hb-batch-" + newID()
+		ids[i] = testutil.ID("hb-batch-" + newID())
 	}
 	require.NoError(t, q.BatchUpsertHeartbeatSideTable(ctx,
 		ids))
@@ -108,7 +109,7 @@ func TestHeartbeatSideTable_DeleteRemoves(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	ids := []string{"hb-del-1-" + newID(), "hb-del-2-" + newID(), "hb-del-3-" + newID()}
+	ids := []string{testutil.ID("hb-del-1-" + newID()), testutil.ID("hb-del-2-" + newID()), testutil.ID("hb-del-3-" + newID())}
 	require.NoError(t, q.BatchUpsertHeartbeatSideTable(ctx,
 		ids))
 	require.NoError(t, q.DeleteHeartbeatSideTable(ctx, ids[:2]))
@@ -137,8 +138,8 @@ func TestHeartbeatSideTable_DeleteSkipsAbsentAndAlreadyClearedRows(t *testing.T)
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runID := "hb-clear-idempotent-" + newID()
-	missingID := "hb-clear-missing-" + newID()
+	runID := testutil.ID("hb-clear-idempotent-" + newID())
+	missingID := testutil.ID("hb-clear-missing-" + newID())
 	require.NoError(t, q.UpsertHeartbeatSideTable(ctx, runID))
 	require.NoError(t, q.DeleteHeartbeatSideTable(ctx, []string{runID,
 
@@ -176,8 +177,8 @@ func TestHeartbeatSideTable_CompactSupersededKeepsLatestRows(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	firstID := "hb-compact-a-" + newID()
-	secondID := "hb-compact-b-" + newID()
+	firstID := testutil.ID("hb-compact-a-" + newID())
+	secondID := testutil.ID("hb-compact-b-" + newID())
 	for range 3 {
 		require.NoError(t, q.BatchUpsertHeartbeatSideTable(ctx,
 			[]string{firstID, secondID}))
@@ -231,7 +232,7 @@ func TestHeartbeatSideTable_DeleteOrphanedUsesSplitRunState(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-hb-gc-split-state")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-hb-gc-split-state"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -290,7 +291,7 @@ func TestHeartbeatSideTable_DeleteOrphanedKeepsWaitingRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-hb-gc-waiting")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-hb-gc-waiting"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -332,8 +333,8 @@ func TestHeartbeatSideTable_StaleDetection(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	freshID := "hb-fresh-" + newID()
-	staleID := "hb-stale-" + newID()
+	freshID := testutil.ID("hb-fresh-" + newID())
+	staleID := testutil.ID("hb-stale-" + newID())
 	require.NoError(t, q.BatchUpsertHeartbeatSideTable(ctx,
 		[]string{freshID, staleID}))
 
@@ -359,7 +360,7 @@ func TestHeartbeatSideTable_ListStaleRunsPrefersSideTable(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-hb-side-stale-runs")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-hb-side-stale-runs"))
 	old := time.Now().UTC().Add(-10 * time.Minute)
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
@@ -396,7 +397,7 @@ func TestHeartbeatSideTable_UpdateHeartbeatDoesNotTouchJobRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-hb-update-side-table")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-hb-update-side-table"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -423,7 +424,7 @@ func TestHeartbeatSideTable_UpdateHeartbeatForActiveRunUsesRunState(t *testing.T
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-hb-active-state")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-hb-active-state"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusQueued
 	require.NoError(t, q.CreateRun(ctx,
@@ -470,7 +471,7 @@ func TestHeartbeatSideTable_UnloggedSurvivesTruncate(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runID := "hb-crash-" + newID()
+	runID := testutil.ID("hb-crash-" + newID())
 	require.NoError(t, q.UpsertHeartbeatSideTable(ctx, runID))
 
 	if _, err := testDB.Pool.Exec(ctx, "TRUNCATE job_run_heartbeats"); err != nil {

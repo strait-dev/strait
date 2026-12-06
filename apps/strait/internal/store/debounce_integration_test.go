@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -18,7 +19,7 @@ func TestUpsertDebouncePending(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-upsert")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-upsert"))
 
 	d := &domain.DebouncePending{
 		JobID:       job.ID,
@@ -44,7 +45,7 @@ func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-replace")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-replace"))
 	fireAt := time.Date(2026, 6, 3, 12, 0, 0, 123456000, time.UTC)
 
 	d1 := &domain.DebouncePending{
@@ -157,7 +158,7 @@ func TestListDueDebouncePending(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-list-due")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-list-due"))
 
 	// Create a due debounce (fire_at in the past).
 	due := &domain.DebouncePending{
@@ -198,8 +199,8 @@ func TestListDueDebouncePending_FairAcrossProjects(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectA := "project-debounce-fair-a"
-	projectB := "project-debounce-fair-b"
+	projectA := testutil.ID("project-debounce-fair-a")
+	projectB := testutil.ID("project-debounce-fair-b")
 	jobA := mustCreateJob(t, ctx, q, projectA)
 	jobB := mustCreateJob(t, ctx, q, projectB)
 	fireAt := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Microsecond)
@@ -256,7 +257,7 @@ func TestClaimDueDebouncePending_OnlyClaimsDueRows(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-claim")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-claim"))
 	due := &domain.DebouncePending{
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
@@ -309,7 +310,7 @@ func TestRescheduleDebouncePending_OnlyIfFireAtUnchanged(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-reschedule")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-reschedule"))
 	originalFireAt := time.Now().UTC().Add(-1 * time.Minute).Truncate(time.Microsecond)
 	due := &domain.DebouncePending{
 		JobID:       job.ID,
@@ -350,7 +351,7 @@ func TestCompleteDebouncePending_DeletesOnlyUnchangedClaim(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-complete")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-complete"))
 	originalFireAt := time.Now().UTC().Add(-1 * time.Minute).Truncate(time.Microsecond)
 	due := &domain.DebouncePending{
 		JobID:       job.ID,
@@ -384,7 +385,7 @@ func TestInsertDebouncePendingIfAbsent_PreservesNewerPending(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-restore")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-restore"))
 	newer := &domain.DebouncePending{
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
@@ -397,7 +398,7 @@ func TestInsertDebouncePendingIfAbsent_PreservesNewerPending(t *testing.T) {
 		newer))
 
 	oldClaim := &domain.DebouncePending{
-		ID:          "old-claim",
+		ID:          testutil.ID("old-claim"),
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
 		DebounceKey: "restore-key",
@@ -420,7 +421,7 @@ func TestDeleteDebouncePending(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-delete")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-delete"))
 
 	d := &domain.DebouncePending{
 		JobID:       job.ID,

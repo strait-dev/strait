@@ -16,6 +16,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 const testEncKey = "test-encryption-key-32bytes!!!!"
@@ -32,7 +33,7 @@ func TestRotateAuditSigningKey_EmitsAnchor(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("rotate-anchor-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-rotate-anchor"
+	projectID := testutil.ID("proj-rotate-anchor")
 	insertTestChain(ctx, t, q, projectID, 3)
 
 	newEpoch, err := q.RotateAuditSigningKey(ctx, projectID, "actor-rotator")
@@ -90,7 +91,7 @@ func TestVerifyAuditChain_AcceptsAnchorBoundary(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("rotate-boundary-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-rotate-boundary"
+	projectID := testutil.ID("proj-rotate-boundary")
 
 	// Epoch 0: 5 events.
 	insertTestChain(ctx, t, q, projectID, 5)
@@ -110,7 +111,7 @@ func TestVerifyAuditChain_AcceptsAnchorBoundary(t *testing.T) {
 			ActorType:    "user",
 			Action:       domain.AuditActionJobCreated,
 			ResourceType: "job",
-			ResourceID:   "post-rotation",
+			ResourceID:   testutil.ID("post-rotation"),
 			Details:      json.RawMessage(`{"post":true}`),
 		}
 		require.NoError(t, q.CreateAuditEvent(ctx, ev))
@@ -142,7 +143,7 @@ func TestVerifyAuditChain_MissingNonzeroEpochKeyFailsClosed(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("missing-epoch-key-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-missing-epoch-key"
+	projectID := testutil.ID("proj-missing-epoch-key")
 	insertTestChain(ctx, t, q, projectID, 2)
 	if _, err := q.RotateAuditSigningKey(ctx, projectID, "actor-rotator"); err != nil {
 		require.Failf(t, "test failure",
@@ -184,7 +185,7 @@ func TestVerifyAuditChain_ForgedAnchor_Fails(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("rotate-forge-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-rotate-forge"
+	projectID := testutil.ID("proj-rotate-forge")
 	insertTestChain(ctx, t, q, projectID, 3)
 
 	if _, err := q.RotateAuditSigningKey(ctx, projectID, "actor-forge"); err != nil {
@@ -228,7 +229,7 @@ func TestRotateAuditSigningKey_SerializedUnderContention(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("rotate-contention-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-rotate-contention"
+	projectID := testutil.ID("proj-rotate-contention")
 	insertTestChain(ctx, t, q, projectID, 2)
 
 	var (
@@ -282,7 +283,7 @@ func TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("rotate-unique-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-rotate-unique"
+	projectID := testutil.ID("proj-rotate-unique")
 	insertTestChain(ctx, t, q, projectID, 2)
 
 	const n = 50
@@ -357,7 +358,7 @@ func TestVerifyAuditChain_RealPerEpochKeys(t *testing.T) {
 	globalKey, _ := store.DeriveAuditSigningKey("per-epoch-secret")
 	q.SetAuditSigningKey(globalKey)
 
-	projectID := "proj-per-epoch"
+	projectID := testutil.ID("proj-per-epoch")
 	insertTestChain(ctx, t, q, projectID, 3)
 
 	if _, err := q.RotateAuditSigningKey(ctx, projectID, "actor"); err != nil {
@@ -384,7 +385,7 @@ func TestVerifyAuditChain_RealPerEpochKeys(t *testing.T) {
 			ActorType:     "user",
 			Action:        domain.AuditActionJobCreated,
 			ResourceType:  "job",
-			ResourceID:    "post",
+			ResourceID:    testutil.ID("post"),
 			Details:       json.RawMessage(`{"i":0}`),
 			RotationEpoch: 1,
 		}
@@ -415,7 +416,7 @@ func TestVerifyAuditChain_WrongEpochKey_Fails(t *testing.T) {
 	globalKey, _ := store.DeriveAuditSigningKey("wrong-epoch-secret")
 	q.SetAuditSigningKey(globalKey)
 
-	projectID := "proj-wrong-epoch"
+	projectID := testutil.ID("proj-wrong-epoch")
 	insertTestChain(ctx, t, q, projectID, 2)
 
 	if _, err := q.RotateAuditSigningKey(ctx, projectID, "actor"); err != nil {
@@ -466,7 +467,7 @@ func TestRotateAuditSigningKey_StoresDistinctKeyPerEpoch(t *testing.T) {
 	globalKey, _ := store.DeriveAuditSigningKey("distinct-secret")
 	q.SetAuditSigningKey(globalKey)
 
-	projectID := "proj-distinct"
+	projectID := testutil.ID("proj-distinct")
 	insertTestChain(ctx, t, q, projectID, 1)
 
 	for i := range 2 {
@@ -536,8 +537,8 @@ func TestBootstrapKey_PerProjectUniqueness(t *testing.T) {
 	globalKey, _ := store.DeriveAuditSigningKey("bootstrap-uniqueness-secret")
 	q.SetAuditSigningKey(globalKey)
 
-	projectA := "proj-bootstrap-a"
-	projectB := "proj-bootstrap-b"
+	projectA := testutil.ID("proj-bootstrap-a")
+	projectB := testutil.ID("proj-bootstrap-b")
 	insertTestChain(ctx, t, q, projectA, 1)
 	insertTestChain(ctx, t, q, projectB, 1)
 
@@ -580,7 +581,7 @@ func TestAuditEpochKeys_DeriveFromAuditSigningRootNotEnvelopeKey(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projectID := "proj-audit-root-separation"
+	projectID := testutil.ID("proj-audit-root-separation")
 	envelopeKey := testEncKey
 
 	qA := mustStore(t)
@@ -620,7 +621,7 @@ func TestAuditSigningKeyDecryptsWithOldEnvelopeKey(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projectID := "proj-audit-old-envelope"
+	projectID := testutil.ID("proj-audit-old-envelope")
 	oldQ := mustStore(t)
 	oldQ.SetSecretEncryptionKey("old-audit-envelope-key")
 	auditRoot, _ := store.DeriveAuditSigningKey("audit-root-old-envelope")
@@ -655,7 +656,7 @@ func TestVerifyAuditChain_EpochZeroBootstrapPreservesLegacyRows(t *testing.T) {
 	globalKey, _ := store.DeriveAuditSigningKey("legacy-epoch-zero-secret")
 	q.SetAuditSigningKey(globalKey)
 
-	projectID := "proj-legacy-epoch-zero"
+	projectID := testutil.ID("proj-legacy-epoch-zero")
 	_ = insertLegacyEpochZeroAuditEvent(ctx, t, projectID, globalKey)
 
 	ev := &domain.AuditEvent{
@@ -664,7 +665,7 @@ func TestVerifyAuditChain_EpochZeroBootstrapPreservesLegacyRows(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "job-new",
+		ResourceID:   testutil.ID("job-new"),
 		Details:      json.RawMessage(`{"new":true}`),
 	}
 	require.NoError(t, q.CreateAuditEvent(ctx, ev))
@@ -706,13 +707,13 @@ func insertLegacyEpochZeroAuditEvent(ctx context.Context, t *testing.T, projectI
 	t.Helper()
 
 	ev := domain.AuditEvent{
-		ID:            "legacy-epoch-zero-" + newID(),
+		ID:            testutil.ID("legacy-epoch-zero-" + newID()),
 		ProjectID:     projectID,
 		ActorID:       "actor-legacy",
 		ActorType:     "user",
 		Action:        domain.AuditActionJobCreated,
 		ResourceType:  "job",
-		ResourceID:    "job-legacy",
+		ResourceID:    testutil.ID("job-legacy"),
 		Details:       json.RawMessage(`{"legacy":true}`),
 		PreviousHash:  store.ZeroHash,
 		CreatedAt:     time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond),
@@ -773,7 +774,7 @@ func TestRotateAuditSigningKey_WritesCreatedBy(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("created-by-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-created-by"
+	projectID := testutil.ID("proj-created-by")
 	insertTestChain(ctx, t, q, projectID, 1)
 
 	if _, err := q.RotateAuditSigningKey(ctx, projectID, "actor-rotator-42"); err != nil {
@@ -814,7 +815,7 @@ func TestStoreAuditSigningKey_RejectsTooShortMaterial(t *testing.T) {
 	_, err := testDB.Pool.Exec(ctx, `
 		INSERT INTO audit_signing_keys (project_id, rotation_epoch, key_material)
 		VALUES ($1, $2, $3)
-	`, "proj-short-key", 1, []byte{0x00, 0x01, 0x02, 0x03})
+	`, testutil.ID("proj-short-key"), 1, []byte{0x00, 0x01, 0x02, 0x03})
 	require.Error(t, err)
 	assert.True(t, strings.Contains(err.
 		Error(),

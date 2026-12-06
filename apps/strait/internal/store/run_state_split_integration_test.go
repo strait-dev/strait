@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +20,7 @@ func TestRunStateSplit_UpdateRunStatusDoesNotTouchLedgerStateColumns(t *testing.
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-update")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-update"))
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run))
@@ -66,7 +67,7 @@ func TestRunStateSplit_UpdateRunStatusForActiveRunKeepsLedgerStateImmutable(t *t
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-active-update")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-active-update"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	run.IdempotencyKey = newID()
@@ -148,7 +149,7 @@ func TestRunStateSplit_TerminalErrorFieldsReadFromLifecycleEvent(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-terminal-error")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-terminal-error"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -227,7 +228,7 @@ func TestRunStateSplit_UpdateRunStatusReturningOldDoesNotTouchLedgerStateColumns
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-returning-old")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-returning-old"))
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run))
@@ -266,7 +267,7 @@ func TestRunStateSplit_DeadLetterTransitionUsesColdTerminalState(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-dead-letter")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-dead-letter"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -369,7 +370,7 @@ func TestRunStateSplit_NonTerminalRetryErrorFieldsReadFromLifecycleEvent(t *test
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-retry-error")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-retry-error"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -419,7 +420,7 @@ func TestRunStateSplit_ReplayDeadLetterReactivatesHotState(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-dead-letter-replay")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-dead-letter-replay"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -499,7 +500,7 @@ func TestRunStateSplit_UnmaskDLQRunUsesReadState(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-dlq-unmask")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-dlq-unmask"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -570,7 +571,7 @@ func TestRunStateSplit_PurgeDLQRunDeletesSplitStateRows(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-dlq-purge")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-dlq-purge"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -711,7 +712,7 @@ func TestRunStateSplit_ActiveClaimRequeueRetainsInactiveClaimAndBumpsGeneration(
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-active-claim-requeue")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-active-claim-requeue"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusQueued
 	require.NoError(t, q.CreateRun(ctx,
@@ -853,7 +854,7 @@ func TestRunStateSplit_DeleteInactiveActiveClaimsKeepsCurrentClaimAndDeletesCold
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-active-claim-cleanup")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-active-claim-cleanup"))
 	current := baseRun(job, newID())
 	current.Status = domain.StatusQueued
 	require.NoError(t, q.CreateRun(ctx,
@@ -987,7 +988,7 @@ func TestRunStateSplit_DeleteInactiveReadyEventsKeepsCurrentGenerationAndDeletes
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-ready-event-cleanup")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-ready-event-cleanup"))
 	current := baseRun(job, newID())
 	current.Status = domain.StatusDelayed
 	require.NoError(t, q.CreateRun(ctx,
@@ -1090,7 +1091,7 @@ func TestRunStateSplit_CompactSupersededRunEventsKeepsLatestRows(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-event-compaction")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-event-compaction"))
 	priorityRun := baseRun(job, newID())
 	priorityRun.Priority = 1
 	priorityRun.Status = domain.StatusQueued

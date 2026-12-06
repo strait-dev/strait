@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +37,7 @@ func TestCrossTenant_GetJob_WrongProjectID_NoLeakThroughStore(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-xt-get-a-" + newID()
+	projA := testutil.ID("proj-xt-get-a-" + newID())
 	jobA := mustCreateJob(t, ctx, q, projA)
 
 	// GetJob takes only id (no projectID), so it relies on the caller
@@ -61,8 +62,8 @@ func TestCrossTenant_ListRunsByProject_WrongProject_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-xt-runs-a-" + newID()
-	projB := "proj-xt-runs-b-" + newID()
+	projA := testutil.ID("proj-xt-runs-a-" + newID())
+	projB := testutil.ID("proj-xt-runs-b-" + newID())
 
 	jobA := mustCreateJob(t, ctx, q, projA)
 	for range 3 {
@@ -93,7 +94,7 @@ func TestCrossTenant_DeleteJob_WrongProject_NoOp(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-xt-del-a-" + newID()
+	projA := testutil.ID("proj-xt-del-a-" + newID())
 	jobA := mustCreateJob(t, ctx, q, projA)
 	require.Error(t, q.DeleteJob(ctx,
 		""))
@@ -121,8 +122,8 @@ func TestCrossTenant_CountProjectQueuedRuns_CrossProjectIsolation(t *testing.T) 
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-xt-cnt-a-" + newID()
-	projB := "proj-xt-cnt-b-" + newID()
+	projA := testutil.ID("proj-xt-cnt-a-" + newID())
+	projB := testutil.ID("proj-xt-cnt-b-" + newID())
 
 	jobA := mustCreateJob(t, ctx, q, projA)
 	jobB := mustCreateJob(t, ctx, q, projB)
@@ -150,7 +151,7 @@ func TestCrossTenant_CountProjectQueuedRuns_CrossProjectIsolation(t *testing.T) 
 	require.EqualValues(t, 1, countB)
 
 	// Non-existent project must return 0, not leak.
-	countEmpty, err := q.CountProjectQueuedRuns(ctx, "proj-doesnotexist-"+newID())
+	countEmpty, err := q.CountProjectQueuedRuns(ctx, testutil.ID("proj-doesnotexist-"+newID()))
 	require.NoError(t, err)
 	require.EqualValues(t, 0, countEmpty)
 
@@ -169,8 +170,8 @@ func TestCrossTenant_GetWebhookSubscription_WrongProject_RLSBlocks(t *testing.T)
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "proj-xt-ws-a-" + newID()
-	projB := "proj-xt-ws-b-" + newID()
+	projA := testutil.ID("proj-xt-ws-a-" + newID())
+	projB := testutil.ID("proj-xt-ws-b-" + newID())
 
 	var subID string
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
@@ -214,9 +215,9 @@ func TestCrossTenant_DeleteEnvironment_OnlyAcceptsByID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-xt-env-a-" + newID()
+	projA := testutil.ID("proj-xt-env-a-" + newID())
 	env := &domain.Environment{
-		ID:        "env-" + newID(),
+		ID:        testutil.ID("env-" + newID()),
 		ProjectID: projA,
 		Name:      "prod",
 	}
@@ -242,7 +243,7 @@ func TestCrossTenant_EmptyProjectID_ReturnsEmpty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-xt-empty-" + newID()
+	projA := testutil.ID("proj-xt-empty-" + newID())
 	mustCreateJob(t, ctx, q, projA)
 
 	jobs, err := q.ListJobs(ctx, "", 100, nil)
@@ -256,7 +257,7 @@ func TestCrossTenant_SQLMetaInProjectID_ReturnsEmpty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-xt-meta-" + newID()
+	projA := testutil.ID("proj-xt-meta-" + newID())
 	mustCreateJob(t, ctx, q, projA)
 
 	// A classic SQL injection attempt via the project filter must be

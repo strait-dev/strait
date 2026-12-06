@@ -26,7 +26,7 @@ func TestRBAC_UserHasProjectAccess_WithRole(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-rbac-access-" + newID()
+	projectID := testutil.ID("project-rbac-access-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
@@ -59,7 +59,7 @@ func TestRBAC_UserHasProjectAccess_NoRole(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-rbac-no-access-" + newID()
+	projectID := testutil.ID("project-rbac-no-access-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
@@ -74,7 +74,7 @@ func TestRBAC_UserHasProjectAccess_NonexistentProject(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	has, err := q.UserHasProjectAccess(ctx, "user-"+newID(), "nonexistent-"+newID())
+	has, err := q.UserHasProjectAccess(ctx, "user-"+newID(), testutil.ID("nonexistent-"+newID()))
 	require.NoError(t, err)
 	require.False(t, has)
 
@@ -87,7 +87,7 @@ func TestAnalytics_AggregateHourlyStats_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-analytics-hourly-" + newID()
+	projectID := testutil.ID("project-analytics-hourly-" + newID())
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	// Create a completed run.
@@ -147,7 +147,7 @@ func TestJobMemory_DeleteJobMemory_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-delete-memory")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-memory"))
 	mem := &domain.JobMemory{
 		JobID:     job.ID,
 		ProjectID: job.ProjectID,
@@ -171,7 +171,7 @@ func TestJobMemory_DeleteJobMemory_NonexistentKey(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-delete-memory-missing")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-memory-missing"))
 	require.NoError(t, q.DeleteJobMemory(ctx, job.
 		ID, "nonexistent",
 	))
@@ -185,7 +185,7 @@ func TestJobMemory_DeleteJobMemory_ReducesSizeBytes(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-delete-memory-size")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-memory-size"))
 
 	mem1 := &domain.JobMemory{
 		JobID:     job.ID,
@@ -226,7 +226,7 @@ func TestStore_SetProjectContext_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 	require.NoError(t, q.SetProjectContext(ctx,
-		"project-ctx-"+newID()))
+		testutil.ID("project-ctx-"+newID())))
 
 }
 
@@ -235,8 +235,8 @@ func TestStore_ClearProjectContext_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 	require.NoError(t, q.SetProjectContext(ctx,
-		"project-ctx-clear-"+
-			newID(),
+		testutil.ID("project-ctx-clear-"+
+			newID()),
 	))
 	require.NoError(t, q.ClearProjectContext(ctx))
 
@@ -265,7 +265,7 @@ func TestStore_SetAuditSigningKey_HappyPath(t *testing.T) {
 	q.SetAuditSigningKey(key)
 
 	// Verify by creating an audit event and checking signature is set.
-	projectID := "project-audit-key-" + newID()
+	projectID := testutil.ID("project-audit-key-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
@@ -298,7 +298,7 @@ func TestAudit_VerifyAuditChain_ValidChain(t *testing.T) {
 
 	q.SetAuditSigningKey(key)
 
-	projectID := "project-audit-chain-" + newID()
+	projectID := testutil.ID("project-audit-chain-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
@@ -343,7 +343,7 @@ func TestAudit_VerifyAuditChain_EmptyChain(t *testing.T) {
 
 	q.SetAuditSigningKey(key)
 
-	result, err := q.VerifyAuditChain(ctx, "empty-project-"+newID())
+	result, err := q.VerifyAuditChain(ctx, testutil.ID("empty-project-"+newID()))
 	require.NoError(t, err)
 	require.True(t, result.
 		Valid,
@@ -361,7 +361,7 @@ func TestAudit_VerifyAuditChain_NoSigningKey(t *testing.T) {
 	q := store.New(testDB.Pool)
 	// Do not set signing key.
 
-	_, err := q.VerifyAuditChain(ctx, "any-project")
+	_, err := q.VerifyAuditChain(ctx, testutil.ID("any-project"))
 	require.Error(t, err)
 
 }

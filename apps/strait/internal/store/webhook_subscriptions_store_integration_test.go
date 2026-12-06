@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
@@ -23,7 +24,7 @@ func TestCreateWebhookSubscription(t *testing.T) {
 	mustClean(t, ctx)
 
 	sub := &domain.WebhookSubscription{
-		ProjectID:  "proj-create-ws-" + newID(),
+		ProjectID:  testutil.ID("proj-create-ws-" + newID()),
 		WebhookURL: "https://example.com/hook",
 		EventTypes: []string{"run.completed", "run.failed"},
 		Secret:     "whsec_test",
@@ -78,7 +79,7 @@ func TestCreateWebhookSubscriptionWithOrgLimit_ConcurrentCreatesCannotExceedLimi
 	mustClean(t, ctx)
 
 	orgID := "org-webhook-limit-" + newID()
-	projectID := "proj-webhook-limit-" + newID()
+	projectID := testutil.ID("proj-webhook-limit-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{ID: projectID,
 
@@ -100,7 +101,7 @@ func TestCreateWebhookSubscriptionWithOrgLimit_ConcurrentCreatesCannotExceedLimi
 				defer wg.Done()
 				<-start
 				sub := &domain.WebhookSubscription{
-					ID:         "sub-webhook-limit-" + newID(),
+					ID:         testutil.ID("sub-webhook-limit-" + newID()),
 					ProjectID:  projectID,
 					WebhookURL: "https://example.com/hook/" + newID(),
 					EventTypes: []string{"run.completed"},
@@ -153,8 +154,8 @@ func TestCountWebhookSubscriptionsByOrg_IncludesSiblingProjectsUnderProjectRLS(t
 	mustClean(t, ctx)
 
 	orgID := "org-webhook-rls-count-" + newID()
-	projectA := "proj-webhook-rls-count-a-" + newID()
-	projectB := "proj-webhook-rls-count-b-" + newID()
+	projectA := testutil.ID("proj-webhook-rls-count-a-" + newID())
+	projectB := testutil.ID("proj-webhook-rls-count-b-" + newID())
 	for _, projectID := range []string{projectA, projectB} {
 		require.NoError(t, q.CreateProject(ctx, &domain.
 			Project{ID: projectID,
@@ -168,7 +169,7 @@ func TestCountWebhookSubscriptionsByOrg_IncludesSiblingProjectsUnderProjectRLS(t
 
 	for _, projectID := range []string{projectA, projectB} {
 		sub := &domain.WebhookSubscription{
-			ID:         "sub-webhook-rls-count-" + newID(),
+			ID:         testutil.ID("sub-webhook-rls-count-" + newID()),
 			ProjectID:  projectID,
 			WebhookURL: "https://example.com/hook/" + newID(),
 			EventTypes: []string{"run.completed"},
@@ -195,8 +196,8 @@ func TestCreateWebhookSubscriptionWithOrgLimit_CountsSiblingProjectsUnderProject
 	mustClean(t, ctx)
 
 	orgID := "org-webhook-rls-limit-" + newID()
-	projectA := "proj-webhook-rls-limit-a-" + newID()
-	projectB := "proj-webhook-rls-limit-b-" + newID()
+	projectA := testutil.ID("proj-webhook-rls-limit-a-" + newID())
+	projectB := testutil.ID("proj-webhook-rls-limit-b-" + newID())
 	for _, projectID := range []string{projectA, projectB} {
 		require.NoError(t, q.CreateProject(ctx, &domain.
 			Project{ID: projectID,
@@ -209,7 +210,7 @@ func TestCreateWebhookSubscriptionWithOrgLimit_CountsSiblingProjectsUnderProject
 	}
 
 	existing := &domain.WebhookSubscription{
-		ID:         "sub-webhook-rls-existing-" + newID(),
+		ID:         testutil.ID("sub-webhook-rls-existing-" + newID()),
 		ProjectID:  projectB,
 		WebhookURL: "https://example.com/hook/existing",
 		EventTypes: []string{"run.completed"},
@@ -219,7 +220,7 @@ func TestCreateWebhookSubscriptionWithOrgLimit_CountsSiblingProjectsUnderProject
 	require.NoError(t, q.CreateWebhookSubscription(ctx, existing))
 
 	candidate := &domain.WebhookSubscription{
-		ID:         "sub-webhook-rls-candidate-" + newID(),
+		ID:         testutil.ID("sub-webhook-rls-candidate-" + newID()),
 		ProjectID:  projectA,
 		WebhookURL: "https://example.com/hook/candidate",
 		EventTypes: []string{"run.failed"},
@@ -243,7 +244,7 @@ func TestWebhookDeliverySubscriptionPayloadRoundTrip(t *testing.T) {
 	mustClean(t, ctx)
 
 	sub := &domain.WebhookSubscription{
-		ProjectID:  "proj-wd-sub-" + newID(),
+		ProjectID:  testutil.ID("proj-wd-sub-" + newID()),
 		WebhookURL: "https://example.com/hook",
 		EventTypes: []string{"run.completed"},
 		Secret:     "whsec_test",
@@ -311,7 +312,7 @@ func TestCreateWebhookSubscription_CustomID(t *testing.T) {
 	customID := newID()
 	sub := &domain.WebhookSubscription{
 		ID:         customID,
-		ProjectID:  "proj-ws-custom-id-" + newID(),
+		ProjectID:  testutil.ID("proj-ws-custom-id-" + newID()),
 		WebhookURL: "https://example.com/custom",
 		EventTypes: []string{"run.completed"},
 		Secret:     "s",
@@ -342,8 +343,8 @@ func TestListWebhookSubscriptions(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-list-ws-" + newID()
-	otherProjectID := "proj-list-ws-other-" + newID()
+	projectID := testutil.ID("proj-list-ws-" + newID())
+	otherProjectID := testutil.ID("proj-list-ws-other-" + newID())
 
 	// Create two active subscriptions.
 	for range 2 {
@@ -392,7 +393,7 @@ func TestListWebhookSubscriptions(t *testing.T) {
 	}
 
 	// Empty project.
-	empty, err := q.ListWebhookSubscriptions(ctx, "proj-ws-empty-"+newID())
+	empty, err := q.ListWebhookSubscriptions(ctx, testutil.ID("proj-ws-empty-"+newID()))
 	require.NoError(t, err)
 	require.Len(t, empty, 0)
 
@@ -404,7 +405,7 @@ func TestDeleteWebhookSubscription(t *testing.T) {
 	mustClean(t, ctx)
 
 	sub := &domain.WebhookSubscription{
-		ProjectID:  "proj-delete-ws-" + newID(),
+		ProjectID:  testutil.ID("proj-delete-ws-" + newID()),
 		WebhookURL: "https://example.com/del",
 		EventTypes: []string{"run.completed"},
 		Secret:     "s",
@@ -427,7 +428,7 @@ func TestDeleteWebhookSubscription_WithDeliveriesDetachesHistory(t *testing.T) {
 	mustClean(t, ctx)
 
 	sub := &domain.WebhookSubscription{
-		ProjectID:  "proj-delete-ws-delivery-" + newID(),
+		ProjectID:  testutil.ID("proj-delete-ws-delivery-" + newID()),
 		WebhookURL: "https://example.com/del-with-history",
 		EventTypes: []string{"run.completed"},
 		Secret:     "s",

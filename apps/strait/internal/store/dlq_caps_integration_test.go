@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,7 +21,7 @@ func TestDLQCounts_TriggerMaintainsCounter(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-dlq-trg-" + newID()
+	projectID := testutil.ID("proj-dlq-trg-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{ID: projectID,
 
@@ -64,7 +65,7 @@ func TestDLQCounts_SplitStateTransitionsMaintainCounter(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "proj-dlq-split-counter")
+	job := mustCreateJob(t, ctx, q, testutil.ID("proj-dlq-split-counter"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -119,7 +120,7 @@ func TestMaskOldestDLQRow_PicksOldest(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-dlq-oldest-" + newID()
+	projectID := testutil.ID("proj-dlq-oldest-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{ID: projectID,
 
@@ -174,7 +175,7 @@ func TestDLQDepth_MissingRowReturnsZero(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	depth, err := q.DLQDepth(ctx, "no-project", "no-job")
+	depth, err := q.DLQDepth(ctx, testutil.ID("no-project"), testutil.ID("no-job"))
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, depth)
 

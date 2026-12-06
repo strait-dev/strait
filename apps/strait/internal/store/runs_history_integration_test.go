@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,12 +20,12 @@ func TestIntegration_ArchiveTerminalRunRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(testDB.Pool)
 
-	projectID := "proj-archive-rt-" + t.Name()
-	job := baseJob("job-archive-rt", projectID)
+	projectID := testutil.ID("proj-archive-rt-" + t.Name())
+	job := baseJob(testutil.ID("job-archive-rt"), projectID)
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	run := baseRun(job, "run-archive-rt")
+	run := baseRun(job, testutil.ID("run-archive-rt"))
 	run.Status = domain.StatusCompleted
 	now := time.Now().UTC()
 	run.FinishedAt = &now
@@ -80,12 +81,12 @@ func TestIntegration_ArchiveIdempotent(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(testDB.Pool)
 
-	projectID := "proj-archive-idem-" + t.Name()
-	job := baseJob("job-archive-idem", projectID)
+	projectID := testutil.ID("proj-archive-idem-" + t.Name())
+	job := baseJob(testutil.ID("job-archive-idem"), projectID)
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	run := baseRun(job, "run-archive-idem")
+	run := baseRun(job, testutil.ID("run-archive-idem"))
 	run.Status = domain.StatusCompleted
 	now := time.Now().UTC()
 	run.FinishedAt = &now
@@ -118,14 +119,14 @@ func TestIntegration_ArchiveTerminalRunsBatchAndRetention(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(testDB.Pool)
 
-	projectID := "proj-archive-batch-" + t.Name()
-	job := baseJob("job-archive-batch", projectID)
+	projectID := testutil.ID("proj-archive-batch-" + t.Name())
+	job := baseJob(testutil.ID("job-archive-batch"), projectID)
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
 	past := time.Now().UTC().Add(-45 * 24 * time.Hour) // must be in a prior month for cold-partition filter
 	for i := range 5 {
-		run := baseRun(job, "run-archive-batch-"+string(rune('a'+i)))
+		run := baseRun(job, testutil.ID("run-archive-batch-"+string(rune('a'+i))))
 		run.Status = domain.StatusCompleted
 		finished := past.Add(time.Duration(i) * time.Minute)
 		run.FinishedAt = &finished
@@ -137,7 +138,7 @@ func TestIntegration_ArchiveTerminalRunsBatchAndRetention(t *testing.T) {
 	// Backdate created_at so runs are in cold partitions (reaper's
 	// hot-partition filter skips the current month).
 	for i := range 5 {
-		id := "run-archive-batch-" + string(rune('a'+i))
+		id := testutil.ID("run-archive-batch-" + string(rune('a'+i)))
 		createdAt := past.Add(time.Duration(i) * time.Minute)
 		if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET created_at = $1 WHERE id = $2`, createdAt, id); err != nil {
 			require.Failf(t, "test failure",
@@ -151,7 +152,7 @@ func TestIntegration_ArchiveTerminalRunsBatchAndRetention(t *testing.T) {
 	assert.EqualValues(t, 5, archived)
 
 	for i := range 5 {
-		id := "run-archive-batch-" + string(rune('a'+i))
+		id := testutil.ID("run-archive-batch-" + string(rune('a'+i)))
 		assertNoRunRetentionSideRows(t, ctx, id)
 	}
 
@@ -276,14 +277,14 @@ func TestIntegration_BackfillTerminalRunsToHistory(t *testing.T) {
 	require.NoError(t, testDB.
 		CleanTables(ctx))
 
-	projectID := "proj-backfill-" + t.Name()
-	job := baseJob("job-backfill", projectID)
+	projectID := testutil.ID("proj-backfill-" + t.Name())
+	job := baseJob(testutil.ID("job-backfill"), projectID)
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
 	past := time.Now().UTC().Add(-72 * time.Hour)
 	for i := range 3 {
-		run := baseRun(job, "run-backfill-"+string(rune('a'+i)))
+		run := baseRun(job, testutil.ID("run-backfill-"+string(rune('a'+i))))
 		run.Status = domain.StatusFailed
 		finished := past.Add(time.Duration(i) * time.Hour)
 		run.FinishedAt = &finished
@@ -293,7 +294,7 @@ func TestIntegration_BackfillTerminalRunsToHistory(t *testing.T) {
 		seedRetentionSideRows(t, ctx, run.ID)
 	}
 
-	activeRun := baseRun(job, "run-backfill-active")
+	activeRun := baseRun(job, testutil.ID("run-backfill-active"))
 	activeRun.Status = domain.StatusQueued
 	require.NoError(t, q.CreateRun(ctx,
 		activeRun,
@@ -312,7 +313,7 @@ func TestIntegration_BackfillTerminalRunsToHistory(t *testing.T) {
 			Status)
 
 	for i := range 3 {
-		id := "run-backfill-" + string(rune('a'+i))
+		id := testutil.ID("run-backfill-" + string(rune('a'+i)))
 		assertNoRunRetentionSideRows(t, ctx, id)
 	}
 }
@@ -321,12 +322,12 @@ func TestIntegration_RepairOrphanedHistoryRuns(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(testDB.Pool)
 
-	projectID := "proj-repair-" + t.Name()
-	job := baseJob("job-repair", projectID)
+	projectID := testutil.ID("proj-repair-" + t.Name())
+	job := baseJob(testutil.ID("job-repair"), projectID)
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	run := baseRun(job, "run-repair-dupe")
+	run := baseRun(job, testutil.ID("run-repair-dupe"))
 	run.Status = domain.StatusCompleted
 	now := time.Now().UTC()
 	run.FinishedAt = &now

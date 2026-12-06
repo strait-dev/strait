@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,7 +34,7 @@ func TestDBG001_DBG004_DebugModeStoredAndCaptureKeptWhenTurnedOff(t *testing.T) 
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "proj-dbg-1")
+	job := mustCreateJob(t, ctx, q, testutil.ID("proj-dbg-1"))
 	run := baseRun(job, newID())
 	run.DebugMode = true
 	require.NoError(t, q.CreateRun(ctx, run))
@@ -83,7 +84,7 @@ func TestDBG017_BundleOfWorkerModeRunIncludesReportedSamples(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "proj-dbg-17")
+	job := mustCreateJob(t, ctx, q, testutil.ID("proj-dbg-17"))
 
 	t.Run("DBG-017 samples reported by a worker run appear, newest first", func(t *testing.T) {
 		run := baseRun(job, newID())

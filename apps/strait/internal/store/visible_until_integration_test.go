@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,7 +25,7 @@ func TestMaskRunsByOrgOlderThan_RowsPhysicallyRemain(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-mask-phys-" + newID()
-	projectID := "proj-mask-phys-" + newID()
+	projectID := testutil.ID("proj-mask-phys-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{ID: projectID,
 
@@ -82,7 +83,7 @@ func TestMaskRunsByOrgOlderThan_IdempotentWithinSameCutoff(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-mask-idem-" + newID()
-	projectID := "proj-mask-idem-" + newID()
+	projectID := testutil.ID("proj-mask-idem-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{ID: projectID,
 
@@ -119,7 +120,7 @@ func TestMaskRunsByOrgOlderThan_DoesNotUpdateLedger(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-mask-hot-" + newID()
-	projectID := "proj-mask-hot-" + newID()
+	projectID := testutil.ID("proj-mask-hot-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{ID: projectID,
 

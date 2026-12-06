@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +20,7 @@ func TestCreateJobGroup(t *testing.T) {
 	mustClean(t, ctx)
 
 	group := &domain.JobGroup{
-		ProjectID:   "project-create-job-group",
+		ProjectID:   testutil.ID("project-create-job-group"),
 		Name:        "Test Group",
 		Slug:        "test-group",
 		Description: "A test group",
@@ -40,7 +41,7 @@ func TestGetJobGroup(t *testing.T) {
 	mustClean(t, ctx)
 
 	group := &domain.JobGroup{
-		ProjectID:   "project-get-job-group",
+		ProjectID:   testutil.ID("project-get-job-group"),
 		Name:        "Get Group",
 		Slug:        "get-group",
 		Description: "Group for get test",
@@ -67,7 +68,7 @@ func TestListJobGroups(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-list-job-groups"
+	projectID := testutil.ID("project-list-job-groups")
 	for i := range 3 {
 		group := &domain.JobGroup{
 			ProjectID: projectID,
@@ -85,7 +86,7 @@ func TestListJobGroups(t *testing.T) {
 	)
 
 	// Empty project.
-	empty, err := q.ListJobGroups(ctx, "nonexistent", 100, nil)
+	empty, err := q.ListJobGroups(ctx, testutil.ID("nonexistent"), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, empty, 0)
 
@@ -97,7 +98,7 @@ func TestUpdateJobGroup(t *testing.T) {
 	mustClean(t, ctx)
 
 	group := &domain.JobGroup{
-		ProjectID: "project-update-job-group",
+		ProjectID: testutil.ID("project-update-job-group"),
 		Name:      "Original",
 		Slug:      "original",
 	}
@@ -116,7 +117,7 @@ func TestUpdateJobGroup(t *testing.T) {
 	)
 
 	// Not found.
-	notFound := &domain.JobGroup{ID: newID(), ProjectID: "x", Name: "x", Slug: "x"}
+	notFound := &domain.JobGroup{ID: newID(), ProjectID: testutil.ID("x"), Name: "x", Slug: "x"}
 	if err := q.UpdateJobGroup(ctx, notFound); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
@@ -130,7 +131,7 @@ func TestDeleteJobGroup(t *testing.T) {
 	mustClean(t, ctx)
 
 	group := &domain.JobGroup{
-		ProjectID: "project-delete-job-group",
+		ProjectID: testutil.ID("project-delete-job-group"),
 		Name:      "Delete Me",
 		Slug:      "delete-me",
 	}
@@ -156,7 +157,7 @@ func TestListJobsByGroup_ReturnsOnlyGroupedJobs(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-jobs-by-group"
+	projectID := testutil.ID("project-jobs-by-group")
 	group := &domain.JobGroup{
 		ProjectID: projectID,
 		Name:      "Jobs Group",
@@ -185,7 +186,7 @@ func TestPauseAndResumeJobsByGroup(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-pause-resume-group"
+	projectID := testutil.ID("project-pause-resume-group")
 	group := &domain.JobGroup{
 		ProjectID: projectID,
 		Name:      "Pause Group",
@@ -231,7 +232,7 @@ func TestGetJobGroupStats(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-group-stats"
+	projectID := testutil.ID("project-group-stats")
 	group := &domain.JobGroup{
 		ProjectID: projectID,
 		Name:      "Stats Group",

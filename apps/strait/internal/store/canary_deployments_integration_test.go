@@ -20,7 +20,7 @@ func TestCreateCanaryDeployment(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-canary-create"
+	projectID := testutil.ID("project-canary-create")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -51,7 +51,7 @@ func TestCreateCanaryDeployment_DuplicateActive(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-canary-dup"
+	projectID := testutil.ID("project-canary-dup")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -87,7 +87,7 @@ func TestGetActiveCanaryDeployment(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-canary-get"
+	projectID := testutil.ID("project-canary-get")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -125,7 +125,7 @@ func TestUpdateCanaryDeploymentTraffic(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-canary-traffic"
+	projectID := testutil.ID("project-canary-traffic")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -162,7 +162,7 @@ func TestCompleteCanaryDeployment(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-canary-complete"
+	projectID := testutil.ID("project-canary-complete")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})

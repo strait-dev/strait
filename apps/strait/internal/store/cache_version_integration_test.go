@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -80,7 +81,7 @@ func TestCacheVersion_DefaultsBumpsAndRollback(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-cache-version")
+	job := baseJob(newID(), testutil.ID("project-cache-version"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -136,7 +137,7 @@ func TestCacheVersion_RunStatusReadReturnsCacheVersion(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-cache-version-status-read")
+	job := baseJob(newID(), testutil.ID("project-cache-version-status-read"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -176,7 +177,7 @@ func TestCacheVersion_ProjectQuotaRoundTripAndBump(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cache-version-quota-" + newID()
+	projectID := testutil.ID("project-cache-version-quota-" + newID())
 	if _, err := testDB.Pool.Exec(ctx, `
 		INSERT INTO project_quotas (project_id, max_queued_runs)
 		VALUES ($1, $2)
@@ -244,7 +245,7 @@ func TestCacheVersion_JobDependencyRoundTripAndBump(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-cache-version-job-deps")
+	job := baseJob(newID(), testutil.ID("project-cache-version-job-deps"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -320,7 +321,7 @@ func TestCacheVersion_ConcurrentUpdatesProduceMonotonicVersion(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-cache-version-concurrent")
+	job := baseJob(newID(), testutil.ID("project-cache-version-concurrent"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -392,7 +393,7 @@ func TestCacheVersion_RunSideTableAppendsVersions(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cache-version-append")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cache-version-append"))
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run))

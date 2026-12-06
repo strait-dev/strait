@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,7 +32,7 @@ func TestAuditChain_FullSurface_Verifiable(t *testing.T) {
 
 	q.SetAuditSigningKey(signingKey)
 
-	projectID := "proj-chain-full"
+	projectID := testutil.ID("proj-chain-full")
 	actions := domain.KnownAuditActions()
 
 	for _, action := range actions {
@@ -41,7 +42,7 @@ func TestAuditChain_FullSurface_Verifiable(t *testing.T) {
 			ActorType:    "user",
 			Action:       action,
 			ResourceType: "probe",
-			ResourceID:   "probe-" + action,
+			ResourceID:   testutil.ID("probe-" + action),
 			Details:      json.RawMessage(`{"probe":true}`),
 		}
 		require.NoError(t, q.CreateAuditEvent(ctx, ev))
@@ -82,7 +83,7 @@ func TestAuditChain_Tamper_DetailsRewrite(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tamper-test-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-tamper-details"
+	projectID := testutil.ID("proj-tamper-details")
 	ids := insertTestChain(ctx, t, q, projectID, 5)
 
 	// Before tampering — chain is valid.
@@ -121,7 +122,7 @@ func TestAuditChain_Tamper_TimestampShift(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tamper-timestamp-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-tamper-ts"
+	projectID := testutil.ID("proj-tamper-ts")
 	ids := insertTestChain(ctx, t, q, projectID, 3)
 
 	// Shift the first event's timestamp by 1 second.
@@ -156,7 +157,7 @@ func TestAuditChain_Tamper_EventDelete(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tamper-delete-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-tamper-del"
+	projectID := testutil.ID("proj-tamper-del")
 	ids := insertTestChain(ctx, t, q, projectID, 5)
 
 	// Delete the middle event.
@@ -190,7 +191,7 @@ func TestAuditChain_Tamper_ForgeEvent(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("tamper-forge-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-tamper-forge"
+	projectID := testutil.ID("proj-tamper-forge")
 	insertTestChain(ctx, t, q, projectID, 3)
 
 	// Insert a forged event at current time with a fabricated signature.
@@ -199,7 +200,7 @@ func TestAuditChain_Tamper_ForgeEvent(t *testing.T) {
 	_, err := testDB.Pool.Exec(ctx, `
 		INSERT INTO audit_events (id, project_id, actor_id, actor_type, action, resource_type, resource_id, details, signature, previous_hash, created_at, remote_ip, user_agent, request_id, trace_id, schema_version)
 		VALUES ($1, $2, 'forged', 'user', $3, 'probe', 'forged', '{}'::jsonb, $4, $5, NOW() + interval '1 minute', '', '', '', '', 2)
-	`, "forged-id", projectID, domain.AuditActionJobCreated,
+	`, testutil.ID("forged-id"), projectID, domain.AuditActionJobCreated,
 		"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
 		"0000000000000000000000000000000000000000000000000000000000000000",
 	)
@@ -223,8 +224,8 @@ func TestAuditChain_Concurrent_ProjectsAreIndependent(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("concurrent-secret")
 	q.SetAuditSigningKey(key)
 
-	pA := "proj-concurrent-a"
-	pB := "proj-concurrent-b"
+	pA := testutil.ID("proj-concurrent-a")
+	pB := testutil.ID("proj-concurrent-b")
 
 	for i := range 10 {
 		pID := pA
@@ -237,7 +238,7 @@ func TestAuditChain_Concurrent_ProjectsAreIndependent(t *testing.T) {
 			ActorType:    "user",
 			Action:       domain.AuditActionJobCreated,
 			ResourceType: "probe",
-			ResourceID:   "probe",
+			ResourceID:   testutil.ID("probe"),
 			Details:      json.RawMessage(`{}`),
 		}
 		require.NoError(t, q.CreateAuditEvent(ctx, ev))
@@ -269,7 +270,7 @@ func TestAuditChain_KeyRotation_DetectsOldEventsAsBroken(t *testing.T) {
 	keyA, _ := store.DeriveAuditSigningKey("key-a")
 	q.SetAuditSigningKey(keyA)
 
-	projectID := "proj-key-rotation"
+	projectID := testutil.ID("proj-key-rotation")
 	insertTestChain(ctx, t, q, projectID, 3)
 
 	v1, err := q.VerifyAuditChain(ctx, projectID)
@@ -300,7 +301,7 @@ func TestAuditChain_WithDeadletter(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("dlq-chain-secret")
 	q.SetAuditSigningKey(key)
 
-	projectID := "proj-dlq-chain"
+	projectID := testutil.ID("proj-dlq-chain")
 	insertTestChain(ctx, t, q, projectID, 3)
 
 	// Spill a few events to the deadletter (bypasses the chain).
@@ -311,7 +312,7 @@ func TestAuditChain_WithDeadletter(t *testing.T) {
 			ActorType:    "user",
 			Action:       domain.AuditActionJobTriggered,
 			ResourceType: "job",
-			ResourceID:   "dlq-job",
+			ResourceID:   testutil.ID("dlq-job"),
 			Details:      json.RawMessage(`{}`),
 			CreatedAt:    time.Now().UTC(),
 		}
@@ -344,7 +345,7 @@ func insertTestChain(ctx context.Context, t *testing.T, q *store.Queries, projec
 			ActorType:    "user",
 			Action:       domain.AuditActionJobCreated,
 			ResourceType: "job",
-			ResourceID:   "job-" + projectID,
+			ResourceID:   testutil.ID("job-" + projectID),
 			Details:      json.RawMessage(`{"i":` + itoaBench(i) + `}`),
 		}
 		require.NoError(t, q.CreateAuditEvent(ctx, ev))

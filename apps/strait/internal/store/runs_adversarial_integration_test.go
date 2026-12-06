@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
@@ -23,7 +24,7 @@ func TestAdv_ConcurrentCreateRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-concurrent-create")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-concurrent-create"))
 
 	const n = 20
 	errs := make(chan error, n)
@@ -57,7 +58,7 @@ func TestAdv_ConcurrentStatusTransitions(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-concurrent-status")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-concurrent-status"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -100,7 +101,7 @@ func TestAdv_DeleteJobWhileRunsExist(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-delete-active")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-delete-active"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusQueued
 	require.NoError(t, q.CreateRun(ctx,
@@ -120,7 +121,7 @@ func TestAdv_UpdateRunStatus_InvalidTransition(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-invalid-transition")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-invalid-transition"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusCompleted
 	require.NoError(t, q.CreateRun(ctx,
@@ -148,7 +149,7 @@ func TestAdv_GetRunAfterJobDelete(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-run-after-delete")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-run-after-delete"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusCompleted
 	require.NoError(t, q.CreateRun(ctx,
@@ -167,7 +168,7 @@ func TestAdv_ConcurrentBatchInserts(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-batch-concurrent")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-batch-concurrent"))
 
 	const n = 15
 	errs := make(chan error, n)
@@ -205,7 +206,7 @@ func TestAdv_DrainBatchConcurrent(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-drain-concurrent")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-drain-concurrent"))
 	for range 10 {
 		item := &domain.BatchBufferItem{
 			JobID:       job.ID,
@@ -253,7 +254,7 @@ func TestAdv_CreateRunWithEmptyPayload(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-empty-payload")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-empty-payload"))
 	run := baseRun(job, newID())
 	run.Payload = nil
 	require.NoError(t, q.CreateRun(ctx,
@@ -272,7 +273,7 @@ func TestAdv_ConcurrentJobMemoryUpserts(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-mem-concurrent")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-mem-concurrent"))
 
 	const n = 10
 	errs := make(chan error, n)

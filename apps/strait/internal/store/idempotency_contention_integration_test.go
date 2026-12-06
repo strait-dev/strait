@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // cleanIdempotencyKeys is a per-test cleanup since CleanTables does not
@@ -35,7 +36,7 @@ func TestIdempotency_HotKey_ExactlyOneWinner(t *testing.T) {
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 
 	const n = 64
-	projectID := "proj-hot-" + newID()
+	projectID := testutil.ID("proj-hot-" + newID())
 	key := "key-hot-" + newID()
 
 	var acquired, pending int64
@@ -80,7 +81,7 @@ func TestIdempotency_HotKey_BoundedLockTimeout(t *testing.T) {
 	})
 
 	const n = 32
-	projectID := "proj-bounded-" + newID()
+	projectID := testutil.ID("proj-bounded-" + newID())
 	key := "key-bounded-" + newID()
 
 	var errs int64
@@ -112,7 +113,7 @@ func TestIdempotency_DifferentKeys_NoSerialization(t *testing.T) {
 	q := mustStore(t)
 
 	const n = 100
-	projectID := "proj-distinct-" + newID()
+	projectID := testutil.ID("proj-distinct-" + newID())
 
 	var wg conc.WaitGroup
 	start := time.Now()
@@ -142,7 +143,7 @@ func TestIdempotency_ExpiredKeyContention(t *testing.T) {
 	cleanIdempotencyKeys(t, ctx)
 	q := mustStore(t)
 
-	projectID := "proj-expired-" + newID()
+	projectID := testutil.ID("proj-expired-" + newID())
 	key := "key-expired-" + newID()
 
 	// Seed an expired row.
@@ -188,7 +189,7 @@ func TestIdempotency_CompletedReplayReturnsCachedResponse(t *testing.T) {
 	q := mustStore(t)
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 
-	projectID := "proj-replay-" + newID()
+	projectID := testutil.ID("proj-replay-" + newID())
 	key := "key-replay-" + newID()
 	if status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour); err != nil || status != store.IdempotencyAcquired {
 		require.Failf(t, "test failure",

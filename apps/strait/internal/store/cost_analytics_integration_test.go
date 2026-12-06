@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestGetCostAnalytics_Empty(t *testing.T) {
@@ -17,7 +19,7 @@ func TestGetCostAnalytics_Empty(t *testing.T) {
 
 	now := time.Now().UTC()
 	// Short period (live path).
-	result, err := q.GetCostAnalytics(ctx, "project-cost-analytics", now.Add(-1*time.Hour), now)
+	result, err := q.GetCostAnalytics(ctx, testutil.ID("project-cost-analytics"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.EqualValues(t, 0, result.
@@ -36,7 +38,7 @@ func TestGetCostAnalytics_MaterializedPath(t *testing.T) {
 
 	now := time.Now().UTC()
 	// Long period (materialized path).
-	result, err := q.GetCostAnalytics(ctx, "project-cost-analytics-mat", now.Add(-48*time.Hour), now)
+	result, err := q.GetCostAnalytics(ctx, testutil.ID("project-cost-analytics-mat"), now.Add(-48*time.Hour), now)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
@@ -49,7 +51,7 @@ func TestGetCostTrends_Live(t *testing.T) {
 
 	now := time.Now().UTC()
 	// Short period triggers live path.
-	points, err := q.GetCostTrends(ctx, "project-cost-trends-live", now.Add(-1*time.Hour), now)
+	points, err := q.GetCostTrends(ctx, testutil.ID("project-cost-trends-live"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
 	require.Len(t, points,
 		0,
@@ -64,7 +66,7 @@ func TestGetCostTrends_Materialized(t *testing.T) {
 
 	now := time.Now().UTC()
 	// Long period triggers materialized path.
-	points, err := q.GetCostTrends(ctx, "project-cost-trends-mat", now.Add(-48*time.Hour), now)
+	points, err := q.GetCostTrends(ctx, testutil.ID("project-cost-trends-mat"), now.Add(-48*time.Hour), now)
 	require.NoError(t, err)
 	require.Len(t, points,
 		0,
@@ -78,7 +80,7 @@ func TestGetTopCosts_Empty(t *testing.T) {
 	mustClean(t, ctx)
 
 	now := time.Now().UTC()
-	items, err := q.GetTopCosts(ctx, "project-top-costs", now.Add(-1*time.Hour), now, 10)
+	items, err := q.GetTopCosts(ctx, testutil.ID("project-top-costs"), now.Add(-1*time.Hour), now, 10)
 	require.NoError(t, err)
 	require.Len(t, items, 0)
 
@@ -101,7 +103,7 @@ func TestGetCostOutliers_Empty(t *testing.T) {
 	mustClean(t, ctx)
 
 	now := time.Now().UTC()
-	outliers, err := q.GetCostOutliers(ctx, "project-cost-outliers", now.Add(-1*time.Hour), now, 2.0)
+	outliers, err := q.GetCostOutliers(ctx, testutil.ID("project-cost-outliers"), now.Add(-1*time.Hour), now, 2.0)
 	require.NoError(t, err)
 	require.Len(t, outliers,
 

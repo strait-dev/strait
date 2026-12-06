@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +29,7 @@ func TestCreateAuditEvent_ShardChainsAreIndependent(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("shard-independence-secret")
 	q.SetAuditSigningKey(key)
 
-	const projectID = "proj-shards"
+	var projectID = testutil.ID("proj-shards")
 
 	// Write two events into shard "job".
 	jobA := &domain.AuditEvent{
@@ -38,7 +39,7 @@ func TestCreateAuditEvent_ShardChainsAreIndependent(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "j-1",
+		ResourceID:   testutil.ID("j-1"),
 		Details:      json.RawMessage(`{"i":0}`),
 	}
 	require.NoError(t, q.CreateAuditEvent(ctx, jobA))
@@ -50,7 +51,7 @@ func TestCreateAuditEvent_ShardChainsAreIndependent(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "j-2",
+		ResourceID:   testutil.ID("j-2"),
 		Details:      json.RawMessage(`{"i":1}`),
 	}
 	require.NoError(t, q.CreateAuditEvent(ctx, jobB))
@@ -63,7 +64,7 @@ func TestCreateAuditEvent_ShardChainsAreIndependent(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "workflow",
-		ResourceID:   "w-1",
+		ResourceID:   testutil.ID("w-1"),
 		Details:      json.RawMessage(`{"i":0}`),
 	}
 	require.NoError(t, q.CreateAuditEvent(ctx, wfA))
@@ -75,7 +76,7 @@ func TestCreateAuditEvent_ShardChainsAreIndependent(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "workflow",
-		ResourceID:   "w-2",
+		ResourceID:   testutil.ID("w-2"),
 		Details:      json.RawMessage(`{"i":1}`),
 	}
 	require.NoError(t, q.CreateAuditEvent(ctx, wfB))
@@ -143,7 +144,7 @@ func TestCreateAuditEvent_AutoDerivesShardFromResourceType(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("shard-autoderive-secret")
 	q.SetAuditSigningKey(key)
 
-	const projectID = "proj-shard-autoderive"
+	var projectID = testutil.ID("proj-shard-autoderive")
 
 	jobEv := &domain.AuditEvent{
 		ProjectID:    projectID,
@@ -151,7 +152,7 @@ func TestCreateAuditEvent_AutoDerivesShardFromResourceType(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "j-1",
+		ResourceID:   testutil.ID("j-1"),
 		Details:      json.RawMessage(`{}`),
 	}
 	require.NoError(t, q.CreateAuditEvent(ctx, jobEv))
@@ -173,7 +174,7 @@ func TestCreateAuditEvent_AutoDerivesShardFromResourceType(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "workflow",
-		ResourceID:   "w-1",
+		ResourceID:   testutil.ID("w-1"),
 		Details:      json.RawMessage(`{}`),
 	}
 	require.NoError(t, q.CreateAuditEvent(ctx, wfEv))
@@ -195,7 +196,7 @@ func TestCreateAuditEvent_AutoDerivesShardFromResourceType(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "j-2",
+		ResourceID:   testutil.ID("j-2"),
 		Details:      json.RawMessage(`{}`),
 	}
 	require.NoError(t, q.CreateAuditEvent(ctx, jobEv2))
@@ -232,7 +233,7 @@ func TestCreateAuditEvent_LegacyEmptyShardRowNotPolluted(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("shard-legacy-isolation-secret")
 	q.SetAuditSigningKey(key)
 
-	const projectID = "proj-shard-legacy-isolation"
+	var projectID = testutil.ID("proj-shard-legacy-isolation")
 
 	// Seed a legacy row directly with shard_id = '' to simulate a row
 	// that existed before the shard column was introduced. We bypass
@@ -245,11 +246,11 @@ func TestCreateAuditEvent_LegacyEmptyShardRowNotPolluted(t *testing.T) {
 			resource_type, resource_id, details, signature, previous_hash,
 			created_at, schema_version, is_anchor, rotation_epoch, shard_id
 		) VALUES (
-			'legacy-1', $1, 'actor', 'user', 'test.legacy',
+			$2, $1, 'actor', 'user', 'test.legacy',
 			'job', 'r-1', '{}', '', '',
 			NOW() - INTERVAL '1 minute', 3, FALSE, 0, ''
 		)
-	`, projectID); err != nil {
+	`, projectID, testutil.ID("legacy-1")); err != nil {
 		require.Failf(t, "test failure",
 
 			"seed legacy row: %v", err)
@@ -264,7 +265,7 @@ func TestCreateAuditEvent_LegacyEmptyShardRowNotPolluted(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "j-1",
+		ResourceID:   testutil.ID("j-1"),
 		Details:      json.RawMessage(`{}`),
 	}
 	require.NoError(t, q.CreateAuditEvent(ctx, jobEv))
@@ -294,7 +295,7 @@ func TestVerifyAuditChain_DetectsCrossShardForgery(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("shard-forgery-secret")
 	q.SetAuditSigningKey(key)
 
-	const projectID = "proj-shard-forgery"
+	var projectID = testutil.ID("proj-shard-forgery")
 
 	ev := &domain.AuditEvent{
 		ProjectID:    projectID,
@@ -303,7 +304,7 @@ func TestVerifyAuditChain_DetectsCrossShardForgery(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "j-1",
+		ResourceID:   testutil.ID("j-1"),
 		Details:      json.RawMessage(`{}`),
 	}
 	require.NoError(t, q.CreateAuditEvent(ctx, ev))

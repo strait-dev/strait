@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // TestIdempotency_SustainedHotKey_NoErrors hammers a single project_id/key
@@ -34,7 +35,7 @@ func TestIdempotency_SustainedHotKey_NoErrors(t *testing.T) {
 
 	const concurrent = 32
 	const rounds = 4
-	projectID := "proj-sustain-" + newID()
+	projectID := testutil.ID("proj-sustain-" + newID())
 
 	var errs, acquired, pending int64
 	var wg conc.WaitGroup
@@ -86,7 +87,7 @@ func TestIdempotency_AcquireThenCompleteThenReacquireAcrossExpiry(t *testing.T) 
 	q := mustStore(t)
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 
-	projectID := "proj-lifecycle-" + newID()
+	projectID := testutil.ID("proj-lifecycle-" + newID())
 	key := "key-lifecycle-" + newID()
 
 	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)

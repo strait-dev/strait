@@ -117,7 +117,7 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToCompleted(t *testin
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-valid-transition-" + stID()
+	projectID := testutil.ID("proj-wf-valid-transition-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-valid-transition"),
@@ -162,7 +162,7 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToFailed(t *testing.T
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-fail-transition-" + stID()
+	projectID := testutil.ID("proj-wf-fail-transition-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-fail-transition"),
@@ -204,7 +204,7 @@ func TestWorkflowRunStatus_InvalidTransition_CompletedToRunning(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-invalid-completed-" + stID()
+	projectID := testutil.ID("proj-wf-invalid-completed-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-invalid-completed"),
@@ -229,7 +229,7 @@ func TestWorkflowRunStatus_InvalidTransition_FailedToPending(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-invalid-failed-" + stID()
+	projectID := testutil.ID("proj-wf-invalid-failed-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-invalid-failed"),
@@ -254,7 +254,7 @@ func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-concurrent-" + stID()
+	projectID := testutil.ID("proj-wf-concurrent-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-concurrent"),
@@ -324,7 +324,7 @@ func TestWorkflowRunStatus_IdempotentTransition(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-idempotent-" + stID()
+	projectID := testutil.ID("proj-wf-idempotent-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-idempotent"),
@@ -359,7 +359,7 @@ func TestStepRunStatus_WaitingToRunningToCompleted(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-lifecycle-" + stID()
+	projectID := testutil.ID("proj-step-lifecycle-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-lifecycle"),
@@ -407,7 +407,7 @@ func TestStepRunStatus_WaitingToRunningToFailed(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-failure-" + stID()
+	projectID := testutil.ID("proj-step-failure-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-failure"),
@@ -452,7 +452,7 @@ func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-concurrent-" + stID()
+	projectID := testutil.ID("proj-step-concurrent-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-concurrent"),
@@ -527,7 +527,7 @@ func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-conflict-" + stID()
+	projectID := testutil.ID("proj-step-conflict-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-conflict"),
@@ -591,7 +591,7 @@ func TestStepRunStatus_UpdateStepRunStatus_SetsFields(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-fields-" + stID()
+	projectID := testutil.ID("proj-step-fields-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-fields"),
@@ -624,7 +624,7 @@ func TestStepRunStatus_UpdateStepRunStatusSkipsNoOp(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-noop-" + stID()
+	projectID := testutil.ID("proj-step-noop-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-noop"),
@@ -697,7 +697,7 @@ func TestStepRunStatus_RejectsDisallowedField(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-bad-field-" + stID()
+	projectID := testutil.ID("proj-step-bad-field-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-bad-field"),
@@ -727,7 +727,7 @@ func TestDequeue_ConcurrentDequeuesNoDuplicates(t *testing.T) {
 	st := stStore(t)
 	stClean(t, ctx)
 
-	job := stCreateJob(t, ctx, st, "proj-dequeue-race-"+stID())
+	job := stCreateJob(t, ctx, st, testutil.ID("proj-dequeue-race-"+stID()))
 	for range 20 {
 		run := &domain.JobRun{ID: stID(), JobID: job.ID, ProjectID: job.ProjectID}
 		require.NoError(t, q.Enqueue(ctx,
@@ -781,8 +781,8 @@ func TestDequeue_ByProjectRespectsIsolation(t *testing.T) {
 	st := stStore(t)
 	stClean(t, ctx)
 
-	projA := "proj-dequeue-iso-a-" + stID()
-	projB := "proj-dequeue-iso-b-" + stID()
+	projA := testutil.ID("proj-dequeue-iso-a-" + stID())
+	projB := testutil.ID("proj-dequeue-iso-b-" + stID())
 
 	jobA := stCreateJob(t, ctx, st, projA)
 	jobB := stCreateJob(t, ctx, st, projB)
@@ -843,7 +843,7 @@ func TestDequeue_RespectsPriorityOrdering(t *testing.T) {
 	st := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-dequeue-prio-" + stID()
+	projectID := testutil.ID("proj-dequeue-prio-" + stID())
 	job := stCreateJob(t, ctx, st, projectID)
 
 	// Enqueue runs with priorities 0, 5, 10 (higher = more urgent).
@@ -885,7 +885,7 @@ func TestAuditEvent_CreateAndList(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-" + stID()
+	projectID := testutil.ID("proj-audit-" + stID())
 
 	ev := &domain.AuditEvent{
 		ProjectID:    projectID,
@@ -924,7 +924,7 @@ func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-filter-" + stID()
+	projectID := testutil.ID("proj-audit-filter-" + stID())
 
 	// Create events from different actors and resource types.
 	events := []domain.AuditEvent{
@@ -970,7 +970,7 @@ func TestAuditEvent_StreamAuditEvents(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-stream-" + stID()
+	projectID := testutil.ID("proj-audit-stream-" + stID())
 
 	for i := range 5 {
 		ev := &domain.AuditEvent{
@@ -1012,7 +1012,7 @@ func TestAuditEvent_StreamFiltersByActor(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-stream-actor-" + stID()
+	projectID := testutil.ID("proj-audit-stream-actor-" + stID())
 
 	ev1 := &domain.AuditEvent{
 		ProjectID: projectID, ActorID: "actor-a", ActorType: "user",
@@ -1051,7 +1051,7 @@ func TestAuditEvent_LargePayload(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-large-" + stID()
+	projectID := testutil.ID("proj-audit-large-" + stID())
 
 	// Build a large JSON payload (~100KB).
 	largeValue := strings.Repeat("x", 100_000)
@@ -1084,7 +1084,7 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-empty-" + stID()
+	projectID := testutil.ID("proj-audit-empty-" + stID())
 
 	ev := &domain.AuditEvent{
 		ProjectID:    projectID,

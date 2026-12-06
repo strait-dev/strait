@@ -144,11 +144,15 @@ func TestDB074StoreThroughTransactionModePooler(t *testing.T) {
 		const clients = 24
 		var wg sync.WaitGroup
 		errs := make(chan error, clients)
+		projectIDs := make([]string, clients)
+		for i := range projectIDs {
+			projectIDs[i] = testutil.ID(fmt.Sprintf("project-db074-%d", i))
+		}
 		for i := range clients {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				projectID := fmt.Sprintf("project-db074-%d", i)
+				projectID := projectIDs[i]
 				job := testutil.BuildJob(&testutil.JobOpts{ProjectID: &projectID})
 				if err := q.CreateJob(ctx, job); err != nil {
 					errs <- fmt.Errorf("create job: %w", err)
@@ -178,7 +182,7 @@ func TestDB074StoreThroughTransactionModePooler(t *testing.T) {
 		}
 
 		var jobs int
-		require.NoError(t, upstreamDB.Pool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE project_id LIKE 'project-db074-%' AND enabled = false`).Scan(&jobs))
+		require.NoError(t, upstreamDB.Pool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE project_id = ANY($1) AND enabled = false`, projectIDs).Scan(&jobs))
 		assert.Equal(t, clients, jobs)
 	})
 

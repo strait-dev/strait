@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +25,7 @@ func TestStreamJobs_CallbackPerRow(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-jobs-" + newID()
+	projectID := testutil.ID("proj-stream-jobs-" + newID())
 	const want = 5
 	created := make(map[string]bool, want)
 	for range want {
@@ -56,7 +57,7 @@ func TestStreamJobs_OrderedByCreatedAtAsc(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-jobs-order-" + newID()
+	projectID := testutil.ID("proj-stream-jobs-order-" + newID())
 	// Create jobs in sequence. DEFAULT created_at = NOW() is monotonic
 	// on the same DB connection, so insertion order == creation order.
 	firstID := mustCreateJob(t, ctx, q, projectID).ID
@@ -84,7 +85,7 @@ func TestStreamJobs_CallbackError_StopsIteration(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-jobs-err-" + newID()
+	projectID := testutil.ID("proj-stream-jobs-err-" + newID())
 	for range 5 {
 		mustCreateJob(t, ctx, q, projectID)
 	}
@@ -110,8 +111,8 @@ func TestStreamJobs_EmptyProject_NoCallback(t *testing.T) {
 
 	called := false
 	require.NoError(t, q.StreamJobs(ctx,
-		"proj-empty-"+
-			newID(), func(
+		testutil.ID("proj-empty-"+
+			newID()), func(
 			_ *domain.
 				Job) error {
 			called = true
@@ -128,7 +129,7 @@ func TestStreamRuns_TimeWindowInclusive(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-runs-" + newID()
+	projectID := testutil.ID("proj-stream-runs-" + newID())
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	// Create three runs. Their created_at timestamps come from Postgres
@@ -189,7 +190,7 @@ func TestStreamRuns_CallbackError_StopsIteration(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-runs-err-" + newID()
+	projectID := testutil.ID("proj-stream-runs-err-" + newID())
 	job := mustCreateJob(t, ctx, q, projectID)
 	for range 5 {
 		r := baseRun(job, newID())
@@ -221,12 +222,12 @@ func TestStreamWorkflows_CallbackPerRow(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-wf-" + newID()
+	projectID := testutil.ID("proj-stream-wf-" + newID())
 	const want = 3
 	created := make(map[string]bool, want)
 	for i := range want {
 		wf := &domain.Workflow{
-			ID:        "wf-" + newID(),
+			ID:        testutil.ID("wf-" + newID()),
 			ProjectID: projectID,
 			Name:      "wf-" + newID(),
 			Slug:      "wf-slug-" + newID(),
@@ -267,7 +268,7 @@ func TestCountProjectsByOrg_CrossOrgIsolation(t *testing.T) {
 
 	for i := range 3 {
 		p := &domain.Project{
-			ID:    "proj-a-" + newID(),
+			ID:    testutil.ID("proj-a-" + newID()),
 			Name:  "A-" + string(rune('0'+i)),
 			OrgID: orgA,
 		}
@@ -276,7 +277,7 @@ func TestCountProjectsByOrg_CrossOrgIsolation(t *testing.T) {
 	}
 	for range 2 {
 		p := &domain.Project{
-			ID:    "proj-b-" + newID(),
+			ID:    testutil.ID("proj-b-" + newID()),
 			Name:  "B",
 			OrgID: orgB,
 		}
@@ -305,10 +306,10 @@ func TestCountProjectsByOrg_SoftDeletedExcluded(t *testing.T) {
 
 	orgID := "org-soft-" + newID()
 
-	alive := &domain.Project{ID: "proj-alive-" + newID(), Name: "alive", OrgID: orgID}
+	alive := &domain.Project{ID: testutil.ID("proj-alive-" + newID()), Name: "alive", OrgID: orgID}
 	require.NoError(t, q.CreateProject(ctx, alive))
 
-	dead := &domain.Project{ID: "proj-dead-" + newID(), Name: "dead", OrgID: orgID}
+	dead := &domain.Project{ID: testutil.ID("proj-dead-" + newID()), Name: "dead", OrgID: orgID}
 	require.NoError(t, q.CreateProject(ctx, dead))
 
 	if _, err := testDB.Pool.Exec(ctx,
@@ -332,11 +333,11 @@ func TestGetLogDrain_WrongProject_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-get-drain-a-" + newID()
-	projB := "proj-get-drain-b-" + newID()
+	projA := testutil.ID("proj-get-drain-a-" + newID())
+	projB := testutil.ID("proj-get-drain-b-" + newID())
 
 	drain := &domain.LogDrain{
-		ID:          "drain-" + newID(),
+		ID:          testutil.ID("drain-" + newID()),
 		ProjectID:   projA,
 		Name:        "drain-name",
 		DrainType:   "http",

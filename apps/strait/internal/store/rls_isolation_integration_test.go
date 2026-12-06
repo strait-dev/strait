@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -114,8 +115,8 @@ func TestRLS_Jobs_CrossTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-a-" + newID()
-	projB := "project-rls-b-" + newID()
+	projA := testutil.ID("project-rls-a-" + newID())
+	projB := testutil.ID("project-rls-b-" + newID())
 
 	var jobA, jobB *domain.Job
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
@@ -161,8 +162,8 @@ func TestRLS_JobRuns_CrossTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-runs-a-" + newID()
-	projB := "project-rls-runs-b-" + newID()
+	projA := testutil.ID("project-rls-runs-a-" + newID())
+	projB := testutil.ID("project-rls-runs-b-" + newID())
 
 	var jobA, jobB *domain.Job
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
@@ -202,8 +203,8 @@ func TestRLS_AuditEvents_CrossTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-audit-a-" + newID()
-	projB := "project-rls-audit-b-" + newID()
+	projA := testutil.ID("project-rls-audit-a-" + newID())
+	projB := testutil.ID("project-rls-audit-b-" + newID())
 
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
 		ev := &domain.AuditEvent{
@@ -239,13 +240,13 @@ func TestRLS_LogDrains_CrossTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-drains-a-" + newID()
-	projB := "project-rls-drains-b-" + newID()
+	projA := testutil.ID("project-rls-drains-a-" + newID())
+	projB := testutil.ID("project-rls-drains-b-" + newID())
 
 	runAsProject(t, ctx, projA, true, func(_ *store.Queries) {
 		if _, err := testDB.Pool.Exec(ctx,
 			`INSERT INTO log_drains (id, project_id, name, drain_type, endpoint_url) VALUES ($1, $2, $3, $4, $5)`,
-			"drain-"+newID(), projA, "a-drain", "http", "https://a.example.com",
+			testutil.ID("drain-"+newID()), projA, "a-drain", "http", "https://a.example.com",
 		); err != nil {
 			require.Failf(t, "test failure",
 
@@ -255,7 +256,7 @@ func TestRLS_LogDrains_CrossTenantIsolation(t *testing.T) {
 	runAsProject(t, ctx, projB, true, func(_ *store.Queries) {
 		if _, err := testDB.Pool.Exec(ctx,
 			`INSERT INTO log_drains (id, project_id, name, drain_type, endpoint_url) VALUES ($1, $2, $3, $4, $5)`,
-			"drain-"+newID(), projB, "b-drain", "http", "https://b.example.com",
+			testutil.ID("drain-"+newID()), projB, "b-drain", "http", "https://b.example.com",
 		); err != nil {
 			require.Failf(t, "test failure",
 
@@ -274,14 +275,14 @@ func TestRLS_JobMemory_CrossTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-mem-a-" + newID()
-	projB := "project-rls-mem-b-" + newID()
+	projA := testutil.ID("project-rls-mem-a-" + newID())
+	projB := testutil.ID("project-rls-mem-b-" + newID())
 
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
 		job := mustCreateJob(t, ctx, q, projA)
 		if _, err := testDB.Pool.Exec(ctx,
 			`INSERT INTO job_memory (id, job_id, project_id, memory_key, value) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-			"mem-"+newID(), job.ID, projA, "k", `"v-a"`,
+			testutil.ID("mem-"+newID()), job.ID, projA, "k", `"v-a"`,
 		); err != nil {
 			require.Failf(t, "test failure",
 
@@ -292,7 +293,7 @@ func TestRLS_JobMemory_CrossTenantIsolation(t *testing.T) {
 		job := mustCreateJob(t, ctx, q, projB)
 		if _, err := testDB.Pool.Exec(ctx,
 			`INSERT INTO job_memory (id, job_id, project_id, memory_key, value) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-			"mem-"+newID(), job.ID, projB, "k", `"v-b"`,
+			testutil.ID("mem-"+newID()), job.ID, projB, "k", `"v-b"`,
 		); err != nil {
 			require.Failf(t, "test failure",
 
@@ -311,8 +312,8 @@ func TestRLS_JobSLOEvaluations_ViaParentJobSLO(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-slo-a-" + newID()
-	projB := "project-rls-slo-b-" + newID()
+	projA := testutil.ID("project-rls-slo-a-" + newID())
+	projB := testutil.ID("project-rls-slo-b-" + newID())
 
 	// Seed the jobs, job_slos, and job_slo_evaluations via the pool
 	// (superuser path, bypasses RLS) in a single committed sequence.
@@ -324,7 +325,7 @@ func TestRLS_JobSLOEvaluations_ViaParentJobSLO(t *testing.T) {
 	jobA := mustCreateJob(t, ctx, q, projA)
 	jobB := mustCreateJob(t, ctx, q, projB)
 
-	sloA := "slo-" + newID()
+	sloA := testutil.ID("slo-" + newID())
 	if _, err := testDB.Pool.Exec(ctx,
 		`INSERT INTO job_slos (id, job_id, project_id, metric, target, window_hours) VALUES ($1, $2, $3, $4, $5, $6)`,
 		sloA, jobA.ID, projA, "success_rate", 0.99, 24,
@@ -335,14 +336,14 @@ func TestRLS_JobSLOEvaluations_ViaParentJobSLO(t *testing.T) {
 	}
 	if _, err := testDB.Pool.Exec(ctx,
 		`INSERT INTO job_slo_evaluations (id, slo_id, current_value, budget_remaining) VALUES ($1, $2, $3, $4)`,
-		"eval-"+newID(), sloA, 0.98, 0.95,
+		testutil.ID("eval-"+newID()), sloA, 0.98, 0.95,
 	); err != nil {
 		require.Failf(t, "test failure",
 
 			"insert eval A: %v", err)
 	}
 
-	sloB := "slo-" + newID()
+	sloB := testutil.ID("slo-" + newID())
 	if _, err := testDB.Pool.Exec(ctx,
 		`INSERT INTO job_slos (id, job_id, project_id, metric, target, window_hours) VALUES ($1, $2, $3, $4, $5, $6)`,
 		sloB, jobB.ID, projB, "success_rate", 0.99, 24,
@@ -353,7 +354,7 @@ func TestRLS_JobSLOEvaluations_ViaParentJobSLO(t *testing.T) {
 	}
 	if _, err := testDB.Pool.Exec(ctx,
 		`INSERT INTO job_slo_evaluations (id, slo_id, current_value, budget_remaining) VALUES ($1, $2, $3, $4)`,
-		"eval-"+newID(), sloB, 0.97, 0.90,
+		testutil.ID("eval-"+newID()), sloB, 0.97, 0.90,
 	); err != nil {
 		require.Failf(t, "test failure",
 
@@ -380,8 +381,8 @@ func TestRLS_WebhookDeliveries_ProjectIDBackfilledViaFK(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-wd-a-" + newID()
-	projB := "project-rls-wd-b-" + newID()
+	projA := testutil.ID("project-rls-wd-a-" + newID())
+	projB := testutil.ID("project-rls-wd-b-" + newID())
 
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
 		job := mustCreateJob(t, ctx, q, projA)
@@ -434,8 +435,8 @@ func TestRLS_MultipleQueriesInOneTx_ShareProjectContext(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-multi-" + newID()
-	projB := "project-rls-multi-b-" + newID()
+	projA := testutil.ID("project-rls-multi-" + newID())
+	projB := testutil.ID("project-rls-multi-b-" + newID())
 
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
 		mustCreateJob(t, ctx, q, projA)

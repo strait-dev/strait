@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ func TestMaskOldDLQRows_MasksOnlyStale(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-dlq-age-" + newID()
+	projectID := testutil.ID("proj-dlq-age-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{ID: projectID,
 
@@ -81,7 +82,7 @@ func TestMaskOldDLQRows_UsesSplitTerminalState(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "proj-dlq-age-split")
+	job := mustCreateJob(t, ctx, q, testutil.ID("proj-dlq-age-split"))
 	run := baseRun(job, newID())
 	run.Status = domain.StatusExecuting
 	require.NoError(t, q.CreateRun(ctx,
@@ -144,7 +145,7 @@ func TestMaskOldDLQRows_Idempotent(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-dlq-idem-" + newID()
+	projectID := testutil.ID("proj-dlq-idem-" + newID())
 	_ = q.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org", Name: "p"})
 	job := baseJob(newID(), projectID)
 	_ = q.CreateJob(ctx, job)
@@ -169,7 +170,7 @@ func TestMaskOldDLQRows_DecrementsCounterViaTrigger(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-dlq-count-" + newID()
+	projectID := testutil.ID("proj-dlq-count-" + newID())
 	_ = q.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org", Name: "p"})
 	job := baseJob(newID(), projectID)
 	_ = q.CreateJob(ctx, job)
@@ -200,7 +201,7 @@ func TestMaskOldDLQRows_RespectsLimit(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-dlq-limit-" + newID()
+	projectID := testutil.ID("proj-dlq-limit-" + newID())
 	_ = q.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org", Name: "p"})
 	job := baseJob(newID(), projectID)
 	_ = q.CreateJob(ctx, job)

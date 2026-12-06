@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,7 @@ func TestCreateLogDrain(t *testing.T) {
 
 	drain := &domain.LogDrain{
 		ID:          newID(),
-		ProjectID:   "project-log-drain-create",
+		ProjectID:   testutil.ID("project-log-drain-create"),
 		Name:        "drain-1",
 		DrainType:   "http",
 		EndpointURL: "https://logs.example.com/ingest",
@@ -86,7 +87,7 @@ func TestGetLogDrain_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	_, err := st.GetLogDrain(ctx, newID(), "project-nonexistent")
+	_, err := st.GetLogDrain(ctx, newID(), testutil.ID("project-nonexistent"))
 	require.True(t, errors.Is(err, store.
 		ErrLogDrainNotFound,
 	))
@@ -98,7 +99,7 @@ func TestListLogDrains(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	projectID := "project-log-drain-list"
+	projectID := testutil.ID("project-log-drain-list")
 
 	d1 := &domain.LogDrain{
 		ID: newID(), ProjectID: projectID, Name: "drain-1",
@@ -140,20 +141,20 @@ func TestListLogDrains_CrossProject(t *testing.T) {
 	st := mustStore(t)
 
 	drainA := &domain.LogDrain{
-		ID: newID(), ProjectID: "project-a", Name: "drain-a",
+		ID: newID(), ProjectID: testutil.ID("project-a"), Name: "drain-a",
 		DrainType: "http", EndpointURL: "https://example.com/a",
 		AuthType: "none", LevelFilter: []string{}, Enabled: true,
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, drainA))
 
 	drainB := &domain.LogDrain{
-		ID: newID(), ProjectID: "project-b", Name: "drain-b",
+		ID: newID(), ProjectID: testutil.ID("project-b"), Name: "drain-b",
 		DrainType: "http", EndpointURL: "https://example.com/b",
 		AuthType: "none", LevelFilter: []string{}, Enabled: true,
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, drainB))
 
-	drains, err := st.ListLogDrains(ctx, "project-a")
+	drains, err := st.ListLogDrains(ctx, testutil.ID("project-a"))
 	require.NoError(t, err)
 	require.Len(t, drains,
 		1,
@@ -169,7 +170,7 @@ func TestUpdateLogDrain(t *testing.T) {
 	st := mustStore(t)
 
 	drain := &domain.LogDrain{
-		ID: newID(), ProjectID: "project-log-drain-update", Name: "original-name",
+		ID: newID(), ProjectID: testutil.ID("project-log-drain-update"), Name: "original-name",
 		DrainType: "http", EndpointURL: "https://example.com/update",
 		AuthType: "none", LevelFilter: []string{}, Enabled: true,
 	}
@@ -206,7 +207,7 @@ func TestDeleteLogDrain(t *testing.T) {
 	st := mustStore(t)
 
 	drain := &domain.LogDrain{
-		ID: newID(), ProjectID: "project-log-drain-delete", Name: "to-delete",
+		ID: newID(), ProjectID: testutil.ID("project-log-drain-delete"), Name: "to-delete",
 		DrainType: "http", EndpointURL: "https://example.com/delete",
 		AuthType: "none", LevelFilter: []string{}, Enabled: true,
 	}

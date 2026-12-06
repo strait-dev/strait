@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,8 +20,8 @@ func TestEVT249_SinkStateDoesNotCrossProjects(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	projA := "sink-scope-a-" + newID()
-	projB := "sink-scope-b-" + newID()
+	projA := testutil.ID("sink-scope-a-" + newID())
+	projB := testutil.ID("sink-scope-b-" + newID())
 
 	drainB := &domain.LogDrain{
 		ID: newID(), ProjectID: projB, Name: "drain-b", DrainType: "http",
