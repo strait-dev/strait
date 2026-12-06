@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-
 // scheduleSpread returns n keys with due times spread evenly over
 // [first, first+window).
 func scheduleSpread(prefix string, n int, first time.Time, window time.Duration) map[string]time.Time {
