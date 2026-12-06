@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -195,5 +196,56 @@ func TestSecurityOutboundDelivery(t *testing.T) {
 		start := time.Now()
 		w.processBatch(context.Background())
 		assert.Less(t, time.Since(start), 10*time.Second, "delivery must give up at the client timeout")
+	})
+
+	t.Run("SEC-036 a failed delivery leaves the payload out of its error", func(t *testing.T) {
+		const canary = "CANARY-EVENT-PAYLOAD"
+		for name, handler := range map[string]http.HandlerFunc{
+			"receiver error that echoes the body": func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write(body)
+			},
+			"receiver that drops the connection": func(w http.ResponseWriter, _ *http.Request) {
+				hj, ok := w.(http.Hijacker)
+				if !ok {
+					return
+				}
+				conn, _, err := hj.Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+			},
+			"receiver that refuses the request": func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				srv := httptest.NewServer(handler)
+				defer srv.Close()
+
+				store := &mockDeliveryStore{}
+				now := time.Now().Add(-time.Second)
+				d := &domain.WebhookDelivery{
+					ID:          "sec-036",
+					WebhookURL:  srv.URL,
+					Status:      domain.WebhookStatusPending,
+					MaxAttempts: 3,
+					NextRetryAt: &now,
+					Payload:     []byte(`{"event":"run.failed","card":"` + canary + `"}`),
+				}
+				require.NoError(t, store.CreateWebhookDelivery(context.Background(), d))
+
+				w := NewDeliveryWorker(store, slog.Default(),
+					WithAllowPrivateEndpoints(true),
+					WithHTTPTransport(2*time.Second, 2*time.Second, 2, 2))
+				w.processBatch(context.Background())
+
+				got := store.getDeliveries()[0]
+				assert.NotEqual(t, domain.WebhookStatusDelivered, got.Status)
+				assert.NotEmpty(t, got.LastError, "a failed delivery records why it failed")
+				assert.NotContains(t, got.LastError, canary)
+			})
+		}
 	})
 }
