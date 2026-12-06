@@ -103,7 +103,10 @@ func TestWorkerStreamEndedByTransport(t *testing.T) {
 	t.Run("DUR-045 a server-initiated close is not drained", func(t *testing.T) {
 		t.Parallel()
 
-		for _, err := range []error{errForceDisconnected, errAPIKeyRevoked, errAPIKeyExpired, errWorkerConnectionRenewalFailed} {
+		for _, err := range []error{
+			errForceDisconnected, errAPIKeyRevoked, errAPIKeyExpired, errWorkerConnectionRenewalFailed,
+			errWorkerSendStalled, errWorkerHeartbeatTimeout, errCancelUndeliverable, errTooManyMalformedMessages,
+		} {
 			assert.False(t, workerStreamEndedByTransport(gone, err), "%v", err)
 		}
 	})

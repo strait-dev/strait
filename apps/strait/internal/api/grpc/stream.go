@@ -396,6 +396,12 @@ func workerStreamEndedByTransport(ctx context.Context, err error) bool {
 		errors.Is(err, errWorkerConnectionRenewalFailed):
 		return false
 	}
+	// A typed close (stalled reader, silent stream, undeliverable cancel,
+	// malformed messages) is the gateway closing the stream on purpose.
+	var closeErr *streamCloseError
+	if errors.As(err, &closeErr) {
+		return false
+	}
 	return err != nil || ctx.Err() != nil
 }
 
