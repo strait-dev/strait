@@ -112,45 +112,64 @@ func TestEnvironmentSlugConflictP2(t *testing.T) {
 	})
 }
 
-func TestEnvironmentCarriesNoURLP2(t *testing.T) {
+func TestEnvironmentEndpointURLGuardP2(t *testing.T) {
 	t.Parallel()
 
-	t.Run("PROJ-038 an environment stores no URL, and a job in an environment cannot point at a private endpoint", func(t *testing.T) {
+	blocked := []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://127.0.0.1/callback",
+		"http://10.0.0.1/callback",
+		"http://localhost/webhook",
+		"http://metadata.google.internal/computeMetadata/v1/",
+		"not-a-url",
+		"ftp://example.com/file",
+	}
+
+	t.Run("PROJ-038 an environment cannot store a private or malformed ENDPOINT_URL on create", func(t *testing.T) {
 		t.Parallel()
-		var created *domain.Environment
+		// CreateEnvironment is unset on the mock: a refused URL must never reach it.
+		srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+		for _, endpoint := range blocked {
+			body := `{"project_id":"proj-1","name":"Staging","slug":"staging","variables":{"ENDPOINT_URL":"` + endpoint + `"}}`
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/environments/", body, "proj-1"))
+			assert.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", endpoint, w.Body.String())
+			assert.Contains(t, w.Body.String(), "ENDPOINT_URL", endpoint)
+		}
+	})
+
+	t.Run("PROJ-038 an environment cannot store a private or malformed ENDPOINT_URL on update", func(t *testing.T) {
+		t.Parallel()
+		ms := &APIStoreMock{
+			GetEnvironmentFunc: func(_ context.Context, id, projectID string) (*domain.Environment, error) {
+				return &domain.Environment{ID: id, ProjectID: projectID, Name: "Staging", Slug: "staging"}, nil
+			},
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+		for _, endpoint := range blocked {
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/environments/env-1",
+				`{"variables":{"ENDPOINT_URL":"`+endpoint+`"}}`, "proj-1"))
+			assert.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", endpoint, w.Body.String())
+		}
+	})
+
+	t.Run("PROJ-038 a public https ENDPOINT_URL is accepted", func(t *testing.T) {
+		t.Parallel()
+		var stored map[string]string
 		ms := &APIStoreMock{
 			CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
-				created = env
+				stored = env.Variables
 				env.ID = "env-1"
 				return nil
 			},
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
-
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/environments/",
-			`{"project_id":"proj-1","name":"Staging","slug":"staging","url":"http://169.254.169.254/","endpoint_url":"http://127.0.0.1/"}`, "proj-1"))
-		if w.Code == http.StatusCreated {
-			require.NotNil(t, created)
-			assert.NotContains(t, w.Body.String(), "169.254.169.254")
-			assert.NotContains(t, w.Body.String(), "127.0.0.1")
-		}
-
-		// The URL a run is sent to belongs to the job; the SSRF guard applies to
-		// it even when the job is bound to an environment.
-		for _, endpoint := range []string{
-			"http://169.254.169.254/latest/meta-data/",
-			"http://127.0.0.1/callback",
-			"http://10.0.0.1/callback",
-			"http://localhost/webhook",
-			"http://metadata.google.internal/computeMetadata/v1/",
-		} {
-			body := `{"project_id":"proj-1","name":"Job","slug":"job-env","environment_id":"env-1","endpoint_url":"` + endpoint + `"}`
-			jw := httptest.NewRecorder()
-			srv.ServeHTTP(jw, authedProjectRequest(http.MethodPost, "/v1/jobs/", body, "proj-1"))
-			assert.Equal(t, http.StatusBadRequest, jw.Code, "%s: %s", endpoint, jw.Body.String())
-			assert.Contains(t, jw.Body.String(), "invalid endpoint_url", endpoint)
-		}
+			`{"project_id":"proj-1","name":"Staging","slug":"staging","variables":{"ENDPOINT_URL":"https://api.example.com/jobs","OTHER":"x"}}`, "proj-1"))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		assert.Equal(t, "https://api.example.com/jobs", stored["ENDPOINT_URL"])
 	})
 }
 

@@ -363,7 +363,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-environment", Method: http.MethodPatch, Path: "/v1/environments/{envID}",
 		Summary: "Update an environment", Description: "Updates an existing environment's configuration.",
-		Tags: []string{"Environments"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{"Environments"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleUpdateEnvironment)
 
 	RegisterTypedOp(api, OpMeta{
