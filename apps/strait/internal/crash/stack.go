@@ -156,7 +156,8 @@ type Stack struct {
 	excluded  map[string]bool
 }
 
-// Exclude drops runs from every later invariant check of this stack. A test
+// Exclude drops runs, with their calls and effects, from every later invariant
+// check of this stack. A test
 // that found a run lost to a filed bug, and reported it once, uses it so the
 // checks of the subtests after it measure their own runs.
 func (s *Stack) Exclude(runIDs ...string) {
@@ -168,6 +169,12 @@ func (s *Stack) Exclude(runIDs ...string) {
 	for _, id := range runIDs {
 		s.excluded[id] = true
 	}
+}
+
+func (s *Stack) isExcluded(runID string) bool {
+	s.excludeMu.Lock()
+	defer s.excludeMu.Unlock()
+	return s.excluded[runID]
 }
 
 func (s *Stack) dropExcluded(runs []RunState) []RunState {
