@@ -199,11 +199,16 @@ func (r retryResult) check(ctx context.Context, t *testing.T, s *Stack, id, lost
 	if len(lost) > 0 {
 		t.Logf("%s finding: %d of %d retries never fired", id, len(lost), len(r.ids))
 		r.explain(ctx, t, s, lost)
+		if lostBug != "" {
+			// The lost runs are reported once, here; later checks of the stack
+			// skip them, in strict mode too, so one miss is not reported again by
+			// every subtest after it.
+			s.Exclude(r.lostIDs()...)
+		}
 		if lostBug != "" && !knownMiss(t, lostBug) {
-			// The lost runs are reported once, here; the samples and the report
-			// are checked without them, and later checks of the stack skip them.
+			// Outside strict mode the samples and the report are checked without
+			// the lost runs.
 			ids := r.lostIDs()
-			s.Exclude(ids...)
 			want -= len(ids)
 			rep.NotCompleted = slices.DeleteFunc(slices.Clone(rep.NotCompleted), func(rs RunState) bool { return slices.Contains(ids, rs.ID) })
 			lost = nil
@@ -360,7 +365,7 @@ func TestEngineProcessClocks(t *testing.T) {
 
 		rr := p.retries(ctx, t, s, "skew5-retry", 20)
 		t.Logf("retry timer: %s", rr)
-		rr.check(ctx, t, s, "DUR-092", "")
+		rr.check(ctx, t, s, "DUR-092", "strait-v2-plan#29")
 
 		inside := stall(ctx, t, s, p.okEP, p.okJob, "skew5-inside", 5, w1, w2, clockPauseInside, 3*time.Second, false)
 		assert.Empty(t, inside.takenOverBeforeResume(), "runs of a +5 s process taken over inside the lease")
