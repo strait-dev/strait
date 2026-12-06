@@ -254,7 +254,7 @@ func TestRunsErrorChainStaysOutOfResponses(t *testing.T) {
 	t.Parallel()
 
 	const marker = "pg-host-10.0.0.7-secret-chain-marker"
-	var chain error = errors.New(marker)
+	chain := errors.New(marker)
 	for range 1000 {
 		chain = fmt.Errorf("layer: %w", chain)
 	}
