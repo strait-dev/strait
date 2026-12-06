@@ -83,25 +83,24 @@ func (s *CostPGStore) RecordCostEvent(ctx context.Context, rec *CostRecord, idem
 	return true, nil
 }
 
+// upsertCostRecord adds the record's cost to usage_daily: compute cost under compute_cost
+// and token cost under token_cost. The run count is not written here: runs are metered
+// once, when the run is created.
 func upsertCostRecord(ctx context.Context, q querier, rec *CostRecord) error {
-	_, err := q.Exec(ctx, `
-		INSERT INTO usage_records (
-			id, org_id, project_id, period_date,
-			runs_count, compute_cost_microusd, usage_tokens_total, usage_cost_microusd,
-			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		ON CONFLICT (org_id, project_id, period_date) DO UPDATE SET
-			runs_count = usage_records.runs_count + EXCLUDED.runs_count,
-			compute_cost_microusd = usage_records.compute_cost_microusd + EXCLUDED.compute_cost_microusd,
-			usage_tokens_total = usage_records.usage_tokens_total + EXCLUDED.usage_tokens_total,
-			usage_cost_microusd = usage_records.usage_cost_microusd + EXCLUDED.usage_cost_microusd,
-			updated_at = NOW()
-	`, rec.ID, rec.OrgID, rec.ProjectID, rec.PeriodDate,
-		rec.RunsCount, rec.ComputeCostMicro, rec.UsageTokensTotal, rec.UsageCostMicro,
-		rec.CreatedAt, rec.UpdatedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("upserting usage record: %w", err)
+	day := Day(rec.PeriodDate)
+	for _, row := range []struct {
+		meter  Meter
+		amount int64
+	}{
+		{MeterComputeCost, rec.ComputeCostMicro},
+		{MeterTokenCost, rec.UsageCostMicro},
+	} {
+		if row.amount <= 0 {
+			continue
+		}
+		if err := (PGStore{}).Add(ctx, q, rec.ProjectID, row.meter, day, row.amount); err != nil {
+			return fmt.Errorf("upserting usage cost: %w", err)
+		}
 	}
 	return nil
 }
@@ -137,20 +136,22 @@ func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, fro
 			  AND jr.created_at < $3
 			GROUP BY p.org_id, jr.project_id, DATE(jr.created_at)
 			), recorded_compute AS (
-				SELECT org_id,
-					project_id,
-					period_date,
+				SELECT p.org_id,
+					ud.project_id,
+					ud.day AS period_date,
 					0::bigint AS runs_count,
-					COALESCE(SUM(compute_cost_microusd), 0)::bigint AS compute_cost_microusd,
+					COALESCE(SUM(ud.amount) FILTER (WHERE ud.meter = 'compute_cost'), 0)::bigint AS compute_cost_microusd,
 					0::bigint AS usage_tokens_total,
-					0::bigint AS usage_cost_microusd,
-					MIN(created_at) AS created_at,
-					MAX(updated_at) AS updated_at
-				FROM usage_records
-				WHERE org_id = $1
-				  AND period_date >= $2::date
-				  AND period_date < $3::date
-				GROUP BY org_id, project_id, period_date
+					COALESCE(SUM(ud.amount) FILTER (WHERE ud.meter = 'token_cost'), 0)::bigint AS usage_cost_microusd,
+					MIN(ud.created_at) AS created_at,
+					MAX(ud.updated_at) AS updated_at
+				FROM usage_daily ud
+				JOIN projects p ON p.id = ud.project_id
+				WHERE p.org_id = $1
+				  AND ud.meter IN ('compute_cost', 'token_cost')
+				  AND ud.day >= $2::date
+				  AND ud.day < $3::date
+				GROUP BY p.org_id, ud.project_id, ud.day
 			)
 			SELECT '' AS id,
 				org_id,
@@ -218,10 +219,10 @@ func (s *CostPGStore) SetProjectBudget(ctx context.Context, projectID string, bu
 func (s *CostPGStore) GetProjectPeriodSpend(ctx context.Context, projectID string, from time.Time) (int64, error) {
 	var sum int64
 	err := s.pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(compute_cost_microusd), 0)
-		FROM usage_records
-		WHERE project_id = $1 AND period_date >= $2
-	`, projectID, from).Scan(&sum)
+		SELECT COALESCE(SUM(amount), 0)::bigint
+		FROM usage_daily
+		WHERE project_id = $1 AND meter = 'compute_cost' AND day >= $2
+	`, projectID, Day(from)).Scan(&sum)
 	if err != nil {
 		return 0, fmt.Errorf("summing project period spend: %w", err)
 	}

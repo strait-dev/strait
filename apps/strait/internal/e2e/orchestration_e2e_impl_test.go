@@ -12,7 +12,7 @@ package e2e_test
 // the existing e2e harness provides.  The behavior under test is:
 //
 //  1. Worker-mode job creation and run state transitions (queued → executing →
-//     completed) with worker_tasks bookkeeping and usage_records cost rows.
+//     completed) with worker_tasks bookkeeping and usage_daily cost rows.
 //
 //  2. HTTP-mode job creation with endpoint_signing_secret: the test verifies
 //     that the HMAC header (X-Strait-Signature) computed by the server matches
@@ -100,12 +100,12 @@ func countRunsByStatus(t *testing.T, ctx context.Context, jobID string, status d
 	return n
 }
 
-// sumUsageRecordRuns sums usage_records.runs_count for a given project.
+// sumUsageRecordRuns sums the usage_daily runs meter for a given project.
 func sumUsageRecordRuns(t *testing.T, ctx context.Context, projectID string) int {
 	t.Helper()
 	var n int
 	err := testEnv.DB.Pool.QueryRow(ctx,
-		`SELECT COALESCE(SUM(runs_count), 0) FROM usage_records WHERE project_id = $1`,
+		`SELECT COALESCE(SUM(amount), 0) FROM usage_daily WHERE project_id = $1 AND meter = 'runs'`,
 		projectID,
 	).Scan(&n)
 	require.NoError(t, err)
@@ -113,12 +113,12 @@ func sumUsageRecordRuns(t *testing.T, ctx context.Context, projectID string) int
 	return n
 }
 
-// sumUsageRecordCost sums usage_records.compute_cost_microusd for a given project.
+// sumUsageRecordCost sums the usage_daily compute_cost meter for a given project.
 func sumUsageRecordCost(t *testing.T, ctx context.Context, projectID string) int64 {
 	t.Helper()
 	var n int64
 	err := testEnv.DB.Pool.QueryRow(ctx,
-		`SELECT COALESCE(SUM(compute_cost_microusd), 0) FROM usage_records WHERE project_id = $1`,
+		`SELECT COALESCE(SUM(amount), 0) FROM usage_daily WHERE project_id = $1 AND meter = 'compute_cost'`,
 		projectID,
 	).Scan(&n)
 	require.NoError(t, err)
@@ -171,7 +171,7 @@ func verifyHMACSignature(secret string, r *http.Request) bool {
 //     acknowledged by draining the send channel.
 //   - All 10 runs reach completed status in the DB.
 //   - worker_tasks rows show completed status for each run.
-//   - usage_records rows exist for the project with total runs_count = 10
+//   - usage_daily rows exist for the project with runs total = 10
 //     and compute_cost_microusd = 10 * 20 = 200 micro-USD.
 //   - No goroutine leak: goroutine delta before/after is within tolerance.
 func TestEndToEndWorkerMode(t *testing.T) {
@@ -366,7 +366,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 
 		tasksDone)
 
-	// Assert: usage_records rows exist with runs_count = 10.
+	// Assert: the usage_daily runs meter totals 10.
 	totalRunsRecorded := sumUsageRecordRuns(t, ctx, projectID)
 	assert.Equal(t, runCount,
 
@@ -400,7 +400,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 //     job is created with a public placeholder URL and signatures are computed
 //     and verified in-process to prove the signing algorithm is correct.
 //   - All 5 runs reach completed status in the DB.
-//   - usage_records rows reflect 5 runs × 20 micro-USD each = 100 micro-USD.
+//   - usage_daily rows reflect 5 runs × 20 micro-USD each = 100 micro-USD.
 func TestEndToEndHTTPMode(t *testing.T) {
 	mustClean(t)
 
@@ -522,7 +522,7 @@ func TestEndToEndHTTPMode(t *testing.T) {
 
 		completed)
 
-	// Assert: usage_records = 5 runs × 20 micro-USD = 100 micro-USD.
+	// Assert: usage_daily = 5 runs × 20 micro-USD = 100 micro-USD.
 	totalRuns := sumUsageRecordRuns(t, ctx, projectID)
 	assert.Equal(t, runCount,
 
