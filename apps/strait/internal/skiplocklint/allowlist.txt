@@ -1,0 +1,27 @@
+# Where SKIP LOCKED still appears, one file per line:
+#
+#   file  uses  owner  reason
+#
+# "owner" is the work item or phase that removes the uses. The list only
+# shrinks: lower or remove a line when its uses go away. No new line is added.
+
+internal/queue/pgque_claim.go 2 P3-13 run claim
+internal/queue/pgque_ready.go 3 P3-13 ready-run repair
+internal/queue/queue_metrics.go 1 P3-13 metric description of the claim
+internal/scheduler/priority_promoter.go 1 P3-13 priority promotion
+internal/store/outbox.go 2 P3-13 enqueue outbox claim
+internal/store/outbox_history.go 1 P3-13 enqueue outbox archive
+internal/store/runs.go 5 P3-13 run state moves and expiry
+internal/store/runs_history.go 1 P3-13 run history move
+internal/store/runs_repair.go 1 P3-13 run repair
+internal/store/batch.go 1 P3-22 batch buffer flush
+internal/store/workers.go 3 P4 worker task claim
+internal/store/workflow_progression_events.go 3 P5 pipeline progression claim
+internal/store/notification_channels.go 1 P6 notification delivery claim
+internal/store/webhook_deliveries.go 1 P6 webhook delivery claim
+internal/store/audit_deadletter.go 1 G audit dead letter drain
+
+migrations/000226_claim_table_reconciler_and_trigger_limit.up.sql 1 P3-13 claim reconciler function
+migrations/000231_add_queue_name.down.sql 1 P3-13 claim function
+migrations/000231_add_queue_name.up.sql 1 P3-13 claim function
+migrations/000300_batchlog_queue_routing_and_cleanup.up.sql 2 P3-13 ready-queue functions
