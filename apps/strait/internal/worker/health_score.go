@@ -34,7 +34,7 @@ type HealthScoreStore interface {
 	AtomicRecordHealthResult(
 		ctx context.Context,
 		endpointURL string,
-		successVal, timeoutVal, latencyVal, alpha float64,
+		successVal, timeoutVal, errorVal, latencyVal, alpha float64,
 		weightSuccess, weightTimeout, weightLatency float64,
 		lastLatencyMs float64,
 	) (*domain.EndpointHealthScore, error)
@@ -93,9 +93,16 @@ func (hs *HealthScorer) RecordResult(ctx context.Context, result DispatchResult)
 		successVal = 1.0
 	}
 
+	// timeout_rate counts timeouts only. A failure that is not a timeout (HTTP
+	// 5xx, connection refused) is tracked in the separate error_rate.
 	timeoutVal := 0.0
+	errorVal := 0.0
 	if !result.Success {
-		timeoutVal = 1.0
+		if result.TimedOut {
+			timeoutVal = 1.0
+		} else {
+			errorVal = 1.0
+		}
 	}
 
 	var latencyVal float64
@@ -112,7 +119,7 @@ func (hs *HealthScorer) RecordResult(ctx context.Context, result DispatchResult)
 	score, err := hs.store.AtomicRecordHealthResult(
 		ctx,
 		result.EndpointURL,
-		successVal, timeoutVal, latencyVal, ewmaAlpha,
+		successVal, timeoutVal, errorVal, latencyVal, ewmaAlpha,
 		weightSuccessRate, weightTimeoutRate, weightLatency,
 		result.LatencyMs,
 	)
