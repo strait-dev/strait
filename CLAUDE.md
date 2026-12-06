@@ -43,11 +43,12 @@ Each line starts with the case that sends you there.
   reversible; unrelated refactors go in their own pull request.
 - Keep backward compatibility unless the user asks for the break.
 
-## 5. Editions
+## 5. One build
 
-Community (`go build`) and cloud (`go build -tags cloud`) build from the same code; cloud-only
-files start with `//go:build cloud`. Both must build. Details: the Editions section of
-`apps/strait/docs/architecture/overview.md`.
+Strait has one edition and one build: `go build` is the only build, with no build tags. Usage
+meters and per-project limits come from config; pricing lives outside the repo (Autumn).
+Details: `apps/strait/docs/architecture/overview.md` and
+`apps/strait/docs/architecture/usage-and-limits.md`.
 
 ## 6. Local setup, migrations, releases
 
@@ -61,7 +62,6 @@ Run before pushing:
 
 ```bash
 cd apps/strait && go build ./...
-cd apps/strait && go build -tags cloud ./...
 cd apps/strait && go test ./...
 cd apps/strait && go test -race ./...
 cd apps/strait && golangci-lint run --timeout=10m ./...

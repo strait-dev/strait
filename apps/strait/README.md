@@ -5,7 +5,7 @@ The core backend for Strait. This service handles the REST API, job dispatch, wo
 ## Table of contents
 
 - [Architecture](#architecture)
-- [Editions](#editions)
+- [One build](#one-build)
 - [Getting started](#getting-started)
 - [Source Of Truth](#source-of-truth)
 - [Packages](#packages)
@@ -64,12 +64,11 @@ All service wiring happens in `cmd/strait/services.go`. Start there to understan
 
 ---
 
-## Editions
+## One build
 
-Two editions compile from the same codebase, controlled at compile time by a build tag. The edition is immutable once built.
+Strait has one edition and one build, with no build tags. It runs the orchestrator (API, scheduler, workers, gRPC worker plane) against Postgres and Redis, and customer code runs on customer infrastructure. There are no plans or billing in the server; usage meters and per-project limits come from config.
 
-| Edition | Build command | Description |
-|---|---|---|
+---|---|---|
 | Community | `go build ./...` | Self-hosted, open-source. No billing. |
 | Cloud | `go build -tags cloud ./...` | Hosted orchestrator at strait.dev (API + Postgres + Redis + scheduler + gRPC worker plane). Multi-region, Stripe billing, hosted reporting. Customer code runs on customer infra in both editions. |
 
@@ -87,12 +86,9 @@ When adding a cloud-only feature: gate it with `domain.CurrentEdition().IsCloud(
 # Start local infrastructure (Postgres, Redis, Sequin).
 docker compose up -d
 
-# Build (community edition).
+# Build.
 cd apps/strait
 go build ./...
-
-# Build (cloud edition).
-go build -tags cloud ./...
 
 # Run unit tests
 go test ./...
@@ -130,7 +126,8 @@ See `internal/config/config.go` for every supported env var and its default valu
 | `workflow` | Durable multi-step workflow engine. Sequential, conditional, loop, and compensation steps. |
 | `pubsub` | In-process event broadcasting (run status, workflow steps for SSE). |
 | `webhook` | Durable webhook delivery with retries. Once retries are exhausted, a delivery moves to a `dead` (dead-letter) status; dead and failed deliveries are inspectable and retriable through the API. |
-| `billing` | Usage-based quota enforcement and Stripe integration (cloud edition only). |
+| `usage` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets. |
+| `insights` | Cost-spike anomaly detection and per-organization anomaly thresholds. |
 | `clickhouse` | Optional analytics backend. Batched event export with Postgres fallback. |
 | `telemetry` | Initializes traces, metrics, profiling, and error reporting. |
 | `config` | Single config struct loaded from environment variables via `aconfig`. |
@@ -153,7 +150,6 @@ See `internal/config/config.go` for every supported env var and its default valu
 | `notification` | Slack / email / PagerDuty channels. |
 | `queue` | Lock-free claim, concurrency control. |
 | `ratelimit` | Per-job, per-IP, per-project limits. |
-| `transactional` | Client for sending transactional emails (invites, billing notices, alerts) via `apps/app`'s render-and-send endpoint. |
 
 For detailed package notes, contribution rules, and architecture context, see [AGENTS.md](../../AGENTS.md) and the [architecture docs](../../apps/docs/architecture.mdx).
 

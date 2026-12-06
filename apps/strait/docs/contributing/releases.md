@@ -11,7 +11,7 @@ by hand.
    `CHANGELOG.md`, and an updated `.release-please-manifest.json`.
 2. Merging that pull request creates the `vX.Y.Z` tag and a GitHub Release.
 3. The tag push triggers `Publish Docker Images`, which builds, scans (Trivy), signs (cosign
-   keyless), and publishes the community and cloud images and the strait-app image to GHCR.
+   keyless), and publishes the API image and the strait-app image to GHCR.
 
 The version source of truth is `.release-please-manifest.json`. release-please writes it;
 leave it to release-please.

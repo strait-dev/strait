@@ -35,9 +35,17 @@ value means no throttling.
 **Cost is recorded.** `usage.Record` adds cost after the fact in the caller's transaction, with
 no refusal.
 
+**A run is dispatched.** The executor's `RunAdmission` seam calls
+`usage.BudgetChecker.CheckProjectBudgetLimit` before the run executes. A project whose monthly
+cost budget is reached, with action `block` or `reject`, has the run failed as a system failure
+with a budget error class. A `notify` budget never blocks. After a completed run the executor's
+`RunCostRecorder` seam adds a flat cost row (`usage.RunCostRecorder`). Budgets, run cost rows,
+and the cost reads (`/v1/analytics/costs`, project costs, CSV export) are separate from the
+`usage_daily` meters: they read `usage_records`, `billing_cost_events`, and `project_quotas`.
+
 ## Failure rules
 
-Hard limits fail closed. If the usage store cannot answer, `Admit` and `AdmitResource` return
+Hard limits fail closed, and so does a blocking cost budget. If the usage store cannot answer, `Admit` and `AdmitResource` return
 `*DegradedError` (REST 503 `service_degraded`) and the caller writes nothing. `warn` mode lets
 the call through and reports the breach; `disabled` mode skips the check but still records.
 

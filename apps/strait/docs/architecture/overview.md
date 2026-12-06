@@ -77,7 +77,7 @@ old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/adv
 | `apps/strait/` | The Go server, where most work happens |
 | `apps/docs/` | The Mintlify user docs (`.mdx` pages and the `docs.json` nav) |
 | `apps/app/` | The web dashboard |
-| `packages/` | Shared TypeScript workspaces (`billing`, `config`, `transactional`) and repo config and ops helpers (`configs`, `monitoring`, `scripts`) |
+| `packages/` | Shared TypeScript workspaces (`config`) and repo config and ops helpers (`configs`, `monitoring`, `scripts`) |
 | `.github/workflows/` | CI |
 | `lefthook.yml` | Git hooks |
 
@@ -99,9 +99,7 @@ itself; check there first.
 | `queue/` | PgQue enqueue and claim, the enqueue outbox, backpressure, LISTEN/NOTIFY |
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |
 | `store/` | Raw `pgx/v5` data access, one file per table area |
-| `domain/` | Types, run and pipeline FSMs, execution modes, edition gating |
-| `billing/` | Quotas and Stripe (cloud only) |
-| `transactional/` | Transactional email client |
+| `domain/` | Types, run and pipeline FSMs, execution modes |
 | `clickhouse/` | Optional analytics export, schema, exporter |
 | `webhook/` | HMAC delivery, retry, circuit breaker, review queue |
 | `cdc/` | Sequin-backed change data capture |
@@ -112,12 +110,13 @@ itself; check there first.
 | `health/` | Health checks and scoring |
 | `cache/` | Multi-layer caching primitives |
 | `dbscan/` | Anomaly detection on run metrics |
+| `insights/` | Cost-spike anomaly detection and per-organization anomaly thresholds |
 | `bundle/` | Export and import of jobs and pipelines as portable bundles |
 | `debug/` | Debug bundles for support |
 | `migrationlint/` | Safety linter for SQL migrations |
 | `crypto/` | Secret encryption, API key hashing, HMAC signing |
 | `ratelimit/` | Per-job, per-IP, and per-project limits |
-| `usage/` | Usage meters per project and per-project limits from config; see [usage and limits](usage-and-limits.md) |
+| `usage/` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets; see [usage and limits](usage-and-limits.md) |
 | `telemetry/` | OpenTelemetry tracing, Prometheus metrics, Pyroscope, Sentry |
 | `errors/` | Typed error helpers |
 | `httputil/` | HTTP client helpers: SSRF guards, timeouts |
@@ -137,24 +136,20 @@ Grafana dashboards).
 ## Imports between packages
 
 No lint rule restricts imports between packages today, and some packages reach deep into
-others (for example `worker` imports `billing`, `store`, and `api/grpc`). Before adding an
+others (for example `worker` imports `usage`, `store`, and `api/grpc`). Before adding an
 import between two packages, list the current edges and keep the graph free of cycles:
 
 ```bash
 cd apps/strait && go list -f '{{.ImportPath}}: {{join .Imports " "}}' ./internal/... | grep 'strait/internal/<package>'
 ```
 
-## Editions
+## One build
 
-The edition is fixed at compile time by a Go build tag. `STRAIT_EDITION` is ignored.
-
-- Community (`go build`): self-hosted, open source, no billing.
-- Cloud (`go build -tags cloud`): the hosted orchestrator, with Stripe billing, multiple
-  regions, and advanced analytics. Customer code still runs on customer infrastructure.
-
-`domain.ParseEdition()` returns the compiled edition (`internal/domain/edition_community.go`
-and `edition_cloud.go`). Cloud-only files start with `//go:build cloud`. The Docker build takes
-`--build-arg BUILD_TAGS=cloud`.
+Strait has one edition and one build: `go build` is the only build, with no build tags (the
+crash harness and the test layers use tags, the product does not). There are no plans, tiers,
+or entitlements in the server, and it has no Stripe code. Pricing lives outside the repo and
+reads the usage meters through the API. `STRAIT_EDITION` and the billing variables are ignored;
+`internal/config` logs one warning per removed variable that is still set.
 
 ## Stack
 
@@ -172,7 +167,6 @@ The libraries a change is expected to reuse rather than replace. Versions live i
 | Helpers | `samber/lo`, `samber/oops`, `samber/slog-multi` |
 | CLI internals | `spf13/cobra` |
 | JWT | `golang-jwt/jwt/v5` |
-| Billing (cloud only) | `stripe/stripe-go/v82` |
 | Tests | `testcontainers-go` for real Postgres and Redis |
 | Tooling | golangci-lint, lefthook, Biome, govulncheck, gitleaks, buf, zizmor |
 

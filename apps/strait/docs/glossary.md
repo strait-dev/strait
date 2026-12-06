@@ -42,8 +42,7 @@ _Avoid_: Driver, provider (for the type), plugin
 **Organization**:
 The company that owns projects and members.
 _Avoid_: Account, tenant, team
-_In code today_: an `org_id` column on projects and billing tables; there is no organization
-table.
+_In code today_: an `org_id` column on projects; there is no organization table.
 
 **Project**:
 The space inside an organization that owns agents, jobs, workflows, pipelines, runs, and keys.

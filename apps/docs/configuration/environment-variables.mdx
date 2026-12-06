@@ -262,8 +262,8 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `RESEND_API_KEY` | - | Required for email notifications. |
-| `RESEND_FROM_EMAIL` | `noreply@strait.dev` | From address for notification emails sent by the Go service. |
+| `RESEND_API_KEY` | - | Read but not used yet: the server has no email transport, so the email notification channel does not deliver. |
+| `RESEND_FROM_EMAIL` | `noreply@strait.dev` | From address for notification emails. Unused until the server has an email transport. |
 | `RESEND_SUPPORT_EMAIL` | `noreply@strait.dev` | Sender for dashboard-owned auth, invitation, and help emails. |
 | `WEBHOOK_REQUIRE_TLS` | `false` | Require HTTPS webhook URLs. |
 | `ENDPOINT_REQUIRE_TLS` | `false` | Require HTTPS for job endpoint and fallback endpoint URLs. Job dispatch injects decrypted secrets and the run-token JWT, so enable this to reject plaintext HTTP endpoints. |
@@ -278,13 +278,6 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `WEBHOOK_MAX_BATCH_SIZE` | `50` | Max webhook events in one batch. |
 | `WEBHOOK_MAX_IDLE_CONNS` | `100` | Max idle webhook HTTP connections. |
 | `WEBHOOK_MAX_IDLE_CONNS_PER_HOST` | `50` | Max idle webhook HTTP connections per host. |
-
-## Analytics
-
-| Variable | Default | Description |
-|---|---|---|
-| `POSTHOG_API_KEY` | - | Server-side PostHog project analytics key. |
-| `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog ingestion host. |
 
 ## ClickHouse
 
