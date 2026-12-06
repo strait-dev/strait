@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/net/idna"
 )
 
 // privateRanges contains CIDR blocks that must be blocked to prevent SSRF.
@@ -44,6 +46,10 @@ func mustParsePrivateRanges() []*net.IPNet {
 		"64:ff9b::/96",       // NAT64 well-known prefix (RFC 6052)
 		"64:ff9b:1::/48",     // NAT64 local-use block (RFC 8215)
 		"2002::/16",          // 6to4 (RFC 3056)
+		// Cloud-internal addresses that sit in public space. Fixed NAT egress does
+		// not make them safe: the Azure wire server answers any guest on the
+		// network (DISP-Q6).
+		"168.63.129.16/32", // Azure wire server and host-side metadata
 	}
 	ranges := make([]*net.IPNet, 0, len(cidrs))
 	for _, cidr := range cidrs {
@@ -59,9 +65,13 @@ func mustParsePrivateRanges() []*net.IPNet {
 }
 
 // blockedHosts are hostnames (case-insensitive) that must never be targeted.
+//
+// A name is blocked when it equals an entry or is a subdomain of one, so
+// "localhost.", "a.localhost", and "instance-data.ec2.internal" all match.
 var blockedHosts = []string{
 	"localhost",
 	"metadata.google.internal",
+	"instance-data.ec2.internal",
 }
 
 // lookupHost is the DNS resolver function, replaceable in tests.
@@ -85,8 +95,17 @@ func SafeDialContext(allowPrivate bool) func(context.Context, string, string) (n
 		Timeout:   30 * time.Second,
 		KeepAlive: 30 * time.Second,
 	}
+	return safeDialContext(allowPrivate, dialer.DialContext)
+}
+
+// safeDialContext is SafeDialContext with the final dial injected, so tests can
+// observe which address the guard hands to the network without opening sockets.
+func safeDialContext(
+	allowPrivate bool,
+	dial func(context.Context, string, string) (net.Conn, error),
+) func(context.Context, string, string) (net.Conn, error) {
 	if allowPrivate {
-		return dialer.DialContext
+		return dial
 	}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
@@ -96,19 +115,21 @@ func SafeDialContext(allowPrivate bool) func(context.Context, string, string) (n
 		if host == "" || port == "" {
 			return nil, fmt.Errorf("ssrf: invalid dial address")
 		}
-		for _, blocked := range blockedHosts {
-			if strings.EqualFold(host, blocked) {
-				return nil, fmt.Errorf("ssrf: blocked internal host")
-			}
+		host, err = normalizeHost(host)
+		if err != nil {
+			return nil, fmt.Errorf("ssrf: invalid dial address")
 		}
-		if looksLikeNonStandardIP(host) {
+		if isBlockedHostName(host) {
+			return nil, fmt.Errorf("ssrf: blocked internal host")
+		}
+		if hostIsNonCanonicalIPv4(host) {
 			return nil, fmt.Errorf("ssrf: host uses non-standard IP notation")
 		}
 		if ip := net.ParseIP(host); ip != nil {
 			if isPrivateIP(ip) {
 				return nil, fmt.Errorf("ssrf: blocked private dial address")
 			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			return dial(ctx, network, net.JoinHostPort(ip.String(), port))
 		}
 		addrs, lookupErr := lookupHost(host)
 		if lookupErr != nil {
@@ -118,9 +139,89 @@ func SafeDialContext(allowPrivate bool) func(context.Context, string, string) (n
 		if err != nil {
 			return nil, err
 		}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(firstPublic.String(), port))
+		return dial(ctx, network, net.JoinHostPort(firstPublic.String(), port))
 	}
 }
+
+// normalizeHost returns the form of host the HTTP transport dials: ASCII
+// (internationalized names and full-width dots become their punycode or ASCII
+// form, as net/http does), lower case, and without a trailing dot. A zone id is
+// rejected: it names an interface, never a public host.
+func normalizeHost(host string) (string, error) {
+	if strings.ContainsRune(host, '%') {
+		return "", errors.New("host has a zone id")
+	}
+	for i := range len(host) {
+		if host[i] >= 0x80 {
+			ascii, err := idna.Lookup.ToASCII(host)
+			if err != nil {
+				return "", fmt.Errorf("host is not a valid name: %w", err)
+			}
+			host = ascii
+			break
+		}
+	}
+	host = strings.ToLower(host)
+	return strings.TrimRight(host, "."), nil
+}
+
+// isBlockedHostName reports whether host is a blocked internal name or a
+// subdomain of one. host must already be normalized.
+func isBlockedHostName(host string) bool {
+	for _, blocked := range blockedHosts {
+		if host == blocked || strings.HasSuffix(host, "."+blocked) {
+			return true
+		}
+	}
+	return false
+}
+
+// hostIsNonCanonicalIPv4 reports whether host is written as an IPv4 address in
+// any notation other than the canonical dotted decimal quad. Resolvers that
+// follow inet_aton read "127.1", "2130706433", "0x7f.1", and "0177.0.0.1" as
+// loopback, while net.ParseIP rejects them, so the guard refuses them by shape.
+func hostIsNonCanonicalIPv4(host string) bool {
+	if looksLikeNonStandardIP(host) {
+		return true
+	}
+	if host == "" || net.ParseIP(host) != nil {
+		return false
+	}
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return false
+	}
+	for _, part := range parts {
+		if !isInetAtonNumber(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// isInetAtonNumber reports whether part is a decimal, octal, or 0x-prefixed hex
+// number as inet_aton reads one.
+func isInetAtonNumber(part string) bool {
+	if part == "" {
+		return false
+	}
+	if len(part) >= 2 && part[0] == '0' && (part[1] == 'x' || part[1] == 'X') {
+		for _, c := range part[2:] {
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+				return false
+			}
+		}
+		return true
+	}
+	for _, c := range part {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+var errResolvedPrivate = errors.New("ssrf: host resolves to private address")
 
 func firstPublicResolvedIP(addrs []string) (net.IP, error) {
 	var firstPublic net.IP
@@ -130,7 +231,7 @@ func firstPublicResolvedIP(addrs []string) (net.IP, error) {
 			continue
 		}
 		if isPrivateIP(ip) {
-			return nil, fmt.Errorf("ssrf: host resolves to private address")
+			return nil, errResolvedPrivate
 		}
 		if firstPublic == nil {
 			firstPublic = ip
@@ -145,9 +246,23 @@ func firstPublicResolvedIP(addrs []string) (net.IP, error) {
 // NewExternalTransport returns an HTTP transport for untrusted, user-supplied
 // URLs. It validates resolved addresses at dial time, which closes the gap
 // between registration-time URL validation and delivery-time DNS answers.
+//
+// The transport sets no Proxy, so HTTP_PROXY and HTTPS_PROXY never reroute a
+// call around the guarded dialer.
 func NewExternalTransport(allowPrivate bool) *http.Transport {
+	dialer := &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	return newExternalTransport(allowPrivate, dialer.DialContext)
+}
+
+func newExternalTransport(
+	allowPrivate bool,
+	dial func(context.Context, string, string) (net.Conn, error),
+) *http.Transport {
 	return &http.Transport{
-		DialContext:         SafeDialContext(allowPrivate),
+		DialContext:         safeDialContext(allowPrivate, dial),
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 		MaxIdleConns:        100,
 		MaxIdleConnsPerHost: 10,
@@ -301,19 +416,21 @@ func ValidateExternalURL(rawURL string) error {
 		return fmt.Errorf("URL must have a host")
 	}
 
-	host := u.Hostname()
+	host, err := normalizeHost(u.Hostname())
+	if err != nil {
+		return fmt.Errorf("URL host is not valid")
+	}
 
-	// Block well-known internal hostnames.
-	for _, blocked := range blockedHosts {
-		if strings.EqualFold(host, blocked) {
-			return fmt.Errorf("URL must not point to internal host")
-		}
+	// Block well-known internal hostnames and their subdomains.
+	if isBlockedHostName(host) {
+		return fmt.Errorf("URL must not point to internal host")
 	}
 
 	// Reject ambiguous IP representations that Go's net.ParseIP does not
 	// handle but OS-level DNS resolvers may interpret: octal-encoded octets
-	// (e.g. 0177.0.0.1 = 127.0.0.1) and other non-standard notations.
-	if looksLikeNonStandardIP(host) {
+	// (e.g. 0177.0.0.1 = 127.0.0.1), the short and decimal-integer forms, and
+	// other non-standard notations.
+	if hostIsNonCanonicalIPv4(host) {
 		return fmt.Errorf("ssrf: URL host uses non-standard IP notation")
 	}
 
@@ -332,11 +449,11 @@ func ValidateExternalURL(rawURL string) error {
 	if lookupErr != nil {
 		return fmt.Errorf("ssrf: DNS lookup failed")
 	}
-	for _, addr := range addrs {
-		ip := net.ParseIP(addr)
-		if ip != nil && isPrivateIP(ip) {
+	if _, err := firstPublicResolvedIP(addrs); err != nil {
+		if errors.Is(err, errResolvedPrivate) {
 			return fmt.Errorf("URL host resolves to private address")
 		}
+		return err
 	}
 
 	return nil
