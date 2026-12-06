@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/usage"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel/attribute"
@@ -402,6 +403,9 @@ func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (
 	}
 	role := &domain.ProjectRole{ProjectID: projectID, Name: req.Name, Description: req.Description, Permissions: req.Permissions, ParentRoleID: req.ParentRoleID}
 	if err := s.store.CreateProjectRole(ctx, role); err != nil {
+		if errors.Is(err, store.ErrRoleParentCycle) {
+			return nil, huma.Error400BadRequest("parent role would create a cycle")
+		}
 		return nil, huma.Error500InternalServerError("failed to create role")
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionRoleCreated, "role", role.ID, map[string]any{"name": role.Name, "description": role.Description, "permissions": role.Permissions, "parent_role": role.ParentRoleID, "project_id": role.ProjectID, "is_system": role.IsSystem, "change_source": "rbac_api"})
@@ -518,6 +522,9 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 	if err := s.store.UpdateProjectRole(ctx, role); err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found or is a system role")
+		}
+		if errors.Is(err, store.ErrRoleParentCycle) {
+			return nil, huma.Error400BadRequest("parent role would create a cycle")
 		}
 		return nil, huma.Error500InternalServerError("failed to update role")
 	}
@@ -684,13 +691,23 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 	return &BulkAssignMembersOutput{Body: map[string]any{"results": results, "total": len(results)}}, nil
 }
 
-// assignMemberRoleWithLimit consults the member limit seam, then assigns the
-// role. The check runs before the insert and is not atomic with it: a seam that
-// must hold its limit under concurrent assignments serializes on its own lock.
+// assignMemberRoleWithLimit assigns the role, first admitting a user who is not
+// yet a member of the project against the project's member limit. The count and
+// the insert run in the request transaction under a per-project lock (see
+// admitCreate), so two assignments at limit minus one cannot both pass. A user
+// who already holds a role is only being reassigned and takes no new slot. A
+// failed member lookup refuses the assignment instead of skipping the limit.
 func (s *Server) assignMemberRoleWithLimit(ctx context.Context, m *domain.ProjectMemberRole) error {
-	if s.memberLimit != nil {
-		if err := s.memberLimit.CheckMemberAssign(ctx, m.ProjectID); err != nil {
-			return limitSeamError("member_assign", err)
+	if s.resourceLimit != nil {
+		existing, err := s.store.GetMemberRole(ctx, m.ProjectID, m.UserID)
+		if err != nil {
+			slog.Error("member limit check could not read the current member", "project_id", m.ProjectID, "error", err)
+			return huma.Error500InternalServerError("limit check failed")
+		}
+		if existing == nil {
+			if err := s.admitCreate(ctx, m.ProjectID, usage.LimitMembers); err != nil {
+				return err
+			}
 		}
 	}
 	return s.store.AssignMemberRole(ctx, m)

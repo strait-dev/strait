@@ -18,11 +18,10 @@ func TestAPILimits(t *testing.T) {
 	t.Run("PROJ-042 a member under the limit is allowed and at the limit is refused", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t, `{"projects":{"p1":{"members":2}}}`, ModeEnforce)
-		limits := NewAPILimits(h.svc)
 		h.svc.db = fakeCountDB{n: 1}
-		require.NoError(t, limits.CheckMemberAssign(ctx, "p1"))
+		require.NoError(t, h.svc.AdmitCreate(ctx, nil, "p1", LimitMembers))
 		h.svc.db = fakeCountDB{n: 2}
-		err := limits.CheckMemberAssign(ctx, "p1")
+		err := h.svc.AdmitCreate(ctx, nil, "p1", LimitMembers)
 		var over *OverLimitError
 		require.ErrorAs(t, err, &over)
 		assert.Equal(t, "members", over.Kind)
@@ -33,10 +32,9 @@ func TestAPILimits(t *testing.T) {
 	t.Run("PROJ-042 a count failure refuses the assignment and a project with no limit skips the count", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t, `{"projects":{"p1":{"members":2}}}`, ModeEnforce)
-		limits := NewAPILimits(h.svc)
 		h.svc.db = fakeCountDB{err: errors.New("db down")}
-		require.ErrorIs(t, limits.CheckMemberAssign(ctx, "p1"), ErrServiceDegraded)
-		require.NoError(t, limits.CheckMemberAssign(ctx, "p2"), "no limit means the count never runs")
+		require.ErrorIs(t, h.svc.AdmitCreate(ctx, nil, "p1", LimitMembers), ErrServiceDegraded)
+		require.NoError(t, h.svc.AdmitCreate(ctx, nil, "p2", LimitMembers), "no limit means the count never runs")
 	})
 
 	t.Run("PROJ-025 a project create is refused when the organization holds its projects", func(t *testing.T) {

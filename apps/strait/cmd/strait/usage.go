@@ -77,17 +77,10 @@ func startUsageReconcile(g *pool.ContextPool, rt *usageRuntime) {
 	})
 }
 
-// The three helpers below return nil interfaces when usage is not wired, so the API sees a
+// The helpers below return nil interfaces when usage is not wired, so the API sees a
 // nil seam instead of a typed nil that would pass its nil check.
 
 func usageProjectLimit(rt *usageRuntime) api.ProjectCreateLimit {
-	if rt == nil {
-		return nil
-	}
-	return usage.NewAPILimits(rt.svc)
-}
-
-func usageMemberLimit(rt *usageRuntime) api.MemberAssignLimit {
 	if rt == nil {
 		return nil
 	}

@@ -28,19 +28,13 @@ type ProjectCreateLimit interface {
 	CheckProjectCreate(ctx context.Context, orgID string) error
 }
 
-// MemberAssignLimit decides whether a project may take on another member role
-// assignment.
-type MemberAssignLimit interface {
-	CheckMemberAssign(ctx context.Context, projectID string) error
-}
-
 // DispatchPriorityLimit decides whether a project may dispatch runs at the
 // requested priority. It is only consulted for priorities above zero.
 type DispatchPriorityLimit interface {
 	CheckDispatchPriority(ctx context.Context, projectID string, priority int) error
 }
 
-// ResourceLimit guards the create path of a counted resource: jobs, environments, log
+// ResourceLimit guards the create path of a counted resource: jobs, environments, members, log
 // drains, notification channels, and cron schedules. It is implemented by usage.Service.
 type ResourceLimit interface {
 	AdmitCreate(ctx context.Context, tx usage.DBTX, scopeID string, key usage.LimitKey) error
