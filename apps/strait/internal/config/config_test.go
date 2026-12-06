@@ -59,7 +59,7 @@ func TestLoad_Defaults(t *testing.T) {
 		{"DBBackpressureSampleInterval", cfg.DBBackpressureSampleInterval, 100 * time.Millisecond},
 		{"DBBackpressureAcquireWaitThreshold", cfg.DBBackpressureAcquireWaitThreshold, 50 * time.Millisecond},
 		{"DBBackpressureOccupancyThreshold", cfg.DBBackpressureOccupancyThreshold, 0.90},
-		{"RateLimitRequests", cfg.RateLimitRequests, 0},
+		{"RateLimitRequests", cfg.RateLimitRequests, 100},
 		{"DefaultAPIKeyRateLimit", cfg.DefaultAPIKeyRateLimit, 0},
 		{"RateLimitWindow", cfg.RateLimitWindow, time.Minute},
 		{"TriggerRateLimitRequests", cfg.TriggerRateLimitRequests, 10},
@@ -144,14 +144,22 @@ func TestLoad_Defaults(t *testing.T) {
 }
 
 func TestLoad_RESTRateLimitDefaults(t *testing.T) {
-	t.Run("REST-107 no request limit is on until an operator sets one", func(t *testing.T) {
+	t.Run("REST-107 no per-key or per-project limit is on until an operator sets one", func(t *testing.T) {
 		setRequiredEnv(t)
 
 		cfg, err := Load()
 		require.NoError(t, err)
 
-		assert.Zero(t, cfg.RateLimitRequests, "the per-IP limit has no built-in value")
 		assert.Zero(t, cfg.DefaultAPIKeyRateLimit, "the per-key limit has no built-in value")
+	})
+
+	t.Run("REST-105 the per-IP flood guard for unauthenticated requests stays on by default", func(t *testing.T) {
+		setRequiredEnv(t)
+
+		cfg, err := Load()
+		require.NoError(t, err)
+
+		assert.Equal(t, 100, cfg.RateLimitRequests)
 	})
 
 	t.Run("REST-107 an operator can still set both explicitly", func(t *testing.T) {

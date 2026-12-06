@@ -98,10 +98,12 @@ type Config struct {
 	DLQMaxPerJob      int    `env:"DLQ_MAX_PER_JOB" default:"1000"`
 	DLQOverflowPolicy string `env:"DLQ_OVERFLOW_POLICY" default:"drop_oldest"`
 
-	// The per-IP and per-key request limits below are off until an operator sets them: a
-	// project with no configured limit is not throttled by a built-in number (REST-107). The
-	// supported way to cap every project is `default.rest_requests_per_minute` in USAGE_LIMITS.
-	RateLimitRequests int           `env:"RATE_LIMIT_REQUESTS" default:"0"`
+	// RateLimitRequests is the per-IP flood guard for requests that carry no API key and
+	// no project. It stays on by default because nothing else limits that traffic.
+	// The per-key default below is off until an operator sets it: a project with no
+	// configured limit is not throttled by a built-in number (REST-107). The supported
+	// way to cap every project is `default.rest_requests_per_minute` in USAGE_LIMITS.
+	RateLimitRequests int           `env:"RATE_LIMIT_REQUESTS" default:"100"`
 	RateLimitWindow   time.Duration `env:"RATE_LIMIT_WINDOW" default:"1m"`
 
 	DefaultAPIKeyRateLimit      int `env:"DEFAULT_API_KEY_RATE_LIMIT" default:"0"`

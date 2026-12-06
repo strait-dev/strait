@@ -164,7 +164,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `RATE_LIMIT_REQUESTS` | `0` | Requests allowed per IP per window. `0` turns the limit off. |
+| `RATE_LIMIT_REQUESTS` | `100` | Requests allowed per IP per window, for requests with no API key. `0` turns the limit off. |
 | `RATE_LIMIT_WINDOW` | `1m` | Global rate-limit window. |
 | `TRIGGER_RATE_LIMIT_REQUESTS` | `10` | Trigger requests allowed per window. |
 | `TRIGGER_RATE_LIMIT_WINDOW` | `1m` | Trigger rate-limit window. |
