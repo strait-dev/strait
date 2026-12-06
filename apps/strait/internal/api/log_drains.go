@@ -127,6 +127,17 @@ func redactLogDrainList(in []domain.LogDrain) []domain.LogDrain {
 	return out
 }
 
+// requireProjectWideLogDrainAccess keeps an environment-bound key from changing
+// drains. A drain is a project-level sink that forwards the events of every
+// environment's runs, so a key limited to one environment must not be able to
+// point it somewhere else.
+func requireProjectWideLogDrainAccess(ctx context.Context) error {
+	if environmentIDFromContext(ctx) != "" {
+		return huma.Error403Forbidden("log drains require a project-wide key")
+	}
+	return nil
+}
+
 func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrainInput) (*CreateLogDrainOutput, error) {
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
@@ -134,6 +145,9 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	}
+	if err := requireProjectWideLogDrainAccess(ctx); err != nil {
+		return nil, err
 	}
 	if err := validateURL(req.EndpointURL); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
@@ -196,6 +210,9 @@ type UpdateLogDrainInput struct {
 type UpdateLogDrainOutput struct{ Body *domain.LogDrain }
 
 func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrainInput) (*UpdateLogDrainOutput, error) {
+	if err := requireProjectWideLogDrainAccess(ctx); err != nil {
+		return nil, err
+	}
 	drainID := input.DrainID
 	projectID := projectIDFromContext(ctx)
 	req := input.Body
@@ -272,6 +289,9 @@ type DeleteLogDrainInput struct {
 }
 
 func (s *Server) handleDeleteLogDrain(ctx context.Context, input *DeleteLogDrainInput) (*struct{}, error) {
+	if err := requireProjectWideLogDrainAccess(ctx); err != nil {
+		return nil, err
+	}
 	projectID := projectIDFromContext(ctx)
 	if err := s.store.DeleteLogDrain(ctx, input.DrainID, projectID); err != nil {
 		if errors.Is(err, store.ErrLogDrainNotFound) {
