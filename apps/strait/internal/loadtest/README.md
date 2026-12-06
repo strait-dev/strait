@@ -64,6 +64,50 @@ Note: The `make loadtest-*` targets are defined in the loadtest Makefile at `app
 | 4 | Endurance | 24-72h | Memory leaks, goroutine leaks, performance drift |
 | 5 | Chaos Engineering | ~4h | Recovery from failure scenarios |
 
+## Chaos Scenarios
+
+Each chaos scenario runs 30 s of steady load, applies a fault, keeps load on
+for 30 s after the fault clears, stops load, and waits up to 10 minutes for
+every accepted run to settle. The verdict is computed from outcomes, not from
+the chaos action returning without an error:
+
+| Count | Source |
+|---|---|
+| Accepted, rejected (by reason: `http_429`, `http_503`, `transport`, `timeout`, `client_saturated`) | Trigger responses. A refused trigger is backpressure, not a lost run. |
+| Lost | Accepted runs with no row, or not terminal after the settle window (`job_run_read_state`). |
+| Repeated | Accepted runs the test endpoint received more than once (dispatch ledger keyed by `X-Run-ID`). |
+| Downtime, first progress, last finish | `finished_at` of completed runs against the fault window. |
+
+Every scenario fails when a run is lost, when the API is unhealthy afterwards,
+or when no run completes after the fault. The per-scenario bars live in
+`chaosExpectations` (`chaos_outcome.go`):
+
+| Scenario | Fault | Pass bar |
+|---|---|---|
+| `worker_sigkill` | SIGKILL `strait-api`, restart after 30 s | Last run settles within 5 min of the restart; a repeat after the kill is allowed (at-least-once delivery) |
+| `database_failover` | SIGKILL `strait-postgres`, restart after 10 s | Fault start to first completed run under 30 s; no repeats |
+| `redis_total_failure` | SIGKILL `strait-redis` for 2 min | Runs keep completing; a run stream event arrives within 10 s of Redis returning |
+| `connection_pool_exhaustion` | Hold every Postgres connection slot for 30 s | First completed run within 30 s of the release; refused triggers are counted |
+| `disk_pressure` | Insert `LOADTEST_DISK_PRESSURE_EVENTS` (default 10,000,000) run events in one statement | The insert lands whole or not at all; runs keep completing |
+| `clock_skew` | Insert 100 runs dated 24 h ahead | All survive the reaper and none is delivered |
+| `cascading_failure` | Redis killed, 10x spike, `strait-api` killed after 5 s, both restarted after 2 min | Last run settles within 10 min of the fault |
+| `advisory_lock_hold` | Hold the reaper leader lock for 70 s, end the holder's session, then fill the lock table for 15 s | The reaper skips cycles while the lock is held and runs again within 45 s of the holder dying; runs keep completing |
+
+The chaos stack runs each service in its own container so scenarios can kill
+them by exact name. Stop the dev stack first (same names and ports):
+
+```bash
+make loadtest-chaos-stack-up
+LOADTEST_UNSIGNED_DISPATCH=true make loadtest-chaos
+make loadtest-chaos-stack-down
+```
+
+`LOADTEST_UNSIGNED_DISPATCH=true` creates the load-test jobs without an
+endpoint signing secret. Dispatches served from the worker's job cache are
+sent without signature headers today, so a signing test endpoint rejects every
+run after the first with 401 and the endpoint health check then snoozes the
+rest until they expire.
+
 ## Monitoring Pipeline
 
 Strait exports telemetry through several channels:
@@ -111,6 +155,9 @@ so metrics, traces, and logs can be correlated and filtered by environment.
 | `LOADTEST_POSTGRES_CONTAINER` | `strait-postgres` | Docker container name the chaos scenarios expect for the Postgres service (used by `chaos.go` failover/kill scenarios) |
 | `LOADTEST_REDIS_CONTAINER` | `strait-redis` | Docker container name the chaos scenarios expect for the Redis service |
 | `LOADTEST_STRAIT_CONTAINER` | `strait-api` | Docker container name the chaos scenarios expect for the Strait API service |
+| `LOADTEST_DISK_PRESSURE_EVENTS` | `10000000` | Run events the `disk_pressure` chaos scenario inserts |
+| `LOADTEST_UNSIGNED_DISPATCH` | - | Set `true` to create jobs without an endpoint signing secret (see Chaos Scenarios) |
+| `LOADTEST_ENDPOINT_SIGNING_SECRET` | random per process | Fixed endpoint signing secret, so a later test process can reuse jobs an earlier one created |
 
 ## Results
 

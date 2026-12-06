@@ -4,6 +4,7 @@
 .PHONY: loadtest-server loadtest-quick loadtest-throughput
 .PHONY: loadtest-concurrency loadtest-endurance loadtest-chaos loadtest-errors
 .PHONY: loadtest-all loadtest-report loadtest-unit loadtest-flush
+.PHONY: loadtest-chaos-stack-up loadtest-chaos-stack-down
 .PHONY: proto
 
 DEV_COMPOSE = docker compose -f ../../docker-compose.base.yml -f docker-compose.yml
@@ -156,6 +157,62 @@ loadtest-endurance:
 loadtest-chaos:
 	$(LOADTEST_RUN) go test -tags=loadtest -run TestChaosAll -timeout 4h -v ./internal/loadtest/...
 
+# The chaos scenarios SIGKILL and restart containers by exact name, so they need
+# Postgres, Redis, and Strait each in its own container. Postgres, Redis, and
+# Sequin share a Docker network (Sequin's config names the host "postgres");
+# Strait runs with host networking so it reaches the harness's test endpoint on
+# 127.0.0.1. Strait restarts on failure like the self-host compose service: a
+# docker kill counts as a manual stop, so only the scenario's docker start
+# brings it back, but a crash on startup (Sequin not ready yet) is retried.
+# Stop the dev stack first: it uses the same container names and ports.
+CHAOS_STRAIT_BIN = .strait/loadtest/strait
+CHAOS_NETWORK = strait-chaos
+CHAOS_SEQUIN_TOKEN = loadtest-sequin-api-token
+
+loadtest-chaos-stack-up:
+	docker network create $(CHAOS_NETWORK)
+	docker run -d --name strait-postgres --network $(CHAOS_NETWORK) --network-alias postgres -p 15432:5432 \
+		-e POSTGRES_USER=strait -e POSTGRES_PASSWORD=strait -e POSTGRES_DB=strait \
+		-v $(CURDIR)/../../packages/configs/postgres-init.sql:/docker-entrypoint-initdb.d/01-sequin.sql:ro \
+		postgres:18-alpine -c wal_level=logical -c max_replication_slots=10 -c max_wal_senders=10 \
+		-c max_connections=100 -c shared_buffers=256MB
+	docker run -d --name strait-redis --network $(CHAOS_NETWORK) --network-alias redis -p 16379:6379 redis:8-alpine
+	CGO_ENABLED=0 go build -o $(CHAOS_STRAIT_BIN) ./cmd/strait
+	@until docker exec strait-postgres pg_isready -U strait -d strait -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done
+	DATABASE_URL="postgres://strait:strait@localhost:15432/strait?sslmode=disable" STRAIT_ENV=development \
+		$(CHAOS_STRAIT_BIN) migrate up
+	docker exec -i strait-postgres psql -U strait -d strait -v ON_ERROR_STOP=1 -q < ../../packages/configs/postgres-init.sql
+	docker run -d --name strait-sequin --network $(CHAOS_NETWORK) -p 7376:7376 \
+		-e PG_HOSTNAME=postgres -e PG_PORT=5432 -e PG_USERNAME=strait -e PG_PASSWORD=strait -e PG_DATABASE=strait \
+		-e REDIS_URL=redis://redis:6379 -e SEQUIN_API_TOKEN=$(CHAOS_SEQUIN_TOKEN) \
+		-e SECRET_KEY_BASE=tONJRnB3NMPNPSbvLsKzE/r6lklVO+04MfFNWPBzBtBt2G5H0rrn8bwdHcRXiSQ3 \
+		-e VAULT_KEY=Gw1VfMPCshBaUeXrOvIPFTVtW/d5xlv93F7BPfVo7Ys= \
+		-e CONFIG_FILE_PATH=/etc/sequin/config.yml \
+		-v $(CURDIR)/../../packages/configs/sequin.yml:/etc/sequin/config.yml:ro \
+		sequin/sequin:v0.14.6
+	@until curl -sf http://localhost:7376/health >/dev/null; do sleep 2; done
+	docker run -d --name strait-api --network host --restart on-failure \
+		-v $(CURDIR)/$(CHAOS_STRAIT_BIN):/usr/local/bin/strait:ro \
+		-e STRAIT_ENV=development -e MODE=all \
+		-e DATABASE_URL="postgres://strait:strait@localhost:15432/strait?sslmode=disable" \
+		-e REDIS_URL="redis://localhost:16379" \
+		-e SEQUIN_BASE_URL="http://localhost:7376" -e SEQUIN_CONSUMER_NAME=strait-cdc \
+		-e SEQUIN_API_TOKEN=$(CHAOS_SEQUIN_TOKEN) -e SEQUIN_DATABASE_NAME=strait-db \
+		-e INTERNAL_SECRET="loadtest-secret-that-is-long-enough" \
+		-e JWT_SIGNING_KEY="loadtest-jwt-signing-key-at-least-32-chars" \
+		-e ENCRYPTION_KEY=0123456789abcdef0123456789abcdef \
+		-e SECRET_ENCRYPTION_KEY=abcdef0123456789abcdef0123456789 \
+		-e ALLOW_PRIVATE_ENDPOINTS=true \
+		-e RATE_LIMIT_REQUESTS=100000 -e TRIGGER_RATE_LIMIT_REQUESTS=100000 \
+		-e PORT=$(LOADTEST_PORT) \
+		alpine:3.23 strait
+	@until curl -sf http://localhost:$(LOADTEST_PORT)/health >/dev/null; do sleep 1; done
+	@echo "Chaos stack ready: strait-api on :$(LOADTEST_PORT), strait-postgres on :15432, strait-redis on :16379"
+
+loadtest-chaos-stack-down:
+	-docker rm -f -v strait-api strait-sequin strait-redis strait-postgres
+	-docker network rm $(CHAOS_NETWORK)
+
 loadtest-errors:
 	$(LOADTEST_RUN) go test -tags=loadtest -run TestErrorScenarios -timeout 1h -v ./internal/loadtest/...
 
@@ -170,4 +227,4 @@ loadtest-report:
 	go run -tags=loadtest ./internal/loadtest/cmd/report -input internal/loadtest/loadtest-results/ -html loadtest-results/report.html -json loadtest-results/report.json
 
 loadtest-unit:
-	go test -tags=loadtest -run "TestReport|TestMetrics|TestLatency" -timeout 30s -v ./internal/loadtest/...
+	go test -tags=loadtest -run "TestReport|TestMetrics|TestLatency|TestChaosVerdict|TestSummarizeOutcomes|TestClockSkewVerdict|TestDUR|TestTrafficSpike|TestTriggerJobRun" -timeout 60s -v ./internal/loadtest/...

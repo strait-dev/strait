@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -89,6 +90,13 @@ type HarnessConfig struct {
 	// EndpointSigningSecret signs HTTP dispatches sent to the load-test
 	// receiver. When empty, NewHarness generates a per-run secret.
 	EndpointSigningSecret string
+
+	// UnsignedDispatch creates jobs without an endpoint signing secret and
+	// lets the test endpoint accept unsigned dispatches. Opt-in only: it
+	// exists so the chaos scenarios can run while dispatches served from the
+	// worker's job cache go out unsigned (the cached job drops its signing
+	// secret), which would otherwise fail every run after the first with 401.
+	UnsignedDispatch bool
 }
 
 // NewHarness creates a test harness with the given configuration.
@@ -160,7 +168,11 @@ func (h *Harness) Setup(ctx context.Context) error {
 	}
 
 	// Start test HTTP server
-	h.TestServer = NewTestServer(h.Config.TestServerPort, WithTestServerHMACSecret(h.Config.EndpointSigningSecret))
+	serverOpt := WithTestServerHMACSecret(h.Config.EndpointSigningSecret)
+	if h.Config.UnsignedDispatch {
+		serverOpt = WithUnsignedDispatch()
+	}
+	h.TestServer = NewTestServer(h.Config.TestServerPort, serverOpt)
 	if err := h.TestServer.Start(); err != nil {
 		return fmt.Errorf("starting test server: %w", err)
 	}
@@ -225,17 +237,34 @@ func (h *Harness) Teardown() error {
 
 // TriggerJob sends an HTTP trigger request to the Strait API.
 func (h *Harness) TriggerJob(ctx context.Context, projectID, jobID string, payload any) error {
+	_, err := h.TriggerJobRun(ctx, projectID, jobID, payload)
+	return err
+}
+
+// TriggerStatusError reports a trigger the API answered with an error status,
+// so callers can tell backpressure (429, 503) from other refusals.
+type TriggerStatusError struct {
+	StatusCode int
+}
+
+func (e *TriggerStatusError) Error() string {
+	return fmt.Sprintf("trigger returned status %d", e.StatusCode)
+}
+
+// TriggerJobRun sends an HTTP trigger request to the Strait API and returns
+// the ID of the run the API accepted.
+func (h *Harness) TriggerJobRun(ctx context.Context, projectID, jobID string, payload any) (string, error) {
 	body, err := json.Marshal(map[string]any{
 		"payload": payload,
 	})
 	if err != nil {
-		return fmt.Errorf("marshaling trigger request: %w", err)
+		return "", fmt.Errorf("marshaling trigger request: %w", err)
 	}
 
 	url := fmt.Sprintf("%s/v1/jobs/%s/trigger", h.Config.StraitURL, jobID)
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("creating trigger request: %w", err)
+		return "", fmt.Errorf("creating trigger request: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -244,16 +273,32 @@ func (h *Harness) TriggerJob(ctx context.Context, projectID, jobID string, paylo
 
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("triggering job: %w", err)
+		return "", fmt.Errorf("triggering job: %w", err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
 
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("trigger returned status %d", resp.StatusCode)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return "", &TriggerStatusError{StatusCode: resp.StatusCode}
 	}
 
-	return nil
+	var triggerResp struct {
+		RunID string `json:"run_id"`
+		ID    string `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&triggerResp); err != nil {
+		return "", fmt.Errorf("decoding trigger response: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+
+	runID := triggerResp.RunID
+	if runID == "" {
+		runID = triggerResp.ID
+	}
+	if runID == "" {
+		return "", errors.New("trigger response missing run ID")
+	}
+	return runID, nil
 }
 
 // ResolveJobID returns the setup-created job ID for a standard load-test slug.
@@ -424,6 +469,9 @@ func (h *Harness) SetupLoadTestJobs(ctx context.Context, projectID string) (map[
 	testServerURL := fmt.Sprintf("http://%s", h.TestServer.Addr())
 	jobs := map[string]string{}
 	signingSecret := h.Config.EndpointSigningSecret
+	if h.Config.UnsignedDispatch {
+		signingSecret = ""
+	}
 
 	httpConfigs := standardLoadTestJobConfigs(projectID, testServerURL, signingSecret)
 	if err := h.createJobs(ctx, projectID, httpConfigs, jobs); err != nil {
