@@ -41,6 +41,26 @@ func (s *Server) handleListWorkflowVersions(ctx context.Context, input *ListWork
 	return &ListWorkflowVersionsOutput{Body: versions}, nil
 }
 
+// requireOwnedWorkflow loads the workflow and answers 404 when it belongs to
+// another project, so a version or step read never confirms a foreign
+// workflow exists.
+func (s *Server) requireOwnedWorkflow(ctx context.Context, workflowID string) error {
+	wf, err := s.store.GetWorkflow(ctx, workflowID)
+	if err != nil {
+		if errors.Is(err, store.ErrWorkflowNotFound) {
+			return huma.Error404NotFound("workflow not found")
+		}
+		return huma.Error500InternalServerError("failed to get workflow")
+	}
+	if wf == nil {
+		return huma.Error404NotFound("workflow not found")
+	}
+	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
+		return huma.Error404NotFound("workflow not found")
+	}
+	return nil
+}
+
 type GetWorkflowVersionInput struct {
 	WorkflowID string `path:"workflowID"`
 	VersionID  string `path:"versionID"`
@@ -51,6 +71,9 @@ type GetWorkflowVersionOutput struct {
 }
 
 func (s *Server) handleGetWorkflowVersion(ctx context.Context, input *GetWorkflowVersionInput) (*GetWorkflowVersionOutput, error) {
+	if err := s.requireOwnedWorkflow(ctx, input.WorkflowID); err != nil {
+		return nil, err
+	}
 	version, err := s.store.GetWorkflowVersionByVersionID(ctx, input.WorkflowID, input.VersionID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowVersionNotFound) {
@@ -71,6 +94,9 @@ type ListWorkflowVersionStepsOutput struct {
 }
 
 func (s *Server) handleListWorkflowVersionSteps(ctx context.Context, input *ListWorkflowVersionStepsInput) (*ListWorkflowVersionStepsOutput, error) {
+	if err := s.requireOwnedWorkflow(ctx, input.WorkflowID); err != nil {
+		return nil, err
+	}
 	version, err := s.store.GetWorkflowVersionByVersionID(ctx, input.WorkflowID, input.VersionID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowVersionNotFound) {
