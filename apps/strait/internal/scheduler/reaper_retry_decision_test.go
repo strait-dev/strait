@@ -106,10 +106,10 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 			},
 			scheduleRetryFn: func(context.Context, string, time.Time, int) error { return nil },
 			updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
-				switch to {
-				case domain.StatusQueued:
+				if to == domain.StatusQueued {
 					requeued.Add(1)
-				case domain.StatusCrashed:
+				}
+				if to == domain.StatusCrashed {
 					crashed.Add(1)
 				}
 				return nil

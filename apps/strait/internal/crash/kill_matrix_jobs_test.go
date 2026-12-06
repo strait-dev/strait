@@ -789,10 +789,7 @@ func TestJobTriggerResponseLost(t *testing.T) {
 		assert.Len(t, runs, 1, "the lost response made one run")
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
-	// Today the pending key row outlives the killed request and blocks the key
-	// for its 24 h TTL, so every retry gets 409.
 	t.Run("DUR-079 a retry after the API died before saving the key result returns the run", func(t *testing.T) {
-		knownFailure(t, "strait-v2-plan#19")
 		assert.Equal(t, runID, learned, "no retry returned the run ID; statuses %v", statuses)
 		assert.Zero(t, statuses[409], "retries got 409: %v", statuses)
 	})
