@@ -42,8 +42,8 @@ func TestDB047ColumnTypesSurviveThePgxScan(t *testing.T) {
 		tags := []string{"plain", "with,comma", `with"quote`, "", "{braced}", "unicode-é"}
 		blob := []byte{0x00, 0xff, 0x10, 0x00}
 		_, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO db047_types (id, at, doc, big, tags, blob, note, maybe_big, maybe_at)
-			VALUES ($1, $2, $3, $4, $5, $6, NULL, NULL, NULL)`,
+			INSERT INTO db047_types (id, at, doc, big, tags, blob)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
 			id, at, `{"count": 1}`, int64(math.MaxInt64), tags, blob)
 		require.NoError(t, err)
 

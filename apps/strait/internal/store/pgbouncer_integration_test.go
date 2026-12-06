@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"sync"
@@ -99,7 +100,7 @@ admin_users = %s
 	port, err := pooler.MappedPort(ctx, "6432/tcp")
 	require.NoError(t, err)
 
-	return upstreamDB, fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", pgbouncerRole, pgbouncerPassword, host, port.Port(), dbName)
+	return upstreamDB, fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", pgbouncerRole, pgbouncerPassword, net.JoinHostPort(host, port.Port()), dbName)
 }
 
 // pgbouncerServerConfig is the server configuration pointed at the pooler.
@@ -155,7 +156,7 @@ func TestDB074StoreThroughTransactionModePooler(t *testing.T) {
 				}
 				got, err := q.GetJob(ctx, job.ID)
 				if err != nil || got == nil || got.ID != job.ID {
-					errs <- fmt.Errorf("get job: %v %v", got, err)
+					errs <- fmt.Errorf("get job: got %v: %w", got, err)
 					return
 				}
 				err = q.WithTxQueries(ctx, func(txQ *store.Queries) error {
@@ -173,7 +174,7 @@ func TestDB074StoreThroughTransactionModePooler(t *testing.T) {
 		wg.Wait()
 		close(errs)
 		for err := range errs {
-			assert.NoError(t, err)
+			require.NoError(t, err)
 		}
 
 		var jobs int

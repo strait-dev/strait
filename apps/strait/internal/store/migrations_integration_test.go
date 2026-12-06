@@ -185,7 +185,7 @@ func TestDBFullDeploy(t *testing.T) {
 			versions = append(versions, int(f.Version))
 		}
 		assert.True(t, sort.IntsAreSorted(versions))
-		assert.Equal(t, len(versions), len(fileSet(versions)), "no two migration files share a version")
+		assert.Len(t, fileSet(versions), len(versions), "no two migration files share a version")
 
 		q := store.New(pool)
 		require.NoError(t, q.CheckMigrationState(ctx, nil))

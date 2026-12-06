@@ -19,8 +19,7 @@ import (
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	// Registers the "pgx" database/sql driver the migration connection uses.
-	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver the migration connection uses
 )
 
 // MigrationsTable is the table the runner records the applied version in.
@@ -207,7 +206,7 @@ func failedMigrationError(m *migrate.Migrate, src fs.FS, files []MigrationFile, 
 
 	if idx < len(files) && files[idx].Version == version && migrationRunsAsOneTransaction(src, files[idx].Path) {
 		if forceErr := m.Force(previous); forceErr != nil {
-			return fmt.Errorf("migration %s failed and could not be reset: %w (reset error: %v)", failed, cause, forceErr)
+			return fmt.Errorf("migration %s failed and could not be reset: %w; reset error: %w", failed, cause, forceErr)
 		}
 		slog.Warn("migration failed and was rolled back as a whole", "migration", failed, "version", previous)
 		return fmt.Errorf("migration %s failed and was rolled back: %w", failed, cause)

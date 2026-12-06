@@ -147,6 +147,7 @@ func TestDB038GoroutineOutlivingTheTransaction(t *testing.T) {
 
 		job := baseJob(newID(), "project-db038")
 		var leaked context.Context
+		//nolint:fatcontext // the test keeps the transaction context on purpose to use it after the transaction ends
 		require.NoError(t, q.WithTx(ctx, func(txCtx context.Context, _ store.DBTX) error {
 			leaked = txCtx
 			return q.CreateJob(txCtx, job)
