@@ -22,7 +22,7 @@ func TestSignWebhookRequest_GoldenHeaders(t *testing.T) {
 	timestamp := "2026-05-11T12:00:00Z"
 
 	req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
-	SignWebhookRequest(req, secret, body, deliveryID, timestamp)
+	require.NoError(t, SignWebhookRequest(req, secret, body, deliveryID, timestamp))
 
 	// X-Strait-Signature is v1=<hex> over timestamp + "." + body, matching every
 	// other Strait signing path (delivery id is a header, not part of the HMAC).
@@ -44,28 +44,32 @@ func TestSignWebhookRequest_GoldenHeaders(t *testing.T) {
 	assert.NotEqual(t, wantSig, wantBodySig, "timestamped and body-only signatures must differ")
 }
 
-func TestSignWebhookRequest_NoSecretIsNoop(t *testing.T) {
+func TestSignWebhookRequest_NoSecretIsTypedError(t *testing.T) {
 	t.Parallel()
 
-	req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
-	SignWebhookRequest(req, nil, []byte("body"), "id", "ts")
-	SignWebhookRequest(req, []byte{}, []byte("body"), "id", "ts")
-	for _, h := range []string{"X-Strait-Timestamp", "X-Strait-Delivery-ID", "X-Strait-Signature", "X-Strait-Signature-256"} {
-		assert.Empty(t, req.Header.Get(h), "header %s", h)
-	}
-}
+	t.Run("CRY-005 an empty secret returns ErrMissingSecret and sets no header", func(t *testing.T) {
+		t.Parallel()
+		for name, secret := range map[string][]byte{"nil": nil, "empty": {}} {
+			req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
+			err := SignWebhookRequest(req, secret, []byte("body"), "id", "ts")
+			require.ErrorIs(t, err, ErrMissingSecret, name)
+			for _, h := range []string{"X-Strait-Timestamp", "X-Strait-Delivery-ID", "X-Strait-Signature", "X-Strait-Signature-256"} {
+				assert.Empty(t, req.Header.Get(h), "%s: header %s", name, h)
+			}
+		}
+	})
 
-func TestSignWebhookRequest_NilRequestIsNoop(t *testing.T) {
-	t.Parallel()
-
-	SignWebhookRequest(nil, []byte("s"), []byte("b"), "id", "ts")
+	t.Run("CRY-006 a nil request returns ErrNilRequest and does not panic", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, SignWebhookRequest(nil, []byte("s"), []byte("b"), "id", "ts"), ErrNilRequest)
+	})
 }
 
 func TestSignWebhookRequest_SignatureHeaderFormat(t *testing.T) {
 	t.Parallel()
 
 	req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
-	SignWebhookRequest(req, []byte("s"), []byte("b"), "deliv", "2026-01-01T00:00:00Z")
+	require.NoError(t, SignWebhookRequest(req, []byte("s"), []byte("b"), "deliv", "2026-01-01T00:00:00Z"))
 
 	// Regression guard for signing consistency: X-Strait-Signature is the same
 	// v1=<hex> single-token format used by every other Strait signing path, not a
@@ -95,7 +99,7 @@ func TestSignWebhookRequest_ReplacesExistingHeaderValues(t *testing.T) {
 	req.Header[headerStraitSignature] = []string{"old", "duplicate"}
 	req.Header[headerStraitSignature256] = []string{"old", "duplicate"}
 
-	SignWebhookRequest(req, []byte("s"), []byte("b"), "deliv", "2026-01-01T00:00:00Z")
+	require.NoError(t, SignWebhookRequest(req, []byte("s"), []byte("b"), "deliv", "2026-01-01T00:00:00Z"))
 
 	assert.Equal(t, []string{"2026-01-01T00:00:00Z"}, req.Header.Values(headerStraitTimestamp))
 	assert.Equal(t, []string{"deliv"}, req.Header.Values(headerStraitDeliveryID))
@@ -112,7 +116,9 @@ func BenchmarkSignWebhookRequest(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		SignWebhookRequest(req, secret, body, deliveryID, timestamp)
+		if err := SignWebhookRequest(req, secret, body, deliveryID, timestamp); err != nil {
+			b.Fatal(err)
+		}
 		if req.Header.Get("X-Strait-Signature-256") == "" {
 			b.Fatal("missing signature header")
 		}
