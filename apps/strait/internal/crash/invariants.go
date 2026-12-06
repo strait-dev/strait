@@ -219,6 +219,7 @@ func (s *Stack) Runs(ctx context.Context) ([]RunState, error) {
 }
 
 func (s *Stack) check(runs []RunState, accepted map[string]string, opts checkOptions) Report {
+	runs = s.dropExcluded(runs)
 	rep := Report{
 		Accepted:          len(accepted),
 		Created:           len(runs),

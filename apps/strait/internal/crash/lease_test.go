@@ -37,3 +37,24 @@ func takeoverBar(t *testing.T, measured time.Duration, what string) {
 	}
 	assert.Less(t, measured, failoverBound, what)
 }
+
+// recoveryBound is how long every run may take to finish after the last kill.
+// On the short lease it covers the stale threshold, the reaper interval, and
+// the stale retry backoff of a run that lost several attempts in a row; on the
+// shipped lease the stale threshold and reaper interval alone take up to
+// 90 s per lost attempt, so the bound grows.
+var recoveryBound = func() time.Duration {
+	if productionLease() {
+		return 12 * time.Minute
+	}
+	return 3 * time.Minute
+}()
+
+// testTimeout is a test's context timeout d, extended on the shipped lease,
+// where every takeover waits for the stale threshold and the reaper interval.
+func testTimeout(d time.Duration) time.Duration {
+	if productionLease() {
+		return d + 15*time.Minute
+	}
+	return d
+}
