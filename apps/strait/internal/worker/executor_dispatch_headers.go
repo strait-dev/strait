@@ -25,16 +25,36 @@ func addHMACHeaders(headers map[string]string, secret string, body []byte) {
 	headers["X-Strait-Signature"] = SignHTTPDispatch(secret, ts, body)
 }
 
+// dispatchSetupError reports that the call could not be built, so no request
+// was sent and the endpoint did nothing wrong. It must never count against the
+// endpoint's circuit or health score. A permanent error (a sealed secret that
+// will not open, a missing token key) fails the run as a system error; a
+// transient one (a store that did not answer) snoozes the run.
+type dispatchSetupError struct {
+	cause     error
+	permanent bool
+}
+
+func (e *dispatchSetupError) Error() string { return "dispatch setup: " + e.cause.Error() }
+func (e *dispatchSetupError) Unwrap() error { return e.cause }
+
+func newDispatchSetupError(permanent bool, format string, args ...any) error {
+	return &dispatchSetupError{cause: fmt.Errorf(format, args...), permanent: permanent}
+}
+
 func (e *Executor) endpointSigningSecret(job *domain.Job) (string, error) {
 	secret, err := straitcrypto.DecryptField(e.secretDecryptor, job.EndpointSigningSecret)
 	if err != nil {
-		return "", fmt.Errorf("decrypt endpoint signing secret: %w", err)
+		return "", newDispatchSetupError(true, "decrypt endpoint signing secret: %w", err)
 	}
 	return secret, nil
 }
 
+// dispatchSecretsCacheKey scopes the secret cache entry by project as well as
+// job and environment, so a call for one project can never be served another
+// project's secrets even if two jobs ever share an id.
 func dispatchSecretsCacheKey(job *domain.Job) string {
-	return "secrets:" + job.ID + ":" + job.EnvironmentID
+	return "secrets:" + job.ProjectID + ":" + job.ID + ":" + job.EnvironmentID
 }
 
 func (e *Executor) dispatchSecrets(ctx context.Context, job *domain.Job) ([]domain.JobSecret, error) {
@@ -47,7 +67,7 @@ func (e *Executor) dispatchSecrets(ctx context.Context, job *domain.Job) ([]doma
 		return e.store.ListJobSecretsByJob(loadCtx, job.ID, job.EnvironmentID)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("load job %s secrets: %w", job.ID, err)
+		return nil, newDispatchSetupError(false, "load job %s secrets: %w", job.ID, err)
 	}
 	dispatchCacheSet(ctx, secretsCacheKey, secrets)
 	return secrets, nil
@@ -116,7 +136,10 @@ func (e *Executor) buildDispatchHeaders(job *domain.Job, run *domain.JobRun, sec
 		headers["X-Secret-"+secret.SecretKey] = value
 	}
 
-	// Generate a JWT run token so the endpoint's SDK can call back to Strait.
+	// Generate a JWT run token so the endpoint's SDK can call back to Strait. The
+	// server refuses to start without a signing key of at least 32 characters
+	// (config validation), so a key is always set in production. A token that
+	// cannot be signed fails the call: it is never sent without one.
 	if e.jwtSigningKey != "" {
 		expiresAt := time.Now().Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
 		if run.ExpiresAt != nil {
@@ -135,9 +158,11 @@ func (e *Executor) buildDispatchHeaders(job *domain.Job, run *domain.JobRun, sec
 			},
 		}
 		tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-		if signed, signErr := tok.SignedString([]byte(e.jwtSigningKey)); signErr == nil {
-			headers["X-Run-Token"] = signed
+		signed, signErr := tok.SignedString([]byte(e.jwtSigningKey))
+		if signErr != nil {
+			return nil, newDispatchSetupError(true, "sign run token: %w", signErr)
 		}
+		headers["X-Run-Token"] = signed
 	}
 
 	// Add HMAC body+timestamp signing so the endpoint can verify request authenticity.

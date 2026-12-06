@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"unicode/utf8"
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
@@ -40,7 +41,7 @@ func (e *Executor) dispatchToEndpoint(ctx context.Context, endpointURL string, r
 		if e.metrics != nil {
 			e.metrics.DispatchErrors.Add(ctx, 1)
 		}
-		recordDispatchAttempt(ctx, dispatchModeHTTP, dispatchOutcomeError)
+		recordDispatchAttemptWithClass(ctx, dispatchModeHTTP, dispatchOutcomeError, classifyError(err))
 		return nil, &redactedHTTPDispatchError{
 			message: "http dispatch: " + httputil.SanitizeHTTPClientError(err),
 			err:     err,
@@ -49,6 +50,11 @@ func (e *Executor) dispatchToEndpoint(ctx context.Context, endpointURL string, r
 	defer resp.Body.Close()
 	return readDispatchResponse(ctx, resp)
 }
+
+// maxEndpointErrorBodyBytes caps the response body an EndpointError keeps. The
+// reader still drains up to the response limit, but a multi-megabyte error page
+// is never held on the error.
+const maxEndpointErrorBodyBytes = 4096
 
 func readDispatchResponse(ctx context.Context, resp *http.Response) (json.RawMessage, error) {
 	recordDispatchResponseStatus(ctx, dispatchModeHTTP, resp.StatusCode)
@@ -59,8 +65,9 @@ func readDispatchResponse(ctx context.Context, resp *http.Response) (json.RawMes
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		recordDispatchAttempt(ctx, dispatchModeHTTP, dispatchOutcomeError)
-		return nil, &domain.EndpointError{StatusCode: resp.StatusCode, Body: string(respBody)}
+		endpointErr := &domain.EndpointError{StatusCode: resp.StatusCode, Body: string(truncateBytes(respBody, maxEndpointErrorBodyBytes))}
+		recordDispatchAttemptWithClass(ctx, dispatchModeHTTP, dispatchOutcomeError, classifyError(endpointErr))
+		return nil, endpointErr
 	}
 	recordDispatchAttempt(ctx, dispatchModeHTTP, dispatchOutcomeSuccess)
 
@@ -81,16 +88,25 @@ func newDispatchRequest(ctx context.Context, endpointURL string, run *domain.Job
 		return nil, fmt.Errorf("build request: invalid endpoint URL")
 	}
 
+	// Extra headers (secrets, token, signature) go first so the headers Strait
+	// owns are written last and always win: no secret name or metadata value can
+	// replace the run identity or the content type.
+	for key, value := range extraHeaders {
+		req.Header.Set(key, value)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Run-ID", run.ID)
 	req.Header.Set("X-Job-ID", run.JobID)
 	req.Header.Set("X-Attempt", strconv.Itoa(run.Attempt))
 	addRunTraceHeaders(req.Header, run.Metadata)
-
-	for key, value := range extraHeaders {
-		req.Header.Set(key, value)
-	}
 	return req, nil
+}
+
+func truncateBytes(b []byte, limit int) []byte {
+	if len(b) <= limit {
+		return b
+	}
+	return b[:limit]
 }
 
 func addRunTraceHeaders(headers http.Header, metadata map[string]string) {
@@ -108,8 +124,12 @@ func addRunTraceHeaders(headers http.Header, metadata map[string]string) {
 	}
 }
 
+// normalizeDispatchResult turns a response body into the stored result. A body
+// that is valid UTF-8 and valid JSON is kept as is. Anything else becomes a JSON
+// string; bytes that are not valid UTF-8 are replaced by U+FFFD, so a result is
+// always valid UTF-8 and never half-parsed JSON.
 func normalizeDispatchResult(body []byte) json.RawMessage {
-	if json.Valid(body) {
+	if utf8.Valid(body) && json.Valid(body) {
 		return json.RawMessage(body)
 	}
 	encoded, err := json.Marshal(string(body))
