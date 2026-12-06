@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -339,5 +340,90 @@ func TestResourceLimitsIntegration(t *testing.T) {
 		var rows int
 		require.NoError(t, testDB.Pool.QueryRow(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE project_id=$1`, table), project).Scan(&rows))
 		assert.Zero(t, rows)
+	})
+}
+
+func TestUSE015_SaturationIntegration(t *testing.T) {
+	ctx := t.Context()
+	day := time.Date(2026, time.March, 10, 12, 0, 0, 0, time.UTC)
+
+	t.Run("USE-015 a day total at the maximum stays at the maximum", func(t *testing.T) {
+		project := newProject()
+		svc := newService(t, "", func() time.Time { return day })
+		require.NoError(t, svc.Record(ctx, testDB.Pool, project, usage.MeterComputeCost, math.MaxInt64))
+		require.NoError(t, svc.Record(ctx, testDB.Pool, project, usage.MeterComputeCost, 7))
+		require.NoError(t, svc.Record(ctx, testDB.Pool, project, usage.MeterComputeCost, math.MaxInt64))
+		assert.EqualValues(t, math.MaxInt64, usedTotalSaturated(t, project, usage.MeterComputeCost))
+	})
+
+	t.Run("USE-015 a sum across days is capped instead of failing the read", func(t *testing.T) {
+		project := newProject()
+		for _, d := range []time.Time{day, day.AddDate(0, 0, 1)} {
+			svc := newService(t, "", func() time.Time { return d })
+			require.NoError(t, svc.Record(ctx, testDB.Pool, project, usage.MeterComputeCost, math.MaxInt64-1))
+		}
+		store := usage.NewCostPGStore(testDB.Pool)
+		spend, err := store.GetProjectPeriodSpend(ctx, project, day)
+		require.NoError(t, err)
+		assert.EqualValues(t, math.MaxInt64, spend)
+
+		used, err := usage.PGStore{}.Used(ctx, testDB.Pool, project, usage.MeterComputeCost, day.AddDate(0, 0, -1), day.AddDate(0, 0, 3))
+		require.NoError(t, err)
+		assert.EqualValues(t, math.MaxInt64, used)
+	})
+}
+
+// usedTotalSaturated reads one project's meter through the store, which caps the
+// sum, where usedTotal's raw SUM would overflow a bigint scan.
+func usedTotalSaturated(t *testing.T, project string, meter usage.Meter) int64 {
+	t.Helper()
+	used, err := usage.PGStore{}.Used(t.Context(), testDB.Pool, project, meter, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	return used
+}
+
+func TestUSE063_MonthBoundaryIntegration(t *testing.T) {
+	ctx := t.Context()
+	store := usage.NewCostPGStore(testDB.Pool)
+	record := func(project string, at time.Time, amount int64) {
+		t.Helper()
+		svc := newService(t, "", func() time.Time { return at })
+		require.NoError(t, svc.Record(ctx, testDB.Pool, project, usage.MeterComputeCost, amount))
+	}
+
+	t.Run("USE-063 the last day of a month is not part of the next month's spend", func(t *testing.T) {
+		project := newProject()
+		record(project, time.Date(2027, time.January, 31, 23, 59, 59, 0, time.UTC), 700)
+		record(project, time.Date(2027, time.February, 1, 0, 0, 0, 0, time.UTC), 50)
+
+		jan, err := store.GetProjectPeriodSpend(ctx, project, time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC))
+		require.NoError(t, err)
+		assert.EqualValues(t, 750, jan, "January's window starts on the first and runs to now")
+
+		feb, err := store.GetProjectPeriodSpend(ctx, project, time.Date(2027, time.February, 1, 0, 0, 0, 0, time.UTC))
+		require.NoError(t, err)
+		assert.EqualValues(t, 50, feb, "February sees only its own first day")
+	})
+
+	t.Run("USE-063 a leap day lands in February and a window that starts after it excludes it", func(t *testing.T) {
+		project := newProject()
+		record(project, time.Date(2028, time.February, 29, 23, 0, 0, 0, time.UTC), 40)
+		record(project, time.Date(2028, time.March, 1, 0, 0, 0, 0, time.UTC), 5)
+
+		feb, err := store.GetProjectPeriodSpend(ctx, project, time.Date(2028, time.February, 1, 0, 0, 0, 0, time.UTC))
+		require.NoError(t, err)
+		assert.EqualValues(t, 45, feb)
+		mar, err := store.GetProjectPeriodSpend(ctx, project, time.Date(2028, time.March, 1, 0, 0, 0, 0, time.UTC))
+		require.NoError(t, err)
+		assert.EqualValues(t, 5, mar)
+	})
+
+	t.Run("USE-063 a window start in another zone is read as its UTC day", func(t *testing.T) {
+		project := newProject()
+		record(project, time.Date(2027, time.July, 1, 0, 30, 0, 0, time.UTC), 9)
+		from := time.Date(2027, time.June, 30, 20, 0, 0, 0, time.FixedZone("west", -5*3600)) // 2027-07-01T01:00Z
+		got, err := store.GetProjectPeriodSpend(ctx, project, from)
+		require.NoError(t, err)
+		assert.EqualValues(t, 9, got)
 	})
 }

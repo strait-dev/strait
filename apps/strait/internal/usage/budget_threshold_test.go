@@ -15,10 +15,11 @@ type thresholdSink struct {
 	events []ThresholdEvent
 }
 
-func (s *thresholdSink) record(_ context.Context, e ThresholdEvent) {
+func (s *thresholdSink) record(_ context.Context, e ThresholdEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.events = append(s.events, e)
+	return nil
 }
 
 func (s *thresholdSink) percents() []int {

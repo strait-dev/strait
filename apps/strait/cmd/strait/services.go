@@ -1518,7 +1518,7 @@ func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, _ *domai
 	if job == nil {
 		return nil, nil
 	}
-	return nil, b.checker.CheckProjectBudgetLimit(ctx, job.ProjectID)
+	return nil, b.checker.CheckRunBudget(ctx, job.ProjectID, job.ID)
 }
 
 // applyUsageToExecutorConfig wires run cost recording and project budget
@@ -1533,14 +1533,19 @@ func applyUsageToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRunti
 		rdb = deps.redisClient
 	}
 	execCfg.RunCostRecorder = usage.NewRunCostRecorder(costStore, rdb, slog.Default())
-	thresholds := usage.NewThresholdNotifier(rdb, func(_ context.Context, ev usage.ThresholdEvent) {
+	var sink usage.ThresholdSink = func(_ context.Context, ev usage.ThresholdEvent) error {
 		slog.Info("usage threshold reached",
 			"project_id", ev.ProjectID,
 			"metric", ev.Metric,
 			"percent", ev.Percent,
 		)
-	}, slog.Default())
-	execCfg.RunAdmission = budgetAdmission{
-		checker: usage.NewBudgetChecker(costStore, slog.Default()).WithThresholds(thresholds),
+		return nil
 	}
+	checker := usage.NewBudgetChecker(costStore, slog.Default())
+	if deps.queries != nil {
+		sink = usage.NewThresholdDeliverySink(deps.queries, slog.Default())
+		checker = checker.WithEstimator(deps.queries)
+	}
+	thresholds := usage.NewThresholdNotifier(rdb, sink, slog.Default())
+	execCfg.RunAdmission = budgetAdmission{checker: checker.WithThresholds(thresholds)}
 }

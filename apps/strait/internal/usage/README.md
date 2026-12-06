@@ -61,8 +61,16 @@ Existing connections are never evicted.
   budget for the current UTC month is reached and its action is `block` or `reject`. A project
   with no budget (stored as `-1`), a `notify` action, or an empty project ID is allowed. A
   blocking budget fails closed: a store failure returns `*DegradedError`.
+- `BudgetChecker.CheckRunBudget(ctx, projectID, jobID) error`: the spend check plus, for a
+  blocking budget, an estimate gate. When the job has run history (`WithEstimator`) and spend
+  plus the job's average cost is over the budget, the run is refused with
+  `ReasonRunEstimateExceedsBudget`. A job with no history, a `notify` budget, or an estimate
+  that cannot be read adds no gate.
 - `ThresholdNotifier`: emits one event per project, period, and percentage crossed (once each,
-  deduplicated in Redis) to a sink. The server's sink only logs today.
+  deduplicated in Redis) to a `ThresholdSink`. The server's sink (`NewThresholdDeliverySink`)
+  queues one pending `budget.threshold_reached` notification delivery per enabled channel, and
+  the notification worker sends it with its own retry. When the sink fails the Redis claim is
+  released, so the next check delivers the crossing again.
 - `CostService` (`cost_service.go`): `GetCostHistory`, `GetProjectCosts`, `ExportCostCSV`,
   `GetProjectBudget`, and `SetProjectBudget`. `ExportCSV` neutralises spreadsheet formulas.
 - `RunCostRecorder` (`cost_recorder.go`): `RecordHTTPRunCost`, `RecordWorkerRunCost`, and
@@ -190,6 +198,13 @@ from the meters.
   `Reconcile` and the next day boundary; with the request transaction it rolls back cleanly.
 - The finish-time cost write is separate from run creation: a run counts on the `runs` meter
   even if it never finishes, and its cost lands on `compute_cost` only when it completes.
+- Amounts are whole `int64` and never negative. Sums saturate at the largest `int64` in the
+  store, in the Postgres upsert, and in the reads, so a runaway value cannot wrap into a
+  negative total or fail a read.
+- A cost record needs a run ID: `RunCostRecorder` refuses an empty one with `ErrRunIDRequired`,
+  because the idempotency key is built from it.
+- The budget period is the UTC calendar month, summed from `usage_daily` days. A month's last
+  day is not part of the next month's spend. A project's own timezone is not used.
 - `MemoryStore` ignores transactions and locks. Rollback and concurrency are proved against
   Postgres.
 - The limit config is read once at start. Counts live in Postgres, so a config reload never
