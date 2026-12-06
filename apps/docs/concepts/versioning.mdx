@@ -74,7 +74,7 @@ Version policy is enforced at dequeue time. `pin` is the default and the safest 
 
 ## Workflow Versioning
 
-Workflows use the same versioning model. Every `PATCH /v1/workflows/{workflowID}` increments the version and snapshots the previous step graph. In-flight runs are never affected by later edits.
+Workflows use the same versioning model. Every `PATCH /v1/workflows/{workflowID}` that changes the workflow or its steps increments the version and snapshots the previous step graph. A `PATCH` that sets the same values and the same steps changes nothing: it returns the current version and creates no new one. In-flight runs are never affected by later edits.
 
 When you update a workflow with active runs, the response tells you:
 
