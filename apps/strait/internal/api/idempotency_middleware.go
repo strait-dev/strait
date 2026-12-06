@@ -119,6 +119,23 @@ func (s *Server) runIdempotencyCleanup(parentCtx context.Context, projectID, com
 	}
 }
 
+// runIdempotencyCleanupInRequestTx deletes the pending row on the request's own
+// transaction. When the request holds a transaction, the pending row was
+// inserted on it and stays invisible to every other connection until it
+// commits, so a delete on a detached connection removes nothing and the
+// transaction then commits the pending row. Running the delete on the same
+// transaction makes the release and the commit one atomic step.
+func (s *Server) runIdempotencyCleanupInRequestTx(parentCtx context.Context, projectID, compositeKey, keyHash string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), s.idempotencyCleanupTimeout())
+	defer cancel()
+	if _, err := s.store.DeleteIdempotencyKey(ctx, projectID, compositeKey); err != nil {
+		slog.Warn("idempotency release failed inside the request transaction",
+			"idempotency_key_hash", keyHash,
+			"project_id", projectID,
+			"error", err)
+	}
+}
+
 // idempotencyMiddleware intercepts POST requests that carry an Idempotency-Key
 // (or X-Idempotency-Key) header. It implements the insert-pending-first pattern:
 //
@@ -131,6 +148,14 @@ func (s *Server) runIdempotencyCleanup(parentCtx context.Context, projectID, com
 // the same project who pick the same Idempotency-Key string never share a
 // cache entry. Only 2xx responses are cached; error responses delete the
 // pending row so the key can be retried.
+//
+// When the request runs inside the per-request transaction (rlsTxMiddleware),
+// the pending row, the key result, and a release of the key are all written
+// on that transaction. The key result then commits with the work it
+// describes, so a process killed right after the commit leaves a completed
+// key that replays the response, and a rejected request (4xx) leaves no
+// pending row behind. Without a request transaction the pending row is
+// committed on its own and the result is saved after the handler returns.
 func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get("Idempotency-Key")
@@ -220,6 +245,7 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 
 		case store.IdempotencyAcquired:
 			cw := &captureWriter{ResponseWriter: w, headers: http.Header{}}
+			_, inRequestTx := store.TxFromContext(r.Context())
 
 			// Use recover() to clean up unconditionally on panic, no
 			// matter where in the post-acquire flow the panic happens
@@ -234,6 +260,18 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 			cleanup := func() {
 				cleanupOnce.Do(func() {
 					s.runIdempotencyCleanup(r.Context(), projectID, compositeKey, keyHash)
+				})
+			}
+			// release drops the pending row on the connection that owns it:
+			// the request transaction when there is one, a detached
+			// connection otherwise.
+			release := func() {
+				if !inRequestTx {
+					cleanup()
+					return
+				}
+				cleanupOnce.Do(func() {
+					s.runIdempotencyCleanupInRequestTx(r.Context(), projectID, compositeKey, keyHash)
 				})
 			}
 			defer func() {
@@ -253,44 +291,55 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 					"idempotency_key_hash", keyHash,
 					"project_id", projectID,
 					"cap_bytes", maxIdempotencyResponseBytes)
-				cleanup()
+				release()
 				return
 			}
 
 			// Only cache 2xx responses. Error responses delete the pending
 			// row so the client can retry with the same key.
-			if cw.statusCode >= 200 && cw.statusCode < 300 {
-				complete := func() {
-					crashpoint.Hit(crashpoint.APIBeforeIdempotencyComplete)
-					// Detach from r.Context() because chi's timeout middleware
-					// and client disconnects cancel it the moment the handler
-					// returns; a canceled context here would race the cache
-					// write and force the next retry to re-execute the
-					// already-successful operation.
-					completeCtx, completeCancel := context.WithTimeout(
-						store.ContextWithoutTx(context.WithoutCancel(r.Context())),
-						s.idempotencyCleanupTimeout(),
-					)
-					defer completeCancel()
-					if completeErr := s.store.CompleteIdempotencyKey(completeCtx, projectID, compositeKey, cw.statusCode, cw.headers, cw.body.Bytes()); completeErr != nil {
-						slog.Error("idempotency key complete failed",
-							"idempotency_key_hash", keyHash,
-							"project_id", projectID,
-							"error", completeErr)
-						// Drop the pending row so retries are not blocked by
-						// 409 until TTL expires; replay cache is sacrificed.
-						cleanup()
-					}
-				}
-				if registerTxCompletionHooks(r.Context(), func(context.Context) {
-					complete()
-				}, func(context.Context) {
-					cleanup()
-				}) {
+			if cw.statusCode < 200 || cw.statusCode >= 300 {
+				release()
+				return
+			}
+
+			if inRequestTx {
+				// Save the result on the request transaction so it commits with
+				// the work it describes. The crash point sits after the commit,
+				// where a kill used to leave a pending key behind a committed run.
+				if completeErr := s.store.CompleteIdempotencyKey(
+					context.WithoutCancel(r.Context()), projectID, compositeKey, cw.statusCode, cw.headers, cw.body.Bytes(),
+				); completeErr != nil {
+					slog.Error("idempotency key complete failed",
+						"idempotency_key_hash", keyHash,
+						"project_id", projectID,
+						"error", completeErr)
+					release()
 					return
 				}
-				complete()
-			} else {
+				registerTxCompletionHooks(r.Context(), func(context.Context) {
+					crashpoint.Hit(crashpoint.APIBeforeIdempotencyComplete)
+				}, nil)
+				return
+			}
+
+			crashpoint.Hit(crashpoint.APIBeforeIdempotencyComplete)
+			// Detach from r.Context() because chi's timeout middleware
+			// and client disconnects cancel it the moment the handler
+			// returns; a canceled context here would race the cache
+			// write and force the next retry to re-execute the
+			// already-successful operation.
+			completeCtx, completeCancel := context.WithTimeout(
+				store.ContextWithoutTx(context.WithoutCancel(r.Context())),
+				s.idempotencyCleanupTimeout(),
+			)
+			defer completeCancel()
+			if completeErr := s.store.CompleteIdempotencyKey(completeCtx, projectID, compositeKey, cw.statusCode, cw.headers, cw.body.Bytes()); completeErr != nil {
+				slog.Error("idempotency key complete failed",
+					"idempotency_key_hash", keyHash,
+					"project_id", projectID,
+					"error", completeErr)
+				// Drop the pending row so retries are not blocked by
+				// 409 until TTL expires; replay cache is sacrificed.
 				cleanup()
 			}
 			return

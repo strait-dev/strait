@@ -248,17 +248,21 @@ func TestCleanupBoundsCleanupDuration(t *testing.T) {
 	}
 }
 
-func TestSuccessCompletionRunsAfterRLSTxCommit(t *testing.T) {
+// TestSuccessCompletionRunsInsideRLSTx pins that a 2xx result is saved on the
+// request transaction before it commits, so the key result and the work it
+// describes commit together (DUR-079).
+func TestSuccessCompletionRunsInsideRLSTx(t *testing.T) {
 	t.Parallel()
 
 	tx := &rlsFakeTx{}
-	var completeAfterCommit bool
+	var completeBeforeCommit, completeOnRequestTx bool
 	ms := &APIStoreMock{
 		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ int, _ http.Header, _ []byte) error {
-			completeAfterCommit = tx.commitCalls == 1
+		CompleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string, _ int, _ http.Header, _ []byte) error {
+			completeBeforeCommit = tx.commitCalls == 0
+			_, completeOnRequestTx = store.TxFromContext(ctx)
 			return nil
 		},
 		DeleteIdempotencyKeyFunc: func(context.Context, string, string) (int64, error) {
@@ -285,27 +289,29 @@ func TestSuccessCompletionRunsAfterRLSTxCommit(t *testing.T) {
 		w.Code)
 	require.Equal(t, 1, tx.
 		commitCalls)
-	require.True(
-		t, completeAfterCommit,
-	)
+	require.True(t, completeBeforeCommit, "the key result must be saved before the request transaction commits")
+	require.True(t, completeOnRequestTx, "the key result must be saved on the request transaction")
 }
 
-func TestSuccessPendingKeyCleanedWhenRLSTxCommitFails(t *testing.T) {
+// TestSuccessKeyIsNotReleasedOutsideTheTxWhenRLSTxCommitFails pins that a
+// failed commit needs no separate release: the pending row and the key result
+// were written on the request transaction and roll back with it.
+func TestSuccessKeyIsNotReleasedOutsideTheTxWhenRLSTxCommitFails(t *testing.T) {
 	t.Parallel()
 
 	tx := &rlsFakeTx{commitErr: errors.New("commit failed")}
-	var completeCalled bool
 	var deleteCalled bool
 	ms := &APIStoreMock{
 		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
 		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
-			completeCalled = true
 			return nil
 		},
-		DeleteIdempotencyKeyFunc: func(context.Context, string, string) (int64, error) {
-			deleteCalled = true
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string) (int64, error) {
+			if _, onTx := store.TxFromContext(ctx); !onTx {
+				deleteCalled = true
+			}
 			return 1, nil
 		},
 	}
@@ -321,10 +327,8 @@ func TestSuccessPendingKeyCleanedWhenRLSTxCommitFails(t *testing.T) {
 	w := httptest.NewRecorder()
 
 	handler.ServeHTTP(w, r)
-	require.False(t, completeCalled)
-	require.True(
-		t, deleteCalled,
-	)
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.False(t, deleteCalled, "a detached delete cannot see the uncommitted row and must not be relied on")
 }
 
 type testCancelKey struct{}
