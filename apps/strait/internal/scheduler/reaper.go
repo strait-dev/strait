@@ -494,7 +494,6 @@ func (r *Reaper) completeSleepTrigger(ctx context.Context, trigger *domain.Event
 	if r.metrics != nil {
 		attrs := metric.WithAttributes(
 			attribute.String("source_type", trigger.SourceType),
-			attribute.String("project_id", trigger.ProjectID),
 			attribute.String("trigger_type", trigger.TriggerType),
 		)
 		waitDuration := now.Sub(trigger.RequestedAt).Seconds()
@@ -862,7 +861,6 @@ func (r *Reaper) reapExpiredEventTriggers(ctx context.Context) {
 		if r.metrics != nil {
 			attrs := metric.WithAttributes(
 				attribute.String("source_type", trigger.SourceType),
-				attribute.String("project_id", trigger.ProjectID),
 			)
 			r.metrics.EventTriggersTimedOut.Add(ctx, 1, attrs)
 			waitDuration := now.Sub(trigger.RequestedAt).Seconds()

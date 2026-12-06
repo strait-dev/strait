@@ -31,8 +31,8 @@ Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_
 | Variable | Purpose |
 | --- | --- |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP endpoint for traces and logs. |
-| `OTLP_METRIC_ENDPOINT` | OTLP endpoint for metrics, if different from the trace endpoint. |
-| `OTLP_METRIC_ENABLED` | Enable OTLP metric export. Defaults to `false`. |
+| `OTLP_METRIC_ENDPOINT` | Reserved. Metrics are not pushed over OTLP; scrape `/metrics` instead. |
+| `OTLP_METRIC_ENABLED` | Reserved. Has no effect. |
 
 Strait emits one span per HTTP request, per dequeued run, and per workflow step. Spans propagate `trace_id` and `span_id` into structured logs and Sentry events, so an incident in one tool can be followed into the others.
 

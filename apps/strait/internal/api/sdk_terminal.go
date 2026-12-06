@@ -297,7 +297,6 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		} else if s.metrics != nil {
 			s.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(
 				attribute.String("source_type", trigger.SourceType),
-				attribute.String("project_id", trigger.ProjectID),
 			))
 		}
 	}

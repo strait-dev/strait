@@ -154,7 +154,7 @@ func TestINS052_JobHealthForA24HourWindow(t *testing.T) {
 		require.NoError(t, err)
 		assert.WithinDuration(t, time.Now().Add(-24*time.Hour), since, time.Minute)
 		assert.Equal(t, "1d", out.Body.Window)
-		assert.EqualValues(t, 10, out.Body.TotalRuns)
+		assert.Equal(t, int64(10), out.Body.TotalRuns)
 		assert.InDelta(t, 80.0, out.Body.SuccessRate, 1e-9)
 		assert.InDelta(t, 9.55, out.Body.P95DurationSecs, 1e-9)
 		assert.InDelta(t, 9.91, out.Body.P99DurationSecs, 1e-9)

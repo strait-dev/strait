@@ -188,7 +188,7 @@ func InitMetrics(serviceName, environment string) (*Metrics, http.Handler, func(
 	}
 	otel.SetMeterProvider(provider)
 
-	meter := otel.Meter(serviceName)
+	meter := newGuardedMeter(otel.Meter(serviceName))
 
 	m, err := initMetricInstruments(meter)
 	if err != nil {
@@ -226,6 +226,7 @@ func newPrometheusMeterProvider(serviceName, environment string) (*sdkmetric.Met
 	provider := sdkmetric.NewMeterProvider(
 		sdkmetric.WithReader(exporter),
 		sdkmetric.WithResource(res),
+		sdkmetric.WithView(tenantLabelDenyView()),
 	)
 	return provider, nil
 }
