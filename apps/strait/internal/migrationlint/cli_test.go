@@ -69,7 +69,7 @@ func TestRunReportAndExitCode(t *testing.T) {
 		require.Equal(t, ExitFindings, code)
 		lines := strings.Split(out.String(), "\n")
 		statement := strings.TrimPrefix(lines[1], "    ")
-		assert.Equal(t, 140+len("…"), len(statement), "140 characters plus the ellipsis")
+		assert.Len(t, statement, 140+len("…"), "140 characters plus the ellipsis")
 		assert.True(t, strings.HasSuffix(statement, "…"))
 	})
 
