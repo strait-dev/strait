@@ -180,12 +180,12 @@ func TestWebhookTypedErrors(t *testing.T) {
 		err  error
 		want error
 	}{
-		"MissingSecret":      {VerifyWebhookSignature(SigningSecrets{}, ts, body, good, now), ErrMissingSecret},
-		"MissingHeader":      {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, "", now), ErrMissingHeader},
-		"MalformedHeader":    {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, "v1=zz", now), ErrMalformedHeader},
-		"Stale":              {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, good, now.Add(time.Hour)), ErrStale},
-		"BadSignature":       {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, []byte("x"), good, now), ErrBadSignature},
-		"NilRequest":         {SignWebhookRequest(nil, secret, body, "id", ts), ErrNilRequest},
+		"MissingSecret":   {VerifyWebhookSignature(SigningSecrets{}, ts, body, good, now), ErrMissingSecret},
+		"MissingHeader":   {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, "", now), ErrMissingHeader},
+		"MalformedHeader": {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, "v1=zz", now), ErrMalformedHeader},
+		"Stale":           {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, body, good, now.Add(time.Hour)), ErrStale},
+		"BadSignature":    {VerifyWebhookSignature(SigningSecrets{Current: secret}, ts, []byte("x"), good, now), ErrBadSignature},
+		"NilRequest":      {SignWebhookRequest(nil, secret, body, "id", ts), ErrNilRequest},
 	}
 	seen := map[string]string{}
 	for name, tc := range cases {

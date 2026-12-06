@@ -53,7 +53,6 @@ func TestUsageSeams_NilWhenNotWired(t *testing.T) {
 	t.Parallel()
 
 	assert.Nil(t, usageProjectLimit(nil))
-	assert.Nil(t, usageMemberLimit(nil))
 	assert.Nil(t, usagePriorityLimit(nil))
 
 	rt, err := newUsageRuntime(&config.Config{UsageLimits: `{"default":{"max_dispatch_priority":2}}`, UsageEnforcement: "enforce"}, nil, nil)

@@ -25,3 +25,17 @@ func ApplyAPIKeyLifetimePolicy(now time.Time, requested *time.Time, maxKeyLifeti
 	}
 	return expiresAt, nil
 }
+
+// ExpiredAt reports whether the key's expiry has been reached at now. The
+// instant of expires_at itself is already expired: a key is usable strictly
+// before it.
+func (k *APIKey) ExpiredAt(now time.Time) bool {
+	return k.ExpiresAt != nil && !now.Before(*k.ExpiresAt)
+}
+
+// GraceEndedAt reports whether a rotated key's grace window has ended at now.
+// The instant of grace_expires_at is already past the window: the old key is
+// usable strictly before it.
+func (k *APIKey) GraceEndedAt(now time.Time) bool {
+	return k.GraceExpiresAt != nil && !now.Before(*k.GraceExpiresAt)
+}

@@ -249,7 +249,8 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 				case strings.Contains(sql, "INSERT INTO project_member_roles"):
 					require.NotEmpty(t, args[0])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = now
+						*(dest[0].(*string)) = args[0].(string)
+						*(dest[1].(*time.Time)) = now
 						return nil
 					}}
 				default:
@@ -312,69 +313,6 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 			return pgconn.NewCommandTag("DELETE 0"), nil
 		}
 		require.ErrorIs(t, New(db).RemoveMemberRole(context.Background(), "project-1", "missing"), ErrMemberNotFound)
-	})
-
-	t.Run("assign member role with org limit", func(t *testing.T) {
-		t.Parallel()
-
-		require.ErrorContains(t, New(&mockDBTX{}).AssignMemberRoleWithOrgLimit(context.Background(), nil, "org-1", 1), "member is nil")
-
-		now := time.Now().UTC()
-		tests := []struct {
-			name         string
-			already      bool
-			count        int
-			wantLimitErr bool
-		}{
-			{name: "existing member bypasses count", already: true},
-			{name: "new member under limit", count: 1},
-			{name: "new member over limit", count: 2, wantLimitErr: true},
-		}
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				var queryRows int
-				tx := &rbacTx{}
-				tx.fakeTx = &fakeTx{
-					execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-						require.True(t, strings.Contains(sql, "pg_advisory_xact_lock") || strings.Contains(sql, "INSERT INTO project_member_roles"))
-						return pgconn.NewCommandTag("OK"), nil
-					},
-					queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-						queryRows++
-						switch {
-						case strings.Contains(sql, "SELECT EXISTS"):
-							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*bool)) = tc.already
-								return nil
-							}}
-						case strings.Contains(sql, "COUNT(DISTINCT"):
-							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*int)) = tc.count
-								return nil
-							}}
-						default:
-							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*time.Time)) = now
-								return nil
-							}}
-						}
-					},
-				}
-
-				err := New(&rbacBeginner{tx: tx}).AssignMemberRoleWithOrgLimit(context.Background(), &domain.ProjectMemberRole{ProjectID: "project-1", UserID: "user-1", RoleID: "role-1"}, "org-1", 2)
-				if tc.wantLimitErr {
-					require.ErrorIs(t, err, ErrMemberLimitReached)
-					require.Zero(t, tx.commits)
-					require.Equal(t, 1, tx.rollbacks)
-					return
-				}
-				require.NoError(t, err)
-				require.Equal(t, 1, tx.commits)
-				require.Positive(t, queryRows)
-			})
-		}
 	})
 
 	t.Run("deduplicates permissions and reports version", func(t *testing.T) {

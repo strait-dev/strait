@@ -529,14 +529,14 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		now := time.Now()
-		if apiKey.ExpiresAt != nil && apiKey.ExpiresAt.Before(now) {
+		now := s.authNow()
+		if apiKey.ExpiredAt(now) {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
 			recordAuthDecision(r.Context(), "api_key", "failure")
 			respondError(w, r, http.StatusUnauthorized, "api key has expired")
 			return
 		}
-		if apiKey.GraceExpiresAt != nil && apiKey.GraceExpiresAt.Before(now) {
+		if apiKey.GraceEndedAt(now) {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
 			recordAuthDecision(r.Context(), "api_key", "failure")
 			respondError(w, r, http.StatusUnauthorized, "api key rotation grace period has ended")
@@ -585,6 +585,15 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 
 		s.serveWithSentryScope(next, w, r.WithContext(ctx))
 	})
+}
+
+// authNow is the clock the API key lifetime checks read; tests set authClock to
+// pin the instant a key expires or its grace window ends.
+func (s *Server) authNow() time.Time {
+	if s.authClock != nil {
+		return s.authClock()
+	}
+	return time.Now()
 }
 
 func (s *Server) lookupAPIKeyForAuth(ctx context.Context, keyHash string) (*domain.APIKey, error) {
