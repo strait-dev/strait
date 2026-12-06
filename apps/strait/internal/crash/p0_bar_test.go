@@ -48,7 +48,9 @@ func TestP0BarJobKills(t *testing.T) {
 	accepted, failed := load.Stop()
 	require.NoError(t, killErr, stats.String())
 
-	rep, err := s.WaitFinished(ctx, accepted, recoveryBound)
+	// DUR-001 and DUR-004 ask for a terminal state: a run that loses its whole
+	// attempt budget to kills expires, which is finished, not lost.
+	rep, err := s.WaitFinished(ctx, accepted, recoveryBound, AllowAnyTerminal())
 	require.NoError(t, err)
 	var backends int
 	require.NoError(t, s.DB.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()`).Scan(&backends))

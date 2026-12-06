@@ -44,9 +44,12 @@ func TestHarness(t *testing.T) {
 		assert.Empty(t, rep.Problems(), rep.String())
 		assert.Equal(t, 3, rep.ByStatus[domain.StatusCompleted], rep.String())
 		effects := s.Endpoint.Effects()
+		calls := callsByKey(s.Endpoint.Calls())
 		for _, runID := range accepted {
 			assert.Equal(t, 1, effects[runID], "effects for run %s", runID)
+			assert.Len(t, calls[runID], 1, "calls for run %s", runID)
 		}
+		assert.Empty(t, rep.RepeatedCallKeys, "keys dispatched again after a successful call")
 	})
 
 	t.Run("a repeated trigger key returns the first run", func(t *testing.T) {

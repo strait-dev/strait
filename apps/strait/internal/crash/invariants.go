@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -38,19 +37,33 @@ type Report struct {
 	Missing []string
 	// NotFinished lists runs that never reached a terminal state.
 	NotFinished []RunState
+	// NotCompleted lists runs that reached a terminal state other than the
+	// ones the check allows: completed by default (see AllowStatuses and
+	// AllowAnyTerminal). A run that failed, expired, timed out, crashed, or
+	// went to the dead letter queue is finished, but it is not what a scenario
+	// that says its runs complete expects.
+	NotCompleted []RunState
 	// DuplicateTriggers lists trigger keys that created more than one run.
 	DuplicateTriggers map[string]int
 	// CompletedWithoutEffect lists completed runs whose key has no effect at
 	// the endpoint.
 	CompletedWithoutEffect []string
-	// RepeatedEffects counts effects beyond the first per key.
+	// RepeatedEffects counts effects beyond the first per key. An endpoint that
+	// dedupes (EndpointConfig.Dedupe) applies one effect per key by design, so
+	// a repeat can only show in RepeatedCallKeys there.
 	RepeatedEffects map[string]int
 	// UnknownEffects lists endpoint keys that match no run.
 	UnknownEffects []string
-	// Calls is how many calls the endpoint received; RepeatedCalls is how many
-	// of them repeated a key that had already been called.
-	Calls         int
-	RepeatedCalls int
+	// Calls is how many calls the endpoints received. RepeatedCalls is how many
+	// of them dispatched a key again after a call for it was already answered
+	// with success, and RepeatedCallKeys counts those per key. A retry after an
+	// injected failure is not a repeat. A test that claims a run is dispatched
+	// once asserts RepeatedCallKeys is empty; a test that claims an idempotent
+	// outcome under kills asserts on RepeatedEffects and the effects ledger,
+	// because a kill after the call legitimately dispatches it again.
+	Calls            int
+	RepeatedCalls    int
+	RepeatedCallKeys map[string]int
 	// MaxAttempt is the highest attempt number any run reached.
 	MaxAttempt int
 	// RecoveryTime is how long WaitFinished waited for every run to finish.
@@ -61,8 +74,10 @@ type Report struct {
 func (r Report) Lost() int { return len(r.Missing) + len(r.NotFinished) }
 
 // Problems lists every broken invariant in plain words. Empty means the run
-// set is whole: no run lost, every run finished, one run per trigger key, and
-// one effect per key with a completed run.
+// set is whole: no run lost, every run finished and completed (unless the
+// check allowed other states), one run per trigger key, and one effect per
+// key with a completed run. It does not count repeated calls: see
+// RepeatedCallKeys.
 func (r Report) Problems() []string {
 	var out []string
 	if len(r.Missing) > 0 {
@@ -77,6 +92,13 @@ func (r Report) Problems() []string {
 	}
 	if r.Created != r.Finished {
 		out = append(out, fmt.Sprintf("created %d runs but %d finished", r.Created, r.Finished))
+	}
+	if len(r.NotCompleted) > 0 {
+		ids := make([]string, 0, len(r.NotCompleted))
+		for _, s := range r.NotCompleted {
+			ids = append(ids, fmt.Sprintf("%s=%s", s.ID, s.Status))
+		}
+		out = append(out, fmt.Sprintf("%d runs finished without completing: %v", len(r.NotCompleted), head(ids)))
 	}
 	if len(r.DuplicateTriggers) > 0 {
 		out = append(out, fmt.Sprintf("%d trigger keys created more than one run: %v", len(r.DuplicateTriggers), r.DuplicateTriggers))
@@ -111,45 +133,62 @@ func head(ids []string) []string {
 	return ids
 }
 
-// WaitFinished polls until every run of the project is terminal or timeout
-// passes, then checks the invariants. accepted maps each trigger key to the
-// run ID the trigger returned.
-func (s *Stack) WaitFinished(ctx context.Context, accepted map[string]string, timeout time.Duration) (Report, error) {
-	start := time.Now()
-	deadline := start.Add(timeout)
-	for {
-		runs, err := s.Runs(ctx)
-		if err != nil {
-			// A read can fail while the server is short of connections right
-			// after a kill loop; keep polling until the deadline.
-			if time.Now().After(deadline) {
-				return Report{}, err
-			}
-			select {
-			case <-ctx.Done():
-				return Report{}, ctx.Err()
-			case <-time.After(250 * time.Millisecond):
-			}
-			continue
-		}
-		allDone := true
-		for _, r := range runs {
-			if !r.Status.IsTerminal() {
-				allDone = false
-				break
-			}
-		}
-		if allDone || time.Now().After(deadline) {
-			rep := s.check(runs, accepted)
-			rep.RecoveryTime = time.Since(start)
-			return rep, nil
-		}
-		select {
-		case <-ctx.Done():
-			return Report{}, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
+// CheckOption changes which terminal states a check accepts.
+type CheckOption func(*checkOptions)
+
+type checkOptions struct {
+	allowed     map[domain.RunStatus]bool
+	anyTerminal bool
+}
+
+func newCheckOptions(opts []CheckOption) checkOptions {
+	o := checkOptions{allowed: map[domain.RunStatus]bool{domain.StatusCompleted: true}}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
+
+// accepts reports whether a run that finished in status is what the check
+// expects.
+func (o checkOptions) accepts(status domain.RunStatus) bool {
+	return o.anyTerminal || o.allowed[status]
+}
+
+// AllowStatuses accepts runs that finish in these states as well as completed.
+// A scenario that expects some runs to fail, such as a job whose calls always
+// fail into the dead letter queue, names them.
+func AllowStatuses(statuses ...domain.RunStatus) CheckOption {
+	return func(o *checkOptions) {
+		for _, st := range statuses {
+			o.allowed[st] = true
 		}
 	}
+}
+
+// AllowAnyTerminal accepts every terminal state. Use it only for a scenario
+// whose bar is "every run finishes", such as runs that lose their whole attempt
+// budget to kills.
+func AllowAnyTerminal() CheckOption {
+	return func(o *checkOptions) { o.anyTerminal = true }
+}
+
+func allTerminal(runs []RunState) bool {
+	return !slices.ContainsFunc(runs, func(r RunState) bool { return !r.Status.IsTerminal() })
+}
+
+// WaitFinished polls until every run of the project is terminal or timeout
+// passes, then checks the invariants. accepted maps each trigger key to the
+// run ID the trigger returned. Every finished run must have completed unless
+// opts allow its state.
+func (s *Stack) WaitFinished(ctx context.Context, accepted map[string]string, timeout time.Duration, opts ...CheckOption) (Report, error) {
+	runs, took, err := pollUntil(ctx, timeout, s.Runs, allTerminal)
+	if err != nil {
+		return Report{}, err
+	}
+	rep := s.check(runs, accepted, newCheckOptions(opts))
+	rep.RecoveryTime = took
+	return rep, nil
 }
 
 // Runs reads every run row of the stack's project.
@@ -179,13 +218,14 @@ func (s *Stack) Runs(ctx context.Context) ([]RunState, error) {
 	return out, nil
 }
 
-func (s *Stack) check(runs []RunState, accepted map[string]string) Report {
+func (s *Stack) check(runs []RunState, accepted map[string]string, opts checkOptions) Report {
 	rep := Report{
 		Accepted:          len(accepted),
 		Created:           len(runs),
 		ByStatus:          make(map[domain.RunStatus]int),
 		DuplicateTriggers: make(map[string]int),
 		RepeatedEffects:   make(map[string]int),
+		RepeatedCallKeys:  make(map[string]int),
 	}
 	byID := make(map[string]RunState, len(runs))
 	perTrigger := make(map[string]int)
@@ -193,10 +233,14 @@ func (s *Stack) check(runs []RunState, accepted map[string]string) Report {
 		byID[r.ID] = r
 		rep.ByStatus[r.Status]++
 		rep.MaxAttempt = max(rep.MaxAttempt, r.Attempt)
-		if r.Status.IsTerminal() {
-			rep.Finished++
-		} else {
+		switch {
+		case !r.Status.IsTerminal():
 			rep.NotFinished = append(rep.NotFinished, r)
+		case opts.accepts(r.Status):
+			rep.Finished++
+		default:
+			rep.Finished++
+			rep.NotCompleted = append(rep.NotCompleted, r)
 		}
 		if r.TriggerKey != "" {
 			perTrigger[r.TriggerKey]++
@@ -212,7 +256,7 @@ func (s *Stack) check(runs []RunState, accepted map[string]string) Report {
 			rep.Missing = append(rep.Missing, id)
 		}
 	}
-	sort.Strings(rep.Missing)
+	slices.Sort(rep.Missing)
 
 	effects := s.Endpoint.Effects()
 	for key, n := range effects {
@@ -223,21 +267,27 @@ func (s *Stack) check(runs []RunState, accepted map[string]string) Report {
 			rep.RepeatedEffects[key] = n - 1
 		}
 	}
-	sort.Strings(rep.UnknownEffects)
+	slices.Sort(rep.UnknownEffects)
 	for _, r := range runs {
 		if r.Status == domain.StatusCompleted && effects[r.ID] == 0 {
 			rep.CompletedWithoutEffect = append(rep.CompletedWithoutEffect, r.ID)
 		}
 	}
-	sort.Strings(rep.CompletedWithoutEffect)
+	slices.Sort(rep.CompletedWithoutEffect)
 
-	seen := make(map[string]bool)
+	answered := make(map[string]bool)
 	for _, c := range s.Endpoint.Calls() {
 		rep.Calls++
-		if seen[c.Key] {
-			rep.RepeatedCalls++
+		if c.Key == "" {
+			continue
 		}
-		seen[c.Key] = true
+		if answered[c.Key] {
+			rep.RepeatedCalls++
+			rep.RepeatedCallKeys[c.Key]++
+		}
+		if c.Status >= 200 && c.Status < 300 {
+			answered[c.Key] = true
+		}
 	}
 	return rep
 }
