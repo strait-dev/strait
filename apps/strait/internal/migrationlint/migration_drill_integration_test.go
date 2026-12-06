@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,10 +20,16 @@ import (
 
 // Migration up/down drill.
 //
-// Runs all migrations up, then all down to zero, then all up again.
-// Verifies every .down.sql actually reverses its .up.sql without error.
-// This catches migrations that add columns in the up but forget to
-// drop them in the down.
+// Applies every migration, rolls back every migration after the PgQue install,
+// and applies them again. Each down file in that range must reverse its up
+// file, and the schema after the second up must equal the schema before the
+// rollback, which catches a down that leaves an object behind or drops one it
+// did not create. Migrations before the PgQue install are frozen history whose
+// down files are not exercised.
+
+// drillFloorVersion is the version of the vendored PgQue install. The drill rolls
+// back to it, so it covers every migration added after that install.
+const drillFloorVersion = 306
 
 func TestMigrationDrill_UpDownUp(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -31,16 +38,6 @@ func TestMigrationDrill_UpDownUp(t *testing.T) {
 	tdb, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "migrationlint-drill")
 	require.NoError(t, err)
 	defer tdb.Cleanup(ctx)
-
-	// Historical migration 000176 restores indexes on shared Sequin CDC
-	// tables during down-migration. The isolated integration Postgres used by
-	// SetupTestDB does not provision that shared schema, so a full up/down/up
-	// drill is not meaningful in this environment.
-	var walPipelinesRegclass *string
-	require.NoError(t, tdb.Pool.QueryRow(ctx, `SELECT to_regclass('public.wal_pipelines')::text`).Scan(&walPipelinesRegclass))
-	if walPipelinesRegclass == nil {
-		t.Skip("skipping migration drill: shared Sequin tables are not present in isolated integration DB")
-	}
 
 	migrationsPath := filepath.Join("..", "..", "migrations")
 	sourceURL := "file://" + migrationsPath
@@ -53,18 +50,50 @@ func TestMigrationDrill_UpDownUp(t *testing.T) {
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		require.NoError(t, err)
 	}
-
-	// Roll all migrations back to zero.
-	if err := m.Down(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		require.NoError(t, err)
-	}
-
-	// Re-apply all migrations to verify clean round-trip.
-	m2, err := migrate.New(sourceURL, tdb.ConnStr)
+	latest, dirty, err := m.Version()
 	require.NoError(t, err)
-	defer func() { _, _ = m2.Close() }()
+	require.False(t, dirty)
+	require.Greater(t, latest, uint(drillFloorVersion), "the drill needs migrations after the PgQue install")
+	before := drillSchemaSignature(ctx, t, tdb)
 
-	if err := m2.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		require.NoError(t, err)
+	// Roll back to the PgQue install.
+	require.NoError(t, m.Migrate(drillFloorVersion), "rolling back to the PgQue install")
+	rolledBack, dirty, err := m.Version()
+	require.NoError(t, err)
+	require.False(t, dirty)
+	require.Equal(t, uint(drillFloorVersion), rolledBack)
+	require.NotEqual(t, before, drillSchemaSignature(ctx, t, tdb), "the rollback changed the schema")
+
+	// Re-apply everything and compare with the schema before the rollback.
+	require.NoError(t, m.Up(), "re-applying after the rollback")
+	reapplied, dirty, err := m.Version()
+	require.NoError(t, err)
+	require.False(t, dirty)
+	require.Equal(t, latest, reapplied)
+	require.Equal(t, before, drillSchemaSignature(ctx, t, tdb), "up, down, up must end in the schema it started from")
+}
+
+// drillSchemaSignature describes every column and index in the public and pgque
+// schemas, so two states compare equal only when the schema is the same.
+func drillSchemaSignature(ctx context.Context, t *testing.T, tdb *testutil.TestDB) string {
+	t.Helper()
+	rows, err := tdb.Pool.Query(ctx, `
+		SELECT line FROM (
+			SELECT 'column ' || table_schema || '.' || table_name || '.' || column_name || ':' || data_type || ':' || is_nullable AS line
+			FROM information_schema.columns WHERE table_schema IN ('public', 'pgque')
+			UNION ALL
+			SELECT 'index ' || schemaname || '.' || tablename || '.' || indexname FROM pg_indexes WHERE schemaname IN ('public', 'pgque')
+			UNION ALL
+			SELECT 'view ' || table_schema || '.' || table_name FROM information_schema.views WHERE table_schema IN ('public', 'pgque')
+		) s ORDER BY line`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var line string
+		require.NoError(t, rows.Scan(&line))
+		out = append(out, line)
 	}
+	require.NoError(t, rows.Err())
+	return strings.Join(out, "\n")
 }
