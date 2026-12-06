@@ -1,100 +1,137 @@
-# Load Testing Framework
+# loadtest
 
-Measure Strait's performance limits. Tests progressively increase load to find throughput ceilings, concurrency limits, and stability issues.
+The load and chaos harness. It drives a running Strait server through its HTTP API with ramps,
+ceilings, multi-tenant simulation, endurance, and chaos scenarios, serves a local customer
+endpoint that the jobs dispatch to, and judges each scenario from Postgres and the endpoint's
+ledger. Only tests and `cmd/report` call it; no product code imports it. Everything except
+`doc.go` builds only with `-tags loadtest`.
 
-## Source Of Truth
+The P0 baseline tests that start the real binary in `all` mode themselves live in
+`apps/strait/test/loadtest`, not here; see [testing.md](../../docs/testing.md#load-tests).
 
-| Area | Source |
-|---|---|
-| Make targets | `apps/strait/Makefile` |
-| Test entrypoints | `loadtest_test.go` |
-| Scenarios | `scenarios.go` |
-| Report generation | `report.go` |
-| Results directory | `loadtest-results/` |
+## Interface
 
-## Quick Start
+Entry points are the `Test*` functions in `loadtest_test.go`, run through `make loadtest-*`
+(targets in `apps/strait/Makefile`, from `apps/strait/`):
 
-From `apps/strait/`:
+| Target | Test | Duration |
+|---|---|---|
+| `loadtest-server` | starts Strait configured for load testing | until stopped |
+| `loadtest-quick` | `TestQuickValidation` | 15 min |
+| `loadtest-throughput` | `TestThroughputCeiling` | up to 2 h |
+| `loadtest-concurrency` | `TestConcurrencyCeiling` | up to 1 h |
+| `loadtest-endurance` | `TestEndurance` (24 h at 70% of the ceiling) | 24 h |
+| `loadtest-errors` | `TestErrorScenarios` (every error scenario) | up to 1 h |
+| `loadtest-chaos` | `TestChaosAll` | up to 4 h |
+| `loadtest-all` | quick, throughput, concurrency | |
+| `loadtest-report` | HTML and JSON report from `loadtest-results/` | |
+| `loadtest-unit` | unit tests of the framework itself | under 1 min |
+| `loadtest-flush` | delete queued and running load test runs from Postgres | |
 
-```bash
-# 1. Start Postgres and Redis (see apps/strait/ docker compose up -d)
-make dev-up
+Other tests run directly: `TestProductionSimulation` (`LOADTEST_TENANTS`, `LOADTEST_DURATION`),
+`TestBreakingPoint`, `TestEnduranceWeekend`, and `TestProductionValidation` (needs
+`LOADTEST_STRAIT_URL` of a deployed instance).
 
-# 2. Start Strait configured for load testing
-make loadtest-server
+Exported types a test builds on:
 
-# 3. Run the 15-minute quick validation
-make loadtest-quick
-```
+- `Harness` (`harness.go`): the database pool, Redis client, HTTP client, test server, and
+  result writer. `Harness.Healthy`, `RunOutcomes`, `ReaperCycles`, and `WaitRunStreamEvent`
+  (`chaos_outcome.go`) read the state a chaos verdict needs.
+- `TestServer` (`server.go`): the customer endpoint, with seven job endpoints and a dispatch
+  ledger keyed by `X-Run-ID`.
+- `ChaosEngine` with `AllChaosScenarios` and `RunScenario`; the result is a `ChaosResult` with a
+  `Verdict` of `PASS` or `FAIL` and one violation per missed bar.
 
-That's it. The quick validation ramps from 10 to ~100 jobs/sec and finds your
-approximate throughput ceiling.
+Environment variables:
 
-Start with `loadtest-quick` to find your approximate ceiling. If you need precise
-numbers, run `loadtest-throughput` and `loadtest-concurrency`. For production
-validation, run `loadtest-endurance`.
+| Variable | Default | Description |
+|---|---|---|
+| `LOADTEST_STRAIT_URL` | `http://localhost:7676` | Strait API URL (match `LOADTEST_PORT` in the Makefile) |
+| `LOADTEST_INTERNAL_SECRET` | `$INTERNAL_SECRET` | API auth secret |
+| `LOADTEST_DATABASE_URL` | `$DATABASE_URL` | PostgreSQL for metrics and run outcomes |
+| `LOADTEST_REDIS_URL` | `$REDIS_URL` | Redis for metrics |
+| `LOADTEST_QUICK` | unset | `true` for the 15 min quick validation |
+| `LOADTEST_TENANTS` | `500` | Tenant count for the production simulation |
+| `LOADTEST_DURATION` | `4h` | Duration of simulation and endurance tests |
+| `LOADTEST_TARGET_RATE` | auto | Overrides the endurance target rate |
+| `LOADTEST_POSTGRES_CONTAINER` | `strait-postgres` | Container the chaos scenarios kill for Postgres |
+| `LOADTEST_REDIS_CONTAINER` | `strait-redis` | Container the chaos scenarios kill for Redis |
+| `LOADTEST_STRAIT_CONTAINER` | `strait-api` | Container the chaos scenarios kill for Strait |
+| `LOADTEST_RUN_EVENT_FLOOD_EVENTS` | `10000000` | Run events the `run_event_flood` scenario inserts |
+| `LOADTEST_UNSIGNED_DISPATCH` | unset | `true` creates jobs without an endpoint signing secret |
+| `LOADTEST_ENDPOINT_SIGNING_SECRET` | random per process | Fixed signing secret, so a later process reuses jobs an earlier one created |
 
-## All Commands
+Results go to `internal/loadtest/loadtest-results/<timestamp>/` as JSON and JSONL (gitignored).
 
-```bash
-make loadtest-server       # Start Strait configured for load testing
-make loadtest-quick        # 15-min quick validation (CI-friendly)
-make loadtest-throughput   # Find max sustained throughput (up to 2h)
-make loadtest-concurrency  # Find max concurrent connections (up to 1h)
-make loadtest-endurance    # 24h stability test at 70% ceiling
-make loadtest-chaos        # Run all chaos engineering scenarios
-make loadtest-errors       # Test all 12 error scenarios
-make loadtest-all          # Run quick + throughput + concurrency
-make loadtest-report       # Generate HTML/JSON report from results
-make loadtest-unit         # Run unit tests for the framework itself
-make loadtest-flush        # Delete queued/running load test job runs from Postgres
-```
+## Hides
 
-Note: The `make loadtest-*` targets are defined in the loadtest Makefile at `apps/strait/Makefile`. Run them from the `apps/strait/` directory.
+How a scenario is ramped (step sizes, ceilings, spike injection), how metrics are sampled, how
+reports are rendered, and how the chaos actions reach Docker (`docker kill` and `docker start`
+by exact container name).
 
-## Test Tiers
+## Seams
 
-| Tier | Test | Duration | What It Finds |
-|------|------|----------|---------------|
-| 0 | Quick Validation | 15 min | Approximate throughput ceiling |
-| 1 | Throughput Ceiling | ~1-2h | Exact max jobs/sec before breaking |
-| 2 | Concurrency Ceiling | ~1h | Max concurrent connections |
-| 3a | Multi-Tenant Simulation | 4-8h | Real production behavior with 500-2000 tenants |
-| 3b | Breaking Point | 2-6h | Exact tenant count where system degrades |
-| 4 | Endurance | 24-72h | Memory leaks, goroutine leaks, performance drift |
-| 5 | Chaos Engineering | ~4h | Recovery from failure scenarios |
+None. Chaos actions call the `docker` CLI directly; `listDockerContainerNames` is a variable so
+a unit test can replace it.
 
-## Chaos Scenarios
+## Edges
 
-Each chaos scenario runs 30 s of steady load, applies a fault, keeps load on
-for 30 s after the fault clears, stops load, and waits up to 10 minutes for
-every accepted run to settle. The verdict is computed from outcomes, not from
-the chaos action returning without an error:
+Imports `internal/domain` and the generated worker-plane protobuf package
+(`api/grpc/proto/workerv1`) only; it reaches Strait through HTTP, Postgres, and Redis. Imported
+by its own tests and `cmd/report`. It does not import `internal/api`, so a harness bug cannot
+share a defect with the code it measures.
+
+## Data
+
+Owns no tables. It reads `job_run_read_state` for run outcomes and `pg_stat_activity`,
+`pg_locks`, and the reaper counter `strait_reaper_operations_total` from `/metrics`. Chaos
+scenarios insert and then delete their own rows in `job_runs` and `run_events`, marked
+`loadtest-clock-skew-*` and `loadtest-flood-*` or `loadtest_flood`.
+
+## How it works
+
+A chaos scenario (`RunScenario`):
+
+1. Checks Strait is healthy and starts the endpoint's dispatch ledger.
+2. Triggers runs at a steady rate for 30 s.
+3. Applies the fault and marks when it starts and clears.
+4. Keeps load on for 30 s after the fault clears, then stops it.
+5. Polls Postgres for up to 10 minutes until every accepted run is terminal.
+6. Computes the verdict with `evaluateChaos` against the scenario's entry in
+   `chaosExpectations`.
+
+The verdict counts runs, not trigger calls:
 
 | Count | Source |
 |---|---|
 | Accepted, rejected (by reason: `http_429`, `http_503`, `transport`, `timeout`, `client_saturated`) | Trigger responses. A refused trigger is backpressure, not a lost run. |
 | Lost | Accepted runs with no row, or not terminal after the settle window (`job_run_read_state`). |
-| Repeated | Accepted runs the test endpoint received more than once (dispatch ledger keyed by `X-Run-ID`). |
+| Repeated | Accepted runs the endpoint received more than once: the number of requests per `X-Run-ID` in the dispatch ledger, not the number of distinct runs. |
+| Ended not completed | Terminal runs whose status is not `completed`. |
 | Downtime, first progress, last finish | `finished_at` of completed runs against the fault window. |
 
-Every scenario fails when a run is lost, when the API is unhealthy afterwards,
-or when no run completes after the fault. The per-scenario bars live in
-`chaosExpectations` (`chaos_outcome.go`):
+Every scenario fails when a run is lost, when the API is unhealthy afterwards, or when no run
+completes after the fault clears. Beyond that, `chaosExpectations` (`chaos_outcome.go`) holds each
+pass bar and `evaluateChaos` applies it:
 
-| Scenario | Fault | Pass bar |
+| Scenario | Fault | Pass bar (`chaosExpectations`) |
 |---|---|---|
-| `worker_sigkill` | SIGKILL `strait-api`, restart after 30 s | Last run settles within 5 min of the restart; a repeat after the kill is allowed (at-least-once delivery) |
+| `worker_sigkill` | SIGKILL `strait-api`, restart after 30 s | Last run settles within 5 min of the restart. A repeat is allowed: a hard kill mid-call makes delivery at least once. |
 | `database_failover` | SIGKILL `strait-postgres`, restart after 10 s | Fault start to first completed run under 30 s; no repeats |
-| `redis_total_failure` | SIGKILL `strait-redis` for 2 min | Runs keep completing; a run stream event arrives within 10 s of Redis returning |
-| `connection_pool_exhaustion` | Hold every Postgres connection slot for 30 s | First completed run within 30 s of the release; refused triggers are counted |
-| `disk_pressure` | Insert `LOADTEST_DISK_PRESSURE_EVENTS` (default 10,000,000) run events in one statement | The insert lands whole or not at all; runs keep completing |
-| `clock_skew` | Insert 100 runs dated 24 h ahead | All survive the reaper and none is delivered |
-| `cascading_failure` | Redis killed, 10x spike, `strait-api` killed after 5 s, both restarted after 2 min | Last run settles within 10 min of the fault |
-| `advisory_lock_hold` | Hold the reaper leader lock for 70 s, end the holder's session, then fill the lock table for 15 s | The reaper skips cycles while the lock is held and runs again within 45 s of the holder dying; runs keep completing |
+| `redis_total_failure` | SIGKILL `strait-redis` for 2 min | Every run completes; runs keep completing during the fault; a run stream event arrives within 10 s of Redis returning |
+| `connection_pool_exhaustion` | Hold every Postgres connection slot for 30 s | First completed run within 30 s of the release; refused triggers are counted. Runs that end `crashed`, `system_failed`, or `dead_letter` while no connection is free are reported in `EndedBy`, not judged. |
+| `run_event_flood` | Insert `LOADTEST_RUN_EVENT_FLOOD_EVENTS` run events in one statement | Every run completes; runs keep completing; the insert lands whole or not at all |
+| `clock_skew` | Insert 100 runs dated 24 h ahead | Every run completes; all 100 survive the reaper and none is delivered |
+| `cascading_failure` | Redis killed, 10x spike, `strait-api` killed after 5 s, both restarted after 2 min | Last run settles within 10 min of the fault. A repeat is allowed, as in `worker_sigkill`. |
+| `advisory_lock_hold` | Hold the reaper leader lock for 70 s, end the holder's session, then fill the lock table for 15 s | Every run completes; the reaper skips cycles while the lock is held and runs again within 45 s of the holder dying; runs keep completing |
 
-The chaos stack runs each service in its own container so scenarios can kill
-them by exact name. Stop the dev stack first (same names and ports):
+Scenarios that kill the engine or the database mid-call (`worker_sigkill`, `database_failover`,
+`cascading_failure`) do not require every run to complete: a run in flight may end failed. The
+same holds for `connection_pool_exhaustion`, where the engine ends some runs while no connection
+is free. The others do not interrupt a dispatch, so a run that ends another way fails them.
+
+The chaos stack runs each service in its own container so scenarios can kill them by exact
+name. Stop the dev stack first (same names and ports):
 
 ```bash
 make loadtest-chaos-stack-up
@@ -102,126 +139,54 @@ LOADTEST_UNSIGNED_DISPATCH=true make loadtest-chaos
 make loadtest-chaos-stack-down
 ```
 
-`LOADTEST_UNSIGNED_DISPATCH=true` creates the load-test jobs without an
-endpoint signing secret. Dispatches served from the worker's job cache are
-sent without signature headers today, so a signing test endpoint rejects every
-run after the first with 401 and the endpoint health check then snoozes the
-rest until they expire.
+`.github/workflows/chaos.yml` runs the same three steps weekly and on demand, with a smaller
+`LOADTEST_RUN_EVENT_FLOOD_EVENTS` (2,000,000) so the runner's disk stays free.
 
-## Monitoring Pipeline
+## Invariants and gotchas
 
-Strait exports telemetry through several channels:
+- `run_event_flood` is write volume, not a full disk: the insert lands or fails whole, but the
+  disk of the test machine is rarely full. The scenario proves runs keep completing while
+  millions of rows are written, and that a failed insert leaves no partial rows.
+- `LOADTEST_UNSIGNED_DISPATCH=true` creates the load test jobs without an endpoint signing
+  secret. Dispatches served from the worker's job cache are sent without signature headers, so a
+  signing test endpoint rejects every run after the first with 401 and the endpoint health check
+  then snoozes the rest until they expire.
+- `RunScenario` fails when the harness has no test server: without the dispatch ledger the
+  repeat check would count nothing and pass for any engine.
+- The chaos actions use exact container names, never `pkill` or a name pattern; a unit test
+  reads `chaos.go` to keep it that way. Database faults stay in the test database.
+- `killAndRestart` starts the container with a context detached from the scenario's, so a
+  canceled scenario still brings it back for the next one.
+- The test server listens on port 9000 and falls back to an OS-assigned port when it is taken.
 
-| Signal | Destination | Notes |
-|--------|------------|-------|
-| Metrics (Prometheus) | Grafana Cloud via OTel collector | 45+ custom metrics, scraped every 5s |
-| Traces (OTLP) | Grafana Cloud / ClickHouse | Spans include `deployment.environment` |
-| Structured logs (OTLP) | ClickHouse via OTel collector | slog records bridged through `otelslog` |
-| Error tracking | Sentry | Environment-aware, PII-scrubbed |
-| Customer run events | ClickHouse | Batch-exported via async exporter |
-| Log drains | Customer webhooks | Worker dispatches events to configured endpoints |
+## Testing
 
-All OTel resources include `service.name` and `deployment.environment` attributes
-so metrics, traces, and logs can be correlated and filtered by environment.
-
-## Architecture
-
-```text
-  loadtest_test.go          Test entrypoints (TestQuickValidation, etc.)
-       │
-       ├── harness.go       Infrastructure: DB pool, Redis, HTTP server, metrics
-       ├── ramp.go          Throughput and concurrency ramp engines
-       ├── scenarios.go     Pre-configured test scenarios per tier
-       ├── tenant_simulator Multi-tenant traffic with Poisson + time-of-day
-       ├── endurance.go     24-72h stability with spike injection + leak detection
-       ├── chaos.go         8 chaos scenarios (worker kill, DB failover, etc.)
-       ├── metrics.go       Go runtime, Postgres pool, Redis stats (JSONL output)
-       ├── server.go        Test HTTP server with 6 endpoints
-       └── report.go        HTML/JSON/PDF report generation
-```
-
-## Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LOADTEST_STRAIT_URL` | `http://localhost:7676` | Strait API URL (must match `LOADTEST_PORT` in Makefile) |
-| `LOADTEST_INTERNAL_SECRET` | `$INTERNAL_SECRET` | API auth secret |
-| `LOADTEST_DATABASE_URL` | `$DATABASE_URL` | PostgreSQL for metrics |
-| `LOADTEST_REDIS_URL` | `$REDIS_URL` | Redis for metrics |
-| `LOADTEST_QUICK` | - | Set `true` for 15-min quick validation |
-| `LOADTEST_TENANTS` | `500` | Tenant count for production simulation |
-| `LOADTEST_DURATION` | `4h` | Duration for simulation/endurance tests |
-| `LOADTEST_TARGET_RATE` | auto | Override target rate for endurance |
-| `LOADTEST_POSTGRES_CONTAINER` | `strait-postgres` | Docker container name the chaos scenarios expect for the Postgres service (used by `chaos.go` failover/kill scenarios) |
-| `LOADTEST_REDIS_CONTAINER` | `strait-redis` | Docker container name the chaos scenarios expect for the Redis service |
-| `LOADTEST_STRAIT_CONTAINER` | `strait-api` | Docker container name the chaos scenarios expect for the Strait API service |
-| `LOADTEST_DISK_PRESSURE_EVENTS` | `10000000` | Run events the `disk_pressure` chaos scenario inserts |
-| `LOADTEST_UNSIGNED_DISPATCH` | - | Set `true` to create jobs without an endpoint signing secret (see Chaos Scenarios) |
-| `LOADTEST_ENDPOINT_SIGNING_SECRET` | random per process | Fixed endpoint signing secret, so a later test process can reuse jobs an earlier one created |
-
-## Results
-
-Results are written to `internal/loadtest/loadtest-results/<timestamp>/`:
-
-```text
-loadtest-results/2026-03-20T09-53-12/
-  quick_validation.json
-  throughput_ceiling.json
-  concurrency_ceiling_http.json
-  metrics_2026-03-20T09-53-12.jsonl
-```
-
-Generate a report:
+Unit tests need no stack: `make loadtest-unit`. They cover verdicts (`chaos_verdict_test.go`),
+the source-level guards on `chaos.go` (`chaos_internal_test.go`), reports, metrics, and the
+endpoint. The scenario tests (`TestChaosScenarios`, `TestChaosAll`, the ramps) need the stack
+above or a running server. Chaos subtests are titled with the durability scenario IDs they
+prove (`DUR-`), with the scenario name kept in the title so
+`-run TestChaosScenarios/worker_sigkill` still selects one. Run a single scenario:
 
 ```bash
-make loadtest-report
-# Output: loadtest-results/report.html, loadtest-results/report.json
+LOADTEST_UNSIGNED_DISPATCH=true go test -tags=loadtest -run TestChaosScenarios/worker_sigkill -timeout 30m -v ./internal/loadtest/...
 ```
 
-## Running Individual Tests
+File map: `harness.go` (infrastructure), `ramp.go` and `scenarios.go` (ramps and tier
+scenarios), `tenant_simulator.go` (multi-tenant traffic), `endurance.go` (stability and leak
+detection), `chaos.go` (scenario actions and runner), `chaos_outcome.go` (ledger, outcome
+reads, `chaosExpectations`, `evaluateChaos`), `server.go` (customer endpoint), `metrics.go`
+(Go runtime, Postgres pool, and Redis samples), `report.go` and `markdown_report.go` (reports),
+`worker_scenario.go` (worker-mode load), `audit_loadtest.go` (audit emit harness),
+`queue_bloat_gate.go` and `queue_benchmark_report.go` (queue engine acceptance),
+`performance_baseline_report.go` and `runtime_profiles.go` (baseline report and pprof capture).
 
-If you prefer running tests directly:
+## Changing it
 
-```bash
-# Quick validation
-LOADTEST_QUICK=true go test -tags=loadtest -run TestQuickValidation -timeout 15m -v ./internal/loadtest/...
-
-# Throughput ceiling
-go test -tags=loadtest -run TestThroughputCeiling -timeout 2h -v ./internal/loadtest/...
-
-# Concurrency ceiling
-go test -tags=loadtest -run TestConcurrencyCeiling -timeout 1h -v ./internal/loadtest/...
-
-# Specific chaos scenario
-go test -tags=loadtest -run TestChaosScenarios/worker_sigkill -timeout 30m -v ./internal/loadtest/...
-
-# Error scenarios
-go test -tags=loadtest -run TestErrorScenarios -timeout 1h -v ./internal/loadtest/...
-
-# Production validation (requires LOADTEST_STRAIT_URL pointing to deployed instance)
-LOADTEST_STRAIT_URL=https://your-strait-instance go test -tags=loadtest -run TestProductionValidation -timeout 1h -v ./internal/loadtest/...
-
-# Multi-tenant production simulation (4-8h)
-LOADTEST_TENANTS=2000 LOADTEST_DURATION=8h go test -tags=loadtest -run TestProductionSimulation -timeout 10h ./internal/loadtest/...
-
-# Breaking point: adds tenants until the system degrades (2-6h)
-go test -tags=loadtest -run TestBreakingPoint -timeout 12h ./internal/loadtest/...
-
-# Endurance weekend: 70% of throughput ceiling for 72h
-go test -tags=loadtest -run TestEnduranceWeekend -timeout 74h ./internal/loadtest/...
-```
-
-## Test Server Endpoints
-
-The harness starts a local HTTP server on port 9000 with these endpoints:
-
-| Endpoint | Behavior |
-|----------|----------|
-| `POST /fast-echo` | Returns payload immediately (<1ms) |
-| `POST /slow-process` | 1-5s random delay |
-| `POST /variable-load` | 100-2000ms with CPU busy-wait |
-| `POST /flaky` | 20% failure rate, 50-250ms |
-| `POST /memory-heavy` | ~100KB response |
-| `POST /cost-reporter` | Simulated external service cost metadata |
-| `GET /health` | Server health check |
-| `GET /stats` | Request counters per endpoint |
+- A new chaos scenario needs an entry in `AllChaosScenarios`, a case in `runChaosAction`, an
+  entry in `chaosExpectations`, a title in `chaosScenarioTitles` (`loadtest_test.go`), a row in
+  the table above, and verdict cases in `chaos_verdict_test.go`. A test fails when a scenario has
+  no expectation.
+- A new environment variable goes in the table above.
+- A new `make loadtest-*` target goes in the table above and in
+  [testing.md](../../docs/testing.md).

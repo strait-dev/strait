@@ -575,7 +575,7 @@ var chaosScenarioTitles = map[string]string{
 	"database_failover":          "DUR-072 DUR-099 database_failover loses no run and is down under 30 s",
 	"redis_total_failure":        "DUR-067 DUR-100 redis_total_failure loses no run and realtime resumes under 10 s",
 	"connection_pool_exhaustion": "DUR-073 DUR-101 connection_pool_exhaustion backpressures without a crash and recovers under 30 s",
-	"disk_pressure":              "DUR-075 DUR-102 disk_pressure keeps runs working without a partial write",
+	"run_event_flood":            "DUR-075 DUR-102 run_event_flood keeps runs working without a partial write",
 	"clock_skew":                 "DUR-091 DUR-103 clock_skew keeps future-dated runs and does not deliver them early",
 	"cascading_failure":          "DUR-104 cascading_failure loses no run and settles within 10 minutes",
 	"advisory_lock_hold":         "DUR-074 advisory_lock_hold does not deadlock and the leader returns under 45 s",

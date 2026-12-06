@@ -12,10 +12,10 @@ package loadtest
 // path measured here is unchanged, but the CDC consumer's CPU cost is not in
 // these numbers.
 //
-// Tiers: LOADTEST_TIER=quick (default, for pull requests) or full (nightly and
-// the recorded baseline). Environment variables named LOADTEST_SERVER_<NAME>
-// are passed to the server as <NAME>, so a run can tune WORKER_CONCURRENCY or
-// MAX_DEQUEUE_BATCH_SIZE without code changes.
+// Tiers: LOADTEST_TIER=quick (default, for pushes that touch the engine) or
+// full (nightly and the recorded baseline). Environment variables named
+// LOADTEST_SERVER_<NAME> are passed to the server as <NAME>, so a run can tune
+// WORKER_CONCURRENCY or MAX_DEQUEUE_BATCH_SIZE without code changes.
 
 import (
 	"bufio"
@@ -76,6 +76,10 @@ type p0Tier struct {
 	// LOAD-001: open-loop ramp; the ceiling is the highest sustained step.
 	CeilingSteps        []int
 	CeilingStepDuration time.Duration
+	// CeilingFloorCap bounds the default LOAD-001 floor in runs per second,
+	// because a ramp that stops early cannot show a higher ceiling. Zero means
+	// no cap.
+	CeilingFloorCap int
 	// LOAD-010: Timers delayed runs due evenly across TimerWindow.
 	Timers      int
 	TimerWindow time.Duration
@@ -109,6 +113,7 @@ func p0TierFromEnv() p0Tier {
 		StartLoads:          []p0Load{{Name: "steady", Rate: 25, Duration: 20 * time.Second}},
 		CeilingSteps:        []int{25, 50, 100},
 		CeilingStepDuration: 10 * time.Second,
+		CeilingFloorCap:     50,
 		Timers:              2_000,
 		TimerWindow:         20 * time.Second,
 		QueueRuns:           2_000,
@@ -128,11 +133,21 @@ type p0Stack struct {
 var (
 	p0BinaryOnce sync.Once
 	p0BinaryPath string
+	p0BinaryDir  string
 	p0BinaryErr  error
 )
 
+// removeP0Binary deletes the temporary directory that holds the built server
+// binary. It does nothing when the binary was prebuilt or never built.
+func removeP0Binary() {
+	if p0BinaryDir != "" {
+		_ = os.RemoveAll(p0BinaryDir)
+	}
+}
+
 // p0ServerBinary builds cmd/strait once per test binary. LOADTEST_STRAIT_BIN
-// points at a prebuilt binary instead.
+// points at a prebuilt binary instead. TestMain removes the built binary's
+// directory through removeP0Binary; a prebuilt binary is never removed.
 func p0ServerBinary(t *testing.T) string {
 	t.Helper()
 	p0BinaryOnce.Do(func() {
@@ -145,6 +160,7 @@ func p0ServerBinary(t *testing.T) string {
 			p0BinaryErr = fmt.Errorf("create binary dir: %w", err)
 			return
 		}
+		p0BinaryDir = dir
 		p0BinaryPath = filepath.Join(dir, "strait")
 		cmd := exec.Command("go", "build", "-o", p0BinaryPath, "./cmd/strait")
 		cmd.Dir = filepath.Join("..", "..")

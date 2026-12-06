@@ -25,7 +25,7 @@ func TestDUR106_ChaosHarnessDoesNotUseHostWideProcessKills(t *testing.T) {
 	}
 }
 
-func TestDUR075_DiskPressureUsesCurrentSchema(t *testing.T) {
+func TestDUR075_RunEventFloodUsesCurrentSchema(t *testing.T) {
 	t.Parallel()
 
 	data, err := os.ReadFile("chaos.go")
@@ -38,7 +38,7 @@ func TestDUR075_DiskPressureUsesCurrentSchema(t *testing.T) {
 
 	for _, required := range []string{
 		"run_events (id, run_id, type, level, message, data, created_at)",
-		"'loadtest_pressure'",
+		"'loadtest_flood'",
 		"job_runs (id, job_id, project_id, status, payload, triggered_by, created_at)",
 		"'loadtest-clock-skew-'",
 	} {
@@ -46,7 +46,7 @@ func TestDUR075_DiskPressureUsesCurrentSchema(t *testing.T) {
 	}
 }
 
-func TestDUR106_DiskPressureCleanupIsRunScoped(t *testing.T) {
+func TestDUR106_RunEventFloodCleanupIsRunScoped(t *testing.T) {
 	t.Parallel()
 
 	data, err := os.ReadFile("chaos.go")
@@ -74,10 +74,11 @@ func TestDUR106_ChaosHarnessCleanupUsesDetachedContext(t *testing.T) {
 
 	source := string(data)
 	assert.Contains(t, source, "func chaosCleanupContext() (context.Context, context.CancelFunc)")
-	assert.Contains(t, source, "func diskPressureCleanupContext() (context.Context, context.CancelFunc)")
+	assert.Contains(t, source, "func runEventFloodCleanupContext() (context.Context, context.CancelFunc)")
 
 	for _, required := range []string{
 		"exec.CommandContext(cleanupCtx, \"docker\", \"start\", container)",
+		"func (ce *ChaosEngine) killAndRestart(ctx context.Context, container string, hold time.Duration) error",
 		"ce.harness.Pool.Exec(cleanupCtx, `",
 		"exec.CommandContext(cleanupCtx, \"docker\", \"start\", redisContainer)",
 		"exec.CommandContext(cleanupCtx, \"docker\", \"start\", straitContainer)",

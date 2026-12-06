@@ -25,6 +25,10 @@ const (
 	queueDequeueBatch       = 50 // MAX_DEQUEUE_BATCH_SIZE default
 	queueDequeueTimeout     = 5 * time.Minute
 	queueEmptyPollBackoff   = 10 * time.Millisecond
+	// queueQuietPolls is how many empty polls in a row, across all consumers,
+	// prove the queue is drained. A repeat of an event is only visible if the
+	// consumers keep polling after the last distinct run arrives.
+	queueQuietPolls = 20
 )
 
 // TestP0QueueThroughput measures the PgQue ready-event log on its own, with no
@@ -117,8 +121,11 @@ func queueRun(jobID, projectID string, i int) *domain.JobRun {
 	}
 }
 
-// dequeueAll drains want runs with concurrent batch consumers and returns the
-// distinct runs seen, the repeats, and the time it took.
+// dequeueAll drains the queue with concurrent batch consumers and returns the
+// distinct runs seen, the repeats, and the time it took to see want distinct
+// runs. Consumers keep polling after want is reached until queueQuietPolls
+// empty polls in a row, so a run dequeued twice after the last distinct run is
+// still counted.
 func dequeueAll(t *testing.T, want int) (int, int, time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), queueDequeueTimeout)
@@ -127,10 +134,12 @@ func dequeueAll(t *testing.T, want int) (int, int, time.Duration) {
 	var mu sync.Mutex
 	seen := make(map[string]struct{}, want)
 	duplicates := 0
+	quiet := 0
+	var reached time.Duration
 	done := func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return len(seen) >= want
+		return len(seen) >= want && quiet >= queueQuietPolls
 	}
 
 	start := time.Now()
@@ -143,6 +152,9 @@ func dequeueAll(t *testing.T, want int) (int, int, time.Duration) {
 					return fmt.Errorf("dequeue: %w", err)
 				}
 				if len(runs) == 0 {
+					mu.Lock()
+					quiet++
+					mu.Unlock()
 					select {
 					case <-ctx.Done():
 						return nil
@@ -151,12 +163,16 @@ func dequeueAll(t *testing.T, want int) (int, int, time.Duration) {
 					continue
 				}
 				mu.Lock()
+				quiet = 0
 				for _, r := range runs {
 					if _, dup := seen[r.ID]; dup {
 						duplicates++
 						continue
 					}
 					seen[r.ID] = struct{}{}
+				}
+				if reached == 0 && len(seen) >= want {
+					reached = time.Since(start)
 				}
 				mu.Unlock()
 			}
@@ -173,5 +189,8 @@ func dequeueAll(t *testing.T, want int) (int, int, time.Duration) {
 
 	mu.Lock()
 	defer mu.Unlock()
+	if reached != 0 {
+		elapsed = reached
+	}
 	return len(seen), duplicates, elapsed
 }

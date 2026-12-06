@@ -83,12 +83,12 @@ type ChaosMeasurements struct {
 	// ConnectionsHeld is the number of Postgres connections the harness held
 	// to exhaust the server (connection_pool_exhaustion).
 	ConnectionsHeld int64 `json:"connections_held,omitempty"`
-	// PressureEvents is the number of run events requested; PressureEventsStored
-	// is what Postgres holds after the insert (disk_pressure).
-	PressureEvents       int64         `json:"pressure_events,omitempty"`
-	PressureEventsStored int64         `json:"pressure_events_stored,omitempty"`
-	PressureInsertError  string        `json:"pressure_insert_error,omitempty"`
-	PressureInsertTime   time.Duration `json:"pressure_insert_time,omitempty"`
+	// FloodEvents is the number of run events requested; FloodEventsStored
+	// is what Postgres holds after the insert (run_event_flood).
+	FloodEvents       int64         `json:"flood_events,omitempty"`
+	FloodEventsStored int64         `json:"flood_events_stored,omitempty"`
+	FloodInsertError  string        `json:"flood_insert_error,omitempty"`
+	FloodInsertTime   time.Duration `json:"flood_insert_time,omitempty"`
 	// Skew rows are future-dated runs (clock_skew).
 	SkewRowsInserted   int64 `json:"skew_rows_inserted,omitempty"`
 	SkewRowsSurvived   int64 `json:"skew_rows_survived,omitempty"`
@@ -111,7 +111,7 @@ type ChaosEngine struct {
 	probeJobID string
 	trigger    func(ctx context.Context, projectID, jobSlug string, payload map[string]any) (string, error)
 
-	diskPressureEvents int64
+	runEventFloodEvents int64
 
 	// Per-scenario state, reset by RunScenario. The chaos action marks the
 	// fault window; the load generator fills the ledger.
@@ -134,19 +134,19 @@ const (
 	// chaosSettleTimeout bounds the wait for accepted runs to reach a terminal
 	// state after load stops. A run still open after it is lost.
 	chaosSettleTimeout = 10 * time.Minute
-	// defaultDiskPressureEvents is the run-event count the disk_pressure
-	// scenario inserts unless LOADTEST_DISK_PRESSURE_EVENTS overrides it.
-	defaultDiskPressureEvents = 10_000_000
+	// defaultRunEventFloodEvents is the run-event count the run_event_flood
+	// scenario inserts unless LOADTEST_RUN_EVENT_FLOOD_EVENTS overrides it.
+	defaultRunEventFloodEvents = 10_000_000
 )
 
 // NewChaosEngine creates a chaos engine attached to the test harness.
 func NewChaosEngine(h *Harness, loadRate int, projectID, jobSlug string) *ChaosEngine {
 	return &ChaosEngine{
-		harness:            h,
-		loadRate:           loadRate,
-		projectID:          projectID,
-		jobSlug:            jobSlug,
-		diskPressureEvents: diskPressureEventsFromEnv(),
+		harness:             h,
+		loadRate:            loadRate,
+		projectID:           projectID,
+		jobSlug:             jobSlug,
+		runEventFloodEvents: runEventFloodEventsFromEnv(),
 	}
 }
 
@@ -157,14 +157,14 @@ func (ce *ChaosEngine) WithRealtimeProbeJob(jobID string) *ChaosEngine {
 	return ce
 }
 
-func diskPressureEventsFromEnv() int64 {
-	raw := strings.TrimSpace(os.Getenv("LOADTEST_DISK_PRESSURE_EVENTS"))
+func runEventFloodEventsFromEnv() int64 {
+	raw := strings.TrimSpace(os.Getenv("LOADTEST_RUN_EVENT_FLOOD_EVENTS"))
 	if raw == "" {
-		return defaultDiskPressureEvents
+		return defaultRunEventFloodEvents
 	}
 	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || n <= 0 {
-		return defaultDiskPressureEvents
+		return defaultRunEventFloodEvents
 	}
 	return n
 }
@@ -230,9 +230,9 @@ func chaosCleanupContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 2*time.Minute)
 }
 
-// diskPressureCleanupContext gives the disk_pressure cleanup room to delete
+// runEventFloodCleanupContext gives the run_event_flood cleanup room to delete
 // millions of rows after the scenario's own context ends.
-func diskPressureCleanupContext() (context.Context, context.CancelFunc) {
+func runEventFloodCleanupContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 20*time.Minute)
 }
 
@@ -255,7 +255,7 @@ func AllChaosScenarios() []ChaosScenario {
 		{Name: "database_failover", Description: "SIGKILL the Postgres primary for 10s, then restart it. Expect: <30s downtime, 0 data loss"},
 		{Name: "redis_total_failure", Description: "SIGKILL Redis, 2 min downtime. Expect: 0 lost jobs, SSE resumes <10s after recovery"},
 		{Name: "connection_pool_exhaustion", Description: "Hold every Postgres connection slot for 30s. Expect: backpressure, no crash, recovery <30s"},
-		{Name: "disk_pressure", Description: "Insert 10M run events. Expect: graceful error, no corruption"},
+		{Name: "run_event_flood", Description: "Insert 10M run events in one statement (write volume, not a full disk). Expect: runs keep completing, the insert lands whole or not at all"},
 		{Name: "clock_skew", Description: "Jump clock 24h forward. Expect: no incorrect cron/budget/retention behavior"},
 		{Name: "cascading_failure", Description: "Redis dies + 10x spike + worker restart simultaneously. Expect: recovery <10min, 0 data loss"},
 		{Name: "advisory_lock_hold", Description: "Hold the reaper leader lock past two cycles, kill the holder, then exhaust the lock table. Expect: no deadlock, leader back <45s, 0 lost"},
@@ -296,6 +296,11 @@ func (ce *ChaosEngine) RunScenario(ctx context.Context, scenario ChaosScenario) 
 	if ce.harness == nil {
 		return fail("loadtest harness is required")
 	}
+	if ce.harness.TestServer == nil {
+		// Without the endpoint's dispatch ledger the repeat check counts
+		// nothing and would pass for any engine.
+		return fail("loadtest harness has no test server, so deliveries per run cannot be counted")
+	}
 
 	ce.ledger = newChaosLedger()
 	ce.faultStart = time.Time{}
@@ -303,10 +308,9 @@ func (ce *ChaosEngine) RunScenario(ctx context.Context, scenario ChaosScenario) 
 	ce.measure = ChaosMeasurements{}
 	ce.triggerCount.Store(0)
 	ce.errorCount.Store(0)
-	if ts := ce.harness.TestServer; ts != nil {
-		ts.StartDispatchLedger()
-		defer ts.StopDispatchLedger()
-	}
+	ts := ce.harness.TestServer
+	ts.StartDispatchLedger()
+	defer ts.StopDispatchLedger()
 
 	if err := ce.harness.Healthy(ctx); err != nil {
 		return fail("strait not healthy before the fault: " + err.Error())
@@ -364,11 +368,9 @@ func (ce *ChaosEngine) RunScenario(ctx context.Context, scenario ChaosScenario) 
 		result.Violations = append(result.Violations, "reading run outcomes: "+settleErr.Error())
 	}
 
-	var dispatches func(string) int64
-	if ts := ce.harness.TestServer; ts != nil {
-		dispatches = ts.DispatchCount
-	}
-	summary := summarizeOutcomes(accepted, outcomes, dispatches, ce.faultStart, ce.faultCleared)
+	// DispatchCount is the number of requests the endpoint received for a run,
+	// not the number of distinct runs, so a second delivery shows as a repeat.
+	summary := summarizeOutcomes(accepted, outcomes, ts.DispatchCount, ce.faultStart, ce.faultCleared)
 	result.Lost = summary.Lost
 	result.LostRunIDs = summary.LostIDs
 	result.Recovered = result.Accepted - summary.Lost
@@ -403,8 +405,8 @@ func (ce *ChaosEngine) runChaosAction(ctx context.Context, name string) error {
 		return ce.chaosRedisFailure(ctx)
 	case "connection_pool_exhaustion":
 		return ce.chaosPoolExhaustion(ctx)
-	case "disk_pressure":
-		return ce.chaosDiskPressure(ctx)
+	case "run_event_flood":
+		return ce.chaosRunEventFlood(ctx)
 	case "clock_skew":
 		return ce.chaosClockSkew(ctx)
 	case "cascading_failure":
@@ -568,21 +570,25 @@ func (ce *ChaosEngine) chaosWorkerKill(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("find strait container: %w", err)
 	}
+	return ce.killAndRestart(ctx, container, 30*time.Second)
+}
 
+// killAndRestart SIGKILLs a container, holds it down for hold, and starts it
+// again. The fault window runs from before the kill to after the start. The
+// start uses a context detached from ctx, so a canceled scenario still brings
+// the container back for the next one.
+func (ce *ChaosEngine) killAndRestart(ctx context.Context, container string, hold time.Duration) error {
 	ce.markFaultStart()
-	kill := exec.CommandContext(ctx, "docker", "kill", container)
-	if err := kill.Run(); err != nil {
-		return fmt.Errorf("kill strait container %s: %w", container, err)
+	if err := exec.CommandContext(ctx, "docker", "kill", container).Run(); err != nil {
+		return fmt.Errorf("kill container %s: %w", container, err)
 	}
 
-	// Wait 30 seconds
-	time.Sleep(30 * time.Second)
+	sleepCtx(ctx, hold)
 
 	cleanupCtx, cleanupCancel := chaosCleanupContext()
 	defer cleanupCancel()
-	start := exec.CommandContext(cleanupCtx, "docker", "start", container)
-	if err := start.Run(); err != nil {
-		return fmt.Errorf("restart strait container %s: %w", container, err)
+	if err := exec.CommandContext(cleanupCtx, "docker", "start", container).Run(); err != nil {
+		return fmt.Errorf("restart container %s: %w", container, err)
 	}
 	ce.markFaultCleared()
 	return nil
@@ -596,23 +602,7 @@ func (ce *ChaosEngine) chaosDatabaseFailover(ctx context.Context) error {
 
 	// Drop the primary: SIGKILL ends every connection and forces crash
 	// recovery from the WAL, so committed runs must survive it.
-	ce.markFaultStart()
-	kill := exec.CommandContext(ctx, "docker", "kill", container)
-	if err := kill.Run(); err != nil {
-		return fmt.Errorf("kill postgres container %s: %w", container, err)
-	}
-
-	// Hold for 10 seconds
-	time.Sleep(10 * time.Second)
-
-	cleanupCtx, cleanupCancel := chaosCleanupContext()
-	defer cleanupCancel()
-	start := exec.CommandContext(cleanupCtx, "docker", "start", container)
-	if err := start.Run(); err != nil {
-		return fmt.Errorf("restart postgres container %s: %w", container, err)
-	}
-	ce.markFaultCleared()
-	return nil
+	return ce.killAndRestart(ctx, container, 10*time.Second)
 }
 
 func (ce *ChaosEngine) chaosRedisFailure(ctx context.Context) error {
@@ -626,24 +616,9 @@ func (ce *ChaosEngine) chaosRedisFailure(ctx context.Context) error {
 		return fmt.Errorf("realtime probe failed before the fault: %w", err)
 	}
 
-	// Kill Redis container
-	ce.markFaultStart()
-	kill := exec.CommandContext(ctx, "docker", "kill", container)
-	if err := kill.Run(); err != nil {
-		return fmt.Errorf("kill redis container %s: %w", container, err)
+	if err := ce.killAndRestart(ctx, container, 2*time.Minute); err != nil {
+		return err
 	}
-
-	// Wait 2 minutes
-	time.Sleep(2 * time.Minute)
-
-	// Restart Redis
-	cleanupCtx, cleanupCancel := chaosCleanupContext()
-	defer cleanupCancel()
-	start := exec.CommandContext(cleanupCtx, "docker", "start", container)
-	if err := start.Run(); err != nil {
-		return fmt.Errorf("restart redis container %s: %w", container, err)
-	}
-	ce.markFaultCleared()
 
 	if resume, err := ce.waitRealtimeResume(ctx, ce.faultCleared, 2*time.Minute); err == nil {
 		ce.measure.RealtimeResumed = true
@@ -767,7 +742,7 @@ func randomSuffix() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func (ce *ChaosEngine) chaosDiskPressure(ctx context.Context) error {
+func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 	if ce.harness.Pool == nil {
 		return fmt.Errorf("no database pool available")
 	}
@@ -776,10 +751,10 @@ func (ce *ChaosEngine) chaosDiskPressure(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	pressureRunID := "loadtest-pressure-" + suffix
-	events := ce.diskPressureEvents
+	floodRunID := "loadtest-flood-" + suffix
+	events := ce.runEventFloodEvents
 	if events <= 0 {
-		events = defaultDiskPressureEvents
+		events = defaultRunEventFloodEvents
 	}
 
 	ce.markFaultStart()
@@ -791,17 +766,17 @@ func (ce *ChaosEngine) chaosDiskPressure(ctx context.Context) error {
 		LIMIT 1`,
 		ce.projectID,
 		ce.jobSlug,
-		pressureRunID,
+		floodRunID,
 	)
 	if err != nil {
-		return fmt.Errorf("inserting pressure run: %w", err)
+		return fmt.Errorf("inserting flood run: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("no loadtest job found for project %s and job %s", ce.projectID, ce.jobSlug)
 	}
 
 	defer func() {
-		cleanupCtx, cleanupCancel := diskPressureCleanupContext()
+		cleanupCtx, cleanupCancel := runEventFloodCleanupContext()
 		defer cleanupCancel()
 		_, _ = ce.harness.Pool.Exec(cleanupCtx, `
 			DELETE FROM run_events re
@@ -809,17 +784,17 @@ func (ce *ChaosEngine) chaosDiskPressure(ctx context.Context) error {
 			WHERE re.run_id = jr.id
 			  AND jr.project_id = $1
 			  AND re.run_id = $2
-			  AND re.type = 'loadtest_pressure'
-			  AND re.data @> '{"source":"loadtest","scenario":"disk_pressure"}'::jsonb`,
+			  AND re.type = 'loadtest_flood'
+			  AND re.data @> '{"source":"loadtest","scenario":"run_event_flood"}'::jsonb`,
 			ce.projectID,
-			pressureRunID,
+			floodRunID,
 		)
 		_, _ = ce.harness.Pool.Exec(cleanupCtx, `
 			DELETE FROM job_runs
 			WHERE id = $2
 			  AND project_id = $1`,
 			ce.projectID,
-			pressureRunID,
+			floodRunID,
 		)
 	}()
 
@@ -830,19 +805,19 @@ func (ce *ChaosEngine) chaosDiskPressure(ctx context.Context) error {
 		INSERT INTO run_events (id, run_id, type, level, message, data, created_at)
 		SELECT gen_random_uuid()::text,
 		       $1,
-		       'loadtest_pressure',
+		       'loadtest_flood',
 		       'info',
-		       'loadtest disk pressure',
-		       jsonb_build_object('source', 'loadtest', 'scenario', 'disk_pressure'),
+		       'loadtest run event flood',
+		       jsonb_build_object('source', 'loadtest', 'scenario', 'run_event_flood'),
 		       NOW()
 		FROM generate_series(1, $2::bigint)`,
-		pressureRunID,
+		floodRunID,
 		events,
 	)
-	ce.measure.PressureInsertTime = time.Since(insertStart)
-	ce.measure.PressureEvents = events
+	ce.measure.FloodInsertTime = time.Since(insertStart)
+	ce.measure.FloodEvents = events
 	if insertErr != nil {
-		ce.measure.PressureInsertError = insertErr.Error()
+		ce.measure.FloodInsertError = insertErr.Error()
 	}
 
 	// A failed insert can take the server down with it (a full disk), so the
@@ -850,13 +825,13 @@ func (ce *ChaosEngine) chaosDiskPressure(ctx context.Context) error {
 	countDeadline := time.Now().Add(2 * time.Minute)
 	for {
 		err := ce.harness.Pool.QueryRow(ctx,
-			`SELECT count(*) FROM run_events WHERE run_id = $1`, pressureRunID,
-		).Scan(&ce.measure.PressureEventsStored)
+			`SELECT count(*) FROM run_events WHERE run_id = $1`, floodRunID,
+		).Scan(&ce.measure.FloodEventsStored)
 		if err == nil {
 			break
 		}
 		if time.Now().After(countDeadline) || ctx.Err() != nil {
-			return fmt.Errorf("count pressure events: %w", err)
+			return fmt.Errorf("count flood events: %w", err)
 		}
 		sleepCtx(ctx, 2*time.Second)
 	}

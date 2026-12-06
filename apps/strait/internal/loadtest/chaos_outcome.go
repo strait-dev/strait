@@ -333,6 +333,14 @@ type chaosExpectation struct {
 	// allowRepeats accepts a second delivery of a run. Only scenarios that
 	// hard-kill the engine mid-call allow it: delivery is at least once.
 	allowRepeats bool
+	// needAllCompleted requires every accepted run to end completed. A scenario
+	// that kills the engine or the database mid-call leaves it off, because a
+	// run in flight may legitimately end failed or crashed. The pool exhaustion
+	// scenario leaves it off too: a run that cannot get a connection ends
+	// crashed, system_failed, or dead_letter today (reported in EndedBy, not
+	// judged). The other scenarios do not stop a dispatch, so any run that ends
+	// another way is a defect.
+	needAllCompleted bool
 	// maxDowntime bounds fault start to the first run completed after the
 	// fault clears.
 	maxDowntime time.Duration
@@ -363,16 +371,19 @@ var chaosExpectations = map[string]chaosExpectation{
 		maxDowntime: 30 * time.Second,
 	},
 	"redis_total_failure": {
+		needAllCompleted:        true,
 		maxRealtimeResume:       10 * time.Second,
 		needProgressDuringFault: true,
 	},
 	"connection_pool_exhaustion": {
 		maxFirstProgressAfterClear: 30 * time.Second,
 	},
-	"disk_pressure": {
+	"run_event_flood": {
+		needAllCompleted:        true,
 		needProgressDuringFault: true,
 	},
 	"clock_skew": {
+		needAllCompleted:        true,
 		needProgressDuringFault: true,
 	},
 	"cascading_failure": {
@@ -380,6 +391,7 @@ var chaosExpectations = map[string]chaosExpectation{
 		maxLastFinishAfterStart: 10 * time.Minute,
 	},
 	"advisory_lock_hold": {
+		needAllCompleted:           true,
 		maxLeaderRecovery:          45 * time.Second,
 		maxFirstProgressAfterClear: 30 * time.Second,
 		needProgressDuringFault:    true,
@@ -401,6 +413,9 @@ func evaluateChaos(exp chaosExpectation, r ChaosResult) []string {
 	if r.Lost > 0 {
 		add("%d of %d accepted runs lost (no row, or not terminal after the settle window): %s",
 			r.Lost, r.Accepted, strings.Join(r.LostRunIDs, ", "))
+	}
+	if exp.needAllCompleted && r.EndedNotCompleted > 0 {
+		add("%d of %d accepted runs ended without completing: %v", r.EndedNotCompleted, r.Accepted, r.EndedBy)
 	}
 	if r.Repeated > 0 && !exp.allowRepeats {
 		add("%d runs were delivered to the endpoint more than once", r.Repeated)
@@ -449,12 +464,12 @@ func evaluateChaos(exp chaosExpectation, r ChaosResult) []string {
 			add("reaper ran again %s after the lock holder died, over %s", m.LeaderRecovery.Round(time.Millisecond), exp.maxLeaderRecovery)
 		}
 	}
-	if m.PressureEvents > 0 {
+	if m.FloodEvents > 0 {
 		switch {
-		case m.PressureInsertError == "" && m.PressureEventsStored != m.PressureEvents:
-			add("pressure insert reported success but stored %d of %d events", m.PressureEventsStored, m.PressureEvents)
-		case m.PressureInsertError != "" && m.PressureEventsStored != 0:
-			add("pressure insert failed (%s) but left %d events behind", m.PressureInsertError, m.PressureEventsStored)
+		case m.FloodInsertError == "" && m.FloodEventsStored != m.FloodEvents:
+			add("flood insert reported success but stored %d of %d events", m.FloodEventsStored, m.FloodEvents)
+		case m.FloodInsertError != "" && m.FloodEventsStored != 0:
+			add("flood insert failed (%s) but left %d events behind", m.FloodInsertError, m.FloodEventsStored)
 		}
 	}
 	if m.SkewRowsInserted > 0 {
