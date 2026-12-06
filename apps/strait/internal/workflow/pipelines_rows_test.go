@@ -348,14 +348,20 @@ func TestPipelineDefinitionCache(t *testing.T) {
 // the claims and releases it sees.
 type claimingEngineStore struct {
 	*mockEngineStore
-	grant    bool
-	claims   int
-	releases int
+	grant      bool
+	grantAfter int // claims refused before one is granted, when grant is false
+	notStarted bool
+	claims     int
+	releases   int
 }
 
 func (s *claimingEngineStore) ClaimStepRunStart(context.Context, string, time.Duration) (bool, error) {
 	s.claims++
-	return s.grant, nil
+	return s.grant || (s.grantAfter > 0 && s.claims > s.grantAfter), nil
+}
+
+func (s *claimingEngineStore) StepRunNotStarted(context.Context, string) (bool, error) {
+	return s.notStarted, nil
 }
 
 func (s *claimingEngineStore) ReleaseStepRunStartClaim(context.Context, string) error {
@@ -388,6 +394,17 @@ func TestPipelineStepStartClaim(t *testing.T) {
 		require.NoError(t, err, "losing the claim is not an error: the other caller starts the step")
 		assert.Zero(t, enqueued, "no second job run")
 		assert.Zero(t, st.releases, "a claim that was never taken is not released")
+	})
+
+	t.Run("PIPE-089 a caller waits out a claim whose holder died and then starts the step", func(t *testing.T) {
+		t.Parallel()
+		st := &claimingEngineStore{mockEngineStore: &mockEngineStore{}, grantAfter: 2, notStarted: true}
+
+		enqueued, err := startJobStep(st, nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, 1, enqueued, "the step is not dropped when the first holder never started it")
+		assert.Equal(t, 3, st.claims)
 	})
 
 	t.Run("PIPE-089 the caller that wins the claim enqueues once and keeps the claim", func(t *testing.T) {
