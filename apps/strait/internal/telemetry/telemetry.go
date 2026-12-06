@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -27,7 +28,7 @@ func Init(ctx context.Context, serviceName, endpoint, environment string) (func(
 
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return nil, fmt.Errorf("parse otel trace endpoint: %w", err)
+		return nil, otlpEndpointParseError("trace", err)
 	}
 	opts := []otlptracehttp.Option{
 		otlptracehttp.WithEndpoint(u.Host),
@@ -72,6 +73,17 @@ func Init(ctx context.Context, serviceName, endpoint, environment string) (func(
 	slog.Info("otel tracing enabled", "endpoint", redactOTLPEndpoint(u))
 
 	return tp.Shutdown, nil
+}
+
+// otlpEndpointParseError reports an unusable OTLP endpoint without repeating
+// the endpoint: a url.Error carries the whole raw URL, which can include
+// credentials in its userinfo or query.
+func otlpEndpointParseError(kind string, err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		return fmt.Errorf("parse otel %s endpoint: %w", kind, urlErr.Err)
+	}
+	return fmt.Errorf("parse otel %s endpoint: %w", kind, err)
 }
 
 func redactOTLPEndpoint(u *url.URL) string {
