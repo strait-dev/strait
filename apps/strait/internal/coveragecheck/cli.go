@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,12 +27,25 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&opts.QuestionsFile, "questions", "", "open-questions.md (default: ../v2/open-questions.md next to the coverage directory)")
 	fs.StringVar(&opts.CodeownersFile, "codeowners", "", "CODEOWNERS file of the plan repo (default: found next to the coverage directory)")
 	fs.StringVar(&skip, "skip", "", "comma-separated rule names to ignore: "+strings.Join(Rules, ", "))
-	fs.IntVar(&maxShown, "max", defaultShown, "number of problems to print (0 prints all)")
+	fs.StringVar(&opts.PhaseEnd, "phase-end", "", "phase that is closing: also fail on its missing and partial rows, and on those of earlier phases")
+	fs.IntVar(&maxShown, "max", defaultShown, "number of problems to print (0 prints all; -phase-end prints all unless -max is set)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if opts.PhaseEnd != "" {
+		if !slices.Contains(phaseOrder, opts.PhaseEnd) {
+			fmt.Fprintf(stderr, "coveragecheck: unknown phase %q in -phase-end\n", opts.PhaseEnd)
+			return 2
+		}
+		// The gate's output is the list of work left, so it is not cut short.
+		maxSet := false
+		fs.Visit(func(f *flag.Flag) { maxSet = maxSet || f.Name == "max" })
+		if !maxSet {
+			maxShown = 0
+		}
+	}
 	if opts.CoverageDir == "" || opts.SrcDir == "" {
-		fmt.Fprintln(stderr, "usage: coveragecheck -coverage <dir> -src <apps/strait> [-questions file] [-codeowners file] [-skip rules]")
+		fmt.Fprintln(stderr, "usage: coveragecheck -coverage <dir> -src <apps/strait> [-questions file] [-codeowners file] [-skip rules] [-phase-end phase]")
 		return 2
 	}
 	if skip != "" {

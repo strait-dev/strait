@@ -10,12 +10,13 @@ server imports it; the `cmd/coveragecheck` command runs it, and the plan repo's 
 
 - `Check(Options) Result`: runs every check. `Options.CoverageDir` holds the matrices,
   `README.md`, and `conventions.md`; `Options.SrcDir` is the Go module root (`apps/strait`)
-  that Test column paths are relative to. `QuestionsFile`, `CodeownersFile`, and `Skip` are
-  optional. `Result.Problems` is sorted by file, line, and rule; an empty list means pass.
+  that Test column paths are relative to. `QuestionsFile`, `CodeownersFile`, `Skip`, and
+  `PhaseEnd` are optional. `Result.Problems` is sorted by file, line, and rule; an empty list means pass.
 - `Problem{Rule, File, Line, Row, Message}`; `Problem.String()` prints
   `file:line [rule] row: message`. The rule names are the `Rule*` constants, listed in `Rules`.
 - `Run(args, stdout, stderr) int`: the command. Flags: `-coverage`, `-src`, `-questions`,
-  `-codeowners`, `-skip rule,rule`, `-max N` (default 20, 0 prints every problem). Exit 0
+  `-codeowners`, `-skip rule,rule`, `-phase-end phase`, `-max N` (default 20, 0 prints every
+  problem; with `-phase-end` the default is every problem). Exit 0
   when clean, 1 when any check fails or the coverage directory cannot be read, 2 for a bad
   command line. It prints the first 20 problems, a line of problem counts per rule, and a
   summary line.
@@ -24,6 +25,13 @@ Run it from the repo root against the plan checkout:
 
 ```bash
 cd apps/strait && go run ./cmd/coveragecheck -coverage ../../docs/coverage -src .
+```
+
+The phase-end gate is the same command with the phase that is closing. Run it once when a
+phase ends, not on every change:
+
+```bash
+cd apps/strait && go run ./cmd/coveragecheck -coverage ../../docs/coverage -src . -phase-end P3
 ```
 
 The checks, by rule name (the rows are `TOOL-039` to `TOOL-052` in `tools.md`):
@@ -44,6 +52,7 @@ The checks, by rule name (the rows are `TOOL-039` to `TOOL-052` in `tools.md`):
 | `question` | A question ID named in a row exists in a matrix's Open questions or in `open-questions.md` |
 | `unmapped` | A `file:line` listed as unmapped is cited by no row; a section that says every Go test in scope is cited is true |
 | `style` | No em dash, en dash, or emoji other than the four status marks, in any file of the directory |
+| `phase-end` | Only with `-phase-end`: no row of that phase or an earlier one is missing or partial. The order is P0 to P8, G, P9, M1+, M2, M3 |
 | `input` | The directory or a file cannot be read |
 
 ## Hides
@@ -106,6 +115,7 @@ CODEOWNERS file, plus `*_test.go` files under the Go source root.
 
 Unit tests only, in the layout the matrix names: `parse_test.go`, `ids_test.go`,
 `summary_test.go`, `index_test.go`, `proof_test.go`, `status_test.go`, `phase_test.go`,
+`done_test.go`,
 `questions_test.go`, `unmapped_test.go`, `style_test.go`, and `cli_test.go`. Each subtest name
 starts with its row ID (`TOOL-040`, and so on). `fixture_test.go` renders a clean plan checkout
 into a temp directory (matrices whose counts equal their rows, a README index, CODEOWNERS, and
@@ -118,4 +128,4 @@ The scenario ID prefix is `TOOL`.
 A new check needs a rule name in `Rules`, a row in `tools.md`, a test that names the row, and
 a line in the table above. A change to the matrix format (a column, a section, a status mark)
 changes `parse.go` and `docs/coverage/conventions.md` together, and the fixture. A new phase
-changes the `phases` map here and ticket 14.
+changes the `phases` map, `phaseOrder`, and ticket 14.
