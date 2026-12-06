@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,69 @@ import (
 
 var ErrLogDrainNotFound = errors.New("log drain not found")
 
+// logDrainSealedKey names the single entry of an auth_config document whose
+// values are encrypted at rest. The column is JSONB, so the ciphertext is
+// stored base64 encoded under this key. A document without it is a row written
+// before encryption and is read as plaintext.
+const logDrainSealedKey = "_sealed"
+
+// sealLogDrainAuthConfig encrypts an auth_config JSON document with the secret
+// encryption key. With no key configured, or an empty document, it returns the
+// document unchanged.
+func (q *Queries) sealLogDrainAuthConfig(plain []byte) ([]byte, error) {
+	if q.secretEncryptionKey == "" || len(plain) == 0 || string(plain) == "{}" || string(plain) == "null" {
+		return plain, nil
+	}
+	enc, err := q.secretEncryptor()
+	if err != nil {
+		return nil, fmt.Errorf("log drain auth config encryptor: %w", err)
+	}
+	ciphertext, err := enc.Encrypt(plain)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt log drain auth config: %w", err)
+	}
+	sealed, err := json.Marshal(map[string]string{logDrainSealedKey: base64.StdEncoding.EncodeToString(ciphertext)})
+	if err != nil {
+		return nil, fmt.Errorf("marshal sealed log drain auth config: %w", err)
+	}
+	return sealed, nil
+}
+
+// openLogDrainAuthConfig decodes a stored auth_config document, decrypting it
+// when it is sealed. A document that is not sealed is read as plaintext.
+func (q *Queries) openLogDrainAuthConfig(stored []byte) (map[string]string, error) {
+	if len(stored) == 0 {
+		return nil, nil
+	}
+	var doc map[string]string
+	if err := json.Unmarshal(stored, &doc); err != nil {
+		return nil, fmt.Errorf("unmarshal log drain auth config: %w", err)
+	}
+	sealed, ok := doc[logDrainSealedKey]
+	if !ok || len(doc) != 1 || q.secretEncryptionKey == "" {
+		return doc, nil
+	}
+	ciphertext, err := base64.StdEncoding.DecodeString(sealed)
+	if err != nil {
+		return doc, nil
+	}
+	enc, err := q.secretEncryptor()
+	if err != nil {
+		return nil, fmt.Errorf("log drain auth config decryptor: %w", err)
+	}
+	plain, err := enc.Decrypt(ciphertext)
+	if err != nil {
+		// A lone header literally named like the envelope key, stored in
+		// plaintext, is not ciphertext.
+		return doc, nil
+	}
+	var opened map[string]string
+	if err := json.Unmarshal(plain, &opened); err != nil {
+		return nil, fmt.Errorf("unmarshal decrypted log drain auth config: %w", err)
+	}
+	return opened, nil
+}
+
 func (q *Queries) CreateLogDrain(ctx context.Context, drain *domain.LogDrain) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateLogDrain")
 	defer span.End()
@@ -23,6 +87,10 @@ func (q *Queries) CreateLogDrain(ctx context.Context, drain *domain.LogDrain) er
 	authConfigJSON, err := json.Marshal(drain.AuthConfig)
 	if err != nil {
 		return fmt.Errorf("marshal log drain auth config: %w", err)
+	}
+	authConfigJSON, err = q.sealLogDrainAuthConfig(authConfigJSON)
+	if err != nil {
+		return err
 	}
 
 	levelFilter := drain.LevelFilter
@@ -103,9 +171,11 @@ func (q *Queries) GetLogDrain(ctx context.Context, drainID, projectID string) (*
 		return nil, fmt.Errorf("get log drain: %w", err)
 	}
 	if authConfigJSON != nil {
-		if err := json.Unmarshal(authConfigJSON, &d.AuthConfig); err != nil {
-			return nil, fmt.Errorf("unmarshal log drain auth config: %w", err)
+		cfg, err := q.openLogDrainAuthConfig(authConfigJSON)
+		if err != nil {
+			return nil, err
 		}
+		d.AuthConfig = cfg
 	}
 	return &d, nil
 }
@@ -132,9 +202,11 @@ func (q *Queries) ListLogDrains(ctx context.Context, projectID string) ([]domain
 			return nil, fmt.Errorf("list log drains scan: %w", err)
 		}
 		if authConfigJSON != nil {
-			if err := json.Unmarshal(authConfigJSON, &d.AuthConfig); err != nil {
-				return nil, fmt.Errorf("list log drains unmarshal auth config: %w", err)
+			cfg, err := q.openLogDrainAuthConfig(authConfigJSON)
+			if err != nil {
+				return nil, fmt.Errorf("list log drains auth config: %w", err)
 			}
+			d.AuthConfig = cfg
 		}
 		drains = append(drains, d)
 	}
@@ -163,9 +235,11 @@ func (q *Queries) ListEnabledLogDrains(ctx context.Context) ([]domain.LogDrain, 
 			return nil, fmt.Errorf("list enabled log drains scan: %w", err)
 		}
 		if authConfigJSON != nil {
-			if err := json.Unmarshal(authConfigJSON, &d.AuthConfig); err != nil {
-				return nil, fmt.Errorf("list enabled log drains unmarshal auth config: %w", err)
+			cfg, err := q.openLogDrainAuthConfig(authConfigJSON)
+			if err != nil {
+				return nil, fmt.Errorf("list enabled log drains auth config: %w", err)
 			}
+			d.AuthConfig = cfg
 		}
 		drains = append(drains, d)
 	}
@@ -197,6 +271,13 @@ func (q *Queries) UpdateLogDrain(ctx context.Context, drainID, projectID string,
 		if _, ok := allowedColumns[k]; !ok {
 			return &domain.FieldError{Field: k}
 		}
+		if k == "auth_config" {
+			sealed, err := q.sealLogDrainAuthValue(v)
+			if err != nil {
+				return err
+			}
+			v = sealed
+		}
 		setClauses = append(setClauses, fmt.Sprintf("%s = $%d", k, param))
 		args = append(args, v)
 		param++
@@ -213,6 +294,25 @@ func (q *Queries) UpdateLogDrain(ctx context.Context, drainID, projectID string,
 		return ErrLogDrainNotFound
 	}
 	return nil
+}
+
+// sealLogDrainAuthValue seals an auth_config patch value, which the API passes
+// as encoded JSON bytes.
+func (q *Queries) sealLogDrainAuthValue(v any) (any, error) {
+	var raw []byte
+	switch typed := v.(type) {
+	case []byte:
+		raw = typed
+	case json.RawMessage:
+		raw = typed
+	default:
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			return nil, fmt.Errorf("marshal log drain auth config: %w", err)
+		}
+		raw = encoded
+	}
+	return q.sealLogDrainAuthConfig(raw)
 }
 
 func (q *Queries) DeleteLogDrain(ctx context.Context, drainID, projectID string) error {
