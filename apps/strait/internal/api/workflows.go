@@ -320,6 +320,18 @@ func (s *Server) handleUpdateWorkflow(ctx context.Context, input *UpdateWorkflow
 	if err := s.applyWorkflowUpdate(ctx, state, req); err != nil {
 		return nil, err
 	}
+	unchanged, err := s.workflowUpdateIsNoop(ctx, state, req)
+	if err != nil {
+		return nil, err
+	}
+	if unchanged {
+		steps, err := s.store.ListStepsByWorkflow(ctx, wf.ID)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("failed to list workflow steps")
+		}
+		wf.UpdatedBy = state.before.UpdatedBy
+		return &UpdateWorkflowOutput{Body: updateWorkflowResponseBody{Workflow: wf, Steps: steps}}, nil
+	}
 	if err := s.persistWorkflowUpdate(ctx, state, req); err != nil {
 		return nil, err
 	}
@@ -333,6 +345,7 @@ func (s *Server) handleUpdateWorkflow(ctx context.Context, input *UpdateWorkflow
 
 type updateWorkflowState struct {
 	workflow          *domain.Workflow
+	before            domain.Workflow
 	candidateSteps    []domain.WorkflowStep
 	previousVersionID string
 	previousVersion   int
@@ -342,10 +355,26 @@ type updateWorkflowState struct {
 func newUpdateWorkflowState(wf *domain.Workflow) *updateWorkflowState {
 	return &updateWorkflowState{
 		workflow:          wf,
+		before:            *wf,
 		previousVersionID: wf.VersionID,
 		previousVersion:   wf.Version,
 		previousCron:      wf.Cron,
 	}
+}
+
+// workflowUpdateIsNoop reports whether the edit changes nothing about the
+// pipeline definition. A save that changes nothing returns the existing
+// version and writes no new one.
+func (s *Server) workflowUpdateIsNoop(ctx context.Context, state *updateWorkflowState, req updateWorkflowRequest) (bool, error) {
+	var existing []domain.WorkflowStep
+	if req.Steps != nil {
+		var err error
+		existing, err = s.store.ListStepsByWorkflow(ctx, state.workflow.ID)
+		if err != nil {
+			return false, huma.Error500InternalServerError("failed to load existing workflow steps")
+		}
+	}
+	return workflowDefinitionUnchanged(&state.before, state.workflow, req.Steps, state.candidateSteps, existing), nil
 }
 
 func (s *Server) loadMutableWorkflow(ctx context.Context, workflowID string) (*domain.Workflow, error) {
