@@ -485,6 +485,7 @@ type apiServerDeps struct {
 	analyticsStore     api.AnalyticsStore
 	clickHouseExporter *clickhouse.Exporter
 	cdcWebhookReceiver *cdc.WebhookReceiver
+	usage              *usageRuntime
 }
 
 type pgxPoolStatter struct {
@@ -558,6 +559,9 @@ func startAPIServer(deps apiServerDeps) {
 		CacheBus:             deps.cacheBus,
 		CacheRegistry:        deps.cacheRegistry,
 		Encryptor:            deps.encryptor,
+		ProjectLimit:         usageProjectLimit(deps.usage),
+		MemberLimit:          usageMemberLimit(deps.usage),
+		PriorityLimit:        usagePriorityLimit(deps.usage),
 		CostService:          nilSafeCostService(costService),
 		AnomalyService:       nilSafeAnomalyService(anomalyService),
 		CHExporter:           deps.clickHouseExporter,
@@ -693,7 +697,7 @@ func profilingManagementAddr(cfg *config.Config) string {
 // It is symmetric to startAPIServer: the server shuts down before the HTTP
 // server on SIGTERM so that connected workers can reconnect to other replicas
 // before the HTTP surface disappears.
-func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor grpcserver.SecretDecryptor) (*grpcserver.Server, error) {
+func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor grpcserver.SecretDecryptor, extra ...grpcserver.ServerOption) (*grpcserver.Server, error) {
 	if cfg.Mode != "api" && cfg.Mode != "all" {
 		return nil, nil
 	}
@@ -722,6 +726,7 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 	if readyRunQueue, ok := q.(grpcserver.ReadyRunEnqueuer); ok {
 		opts = append(opts, grpcserver.WithReadyRunEnqueuer(readyRunQueue))
 	}
+	opts = append(opts, extra...)
 	srv, err := grpcserver.NewServer(cfg, queries, pub, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("grpc server: %w", err)
@@ -786,6 +791,7 @@ type workerRuntimeDeps struct {
 	clickHouseExporter *clickhouse.Exporter
 	workerPlane        *grpcserver.Server
 	encryptor          api.Encryptor
+	usage              *usageRuntime
 }
 
 func startCacheBus(g *pool.ContextPool, pub pubsub.Publisher) (*straitcache.Registry, *straitcache.Bus) {

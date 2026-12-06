@@ -1,0 +1,101 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"github.com/sourcegraph/conc/pool"
+
+	"strait/internal/api"
+	"strait/internal/config"
+	"strait/internal/usage"
+)
+
+// usageCountTTL is how long the Redis count cache keeps a project's meter total before
+// Postgres is read again. Admission never reads the cache, so a stale entry only makes a
+// pre-check or a usage header a moment behind.
+const usageCountTTL = 30 * time.Second
+
+// usageReconcileInterval is how often the cached counts of the projects named in
+// USAGE_LIMITS are rebuilt from usage_daily.
+const usageReconcileInterval = 5 * time.Minute
+
+// usageRuntime holds the Usage service and the project ids the reconcile loop repairs.
+type usageRuntime struct {
+	svc      *usage.Service
+	projects []string
+}
+
+// newUsageRuntime builds the Usage service from config. Limits and the enforcement mode
+// come from USAGE_LIMITS and USAGE_ENFORCEMENT; config load already validated both, so a
+// failure here is a wiring bug and stops start. rdb may be nil, in which case counts are
+// read from Postgres on every call.
+func newUsageRuntime(cfg *config.Config, db usage.DBTX, rdb redis.Cmdable) (*usageRuntime, error) {
+	limits, err := cfg.UsageLimitsConfig()
+	if err != nil {
+		return nil, fmt.Errorf("usage limits: %w", err)
+	}
+	opts := usage.Options{
+		Store:  usage.PGStore{},
+		DB:     db,
+		Limits: limits,
+		Mode:   usage.Mode(cfg.UsageEnforcement),
+	}
+	if rdb != nil {
+		opts.Counts = usage.NewCounts(usage.NewRedisCache(rdb), usageCountTTL)
+	}
+	svc, err := usage.New(opts)
+	if err != nil {
+		return nil, fmt.Errorf("usage service: %w", err)
+	}
+	return &usageRuntime{svc: svc, projects: limits.Projects()}, nil
+}
+
+// startUsageReconcile repairs the count cache for the projects that have their own limits
+// until ctx ends. Projects that only use the instance default are repaired by the cache TTL.
+func startUsageReconcile(g *pool.ContextPool, rt *usageRuntime) {
+	if rt == nil || len(rt.projects) == 0 {
+		return
+	}
+	g.Go(func(ctx context.Context) error {
+		ticker := time.NewTicker(usageReconcileInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+				if err := rt.svc.Reconcile(ctx, rt.projects); err != nil {
+					slog.Warn("usage reconcile failed", "error", err)
+				}
+			}
+		}
+	})
+}
+
+// The three helpers below return nil interfaces when usage is not wired, so the API sees a
+// nil seam instead of a typed nil that would pass its nil check.
+
+func usageProjectLimit(rt *usageRuntime) api.ProjectCreateLimit {
+	if rt == nil {
+		return nil
+	}
+	return usage.NewAPILimits(rt.svc)
+}
+
+func usageMemberLimit(rt *usageRuntime) api.MemberAssignLimit {
+	if rt == nil {
+		return nil
+	}
+	return usage.NewAPILimits(rt.svc)
+}
+
+func usagePriorityLimit(rt *usageRuntime) api.DispatchPriorityLimit {
+	if rt == nil {
+		return nil
+	}
+	return usage.NewAPILimits(rt.svc)
+}
