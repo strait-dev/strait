@@ -191,7 +191,7 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 				return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 			}
 			return []byte(s.config.JWTSigningKey), nil
-		}, jwt.WithExpirationRequired(), jwt.WithIssuer(domain.RunTokenIssuer))
+		}, jwt.WithExpirationRequired(), jwt.WithIssuer(domain.RunTokenIssuer), jwt.WithTimeFunc(s.authNow))
 		if err != nil || !token.Valid {
 			recordAuthDecision(r.Context(), "jwt", "failure")
 			respondError(w, r, http.StatusUnauthorized, "invalid run token")

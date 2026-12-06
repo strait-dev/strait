@@ -216,8 +216,7 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		if apiKey.RevokedAt != nil {
 			return nil, huma.Error401Unauthorized("target api key has been revoked")
 		}
-		now := time.Now()
-		if apiKey.ExpiresAt != nil && apiKey.ExpiresAt.Before(now) {
+		if apiKey.ExpiredAt(s.authNow()) {
 			return nil, huma.Error401Unauthorized("target api key has expired")
 		}
 		if apiKey.ProjectID != req.ProjectID {
