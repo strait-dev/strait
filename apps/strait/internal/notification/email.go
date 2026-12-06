@@ -118,7 +118,7 @@ func emailMessageForEvent(to []string, from, deliveryID, eventType string, paylo
 
 func genericEmailMessage(msg EmailMessage, eventType string, payload json.RawMessage) EmailMessage {
 	msg.Subject = "Strait notification: " + eventType
-	msg.Text = fmt.Sprintf("Event: %s\n\n%s\n", eventType, string(payload))
+	msg.Text = fmt.Sprintf("Event: %s\n\n%s\n", eventType, boundedPayloadText(payload))
 	return msg
 }
 

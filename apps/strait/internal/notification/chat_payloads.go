@@ -3,7 +3,29 @@ package notification
 import (
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
+
+// maxNotificationPayloadBytes bounds how much of an event payload a chat or
+// email notification repeats. A notification names the event and its ids; it
+// is not a copy of the data behind the event, so a long error or an oversized
+// payload is cut and marked.
+const maxNotificationPayloadBytes = 2048
+
+const notificationTruncatedMarker = "...(truncated)"
+
+// boundedPayloadText returns payload as text, cut at maxNotificationPayloadBytes
+// on a character boundary.
+func boundedPayloadText(payload []byte) string {
+	if len(payload) <= maxNotificationPayloadBytes {
+		return string(payload)
+	}
+	cut := maxNotificationPayloadBytes
+	for cut > 0 && !utf8.RuneStart(payload[cut]) {
+		cut--
+	}
+	return string(payload[:cut]) + notificationTruncatedMarker
+}
 
 func marshalSlackPayload(eventType string, payload []byte) ([]byte, error) {
 	return json.Marshal(slackPayload{Text: chatPayloadText(eventType, payload)})
@@ -23,10 +45,10 @@ type discordPayload struct {
 
 func chatPayloadText(eventType string, payload []byte) string {
 	var text strings.Builder
-	text.Grow(len(eventType) + len(payload) + len("[] "))
+	text.Grow(len(eventType) + min(len(payload), maxNotificationPayloadBytes) + len("[] ") + len(notificationTruncatedMarker))
 	text.WriteByte('[')
 	text.WriteString(eventType)
 	text.WriteString("] ")
-	text.Write(payload)
+	text.WriteString(boundedPayloadText(payload))
 	return text.String()
 }
