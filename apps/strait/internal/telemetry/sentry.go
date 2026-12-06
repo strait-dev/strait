@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -48,6 +49,11 @@ type SentryConfig struct {
 }
 
 const sentryFlushTimeout time.Duration = 2_000_000_000
+
+// sentryHTTPTimeout bounds one event upload. The SDK sends on its own worker
+// goroutine and drops events when its buffer is full, so a slow or dead
+// Sentry never blocks a request; this timeout also frees the worker.
+const sentryHTTPTimeout = 5 * time.Second
 
 // InitSentry initializes the process-wide Sentry SDK and returns a shutdown
 // function. An empty DSN leaves Sentry disabled and returns a no-op shutdown.
@@ -93,6 +99,7 @@ func SentryClientOptions(cfg SentryConfig, tracesSampleRate float64) sentry.Clie
 		MaxErrorDepth:           cfg.MaxErrorDepth,
 		PropagateTraceparent:    true,
 		StrictTraceContinuation: cfg.StrictTraceContinuation,
+		HTTPClient:              &http.Client{Timeout: sentryHTTPTimeout},
 	}
 	if tracesSampleRate > 0 {
 		opts.TracesSampler = SentryTracesSampler(tracesSampleRate)
@@ -135,6 +142,7 @@ func BeforeSend(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
 		return nil
 	}
 	ApplySentryFingerprint(event, hint)
+	ApplySentryErrorTags(event, hint)
 	sanitizeSentryEvent(event)
 	return event
 }

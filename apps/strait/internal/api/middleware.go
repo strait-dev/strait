@@ -19,6 +19,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/ratelimit"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
@@ -576,6 +577,9 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		if apiKey.EnvironmentID != "" {
 			ctx = context.WithValue(ctx, ctxEnvironmentIDKey, apiKey.EnvironmentID)
 		}
+
+		// Tenant ids go on the span, never on metric labels (see telemetry.SetSpanTenant).
+		telemetry.SetSpanTenant(ctx, apiKey.ProjectID, apiKey.EnvironmentID)
 
 		// Actor identity: API key requests are always attributed to the key itself.
 		// User-level actor context is only set via internal secret auth (see below)

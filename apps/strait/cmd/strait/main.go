@@ -73,7 +73,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return fmt.Errorf("invalid mode %q: must be api, worker, or all", cfg.Mode)
 	}
 
-	setupLogging(cfg.LogLevel, cfg.LogFormat)
+	setupLogging(cfg.LogLevel, cfg.LogFormat, "strait", cfg.SentryEnvironment)
 
 	if cfg.SentryDSN != "" {
 		release := cfg.SentryRelease
@@ -116,7 +116,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	)
 
 	// Initialize OpenTelemetry tracing
-	shutdownTracer, err := telemetry.Init(ctx, "strait", cfg.OTELEndpoint, cfg.SentryEnvironment)
+	shutdownTracer, err := telemetry.InitWithOptions(ctx, "strait", cfg.OTELEndpoint, cfg.SentryEnvironment, telemetry.TraceOptions{SampleRate: cfg.OTELTracesSampleRate})
 	if err != nil {
 		return fmt.Errorf("init telemetry: %w", err)
 	}
@@ -607,8 +607,8 @@ func (r redisPingerAdapter) Ping(ctx context.Context) error {
 
 // setupLogging configures the default slog logger from a level string and format.
 // When format is "text", a colorized tint handler is used (useful for local dev).
-// Otherwise the default JSON handler is used.
-func setupLogging(level, format string) {
+// Otherwise the JSON handler from telemetry.NewJSONLogHandler is used.
+func setupLogging(level, format, service, stage string) {
 	var logLevel slog.Level
 	switch level {
 	case "debug":
@@ -628,7 +628,7 @@ func setupLogging(level, format string) {
 			TimeFormat: time.Kitchen,
 		})
 	} else {
-		handler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel})
+		handler = telemetry.NewJSONLogHandler(os.Stdout, logLevel, service, stage)
 	}
 
 	slog.SetDefault(slog.New(handler))

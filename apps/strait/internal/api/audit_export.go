@@ -223,8 +223,7 @@ func (s *Server) emitExportCappedIfNeeded(ctx context.Context, capped bool, proj
 		"cap":      rowCap,
 	})
 	if s.metrics != nil && s.metrics.AuditEventsExportCapped != nil {
-		s.metrics.AuditEventsExportCapped.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("project_id", projectID)))
+		s.metrics.AuditEventsExportCapped.Add(ctx, 1)
 	}
 }
 

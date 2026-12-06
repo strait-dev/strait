@@ -150,9 +150,7 @@ func (r *Reaper) recordAuditRetentionDeleted(ctx context.Context, projectID stri
 	if r.metrics == nil || n <= 0 {
 		return
 	}
-	r.metrics.AuditRetentionDeleted.Add(ctx, n, metric.WithAttributes(
-		attribute.String("project_id", projectID),
-	))
+	r.metrics.AuditRetentionDeleted.Add(ctx, n, metric.WithAttributes())
 }
 
 // recordReclaimerSuccess increments the reclaimer success counter.
@@ -189,9 +187,7 @@ func (r *Reaper) recordDeadletterAged(ctx context.Context, projectID string, n i
 	if r.metrics == nil || n <= 0 {
 		return
 	}
-	r.metrics.AuditDeadletterAged.Add(ctx, n, metric.WithAttributes(
-		attribute.String("project_id", projectID),
-	))
+	r.metrics.AuditDeadletterAged.Add(ctx, n, metric.WithAttributes())
 }
 
 // reapDeadletter drops audit_events_deadletter rows older than the
