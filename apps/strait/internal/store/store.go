@@ -47,6 +47,7 @@ var (
 	ErrEventTriggerConflict             = errors.New("event trigger status update conflict")
 	ErrWorkflowVersionNotFound          = errors.New("workflow version not found")
 	ErrDeploymentVersionNotFound        = errors.New("deployment version not found")
+	ErrDeploymentVersionNotFinalized    = errors.New("deployment version must be finalized before it is promoted")
 	ErrNotificationChannelNotFound      = errors.New("notification channel not found")
 	ErrNotificationChannelLimitExceeded = errors.New("notification channel limit exceeded")
 	ErrLogDrainLimitExceeded            = errors.New("log drain limit exceeded")

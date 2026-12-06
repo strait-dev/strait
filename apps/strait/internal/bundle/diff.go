@@ -1,8 +1,32 @@
 package bundle
 
+import (
+	"slices"
+	"strings"
+)
+
+// ExistingSubscription is a webhook subscription already in the target
+// project, as the diff needs it to decide between CREATE and UPDATE.
+type ExistingSubscription struct {
+	URL    string
+	Events []string
+}
+
 // ComputeDiff compares a bundle against existing resources and produces
-// a list of actions to take during import.
+// a list of actions to take during import. It knows no existing webhook
+// subscription, so each subscription in the bundle is a CREATE; use
+// ComputeDiffWithSubscriptions to match them.
 func ComputeDiff(bundle *Bundle, existingJobSlugs map[string]bool, existingWorkflowSlugs map[string]bool, existingEnvSlugs map[string]bool) []DiffEntry {
+	return ComputeDiffWithSubscriptions(bundle, existingJobSlugs, existingWorkflowSlugs, existingEnvSlugs, nil)
+}
+
+// ComputeDiffWithSubscriptions is ComputeDiff with webhook subscription
+// matching: a subscription in the bundle that has the same URL and the same
+// set of event types as an existing one is an UPDATE of it, never a second
+// subscription. URLs are compared after redaction, so an exported URL with
+// redacted query values matches the stored URL it came from. The diff entry
+// names the redacted URL.
+func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs map[string]bool, existingWorkflowSlugs map[string]bool, existingEnvSlugs map[string]bool, existingSubs []ExistingSubscription) []DiffEntry {
 	resourceCount := len(bundle.Resources.Environments) +
 		len(bundle.Resources.Jobs) +
 		len(bundle.Resources.Workflows) +
@@ -69,14 +93,22 @@ func ComputeDiff(bundle *Bundle, existingJobSlugs map[string]bool, existingWorkf
 		}
 	}
 
-	// Webhook subscriptions.
+	// Webhook subscriptions match on URL and event types.
+	known := make(map[string]bool, len(existingSubs))
+	for _, sub := range existingSubs {
+		known[subscriptionKey(sub.URL, sub.Events)] = true
+	}
 	for _, sub := range bundle.Resources.WebhookSubscriptions {
-		entries = append(entries, DiffEntry{
+		entry := DiffEntry{
 			ResourceType: "webhook_subscription",
-			Slug:         sub.URL,
+			Slug:         RedactWebhookURL(sub.URL),
 			Action:       DiffCreate,
-			Details:      "webhook subscriptions are always recreated",
-		})
+		}
+		if known[subscriptionKey(sub.URL, sub.Events)] {
+			entry.Action = DiffUpdate
+			entry.Details = "matches an existing subscription by url and event types"
+		}
+		entries = append(entries, entry)
 	}
 
 	return entries
@@ -85,4 +117,19 @@ func ComputeDiff(bundle *Bundle, existingJobSlugs map[string]bool, existingWorkf
 // DependencyOrder returns the import order: environments, jobs, workflows, webhooks.
 func DependencyOrder() []string {
 	return []string{"environment", "job", "workflow", "webhook_subscription"}
+}
+
+// subscriptionKey is the identity of a webhook subscription: its redacted URL
+// and its event types as a sorted set.
+func subscriptionKey(rawURL string, events []string) string {
+	set := make(map[string]struct{}, len(events))
+	for _, e := range events {
+		set[e] = struct{}{}
+	}
+	sorted := make([]string, 0, len(set))
+	for e := range set {
+		sorted = append(sorted, e)
+	}
+	slices.Sort(sorted)
+	return RedactWebhookURL(rawURL) + "\x00" + strings.Join(sorted, "\x00")
 }

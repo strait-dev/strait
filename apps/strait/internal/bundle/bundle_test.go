@@ -40,7 +40,7 @@ func TestExportBundle_BasicRoundTrip(t *testing.T) {
 	jobIDToSlug := map[string]string{"j1": "resize-image"}
 	envIDToSlug := map[string]string{}
 
-	b := ExportBundle("proj-1", jobs, workflows, steps, envs, jobIDToSlug, envIDToSlug)
+	b := mustExportBundle(t, "proj-1", jobs, workflows, steps, envs, jobIDToSlug, envIDToSlug)
 
 	assert.Equal(t, Version, b.Version)
 	assert.Equal(t, "proj-1", b.SourceProjectID)
@@ -60,7 +60,7 @@ func TestExportBundle_SecretsRedacted(t *testing.T) {
 		},
 	}
 
-	b := ExportBundle("proj-1", nil, nil, nil, envs, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 
 	require.Len(t, b.Resources.Environments, 1)
 	env := b.Resources.Environments[0]
@@ -71,7 +71,7 @@ func TestExportBundle_SecretsRedacted(t *testing.T) {
 
 func TestExportBundle_EmptyProject(t *testing.T) {
 	t.Parallel()
-	b := ExportBundle("proj-empty", nil, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-empty", nil, nil, nil, nil, nil, nil)
 
 	assert.Equal(t, Version, b.Version)
 	assert.Empty(t, b.Resources.Jobs)
@@ -85,7 +85,7 @@ func TestExportBundle_EnvironmentSlugResolution(t *testing.T) {
 	}
 	envIDToSlug := map[string]string{"env-uuid-1": "production"}
 
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, envIDToSlug)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, envIDToSlug)
 
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Equal(t, "production", b.Resources.Jobs[0].EnvironmentSlug)
@@ -310,7 +310,7 @@ func TestExportBundle_MultipleJobs(t *testing.T) {
 		}
 	}
 
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 	assert.Len(t, b.Resources.Jobs, 10)
 }
 
@@ -342,7 +342,7 @@ func TestExportBundle_WebhookURLPreserved(t *testing.T) {
 	jobs := []domain.Job{
 		{Slug: "hook-job", Name: "Hook Job", WebhookURL: "https://hooks.example.com/notify"},
 	}
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Equal(t, "https://hooks.example.com/notify", b.Resources.Jobs[0].WebhookURL)
 }
@@ -352,7 +352,7 @@ func TestExportBundle_EmptyWebhookURLStaysEmpty(t *testing.T) {
 	jobs := []domain.Job{
 		{Slug: "no-hook", Name: "No Hook", WebhookURL: ""},
 	}
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Empty(t, b.Resources.Jobs[0].WebhookURL)
 }
@@ -362,7 +362,7 @@ func TestExportBundle_NilVariablesStayNil(t *testing.T) {
 	envs := []domain.Environment{
 		{Name: "Empty", Slug: "empty", Variables: nil},
 	}
-	b := ExportBundle("proj-1", nil, nil, nil, envs, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 	require.Len(t, b.Resources.Environments, 1)
 	assert.Nil(t, b.Resources.Environments[0].Variables)
 }
@@ -372,7 +372,7 @@ func TestExportBundle_VariablesRedactedNonNil(t *testing.T) {
 	envs := []domain.Environment{
 		{Name: "Prod", Slug: "prod", Variables: map[string]string{"SECRET": "hunter2", "TOKEN": "abc123"}},
 	}
-	b := ExportBundle("proj-1", nil, nil, nil, envs, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 	require.Len(t, b.Resources.Environments, 1)
 	vars := b.Resources.Environments[0].Variables
 	require.NotNil(t, vars)
@@ -380,4 +380,22 @@ func TestExportBundle_VariablesRedactedNonNil(t *testing.T) {
 	for k, v := range vars {
 		assert.Equal(t, RedactedPlaceholder, v, "variable %q", k)
 	}
+}
+
+// mustExportBundle exports with the positional arguments and fails the test on
+// an export error.
+func mustExportBundle(
+	t *testing.T,
+	projectID string,
+	jobs []domain.Job,
+	workflows []domain.Workflow,
+	steps map[string][]domain.WorkflowStep,
+	environments []domain.Environment,
+	jobIDToSlug map[string]string,
+	envIDToSlug map[string]string,
+) *Bundle {
+	t.Helper()
+	b, err := ExportBundle(projectID, jobs, workflows, steps, environments, jobIDToSlug, envIDToSlug)
+	require.NoError(t, err)
+	return b
 }

@@ -14,7 +14,7 @@ import (
 func TestExportBundle_EmptyJobs(t *testing.T) {
 	t.Parallel()
 
-	b := ExportBundle("proj-1", nil, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, nil, nil, nil)
 
 	require.NotNil(t, b)
 	assert.Empty(t, b.Resources.Jobs)
@@ -30,7 +30,7 @@ func TestExportBundle_EmptyWorkflows(t *testing.T) {
 		{ID: "j1", Slug: "test-job", Name: "Test", EndpointURL: "https://example.com"},
 	}
 
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Equal(t, "test-job", b.Resources.Jobs[0].Slug)
@@ -38,7 +38,7 @@ func TestExportBundle_EmptyWorkflows(t *testing.T) {
 }
 
 // TestExportBundle_MissingSlugMapping verifies that a job ID not in the slug map
-// results in an empty job slug on workflow steps.
+// fails the export with a typed error instead of writing an empty job slug.
 func TestExportBundle_MissingSlugMapping(t *testing.T) {
 	t.Parallel()
 
@@ -50,15 +50,13 @@ func TestExportBundle_MissingSlugMapping(t *testing.T) {
 			{ID: "s1", WorkflowID: "wf1", JobID: "missing-job-id", StepRef: "step-1"},
 		},
 	}
-	// Empty jobIDToSlug map, so the job ID won't resolve.
-	jobIDToSlug := map[string]string{}
 
-	b := ExportBundle("proj-1", nil, workflows, steps, nil, jobIDToSlug, nil)
+	b, err := ExportBundle("proj-1", nil, workflows, steps, nil, map[string]string{}, nil)
 
-	require.Len(t, b.Resources.Workflows, 1)
-	wf := b.Resources.Workflows[0]
-	require.Len(t, wf.Steps, 1)
-	assert.Empty(t, wf.Steps[0].JobSlug)
+	require.Nil(t, b)
+	var missing *MissingJobSlugError
+	require.ErrorAs(t, err, &missing)
+	assert.Equal(t, "step-1", missing.StepRef)
 }
 
 // TestExportBundle_NilMaps verifies nil maps do not cause panics.
@@ -73,7 +71,7 @@ func TestExportBundle_NilMaps(t *testing.T) {
 	}
 
 	// All maps are nil.
-	b := ExportBundle("proj-1", jobs, workflows, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, workflows, nil, nil, nil, nil)
 
 	require.NotNil(t, b)
 	require.Len(t, b.Resources.Jobs, 1)
@@ -104,7 +102,7 @@ func TestExportBundle_LargeBundle(t *testing.T) {
 		}
 	}
 
-	b := ExportBundle("proj-1", jobs, workflows, steps, nil, jobIDToSlug, nil)
+	b := mustExportBundle(t, "proj-1", jobs, workflows, steps, nil, jobIDToSlug, nil)
 
 	assert.Len(t, b.Resources.Jobs, 1000)
 	require.Len(t, b.Resources.Workflows, 100)
@@ -153,7 +151,7 @@ func FuzzExportBundle(f *testing.F) {
 			}
 		}
 
-		b := ExportBundle("proj", jobs, workflows, nil, nil, nil, nil)
+		b := mustExportBundle(t, "proj", jobs, workflows, nil, nil, nil, nil)
 		require.NotNil(t, b)
 		assert.Len(t, b.Resources.Jobs, numJobs)
 		assert.Len(t, b.Resources.Workflows, numWorkflows)

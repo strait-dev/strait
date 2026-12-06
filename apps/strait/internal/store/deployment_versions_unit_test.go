@@ -188,7 +188,7 @@ func TestGetAndFinalizeDeploymentVersionUnit(t *testing.T) {
 
 		now := time.Now().UTC()
 		db := &mockDBTX{queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-			require.Contains(t, sql, "SET status = 'finalized'")
+			require.Contains(t, sql, "SET status = CASE WHEN status = 'promoted' THEN 'promoted' ELSE 'finalized' END")
 			require.Equal(t, []any{"deployment-1", "project-1", "operator-1"}, args)
 			return &mockRow{scanFn: func(dest ...any) error {
 				fillDeploymentVersionDest(dest, "deployment-1", domain.DeploymentVersionStatusFinalized, now, true)

@@ -179,6 +179,9 @@ func (s *Server) handlePromoteDeploymentVersion(ctx context.Context, input *Prom
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")
 		}
+		if errors.Is(err, store.ErrDeploymentVersionNotFinalized) {
+			return nil, huma.Error409Conflict("deployment version must be finalized before it is promoted")
+		}
 		return nil, huma.Error500InternalServerError("failed to promote deployment version")
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionPromoted, "deployment_version", deployment.ID, map[string]any{
@@ -208,6 +211,9 @@ func (s *Server) handleRollbackDeploymentVersion(ctx context.Context, input *Rol
 	if err != nil {
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")
+		}
+		if errors.Is(err, store.ErrDeploymentVersionNotFinalized) {
+			return nil, huma.Error409Conflict("deployment version must be finalized before it is promoted")
 		}
 		return nil, huma.Error500InternalServerError("failed to rollback deployment version")
 	}
