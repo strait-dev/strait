@@ -124,6 +124,8 @@ itself; check there first.
 | `docscheck/` | The CI check for module READMEs |
 | `loadtest/` | Throughput, chaos, and endurance harness |
 | `e2e/` | End-to-end test suite |
+| `crash/` | Crash harness: runs the real binary, kills it, and checks that no run is lost or repeated (`-tags crash`) |
+| `crashpoint/` | Named kill points on the run path; a no-op unless built with `-tags crash` |
 | `testutil/` | Test database, factories, assertion helpers |
 
 Outside `internal/`: `cmd/strait/` (entrypoint, wiring, migration runner), `migrations/`
@@ -134,7 +136,7 @@ Grafana dashboards).
 ## Imports between packages
 
 No lint rule restricts imports between packages today, and some packages reach deep into
-others (for example `worker` imports `billing`, `store`, and `workflow`). Before adding an
+others (for example `worker` imports `billing`, `store`, and `api/grpc`). Before adding an
 import between two packages, list the current edges and keep the graph free of cycles:
 
 ```bash

@@ -31,7 +31,7 @@ Each line starts with the case that sends you there.
 - Writing a module `README.md`: follow `apps/strait/docs/contributing/module-readme.md`.
 - Naming a type, error, route, table, or doc page: use the words in
   `apps/strait/docs/glossary.md`.
-- Adding a package, an import between packages, or a mode, or finding where a feature lives:
+- Adding a module, an import between modules, or a mode, or finding where a feature lives:
   read `apps/strait/docs/architecture/overview.md`.
 - Writing or fixing tests: read `apps/strait/docs/testing.md`.
 
@@ -137,12 +137,11 @@ same phase as the behavior they cover.
 
 A change is done when:
 
-1. Both editions build (`go build ./...` and `go build -tags cloud ./...`).
-2. The relevant tests pass: unit, race, and integration when it applies.
-3. Lint passes, and the docs lint when docs changed.
-4. Docs, OpenAPI, `.env.example`, and the touched module READMEs match the new behavior.
-5. Migrations follow `apps/strait/docs/contributing/migrations.md`.
-6. A summary says what changed, why, and how it was validated.
+1. The build, test, and lint commands in section 7 pass, with the integration and docs lint
+   steps when they apply.
+2. Docs, OpenAPI, `.env.example`, and the touched module READMEs match the new behavior.
+3. Migrations follow `apps/strait/docs/contributing/migrations.md`.
+4. A summary says what changed, why, and how it was validated.
 
 When in doubt, prefer established project patterns, ask early, and keep changes explicit and
 verifiable.

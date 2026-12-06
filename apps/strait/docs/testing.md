@@ -1,7 +1,7 @@
 # Testing
 
 How to pick a test layer, how to name a test that proves a scenario, and how the crash
-harness runs in CI. The commands every change runs are in section 7 of `AGENTS.md`; the crash
+harness and the load tests run locally and in CI. The commands every change runs are in section 7 of `AGENTS.md`; the crash
 harness API is in [internal/crash/README.md](../internal/crash/README.md).
 
 ## Pick a layer
@@ -16,7 +16,7 @@ moving parts, and the higher layers run less often in CI.
 | integration | SQL, locks, the queue, pub/sub on real Postgres 18 and Redis 8 | `integration`: `go test -tags integration ./...` | Test, every push; race nightly |
 | crash | no run lost, stuck, or repeated when a process dies | `crash`: `go test -tags crash ./internal/crash/...` | Crash, see below |
 | e2e | a flow across the API server, queue, and worker in one process | `integration`: `./internal/e2e/...` | Test, `e2e` shard |
-| load | throughput, latency, and soak limits | `loadtest`, see below | Load Tests, manual |
+| load | throughput, latency, timer wake, and soak limits | `loadtest`, see [Load tests](#load-tests) | P0 Baseline (engine paths, nightly); Load Tests and Chaos (manual, chaos weekly) |
 | bench | the cost of one hot function | none: `go test -bench . -run '^$'` | Benchmarks, manual |
 
 How to choose between neighbors:
@@ -96,26 +96,64 @@ shape is always the same: `Start` a stack, create a job, start a load, kill (`Ru
 `KillAll`), stop the load, `WaitFinished`, and assert on the `Report` in subtests named by
 scenario ID. `TestP0BarJobKills` in `p0_bar_test.go` is the reference.
 
-Kill count: `STRAIT_CRASH_KILLS` sets how many kills `RunKills` runs; a test reads it with
-`KillsFromEnv` and falls back to 100. Tests with a fixed number of kills (such as
-`TestAllEngineProcessesKilled`) ignore it.
+### Running crash tests
+
+From `apps/strait`:
+
+```bash
+go test -tags crash ./internal/crash/...
+go test -tags crash -run 'TestP0BarJobKills/DUR-001' ./internal/crash/
+STRAIT_CRASH_KILLS=1000 STRAIT_CRASH_STRICT=1 go test -tags crash -run TestP0BarJobKills -timeout 110m ./internal/crash/
+```
+
+| Variable | Effect |
+|---|---|
+| `STRAIT_CRASH_KILLS` | How many kills `RunKills` runs; a test reads it with `KillsFromEnv` and falls back to 100. Pull requests use 100, every other CI trigger 1,000. Tests with a fixed number of kills (such as `TestAllEngineProcessesKilled`) ignore it. |
+| `STRAIT_CRASH_STRICT=1` | Known failures run and fail instead of skipping (see below). |
+| `STRAIT_CRASH_LEASE=production` | Starts every process with the shipped lease: `STALE_THRESHOLD` 60 s and `REAPER_INTERVAL` 30 s. Unset, the processes use a 4 s lease and a 1 s reaper, so a takeover takes seconds. |
+| `STRAIT_CRASH_BINARY=/path/to/strait` | Skips the build when iterating on a test. The binary must be built with `-tags crash`, or kill points never fire and the "no kill point fired" check fails. |
+
+**Known failures.** A test that fails against the engine because of a filed bug starts with
+`knownFailure(t, "<issue>")` (`internal/crash/known_failures_test.go`). It skips unless
+`STRAIT_CRASH_STRICT=1`, so an unrelated change is not red on a pull request; CI runs it
+strict on every other trigger, so `v2` stays red until the bug is fixed. A bar the engine
+misses is listed in `knownMisses` with its bug and measured number, logs the finding, and then
+goes through `knownFailure`. The pull request that fixes the bug removes the call. Never fix
+an engine bug inside a test change.
 
 ### In CI
 
 `.github/workflows/crash.yml` runs `internal/crash` in parallel shards, one job each, picked
-by test name (`-run` and `-skip` in the matrix). The `rest` shard skips every name the other
-shards run, so a new crash test runs there with no workflow change; give it a shard when it
-is slow. Known failures (`knownFailure`) skip on pull requests and run strict on every other
-trigger (`STRAIT_CRASH_STRICT=1`), so `v2` stays red until their bugs are fixed.
+by test name (`-run` and `-skip`). The shards are listed in `.github/crash-shards.json`: `core`,
+`jobs-slow`, `jobs`, `pipelines`, and `timers`. Every top-level crash test belongs to exactly
+one shard. The `plan` job runs `apps/strait/scripts/crash-shards.sh check` and fails when a
+test is in no shard or in two, or a shard selects nothing, so a new test needs a line in the
+JSON file (give it a shard of its own when it is slow). Each shard also fails first when its
+`-run` pattern selects no test, since an empty selection would pass green. A second job runs
+`go test -tags crash ./internal/crashpoint/...`, the only place the kill points' own tests run.
+
+The path filter is, under `apps/strait`: `cmd/strait`, `migrations`, and `internal/` `api`,
+`config`, `domain`, `queue`, `worker`, `workflow`, `scheduler`, `store`, `crash`, and
+`crashpoint`; plus `.github/workflows/crash.yml`, `.github/crash-shards.json`,
+`apps/strait/scripts/crash-shards.sh`, and `.github/actions/setup-go`.
 
 | Trigger | Kills | Job timeout |
 |---|---|---|
-| Pull request touching the engine, `cmd/strait`, `api`, `config`, `domain`, `crash`, `crashpoint`, or `migrations` | 100 | 45 min per shard |
-| Push to `v2` on the same paths | 1,000 | 120 min per shard |
-| Nightly at 05:00 UTC, and manual runs | 1,000 | 120 min per shard |
+| Pull request touching those paths | 100 | 45 min per shard |
+| Push to `v2` touching those paths | 1,000 | 120 min per shard |
+| Nightly at 05:00 UTC, and manual runs | 1,000, plus the production-lease shard | 120 min per shard |
 
-Scheduled and manual runs only fire from the default branch, which is why pushes to `v2`
-carry the 1,000 kill run until this workflow reaches it.
+The `production-lease` shard runs only nightly and on manual dispatch. It runs
+`TestP0BarJobKills` and the job kill rows (`TestJobKillMidCall`, `TestJobKillClaimHolder`,
+`TestJobWorkerKilled`, `TestJobGatewayKilled`) with `STRAIT_CRASH_LEASE=production`, 20 kills,
+and a 240 minute job timeout, because each takeover waits up to a 60 s lease plus a 30 s reaper
+cycle. Every other crash run uses a 4 s lease and a 1 s reaper, so it cannot show a takeover
+that only fails with the shipped timings.
+
+Each push to `v2` runs in its own concurrency group, so every merge gets its 1,000 kill result;
+a pull request's short run is replaced by its next push. Scheduled and manual runs only fire
+from the default branch, which is why pushes to `v2` carry the 1,000 kill run until this
+workflow reaches it.
 
 Gotchas:
 
@@ -125,27 +163,45 @@ Gotchas:
 - A failed test prints the last 200 log lines of every process; the job also uploads the
   full log as `crash-test-log-<shard>`. Rerun locally with the same `STRAIT_CRASH_KILLS` first:
   kills are random, so a failure at 1,000 may need several runs at 100 to show.
-- `STRAIT_CRASH_BINARY=/path/to/strait` skips the build when iterating on a test. The
-  binary must be built with `-tags crash`, or kill points never fire and the "no kill point
-  fired" check fails.
 - Recovery after a long kill loop can take minutes because each killed attempt backs off;
   the tests allow 3 minutes after the last kill.
 
 ## Load tests
 
-Three places hold load tests today, each with its own harness:
+Four places hold load tests, each with its own harness:
 
+- `test/loadtest` `TestP0*` (`-tags "loadtest,integration"`): the engine baseline. The
+  real `strait` binary runs in `all` mode against test containers and measures trigger to
+  start (LOAD-009, DUR-008), the smoke load (LOAD-002), the throughput ceiling (LOAD-001),
+  timer wake (LOAD-010), and queue rates (LOAD-025). `LOADTEST_TIER=quick` (default) takes a
+  few minutes; `LOADTEST_TIER=full` is the recorded baseline. LOAD-001 fails when the ceiling
+  per vCPU falls below a floor (`LOADTEST_BASELINE_RUNS_PER_VCPU` overrides it). Run it from
+  `apps/strait`:
+
+  ```bash
+  LOADTEST_TIER=quick STRAIT_TEST_FRESH_CONTAINER=1 \
+    go test -tags loadtest,integration -count=1 -v -run '^TestP0' -timeout 90m ./test/loadtest/
+  ```
+
+- `test/loadtest` other tests (`-tags "loadtest,integration"`): Vegeta HTTP load per API
+  area against an in-process server on the integration containers.
 - `internal/loadtest` (`-tags loadtest`): ramps, ceilings, chaos, and endurance against a
-  running server. Start it with `make loadtest-server`, then a `make loadtest-*` target; see
+  running server. Start it with `make loadtest-server`, then a `make loadtest-*` target; the
+  chaos suite needs its own container stack (`make loadtest-chaos-stack-up`). See
   [internal/loadtest/README.md](../internal/loadtest/README.md).
-- `test/loadtest` (`-tags "loadtest,integration"`): Vegeta HTTP load per API area against an
-  in-process server on the integration containers.
 - `internal/e2e` `TestLoad*` tests (`-tags integration`): volume tests of the queue, store,
   and pipelines, sized by `LOADTEST_VOLUME_TIER`.
 
-All three run from `.github/workflows/loadtest.yml`, by hand only. Their numbers describe
-the machine they ran on: compare a change against a run on the same runner type, never
-against a number in a doc.
+In CI:
+
+| Workflow | Runs | Trigger |
+|---|---|---|
+| `p0-baseline.yml` | `TestP0*`: the quick tier on a push to any branch that touches the engine paths (`cmd`, `api`, `queue`, `scheduler`, `store`, `worker`, `migrations`, `test/loadtest`), the full tier nightly at 03:17 UTC and on manual dispatch | push, schedule, manual |
+| `loadtest.yml` | the Vegeta tests, the quick validation, and the `internal/e2e` load tests | manual |
+| `chaos.yml` | `make loadtest-chaos` against the chaos stack | weekly (Sunday 04:23 UTC), manual |
+
+The numbers describe the machine they ran on: compare a change against a run on the same
+runner type, never against a number in a doc.
 
 ## Benchmarks
 
