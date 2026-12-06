@@ -37,8 +37,9 @@ func TestSecurityFilterPatterns(t *testing.T) {
 			expr := json.RawMessage(fmt.Sprintf(`{"eq":[["v",%q]]}`, pattern))
 			secFilterWithin(t, 2*time.Second, func() {
 				ok, err := Eval(expr, payload)
-				assert.NoError(t, err, "pattern %q", pattern)
-				assert.False(t, ok, "a pattern is only ever a literal to compare against")
+				if assert.NoError(t, err, "pattern %q", pattern) {
+					assert.False(t, ok, "a pattern is only ever a literal to compare against")
+				}
 			})
 		}
 	})
@@ -64,17 +65,17 @@ func TestSecurityFilterPatterns(t *testing.T) {
 			conds[i] = `["a","1"]`
 		}
 		_, err := Eval(json.RawMessage(`{"eq":[`+strings.Join(conds, ",")+`]}`), payload)
-		assert.Error(t, err, "too many conditions")
+		require.Error(t, err, "too many conditions")
 
 		_, err = Eval(json.RawMessage(fmt.Sprintf(`{"has":[%q]}`, strings.Repeat("a", maxFilterPathLength+1))), payload)
-		assert.Error(t, err, "path over the length cap")
+		require.Error(t, err, "path over the length cap")
 
 		_, err = Eval(json.RawMessage(fmt.Sprintf(`{"has":[%q]}`, strings.TrimSuffix(strings.Repeat("a.", maxFilterPathDepth+1), "."))), payload)
-		assert.Error(t, err, "path over the depth cap")
+		require.Error(t, err, "path over the depth cap")
 
 		huge := `{"has":["a"],"eq":[["a","` + strings.Repeat("x", maxFilterBytes) + `"]]}`
 		_, err = Eval(json.RawMessage(huge), payload)
-		assert.Error(t, err, "filter over the byte cap")
+		require.Error(t, err, "filter over the byte cap")
 
 		_, err = Eval(json.RawMessage(`{"has":["a"]}`), json.RawMessage(`{"a":"`+strings.Repeat("x", maxPayloadBytes)+`"}`))
 		assert.Error(t, err, "payload over the byte cap")

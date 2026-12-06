@@ -249,7 +249,7 @@ func secSweepDump(sb *strings.Builder, v reflect.Value, depth int) {
 	if depth > 8 || !v.IsValid() {
 		return
 	}
-	switch v.Kind() {
+	switch v.Kind() { //nolint:exhaustive // only these kinds can hold text; the others carry none
 	case reflect.String:
 		sb.WriteString(v.String())
 		sb.WriteByte('\n')
@@ -710,7 +710,7 @@ func secSweepRun(t *testing.T, srv *Server, st *secSweepStore, bodies *secSweepB
 		params = strings.Count(rt.Route, "{")
 	}
 	st.mu.Lock()
-	var names []string
+	names := make([]string, 0, len(st.calls)-start)
 	unscoped := false
 	for _, c := range st.calls[start:] {
 		names = append(names, c.Method)

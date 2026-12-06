@@ -3,7 +3,6 @@ package cdc
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"strait/internal/domain"
@@ -42,6 +41,6 @@ func TestSecurityNotificationTriggerPayload(t *testing.T) {
 			assert.Contains(t, []string{"event_type", "run_id", "job_id", "project_id", "status", "attempt", "error", "timestamp"}, key,
 				"the run notification may carry only ids, status, and the error line")
 		}
-		assert.False(t, strings.Contains(body, "authorization"))
+		assert.NotContains(t, body, "authorization")
 	})
 }

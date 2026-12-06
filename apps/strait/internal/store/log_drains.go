@@ -61,7 +61,7 @@ func (q *Queries) openLogDrainAuthConfig(stored []byte) (map[string]string, erro
 	}
 	ciphertext, err := base64.StdEncoding.DecodeString(sealed)
 	if err != nil {
-		return doc, nil
+		return doc, nil //nolint:nilerr // not base64, so the single header is a plaintext header that shares the envelope key name
 	}
 	enc, err := q.secretEncryptor()
 	if err != nil {
@@ -71,7 +71,7 @@ func (q *Queries) openLogDrainAuthConfig(stored []byte) (map[string]string, erro
 	if err != nil {
 		// A lone header literally named like the envelope key, stored in
 		// plaintext, is not ciphertext.
-		return doc, nil
+		return doc, nil //nolint:nilerr // see above: undecryptable means the value was never sealed
 	}
 	var opened map[string]string
 	if err := json.Unmarshal(plain, &opened); err != nil {

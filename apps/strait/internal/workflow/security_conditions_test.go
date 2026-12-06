@@ -41,7 +41,7 @@ func TestSecurityConditionLanguage(t *testing.T) {
 		} {
 			cond := json.RawMessage(fmt.Sprintf(`{"type":%q,"left":"a","right":"a"}`, op))
 			ok, err := EvaluateCondition(cond, statuses)
-			assert.Error(t, err, "operator %q must be refused", op)
+			require.Error(t, err, "operator %q must be refused", op)
 			assert.False(t, ok, "operator %q must not run the step", op)
 		}
 	})
@@ -78,7 +78,7 @@ func TestSecurityConditionLanguage(t *testing.T) {
 
 		long := strings.Repeat("a", maxRegexPatternLen+1)
 		_, err := EvaluateCondition(json.RawMessage(fmt.Sprintf(`{"type":"regex","left":"a","right":%q}`, long)), statuses)
-		assert.Error(t, err, "a pattern over the length limit is refused")
+		require.Error(t, err, "a pattern over the length limit is refused")
 
 		_, err = EvaluateCondition(json.RawMessage(fmt.Sprintf(`{"type":"regex","left":%q,"right":"a"}`, strings.Repeat("a", maxRegexInputLen+1))), statuses)
 		assert.Error(t, err, "an input over the length limit is refused")
@@ -94,8 +94,9 @@ func TestSecurityConditionLanguage(t *testing.T) {
 			cond := json.RawMessage(strings.Repeat(open, depth) + `{"type":"step_status","step_ref":"build","status":"completed"}` + strings.Repeat(closing, depth))
 			secCondWithin(t, 2*time.Second, func() {
 				ok, err := EvaluateCondition(cond, statuses)
-				assert.Error(t, err, "%s nested %d deep", wrap, depth)
-				assert.False(t, ok)
+				if assert.Error(t, err, "%s nested %d deep", wrap, depth) {
+					assert.False(t, ok)
+				}
 			})
 		}
 	})
@@ -125,8 +126,9 @@ func TestSecurityConditionLanguage(t *testing.T) {
 		cond := json.RawMessage(`{"type":"all_of","conditions":[` + strings.Join(parts, ",") + `]}`)
 		secCondWithin(t, 20*time.Second, func() {
 			ok, err := EvaluateCondition(cond, statuses)
-			assert.NoError(t, err)
-			assert.True(t, ok)
+			if assert.NoError(t, err) {
+				assert.True(t, ok)
+			}
 		})
 	})
 }

@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"errors"
 	"fmt"
 	"testing"
 
@@ -23,7 +22,7 @@ func TestSecurityStreamFlood(t *testing.T) {
 		for i := 5; i < 50; i++ {
 			err := r.Register(makeWorker(fmt.Sprintf("w%d", i), "proj-noisy", "", []string{"default"}, 1))
 			require.Error(t, err)
-			assert.True(t, errors.Is(err, ErrWorkerStreamQuotaExceeded), "flood stream %d: %v", i, err)
+			require.ErrorIs(t, err, ErrWorkerStreamQuotaExceeded, "flood stream %d", i)
 		}
 
 		require.NoError(t, r.Register(makeWorker("w0", "proj-quiet", "", []string{"default"}, 1)), "another project is unaffected")
@@ -39,7 +38,7 @@ func TestSecurityStreamFlood(t *testing.T) {
 		}
 		err := r.Register(makeWorker("w9", "proj-1", "key-noisy", []string{"default"}, 1))
 		require.Error(t, err)
-		assert.True(t, errors.Is(err, ErrWorkerStreamQuotaExceeded))
+		require.ErrorIs(t, err, ErrWorkerStreamQuotaExceeded)
 
 		require.NoError(t, r.Register(makeWorker("w10", "proj-1", "key-quiet", []string{"default"}, 1)))
 	})
@@ -54,7 +53,7 @@ func TestSecurityStreamFlood(t *testing.T) {
 		}
 		err := r.ReservePendingStream("proj-noisy", "")
 		require.Error(t, err)
-		assert.True(t, errors.Is(err, ErrWorkerStreamQuotaExceeded), "a flood of half-open streams is bounded")
+		require.ErrorIs(t, err, ErrWorkerStreamQuotaExceeded, "a flood of half-open streams is bounded")
 		require.NoError(t, r.ReservePendingStream("proj-quiet", ""))
 
 		r.ReleasePendingStream("proj-noisy", "")

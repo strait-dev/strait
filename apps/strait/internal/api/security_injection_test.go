@@ -106,6 +106,7 @@ func TestSecurityInjectionPayloads(t *testing.T) {
 	}
 
 	check := func(t *testing.T, surface string, build func(rt secSweepRoute, payload string) (target, body string, ok bool)) {
+		t.Helper()
 		sent := 0
 		for _, rt := range routes {
 			if secSecretsStream(rt.Route) {

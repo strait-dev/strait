@@ -147,7 +147,7 @@ func TestSecuritySpanAttributes(t *testing.T) {
 			fset := token.NewFileSet()
 			file, err := parser.ParseFile(fset, path, src, 0)
 			if err != nil {
-				return nil
+				return nil //nolint:nilerr // a file that does not parse is skipped, not a test failure
 			}
 			files++
 			ast.Inspect(file, func(n ast.Node) bool {

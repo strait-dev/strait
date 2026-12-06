@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -46,13 +45,14 @@ func TestSecurityFanOutLimits(t *testing.T) {
 		policy := &domain.WorkflowPolicy{MaxFanOut: maxFanOut}
 
 		build := func(children int) []domain.WorkflowStep {
-			out := []domain.WorkflowStep{{StepRef: "root"}}
+			out := make([]domain.WorkflowStep, 1, 1+children)
+			out[0] = domain.WorkflowStep{StepRef: "root"}
 			for i := range children {
 				out = append(out, domain.WorkflowStep{StepRef: fmt.Sprintf("c%d", i), DependsOn: []string{"root"}})
 			}
 			return out
 		}
-		assert.NoError(t, validateWorkflowPolicyFanOut(policy, build(maxFanOut)))
+		require.NoError(t, validateWorkflowPolicyFanOut(policy, build(maxFanOut)))
 		err := validateWorkflowPolicyFanOut(policy, build(maxFanOut+1))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "max_fan_out")
@@ -72,7 +72,7 @@ func TestSecurityFanOutLimits(t *testing.T) {
 			}
 			return out
 		}
-		assert.NoError(t, validateWorkflowPolicyDepth(policy, chain(maxDepth)))
+		require.NoError(t, validateWorkflowPolicyDepth(policy, chain(maxDepth)))
 		assert.Error(t, validateWorkflowPolicyDepth(policy, chain(maxDepth+1)))
 	})
 
@@ -81,7 +81,7 @@ func TestSecurityFanOutLimits(t *testing.T) {
 			{StepRef: "a", JobID: "job-1", DependsOn: []string{"b"}},
 			{StepRef: "b", JobID: "job-1", DependsOn: []string{"a"}},
 		}
-		assert.Error(t, validateWorkflowSteps(cyclic))
+		require.Error(t, validateWorkflowSteps(cyclic))
 
 		self := []workflowStepRequest{{StepRef: "a", JobID: "job-1", DependsOn: []string{"a"}}}
 		assert.Error(t, validateWorkflowSteps(self))
@@ -107,7 +107,7 @@ func TestSecurityRunLineageLimits(t *testing.T) {
 
 		_, err := srv.handleSDKContinue(context.Background(), &SDKContinueInput{RunID: "run-at-cap"})
 		var statusErr huma.StatusError
-		require.True(t, errors.As(err, &statusErr), "got %v", err)
+		require.ErrorAs(t, err, &statusErr)
 		assert.Equal(t, http.StatusBadRequest, statusErr.GetStatus())
 		assert.Zero(t, enqueued, "a refused continuation enqueues nothing")
 	})
