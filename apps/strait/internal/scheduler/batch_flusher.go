@@ -11,6 +11,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/usage"
 
 	"github.com/google/uuid"
 )
@@ -70,6 +71,11 @@ func (f *BatchFlusher) pollLocked(ctx context.Context) error {
 	jobCache := make(map[string]*domain.Job)
 	for _, batch := range batches {
 		if err := f.flush(ctx, batch, jobCache); err != nil {
+			if errors.Is(err, usage.ErrOverLimit) || errors.Is(err, usage.ErrServiceDegraded) {
+				// The buffered items stay in place and flush when the limit allows.
+				slog.Warn("batch flusher: flush deferred by usage", "job_id", batch.JobID, "batch_key", batch.BatchKey, "error", err)
+				continue
+			}
 			slog.Error("batch flusher: flush", "job_id", batch.JobID, "batch_key", batch.BatchKey, "error", err)
 		}
 	}

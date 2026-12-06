@@ -10,6 +10,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/usage"
 )
 
 const (
@@ -76,11 +77,17 @@ func (p *DebouncePoller) pollLocked(ctx context.Context) error {
 			continue
 		}
 		if err := p.fireDebounce(ctx, *claimed); err != nil {
-			slog.Error("debounce poller: fire", "id", item.ID, "job_id", item.JobID, "error", err)
-			if errors.Is(err, queue.ErrEnqueueThrottled) {
-				p.rescheduleThrottledPending(ctx, *claimed)
+			if errors.Is(err, usage.ErrOverLimit) {
+				// A project limit refused the run, exactly as it would refuse a direct trigger.
+				// The pending fire is dropped so it does not retry into the next period.
+				slog.Warn("debounce poller: dropping fire, project limit reached", "id", item.ID, "job_id", item.JobID, "error", err)
+			} else {
+				slog.Error("debounce poller: fire", "id", item.ID, "job_id", item.JobID, "error", err)
+				if errors.Is(err, queue.ErrEnqueueThrottled) || errors.Is(err, usage.ErrServiceDegraded) {
+					p.rescheduleThrottledPending(ctx, *claimed)
+				}
+				continue
 			}
-			continue
 		}
 		completed, err := p.store.CompleteDebouncePending(ctx, claimed.ID, claimed.FireAt)
 		if err != nil {

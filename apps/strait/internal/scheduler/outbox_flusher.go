@@ -12,6 +12,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/usage"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -360,6 +361,11 @@ func classifyOutboxEnqueueError(err error) outboxEnqueueDisposition {
 	}
 	if errors.Is(err, queue.ErrEnqueueThrottled) {
 		return outboxEnqueueRetryable
+	}
+	// A project limit refusal is final for the row: retrying would run it in the next
+	// period and spend that period's allowance. A usage store outage is retried.
+	if errors.Is(err, usage.ErrOverLimit) {
+		return outboxEnqueueTerminal
 	}
 	if _, ok := queue.AsTerminalEnqueue(err); ok {
 		return outboxEnqueueTerminal
