@@ -4,6 +4,7 @@ package crash
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -49,25 +50,39 @@ func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
 }
 
 // CreateAPIKey creates an API key in the stack's project and returns the raw
-// key.
+// key. A stack that just started can answer 429 while the API's database
+// admission control warms up, so it retries a throttled or unreachable
+// request for up to a minute; any other answer ends it.
 func (s *Stack) CreateAPIKey(ctx context.Context, name string, scopes []string) (string, error) {
-	var out struct {
-		Key string `json:"key"`
-	}
-	status, err := s.post(ctx, "/v1/api-keys", "", map[string]any{
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	body := map[string]any{
 		"project_id": s.projectID,
 		"name":       name,
 		"scopes":     scopes,
 		// A key needs a lifetime unless the project sets a maximum.
 		"expires_in_days": 1,
-	}, &out)
-	if err != nil {
-		return "", fmt.Errorf("create api key %s: %w", name, err)
 	}
-	if status != http.StatusCreated && status != http.StatusOK || out.Key == "" {
-		return "", fmt.Errorf("create api key %s: status %d", name, status)
+	backoff := 100 * time.Millisecond
+	for {
+		var out struct {
+			Key string `json:"key"`
+		}
+		status, err := s.post(ctx, "/v1/api-keys", "", body, &out)
+		if err == nil && (status == http.StatusCreated || status == http.StatusOK) && out.Key != "" {
+			return out.Key, nil
+		}
+		if status != 0 && status != http.StatusTooManyRequests && status != http.StatusServiceUnavailable {
+			if err == nil {
+				err = errors.New("the response has no key")
+			}
+			return "", fmt.Errorf("create api key %s: status %d: %w", name, status, err)
+		}
+		if serr := sleepCtx(ctx, backoff); serr != nil {
+			return "", fmt.Errorf("create api key %s: %w (last status %d, last error: %w)", name, serr, status, errors.Join(err))
+		}
+		backoff = min(backoff*2, time.Second)
 	}
-	return out.Key, nil
 }
 
 // WorkerClientConfig describes a fake connected worker.

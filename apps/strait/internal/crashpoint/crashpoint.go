@@ -52,7 +52,10 @@ const (
 	// run row is written and before its PgQue ready event is sent.
 	QueueBeforeReadyEvent Point = "queue.before_ready_event"
 	// APIBeforeIdempotencyComplete fires after a request that holds a pending
-	// idempotency key succeeded and before its result is saved on the key.
+	// idempotency key succeeded. The result is saved on the request's own
+	// transaction, so the point sits after that commit and the key already
+	// holds the result; on the path without a request transaction it sits
+	// before the result is saved.
 	APIBeforeIdempotencyComplete Point = "api.before_idempotency_complete"
 	// QueueBeforeEnqueueExisting fires when a run already moved back to
 	// queued is about to get its ready event, before the event is sent.
