@@ -1,0 +1,61 @@
+package usage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+// resourceCountSQL counts the rows a project holds of each counted resource. Every query
+// takes the project id as $1. LimitProjects is counted per organization and takes the
+// organization id; LimitWorkers counts live connections, not rows, so it has no query.
+var resourceCountSQL = map[LimitKey]string{
+	LimitJobs:         `SELECT COUNT(*) FROM jobs WHERE project_id = $1`,
+	LimitEnvironments: `SELECT COUNT(*) FROM environments WHERE project_id = $1`,
+	LimitMembers:      `SELECT COUNT(DISTINCT user_id) FROM project_member_roles WHERE project_id = $1`,
+	LimitLogDrains:    `SELECT COUNT(*) FROM log_drains WHERE project_id = $1`,
+	LimitChannels:     `SELECT COUNT(*) FROM notification_channels WHERE project_id = $1`,
+	LimitCronSchedules: `SELECT
+		(SELECT COUNT(*) FROM jobs WHERE project_id = $1 AND cron IS NOT NULL AND cron != '') +
+		(SELECT COUNT(*) FROM workflows WHERE project_id = $1 AND cron IS NOT NULL AND cron != '')`,
+	LimitProjects: `SELECT COUNT(*) FROM projects WHERE org_id = $1 AND deleted_at IS NULL`,
+}
+
+// CountResource counts how many rows of a counted resource scopeID holds, with db. scopeID
+// is a project id, or an organization id for LimitProjects.
+func CountResource(ctx context.Context, db DBTX, scopeID string, key LimitKey) (int64, error) {
+	query, ok := resourceCountSQL[key]
+	if !ok {
+		return 0, fmt.Errorf("usage: %q has no row count", string(key))
+	}
+	var n int64
+	if err := db.QueryRow(ctx, query, scopeID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count %s: %w", key, err)
+	}
+	return n, nil
+}
+
+// AdmitCreate is AdmitResource with the module's own row count. Call it with the same
+// transaction that inserts the row, just before the insert.
+func (s *Service) AdmitCreate(ctx context.Context, tx DBTX, scopeID string, key LimitKey) error {
+	if tx == nil && s.db == nil {
+		return errors.New("usage: a transaction or a database is required")
+	}
+	return s.AdmitResource(ctx, tx, scopeID, key, func(ctx context.Context) (int64, error) {
+		return CountResource(ctx, s.txOrDB(tx), scopeID, key)
+	})
+}
+
+// MaxDispatchPriority returns the highest dispatch priority the project may use. The
+// second result is false when there is no cap.
+func (s *Service) MaxDispatchPriority(projectID string) (int, bool) {
+	v, ok := s.limits.Lookup(projectID, LimitMaxDispatchPriority)
+	return clampInt(v), ok
+}
+
+// PipelineStepLimit returns the most steps one pipeline of the project may have. The
+// second result is false when there is no cap.
+func (s *Service) PipelineStepLimit(projectID string) (int, bool) {
+	v, ok := s.limits.Lookup(projectID, LimitPipelineSteps)
+	return clampInt(v), ok
+}

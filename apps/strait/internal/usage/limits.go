@@ -24,6 +24,9 @@ const (
 	LimitChannels      LimitKey = "channels"
 	LimitCronSchedules LimitKey = "cron_schedules"
 	LimitWorkers       LimitKey = "workers"
+	// LimitProjects counts the live projects of one organization. It has no per-project
+	// entry: only the instance default applies.
+	LimitProjects LimitKey = "projects"
 )
 
 // Value limits.
@@ -36,6 +39,10 @@ const (
 	LimitRecordRetentionDays LimitKey = "record_retention_days"
 	// LimitRESTRequestsPerMinute caps REST requests per minute for a project.
 	LimitRESTRequestsPerMinute LimitKey = "rest_requests_per_minute"
+	// LimitMaxDispatchPriority is the highest dispatch priority a project may use.
+	LimitMaxDispatchPriority LimitKey = "max_dispatch_priority"
+	// LimitPipelineSteps is the most steps one pipeline may have.
+	LimitPipelineSteps LimitKey = "pipeline_steps"
 )
 
 // unlimitedWord spells "no limit" in config. Zero is rejected at load (CFG-Q6).
@@ -43,11 +50,12 @@ const unlimitedWord = "unlimited"
 
 var resourceKeys = []LimitKey{
 	LimitJobs, LimitEnvironments, LimitMembers, LimitLogDrains,
-	LimitChannels, LimitCronSchedules, LimitWorkers,
+	LimitChannels, LimitCronSchedules, LimitWorkers, LimitProjects,
 }
 
 var valueKeys = []LimitKey{
 	LimitConcurrency, LimitRunRetentionDays, LimitRecordRetentionDays, LimitRESTRequestsPerMinute,
+	LimitMaxDispatchPriority, LimitPipelineSteps,
 }
 
 // MeterLimitKey returns the key of the limit on meter m in period p, such as
