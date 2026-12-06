@@ -102,6 +102,29 @@ keeps every committed transaction. `Stack.DB` does not go through the proxy.
   an effect at the endpoint, no key has two effects, and no effect matches an unknown run.
 - `Stack.Runs(ctx)` reads every run row with its state, attempt, and trigger key.
 
+**Job kill matrix additions** (`gate.go`, `jobs.go`, `outage.go`, `grpcworker.go`)
+
+- `Stack.NewGate()` puts a `Gate` between a job and the fake endpoint: `Hold`, `Release`,
+  `Fail(on)`, `Arrivals()` (each call when it arrives, with `Forwarded`, `Abandoned`,
+  `Failed`), `WaitArrivals(ctx, n)`, `WaitAbandoned(ctx, i)`. Released calls go on to the
+  endpoint, so the ledger still decides effects.
+- `Stack.CreateJobWith(ctx, JobSpec, JobOptions{EndpointURL, Fields})` creates a job with an
+  endpoint (such as a gate) or extra create fields (`cron`, `max_concurrency`,
+  `execution_mode`).
+- `Stack.TriggerOnce(ctx, jobID, key)` sends one trigger and returns its status, with no
+  retry. `Stack.ReplayDeadLetter`, `Stack.JobRuns`, and `Stack.WaitRunStatus` read and move
+  single runs.
+- `Stack.DatabaseOutage(ctx, down)` refuses new connections to the stack database, closes
+  every open one, and reopens it after `down`, as a primary failover does.
+- `GatewayProcesses(n)` returns `all` processes with the gRPC worker plane on and their
+  addresses; `Stack.CreateAPIKey` makes a key with `WorkerScope`. `StartWorkerClient` runs a
+  fake worker in the test process: `Hold`, `Release`, `DropAfterNextResult`,
+  `DropConnection`, `Kill`, `Tasks()` (each assignment, `Answered` when a success result was
+  sent, `Abandoned` when a later registration reported it lost), `WaitTasks`, `WaitStreams`.
+  On every reconnect the fake worker reports each task it dropped without a result as an
+  `abandoned` in-flight task, as the SDK protocol expects; without that report the gateway
+  keeps such a run `executing` while the same worker ID stays connected.
+
 ## Hides
 
 How the binary is built and configured: the environment (short heartbeat and stale
@@ -157,6 +180,15 @@ with the `job_run_read_state` view for the project it created.
 - Back-to-back crash test binaries share the Postgres container by name; the previous
   binary's reaper can remove it while the next one migrates. Run crash tests in one `go test`
   call, or wait for the old containers to go.
+- The gate reads a call's body before it holds the call: Go's HTTP server only sees a
+  caller's connection close after the body is read, so a held call from a killed process is
+  marked abandoned only then.
+- A fake worker runs in the test process, so its `Kill` closes the connection rather than
+  sending SIGKILL to a process; the gateway sees the same stream loss.
+- Worker-mode runs make no call to the fake endpoint, so `Report.Problems()` counts them as
+  completed without an effect; worker tests check the fake worker's ledger instead.
+- `DatabaseOutage` uses `ALTER DATABASE ... ALLOW_CONNECTIONS`, which blocks the harness's
+  own checker pool too until the database reopens.
 
 ## Testing
 
@@ -168,6 +200,11 @@ with the `job_run_read_state` view for the project it created.
   matrix (DUR-029, DUR-031 to DUR-034) is in `kill_matrix_pipelines_test.go`: it pauses
   `worker-2` so `worker-1` alone claims a step, kills, stops, or drains `worker-1`, and
   resumes `worker-2` as the surviving engine process.
+- `kill_matrix_jobs_test.go` is the job kill matrix: kills mid-call and of the claim holder,
+  a stalled worker, SIGTERM drains, database outages, cron overlap under kills, a run with no
+  ready event, counters after kills, trigger kills (DUR-013, DUR-079), and the gateway and
+  fake worker rows. `TestJobRunWithoutReadyEvent` waits for the ready-run reconciler's fixed
+  5 minute interval.
 - Run: `go test -tags crash ./internal/crash/...`. `STRAIT_CRASH_KILLS` sets the kill count:
   100 when unset (pull requests), 1,000 nightly.
 - A test that fails against today's engine because of a filed bug starts with `knownFailure(t,
