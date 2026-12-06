@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -246,4 +248,25 @@ func TestRunsReplayCopiesPriorityTagsAndConcurrencyKey(t *testing.T) {
 		assert.JSONEq(t, `{"a":1}`, string(replay.Payload))
 	}
 	assert.Equal(t, domain.StatusFailed, original.Status, "RUNS-179 the original is unchanged")
+}
+
+func TestRunsErrorChainStaysOutOfResponses(t *testing.T) {
+	t.Parallel()
+
+	const marker = "pg-host-10.0.0.7-secret-chain-marker"
+	var chain error = errors.New(marker)
+	for range 1000 {
+		chain = fmt.Errorf("layer: %w", chain)
+	}
+	ms := &APIStoreMock{
+		GetRunFunc: func(context.Context, string) (*domain.JobRun, error) { return nil, chain },
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-1", ""))
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.NotContains(t, w.Body.String(), marker, "DOM-089 the cause chain is not serialized to the client")
+	assert.NotContains(t, w.Body.String(), "layer:")
 }
