@@ -20,6 +20,10 @@ type TriggerRequest struct {
 	ConcurrencyKey string            `json:"concurrency_key,omitempty" validate:"max=256"`
 	DebounceKey    string            `json:"debounce_key,omitempty" validate:"max=256"`
 	BatchKey       string            `json:"batch_key,omitempty" validate:"max=256"`
+	// DebugMode starts the run with debug capture on, as POST /v1/runs/{runID}/debug
+	// would. It applies to a run created by this request; a debounced or
+	// batched trigger creates its run later and does not carry it.
+	DebugMode bool `json:"debug_mode,omitempty"`
 }
 
 const maxTriggerTTLSecs = 30 * 24 * 60 * 60

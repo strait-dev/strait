@@ -87,6 +87,7 @@ func (s *Server) newImmediateTriggerRun(
 		ExecutionMode:  job.ExecutionMode,
 		QueueName:      job.Queue,
 		IsRollback:     false,
+		DebugMode:      req.DebugMode,
 		Metadata:       metadata,
 	}
 	stampRunJobConfig(run, job)

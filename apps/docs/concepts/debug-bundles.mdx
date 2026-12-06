@@ -36,6 +36,8 @@ curl -X POST https://api.strait.dev/v1/runs/{runID}/debug \
 
 The second approach is useful when a run is already in progress and you want to start capturing data mid-execution.
 
+A trigger that creates its run later, a debounced or batched trigger, does not carry `debug_mode`; turn it on with the debug endpoint after the run exists. Turning debug mode off does not remove anything already captured: the bundle keeps every event, checkpoint, and resource snapshot recorded so far. Every change through the debug endpoint is written to the audit log with the actor and the run.
+
 ## What's collected
 
 | Data type | Description |
