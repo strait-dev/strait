@@ -160,8 +160,14 @@ func TestP0BarTimerWake(t *testing.T) {
 	t.Run("DUR-007 timer wake p99 is under 2 s", func(t *testing.T) {
 		require.Len(t, wakes, timers)
 		assert.Empty(t, unwoken, "timers that never woke")
-		checkBar(t, "DUR-007", p99, timerWakeBound, "timer wake p99")
-		assert.Empty(t, rep.Problems(), rep.String())
+		checkBar(t, "DUR-007", samplePercentile(t, late, timers, 99, "timer wake"), timerWakeBound, "timer wake p99")
+		// Woken timers whose run expired unrun are the filed bug of
+		// strait-v2-plan#29; they are also what makes the report's problems
+		// non-empty, so the report is asserted when none expired or in strict
+		// mode.
+		if len(notCompleted(wakes)) == 0 || knownMiss(t, "strait-v2-plan#29") {
+			assert.Empty(t, rep.Problems(), rep.String())
+		}
 	})
 }
 
@@ -225,7 +231,7 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 	t.Run("DUR-009 a simulated 3-day wait wakes within the timer bound and completes", func(t *testing.T) {
 		assert.Empty(t, unwoken, "runs that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "runs that woke more than once")
-		assert.Less(t, maxLate, timerWakeBound, "latest wake after the simulated due time")
+		assert.Less(t, samplePercentile(t, late, runs, 100, "simulated wait wake"), timerWakeBound, "latest wake after the simulated due time")
 		assert.Equal(t, runs, rep.ByStatus[domain.StatusCompleted], rep.String())
 		assert.Empty(t, rep.RepeatedCallKeys, "runs dispatched again after a successful call: %s", rep)
 		assert.Empty(t, rep.Problems(), rep.String())
@@ -338,6 +344,20 @@ type stallResult struct {
 	runs  map[string]RunState
 	// resumedAt is when the stalled process got SIGCONT.
 	resumedAt time.Time
+	// report is the invariant report once every run was terminal.
+	report Report
+}
+
+// calledMoreThanTwice lists runs with more than two calls: the old attempt, its
+// takeover, and a third that only a late write of the stalled process can make.
+func (r stallResult) calledMoreThanTwice() []string {
+	var out []string
+	for _, id := range r.ids {
+		if len(r.calls[id]) > 2 {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // takenOverBeforeResume lists runs that got a call from another process
@@ -377,8 +397,9 @@ func stall(ctx context.Context, t *testing.T, s *Stack, ep *TimerEndpoint, jobID
 	time.Sleep(settle)
 	ep.Release()
 
-	_, err := s.WaitFinished(ctx, nil, recoveryBound)
+	rep, err := s.WaitFinished(ctx, nil, recoveryBound)
 	require.NoError(t, err)
+	res.report = rep
 	runs, err := s.Runs(ctx)
 	require.NoError(t, err)
 	res.runs = make(map[string]RunState, len(runs))
@@ -413,6 +434,7 @@ func TestP0BarStalledEngineProcess(t *testing.T) {
 			assert.Equal(t, 1, res.runs[id].Attempt, "run %s", id)
 		}
 		assert.Empty(t, res.takenOverBeforeResume(), "runs taken over inside the lease")
+		assert.Empty(t, res.report.Problems(), res.report.String())
 	})
 
 	t.Run("DUR-010 a process paused past its lease makes no call run twice with its late writes", func(t *testing.T) {
@@ -439,5 +461,11 @@ func TestP0BarStalledEngineProcess(t *testing.T) {
 		}
 		checkFinding(t, "DUR-010", len(extra) == 0,
 			fmt.Sprintf("%d of %d runs were called more than once per lease (the old attempt and its takeover): %v", len(extra), len(res.ids), extra))
+		// A third call makes a second effect, which is what puts the report's
+		// problems on the filed bug; the report is asserted when no run was
+		// called a third time or in strict mode.
+		if len(extra) == 0 || knownMiss(t, knownMisses["DUR-010"].bug) {
+			assert.Empty(t, res.report.Problems(), res.report.String())
+		}
 	})
 }

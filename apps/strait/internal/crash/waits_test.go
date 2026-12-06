@@ -35,6 +35,15 @@ func lateness(wakes []TimerWake) (late []time.Duration, unwoken []string) {
 	return late, unwoken
 }
 
+// samplePercentile returns the p-th percentile of samples after asserting
+// there are want of them, so a percentile over only the events that happened
+// cannot pass while the others never did.
+func samplePercentile(t *testing.T, samples []time.Duration, want int, p float64, what string) time.Duration {
+	t.Helper()
+	assert.Len(t, samples, want, "%s: samples", what)
+	return Percentile(samples, p)
+}
+
 // firedMoreThanOnce lists timers with more than one promotion or more than one
 // delayed_due ready event.
 func firedMoreThanOnce(wakes []TimerWake) []string {
@@ -151,7 +160,7 @@ func TestTimerDueDuringFailover(t *testing.T) {
 		require.Len(t, wakes, timers)
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
-		assert.Less(t, maxLate, failoverBound, "latest timer wake")
+		assert.Less(t, samplePercentile(t, late, timers, 100, "timer wake"), failoverBound, "latest timer wake")
 		assert.Greater(t, maxLate, downtime, "no timer came due while both workers were down")
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
