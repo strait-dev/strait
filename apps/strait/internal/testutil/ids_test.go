@@ -14,7 +14,8 @@ func TestID(t *testing.T) {
 
 	t.Run("same label gives the same id", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, ID("project-a"), ID("project-a"))
+		first := ID("project-a")
+		assert.Equal(t, first, ID("project-a"))
 		// Pinned so a change to the derivation is visible: stored fixtures and
 		// ids quoted in test failures must stay stable between runs.
 		assert.Equal(t, "ca978112-ca1b-7dca-bac2-31b39a23dc4d", ID("a"))
@@ -34,8 +35,11 @@ func TestID(t *testing.T) {
 
 	t.Run("different labels give different ids", func(t *testing.T) {
 		t.Parallel()
-		labels := []string{"", " ", "a", "A", "a ", "project-a", "project-b", "job-a"}
-		for i := range 10_000 {
+		const numbered = 10_000
+		edge := []string{"", " ", "a", "A", "a ", "project-a", "project-b", "job-a"}
+		labels := make([]string, 0, len(edge)+numbered)
+		labels = append(labels, edge...)
+		for i := range numbered {
 			labels = append(labels, fmt.Sprintf("project-%d", i))
 		}
 		seen := make(map[string]string, len(labels))
