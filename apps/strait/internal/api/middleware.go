@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"slices"
@@ -1577,34 +1578,83 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 			return
 		}
 
-		rl := s.resolveRateLimit(ctx, r, projectIDFromContext(ctx), apiKeyIDFromContext(ctx))
-		if rl.err != nil {
-			slog.Error("rate limit plan lookup failed, failing closed", "error", rl.err)
+		projectID := projectIDFromContext(ctx)
+		base := s.resolveRateLimit(ctx, r, projectID, apiKeyIDFromContext(ctx))
+		if base.err != nil {
+			slog.Error("rate limit plan lookup failed, failing closed", "error", base.err)
 			respondError(w, r, http.StatusServiceUnavailable, "rate limit plan unavailable")
 			return
 		}
-		if rl.limit == 0 {
-			next.ServeHTTP(w, r)
-			return
-		}
 
-		window := time.Duration(rl.windowSecs) * time.Second
-		result, rlErr := s.rateLimiter.AllowStrict(ctx, rl.key, rl.limit, window)
-		if rlErr != nil {
-			slog.Error("rate limiter error, failing closed", "key", rl.key, "error", rlErr)
-			respondError(w, r, http.StatusServiceUnavailable, "rate limit service unavailable")
-			return
+		var tightest *ratelimit.RateLimitResult
+		var tightestLimit int
+		for _, rl := range s.applyConfigRateLimit(base, projectID) {
+			window := time.Duration(rl.windowSecs) * time.Second
+			result, rlErr := s.rateLimiter.AllowStrict(ctx, rl.key, rl.limit, window)
+			if rlErr != nil {
+				slog.Error("rate limiter error, failing closed", "key", rl.key, "error", rlErr)
+				respondError(w, r, http.StatusServiceUnavailable, "rate limit service unavailable")
+				return
+			}
+			if tightest == nil || result.Remaining < tightest.Remaining {
+				res := result
+				tightest, tightestLimit = &res, rl.limit
+			}
+			if !result.Allowed {
+				w.Header().Set("X-RateLimit-Limit", strconv.Itoa(rl.limit))
+				w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(result.Remaining))
+				w.Header().Set("Retry-After", strconv.Itoa(rl.windowSecs))
+				respondError(w, r, http.StatusTooManyRequests, "rate limit exceeded")
+				return
+			}
 		}
-		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(rl.limit))
-		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(result.Remaining))
-		if !result.Allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(rl.windowSecs))
-			respondError(w, r, http.StatusTooManyRequests, "rate limit exceeded")
-			return
+		if tightest != nil {
+			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(tightestLimit))
+			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(tightest.Remaining))
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// applyConfigRateLimit returns the buckets a request is counted in. Without a configured
+// project limit it is the resolved limit alone, or nothing when that is unlimited. With one,
+// the configured limit is the project's limit and replaces the quota and default project
+// limits (REST-106). A limit set on the caller's own key may lower it but never raise it
+// (REST-108): the key keeps its own bucket only when it is the tighter of the two.
+func (s *Server) applyConfigRateLimit(base resolvedRateLimit, projectID string) []resolvedRateLimit {
+	cfg, ok := s.configRateLimit(projectID)
+	if !ok {
+		if base.limit == 0 {
+			return nil
+		}
+		return []resolvedRateLimit{base}
+	}
+	out := []resolvedRateLimit{cfg}
+	if strings.HasPrefix(base.key, "rl:apikey:") && base.limit > 0 && base.windowSecs > 0 {
+		keyPerMinute := (base.limit*60 + base.windowSecs - 1) / base.windowSecs
+		if keyPerMinute < cfg.limit {
+			out = append(out, base)
+		}
+	}
+	return out
+}
+
+// configRateLimit is the REST request limit that USAGE_LIMITS sets for the project, counted
+// per minute. The second result is false when the project has none.
+func (s *Server) configRateLimit(projectID string) (resolvedRateLimit, bool) {
+	if s.usageReader == nil || projectID == "" {
+		return resolvedRateLimit{}, false
+	}
+	rl := s.usageReader.RESTRateLimit(projectID, 0)
+	if !rl.Limited || rl.PerMinute <= 0 {
+		return resolvedRateLimit{}, false
+	}
+	return resolvedRateLimit{
+		limit:      int(min(rl.PerMinute, math.MaxInt32)),
+		windowSecs: int(time.Minute.Seconds()),
+		key:        "rl:project:" + projectID,
+	}, true
 }
 
 // sensitiveQueryKeywords is the set of substrings that, when present

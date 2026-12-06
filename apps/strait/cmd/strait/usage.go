@@ -99,3 +99,10 @@ func usagePriorityLimit(rt *usageRuntime) api.DispatchPriorityLimit {
 	}
 	return usage.NewAPILimits(rt.svc)
 }
+
+func usageReader(rt *usageRuntime) api.UsageReader {
+	if rt == nil {
+		return nil
+	}
+	return rt.svc
+}

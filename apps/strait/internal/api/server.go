@@ -659,6 +659,7 @@ type Server struct {
 	encryptor                  Encryptor
 	projectLimit               ProjectCreateLimit
 	costService                CostService
+	usageReader                UsageReader
 	anomalyService             AnomalyService
 	memberLimit                MemberAssignLimit
 	priorityLimit              DispatchPriorityLimit
@@ -805,6 +806,7 @@ type ServerDeps struct {
 	Encryptor            Encryptor                // Optional: enables event source signature encryption.
 	ProjectLimit         ProjectCreateLimit       // Optional: limit seam consulted before a project is created.
 	CostService          CostService              // Optional: run cost history, exports, and project budgets.
+	UsageReader          UsageReader              // Optional: per-project usage meters and limit standing.
 	AnomalyService       AnomalyService           // Optional: cost spike detection and thresholds.
 	MemberLimit          MemberAssignLimit        // Optional: limit seam consulted before a member role is assigned.
 	PriorityLimit        DispatchPriorityLimit    // Optional: limit seam consulted for non-zero dispatch priorities.
@@ -898,6 +900,7 @@ func NewServer(deps ServerDeps) *Server {
 		encryptor:                  deps.Encryptor,
 		projectLimit:               deps.ProjectLimit,
 		costService:                deps.CostService,
+		usageReader:                deps.UsageReader,
 		anomalyService:             deps.AnomalyService,
 		memberLimit:                deps.MemberLimit,
 		priorityLimit:              deps.PriorityLimit,
