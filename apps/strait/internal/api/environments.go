@@ -71,6 +71,9 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvir
 		if err := s.requireEnvironmentVariableWrite(ctx); err != nil {
 			return nil, err
 		}
+		if err := s.validateEnvironmentEndpointOverride(req.Variables); err != nil {
+			return nil, err
+		}
 	}
 
 	env := &domain.Environment{
@@ -227,6 +230,9 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 		if err := s.requireEnvironmentVariableWrite(ctx); err != nil {
 			return nil, err
 		}
+		if err := s.validateEnvironmentEndpointOverride(*req.Variables); err != nil {
+			return nil, err
+		}
 		env.Variables = *req.Variables
 	}
 
@@ -260,6 +266,21 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 	})
 
 	return &UpdateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+}
+
+// validateEnvironmentEndpointOverride applies the job endpoint SSRF rules to the
+// ENDPOINT_URL variable, which dispatch uses in place of a job's own endpoint.
+// The executor re-validates the value at dispatch; refusing it at write time
+// keeps a private or malformed URL from being stored at all.
+func (s *Server) validateEnvironmentEndpointOverride(vars map[string]string) error {
+	raw := vars["ENDPOINT_URL"]
+	if raw == "" {
+		return nil
+	}
+	if err := s.validateEndpointURL(raw); err != nil {
+		return huma.Error400BadRequest("invalid ENDPOINT_URL variable: " + err.Error())
+	}
+	return nil
 }
 
 func (s *Server) requireEnvironmentVariableWrite(ctx context.Context) error {
