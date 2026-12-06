@@ -12,7 +12,6 @@ import (
 
 	"strait/internal/api"
 	"strait/internal/config"
-	"strait/internal/domain"
 )
 
 // dump-openapi creates a minimal API server to trigger Huma's OpenAPI spec
@@ -68,9 +67,8 @@ func fetchOpenAPISpec(jwtSigningKey string) (int, []byte) {
 			MaxBulkTriggerItems: 500,
 			JWTSigningKey:       jwtSigningKey,
 		},
-		Store:   nil,
-		Queue:   nil,
-		Edition: domain.EditionCloud,
+		Store: nil,
+		Queue: nil,
 	})
 	defer srv.Close()
 

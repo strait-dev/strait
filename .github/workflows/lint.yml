@@ -54,7 +54,7 @@ jobs:
             echo "## Lint Metrics"
             echo ""
             echo "- Packages linted: **${pkg_count}**"
-            echo "- Build contexts: **community, cloud, crash**"
+            echo "- Build contexts: **default, crash**"
             echo "- Tests executed in this action: **0**"
             echo "- Notes: test counts and per-package coverage are published by the Test workflow."
           } >> "$GITHUB_STEP_SUMMARY"

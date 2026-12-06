@@ -54,14 +54,13 @@ run_lint_parallel() {
     pids+=("$!")
   }
 
-  start_lint community "$tmpdir/community.log" "$@"
-  start_lint cloud "$tmpdir/cloud.log" --build-tags=cloud "$@"
+  start_lint default "$tmpdir/default.log" "$@"
   start_lint crash "$tmpdir/crash.log" --build-tags=crash "$@"
 
   (
     while true; do
       sleep 30
-      echo "==> golangci-lint: waiting for community, cloud, and crash checks..."
+      echo "==> golangci-lint: waiting for default and crash checks..."
     done
   ) &
   heartbeat_pid="$!"
@@ -100,27 +99,23 @@ if [[ "$has_build_tags" == "true" ]]; then
   exit
 fi
 
-case "${STRAIT_LINT_EDITION:-all}" in
+case "${STRAIT_LINT_CONTEXT:-all}" in
   all)
     if [[ "${STRAIT_LINT_PARALLEL:-1}" == "0" ]]; then
-      run_lint community "$@"
-      run_lint cloud --build-tags=cloud "$@"
+      run_lint default "$@"
       run_lint crash --build-tags=crash "$@"
     else
       run_lint_parallel "$@"
     fi
     ;;
-  community)
-    run_lint community "$@"
-    ;;
-  cloud)
-    run_lint cloud --build-tags=cloud "$@"
+  default)
+    run_lint default "$@"
     ;;
   crash)
     run_lint crash --build-tags=crash "$@"
     ;;
   *)
-    echo "STRAIT_LINT_EDITION must be one of: all, community, cloud, crash" >&2
+    echo "STRAIT_LINT_CONTEXT must be one of: all, default, crash" >&2
     exit 2
     ;;
 esac

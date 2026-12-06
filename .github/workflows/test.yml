@@ -62,8 +62,8 @@ jobs:
       - uses: ./.github/actions/setup-go
 
       # `go vet` is intentionally not run here: the Lint workflow runs
-      # golangci-lint with the `govet` analyzer enabled for both community
-      # and cloud build tags on the same path filter, so duplicating vet
+      # golangci-lint with the `govet` analyzer enabled for the default and
+      # crash build contexts on the same path filter, so duplicating vet
       # here only adds wall-clock latency to unit tests.
 
       - name: Run unit tests
