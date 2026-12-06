@@ -22,6 +22,12 @@ const (
 	maxRegexInputLen = 10000
 
 	maxConditionRegexCacheEntries = 128
+
+	// maxConditionJSONDepth bounds how deeply a condition document may nest
+	// objects and arrays. Evaluation re-reads each nested document, so cost
+	// grows with the square of the depth; a condition within the request body
+	// limit could otherwise hold a worker for tens of seconds.
+	maxConditionJSONDepth = 128
 )
 
 var conditionRegexCache = struct {
@@ -70,6 +76,9 @@ func EvaluateCondition(cond json.RawMessage, stepStatuses map[string]domain.Step
 	if len(cond) == 0 {
 		return true, nil
 	}
+	if conditionJSONDepth(cond) > maxConditionJSONDepth {
+		return false, fmt.Errorf("condition nests deeper than %d levels", maxConditionJSONDepth)
+	}
 	condType, err := conditionType(cond)
 	if err != nil {
 		return false, err
@@ -93,6 +102,38 @@ func EvaluateCondition(cond json.RawMessage, stepStatuses map[string]domain.Step
 	default:
 		return false, fmt.Errorf("unknown condition type: %q", condType)
 	}
+}
+
+// conditionJSONDepth returns the deepest nesting of objects and arrays in raw
+// in one pass, without decoding it. Brackets inside strings do not count.
+func conditionJSONDepth(raw []byte) int {
+	depth, deepest := 0, 0
+	inString, escaped := false, false
+	for _, c := range raw {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > deepest {
+				deepest = depth
+			}
+		case '}', ']':
+			depth--
+		}
+	}
+	return deepest
 }
 
 func conditionType(cond json.RawMessage) (string, error) {
