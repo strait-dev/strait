@@ -191,6 +191,20 @@ func (e *WorkflowEngine) startStep(
 		}
 	}
 
+	// Two parents that finish together both find this step ready. Only the
+	// caller that wins the claim goes on to enqueue it.
+	claimer, hasClaimer := e.store.(stepStartClaimer)
+	if hasClaimer {
+		claimed, err := claimer.ClaimStepRunStart(ctx, stepRun.ID, stepStartClaimLease)
+		if err != nil {
+			return fmt.Errorf("claim step %s for start: %w", step.StepRef, err)
+		}
+		if !claimed {
+			e.logger.Debug("step already claimed or started by another caller", "step_run_id", stepRun.ID, "step_ref", step.StepRef)
+			return nil
+		}
+	}
+
 	// For regular job steps: enqueue first, then mark running.
 	// This avoids orphan running steps if enqueue fails.
 	renderedStepPayload := renderTemplateVars(step.Payload, wfRun.Payload)
@@ -218,6 +232,15 @@ func (e *WorkflowEngine) startStep(
 		}
 	}
 	if err := queue.EnqueueWithRetry(ctx, e.queue, jobRun, queue.DefaultInternalEnqueueRetryConfig()); err != nil {
+		// Nothing was enqueued, so the claim goes back and the next attempt
+		// is not held off by the lease. After a successful enqueue the claim
+		// stays until the step is running: the job exists and must not be
+		// started a second time.
+		if hasClaimer {
+			if relErr := claimer.ReleaseStepRunStartClaim(context.WithoutCancel(ctx), stepRun.ID); relErr != nil {
+				e.logger.Warn("release step start claim failed", "step_run_id", stepRun.ID, "error", relErr)
+			}
+		}
 		return fmt.Errorf("enqueue step job run: %w", err)
 	}
 
@@ -247,6 +270,18 @@ func (e *WorkflowEngine) startStep(
 	})
 
 	return nil
+}
+
+// stepStartClaimLease is how long a claim on a step start holds off other
+// callers. It is well above the internal enqueue retry budget, and short enough
+// that a starter that died before the step ran does not delay recovery.
+const stepStartClaimLease = 10 * time.Second
+
+// stepStartClaimer is implemented by a store that can hand the right to start a
+// step to exactly one caller.
+type stepStartClaimer interface {
+	ClaimStepRunStart(ctx context.Context, id string, lease time.Duration) (bool, error)
+	ReleaseStepRunStartClaim(ctx context.Context, id string) error
 }
 
 // stepApprovalWaiter is implemented by a store that can put a step in `waiting`

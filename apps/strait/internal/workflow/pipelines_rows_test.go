@@ -343,3 +343,71 @@ func TestPipelineDefinitionCache(t *testing.T) {
 		assert.Equal(t, "a", shared[0].StepRef)
 	})
 }
+
+// claimingEngineStore grants or refuses the right to start a step and counts
+// the claims and releases it sees.
+type claimingEngineStore struct {
+	*mockEngineStore
+	grant    bool
+	claims   int
+	releases int
+}
+
+func (s *claimingEngineStore) ClaimStepRunStart(context.Context, string, time.Duration) (bool, error) {
+	s.claims++
+	return s.grant, nil
+}
+
+func (s *claimingEngineStore) ReleaseStepRunStartClaim(context.Context, string) error {
+	s.releases++
+	return nil
+}
+
+func TestPipelineStepStartClaim(t *testing.T) {
+	t.Parallel()
+
+	startJobStep := func(st *claimingEngineStore, enqueueErr error) (enqueued int, err error) {
+		mq := &mockEngineQueue{enqueueFn: func(context.Context, *domain.JobRun) error {
+			enqueued++
+			return enqueueErr
+		}}
+		engine := NewWorkflowEngine(st, mq, slog.Default())
+		stepRun := &domain.WorkflowStepRun{ID: "sr-1", WorkflowRunID: "wr-1", StepRef: "charge", Status: domain.StepWaiting}
+		step := &domain.WorkflowStep{StepRef: "charge", JobID: "job-1"}
+		wfRun := &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", Payload: json.RawMessage(`{}`)}
+		err = engine.startStep(context.Background(), stepRun, step, wfRun, nil)
+		return enqueued, err
+	}
+
+	t.Run("PIPE-089 a caller that loses the claim starts nothing", func(t *testing.T) {
+		t.Parallel()
+		st := &claimingEngineStore{mockEngineStore: &mockEngineStore{}, grant: false}
+
+		enqueued, err := startJobStep(st, nil)
+
+		require.NoError(t, err, "losing the claim is not an error: the other caller starts the step")
+		assert.Zero(t, enqueued, "no second job run")
+		assert.Zero(t, st.releases, "a claim that was never taken is not released")
+	})
+
+	t.Run("PIPE-089 the caller that wins the claim enqueues once and keeps the claim", func(t *testing.T) {
+		t.Parallel()
+		st := &claimingEngineStore{mockEngineStore: &mockEngineStore{}, grant: true}
+
+		enqueued, err := startJobStep(st, nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, 1, enqueued)
+		assert.Zero(t, st.releases, "the running step holds the claim")
+	})
+
+	t.Run("PIPE-089 a queue that refuses the job gives the claim back for the next attempt", func(t *testing.T) {
+		t.Parallel()
+		st := &claimingEngineStore{mockEngineStore: &mockEngineStore{}, grant: true}
+
+		_, err := startJobStep(st, errors.New("queue is down"))
+
+		require.Error(t, err)
+		assert.Equal(t, 1, st.releases)
+	})
+}

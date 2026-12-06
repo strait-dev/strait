@@ -184,3 +184,40 @@ func (q *Queries) ReopenWaitingStepRun(ctx context.Context, id string) (bool, er
 	}
 	return tag.RowsAffected() == 1, nil
 }
+
+// ClaimStepRunStart takes the right to start a step run that has not started.
+// It returns true for exactly one caller: a step that is already running, final,
+// or claimed within lease is refused. Two parents that finish at the same moment
+// both find their shared dependent ready, and this is what makes only one of
+// them start it. The claim is the step's started_at, so it clears itself when
+// the lease passes if the starter died before the step moved to running.
+func (q *Queries) ClaimStepRunStart(ctx context.Context, id string, lease time.Duration) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimStepRunStart")
+	defer span.End()
+
+	tag, err := q.db.Exec(ctx, `
+		UPDATE workflow_step_runs
+		SET started_at = NOW()
+		WHERE id = $1
+		  AND status IN ('pending', 'waiting')
+		  AND (started_at IS NULL OR started_at < NOW() - make_interval(secs => $2))`, id, lease.Seconds())
+	if err != nil {
+		return false, fmt.Errorf("claim step run start: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// ReleaseStepRunStartClaim gives up a claim taken with ClaimStepRunStart when
+// the step could not be started, so the next attempt is not held off by the lease.
+func (q *Queries) ReleaseStepRunStartClaim(ctx context.Context, id string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReleaseStepRunStartClaim")
+	defer span.End()
+
+	if _, err := q.db.Exec(ctx, `
+		UPDATE workflow_step_runs
+		SET started_at = NULL
+		WHERE id = $1 AND status IN ('pending', 'waiting')`, id); err != nil {
+		return fmt.Errorf("release step run start claim: %w", err)
+	}
+	return nil
+}

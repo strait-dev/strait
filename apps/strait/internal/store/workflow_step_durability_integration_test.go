@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -216,5 +217,48 @@ func TestWorkflowStepDurability(t *testing.T) {
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_step_runs WHERE workflow_run_id = $1`, run.ID).Scan(&stepRuns))
 		assert.Zero(t, runs, "no partial run")
 		assert.Zero(t, stepRuns, "no partial step runs")
+	})
+
+	t.Run("PIPE-089 only one of two callers wins the right to start a step", func(t *testing.T) {
+		mustClean(t, ctx)
+		_, _, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-start-claim", domain.StepWaiting)
+
+		results := make(chan bool, 8)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				won, err := q.ClaimStepRunStart(ctx, stepRun.ID, 30*time.Second)
+				assert.NoError(t, err)
+				results <- won
+			}()
+		}
+		wg.Wait()
+		close(results)
+		winners := 0
+		for won := range results {
+			if won {
+				winners++
+			}
+		}
+		assert.Equal(t, 1, winners)
+
+		require.NoError(t, q.ReleaseStepRunStartClaim(ctx, stepRun.ID))
+		won, err := q.ClaimStepRunStart(ctx, stepRun.ID, 30*time.Second)
+		require.NoError(t, err)
+		assert.True(t, won, "a released claim can be taken again")
+
+		_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_step_runs SET started_at = NOW() - interval '1 minute' WHERE id = $1`, stepRun.ID)
+		require.NoError(t, err)
+		won, err = q.ClaimStepRunStart(ctx, stepRun.ID, 30*time.Second)
+		require.NoError(t, err)
+		assert.True(t, won, "a claim older than the lease is taken over")
+
+		_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_step_runs SET status = 'running', started_at = NOW() - interval '1 minute' WHERE id = $1`, stepRun.ID)
+		require.NoError(t, err)
+		won, err = q.ClaimStepRunStart(ctx, stepRun.ID, 30*time.Second)
+		require.NoError(t, err)
+		assert.False(t, won, "a running step is never claimed")
 	})
 }
