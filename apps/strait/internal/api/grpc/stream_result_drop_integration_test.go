@@ -55,3 +55,30 @@ func TestIntegration_ResultThenDrop(t *testing.T) {
 		assert.Equal(t, domain.WorkerTaskStatusResultReceived, task.Status)
 	})
 }
+
+// TestIntegration_DisconnectReleasesWaitingDispatcher covers a worker that
+// disconnects while a dispatcher waits for its result: the requeued run must
+// be dispatchable again at once, not rejected until the old wait times out.
+func TestIntegration_DisconnectReleasesWaitingDispatcher(t *testing.T) {
+	ctx := context.Background()
+	env := cleanIntegrationEnv(t, ctx)
+	q := store.New(env.DB.Pool)
+	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+
+	svc := fallbackService(q)
+	resultCh, ok := svc.resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	require.True(t, ok)
+
+	svc.finalizeDisconnect(projectID, workerID)
+
+	t.Run("DUR-045 the dispatcher waiting on a disconnected worker is released and the run can be dispatched again", func(t *testing.T) {
+		select {
+		case _, open := <-resultCh:
+			assert.False(t, open)
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "the waiting dispatcher was not released")
+		}
+		_, ok := svc.resultChannels.TryRegister(runID, projectID, "worker-next", "assignment-next", 2)
+		assert.True(t, ok, "the requeued run was rejected as already registered")
+	})
+}

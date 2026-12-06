@@ -983,7 +983,6 @@ func TestJobWorkerResultThenDrop(t *testing.T) {
 	// and the next dispatch fails with "result channel already registered"
 	// until the first dispatch gives up, burning attempts.
 	t.Run("DUR-045 a result sent just before the stream drops wins over the requeue", func(t *testing.T) {
-		knownFailure(t, "strait-v2-plan#20")
 		assert.Zero(t, lost, "results lost to a requeue: %+v", outcomes)
 	})
 }

@@ -878,6 +878,7 @@ func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 			requeued_runs AS (
 				UPDATE job_run_state s
 				SET status = CASE WHEN c.uses_active_claim THEN s.status ELSE 'queued' END,
+				    attempt = c.attempt + 1,
 				    started_at = NULL,
 				    finished_at = NULL,
 				    heartbeat_at = NULL,
@@ -886,7 +887,7 @@ func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 				    updated_at = NOW()
 				FROM candidates c
 				WHERE s.run_id = c.run_id
-				RETURNING s.run_id, c.job_id, c.concurrency_key, c.attempt, c.from_status,
+				RETURNING s.run_id, c.job_id, c.concurrency_key, s.attempt, c.from_status,
 				          c.job_max_concurrency, c.job_max_concurrency_per_key,
 				          c.uses_active_claim, s.ready_generation
 			),

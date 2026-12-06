@@ -72,6 +72,12 @@ func (e *Executor) handleWorkerDispatchError(
 		e.handleTimeout(ctx, run, job, policy, nil)
 		return workerDispatchOutcomeTimeout
 	}
+	if errors.Is(err, workergrpc.ErrWorkerTaskRequeued) {
+		// The disconnect cleanup already moved the run back to queued and
+		// re-enqueued it; another transition here would burn an attempt.
+		recordWorkerRetry(ctx, workerRetryReasonDispatchError)
+		return workerDispatchOutcomeError
+	}
 	if errors.Is(err, context.Canceled) {
 		recordWorkerRetry(ctx, workerRetryReasonCancelled)
 		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonDispatchCancelled)

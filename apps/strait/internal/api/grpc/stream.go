@@ -1661,6 +1661,11 @@ func (s *workerService) finalizeDisconnect(projectID, workerID string) {
 			"error", err,
 		)
 	} else if count > 0 {
+		// Release dispatchers still waiting on this worker so the requeued
+		// runs can be dispatched again instead of failing on the old waiter.
+		if s.resultChannels != nil {
+			s.resultChannels.AbortWorker(projectID, workerID)
+		}
 		slog.Info("grpc worker disconnect: requeued open tasks",
 			"worker_id", workerID,
 			"project_id", projectID,
