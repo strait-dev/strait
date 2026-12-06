@@ -78,12 +78,11 @@ cd apps/app && bun run test
 
 ## Building
 
-Both editions must compile before pushing (edition is a compile-time build tag):
+The server must compile before pushing:
 
 ```bash
 cd apps/strait
-go build ./...            # community
-go build -tags cloud ./...  # cloud
+go build ./...
 ```
 
 ## Linting
@@ -108,13 +107,13 @@ bun run --cwd apps/docs lint
 git diff --check
 ```
 
-The docs linter checks MDX structure, internal links, anchors, example hosts, billing catalog drift, documented routes, documented environment variables, run states, webhook events, and first-party Markdown links.
+The docs linter checks MDX structure, internal links, anchors, example hosts, documented routes, documented environment variables, run states, webhook events, and first-party Markdown links.
 
 ## Markdown scope
 
 Keep customer documentation in `apps/docs`, `README.md`, and `SELFHOST.md`. These files should explain what customers can do with Strait and how to do it.
 
-Package READMEs are for contributors and should stay short: purpose, entry points, commands, and ownership context. Do not add launch plans, billing cutovers, incident notes, private checklists, or internal runbooks to the repo. Keep those outside the public repository.
+Package READMEs are for contributors and should stay short: purpose, entry points, commands, and ownership context. Do not add launch plans, cutover plans, incident notes, private checklists, or internal runbooks to the repo. Keep those outside the public repository.
 
 ## Support expectations
 
@@ -153,7 +152,7 @@ Key directories:
 - `apps/strait/`: Go API server, worker, scheduler.
 - `apps/app/`: TanStack Start dashboard (React).
 - `apps/docs/`: Documentation site.
-- `packages/`: Shared TS workspaces (`billing`, `config`, `transactional`) plus repo config and ops helpers (`configs`, `monitoring`, `scripts`). The `@strait/ui` component library is an external npm package.
+- `packages/`: Shared TS workspaces (`config`) plus repo config and ops helpers (`configs`, `monitoring`, `scripts`). The `@strait/ui` component library is an external npm package.
 
 The marketing website lives in its own repo: <https://github.com/strait-dev/website>
 

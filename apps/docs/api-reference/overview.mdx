@@ -20,7 +20,7 @@ export STRAIT_BASE_URL=https://api.strait.dev
 export STRAIT_API_KEY=strait_replace_with_your_key
 ```
 
-Community users set `STRAIT_BASE_URL` to their own Strait URL.
+Self-hosted users set `STRAIT_BASE_URL` to their own Strait URL.
 
 ### Server Secret
 Used for trusted backend calls.
@@ -53,13 +53,7 @@ List endpoints use cursor-based pagination.
 
 ## Rate Limiting
 
-Cloud API rate limits are plan-based when the request resolves to a project or API key. API-key and project quota overrides can lower the plan cap, but cannot raise it above the plan limit.
-
-- **Free**: 60 requests per minute.
-- **Starter**: 300 requests per minute.
-- **Pro**: 1,000 requests per minute.
-- **Scale**: 3,000 requests per minute.
-- **Business and Enterprise**: unlimited by plan.
+API rate limits apply per project or API key when the request resolves to one.
 
 When no project or API key limit can be resolved, Strait falls back to the server-wide IP limit configured by `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW`.
 

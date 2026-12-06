@@ -28,7 +28,7 @@ The response also carries RFC 8288 `Link` headers pointing at the OpenAPI spec, 
 
 ### Internal view
 
-With the internal secret, `/health` adds the edition, process uptime, and a per-subsystem status map:
+With the internal secret, `/health` adds the process uptime, and a per-subsystem status map:
 
 ```bash
 curl http://localhost:8080/health -H "X-Internal-Secret: $INTERNAL_SECRET"
@@ -39,7 +39,6 @@ curl http://localhost:8080/health -H "X-Internal-Secret: $INTERNAL_SECRET"
   "status": "ok",
   "version": "v0.1.6",
   "timestamp": "2026-05-21T10:00:00Z",
-  "edition": "community",
   "uptime_seconds": 3600,
   "subsystems": {
     "database": "up",

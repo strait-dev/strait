@@ -78,16 +78,15 @@ Check the API:
 curl -sS "$STRAIT_BASE_URL/health" | jq
 ```
 
-Expected Cloud response:
+Expected response:
 
 ```json
 {
-  "status": "ok",
-  "edition": "cloud"
+  "status": "ok"
 }
 ```
 
-Expected result: Cloud reports `status: "ok"` and `edition: "cloud"`.
+Expected result: Cloud reports `status: "ok"`.
 
 ## 4. Choose Key Scopes
 
@@ -110,11 +109,11 @@ Expected result: each service has only the permissions it needs.
 
 | Problem | What to do |
 |---|---|
-| Project creation is blocked | Check organization project limits and billing status. |
+| Project creation is blocked | Confirm you have permission to create projects in the organization. |
 | API key is shown once and lost | Revoke it and create a new key. |
 | `401 Unauthorized` | Confirm the key was copied without whitespace. |
 | `403 Forbidden` | Confirm key scopes and project ID match. |
-| Health check is not Cloud | Check `STRAIT_BASE_URL`. |
+| Health check fails | Check `STRAIT_BASE_URL`. |
 
 ## Next
 

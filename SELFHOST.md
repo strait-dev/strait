@@ -1,8 +1,8 @@
 # Self-Hosting Strait
 
-This guide is for the community self-hosted edition. Use it when you need local evaluation, residency control, air-gapped operation, or direct ownership of PostgreSQL, Redis, Sequin, and the Strait process. If you want the hosted product, start with the [Cloud quickstart](apps/docs/quickstart.mdx).
+This guide is for running Strait yourself. Use it when you need local evaluation, residency control, air-gapped operation, or direct ownership of PostgreSQL, Redis, Sequin, and the Strait process. If you want the hosted product, start with the [Cloud quickstart](apps/docs/quickstart.mdx).
 
-Strait runs as a single Go binary alongside PostgreSQL, Redis, and Sequin services. The fastest way to stand up the full community stack on one host:
+Strait runs as a single Go binary alongside PostgreSQL, Redis, and Sequin services. The fastest way to stand up the full stack on one host:
 
 ## Prerequisites
 
@@ -11,7 +11,7 @@ Strait runs as a single Go binary alongside PostgreSQL, Redis, and Sequin servic
 - A POSIX-compatible shell
 - Open ports `3000`, `8080`, `5432`, `6379`, and `7376` on the host, or adjust the Compose files before starting
 
-You do not need a Strait Cloud account, Stripe account, or hosted control plane for the community stack.
+You do not need a Strait Cloud account or hosted control plane to run the stack.
 
 ## Quick Start
 
@@ -26,7 +26,7 @@ make selfhost
 ```bash
 curl http://localhost:8080/health
 # {"status":"ok","version":"...","timestamp":"..."}
-# (edition and build details are only returned with a valid X-Internal-Secret header)
+# (build details are only returned with a valid X-Internal-Secret header)
 
 open http://localhost:3000
 ```

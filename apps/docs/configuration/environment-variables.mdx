@@ -53,7 +53,6 @@ export STRAIT_ENV="production"
 | `PORT` | `8080` | HTTP API port. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 | `LOG_FORMAT` | `json` | Log output format. Use `json` in production and `text` for local development. |
-| `STRAIT_EDITION` | `community` | Logged for compatibility only. The actual edition is selected at compile time with build tags. |
 | `REQUEST_TIMEOUT` | `30s` | Max time for incoming HTTP requests. |
 | `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. |
 | `MIGRATION_MODE` | `auto` | Startup migration behavior. Use `auto`, `manual`, or `validate`. |
@@ -264,10 +263,8 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | Variable | Default | Description |
 |---|---|---|
 | `RESEND_API_KEY` | - | Required for email notifications. |
-| `RESEND_FROM_EMAIL` | `noreply@strait.dev` | From address for Go-triggered billing and notification emails. Set this on the Go service and dashboard so sender behavior is consistent. |
-| `RESEND_SUPPORT_EMAIL` | `noreply@strait.dev` | Fallback sender for dashboard-owned auth, support, and transactional emails. |
-| `APP_INTERNAL_URL` | - | Dashboard base URL used by the Go service to call `POST /internal/transactional-email` for Go-triggered emails. Required in hosted cloud environments where billing, notification, or usage-report emails are enabled. |
-| `TRANSACTIONAL_EMAIL_TIMEOUT` | `5s` | Go HTTP client timeout for calls to the dashboard transactional email endpoint. |
+| `RESEND_FROM_EMAIL` | `noreply@strait.dev` | From address for notification emails sent by the Go service. |
+| `RESEND_SUPPORT_EMAIL` | `noreply@strait.dev` | Sender for dashboard-owned auth, invitation, and help emails. |
 | `WEBHOOK_REQUIRE_TLS` | `false` | Require HTTPS webhook URLs. |
 | `ENDPOINT_REQUIRE_TLS` | `false` | Require HTTPS for job endpoint and fallback endpoint URLs. Job dispatch injects decrypted secrets and the run-token JWT, so enable this to reject plaintext HTTP endpoints. |
 | `ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow private endpoint URLs. Not recommended unless the network is trusted. |
@@ -282,31 +279,10 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `WEBHOOK_MAX_IDLE_CONNS` | `100` | Max idle webhook HTTP connections. |
 | `WEBHOOK_MAX_IDLE_CONNS_PER_HOST` | `50` | Max idle webhook HTTP connections per host. |
 
-For Go-triggered emails, `INTERNAL_SECRET` must match between the Go service and
-dashboard. The dashboard validates `X-Internal-Secret` before rendering templates
-or calling Resend. Keep `APP_INTERNAL_URL`, `INTERNAL_SECRET`,
-`TRANSACTIONAL_EMAIL_TIMEOUT`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and
-`RESEND_SUPPORT_EMAIL` present in each Infisical environment used for hosted
-deployments.
-
-## Billing
+## Analytics
 
 | Variable | Default | Description |
 |---|---|---|
-| `BILLING_ENFORCEMENT_ENABLED` | `false` | Enables cloud plan gates, run-limit enforcement, spending-cap enforcement, and worker billing hooks. Required for cloud builds outside development and test environments. |
-| `BILLING_ENTITLEMENTS_AUTHORITATIVE` | `true` | Read persisted billing entitlement snapshots on hot paths. Set `false` only as an escape hatch for a bad snapshot migration. |
-| `STRIPE_SECRET_KEY` | - | Stripe API key used for metered usage reporting and billing operations. |
-| `STRIPE_WEBHOOK_SECRET` | - | Stripe webhook signing secret. Required for cloud builds outside development and test environments. |
-| `STRIPE_METER_ID` | - | Stripe meter ID for usage reporting. |
-| `STRIPE_STARTER_MONTHLY_PRICE_ID` / `STRIPE_STARTER_YEARLY_PRICE_ID` | - | Legacy Starter Stripe price IDs kept for compatibility with older billing paths. |
-| `STRIPE_PRO_MONTHLY_PRICE_ID` / `STRIPE_PRO_YEARLY_PRICE_ID` | - | Legacy Pro Stripe price IDs kept for compatibility with older billing paths. |
-| `STRIPE_SCALE_MONTHLY_PRICE_ID` / `STRIPE_SCALE_YEARLY_PRICE_ID` | - | Legacy Scale Stripe price IDs kept for compatibility with older billing paths. |
-| `STRIPE_BUSINESS_MONTHLY_PRICE_ID` / `STRIPE_BUSINESS_YEARLY_PRICE_ID` | - | Legacy Business Stripe price IDs kept for compatibility with older billing paths. |
-| `STRIPE_ENTERPRISE_STARTER_YEARLY_PRICE_ID` / `STRIPE_ENTERPRISE_GROWTH_YEARLY_PRICE_ID` / `STRIPE_ENTERPRISE_LARGE_YEARLY_PRICE_ID` | - | Legacy Enterprise Stripe price IDs kept for compatibility with older billing paths. |
-| `STRIPE_STARTER_PRICE_ID` / `STRIPE_PRO_PRICE_ID` / `STRIPE_SCALE_PRICE_ID` / `STRIPE_ENTERPRISE_PRICE_ID` | - | Flat subscription price IDs for the current orchestration-tier billing model. |
-| `STRIPE_STARTER_OVERAGE_PRICE_ID` / `STRIPE_PRO_OVERAGE_PRICE_ID` / `STRIPE_SCALE_OVERAGE_PRICE_ID` | - | Overage meter price IDs for paid tiers. |
-| `PROMETHEUS_QUERY_URL` | - | Prometheus query endpoint for SLA credit calculation. When unset, the calculator uses a static 100 percent uptime source. |
-| `PROMETHEUS_UPTIME_QUERY` | `avg_over_time(up{job="strait"}[30d]) * 100` | PromQL expression used for SLA uptime calculation. |
 | `POSTHOG_API_KEY` | - | Server-side PostHog project analytics key. |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog ingestion host. |
 

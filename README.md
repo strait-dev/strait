@@ -2,7 +2,7 @@
 
 <h1 align="center">Strait</h1>
 
-<p align="center"><strong>Cloud-first job orchestration with a community self-hosted edition.</strong></p>
+<p align="center"><strong>Job orchestration you can run on Strait Cloud or on your own infrastructure.</strong></p>
 
 <p align="center">
   <a href="https://scorecard.dev/viewer/?uri=github.com/strait-dev/strait"><img src="https://api.scorecard.dev/projects/github.com/strait-dev/strait/badge" alt="OpenSSF Scorecard" /></a>
@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0" /></a>
 </p>
 
-Strait runs background jobs and multi-step workflows. Strait Cloud hosts the control plane at `https://api.strait.dev`; your job code stays in your infrastructure. The community edition runs the same orchestration engine as a single Go binary backed by PostgreSQL, Redis, and Sequin CDC.
+Strait runs background jobs and multi-step workflows. Strait Cloud hosts the control plane at `https://api.strait.dev`; your job code stays in your infrastructure. The same orchestration engine ships as a single Go binary backed by PostgreSQL, Redis, and Sequin CDC, so you can also run it yourself.
 
 - **Jobs and runs.** Trigger work over HTTP or a connected worker, then watch each run move from `queued` to `completed`, or to `dead_letter` when its retries run out, in a live dashboard.
 - **Your code, your infrastructure.** Strait never runs your code itself. It reaches the endpoint you expose over HTTP, or a long-lived worker you connect over gRPC, and streams the results back.
@@ -21,7 +21,7 @@ Strait runs background jobs and multi-step workflows. Strait Cloud hosts the con
 - **Failure recovery.** Inspect a failed run, fix the cause, and replay it. Dead-letter runs are kept for review instead of silently dropped.
 - **Observability built in.** OpenTelemetry traces, Prometheus metrics, structured logs, and real-time SSE streaming, with optional ClickHouse analytics, audit logs, and log drains.
 - **SDKs and tooling.** Official SDKs for [TypeScript](https://github.com/strait-dev/strait-ts), [Python](https://github.com/strait-dev/strait-python), [Go](https://github.com/strait-dev/strait-go), [Ruby](https://github.com/strait-dev/strait-ruby), and [Rust](https://github.com/strait-dev/strait-rust) with the same feature set on each, plus a [CLI](https://github.com/strait-dev/cli) and an [MCP server](https://github.com/strait-dev/mcp).
-- **Cloud or community self-hosting.** Start on Strait Cloud for the shortest production path, or run the community stack yourself when you need local evaluation, residency control, or air-gapped operation.
+- **Cloud or self-hosting.** Start on Strait Cloud for the shortest production path, or run the stack yourself when you need local evaluation, residency control, or air-gapped operation.
 
 ---
 
@@ -29,7 +29,7 @@ Strait runs background jobs and multi-step workflows. Strait Cloud hosts the con
 
 ### Strait Cloud
 
-Use Strait Cloud when you want the fastest path to a production job. Strait operates the API, scheduler, worker plane, storage, upgrades, and billing controls.
+Use Strait Cloud when you want the fastest path to a production job. Strait operates the API, scheduler, worker plane, storage, and upgrades.
 
 1. Sign in at [app.strait.dev](https://app.strait.dev).
 2. Create an organization and project.
@@ -42,9 +42,9 @@ export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
 
-### Community Self-Host
+### Self-Host
 
-Use community self-hosting when you need local evaluation, compliance controls, residency control, or full ownership of the runtime.
+Self-host when you need local evaluation, compliance controls, residency control, or full ownership of the runtime.
 
 Prerequisites: Docker with Compose v2, Git, and a POSIX shell.
 
@@ -54,7 +54,7 @@ cd strait
 make selfhost
 ```
 
-That starts the Strait API, dashboard, PostgreSQL, Redis, and Sequin on your machine. Open http://localhost:3000, sign up, and create your first job. Everything runs locally, with no Stripe, billing, or hosted Strait account required.
+That starts the Strait API, dashboard, PostgreSQL, Redis, and Sequin on your machine. Open http://localhost:3000, sign up, and create your first job. Everything runs locally, with no hosted Strait account required.
 
 Full walkthrough and hardening guide: [`SELFHOST.md`](SELFHOST.md).
 
@@ -70,20 +70,9 @@ Hosted Strait uses Infisical as the source of truth for runtime environment
 variables. Keep the `dev`, `staging`, and `prod` Infisical environments in
 sync with the variables documented in [Environment Variables](apps/docs/configuration/environment-variables.mdx).
 
-Go-triggered email delivery depends on both services:
-
-| Service | Variables |
-|---|---|
-| `apps/strait` | `APP_INTERNAL_URL`, `INTERNAL_SECRET`, `TRANSACTIONAL_EMAIL_TIMEOUT`, `RESEND_FROM_EMAIL` |
-| `apps/app` | `INTERNAL_SECRET`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `RESEND_SUPPORT_EMAIL` |
-
-`APP_INTERNAL_URL` points the Go service at the dashboard's internal
-transactional email endpoint. `INTERNAL_SECRET` must be the same value for the
-Go service and dashboard in each environment.
-
 ## What you get
 
-| | Self-host (community) | Cloud ([strait.dev](https://strait.dev)) |
+| | Self-host | Cloud ([strait.dev](https://strait.dev)) |
 |---|---|---|
 | Job orchestration with retries, workflows, and `dead_letter` recovery | ✓ | ✓ |
 | Workflow engine with branching, rollback, and approval gates | ✓ | ✓ |
@@ -92,12 +81,11 @@ Go service and dashboard in each environment.
 | Dashboard UI | ✓ | ✓ |
 | Tracing, metrics, logs, and live updates | ✓ | ✓ |
 | Interactive API reference at `/reference` | ✓ | ✓ |
-| Billing, metering, usage limits, Stripe | | ✓ |
 | Multi-region hosted orchestration | | ✓ |
 | Hosted ClickHouse reporting | | ✓ |
 | SLA + 24/7 support | | ✓ |
 
-Cloud is the default hosted product. Community self-hosting runs the open-source edition. Billing is compiled out of the community dashboard image, so there is no Stripe connection, plan limit, or upgrade screen, and your data and users stay on your infrastructure.
+Cloud is the default hosted product. Self-hosting runs the same open-source build, and your data and users stay on your infrastructure.
 
 ---
 
@@ -142,7 +130,7 @@ apps/
   strait/   Go service. API, worker, scheduler, all in one binary.
   app/      TanStack Start dashboard (React 19, Vite).
   docs/     Mintlify docs.
-packages/   Shared TS workspaces (billing, config, transactional) plus repo config and ops helpers (configs, monitoring, scripts). The @strait/ui component library ships as an external npm package.
+packages/   Shared TS workspaces (config) plus repo config and ops helpers (configs, monitoring, scripts). The @strait/ui component library ships as an external npm package.
 docker-compose.base.yml         Shared runtime stack.
 apps/strait/docker-compose.yml  Dev dependency ports (Postgres 15432, Redis 16379).
 docker-compose.selfhost.yml     Self-host overrides and dashboard profile.

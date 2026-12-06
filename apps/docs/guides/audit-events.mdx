@@ -4,7 +4,7 @@ description: "Query and export audit logs to investigate incidents, meet complia
 icon: "scroll"
 ---
 
-Audit events record every change in your Strait project. Query them to investigate incidents, meet compliance requirements, or build activity feeds. In Strait Cloud, audit log access, export, and chain verification require Scale or above. Self-hosted deployments have no billing gate.
+Audit events record every change in your Strait project. Query them to investigate incidents, meet compliance requirements, or build activity feeds.
 
 ## What Gets Recorded
 
@@ -14,7 +14,7 @@ Strait logs every change, organized by category:
 - **Run operations**: state transitions, retries, cancellations
 - **Workflow operations**: creation, updates, approval actions, step transitions
 - **Auth operations**: API key creation, rotation, revocation, OIDC token exchanges
-- **Settings changes**: project configuration, retention policy updates, quota changes
+- **Settings changes**: project configuration, retention policy updates, limit changes
 - **Webhook operations**: subscription creation, deletion, delivery replays, endpoint tests
 - **Worker operations**: worker connections, force-disconnect requests, and worker-mode task routing
 
@@ -22,7 +22,7 @@ Each event includes the actor, timestamp, resource type, resource ID, and a desc
 
 ## Querying Events
 
-List audit events with `GET /v1/audit-events`. Requires the `rbac.manage` permission and, in Strait Cloud, the Scale plan or above.
+List audit events with `GET /v1/audit-events`. Requires the `rbac.manage` permission.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
@@ -144,4 +144,4 @@ Set `days` to `0` to disable retention trimming entirely.
 - [Log Drains](/concepts/log-drains): forward job execution logs to external platforms in real time, alongside the audit trail.
 - [ClickHouse Analytics](/concepts/clickhouse-analytics): optional analytics backend for run metrics, cost data, and event timelines that complements audit history.
 - [Notifications](/concepts/notifications): get alerted on Slack, Discord, email, or webhooks for the same events that show up in the audit log.
-- [SLOs and Anomaly Detection](/concepts/slos): track reliability signals and detect cost anomalies automatically.
+- [SLOs](/concepts/slos): track reliability signals and alert on error budgets.

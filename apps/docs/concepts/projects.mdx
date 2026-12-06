@@ -17,16 +17,16 @@ A project is the top-level container in Strait. Every job, workflow, run, enviro
 Projects provide:
 
 - **Isolation**: jobs and workflows in one project cannot reference resources in another.
-- **Quotas**: per-project limits on concurrency, cost, and rate of API calls.
+- **Limits**: per-project limits on concurrency and rate of API calls.
 - **Scoped API keys**: each key grants access to a single project with fine-grained permission scopes.
 
 ---
 
 ## Creating a Project
 
-On Strait Cloud, create projects in the dashboard and copy the project ID from project settings. Cloud plans cap projects per organization: Free includes one project, Starter includes three, Pro includes ten, Scale includes fifty, and Business is unlimited. Project add-ons are not sold at launch.
+On Strait Cloud, create projects in the dashboard and copy the project ID from project settings.
 
-For community self-hosting and internal automation, create projects through the API. Creating a project is an org-level operation, so it authenticates with the internal management secret rather than a project-scoped API key. An API key only exists once a project does. The `id` is caller-supplied and must be unique within the org.
+For self-hosting and internal automation, create projects through the API. Creating a project is an org-level operation, so it authenticates with the internal management secret rather than a project-scoped API key. An API key only exists once a project does. The `id` is caller-supplied and must be unique within the org.
 
 ```bash
 curl -X POST "$STRAIT_BASE_URL/v1/projects" \
@@ -57,22 +57,22 @@ A project has five fields: `id`, `org_id`, `name`, `created_at`, and `updated_at
 
 ## Organizations
 
-Projects can belong to an organization via the `org_id` field. An organization is a string identifier that groups projects for billing and cross-project queries. Set `org_id` when creating a project to associate it with an organization.
+Projects can belong to an organization via the `org_id` field. An organization is a string identifier that groups projects for cross-project queries. Set `org_id` when creating a project to associate it with an organization.
 
 API keys can also carry an `org_id`, granting access across all projects in that organization instead of a single project.
 
 ---
 
-## Quotas and Limits
+## Limits
 
-Every project has a quota that caps concurrency, throughput, and cost. View your project's current limits:
+Every project has limits that cap concurrency and throughput. View your project's current limits:
 
 ```bash
 curl "$STRAIT_BASE_URL/v1/projects/payments/settings" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
-Key quota fields:
+Key limit fields:
 
 | Field | Description |
 |---|---|
@@ -82,7 +82,7 @@ Key quota fields:
 | `max_workflows` | Maximum workflow definitions in the project. |
 | `rate_limit_requests` | Maximum API requests per second. |
 
-Cost ceiling fields are internal and not configurable in the launch product. Quotas are tied to your `plan_tier`. When a limit is reached, Strait rejects the operation with a clear error rather than silently dropping work. A trigger that would exceed the queued or executing-run quota returns `429` with the `enqueue_throttled` code:
+When a limit is reached, Strait rejects the operation with a clear error rather than silently dropping work. A trigger that would exceed the queued or executing-run quota returns `429` with the `enqueue_throttled` code:
 
 ```json
 {
@@ -159,7 +159,7 @@ Organization (org_id)
         └── API Keys
 ```
 
-Everything lives inside a project. Organizations group projects but do not own resources directly. They exist for billing aggregation and cross-project API key access.
+Everything lives inside a project. Organizations group projects but do not own resources directly. They exist for cross-project queries and cross-project API key access.
 
 ## Related
 

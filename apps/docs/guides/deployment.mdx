@@ -165,7 +165,7 @@ Sequin requires the following secrets configured in your deployment platform:
 - **Edge regions**: Deploy additional instances in other regions for faster API responses globally.
 - **Sequin**: Single instance, co-located with the database. Sequin maintains a persistent connection to the database to detect changes, so it must run in the same region. Multiple instances would cause duplicate event processing.
 
-For community self-hosting, see the [Self-Hosting](/guides/self-hosting) guide.
+For self-hosting, see the [Self-Hosting](/guides/self-hosting) guide.
 
 ## Scaling
 
@@ -234,4 +234,3 @@ Use a process manager or container platform that sends `SIGTERM` and gives the p
 
 - [Canary Deployments](/concepts/canary-deployments): roll out a new workflow version to a percentage of traffic before promoting it to every instance you deploy.
 - [Environments](/concepts/environments): run the same job against different endpoints, such as staging versus production, across your deployed instances.
-- [Cost Budgets](/concepts/cost-budgets): cap how much a project spends per month and choose what happens when the limit is reached.

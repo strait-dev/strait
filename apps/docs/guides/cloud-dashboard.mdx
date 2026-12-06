@@ -25,8 +25,6 @@ The API examples in these docs map to the same resources. Use the dashboard for 
 
 Expected result: the project appears in the project list and has a project ID beginning with `proj_`.
 
-If creation fails, confirm your organization plan allows another project.
-
 ## 2. Create an API Key
 
 1. Open the project.
@@ -116,7 +114,6 @@ For permissions, read [RBAC](/guides/rbac).
 
 | Problem | What to do |
 |---|---|
-| Project creation is blocked | Check project limits in [Billing](/billing/pricing). |
 | API key cannot create jobs | Add `jobs:write` or use a key with the right project. |
 | HTTP job endpoint is rejected | Use public HTTPS or switch to private workers. |
 | Worker job stays queued | Confirm a worker is connected to the same queue. |

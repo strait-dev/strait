@@ -37,10 +37,6 @@ Subscribe a channel to one or more of these events:
 | `approval.reminder` | A pending approval has not been acted on. |
 | `approval.expired` | An approval window closed without a decision. |
 | `approval.completed` | An approval was granted or denied. |
-| `budget.threshold_reached` | Daily spend crosses the configured warning threshold (default 80%). |
-| `cost.anomaly_detected` | Anomaly detection flags unusual spending patterns. |
-| `spending.limit_warning` | A run or daily budget is approaching its limit. |
-| `spending.limit_reached` | A budget limit was hit and runs are being rejected. |
 
 Runs that reach terminal states (`completed`, `failed`, `timed_out`, `crashed`) can also trigger notifications for subscribed channels.
 
@@ -86,13 +82,13 @@ Webhook channels include an HMAC secret so your endpoint can verify payloads:
 curl -X POST https://your-strait-instance/v1/notification-channels \
   -H "Authorization: Bearer $API_KEY" \
   -d '{
-    "name": "cost-alerts",
+    "name": "approval-alerts",
     "type": "webhook",
     "config": {
       "url": "https://your-api.example.com/strait-events",
       "secret": "whsec_your_signing_secret"
     },
-    "events": ["budget.threshold_reached", "spending.limit_reached"]
+    "events": ["approval.requested", "approval.expired"]
   }'
 ```
 

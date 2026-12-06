@@ -31,7 +31,6 @@ This runs `mintlify dev` on port 3001 for a local preview with hot reload.
 | Directory | Contents |
 |---|---|
 | `api-reference/` | REST API reference pages, including the generated `generated-fields.mdx` |
-| `billing/` | Pricing and billing FAQ pages |
 | `cli/` | Strait CLI reference (overview, API keys) |
 | `compare/` | Comparisons against message queues, cron, workflow engines, and when not to use Strait |
 | `concepts/` | Core platform concepts: jobs, runs, workflows, retries, webhooks, and related |

@@ -3,7 +3,7 @@ title: Observability
 description: Metrics, traces, profiling, error reporting, and the Sentry tag taxonomy Strait emits.
 ---
 
-Strait exposes the same telemetry surface in both editions: Prometheus metrics, OpenTelemetry traces, Pyroscope profiling, and Sentry error reporting. Each is opt-in via environment variables. Nothing is uploaded anywhere unless you configure an endpoint.
+Strait exposes a single telemetry surface: Prometheus metrics, OpenTelemetry traces, Pyroscope profiling, and Sentry error reporting. Each is opt-in via environment variables. Nothing is uploaded anywhere unless you configure an endpoint.
 
 ## Prometheus metrics
 
@@ -97,8 +97,7 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 
 | Tag | Source | Cardinality | Notes |
 | --- | --- | --- | --- |
-| `edition` | Process | Low | `community` or `cloud`. |
-| `subsystem` | Capture path | Low | One of `api`, `grpc`, `worker`, `queue`, `workflow`, `scheduler`, `billing`, `webhook`, `cdc`, `logdrain`, or `unknown`. |
+| `subsystem` | Capture path | Low | One of `api`, `grpc`, `worker`, `queue`, `workflow`, `scheduler`, `webhook`, `cdc`, `logdrain`, or `unknown`. |
 | `mode` | Process config | Low | `api`, `worker`, `all`, or `unknown`. |
 | `region` | Process config | Low | Deployment region. Defaults to `unknown` when unset. |
 | `version` | Build metadata | Low | Binary or release version. Defaults to `unknown` when unset. |

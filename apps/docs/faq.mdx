@@ -1,10 +1,10 @@
 ---
 title: "FAQ"
-description: "Common questions about running Strait, execution modes, dependencies, and editions."
+description: "Common questions about running Strait, execution modes, and dependencies."
 icon: "circle-question"
 ---
 
-Questions about pricing and plans live in the [Billing FAQ](/billing/faq). This page covers running and operating Strait.
+This page covers running and operating Strait.
 
 <AccordionGroup>
   <Accordion title="Does Strait run my job code?">
@@ -22,8 +22,8 @@ Questions about pricing and plans live in the [Billing FAQ](/billing/faq). This 
   <Accordion title="How do retries interact with idempotency keys?">
     Retries re-run the same run, so your endpoint should be safe to call more than once. Idempotency keys apply to trigger requests: they stop a retried trigger from creating duplicate runs. The two solve different problems, and production jobs usually want both. See [Idempotency](/guides/idempotency) and [Retry Strategies](/concepts/retry-strategies).
   </Accordion>
-  <Accordion title="What is the difference between the community and cloud editions?">
-    The community edition is open source and self-hosted, with the full orchestration feature set. The cloud edition is the hosted service at strait.dev, adding managed infrastructure, usage metering, and billing. Your job code runs on your own infrastructure either way. The edition is selected at compile time, not by an environment variable.
+  <Accordion title="What is the difference between Strait Cloud and self-hosting?">
+    Strait Cloud is the hosted service at strait.dev: Strait runs the API, scheduler, worker plane, and storage. Self-hosting runs the same binary on your own infrastructure. Your job code runs on your own infrastructure either way.
   </Accordion>
   <Accordion title="Can I run only the API or only workers?">
     Yes. The binary runs in `api`, `worker`, or `all` mode. Start with `all` for small deployments, then split into separate `api` and `worker` processes as traffic grows. See [Deployment](/guides/deployment).
@@ -47,6 +47,5 @@ Questions about pricing and plans live in the [Billing FAQ](/billing/faq). This 
 
 ## Related
 
-- [Billing FAQ](/billing/faq)
 - [Glossary](/glossary)
 - [Troubleshooting](/guides/troubleshooting)

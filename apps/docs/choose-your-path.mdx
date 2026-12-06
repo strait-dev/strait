@@ -1,21 +1,21 @@
 ---
 title: "Choose Your Path"
-description: "Start with Strait Cloud or run the community edition yourself."
+description: "Start with Strait Cloud or run Strait yourself."
 icon: "route"
 ---
 
-Start with Strait Cloud unless you have a specific reason to run the control plane yourself. Cloud gives you the shortest path to a production job: Strait runs the API, scheduler, worker plane, storage, upgrades, and billing controls. Your job code still runs in your infrastructure.
+Start with Strait Cloud unless you have a specific reason to run the control plane yourself. Cloud gives you the shortest path to a production job: Strait runs the API, scheduler, worker plane, storage, and upgrades. Your job code still runs in your infrastructure.
 
-Use the community self-hosted edition when you need local evaluation, air-gapped deployment, strict data residency, or direct operational control over PostgreSQL, Redis, Sequin, and the Strait process.
+Run Strait yourself when you need local evaluation, air-gapped deployment, strict data residency, or direct operational control over PostgreSQL, Redis, Sequin, and the Strait process.
 
-| Question | Cloud | Community self-host |
+| Question | Cloud | Self-host |
 |---|---|---|
 | Who operates the control plane? | Strait | Your team |
 | What base URL do clients use? | `https://api.strait.dev` | Your deployed URL, or `http://localhost:8080` locally |
 | Where does job code run? | Your infrastructure | Your infrastructure |
 | How do users create projects and API keys? | Dashboard at `app.strait.dev` | Dashboard or internal-secret API calls |
 | How are upgrades applied? | Strait rolls them out | You pull, test, and deploy |
-| What is the cost model? | Free tier plus paid plans | Free software, your infrastructure cost |
+| Who pays for the infrastructure? | Strait | Your team |
 | Where do run records live? | Strait Cloud | Your PostgreSQL database |
 
 ## Cloud Setup
@@ -34,7 +34,7 @@ export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 
 Use these variables in the [Quick Start](/quickstart).
 
-## Community Local Setup
+## Local Setup
 
 Use this path when you want a local Strait instance before using Cloud or before planning a self-hosted deployment.
 
@@ -70,4 +70,4 @@ Export the returned `id` as `STRAIT_PROJECT_ID`, then use the same API commands 
 
 ## Production Self-Hosting
 
-For a production community deployment, read [Self-Hosting](/guides/self-hosting) before exposing the API. Configure PostgreSQL backups, Redis persistence, Sequin, TLS, `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, `SECRET_ENCRYPTION_KEY`, retention, monitoring, and upgrade procedures before processing customer workloads.
+For a production self-hosted deployment, read [Self-Hosting](/guides/self-hosting) before exposing the API. Configure PostgreSQL backups, Redis persistence, Sequin, TLS, `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, `SECRET_ENCRYPTION_KEY`, retention, monitoring, and upgrade procedures before processing customer workloads.

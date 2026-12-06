@@ -130,7 +130,6 @@
                   "concepts/compensating-transactions",
                   "concepts/adaptive-concurrency",
                   "concepts/canary-deployments",
-                  "concepts/cost-budgets",
                   "concepts/slos"
                 ]
               },
@@ -260,15 +259,6 @@
               {
                 "group": "CLI Reference",
                 "pages": ["cli/overview", "cli/api-keys"]
-              }
-            ]
-          },
-          {
-            "tab": "Billing",
-            "groups": [
-              {
-                "group": "Billing",
-                "pages": ["billing/pricing", "billing/faq"]
               }
             ]
           }
