@@ -42,7 +42,7 @@ func BuildJob(opts *JobOpts) *domain.Job {
 	n := nextSeq()
 	job := &domain.Job{
 		ID:            uuid.Must(uuid.NewV7()).String(),
-		ProjectID:     fmt.Sprintf("project-%d", n),
+		ProjectID:     ID(fmt.Sprintf("project-%d", n)),
 		Name:          fmt.Sprintf("job-%d", n),
 		Slug:          fmt.Sprintf("slug-%d", n),
 		PayloadSchema: json.RawMessage(`{"type":"object"}`),
@@ -207,7 +207,7 @@ func BuildWorkflow(opts *WorkflowOpts) *domain.Workflow {
 	n := nextSeq()
 	wf := &domain.Workflow{
 		ID:        uuid.Must(uuid.NewV7()).String(),
-		ProjectID: fmt.Sprintf("project-%d", n),
+		ProjectID: ID(fmt.Sprintf("project-%d", n)),
 		Name:      fmt.Sprintf("workflow-%d", n),
 		Slug:      fmt.Sprintf("wf-slug-%d", n),
 		Enabled:   true,
@@ -331,7 +331,7 @@ func BuildWorkflowRun(workflowID string, opts *WorkflowRunOpts) *domain.Workflow
 	wfRun := &domain.WorkflowRun{
 		ID:          uuid.Must(uuid.NewV7()).String(),
 		WorkflowID:  workflowID,
-		ProjectID:   fmt.Sprintf("project-%d", n),
+		ProjectID:   ID(fmt.Sprintf("project-%d", n)),
 		Status:      domain.WfStatusPending,
 		TriggeredBy: domain.TriggerManual,
 	}
