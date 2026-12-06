@@ -54,6 +54,7 @@ Details: `apps/strait/docs/architecture/overview.md` and
 
 - Setting up locally or installing hooks: `apps/strait/docs/contributing/local-setup.md`.
 - Writing a migration: `apps/strait/docs/contributing/migrations.md`.
+- Adding or upgrading a dependency: `apps/strait/docs/contributing/dependencies.md`.
 - Releasing, or touching tags or the changelog: `apps/strait/docs/contributing/releases.md`.
 
 ## 7. Validation commands

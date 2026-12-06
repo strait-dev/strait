@@ -31,5 +31,17 @@ dangerous on a live database.
    cd apps/strait && go test -tags integration ./...
    ```
 
+5. Lint the migrations the way CI does. It prints `file:line [rule] message` and the statement
+   for each finding and exits 1 when there is any:
+
+   ```bash
+   cd apps/strait && go run ./cmd/migrationlint -dir migrations
+   ```
+
+The linter reports migrations numbered above `migrationlint.BaselineCutoff`. The migration
+drill (`go test -tags integration -run 'TestMigrationDrill|TestMigrationRoundtrip_EveryMigration' ./internal/migrationlint`)
+rolls each of those migrations back and forward on a real Postgres and requires the schema to
+match: a `down` file that leaves a column default, index or constraint behind fails it.
+
 Done when `migrate status` lists the new migration as applied, both files are in the commit,
 and the integration tests pass.

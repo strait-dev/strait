@@ -67,16 +67,9 @@ jobs:
         if: steps.cache-go-licenses.outputs.cache-hit != 'true'
         run: go install github.com/google/go-licenses/v2@${{ env.GO_LICENSES_VERSION }}
 
-      - name: Check licenses
+      - name: Check licenses (MIT, BSD, ISC, Apache-2.0 only)
         working-directory: apps/strait
-        run: >-
-          go-licenses check ./...
-          --disallowed_types=restricted,reciprocal
-          --ignore=strait
-          --ignore=github.com/hashicorp/go-cleanhttp
-          --ignore=github.com/in-toto/attestation
-          --ignore=github.com/in-toto/in-toto-golang
-          --ignore=github.com/segmentio/asm
+        run: ./scripts/check-licenses.sh
 
   gosec:
     runs-on: ubuntu-latest
