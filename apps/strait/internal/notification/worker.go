@@ -169,7 +169,11 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 	sender, ok := w.senders[ch.ChannelType]
 	if !ok {
 		d.Attempts++
-		d.LastError = fmt.Sprintf("unsupported channel type: %s", ch.ChannelType)
+		if ch.ChannelType == domain.ChannelTypeEmail {
+			d.LastError = ErrEmailTransportNotConfigured.Error()
+		} else {
+			d.LastError = fmt.Sprintf("unsupported channel type: %s", ch.ChannelType)
+		}
 		d.Status = "failed"
 		d.NextRetryAt = nil
 		return w.finishClaim(ctx, d)

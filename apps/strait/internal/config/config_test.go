@@ -1177,3 +1177,18 @@ func TestEnvExample_ListsAllAuditVars(t *testing.T) {
 		assert.Contains(t, content, key+"=")
 	}
 }
+
+// statsviz exposes live runtime charts, so it stays off unless an operator sets
+// DEBUG_STATSVIZ; the route is then served only behind the internal secret.
+func TestLoad_DebugStatsvizOffByDefaultAndSetByFlag(t *testing.T) {
+	setRequiredEnv(t)
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.False(t, cfg.DebugStatsviz)
+
+	t.Setenv("DEBUG_STATSVIZ", "true")
+	cfg, err = Load()
+	require.NoError(t, err)
+	assert.True(t, cfg.DebugStatsviz)
+}

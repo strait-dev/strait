@@ -25,7 +25,7 @@ Each channel type has its own configuration:
 | `slack` | `webhook_url` | Posts formatted messages to a Slack channel via incoming webhook. |
 | `discord` | `webhook_url` | Posts formatted messages to a Discord channel via webhook. |
 | `webhook` | `url`, `secret` | Sends JSON payloads to any HTTP endpoint. Signs requests with HMAC-SHA256 using the `secret`. |
-| `email` | `to` | Sends email notifications via Resend. Requires `RESEND_API_KEY` on the server. |
+| `email` | `to` | Sends plain-text email through Resend. `to` is one plain address. Requires `RESEND_API_KEY` on the server. Each delivery carries an idempotency key, so a retried delivery sends once. |
 
 ## Event Types
 
@@ -127,4 +127,4 @@ The notification worker polls every 30 seconds. After 5 failed attempts, the del
 
 | Environment Variable | Required For | Description |
 | :--- | :--- | :--- |
-| `RESEND_API_KEY` | Email channels | API key for the Resend email service. Without this, email channel creation is rejected. |
+| `RESEND_API_KEY` | Email channels | API key for the Resend email service. Without it, creating an email channel returns `400` with `email transport is not configured: set RESEND_API_KEY`, and a delivery for an existing email channel ends `failed` with the same reason. |

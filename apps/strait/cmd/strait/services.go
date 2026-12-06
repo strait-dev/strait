@@ -419,11 +419,11 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 			return http.ErrUseLastResponse
 		},
 	}
-	// No email transport is configured: the email channel registers no sender
-	// until a client is supplied through NewWorkerWithEmail.
-	notifWorker := notification.NewWorker(
+	notifWorker := notification.NewWorkerWithEmail(
 		queries,
 		httpClient,
+		newEmailClient(cfg),
+		cfg.ResendFromEmail,
 		notification.WithWebhookAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
 	)
 	if metrics != nil {
@@ -438,6 +438,22 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 		slog.Info("notification worker stopped")
 		return nil
 	})
+}
+
+// newEmailClient returns the Resend transport when RESEND_API_KEY is set and
+// nil otherwise. A nil client leaves the email channel without a sender, so
+// its deliveries end failed with a stated reason.
+func newEmailClient(cfg *config.Config) notification.EmailClient {
+	if cfg == nil || cfg.ResendAPIKey == "" {
+		slog.Info("email notification transport not configured; email channels cannot be created")
+		return nil
+	}
+	client, err := notification.NewResendClient(cfg.ResendAPIKey)
+	if err != nil {
+		slog.Warn("email notification transport disabled", "error", err)
+		return nil
+	}
+	return client
 }
 
 func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
@@ -1446,9 +1462,31 @@ func appendAnomalySchedulerOptions(opts []scheduler.SchedulerOption, deps worker
 		&anomalyMonitorStore{PgStore: insights.NewPgStore(deps.dbPool), queries: deps.queries},
 		15*time.Minute,
 	).WithAdvisoryLocker(deps.queries)
+	if deps.redisClient != nil {
+		// Share the cooldown through Redis so a restart or a second node does
+		// not repeat an alert.
+		anomalyMonitor.WithCooldown(scheduler.NewRedisCooldown(goRedisCooldownClient{rdb: deps.redisClient}, 0))
+	}
 	opts = append(opts, scheduler.WithAnomalyMonitor(anomalyMonitor))
 	slog.Info("anomaly monitor enabled")
 	return opts
+}
+
+// goRedisCooldownClient adapts a go-redis client to the anomaly cooldown seam.
+type goRedisCooldownClient struct {
+	rdb *redis.Client
+}
+
+func (c goRedisCooldownClient) Get(ctx context.Context, key string) (string, error) {
+	val, err := c.rdb.Get(ctx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", scheduler.ErrCooldownKeyMissing
+	}
+	return val, err
+}
+
+func (c goRedisCooldownClient) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	return c.rdb.Set(ctx, key, value, ttl).Err()
 }
 
 // nilSafeCostService prevents the typed-nil interface trap for the optional

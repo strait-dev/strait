@@ -227,7 +227,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `STRAIT_PROFILING_ALLOWED_CIDRS` | - | Optional comma-separated CIDR/IP allowlist for pprof callers. |
 | `PYROSCOPE_ENDPOINT` | - | Pyroscope endpoint for profiling. |
 | `PYROSCOPE_AUTH_TOKEN` | - | Optional Pyroscope authentication token. |
-| `DEBUG_STATSVIZ` | `false` | Enables internal-secret-protected statsviz debug routes. Keep disabled in production unless diagnosing runtime behavior. |
+| `DEBUG_STATSVIZ` | `false` | Admin debug flag for the live runtime charts at `/debug/statsviz/`. Off by default, and the routes are not registered while it is off. When on, every request needs the internal secret. Keep it off in production unless diagnosing runtime behavior. |
 
 ## SSE
 
@@ -265,8 +265,8 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `RESEND_API_KEY` | - | Read but not used yet: the server has no email transport, so the email notification channel does not deliver. |
-| `RESEND_FROM_EMAIL` | `noreply@strait.dev` | From address for notification emails. Unused until the server has an email transport. |
+| `RESEND_API_KEY` | - | API key for the Resend email service. Setting it turns on the email notification channel. Without it, creating an email channel is rejected with `email transport is not configured`, and any existing email delivery ends `failed` with that reason. |
+| `RESEND_FROM_EMAIL` | `noreply@strait.dev` | From address for notification emails. The address must belong to a domain verified in Resend. |
 | `RESEND_SUPPORT_EMAIL` | `noreply@strait.dev` | Sender for dashboard-owned auth, invitation, and help emails. |
 | `WEBHOOK_REQUIRE_TLS` | `false` | Require HTTPS webhook URLs. |
 | `ENDPOINT_REQUIRE_TLS` | `false` | Require HTTPS for job endpoint and fallback endpoint URLs. Job dispatch injects decrypted secrets and the run-token JWT, so enable this to reject plaintext HTTP endpoints. |
