@@ -38,6 +38,12 @@ const workerReadyLog = "executor started"
 
 const logTailLines = 200
 
+// killWait bounds how long Kill waits for a process to exit after SIGKILL.
+// SIGKILL cannot be caught, so a process still alive after this is stuck in
+// the kernel (such as an uninterruptible disk wait) and the test must fail
+// instead of hanging.
+const killWait = 30 * time.Second
+
 // ProcessSpec describes one strait process of a stack.
 type ProcessSpec struct {
 	// Name identifies the process in the stack and in failure output.
@@ -57,13 +63,17 @@ type Process struct {
 	baseEnv   map[string]string
 	readyWait time.Duration
 
+	// life holds the goroutine that reaps each incarnation. It ends when the
+	// kernel reports the exit, which Kill always forces; Stack.Stop waits for it.
+	life conc.WaitGroup
+
 	mu       sync.Mutex
 	cmd      *exec.Cmd
 	done     chan struct{}
 	exitErr  error
 	paused   bool
 	starts   int
-	hits     map[string]int
+	hits     map[crashpoint.Point]int
 	logTail  []string
 	extraEnv map[string]string
 	// selfKilled is set when the current incarnation wrote a crashpoint hit
@@ -71,11 +81,20 @@ type Process struct {
 	selfKilled bool
 }
 
+func newProcess(binary string, spec ProcessSpec, port int, baseEnv map[string]string, readyWait time.Duration) *Process {
+	return &Process{
+		binary:    binary,
+		spec:      spec,
+		port:      port,
+		baseEnv:   baseEnv,
+		readyWait: readyWait,
+		hits:      make(map[crashpoint.Point]int),
+		extraEnv:  make(map[string]string),
+	}
+}
+
 // Name returns the process name from its spec.
 func (p *Process) Name() string { return p.spec.Name }
-
-// Mode returns the run mode the process starts in.
-func (p *Process) Mode() Mode { return p.spec.Mode }
 
 // ServesAPI reports whether the process serves the HTTP API.
 func (p *Process) ServesAPI() bool { return p.spec.Mode == ModeAPI || p.spec.Mode == ModeAll }
@@ -108,7 +127,7 @@ func (p *Process) Starts() int {
 }
 
 // CrashpointHits returns how many times each kill point killed the process.
-func (p *Process) CrashpointHits() map[string]int {
+func (p *Process) CrashpointHits() map[crashpoint.Point]int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return maps.Clone(p.hits)
@@ -202,9 +221,9 @@ func (p *Process) Start(ctx context.Context) error {
 	var readers conc.WaitGroup
 	readers.Go(func() { p.scanLogs(stdout, markReady) })
 	readers.Go(func() { p.scanLogs(stderr, markReady) })
-	// The reaper goroutine lives exactly as long as the child process: it
-	// ends when the kernel reports the exit, which Kill always forces.
-	go func() {
+	// The reaper lives exactly as long as the child process: it ends when the
+	// kernel reports the exit, which Kill always forces.
+	p.life.Go(func() {
 		// Wait must follow the pipe readers, or it closes the pipes under them.
 		readers.Wait()
 		waitErr := cmd.Wait()
@@ -212,7 +231,7 @@ func (p *Process) Start(ctx context.Context) error {
 		p.exitErr = waitErr
 		p.mu.Unlock()
 		close(done)
-	}()
+	})
 
 	if err := p.waitReady(ctx, ready, done); err != nil {
 		_ = p.Kill()
@@ -232,7 +251,7 @@ func (p *Process) scanLogs(r io.Reader, markReady func()) {
 			p.logTail = p.logTail[len(p.logTail)-logTailLines:]
 		}
 		if name, ok := strings.CutPrefix(line, crashpoint.HitMarker); ok {
-			p.hits[strings.TrimSpace(name)]++
+			p.hits[crashpoint.Point(strings.TrimSpace(name))]++
 			p.selfKilled = true
 		}
 		p.mu.Unlock()
@@ -327,15 +346,34 @@ func (p *Process) signal(sig syscall.Signal) (bool, error) {
 // Kill sends SIGKILL and waits for the process to exit. Killing a process
 // that is not running is a no-op.
 func (p *Process) Kill() error {
-	sent, err := p.signal(syscall.SIGKILL)
-	if err != nil || !sent {
-		return err
+	_, err := p.TryKill()
+	return err
+}
+
+// TryKill is Kill that also reports whether it sent the signal. It reports
+// false when the process was not running, including when the process died by
+// itself, at a kill point, before the signal; it then waits for that exit so
+// SelfKilled is settled when it returns.
+func (p *Process) TryKill() (sent bool, err error) {
+	sent, err = p.signal(syscall.SIGKILL)
+	if err != nil {
+		return false, err
 	}
-	<-p.Exited()
-	p.mu.Lock()
-	p.paused = false
-	p.mu.Unlock()
-	return nil
+	done := p.Exited()
+	if done == nil {
+		return false, nil
+	}
+	select {
+	case <-done:
+	case <-time.After(killWait):
+		return sent, fmt.Errorf("process %s: still running %s after SIGKILL", p.spec.Name, killWait)
+	}
+	if sent {
+		p.mu.Lock()
+		p.paused = false
+		p.mu.Unlock()
+	}
+	return sent, nil
 }
 
 // Terminate sends SIGTERM and waits for a graceful exit. When ctx ends first

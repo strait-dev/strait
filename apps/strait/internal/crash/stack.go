@@ -7,12 +7,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,11 +32,44 @@ import (
 // binary. When unset, the harness builds one with -tags crash.
 const BinaryEnv = "STRAIT_CRASH_BINARY"
 
+// LeaseEnv names an environment variable that picks the claim lease timings of
+// every process. Unset or "short" keeps the harness timings (stale threshold
+// 4 s, reaper interval 1 s), which keep recovery tests fast. "production" uses
+// the shipped stale threshold and reaper interval (productionLeaseEnv), so a
+// takeover is measured as a default deployment sees it. A test that sets its own
+// lease in Config.Env keeps it in both modes.
+const LeaseEnv = "STRAIT_CRASH_LEASE"
+
+// leaseProduction is the LeaseEnv value that selects the shipped timings.
+const leaseProduction = "production"
+
+// productionLeaseEnv restores the shipped lease timings (config defaults and
+// .env.example) over the harness's short ones.
+var productionLeaseEnv = map[string]string{
+	"HEARTBEAT_INTERVAL":      "10s",
+	"WORKER_DB_SYNC_INTERVAL": "15s",
+	"STALE_THRESHOLD":         "60s",
+	"REAPER_INTERVAL":         "30s",
+	"POLLER_INTERVAL":         "1s",
+}
+
 var (
 	binaryOnce sync.Once
 	binaryPath string
+	binaryDir  string
 	errBinary  error
 )
+
+// removeBuiltBinaries deletes the binaries the harness built into temporary
+// directories, for TestMain. A binary named by BinaryEnv is not the harness's
+// to delete.
+func removeBuiltBinaries() {
+	for _, dir := range []string{binaryDir, clockBinaryDir} {
+		if dir != "" {
+			_ = os.RemoveAll(dir)
+		}
+	}
+}
 
 // Binary returns the path of a strait binary built with -tags crash, so kill
 // points are armed. The build runs once per test binary.
@@ -50,6 +85,7 @@ func Binary(tb testing.TB) string {
 			errBinary = fmt.Errorf("create binary dir: %w", err)
 			return
 		}
+		binaryDir = dir
 		binaryPath = filepath.Join(dir, "strait")
 		cmd := exec.Command("go", "build", "-tags", "crash", "-o", binaryPath, "strait/cmd/strait")
 		out, err := cmd.CombinedOutput()
@@ -95,6 +131,8 @@ type Stack struct {
 	procs     []*Process
 	byName    map[string]*Process
 	stopOnce  sync.Once
+	closeMu   sync.Mutex
+	closers   []func()
 	http      *http.Client
 	projectID string
 	dbName    string
@@ -146,6 +184,13 @@ func Start(tb testing.TB, cfg Config) *Stack {
 		readyWait = 60 * time.Second
 	}
 	base := s.baseEnv(sequin.URL)
+	switch lease := os.Getenv(LeaseEnv); lease {
+	case "", "short":
+	case leaseProduction:
+		maps.Copy(base, productionLeaseEnv)
+	default:
+		tb.Fatalf("crash harness: %s=%q is not \"short\" or %q", LeaseEnv, lease, leaseProduction)
+	}
 	for k, v := range cfg.Env {
 		base[k] = v
 	}
@@ -157,15 +202,7 @@ func Start(tb testing.TB, cfg Config) *Stack {
 		if err != nil {
 			tb.Fatalf("crash harness: %v", err)
 		}
-		p := &Process{
-			binary:    binary,
-			spec:      spec,
-			port:      port,
-			baseEnv:   base,
-			readyWait: readyWait,
-			hits:      make(map[string]int),
-			extraEnv:  make(map[string]string),
-		}
+		p := newProcess(binary, spec, port, base, readyWait)
 		s.procs = append(s.procs, p)
 		s.byName[spec.Name] = p
 	}
@@ -248,13 +285,31 @@ func (s *Stack) Processes() []*Process {
 	return out
 }
 
-// Stop kills every process and releases the stack's dependencies. When the
-// test failed it logs each process's last lines first. It is safe to call
-// more than once.
+// addCloser registers fn to run from Stop, after every process is killed and
+// before the logs are read. Closers run in reverse registration order, so a
+// helper built on another closes first. Every helper that holds a listener, a
+// goroutine, or a proxy in front of the processes registers one here instead
+// of on the test, whose cleanups would run while the processes still live.
+func (s *Stack) addCloser(fn func()) {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	s.closers = append(s.closers, fn)
+}
+
+// Stop kills every process, runs the closers of the helpers built on the
+// stack, and releases the stack's dependencies. When the test failed it logs
+// each process's last lines. It is safe to call more than once.
 func (s *Stack) Stop() {
 	s.stopOnce.Do(func() {
 		for _, p := range s.procs {
 			_ = p.Kill()
+			p.life.Wait()
+		}
+		s.closeMu.Lock()
+		closers := slices.Clone(s.closers)
+		s.closeMu.Unlock()
+		for _, fn := range slices.Backward(closers) {
+			fn()
 		}
 		if s.tb.Failed() {
 			for _, p := range s.procs {

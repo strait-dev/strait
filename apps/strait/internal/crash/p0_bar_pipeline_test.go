@@ -23,12 +23,12 @@ func TestP0BarPipelineKills(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(kills)*time.Second+15*time.Minute)
 	defer cancel()
 
-	armed := map[string]string{crashpoint.EnvVar: "*=0.01"}
+	workerArmed := map[string]string{crashpoint.EnvVar: mixWorkerSpec}
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
-			{Name: "api", Mode: ModeAPI},
-			{Name: "worker-1", Mode: ModeWorker, Env: armed},
-			{Name: "worker-2", Mode: ModeWorker, Env: armed},
+			{Name: "api", Mode: ModeAPI, Env: map[string]string{crashpoint.EnvVar: mixAPISpec}},
+			{Name: "worker-1", Mode: ModeWorker, Env: workerArmed},
+			{Name: "worker-2", Mode: ModeWorker, Env: workerArmed},
 		},
 		Endpoint: EndpointConfig{Dedupe: true, FailRate: 0.1, MaxLatency: 50 * time.Millisecond},
 	})
@@ -71,6 +71,7 @@ func TestP0BarPipelineKills(t *testing.T) {
 		assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
 		assert.Positive(t, stats.Crashpoint, "no kill point fired: %s", stats)
 		assert.Positive(t, stats.Harness, "no random kill happened: %s", stats)
+		assertSelfKills(t, stats, kills, mixPoints...)
 	})
 
 	// DUR-001 and DUR-004 ask for a terminal state, not completion: a step

@@ -58,7 +58,7 @@ type KillStats struct {
 	Crashpoint int
 	// ByPoint counts self-kills per kill point, including any that fired
 	// after the plan's last kill.
-	ByPoint map[string]int
+	ByPoint map[crashpoint.Point]int
 	// Unexpected counts exits that neither the loop nor a kill point caused,
 	// such as a panic or a failed start. Each one is a finding.
 	Unexpected int
@@ -92,12 +92,12 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 	if restartWait <= 0 {
 		restartWait = 60 * time.Second
 	}
-	before := make([]map[string]int, len(plan.Targets))
+	before := make([]map[crashpoint.Point]int, len(plan.Targets))
 	for i, p := range plan.Targets {
 		before[i] = p.CrashpointHits()
 	}
 
-	stats := KillStats{ByPoint: make(map[string]int)}
+	stats := KillStats{ByPoint: make(map[crashpoint.Point]int)}
 	start := time.Now()
 	nextGap := func() time.Duration {
 		return minGap + rand.N(maxGap-minGap) //nolint:gosec // kill timing needs no cryptographic randomness
@@ -141,11 +141,9 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 		if stats.Total < plan.Kills && time.Now().After(nextKill) {
 			victim := plan.Targets[rand.N(len(plan.Targets))] //nolint:gosec // victim choice needs no cryptographic randomness
 			if victim.Running() {
-				if err := victim.Kill(); err != nil {
+				if err := killVictim(victim, &stats); err != nil {
 					return stats, err
 				}
-				stats.Harness++
-				stats.Total = stats.Harness + stats.Crashpoint
 				if err := restart(victim); err != nil {
 					return stats, err
 				}
@@ -177,6 +175,28 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 	}
 	stats.Duration = time.Since(start)
 	return stats, nil
+}
+
+// killVictim SIGKILLs a running target and counts what ended it. The victim can
+// reach a kill point and die between the caller's check and the signal; then
+// no signal is sent, and the exit counts as the self-kill it is, not as a
+// harness kill. An exit that neither the signal nor a kill point caused is
+// unexpected.
+func killVictim(p *Process, stats *KillStats) error {
+	sent, err := p.TryKill()
+	if err != nil {
+		return err
+	}
+	switch {
+	case sent:
+		stats.Harness++
+	case p.SelfKilled():
+		stats.Crashpoint++
+	default:
+		stats.Unexpected++
+	}
+	stats.Total = stats.Harness + stats.Crashpoint
+	return nil
 }
 
 // KillAll sends SIGKILL to every process before it waits for any of them,

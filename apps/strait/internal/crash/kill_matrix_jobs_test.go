@@ -128,7 +128,7 @@ func TestJobKillClaimHolder(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{
-		Processes: jobKillProcesses(map[string]string{crashpoint.EnvVar: crashpoint.WorkerAfterClaim}),
+		Processes: jobKillProcesses(map[string]string{crashpoint.EnvVar: string(crashpoint.WorkerAfterClaim)}),
 		Endpoint:  EndpointConfig{Dedupe: true},
 	})
 	gate := s.NewGate()
@@ -140,7 +140,7 @@ func TestJobKillClaimHolder(t *testing.T) {
 	// killOwner triggers one run with only the owner polling, waits for the
 	// owner to die at its armed kill point, and returns the run and the kill
 	// time.
-	killOwner := func(t *testing.T, key, point string) (string, time.Time) {
+	killOwner := func(t *testing.T, key string, point crashpoint.Point) (string, time.Time) {
 		t.Helper()
 		require.NoError(t, survivor.Pause())
 		runID, err := s.TriggerRun(ctx, jobID, key)
@@ -168,12 +168,12 @@ func TestJobKillClaimHolder(t *testing.T) {
 		snap, err := readRunSnapshot(ctx, s, runID)
 		require.NoError(t, err)
 		assert.Equal(t, string(domain.StatusCompleted), snap.Status)
-		assert.Less(t, failover, failoverBound, "failover bar")
+		takeoverBar(t, failover, "failover bar")
 		assert.Equal(t, 1, s.Endpoint.Effects()[runID])
 	})
 
 	t.Run("DUR-019 a survivor takes over a run waiting for its retry whose worker died", func(t *testing.T) {
-		owner.SetEnv(crashpoint.EnvVar, crashpoint.WorkerAfterRetrySchedule)
+		owner.SetEnv(crashpoint.EnvVar, string(crashpoint.WorkerAfterRetrySchedule))
 		require.NoError(t, owner.Start(ctx))
 		gate.Fail(true)
 		before := len(gate.Arrivals())
@@ -189,7 +189,7 @@ func TestJobKillClaimHolder(t *testing.T) {
 		snap, err := readRunSnapshot(ctx, s, runID)
 		require.NoError(t, err)
 		assert.Equal(t, string(domain.StatusCompleted), snap.Status)
-		assert.Less(t, failover, failoverBound, "failover bar")
+		takeoverBar(t, failover, "failover bar")
 		assert.Equal(t, 1, s.Endpoint.Effects()[runID])
 	})
 
@@ -508,7 +508,7 @@ func TestJobRunWithoutReadyEvent(t *testing.T) {
 	})
 	require.NoError(t, err)
 	gw := g.Process("gateway-1")
-	gw.SetEnv(crashpoint.EnvVar, crashpoint.QueueBeforeEnqueueExisting)
+	gw.SetEnv(crashpoint.EnvVar, string(crashpoint.QueueBeforeEnqueueExisting))
 	require.NoError(t, gw.Restart(ctx))
 
 	dying := g.worker(ctx, t, "worker-dying", g.addrs, func(c *WorkerClientConfig) { c.NoReconnect = true })
@@ -696,7 +696,7 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "trigger-tx"})
 	require.NoError(t, err)
 	api := s.Process("api")
-	api.SetEnv(crashpoint.EnvVar, crashpoint.QueueBeforeReadyEvent)
+	api.SetEnv(crashpoint.EnvVar, string(crashpoint.QueueBeforeReadyEvent))
 
 	accepted := make(map[string]string)
 	rowsAfterKill := make([]int, 0, keys)
@@ -723,7 +723,7 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 		runID, err := s.TriggerRun(ctx, jobID, key)
 		require.NoError(t, err)
 		accepted[key] = runID
-		api.SetEnv(crashpoint.EnvVar, crashpoint.QueueBeforeReadyEvent)
+		api.SetEnv(crashpoint.EnvVar, string(crashpoint.QueueBeforeReadyEvent))
 	}
 	api.UnsetEnv(crashpoint.EnvVar)
 	require.NoError(t, api.Restart(ctx))
@@ -753,7 +753,7 @@ func TestJobTriggerResponseLost(t *testing.T) {
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "response-lost"})
 	require.NoError(t, err)
 	api := s.Process("api")
-	api.SetEnv(crashpoint.EnvVar, crashpoint.APIBeforeIdempotencyComplete)
+	api.SetEnv(crashpoint.EnvVar, string(crashpoint.APIBeforeIdempotencyComplete))
 	require.NoError(t, api.Restart(ctx))
 
 	const key = "lost-1"
@@ -788,7 +788,14 @@ func TestJobTriggerResponseLost(t *testing.T) {
 		retries, key, retries, statuses, runID, rep.ByStatus)
 
 	t.Run("DUR-079 the lost response made exactly one run and it finished", func(t *testing.T) {
-		assert.Len(t, runs, 1, "the lost response made one run")
+		// Read again after the retries: the run list read before them is the
+		// one the require above already proved, and says nothing about whether a
+		// retry with the key made a second run.
+		after, err := s.JobRuns(ctx, jobID)
+		require.NoError(t, err)
+		require.Len(t, after, 1, "retries with the lost key made another run: %+v", after)
+		assert.Equal(t, runID, after[0].ID, "the run is the one the killed trigger committed")
+		assert.Equal(t, 1, rep.ByStatus[domain.StatusCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
 	// Today the pending key row outlives the killed request and blocks the key
@@ -889,10 +896,23 @@ func TestJobWorkerKilled(t *testing.T) {
 
 	t.Run("DUR-047 a killed worker's attempt is lost and retried with the same key", func(t *testing.T) {
 		assert.Equal(t, domain.StatusCompleted, status)
-		require.Len(t, tasks, 2, "one lost attempt and one retry")
-		assert.False(t, tasks[0].Answered, "the killed worker answered")
-		assert.Equal(t, runID, tasks[1].RunID, "the retry carries the run's key")
-		assert.Greater(t, tasks[1].Attempt, tasks[0].Attempt, "the retry is a new attempt")
+		// Each worker's own ledger is read, not the tasks filtered by run ID:
+		// the filter would make "the retry carries the run's key" true by
+		// construction. Only this run was triggered, so any other key in
+		// either ledger is a task for a run nobody asked for.
+		lostTasks, retryTasks := dying.Tasks(), survivor.Tasks()
+		require.Len(t, lostTasks, 1, "the killed worker's assignments")
+		require.Len(t, retryTasks, 1, "the survivor's assignments")
+		lost, retry := lostTasks[0], retryTasks[0]
+		assert.Equal(t, runID, lost.RunID, "the lost attempt is the run's")
+		assert.Equal(t, runID, retry.RunID, "the retry carries the run's key")
+		assert.False(t, lost.Answered, "the killed worker answered")
+		assert.True(t, retry.Answered, "the survivor did not answer the retry")
+		assert.Greater(t, retry.Attempt, lost.Attempt, "the retry is a new attempt")
+		assert.NotEqual(t, lost.AssignmentID, retry.AssignmentID, "the retry is a new assignment")
+		snap, err := readRunSnapshot(ctx, g.Stack, runID)
+		require.NoError(t, err)
+		assert.EqualValues(t, retry.Attempt, snap.Attempt, "the run's attempt is the retry's")
 		assert.Equal(t, 1, answered(tasks), "results for the run")
 	})
 }
