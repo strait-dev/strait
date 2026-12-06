@@ -141,6 +141,13 @@ func (s *Server) enqueueImmediateTriggerRun(
 					)
 					s.metrics.WorkflowDependencyWaits.Add(guardCtx, 1, attrs)
 				}
+				// A waiting run is stored without the queue, so it is metered here. It is
+				// counted once, now: releasing it later does not count it again.
+				if s.runAdmission != nil {
+					if admitErr := s.runAdmission(guardCtx, tx, []*domain.JobRun{run}); admitErr != nil {
+						return admitErr
+					}
+				}
 				return s.store.CreateRun(guardCtx, run)
 			}
 		}

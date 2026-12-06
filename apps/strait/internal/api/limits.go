@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/insights"
+	"strait/internal/store"
 	"strait/internal/usage"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -36,6 +38,31 @@ type MemberAssignLimit interface {
 // requested priority. It is only consulted for priorities above zero.
 type DispatchPriorityLimit interface {
 	CheckDispatchPriority(ctx context.Context, projectID string, priority int) error
+}
+
+// ResourceLimit guards the create path of a counted resource: jobs, environments, log
+// drains, notification channels, and cron schedules. It is implemented by usage.Service.
+type ResourceLimit interface {
+	AdmitCreate(ctx context.Context, tx usage.DBTX, scopeID string, key usage.LimitKey) error
+}
+
+// admitCreate refuses a create that would pass the project's limit on key. When the request
+// runs in the per-request database transaction, the count and the insert that follows are
+// serialized per project inside it, so two creates at limit minus one cannot both pass.
+// Without that transaction the count runs on its own connection and the check is a guard
+// rather than a hard cap.
+func (s *Server) admitCreate(ctx context.Context, projectID string, key usage.LimitKey) error {
+	if s.resourceLimit == nil || projectID == "" {
+		return nil
+	}
+	var tx usage.DBTX
+	if t, ok := store.TxFromContext(ctx); ok {
+		tx = t
+	}
+	if err := s.resourceLimit.AdmitCreate(ctx, tx, projectID, key); err != nil {
+		return limitSeamError("create "+string(key), err)
+	}
+	return nil
 }
 
 // limitSeamError maps an error returned by a limit seam to the error the caller
@@ -69,4 +96,16 @@ type AnomalyService interface {
 	DetectAnomalies(ctx context.Context, orgID string) ([]insights.AnomalyAlert, error)
 	GetAnomalyConfig(ctx context.Context, orgID string) (*insights.AnomalyConfigResponse, error)
 	SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64) error
+}
+
+// admitCreateJob applies the job limit, and the cron schedule limit when the job has a cron
+// expression, before the job row is inserted.
+func (s *Server) admitCreateJob(ctx context.Context, job *domain.Job) error {
+	if err := s.admitCreate(ctx, job.ProjectID, usage.LimitJobs); err != nil {
+		return err
+	}
+	if job.Cron != "" {
+		return s.admitCreate(ctx, job.ProjectID, usage.LimitCronSchedules)
+	}
+	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/logdrain"
 	"strait/internal/store"
+	"strait/internal/usage"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -145,6 +146,9 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 		enabled = *req.Enabled
 	}
 	drain := &domain.LogDrain{ID: uuid.Must(uuid.NewV7()).String(), ProjectID: req.ProjectID, Name: req.Name, DrainType: req.DrainType, EndpointURL: req.EndpointURL, AuthType: req.AuthType, AuthConfig: req.AuthConfig, LevelFilter: req.LevelFilter, Enabled: enabled}
+	if err := s.admitCreate(ctx, req.ProjectID, usage.LimitLogDrains); err != nil {
+		return nil, err
+	}
 	if err := s.store.CreateLogDrain(ctx, drain); err != nil {
 		return nil, huma.Error500InternalServerError("failed to create log drain")
 	}

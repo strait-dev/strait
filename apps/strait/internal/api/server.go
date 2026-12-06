@@ -660,6 +660,8 @@ type Server struct {
 	projectLimit               ProjectCreateLimit
 	costService                CostService
 	usageReader                UsageReader
+	runAdmission               queue.RunAdmission
+	resourceLimit              ResourceLimit
 	anomalyService             AnomalyService
 	memberLimit                MemberAssignLimit
 	priorityLimit              DispatchPriorityLimit
@@ -807,6 +809,8 @@ type ServerDeps struct {
 	ProjectLimit         ProjectCreateLimit       // Optional: limit seam consulted before a project is created.
 	CostService          CostService              // Optional: run cost history, exports, and project budgets.
 	UsageReader          UsageReader              // Optional: per-project usage meters and limit standing.
+	ResourceLimit        ResourceLimit            // Optional: limit seam consulted before a counted resource is created.
+	RunAdmission         queue.RunAdmission       // Optional: meters a run the API stores without the queue (a run waiting on dependencies).
 	AnomalyService       AnomalyService           // Optional: cost spike detection and thresholds.
 	MemberLimit          MemberAssignLimit        // Optional: limit seam consulted before a member role is assigned.
 	PriorityLimit        DispatchPriorityLimit    // Optional: limit seam consulted for non-zero dispatch priorities.
@@ -901,6 +905,8 @@ func NewServer(deps ServerDeps) *Server {
 		projectLimit:               deps.ProjectLimit,
 		costService:                deps.CostService,
 		usageReader:                deps.UsageReader,
+		runAdmission:               deps.RunAdmission,
+		resourceLimit:              deps.ResourceLimit,
 		anomalyService:             deps.AnomalyService,
 		memberLimit:                deps.MemberLimit,
 		priorityLimit:              deps.PriorityLimit,

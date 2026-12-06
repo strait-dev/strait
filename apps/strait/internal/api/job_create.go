@@ -139,6 +139,9 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		job.VersionPolicy = domain.VersionPolicy(req.VersionPolicy)
 	}
 
+	if err := s.admitCreateJob(ctx, job); err != nil {
+		return nil, err
+	}
 	if err := s.store.CreateJob(ctx, job); err != nil {
 		if errors.Is(err, store.ErrJobSlugConflict) {
 			return nil, huma.Error409Conflict(err.Error())

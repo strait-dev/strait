@@ -1,0 +1,156 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/usage"
+)
+
+type fakeResourceLimit struct {
+	keys []usage.LimitKey
+	err  error
+}
+
+func (f *fakeResourceLimit) AdmitCreate(_ context.Context, _ usage.DBTX, _ string, key usage.LimitKey) error {
+	f.keys = append(f.keys, key)
+	return f.err
+}
+
+func newResourceLimitServer(t *testing.T, ms *APIStoreMock, limit ResourceLimit) *Server {
+	t.Helper()
+	srv := NewServer(ServerDeps{
+		Config:        &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
+		Store:         ms,
+		Queue:         &mockQueue{},
+		ResourceLimit: limit,
+	})
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestResourceLimitOnCreate(t *testing.T) {
+	t.Parallel()
+
+	type createCase struct {
+		name string
+		path string
+		body string
+		want []usage.LimitKey
+		// stores returns the mock store and a counter of rows written.
+		stores func() (*APIStoreMock, *int)
+	}
+	counted := func(ms *APIStoreMock, n *int) (*APIStoreMock, *int) { return ms, n }
+	cases := []createCase{
+		{
+			name: "environment", path: "/v1/environments/",
+			body: `{"project_id":"proj-1","name":"Staging","slug":"staging"}`,
+			want: []usage.LimitKey{usage.LimitEnvironments},
+			stores: func() (*APIStoreMock, *int) {
+				n := 0
+				return counted(&APIStoreMock{CreateEnvironmentFunc: func(context.Context, *domain.Environment) error { n++; return nil }}, &n)
+			},
+		},
+		{
+			name: "log drain", path: "/v1/log-drains",
+			body: `{"project_id":"proj-1","name":"d","drain_type":"http","endpoint_url":"https://example.com/logs","auth_type":"bearer","auth_config":{"token":"abc"}}`,
+			want: []usage.LimitKey{usage.LimitLogDrains},
+			stores: func() (*APIStoreMock, *int) {
+				n := 0
+				return counted(&APIStoreMock{CreateLogDrainFunc: func(context.Context, *domain.LogDrain) error { n++; return nil }}, &n)
+			},
+		},
+		{
+			name: "notification channel", path: "/v1/notification-channels",
+			body: `{"channel_type":"slack","name":"alerts","config":{"webhook_url":"https://hooks.slack.com/services/T00/B00/abc"}}`,
+			want: []usage.LimitKey{usage.LimitChannels},
+			stores: func() (*APIStoreMock, *int) {
+				n := 0
+				return counted(&APIStoreMock{CreateNotificationChannelFunc: func(context.Context, *domain.NotificationChannel) error { n++; return nil }}, &n)
+			},
+		},
+		{
+			name: "job", path: "/v1/jobs/",
+			body: `{"project_id":"proj-1","name":"Job","slug":"job","endpoint_url":"https://example.com"}`,
+			want: []usage.LimitKey{usage.LimitJobs},
+			stores: func() (*APIStoreMock, *int) {
+				n := 0
+				return counted(&APIStoreMock{CreateJobFunc: func(context.Context, *domain.Job) error { n++; return nil }}, &n)
+			},
+		},
+		{
+			name: "job with a cron schedule", path: "/v1/jobs/",
+			body: `{"project_id":"proj-1","name":"Job","slug":"job","endpoint_url":"https://example.com","cron":"*/5 * * * *"}`,
+			want: []usage.LimitKey{usage.LimitJobs, usage.LimitCronSchedules},
+			stores: func() (*APIStoreMock, *int) {
+				n := 0
+				return counted(&APIStoreMock{CreateJobFunc: func(context.Context, *domain.Job) error { n++; return nil }}, &n)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("USE-124 "+tc.name+" under the limit is created after the check", func(t *testing.T) {
+			t.Parallel()
+			limit := &fakeResourceLimit{}
+			ms, created := tc.stores()
+			srv := newResourceLimitServer(t, ms, limit)
+
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, tc.path, tc.body, "proj-1"))
+
+			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+			assert.Equal(t, tc.want, limit.keys)
+			assert.Equal(t, 1, *created)
+		})
+
+		t.Run("USE-124 "+tc.name+" at the limit is 429 and writes no row", func(t *testing.T) {
+			t.Parallel()
+			limit := &fakeResourceLimit{err: &usage.OverLimitError{ProjectID: "proj-1", Kind: string(tc.want[0]), Limit: 3, Used: 3}}
+			ms, created := tc.stores()
+			srv := newResourceLimitServer(t, ms, limit)
+
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, tc.path, tc.body, "proj-1"))
+
+			require.Equal(t, http.StatusTooManyRequests, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), "limit_exceeded")
+			assert.Contains(t, w.Body.String(), string(tc.want[0]))
+			assert.Zero(t, *created)
+		})
+
+		t.Run("USE-044 "+tc.name+" with the usage store down is 503 and writes no row", func(t *testing.T) {
+			t.Parallel()
+			limit := &fakeResourceLimit{err: &usage.DegradedError{Op: "count", Err: assert.AnError}}
+			ms, created := tc.stores()
+			srv := newResourceLimitServer(t, ms, limit)
+
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, tc.path, tc.body, "proj-1"))
+
+			require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), "service_degraded")
+			assert.Zero(t, *created)
+		})
+	}
+
+	t.Run("without a limit seam creates are unchanged", func(t *testing.T) {
+		t.Parallel()
+		created := 0
+		ms := &APIStoreMock{CreateEnvironmentFunc: func(context.Context, *domain.Environment) error { created++; return nil }}
+		srv := newResourceLimitServer(t, ms, nil)
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/environments/", `{"project_id":"proj-1","name":"Staging","slug":"staging"}`, "proj-1"))
+
+		require.Equal(t, http.StatusCreated, w.Code)
+		assert.Equal(t, 1, created)
+	})
+}

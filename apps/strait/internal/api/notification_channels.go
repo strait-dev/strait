@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/usage"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -115,6 +116,9 @@ func (s *Server) handleCreateNotificationChannel(ctx context.Context, input *Cre
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	ch := &domain.NotificationChannel{ProjectID: projectID, ChannelType: req.ChannelType, Name: req.Name, Config: req.Config, Enabled: enabled}
+	if err := s.admitCreate(ctx, projectID, usage.LimitChannels); err != nil {
+		return nil, err
+	}
 	if err := s.store.CreateNotificationChannel(ctx, ch); err != nil {
 		return nil, huma.Error500InternalServerError("failed to create notification channel")
 	}
