@@ -150,10 +150,7 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 			}
 			nextKill = time.Now().Add(nextGap())
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(20 * time.Millisecond):
-		}
+		_ = sleepCtx(ctx, 20*time.Millisecond)
 	}
 	// Disarm kill points and restart every target, so recovery is measured on
 	// a whole stack. These last kills and any kill point that fired after the

@@ -3,11 +3,8 @@
 package crash
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -18,7 +15,6 @@ import (
 	"strait/internal/domain"
 
 	"github.com/sourcegraph/conc"
-	"github.com/sourcegraph/conc/pool"
 )
 
 // Pipeline step refs. Every pipeline the harness creates has the same shape:
@@ -58,8 +54,8 @@ type PipelineSpec struct {
 	MaxAttempts int
 }
 
-// Pipeline is a pipeline the harness created: today's workflow, with one job
-// per job step.
+// Pipeline is a pipeline the harness created: a workflow with one job per job
+// step.
 type Pipeline struct {
 	ID string
 	// JobSteps are the refs of the steps that call the endpoint, in order.
@@ -82,7 +78,7 @@ func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline
 	}
 	jobs := make(map[string]string, 4)
 	for _, ref := range []string{StepPrepare, StepBranchTaken, StepBranchSkipped, StepFinish} {
-		id, err := s.createPipelineJob(ctx, spec.Name+"-"+ref, spec.EndpointURL, spec.MaxAttempts)
+		id, err := s.CreateJobWith(ctx, JobSpec{Name: spec.Name + "-" + ref, MaxAttempts: spec.MaxAttempts}, JobOptions{EndpointURL: spec.EndpointURL})
 		if err != nil {
 			return Pipeline{}, err
 		}
@@ -118,7 +114,7 @@ func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.postAs(ctx, "/v1/workflows/", "", "", body, &out)
+	status, err := s.post(ctx, "/v1/workflows/", "", body, &out)
 	if err != nil {
 		return Pipeline{}, fmt.Errorf("create pipeline %s: %w", spec.Name, err)
 	}
@@ -137,7 +133,7 @@ func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline
 // row. Creating it again is a no-op.
 func (s *Stack) ensureProject(ctx context.Context) error {
 	body := map[string]any{"id": s.projectID, "org_id": "org-" + s.projectID, "name": s.projectID}
-	status, err := s.postAs(ctx, "/v1/projects/", "", "", body, nil)
+	status, err := s.post(ctx, "/v1/projects/", "", body, nil)
 	if err != nil {
 		return fmt.Errorf("create project %s: %w", s.projectID, err)
 	}
@@ -145,30 +141,6 @@ func (s *Stack) ensureProject(ctx context.Context) error {
 		return fmt.Errorf("create project %s: status %d", s.projectID, status)
 	}
 	return nil
-}
-
-func (s *Stack) createPipelineJob(ctx context.Context, name, endpointURL string, maxAttempts int) (string, error) {
-	body := map[string]any{
-		"project_id":        s.projectID,
-		"name":              name,
-		"slug":              name,
-		"endpoint_url":      endpointURL,
-		"max_attempts":      maxAttempts,
-		"timeout_secs":      30,
-		"retry_strategy":    "fixed",
-		"retry_delays_secs": []int{1},
-	}
-	var out struct {
-		ID string `json:"id"`
-	}
-	status, err := s.postAs(ctx, "/v1/jobs/", "", "", body, &out)
-	if err != nil {
-		return "", fmt.Errorf("create pipeline job %s: %w", name, err)
-	}
-	if status != http.StatusCreated || out.ID == "" {
-		return "", fmt.Errorf("create pipeline job %s: status %d", name, status)
-	}
-	return out.ID, nil
 }
 
 // TriggerPipeline triggers one pipeline run with an idempotency key and
@@ -179,13 +151,13 @@ func (s *Stack) TriggerPipeline(ctx context.Context, pipelineID, key string) (st
 		"project_id": s.projectID,
 		"payload":    map[string]any{pipelineKeyField: key},
 	}
-	return retryPost(ctx, func() (string, int, error) {
+	return retryTrigger(ctx, fmt.Sprintf("trigger pipeline %s with key %s", pipelineID, key), func(ctx context.Context) (string, int, error) {
 		var out struct {
 			ID string `json:"id"`
 		}
-		status, err := s.postAs(ctx, "/v1/workflows/"+pipelineID+"/trigger", key, "", body, &out)
+		status, err := s.post(ctx, "/v1/workflows/"+pipelineID+"/trigger", key, body, &out)
 		return out.ID, status, err
-	}, fmt.Sprintf("trigger pipeline %s with key %s", pipelineID, key))
+	})
 }
 
 // ApproveStep approves the approval step of one pipeline run as
@@ -199,69 +171,6 @@ func (s *Stack) ApproveStep(ctx context.Context, pipelineRunID, stepRef string) 
 		return fmt.Errorf("approve %s of pipeline run %s: status %d", stepRef, pipelineRunID, status)
 	}
 	return nil
-}
-
-func retryPost(ctx context.Context, call func() (string, int, error), what string) (string, error) {
-	backoff := 50 * time.Millisecond
-	for {
-		id, status, err := call()
-		if err == nil && (status == http.StatusCreated || status == http.StatusOK) && id != "" {
-			return id, nil
-		}
-		if err == nil {
-			err = fmt.Errorf("status %d", status)
-		}
-		select {
-		case <-ctx.Done():
-			return "", fmt.Errorf("%s: %w (last error: %w)", what, ctx.Err(), err)
-		case <-time.After(backoff):
-		}
-		backoff = min(backoff*2, time.Second)
-	}
-}
-
-// postAs is post with an optional actor. The internal management secret
-// trusts X-Actor-Id, which the approve route needs as the approver.
-func (s *Stack) postAs(ctx context.Context, path, idempotencyKey, actor string, body, out any) (int, error) {
-	p := s.apiProcess()
-	if p == nil {
-		return 0, ErrNoAPI
-	}
-	data, err := json.Marshal(body)
-	if err != nil {
-		return 0, fmt.Errorf("encode request: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL()+path, bytes.NewReader(data))
-	if err != nil {
-		return 0, fmt.Errorf("build request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", s.internalSecret)
-	req.Header.Set("X-Project-Id", s.projectID)
-	if idempotencyKey != "" {
-		req.Header.Set("Idempotency-Key", idempotencyKey)
-	}
-	if actor != "" {
-		req.Header.Set("X-Actor-Id", actor)
-	}
-	resp, err := s.http.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("post %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return resp.StatusCode, fmt.Errorf("read response: %w", err)
-	}
-	if resp.StatusCode >= 300 {
-		return resp.StatusCode, fmt.Errorf("post %s: status %d: %s", path, resp.StatusCode, bytes.TrimSpace(raw))
-	}
-	if out != nil {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return resp.StatusCode, fmt.Errorf("decode response: %w", err)
-		}
-	}
-	return resp.StatusCode, nil
 }
 
 // Approver approves every approval step that waits, in the background, until
@@ -312,11 +221,13 @@ func (s *Stack) StartApprover(ctx context.Context, interval time.Duration) *Appr
 			}
 		}
 	})
+	s.addCloser(func() { a.Stop() })
 	return a
 }
 
 // Stop ends the approver and returns how many pipeline runs it approved and
-// how many approve calls it made.
+// how many approve calls it made. The approver also ends with the stack, and
+// Stop may be called again.
 func (a *Approver) Stop() (approved, calls int) {
 	a.cancel()
 	a.wg.Wait()
@@ -351,93 +262,6 @@ func (s *Stack) waitingApprovals(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// PipelineLoadConfig describes a steady trigger load on one pipeline.
-type PipelineLoadConfig struct {
-	PipelineID string
-	// Rate is how many pipeline runs per second are triggered. The default
-	// is 2.
-	Rate int
-	// Concurrency bounds triggers in flight. The default is 8.
-	Concurrency int
-	// TriggerTimeout bounds one trigger, retries included. The default is
-	// 60 s.
-	TriggerTimeout time.Duration
-	// KeyPrefix starts every trigger key. The default is "pipeline".
-	KeyPrefix string
-}
-
-// PipelineLoad triggers pipeline runs at a steady rate until Stop.
-type PipelineLoad struct {
-	cancel context.CancelFunc
-	ticker conc.WaitGroup
-	sent   *pool.Pool
-
-	mu       sync.Mutex
-	accepted map[string]string
-	failed   map[string]error
-}
-
-// StartPipelineLoad starts triggering pipeline runs in the background. Each
-// trigger has its own key and retries with that key until it gets a run ID.
-func (s *Stack) StartPipelineLoad(ctx context.Context, cfg PipelineLoadConfig) *PipelineLoad {
-	if cfg.Rate <= 0 {
-		cfg.Rate = 2
-	}
-	if cfg.Concurrency <= 0 {
-		cfg.Concurrency = 8
-	}
-	if cfg.TriggerTimeout <= 0 {
-		cfg.TriggerTimeout = 60 * time.Second
-	}
-	if cfg.KeyPrefix == "" {
-		cfg.KeyPrefix = "pipeline"
-	}
-	tickCtx, cancel := context.WithCancel(ctx)
-	l := &PipelineLoad{
-		cancel:   cancel,
-		sent:     pool.New().WithMaxGoroutines(cfg.Concurrency),
-		accepted: make(map[string]string),
-		failed:   make(map[string]error),
-	}
-	l.ticker.Go(func() {
-		tick := time.NewTicker(time.Second / time.Duration(cfg.Rate))
-		defer tick.Stop()
-		for i := 0; ; i++ {
-			select {
-			case <-tickCtx.Done():
-				return
-			case <-tick.C:
-			}
-			key := fmt.Sprintf("%s-%06d", cfg.KeyPrefix, i)
-			l.sent.Go(func() {
-				// Triggers keep going after Stop so no accepted run is dropped.
-				tctx, tcancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.TriggerTimeout)
-				defer tcancel()
-				runID, err := s.TriggerPipeline(tctx, cfg.PipelineID, key)
-				l.mu.Lock()
-				defer l.mu.Unlock()
-				if err != nil {
-					l.failed[key] = err
-					return
-				}
-				l.accepted[key] = runID
-			})
-		}
-	})
-	return l
-}
-
-// Stop ends the load, waits for triggers in flight, and returns each
-// accepted key with its pipeline run ID, plus each key that never got one.
-func (l *PipelineLoad) Stop() (accepted map[string]string, failed map[string]error) {
-	l.cancel()
-	l.ticker.Wait()
-	l.sent.Wait()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return maps.Clone(l.accepted), maps.Clone(l.failed)
-}
-
 // StepRunState is one pipeline step run as the invariant checker sees it.
 type StepRunState struct {
 	ID     string
@@ -465,7 +289,8 @@ type PipelineRunState struct {
 	TriggerKey string
 	Status     domain.WorkflowRunStatus
 	Error      string
-	FinishedAt time.Time
+	// ExpectsApproval is true when the run's workflow has an approval step.
+	ExpectsApproval bool
 	// Steps maps step ref to its step run.
 	Steps map[string]StepRunState
 }
@@ -475,9 +300,9 @@ type PipelineRunState struct {
 func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT wr.id, wr.status, COALESCE(wr.payload->>'`+pipelineKeyField+`', ''), COALESCE(wr.error, ''),
-		       COALESCE(wr.finished_at, 'epoch'::timestamptz)
+		       EXISTS (SELECT 1 FROM workflow_steps ws WHERE ws.workflow_id = wr.workflow_id AND ws.step_type = $2)
 		FROM workflow_runs wr
-		WHERE wr.project_id = $1`, s.projectID)
+		WHERE wr.project_id = $1`, s.projectID, string(domain.WorkflowStepTypeApproval))
 	if err != nil {
 		return nil, fmt.Errorf("read pipeline runs: %w", err)
 	}
@@ -486,7 +311,7 @@ func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 	for rows.Next() {
 		var r PipelineRunState
 		var status string
-		if err := rows.Scan(&r.ID, &status, &r.TriggerKey, &r.Error, &r.FinishedAt); err != nil {
+		if err := rows.Scan(&r.ID, &status, &r.TriggerKey, &r.Error, &r.ExpectsApproval); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan pipeline run: %w", err)
 		}
@@ -790,8 +615,12 @@ func wrongSteps(p PipelineRunState) string {
 	if st, ok := p.Steps[StepBranchSkipped]; !ok || st.Status != domain.StepSkipped {
 		wrong = append(wrong, fmt.Sprintf("%s=%s, want skipped", StepBranchSkipped, st.Status))
 	}
-	if st, ok := p.Steps[StepApprove]; ok && (st.Status != domain.StepCompleted || st.Approval != string(domain.ApprovalStatusApproved)) {
+	st, ok := p.Steps[StepApprove]
+	switch {
+	case ok && (st.Status != domain.StepCompleted || st.Approval != string(domain.ApprovalStatusApproved)):
 		wrong = append(wrong, fmt.Sprintf("%s=%s approval=%s", StepApprove, st.Status, st.Approval))
+	case !ok && p.ExpectsApproval:
+		wrong = append(wrong, StepApprove+" has no step run, but the pipeline has an approval step")
 	}
 	return strings.Join(wrong, ", ")
 }
