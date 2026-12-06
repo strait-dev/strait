@@ -22,6 +22,12 @@ import (
 // future caller wraps the error and there is no compile-time signal.
 var ErrAPIKeyNotFound = errors.New("api key not found")
 
+// ErrAPIKeyNotRotatable is returned by MarkAPIKeyRotated and CreateRotatedAPIKey
+// when the old key is missing, already revoked, or already has a replacement.
+// Of two concurrent rotations of one key exactly one succeeds; the other gets
+// this error and its replacement key is rolled back.
+var ErrAPIKeyNotRotatable = errors.New("api key not found, already revoked, or already rotated")
+
 // apiKeyTouchCooldown is the window during which repeated TouchAPIKeyLastUsed
 // calls for the same key are coalesced into a single UPDATE. A hot key making
 // thousands of requests per minute previously generated one UPDATE per
@@ -534,7 +540,7 @@ func (q *Queries) MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID stri
 		return fmt.Errorf("mark api key rotated: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("api key not found, already revoked, or already rotated")
+		return ErrAPIKeyNotRotatable
 	}
 	return nil
 }

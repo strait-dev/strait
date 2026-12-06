@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"strait/internal/dbscan"
@@ -19,7 +20,15 @@ var (
 	ErrMemberNotFound         = errors.New("member not found")
 	ErrResourcePolicyNotFound = errors.New("resource policy not found")
 	ErrTagPolicyNotFound      = errors.New("tag policy not found")
+	// ErrRoleParentCycle is returned when a role's parent is the role itself or
+	// one of its descendants.
+	ErrRoleParentCycle = errors.New("parent role would create a cycle")
 )
+
+// maxRoleInheritanceDepth bounds the parent chain a permission lookup follows.
+// The API refuses chains this deep when a role is written; the bound in the
+// lookup keeps a corrupt chain from looping.
+const maxRoleInheritanceDepth = 32
 
 func (q *Queries) CreateProjectRole(ctx context.Context, role *domain.ProjectRole) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateProjectRole")
@@ -29,7 +38,7 @@ func (q *Queries) CreateProjectRole(ctx context.Context, role *domain.ProjectRol
 		role.ID = uuid.Must(uuid.NewV7()).String()
 	}
 	if role.ParentRoleID == role.ID {
-		return fmt.Errorf("parent role cannot reference itself")
+		return fmt.Errorf("parent role cannot reference itself: %w", ErrRoleParentCycle)
 	}
 	if role.ParentRoleID != "" {
 		if err := q.ensureParentRoleInProject(ctx, role.ParentRoleID, role.ProjectID); err != nil {
@@ -139,7 +148,7 @@ func (q *Queries) UpdateProjectRole(ctx context.Context, role *domain.ProjectRol
 	}
 	role.ProjectID = existing.ProjectID
 	if role.ParentRoleID == role.ID {
-		return fmt.Errorf("parent role cannot reference itself")
+		return fmt.Errorf("parent role cannot reference itself: %w", ErrRoleParentCycle)
 	}
 	if role.ParentRoleID != "" {
 		if err := q.ensureParentRoleInProject(ctx, role.ParentRoleID, existing.ProjectID); err != nil {
@@ -150,7 +159,7 @@ func (q *Queries) UpdateProjectRole(ctx context.Context, role *domain.ProjectRol
 			return err
 		}
 		if cycle {
-			return fmt.Errorf("parent role would create a cycle")
+			return ErrRoleParentCycle
 		}
 	}
 
@@ -188,62 +197,16 @@ func (q *Queries) AssignMemberRole(ctx context.Context, m *domain.ProjectMemberR
 		INSERT INTO project_member_roles (id, project_id, user_id, role_id, granted_by)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (project_id, user_id) DO UPDATE SET role_id = EXCLUDED.role_id, granted_by = EXCLUDED.granted_by
-		RETURNING created_at`
+		RETURNING id, created_at`
 
-	err := q.db.QueryRow(ctx, query, m.ID, m.ProjectID, m.UserID, m.RoleID, m.GrantedBy).Scan(&m.CreatedAt)
+	// Reassigning keeps the existing row, so the id comes back from the row and the
+	// caller sees the stored assignment, not the id it generated.
+	err := q.db.QueryRow(ctx, query, m.ID, m.ProjectID, m.UserID, m.RoleID, m.GrantedBy).Scan(&m.ID, &m.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("assign member role: %w", err)
 	}
 
 	return nil
-}
-
-// AssignMemberRoleWithOrgLimit assigns a role while holding an org-scoped
-// transaction lock and checking the distinct org-member cap in the same
-// transaction. Existing org members and same-user reassignments do not consume
-// another member slot.
-func (q *Queries) AssignMemberRoleWithOrgLimit(ctx context.Context, m *domain.ProjectMemberRole, orgID string, maxMembers int) error {
-	if maxMembers < 0 || orgID == "" {
-		return q.AssignMemberRole(ctx, m)
-	}
-	if m == nil {
-		return fmt.Errorf("assign member role with org limit: member is nil")
-	}
-
-	return q.WithTx(ctx, func(txCtx context.Context, tx DBTX) error {
-		if _, err := tx.Exec(txCtx, `SELECT pg_advisory_xact_lock(hashtext($1))`, orgID); err != nil {
-			return fmt.Errorf("lock org member quota: %w", err)
-		}
-
-		var alreadyOrgMember bool
-		if err := tx.QueryRow(txCtx, `
-			SELECT EXISTS (
-				SELECT 1
-				FROM project_member_roles pmr
-				JOIN projects p ON p.id = pmr.project_id
-				WHERE p.org_id = $1
-				  AND pmr.user_id = $2
-			)`, orgID, m.UserID).Scan(&alreadyOrgMember); err != nil {
-			return fmt.Errorf("checking existing org member: %w", err)
-		}
-
-		if !alreadyOrgMember {
-			var count int
-			if err := tx.QueryRow(txCtx, `
-				SELECT COUNT(DISTINCT pmr.user_id)
-				FROM project_member_roles pmr
-				JOIN projects p ON p.id = pmr.project_id
-				WHERE p.org_id = $1
-			`, orgID).Scan(&count); err != nil {
-				return fmt.Errorf("counting org members for assignment: %w", err)
-			}
-			if count >= maxMembers {
-				return ErrMemberLimitReached
-			}
-		}
-
-		return New(tx).AssignMemberRole(txCtx, m)
-	})
 }
 
 func (q *Queries) GetMemberRole(ctx context.Context, projectID, userID string) (*domain.ProjectMemberRole, error) {
@@ -365,15 +328,15 @@ func (q *Queries) GetUserPermissionsWithVersion(ctx context.Context, projectID, 
 
 	query := `
 		WITH RECURSIVE role_tree AS (
-			SELECT pr.id, pr.project_id, pr.parent_role_id, pr.permissions, pr.cache_version
+			SELECT pr.id, pr.project_id, pr.parent_role_id, pr.permissions, pr.cache_version, 1 AS depth
 			FROM project_member_roles pmr
 			JOIN project_roles pr ON pr.id = pmr.role_id
 			WHERE pmr.project_id = $1 AND pmr.user_id = $2
 			UNION ALL
-			SELECT parent.id, parent.project_id, parent.parent_role_id, parent.permissions, parent.cache_version
+			SELECT parent.id, parent.project_id, parent.parent_role_id, parent.permissions, parent.cache_version, rt.depth + 1
 			FROM project_roles parent
 			JOIN role_tree rt ON rt.parent_role_id = parent.id
-			WHERE parent.project_id = rt.project_id
+			WHERE parent.project_id = rt.project_id AND rt.depth < ` + strconv.Itoa(maxRoleInheritanceDepth) + `
 		),
 		version_source AS (
 			SELECT pmr.cache_version

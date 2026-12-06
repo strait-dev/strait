@@ -191,11 +191,11 @@ func validateWorkerAPIKey(apiKey *domain.APIKey) error {
 		slog.Warn("grpc worker auth rejected", "reason", "revoked", "api_key_id", apiKey.ID)
 		return status.Error(codes.Unauthenticated, "invalid api key")
 	}
-	if apiKey.ExpiresAt != nil && apiKey.ExpiresAt.Before(now) {
+	if apiKey.ExpiredAt(now) {
 		slog.Warn("grpc worker auth rejected", "reason", "expired", "api_key_id", apiKey.ID)
 		return status.Error(codes.Unauthenticated, "invalid api key")
 	}
-	if apiKey.GraceExpiresAt != nil && apiKey.GraceExpiresAt.Before(now) {
+	if apiKey.GraceEndedAt(now) {
 		slog.Warn("grpc worker auth rejected", "reason", "rotation_grace_ended", "api_key_id", apiKey.ID)
 		return status.Error(codes.Unauthenticated, "invalid api key")
 	}

@@ -665,11 +665,11 @@ type Server struct {
 	runAdmission               queue.RunAdmission
 	resourceLimit              ResourceLimit
 	anomalyService             AnomalyService
-	memberLimit                MemberAssignLimit
 	priorityLimit              DispatchPriorityLimit
 	chExporter                 *clickhouse.Exporter
 	version                    string
 	startedAt                  time.Time
+	authClock                  func() time.Time
 	cdcWebhookReceiver         http.Handler
 	cachedOpenAPISpec          []byte
 	cachedOpenAPISpecGzip      []byte
@@ -814,7 +814,6 @@ type ServerDeps struct {
 	ResourceLimit        ResourceLimit            // Optional: limit seam consulted before a counted resource is created.
 	RunAdmission         queue.RunAdmission       // Optional: meters a run the API stores without the queue (a run waiting on dependencies).
 	AnomalyService       AnomalyService           // Optional: cost spike detection and thresholds.
-	MemberLimit          MemberAssignLimit        // Optional: limit seam consulted before a member role is assigned.
 	PriorityLimit        DispatchPriorityLimit    // Optional: limit seam consulted for non-zero dispatch priorities.
 	CHExporter           *clickhouse.Exporter     // Optional: enables ClickHouse analytics export from API handlers.
 	Version              string                   // Build version (injected via ldflags).
@@ -910,7 +909,6 @@ func NewServer(deps ServerDeps) *Server {
 		runAdmission:               deps.RunAdmission,
 		resourceLimit:              deps.ResourceLimit,
 		anomalyService:             deps.AnomalyService,
-		memberLimit:                deps.MemberLimit,
 		priorityLimit:              deps.PriorityLimit,
 		chExporter:                 deps.CHExporter,
 		version:                    deps.Version,

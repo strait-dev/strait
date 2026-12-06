@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -398,6 +400,9 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	if oldKey.RevokedAt != nil {
 		return nil, huma.Error409Conflict("api key is already revoked")
 	}
+	if oldKey.ReplacedByKeyID != "" {
+		return nil, huma.Error409Conflict("api key already has a replacement")
+	}
 	if s.config != nil && s.config.GRPCEnabled && s.pubsub == nil {
 		return nil, huma.Error503ServiceUnavailable("api key rotation unavailable: pubsub not configured")
 	}
@@ -431,6 +436,9 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	// single transaction means a failure rolls back the new key instead of
 	// leaving an orphaned, active, non-revoked key row behind.
 	if err := s.store.CreateRotatedAPIKey(ctx, oldKey.ID, newKey, graceExpiresAt); err != nil {
+		if errors.Is(err, store.ErrAPIKeyNotRotatable) {
+			return nil, huma.Error409Conflict("api key was revoked or rotated by another request")
+		}
 		return nil, huma.Error500InternalServerError("failed to rotate api key")
 	}
 	s.apiKeyCache.Set(ctx, newKey)

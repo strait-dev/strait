@@ -563,7 +563,6 @@ func startAPIServer(deps apiServerDeps) {
 		ResourceLimit:        usageResourceLimit(deps.usage),
 		RunAdmission:         usageRunAdmission(deps.usage),
 		ProjectLimit:         usageProjectLimit(deps.usage),
-		MemberLimit:          usageMemberLimit(deps.usage),
 		PriorityLimit:        usagePriorityLimit(deps.usage),
 		CostService:          nilSafeCostService(costService),
 		AnomalyService:       nilSafeAnomalyService(anomalyService),

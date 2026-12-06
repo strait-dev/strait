@@ -4,7 +4,7 @@ import (
 	"context"
 )
 
-// APILimits fills the API limit seams (project create, member assign, dispatch priority)
+// APILimits fills the API limit seams (project create, dispatch priority)
 // from the Service. The API maps the typed errors it returns to 429 and 503.
 type APILimits struct {
 	svc *Service
@@ -21,12 +21,6 @@ func (a *APILimits) CheckProjectCreate(ctx context.Context, orgID string) error 
 		return nil
 	}
 	return a.svc.AdmitCreate(ctx, nil, orgID, LimitProjects)
-}
-
-// CheckMemberAssign refuses when the project already holds its limit of members. Like
-// CheckProjectCreate it is a check before the write, not a serialized one.
-func (a *APILimits) CheckMemberAssign(ctx context.Context, projectID string) error {
-	return a.svc.AdmitCreate(ctx, nil, projectID, LimitMembers)
 }
 
 // CheckDispatchPriority refuses a priority above the project's cap.
