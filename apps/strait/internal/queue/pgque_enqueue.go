@@ -17,6 +17,9 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 		if err := q.runWriter.Enqueue(ctx, run); err != nil {
 			return err
 		}
+		if err := q.admitRuns(ctx, q.db, []*domain.JobRun{run}); err != nil {
+			return err
+		}
 		if ready {
 			if err := q.sendFreshReadyEvent(ctx, q.db, run); err != nil {
 				return err
@@ -54,6 +57,9 @@ func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain
 	if err := q.runWriter.EnqueueInTx(ctx, tx, run); err != nil {
 		return err
 	}
+	if err := q.admitRuns(ctx, tx, []*domain.JobRun{run}); err != nil {
+		return err
+	}
 	if !ready {
 		return nil
 	}
@@ -75,6 +81,9 @@ func (q *PgQueQueue) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (i
 		if err != nil {
 			return 0, err
 		}
+		if err := q.admitInsertedRuns(ctx, q.db, runs, inserted); err != nil {
+			return 0, err
+		}
 		if err := q.sendFreshReadyEvents(ctx, q.db, runs); err != nil {
 			return 0, err
 		}
@@ -93,6 +102,9 @@ func (q *PgQueQueue) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (i
 	}
 	inserted, err := txRunWriter.EnqueueBatch(ctx, runs)
 	if err != nil {
+		return 0, err
+	}
+	if err := q.admitInsertedRuns(ctx, tx, runs, inserted); err != nil {
 		return 0, err
 	}
 	if err := q.sendFreshReadyEvents(ctx, tx, runs); err != nil {

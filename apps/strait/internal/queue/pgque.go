@@ -46,6 +46,9 @@ type PgQueConfig struct {
 	NackDelay           time.Duration
 	ReceiveWindow       int
 	Logger              *slog.Logger
+	// RunAdmission, when set, counts and limits new runs inside the enqueue
+	// transaction; see RunAdmission.
+	RunAdmission RunAdmission
 }
 
 func (c PgQueConfig) normalized() PgQueConfig {
