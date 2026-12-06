@@ -93,3 +93,48 @@ func TestTriggerWaitingRunUsage(t *testing.T) {
 		assert.Zero(t, created)
 	})
 }
+
+// A run that does not wait on dependencies is metered by the queue, so the trigger handler
+// only maps what the queue returns.
+func TestTriggerQueueUsageErrors(t *testing.T) {
+	t.Parallel()
+
+	newServer := func(t *testing.T, enqueueErr error) *Server {
+		t.Helper()
+		ms := &APIStoreMock{
+			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+				return &domain.Job{
+					ID: id, ProjectID: "proj-1", Name: "Job", Slug: "job",
+					EndpointURL: "https://example.com/callback", Enabled: true, TimeoutSecs: 300, MaxAttempts: 3,
+				}, nil
+			},
+			AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) { return true, nil },
+		}
+		srv := newTestServer(t, ms, &mockQueue{enqueueFn: func(context.Context, *domain.JobRun) error { return enqueueErr }}, nil)
+		return srv
+	}
+
+	t.Run("RUNS-214 a project over its run limit gets 429 limit_exceeded", func(t *testing.T) {
+		t.Parallel()
+		srv := newServer(t, &usage.OverLimitError{ProjectID: "proj-1", Kind: "runs_per_month", Limit: 10, Used: 10})
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger", `{}`))
+
+		assert.Equal(t, http.StatusTooManyRequests, w.Code)
+		assert.Contains(t, w.Body.String(), "limit_exceeded")
+		assert.Contains(t, w.Body.String(), "runs_per_month")
+	})
+
+	t.Run("RUNS-212 a usage outage during trigger is a retryable 503", func(t *testing.T) {
+		t.Parallel()
+		srv := newServer(t, &usage.DegradedError{Op: "lock", Err: assert.AnError})
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger", `{}`))
+
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+		assert.Contains(t, w.Body.String(), "service_degraded")
+		assert.NotEmpty(t, w.Header().Get("Retry-After"))
+	})
+}

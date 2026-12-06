@@ -69,6 +69,27 @@ func TestRunAdmission_Integration(t *testing.T) {
 		assert.EqualValues(t, 2, jobRunCount(t, ctx, projectID), "a refused run leaves no row")
 	})
 
+	t.Run("RUNS-212 a usage store outage refuses the enqueue and writes no run", func(t *testing.T) {
+		mustClean(t, ctx)
+		st := mustStore(t)
+		projectID := "usage-outage-" + newID()
+		job := mustCreateJob(t, ctx, st, projectID)
+		parsed, err := usage.ParseLimits(`{"default":{"runs_per_day":10}}`)
+		require.NoError(t, err)
+		down := usage.NewMemoryStore()
+		down.FailWith(errors.New("usage store down"))
+		svc, err := usage.New(usage.Options{Store: down, DB: testDB.Pool, Limits: parsed})
+		require.NoError(t, err)
+		q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
+			TickInterval: 10 * time.Millisecond, ConsumerName: "usage-" + newID(), RunAdmission: queue.UsageRunAdmission(svc),
+		})
+
+		err = q.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID})
+
+		require.ErrorIs(t, err, usage.ErrServiceDegraded)
+		assert.EqualValues(t, 0, jobRunCount(t, ctx, projectID), "a run is never stored without being counted")
+	})
+
 	t.Run("RUNS-124 a run with a later attempt is the same run and counts nothing", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
