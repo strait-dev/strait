@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/domain"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,5 +55,64 @@ func TestRunsCancelDuringRetryBackoff(t *testing.T) {
 		_, err = set.q.ReconcileReadyRuns(set.ctx, 100)
 		require.NoError(t, err)
 		assert.Empty(t, set.claim(t, 10), "the reconciler does not bring a canceled run back either")
+	})
+}
+
+func TestRunsExpireRacesClaim(t *testing.T) {
+	t.Run("RUNS-060 a start deadline passing as a worker claims the run leaves exactly one winner", func(t *testing.T) {
+		set := newLimitedRunSet(t, "project-runs-060")
+
+		for round := range 10 {
+			runID := set.enqueue(t, "")
+			require.NoError(t, set.q.ForceTick(set.ctx, "http"))
+
+			start := make(chan struct{})
+			var claimed []domain.JobRun
+			var claimErr, expireErr error
+			var wg conc.WaitGroup
+			wg.Go(func() {
+				<-start
+				claimed, claimErr = set.q.DequeueN(set.ctx, 1)
+			})
+			wg.Go(func() {
+				<-start
+				time.Sleep(time.Duration(round) * 3 * time.Millisecond)
+				expireErr = set.st.UpdateRunStatus(set.ctx, runID, domain.StatusQueued, domain.StatusExpired,
+					map[string]any{"finished_at": time.Now(), "error": "run expired"})
+			})
+			close(start)
+			wg.Wait()
+			require.NoError(t, claimErr, "round %d", round)
+
+			got, err := set.st.GetRun(set.ctx, runID)
+			require.NoError(t, err)
+			switch {
+			case len(claimed) == 1:
+				assert.Error(t, expireErr, "round %d: a claimed run cannot also expire", round)
+				assert.NotEqual(t, domain.StatusExpired, got.Status, "round %d", round)
+			default:
+				require.NoError(t, expireErr, "round %d: nothing claimed the run, so the expiry stands", round)
+				assert.Equal(t, domain.StatusExpired, got.Status, "round %d", round)
+				assert.Empty(t, set.claim(t, 1), "round %d: an expired run is never claimed later", round)
+			}
+		}
+	})
+}
+
+func TestRunsExpireAfterClaim(t *testing.T) {
+	t.Run("RUNS-060 a run that a worker already claimed cannot be expired", func(t *testing.T) {
+		set := newLimitedRunSet(t, "project-runs-060-claimed")
+		runID := set.enqueue(t, "")
+		claimed := set.claim(t, 1)
+		require.Len(t, claimed, 1)
+		require.Equal(t, runID, claimed[0].ID)
+
+		err := set.st.UpdateRunStatus(set.ctx, runID, domain.StatusQueued, domain.StatusExpired,
+			map[string]any{"finished_at": time.Now(), "error": "run expired"})
+		assert.Error(t, err, "the claim owns the run, so the start deadline no longer applies")
+
+		got, err := set.st.GetRun(set.ctx, runID)
+		require.NoError(t, err)
+		assert.NotEqual(t, domain.StatusExpired, got.Status)
 	})
 }
