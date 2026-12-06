@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/testutil"
 	"strait/internal/usage"
 
 	"github.com/stretchr/testify/assert"
@@ -55,7 +56,7 @@ func TestRunAdmission_Integration(t *testing.T) {
 	t.Run("RUNS-209 the run that reaches the daily limit is accepted and the next is refused without a row", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
-		projectID := "usage-admission-" + newID()
+		projectID := testutil.ID("usage-admission-" + newID())
 		job := mustCreateJob(t, ctx, st, projectID)
 		q := usageQueue(t, `{"projects":{"`+projectID+`":{"runs_per_day":2}}}`, usage.ModeEnforce)
 
@@ -72,7 +73,7 @@ func TestRunAdmission_Integration(t *testing.T) {
 	t.Run("RUNS-212 a usage store outage refuses the enqueue and writes no run", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
-		projectID := "usage-outage-" + newID()
+		projectID := testutil.ID("usage-outage-" + newID())
 		job := mustCreateJob(t, ctx, st, projectID)
 		parsed, err := usage.ParseLimits(`{"default":{"runs_per_day":10}}`)
 		require.NoError(t, err)
@@ -93,7 +94,7 @@ func TestRunAdmission_Integration(t *testing.T) {
 	t.Run("RUNS-124 a run with a later attempt is the same run and counts nothing", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
-		projectID := "usage-attempt-" + newID()
+		projectID := testutil.ID("usage-attempt-" + newID())
 		job := mustCreateJob(t, ctx, st, projectID)
 		q := usageQueue(t, `{"default":{"runs_per_day":1}}`, usage.ModeEnforce)
 		mustEnqueueRun(t, ctx, q, job)
@@ -104,7 +105,7 @@ func TestRunAdmission_Integration(t *testing.T) {
 	t.Run("USE-007 a rolled back enqueue transaction leaves no counted run", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
-		projectID := "usage-rollback-" + newID()
+		projectID := testutil.ID("usage-rollback-" + newID())
 		job := mustCreateJob(t, ctx, st, projectID)
 		q := usageQueue(t, "", usage.ModeEnforce)
 
@@ -119,7 +120,7 @@ func TestRunAdmission_Integration(t *testing.T) {
 	t.Run("USE-006 a repeated idempotency key conflicts and is not counted twice", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
-		projectID := "usage-idem-" + newID()
+		projectID := testutil.ID("usage-idem-" + newID())
 		job := mustCreateJob(t, ctx, st, projectID)
 		q := usageQueue(t, "", usage.ModeEnforce)
 		first := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID, IdempotencyKey: "key-1"}
@@ -132,7 +133,7 @@ func TestRunAdmission_Integration(t *testing.T) {
 	t.Run("USE-036 a burst of enqueues never passes the limit", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
-		projectID := "usage-burst-" + newID()
+		projectID := testutil.ID("usage-burst-" + newID())
 		job := mustCreateJob(t, ctx, st, projectID)
 		q := usageQueue(t, `{"default":{"runs_per_month":10}}`, usage.ModeEnforce)
 
@@ -162,7 +163,7 @@ func TestRunAdmission_Integration(t *testing.T) {
 	t.Run("USE-009 a batch enqueue counts each run and is refused whole past the limit", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
-		projectID := "usage-batch-" + newID()
+		projectID := testutil.ID("usage-batch-" + newID())
 		job := mustCreateJob(t, ctx, st, projectID)
 		q := usageQueue(t, `{"default":{"runs_per_day":5}}`, usage.ModeEnforce)
 
@@ -185,7 +186,7 @@ func TestRunAdmission_Integration(t *testing.T) {
 	t.Run("USE-039 warn mode lets runs past the limit through", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
-		projectID := "usage-warn-" + newID()
+		projectID := testutil.ID("usage-warn-" + newID())
 		job := mustCreateJob(t, ctx, st, projectID)
 		q := usageQueue(t, `{"default":{"runs_per_day":1}}`, usage.ModeWarn)
 		mustEnqueueRun(t, ctx, q, job)

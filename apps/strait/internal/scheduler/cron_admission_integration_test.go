@@ -9,6 +9,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -21,7 +22,7 @@ func TestCronScheduler_TriggerJob_ProjectQueuedQuotaPreventsInsert(t *testing.T)
 	st := store.New(tdb.Pool)
 	pq := queue.NewPgQueQueue(tdb.Pool, queue.NewPostgresRunWriter(tdb.Pool), queue.PgQueConfig{})
 	project := &domain.Project{
-		ID:    "cron-quota-" + uuid.Must(uuid.NewV7()).String(),
+		ID:    testutil.ID("cron-quota-" + uuid.Must(uuid.NewV7()).String()),
 		OrgID: "org-" + uuid.Must(uuid.NewV7()).String(),
 		Name:  "cron quota",
 	}
@@ -78,7 +79,7 @@ func TestCronScheduler_LoadJobs_SkipsInvalidStoredJobTimezone(t *testing.T) {
 
 	st := store.New(tdb.Pool)
 	project := &domain.Project{
-		ID:    "cron-tz-" + uuid.Must(uuid.NewV7()).String(),
+		ID:    testutil.ID("cron-tz-" + uuid.Must(uuid.NewV7()).String()),
 		OrgID: "org-" + uuid.Must(uuid.NewV7()).String(),
 		Name:  "cron timezone",
 	}

@@ -10,6 +10,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,7 +103,7 @@ func claimedKeys(runs []domain.JobRun) []string {
 
 func TestRunsConcurrencyLimitsAtClaim(t *testing.T) {
 	t.Run("RUNS-186 two runs with the same key never run together and a different key runs beside them", func(t *testing.T) {
-		set := newLimitedRunSet(t, "project-runs-186")
+		set := newLimitedRunSet(t, testutil.ID("project-runs-186"))
 		a1 := set.enqueue(t, "a")
 		a2 := set.enqueue(t, "a")
 		set.enqueue(t, "b")
@@ -130,7 +131,7 @@ func TestRunsConcurrencyLimitsAtClaim(t *testing.T) {
 	})
 
 	t.Run("RUNS-187 a limit of 3 admits the third run, refuses the fourth, and lowering it later leaves running runs alone", func(t *testing.T) {
-		set := newLimitedRunSet(t, "project-runs-187")
+		set := newLimitedRunSet(t, testutil.ID("project-runs-187"))
 		for range 5 {
 			set.enqueue(t, "")
 		}
@@ -157,7 +158,7 @@ func TestRunsConcurrencyLimitsAtClaim(t *testing.T) {
 	t.Run("RUNS-194 the claim limit comes from Postgres alone, so a stopped limiter store changes nothing", func(t *testing.T) {
 		// The queue holds no Redis client: this suite runs with only Postgres
 		// reachable, and the limit still holds.
-		set := newLimitedRunSet(t, "project-runs-194")
+		set := newLimitedRunSet(t, testutil.ID("project-runs-194"))
 		for range 3 {
 			set.enqueue(t, "")
 		}

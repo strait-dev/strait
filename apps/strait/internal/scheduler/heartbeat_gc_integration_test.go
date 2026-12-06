@@ -57,7 +57,7 @@ func TestHeartbeatGC_DeletesOrphansPreservesLive(t *testing.T) {
 	ctx := context.Background()
 
 	// Create a job and two runs.
-	projectID := "gc-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("gc-" + uuid.Must(uuid.NewV7()).String())
 	var ready int
 	require.NoError(t, tdb.Pool.
 		QueryRow(
@@ -128,7 +128,7 @@ func TestHeartbeatGC_BatchLimitRespected(t *testing.T) {
 	tdb, st := setupHeartbeatGC(t)
 	ctx := context.Background()
 
-	projectID := "gc-batch-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("gc-batch-" + uuid.Must(uuid.NewV7()).String())
 	job := hbGCMakeJob(t, st, ctx, projectID)
 	// Create 10 orphan heartbeats.
 	var ids []string

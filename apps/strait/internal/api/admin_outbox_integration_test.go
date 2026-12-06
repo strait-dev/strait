@@ -73,7 +73,7 @@ func newAdminOutboxPgQueQueue(t *testing.T) *queue.PgQueQueue {
 func createAdminOutboxJob(t *testing.T, ctx context.Context, st *store.Queries, projectID string) *domain.Job {
 	t.Helper()
 	job := &domain.Job{
-		ID:          "job-" + time.Now().UTC().Format("20060102150405.000000000"),
+		ID:          testutil.ID("job-" + time.Now().UTC().Format("20060102150405.000000000")),
 		ProjectID:   projectID,
 		Name:        "job-" + time.Now().UTC().Format("150405.000000000"),
 		Slug:        "slug-" + time.Now().UTC().Format("150405.000000000"),
@@ -116,9 +116,9 @@ func TestAdminOutboxGet_ReturnsQuarantinedRowFromRealFlusherState(t *testing.T) 
 	st := adminOutboxStoreForTest(t)
 	cleanAdminOutboxTables(t, ctx)
 
-	job := createAdminOutboxJob(t, ctx, st, "proj-admin-outbox")
+	job := createAdminOutboxJob(t, ctx, st, testutil.ID("proj-admin-outbox"))
 	entry := queue.OutboxEntry{
-		ID:        "outbox-admin-readback",
+		ID:        testutil.ID("outbox-admin-readback"),
 		ProjectID: job.ProjectID,
 		JobID:     job.ID,
 		Payload:   json.RawMessage(`{"kind":"poison","value":7}`),

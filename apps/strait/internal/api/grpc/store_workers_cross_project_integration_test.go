@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,8 +25,8 @@ func TestIntegration_RegisterWorker_SameIDAcrossProjectsCreatesSeparateRows(t *t
 	q := store.New(env.DB.Pool)
 
 	const workerID = "shared-id"
-	const projectA = "proj-A"
-	const projectB = "proj-B"
+	var projectA = testutil.ID("proj-A")
+	var projectB = testutil.ID("proj-B")
 
 	// Project A registers first.
 	wA := &domain.Worker{
@@ -58,7 +59,7 @@ func TestIntegration_RegisterWorker_SameIDAcrossProjectsCreatesSeparateRows(t *t
 		`SELECT project_id, queue_name, hostname, version, status
 		 FROM workers
 		 WHERE id = $1
-		 ORDER BY project_id`,
+		 ORDER BY queue_name`,
 		workerID,
 	)
 	require.NoError(t,
@@ -113,7 +114,7 @@ func TestIntegration_RegisterWorker_SameProjectStillUpserts(t *testing.T) {
 
 	q := store.New(env.DB.Pool)
 	const workerID = "stable-id"
-	const projectID = "proj-stable"
+	var projectID = testutil.ID("proj-stable")
 	require.NoError(t,
 
 		q.RegisterWorker(ctx,
@@ -160,15 +161,15 @@ func TestIntegration_WorkerTasksReferenceProjectScopedWorker(t *testing.T) {
 
 		q.RegisterWorker(ctx,
 			&domain.
-				Worker{ID: workerID, ProjectID: "proj-a", QueueName: "q",
+				Worker{ID: workerID, ProjectID: testutil.ID("proj-a"), QueueName: "q",
 
 				Status: domain.WorkerStatusActive}))
 
 	err := q.CreateWorkerTask(ctx, &domain.WorkerTask{
-		ID:        "task-cross-project",
+		ID:        testutil.ID("task-cross-project"),
 		WorkerID:  workerID,
-		ProjectID: "proj-b",
-		RunID:     "run-1",
+		ProjectID: testutil.ID("proj-b"),
+		RunID:     testutil.ID("run-1"),
 		Attempt:   1,
 		Status:    domain.WorkerTaskStatusAssigned,
 	})

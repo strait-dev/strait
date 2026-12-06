@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,7 +36,7 @@ func TestRetry_WritesSideTableNotJobRuns(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-retry-side-table", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-retry-side-table"), srv.URL)
 	job.MaxAttempts = 3
 	require.NoError(t, st.UpdateJob(ctx,
 		job))
@@ -97,7 +98,7 @@ func TestRetry_DequeueRespectsSideTableSchedule(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-retry-dequeue-gate", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-retry-dequeue-gate"), srv.URL)
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx,
@@ -188,7 +189,7 @@ func TestRetry_ClearOnTerminal(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-retry-clear-terminal", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-retry-clear-terminal"), srv.URL)
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx,

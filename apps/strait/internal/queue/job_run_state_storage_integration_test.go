@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -114,7 +115,7 @@ func TestJobActiveCounts_TracksJobRunStateTransitions(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-state-active-counts")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-state-active-counts"))
 	q := mustQueue(t)
 	run := mustEnqueueRun(t, ctx, q, job)
 	if _, err := testDB.Pool.Exec(ctx,
@@ -184,7 +185,7 @@ func TestJobActiveCounts_SkipsUnconstrainedRuns(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-state-active-counts-unconstrained")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-state-active-counts-unconstrained"))
 	q := mustQueue(t)
 	run := mustEnqueueRun(t, ctx, q, job)
 
@@ -216,7 +217,7 @@ func TestJobRunState_TerminalTransitionAppendsColdStateOverlay(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-terminal-state-cold-storage")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-terminal-state-cold-storage"))
 	q := mustQueue(t)
 	run := mustEnqueueRun(t, ctx, q, job)
 	require.NoError(t, st.UpdateRunStatus(ctx, run.

@@ -189,7 +189,7 @@ func TestWorker_ProcessDrain_WithRealStore(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-" + newID()
+	projectID := testutil.ID("proj-" + newID())
 	seedProject(t, ctx, st, projectID)
 	job := seedJob(t, ctx, st, projectID)
 
@@ -249,7 +249,7 @@ func TestWorker_HTTPDelivery_BearerAuth(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-" + newID()
+	projectID := testutil.ID("proj-" + newID())
 	seedProject(t, ctx, st, projectID)
 	job := seedJob(t, ctx, st, projectID)
 
@@ -301,7 +301,7 @@ func TestWorker_BatchProcessing_MultipleRuns(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-" + newID()
+	projectID := testutil.ID("proj-" + newID())
 	seedProject(t, ctx, st, projectID)
 	job := seedJob(t, ctx, st, projectID)
 
@@ -370,7 +370,7 @@ func TestWorker_FailedDelivery_RetryAndPoisonSkip(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-" + newID()
+	projectID := testutil.ID("proj-" + newID())
 	seedProject(t, ctx, st, projectID)
 	job := seedJob(t, ctx, st, projectID)
 
@@ -426,7 +426,7 @@ func TestWorker_FailedDelivery_SuccessAfterRetry(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-" + newID()
+	projectID := testutil.ID("proj-" + newID())
 	seedProject(t, ctx, st, projectID)
 	job := seedJob(t, ctx, st, projectID)
 
@@ -522,7 +522,7 @@ func TestWorker_ConcurrentDrains(t *testing.T) {
 	now := time.Now().Truncate(time.Microsecond)
 	runIDs := make([]string, 0, numProjects)
 	for i := range numProjects {
-		projectID := fmt.Sprintf("proj-concurrent-%d-%s", i, newID())
+		projectID := testutil.ID(fmt.Sprintf("proj-concurrent-%d-%s", i, newID()))
 		seedProject(t, ctx, st, projectID)
 		job := seedJob(t, ctx, st, projectID)
 
@@ -568,7 +568,7 @@ func TestWorker_LogDrainConfig_StoredInDB(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-" + newID()
+	projectID := testutil.ID("proj-" + newID())
 	seedProject(t, ctx, st, projectID)
 	job := seedJob(t, ctx, st, projectID)
 
@@ -642,7 +642,7 @@ func TestWorker_NoFinishedRuns_NoDeliveries(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-" + newID()
+	projectID := testutil.ID("proj-" + newID())
 	seedProject(t, ctx, st, projectID)
 
 	var requestCount int
@@ -686,7 +686,7 @@ func TestWorker_ManyEvents_Pagination(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-" + newID()
+	projectID := testutil.ID("proj-" + newID())
 	seedProject(t, ctx, st, projectID)
 	job := seedJob(t, ctx, st, projectID)
 
@@ -748,7 +748,7 @@ func TestWorker_IdempotentRedelivery(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-" + newID()
+	projectID := testutil.ID("proj-" + newID())
 	seedProject(t, ctx, st, projectID)
 	job := seedJob(t, ctx, st, projectID)
 
@@ -809,16 +809,16 @@ func TestService_DrainRunEvents_HTTPEndpoint(t *testing.T) {
 	defer srv.Close()
 
 	drain := &domain.LogDrain{
-		ID:          "drain-test",
-		ProjectID:   "proj-test",
+		ID:          testutil.ID("drain-test"),
+		ProjectID:   testutil.ID("proj-test"),
 		EndpointURL: srv.URL,
 		AuthType:    "bearer",
 		AuthConfig:  map[string]string{"token": "my-secret"},
 	}
 
 	events := []domain.RunEvent{
-		{ID: "evt-1", RunID: "run-1", Type: domain.EventLog, Message: "hello"},
-		{ID: "evt-2", RunID: "run-1", Type: domain.EventLog, Message: "world"},
+		{ID: testutil.ID("evt-1"), RunID: testutil.ID("run-1"), Type: domain.EventLog, Message: "hello"},
+		{ID: testutil.ID("evt-2"), RunID: testutil.ID("run-1"), Type: domain.EventLog, Message: "world"},
 	}
 
 	svc := logdrain.NewService()
@@ -855,7 +855,7 @@ func TestService_DrainRunEvents_BasicAuth(t *testing.T) {
 		AuthConfig:  map[string]string{"username": "admin", "password": "secret123"},
 	}
 
-	events := []domain.RunEvent{{ID: "evt-1", RunID: "run-1", Message: "test"}}
+	events := []domain.RunEvent{{ID: testutil.ID("evt-1"), RunID: testutil.ID("run-1"), Message: "test"}}
 
 	svc := logdrain.NewService()
 	require.NoError(t, svc.DrainRunEvents(context.Background(), drain,
@@ -883,7 +883,7 @@ func TestService_DrainRunEvents_EndpointError(t *testing.T) {
 		AuthType:    "",
 	}
 
-	events := []domain.RunEvent{{ID: "evt-1", RunID: "run-1", Message: "test"}}
+	events := []domain.RunEvent{{ID: testutil.ID("evt-1"), RunID: testutil.ID("run-1"), Message: "test"}}
 
 	svc := logdrain.NewService()
 	err := svc.DrainRunEvents(context.Background(), drain, events)

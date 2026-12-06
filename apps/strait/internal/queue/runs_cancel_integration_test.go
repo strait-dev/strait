@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -30,7 +31,7 @@ func (s *limitedRunSet) backoffRun(t *testing.T) string {
 
 func TestRunsCancelDuringRetryBackoff(t *testing.T) {
 	t.Run("RUNS-156 a run canceled while it waits for a retry ends canceled and the retry never fires", func(t *testing.T) {
-		set := newLimitedRunSet(t, "project-runs-156")
+		set := newLimitedRunSet(t, testutil.ID("project-runs-156"))
 		canceled := set.backoffRun(t)
 		kept := set.backoffRun(t)
 
@@ -60,7 +61,7 @@ func TestRunsCancelDuringRetryBackoff(t *testing.T) {
 
 func TestRunsExpireRacesClaim(t *testing.T) {
 	t.Run("RUNS-060 a start deadline passing as a worker claims the run leaves exactly one winner", func(t *testing.T) {
-		set := newLimitedRunSet(t, "project-runs-060")
+		set := newLimitedRunSet(t, testutil.ID("project-runs-060"))
 
 		for round := range 10 {
 			runID := set.enqueue(t, "")
@@ -101,7 +102,7 @@ func TestRunsExpireRacesClaim(t *testing.T) {
 
 func TestRunsExpireAfterClaim(t *testing.T) {
 	t.Run("RUNS-060 a run that a worker already claimed cannot be expired", func(t *testing.T) {
-		set := newLimitedRunSet(t, "project-runs-060-claimed")
+		set := newLimitedRunSet(t, testutil.ID("project-runs-060-claimed"))
 		runID := set.enqueue(t, "")
 		claimed := set.claim(t, 1)
 		require.Len(t, claimed, 1)

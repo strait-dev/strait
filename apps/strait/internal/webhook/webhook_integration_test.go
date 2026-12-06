@@ -91,7 +91,7 @@ func createPendingWebhookDelivery(t *testing.T, ctx context.Context, st *store.Q
 // TEXT column (no FK), so any value works.
 func stampDeliveryProject(t *testing.T, ctx context.Context, d *domain.WebhookDelivery) {
 	t.Helper()
-	d.ProjectID = "webhook-itest-proj"
+	d.ProjectID = testutil.ID("webhook-itest-proj")
 	_, err := testDB.Pool.Exec(ctx,
 		`UPDATE webhook_deliveries SET project_id = $1 WHERE id = $2`, d.ProjectID, d.ID)
 	require.NoError(t, err)
@@ -568,7 +568,7 @@ func TestConcurrentWebhookDeliveries(t *testing.T) {
 	for {
 		allDelivered := true
 		for _, id := range ids {
-			got, err := st.GetWebhookDelivery(ctx, "webhook-itest-proj", id)
+			got, err := st.GetWebhookDelivery(ctx, testutil.ID("webhook-itest-proj"), id)
 			require.NoError(t, err)
 
 			if got.Status != domain.WebhookStatusDelivered {
@@ -592,7 +592,7 @@ func TestConcurrentWebhookDeliveries(t *testing.T) {
 
 	// Final verification: all are marked delivered in the DB.
 	for _, id := range ids {
-		got, err := st.GetWebhookDelivery(ctx, "webhook-itest-proj", id)
+		got, err := st.GetWebhookDelivery(ctx, testutil.ID("webhook-itest-proj"), id)
 		require.NoError(t, err)
 		require.Equal(t, domain.WebhookStatusDelivered,
 
@@ -668,7 +668,7 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 	require.Len(t, subs, 1)
 
 	// Delete non-existent should return error.
-	err = st.DeleteWebhookSubscription(ctx, "non-existent-id")
+	err = st.DeleteWebhookSubscription(ctx, testutil.ID("non-existent-id"))
 	require.Error(t, err)
 
 	// Get deleted should return error.
@@ -983,7 +983,7 @@ func TestEnqueueSubscriptionWebhooksIntegration(t *testing.T) {
 	require.NoError(t, err)
 
 	worker := webhook.NewDeliveryWorker(st, slog.Default(), webhook.WithConcurrency(2))
-	payload, _ := json.Marshal(map[string]string{"run_id": "test-run-1"})
+	payload, _ := json.Marshal(map[string]string{"run_id": testutil.ID("test-run-1")})
 	worker.EnqueueSubscriptionWebhooks(ctx, subs, "run.completed", payload)
 
 	// Verify only one delivery was created (matching sub only).

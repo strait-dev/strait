@@ -88,7 +88,7 @@ func TestCreateAndGetNotificationChannel(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	ch := makeChannel("proj-1", domain.ChannelTypeSlack, "my-slack", json.RawMessage(`{"webhook_url":"https://hooks.slack.com/test"}`))
+	ch := makeChannel(testutil.ID("proj-1"), domain.ChannelTypeSlack, "my-slack", json.RawMessage(`{"webhook_url":"https://hooks.slack.com/test"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
 	require.False(t, ch.CreatedAt.
@@ -112,7 +112,7 @@ func TestGetNotificationChannel_NotFound(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := st.GetNotificationChannel(ctx, newID(), "proj-nonexistent")
+	_, err := st.GetNotificationChannel(ctx, newID(), testutil.ID("proj-nonexistent"))
 	require.Error(t, err)
 	require.True(t, errors.Is(err,
 
@@ -127,11 +127,11 @@ func TestListNotificationChannels(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-list"
+	projectID := testutil.ID("proj-list")
 
 	ch1 := makeChannel(projectID, domain.ChannelTypeSlack, "slack-1", json.RawMessage(`{"webhook_url":"https://s1"}`))
 	ch2 := makeChannel(projectID, domain.ChannelTypeDiscord, "discord-1", json.RawMessage(`{"webhook_url":"https://d1"}`))
-	ch3 := makeChannel("proj-other", domain.ChannelTypeWebhook, "webhook-other", json.RawMessage(`{"url":"https://w1"}`))
+	ch3 := makeChannel(testutil.ID("proj-other"), domain.ChannelTypeWebhook, "webhook-other", json.RawMessage(`{"url":"https://w1"}`))
 
 	for _, ch := range []*domain.NotificationChannel{ch1, ch2, ch3} {
 		require.NoError(t, st.CreateNotificationChannel(ctx,
@@ -150,7 +150,7 @@ func TestListEnabledNotificationChannels(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-enabled"
+	projectID := testutil.ID("proj-enabled")
 
 	chEnabled := makeChannel(projectID, domain.ChannelTypeSlack, "enabled-ch", json.RawMessage(`{"webhook_url":"https://e"}`))
 	chDisabled := makeChannel(projectID, domain.ChannelTypeDiscord, "disabled-ch", json.RawMessage(`{"webhook_url":"https://d"}`))
@@ -175,7 +175,7 @@ func TestUpdateNotificationChannel(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	ch := makeChannel("proj-update", domain.ChannelTypeSlack, "original-name", json.RawMessage(`{"webhook_url":"https://orig"}`))
+	ch := makeChannel(testutil.ID("proj-update"), domain.ChannelTypeSlack, "original-name", json.RawMessage(`{"webhook_url":"https://orig"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
 
@@ -199,7 +199,7 @@ func TestDeleteNotificationChannel(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	ch := makeChannel("proj-delete", domain.ChannelTypeWebhook, "to-delete", json.RawMessage(`{"url":"https://del"}`))
+	ch := makeChannel(testutil.ID("proj-delete"), domain.ChannelTypeWebhook, "to-delete", json.RawMessage(`{"url":"https://del"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
 	require.NoError(t, st.DeleteNotificationChannel(ctx,
@@ -220,7 +220,7 @@ func TestDeleteNotificationChannel_NotFound(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	err := st.DeleteNotificationChannel(ctx, newID(), "proj-nope")
+	err := st.DeleteNotificationChannel(ctx, newID(), testutil.ID("proj-nope"))
 	require.True(t, errors.Is(err,
 
 		store.ErrNotificationChannelNotFound,
@@ -236,7 +236,7 @@ func TestCreateAndListNotificationDeliveries(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-deliveries"
+	projectID := testutil.ID("proj-deliveries")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "delivery-ch", json.RawMessage(`{"webhook_url":"https://h"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -266,7 +266,7 @@ func TestListNotificationDeliveries_Cursor(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-cursor"
+	projectID := testutil.ID("proj-cursor")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "cursor-ch", json.RawMessage(`{"webhook_url":"https://c"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -301,7 +301,7 @@ func TestClaimPendingNotificationDeliveries(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-claim"
+	projectID := testutil.ID("proj-claim")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "claim-ch", json.RawMessage(`{"webhook_url":"https://cl"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -331,7 +331,7 @@ func TestConcurrentClaims_NoDoubleClaim(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-concurrent"
+	projectID := testutil.ID("proj-concurrent")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "concurrent-ch", json.RawMessage(`{"webhook_url":"https://cc"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -371,7 +371,7 @@ func TestUpdateClaimedNotificationDelivery(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-update-claim"
+	projectID := testutil.ID("proj-update-claim")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "update-claim-ch", json.RawMessage(`{"webhook_url":"https://uc"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -412,7 +412,7 @@ func TestUpdateClaimedNotificationDelivery_WrongToken(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-wrong-token"
+	projectID := testutil.ID("proj-wrong-token")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "wrong-token-ch", json.RawMessage(`{"webhook_url":"https://wt"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -444,7 +444,7 @@ func TestDeliveryStatusLifecycle_PendingToDelivered(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-lifecycle"
+	projectID := testutil.ID("proj-lifecycle")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "lifecycle-ch", json.RawMessage(`{"webhook_url":"https://lc"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -490,7 +490,7 @@ func TestDeliveryStatusLifecycle_PendingToFailed(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-fail"
+	projectID := testutil.ID("proj-fail")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "fail-ch", json.RawMessage(`{"webhook_url":"https://fl"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -532,7 +532,7 @@ func TestDeliveryRetryFlow(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-retry"
+	projectID := testutil.ID("proj-retry")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "retry-ch", json.RawMessage(`{"webhook_url":"https://rt"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -572,7 +572,7 @@ func TestDeliveryRetryNotClaimableBeforeNextRetryAt(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-retry-future"
+	projectID := testutil.ID("proj-retry-future")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "retry-future-ch", json.RawMessage(`{"webhook_url":"https://rf"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -635,7 +635,7 @@ func TestWorkerProcessesDeliveryFromRealDB(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-worker"
+	projectID := testutil.ID("proj-worker")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "worker-ch", json.RawMessage(`{"webhook_url":"https://wk"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -670,7 +670,7 @@ func TestWorkerSkipsQueuedDeliveryAfterChannelDisabled(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-worker-disabled"
+	projectID := testutil.ID("proj-worker-disabled")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "worker-disabled-ch", json.RawMessage(`{"webhook_url":"https://disabled"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -712,8 +712,8 @@ func TestWorkerDispatchesFastDeliveryWhileSlowEndpointBlocks(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	chSlow := makeChannel("proj-worker-slow", domain.ChannelTypeSlack, "slow-ch", json.RawMessage(`{"webhook_url":"https://slow"}`))
-	chFast := makeChannel("proj-worker-fast", domain.ChannelTypeSlack, "fast-ch", json.RawMessage(`{"webhook_url":"https://fast"}`))
+	chSlow := makeChannel(testutil.ID("proj-worker-slow"), domain.ChannelTypeSlack, "slow-ch", json.RawMessage(`{"webhook_url":"https://slow"}`))
+	chFast := makeChannel(testutil.ID("proj-worker-fast"), domain.ChannelTypeSlack, "fast-ch", json.RawMessage(`{"webhook_url":"https://fast"}`))
 	for _, ch := range []*domain.NotificationChannel{chSlow, chFast} {
 		require.NoError(t, st.CreateNotificationChannel(ctx,
 			ch))
@@ -786,7 +786,7 @@ func TestWorkerMarksDeliveryFailedAfterMaxAttempts(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-worker-fail"
+	projectID := testutil.ID("proj-worker-fail")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "worker-fail-ch", json.RawMessage(`{"webhook_url":"https://wf"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -829,7 +829,7 @@ func TestWorkerSetsRetryOnFailureBelowMaxAttempts(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-worker-retry"
+	projectID := testutil.ID("proj-worker-retry")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "worker-retry-ch", json.RawMessage(`{"webhook_url":"https://wr"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
@@ -873,7 +873,7 @@ func TestDeleteChannelCascadesDeliveries(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-cascade"
+	projectID := testutil.ID("proj-cascade")
 	ch := makeChannel(projectID, domain.ChannelTypeSlack, "cascade-ch", json.RawMessage(`{"webhook_url":"https://cas"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))

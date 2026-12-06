@@ -129,13 +129,13 @@ func TestIntegration_CronLoadJobs(t *testing.T) {
 	q := intTestQueue(t)
 
 	// Create a cron job (every minute).
-	_ = intCreateJob(t, ctx, st, "proj-cron-load", func(j *domain.Job) {
+	_ = intCreateJob(t, ctx, st, testutil.ID("proj-cron-load"), func(j *domain.Job) {
 		cron := "* * * * *"
 		j.Cron = cron
 	})
 
 	// Also create a disabled cron job -- should not be loaded.
-	_ = intCreateJob(t, ctx, st, "proj-cron-load", func(j *domain.Job) {
+	_ = intCreateJob(t, ctx, st, testutil.ID("proj-cron-load"), func(j *domain.Job) {
 		cron := "*/5 * * * *"
 		j.Cron = cron
 		j.Enabled = false
@@ -160,7 +160,7 @@ func TestIntegration_CronTriggerEnqueuesRun(t *testing.T) {
 
 	// Create a cron job with "every second" (cron library supports seconds only via
 	// custom parser -- use every minute and manually trigger instead).
-	job := intCreateJob(t, ctx, st, "proj-cron-trigger", func(j *domain.Job) {
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-cron-trigger"), func(j *domain.Job) {
 		// Every minute.
 		cron := "* * * * *"
 		j.Cron = cron
@@ -224,7 +224,7 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 	q := intTestQueue(t)
 
 	// Create a job with batch settings: max_size=3.
-	job := intCreateJob(t, ctx, st, "proj-batch", func(j *domain.Job) {
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-batch"), func(j *domain.Job) {
 		j.BatchMaxSize = 3
 		j.BatchWindowSecs = 0 // flush only on size.
 	})
@@ -304,7 +304,7 @@ func TestIntegration_ReaperStaleRunDetection_RetriesWhenAttemptsRemain(t *testin
 	intTestClean(t, ctx)
 	q := intTestQueue(t)
 
-	job := intCreateJob(t, ctx, st, "proj-stale-reaper")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-stale-reaper"))
 
 	// Create a run and move it to executing state.
 	run := &domain.JobRun{
@@ -379,7 +379,7 @@ func TestIntegration_ReaperStaleRunDetection_CrashesWhenAttemptsExhausted(t *tes
 	intTestClean(t, ctx)
 	q := intTestQueue(t)
 
-	job := intCreateJob(t, ctx, st, "proj-stale-reaper-exhausted", func(j *domain.Job) {
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-stale-reaper-exhausted"), func(j *domain.Job) {
 		j.MaxAttempts = 1
 	})
 
@@ -479,7 +479,7 @@ func TestIntegration_SLOEvaluation(t *testing.T) {
 	st := intTestStore(t)
 	intTestClean(t, ctx)
 
-	job := intCreateJob(t, ctx, st, "proj-slo-eval")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-slo-eval"))
 
 	// Create some completed and failed runs so GetJobHealthStats returns data.
 	for i := range 10 {

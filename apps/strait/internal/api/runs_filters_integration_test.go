@@ -151,7 +151,7 @@ func TestHandleListRuns_TagFilterComposesWithOtherFilters(t *testing.T) {
 	st := runsFilterStoreForTest(t)
 	cleanRunsFilterTables(t, ctx)
 
-	projectID := "proj-runs-filters-compose"
+	projectID := testutil.ID("proj-runs-filters-compose")
 	job := createRunsFilterJob(t, ctx, st, projectID, domain.ExecutionModeWorker)
 
 	matching := createRunsFilterRun(t, ctx, st, job, domain.StatusFailed, map[string]string{"team": "infra"}, "api", "timeout", domain.ExecutionModeWorker)
@@ -189,7 +189,7 @@ func TestHandleListRuns_StatusesMultiValueFiltersResults(t *testing.T) {
 	st := runsFilterStoreForTest(t)
 	cleanRunsFilterTables(t, ctx)
 
-	projectID := "proj-runs-statuses"
+	projectID := testutil.ID("proj-runs-statuses")
 	workerJob := createRunsFilterJob(t, ctx, st, projectID, domain.ExecutionModeWorker)
 	httpJob := createRunsFilterJob(t, ctx, st, projectID, domain.ExecutionModeHTTP)
 

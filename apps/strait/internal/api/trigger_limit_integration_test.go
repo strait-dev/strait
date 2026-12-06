@@ -81,7 +81,7 @@ func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
 	})
 	t.Cleanup(srv.Close)
 
-	projectID := "project-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	require.NoError(
 		t,
 		st.CreateProject(ctx,
@@ -164,7 +164,7 @@ func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit(t *testing.T) {
 	})
 	t.Cleanup(srv.Close)
 
-	projectID := "project-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "trigger rate project"); err != nil {
 		require.Failf(t, "test failure",
 
@@ -232,7 +232,7 @@ func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs(t *testi
 		Store:  st, Queue: q})
 	t.Cleanup(srv.Close)
 
-	projectID := "project-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "trigger cross-job quota project"); err != nil {
 		require.Failf(t, "test failure",
 
@@ -302,7 +302,7 @@ func TestIntegration_BulkTriggerLimitGuard_RejectsBatchBeyondQueuedQuota(t *test
 		Store:  st, Queue: q})
 	t.Cleanup(srv.Close)
 
-	projectID := "project-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	require.NoError(
 		t,
 		st.CreateProject(ctx,

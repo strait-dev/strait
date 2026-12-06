@@ -12,6 +12,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/scheduler"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +28,7 @@ func seedDLQ(t *testing.T, ctx context.Context, q *store.Queries, projectID stri
 			ActorType:    "user",
 			Action:       domain.AuditActionJobTriggered,
 			ResourceType: "job",
-			ResourceID:   "job-dlq",
+			ResourceID:   testutil.ID("job-dlq"),
 			Details:      json.RawMessage(`{}`),
 			CreatedAt:    time.Now().UTC().Truncate(time.Microsecond),
 		}
@@ -46,7 +47,7 @@ func TestReclaimAuditDeadletter_ReplaysIntoChain(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("reclaimer-integration")
 	q.SetAuditSigningKey(key)
 
-	const projectID = "proj-reclaim-int"
+	var projectID = testutil.ID("proj-reclaim-int")
 	seedDLQ(t, ctx, q, projectID, 5)
 
 	r := scheduler.NewReaper(q, time.Second, time.Minute, 0, 0, false, nil).
@@ -72,7 +73,7 @@ func TestReclaimAuditDeadletter_RespectsBatchCap(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("reclaimer-cap")
 	q.SetAuditSigningKey(key)
 
-	const projectID = "proj-reclaim-cap"
+	var projectID = testutil.ID("proj-reclaim-cap")
 	seedDLQ(t, ctx, q, projectID, 500)
 
 	r := scheduler.NewReaper(q, time.Second, time.Minute, 0, 0, false, nil).
@@ -103,7 +104,7 @@ func TestReclaimAuditDeadletter_PermanentFailure_LeavesInDLQ(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("reclaimer-permfail")
 	q.SetAuditSigningKey(key)
 
-	const projectID = "proj-reclaim-permfail"
+	var projectID = testutil.ID("proj-reclaim-permfail")
 	seedDLQ(t, ctx, q, projectID, 3)
 
 	r := scheduler.NewReaper(&failingReplayStore{Queries: q}, time.Second, time.Minute, 0, 0, false, nil).

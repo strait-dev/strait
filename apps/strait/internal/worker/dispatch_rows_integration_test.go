@@ -88,7 +88,7 @@ func TestDISP123_CircuitStateIsSharedAcrossEngineNodes(t *testing.T) {
 	defer srv.Close()
 
 	st := store.New(env.DB.Pool)
-	job := newSingleAttemptJob(t, env, st, "project-two-nodes", srv.URL)
+	job := newSingleAttemptJob(t, env, st, testutil.ID("project-two-nodes"), srv.URL)
 	nodeOne := newDispatchNode(t, env, srv.Client())
 	nodeTwo := newDispatchNode(t, env, srv.Client())
 
@@ -111,7 +111,7 @@ func TestDISP123_CircuitStateIsSharedAcrossEngineNodes(t *testing.T) {
 	})
 
 	t.Run("DISP-154 a circuit opened for project A does not block project B on the same URL", func(t *testing.T) {
-		other := newSingleAttemptJob(t, env, st, "project-other-tenant", srv.URL)
+		other := newSingleAttemptJob(t, env, st, testutil.ID("project-other-tenant"), srv.URL)
 		run := dequeuedRun(t, env, other)
 		nodeTwo.ExecuteForTest(ctx, run)
 
@@ -132,7 +132,7 @@ func TestStraitV2Plan14_UnhealthyEndpointRecovers(t *testing.T) {
 	defer srv.Close()
 
 	st := store.New(env.DB.Pool)
-	job := newSingleAttemptJob(t, env, st, "project-recovery", srv.URL)
+	job := newSingleAttemptJob(t, env, st, testutil.ID("project-recovery"), srv.URL)
 	key := worker.EndpointStateKeyForTest(job.ProjectID, job.EndpointURL)
 	node := newDispatchNode(t, env, srv.Client())
 
@@ -265,7 +265,7 @@ func TestDISP160_NoTransactionIsOpenWhileCustomerCodeRuns(t *testing.T) {
 		t.Run("DISP-160 an HTTP call that ends in "+name+" runs with no transaction open", func(t *testing.T) {
 			srv := httptest.NewServer(handler(status))
 			defer srv.Close()
-			job := newSingleAttemptJob(t, env, st, "project-tx-"+name, srv.URL)
+			job := newSingleAttemptJob(t, env, st, testutil.ID("project-tx-"+name), srv.URL)
 			node := newDispatchNode(t, env, srv.Client())
 
 			samples.Store(0)
@@ -280,7 +280,7 @@ func TestDISP160_NoTransactionIsOpenWhileCustomerCodeRuns(t *testing.T) {
 	t.Run("DISP-160 a run taken through the dequeue loop holds no transaction during the call", func(t *testing.T) {
 		srv := httptest.NewServer(handler(http.StatusOK))
 		defer srv.Close()
-		job := mustCreateJob(t, ctx, st, "project-tx-loop", srv.URL)
+		job := mustCreateJob(t, ctx, st, testutil.ID("project-tx-loop"), srv.URL)
 		q := newWorkerQueue(t, env)
 		runIDs := enqueueHTTPRuns(t, ctx, q, job, 1)
 		require.NoError(t, q.ForceTick(ctx, "http"))

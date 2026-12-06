@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/scheduler"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -23,7 +24,7 @@ func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
 		q := intTestQueue(t)
 		pool := getTestDB(t).Pool
 
-		job := intCreateJob(t, ctx, st, "proj-runs-270")
+		job := intCreateJob(t, ctx, st, testutil.ID("proj-runs-270"))
 		const total = 6
 		ids := make([]string, 0, total)
 		for range total {

@@ -25,7 +25,7 @@ import (
 func seedRunWithTask(t *testing.T, ctx context.Context, q *store.Queries, env *testutil.TestEnv) (projectID, workerID, runID, taskID string) {
 	t.Helper()
 
-	projectID = "proj-" + uuid.Must(uuid.NewV7()).String()
+	projectID = testutil.ID("proj-" + uuid.Must(uuid.NewV7()).String())
 	workerID = "worker-" + uuid.Must(uuid.NewV7()).String()
 	runID = uuid.Must(uuid.NewV7()).String()
 	taskID = uuid.Must(uuid.NewV7()).String()
@@ -450,7 +450,7 @@ func TestIntegration_HandleTaskResult_Fallback_ProjectMismatchRejects(t *testing
 	require.NoError(t,
 
 		svc.handleTaskResult(ctx, workerID,
-			"proj-impostor",
+			testutil.ID("proj-impostor"),
 			tr))
 
 	got, err := q.GetWorkerTask(ctx, taskID)

@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/scheduler"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +23,7 @@ func TestIntegration_RunsSlotOfADeadWorkerIsReleased(t *testing.T) {
 		q := intTestQueue(t)
 		pool := getTestDB(t).Pool
 
-		job := intCreateJob(t, ctx, st, "proj-runs-193")
+		job := intCreateJob(t, ctx, st, testutil.ID("proj-runs-193"))
 		held := &domain.JobRun{ID: intNewID(), JobID: job.ID, ProjectID: job.ProjectID}
 		waiting := &domain.JobRun{ID: intNewID(), JobID: job.ID, ProjectID: job.ProjectID}
 		require.NoError(t, q.Enqueue(ctx, held))

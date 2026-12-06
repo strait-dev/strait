@@ -47,7 +47,7 @@ func TestOutboxFlusher_ConcurrentFlushersSameIdempotencyKeyNoDuplicateRuns(t *te
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-concurrent-idempotency")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-concurrent-idempotency"))
 
 	entries := []queue.OutboxEntry{
 		{
@@ -100,8 +100,8 @@ func TestOutboxFlusher_TerminalFailureMarksErrorAndConsumes(t *testing.T) {
 	st := intTestStore(t)
 	intTestClean(t, ctx)
 
-	poisonJob := intCreateJob(t, ctx, st, "proj-outbox-terminal")
-	goodJob := intCreateJob(t, ctx, st, "proj-outbox-terminal")
+	poisonJob := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-terminal"))
+	goodJob := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-terminal"))
 	entries := []queue.OutboxEntry{
 		{
 			ID:        intNewID(),
@@ -147,7 +147,7 @@ func TestOutboxFlusher_RetryableFailureLeavesRowUnconsumed(t *testing.T) {
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-retryable")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-retryable"))
 	entries := []queue.OutboxEntry{{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -186,7 +186,7 @@ func TestOutboxFlusher_UnknownEnqueueFailureLeavesRowUnconsumed(t *testing.T) {
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-unknown-retry")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-unknown-retry"))
 	entries := []queue.OutboxEntry{{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -225,7 +225,7 @@ func TestOutboxFlusher_BackpressureThrottleLeavesRowUnconsumed(t *testing.T) {
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-backpressure")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-backpressure"))
 	entries := []queue.OutboxEntry{{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -263,7 +263,7 @@ func TestOutboxFlusher_PanicReturnsErrorAndLeavesRowUnconsumed(t *testing.T) {
 	st := intTestStore(t)
 	intTestClean(t, ctx)
 
-	job := intCreateJob(t, ctx, st, "proj-outbox-panic")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-panic"))
 	entry := queue.OutboxEntry{
 		ID:             intNewID(),
 		ProjectID:      job.ProjectID,
@@ -296,7 +296,7 @@ func TestOutboxFlusher_PropagatesWorkerExecutionModeAndQueue(t *testing.T) {
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-worker-routing", func(j *domain.Job) {
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-worker-routing"), func(j *domain.Job) {
 		j.ExecutionMode = domain.ExecutionModeWorker
 		j.Queue = "priority"
 	})
@@ -338,7 +338,7 @@ func TestOutboxFlusher_InvalidMetadataQuarantinesRow(t *testing.T) {
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-invalid-metadata")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-invalid-metadata"))
 	entry := queue.OutboxEntry{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -371,10 +371,10 @@ func TestOutboxFlusher_MixedBatchContinuesPastRetryableAndTerminalRows(t *testin
 	st := intTestStore(t)
 	intTestClean(t, ctx)
 
-	goodJobA := intCreateJob(t, ctx, st, "proj-outbox-mixed")
-	retryableJob := intCreateJob(t, ctx, st, "proj-outbox-mixed")
-	terminalJob := intCreateJob(t, ctx, st, "proj-outbox-mixed")
-	goodJobB := intCreateJob(t, ctx, st, "proj-outbox-mixed")
+	goodJobA := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-mixed"))
+	retryableJob := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-mixed"))
+	terminalJob := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-mixed"))
+	goodJobB := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-mixed"))
 
 	entries := []queue.OutboxEntry{
 		{
@@ -447,8 +447,8 @@ func TestOutboxFlusher_PoisonRowDoesNotStarveFollowingRows(t *testing.T) {
 	st := intTestStore(t)
 	intTestClean(t, ctx)
 
-	poisonJob := intCreateJob(t, ctx, st, "proj-outbox-starvation")
-	goodJob := intCreateJob(t, ctx, st, "proj-outbox-starvation")
+	poisonJob := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-starvation"))
+	goodJob := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-starvation"))
 	entries := []queue.OutboxEntry{
 		{
 			ID:        intNewID(),
@@ -490,7 +490,7 @@ func TestOutboxFlusher_RetryClonePromotesAfterUnderlyingIssueIsFixed(t *testing.
 	st := intTestStore(t)
 	intTestClean(t, ctx)
 
-	poisonJob := intCreateJob(t, ctx, st, "proj-outbox-retry-clone")
+	poisonJob := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-retry-clone"))
 	entry := queue.OutboxEntry{
 		ID:        intNewID(),
 		ProjectID: poisonJob.ProjectID,
@@ -555,7 +555,7 @@ func TestOutboxFlusherClaimLog_ConcurrentFlushersDoNotDoublePromote(t *testing.T
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-claimlog-concurrent")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-claimlog-concurrent"))
 	entry := queue.OutboxEntry{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -594,7 +594,7 @@ func TestOutboxFlusherClaimLog_RetryableFailureStaysClaimable(t *testing.T) {
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-claimlog-retry")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-claimlog-retry"))
 	entry := queue.OutboxEntry{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -635,7 +635,7 @@ func TestOutboxFlusherClaimLog_WriteCreatesClaimBeforeFlush(t *testing.T) {
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-claimlog-write-claim")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-claimlog-write-claim"))
 	entry := queue.OutboxEntry{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -690,7 +690,7 @@ func TestOutboxFlusherClaimLog_ClaimDoesNotCreateBatchMetadataRows(t *testing.T)
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-claimlog-no-claim-batch")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-claimlog-no-claim-batch"))
 	entry := queue.OutboxEntry{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -740,7 +740,7 @@ func TestOutboxFlusherClaimLog_ReclaimExpiredLeaseRedelivers(t *testing.T) {
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-claimlog-reclaim")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-claimlog-reclaim"))
 	entry := queue.OutboxEntry{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -798,7 +798,7 @@ func TestOutboxFlusherClaimLog_PropagatesWorkerExecutionModeAndQueue(t *testing.
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-claimlog-worker-routing", func(j *domain.Job) {
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-claimlog-worker-routing"), func(j *domain.Job) {
 		j.ExecutionMode = domain.ExecutionModeWorker
 		j.Queue = "priority"
 	})
@@ -840,7 +840,7 @@ func TestOutboxFlusherClaimLog_TerminalFailureQuarantinesOnce(t *testing.T) {
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-claimlog-terminal")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-claimlog-terminal"))
 	entry := queue.OutboxEntry{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -879,7 +879,7 @@ func TestOutboxArchiver_PromotedClaimLogRowsArchivedHistoryVisible(t *testing.T)
 
 	st := intTestStore(t)
 	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, "proj-outbox-claimlog-archive")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-claimlog-archive"))
 	entry := queue.OutboxEntry{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,
@@ -965,7 +965,7 @@ func BenchmarkOutbox(b *testing.B) {
 	if err := tdb.CleanTables(ctx); err != nil {
 		b.Fatalf("CleanTables() error = %v", err)
 	}
-	job := intCreateJobTB(b, ctx, st, "proj-outbox-bench")
+	job := intCreateJobTB(b, ctx, st, testutil.ID("proj-outbox-bench"))
 	q := queue.NewPgQueQueue(tdb.Pool, queue.NewPostgresRunWriter(tdb.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "outbox-bench-" + intNewID(),
@@ -1008,7 +1008,7 @@ func TestOutboxCountUnconsumed_ExcludesTerminalErroredRows(t *testing.T) {
 	st := intTestStore(t)
 	intTestClean(t, ctx)
 
-	job := intCreateJob(t, ctx, st, "proj-outbox-count")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-count"))
 	entries := []queue.OutboxEntry{{
 		ID:        intNewID(),
 		ProjectID: job.ProjectID,

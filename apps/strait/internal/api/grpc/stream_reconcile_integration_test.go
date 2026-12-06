@@ -10,6 +10,7 @@ import (
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -271,7 +272,7 @@ func TestIntegration_Reconcile_StaleAssignmentReplaySkipsCurrentTask(t *testing.
 			domain.
 				WorkerTaskStatusFailed))
 
-	const currentTaskID = "task-current-assignment"
+	var currentTaskID = testutil.ID("task-current-assignment")
 	require.NoError(t,
 
 		q.CreateWorkerTask(

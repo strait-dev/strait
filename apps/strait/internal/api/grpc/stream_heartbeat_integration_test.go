@@ -9,6 +9,7 @@ import (
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +27,7 @@ func TestIntegration_Heartbeat_RenewsStreamLeaseWithoutTouchingLastSeen(t *testi
 	q := store.New(env.DB.Pool)
 
 	const workerID = "hb-worker"
-	const projectID = "proj-hb"
+	var projectID = testutil.ID("proj-hb")
 
 	// Seed a row with last_seen_at far in the past — far enough that any
 	// heartbeat-time DB write would jump the timestamp by minutes.
@@ -94,7 +95,7 @@ func TestIntegration_Heartbeat_DBSyncRefreshesLastSeen(t *testing.T) {
 	q := store.New(env.DB.Pool)
 
 	reg := NewConnectionRegistry()
-	w := makeWorker("dbsync-worker", "proj-dbsync", "key", []string{"q"}, 4)
+	w := makeWorker("dbsync-worker", testutil.ID("proj-dbsync"), testutil.ID("key"), []string{"q"}, 4)
 	require.NoError(t,
 
 		reg.Register(w))

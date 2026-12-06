@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/scheduler"
+	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -25,7 +26,7 @@ func TestIntegration_RunsDebounceFireOnTwoNodes(t *testing.T) {
 		q := intTestQueue(t)
 		pool := getTestDB(t).Pool
 
-		job := intCreateJob(t, ctx, st, "proj-runs-049")
+		job := intCreateJob(t, ctx, st, testutil.ID("proj-runs-049"))
 		for i := range 5 {
 			require.NoError(t, st.UpsertDebouncePending(ctx, &domain.DebouncePending{
 				JobID:       job.ID,

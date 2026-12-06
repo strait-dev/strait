@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/testutil"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc"
@@ -201,7 +202,7 @@ func TestQueueNotifyTrigger_SingleEnqueueEmitsOneWake(t *testing.T) {
 	q := mustQueue(t)
 	st := mustStore(t)
 	mustClean(t, ctx)
-	job := mustCreateJob(t, ctx, st, "project-notify-single")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-single"))
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
 
@@ -221,7 +222,7 @@ func TestQueueNotifyTrigger_BatchEnqueueEmitsOneWake(t *testing.T) {
 	q := mustQueue(t)
 	st := mustStore(t)
 	mustClean(t, ctx)
-	job := mustCreateJob(t, ctx, st, "project-notify-batch")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-batch"))
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
 
@@ -247,7 +248,7 @@ func TestQueueNotifyTrigger_StatusUpdateQueuedEmitsOneWakePerStatement(t *testin
 	q := mustQueue(t)
 	st := mustStore(t)
 	mustClean(t, ctx)
-	job := mustCreateJob(t, ctx, st, "project-notify-update-queued")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-update-queued"))
 
 	future := time.Now().Add(time.Hour)
 	ids := make([]string, 3)
@@ -288,7 +289,7 @@ func TestQueueNotifyTrigger_NonQueuedTransitionEmitsNoWake(t *testing.T) {
 	q := mustQueue(t)
 	st := mustStore(t)
 	mustClean(t, ctx)
-	job := mustCreateJob(t, ctx, st, "project-notify-nonqueued")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-nonqueued"))
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx,
 		run))

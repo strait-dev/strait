@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -61,7 +62,7 @@ func TestPgQueBehavior_PriorityAndProjectIsolation(t *testing.T) {
 			defer cancel()
 			mustClean(t, ctx)
 			st := mustStore(t)
-			priorityJob := mustCreateJob(t, ctx, st, "project-behavior-priority-"+tc.name)
+			priorityJob := mustCreateJob(t, ctx, st, testutil.ID("project-behavior-priority-"+tc.name))
 			q := tc.build(t)
 
 			low := &domain.JobRun{ID: newID(), JobID: priorityJob.ID, ProjectID: priorityJob.ProjectID, Priority: 1}
@@ -83,8 +84,8 @@ func TestPgQueBehavior_PriorityAndProjectIsolation(t *testing.T) {
 
 			mustClean(t, ctx)
 			q = tc.build(t)
-			jobA := mustCreateJob(t, ctx, st, "project-behavior-a-"+tc.name)
-			jobB := mustCreateJob(t, ctx, st, "project-behavior-b-"+tc.name)
+			jobA := mustCreateJob(t, ctx, st, testutil.ID("project-behavior-a-"+tc.name))
+			jobB := mustCreateJob(t, ctx, st, testutil.ID("project-behavior-b-"+tc.name))
 			projectRunA := &domain.JobRun{ID: newID(), JobID: jobA.ID, ProjectID: jobA.ProjectID, Priority: 1}
 			projectRunB := &domain.JobRun{ID: newID(), JobID: jobB.ID, ProjectID: jobB.ProjectID, Priority: 10}
 			for _, run := range []*domain.JobRun{projectRunA, projectRunB} {
@@ -120,7 +121,7 @@ func TestPgQueBehavior_ConcurrentClaimsAreUnique(t *testing.T) {
 			defer cancel()
 			mustClean(t, ctx)
 			st := mustStore(t)
-			job := mustCreateJob(t, ctx, st, "project-behavior-concurrent-"+tc.name)
+			job := mustCreateJob(t, ctx, st, testutil.ID("project-behavior-concurrent-"+tc.name))
 			q := tc.build(t)
 
 			for range 50 {

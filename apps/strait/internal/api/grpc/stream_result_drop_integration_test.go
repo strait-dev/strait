@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // TestIntegration_ResultThenDrop covers a worker that sends its result and
@@ -78,7 +79,7 @@ func TestIntegration_DisconnectReleasesWaitingDispatcher(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			require.Fail(t, "the waiting dispatcher was not released")
 		}
-		_, ok := svc.resultChannels.TryRegister(runID, projectID, "worker-next", "assignment-next", 2)
+		_, ok := svc.resultChannels.TryRegister(runID, projectID, "worker-next", testutil.ID("assignment-next"), 2)
 		assert.True(t, ok, "the requeued run was rejected as already registered")
 	})
 }

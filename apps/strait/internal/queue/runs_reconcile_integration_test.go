@@ -7,6 +7,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,7 +15,7 @@ import (
 
 func TestRunsReconcileRestoresALostStartMessage(t *testing.T) {
 	t.Run("RUNS-271 a queued run whose start message was never sent is re-sent by the reconciler and starts once", func(t *testing.T) {
-		set := newLimitedRunSet(t, "project-runs-271")
+		set := newLimitedRunSet(t, testutil.ID("project-runs-271"))
 
 		// The run row is stored but the process stopped before it sent the ready event.
 		run := &domain.JobRun{ID: newID(), JobID: set.job.ID, ProjectID: set.job.ProjectID}

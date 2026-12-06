@@ -11,6 +11,7 @@ import (
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,7 +42,7 @@ func TestIntegration_FinalizeDisconnect_MarksOfflineAndAudits(t *testing.T) {
 	q := store.New(env.DB.Pool)
 
 	const workerID = "disco-worker"
-	const projectID = "proj-disco"
+	var projectID = testutil.ID("proj-disco")
 	require.NoError(t,
 
 		q.RegisterWorker(ctx,
@@ -317,7 +318,7 @@ func TestIntegration_TaskResultHandoffRejectsStaleAssignmentIdentity(t *testing.
 
 	staleResults := []*workerv1.TaskResult{
 		{RunId: runID, Status: "success", Attempt: 1},
-		{RunId: runID, Status: "success", AssignmentId: "old-task", Attempt: 1},
+		{RunId: runID, Status: "success", AssignmentId: testutil.ID("old-task"), Attempt: 1},
 		{RunId: runID, Status: "success", AssignmentId: taskID, Attempt: 2},
 	}
 	for _, tr := range staleResults {

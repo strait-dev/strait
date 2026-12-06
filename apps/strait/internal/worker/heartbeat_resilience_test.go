@@ -11,6 +11,8 @@ import (
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // failableHeartbeatStore implements HeartbeatStore with a configurable batch function.
@@ -41,9 +43,9 @@ func TestHeartbeat_FlushTimeout_DoesNotBlockTicker(t *testing.T) {
 	}
 
 	hm := NewHeartbeatManager(store, 30*time.Second)
-	hm.Register("run-1")
-	hm.Register("run-2")
-	hm.Register("run-3")
+	hm.Register(testutil.ID("run-1"))
+	hm.Register(testutil.ID("run-2"))
+	hm.Register(testutil.ID("run-3"))
 
 	// Parent context with 100ms timeout — shorter than the 5s internal flush timeout.
 	parentCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -90,7 +92,7 @@ func TestHeartbeat_ConsecutiveFailures_ResetsOnSuccess(t *testing.T) {
 	}
 
 	hm := NewHeartbeatManager(store, 30*time.Second)
-	hm.Register("run-1")
+	hm.Register(testutil.ID("run-1"))
 
 	ctx := context.Background()
 
@@ -148,7 +150,7 @@ func TestHeartbeat_CollectActiveIDs_ConcurrentSafety(t *testing.T) {
 			concWG.Go(func() {
 				defer wg.Done()
 				for i := range ops {
-					runID := fmt.Sprintf("run-%d-%d", id, i)
+					runID := testutil.ID(fmt.Sprintf("run-%d-%d", id, i))
 					hm.Register(runID)
 					hm.Deregister(runID)
 				}

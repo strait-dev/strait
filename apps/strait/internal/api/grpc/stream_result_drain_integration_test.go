@@ -93,11 +93,11 @@ func TestIntegration_StreamTasks_ResultReadAfterStreamEnd(t *testing.T) {
 	q := store.New(env.DB.Pool)
 
 	const rawKey = "strait_resultDrainTestKey"
-	projectID := "proj-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("proj-" + uuid.Must(uuid.NewV7()).String())
 	workerID := "worker-" + uuid.Must(uuid.NewV7()).String()
 	runID := uuid.Must(uuid.NewV7()).String()
 	taskID := uuid.Must(uuid.NewV7()).String()
-	seedGRPCAPIKey(t, ctx, q, projectID, "key-"+projectID, rawKey)
+	seedGRPCAPIKey(t, ctx, q, projectID, testutil.ID("key-"+projectID), rawKey)
 
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
 	executing := domain.StatusExecuting
