@@ -1,9 +1,9 @@
 # crash
 
-The crash harness. It runs the real `strait` binary (API, worker, or `all` mode) against
-Postgres and Redis from testcontainers, kills its processes with SIGKILL at named kill points
-and at random times, restarts them, and checks from the database that no run is lost, stuck,
-or repeated beyond its idempotency key. Only crash tests call it; no product code imports it.
+The crash harness. It runs the real `strait` binary (`api`, `worker`, or `all` mode) against
+Postgres and Redis from testcontainers, kills its processes with SIGKILL at kill points and at
+random times, restarts them, and checks from the database that no run is lost, stuck, or
+repeated beyond its idempotency key. Only crash tests call it; no product code imports it.
 
 ## Interface
 
@@ -11,248 +11,192 @@ Everything except `doc.go` builds only with `-tags crash`.
 
 **Stack** (`stack.go`)
 
-- `Start(tb, Config) *Stack` brings up Postgres and Redis (the shared `testutil`
-  containers), an empty database for this stack, a fake Sequin, a fake customer endpoint,
-  and the processes in `Config.Processes` (default `DefaultProcesses()`: `api`,
-  `worker-1`, `worker-2`). The first process migrates the database alone, then the rest
-  start together. `Stop` runs on `tb.Cleanup` and logs each process's last 200 lines when
-  the test failed.
-- `Config.Env` adds environment to every process; `ProcessSpec.Env` to one.
-- `Stack.Process(name)`, `Stack.Processes()`, `Stack.ProjectID()`, `Stack.DB` (a pool on the
-  stack database), `Stack.Endpoint`.
+- `Start(tb, Config) *Stack` brings up Postgres and Redis (shared `testutil` containers), an
+  empty database, a fake Sequin, a fake customer endpoint, and `Config.Processes` (default
+  `DefaultProcesses()`: `api`, `worker-1`, `worker-2`). The first process migrates alone, then
+  the rest start together. `Config.Env` adds environment to every process,
+  `ProcessSpec.Env` to one; `Config.ReadyTimeout` bounds each start (60 s).
+- `Stop` runs on `tb.Cleanup`: it kills every process, runs the closers of the helpers below
+  (gates, taps, loads, approvers, proxies, extra endpoints), then logs the last 200 lines of each
+  process when the test failed. Helpers register with the stack, not with the test.
+- `Process(name)`, `Processes()`, `ProjectID()`, `DB` (a pool for checks), `Endpoint`.
 - `Binary(tb)` builds `strait/cmd/strait` with `-tags crash` once per test binary, or uses
-  `STRAIT_CRASH_BINARY` when set.
+  `STRAIT_CRASH_BINARY`. `STRAIT_CRASH_LEASE=production` starts every process with the shipped
+  stale threshold and reaper interval; unset or `short` keeps 4 s and 1 s.
 
 **Process** (`process.go`): one strait process; its HTTP port survives restarts.
 
-- `Start(ctx)` waits until ready: an API process answers `/health`, a worker logged
-  `executor started`, an `all` process needs both.
-- `Kill()` (SIGKILL, waits for exit), `Terminate(ctx)` (SIGTERM, SIGKILL when ctx ends),
-  `Pause()` and `Resume()` (SIGSTOP and SIGCONT), `Restart(ctx)`.
-- `Running()`, `Exited()`, `SelfKilled()` (the last exit was a kill point),
-  `CrashpointHits()`, `Starts()`, `LogTail()`, `SetEnv(key, value)` (from the next start).
+- `Name()`, `BaseURL()`, `ServesAPI()`, `Start(ctx)` (waits until ready), `Restart(ctx)`.
+- `Kill()` (SIGKILL, bounded wait), `TryKill()` (also says whether it sent a signal; false
+  when the process had already exited), `Terminate(ctx)` (SIGTERM, then SIGKILL),
+  `Pause()` and `Resume()` (SIGSTOP and SIGCONT).
+- `Running()`, `Exited()`, `SelfKilled()` (the last exit was a kill point), `CrashpointHits()`,
+  `Starts()`, `LogTail()`, `SetEnv(key, value)` and `UnsetEnv(key)` (from the next start).
 
-**Runs and load** (`client.go`, `load.go`)
+**Runs and load** (`client.go`, `jobs.go`, `load.go`)
 
-- `Stack.CreateJob(ctx, JobSpec)` creates an HTTP job on the fake endpoint, 10 attempts and
-  a fixed 1 s retry delay by default.
-- `Stack.TriggerRun(ctx, jobID, key)` sends `Idempotency-Key: key` and the key in the
-  payload, and retries with the same key across API restarts until ctx ends.
-- `Stack.StartLoad(ctx, LoadConfig)` triggers runs at a steady rate (20 per second by
-  default); `Load.Stop()` returns accepted keys with run IDs and keys that never got one.
+- `CreateJob(ctx, JobSpec)` and `CreateJobWith(ctx, JobSpec, JobOptions{EndpointURL, Fields})`
+  create an HTTP job (10 attempts, 30 s timeout); every job the harness makes goes through the
+  second. The engine ignores a job's `retry_strategy`, so none is sent.
+- `TriggerRun(ctx, jobID, key)` sends `Idempotency-Key: key` and retries with it until ctx
+  ends: it gives up on 400, 422, and other client errors and retries 409, 429, 5xx, and
+  transport errors. `TriggerOnce` sends one request and returns its status.
+- `StartLoad(ctx, LoadConfig)` (20 runs a second) and `StartPipelineLoad(ctx,
+  PipelineLoadConfig)` (2 a second) trigger at a steady rate. `Load.Stop()` returns copies of
+  the accepted and failed keys and may be called again; the stack ends a load left running.
+- `JobRuns`, `WaitRunStatus` (a timeout wraps `ErrRunNotFinished`), `ScheduleRuns`.
 
-**Fake endpoint** (`endpoint.go`): `EndpointConfig{Dedupe, FailRate, MaxLatency}`.
-`Endpoint.Calls()` is the ledger of every call with its key and attempt;
-`Endpoint.Effects()` counts effects per key. With `Dedupe` the first successful call per key
-is the effect and repeats replay it.
+**Recorders** (`recorder.go`, `endpoint.go`, `gate.go`, `calltap.go`): all four log the same
+`Call` (key, attempt, arrival and answer times, status, effect, signed, and the gate's
+`Forwarded`, `Abandoned`, `Failed`) and share `Calls()`, `CallsFor(key)`, `WaitFor(ctx, what,
+pred)`, `WaitCalls(ctx, n)`, and `ByKey(calls)`; the endpoint and gate also share `Hold()`,
+`HoldFrom(attempt)`, and `Release()`. Each has `URL()`.
 
-**Pipelines** (`pipeline.go`): today's workflows, named pipelines here as in the glossary.
-
-- `Stack.CreatePipeline(ctx, PipelineSpec)` creates one job per job step and a pipeline of
-  fixed shape: `prepare`, then `branch-taken` (runs when `prepare` completed) and
-  `branch-skipped` (runs only when it failed), then the approval step `approve` when
-  `PipelineSpec.Approval` is set, then `finish`. `PipelineSpec.EndpointURL` points the job
-  steps at a `CallTap`.
-- `Stack.TriggerPipeline(ctx, pipelineID, key)` retries with one idempotency key across API
-  restarts, like `TriggerRun`. The key travels in the payload field `pipeline_key`, not
-  `key`, because step job runs inherit the payload.
-- `Stack.ApproveStep(ctx, runID, ref)` approves as `PipelineApprover` through
-  `X-Actor-Id`. `Stack.StartApprover(ctx, interval)` approves every open approval step in
-  the background until `Approver.Stop()`. An approval step is open when its approval row is
-  `pending`: a step run that has not started also shows `waiting`.
-- `Stack.StartPipelineLoad(ctx, PipelineLoadConfig)` triggers pipeline runs at a steady rate
-  (2 per second by default); `PipelineLoad.Stop()` returns accepted and failed keys.
-- `Stack.PipelineRuns(ctx)`, `Stack.PipelineRun(ctx, id)`, `Stack.WaitStep`, and
-  `Stack.WaitPipeline` read pipeline runs with their step runs, each step's job run and its
-  count of job runs, and the approval row.
-- `Stack.WaitPipelinesFinished(ctx, accepted, timeout) (PipelineReport, error)` waits until
-  every pipeline run and every job run is terminal. `PipelineReport.Problems()` is empty
-  when no accepted pipeline run is missing, every one completed with `branch-skipped`
-  skipped and the approval approved, no trigger key made two pipeline runs, no step run
-  started two job runs, no step run disagrees with its job run, no unfinished run waits on an
-  approval step that has no approval row, and the job run `Report` of the project has no
-  problem.
-
-**Call tap** (`calltap.go`): `Stack.NewCallTap()` puts a reverse proxy in front of the fake
-endpoint and records when each call starts and ends, per key. `InFlight(key)`,
-`WaitInFlight(ctx, key)`, `InFlightCount()`, `Calls(key)`, and `FirstStartAfter(key, at)`
-let a test kill or pause a process while its call is in flight and time the next owner's
-call. The ledger stays in `Endpoint`.
-
-**Postgres failover** (`postgres_failover.go`): `Stack.ProxyPostgres(ctx)` starts a TCP proxy
-in front of the stack database and restarts every process with `DATABASE_URL` through it.
-`PostgresProxy.Failover(outage)` drops every open connection and refuses new ones for the
-outage, then the same database answers again: a failover to a synchronous replica, which
-keeps every committed transaction. `Stack.DB` does not go through the proxy.
-
-**Kills** (`kills.go`)
-
-- `RunKills(ctx, KillPlan) (KillStats, error)` SIGKILLs a random target every 100 ms to
-  1.5 s, restarts any target that exits (killed by the loop or at a kill point), and returns
-  when `KillPlan.Kills` kills happened and every target runs again. `KillStats` splits
-  harness kills, kill point kills (per point), and unexpected exits.
-- `KillAll(ctx, procs)` SIGKILLs every process before it waits for any, then restarts all.
-- `KillsFromEnv(tb, def)` reads `STRAIT_CRASH_KILLS`.
+- `EndpointConfig{Dedupe, FailRate, FailAttempts, MaxLatency}`: `Effects()` counts effects per
+  key. `Stack.NewEndpoint(cfg)` makes another endpoint whose calls and effects the invariant
+  check counts with `Stack.Endpoint`'s.
+- `NewGate()` sits in front of the endpoint: it records a call on arrival, holds it, fails it
+  with `Fail(on)`, and forwards it on release; `WaitAbandoned(ctx, i)`.
+- `NewCallTap()` proxies to the endpoint and records start and end: `InFlight(key)`,
+  `InFlightCount()`, `WaitInFlight(ctx, key)`, `FirstStartAfter(key, at)`.
 
 **Invariants** (`invariants.go`)
 
-- `Stack.WaitFinished(ctx, accepted, timeout) (Report, error)` polls until every run of the
-  project is terminal, then checks. `Report.Problems()` is empty when no accepted run is
-  missing, every run row is terminal, no trigger key made two runs, every completed run has
-  an effect at the endpoint, no key has two effects, and no effect matches an unknown run.
-- `Stack.Runs(ctx)` reads every run row with its state, attempt, and trigger key.
+- `WaitFinished(ctx, accepted, timeout, ...CheckOption) (Report, error)` polls until every run
+  is terminal, then checks. `Report.Problems()` is empty when no accepted run is missing,
+  every run completed, no key made two runs, every completed run has an effect, no key has two
+  effects, and no effect matches an unknown run.
+- `AllowStatuses(...)` and `AllowAnyTerminal()` opt out of "every run completed", for scenarios
+  that expect failures. `Report.RepeatedCallKeys` counts calls after an answered 2xx call
+  for the same key, so a deduping endpoint still shows a run dispatched twice.
+- `Runs(ctx)` reads every run row. `Percentile(ds, p)` is the nearest-rank percentile.
 
-**Job kill matrix additions** (`gate.go`, `jobs.go`, `outage.go`, `grpcworker.go`)
+**Pipelines** (`pipeline.go`): `CreatePipeline(ctx, PipelineSpec)` builds `prepare`, then
+`branch-taken` (runs when `prepare` completed) and `branch-skipped` (only when it failed), the
+approval step `approve` when `Approval` is set, then `finish`. `TriggerPipeline` keys the run in
+the payload field `pipeline_key`. `ApproveStep`, `StartApprover(ctx, interval)`,
+`PipelineRuns`, `PipelineRun`, `WaitStep`, `WaitPipeline`, and `WaitPipelinesFinished` (a
+`PipelineReport` with the step shape, repeated step starts, step and run disagreement, and
+the `Report` of the project's runs) read and drive pipeline runs.
 
-- `Stack.NewGate()` puts a `Gate` between a job and the fake endpoint: `Hold`, `Release`,
-  `Fail(on)`, `Arrivals()` (each call when it arrives, with `Forwarded`, `Abandoned`,
-  `Failed`), `WaitArrivals(ctx, n)`, `WaitAbandoned(ctx, i)`. Released calls go on to the
-  endpoint, so the ledger still decides effects.
-- `Stack.CreateJobWith(ctx, JobSpec, JobOptions{EndpointURL, Fields})` creates a job with an
-  endpoint (such as a gate) or extra create fields (`cron`, `max_concurrency`,
-  `execution_mode`).
-- `Stack.TriggerOnce(ctx, jobID, key)` sends one trigger and returns its status, with no
-  retry. `Stack.ReplayDeadLetter`, `Stack.JobRuns`, and `Stack.WaitRunStatus` read and move
-  single runs.
-- `Stack.DatabaseOutage(ctx, down)` refuses new connections to the stack database, closes
-  every open one, and reopens it after `down`, as a primary failover does.
-- `GatewayProcesses(n)` returns `all` processes with the gRPC worker plane on and their
-  addresses; `Stack.CreateAPIKey` makes a key with `WorkerScope`. `StartWorkerClient` runs a
-  fake worker in the test process: `Hold`, `Release`, `DropAfterNextResult`,
-  `DropConnection`, `Kill`, `Tasks()` (each assignment, `Answered` when a success result was
-  sent, `Abandoned` when a later registration reported it lost), `WaitTasks`, `WaitStreams`.
-  On every reconnect the fake worker reports each task it dropped without a result as an
-  `abandoned` in-flight task, as the SDK protocol expects; without that report the gateway
-  keeps such a run `executing` while the same worker ID stays connected.
+**Kills** (`kills.go`)
 
-**Timers, stalls, and clocks** (`timers.go`, `clock.go`)
+- `RunKills(ctx, KillPlan) (KillStats, error)` SIGKILLs a random target every `MinGap` to
+  `MaxGap` (100 ms to 1.5 s), restarts any target that exits within `RestartTimeout` (60 s), and
+  returns after `Kills` kills with every target running. `KillStats` splits harness kills,
+  kill point kills (`ByPoint`), and unexpected exits.
+- `KillAll(ctx, procs)` and `KillsFromEnv(tb, def)` (`STRAIT_CRASH_KILLS`).
 
-- `Stack.CreateTimerJob(ctx, TimerJobSpec)` creates an HTTP job on any endpoint URL. Job runs
-  retry on the engine's default policy (1 s doubling with 20 % jitter): today's worker ignores
-  a job's `retry_strategy` and `retry_delays_secs`.
-- `Stack.ScheduleRuns(ctx, jobID, due)` triggers one delayed run per key at its due time, 400
-  per second with 8 in flight, each with its key as the idempotency key. It uses the single
-  trigger route: the bulk route answered 500 for delayed items on a fresh stack. More in flight
-  turns into 429 "trigger admission busy" (each trigger locks its project row), and a faster
-  rate drains the project enqueue token bucket (1,000 burst, 500 per second): a throttled
-  trigger answers 429 and leaves its idempotency key locked for over a minute.
-- `Stack.TimerWakes(ctx)` reads every delayed run with its due time, its first promotion to
-  `queued` (the wake), the count of promotions and `delayed_due` ready events, and its claim
-  time, all on the database clock. `TimerWake.Late()` is wake minus due.
-- `Percentile(ds, p)` is the nearest-rank percentile the timing tests report.
-- `NewTimerEndpoint(tb, TimerEndpointConfig{FailAttempts})` is a second fake endpoint that
-  records when each call arrives (`Arrivals`, `WaitArrivals`), holds calls in flight
-  (`Hold`, `HoldFrom(attempt)`, `Release`), and answers 500 to attempts up to `FailAttempts`.
-  A held call of a killed process ends with `Status` 0. Holding is how the failover and stall
-  tests make one process own a known set of runs.
-- `ClockBinary(tb)` builds the strait binary with `time.Now` patched through
-  `go build -overlay` to add the offset in the file named by `STRAIT_CRASH_CLOCK_FILE`. Only the
-  wall clock moves; monotonic time stays real, as when an operating system steps its clock. Go
-  reads the clock through the vDSO, so libfaketime cannot do this. The build runs once per test
-  binary and takes about a minute on 4 vCPU.
-- `NewClock(tb)`, `Clock.Set(offset)`, `Clock.Offset()`: one process's offset file. A running
-  process picks a new offset up within 50 ms, so `Set` both skews and steps a clock.
-- `Process.UseClock(binary, clock)` starts the process from the clock binary with that clock,
-  from its next start.
+**Timers and clocks** (`timers.go`, `clock.go`): `TimerWakes(ctx)` reads every delayed run with
+its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, `Clock.Set`,
+`Clock.WaitApplied(ctx)`, and `Process.UseClock(binary, clock)` skew one process's wall clock.
 
-Gotchas: the first enqueue of a new project can lose a race to create its PgQue queue
-(`queue_name_uq`); `TriggerRun` and `ScheduleRuns` retry with the same key, so they absorb it.
-A held call of a paused process is answered into its socket, so the process acts on the answer
-late, after SIGCONT.
+**Outages and the fake worker** (`outage.go`, `postgres_failover.go`, `grpcworker.go`)
+
+- `DatabaseOutage(ctx, down) (OutageStats, error)` and `ProxyPostgres(ctx)` with
+  `PostgresProxy.Failover(outage)`, `Stats()`, and `Close()`: see the gotchas for when to use which.
+- `GatewayProcesses(n)`, `CreateAPIKey`, and `StartWorkerClient(ctx, WorkerClientConfig)`: a
+  fake worker over gRPC with `Hold`, `Release`, `DropAfterNextResult`, `DropConnection`, `Kill`,
+  `Stop`, `Tasks()`, `WaitTasks`, `WaitStreams`, `Streams()`, and `Gateway()`.
 
 ## Hides
 
-How the binary is built and configured: the environment (short heartbeat and stale
-timings, private endpoints allowed, gRPC off, rate limits off), free port choice, the fake
-Sequin, process groups, and log scanning for readiness and kill point hits.
+How the binary is built and configured: the environment (short lease timings, private endpoints
+allowed, gRPC off, rate limits off), free port choice, the fake Sequin, process groups, and log
+scanning for readiness and kill point hits.
 
 ## Seams
 
-- Kill points: `internal/crashpoint`. Real seam with two adapters chosen at build time: a
-  no-op in normal builds and a self-SIGKILL with `-tags crash`.
-- Customer endpoint: the fake `Endpoint` is the only adapter (hypothetical seam; a worker
-  over gRPC is the second target, off by default with `GRPC_ENABLED=false`).
+- Kill points: `internal/crashpoint`. Real seam, two adapters chosen at build time (no-op, and
+  self-SIGKILL with `-tags crash`).
+- Customer side: `Endpoint`, `Gate`, `CallTap`, and the fake worker are adapters at the
+  customer seam: the first three stand in for an HTTP endpoint and the fake worker for a worker
+  on the gRPC plane.
+- The clock: `ClockBinary` is a second adapter of `time.Now` for one process.
 
 ## Edges
 
-Calls `internal/testutil` (shared Postgres and Redis containers), `internal/crashpoint`
-(point names and the hit marker), and `internal/domain` (run states). Talks to the binary
-only through its HTTP API, its environment, signals, and its logs. Nothing imports it.
+Calls `internal/testutil` (shared containers), `internal/crashpoint` (point names and the hit
+marker), `internal/domain` (run states), and `internal/api/grpc/proto/workerv1` (the gRPC worker
+plane, for the fake worker). It talks to the binary through its HTTP API, its gRPC worker plane,
+its environment, signals, and its logs. Nothing imports it.
 
 ## Data
 
-Owns no table. Each stack creates and drops its own database and reads `job_runs` joined
-with the `job_run_read_state` view for the project it created.
+Owns no table. Each stack creates and drops its own database and reads `job_runs`, the
+`job_run_read_state` view, and the workflow tables for the project it created.
 
 ## How it works
 
 1. `Start` creates the database and starts the processes with the harness environment.
-2. A test creates a job and starts a load, or triggers runs itself.
-3. `RunKills` or `KillAll` kills processes; workers armed with `STRAIT_CRASHPOINTS` also die
-   at kill points on the run path. Every dead process restarts.
+2. A test creates a job or pipeline and starts a load, or triggers runs itself.
+3. `RunKills` or `KillAll` kills processes; processes armed with `STRAIT_CRASHPOINTS` also die at
+   kill points on the run path. Every dead process restarts.
 4. The load stops; `WaitFinished` waits up to the recovery bound and returns the `Report`.
 
 ## Invariants and gotchas
 
-- The database is the source of truth. A run counts as created when its row exists, even
-  when the trigger response was lost to a kill.
-- Today's engine sends no separate key header to the endpoint: the run ID (`X-Run-ID`) is
-  the key every attempt of a run carries, so the ledger keys on it.
-- Stale timings: `HEARTBEAT_INTERVAL=1s`, `STALE_THRESHOLD=4s`, `REAPER_INTERVAL=1s`. The
-  config validator requires `STALE_THRESHOLD >= 3 x HEARTBEAT_INTERVAL`.
-- A run killed many times retries with the reaper's stale backoff (1 s doubling), so
-  recovery after a long kill loop can take minutes; the tests allow 3 minutes.
-- `RunKills` polls in the caller's goroutine; the only goroutines the harness starts are the
-  log readers and exit waiter per process and the load's bounded trigger pool.
-- Signals go to the process group, so SIGSTOP and SIGKILL reach the whole process.
-- Unix only: the harness and crash builds use `syscall.Kill`.
-- The pipeline engine refuses runs in a project with no active row, so `CreatePipeline`
-  creates the stack's project first; jobs alone never needed it.
-- The pipeline helpers add their own goroutines, each ended by its owner: the approver's
-  ticker (`Approver.Stop`), the pipeline load's ticker and bounded trigger pool
-  (`PipelineLoad.Stop`), the call tap's server (test cleanup), and the Postgres proxy's accept
-  loop and two copies per connection (`PostgresProxy.Close`, also on test cleanup).
-- Back-to-back crash test binaries share the Postgres container by name; the previous
-  binary's reaper can remove it while the next one migrates. Run crash tests in one `go test`
-  call, or wait for the old containers to go.
-- The gate reads a call's body before it holds the call: Go's HTTP server only sees a
-  caller's connection close after the body is read, so a held call from a killed process is
-  marked abandoned only then.
-- A fake worker runs in the test process, so its `Kill` closes the connection rather than
-  sending SIGKILL to a process; the gateway sees the same stream loss.
-- Worker-mode runs make no call to the fake endpoint, so `Report.Problems()` counts them as
-  completed without an effect; worker tests check the fake worker's ledger instead.
-- `DatabaseOutage` uses `ALTER DATABASE ... ALLOW_CONNECTIONS`, which blocks the harness's
-  own checker pool too until the database reopens.
+- The database is the source of truth: a run is created when its row exists, even when the
+  trigger response was lost to a kill. The engine sends no separate key header, so the run ID
+  (`X-Run-ID`) is the key every attempt carries and the ledgers key on it.
+- Calls and effects differ. A deduping endpoint applies one effect per key by design, so a test
+  that claims a run is dispatched once asserts on calls (`RepeatedCallKeys`) and one that claims
+  an idempotent outcome asserts on effects (`RepeatedEffects`).
+- A known miss never skips a test: `knownMiss(t, bug)` reports strict mode and the caller asserts
+  only then, so the assertions after it still run. `knownFailure` skips a whole test.
+- Lease timings: `HEARTBEAT_INTERVAL=1s`, `STALE_THRESHOLD=4s`, `REAPER_INTERVAL=1s` (the config
+  validator needs `STALE_THRESHOLD >= 3 x HEARTBEAT_INTERVAL`). A run killed many times retries
+  with the reaper's stale backoff, so recovery after a long loop takes minutes.
+- `ScheduleRuns` uses the single trigger route (the bulk route answered 500 for delayed items on
+  a fresh stack) at 400 a second with 8 in flight. More in flight turns into 429 "trigger
+  admission busy"; a faster rate drains the project enqueue token bucket (1,000 burst, 500 a
+  second), and a throttled trigger leaves its idempotency key locked for over a minute.
+- The first enqueue of a new project can lose a race to create its PgQue queue
+  (`queue_name_uq`); the trigger helpers retry with the same key and absorb it. A held call of a
+  paused process is answered into its socket, so the process acts on it after SIGCONT.
+- The gate reads a call's body before it holds the call: Go's server only sees the caller's
+  connection close after the body is read, so a held call of a killed process is marked abandoned
+  only then.
+- `DatabaseOutage` is a server-side refusal (`ALTER DATABASE ... ALLOW_CONNECTIONS` plus
+  `pg_terminate_backend`): the processes stay as they are, and the harness's own pool is cut too
+  until the database reopens. `PostgresProxy.Failover` cuts the TCP path between the processes
+  and Postgres, needs the processes restarted through the proxy, and keeps `Stack.DB` alive, so a
+  test can read the database during the outage. Use the first for a primary failing over, the
+  second when the check must run while the processes cannot reach Postgres.
+- `ClockBinary` builds the binary with `time.Now` patched through `go build -overlay`, once per
+  test binary, in about a minute on 4 vCPU. Only the wall clock moves; monotonic time stays real,
+  as when an operating system steps its clock. Go reads the clock through the vDSO, so libfaketime
+  cannot do this. A process applies a new offset within 50 ms and acknowledges it in a file, and
+  `Clock.WaitApplied` waits for that.
+- The fake worker reports each task it dropped without a result as an `abandoned` in-flight task
+  on reconnect, as the SDK does; without it the gateway keeps the run `executing`. Its `Kill`
+  closes the connection instead of signalling a process. Worker-mode runs make no endpoint call,
+  so `Report.Problems()` counts them as completed without an effect; check the fake worker's
+  ledger instead.
+- Goroutines: every helper's goroutines end through its owner, which is `Stop` of the helper or
+  the stack's closers, and a process's log readers end when the process exits. `RunKills` polls in
+  the caller's goroutine.
+- Signals go to the process group. The harness is Unix only (`syscall.Kill`). Run crash tests in
+  one `go test` call: the shared Postgres container is removed by the previous binary's reaper.
+- `TestMain` removes the built binaries and clock build directories after the run.
 
 ## Testing
 
-- `TestHarness` proves the harness: runs finish without kills, one effect per key, and each
-  signal does what it says.
-- `TestP0BarJobKills` is the P0 bar for job runs (DUR-001, DUR-004);
-  `TestAllEngineProcessesKilled` covers DUR-052. Scenario prefix: `DUR`.
-- `TestP0BarPipelineKills` puts pipeline runs in the kill mix (DUR-005). The pipeline kill
-  matrix (DUR-029, DUR-031 to DUR-034) is in `kill_matrix_pipelines_test.go`: it pauses
-  `worker-2` so `worker-1` alone claims a step, kills, stops, or drains `worker-1`, and
-  resumes `worker-2` as the surviving engine process.
-- `kill_matrix_jobs_test.go` is the job kill matrix: kills mid-call and of the claim holder,
-  a stalled worker, SIGTERM drains, database outages, cron overlap under kills, a run with no
-  ready event, counters after kills, trigger kills (DUR-013, DUR-079), and the gateway and
-  fake worker rows. `TestJobRunWithoutReadyEvent` waits for the ready-run reconciler's fixed
-  5 minute interval.
-- `p0_timers_test.go` holds the timer, failover, 3-day wait, and stall bars (DUR-006, DUR-007,
-  DUR-009, DUR-010, DUR-011); `waits_test.go` the timer fire-once and failover rows (DUR-088,
-  DUR-089); `clock_test.go` the clock rows (DUR-092 to DUR-095). Bars today's engine misses are
-  listed in `knownMisses` with their bug and measured number: they log the finding, then go
-  through `knownFailure`.
-- Run: `go test -tags crash ./internal/crash/...`. `STRAIT_CRASH_KILLS` sets the kill count:
-  100 when unset (pull requests), 1,000 nightly.
-- A test that fails against today's engine because of a filed bug starts with `knownFailure(t,
-  "<issue>")`: it skips unless `STRAIT_CRASH_STRICT=1`. CI sets it on pushes to `v2` and
-  nightly, not on pull requests. The pull request that fixes the bug removes the call.
+How to run, kill counts, strict mode, and `knownFailure` are in
+[testing.md](../../docs/testing.md#crash-tests). Default runs use the short lease; the nightly
+shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefix: `DUR`.
+
+- `harness_test.go`, `kills_test.go`, `clock_overlay_test.go`: the harness itself and its unit tests.
+- `p0_bar_test.go`, `p0_bar_pipeline_test.go`: job and pipeline kill mixes (DUR-001, DUR-004,
+  DUR-005).
+- `kill_matrix_jobs_test.go`, `runners_test.go`, `signing_test.go`: the job kill matrix, the
+  all-process kill (DUR-052), and the dispatch signature through the job cache.
+- `kill_matrix_pipelines_test.go`: the pipeline kill matrix (DUR-029, DUR-031 to DUR-034).
+- `p0_timers_test.go`, `waits_test.go`, `clock_test.go`: timers, failover, stalls, and clocks
+  (DUR-006 to DUR-011, DUR-088, DUR-089, DUR-092 to DUR-095).
 
 ## Changing it
 
-A new kill point goes in `internal/crashpoint` (`Names()` and its README) and at its call
-site. A change to the harness API updates this README and every crash test that uses it.
-New environment the binary requires goes in `Stack.baseEnv`.
+A new kill point goes in `internal/crashpoint` (`Names()` and its README) and at its call site.
+A change to the harness API updates this README and every crash test that uses it. New
+environment the binary requires goes in `Stack.baseEnv`.
