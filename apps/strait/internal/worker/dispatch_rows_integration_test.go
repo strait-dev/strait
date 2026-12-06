@@ -188,7 +188,7 @@ func TestClaimEndpointHealthProbe_OnePerCooldown(t *testing.T) {
 	st := store.New(env.DB.Pool)
 
 	const key = "project:p:endpoint:abc"
-	_, err := st.AtomicRecordHealthResult(ctx, key, 0, 1, 0, 0.1, 0.5, 0.3, 0.2, 0)
+	_, err := st.AtomicRecordHealthResult(ctx, key, 0, 1, 0, 0, 0.1, 0.5, 0.3, 0.2, 0)
 	require.NoError(t, err)
 
 	t.Run("a fresh row admits no probe", func(t *testing.T) {
