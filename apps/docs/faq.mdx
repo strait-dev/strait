@@ -29,7 +29,7 @@ This page covers running and operating Strait.
     Yes. The binary runs in `api`, `worker`, or `all` mode. Start with `all` for small deployments, then split into separate `api` and `worker` processes as traffic grows. See [Deployment](/guides/deployment).
   </Accordion>
   <Accordion title="What versions of PostgreSQL, Redis, and Sequin are supported?">
-    PostgreSQL 18, Redis 8, and Sequin v0.14.6 are the tested versions and what the self-host stack ships. PostgreSQL must have logical replication enabled for Sequin. See [Self-Hosting](/guides/self-hosting).
+    PostgreSQL 19, Redis 8, and Sequin v0.14.6 are what the self-host stack ships. PostgreSQL 18 is the oldest supported version. PostgreSQL must have logical replication enabled for Sequin. See [Self-Hosting](/guides/self-hosting).
   </Accordion>
   <Accordion title="How are secrets stored?">
     Secrets are encrypted at rest using the keys you configure (`ENCRYPTION_KEY`, `SECRET_ENCRYPTION_KEY`). Use unique values per environment and store them in a secret manager. See [Environment Variables](/configuration/environment-variables).

@@ -13,7 +13,7 @@ moving parts, and the higher layers run less often in CI.
 |---|---|---|---|
 | unit | logic with no Postgres or Redis | none: `go test ./...` | Test, every push |
 | fuzz | parsers and validators under hostile input | none: `Fuzz*` targets | seeds only, with unit |
-| integration | SQL, locks, the queue, pub/sub on real Postgres 18 and Redis 8 | `integration`: `go test -tags integration ./...` | Test, every push; race nightly |
+| integration | SQL, locks, the queue, pub/sub on real Postgres 19 and Redis 8 | `integration`: `go test -tags integration ./...` | Test, every push; race and Postgres 18 nightly |
 | crash | no run lost, stuck, or repeated when a process dies | `crash`: `go test -tags crash ./internal/crash/...` | Crash, see below |
 | e2e | a flow across the API server, queue, and worker in one process | `integration`: `./internal/e2e/...` | Test, `e2e` shard |
 | load | throughput, latency, timer wake, and soak limits | `loadtest`, see [Load tests](#load-tests) | P0 Baseline (engine paths, nightly); Load Tests and Chaos (manual, chaos weekly) |
@@ -51,12 +51,15 @@ Environment the helpers read:
 | `STRAIT_TEST_FRESH_CONTAINER=1` | one container per setup call, the slow path |
 | `STRAIT_TEST_DB_MAX_CONNS` | pool size per test database; CI uses 4 |
 | `STRAIT_TEST_TIMING=1` | log how long each setup step took |
+| `STRAIT_TEST_POSTGRES_IMAGE` | Postgres image for the containers; default `postgres:19-alpine` |
 
 Gotchas:
 
 - CI runs integration in shards (`.github/workflows/test.yml`) with `-p 2` and
   `GOMAXPROCS=2`. A test that passes alone and fails there usually shares a project,
   job slug, or Redis key with another test: give each test its own names.
+- PostgreSQL 18 is the oldest supported server. `.github/workflows/test-postgres18.yml` runs
+  the whole integration suite against it nightly and on manual dispatch.
 - Persisted containers are named `strait-test-*`. After a crashed run,
   `docker ps -aq --filter 'name=strait-test-' | xargs -r docker rm -f` clears them.
 

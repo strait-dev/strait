@@ -154,13 +154,13 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.cache/docker-images
-          key: docker-test-images-postgres-18-redis-8-v1
+          key: docker-test-images-postgres-19-redis-8-v1
 
       - name: Load or pull Docker images
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.cache/docker-images"
-          for image in postgres:18-alpine redis:8-alpine; do
+          for image in postgres:19-alpine redis:8-alpine; do
             tarball="$HOME/.cache/docker-images/${image//[:\/]/-}.tar"
             if [ -f "$tarball" ]; then
               docker load -i "$tarball"

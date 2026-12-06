@@ -185,7 +185,7 @@ loadtest-chaos-stack-up:
 	docker run -d --name strait-postgres --network $(CHAOS_NETWORK) --network-alias postgres -p 15432:5432 \
 		-e POSTGRES_USER=strait -e POSTGRES_PASSWORD=strait -e POSTGRES_DB=strait \
 		-v $(CURDIR)/../../packages/configs/postgres-init.sql:/docker-entrypoint-initdb.d/01-sequin.sql:ro \
-		postgres:18-alpine -c wal_level=logical -c max_replication_slots=10 -c max_wal_senders=10 \
+		postgres:19-alpine -c wal_level=logical -c max_replication_slots=10 -c max_wal_senders=10 \
 		-c max_connections=100 -c shared_buffers=256MB
 	docker run -d --name strait-redis --network $(CHAOS_NETWORK) --network-alias redis -p 16379:6379 redis:8-alpine
 	CGO_ENABLED=0 go build -o $(CHAOS_STRAIT_BIN) ./cmd/strait
@@ -231,7 +231,7 @@ loadtest-all: loadtest-quick loadtest-throughput loadtest-concurrency
 
 loadtest-flush:
 	@echo "Flushing queued and running load test runs..."
-	@docker exec $$(docker ps -q --filter "ancestor=postgres:18-alpine" | head -1) psql -U strait -d strait -c "DELETE FROM job_runs WHERE status IN ('queued', 'running') AND project_id = 'loadtest-project';"
+	@docker exec $$(docker ps -q --filter "ancestor=postgres:19-alpine" | head -1) psql -U strait -d strait -c "DELETE FROM job_runs WHERE status IN ('queued', 'running') AND project_id = 'loadtest-project';"
 	@echo "Done. Queue is clear."
 
 loadtest-report:

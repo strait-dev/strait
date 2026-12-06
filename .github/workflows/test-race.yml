@@ -76,7 +76,7 @@ jobs:
             packages: ./internal/queue/...
             timeout: 20m
           - name: store
-            packages: ./internal/store/...
+            packages: ./internal/store/... ./internal/migrationlint/...
             timeout: 25m
           - name: scheduler
             packages: ./internal/scheduler/... ./internal/workflow/...
@@ -100,7 +100,7 @@ jobs:
 
       - name: Pull Docker images
         run: |
-          docker pull postgres:18-alpine
+          docker pull postgres:19-alpine
           docker pull redis:8-alpine
 
       - name: Run integration tests with race detector

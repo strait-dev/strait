@@ -746,7 +746,7 @@ async function ensurePostgres(isListening = false) {
         "POSTGRES_DB=strait",
         "-p",
         "15432:5432",
-        "postgres:18",
+        "postgres:19-alpine",
       ],
       { timeoutMs: 60_000 }
     );

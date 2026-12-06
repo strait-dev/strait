@@ -6,7 +6,7 @@ list is in `.env.example` at the repo root; the self-host stack is
 
 ## Steps
 
-1. Start the dependencies (PostgreSQL 18, Redis 8, Sequin v0.14.6) from
+1. Start the dependencies (PostgreSQL 19, Redis 8, Sequin v0.14.6) from
    `apps/strait/docker-compose.yml`:
 
    ```bash

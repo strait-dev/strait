@@ -15,7 +15,7 @@ There are two common setups. Pick the one that matches where you want the dashbo
 | Setup | One click, then environment variables | `make selfhost` |
 | Dashboard runs on | Your Vercel account | Your hardware |
 | API runs on | Any host the dashboard can reach | Docker Compose on the same host |
-| PostgreSQL | Neon, Supabase, or any hosted/self-hosted instance | Bundled `postgres:18-alpine` |
+| PostgreSQL | Neon, Supabase, or any hosted/self-hosted instance | Bundled `postgres:19-alpine` |
 | Best for | Teams that want a managed dashboard | On-prem or Docker-first teams |
 
 For production scaling, region strategy, and splitting API and worker capacity, read [Deployment](/guides/deployment) after you have a stack running.
@@ -62,7 +62,7 @@ make selfhost-reset   # stop and wipe data and secrets
 |---|---|---|---|
 | `strait-api` | `ghcr.io/strait-dev/strait` | 8080 | API server and worker |
 | `strait-app` | `ghcr.io/strait-dev/strait-app` | 3000 | Dashboard |
-| `strait-postgres` | `postgres:18-alpine` | 5432 | Source of truth and queue |
+| `strait-postgres` | `postgres:19-alpine` | 5432 | Source of truth and queue |
 | `strait-redis` | `redis:8-alpine` | 6379 | Pub/sub, SSE, worker-plane signalling |
 | `strait-sequin` | `sequin/sequin` | internal | Change data capture feeding real-time updates |
 
