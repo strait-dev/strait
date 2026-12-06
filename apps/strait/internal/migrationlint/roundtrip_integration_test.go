@@ -459,6 +459,32 @@ func TestMigrationRoundtrip_000341_DropRetiredUsageColumns(t *testing.T) {
 	})
 }
 
+// TestMigrationRoundtrip_000347_DropBillingTables pins the billing removal:
+// the billing, plan, contract, referral, and Stripe webhook tables and
+// project_quotas.plan_tier are gone after up, and the per-org anomaly thresholds
+// have their own table. The down migration restores all of them.
+func TestMigrationRoundtrip_000347_DropBillingTables(t *testing.T) {
+	runRoundtrip(t, 347, func(t *testing.T, postUp schemaState) {
+		t.Helper()
+		for _, table := range []string{
+			"organization_subscriptions",
+			"organization_addons",
+			"enterprise_contracts",
+			"contract_reminder_sends",
+			"sla_credits",
+			"sent_usage_reports",
+			"processed_webhook_messages",
+			"referrals",
+		} {
+			assert.Falsef(t, postUp.tables[table], "post-up: billing table %s should not exist", table)
+		}
+		assert.False(t, postUp.columns["project_quotas.plan_tier"], "post-up: project_quotas.plan_tier should not exist")
+		assert.True(t, postUp.tables["anomaly_settings"], "post-up: anomaly_settings should exist")
+		assert.True(t, postUp.tables["usage_records"], "post-up: usage_records is kept")
+		assert.True(t, postUp.tables["billing_cost_events"], "post-up: billing_cost_events is kept for cost budgets")
+	})
+}
+
 // TestMigrationRoundtrip_All runs the orchestration migrations as a group on a
 // single shared DB, verifying the combined up→(all-down to 226)→up roundtrip.
 // This catches ordering dependencies across the migration sequence.
