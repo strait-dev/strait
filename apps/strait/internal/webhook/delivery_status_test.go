@@ -273,5 +273,5 @@ type trigCountingBreaker struct {
 }
 
 func (b *trigCountingBreaker) CanDeliver(context.Context, string) (bool, error) { return true, nil }
-func (b *trigCountingBreaker) RecordFailure(context.Context, string)           { b.failures++ }
-func (b *trigCountingBreaker) RecordSuccess(context.Context, string)           {}
+func (b *trigCountingBreaker) RecordFailure(context.Context, string)            { b.failures++ }
+func (b *trigCountingBreaker) RecordSuccess(context.Context, string)            {}
