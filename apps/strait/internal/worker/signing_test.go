@@ -3,7 +3,10 @@ package worker
 import (
 	"context"
 	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +23,29 @@ const signingTestPlaintext = "plain-endpoint-signing-secret"
 
 func signingTestSealedSecret() string {
 	return "enc:v1:" + base64.StdEncoding.EncodeToString([]byte("encrypted:"+signingTestPlaintext))
+}
+
+type signedCall struct {
+	path      string
+	timestamp string
+	signature string
+	body      []byte
+}
+
+func newSigningTestExecutorHTTP(t *testing.T, store *mockExecutorStore, rdb *redis.Client, client *http.Client) *Executor {
+	t.Helper()
+	pool := NewPool(1)
+	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
+	return NewExecutor(ExecutorConfig{
+		Pool:            pool,
+		Store:           store,
+		PollInterval:    time.Millisecond,
+		RedisClient:     rdb,
+		JobCacheTTL:     time.Minute,
+		VersionCacheTTL: time.Minute,
+		SecretDecryptor: fakeEndpointSecretDecryptor{},
+		HTTPClient:      client,
+	})
 }
 
 func newSigningTestExecutor(t *testing.T, store *mockExecutorStore) (*Executor, *redis.Client) {
@@ -162,7 +188,7 @@ func TestDispatchSigningFromJobCache(t *testing.T) {
 			if err != nil {
 				continue
 			}
-			assert.False(t, strings.Contains(raw, signingTestPlaintext), "plaintext secret found in Redis key %s", key)
+			assert.NotContains(t, raw, signingTestPlaintext, "plaintext secret found in Redis key %s", key)
 			if strings.Contains(raw, signingTestSealedSecret()) {
 				sealedSeen = true
 			}
@@ -198,8 +224,81 @@ func TestDispatchSigningFromJobCache(t *testing.T) {
 			if err != nil {
 				continue
 			}
-			assert.False(t, strings.Contains(raw, signingTestPlaintext), "plaintext secret found in Redis key %s", key)
+			assert.NotContains(t, raw, signingTestPlaintext, "plaintext secret found in Redis key %s", key)
 		}
+	})
+}
+
+func TestDispatchSignsEveryAttemptAndFallbackFromJobCache(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	var calls []signedCall
+	record := func(w http.ResponseWriter, r *http.Request, status int) {
+		body := make([]byte, r.ContentLength)
+		_, _ = r.Body.Read(body)
+		mu.Lock()
+		calls = append(calls, signedCall{
+			path:      r.URL.Path,
+			timestamp: r.Header.Get("X-Strait-Timestamp"),
+			signature: r.Header.Get("X-Strait-Signature"),
+			body:      body,
+		})
+		mu.Unlock()
+		w.WriteHeader(status)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fallback" {
+			record(w, r, http.StatusOK)
+			return
+		}
+		record(w, r, http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+
+	store := &mockExecutorStore{
+		getJobFn: func(context.Context, string) (*domain.Job, error) {
+			job := signingTestJob(signingTestSealedSecret())
+			job.EndpointURL = server.URL + "/primary"
+			job.FallbackEndpointURL = server.URL + "/fallback"
+			job.MaxAttempts = 3
+			job.TimeoutSecs = 5
+			return job, nil
+		},
+	}
+	rdb := newSigningTestRedis(t)
+	// Two engine processes share the Redis cache; the second never loads the
+	// job from the database, so it dispatches from the cache alone.
+	first := newSigningTestExecutorHTTP(t, store, rdb, server.Client())
+	second := newSigningTestExecutorHTTP(t, store, rdb, server.Client())
+
+	runFor := func(attempt int) *domain.JobRun {
+		run := testRun(attempt)
+		run.JobID = "job-sign"
+		run.JobVersion = 2
+		return run
+	}
+	first.execute(context.Background(), runFor(1))
+	time.Sleep(1100 * time.Millisecond)
+	second.execute(context.Background(), runFor(2))
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, calls, 4, "each attempt calls the primary and then the fallback")
+	for i, c := range calls {
+		require.NotEmpty(t, c.timestamp, "call %d (%s) has no timestamp", i, c.path)
+		require.NotEmpty(t, c.signature, "call %d (%s) has no signature", i, c.path)
+		assert.Equal(t, SignHTTPDispatch(signingTestPlaintext, c.timestamp, c.body), c.signature, "call %d (%s)", i, c.path)
+	}
+	assert.Equal(t, "/primary", calls[2].path)
+	assert.Equal(t, "/fallback", calls[3].path)
+
+	t.Run("DISP-065 a fresh timestamp is signed on every attempt", func(t *testing.T) {
+		assert.NotEqual(t, calls[0].timestamp, calls[2].timestamp)
+	})
+	t.Run("DISP-065 the fallback call is signed", func(t *testing.T) {
+		assert.NotEmpty(t, calls[1].signature)
+		assert.NotEmpty(t, calls[3].signature)
 	})
 }
 
