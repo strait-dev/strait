@@ -169,8 +169,19 @@ CHAOS_STRAIT_BIN = .strait/loadtest/strait
 CHAOS_NETWORK = strait-chaos
 CHAOS_SEQUIN_TOKEN = loadtest-sequin-api-token
 
+# wait_until polls a shell condition once a second and fails the target when it
+# is still false after the given number of seconds:
+# $(call wait_until,<what>,<seconds>,<condition>).
+define wait_until
+@i=0; until $(3); do \
+		i=$$((i + 1)); \
+		if [ $$i -ge $(2) ]; then echo "timed out after $(2)s waiting for $(1)" >&2; exit 1; fi; \
+		sleep 1; \
+	done
+endef
+
 loadtest-chaos-stack-up:
-	docker network create $(CHAOS_NETWORK)
+	docker network inspect $(CHAOS_NETWORK) >/dev/null 2>&1 || docker network create $(CHAOS_NETWORK)
 	docker run -d --name strait-postgres --network $(CHAOS_NETWORK) --network-alias postgres -p 15432:5432 \
 		-e POSTGRES_USER=strait -e POSTGRES_PASSWORD=strait -e POSTGRES_DB=strait \
 		-v $(CURDIR)/../../packages/configs/postgres-init.sql:/docker-entrypoint-initdb.d/01-sequin.sql:ro \
@@ -178,7 +189,7 @@ loadtest-chaos-stack-up:
 		-c max_connections=100 -c shared_buffers=256MB
 	docker run -d --name strait-redis --network $(CHAOS_NETWORK) --network-alias redis -p 16379:6379 redis:8-alpine
 	CGO_ENABLED=0 go build -o $(CHAOS_STRAIT_BIN) ./cmd/strait
-	@until docker exec strait-postgres pg_isready -U strait -d strait -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done
+	$(call wait_until,postgres,90,docker exec strait-postgres pg_isready -U strait -d strait -h 127.0.0.1 >/dev/null 2>&1)
 	DATABASE_URL="postgres://strait:strait@localhost:15432/strait?sslmode=disable" STRAIT_ENV=development \
 		$(CHAOS_STRAIT_BIN) migrate up
 	docker exec -i strait-postgres psql -U strait -d strait -v ON_ERROR_STOP=1 -q < ../../packages/configs/postgres-init.sql
@@ -190,7 +201,7 @@ loadtest-chaos-stack-up:
 		-e CONFIG_FILE_PATH=/etc/sequin/config.yml \
 		-v $(CURDIR)/../../packages/configs/sequin.yml:/etc/sequin/config.yml:ro \
 		sequin/sequin:v0.14.6
-	@until curl -sf http://localhost:7376/health >/dev/null; do sleep 2; done
+	$(call wait_until,sequin,120,curl -sf http://localhost:7376/health >/dev/null)
 	docker run -d --name strait-api --network host --restart on-failure \
 		-v $(CURDIR)/$(CHAOS_STRAIT_BIN):/usr/local/bin/strait:ro \
 		-e STRAIT_ENV=development -e MODE=all \
@@ -206,7 +217,7 @@ loadtest-chaos-stack-up:
 		-e RATE_LIMIT_REQUESTS=100000 -e TRIGGER_RATE_LIMIT_REQUESTS=100000 \
 		-e PORT=$(LOADTEST_PORT) \
 		alpine:3.23 strait
-	@until curl -sf http://localhost:$(LOADTEST_PORT)/health >/dev/null; do sleep 1; done
+	$(call wait_until,strait-api,120,curl -sf http://localhost:$(LOADTEST_PORT)/health >/dev/null)
 	@echo "Chaos stack ready: strait-api on :$(LOADTEST_PORT), strait-postgres on :15432, strait-redis on :16379"
 
 loadtest-chaos-stack-down:
