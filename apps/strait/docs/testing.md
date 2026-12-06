@@ -102,26 +102,28 @@ Kill count: `STRAIT_CRASH_KILLS` sets how many kills `RunKills` runs; a test rea
 
 ### In CI
 
-`.github/workflows/crash.yml` runs the whole `internal/crash` package, so a new crash test
-needs no workflow change.
+`.github/workflows/crash.yml` runs `internal/crash` in parallel shards, one job each, picked
+by test name (`-run` and `-skip` in the matrix). The `rest` shard skips every name the other
+shards run, so a new crash test runs there with no workflow change; give it a shard when it
+is slow. Known failures (`knownFailure`) skip on pull requests and run strict on every other
+trigger (`STRAIT_CRASH_STRICT=1`), so `v2` stays red until their bugs are fixed.
 
 | Trigger | Kills | Job timeout |
 |---|---|---|
-| Pull request touching `queue`, `worker`, `workflow`, `scheduler`, `store`, `crash`, `crashpoint`, or `migrations` | 100 | 20 min |
-| Push to `v2` on the same paths | 1,000 | 90 min |
-| Nightly at 05:00 UTC, and manual runs | 1,000 | 90 min |
+| Pull request touching the engine, `cmd/strait`, `api`, `config`, `domain`, `crash`, `crashpoint`, or `migrations` | 100 | 45 min per shard |
+| Push to `v2` on the same paths | 1,000 | 120 min per shard |
+| Nightly at 05:00 UTC, and manual runs | 1,000 | 120 min per shard |
 
 Scheduled and manual runs only fire from the default branch, which is why pushes to `v2`
 carry the 1,000 kill run until this workflow reaches it.
 
 Gotchas:
 
-- Every crash test in the package runs in one test binary, one after another, with one
-  binary build. The pull request job has a 15 minute `go test` timeout: a new test that
-  adds more than a minute or two at 100 kills belongs behind `KillsFromEnv` with a lower
-  count, not in a longer job.
+- The tests in one shard run in one test binary, one after another. A pull request shard
+  has a 40 minute `go test` timeout on a 4 vCPU runner: a slow new test gets its own shard,
+  or sits behind `KillsFromEnv` with a lower count.
 - A failed test prints the last 200 log lines of every process; the job also uploads the
-  full log as `crash-test-log`. Rerun locally with the same `STRAIT_CRASH_KILLS` first:
+  full log as `crash-test-log-<shard>`. Rerun locally with the same `STRAIT_CRASH_KILLS` first:
   kills are random, so a failure at 1,000 may need several runs at 100 to show.
 - `STRAIT_CRASH_BINARY=/path/to/strait` skips the build when iterating on a test. The
   binary must be built with `-tags crash`, or kill points never fire and the "no kill point
