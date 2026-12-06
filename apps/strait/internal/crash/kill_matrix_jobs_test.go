@@ -17,10 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// failoverBound is the P0 failover bar (DUR-006): a surviving engine process
-// makes progress on a dead process's run within this time.
-const failoverBound = 45 * time.Second
-
 // readyRunReconcileBound covers the ready-run reconciler's fixed 5 minute
 // interval, counted from the worker start, plus the claim and the call.
 const readyRunReconcileBound = 7 * time.Minute
