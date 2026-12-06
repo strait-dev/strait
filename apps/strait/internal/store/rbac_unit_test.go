@@ -33,31 +33,6 @@ func projectRoleScanFn(now time.Time, withParent bool, isSystem bool) func(dest 
 	}
 }
 
-type rbacTx struct {
-	*fakeTx
-	commits   int
-	rollbacks int
-}
-
-func (tx *rbacTx) Commit(context.Context) error {
-	tx.commits++
-	return nil
-}
-
-func (tx *rbacTx) Rollback(context.Context) error {
-	tx.rollbacks++
-	return nil
-}
-
-type rbacBeginner struct {
-	mockDBTX
-	tx *rbacTx
-}
-
-func (b *rbacBeginner) Begin(context.Context) (pgx.Tx, error) {
-	return b.tx, nil
-}
-
 func TestRBACProjectRolesUnit(t *testing.T) {
 	t.Parallel()
 

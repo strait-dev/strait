@@ -70,7 +70,7 @@ func TestOneCanonicalKeyHash(t *testing.T) {
 		t.Parallel()
 		key := "strait_0123456789abcdef"
 		assert.Equal(t, HashAPIKey(key), SHA256Hex([]byte(key)))
-		assert.Equal(t, HashAPIKey(key), HashAPIKey(key))
+		assert.Equal(t, HashAPIKey(key), HashAPIKey("strait_0123456789abcdef"))
 	})
 }
 

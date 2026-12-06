@@ -199,8 +199,8 @@ func TestWebhookTypedErrors(t *testing.T) {
 		})
 	}
 	// The five verify errors are distinct values.
-	assert.NotErrorIs(t, ErrStale, ErrBadSignature)
-	assert.NotErrorIs(t, ErrMalformedHeader, ErrMissingHeader)
+	require.NotErrorIs(t, ErrStale, ErrBadSignature)
+	require.NotErrorIs(t, ErrMalformedHeader, ErrMissingHeader)
 	assert.NotErrorIs(t, ErrMissingSecret, ErrBadSignature)
 }
 
