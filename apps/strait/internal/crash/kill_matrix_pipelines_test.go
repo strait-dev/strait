@@ -170,14 +170,6 @@ func (m pipelineMatrix) observeTakeover(ctx context.Context, t *testing.T, runID
 	return k
 }
 
-func callsByKey(calls []Call) map[string][]Call {
-	out := make(map[string][]Call)
-	for _, c := range calls {
-		out[c.Key] = append(out[c.Key], c)
-	}
-	return out
-}
-
 // TestDUR029PipelineKillMidCall kills the engine process during a job step's
 // call to the endpoint, at the root step and at the step after the approval,
 // and checks that the next owner repeats the call with the same key and the
@@ -222,11 +214,11 @@ func TestDUR029PipelineKillMidCall(t *testing.T) {
 	t.Logf("report: %s", rep)
 
 	t.Run("DUR-029 a call killed mid-flight is made again with the same key and the pipeline finishes", func(t *testing.T) {
-		calls := callsByKey(m.s.Endpoint.Calls())
+		calls := ByKey(m.s.Endpoint.Calls())
 		effects := m.s.Endpoint.Effects()
 		for _, k := range kills {
 			assert.True(t, k.MidCall, "the kill of %s landed outside the call", k.Step)
-			assert.GreaterOrEqual(t, len(m.tap.Calls(k.JobRunID)), 2, "step %s job run %s: the call was not made again", k.Step, k.JobRunID)
+			assert.GreaterOrEqual(t, len(m.tap.CallsFor(k.JobRunID)), 2, "step %s job run %s: the call was not made again", k.Step, k.JobRunID)
 			assert.NotEmpty(t, calls[k.JobRunID], "step %s job run %s: no call reached the endpoint with the run's key", k.Step, k.JobRunID)
 			assert.Equal(t, 1, effects[k.JobRunID], "step %s job run %s: effects at the endpoint", k.Step, k.JobRunID)
 			assert.Positive(t, k.FirstProgress, "step %s: no call after the kill", k.Step)
@@ -417,7 +409,7 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		wcancel()
 		got := stall{step: ref, jobRunID: st.JobRunID, before: before, tookOver: err == nil}
 		got.paused = time.Since(pausedAt)
-		got.callsAtResume = len(m.tap.Calls(st.JobRunID))
+		got.callsAtResume = len(m.tap.CallsFor(st.JobRunID))
 		require.NoError(t, m.w1.Resume())
 		if err != nil {
 			t.Errorf("DUR-033 finding: step %s was not taken over while worker-1 was paused for %s: %v", ref, got.paused, err)
@@ -428,7 +420,7 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 		got.after = after
-		got.callsAfter = len(m.tap.Calls(st.JobRunID))
+		got.callsAfter = len(m.tap.CallsFor(st.JobRunID))
 		return runID, got
 	}
 

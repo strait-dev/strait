@@ -22,9 +22,9 @@ import (
 const WorkerScope = "workers:connect"
 
 // GatewayProcesses returns n processes in all mode with the gRPC worker
-// plane on, and the gRPC address of each. Today a worker-mode run is
-// dispatched only by the executor in the process whose gRPC server holds the
-// worker's stream, so the gateway is an all process.
+// plane on, and the gRPC address of each. A worker-mode run is dispatched only
+// by the executor in the process whose gRPC server holds the worker's stream,
+// so the gateway is an all process.
 func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
 	specs := make([]ProcessSpec, 0, n)
 	addrs := make([]string, 0, n)
@@ -110,15 +110,18 @@ type WorkerClient struct {
 	cancel context.CancelFunc
 	loop   conc.WaitGroup
 
+	// gate holds the tasks the worker receives; the call recorders hold calls
+	// the same way.
+	gate hold
+
 	mu       sync.Mutex
 	tasks    []Task
-	held     bool
-	release  chan struct{}
 	streams  int
 	gateway  string
 	dropNext bool
 	drop     context.CancelFunc
-	notify   chan struct{}
+	// progress wakes the waiters on every change to tasks or streams.
+	progress signal
 }
 
 // StartWorkerClient connects a fake worker and keeps it connected until Kill
@@ -128,32 +131,18 @@ func StartWorkerClient(ctx context.Context, cfg WorkerClientConfig) *WorkerClien
 		cfg.Slots = 1
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	w := &WorkerClient{cfg: cfg, cancel: cancel, release: make(chan struct{}), notify: make(chan struct{})}
+	w := &WorkerClient{cfg: cfg, cancel: cancel}
 	w.loop.Go(func() { w.run(ctx) })
 	return w
 }
 
 // Hold makes the worker keep every task it receives from now on open,
 // without a result, until Release.
-func (w *WorkerClient) Hold() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !w.held {
-		w.held = true
-		w.release = make(chan struct{})
-	}
-}
+func (w *WorkerClient) Hold() { w.gate.Hold() }
 
 // Release answers every held task on the stream it arrived on, if that
 // stream is still open, and stops holding new ones.
-func (w *WorkerClient) Release() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.held {
-		w.held = false
-		close(w.release)
-	}
-}
+func (w *WorkerClient) Release() { w.gate.Release() }
 
 // DropAfterNextResult makes the worker close its connection right after it
 // sends its next result, before the server can acknowledge it.
@@ -222,7 +211,7 @@ func (w *WorkerClient) waitFor(ctx context.Context, what string, done func() boo
 	for {
 		w.mu.Lock()
 		ok := done()
-		notify := w.notify
+		progress := w.progress.wait()
 		w.mu.Unlock()
 		if ok {
 			return w.Tasks(), nil
@@ -230,15 +219,9 @@ func (w *WorkerClient) waitFor(ctx context.Context, what string, done func() boo
 		select {
 		case <-ctx.Done():
 			return w.Tasks(), fmt.Errorf("worker %s: waiting for %s: %w", w.cfg.WorkerID, what, ctx.Err())
-		case <-notify:
+		case <-progress:
 		}
 	}
-}
-
-// changed wakes every waiter. The caller holds w.mu.
-func (w *WorkerClient) changed() {
-	close(w.notify)
-	w.notify = make(chan struct{})
 }
 
 func (w *WorkerClient) run(ctx context.Context) {
@@ -248,10 +231,7 @@ func (w *WorkerClient) run(ctx context.Context) {
 		if w.cfg.NoReconnect {
 			return
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(200 * time.Millisecond):
-		}
+		_ = sleepCtx(ctx, 200*time.Millisecond)
 	}
 }
 
@@ -305,7 +285,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 	w.streams++
 	w.gateway = addr
 	w.drop = drop
-	w.changed()
+	w.progress.broadcast()
 	w.mu.Unlock()
 
 	var tasks conc.WaitGroup
@@ -348,16 +328,12 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			w.mu.Lock()
 			idx := len(w.tasks)
 			w.tasks = append(w.tasks, Task{RunID: a.GetRunId(), AssignmentID: a.GetAssignmentId(), Attempt: a.GetAttempt(), Gateway: addr, At: time.Now()})
-			held, release := w.held, w.release
-			w.changed()
+			w.progress.broadcast()
 			w.mu.Unlock()
+			attempt := int(a.GetAttempt())
 			tasks.Go(func() {
-				if held {
-					select {
-					case <-sctx.Done():
-						return
-					case <-release:
-					}
+				if !w.gate.wait(sctx, attempt) {
+					return
 				}
 				select {
 				case results <- idx:
@@ -379,7 +355,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			w.tasks[idx].Answered = true
 			dropNow := w.dropNext
 			w.dropNext = false
-			w.changed()
+			w.progress.broadcast()
 			w.mu.Unlock()
 			if dropNow {
 				// Close the connection without waiting for anything the

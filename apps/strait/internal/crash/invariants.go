@@ -258,7 +258,13 @@ func (s *Stack) check(runs []RunState, accepted map[string]string, opts checkOpt
 	}
 	slices.Sort(rep.Missing)
 
-	effects := s.Endpoint.Effects()
+	endpoints := s.allEndpoints()
+	effects := make(map[string]int)
+	for _, e := range endpoints {
+		for key, n := range e.Effects() {
+			effects[key] += n
+		}
+	}
 	for key, n := range effects {
 		if _, ok := byID[key]; !ok {
 			rep.UnknownEffects = append(rep.UnknownEffects, key)
@@ -276,17 +282,19 @@ func (s *Stack) check(runs []RunState, accepted map[string]string, opts checkOpt
 	slices.Sort(rep.CompletedWithoutEffect)
 
 	answered := make(map[string]bool)
-	for _, c := range s.Endpoint.Calls() {
-		rep.Calls++
-		if c.Key == "" {
-			continue
-		}
-		if answered[c.Key] {
-			rep.RepeatedCalls++
-			rep.RepeatedCallKeys[c.Key]++
-		}
-		if c.Status >= 200 && c.Status < 300 {
-			answered[c.Key] = true
+	for _, e := range endpoints {
+		for _, c := range e.Calls() {
+			rep.Calls++
+			if c.Key == "" {
+				continue
+			}
+			if answered[c.Key] {
+				rep.RepeatedCalls++
+				rep.RepeatedCallKeys[c.Key]++
+			}
+			if c.Status >= 200 && c.Status < 300 {
+				answered[c.Key] = true
+			}
 		}
 	}
 	return rep

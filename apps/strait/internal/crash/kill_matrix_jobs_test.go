@@ -65,7 +65,7 @@ func readRunSnapshot(ctx context.Context, s *Stack, runID string) (runSnapshot, 
 	return snap, nil
 }
 
-func keysOf(arrivals []Arrival) []string {
+func keysOf(arrivals []Call) []string {
 	out := make([]string, 0, len(arrivals))
 	for _, a := range arrivals {
 		out = append(out, a.Key)
@@ -90,7 +90,7 @@ func TestJobKillMidCall(t *testing.T) {
 	gate.Hold()
 	runID, err := s.TriggerRun(ctx, jobID, "mid-call-1")
 	require.NoError(t, err)
-	_, err = gate.WaitArrivals(ctx, 1)
+	_, err = gate.WaitCalls(ctx, 1)
 	require.NoError(t, err)
 
 	require.NoError(t, owner.Kill())
@@ -105,7 +105,7 @@ func TestJobKillMidCall(t *testing.T) {
 	require.NoError(t, err)
 	rep, err := s.WaitFinished(ctx, map[string]string{"mid-call-1": runID}, recoveryBound)
 	require.NoError(t, err)
-	arrivals := gate.Arrivals()
+	arrivals := gate.Calls()
 	t.Logf("runs: %s; calls: %+v; finished %s after the kill", rep, arrivals, time.Since(killedAt).Round(time.Millisecond))
 
 	t.Run("DUR-017 a job call killed mid-call is made again with the same key and has one effect", func(t *testing.T) {
@@ -158,7 +158,7 @@ func TestJobKillClaimHolder(t *testing.T) {
 
 	t.Run("DUR-019 a survivor takes over a claimed run whose worker died before the call", func(t *testing.T) {
 		runID, killedAt := killOwner(t, "claim-1", crashpoint.WorkerAfterClaim)
-		arrivals, err := gate.WaitArrivals(ctx, 1)
+		arrivals, err := gate.WaitCalls(ctx, 1)
 		require.NoError(t, err)
 		failover := arrivals[0].At.Sub(killedAt)
 		_, err = s.WaitRunStatus(ctx, runID, isTerminal)
@@ -176,10 +176,10 @@ func TestJobKillClaimHolder(t *testing.T) {
 		owner.SetEnv(crashpoint.EnvVar, string(crashpoint.WorkerAfterRetrySchedule))
 		require.NoError(t, owner.Start(ctx))
 		gate.Fail(true)
-		before := len(gate.Arrivals())
+		before := len(gate.Calls())
 		runID, killedAt := killOwner(t, "retry-wait-1", crashpoint.WorkerAfterRetrySchedule)
 		gate.Fail(false)
-		arrivals, err := gate.WaitArrivals(ctx, before+2)
+		arrivals, err := gate.WaitCalls(ctx, before+2)
 		require.NoError(t, err)
 		failover := arrivals[before+1].At.Sub(killedAt)
 		_, err = s.WaitRunStatus(ctx, runID, isTerminal)
@@ -261,7 +261,7 @@ func TestJobStalledWorker(t *testing.T) {
 	gate.Hold()
 	runID, err := s.TriggerRun(ctx, jobID, "stalled-1")
 	require.NoError(t, err)
-	_, err = gate.WaitArrivals(ctx, 1)
+	_, err = gate.WaitCalls(ctx, 1)
 	require.NoError(t, err)
 
 	require.NoError(t, stalled.Pause())
@@ -273,14 +273,14 @@ func TestJobStalledWorker(t *testing.T) {
 	require.NoError(t, err)
 	before, err := readRunSnapshot(ctx, s, runID)
 	require.NoError(t, err)
-	callsBefore := len(gate.Arrivals())
+	callsBefore := len(gate.Calls())
 
 	require.NoError(t, stalled.Resume())
 	t.Logf("worker-1 paused %s", time.Since(pausedAt).Round(time.Millisecond))
 	time.Sleep(10 * time.Second)
 	after, err := readRunSnapshot(ctx, s, runID)
 	require.NoError(t, err)
-	arrivals := gate.Arrivals()
+	arrivals := gate.Calls()
 	t.Logf("before resume: %+v; after resume: %+v; calls: %+v", before, after, arrivals)
 
 	t.Run("DUR-021 a stalled worker's late reply changes no run history and repeats no effect", func(t *testing.T) {
@@ -356,7 +356,7 @@ func TestJobGracefulDrain(t *testing.T) {
 		runID, err := s.TriggerRun(ctx, jobID, "drain-long-1")
 		require.NoError(t, err)
 		accepted["drain-long-1"] = runID
-		_, err = gate.WaitArrivals(ctx, 1)
+		_, err = gate.WaitCalls(ctx, 1)
 		require.NoError(t, err)
 
 		start := time.Now()
@@ -374,7 +374,7 @@ func TestJobGracefulDrain(t *testing.T) {
 		require.NoError(t, draining.Start(ctx))
 		snap, err := readRunSnapshot(ctx, s, runID)
 		require.NoError(t, err)
-		arrivals := gate.Arrivals()
+		arrivals := gate.Calls()
 		t.Logf("worker exited %s after SIGTERM with a held call; run: %+v; calls: %+v", drained.Round(time.Millisecond), snap, arrivals)
 
 		require.NoError(t, termErr, "the worker did not exit after the drain timeout")
@@ -798,7 +798,7 @@ func TestJobTriggerResponseLost(t *testing.T) {
 		assert.Equal(t, 1, rep.ByStatus[domain.StatusCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
-	// Today the pending key row outlives the killed request and blocks the key
+	// The pending key row outlives the killed request and blocks the key
 	// for its 24 h TTL, so every retry gets 409.
 	t.Run("DUR-079 a retry after the API died before saving the key result returns the run", func(t *testing.T) {
 		knownFailure(t, "strait-v2-plan#19")
@@ -1003,7 +1003,7 @@ func TestJobWorkerResultThenDrop(t *testing.T) {
 	t.Logf("DUR-045 finding: %d of %d results sent just before the stream dropped lost to a requeue; outcomes after %s: %+v",
 		lost, runs, settle, outcomes)
 
-	// Today the server receives the result but hands it off on the stream's
+	// The server receives the result but hands it off on the stream's
 	// context, which the drop cancels; the disconnect then requeues the task,
 	// and the next dispatch fails with "result channel already registered"
 	// until the first dispatch gives up, burning attempts.
