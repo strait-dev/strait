@@ -1,7 +1,8 @@
 # crashpoint
 
-Named kill points on the run path. The worker calls `Hit(name)` at each point; the crash
-harness in `internal/crash` arms points to kill a process there.
+Named kill points on the run, trigger, and requeue paths. The worker, the queue, and the API
+call `Hit(name)` at each point; the crash harness in `internal/crash` arms points to kill a
+process there.
 
 ## Interface
 
@@ -20,6 +21,9 @@ harness in `internal/crash` arms points to kill a process there.
 | `WorkerAfterComplete` | `worker.after_complete` | after the terminal completion write committed |
 | `WorkerBeforeRetrySchedule` | `worker.before_retry_schedule` | before a failed attempt's retry is scheduled |
 | `WorkerAfterRetrySchedule` | `worker.after_retry_schedule` | retry row written, run not back to `queued` |
+| `QueueBeforeReadyEvent` | `queue.before_ready_event` | inside the enqueue transaction: run row written, PgQue ready event not sent |
+| `APIBeforeIdempotencyComplete` | `api.before_idempotency_complete` | request succeeded under a pending idempotency key, result not saved on the key |
+| `QueueBeforeEnqueueExisting` | `queue.before_enqueue_existing` | a run already moved back to `queued` (worker requeue, worker disconnect recovery, replay), ready event not sent |
 
 - `Parse(spec)` (crash build): reads the spec. Entries are comma separated `name=probability`
   with probability in [0, 1]; a bare name means 1; `*` sets every point; a later entry
@@ -36,7 +40,8 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 
 ## Edges
 
-Called by `internal/worker`. Read by `internal/crash` for the names and the hit marker.
+Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event), and
+`internal/api` (idempotency middleware). Read by `internal/crash` for the names and the hit marker.
 Imports only the standard library.
 
 ## Data

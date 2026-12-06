@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/store"
 )
 
@@ -260,6 +261,7 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 			// row so the client can retry with the same key.
 			if cw.statusCode >= 200 && cw.statusCode < 300 {
 				complete := func() {
+					crashpoint.Hit(crashpoint.APIBeforeIdempotencyComplete)
 					// Detach from r.Context() because chi's timeout middleware
 					// and client disconnects cancel it the moment the handler
 					// returns; a canceled context here would race the cache
