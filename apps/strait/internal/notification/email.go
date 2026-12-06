@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"strait/internal/domain"
 )
@@ -71,7 +72,12 @@ func (e *EmailSender) Send(ctx context.Context, channel *domain.NotificationChan
 		return fmt.Errorf("email recipient address is empty")
 	}
 
+	if strings.ContainsAny(cfg.To, "\r\n") {
+		return fmt.Errorf("email recipient address contains a line break")
+	}
+
 	msg := emailMessageForEvent([]string{cfg.To}, e.fromEmail, delivery.ID, delivery.EventType, delivery.Payload)
+	msg.Subject = singleLine(msg.Subject)
 	if err := e.client.Send(ctx, msg); err != nil {
 		return fmt.Errorf("send notification email: %w", err)
 	}
@@ -132,6 +138,12 @@ func genericEmailMessage(msg EmailMessage, eventType string, payload json.RawMes
 	msg.Subject = "Strait notification: " + eventType
 	msg.Text = fmt.Sprintf("Event: %s\n\n%s\n", eventType, boundedPayloadText(payload))
 	return msg
+}
+
+// singleLine replaces every line break with a space. A subject is a header: a
+// line break in it would start a new header such as Bcc.
+func singleLine(s string) string {
+	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\u2028", " ", "\u2029", " ").Replace(s)
 }
 
 func payloadMap(payload json.RawMessage) (map[string]any, bool) {
