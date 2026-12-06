@@ -46,6 +46,45 @@ Everything except `doc.go` builds only with `-tags crash`.
 `Endpoint.Effects()` counts effects per key. With `Dedupe` the first successful call per key
 is the effect and repeats replay it.
 
+**Pipelines** (`pipeline.go`): today's workflows, named pipelines here as in the glossary.
+
+- `Stack.CreatePipeline(ctx, PipelineSpec)` creates one job per job step and a pipeline of
+  fixed shape: `prepare`, then `branch-taken` (runs when `prepare` completed) and
+  `branch-skipped` (runs only when it failed), then the approval step `approve` when
+  `PipelineSpec.Approval` is set, then `finish`. `PipelineSpec.EndpointURL` points the job
+  steps at a `CallTap`.
+- `Stack.TriggerPipeline(ctx, pipelineID, key)` retries with one idempotency key across API
+  restarts, like `TriggerRun`. The key travels in the payload field `pipeline_key`, not
+  `key`, because step job runs inherit the payload.
+- `Stack.ApproveStep(ctx, runID, ref)` approves as `PipelineApprover` through
+  `X-Actor-Id`. `Stack.StartApprover(ctx, interval)` approves every open approval step in
+  the background until `Approver.Stop()`. An approval step is open when its approval row is
+  `pending`: a step run that has not started also shows `waiting`.
+- `Stack.StartPipelineLoad(ctx, PipelineLoadConfig)` triggers pipeline runs at a steady rate
+  (2 per second by default); `PipelineLoad.Stop()` returns accepted and failed keys.
+- `Stack.PipelineRuns(ctx)`, `Stack.PipelineRun(ctx, id)`, `Stack.WaitStep`, and
+  `Stack.WaitPipeline` read pipeline runs with their step runs, each step's job run and its
+  count of job runs, and the approval row.
+- `Stack.WaitPipelinesFinished(ctx, accepted, timeout) (PipelineReport, error)` waits until
+  every pipeline run and every job run is terminal. `PipelineReport.Problems()` is empty
+  when no accepted pipeline run is missing, every one completed with `branch-skipped`
+  skipped and the approval approved, no trigger key made two pipeline runs, no step run
+  started two job runs, no step run disagrees with its job run, no unfinished run waits on an
+  approval step that has no approval row, and the job run `Report` of the project has no
+  problem.
+
+**Call tap** (`calltap.go`): `Stack.NewCallTap()` puts a reverse proxy in front of the fake
+endpoint and records when each call starts and ends, per key. `InFlight(key)`,
+`WaitInFlight(ctx, key)`, `InFlightCount()`, `Calls(key)`, and `FirstStartAfter(key, at)`
+let a test kill or pause a process while its call is in flight and time the next owner's
+call. The ledger stays in `Endpoint`.
+
+**Postgres failover** (`postgres_failover.go`): `Stack.ProxyPostgres(ctx)` starts a TCP proxy
+in front of the stack database and restarts every process with `DATABASE_URL` through it.
+`PostgresProxy.Failover(outage)` drops every open connection and refuses new ones for the
+outage, then the same database answers again: a failover to a synchronous replica, which
+keeps every committed transaction. `Stack.DB` does not go through the proxy.
+
 **Kills** (`kills.go`)
 
 - `RunKills(ctx, KillPlan) (KillStats, error)` SIGKILLs a random target every 100 ms to
@@ -109,6 +148,15 @@ with the `job_run_read_state` view for the project it created.
   log readers and exit waiter per process and the load's bounded trigger pool.
 - Signals go to the process group, so SIGSTOP and SIGKILL reach the whole process.
 - Unix only: the harness and crash builds use `syscall.Kill`.
+- The pipeline engine refuses runs in a project with no active row, so `CreatePipeline`
+  creates the stack's project first; jobs alone never needed it.
+- The pipeline helpers add their own goroutines, each ended by its owner: the approver's
+  ticker (`Approver.Stop`), the pipeline load's ticker and bounded trigger pool
+  (`PipelineLoad.Stop`), the call tap's server (test cleanup), and the Postgres proxy's accept
+  loop and two copies per connection (`PostgresProxy.Close`, also on test cleanup).
+- Back-to-back crash test binaries share the Postgres container by name; the previous
+  binary's reaper can remove it while the next one migrates. Run crash tests in one `go test`
+  call, or wait for the old containers to go.
 
 ## Testing
 
@@ -116,8 +164,15 @@ with the `job_run_read_state` view for the project it created.
   signal does what it says.
 - `TestP0BarJobKills` is the P0 bar for job runs (DUR-001, DUR-004);
   `TestAllEngineProcessesKilled` covers DUR-052. Scenario prefix: `DUR`.
+- `TestP0BarPipelineKills` puts pipeline runs in the kill mix (DUR-005). The pipeline kill
+  matrix (DUR-029, DUR-031 to DUR-034) is in `kill_matrix_pipelines_test.go`: it pauses
+  `worker-2` so `worker-1` alone claims a step, kills, stops, or drains `worker-1`, and
+  resumes `worker-2` as the surviving engine process.
 - Run: `go test -tags crash ./internal/crash/...`. `STRAIT_CRASH_KILLS` sets the kill count:
   100 when unset (pull requests), 1,000 nightly.
+- A test that fails against today's engine because of a filed bug starts with `knownFailure(t,
+  "<issue>")`: it skips unless `STRAIT_CRASH_STRICT=1`. CI sets it on pushes to `v2` and
+  nightly, not on pull requests. The pull request that fixes the bug removes the call.
 
 ## Changing it
 
