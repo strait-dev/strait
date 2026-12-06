@@ -39,6 +39,19 @@ const (
 	WorkerAfterRetrySchedule = "worker.after_retry_schedule"
 )
 
+// Kill points on the trigger and requeue paths, outside the worker.
+const (
+	// QueueBeforeReadyEvent fires inside the enqueue transaction, after the
+	// run row is written and before its PgQue ready event is sent.
+	QueueBeforeReadyEvent = "queue.before_ready_event"
+	// APIBeforeIdempotencyComplete fires after a request that holds a pending
+	// idempotency key succeeded and before its result is saved on the key.
+	APIBeforeIdempotencyComplete = "api.before_idempotency_complete"
+	// QueueBeforeEnqueueExisting fires when a run already moved back to
+	// queued is about to get its ready event, before the event is sent.
+	QueueBeforeEnqueueExisting = "queue.before_enqueue_existing"
+)
+
 // Names returns every kill point, in run path order.
 func Names() []string {
 	return []string{
@@ -49,5 +62,8 @@ func Names() []string {
 		WorkerAfterComplete,
 		WorkerBeforeRetrySchedule,
 		WorkerAfterRetrySchedule,
+		QueueBeforeReadyEvent,
+		APIBeforeIdempotencyComplete,
+		QueueBeforeEnqueueExisting,
 	}
 }
