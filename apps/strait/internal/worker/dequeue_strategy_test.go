@@ -51,10 +51,8 @@ func (m *mockStrategyQueue) DequeueNForWorkerQueues(_ context.Context, n int, qu
 	m.workerQueueCalled.Add(1)
 	m.workerQueueN.Store(int32(n))
 	m.workerQueueInputs = queues
-	if m.workerErr != nil {
-		return nil, m.workerErr
-	}
-	return m.workerRuns[:min(n, len(m.workerRuns))], nil
+	// Like the real queue, a scan that fails on a later route returns what it claimed.
+	return m.workerRuns[:min(n, len(m.workerRuns))], m.workerErr
 }
 
 type staticStrategySnapshotter struct {
@@ -230,4 +228,46 @@ func TestDequeueRuns_CapsWorkerPassToAvailableWorkerSlots(t *testing.T) {
 	require.Len(t, runs, 2)
 	require.Equal(t, 2, requested)
 	require.EqualValues(t, 2, q.workerQueueN.Load())
+}
+
+// A claim is committed when its call returns it, so a later failure of the same poll must not
+// drop it: nothing else would run it before lease recovery.
+func TestDequeueRuns_LaterClaimFailureKeepsWhatWasClaimed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RUNS-197 worker route failure keeps the earlier routes' claims", func(t *testing.T) {
+		t.Parallel()
+		q := &mockStrategyQueue{
+			workerRuns: []domain.JobRun{{ID: "worker-1"}},
+			workerErr:  errors.New("second route unavailable"),
+		}
+		exec := &Executor{
+			queue:  q,
+			logger: slog.Default(),
+			queueSnapshotter: staticStrategySnapshotter{
+				queues: []domain.WorkerQueueRef{{ProjectID: "proj-1", QueueName: "default"}},
+			},
+		}
+
+		runs, _, err := exec.dequeueRuns(context.Background(), 3)
+		require.NoError(t, err)
+		require.Equal(t, []domain.JobRun{{ID: "worker-1"}}, runs)
+	})
+
+	t.Run("RUNS-197 project partition failure keeps the earlier partitions' claims", func(t *testing.T) {
+		t.Parallel()
+		q := &mockExecQueue{
+			dequeueNByProjectFn: func(_ context.Context, _ int, projectID string) ([]domain.JobRun, error) {
+				if projectID == "proj-2" {
+					return nil, errors.New("partition unavailable")
+				}
+				return []domain.JobRun{{ID: "run-1"}}, nil
+			},
+		}
+		exec := &Executor{queue: q, logger: slog.Default(), partitionCycle: []string{"proj-1", "proj-2"}}
+
+		runs, _, err := exec.dequeueRuns(context.Background(), 3)
+		require.NoError(t, err)
+		require.Equal(t, []domain.JobRun{{ID: "run-1"}}, runs)
+	})
 }

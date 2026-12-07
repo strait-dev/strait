@@ -16,6 +16,30 @@ import (
 	"github.com/getsentry/sentry-go"
 )
 
+// claimShutdownGrace is how long a claim in flight may still take once the poll loop is told to
+// stop. It stays well inside the default drain timeout.
+const claimShutdownGrace = 5 * time.Second
+
+// claimContext returns the context of one claim. A claim statement cut by the shutdown signal can
+// commit without its reply being read, which leaves a running run that nothing executes, so the
+// claim outlives ctx by claimShutdownGrace.
+func claimContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	claimCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		grace := time.NewTimer(claimShutdownGrace)
+		defer grace.Stop()
+		select {
+		case <-grace.C:
+			cancel()
+		case <-claimCtx.Done():
+		}
+	})
+	return claimCtx, func() {
+		stop()
+		cancel()
+	}
+}
+
 func (e *Executor) poll(ctx context.Context) {
 	start := time.Now()
 	if e.drain == nil {
@@ -42,7 +66,9 @@ func (e *Executor) poll(ctx context.Context) {
 	requested := available
 	var err error
 
-	dequeueErr := e.dbCircuit.Do(ctx, func(innerCtx context.Context) error {
+	claimCtx, endClaim := claimContext(ctx)
+	defer endClaim()
+	dequeueErr := e.dbCircuit.Do(claimCtx, func(innerCtx context.Context) error {
 		runs, requested, err = e.dequeueRuns(innerCtx, available)
 		return err
 	})

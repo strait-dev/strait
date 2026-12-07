@@ -20,6 +20,7 @@ which function or statement each action stands for.
 | [delete-alert](delete-alert/README.md) | the sweep that tells the operator about a project delete, against revives, a second scheduler and a crash |
 | [triggers](triggers/README.md) | idempotency keys under concurrent triggers, debounce bursts, event fan-out under redelivery |
 | [redelivery](redelivery/README.md) | which stored event outcomes a redelivery by another key may replace |
+| [drain](drain/README.md) | one executor's shutdown while it claims and runs jobs, and a cancel between a claim and the call |
 
 ## Running
 

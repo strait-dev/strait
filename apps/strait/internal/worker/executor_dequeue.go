@@ -74,12 +74,12 @@ func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatc
 		return 0
 	}
 	workerRuns, wErr := wq.DequeueNForWorkerQueues(ctx, workerLimit, workerQueues)
+	// A scan that fails on a later route still returns what it claimed before it.
+	claimed.append(workerRuns)
 	if wErr != nil {
 		// Log but don't block the HTTP pass result.
-		e.logger.Warn("worker dequeue failed", "error", wErr)
-		return workerLimit
+		e.logger.Warn("worker dequeue failed", "claimed", len(workerRuns), "error", wErr)
 	}
-	claimed.append(workerRuns)
 	return workerLimit
 }
 
@@ -103,7 +103,13 @@ func (e *Executor) dequeueAcrossPartitions(ctx context.Context, capacity int) ([
 			qm.PartitionDequeueLag.Record(ctx, time.Since(partStart).Seconds())
 		}
 		if err != nil {
-			return nil, err
+			if len(claimed.runs) == 0 {
+				return nil, err
+			}
+			// Earlier partitions' runs are claimed already, so this poll still runs them.
+			e.logger.Warn("partition dequeue failed after a partial claim",
+				"claimed", len(claimed.runs), "error", err)
+			break
 		}
 		if len(runs) == 0 {
 			continue
