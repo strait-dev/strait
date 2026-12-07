@@ -68,6 +68,9 @@ func (baseReaperStore) ListExpiredEventTriggers(_ context.Context) ([]domain.Eve
 func (baseReaperStore) UpdateEventTriggerStatus(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 	return nil
 }
+func (baseReaperStore) UpdateEventTriggerStatusFrom(_ context.Context, _, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+	return nil
+}
 func (baseReaperStore) CancelEventTriggersByWorkflowRun(_ context.Context, _ string) (int64, error) {
 	return 0, nil
 }

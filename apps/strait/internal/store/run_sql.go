@@ -141,14 +141,18 @@ run_attempt_open AS (
 )`
 }
 
-// runWaitCloseEffect closes the event waits of a run that finished, so a later event finds no
-// one waiting.
+// runWaitCloseEffect closes the event waits a move ends, so a later event finds no one waiting
+// and the reaper cannot time out a run that moved on. A finished run waits for nothing. A run
+// that is queued again has stopped waiting for the children it spawned.
 const runWaitCloseEffect = `
 run_wait_close AS (
-	UPDATE event_triggers t SET status = 'canceled', error = 'job run ' || m.state
+	UPDATE event_triggers t
+	SET status = 'canceled',
+	    error = CASE WHEN m.state = 'queued' THEN 'job run resumed' ELSE 'job run ' || m.state END
 	FROM moved m
 	WHERE t.job_run_id = m.id AND t.status = 'waiting'
-	  AND m.state IN ('completed', 'failed', 'timed_out', 'expired', 'canceled', 'dead_letter')
+	  AND (m.state IN ('completed', 'failed', 'timed_out', 'expired', 'canceled', 'dead_letter')
+	       OR (m.state = 'queued' AND starts_with(t.event_key, '` + domain.SpawnAwaitEventKeyPrefix + `')))
 )`
 
 // RunMoveEffects returns the CTEs that follow moved when moved holds state changes. lease is a

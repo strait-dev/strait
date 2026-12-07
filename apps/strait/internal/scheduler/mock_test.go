@@ -332,6 +332,10 @@ func (m *mockReaperStore) UpdateEventTriggerStatus(ctx context.Context, id strin
 	return nil
 }
 
+func (m *mockReaperStore) UpdateEventTriggerStatusFrom(ctx context.Context, id, _, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
+	return m.UpdateEventTriggerStatus(ctx, id, status, responsePayload, receivedAt, errMsg)
+}
+
 func (m *mockReaperStore) CancelEventTriggersByWorkflowRun(_ context.Context, _ string) (int64, error) {
 	return 0, nil
 }

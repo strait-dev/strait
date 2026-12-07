@@ -995,6 +995,10 @@ const (
 	TriggerTypeSleep = "sleep"
 )
 
+// SpawnAwaitEventKeyPrefix starts the event key a run waits on for a child it spawned,
+// followed by the child's run ID. Such a wait ends when the run is queued again.
+const SpawnAwaitEventKeyPrefix = "spawn-await:"
+
 // DefaultEventTimeoutSecs is the default timeout for wait_for_event steps (1 hour).
 const DefaultEventTimeoutSecs = 3600
 

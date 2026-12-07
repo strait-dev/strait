@@ -85,7 +85,7 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 			if child.wait == nil {
 				return nil
 			}
-			child.wait.EventKey = spawnAwaitEventKey(child.run.ID)
+			child.wait.EventKey = domain.SpawnAwaitEventKeyPrefix + child.run.ID
 			if err := s.store.CreateEventTrigger(txCtx, child.wait); err != nil {
 				return fmt.Errorf("create await event trigger: %w", err)
 			}
@@ -93,11 +93,6 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 		})
 	})
 	return s.childRunAPIError(ctx, err, child.failure)
-}
-
-// spawnAwaitEventKey names the event a parent waits on for the child it spawned.
-func spawnAwaitEventKey(childRunID string) string {
-	return "spawn-await:" + childRunID
 }
 
 // holdParentClaim keeps the parent claimed by the token's attempt until tx
