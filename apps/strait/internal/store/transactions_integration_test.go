@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,7 +16,9 @@ import (
 	"strait/internal/testutil"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -383,5 +386,132 @@ func TestDB044BootstrapIsOneUnit(t *testing.T) {
 		var steps int
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM workflow_step_runs WHERE workflow_run_id = $1`, run.ID).Scan(&steps))
 		assert.Equal(t, 2, steps)
+	})
+}
+
+// raiseSerializationFailure ends the transaction on ctx the way PostgreSQL ends
+// one that lost a serialization race.
+func raiseSerializationFailure(ctx context.Context) error {
+	tx, ok := store.TxFromContext(ctx)
+	if !ok {
+		return errors.New("no transaction on context")
+	}
+	_, err := tx.Exec(ctx, `DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = 'serialization_failure'; END $$`)
+	return err
+}
+
+func insertProbe(ctx context.Context, table, id string) error {
+	tx, ok := store.TxFromContext(ctx)
+	if !ok {
+		return errors.New("no transaction on context")
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO `+table+` (id) VALUES ($1)`, id)
+	return err
+}
+
+func TestDB041TransactionConflicts(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testDB.Pool)
+
+	t.Run("DB-041 a deadlock victim is run again and both transactions commit once", func(t *testing.T) {
+		createTxProbeTable(t, "db041_deadlock")
+		_, err := testDB.Pool.Exec(ctx, `INSERT INTO db041_deadlock (id) VALUES ('left'), ('right')`)
+		require.NoError(t, err)
+
+		var holding sync.WaitGroup
+		holding.Add(2)
+		var attempts atomic.Int32
+		lockInOrder := func(marker, first, second string) error {
+			var once sync.Once
+			return q.RunInTx(ctx, func(txCtx context.Context, _ *store.Queries) error {
+				attempts.Add(1)
+				// Only the first attempt waits for the other side, so the pair
+				// deadlocks once and the retry runs alone.
+				arrive := func() { once.Do(holding.Done) }
+				defer arrive()
+				tx, ok := store.TxFromContext(txCtx)
+				if !ok {
+					return errors.New("no transaction on context")
+				}
+				if err := insertProbe(txCtx, "db041_deadlock", marker); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(txCtx, `UPDATE db041_deadlock SET id = id WHERE id = $1`, first); err != nil {
+					return err
+				}
+				arrive()
+				holding.Wait()
+				_, err := tx.Exec(txCtx, `UPDATE db041_deadlock SET id = id WHERE id = $1`, second)
+				return err
+			})
+		}
+
+		var oneErr, twoErr error
+		var wg conc.WaitGroup
+		wg.Go(func() { oneErr = lockInOrder("one", "left", "right") })
+		wg.Go(func() { twoErr = lockInOrder("two", "right", "left") })
+		wg.Wait()
+
+		require.NoError(t, oneErr)
+		require.NoError(t, twoErr)
+		assert.Equal(t, int32(3), attempts.Load(), "one of the two runs a second time")
+		assert.Equal(t, []string{"left", "one", "right", "two"}, probeRows(t, "db041_deadlock"))
+	})
+
+	t.Run("DB-041 a conflict that persists is a typed Conflict with no partial write", func(t *testing.T) {
+		createTxProbeTable(t, "db041_persistent")
+		runs := 0
+
+		err := q.RunInTx(ctx, func(txCtx context.Context, _ *store.Queries) error {
+			runs++
+			if err := insertProbe(txCtx, "db041_persistent", "lost"); err != nil {
+				return err
+			}
+			return raiseSerializationFailure(txCtx)
+		})
+
+		require.ErrorIs(t, err, store.ErrTxConflict)
+		var conflict *store.TxConflictError
+		require.ErrorAs(t, err, &conflict)
+		assert.Equal(t, 4, conflict.Attempts)
+		assert.Equal(t, 4, runs)
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		assert.Equal(t, "40001", pgErr.Code)
+		assert.Empty(t, probeRows(t, "db041_persistent"))
+	})
+
+	t.Run("DB-041 any other error is returned after one run", func(t *testing.T) {
+		createTxProbeTable(t, "db041_other")
+		runs := 0
+
+		err := q.RunInTx(ctx, func(txCtx context.Context, _ *store.Queries) error {
+			runs++
+			if err := insertProbe(txCtx, "db041_other", "twice"); err != nil {
+				return err
+			}
+			return insertProbe(txCtx, "db041_other", "twice")
+		})
+
+		require.Error(t, err)
+		require.NotErrorIs(t, err, store.ErrTxConflict)
+		assert.Equal(t, 1, runs)
+		assert.Empty(t, probeRows(t, "db041_other"))
+	})
+
+	t.Run("DB-041 only the outer transaction retries", func(t *testing.T) {
+		outer, inner := 0, 0
+
+		err := q.RunInTx(ctx, func(txCtx context.Context, tq *store.Queries) error {
+			outer++
+			return tq.RunInTx(txCtx, func(nestedCtx context.Context, _ *store.Queries) error {
+				inner++
+				return raiseSerializationFailure(nestedCtx)
+			})
+		})
+
+		require.ErrorIs(t, err, store.ErrTxConflict)
+		assert.Equal(t, 4, outer)
+		assert.Equal(t, 4, inner)
 	})
 }
