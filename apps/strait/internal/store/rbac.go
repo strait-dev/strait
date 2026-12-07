@@ -215,7 +215,7 @@ func (q *Queries) AssignMemberRole(ctx context.Context, m *domain.ProjectMemberR
 
 	query := `
 		INSERT INTO project_member_roles (id, project_id, user_id, role_id, granted_by)
-		VALUES ($1, $2, $3, $4, $5)
+		SELECT $1, $2, $3, r.id, $5 FROM project_roles r WHERE r.id = $4 AND r.project_id = $2
 		ON CONFLICT (project_id, user_id) DO UPDATE SET role_id = EXCLUDED.role_id, granted_by = EXCLUDED.granted_by
 		RETURNING id, created_at`
 
@@ -223,6 +223,9 @@ func (q *Queries) AssignMemberRole(ctx context.Context, m *domain.ProjectMemberR
 	// caller sees the stored assignment, not the id it generated.
 	return q.keepOneAdmin(ctx, m.ProjectID, func(ctx context.Context, q *Queries) error {
 		err := q.db.QueryRow(ctx, query, m.ID, m.ProjectID, m.UserID, m.RoleID, m.GrantedBy).Scan(&m.ID, &m.CreatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("assign member role: %w", ErrRoleNotFound)
+		}
 		if err != nil {
 			return fmt.Errorf("assign member role: %w", err)
 		}
@@ -355,7 +358,7 @@ func (q *Queries) GetUserPermissionsWithVersion(ctx context.Context, projectID, 
 		WITH RECURSIVE role_tree AS (
 			SELECT pr.id, pr.project_id, pr.parent_role_id, pr.permissions, pr.cache_version, 1 AS depth
 			FROM project_member_roles pmr
-			JOIN project_roles pr ON pr.id = pmr.role_id
+			JOIN project_roles pr ON pr.id = pmr.role_id AND pr.project_id = pmr.project_id
 			WHERE pmr.project_id = $1 AND pmr.user_id = $2
 			UNION ALL
 			SELECT parent.id, parent.project_id, parent.parent_role_id, parent.permissions, parent.cache_version, rt.depth + 1

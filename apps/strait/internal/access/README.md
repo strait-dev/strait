@@ -24,6 +24,8 @@ the API wires to the store and its caches.
 - `Organizations` builds the store scope of an organization (`Scope`), admits the creation
   and rotation of organization-wide keys (`CanCreateKey`), and admits an organization owner
   who grants themselves a project role (`CanSelfGrant`).
+- `CanReadOrg(actor, orgID)` admits a read across an organization's projects: a key of that
+  organization, or the management secret.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.
 - Errors, matched with `errors.Is`: `ErrUnauthenticated`, `ErrForbidden`, `ErrKeyExpired`,
   `ErrKeyRevoked`, `ErrGraceExpired`, `ErrLockedOut`, `ErrTokenInvalid`, `ErrUnavailable`.

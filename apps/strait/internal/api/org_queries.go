@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"strait/internal/access"
 	"strait/internal/domain"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -36,6 +37,19 @@ func validateOrgIDForInternalCaller(ctx context.Context, orgID, op string) error
 	return nil
 }
 
+// admitOrgRead checks a cross-project read of an organization and logs the ones
+// made with the management secret.
+func admitOrgRead(ctx context.Context, orgID, op string) error {
+	actor := accessActor(ctx)
+	if err := access.CanReadOrg(actor, orgID); err != nil {
+		return accessError(err)
+	}
+	if actor.Kind == access.KindInternal {
+		return validateOrgIDForInternalCaller(ctx, orgID, op)
+	}
+	return nil
+}
+
 type ListOrgRunsInput struct {
 	OrgID  string `path:"orgID"`
 	Limit  string `query:"limit"`
@@ -45,21 +59,8 @@ type ListOrgRunsOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListOrgRuns(ctx context.Context, input *ListOrgRunsInput) (*ListOrgRunsOutput, error) {
 	orgID := input.OrgID
-	callerOrgID := orgIDFromContext(ctx)
-	if callerOrgID == "" {
-		if scopesFromContext(ctx) != nil {
-			return nil, huma.Error403Forbidden("org-scoped api key required for cross-project queries")
-		}
-		if err := validateOrgIDForInternalCaller(ctx, orgID, "ListOrgRuns"); err != nil {
-			return nil, err
-		}
-	} else {
-		if orgID == "" {
-			return nil, huma.Error400BadRequest("org_id is required")
-		}
-		if callerOrgID != orgID {
-			return nil, huma.Error403Forbidden("api key does not belong to this organization")
-		}
+	if err := admitOrgRead(ctx, orgID, "ListOrgRuns"); err != nil {
+		return nil, err
 	}
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
@@ -85,21 +86,8 @@ type ListOrgJobsOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListOrgJobs(ctx context.Context, input *ListOrgJobsInput) (*ListOrgJobsOutput, error) {
 	orgID := input.OrgID
-	callerOrgID := orgIDFromContext(ctx)
-	if callerOrgID == "" {
-		if scopesFromContext(ctx) != nil {
-			return nil, huma.Error403Forbidden("org-scoped api key required for cross-project queries")
-		}
-		if err := validateOrgIDForInternalCaller(ctx, orgID, "ListOrgJobs"); err != nil {
-			return nil, err
-		}
-	} else {
-		if orgID == "" {
-			return nil, huma.Error400BadRequest("org_id is required")
-		}
-		if callerOrgID != orgID {
-			return nil, huma.Error403Forbidden("api key does not belong to this organization")
-		}
+	if err := admitOrgRead(ctx, orgID, "ListOrgJobs"); err != nil {
+		return nil, err
 	}
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {

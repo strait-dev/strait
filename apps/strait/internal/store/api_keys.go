@@ -206,7 +206,7 @@ func (q *Queries) RevokeAPIKey(ctx context.Context, scope ProjectScope, id strin
 		return fmt.Errorf("revoke api key: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("api key not found or already revoked")
+		return fmt.Errorf("%w or already revoked", ErrAPIKeyNotFound)
 	}
 
 	evictAPIKeyTouch(id)

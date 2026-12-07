@@ -33,6 +33,21 @@ func (o Organizations) Scope(ctx context.Context, orgID string) (store.OrgScope,
 	return scope, nil
 }
 
+// CanReadOrg admits a read across every project of an organization: an
+// organization-wide key of it, or the management secret. People and machines
+// read one project at a time.
+func CanReadOrg(actor Actor, orgID string) error {
+	switch {
+	case actor.Kind == KindInternal:
+		return nil
+	case actor.Kind != KindAPIKey || actor.OrgID == "":
+		return deny(ErrForbidden, "org-scoped api key required for cross-project queries")
+	case actor.OrgID != orgID:
+		return deny(ErrForbidden, "api key does not belong to this organization")
+	}
+	return nil
+}
+
 // CanCreateKey admits a new secret for a key that reaches every project of
 // orgID: the management secret acting for itself, or an owner or admin of the
 // organization. orgID must be the organization of the key's project.

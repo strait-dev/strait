@@ -63,7 +63,12 @@ var isolationScoped = map[string]isolationCase{
 	"cost_stats_hourly":   isolationCostStats,
 	"usage_daily":         isolationUsageDaily,
 
-	"oidc_claim_mappings": isolationOIDCClaimMapping,
+	"api_keys":             isolationAPIKey,
+	"oidc_claim_mappings":  isolationOIDCClaimMapping,
+	"project_member_roles": isolationMemberRole,
+	"project_roles":        isolationProjectRole,
+	"resource_policies":    isolationResourcePolicy,
+	"tag_policies":         isolationTagPolicy,
 }
 
 var isolationUnscoped = map[string]string{
@@ -85,12 +90,9 @@ var isolationUnscoped = map[string]string{
 	"event_sources":    "P3-18",
 	"event_triggers":   "P3-18",
 
-	"api_keys":             "P3-20",
-	"cli_device_codes":     "P3-20",
-	"project_member_roles": "P3-20",
-	"project_roles":        "P3-20",
-	"resource_policies":    "P3-20",
-	"tag_policies":         "P3-20",
+	// A device code is looked up by the secret codes of one sign-in, before the
+	// caller has a project.
+	"cli_device_codes": "looked up by its secret codes",
 
 	"job_memory":          "P3-22",
 	"project_rate_limits": "P3-22",
@@ -270,10 +272,146 @@ func isolationEnvironment(t *testing.T, ctx context.Context, q *store.Queries, o
 	}
 }
 
-func isolationOIDCClaimMapping(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+// isolationProjectRoleRow creates a custom role in the owner's project.
+func isolationProjectRoleRow(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) *domain.ProjectRole {
 	t.Helper()
 	role := &domain.ProjectRole{ProjectID: owner.ProjectID(), Name: "isolated-" + newID(), Permissions: []string{domain.ScopeJobsRead}}
 	require.NoError(t, q.CreateProjectRole(ctx, role))
+	return role
+}
+
+func isolationAPIKey(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	key := &domain.APIKey{
+		ProjectID: owner.ProjectID(), Name: "isolated", KeyHash: newID(), KeyPrefix: "strait_abcde",
+		Scopes: []string{domain.ScopeJobsRead},
+	}
+	require.NoError(t, q.CreateAPIKey(ctx, key))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetAPIKeyByID(ctx, scope, key.ID)
+			return isolationSeen(err, store.ErrAPIKeyNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListAPIKeysByProject(ctx, scope.ProjectID(), 10, nil)
+			return slices.ContainsFunc(listed, func(k domain.APIKey) bool { return k.ID == key.ID }), err
+		},
+		// Revoking is the one change a caller makes to a key.
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.RevokeAPIKey(ctx, scope, key.ID), store.ErrAPIKeyNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{key.ID},
+	}
+}
+
+func isolationProjectRole(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	role := isolationProjectRoleRow(t, ctx, q, owner)
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetProjectRole(ctx, scope, role.ID)
+			return isolationSeen(err, store.ErrRoleNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListProjectRoles(ctx, scope.ProjectID(), 10, nil)
+			return slices.ContainsFunc(listed, func(r domain.ProjectRole) bool { return r.ID == role.ID }), err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			taken := &domain.ProjectRole{ID: role.ID, ProjectID: scope.ProjectID(), Name: "taken", Permissions: []string{domain.ScopeAll}}
+			return isolationRefused(q.UpdateProjectRole(ctx, scope, taken), store.ErrRoleNotFound)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.DeleteProjectRole(ctx, scope, role.ID), store.ErrRoleNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{role.ID},
+	}
+}
+
+func isolationMemberRole(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	role := isolationProjectRoleRow(t, ctx, q, owner)
+	userID := "user-" + newID()
+	require.NoError(t, q.AssignMemberRole(ctx, &domain.ProjectMemberRole{ProjectID: owner.ProjectID(), UserID: userID, RoleID: role.ID}))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			held, err := q.GetUserPermissions(ctx, scope.ProjectID(), userID)
+			return len(held) > 0, err
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListProjectMembers(ctx, scope.ProjectID(), 10, nil)
+			return slices.ContainsFunc(listed, func(m domain.ProjectMemberRole) bool { return m.UserID == userID }), err
+		},
+		// Another project cannot hand out this project's role.
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			err := q.AssignMemberRole(ctx, &domain.ProjectMemberRole{ProjectID: scope.ProjectID(), UserID: userID, RoleID: role.ID})
+			if scope.ProjectID() != owner.ProjectID() {
+				return isolationRefused(err, store.ErrRoleNotFound)
+			}
+			return err
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.RemoveMemberRole(ctx, scope.ProjectID(), userID), store.ErrMemberNotFound)
+		},
+		where: `project_id = $1 AND user_id = $2`,
+		args:  []any{owner.ProjectID(), userID},
+	}
+}
+
+func isolationResourcePolicy(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	policy := &domain.ResourcePolicy{
+		ProjectID: owner.ProjectID(), ResourceType: "job", ResourceID: newID(),
+		UserID: "user-" + newID(), Actions: []string{domain.ScopeJobsRead},
+	}
+	require.NoError(t, q.CreateResourcePolicy(ctx, policy))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			actions, err := q.GetResourcePolicies(ctx, scope.ProjectID(), policy.ResourceType, policy.ResourceID, policy.UserID)
+			return len(actions) > 0, err
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListResourcePolicies(ctx, scope.ProjectID(), policy.ResourceType, policy.ResourceID, 10, nil)
+			return slices.ContainsFunc(listed, func(p domain.ResourcePolicy) bool { return p.ID == policy.ID }), err
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			_, _, err := q.DeleteResourcePolicy(ctx, scope.ProjectID(), policy.ID)
+			return isolationRefused(err, store.ErrResourcePolicyNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{policy.ID},
+	}
+}
+
+func isolationTagPolicy(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	policy := &domain.TagPolicy{
+		ProjectID: owner.ProjectID(), ResourceType: "job", UserID: "user-" + newID(),
+		TagKey: "team", TagValue: "isolated", Actions: []string{domain.ScopeJobsRead},
+	}
+	require.NoError(t, q.CreateTagPolicy(ctx, policy))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			actions, err := q.GetTagPolicyActions(ctx, scope.ProjectID(), policy.ResourceType, policy.UserID, map[string]string{"team": "isolated"})
+			return len(actions) > 0, err
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListTagPolicies(ctx, scope.ProjectID(), policy.ResourceType, policy.UserID, 10, nil)
+			return slices.ContainsFunc(listed, func(p domain.TagPolicy) bool { return p.ID == policy.ID }), err
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			_, _, err := q.DeleteTagPolicy(ctx, scope.ProjectID(), policy.ID)
+			return isolationRefused(err, store.ErrTagPolicyNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{policy.ID},
+	}
+}
+
+func isolationOIDCClaimMapping(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	role := isolationProjectRoleRow(t, ctx, q, owner)
 	mapping := &domain.OIDCClaimMapping{ClaimName: "azp", ClaimValue: "isolated", RoleID: role.ID}
 	require.NoError(t, q.CreateOIDCClaimMapping(ctx, owner, mapping))
 	return isolationRow{

@@ -34,23 +34,23 @@ type testIssuer struct {
 	down      bool
 }
 
-func newTestIssuer(t *testing.T) *testIssuer {
-	t.Helper()
+func newTestIssuer(tb testing.TB) *testIssuer {
+	tb.Helper()
 	issuer := &testIssuer{keys: map[string]*rsa.PrivateKey{}}
-	issuer.publish(t, "key-1")
+	issuer.publish(tb, "key-1")
 	issuer.server = httptest.NewServer(http.HandlerFunc(issuer.serve))
-	t.Cleanup(issuer.server.Close)
+	tb.Cleanup(issuer.server.Close)
 	return issuer
 }
 
 // publish makes kid the one published key, creating it if needed.
-func (i *testIssuer) publish(t *testing.T, kid string) {
-	t.Helper()
+func (i *testIssuer) publish(tb testing.TB, kid string) {
+	tb.Helper()
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.keys[kid] == nil {
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
-		require.NoError(t, err)
+		require.NoError(tb, err)
 		i.keys[kid] = key
 	}
 	i.published = []string{kid}
@@ -90,14 +90,14 @@ func (i *testIssuer) serve(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys})
 }
 
-func (i *testIssuer) sign(t *testing.T, kid string, claims jwt.MapClaims) string {
-	t.Helper()
+func (i *testIssuer) sign(tb testing.TB, kid string, claims jwt.MapClaims) string {
+	tb.Helper()
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	token.Header["kid"] = kid
 	signed, err := token.SignedString(i.keys[kid])
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	return signed
 }
 
