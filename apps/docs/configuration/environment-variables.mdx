@@ -200,6 +200,27 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `KMS_KEY_ID` | - | KMS key id or ARN. Required with `aws-kms`, and refused with `local`. Region and credentials come from the standard AWS variables, such as `AWS_REGION`. |
 | `KMS_ENVIRONMENT_KEY_IDS` | - | Comma-separated `environment_id=key_id` pairs that give an environment its own KMS key. Other environments use `KMS_KEY_ID`. |
 
+## Object storage
+
+A bucket for values that are too large for a database row (over 256 KB, up to 10 MB). No API
+endpoint stores a value there, so these settings can stay empty.
+
+| Variable | Default | Description |
+|---|---|---|
+| `BLOB_S3_BUCKET` | - | Bucket name. Empty means no object storage. The other `BLOB_S3_` variables are refused without it. |
+| `BLOB_S3_ENDPOINT` | - | `http` or `https` URL of an S3-compatible store, addressed path style. It cannot carry credentials or a query. Empty means AWS S3. |
+| `BLOB_S3_REGION` | - | Region of the bucket. Empty uses `AWS_REGION`. |
+| `BLOB_S3_KMS_KEY_ID` | - | KMS key that encrypts each object (SSE-KMS). Empty leaves encryption to the bucket default. |
+
+Credentials come from the standard AWS variables, such as `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`, or from an attached role. They need to put, tag, and get objects, and to
+list the bucket so that a missing object is reported as missing.
+
+Every object is uploaded with the tag `retention=<days>`, so the store must accept object tags on
+upload, and not every S3-compatible store does. Strait never deletes an object: add one lifecycle
+rule to the bucket for each retention value. A rule counts from the upload, so set its expiry
+longer than the tag value by the longest time a record can wait before its retention starts.
+
 ## Monitoring
 
 | Variable | Default | Description |

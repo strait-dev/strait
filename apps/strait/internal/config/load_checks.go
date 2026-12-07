@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,12 +127,20 @@ func checkLegacyEnvNames(logger *slog.Logger, lookup func(string) (string, bool)
 // harnessEnvPrefixes are STRAIT_ variables read by test harnesses, not by Config.
 var harnessEnvPrefixes = []string{"STRAIT_TEST_", "STRAIT_E2E", "STRAIT_CRASH", "STRAIT_TIMELINE_"}
 
+// configFields lists every setting of Config, including those of embedded
+// structs and without the embedded structs themselves.
+func configFields() []reflect.StructField {
+	return slices.DeleteFunc(reflect.VisibleFields(reflect.TypeFor[Config]()), func(f reflect.StructField) bool {
+		return f.Anonymous
+	})
+}
+
 // KnownConfigEnvNames returns every environment variable name the Config struct reads.
 func KnownConfigEnvNames() []string {
-	t := reflect.TypeFor[Config]()
-	names := make([]string, 0, t.NumField())
-	for i := range t.NumField() {
-		if name := t.Field(i).Tag.Get("env"); name != "" {
+	fields := configFields()
+	names := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if name := f.Tag.Get("env"); name != "" {
 			names = append(names, name)
 		}
 	}

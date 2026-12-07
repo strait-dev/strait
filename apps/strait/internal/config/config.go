@@ -207,6 +207,9 @@ type Config struct {
 	// disabled (skip the check; meters are still recorded).
 	UsageEnforcement string `env:"USAGE_ENFORCEMENT" default:"enforce"`
 
+	// BlobConfig holds the object storage settings; see blob.go.
+	BlobConfig
+
 	// Worker/Executor timeouts
 	WebhookTimeout             time.Duration `env:"WEBHOOK_TIMEOUT" default:"10s"`
 	WebhookIdleConnTimeout     time.Duration `env:"WEBHOOK_IDLE_CONN_TIMEOUT" default:"1m"`
@@ -453,6 +456,7 @@ func validateLoaded(cfg *Config) error {
 		validateAuditConfig,
 		validateWorkerStreamConfig,
 		validateUsageConfig,
+		validateBlobConfig,
 	}
 	for _, validate := range validators {
 		if err := validate(cfg); err != nil {

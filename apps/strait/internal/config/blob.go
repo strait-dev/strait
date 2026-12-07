@@ -1,0 +1,56 @@
+package config
+
+import (
+	"net/url"
+	"strings"
+
+	"strait/internal/domain"
+)
+
+// BlobConfig locates the object storage that holds values too large for a
+// database row. Credentials come from the standard AWS configuration chain, so
+// no setting here is a secret.
+type BlobConfig struct {
+	// BlobS3Bucket enables object storage. Empty means none.
+	BlobS3Bucket string `env:"BLOB_S3_BUCKET"`
+	// BlobS3Endpoint is the URL of an S3-compatible store. Empty means AWS S3.
+	BlobS3Endpoint string `env:"BLOB_S3_ENDPOINT"`
+	// BlobS3Region overrides AWS_REGION for the bucket.
+	BlobS3Region string `env:"BLOB_S3_REGION"`
+	// BlobS3KMSKeyID has S3 encrypt each object with this KMS key.
+	BlobS3KMSKeyID string `env:"BLOB_S3_KMS_KEY_ID"`
+}
+
+// validateBlobConfig fails start on settings that cannot be used. Messages never
+// repeat the endpoint, which an operator may have written a password into.
+func validateBlobConfig(cfg *Config) error {
+	if cfg.BlobS3Bucket == "" {
+		for _, setting := range []struct{ name, value string }{
+			{"BLOB_S3_ENDPOINT", cfg.BlobS3Endpoint},
+			{"BLOB_S3_REGION", cfg.BlobS3Region},
+			{"BLOB_S3_KMS_KEY_ID", cfg.BlobS3KMSKeyID},
+		} {
+			if setting.value != "" {
+				return &domain.ConfigError{Field: setting.name, Message: "is set but BLOB_S3_BUCKET is empty"}
+			}
+		}
+		return nil
+	}
+	if strings.ContainsAny(cfg.BlobS3Bucket, "/ \t\r\n") {
+		return &domain.ConfigError{Field: "BLOB_S3_BUCKET", Message: "must be a bucket name, not a URL or a path"}
+	}
+	if cfg.BlobS3Endpoint == "" {
+		return nil
+	}
+	u, err := url.Parse(cfg.BlobS3Endpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return &domain.ConfigError{Field: "BLOB_S3_ENDPOINT", Message: "must be an http or https URL"}
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return &domain.ConfigError{
+			Field:   "BLOB_S3_ENDPOINT",
+			Message: "must not carry credentials, a query, or a fragment; set credentials in the AWS variables",
+		}
+	}
+	return nil
+}
