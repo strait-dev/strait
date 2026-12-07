@@ -10,7 +10,8 @@ CONSTANTS
     CloseOnResume,  \* a move back to the queue cancels the wait in the same statement
     MarkOnlyOpen,   \* the reaper marks a trigger only while it is still waiting
     HeldOnly,       \* the reaper times out only a run that is still waiting
-    Locked          \* the limit's count and the insert hold the project's lock
+    Locked,         \* the limit's count and the insert hold the project's lock
+    OneCommit       \* the wait is marked and the run ended in one transaction
 
 Free == "free"
 
@@ -97,32 +98,44 @@ List(p) ==
     /\ reaper' = [reaper EXCEPT ![p] = "listed"]
     /\ UNCHANGED <<run, trig, expired, spawn, lock, resumed, reopened>>
 
-\* The write of "timed_out" on the trigger, later in the same pass.
+Ended(p) ==
+    IF run[p] = "waiting" \/ (~HeldOnly /\ run[p] # "timed_out")
+    THEN [run EXCEPT ![p] = "timed_out"]
+    ELSE run
+
+\* store.TimeOutEventWait: the write of "timed_out" on the trigger, later in the same
+\* pass. With OneCommit it ends the run in the same transaction, under the run's row
+\* lock.
 Mark(p) ==
     /\ reaper[p] = "listed"
     /\ IF MarkOnlyOpen /\ trig[p] # "waiting"
        THEN /\ reaper' = [reaper EXCEPT ![p] = "idle"]
-            /\ UNCHANGED <<trig, reopened>>
+            /\ UNCHANGED <<run, trig, reopened>>
        ELSE /\ trig' = [trig EXCEPT ![p] = "timed_out"]
             /\ reopened' = (reopened \/ trig[p] # "waiting")
-            /\ reaper' = [reaper EXCEPT ![p] = "marked"]
-    /\ UNCHANGED <<run, expired, spawn, lock, resumed>>
+            /\ reaper' = [reaper EXCEPT ![p] = IF OneCommit THEN "idle" ELSE "marked"]
+            /\ run' = IF OneCommit THEN Ended(p) ELSE run
+    /\ UNCHANGED <<expired, spawn, lock, resumed>>
 
-\* The reaper's read of the run and its compare-and-set to timed_out, as one step:
-\* the set fails when the run has left the state that was read.
+\* Without OneCommit: the read of the run and its compare-and-set to timed_out, in
+\* a transaction of their own.
 TimeOut(p) ==
     /\ reaper[p] = "marked"
     /\ reaper' = [reaper EXCEPT ![p] = "idle"]
-    /\ run' = IF run[p] = "waiting" \/ (~HeldOnly /\ run[p] # "timed_out")
-              THEN [run EXCEPT ![p] = "timed_out"]
-              ELSE run
+    /\ run' = Ended(p)
     /\ UNCHANGED <<trig, expired, spawn, lock, resumed, reopened>>
+
+\* The process dies between two transactions of a pass and forgets what it listed.
+Crash(p) ==
+    /\ reaper[p] # "idle"
+    /\ reaper' = [reaper EXCEPT ![p] = "idle"]
+    /\ UNCHANGED <<run, trig, expired, spawn, lock, resumed, reopened>>
 
 Next ==
     \E p \in Parents :
         \/ Lock(p) \/ Count(p) \/ Commit(p)
         \/ Expire(p) \/ Resume(p) \/ Claim(p)
-        \/ List(p) \/ Mark(p) \/ TimeOut(p)
+        \/ List(p) \/ Mark(p) \/ TimeOut(p) \/ Crash(p)
 
 Spec == Init /\ [][Next]_vars
 
@@ -143,4 +156,10 @@ ResumedNotTimedOut == \A p \in Parents : resumed[p] => run[p] # "timed_out"
 ClosedStaysClosed == ~reopened
 
 LimitHeld == Cardinality(Open) <= Limit
+
+\* A run left waiting on a timed out wait still has a pass that is about to end it:
+\* nothing else would ever move it.
+NotStranded ==
+    \A p \in Parents :
+        (trig[p] = "timed_out" /\ run[p] = "waiting") => reaper[p] = "marked"
 =============================================================================
