@@ -415,5 +415,5 @@ func validateWorkflowConfig(cronExpr, cronTimezone string, maxParallelSteps int)
 	if _, err := cron.ParseStandard(cronExpr); err != nil {
 		return errors.New("invalid cron expression")
 	}
-	return nil
+	return checkScheduleInterval(cronExpr)
 }

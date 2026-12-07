@@ -342,6 +342,11 @@ func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.
 	if err := validateOptionalCron(req.Cron, "invalid cron expression"); err != nil {
 		return err
 	}
+	if req.Cron != nil && *req.Cron != "" {
+		if err := checkScheduleInterval(*req.Cron); err != nil {
+			return huma.Error400BadRequest(err.Error())
+		}
+	}
 	if err := validateOptionalCron(req.ExecutionWindowCron, "invalid execution_window_cron expression"); err != nil {
 		return err
 	}

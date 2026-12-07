@@ -6,33 +6,20 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/robfig/cron/v3"
 )
 
 func alignToExecutionWindow(requested *time.Time, now time.Time, expr, tz string) (*time.Time, error) {
-	if tz == "" {
-		tz = "UTC"
-	}
-
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		return nil, err
-	}
-
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-	schedule, err := parser.Parse(expr)
-	if err != nil {
-		return nil, err
-	}
-
 	reference := now
 	if requested != nil && requested.After(reference) {
 		reference = *requested
 	}
-	referenceLocal := reference.In(loc)
 
-	if cronMatchesInstant(schedule, referenceLocal) {
+	opens, err := domain.ExecutionWindowOpensAt(expr, tz, reference)
+	if err != nil {
+		return nil, err
+	}
+
+	if !opens.After(reference) {
 		if requested != nil {
 			ts := requested.UTC()
 			return &ts, nil
@@ -40,15 +27,8 @@ func alignToExecutionWindow(requested *time.Time, now time.Time, expr, tz string
 		return nil, nil //nolint:nilnil // nil signals "trigger now" with no explicit time.
 	}
 
-	next := schedule.Next(referenceLocal)
-	nextUTC := next.UTC()
-	return &nextUTC, nil
-}
-
-func cronMatchesInstant(schedule cron.Schedule, ts time.Time) bool {
-	truncated := ts.Truncate(time.Minute)
-	previousMinute := truncated.Add(-time.Minute)
-	return schedule.Next(previousMinute).Equal(truncated)
+	opensUTC := opens.UTC()
+	return &opensUTC, nil
 }
 
 func triggerScheduledAt(
