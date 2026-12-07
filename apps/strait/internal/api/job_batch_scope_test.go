@@ -16,7 +16,7 @@ import (
 
 // An internal caller with no project may name jobs of several. Each project is
 // written under its own scope, and an id with no job is skipped.
-func TestBatchDisableJobs_InternalCallerScopesEachProject(t *testing.T) {
+func TestDB008_BatchDisableByInternalCallerScopesEachProject(t *testing.T) {
 	t.Parallel()
 
 	var mu sync.Mutex
