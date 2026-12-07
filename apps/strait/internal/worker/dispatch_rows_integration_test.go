@@ -107,7 +107,7 @@ func TestDISP123_CircuitStateIsSharedAcrossEngineNodes(t *testing.T) {
 		nodeTwo.ExecuteForTest(ctx, run)
 
 		assert.EqualValues(t, 5, hits.Load(), "node 2 must not call the endpoint")
-		assert.Equal(t, domain.RunStateQueued, runStatus(t, st, run.ID), "the run waits for the circuit instead of failing")
+		assert.Equal(t, domain.RunStateWaiting, runStatus(t, st, run.ID), "the run waits for the circuit instead of failing")
 	})
 
 	t.Run("DISP-154 a circuit opened for project A does not block project B on the same URL", func(t *testing.T) {
@@ -151,7 +151,7 @@ func TestStraitV2Plan14_UnhealthyEndpointRecovers(t *testing.T) {
 		node.ExecuteForTest(ctx, run)
 
 		assert.Zero(t, hits.Load())
-		assert.Equal(t, domain.RunStateQueued, runStatus(t, st, run.ID))
+		assert.Equal(t, domain.RunStateWaiting, runStatus(t, st, run.ID))
 	})
 
 	t.Run("strait-v2-plan#14 after the cooldown one probe reaches the endpoint across nodes", func(t *testing.T) {

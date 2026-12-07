@@ -459,8 +459,17 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 // the statement pinned, which are the job version, the attempt budget, the run deadline, the
 // queue and the execution mode.
 func ScanInsertedRun(row pgx.Row, run *domain.JobRun) error {
-	return row.Scan(&run.CreatedAt, &run.JobVersion, &run.JobVersionID, &run.MaxAttempts, &run.DeadlineAt,
-		&run.QueueName, &run.ExecutionMode)
+	var queueName string
+	if err := row.Scan(&run.CreatedAt, &run.JobVersion, &run.JobVersionID, &run.MaxAttempts, &run.DeadlineAt,
+		&queueName, &run.ExecutionMode); err != nil {
+		return err
+	}
+	// A worker run's ready event is routed by the queue of the version it is
+	// pinned to. No other read of a run carries a queue name.
+	if run.ExecutionMode == domain.ExecutionModeWorker {
+		run.QueueName = queueName
+	}
+	return nil
 }
 
 // InsertRun runs a prepared insert on db and reads the new row into run. It returns

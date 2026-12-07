@@ -25,7 +25,7 @@ func TestJobCanaryRoutesNewRuns(t *testing.T) {
 		t.Helper()
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("project-job-canary"))
-		_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET max_attempts = 3, queue_name = 'old' WHERE id = $1`, job.ID)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET max_attempts = 3, queue_name = 'old', execution_mode = 'worker' WHERE id = $1`, job.ID)
 		require.NoError(t, err)
 		job.MaxAttempts = 5
 		job.Queue = "new"

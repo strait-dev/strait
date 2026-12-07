@@ -1201,7 +1201,7 @@ func TestE2E_JobVersionID(t *testing.T) {
 	require.NotEqual(t, "",
 
 		vid1)
-	require.True(t, strings.HasPrefix(vid1, "ver_"))
+	require.NoError(t, uuid.Validate(vid1))
 
 	jobID := asString(t, created, "id")
 	// Update job — should get new version_id.

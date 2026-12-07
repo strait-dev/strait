@@ -171,19 +171,11 @@ func TestE2E_JobVersioning_VersionHistory(t *testing.T) {
 		vw.Code)
 
 	versions := advDecodeSlice(t, vw)
-	require.Len(t, versions,
-
-		2)
-	require.EqualValues(t, 2, int(versions[0]["version"].(float64)))
-	require.Equal(t, "History V2",
-
-		versions[0]["name"].(string),
-	)
-	require.EqualValues(t, 1, int(versions[1]["version"].(float64)))
-	require.Equal(t, "History Base",
-
-		versions[1]["name"].(string))
-
+	require.Len(t, versions, 3, "every version is listed, the current one included")
+	for i, name := range []string{"History V3", "History V2", "History Base"} {
+		require.EqualValues(t, 3-i, int(versions[i]["version"].(float64)))
+		require.Equal(t, name, versions[i]["name"].(string))
+	}
 }
 
 func TestE2E_JobVersioning_RunStamped(t *testing.T) {
