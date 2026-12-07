@@ -140,12 +140,12 @@ func TestOutboxSinkStatements(t *testing.T) {
 	})
 
 	t.Run("EVT-027 a result is read only for the runs asked for", func(t *testing.T) {
-		without, err := q.ListOutboxRunDetails(ctx, system, []string{run.ID}, nil)
+		without, err := q.ListOutboxRunDetails(ctx, system, []string{run.ID}, nil, false)
 		require.NoError(t, err)
 		assert.Nil(t, without[run.ID].Result)
 		assert.Equal(t, "boom", without[run.ID].Error)
 
-		with, err := q.ListOutboxRunDetails(ctx, system, []string{run.ID}, []string{run.ID, "not-a-uuid"})
+		with, err := q.ListOutboxRunDetails(ctx, system, []string{run.ID}, []string{run.ID, "not-a-uuid"}, false)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"n":1}`, string(with[run.ID].Result))
 	})

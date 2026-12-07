@@ -106,3 +106,51 @@ func benchQueries(b *testing.B, queries *store.Queries) *store.Queries {
 	queries.SetAuditSigningKey(key)
 	return queries
 }
+
+// BenchmarkExportFinishedRuns exports 500 finished runs, each with a two line
+// timeline: their run rows and their timelines.
+func BenchmarkExportFinishedRuns(b *testing.B) {
+	ctx := context.Background()
+	require.NoError(b, eventsDB.CleanTables(ctx))
+	setup := benchQueries(b, store.New(eventsDB.Pool))
+	project := testutil.ID("relay-export-bench-project")
+	require.NoError(b, setup.CreateProject(ctx, &domain.Project{ID: project, OrgID: testutil.ID("relay-export-bench-org"), Name: "bench"}))
+	job := testutil.MustCreateJob(b, ctx, setup, &testutil.JobOpts{ProjectID: &project})
+	for range 500 {
+		run := testutil.MustCreateRun(b, ctx, setup, job, nil)
+		require.NoError(b, setup.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateRunning, nil))
+		require.NoError(b, setup.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil))
+	}
+	_, err := eventsDB.Pool.Exec(ctx, `DELETE FROM event_outbox WHERE payload->>'state' IS DISTINCT FROM 'completed'`)
+	require.NoError(b, err)
+	_, err = eventsDB.Pool.Exec(ctx, `UPDATE event_outbox SET published_at = now()`)
+	require.NoError(b, err)
+
+	counter := &testutil.RoundTrips{}
+	pool, err := eventsDB.TracedPool(ctx, counter)
+	require.NoError(b, err)
+	b.Cleanup(pool.Close)
+	relay, err := events.NewRelay(events.Config{
+		Store:     events.NewStore(store.New(pool)),
+		Dial:      func(context.Context) (events.Listener, error) { return nil, errors.New("not used by ExportPending") },
+		Analytics: discardAnalytics{},
+		Logger:    slog.New(slog.DiscardHandler),
+	})
+	require.NoError(b, err)
+
+	b.ReportAllocs()
+	counter.Reset()
+	for b.Loop() {
+		b.StopTimer()
+		_, err := eventsDB.Pool.Exec(ctx, `UPDATE event_outbox SET exported_at = NULL`)
+		require.NoError(b, err)
+		b.StartTimer()
+		require.NoError(b, relay.ExportPending(ctx))
+	}
+	counter.Report(b, b.N)
+}
+
+type discardAnalytics struct{}
+
+func (discardAnalytics) Insert(context.Context, []any) error { return nil }
+func (discardAnalytics) Healthy(context.Context) bool        { return true }

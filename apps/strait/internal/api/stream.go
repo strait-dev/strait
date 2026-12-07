@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,8 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"time"
+
+	"strait/internal/domain"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -30,6 +34,20 @@ type sseStreamOptions struct {
 	// already in a terminal state at handler entry. Log streams skip
 	// this so historical runs can replay buffered logs.
 	rejectIfTerminal bool
+	// runProjectOnly drops a message that names a project other than the run's.
+	// The run's channel is named by the run alone.
+	runProjectOnly bool
+}
+
+// namesAnotherProject reports whether msg names a project other than projectID.
+func namesAnotherProject(msg []byte, projectID string) bool {
+	if !bytes.Contains(msg, []byte(`"project_id"`)) {
+		return false
+	}
+	var named struct {
+		ProjectID string `json:"project_id"`
+	}
+	return json.Unmarshal(msg, &named) == nil && named.ProjectID != "" && named.ProjectID != projectID
 }
 
 var (
@@ -224,6 +242,9 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 			if !ok {
 				return
 			}
+			if opts.runProjectOnly && namesAnotherProject(msg, run.ProjectID) {
+				continue
+			}
 			if err := response.send(func(w io.Writer) error { return writeSSEDataFrame(w, dataPrefix, msg) }); err != nil {
 				slog.Debug("failed to write SSE data", "run_id", runID, "channel", channel, "error", err)
 				return
@@ -239,8 +260,9 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 
 func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request) {
 	s.streamSSE(w, r, sseStreamOptions{
-		channel:          "run:%s",
+		channel:          domain.RunStreamChannel("%s"),
 		rejectIfTerminal: true,
+		runProjectOnly:   true,
 	})
 }
 

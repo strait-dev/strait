@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/worker"
 
@@ -89,7 +88,6 @@ func BenchmarkJobHealthAtCacheBoundary(b *testing.B) {
 		Queue:              newWorkerQueue(b, env),
 		Store:              counter,
 		TxPool:             dbPool,
-		Publisher:          pubsub.NewRedisPublisher(env.Redis.Client),
 		HTTPClient:         http.DefaultClient,
 		PollInterval:       time.Hour,
 		HeartbeatInterval:  time.Hour,

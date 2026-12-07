@@ -628,30 +628,6 @@ func TestMetricsSubscriber_ExpiredStatus_RecordsDuration(t *testing.T) {
 	})
 }
 
-// Adversarial PubSubSubscriber tests.
-
-func TestPubSubSubscriber_EmptyRunID(t *testing.T) {
-	t.Parallel()
-	pub := &mockPublisher{}
-	sub := PubSubSubscriber(pub)
-
-	sub(context.Background(), RunLifecycleEvent{
-		Type:       EventCompleted,
-		Run:        &domain.JobRun{ID: "", JobID: "j1", ProjectID: "p1"},
-		FromStatus: domain.RunStateRunning,
-		ToStatus:   domain.RunStateCompleted,
-	})
-
-	calls := pub.publishCalls()
-	require.Len(t, calls,
-		1)
-	require.Equal(t,
-		"run:", calls[0].channel,
-	)
-
-	// Channel should be "run:" with empty ID.
-}
-
 // Adversarial completeRunWithWebhook tests.
 
 func TestCompleteRunWithWebhook_CancelledContext(t *testing.T) {

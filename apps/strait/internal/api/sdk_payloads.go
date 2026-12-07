@@ -10,7 +10,7 @@ import (
 )
 
 func apiRunPubSubChannel(runID string) string {
-	return "run:" + runID
+	return domain.RunStreamChannel(runID)
 }
 
 type sdkResourceSampleData struct {
@@ -110,40 +110,6 @@ func marshalSDKOOMRiskData(memoryMB, memoryLimitMB float64) ([]byte, error) {
 	return out, nil
 }
 
-func marshalSDKStatusChangePayload(runID string, from, to string, timestamp time.Time) ([]byte, error) {
-	var timestampBuf [len("2006-01-02T15:04:05.999999999Z07:00")]byte
-	timestampBytes := timestamp.AppendFormat(timestampBuf[:0], time.RFC3339Nano)
-	out := make([]byte, 0, len(`{"type":"status_change","run_id":"","from":"","to":"","timestamp":""}`)+len(runID)+len(from)+len(to)+len(timestampBytes))
-	out = append(out, `{"type":"status_change","run_id":`...)
-	out = strconv.AppendQuote(out, runID)
-	out = append(out, `,"from":`...)
-	out = strconv.AppendQuote(out, from)
-	out = append(out, `,"to":`...)
-	out = strconv.AppendQuote(out, to)
-	out = append(out, `,"timestamp":`...)
-	out = appendSDKJSONTimeBytes(out, timestampBytes)
-	out = append(out, '}')
-	return out, nil
-}
-
-func marshalSDKFailedStatusChangePayload(runID string, from, to, errMessage string, timestamp time.Time) ([]byte, error) {
-	var timestampBuf [len("2006-01-02T15:04:05.999999999Z07:00")]byte
-	timestampBytes := timestamp.AppendFormat(timestampBuf[:0], time.RFC3339Nano)
-	out := make([]byte, 0, len(`{"type":"status_change","run_id":"","from":"","to":"","error":"","timestamp":""}`)+len(runID)+len(from)+len(to)+len(errMessage)+len(timestampBytes))
-	out = append(out, `{"type":"status_change","run_id":`...)
-	out = strconv.AppendQuote(out, runID)
-	out = append(out, `,"from":`...)
-	out = strconv.AppendQuote(out, from)
-	out = append(out, `,"to":`...)
-	out = strconv.AppendQuote(out, to)
-	out = append(out, `,"error":`...)
-	out = strconv.AppendQuote(out, errMessage)
-	out = append(out, `,"timestamp":`...)
-	out = appendSDKJSONTimeBytes(out, timestampBytes)
-	out = append(out, '}')
-	return out, nil
-}
-
 func marshalSDKRunEventPayload(
 	eventType domain.EventType,
 	runID, level, message string,
@@ -216,13 +182,6 @@ func isFiniteJSONFloat(value float64) bool {
 func appendSDKJSONTime(out []byte, timestamp time.Time) []byte {
 	out = append(out, '"')
 	out = timestamp.AppendFormat(out, time.RFC3339Nano)
-	out = append(out, '"')
-	return out
-}
-
-func appendSDKJSONTimeBytes(out []byte, timestamp []byte) []byte {
-	out = append(out, '"')
-	out = append(out, timestamp...)
 	out = append(out, '"')
 	return out
 }

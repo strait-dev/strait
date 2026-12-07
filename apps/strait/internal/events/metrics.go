@@ -18,6 +18,7 @@ type outboxInstruments struct {
 	oldestAge  metric.Float64Gauge
 	pending    metric.Int64Gauge
 	failed     metric.Int64Gauge
+	timeline   metric.Int64Counter
 }
 
 var (
@@ -40,6 +41,8 @@ func outboxMetrics() *outboxInstruments {
 			metric.WithDescription("Events still to be published"))
 		instruments.failed, _ = meter.Int64Gauge("strait_events_outbox_failed",
 			metric.WithDescription("Events the relay gave up on"))
+		instruments.timeline, _ = meter.Int64Counter("strait_events_outbox_timeline_rows_total",
+			metric.WithDescription("Run timeline rows the analytics export copied"))
 	})
 	return &instruments
 }
@@ -59,6 +62,11 @@ func recordCounted(ctx context.Context, delivered []*batchEvent) {
 
 func recordSinkError(ctx context.Context, sink string) {
 	outboxMetrics().sinkErrors.Add(ctx, 1, metric.WithAttributes(attribute.String("sink", sink)))
+}
+
+// recordTimelineRows counts the rows of one page of the timeline export.
+func recordTimelineRows(ctx context.Context, rows int) {
+	outboxMetrics().timeline.Add(ctx, int64(rows))
 }
 
 func recordBacklog(ctx context.Context, backlog store.OutboxBacklog) {

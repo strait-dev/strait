@@ -20,6 +20,9 @@ import (
 
 const (
 	defaultBatchSize = 500
+	// defaultTimelinePageSize bounds the timeline rows the export holds at once. A
+	// run keeps at most 10,001, so a batch of finished runs can have millions.
+	defaultTimelinePageSize = 5000
 	// defaultPollInterval is how long an idle relay waits for a wake before it
 	// looks for itself. A wake can be lost, and the write-to-dashboard bar of one
 	// second must hold without it.
@@ -65,6 +68,9 @@ type Config struct {
 	WebhookMaxAttempts int
 
 	BatchSize int
+	// TimelinePageSize is how many timeline rows the analytics export reads and
+	// inserts at a time.
+	TimelinePageSize int
 	// PollInterval is the longest an idle relay waits for a wake. It also spaces
 	// the attempts to lead and to reconnect.
 	PollInterval time.Duration
@@ -94,6 +100,9 @@ func NewRelay(cfg Config) (*Relay, error) {
 	}
 	if cfg.BatchSize <= 0 {
 		cfg.BatchSize = defaultBatchSize
+	}
+	if cfg.TimelinePageSize <= 0 {
+		cfg.TimelinePageSize = defaultTimelinePageSize
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = defaultPollInterval

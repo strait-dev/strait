@@ -220,8 +220,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (backend, reason) (rate(strait_pubsub_publish_errors_total[$interval]))",
-            "legendFormat": "pubsub {{backend}} {{reason}}",
+            "expr": "sum(rate(strait_events_outbox_sink_errors_total{sink=\"realtime\"}[$interval]))",
+            "legendFormat": "pubsub errors",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

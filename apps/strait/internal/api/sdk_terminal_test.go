@@ -279,9 +279,7 @@ func TestSDKTerminal_Complete_PublishesPubSubEvent(t *testing.T) {
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.True(
-		t, publishCalled.
-			Load())
+	assert.False(t, publishCalled.Load(), "the outbox relay publishes a run's status")
 }
 
 func TestSDKTerminal_Fail_Success(t *testing.T) {
@@ -434,9 +432,7 @@ func TestSDKTerminal_Fail_PublishesPubSubEvent(t *testing.T) {
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.True(
-		t, publishCalled.
-			Load())
+	assert.False(t, publishCalled.Load(), "the outbox relay publishes a run's status")
 }
 
 func TestSDKTerminal_Complete_VeryLargePayloadWithinLimit(t *testing.T) {

@@ -900,7 +900,6 @@ func startWorker(deps workerRuntimeDeps) {
 	g := deps.group
 	cfg := deps.config
 	queries := deps.queries
-	pub := deps.publisher
 	metrics := deps.metrics
 	healthReg := deps.healthRegistry
 	chExporter := deps.clickHouseExporter
@@ -943,7 +942,7 @@ func startWorker(deps workerRuntimeDeps) {
 		workerPlane.SetRunResultFinalizer(exec)
 	}
 
-	registerWorkerSubscribers(exec, pub, metrics, chExporter, deps.dispatch.queries)
+	registerWorkerSubscribers(exec, metrics)
 	registerWorkerHealthChecks(healthReg, p, deps.dispatch.queries, cfg.WorkerConcurrency)
 	registerWorkerMetrics(g, metrics, p, queries, chExporter)
 
@@ -1265,7 +1264,6 @@ func buildExecutorConfig(
 		CompletionWindow:        cfg.WorkerCompletionWindow,
 		PollInterval:            cfg.PollerInterval,
 		HeartbeatInterval:       cfg.HeartbeatInterval,
-		Publisher:               deps.publisher,
 		Metrics:                 deps.metrics,
 		WorkflowCallback:        deps.dispatch.stepCallback,
 		WorkflowLookup:          deps.dispatch.queries,
@@ -1309,24 +1307,13 @@ func buildExecutorConfig(
 	return execCfg
 }
 
-func registerWorkerSubscribers(
-	exec *worker.Executor,
-	pub pubsub.Publisher,
-	metrics *telemetry.Metrics,
-	chExporter *clickhouse.Exporter,
-	queries *store.Queries,
-) {
+// registerWorkerSubscribers registers what the executor does with its own
+// lifecycle events: traces and metrics. Live updates and analytics come from the
+// event outbox relay.
+func registerWorkerSubscribers(exec *worker.Executor, metrics *telemetry.Metrics) {
 	exec.Use(worker.TracingMiddleware())
 	if metrics != nil {
 		exec.Subscribe(worker.MetricsSubscriber(metrics))
-		exec.Subscribe(worker.PubSubSubscriber(pub, metrics.PubSubPublishErrors))
-	} else {
-		exec.Subscribe(worker.PubSubSubscriber(pub))
-	}
-	if chExporter != nil {
-		analytics := worker.NewClickHouseSubscriberHandle(chExporter, queries)
-		exec.Subscribe(analytics.Subscriber())
-		exec.AfterLastEvent(analytics.Wait)
 	}
 }
 

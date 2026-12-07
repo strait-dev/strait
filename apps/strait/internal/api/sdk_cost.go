@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -79,9 +78,9 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 	return &SDKCostOutput{Body: body}, nil
 }
 
-// afterBudgetStop tells the run's watchers that a budget moved it. A run it ended also
-// settles its workflow step and its waiting parent, as a failure reported by the SDK does.
-// The move is committed, so a failure here is logged and not returned.
+// afterBudgetStop settles the workflow step and the waiting parent of a run a budget
+// ended, as a failure reported by the SDK does. The move is committed, so a failure here
+// is logged and not returned.
 func (s *Server) afterBudgetStop(ctx context.Context, runID string, result usage.CostReportResult) {
 	run, err := s.store.GetRun(ctx, runID)
 	if err != nil {
@@ -97,16 +96,5 @@ func (s *Server) afterBudgetStop(ctx context.Context, runID string, result usage
 		if err := s.tellParent(ctx, run); err != nil {
 			slog.Error("failed to report a finished child to its parent", "run_id", runID, "error", err)
 		}
-	}
-	if s.pubsub == nil {
-		return
-	}
-	payload, err := marshalSDKStatusChangePayload(runID, string(result.PreviousState), string(result.State), time.Now().UTC())
-	if err != nil {
-		slog.Warn("failed to marshal status change payload", "run_id", runID, "error", err)
-		return
-	}
-	if err := s.pubsub.Publish(ctx, apiRunPubSubChannel(runID), payload); err != nil {
-		slog.Warn("failed to publish event", "run_id", runID, "error", err)
 	}
 }

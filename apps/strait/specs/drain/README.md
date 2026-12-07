@@ -59,4 +59,4 @@ still in flight when it ends is left to lease recovery, which the claim model co
 | `Finish` | the outcome handlers of `internal/worker` and `Executor.emit` |
 | `Deliver` | `Executor.runEventLoop`, `internal/worker/executor_event_pipeline.go` |
 | `StopBeats`, `CloseChannel` | `HeartbeatManager.runWhileBusy`, then `close(e.eventCh)` in `Executor.Run` |
-| `Return` | `Executor.Shutdown` waiting for `bgWG`, including the `AfterLastEvent` waits |
+| `Return` | `Executor.Shutdown` waiting for `bgWG` |

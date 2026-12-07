@@ -126,9 +126,6 @@ type Metrics struct {
 	// Log drain metrics.
 	LogDrainEventsTotal metric.Int64Counter
 
-	// Pub/sub metrics.
-	PubSubPublishErrors metric.Int64Counter
-
 	// Audit event metrics.
 	AuditEventsEmitted      metric.Int64Counter
 	AuditEventsDropped      metric.Int64Counter
@@ -767,11 +764,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		metric.WithDescription("Total log drain events by status"),
 		metric.WithUnit("1"),
 	)
-	pubsubPublishErrors, _ := meter.Int64Counter(
-		"strait_pubsub_publish_errors_total",
-		metric.WithDescription("Total pub/sub publish failures"),
-		metric.WithUnit("1"),
-	)
 
 	auditEventsEmitted, _ := meter.Int64Counter(
 		"strait_audit_events_emitted_total",
@@ -963,7 +955,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		ClickHouseFlushFailures:      clickhouseFlushFailures,
 		NotificationDeliveriesTotal:  notificationDeliveriesTotal,
 		LogDrainEventsTotal:          logDrainEventsTotal,
-		PubSubPublishErrors:          pubsubPublishErrors,
 		AuditEventsEmitted:           auditEventsEmitted,
 		AuditEventsDropped:           auditEventsDropped,
 		AuditEventsTruncated:         auditEventsTruncated,

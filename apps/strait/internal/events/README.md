@@ -27,6 +27,14 @@ over from any running relay and publishes what is due, and `ExportPending(ctx)` 
 way and exports one batch of analytics rows. `InvalidatedNamespaces()` lists which cache namespace each cache topic
 invalidates.
 
+The relay is the only publisher of a run's state and the only exporter of its analytics rows. It
+publishes to two kinds of channel:
+
+- `domain.RealtimeChannel(project, feed)`: the project's feeds, one envelope per event.
+- `domain.RunStreamChannel(run)`: a `status_change` message per `run.state_changed`, with `from`,
+  `to`, `seq`, and for `failed` the run's `error`. The SDK routes publish what a running run
+  reports on the same channel; they publish no status.
+
 Exported interfaces:
 
 - `Store`: the outbox, delivery, and audit queries the relay uses. `InTx` is a savepoint when
@@ -46,7 +54,8 @@ behind a transaction-mode pooler, set `DATABASE_DIRECT_URL`.
 ## Hides
 
 How the relay is elected and fenced, batch and retry behaviour, which topics reach which sink,
-the outbox partitions and their retention, and the shape of the rows the sinks write.
+the outbox partitions and their retention, and the shape of the rows the sinks write, including how
+a finished run's timeline is paged out to analytics.
 
 ## Seams
 
@@ -68,8 +77,9 @@ Imported by `cmd/strait`.
 Owns `event_outbox` (partitioned by day on the time inside the UUIDv7 id), `event_outbox_relay`
 (the fence), and `event_export_dead` (events whose analytics row ClickHouse refused).
 
-Reads runs, the errors of workflow step runs, event waits (`event_triggers`), webhook
-subscriptions, notification channels, and which projects have a log drain. Writes
+Reads runs, their timelines (`run_events`) and costs (`billing_cost_events`), the errors of workflow
+step runs, event waits (`event_triggers`), webhook subscriptions, notification channels, and which
+projects have a log drain. Writes
 `webhook_deliveries`, `notification_deliveries`, `job_run_stats` (finished runs per job, which
 health scores, adaptive timeouts and SLOs read instead of `runs`), `log_drain_feed` (read by
 `internal/logdrain`), and run entries in the Record (`record_entries`). Reads the Record
@@ -125,8 +135,11 @@ entries in the `seq` ranges that `record.appended` events name.
    entries the pass announced are queued on the log drain.
 6. A separate loop on the leader exports finished runs, workflow runs, workflow steps, event
    waits as they are created, received and timed out, and approval requests and decisions to
-   ClickHouse every 2 s. It holds the fence while it reads a batch and again while it marks it, so
-   a replaced relay marks nothing.
+   ClickHouse every 2 s. A finished run is one row with its queue wait, duration and costs, then its
+   timeline. Timelines are read for the whole batch at once, 5,000 rows at a time, so reads do not
+   grow with the number of runs. A run's event is marked once its last timeline row is in, so a pass
+   that is given up keeps what it finished ([the model](../../specs/timeline-export/README.md)). The
+   relay holds the fence while it reads and again while it marks, so a replaced relay marks nothing.
 7. Hourly, the leader creates partitions 7 days ahead and drops those whose events were published
    more than 24 hours ago. A partition with a failed event is kept 14 days. Both go through
    database functions, because the server's role owns no table.
@@ -146,7 +159,16 @@ entries in the `seq` ranges that `record.appended` events name.
 - The leader raises the fence through the listener session, never through the pool. A relay whose
   session is gone has lost the lock, and a raise made another way would fence off its successor.
 - The ClickHouse insert is outside any transaction. A relay replaced while it inserts leaves its
-  rows there, and the successor inserts the batch again.
+  rows there, and the successor inserts them again. A pass given up in the middle of a long
+  timeline inserts that run's rows again too. A run that finishes a second time (a dead letter
+  replayed in place) has its whole timeline exported again.
+- The export reads no run event `data`, and a `message` only for an `error` event, which analytics
+  groups failures by; the exporter reduces both to labels before it stores them.
+- A run's cost is read when its row is built. The executor records it just after the run completes,
+  so a row built in between has no compute cost.
+- `strait_events_outbox_timeline_rows_total` counts timeline rows exported.
+- A run's channel is named by the run alone. The message names the project of the event row, and
+  the run stream in `internal/api` drops one that names another project.
 - The relay writes rows and publishes to Redis and ClickHouse. It never calls a customer URL.
 - The `job_run_stats` upsert adds to what a row holds, so only the transaction that marks the
   event may run it ([the model](../../specs/job-stats/README.md)). Health figures lag a finished

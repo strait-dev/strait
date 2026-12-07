@@ -113,9 +113,8 @@ func (d *contextDeadlineWorkerDispatcher) CompleteWorkerTask(context.Context, an
 	return nil
 }
 
-func newWorkerModeExecutor(t *testing.T, store *mockExecutorStore, dispatcher WorkerRunDispatcher) (*Executor, *mockWorkerPublisher, *mockWorkflowCallback) {
+func newWorkerModeExecutor(t *testing.T, store *mockExecutorStore, dispatcher WorkerRunDispatcher) (*Executor, *mockWorkflowCallback) {
 	t.Helper()
-	pub := &mockWorkerPublisher{}
 	cb := &mockWorkflowCallback{}
 
 	pool := NewPool(2)
@@ -129,11 +128,10 @@ func newWorkerModeExecutor(t *testing.T, store *mockExecutorStore, dispatcher Wo
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		HTTPClient:        http.DefaultClient,
-		Publisher:         pub,
 		WorkflowCallback:  cb,
 		WorkerDispatcher:  dispatcher,
 	})
-	return exec, pub, cb
+	return exec, cb
 }
 
 func workerModeJob(maxAttempts int) *domain.Job {
@@ -157,7 +155,7 @@ func TestWorkerRunResultFromDispatch(t *testing.T) {
 		errorOf:  map[any]string{opaque: "ignored warning"},
 		outputOf: map[any]json.RawMessage{opaque: wantOutput},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, &mockExecutorStore{}, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, &mockExecutorStore{}, dispatcher)
 
 	result := exec.workerRunResultFromDispatch(opaque)
 	require.Equal(t,
@@ -240,7 +238,7 @@ func TestFinalizeWorkerRunResult_SuccessUsesExecutorCompletionPath(t *testing.T)
 			return job, nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
+	exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
 	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, "success", "", json.RawMessage(`{"ok":true}`))
 	require.NoError(
@@ -279,7 +277,7 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 			return job, nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
+	exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
 	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, "failed", "boom", nil)
 	require.NoError(
@@ -311,7 +309,7 @@ func TestExecuteWorkerMode_SuccessRoutesToHandleSuccess(t *testing.T) {
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, cb := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, cb := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
@@ -332,7 +330,7 @@ func TestExecuteWorkerMode_TimesOutWorkerDispatchUsingExecutionPolicy(t *testing
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	job := workerModeJob(3)
@@ -394,7 +392,7 @@ func TestExecuteWorkerMode_ParentCancellationRequeuesWithoutTimeout(t *testing.T
 			return nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	job := workerModeJob(3)
@@ -442,7 +440,7 @@ func TestExecuteWorkerMode_CanceledRunEndsTheCall(t *testing.T) {
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 	run := testRun(1)
 	exec.heartbeat = NewHeartbeatManager(&cancelAwareHeartbeatStore{canceled: []string{run.ID}}, time.Hour)
 	job := workerModeJob(3)
@@ -486,7 +484,7 @@ func TestExecuteWorkerMode_SuccessPersistsWorkerOutput(t *testing.T) {
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
@@ -526,7 +524,7 @@ func TestExecuteWorkerMode_CompletesWorkerTaskAfterRunResultPersists(t *testing.
 			return nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
@@ -562,7 +560,7 @@ func TestExecuteWorkerMode_DoesNotCompleteWorkerTaskWhenRunPersistenceFails(t *t
 			return nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
@@ -590,7 +588,7 @@ func TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure(t *testing.T) {
 			return workerModeJob(1), nil
 		},
 	}
-	exec, _, cb := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, cb := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
@@ -624,7 +622,7 @@ func TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault(t *testing.T) {
 			return workerModeJob(1), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
@@ -648,7 +646,7 @@ func TestExecuteWorkerMode_NilResultTreatedAsFailure(t *testing.T) {
 			return workerModeJob(1), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
@@ -675,7 +673,7 @@ func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure(t *testing.T) {
 			return workerModeJob(1), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
@@ -698,7 +696,7 @@ func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker(t *testing.T) {
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	run.Status = domain.RunStateRunning
@@ -723,7 +721,7 @@ func TestExecuteWorkerMode_RegistersHeartbeatWhileDispatchInFlight(t *testing.T)
 	}
 
 	ms := &mockExecutorStore{}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 	run := testRun(1)
 
 	done := make(chan struct{})
@@ -757,7 +755,7 @@ func TestExecuteWorkerMode_NilDispatcherRequeuesWithCleanQueuedFields(t *testing
 	t.Parallel()
 
 	ms := &mockExecutorStore{}
-	exec, _, _ := newWorkerModeExecutor(t, ms, nil)
+	exec, _ := newWorkerModeExecutor(t, ms, nil)
 
 	run := testRun(1)
 	run.Status = domain.RunStateRunning
@@ -771,7 +769,7 @@ func TestExecuteWorkerMode_NilDispatcherRequeuesDequeuedRun(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockExecutorStore{}
-	exec, _, _ := newWorkerModeExecutor(t, ms, nil)
+	exec, _ := newWorkerModeExecutor(t, ms, nil)
 
 	run := testRun(1)
 	run.Status = domain.RunStateRunning
@@ -801,7 +799,7 @@ func TestExecuteWorkerMode_TrustsExplicitFailureOverErrorField(t *testing.T) {
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
@@ -852,7 +850,7 @@ func TestExecuteWorkerMode_DisconnectRequeueLeavesRunAlone(t *testing.T) {
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	exec.executeWorkerMode(context.Background(), testRun(1), workerModeJob(3))
 

@@ -121,7 +121,7 @@ func TestExecuteWorkerMode_RunCanceledBeforeAssignmentIsLeftAlone(t *testing.T) 
 		ms := &mockExecutorStore{
 			getJobFn: func(context.Context, string) (*domain.Job, error) { return workerModeJob(3), nil },
 		}
-		exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+		exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 		exec.executeWorkerMode(context.Background(), testRun(1), workerModeJob(3))
 

@@ -2,14 +2,10 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
-	"time"
 
 	"strait/internal/dispatch"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
 )
 
 func BenchmarkPoolSubmit(b *testing.B) {
@@ -51,115 +47,6 @@ func BenchmarkEndpointStateKey(b *testing.B) {
 			b.Fatal("EndpointKey returned empty key")
 		}
 	}
-}
-
-func TestRunStatusChangePayloadAndChannel(t *testing.T) {
-	t.Parallel()
-
-	timestamp := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-	payload, err := marshalRunStatusChangePayload(
-		"run-1",
-		"job-1",
-		"proj-1",
-		map[string]any{"from": "queued", "to": "running"},
-		timestamp,
-	)
-	if err != nil {
-		t.Fatalf("marshalRunStatusChangePayload() error = %v", err)
-	}
-
-	var got map[string]any
-	if err := json.Unmarshal(payload, &got); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	if got["type"] != "status_change" ||
-		got["run_id"] != "run-1" ||
-		got["job_id"] != "job-1" ||
-		got["project_id"] != "proj-1" ||
-		got["from"] != "queued" ||
-		got["to"] != "running" ||
-		got["timestamp"] != timestamp.Format(time.RFC3339) {
-		t.Fatalf("unexpected status payload: %v", got)
-	}
-	if got := runPubSubChannel("run-1"); got != "run:run-1" {
-		t.Fatalf("runPubSubChannel() = %q, want %q", got, "run:run-1")
-	}
-}
-
-func TestRunStatusChangePayloadEscapesTransitionStrings(t *testing.T) {
-	t.Parallel()
-
-	timestamp := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-	payload, err := marshalRunStatusChangePayload(
-		`run-"1"`,
-		"job-1",
-		"proj-1",
-		map[string]any{"from": "queued\nphase", "to": `executing"phase`},
-		timestamp,
-	)
-	if err != nil {
-		t.Fatalf("marshalRunStatusChangePayload() error = %v", err)
-	}
-
-	var got map[string]any
-	if err := json.Unmarshal(payload, &got); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v; payload=%s", err, payload)
-	}
-	if got["run_id"] != `run-"1"` ||
-		got["from"] != "queued\nphase" ||
-		got["to"] != `executing"phase` {
-		t.Fatalf("unexpected escaped status payload: %v", got)
-	}
-}
-
-func TestRunStatusChangePayloadPreservesNanosecondTimestamp(t *testing.T) {
-	t.Parallel()
-
-	timestamp := time.Date(2026, 6, 7, 12, 0, 0, 123456789, time.UTC)
-	payload, err := marshalRunStatusChangePayload(
-		"run-1",
-		"job-1",
-		"proj-1",
-		map[string]any{"from": "queued", "to": "running"},
-		timestamp,
-	)
-	require.NoError(t, err)
-
-	var got map[string]any
-	require.NoError(t, json.Unmarshal(payload, &got))
-	require.Equal(t, timestamp.Format(time.RFC3339Nano), got["timestamp"])
-}
-
-func BenchmarkRunStatusChangePayloadAndChannel(b *testing.B) {
-	timestamp := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-	data := map[string]any{"from": "queued", "to": "running"}
-
-	b.Run("payload", func(b *testing.B) {
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for range b.N {
-			payload, err := marshalRunStatusChangePayload("run-1", "job-1", "proj-1", data, timestamp)
-			if err != nil {
-				b.Fatal(err)
-			}
-			if len(payload) == 0 {
-				b.Fatal("marshalRunStatusChangePayload() returned empty payload")
-			}
-		}
-	})
-
-	b.Run("channel", func(b *testing.B) {
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for range b.N {
-			channel := runPubSubChannel("run-1")
-			if channel == "" {
-				b.Fatal("runPubSubChannel() returned empty channel")
-			}
-		}
-	})
 }
 
 func BenchmarkBuildDispatchHeadersWithSecrets(b *testing.B) {

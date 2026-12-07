@@ -45,7 +45,7 @@ Each SSE message contains a JSON object with a `type` field. The table below cov
 
 | Type | Description | Example fields |
 | :--- | :--- | :--- |
-| `status_change` | Run transitioned between lifecycle states. | `run_id`, `from`, `to`, `timestamp` |
+| `status_change` | Run transitioned between lifecycle states. | `run_id`, `job_id`, `project_id`, `from`, `to`, `seq`, `timestamp`, and `error` when `to` is `failed` |
 | `event` | SDK-emitted event (logs, custom data, or progress). | `event_type`, `run_id`, `level`, `message`, `data` |
 | `progress` | Percentage-based progress update from the SDK. | `percent`, `message`, `timestamp` |
 | `stream_chunk` | Incremental output chunk (e.g. streamed HTTP response body). | `chunk`, `stream_id`, `done`, `timestamp` |
@@ -53,8 +53,10 @@ Each SSE message contains a JSON object with a `type` field. The table below cov
 **Status change**: emitted whenever a run moves through its lifecycle.
 
 ```json
-{"type": "status_change", "run_id": "...", "from": "queued", "to": "running", "timestamp": "2026-06-01T12:00:00Z"}
+{"type": "status_change", "run_id": "...", "job_id": "...", "project_id": "...", "from": "queued", "to": "running", "seq": 48213, "timestamp": "2026-06-01T12:00:00Z"}
 ```
+
+Status changes come from Strait's event relay after the change is saved. Delivery is at least once: ignore a message whose `seq` is not higher than the last one you applied for the run.
 
 **SDK event**: your code calls the SDK logger or emits custom events.
 

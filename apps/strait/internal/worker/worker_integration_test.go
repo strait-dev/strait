@@ -17,7 +17,6 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/events"
-	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -116,8 +115,6 @@ func newExecutor(
 
 	q := newWorkerQueue(t, env)
 	st := store.New(env.DB.Pool)
-	pub := pubsub.NewRedisPublisher(env.Redis.Client)
-
 	pool := worker.NewPool(concurrency)
 	wake := make(chan struct{}, 1)
 
@@ -131,7 +128,6 @@ func newExecutor(
 		Wake:                wake,
 		Store:               st,
 		TxPool:              env.DB.Pool,
-		Publisher:           pub,
 		HTTPClient:          httpClient,
 		PollInterval:        100 * time.Millisecond,
 		HeartbeatInterval:   200 * time.Millisecond,
@@ -142,8 +138,6 @@ func newExecutor(
 
 	t.Cleanup(func() {
 		exec.CloseCache()
-		// Do not call pub.Close() -- it closes the shared env.Redis.Client
-		// which breaks subsequent tests that reuse the same TestEnv.
 		_ = pool.Shutdown(context.Background())
 	})
 
@@ -163,7 +157,6 @@ func newExecutorWithQueue(
 	t.Helper()
 
 	st := store.New(env.DB.Pool)
-	pub := pubsub.NewRedisPublisher(env.Redis.Client)
 	pool := worker.NewPool(concurrency)
 
 	if httpClient == nil {
@@ -176,7 +169,6 @@ func newExecutorWithQueue(
 		Wake:                wake,
 		Store:               st,
 		TxPool:              env.DB.Pool,
-		Publisher:           pub,
 		HTTPClient:          httpClient,
 		PollInterval:        pollInterval,
 		HeartbeatInterval:   time.Hour,

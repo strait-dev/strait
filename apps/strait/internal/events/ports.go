@@ -29,7 +29,8 @@ type Store interface {
 	PruneOutbox(ctx context.Context, system store.SystemScope, doneBefore, failedBefore time.Time) (int, error)
 
 	ListOutboxSinkTargets(ctx context.Context, system store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error)
-	ListOutboxRunDetails(ctx context.Context, system store.SystemScope, runIDs, withResult []string) (map[string]store.OutboxRunDetail, error)
+	ListOutboxRunDetails(ctx context.Context, system store.SystemScope, runIDs, withResult []string, withCosts bool) (map[string]store.OutboxRunDetail, error)
+	ListOutboxRunEvents(ctx context.Context, system store.SystemScope, runIDs []string, after store.OutboxRunEvent, limit int) ([]store.OutboxRunEvent, error)
 	ListOutboxStepErrors(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepError, error)
 	ListOutboxEventWaits(ctx context.Context, system store.SystemScope, triggerIDs []string) (map[string]store.OutboxEventWait, error)
 	CreateOutboxWebhookDeliveries(ctx context.Context, system store.SystemScope, deliveries []store.OutboxWebhookDelivery) error

@@ -60,9 +60,7 @@ internal/webhook strait/internal/clickhouse P6 events
 internal/worker github.com/jackc/pgx/v5/pgconn P3 runs
 internal/worker strait/internal/api/grpc P4 workers
 internal/worker strait/internal/cache P3 runs
-internal/worker strait/internal/clickhouse P6 events
 internal/worker strait/internal/httputil P3 dispatch
-internal/worker strait/internal/pubsub P6 events
 internal/worker strait/internal/queue P3 runs
 internal/workflow strait/internal/cache P5 pipelines
 internal/workflow strait/internal/queue P5 pipelines

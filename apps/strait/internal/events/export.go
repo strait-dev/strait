@@ -59,84 +59,87 @@ func (r *Relay) ExportPending(ctx context.Context) error {
 	return err
 }
 
+// pendingExport is the rows of one event that the store takes or refuses
+// together.
 type pendingExport struct {
-	event  store.OutboxEvent
-	record any
+	event store.OutboxEvent
+	rows  []any
 }
 
-// exportPass reads a batch, inserts its rows, and marks it. The fence is held
-// while reading, so a replaced relay inserts nothing, and again while marking, so
-// one replaced during the insert marks nothing and its successor exports the
-// batch.
+// exportBatch is what one pass read: the run rows to insert, the events with
+// nothing more to wait for, and the finished runs whose timelines are still to
+// be copied.
+type exportBatch struct {
+	scanned int
+	rows    []pendingExport
+	done    []string
+	// runIDs are the runs of timelines, in the order their rows are read.
+	runIDs    []string
+	timelines map[string]*runTimeline
+}
+
+// runTimeline is a finished run whose timeline goes with its events.
+type runTimeline struct {
+	event    store.OutboxEvent
+	jobID    string
+	eventIDs []string
+}
+
+// exportPass reads a batch, inserts its run rows, copies the timelines of its
+// finished runs, and marks it. The fence is held while reading, so a replaced
+// relay inserts nothing, and again while marking, so one replaced during an
+// insert marks nothing and its successor exports what was left.
 func (r *Relay) exportPass(ctx context.Context, fence int64) (int, error) {
-	var (
-		ids     []string
-		pending []pendingExport
-	)
-	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
-		if err := tx.ClearProjectContext(ctx); err != nil {
-			return err
-		}
-		if err := holdFence(ctx, tx, fence); err != nil {
-			return err
-		}
-		batch, err := tx.ListUnexportedOutboxEvents(ctx, relayScope, r.cfg.BatchSize)
-		if err != nil || len(batch) == 0 {
-			return err
-		}
-		for _, event := range batch {
-			ids = append(ids, event.ID)
-		}
-		pending, err = exportRows(ctx, tx, batch)
-		return err
-	})
+	batch, err := r.readExportBatch(ctx, fence)
 	if err != nil {
 		return 0, fmt.Errorf("read events to export: %w", err)
 	}
-	if len(ids) == 0 {
+	if batch.scanned == 0 {
 		return 0, nil
 	}
-
-	refused, err := r.insertAnalytics(ctx, pending)
+	refused, err := r.insertAnalytics(ctx, batch.rows)
 	if err != nil {
 		return 0, err
 	}
-	err = r.cfg.Store.InTx(ctx, func(tx Store) error {
+	if err := r.exportTimelines(ctx, fence, batch, refused); err != nil {
+		return 0, err
+	}
+	return batch.scanned, nil
+}
+
+func (r *Relay) readExportBatch(ctx context.Context, fence int64) (exportBatch, error) {
+	var batch exportBatch
+	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
+		batch = exportBatch{timelines: make(map[string]*runTimeline)}
 		if err := tx.ClearProjectContext(ctx); err != nil {
 			return err
 		}
 		if err := holdFence(ctx, tx, fence); err != nil {
 			return err
 		}
-		for _, event := range refused {
-			scope, err := store.NewProjectScope(event.ProjectID)
-			if err != nil {
-				return fmt.Errorf("scope refused event: %w", err)
-			}
-			if err := tx.RecordDeadExport(ctx, scope, event, exportRejected); err != nil {
-				return err
-			}
+		events, err := tx.ListUnexportedOutboxEvents(ctx, relayScope, r.cfg.BatchSize)
+		if err != nil || len(events) == 0 {
+			return err
 		}
-		return tx.MarkOutboxExported(ctx, relayScope, ids)
+		return batch.add(ctx, tx, events)
 	})
-	if err != nil {
-		return 0, fmt.Errorf("mark events exported: %w", err)
-	}
-	return len(ids), nil
+	return batch, err
 }
 
-// exportRows builds the analytics row of every event that has one, with one read
-// each of what the run, step and event wait events do not carry.
-func exportRows(ctx context.Context, tx Store, batch []store.OutboxEvent) ([]pendingExport, error) {
+// add builds the analytics row of every event that has one, with one read each of
+// what the run, step and event wait events do not carry, and notes the timelines
+// to copy.
+func (batch *exportBatch) add(ctx context.Context, tx Store, events []store.OutboxEvent) error {
 	var (
-		decoded           = make([]*batchEvent, len(batch))
+		decoded           = make([]*batchEvent, len(events))
 		steps             = map[string]workflowStepPayload{}
 		approvals         = map[string]approvalPayload{}
 		closedWaits       = map[string]closedWaitPayload{}
 		closedWaitIDs     []string
 		runIDs, unsettled []string
 	)
-	for i, event := range batch {
+	batch.scanned = len(events)
+	for i, event := range events {
 		decoded[i] = decodeEvent(event)
 		if decoded[i].finished() {
 			runIDs = append(runIDs, decoded[i].run.RunID)
@@ -156,63 +159,181 @@ func exportRows(ctx context.Context, tx Store, batch []store.OutboxEvent) ([]pen
 		}
 	}
 	slices.Sort(runIDs)
-	details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), nil)
+	details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), nil, true)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	waits, err := listWaits(ctx, tx, decoded, closedWaitIDs...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var stepErrors map[string]store.OutboxStepError
 	if len(unsettled) > 0 {
 		slices.Sort(unsettled)
 		if stepErrors, err = tx.ListOutboxStepErrors(ctx, relayScope, slices.Compact(unsettled)); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
-	var pending []pendingExport
 	for _, e := range decoded {
-		var record any
 		switch {
 		case e.finished():
-			record = analyticsRecord(e.event, *e.run, runDetail(details, e.event.ProjectID, e.run.RunID))
-		case e.workflow != nil && e.workflow.firstOutcome():
-			record = workflowRunRecord(e.event, *e.workflow)
-		case e.waitID != "":
-			wait, ok := waits[e.waitID]
-			if !ok || wait.ProjectID != e.event.ProjectID {
+			detail := runDetail(details, e.event.ProjectID, e.run.RunID)
+			batch.insert(e.event, analyticsRecord(e.event, *e.run, detail))
+			// Without a detail the run is gone, or is not this project's: its
+			// timeline is not read. With one, the event is done once the
+			// timeline is in.
+			if detail.ProjectID != "" {
+				batch.addTimeline(e)
 				continue
 			}
-			record = waitRecord(e.waitID, wait)
+		case e.workflow != nil && e.workflow.firstOutcome():
+			batch.insert(e.event, workflowRunRecord(e.event, *e.workflow))
+		case e.waitID != "":
+			if wait, ok := waits[e.waitID]; ok && wait.ProjectID == e.event.ProjectID {
+				batch.insert(e.event, waitRecord(e.waitID, wait))
+			}
 		default:
 			if approval, ok := approvals[e.event.ID]; ok {
-				record = approvalRecord(e.event, approval)
+				batch.insert(e.event, approvalRecord(e.event, approval))
 			} else if closed, ok := closedWaits[e.event.ID]; ok {
-				wait, found := waits[closed.TriggerID]
-				if !found || wait.ProjectID != e.event.ProjectID {
-					continue
+				if wait, found := waits[closed.TriggerID]; found && wait.ProjectID == e.event.ProjectID {
+					if row, wanted := closedWaitRecord(e.event, closed, wait); wanted {
+						batch.insert(e.event, row)
+					}
 				}
-				row, wanted := closedWaitRecord(e.event, closed, wait)
-				if !wanted {
-					continue
-				}
-				record = row
 			} else if step, ok := steps[e.event.ID]; ok {
-				record = stepRecord(e.event, step, stepErrors[step.StepRunID])
-			} else {
-				continue
+				batch.insert(e.event, stepRecord(e.event, step, stepErrors[step.StepRunID]))
 			}
 		}
-		pending = append(pending, pendingExport{event: e.event, record: record})
+		batch.done = append(batch.done, e.event.ID)
 	}
-	return pending, nil
+	// The order of the canonical text is the order of the uuid column.
+	slices.Sort(batch.runIDs)
+	return nil
 }
 
-// insertAnalytics writes the batch, and when the store is up but refuses it,
-// writes row by row to find the rows it refuses. An error means nothing should be
-// marked: the batch is tried again.
+func (batch *exportBatch) insert(event store.OutboxEvent, record any) {
+	batch.rows = append(batch.rows, pendingExport{event: event, rows: []any{record}})
+}
+
+func (batch *exportBatch) addTimeline(e *batchEvent) {
+	timeline := batch.timelines[e.run.RunID]
+	if timeline == nil {
+		timeline = &runTimeline{jobID: e.run.JobID}
+		batch.timelines[e.run.RunID] = timeline
+		batch.runIDs = append(batch.runIDs, e.run.RunID)
+	}
+	timeline.event = e.event
+	timeline.eventIDs = append(timeline.eventIDs, e.event.ID)
+}
+
+// exportTimelines copies the timelines a page at a time and marks each run once
+// its last row is in, so a pass that is given up keeps what it finished. The
+// cursor lives only for this pass: the next one starts each unmarked run from its
+// first row. specs/timeline-export models the order.
+func (r *Relay) exportTimelines(ctx context.Context, fence int64, batch exportBatch, refused []store.OutboxEvent) error {
+	var after store.OutboxRunEvent
+	runIDs, done := batch.runIDs, batch.done
+	for {
+		var page []store.OutboxRunEvent
+		if len(runIDs) > 0 {
+			err := r.cfg.Store.InTx(ctx, func(tx Store) error {
+				if err := tx.ClearProjectContext(ctx); err != nil {
+					return err
+				}
+				if err := holdFence(ctx, tx, fence); err != nil {
+					return err
+				}
+				var err error
+				page, err = tx.ListOutboxRunEvents(ctx, relayScope, runIDs, after, r.cfg.TimelinePageSize)
+				return err
+			})
+			if err != nil {
+				return fmt.Errorf("read timelines to export: %w", err)
+			}
+			dead, err := r.insertAnalytics(ctx, timelineRows(batch.timelines, page))
+			if err != nil {
+				return err
+			}
+			refused = append(refused, dead...)
+			recordTimelineRows(ctx, len(page))
+		}
+
+		// A short page ends every timeline. A full one ends those of the runs
+		// ordered before its last row.
+		last := len(page) < r.cfg.TimelinePageSize
+		complete := len(runIDs)
+		if !last {
+			after = page[len(page)-1]
+			complete, _ = slices.BinarySearch(runIDs, after.RunID)
+		}
+		for _, runID := range runIDs[:complete] {
+			done = append(done, batch.timelines[runID].eventIDs...)
+		}
+		runIDs = runIDs[complete:]
+
+		if err := r.markExported(ctx, fence, done, refused); err != nil {
+			return fmt.Errorf("mark events exported: %w", err)
+		}
+		if last {
+			return nil
+		}
+		done, refused = nil, nil
+	}
+}
+
+// timelineRows turns a page into the rows of each run, in the run's project.
+func timelineRows(timelines map[string]*runTimeline, page []store.OutboxRunEvent) []pendingExport {
+	var pending []pendingExport
+	for i, event := range page {
+		timeline := timelines[event.RunID]
+		if i == 0 || page[i-1].RunID != event.RunID {
+			pending = append(pending, pendingExport{event: timeline.event})
+		}
+		current := &pending[len(pending)-1]
+		current.rows = append(current.rows, clickhouse.RunEventRecord{
+			EventID:   event.ID,
+			RunID:     event.RunID,
+			ProjectID: timeline.event.ProjectID,
+			JobID:     timeline.jobID,
+			EventType: event.Type,
+			Level:     event.Level,
+			Message:   event.Message,
+			Metadata:  "{}",
+			CreatedAt: event.CreatedAt,
+		})
+	}
+	return pending
+}
+
+func (r *Relay) markExported(ctx context.Context, fence int64, ids []string, refused []store.OutboxEvent) error {
+	if len(ids) == 0 && len(refused) == 0 {
+		return nil
+	}
+	return r.cfg.Store.InTx(ctx, func(tx Store) error {
+		if err := tx.ClearProjectContext(ctx); err != nil {
+			return err
+		}
+		if err := holdFence(ctx, tx, fence); err != nil {
+			return err
+		}
+		for _, event := range refused {
+			scope, err := store.NewProjectScope(event.ProjectID)
+			if err != nil {
+				return fmt.Errorf("scope refused event: %w", err)
+			}
+			if err := tx.RecordDeadExport(ctx, scope, event, exportRejected); err != nil {
+				return err
+			}
+		}
+		return tx.MarkOutboxExported(ctx, relayScope, ids)
+	})
+}
+
+// insertAnalytics writes the rows together, and when the store is up but refuses
+// them, event by event to find those it refuses. An error means nothing should be
+// marked: they are tried again.
 func (r *Relay) insertAnalytics(ctx context.Context, pending []pendingExport) ([]store.OutboxEvent, error) {
 	if len(pending) == 0 {
 		return nil, nil
@@ -220,9 +341,9 @@ func (r *Relay) insertAnalytics(ctx context.Context, pending []pendingExport) ([
 	ctx, cancel := context.WithTimeout(ctx, exportTimeout)
 	defer cancel()
 
-	records := make([]any, len(pending))
-	for i, p := range pending {
-		records[i] = p.record
+	var records []any
+	for _, p := range pending {
+		records = append(records, p.rows...)
 	}
 	batchErr := r.cfg.Analytics.Insert(ctx, records)
 	if batchErr == nil {
@@ -233,15 +354,15 @@ func (r *Relay) insertAnalytics(ctx context.Context, pending []pendingExport) ([
 	}
 
 	var refused []store.OutboxEvent
-	for i, p := range pending {
-		if err := r.cfg.Analytics.Insert(ctx, records[i:i+1]); err != nil {
+	for _, p := range pending {
+		if err := r.cfg.Analytics.Insert(ctx, p.rows); err != nil {
 			if !r.cfg.Analytics.Healthy(ctx) {
 				return nil, fmt.Errorf("insert analytics row: %w", err)
 			}
 			refused = append(refused, p.event)
 		}
 	}
-	// A store that refuses every one of several rows is failing, not judging them.
+	// A store that refuses every one of several events is failing, not judging them.
 	if len(refused) == len(pending) && len(pending) > 1 {
 		return nil, fmt.Errorf("insert analytics rows: %w", batchErr)
 	}
@@ -270,5 +391,10 @@ func analyticsRecord(event store.OutboxEvent, run runPayload, detail store.Outbo
 	if run.StartedAt != nil && run.FinishedAt != nil && run.FinishedAt.After(*run.StartedAt) {
 		record.DurationMs = uint64(run.FinishedAt.Sub(*run.StartedAt).Milliseconds()) //nolint:gosec // positive by the After check.
 	}
+	if run.StartedAt != nil && !detail.CreatedAt.IsZero() && run.StartedAt.After(detail.CreatedAt) {
+		record.QueueWaitMs = uint64(run.StartedAt.Sub(detail.CreatedAt).Milliseconds()) //nolint:gosec // positive by the After check.
+	}
+	record.ComputeCostMicrousd = detail.ComputeCostMicroUSD
+	record.CostMicrousd = detail.ReportedCostMicroUSD
 	return record
 }

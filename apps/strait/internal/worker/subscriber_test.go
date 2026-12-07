@@ -2,15 +2,11 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"log/slog"
-	"sync"
 	"testing"
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/pubsub"
 	"strait/internal/telemetry"
 
 	"github.com/sourcegraph/conc"
@@ -312,158 +308,6 @@ func TestMetricsSubscriber_Terminal_NilStartedAt_NoRunDuration(t *testing.T) {
 	})
 }
 
-// PubSubSubscriber tests.
-
-type mockPublisher struct {
-	mu         sync.Mutex
-	publishFn  func(ctx context.Context, channel string, data []byte) error
-	publishErr error
-	calls      []publishCall
-}
-
-type publishCall struct {
-	channel string
-	data    []byte
-}
-
-func (m *mockPublisher) Publish(ctx context.Context, channel string, data []byte) error {
-	m.mu.Lock()
-	m.calls = append(m.calls, publishCall{channel: channel, data: data})
-	m.mu.Unlock()
-	if m.publishFn != nil {
-		return m.publishFn(ctx, channel, data)
-	}
-	return m.publishErr
-}
-func (m *mockPublisher) PublishBatch(_ context.Context, _ []pubsub.PubSubMessage) error {
-	return nil
-}
-func (m *mockPublisher) Subscribe(_ context.Context, _ string) (*pubsub.Subscription, error) {
-	return nil, nil
-}
-func (m *mockPublisher) Close() error { return nil }
-
-func (m *mockPublisher) publishCalls() []publishCall {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]publishCall, len(m.calls))
-	copy(out, m.calls)
-	return out
-}
-
-func TestPubSubSubscriber_PublishesStatusChange(t *testing.T) {
-	t.Parallel()
-	pub := &mockPublisher{}
-	sub := PubSubSubscriber(pub)
-
-	sub(context.Background(), RunLifecycleEvent{
-		Type:       EventCompleted,
-		Run:        &domain.JobRun{ID: "run-42", JobID: "job-7", ProjectID: "proj-3"},
-		FromStatus: domain.RunStateRunning,
-		ToStatus:   domain.RunStateCompleted,
-	})
-
-	calls := pub.publishCalls()
-	require.Len(t, calls,
-		1)
-	require.Equal(t,
-		"run:run-42", calls[0].channel,
-	)
-
-	var payload map[string]any
-	require.NoError(
-		t, json.Unmarshal(calls[0].
-			data, &payload,
-		))
-	require.Equal(t,
-		"status_change",
-		payload["type"])
-	require.Equal(t,
-		"run-42", payload["run_id"])
-	require.Equal(t,
-		"job-7", payload["job_id"],
-	)
-	require.Equal(t,
-		"proj-3", payload["project_id"])
-	require.Equal(t,
-		string(domain.RunStateRunning), payload["from"])
-	require.Equal(t,
-		string(domain.RunStateCompleted), payload["to"])
-
-	if _, ok := payload["timestamp"]; !ok {
-		require.Fail(t,
-
-			"expected timestamp in payload")
-	}
-}
-
-func TestPubSubSubscriber_NilRun_NoPublish(t *testing.T) {
-	t.Parallel()
-	pub := &mockPublisher{}
-	sub := PubSubSubscriber(pub)
-
-	sub(context.Background(), RunLifecycleEvent{
-		Type: EventCompleted,
-		Run:  nil,
-	})
-
-	calls := pub.publishCalls()
-	require.Empty(t, calls)
-}
-
-func TestPubSubSubscriber_PublishError_NoPanic(t *testing.T) {
-	t.Parallel()
-	pub := &mockPublisher{
-		publishErr: errors.New("redis down"),
-	}
-	sub := PubSubSubscriber(pub)
-
-	// Should not panic.
-	sub(context.Background(), RunLifecycleEvent{
-		Type:       EventCompleted,
-		Run:        &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"},
-		FromStatus: domain.RunStateRunning,
-		ToStatus:   domain.RunStateCompleted,
-	})
-}
-
-func TestPubSubSubscriber_ErrorCounter_Incremented(t *testing.T) {
-	t.Parallel()
-	pub := &mockPublisher{
-		publishErr: errors.New("redis down"),
-	}
-	// Use the real telemetry metrics to get a real counter.
-	m, _, _, _ := telemetry.InitMetrics("test-pubsub-errctr", "test")
-	sub := PubSubSubscriber(pub, m.DispatchErrors) // Reuse an existing counter for test.
-
-	sub(context.Background(), RunLifecycleEvent{
-		Type:       EventCompleted,
-		Run:        &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"},
-		FromStatus: domain.RunStateRunning,
-		ToStatus:   domain.RunStateCompleted,
-	})
-
-	// Counter was called — we can't easily read the value from OTel counters,
-	// but the test verifies no panic when errCounter is provided.
-}
-
-func TestPubSubSubscriber_NoErrorCounter_NoPanic(t *testing.T) {
-	t.Parallel()
-	pub := &mockPublisher{
-		publishErr: errors.New("redis down"),
-	}
-	// No error counter passed (empty variadic).
-	sub := PubSubSubscriber(pub)
-
-	// Should not panic.
-	sub(context.Background(), RunLifecycleEvent{
-		Type:       EventCompleted,
-		Run:        &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"},
-		FromStatus: domain.RunStateRunning,
-		ToStatus:   domain.RunStateCompleted,
-	})
-}
-
 func TestMetricsSubscriber_RecordsPositiveEndToEndLatency(t *testing.T) {
 	t.Parallel()
 
@@ -490,24 +334,6 @@ func TestMetricsSubscriber_RecordsPositiveEndToEndLatency(t *testing.T) {
 			},
 		})
 	})
-}
-
-func TestPubSubSubscriber_ChannelFormat(t *testing.T) {
-	t.Parallel()
-	pub := &mockPublisher{}
-	sub := PubSubSubscriber(pub)
-
-	sub(context.Background(), RunLifecycleEvent{
-		Type:       EventCompleted,
-		Run:        &domain.JobRun{ID: "abc-123-def", JobID: "j1", ProjectID: "p1"},
-		FromStatus: domain.RunStateRunning,
-		ToStatus:   domain.RunStateCompleted,
-	})
-
-	calls := pub.publishCalls()
-	require.Equal(t,
-		"run:abc-123-def",
-		calls[0].channel)
 }
 
 // isTerminalStatus tests.

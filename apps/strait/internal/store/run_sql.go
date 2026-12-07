@@ -59,7 +59,7 @@ run_outbox AS (
 	SELECT m.project_id, m.environment_id, 'run.state_changed', 'run', m.id::text,
 	       jsonb_build_object(
 	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
-	           'state', m.state, 'attempt', m.attempt, 'execution_mode', m.execution_mode,
+	           'state', m.state, 'from_state', m.from_state, 'attempt', m.attempt, 'execution_mode', m.execution_mode,
 	           'created_at', m.created_at, 'scheduled_at', m.scheduled_at, 'started_at', m.started_at,
 	           'finished_at', m.finished_at, 'failure_reason', m.failure_reason)
 	FROM moved m

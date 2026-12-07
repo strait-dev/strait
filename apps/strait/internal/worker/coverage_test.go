@@ -17,42 +17,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
-	"strait/internal/pubsub"
 	orcstore "strait/internal/store"
 	"strait/internal/testutil"
 )
 
 // Mock publisher for worker tests.
-
-type mockWorkerPublisher struct {
-	publishFn func(ctx context.Context, channel string, data []byte) error
-	calls     atomic.Int32
-}
-
-func (m *mockWorkerPublisher) Publish(ctx context.Context, channel string, data []byte) error {
-	m.calls.Add(1)
-	if m.publishFn != nil {
-		return m.publishFn(ctx, channel, data)
-	}
-	return nil
-}
-
-func (m *mockWorkerPublisher) Subscribe(_ context.Context, _ string) (*pubsub.Subscription, error) {
-	return nil, errors.New("not implemented")
-}
-
-func (m *mockWorkerPublisher) PublishBatch(ctx context.Context, messages []pubsub.PubSubMessage) error {
-	for _, msg := range messages {
-		if err := m.Publish(ctx, msg.Channel, msg.Data); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (m *mockWorkerPublisher) Close() error { return nil }
-
-var _ pubsub.Publisher = (*mockWorkerPublisher)(nil)
 
 // Mock workflow callback.
 
@@ -67,69 +36,6 @@ func (m *mockWorkflowCallback) OnJobRunTerminal(ctx context.Context, run *domain
 		return m.onTerminalFn(ctx, run)
 	}
 	return nil
-}
-
-// publishEvent tests.
-
-func TestPublishEvent_NilPublisher(t *testing.T) {
-	t.Parallel()
-	e := &Executor{publisher: nil}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"}
-	// Should not panic.
-	e.publishEvent(context.Background(), run, map[string]any{"from": "running", "to": "completed"})
-}
-
-func TestPublishEvent_Success(t *testing.T) {
-	t.Parallel()
-	var captured []byte
-	var capturedChannel string
-	pub := &mockWorkerPublisher{
-		publishFn: func(_ context.Context, channel string, data []byte) error {
-			capturedChannel = channel
-			captured = append([]byte{}, data...)
-			return nil
-		},
-	}
-	e := &Executor{publisher: pub, logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-42", JobID: "job-1", ProjectID: "proj-1"}
-
-	e.publishEvent(context.Background(), run, map[string]any{"from": "running", "to": "completed"})
-	require.EqualValues(t, 1, pub.calls.Load())
-	require.Equal(t,
-		"run:run-42", capturedChannel,
-	)
-
-	var event map[string]any
-	require.NoError(
-		t, json.Unmarshal(captured,
-			&event,
-		))
-	require.Equal(t,
-		"status_change",
-		event["type"])
-	require.Equal(t,
-		"run-42", event["run_id"])
-	require.False(t,
-		event["from"] !=
-			"running" ||
-			event["to"] !=
-				"completed",
-	)
-}
-
-func TestPublishEvent_PublishError(t *testing.T) {
-	t.Parallel()
-	pub := &mockWorkerPublisher{
-		publishFn: func(_ context.Context, _ string, _ []byte) error {
-			return errors.New("redis down")
-		},
-	}
-	e := &Executor{publisher: pub, logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"}
-
-	// Should not panic, should log error.
-	e.publishEvent(context.Background(), run, map[string]any{"from": "running", "to": "failed"})
-	require.EqualValues(t, 1, pub.calls.Load())
 }
 
 // notifyWorkflowCallback tests.
@@ -542,9 +448,9 @@ func TestDispatchToEndpoint_InvalidURL(t *testing.T) {
 		err)
 }
 
-// handleSuccess integration (through execute) — with publish + callback.
+// handleSuccess through execute, with the workflow callback.
 
-func TestExecutor_HandleSuccess_PublishesAndCallsBack(t *testing.T) {
+func TestExecutor_HandleSuccess_CallsBack(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -552,7 +458,6 @@ func TestExecutor_HandleSuccess_PublishesAndCallsBack(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pub := &mockWorkerPublisher{}
 	cb := &mockWorkflowCallback{}
 
 	ms := &mockExecutorStore{
@@ -572,7 +477,6 @@ func TestExecutor_HandleSuccess_PublishesAndCallsBack(t *testing.T) {
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		HTTPClient:        srv.Client(),
-		Publisher:         pub,
 		WorkflowCallback:  cb,
 	})
 
@@ -580,11 +484,8 @@ func TestExecutor_HandleSuccess_PublishesAndCallsBack(t *testing.T) {
 	exec.execute(context.Background(), run)
 
 	waitForCondition(t, 2*time.Second, func() bool {
-		return pub.calls.Load() >= 1 && cb.calls.Load() >= 1
-	}, "publish and callback calls")
-	require.GreaterOrEqual(t, pub.calls.
-		Load(),
-		int32(1))
+		return cb.calls.Load() >= 1
+	}, "callback call")
 	require.EqualValues(t, 1, cb.calls.Load())
 
 	updates := ms.statusUpdates()
@@ -598,9 +499,9 @@ func TestExecutor_HandleSuccess_PublishesAndCallsBack(t *testing.T) {
 		found)
 }
 
-// handleFailure with publish + callback.
+// handleFailure with the workflow callback.
 
-func TestExecutor_HandleFailure_PublishesAndCallsBack(t *testing.T) {
+func TestExecutor_HandleFailure_CallsBack(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -608,7 +509,6 @@ func TestExecutor_HandleFailure_PublishesAndCallsBack(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pub := &mockWorkerPublisher{}
 	cb := &mockWorkflowCallback{}
 
 	ms := &mockExecutorStore{
@@ -628,7 +528,6 @@ func TestExecutor_HandleFailure_PublishesAndCallsBack(t *testing.T) {
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		HTTPClient:        srv.Client(),
-		Publisher:         pub,
 		WorkflowCallback:  cb,
 	})
 
@@ -636,11 +535,8 @@ func TestExecutor_HandleFailure_PublishesAndCallsBack(t *testing.T) {
 	exec.execute(context.Background(), run)
 
 	waitForCondition(t, 2*time.Second, func() bool {
-		return pub.calls.Load() >= 1 && cb.calls.Load() >= 1
-	}, "publish and callback calls")
-	require.GreaterOrEqual(t, pub.calls.
-		Load(),
-		int32(1))
+		return cb.calls.Load() >= 1
+	}, "callback call")
 	require.EqualValues(t, 1, cb.calls.Load())
 
 	updates := ms.statusUpdates()

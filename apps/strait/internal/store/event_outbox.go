@@ -66,6 +66,10 @@ type OutboxRunDetail struct {
 	Result       json.RawMessage
 	Error        string
 	Tags         json.RawMessage
+	// ComputeCostMicroUSD is what the run was charged for and ReportedCostMicroUSD
+	// what it said it spent itself. Both are read only when asked for.
+	ComputeCostMicroUSD  int64
+	ReportedCostMicroUSD int64
 }
 
 // outboxRunIDs keeps the ids that can name a run. The ids come out of event
@@ -356,11 +360,31 @@ func (q *Queries) ReadOutboxBacklog(ctx context.Context, system SystemScope) (Ou
 	return backlog, nil
 }
 
+const outboxRunDetailColumns = `r.id::text, r.project_id::text, r.triggered_by, COALESCE(r.version_id::text, ''), r.created_at,
+	       CASE WHEN r.id = ANY($2::uuid[]) THEN r.result END, COALESCE(r.error, ''), r.tags`
+
+const outboxRunDetailsSQL = `SELECT ` + outboxRunDetailColumns + `
+	FROM runs r WHERE r.id = ANY($1::uuid[])`
+
+// The costs are joined only when they are asked for: planning the join costs the
+// publish pass, which wants none, more than it costs the export. A run's costs
+// are those its own project recorded for it.
+const outboxRunCostDetailsSQL = `SELECT ` + outboxRunDetailColumns + `,
+	       COALESCE(c.compute, 0), COALESCE(c.reported, 0)
+	FROM runs r
+	LEFT JOIN LATERAL (
+		SELECT LEAST(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode <> $3), 9223372036854775807)::bigint AS compute,
+		       LEAST(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode = $3), 9223372036854775807)::bigint AS reported
+		FROM billing_cost_events b
+		WHERE b.project_id = r.project_id AND b.run_id = r.id
+	) c ON true
+	WHERE r.id = ANY($1::uuid[])`
+
 // ListOutboxRunDetails returns what the sinks need about each run, from the live
 // table or the history table. A run that is gone, or an id that is not a uuid,
 // has no entry. A result can be large, so it is read only for the runs named in
 // withResult.
-func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, runIDs, withResult []string) (map[string]OutboxRunDetail, error) {
+func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, runIDs, withResult []string, withCosts bool) (map[string]OutboxRunDetail, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxRunDetails")
 	defer span.End()
 
@@ -372,12 +396,11 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 	if len(runIDs) == 0 {
 		return details, nil
 	}
-	const query = `
-		SELECT id::text, project_id::text, triggered_by, COALESCE(version_id::text, ''), created_at,
-		       CASE WHEN id = ANY($2::uuid[]) THEN result END, COALESCE(error, ''), tags
-		FROM runs
-		WHERE id = ANY($1::uuid[])`
-	rows, err := q.db.Query(ctx, query, runIDs, outboxRunIDs(withResult))
+	query, args := outboxRunDetailsSQL, []any{runIDs, outboxRunIDs(withResult)}
+	if withCosts {
+		query, args = outboxRunCostDetailsSQL, append(args, domain.CostExecutionModeReported)
+	}
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list outbox run details: %w", err)
 	}
@@ -390,7 +413,11 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 			result []byte
 			tags   []byte
 		)
-		if err := rows.Scan(&id, &d.ProjectID, &d.TriggeredBy, &d.JobVersionID, &d.CreatedAt, &result, &d.Error, &tags); err != nil {
+		dest := []any{&id, &d.ProjectID, &d.TriggeredBy, &d.JobVersionID, &d.CreatedAt, &result, &d.Error, &tags}
+		if withCosts {
+			dest = append(dest, &d.ComputeCostMicroUSD, &d.ReportedCostMicroUSD)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, fmt.Errorf("scan outbox run detail: %w", err)
 		}
 		d.Result = result
@@ -449,6 +476,53 @@ func (q *Queries) ListOutboxStepErrors(ctx context.Context, system SystemScope, 
 		return nil, fmt.Errorf("list outbox step errors: %w", err)
 	}
 	return stepErrors, nil
+}
+
+// OutboxRunEvent is one timeline row as the analytics export takes it. The row's
+// data is not read, and its message only for an error, which analytics groups
+// failures by.
+type OutboxRunEvent struct {
+	ID        string
+	RunID     string
+	Type      string
+	Level     string
+	Message   string
+	CreatedAt time.Time
+}
+
+// ListOutboxRunEvents returns up to limit timeline rows of the runs, ordered by
+// run, time and id, starting after the row after. The zero after starts at the
+// beginning. The caller passes only run ids it has checked against their project.
+func (q *Queries) ListOutboxRunEvents(ctx context.Context, system SystemScope, runIDs []string, after OutboxRunEvent, limit int) ([]OutboxRunEvent, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxRunEvents")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list outbox run events: %w", err)
+	}
+	runIDs = outboxRunIDs(runIDs)
+	if len(runIDs) == 0 {
+		return nil, nil
+	}
+	if after.RunID == "" {
+		after.RunID, after.ID = uuid.Nil.String(), uuid.Nil.String()
+	}
+	const query = `
+		SELECT id::text, run_id::text, type, COALESCE(level, ''),
+		       CASE WHEN lower(btrim(level)) = 'error' THEN COALESCE(message, '') ELSE '' END, created_at
+		FROM run_events
+		WHERE run_id = ANY($1::uuid[]) AND (run_id, created_at, id) > ($2::uuid, $3::timestamptz, $4::uuid)
+		ORDER BY run_id, created_at, id
+		LIMIT $5`
+	rows, err := q.db.Query(ctx, query, runIDs, after.RunID, after.CreatedAt, after.ID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list outbox run events: %w", err)
+	}
+	events, err := pgx.CollectRows(rows, pgx.RowToStructByPos[OutboxRunEvent])
+	if err != nil {
+		return nil, fmt.Errorf("list outbox run events: %w", err)
+	}
+	return events, nil
 }
 
 const outboxPartitionPrefix = "event_outbox_p"

@@ -9,7 +9,6 @@ import (
 
 	"strait/internal/dispatch"
 	"strait/internal/domain"
-	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/telemetry"
 
@@ -27,7 +26,6 @@ type Executor struct {
 	httpClient                   *http.Client
 	pollInterval                 time.Duration
 	heartbeat                    *HeartbeatSender
-	publisher                    pubsub.Publisher
 	metrics                      *telemetry.Metrics
 	workflowCallback             WorkflowCallback
 	workerDispatcher             WorkerRunDispatcher
@@ -50,7 +48,6 @@ type Executor struct {
 	executionTraceMode           executionTraceMode
 	middlewares                  []ExecutionMiddleware
 	subscribers                  []RunEventSubscriber
-	afterLastEvent               []func()
 	eventCh                      chan runEventEnvelope
 	maxDequeueBatchSize          int
 	defaultJobMaxConcurrency     int

@@ -52,6 +52,7 @@ type runPayload struct {
 	JobID         string     `json:"job_id"`
 	ProjectID     string     `json:"project_id"`
 	State         string     `json:"state"`
+	FromState     string     `json:"from_state,omitempty"`
 	Attempt       int        `json:"attempt"`
 	ExecutionMode string     `json:"execution_mode"`
 	CreatedAt     *time.Time `json:"created_at,omitempty"`
@@ -361,6 +362,49 @@ func realtimeMessage(event store.OutboxEvent) (pubsub.PubSubMessage, bool) {
 	return pubsub.PubSubMessage{Channel: domain.RealtimeChannel(event.ProjectID, feed), Data: data}, true
 }
 
+// runStatusMessage is what a run's stream receives for one state change. A client
+// ignores a seq lower than one it has seen.
+type runStatusMessage struct {
+	Type      string    `json:"type"`
+	RunID     string    `json:"run_id"`
+	JobID     string    `json:"job_id"`
+	ProjectID string    `json:"project_id"`
+	From      string    `json:"from"`
+	To        string    `json:"to"`
+	Error     string    `json:"error,omitempty"`
+	Seq       int64     `json:"seq"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
+// reportsError reports whether the run's stream is told the error of this state.
+func reportsError(run runPayload) bool {
+	return run.State == string(domain.RunStateFailed)
+}
+
+// statusMessage returns the update for the run's own stream. The channel is named
+// by the run alone, so the message names the project of the event row, which the
+// stream compares with the run it serves.
+func statusMessage(e *batchEvent) (pubsub.PubSubMessage, bool) {
+	if e.event.Topic != topicRunStateChanged || !e.fansOut() || e.run.RunID != e.event.AggregateID {
+		return pubsub.PubSubMessage{}, false
+	}
+	data, err := json.Marshal(runStatusMessage{
+		Type:      "status_change",
+		RunID:     e.run.RunID,
+		JobID:     e.run.JobID,
+		ProjectID: e.event.ProjectID,
+		From:      e.run.FromState,
+		To:        e.run.State,
+		Error:     e.runError,
+		Seq:       e.event.Seq,
+		Timestamp: e.event.CreatedAt.UTC(),
+	})
+	if err != nil {
+		return pubsub.PubSubMessage{}, false
+	}
+	return pubsub.PubSubMessage{Channel: domain.RunStreamChannel(e.run.RunID), Data: data}, true
+}
+
 // cachePayload is the payload of a cache event.
 type cachePayload struct {
 	ID        string `json:"id"`
@@ -449,6 +493,9 @@ func (r *Relay) broadcast(ctx context.Context, delivered []*batchEvent) {
 	for _, e := range delivered {
 		event := e.event
 		if message, ok := realtimeMessage(event); ok {
+			messages = append(messages, message)
+		}
+		if message, ok := statusMessage(e); ok {
 			messages = append(messages, message)
 		}
 		if r.cfg.Cache == nil {

@@ -1453,16 +1453,6 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 		)
 	}
 
-	// Publish result to the per-run pub/sub channel so SSE subscribers get notified.
-	type runResultEvent struct {
-		RunID  string `json:"run_id"`
-		Status string `json:"status"`
-	}
-	payload, _ := json.Marshal(runResultEvent{RunID: tr.RunId, Status: string(newStatus)})
-	if err := s.pub.Publish(ctx, grpcRunPubSubChannel(tr.RunId), payload); err != nil {
-		slog.Warn("grpc task result: publish failed", "run_id", tr.RunId, "error", err)
-	}
-
 	return nil
 }
 
@@ -1545,10 +1535,6 @@ func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID s
 		slog.Warn("grpc log line publish failed", "run_id", ll.RunId, "error", err)
 	}
 	return nil
-}
-
-func grpcRunPubSubChannel(runID string) string {
-	return "run:" + runID
 }
 
 func grpcWorkerLogChannel(runID string) string {

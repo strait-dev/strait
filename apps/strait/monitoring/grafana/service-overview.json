@@ -193,7 +193,7 @@
           },
           {
             "refId": "C",
-            "expr": "sum(rate(strait_pubsub_publish_errors_total[$interval]))",
+            "expr": "sum(rate(strait_events_outbox_sink_errors_total{sink=\"realtime\"}[$interval]))",
             "legendFormat": "pubsub errors",
             "datasource": {
               "type": "prometheus",

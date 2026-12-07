@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
@@ -30,7 +29,6 @@ func newDispatchNode(t *testing.T, env *testutil.TestEnv, client *http.Client) *
 		Queue:              newWorkerQueue(t, env),
 		Store:              store.New(env.DB.Pool),
 		TxPool:             env.DB.Pool,
-		Publisher:          pubsub.NewRedisPublisher(env.Redis.Client),
 		HTTPClient:         client,
 		PollInterval:       time.Hour,
 		HeartbeatInterval:  time.Hour,

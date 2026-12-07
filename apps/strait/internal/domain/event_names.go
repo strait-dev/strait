@@ -13,6 +13,13 @@ func RealtimeChannel(projectID, feed string) string {
 	return "events:project:" + projectID + ":" + feed
 }
 
+// RunStreamChannel returns the pub/sub channel of one run's live stream. The
+// relay publishes the run's status on it; the SDK routes publish what the run
+// reports while it executes.
+func RunStreamChannel(runID string) string {
+	return "run:" + runID
+}
+
 // RunEventType returns the webhook event type announcing that a run entered a
 // state.
 func RunEventType(state RunStateName) string {

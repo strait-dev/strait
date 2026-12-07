@@ -157,7 +157,7 @@ func (e *Executor) handleDispatchSetupFailure(ctx context.Context, run *domain.J
 }
 
 // transitionRunToRunning records the start of a run handed over in another
-// state. A claimed run is running already, so only the event is published.
+// state. A claimed run is running already.
 func (e *Executor) transitionRunToRunning(ctx context.Context, run *domain.JobRun) bool {
 	from := run.Status
 	if from == "" {
@@ -177,7 +177,6 @@ func (e *Executor) transitionRunToRunning(ctx context.Context, run *domain.JobRu
 		}
 	}
 	run.Status = domain.RunStateRunning
-	e.publishEvent(ctx, run, map[string]any{"from": string(from), "to": string(domain.RunStateRunning)})
 	return true
 }
 

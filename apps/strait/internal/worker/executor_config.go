@@ -7,7 +7,6 @@ import (
 
 	straitcache "strait/internal/cache"
 	"strait/internal/dispatch"
-	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -23,7 +22,6 @@ type ExecutorConfig struct {
 	ConcurrencyLimit           ConcurrencyLimitProvider
 	Store                      ExecutorStore
 	TxPool                     store.TxBeginner
-	Publisher                  pubsub.Publisher
 	HTTPClient                 *http.Client
 	PollInterval               time.Duration
 	HeartbeatInterval          time.Duration
@@ -170,7 +168,6 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		httpClient:               httpClient,
 		pollInterval:             cfg.PollInterval,
 		heartbeat:                NewHeartbeatSender(cfg.Store, cfg.HeartbeatInterval),
-		publisher:                cfg.Publisher,
 		metrics:                  cfg.Metrics,
 		workflowCallback:         cfg.WorkflowCallback,
 		partitionCycle:           buildPartitionCycle(cfg.Partitions, cfg.PartitionWeights),

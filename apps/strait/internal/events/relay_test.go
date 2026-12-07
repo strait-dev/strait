@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -209,7 +210,7 @@ func (m *relayMemory) PruneOutbox(context.Context, store.SystemScope, time.Time,
 
 // ListOutboxRunDetails mirrors the query: a result comes back only for the runs
 // it was asked for.
-func (m *relayMemory) ListOutboxRunDetails(_ context.Context, _ store.SystemScope, runIDs, withResult []string) (map[string]store.OutboxRunDetail, error) {
+func (m *relayMemory) ListOutboxRunDetails(_ context.Context, _ store.SystemScope, runIDs, withResult []string, _ bool) (map[string]store.OutboxRunDetail, error) {
 	m.detailIDs = append(m.detailIDs, slices.Clone(runIDs))
 	m.resultIDs = append(m.resultIDs, slices.Clone(withResult))
 	details := maps.Clone(m.details)
@@ -235,6 +236,11 @@ func (m *relayMemory) ListOutboxEventWaits(_ context.Context, _ store.SystemScop
 		}
 	}
 	return found, nil
+}
+
+// ListOutboxRunEvents holds no timelines: the paged read is tested on Postgres.
+func (m *relayMemory) ListOutboxRunEvents(context.Context, store.SystemScope, []string, store.OutboxRunEvent, int) ([]store.OutboxRunEvent, error) {
+	return nil, nil
 }
 
 func (m *relayMemory) ListOutboxSinkTargets(_ context.Context, _ store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error) {
@@ -333,14 +339,23 @@ func (m *relayMemory) AppendAuditEvents(_ context.Context, events ...*domain.Aud
 	return nil
 }
 
+// relayRecorder keeps the feed messages apart from the ones for a run's own
+// stream.
 type relayRecorder struct {
 	messages      []pubsub.PubSubMessage
+	statuses      []pubsub.PubSubMessage
 	invalidations []string
 	woken         []string
 }
 
 func (r *relayRecorder) PublishBatch(_ context.Context, messages []pubsub.PubSubMessage) error {
-	r.messages = append(r.messages, messages...)
+	for _, message := range messages {
+		if strings.HasPrefix(message.Channel, domain.RunStreamChannel("")) {
+			r.statuses = append(r.statuses, message)
+			continue
+		}
+		r.messages = append(r.messages, message)
+	}
 	return nil
 }
 
@@ -577,12 +592,16 @@ func TestRelayKeepsProjectsApart(t *testing.T) {
 		require.Len(t, memory.notifications, 1)
 		require.Len(t, memory.audits, 1)
 		require.Len(t, sinks.messages, 1)
+		require.Len(t, sinks.statuses, 1)
 		require.Len(t, analytics.rows, 1)
 		assert.Equal(t, projectA, memory.webhooks[0].ProjectID)
 		assert.Equal(t, "https://a.example.com", memory.webhooks[0].WebhookURL)
 		assert.Equal(t, projectA, memory.notifications[0].ProjectID)
 		assert.Equal(t, projectA, memory.audits[0].ProjectID)
 		assert.Equal(t, domain.RealtimeChannel(projectA, domain.RealtimeRuns), sinks.messages[0].Channel)
+		assert.Equal(t, domain.RunStreamChannel(event.AggregateID), sinks.statuses[0].Channel)
+		assert.Contains(t, string(sinks.statuses[0].Data), `"project_id":"`+projectA+`"`)
+		assert.NotContains(t, string(sinks.statuses[0].Data), projectB)
 		assert.Equal(t, projectA, analytics.rows[0].ProjectID)
 	})
 	t.Run("EVT-038 a run of another project lends nothing to a delivery", func(t *testing.T) {
@@ -1413,4 +1432,38 @@ func TestRelayTakesTheFenceThroughItsSession(t *testing.T) {
 		require.ErrorIs(t, relay.session(t.Context()), session.err)
 		assert.Zero(t, memory.fencesRaised)
 	})
+}
+
+// A missing or backwards time is a zero duration, not a huge unsigned one.
+func TestRelayAnalyticsRecordTimes(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *time.Time {
+		t := created.Add(d)
+		return &t
+	}
+	for name, tc := range map[string]struct {
+		started, finished   *time.Time
+		wait, duration      uint64
+		withoutCreationTime bool
+	}{
+		"both times":              {started: at(2 * time.Second), finished: at(5 * time.Second), wait: 2000, duration: 3000},
+		"never started":           {finished: at(time.Second)},
+		"not finished":            {started: at(time.Second), wait: 1000},
+		"finished before started": {started: at(2 * time.Second), finished: at(time.Second), wait: 2000},
+		"started before created":  {started: at(-time.Second), finished: at(time.Second), duration: 2000},
+		"the run is gone":         {started: at(time.Second), finished: at(2 * time.Second), duration: 1000, withoutCreationTime: true},
+	} {
+		t.Run("EVT-217 "+name, func(t *testing.T) {
+			t.Parallel()
+			detail := store.OutboxRunDetail{CreatedAt: created}
+			if tc.withoutCreationTime {
+				detail.CreatedAt = time.Time{}
+			}
+			record := analyticsRecord(store.OutboxEvent{CreatedAt: created}, runPayload{StartedAt: tc.started, FinishedAt: tc.finished}, detail)
+			assert.Equal(t, tc.wait, record.QueueWaitMs)
+			assert.Equal(t, tc.duration, record.DurationMs)
+			assert.False(t, record.CreatedAt.IsZero())
+		})
+	}
 }

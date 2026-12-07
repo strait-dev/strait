@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,13 +33,21 @@ import (
 type relaySinks struct {
 	mu            sync.Mutex
 	messages      []pubsub.PubSubMessage
+	runStreams    []pubsub.PubSubMessage
 	invalidations []string
 }
 
 func (s *relaySinks) PublishBatch(_ context.Context, messages []pubsub.PubSubMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.messages = append(s.messages, messages...)
+	// Feed messages and the ones for a run's own stream are asserted apart.
+	for _, message := range messages {
+		if strings.HasPrefix(message.Channel, domain.RunStreamChannel("")) {
+			s.runStreams = append(s.runStreams, message)
+			continue
+		}
+		s.messages = append(s.messages, message)
+	}
 	return nil
 }
 

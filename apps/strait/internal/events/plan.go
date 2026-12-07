@@ -41,6 +41,8 @@ type batchEvent struct {
 	// sample is set for a run that finished.
 	sample   *store.JobRunSample
 	drainRun *store.OutboxLogDrainRun
+	// runError is the run's error, when its stream is told it.
+	runError string
 	// err is why the rows could not be built.
 	err error
 }
@@ -149,7 +151,11 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 		}
 		switch {
 		case e.fansOut():
-			e.err = r.build(e, runDetail(details, e.event.ProjectID, e.run.RunID), due)
+			detail := runDetail(details, e.event.ProjectID, e.run.RunID)
+			if reportsError(*e.run) {
+				e.runError = detail.Error
+			}
+			e.err = r.build(e, detail, due)
 		case e.workflow != nil:
 			e.err = r.buildWorkflow(e, due)
 		case e.waitID != "":
@@ -207,7 +213,7 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 }
 
 // listRunDetails reads the runs something is to be sent about, with the result of
-// those a subscription is told about.
+// those a subscription is told about, and the runs whose stream is told an error.
 func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[string]store.OutboxRunDetail, error) {
 	var runIDs, withResult []string
 	for _, e := range events {
@@ -217,7 +223,7 @@ func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[st
 		if len(e.hooks) > 0 {
 			withResult = append(withResult, e.run.RunID)
 		}
-		if len(e.hooks) > 0 || len(e.channels) > 0 {
+		if len(e.hooks) > 0 || len(e.channels) > 0 || (e.fansOut() && reportsError(*e.run)) {
 			runIDs = append(runIDs, e.run.RunID)
 		}
 	}
@@ -226,7 +232,7 @@ func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[st
 	}
 	slices.Sort(runIDs)
 	slices.Sort(withResult)
-	details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), slices.Compact(withResult))
+	details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), slices.Compact(withResult), false)
 	if err != nil {
 		return nil, fmt.Errorf("load run details: %w", err)
 	}
