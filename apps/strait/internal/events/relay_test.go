@@ -545,6 +545,71 @@ func TestRelayRetries(t *testing.T) {
 	})
 }
 
+func TestRelayAppendsAPassTogether(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-append-project")
+	runs := []string{testutil.ID("relay-append-a"), testutil.ID("relay-append-b"), testutil.ID("relay-append-c")}
+	newMemory := func(t *testing.T) *relayMemory {
+		t.Helper()
+		memory := newRelayMemory()
+		memory.subscriptions = []domain.WebhookSubscription{relaySubscription(project, "https://example.com/hook", "run.completed")}
+		for i, run := range runs {
+			memory.events = append(memory.events, relayRunEvent(t, i+1, project, run, topicRunStateChanged, "completed"))
+		}
+		return memory
+	}
+
+	t.Run("EVT-027 the entries of a pass are one append", func(t *testing.T) {
+		t.Parallel()
+		memory := newMemory(t)
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, []int{3}, memory.appends)
+		require.Len(t, memory.audits, 3)
+		for i, entry := range memory.audits {
+			assert.Equal(t, memory.events[i].ID, entry.ID, "entries keep the order of their events")
+		}
+	})
+
+	t.Run("EVT-060 an entry the record refuses holds back its own event only", func(t *testing.T) {
+		t.Parallel()
+		memory := newMemory(t)
+		memory.refused = runs[1]
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, []int{3, 1, 1, 1}, memory.appends, "one try together, then one per event")
+		good := []string{memory.events[0].ID, memory.events[2].ID}
+		require.Len(t, memory.audits, 2)
+		appended := []string{memory.audits[0].ID, memory.audits[1].ID}
+		assert.Equal(t, good, appended)
+		assert.Len(t, memory.webhooks, 2, "the refused event leaves no half fan-out")
+		assert.ElementsMatch(t, good, slices.Collect(maps.Keys(memory.published)))
+		assert.Equal(t, good, envelopeIDs(t, sinks.messages))
+		assert.Equal(t, "audit: failed", memory.outcomes[memory.events[1].ID].Error)
+		assert.Equal(t, 1, memory.outcomes[memory.events[1].ID].Attempts, "one pass counts one attempt")
+	})
+
+	t.Run("EVT-034 a delivery that fails takes its entry out of the batch", func(t *testing.T) {
+		t.Parallel()
+		memory := newMemory(t)
+		memory.channels = []domain.NotificationChannel{relayChannel(project)}
+		memory.fail["notification"] = errors.New("notifications unavailable")
+		memory.events[2] = relayRunEvent(t, 3, project, runs[2], topicRunCreated, "queued")
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, []int{1}, memory.appends)
+		require.Len(t, memory.audits, 1)
+		assert.Equal(t, memory.events[2].ID, memory.audits[0].ID)
+		assert.Empty(t, memory.webhooks)
+	})
+}
+
 func TestRelayBackoff(t *testing.T) {
 	t.Parallel()
 	t.Run("EVT-059 doubles from one second up to the cap", func(t *testing.T) {

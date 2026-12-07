@@ -490,6 +490,48 @@ func TestRelayOrderOnPostgres(t *testing.T) {
 	})
 }
 
+func TestRelayAppendFallbackOnPostgres(t *testing.T) {
+	t.Run("EVT-060 an entry the record refuses holds back its own event only", func(t *testing.T) {
+		f := newOutboxFixture(t)
+		runs := []string{testutil.ID("relay-fallback-a"), testutil.ID("relay-fallback-b"), testutil.ID("relay-fallback-c")}
+		published := make([]events.Event, len(runs))
+		for i, run := range runs {
+			published[i] = events.Event{
+				ProjectID: f.project, Topic: "run.created", AggregateType: "run", AggregateID: run,
+				Payload: map[string]any{"run_id": run, "project_id": f.project, "state": "queued", "attempt": 1},
+			}
+		}
+		f.publish(t, published...)
+		// The Record already has an entry under the second event's id, so that
+		// event's own entry can never be stored.
+		var refused string
+		require.NoError(t, eventsDB.Pool.QueryRow(f.ctx,
+			`SELECT id FROM event_outbox WHERE aggregate_id = $1`, runs[1]).Scan(&refused))
+		require.NoError(t, f.queries.AppendAuditEvents(f.ctx, &domain.AuditEvent{
+			ID: refused, ProjectID: f.project, ActorType: "system", Action: domain.AuditActionJobCreated, ResourceType: "job",
+		}))
+		relay, sinks := f.relay(t)
+
+		require.NoError(t, relay.Drain(f.ctx))
+
+		assert.Equal(t, 2, f.count(t,
+			`SELECT count(*) FROM record_entries WHERE project_id = $1 AND actor_id = 'system:events'`, f.project))
+		assert.Equal(t, 2, f.count(t,
+			`SELECT count(*) FROM event_outbox WHERE topic = 'run.created' AND published_at IS NOT NULL`))
+		var lastError string
+		var attempts int
+		require.NoError(t, eventsDB.Pool.QueryRow(f.ctx,
+			`SELECT last_error, attempts FROM event_outbox WHERE id = $1 AND published_at IS NULL`, refused).Scan(&lastError, &attempts))
+		assert.Equal(t, "audit: database error 23505", lastError)
+		assert.Equal(t, 1, attempts)
+		assert.Len(t, sinks.envelopes(t), 2)
+		verification, err := f.queries.VerifyAuditChain(f.ctx, f.project)
+		require.NoError(t, err)
+		assert.True(t, verification.Valid, verification.Error)
+		assert.Equal(t, 3, verification.EventsChecked)
+	})
+}
+
 func TestRelayFailureOnPostgres(t *testing.T) {
 	lastError := func(t *testing.T, f outboxFixture) (attempts int, message string, failed bool) {
 		t.Helper()

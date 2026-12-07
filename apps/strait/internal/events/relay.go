@@ -42,6 +42,9 @@ var relayScope = store.NewSystemScope("event-relay")
 // errFenced reports that another relay has taken over.
 var errFenced = errors.New("events: relay fence is stale")
 
+// errBatchAppend reports that the one append of a pass's audit entries failed.
+var errBatchAppend = errors.New("events: append the audit entries of a pass")
+
 // Config wires a Relay. Store and Dial are required; a nil sink is off.
 type Config struct {
 	Store Store
@@ -300,9 +303,33 @@ func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 	return scanned >= r.cfg.BatchSize || done.deferred, nil
 }
 
-// handle writes the rows the batch's events call for.
+// handle writes the rows the batch's events call for. The audit entries of all of
+// them go to the Record in one append at the end, so a chain's head is locked for
+// the last statements of the pass and not for all of it. When that append fails,
+// the batch is done again with each entry under its event's savepoint, so an entry
+// that cannot be appended holds back its own event and no other.
 func (r *Relay) handle(ctx context.Context, tx Store, fan *fanout, batch []store.OutboxEvent) (handled, error) {
-	done, _, err := r.deliverBatch(ctx, tx, fan, batch, true)
+	var done handled
+	err := tx.InTx(ctx, func(together Store) error {
+		var (
+			entries []*domain.AuditEvent
+			err     error
+		)
+		done, entries, err = r.deliverBatch(ctx, together, fan, batch, false)
+		if err != nil || len(entries) == 0 {
+			return err
+		}
+		if err := together.AppendAuditEvents(ctx, entries...); err != nil {
+			return fmt.Errorf("%w: %w", errBatchAppend, err)
+		}
+		return nil
+	})
+	if !errors.Is(err, errBatchAppend) || ctx.Err() != nil {
+		return done, err
+	}
+	r.cfg.Logger.Warn("append of a pass's audit entries failed, appending one event at a time",
+		"events", len(batch), "error", describe(&sinkError{sink: sinkAudit, err: err}))
+	done, _, err = r.deliverBatch(ctx, tx, fan, batch, true)
 	return done, err
 }
 

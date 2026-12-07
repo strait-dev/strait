@@ -99,8 +99,9 @@ entries in the `seq` ranges that `record.appended` events name.
    database ends a listener session that sends nothing for 30 s; a running relay sends at least
    every 5 s, between batches too.
 3. A pass is one transaction: hold the fence, read up to 500 due events in `seq` order, write
-   each event's rows under a savepoint, read the announced Record entries, publish live updates
-   and invalidations, mark the events.
+   each event's delivery rows under a savepoint, read the announced Record entries, append the
+   audit entries of the whole pass in one batch, publish live updates and invalidations, mark the
+   events. The append is last so that a chain's head is locked for the end of the pass only.
 4. An event that fails keeps `attempts`, `last_error`, and `next_attempt_at` (backoff from 1 s,
    doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
 5. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record
@@ -128,6 +129,10 @@ entries in the `seq` ranges that `record.appended` events name.
 - The ClickHouse insert is outside any transaction. A relay replaced while it inserts leaves its
   rows there, and the successor inserts the batch again.
 - The relay writes rows and publishes to Redis and ClickHouse. It never calls a customer URL.
+- When the batch append fails, the pass rolls its rows back and does the batch again with each
+  audit entry under its event's savepoint, so an entry the Record refuses holds back its own event
+  and no other. That second try locks chain heads for the rest of the pass.
+- The head lock still covers the Redis publish, which gives up after 2 s.
 - With a log drain, one pass forwards at most a batch's worth of entries (500). A further
   `record.appended` event waits for the next pass, which follows at once. An event that names more
   than that on its own is forwarded whole.

@@ -205,9 +205,9 @@ type RelayPoint struct {
 	table, timing, level, when string
 }
 
-// RelayAfterDeliveryRows holds a pass once it wrote the audit entry and every
-// delivery row of the first event of runID, before anything else: no live
-// update of the batch is published and nothing is committed.
+// RelayAfterDeliveryRows holds a pass once it wrote every delivery row of the
+// first event of runID, before anything else: the audit entries of the batch are
+// not appended, no live update is published and nothing is committed.
 func RelayAfterDeliveryRows(runID string) RelayPoint {
 	return RelayPoint{
 		table: "notification_deliveries", timing: "AFTER INSERT", level: "ROW",
