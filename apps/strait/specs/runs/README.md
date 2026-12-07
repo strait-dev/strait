@@ -101,7 +101,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `FailRetry` | `requeueRunForRetry`, `internal/worker/executor_retry.go`: one write sets the state, attempt and `next_retry_at` |
 | `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/api/sdk_terminal.go`; `runTokenAuth`, `internal/api/sdk.go`; `UpdateRunStatusForActiveRun` |
 | `SdkWait`, `Wake` | `handleSDKWaitForEvent`, `handleSDKSpawn`; the event or child that moves the run back to `queued` |
-| `DeadlinePasses` | `reapRunDeadlines`, `internal/scheduler/reaper_run_deadline.go` |
+| `DeadlinePasses` | `TimerDriver.timeOutRun`, `internal/workflow/timers.go`, fired by the run's `run_deadline` timer |
 | `Flush` | `HeartbeatManager.flush`, `internal/worker/heartbeat.go`; `runHeartbeatSQL`, `internal/store/run_moves.go` |
 | `Age`, `Silence`, `Die`, `Recover` | environment: time, GC pauses, partitions, crashes |
 | `ReaperList` | `Queries.ListStaleRuns`, `internal/store/runs.go` |

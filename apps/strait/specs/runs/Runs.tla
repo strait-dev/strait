@@ -429,7 +429,7 @@ ExpireWrite ==
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, canceler, sched, acks, staleWrite,
                    lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
 
-\* reapRunDeadlines: the run timeout ends the run from any state it has not
+\* TimerDriver.timeOutRun: the run timeout ends the run from any state it has not
 \* ended in, whoever holds it.
 DeadlinePasses ==
     /\ "deadline" \in Features /\ st \in {"queued", "running", "waiting", "paused"}

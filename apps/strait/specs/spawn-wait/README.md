@@ -20,6 +20,10 @@ event waits from SDK calls than its `event_triggers` limit.
 | `Crash` | the process dies between two transactions of a pass |
 | `Expire` | time passing |
 
+`List`, `Mark` and `TimeOut` are one transaction in the code, which locks the run
+(`store.LockRunsOfEventWaits`) before it takes the wait. The model lets other steps run between
+them, so it allows more interleavings than the code has.
+
 ## Run
 
 ```sh

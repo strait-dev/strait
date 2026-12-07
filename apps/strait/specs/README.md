@@ -40,7 +40,7 @@ which function or statement each action stands for.
 | [redelivery](redelivery/README.md) | which stored event outcomes a redelivery by another key may replace |
 | [drain](drain/README.md) | one executor's shutdown while it claims and runs jobs, and a cancel between a claim and the call |
 | [timeline-export](timeline-export/README.md) | the relay's analytics export of run rows and paged timelines, against outages and refused rows |
-| [spawn-wait](spawn-wait/README.md) | runs that await a child: the event trigger limit, the resume and the reaper of expired waits |
+| [spawn-wait](spawn-wait/README.md) | runs that await a child: the event trigger limit, the resume and the timer of expired waits |
 | [request-keys](request-keys/README.md) | one `Idempotency-Key` header across requests with the same or different bodies |
 | [workflow-canary](workflow-canary/README.md) | a workflow canary moved by operators and by the health evaluator of several replicas |
 | [child-resume](child-resume/README.md) | which finished child may queue its waiting parent, and when the repair of a received event may |

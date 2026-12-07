@@ -1,15 +1,17 @@
 ----------------------------- MODULE SpawnWait -----------------------------
 (* Runs that wait on a child they spawned: the spawn that takes a place under the
    project's event trigger limit, the resume when the children finish, and the
-   reaper that times out a wait whose event never came. *)
+   timer that times out a wait whose event never came. The code expires a wait in
+   one transaction that holds the run; `reaper` splits it into three steps, which
+   allows more interleavings than the code has. *)
 EXTENDS Naturals, FiniteSets, RunFSM
 
 CONSTANTS
     Parents,        \* the runs of one project that spawn and await a child
     Limit,          \* the project's event_triggers limit
     CloseOnResume,  \* a move back to the queue cancels the wait in the same statement
-    MarkOnlyOpen,   \* the reaper marks a trigger only while it is still waiting
-    HeldOnly,       \* the reaper times out only a run that is still waiting
+    MarkOnlyOpen,   \* a trigger is marked only while it is still waiting
+    HeldOnly,       \* only a run that is still waiting is timed out
     Locked,         \* the limit's count and the insert hold the project's lock
     OneCommit       \* the wait is marked and the run ended in one transaction
 
@@ -19,11 +21,11 @@ VARIABLES
     run,        \* "running", "waiting", "queued" or "timed_out"
     trig,       \* "none", "waiting", "canceled" or "timed_out"
     expired,    \* the trigger's expiry has passed
-    reaper,     \* per trigger: "idle", "listed" or "marked"
+    reaper,     \* the timer leader's progress on a trigger: "idle", "listed" or "marked"
     spawn,      \* per run: "idle", "locked", "admitted" or "done"
     lock,       \* Free, or the run whose spawn holds the limit lock
     resumed,    \* the run was queued again by its children
-    reopened    \* the reaper overwrote a trigger that was already closed
+    reopened    \* the expiry overwrote a trigger that was already closed
 
 vars == <<run, trig, expired, reaper, spawn, lock, resumed, reopened>>
 
