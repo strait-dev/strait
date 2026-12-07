@@ -141,7 +141,7 @@ func TestCountEnvironmentsByOrg_CrossOrgAndSoftDelete(t *testing.T) {
 				Slug:      "env-" + newID(),
 			}
 			require.NoError(t, q.CreateEnvironment(ctx,
-				env))
+				scopedProject(env.ProjectID), env))
 
 		}
 	}
@@ -157,7 +157,7 @@ func TestCountEnvironmentsByOrg_CrossOrgAndSoftDelete(t *testing.T) {
 		Slug:      "env-" + newID(),
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		envB))
+		scopedProject(envB.ProjectID), envB))
 
 	countA, err := q.CountEnvironmentsByOrg(ctx, orgA)
 	require.NoError(t, err)

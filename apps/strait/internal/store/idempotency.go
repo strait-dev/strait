@@ -144,9 +144,14 @@ func isIdempotencyTransientError(err error) bool {
 // (projectID, key), which bounds contention by lock acquisition rather than
 // row-lock waits on the (project_id, key) primary key. Transient failures
 // (40001/40P01/55P03) are retried up to idempotencyMaxAttempts times.
-func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, projectID, key string, ttl time.Duration) (string, int, http.Header, []byte, error) {
+func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectScope, key string, ttl time.Duration) (string, int, http.Header, []byte, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TryAcquireIdempotencyKey")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return "", 0, nil, nil, fmt.Errorf("idempotency acquire: %w", err)
+	}
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
@@ -178,7 +183,11 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, projectID, key s
 }
 
 func (q *Queries) TryAcquireCronFire(ctx context.Context, projectID, key string, ttl time.Duration) (bool, error) {
-	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, ttl)
+	scope, err := NewProjectScope(projectID)
+	if err != nil {
+		return false, fmt.Errorf("acquire cron fire: %w", err)
+	}
+	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scope, key, ttl)
 	if err != nil {
 		return false, err
 	}
@@ -307,9 +316,14 @@ func replaceExpiredIdempotencyRow(ctx context.Context, tx pgx.Tx, projectID, key
 // snapshot to memoize; the column will be NULL and replays will fall
 // back to whatever Content-Type the middleware computes. New code paths
 // must always pass the captured headers so spec-compliant replay works.
-func (q *Queries) CompleteIdempotencyKey(ctx context.Context, projectID, key string, responseStatus int, responseHeaders http.Header, responseBody []byte) error {
+func (q *Queries) CompleteIdempotencyKey(ctx context.Context, scope ProjectScope, key string, responseStatus int, responseHeaders http.Header, responseBody []byte) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CompleteIdempotencyKey")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("complete idempotency key: %w", err)
+	}
 
 	hdrJSON, err := marshalIdempotencyHeaders(responseHeaders)
 	if err != nil {
@@ -443,9 +457,14 @@ func sanitizeIdempotencyHeaders(h http.Header) http.Header {
 
 // DeleteIdempotencyKey removes a single idempotency key. Used to clean up
 // pending rows after handler errors or panics.
-func (q *Queries) DeleteIdempotencyKey(ctx context.Context, projectID, key string) (int64, error) {
+func (q *Queries) DeleteIdempotencyKey(ctx context.Context, scope ProjectScope, key string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteIdempotencyKey")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("delete idempotency key: %w", err)
+	}
 
 	tag, err := q.db.Exec(ctx, `DELETE FROM idempotency_keys WHERE project_id = $1 AND key = $2`, projectID, key)
 	if err != nil {
@@ -456,9 +475,14 @@ func (q *Queries) DeleteIdempotencyKey(ctx context.Context, projectID, key strin
 
 // CleanExpiredIdempotencyKeys removes idempotency keys that have passed their TTL.
 // Deletes in batches of 10000 to avoid holding table-level locks for extended periods.
-func (q *Queries) CleanExpiredIdempotencyKeys(ctx context.Context) (int64, error) {
+// The sweep crosses projects, so only a background job can run it.
+func (q *Queries) CleanExpiredIdempotencyKeys(ctx context.Context, system SystemScope) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CleanExpiredIdempotencyKeys")
 	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("clean expired idempotency keys: %w", err)
+	}
 
 	var total int64
 	for {

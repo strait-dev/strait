@@ -783,7 +783,9 @@ func TestOrgScopedKey_CanAccessAllProjectsInOrg(t *testing.T) {
 			return &domain.APIKey{ID: "key-org-1", ProjectID: "proj-1", OrgID: "org-1"}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
-		ListRunsByOrgFunc: func(_ context.Context, orgID string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc:     orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *time.Time) ([]domain.JobRun, error) {
+			orgID := org.OrgID()
 			require.Equal(t, "org-1", orgID)
 
 			return []domain.JobRun{

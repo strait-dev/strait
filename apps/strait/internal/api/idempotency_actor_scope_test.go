@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/store"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,14 +29,15 @@ func TestDifferentActorsHaveSeparateCacheEntries(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, projectID, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, tenant store.ProjectScope, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+			projectID := tenant.ProjectID()
 			mu.Lock()
 			defer mu.Unlock()
 			acquireKeys = append(acquireKeys, key)
 			acquireProjects = append(acquireProjects, projectID)
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, key string, _ int, _ http.Header, _ []byte) error {
+		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ int, _ http.Header, _ []byte) error {
 			mu.Lock()
 			defer mu.Unlock()
 			completeKeys = append(completeKeys, key)
@@ -92,7 +95,7 @@ func TestSameActorReplaysCache(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			acquireKeys = append(acquireKeys, key)
@@ -101,7 +104,7 @@ func TestSameActorReplaysCache(t *testing.T) {
 			}
 			return "complete", http.StatusCreated, nil, cachedBody, nil
 		},
-		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 			return nil
 		},
 	}
@@ -148,13 +151,13 @@ func TestOIDCAndAPIKeyActorsAreDistinct(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			acquireKeys = append(acquireKeys, key)
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 			return nil
 		},
 	}
@@ -204,13 +207,13 @@ func TestAnonymousActorBypassesIdempotency(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			acquireKeys = append(acquireKeys, key)
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 			return nil
 		},
 	}

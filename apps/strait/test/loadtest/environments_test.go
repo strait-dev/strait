@@ -49,7 +49,7 @@ func TestEnvironments_List(t *testing.T) {
 		seedEnvironment(t, projectID)
 	}
 
-	tgt := newTargeter("GET", "/v1/environments/?project_id="+projectID, nil)
+	tgt := newProjectTargeter("GET", "/v1/environments/?project_id="+projectID, projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-environments", tgt)
@@ -73,7 +73,7 @@ func TestEnvironments_Get(t *testing.T) {
 	projectID := testutil.ID("proj-env-get-" + newID())
 	envID := seedEnvironment(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/environments/"+envID+"/", nil)
+	tgt := newProjectTargeter("GET", "/v1/environments/"+envID+"/", projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-environment", tgt)
@@ -98,7 +98,7 @@ func TestEnvironments_Update(t *testing.T) {
 	envID := seedEnvironment(t, projectID)
 
 	var counter atomic.Int64
-	tgt := newTargeter("PATCH", "/v1/environments/"+envID+"/", func() []byte {
+	tgt := newProjectTargeter("PATCH", "/v1/environments/"+envID+"/", projectID, func() []byte {
 		n := counter.Add(1)
 		return fmt.Appendf(nil, `{"name":"updated-env-%d"}`, n)
 	})
@@ -137,6 +137,7 @@ func TestEnvironments_Delete(t *testing.T) {
 		tgt.URL = baseURL + "/v1/environments/" + envIDs[pos] + "/"
 		tgt.Header = http.Header{
 			"X-Internal-Secret": []string{"test-secret-value"},
+			"X-Project-Id":      []string{projectID},
 		}
 		return nil
 	}
@@ -153,7 +154,7 @@ func TestEnvironments_GetResolvedVariables(t *testing.T) {
 	projectID := testutil.ID("proj-env-vars-" + newID())
 	envID := seedEnvironment(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/environments/"+envID+"/variables", nil)
+	tgt := newProjectTargeter("GET", "/v1/environments/"+envID+"/variables", projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-resolved-vars", tgt)
@@ -190,7 +191,7 @@ func TestEnvironments_NestedInheritance(t *testing.T) {
 	), nil)
 	childID := childResp["id"].(string)
 
-	tgt := newTargeter("GET", "/v1/environments/"+childID+"/variables", nil)
+	tgt := newProjectTargeter("GET", "/v1/environments/"+childID+"/variables", projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "nested-env-vars", tgt)

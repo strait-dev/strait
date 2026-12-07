@@ -42,7 +42,7 @@ func TestHandleCreateEnvironment_MissingSlug(t *testing.T) {
 func TestHandleCreateEnvironment_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(_ context.Context, _ *domain.Environment) error {
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.Environment) error {
 			return fmt.Errorf("duplicate key value violates unique constraint")
 		},
 	}
@@ -59,7 +59,7 @@ func TestHandleCreateEnvironment_StoreError(t *testing.T) {
 func TestHandleGetEnvironment_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, _ string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.Environment, error) {
 			return nil, store.ErrEnvironmentNotFound
 		},
 	}
@@ -76,7 +76,7 @@ func TestHandleGetEnvironment_CrossProject(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-other",
@@ -99,10 +99,10 @@ func TestHandleGetEnvironment_CrossProject(t *testing.T) {
 func TestHandleGetEnvironment_EnvironmentScopedCallerCannotReadOtherEnvironment(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "Staging", Slug: "staging"}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ string, _ string) (map[string]string, error) {
+		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, _ string) (map[string]string, error) {
 			require.Fail(t,
 
 				"resolved variables should not be loaded for a mismatched environment")
@@ -123,7 +123,7 @@ func TestHandleGetEnvironment_EnvironmentScopedCallerCannotReadOtherEnvironment(
 func TestHandleListEnvironments_EmptyList(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
 			return []domain.Environment{}, nil
 		},
 	}
@@ -145,7 +145,7 @@ func TestHandleListEnvironments_Pagination(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, _ string, limit int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, limit int, _ *time.Time) ([]domain.Environment, error) {
 			// Handler requests limit+1 to detect has_more. Return limit items to trigger it.
 			envs := make([]domain.Environment, 0, limit)
 			for i := range limit {
@@ -187,7 +187,8 @@ func TestHandleListEnvironments_EnvironmentScopedCallerOnlySeesOwnEnvironment(t 
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+			projectID := tenant.ProjectID()
 			require.Equal(t, "proj-1", projectID)
 
 			return []domain.Environment{
@@ -215,7 +216,7 @@ func TestHandleUpdateEnvironment_SlugOnly(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -225,7 +226,7 @@ func TestHandleUpdateEnvironment_SlugOnly(t *testing.T) {
 				UpdatedAt: now,
 			}, nil
 		},
-		UpdateEnvironmentFunc: func(_ context.Context, _ *domain.Environment) error {
+		UpdateEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Environment) error {
 			return nil
 		},
 	}
@@ -252,7 +253,7 @@ func TestHandleUpdateEnvironment_CrossProject(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-other",
@@ -275,10 +276,10 @@ func TestHandleUpdateEnvironment_CrossProject(t *testing.T) {
 func TestHandleUpdateEnvironment_EnvironmentScopedCallerCannotMutateOtherEnvironment(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "Staging", Slug: "staging"}, nil
 		},
-		UpdateEnvironmentFunc: func(_ context.Context, _ *domain.Environment) error {
+		UpdateEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Environment) error {
 			require.Fail(t,
 
 				"UpdateEnvironment should not be called for a mismatched environment")
@@ -304,7 +305,7 @@ func TestHandleDeleteEnvironment_StandardRejected(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:         id,
 				ProjectID:  "proj-1",
@@ -315,7 +316,7 @@ func TestHandleDeleteEnvironment_StandardRejected(t *testing.T) {
 				UpdatedAt:  now,
 			}, nil
 		},
-		DeleteEnvironmentFunc: func(_ context.Context, _ string, _ string) error {
+		DeleteEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return store.ErrStandardEnvironment
 		},
 	}
@@ -331,10 +332,10 @@ func TestHandleDeleteEnvironment_StandardRejected(t *testing.T) {
 func TestHandleDeleteEnvironment_EnvironmentScopedCallerCannotDeleteOtherEnvironment(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "Staging", Slug: "staging"}, nil
 		},
-		DeleteEnvironmentFunc: func(_ context.Context, _ string, _ string) error {
+		DeleteEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			require.Fail(t,
 
 				"DeleteEnvironment should not be called for a mismatched environment")
@@ -355,7 +356,7 @@ func TestHandleDeleteEnvironment_EnvironmentScopedCallerCannotDeleteOtherEnviron
 func TestHandleGetResolvedVariables_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, _ string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.Environment, error) {
 			return nil, store.ErrEnvironmentNotFound
 		},
 	}
@@ -371,10 +372,10 @@ func TestHandleGetResolvedVariables_NotFound(t *testing.T) {
 func TestHandleGetResolvedVariables_EnvironmentScopedCallerCannotReadOtherEnvironment(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "Staging", Slug: "staging"}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ string, _ string) (map[string]string, error) {
+		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, _ string) (map[string]string, error) {
 			require.Fail(t,
 
 				"resolved variables should not be loaded for a mismatched environment")
@@ -396,7 +397,7 @@ func TestHandleGetResolvedVariables_InheritedVariables(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -408,7 +409,7 @@ func TestHandleGetResolvedVariables_InheritedVariables(t *testing.T) {
 				UpdatedAt: now,
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ string, _ string) (map[string]string, error) {
+		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, _ string) (map[string]string, error) {
 			return map[string]string{
 				"LOCAL":     "value",
 				"INHERITED": "from-parent",

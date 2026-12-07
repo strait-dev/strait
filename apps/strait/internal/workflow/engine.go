@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 
 	"github.com/google/uuid"
@@ -69,7 +70,7 @@ type workflowCanaryStore interface {
 }
 
 type projectExecutionStateStore interface {
-	IsProjectRunnable(ctx context.Context, projectID string) (bool, error)
+	IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error)
 }
 
 type bootstrapStore interface {
@@ -352,7 +353,11 @@ func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, p
 		return nil, "", fmt.Errorf("workflow %s does not belong to project %s", workflowID, projectID)
 	}
 	if projectChecker, ok := e.store.(projectExecutionStateStore); ok {
-		runnable, err := projectChecker.IsProjectRunnable(ctx, projectID)
+		scope, err := store.NewProjectScope(projectID)
+		if err != nil {
+			return nil, "", fmt.Errorf("check workflow project execution state: %w", err)
+		}
+		runnable, err := projectChecker.IsProjectRunnable(ctx, scope)
 		if err != nil {
 			return nil, "", fmt.Errorf("check workflow project execution state: %w", err)
 		}

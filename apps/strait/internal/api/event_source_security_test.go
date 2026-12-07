@@ -302,14 +302,14 @@ func TestEventSource_SignatureReplayReleasedOnDispatchFailure(t *testing.T) {
 				SignatureSecretEnc: []byte("encrypted:" + secret),
 			}, nil
 		},
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			acquiredKey = key
 			return store.IdempotencyAcquired, 0, nil, nil, nil
 		},
 		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
 			return nil, errors.New("db down")
 		},
-		DeleteIdempotencyKeyFunc: func(_ context.Context, _, key string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string) (int64, error) {
 			deletedKey = key
 			return 1, nil
 		},

@@ -523,9 +523,14 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 		return "", nil
 	}
 	key := eventSourceSignatureReplayKey(source.ID, source.SignatureAlgorithm, sigHeader)
+	scope, err := store.NewProjectScope(source.ProjectID)
+	if err != nil {
+		slog.Error("event source has no project", "source_id", source.ID, "error", err)
+		return "", huma.Error503ServiceUnavailable("signature replay guard unavailable")
+	}
 	status, _, _, _, err := s.store.TryAcquireIdempotencyKey(
 		store.ContextWithoutTx(ctx),
-		source.ProjectID,
+		scope,
 		key,
 		eventSourceSignatureReplayTTL,
 	)
@@ -547,7 +552,12 @@ func (s *Server) releaseEventSourceSignatureReplay(ctx context.Context, projectI
 	if key == "" {
 		return
 	}
-	if _, err := s.store.DeleteIdempotencyKey(store.ContextWithoutTx(ctx), projectID, key); err != nil {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		slog.Warn("failed to release event source signature replay key", "project_id", projectID, "error", err)
+		return
+	}
+	if _, err := s.store.DeleteIdempotencyKey(store.ContextWithoutTx(ctx), scope, key); err != nil {
 		slog.Warn("failed to release event source signature replay key", "project_id", projectID, "error", err)
 	}
 }

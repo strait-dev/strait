@@ -22,7 +22,8 @@ var ErrProjectContextMismatch = errors.New("project context mismatch")
 // tenant to another by replaying its ID with an attacker-controlled org_id.
 var ErrProjectOrgMismatch = errors.New("project already exists in a different organization")
 
-// CreateProject upserts a project row. On conflict (same ID), it refreshes
+// CreateProject upserts a project row. It makes a tenant rather than reading
+// within one, so it takes no scope. On conflict (same ID), it refreshes
 // name and updated_at and clears any prior tombstone, but only when the
 // supplied org_id matches the existing row's org_id (or is empty, indicating
 // the caller does not want to assert the org). It NEVER changes org_id on
@@ -51,10 +52,15 @@ func (q *Queries) CreateProject(ctx context.Context, project *domain.Project) er
 	return nil
 }
 
-// GetProject returns a project by ID or ErrProjectNotFound.
-func (q *Queries) GetProject(ctx context.Context, id string) (*domain.Project, error) {
+// GetProject returns the live project the scope names, or ErrProjectNotFound.
+func (q *Queries) GetProject(ctx context.Context, scope ProjectScope) (*domain.Project, error) {
+	id, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get project: %w", err)
+	}
+
 	var p domain.Project
-	err := q.db.QueryRow(ctx, `
+	err = q.db.QueryRow(ctx, `
 		SELECT id, org_id, name, created_at, updated_at
 		FROM projects
 		WHERE id = $1
@@ -69,14 +75,20 @@ func (q *Queries) GetProject(ctx context.Context, id string) (*domain.Project, e
 	return &p, nil
 }
 
-// ListProjectsByOrg returns all projects for an organization ordered by created_at.
-func (q *Queries) ListProjectsByOrg(ctx context.Context, orgID string) ([]domain.Project, error) {
+// ListProjectsByOrg returns the organization's live projects ordered by created_at.
+func (q *Queries) ListProjectsByOrg(ctx context.Context, org OrgScope) ([]domain.Project, error) {
+	projectIDs, err := bindOrgScope(org)
+	if err != nil {
+		return nil, fmt.Errorf("list projects by org: %w", err)
+	}
+
 	rows, err := q.db.Query(ctx, `
 		SELECT id, org_id, name, created_at, updated_at
 		FROM projects
-		WHERE org_id = $1
+		WHERE id = ANY($1::uuid[])
+		  AND org_id = $2
 		  AND deleted_at IS NULL
-		ORDER BY created_at ASC`, orgID)
+		ORDER BY created_at ASC`, projectIDs, org.OrgID())
 	if err != nil {
 		return nil, fmt.Errorf("list projects by org: %w", err)
 	}
@@ -96,25 +108,19 @@ func (q *Queries) ListProjectsByOrg(ctx context.Context, orgID string) ([]domain
 // DeleteProject tombstones a project and cleans up active child records within
 // a transaction. Jobs are soft-disabled (not deleted) to avoid FK violations
 // from existing runs while preserving the historical org mapping used by cost records.
-func (q *Queries) DeleteProject(ctx context.Context, id string) error {
-	beginner, ok := q.db.(TxBeginner)
-	if !ok {
+func (q *Queries) DeleteProject(ctx context.Context, scope ProjectScope) error {
+	id, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete project: %w", err)
+	}
+	if _, ok := q.db.(TxBeginner); !ok {
 		// Fallback for non-transactional callers (e.g. within an existing tx).
 		return q.deleteProjectRows(ctx, id)
 	}
 
-	tx, err := beginner.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("delete project begin tx: %w", err)
-	}
-	defer rollbackTx(ctx, tx)
-
-	tq := New(tx)
-	if err := tq.deleteProjectRows(ctx, id); err != nil {
-		return err
-	}
-
-	return tx.Commit(ctx)
+	return q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
+		return tq.deleteProjectRows(ctx, id)
+	})
 }
 
 func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
@@ -156,11 +162,17 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 	return nil
 }
 
-// CountProjectsByOrg returns the number of projects belonging to an organization.
-func (q *Queries) CountProjectsByOrg(ctx context.Context, orgID string) (int, error) {
+// CountProjectsByOrg returns the number of live projects in an organization.
+func (q *Queries) CountProjectsByOrg(ctx context.Context, org OrgScope) (int, error) {
+	projectIDs, err := bindOrgScope(org)
+	if err != nil {
+		return 0, fmt.Errorf("count projects by org: %w", err)
+	}
+
 	var count int
-	err := q.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM projects WHERE org_id = $1 AND deleted_at IS NULL`, orgID,
+	err = q.db.QueryRow(ctx,
+		`SELECT COUNT(*) FROM projects WHERE id = ANY($1::uuid[]) AND org_id = $2 AND deleted_at IS NULL`,
+		projectIDs, org.OrgID(),
 	).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count projects by org: %w", err)
@@ -170,9 +182,14 @@ func (q *Queries) CountProjectsByOrg(ctx context.Context, orgID string) (int, er
 
 // IsProjectRunnable reports whether a project is active and allowed to execute
 // scheduled or workflow-triggered work.
-func (q *Queries) IsProjectRunnable(ctx context.Context, projectID string) (bool, error) {
+func (q *Queries) IsProjectRunnable(ctx context.Context, scope ProjectScope) (bool, error) {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("check project runnable: %w", err)
+	}
+
 	var runnable bool
-	err := q.db.QueryRow(ctx, `
+	err = q.db.QueryRow(ctx, `
 		SELECT EXISTS(
 			SELECT 1
 			FROM projects

@@ -166,7 +166,7 @@ func TestTRIG061_StripeTimestampWindowAtTheAPI(t *testing.T) {
 		}
 		es.setSubs(trigJobSub("sub-1", "job-1", true, ""))
 		ms := es.mock()
-		ms.TryAcquireIdempotencyKeyFunc = func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		ms.TryAcquireIdempotencyKeyFunc = func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return store.IdempotencyAcquired, 0, nil, nil, nil
 		}
 		rec := &trigRunRecorder{}
@@ -306,7 +306,7 @@ func TestTRIG068_EventsDuringAnOutageAreRetryable(t *testing.T) {
 		var mu sync.Mutex
 		claimed := map[string]bool{}
 		ms := es.mock()
-		ms.TryAcquireIdempotencyKeyFunc = func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		ms.TryAcquireIdempotencyKeyFunc = func(_ context.Context, _ store.ProjectScope, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if claimed[key] {
@@ -315,7 +315,7 @@ func TestTRIG068_EventsDuringAnOutageAreRetryable(t *testing.T) {
 			claimed[key] = true
 			return store.IdempotencyAcquired, 0, nil, nil, nil
 		}
-		ms.DeleteIdempotencyKeyFunc = func(_ context.Context, _, key string) (int64, error) {
+		ms.DeleteIdempotencyKeyFunc = func(_ context.Context, _ store.ProjectScope, key string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			delete(claimed, key)

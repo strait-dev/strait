@@ -15,6 +15,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/usage"
 
 	"github.com/stretchr/testify/assert"
@@ -464,7 +465,7 @@ func TestSecurityNoisyNeighbor(t *testing.T) {
 	t.Run("SEC-081 a project at its limit is refused while another project is admitted", func(t *testing.T) {
 		var created sync.Map
 		ms := &APIStoreMock{
-			CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+			CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 				created.Store(env.ProjectID, true)
 				return nil
 			},
@@ -493,7 +494,7 @@ func TestSecurityNoisyNeighbor(t *testing.T) {
 
 	t.Run("SEC-081 a flood from one project does not slow or refuse another under concurrency", func(t *testing.T) {
 		ms := &APIStoreMock{
-			CreateEnvironmentFunc: func(context.Context, *domain.Environment) error { return nil },
+			CreateEnvironmentFunc: func(context.Context, store.ProjectScope, *domain.Environment) error { return nil },
 		}
 		limit := &secProjectLimit{over: map[string]bool{"proj-noisy": true}}
 		srv := newResourceLimitServer(t, ms, limit)

@@ -285,15 +285,15 @@ func TestCountProjectsByOrg_CrossOrgIsolation(t *testing.T) {
 
 	}
 
-	countA, err := q.CountProjectsByOrg(ctx, orgA)
+	countA, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, orgA))
 	require.NoError(t, err)
 	require.EqualValues(t, 3, countA)
 
-	countB, err := q.CountProjectsByOrg(ctx, orgB)
+	countB, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, orgB))
 	require.NoError(t, err)
 	require.EqualValues(t, 2, countB)
 
-	countEmpty, err := q.CountProjectsByOrg(ctx, "org-empty-"+newID())
+	countEmpty, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, "org-empty-"+newID()))
 	require.NoError(t, err)
 	require.EqualValues(t, 0, countEmpty)
 
@@ -320,7 +320,7 @@ func TestCountProjectsByOrg_SoftDeletedExcluded(t *testing.T) {
 			"soft-delete: %v", err)
 	}
 
-	count, err := q.CountProjectsByOrg(ctx, orgID)
+	count, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, orgID))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
 

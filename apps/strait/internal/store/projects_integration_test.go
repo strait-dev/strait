@@ -26,7 +26,7 @@ func TestCreateProject(t *testing.T) {
 	}
 	require.NoError(t, st.CreateProject(ctx, p))
 
-	got, err := st.GetProject(ctx, p.ID)
+	got, err := st.GetProject(ctx, scopedProject(p.ID))
 	require.NoError(t, err)
 	require.Equal(t, p.ID,
 		got.
@@ -58,7 +58,7 @@ func TestCreateProject_Upsert(t *testing.T) {
 	p2 := &domain.Project{ID: id, OrgID: "org-upsert", Name: "Updated"}
 	require.NoError(t, st.CreateProject(ctx, p2))
 
-	got, err := st.GetProject(ctx, id)
+	got, err := st.GetProject(ctx, scopedProject(id))
 	require.NoError(t, err)
 	require.Equal(t, "Updated",
 
@@ -80,7 +80,7 @@ func TestCreateProject_UpsertPreservesOrgID(t *testing.T) {
 	p2 := &domain.Project{ID: id, OrgID: "", Name: "Second"}
 	require.NoError(t, st.CreateProject(ctx, p2))
 
-	got, err := st.GetProject(ctx, id)
+	got, err := st.GetProject(ctx, scopedProject(id))
 	require.NoError(t, err)
 	require.Equal(t, "org-preserve",
 
@@ -93,7 +93,7 @@ func TestGetProject_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	_, err := st.GetProject(ctx, testutil.ID("nonexistent-project"))
+	_, err := st.GetProject(ctx, scopedProject(testutil.ID("nonexistent-project")))
 	require.True(t, errors.Is(err, store.
 		ErrProjectNotFound,
 	))
@@ -114,7 +114,7 @@ func TestListProjectsByOrg(t *testing.T) {
 
 	}
 
-	got, err := st.ListProjectsByOrg(ctx, orgA)
+	got, err := st.ListProjectsByOrg(ctx, scopedOrg(ctx, st, orgA))
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 
@@ -131,7 +131,7 @@ func TestListProjectsByOrg_Empty(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	got, err := st.ListProjectsByOrg(ctx, "org-empty")
+	got, err := st.ListProjectsByOrg(ctx, scopedOrg(ctx, st, "org-empty"))
 	require.NoError(t, err)
 	require.Len(t, got, 0)
 
@@ -144,18 +144,18 @@ func TestDeleteProject(t *testing.T) {
 
 	p := &domain.Project{ID: newID(), OrgID: "org-delete", Name: "Delete Me"}
 	require.NoError(t, st.CreateProject(ctx, p))
-	require.NoError(t, st.DeleteProject(ctx, p.ID))
+	require.NoError(t, st.DeleteProject(ctx, scopedProject(p.ID)))
 
-	_, err := st.GetProject(ctx, p.ID)
+	_, err := st.GetProject(ctx, scopedProject(p.ID))
 	require.True(t, errors.Is(err, store.
 		ErrProjectNotFound,
 	))
 
-	count, err := st.CountProjectsByOrg(ctx, p.OrgID)
+	count, err := st.CountProjectsByOrg(ctx, scopedOrg(ctx, st, p.OrgID))
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
 
-	projects, err := st.ListProjectsByOrg(ctx, p.OrgID)
+	projects, err := st.ListProjectsByOrg(ctx, scopedOrg(ctx, st, p.OrgID))
 	require.NoError(t, err)
 	require.Len(t, projects,
 
@@ -181,7 +181,7 @@ func TestDeleteProject_DisablesWorkflows(t *testing.T) {
 		Cron:      "*/5 * * * *",
 	}
 	require.NoError(t, st.CreateWorkflow(ctx, wf))
-	require.NoError(t, st.DeleteProject(ctx, p.ID))
+	require.NoError(t, st.DeleteProject(ctx, scopedProject(p.ID)))
 
 	var enabled bool
 	require.NoError(t, testDB.
@@ -201,19 +201,19 @@ func TestDeleteProject_RecreateRevivesProject(t *testing.T) {
 	projectID := newID()
 	initial := &domain.Project{ID: projectID, OrgID: "org-revive", Name: "Original"}
 	require.NoError(t, st.CreateProject(ctx, initial))
-	require.NoError(t, st.DeleteProject(ctx, projectID))
+	require.NoError(t, st.DeleteProject(ctx, scopedProject(projectID)))
 
 	recreated := &domain.Project{ID: projectID, OrgID: "org-revive", Name: "Recreated"}
 	require.NoError(t, st.CreateProject(ctx, recreated))
 
-	got, err := st.GetProject(ctx, projectID)
+	got, err := st.GetProject(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.Equal(t, "Recreated",
 
 		got.
 			Name)
 
-	count, err := st.CountProjectsByOrg(ctx, "org-revive")
+	count, err := st.CountProjectsByOrg(ctx, scopedOrg(ctx, st, "org-revive"))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
 
@@ -224,7 +224,7 @@ func TestDeleteProject_NonExistent(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	err := st.DeleteProject(ctx, testutil.ID("nonexistent-project"))
+	err := st.DeleteProject(ctx, scopedProject(testutil.ID("nonexistent-project")))
 	require.True(t, errors.Is(err, store.
 		ErrProjectNotFound,
 	))
@@ -246,11 +246,11 @@ func TestCountProjectsByOrg(t *testing.T) {
 	p := &domain.Project{ID: newID(), OrgID: "org-other", Name: "P"}
 	require.NoError(t, st.CreateProject(ctx, p))
 
-	count, err := st.CountProjectsByOrg(ctx, org)
+	count, err := st.CountProjectsByOrg(ctx, scopedOrg(ctx, st, org))
 	require.NoError(t, err)
 	require.EqualValues(t, 3, count)
 
-	count2, err := st.CountProjectsByOrg(ctx, "org-other")
+	count2, err := st.CountProjectsByOrg(ctx, scopedOrg(ctx, st, "org-other"))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count2)
 

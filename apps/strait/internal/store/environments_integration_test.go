@@ -29,7 +29,7 @@ func TestCreateEnvironment(t *testing.T) {
 		Variables: map[string]string{"DB_HOST": "db.prod", "LOG_LEVEL": "info"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		env))
+		scopedProject(env.ProjectID), env))
 	require.NotEqual(t, "",
 
 		env.ID)
@@ -39,7 +39,7 @@ func TestCreateEnvironment(t *testing.T) {
 		IsZero())
 
 	// Round-trip.
-	got, err := q.GetEnvironment(ctx, env.ID, env.ProjectID)
+	got, err := q.GetEnvironment(ctx, scopedProject(env.ProjectID), env.ID)
 	require.NoError(t, err)
 	require.Equal(t, env.ID,
 
@@ -81,7 +81,7 @@ func TestCreateEnvironment_WithParent(t *testing.T) {
 	projectID := testutil.ID("proj-env-parent-" + newID())
 	parent := &domain.Environment{ProjectID: projectID, Name: "Base", Slug: "base"}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		parent))
+		scopedProject(parent.ProjectID), parent))
 
 	child := &domain.Environment{
 		ProjectID: projectID,
@@ -90,9 +90,9 @@ func TestCreateEnvironment_WithParent(t *testing.T) {
 		ParentID:  parent.ID,
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		child))
+		scopedProject(child.ProjectID), child))
 
-	got, err := q.GetEnvironment(ctx, child.ID, projectID)
+	got, err := q.GetEnvironment(ctx, scopedProject(projectID), child.ID)
 	require.NoError(t, err)
 	require.Equal(t, parent.
 		ID, got.ParentID,
@@ -105,7 +105,7 @@ func TestGetEnvironment_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetEnvironment(ctx, newID(), testutil.ID("proj-missing"))
+	_, err := q.GetEnvironment(ctx, scopedProject(testutil.ID("proj-missing")), newID())
 	require.True(t, errors.Is(err, store.
 		ErrEnvironmentNotFound,
 	))
@@ -126,11 +126,11 @@ func TestListEnvironments(t *testing.T) {
 			Slug:      "env-slug-" + newID(),
 		}
 		require.NoError(t, q.CreateEnvironment(ctx,
-			env))
+			scopedProject(env.ProjectID), env))
 
 	}
 
-	envs, err := q.ListEnvironments(ctx, projectID, 100, nil)
+	envs, err := q.ListEnvironments(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, envs, 3)
 
@@ -144,17 +144,17 @@ func TestListEnvironments(t *testing.T) {
 	}
 
 	// Cursor pagination.
-	page1, err := q.ListEnvironments(ctx, projectID, 2, nil)
+	page1, err := q.ListEnvironments(ctx, scopedProject(projectID), 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	cursor := page1[1].CreatedAt
-	page2, err := q.ListEnvironments(ctx, projectID, 2, &cursor)
+	page2, err := q.ListEnvironments(ctx, scopedProject(projectID), 2, &cursor)
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 
 	// Empty project.
-	empty, err := q.ListEnvironments(ctx, testutil.ID("proj-envs-empty-"+newID()), 100, nil)
+	empty, err := q.ListEnvironments(ctx, scopedProject(testutil.ID("proj-envs-empty-"+newID())), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, empty, 0)
 
@@ -174,7 +174,7 @@ func TestUpdateEnvironment(t *testing.T) {
 		Variables: map[string]string{"A": "1"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		env))
+		scopedProject(env.ProjectID), env))
 
 	origUpdatedAt := env.UpdatedAt
 
@@ -182,11 +182,11 @@ func TestUpdateEnvironment(t *testing.T) {
 	env.Slug = "updated"
 	env.Variables = map[string]string{"A": "2", "B": "3"}
 	require.NoError(t, q.UpdateEnvironment(ctx,
-		env))
+		scopedProject(env.ProjectID), env))
 	require.True(t, env.UpdatedAt.
 		After(origUpdatedAt))
 
-	got, err := q.GetEnvironment(ctx, env.ID, env.ProjectID)
+	got, err := q.GetEnvironment(ctx, scopedProject(env.ProjectID), env.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Updated",
 
@@ -215,7 +215,7 @@ func TestEnvironmentVariablesRequireEncryptionKey(t *testing.T) {
 		Slug:      "secrets",
 		Variables: map[string]string{"API_TOKEN": "plaintext-must-not-persist"},
 	}
-	if err := q.CreateEnvironment(ctx, env); !errors.Is(err, store.ErrEnvironmentVariableEncryptionRequired) {
+	if err := q.CreateEnvironment(ctx, scopedProject(env.ProjectID), env); !errors.Is(err, store.ErrEnvironmentVariableEncryptionRequired) {
 		require.Failf(t, "test failure",
 
 			"CreateEnvironment() error = %v, want ErrEnvironmentVariableEncryptionRequired", err)
@@ -231,10 +231,10 @@ func TestEnvironmentVariablesRequireEncryptionKey(t *testing.T) {
 
 	empty := &domain.Environment{ProjectID: env.ProjectID, Name: "Empty", Slug: "empty"}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		empty))
+		scopedProject(empty.ProjectID), empty))
 
 	empty.Variables = map[string]string{"API_TOKEN": "plaintext-must-not-persist"}
-	if err := q.UpdateEnvironment(ctx, empty); !errors.Is(err, store.ErrEnvironmentVariableEncryptionRequired) {
+	if err := q.UpdateEnvironment(ctx, scopedProject(empty.ProjectID), empty); !errors.Is(err, store.ErrEnvironmentVariableEncryptionRequired) {
 		require.Failf(t, "test failure",
 
 			"UpdateEnvironment() error = %v, want ErrEnvironmentVariableEncryptionRequired", err)
@@ -256,7 +256,7 @@ func TestUpdateEnvironment_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	env := &domain.Environment{ID: newID(), ProjectID: testutil.ID("proj-missing"), Name: "ghost", Slug: "ghost"}
-	if err := q.UpdateEnvironment(ctx, env); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if err := q.UpdateEnvironment(ctx, scopedProject(env.ProjectID), env); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"UpdateEnvironment(missing) error = %v, want ErrEnvironmentNotFound", err)
@@ -274,10 +274,10 @@ func TestDeleteEnvironment(t *testing.T) {
 		Slug:      "to-delete",
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		env))
-	require.NoError(t, q.DeleteEnvironment(ctx, env.ID, env.ProjectID))
+		scopedProject(env.ProjectID), env))
+	require.NoError(t, q.DeleteEnvironment(ctx, scopedProject(env.ProjectID), env.ID))
 
-	_, err := q.GetEnvironment(ctx, env.ID, env.ProjectID)
+	_, err := q.GetEnvironment(ctx, scopedProject(env.ProjectID), env.ID)
 	require.True(t, errors.Is(err, store.
 		ErrEnvironmentNotFound,
 	))
@@ -289,7 +289,7 @@ func TestDeleteEnvironment_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	if err := q.DeleteEnvironment(ctx, newID(), testutil.ID("proj-missing")); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if err := q.DeleteEnvironment(ctx, scopedProject(testutil.ID("proj-missing")), newID()); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteEnvironment(missing) error = %v, want ErrEnvironmentNotFound", err)
@@ -302,14 +302,14 @@ func TestDeleteEnvironment_StandardProtected(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-env-std-protect-" + newID())
-	require.NoError(t, q.CreateStandardEnvironments(ctx, projectID))
+	require.NoError(t, q.CreateStandardEnvironments(ctx, scopedProject(projectID)))
 
-	envs, err := q.ListEnvironments(ctx, projectID, 100, nil)
+	envs, err := q.ListEnvironments(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, envs)
 
 	// Deleting a standard environment should return ErrStandardEnvironment.
-	if err := q.DeleteEnvironment(ctx, envs[0].ID, projectID); !errors.Is(err, store.ErrStandardEnvironment) {
+	if err := q.DeleteEnvironment(ctx, scopedProject(projectID), envs[0].ID); !errors.Is(err, store.ErrStandardEnvironment) {
 		require.Failf(t, "test failure",
 
 			"DeleteEnvironment(standard) error = %v, want ErrStandardEnvironment", err)
@@ -322,9 +322,9 @@ func TestCreateStandardEnvironments(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-std-envs-" + newID())
-	require.NoError(t, q.CreateStandardEnvironments(ctx, projectID))
+	require.NoError(t, q.CreateStandardEnvironments(ctx, scopedProject(projectID)))
 
-	envs, err := q.ListEnvironments(ctx, projectID, 100, nil)
+	envs, err := q.ListEnvironments(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, envs, len(domain.StandardEnvironmentSlugs))
 
@@ -361,7 +361,7 @@ func TestGetResolvedEnvironmentVariables(t *testing.T) {
 		Variables: map[string]string{"A": "1", "SHARED": "parent"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		parent))
+		scopedProject(parent.ProjectID), parent))
 
 	child := &domain.Environment{
 		ProjectID: projectID,
@@ -371,9 +371,9 @@ func TestGetResolvedEnvironmentVariables(t *testing.T) {
 		Variables: map[string]string{"B": "2", "SHARED": "child"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		child))
+		scopedProject(child.ProjectID), child))
 
-	resolved, err := q.GetResolvedEnvironmentVariables(ctx, child.ProjectID, child.ID)
+	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(child.ProjectID), child.ID)
 	require.NoError(t, err)
 
 	want := map[string]string{"A": "1", "B": "2", "SHARED": "child"}
@@ -387,7 +387,7 @@ func TestGetResolvedEnvironmentVariables(t *testing.T) {
 	}
 
 	// Root only.
-	rootVars, err := q.GetResolvedEnvironmentVariables(ctx, parent.ProjectID, parent.ID)
+	rootVars, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(parent.ProjectID), parent.ID)
 	require.NoError(t, err)
 	require.Len(t, rootVars,
 
@@ -408,7 +408,7 @@ func TestEnvironmentVariablesEncryptedWithoutPlaintextCopy(t *testing.T) {
 		Variables: map[string]string{"API_TOKEN": "super-secret-token"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		env))
+		scopedProject(env.ProjectID), env))
 
 	var variablesRaw []byte
 	var encryptedLen int
@@ -427,7 +427,7 @@ func TestEnvironmentVariablesEncryptedWithoutPlaintextCopy(t *testing.T) {
 		encryptedLen,
 	)
 
-	got, err := q.GetEnvironment(ctx, env.ID, env.ProjectID)
+	got, err := q.GetEnvironment(ctx, scopedProject(env.ProjectID), env.ID)
 	require.NoError(t, err)
 	require.Equal(t, "super-secret-token",
 
@@ -448,7 +448,7 @@ func TestEnvironmentVariablesDoNotFallbackToPlaintextOnDecryptFailure(t *testing
 		Variables: map[string]string{"API_TOKEN": "encrypted-token"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		env))
+		scopedProject(env.ProjectID), env))
 
 	if _, err := testDB.Pool.Exec(ctx, `
 		UPDATE environments
@@ -463,13 +463,13 @@ func TestEnvironmentVariablesDoNotFallbackToPlaintextOnDecryptFailure(t *testing
 			"tamper environment variables: %v", err)
 	}
 
-	if _, err := q.GetEnvironment(ctx, env.ID, env.ProjectID); err == nil {
+	if _, err := q.GetEnvironment(ctx, scopedProject(env.ProjectID), env.ID); err == nil {
 		require.Fail(t,
 
 			"GetEnvironment() error = nil, want decrypt failure instead of plaintext fallback")
 	}
 	qWithoutKey := mustStore(t)
-	if _, err := qWithoutKey.GetEnvironment(ctx, env.ID, env.ProjectID); !errors.Is(err, store.ErrEnvironmentVariableEncryptionRequired) {
+	if _, err := qWithoutKey.GetEnvironment(ctx, scopedProject(env.ProjectID), env.ID); !errors.Is(err, store.ErrEnvironmentVariableEncryptionRequired) {
 		require.Failf(t, "test failure",
 
 			"GetEnvironment(without key) error = %v, want ErrEnvironmentVariableEncryptionRequired", err)
@@ -488,7 +488,7 @@ func TestEnvironmentVariablesRejectLegacyPlaintextWithoutCiphertext(t *testing.T
 		Slug:      "legacy-plaintext",
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		env))
+		scopedProject(env.ProjectID), env))
 
 	if _, err := testDB.Pool.Exec(ctx, `
 		UPDATE environments
@@ -502,12 +502,12 @@ func TestEnvironmentVariablesRejectLegacyPlaintextWithoutCiphertext(t *testing.T
 			"tamper environment variables: %v", err)
 	}
 
-	if _, err := q.GetEnvironment(ctx, env.ID, env.ProjectID); !errors.Is(err, store.ErrEnvironmentVariableEncryptionRequired) {
+	if _, err := q.GetEnvironment(ctx, scopedProject(env.ProjectID), env.ID); !errors.Is(err, store.ErrEnvironmentVariableEncryptionRequired) {
 		require.Failf(t, "test failure",
 
 			"GetEnvironment() error = %v, want ErrEnvironmentVariableEncryptionRequired", err)
 	}
-	if _, err := q.GetResolvedEnvironmentVariables(ctx, env.ProjectID, env.ID); !errors.Is(err, store.ErrEnvironmentVariableEncryptionRequired) {
+	if _, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(env.ProjectID), env.ID); !errors.Is(err, store.ErrEnvironmentVariableEncryptionRequired) {
 		require.Failf(t, "test failure",
 
 			"GetResolvedEnvironmentVariables() error = %v, want ErrEnvironmentVariableEncryptionRequired", err)
@@ -528,7 +528,7 @@ func TestResolvedEnvironmentVariablesUseEncryptedParentChain(t *testing.T) {
 		Variables: map[string]string{"API_TOKEN": "parent-token", "SHARED": "parent"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		parent))
+		scopedProject(parent.ProjectID), parent))
 
 	child := &domain.Environment{
 		ProjectID: projectID,
@@ -538,9 +538,9 @@ func TestResolvedEnvironmentVariablesUseEncryptedParentChain(t *testing.T) {
 		Variables: map[string]string{"SHARED": "child"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		child))
+		scopedProject(child.ProjectID), child))
 
-	resolved, err := q.GetResolvedEnvironmentVariables(ctx, child.ProjectID, child.ID)
+	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(child.ProjectID), child.ID)
 	require.NoError(t, err)
 
 	want := map[string]string{"API_TOKEN": "parent-token", "SHARED": "child"}
@@ -562,7 +562,7 @@ func TestGetResolvedEnvironmentVariables_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetResolvedEnvironmentVariables(ctx, newID(), newID())
+	_, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(newID()), newID())
 	require.True(t, errors.Is(err, store.
 		ErrEnvironmentNotFound,
 	))
@@ -589,14 +589,14 @@ func TestGetResolvedEnvironmentVariables_CrossTenantSeedReturnsNotFound(t *testi
 		Slug:      "secrets",
 		Variables: map[string]string{"API_TOKEN": "owner-secret"},
 	}
-	require.NoError(t, q.CreateEnvironment(ctx, env))
+	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(env.ProjectID), env))
 
 	// Same id, attacker's project: must not resolve the owner's chain.
-	_, err := q.GetResolvedEnvironmentVariables(ctx, attackerProject, env.ID)
+	_, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(attackerProject), env.ID)
 	require.ErrorIs(t, err, store.ErrEnvironmentNotFound)
 
 	// Sanity: the owning project still resolves correctly.
-	resolved, err := q.GetResolvedEnvironmentVariables(ctx, ownerProject, env.ID)
+	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(ownerProject), env.ID)
 	require.NoError(t, err)
 	require.Equal(t, "owner-secret", resolved["API_TOKEN"])
 }
@@ -627,13 +627,13 @@ func TestGetResolvedEnvironmentVariables_MaxDepthChainResolves(t *testing.T) {
 			Variables: map[string]string{"LEVEL": strconv.Itoa(i)},
 		}
 		require.NoError(t, q.CreateEnvironment(ctx,
-			env))
+			scopedProject(env.ProjectID), env))
 
 		parentID = env.ID
 		leafID = env.ID
 	}
 
-	resolved, err := q.GetResolvedEnvironmentVariables(ctx, projectID, leafID)
+	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(projectID), leafID)
 	require.NoError(t, err)
 
 	// The leaf's overlay wins; the variables map should reflect the deepest
@@ -667,13 +667,13 @@ func TestGetResolvedEnvironmentVariables_TruncatedChainErrors(t *testing.T) {
 			ParentID:  parentID,
 		}
 		require.NoError(t, q.CreateEnvironment(ctx,
-			env))
+			scopedProject(env.ProjectID), env))
 
 		parentID = env.ID
 		leafID = env.ID
 	}
 
-	_, err := q.GetResolvedEnvironmentVariables(ctx, projectID, leafID)
+	_, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(projectID), leafID)
 	require.Error(t, err)
 
 }

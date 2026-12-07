@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/usage"
 )
 
@@ -55,7 +56,7 @@ func TestResourceLimitOnCreate(t *testing.T) {
 			want: []usage.LimitKey{usage.LimitEnvironments},
 			stores: func() (*APIStoreMock, *int) {
 				n := 0
-				return counted(&APIStoreMock{CreateEnvironmentFunc: func(context.Context, *domain.Environment) error { n++; return nil }}, &n)
+				return counted(&APIStoreMock{CreateEnvironmentFunc: func(context.Context, store.ProjectScope, *domain.Environment) error { n++; return nil }}, &n)
 			},
 		},
 		{
@@ -144,7 +145,7 @@ func TestResourceLimitOnCreate(t *testing.T) {
 	t.Run("without a limit seam creates are unchanged", func(t *testing.T) {
 		t.Parallel()
 		created := 0
-		ms := &APIStoreMock{CreateEnvironmentFunc: func(context.Context, *domain.Environment) error { created++; return nil }}
+		ms := &APIStoreMock{CreateEnvironmentFunc: func(context.Context, store.ProjectScope, *domain.Environment) error { created++; return nil }}
 		srv := newResourceLimitServer(t, ms, nil)
 
 		w := httptest.NewRecorder()

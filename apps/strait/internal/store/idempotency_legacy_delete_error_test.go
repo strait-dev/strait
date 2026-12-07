@@ -122,7 +122,7 @@ func TestTryAcquireIdempotencyKeyLegacy_DeletePropagatesError(t *testing.T) {
 	tx := &idempotencyDeleteErrTx{deleteErr: rootCause}
 	q := New(&idempotencyDeleteErrBeginner{tx: tx})
 
-	_, _, _, _, err := q.TryAcquireIdempotencyKey(context.Background(), "proj-1", "key-1", time.Minute)
+	_, _, _, _, err := q.TryAcquireIdempotencyKey(context.Background(), scopedProject(unitScopeProjectID), "key-1", time.Minute)
 	require.Error(t,
 		err)
 	require.ErrorIs(t,

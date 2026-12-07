@@ -431,9 +431,14 @@ func (q *Queries) ListAPIKeysExpiringSoon(ctx context.Context, projectID string,
 	return keys, rows.Err()
 }
 
-func (q *Queries) ListRunsByOrg(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsByOrg(ctx context.Context, org OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByOrg")
 	defer span.End()
+
+	projectIDs, err := bindOrgScope(org)
+	if err != nil {
+		return nil, fmt.Errorf("list runs by org: %w", err)
+	}
 
 	query := `
 		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, error_class,
@@ -447,13 +452,13 @@ func (q *Queries) ListRunsByOrg(ctx context.Context, orgID string, limit int, cu
 			ORDER BY e.id DESC
 			LIMIT 1
 		) visibility ON TRUE
-		WHERE jr.project_id IN (SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL)
+		WHERE jr.project_id = ANY($1::uuid[])
 		  AND CASE WHEN COALESCE(visibility.has_event, FALSE)
 		           THEN (visibility.visible_until IS NULL OR visibility.visible_until > NOW())
 		           ELSE (jr.visible_until IS NULL OR jr.visible_until > NOW())
 		      END`
 
-	args := []any{orgID}
+	args := []any{projectIDs}
 	param := 2
 
 	if cursor != nil {
@@ -483,9 +488,14 @@ func (q *Queries) ListRunsByOrg(ctx context.Context, orgID string, limit int, cu
 	return runs, rows.Err()
 }
 
-func (q *Queries) ListJobsByOrg(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.Job, error) {
+func (q *Queries) ListJobsByOrg(ctx context.Context, org OrgScope, limit int, cursor *time.Time) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobsByOrg")
 	defer span.End()
+
+	projectIDs, err := bindOrgScope(org)
+	if err != nil {
+		return nil, fmt.Errorf("list jobs by org: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
@@ -495,9 +505,9 @@ func (q *Queries) ListJobsByOrg(ctx context.Context, orgID string, limit int, cu
 		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 		       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
 		FROM jobs
-		WHERE project_id IN (SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL)`
+		WHERE project_id = ANY($1::uuid[])`
 
-	args := []any{orgID}
+	args := []any{projectIDs}
 	param := 2
 
 	if cursor != nil {

@@ -129,8 +129,9 @@ func mustCreateEnvironment(t *testing.T, ctx context.Context, st *store.Queries,
 		Name:      slug,
 		Slug:      slug,
 	}
-	require.NoError(t, st.CreateEnvironment(ctx,
-		env))
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	require.NoError(t, st.CreateEnvironment(ctx, scope, env))
 
 	return env.ID
 }

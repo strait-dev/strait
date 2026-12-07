@@ -3052,11 +3052,11 @@ func TestSecret_ListJobSecretsByJobUsesJobEnvironment(t *testing.T) {
 	projectID := testutil.ID("project-secret-env-" + newID())
 	prod := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		prod))
+		scopedProject(prod.ProjectID), prod))
 
 	staging := &domain.Environment{ProjectID: projectID, Name: "Staging", Slug: "staging"}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		staging))
+		scopedProject(staging.ProjectID), staging))
 
 	job := mustCreateJob(t, ctx, q, projectID)
 	job.EnvironmentID = staging.ID
@@ -3102,7 +3102,7 @@ func TestSecret_ListJobSecretsByJobDefaultsEnvlessJobToProduction(t *testing.T) 
 	projectID := testutil.ID("project-secret-envless-" + newID())
 	prod := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		prod))
+		scopedProject(prod.ProjectID), prod))
 
 	job := mustCreateJob(t, ctx, q, projectID)
 	require.Equal(t, "", job.
@@ -3129,7 +3129,7 @@ func TestSecret_ListJobSecretsByJobExcludesEnvironmentWideSecrets(t *testing.T) 
 	projectID := testutil.ID("project-secret-precedence-" + newID())
 	prod := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		prod))
+		scopedProject(prod.ProjectID), prod))
 
 	job := mustCreateJob(t, ctx, q, projectID)
 
@@ -3754,7 +3754,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 		Slug:        "core-jobs",
 		Description: "Core grouped jobs",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 	require.False(t, group.
 		CreatedAt.
 		IsZero())
@@ -3762,7 +3762,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 		UpdatedAt.
 		IsZero())
 
-	gotGroup, err := q.GetJobGroup(ctx, group.ID)
+	gotGroup, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), group.ID)
 	require.NoError(t, err)
 	require.False(t, gotGroup.
 		ID != group.
@@ -3780,7 +3780,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 			Description != group.Description,
 	)
 
-	groups, err := q.ListJobGroups(ctx, projectID, 100, nil)
+	groups, err := q.ListJobGroups(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, groups,
 		1,
@@ -3797,7 +3797,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 		jobOutsideGroup,
 	))
 
-	jobsByGroup, err := q.ListJobsByGroup(ctx, group.ID, 100, nil)
+	jobsByGroup, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, jobsByGroup,
 
@@ -3805,7 +3805,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 	require.Equal(t, jobInGroup.
 		ID, jobsByGroup[0].ID)
 
-	emptyJobs, err := q.ListJobsByGroup(ctx, newID(), 100, nil)
+	emptyJobs, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), newID(), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, emptyJobs,
 
@@ -3814,9 +3814,9 @@ func TestJobGroup_CRUD(t *testing.T) {
 	group.Name = "Core Jobs Updated"
 	group.Slug = "core-jobs-updated"
 	group.Description = "Updated description"
-	require.NoError(t, q.UpdateJobGroup(ctx, group))
+	require.NoError(t, q.UpdateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
-	updated, err := q.GetJobGroup(ctx, group.ID)
+	updated, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), group.ID)
 	require.NoError(t, err)
 	require.False(t, updated.
 		Name !=
@@ -3831,35 +3831,34 @@ func TestJobGroup_CRUD(t *testing.T) {
 	require.NoError(t, q.DeleteJob(ctx,
 		jobInGroup.
 			ID))
-	require.NoError(t, q.DeleteJobGroup(ctx, group.
-		ID))
+	require.NoError(t, q.DeleteJobGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
-	if _, err := q.GetJobGroup(ctx, group.ID); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if _, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), group.ID); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetJobGroup() after delete error = %v, want ErrJobGroupNotFound", err)
 	}
 
-	if _, err := q.GetJobGroup(ctx, newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if _, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetJobGroup() not found error = %v, want ErrJobGroupNotFound", err)
 	}
 
 	notFoundGroup := &domain.JobGroup{ID: newID(), ProjectID: projectID, Name: "missing", Slug: "missing"}
-	if err := q.UpdateJobGroup(ctx, notFoundGroup); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if err := q.UpdateJobGroup(ctx, scopedProject(notFoundGroup.ProjectID), notFoundGroup); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"UpdateJobGroup() not found error = %v, want ErrJobGroupNotFound", err)
 	}
 
-	if err := q.DeleteJobGroup(ctx, newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if err := q.DeleteJobGroup(ctx, scopedProject(group.ProjectID), newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteJobGroup() not found error = %v, want ErrJobGroupNotFound", err)
 	}
 
-	emptyGroups, err := q.ListJobGroups(ctx, testutil.ID("project-job-group-empty"), 100, nil)
+	emptyGroups, err := q.ListJobGroups(ctx, scopedProject(testutil.ID("project-job-group-empty")), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, emptyGroups,
 
@@ -3963,7 +3962,7 @@ func TestEnvironment_CRUD(t *testing.T) {
 		Variables: map[string]string{"GLOBAL": "1"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		parent))
+		scopedProject(parent.ProjectID), parent))
 
 	env := &domain.Environment{
 		ID:        newID(),
@@ -3973,13 +3972,13 @@ func TestEnvironment_CRUD(t *testing.T) {
 		Variables: map[string]string{"DB_HOST": "db.internal", "REGION": "us-east-1"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		env))
+		scopedProject(env.ProjectID), env))
 	require.False(t, env.CreatedAt.
 		IsZero())
 	require.False(t, env.UpdatedAt.
 		IsZero())
 
-	gotEnv, err := q.GetEnvironment(ctx, env.ID, projectID)
+	gotEnv, err := q.GetEnvironment(ctx, scopedProject(projectID), env.ID)
 	require.NoError(t, err)
 	require.False(t, gotEnv.
 		ID != env.
@@ -4005,7 +4004,7 @@ func TestEnvironment_CRUD(t *testing.T) {
 
 	}
 
-	envs, err := q.ListEnvironments(ctx, projectID, 100, nil)
+	envs, err := q.ListEnvironments(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, envs, 2)
 
@@ -4014,9 +4013,9 @@ func TestEnvironment_CRUD(t *testing.T) {
 	env.ParentID = parent.ID
 	env.Variables = map[string]string{"DB_HOST": "db.updated", "NEW_KEY": "value"}
 	require.NoError(t, q.UpdateEnvironment(ctx,
-		env))
+		scopedProject(env.ProjectID), env))
 
-	updated, err := q.GetEnvironment(ctx, env.ID, projectID)
+	updated, err := q.GetEnvironment(ctx, scopedProject(projectID), env.ID)
 	require.NoError(t, err)
 	require.False(t, updated.
 		Name !=
@@ -4039,34 +4038,34 @@ func TestEnvironment_CRUD(t *testing.T) {
 				Variables[k])
 
 	}
-	require.NoError(t, q.DeleteEnvironment(ctx, env.ID, projectID))
+	require.NoError(t, q.DeleteEnvironment(ctx, scopedProject(projectID), env.ID))
 
-	if _, err := q.GetEnvironment(ctx, env.ID, projectID); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if _, err := q.GetEnvironment(ctx, scopedProject(projectID), env.ID); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetEnvironment() after delete error = %v, want ErrEnvironmentNotFound", err)
 	}
 
-	if _, err := q.GetEnvironment(ctx, newID(), projectID); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if _, err := q.GetEnvironment(ctx, scopedProject(projectID), newID()); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetEnvironment() not found error = %v, want ErrEnvironmentNotFound", err)
 	}
 
 	notFoundEnv := &domain.Environment{ID: newID(), ProjectID: projectID, Name: "missing", Slug: "missing"}
-	if err := q.UpdateEnvironment(ctx, notFoundEnv); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if err := q.UpdateEnvironment(ctx, scopedProject(notFoundEnv.ProjectID), notFoundEnv); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"UpdateEnvironment() not found error = %v, want ErrEnvironmentNotFound", err)
 	}
 
-	if err := q.DeleteEnvironment(ctx, newID(), projectID); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if err := q.DeleteEnvironment(ctx, scopedProject(projectID), newID()); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteEnvironment() not found error = %v, want ErrEnvironmentNotFound", err)
 	}
 
-	emptyEnvs, err := q.ListEnvironments(ctx, testutil.ID("project-environment-empty"), 100, nil)
+	emptyEnvs, err := q.ListEnvironments(ctx, scopedProject(testutil.ID("project-environment-empty")), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, emptyEnvs,
 
@@ -4088,7 +4087,7 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 		Variables: map[string]string{"A": "1", "SHARED": "parent", "P": "p"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		parent))
+		scopedProject(parent.ProjectID), parent))
 
 	child := &domain.Environment{
 		ProjectID: projectID,
@@ -4098,7 +4097,7 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 		Variables: map[string]string{"B": "2", "SHARED": "child"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		child))
+		scopedProject(child.ProjectID), child))
 
 	grandchild := &domain.Environment{
 		ProjectID: projectID,
@@ -4108,10 +4107,10 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 		Variables: map[string]string{"C": "3", "B": "override"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		grandchild,
+		scopedProject(grandchild.ProjectID), grandchild,
 	))
 
-	resolved, err := q.GetResolvedEnvironmentVariables(ctx, grandchild.ProjectID, grandchild.ID)
+	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(grandchild.ProjectID), grandchild.ID)
 	require.NoError(t, err)
 
 	want := map[string]string{"A": "1", "P": "p", "SHARED": "child", "B": "override", "C": "3"}
@@ -4124,7 +4123,7 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 
 	}
 
-	rootOnly, err := q.GetResolvedEnvironmentVariables(ctx, parent.ProjectID, parent.ID)
+	rootOnly, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(parent.ProjectID), parent.ID)
 	require.NoError(t, err)
 	require.Len(t, rootOnly,
 
@@ -4137,7 +4136,7 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 
 	}
 
-	if _, err := q.GetResolvedEnvironmentVariables(ctx, newID(), newID()); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if _, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(newID()), newID()); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetResolvedEnvironmentVariables() missing error = %v, want ErrEnvironmentNotFound", err)
@@ -4154,12 +4153,12 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 			Variables: map[string]string{"depth": strconv.Itoa(i)},
 		}
 		require.NoError(t, q.CreateEnvironment(ctx,
-			env))
+			scopedProject(env.ProjectID), env))
 
 		prevID = env.ID
 	}
 
-	if _, err := q.GetResolvedEnvironmentVariables(ctx, deepProjectID, prevID); err == nil {
+	if _, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(deepProjectID), prevID); err == nil {
 		require.Fail(t,
 
 			"GetResolvedEnvironmentVariables() deep chain error = nil, want error")
@@ -4179,7 +4178,7 @@ func TestEnvironment_InheritanceResolutionDoesNotCrossProjects(t *testing.T) {
 		Variables: map[string]string{"PARENT_ONLY": "leak", "SHARED": "parent"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		parent))
+		scopedProject(parent.ProjectID), parent))
 
 	child := &domain.Environment{
 		ProjectID: testutil.ID("project-environment-child-tenant"),
@@ -4189,9 +4188,9 @@ func TestEnvironment_InheritanceResolutionDoesNotCrossProjects(t *testing.T) {
 		Variables: map[string]string{"CHILD_ONLY": "ok", "SHARED": "child"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		child))
+		scopedProject(child.ProjectID), child))
 
-	resolved, err := q.GetResolvedEnvironmentVariables(ctx, child.ProjectID, child.ID)
+	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(child.ProjectID), child.ID)
 	require.NoError(t, err)
 	require.Equal(t, "", resolved["PARENT_ONLY"])
 	require.Equal(t, "ok",
@@ -7384,7 +7383,7 @@ func TestListJobsByGroup(t *testing.T) {
 
 	// Create a job group
 	group := &domain.JobGroup{ID: newID(), ProjectID: projectID, Name: "test-group", Slug: "test-group-slug"}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	// Create 3 jobs and assign them to the group
 	for i := range 3 {
@@ -7408,12 +7407,12 @@ func TestListJobsByGroup(t *testing.T) {
 	))
 
 	// List jobs by group
-	jobs, err := q.ListJobsByGroup(ctx, group.ID, 100, nil)
+	jobs, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 3)
 
 	// Nonexistent group returns empty
-	empty, err := q.ListJobsByGroup(ctx, newID(), 100, nil)
+	empty, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), newID(), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, empty, 0)
 
@@ -7426,7 +7425,7 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 
 	projectID := testutil.ID("project-group-pagination")
 	group := &domain.JobGroup{ID: newID(), ProjectID: projectID, Name: "pg-group", Slug: "pg-group-slug"}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	// Create 5 jobs in the group
 	for i := range 5 {
@@ -7442,13 +7441,13 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 	}
 
 	// Page 1: limit=2
-	page1, err := q.ListJobsByGroup(ctx, group.ID, 2, nil)
+	page1, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	// Page 2: use cursor
 	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := q.ListJobsByGroup(ctx, group.ID, 2, &cursor)
+	page2, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, &cursor)
 	require.NoError(t, err)
 	require.Len(t, page2, 2)
 
@@ -7464,7 +7463,7 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 
 	// Page 3: last item
 	cursor2 := page2[len(page2)-1].CreatedAt
-	page3, err := q.ListJobsByGroup(ctx, group.ID, 2, &cursor2)
+	page3, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, &cursor2)
 	require.NoError(t, err)
 	require.Len(t, page3, 1)
 
@@ -10368,7 +10367,7 @@ func TestPauseJobsByGroup(t *testing.T) {
 
 	projectID := testutil.ID("project-pause-group-" + newID())
 	group := &domain.JobGroup{ID: newID(), ProjectID: projectID, Name: "pause-group", Slug: "pause-group-" + newID()}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	inGroupA := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Enabled: new(true)})
 	inGroupB := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Enabled: new(true)})
@@ -10380,8 +10379,7 @@ func TestPauseJobsByGroup(t *testing.T) {
 				"assign group (%d) error = %v", i, err)
 		}
 	}
-	require.NoError(t, q.PauseJobsByGroup(ctx,
-		group.ID))
+	require.NoError(t, q.PauseJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	gotA, err := q.GetJob(ctx, inGroupA.ID)
 	require.NoError(t, err)
@@ -10407,7 +10405,7 @@ func TestResumeJobsByGroup(t *testing.T) {
 
 	projectID := testutil.ID("project-resume-group-" + newID())
 	group := &domain.JobGroup{ID: newID(), ProjectID: projectID, Name: "resume-group", Slug: "resume-group-" + newID()}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	inGroupA := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Enabled: new(true)})
 	inGroupB := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Enabled: new(true)})
@@ -10418,11 +10416,8 @@ func TestResumeJobsByGroup(t *testing.T) {
 				"assign group (%d) error = %v", i, err)
 		}
 	}
-	require.NoError(t, q.PauseJobsByGroup(ctx,
-		group.ID))
-	require.NoError(t, q.ResumeJobsByGroup(ctx,
-		group.ID),
-	)
+	require.NoError(t, q.PauseJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
+	require.NoError(t, q.ResumeJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	// Pause first, then resume.
 

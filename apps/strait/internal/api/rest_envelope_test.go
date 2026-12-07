@@ -16,6 +16,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // decodeEnvelope parses the canonical error envelope and fails the test when the body is not
@@ -155,7 +156,7 @@ func TestRESTIdempotencyStoreDown(t *testing.T) {
 	run := func(t *testing.T, failOpen bool) (*httptest.ResponseRecorder, bool) {
 		t.Helper()
 		ms := &APIStoreMock{
-			TryAcquireIdempotencyKeyFunc: func(context.Context, string, string, time.Duration) (string, int, http.Header, []byte, error) {
+			TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, time.Duration) (string, int, http.Header, []byte, error) {
 				return "", 0, nil, nil, errors.New("connection refused")
 			},
 		}

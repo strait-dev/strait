@@ -807,15 +807,15 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "FROM job_runs jr")
-				require.Contains(t, sql, "projects WHERE org_id = $1")
+				require.Contains(t, sql, "jr.project_id = ANY($1::uuid[])")
 				require.Contains(t, sql, "created_at < $2")
 				require.Contains(t, sql, "LIMIT $3")
-				require.Equal(t, []any{"org-1", cursor, 25}, args)
+				require.Equal(t, []any{[]string{unitScopeProjectID}, cursor, 25}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{runScanFn(now, true)}}, nil
 			},
 		}
 
-		runs, err := New(db).ListRunsByOrg(context.Background(), "org-1", 25, &cursor)
+		runs, err := New(db).ListRunsByOrg(context.Background(), unitOrgScope(), 25, &cursor)
 
 		require.NoError(t, err)
 		require.Len(t, runs, 1)
@@ -828,15 +828,15 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "FROM jobs")
-				require.Contains(t, sql, "projects WHERE org_id = $1")
+				require.Contains(t, sql, "project_id = ANY($1::uuid[])")
 				require.Contains(t, sql, "created_at < $2")
 				require.Contains(t, sql, "LIMIT $3")
-				require.Equal(t, []any{"org-1", cursor, 25}, args)
+				require.Equal(t, []any{[]string{unitScopeProjectID}, cursor, 25}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{jobScanFn(now, true)}}, nil
 			},
 		}
 
-		jobs, err := New(db).ListJobsByOrg(context.Background(), "org-1", 25, &cursor)
+		jobs, err := New(db).ListJobsByOrg(context.Background(), unitOrgScope(), 25, &cursor)
 
 		require.NoError(t, err)
 		require.Len(t, jobs, 1)
@@ -886,7 +886,7 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 				var err error
 				if tt.runList {
 					var runs []domain.JobRun
-					runs, err = New(db).ListRunsByOrg(context.Background(), "org-1", 10, nil)
+					runs, err = New(db).ListRunsByOrg(context.Background(), unitOrgScope(), 10, nil)
 					if tt.queryErr != nil {
 						require.Nil(t, runs)
 					} else {
@@ -894,7 +894,7 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 					}
 				} else {
 					var jobs []domain.Job
-					jobs, err = New(db).ListJobsByOrg(context.Background(), "org-1", 10, nil)
+					jobs, err = New(db).ListJobsByOrg(context.Background(), unitOrgScope(), 10, nil)
 					if tt.queryErr != nil {
 						require.Nil(t, jobs)
 					} else {

@@ -11,6 +11,7 @@ import (
 	"context"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,9 @@ func TestListOrgRuns_ReturnsRunsFromAllProjects(t *testing.T) {
 	const orgUUID = "00000000-0000-4000-8000-000000000001"
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, orgID string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *time.Time) ([]domain.JobRun, error) {
+			orgID := org.OrgID()
 			require.Equal(t, orgUUID,
 				orgID,
 			)
@@ -105,7 +108,9 @@ func TestListOrgJobs_ReturnsJobsFromAllProjects(t *testing.T) {
 	const orgUUID = "00000000-0000-4000-8000-000000000001"
 
 	ms := &APIStoreMock{
-		ListJobsByOrgFunc: func(_ context.Context, orgID string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListJobsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *time.Time) ([]domain.Job, error) {
+			orgID := org.OrgID()
 			require.Equal(t, orgUUID,
 				orgID,
 			)
@@ -142,7 +147,8 @@ func TestListOrgRuns_Pagination_Works(t *testing.T) {
 	const orgUUID = "00000000-0000-4000-8000-000000000001"
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 			callCount++
 			// First call: return limit+1 items to indicate has_more.
 			if cursor == nil {
@@ -188,7 +194,8 @@ func TestListOrgRuns_EmptyOrg_ReturnsEmpty(t *testing.T) {
 	const orgUUID = "00000000-0000-4000-8000-0000000000ee"
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			return []domain.JobRun{}, nil
 		},
 	}
@@ -204,4 +211,10 @@ func TestListOrgRuns_EmptyOrg_ReturnsEmpty(t *testing.T) {
 	var runs []domain.JobRun
 	decodePaginatedList(t, w.Body.Bytes(), &runs)
 	require.Empty(t, runs)
+}
+
+// orgScopeStub resolves an organization to itself with no projects, for mocks
+// whose list function answers from the organization id alone.
+func orgScopeStub(_ context.Context, orgID string) (store.OrgScope, error) {
+	return store.NewOrgScope(orgID)
 }

@@ -32,7 +32,7 @@ func TestE2E_JobGroup_CreateAndGet(t *testing.T) {
 	created := mustDecodeObject(t, w)
 	groupID := asString(t, created, "id")
 
-	w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID, "")
+	w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID, "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -104,7 +104,7 @@ func TestE2E_JobGroup_Update(t *testing.T) {
 
 	groupID := asString(t, mustDecodeObject(t, w), "id")
 
-	w = doRequest(t, http.MethodPatch, "/v1/job-groups/"+groupID, `{"name":"New Name","description":"Updated description"}`)
+	w = doRequest(t, http.MethodPatch, "/v1/job-groups/"+groupID, `{"name":"New Name","description":"Updated description"}`, projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -145,13 +145,13 @@ func TestE2E_JobGroup_DeleteAndListJobs(t *testing.T) {
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodDelete, "/v1/job-groups/"+groupID, "")
+	w = doRequest(t, http.MethodDelete, "/v1/job-groups/"+groupID, "", projectID)
 	require.Equal(t, http.
 		StatusNoContent,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID+"/jobs", "")
+	w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID+"/jobs", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -192,7 +192,7 @@ func TestE2E_JobGroup_ListJobsByGroup(t *testing.T) {
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID+"/jobs", "")
+	w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID+"/jobs", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)

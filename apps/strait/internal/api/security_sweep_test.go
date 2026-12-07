@@ -17,6 +17,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
@@ -117,12 +118,12 @@ func (s *secSweepStore) answer(name string, ft reflect.Type, args []reflect.Valu
 			}
 			strArgs = append(strArgs, idList...)
 		}
-		if a.Kind() == reflect.String {
-			strArgs = append(strArgs, a.String())
-			if a.String() == secSweepCaller {
+		for _, text := range secSweepTexts(a) {
+			strArgs = append(strArgs, text)
+			if text == secSweepCaller {
 				namesCaller = true
 			}
-			if a.String() == secSweepOwner {
+			if text == secSweepOwner {
 				namesOwner = true
 			}
 		}
@@ -207,6 +208,25 @@ func (s *secSweepStore) answer(name string, ft reflect.Type, args []reflect.Valu
 		}
 	}
 	return out
+}
+
+// secSweepTexts returns the strings an argument names: the argument itself, or
+// the projects a store scope is bound to.
+func secSweepTexts(a reflect.Value) []string {
+	if a.Kind() == reflect.String {
+		return []string{a.String()}
+	}
+	if !a.CanInterface() {
+		return nil
+	}
+	switch scope := a.Interface().(type) {
+	case store.TenantScope:
+		return []string{scope.ProjectID()}
+	case store.OrgScope:
+		return scope.ProjectIDs()
+	default:
+		return nil
+	}
 }
 
 // fillable reports whether a result struct can carry the canary: any struct

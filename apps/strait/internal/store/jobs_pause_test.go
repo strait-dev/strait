@@ -396,14 +396,13 @@ func TestGroupPause_ExcludesCronJobs(t *testing.T) {
 		ProjectID: testutil.ID("project-group-cron"),
 		Name:      "test-group",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	job := baseJob(newID(), testutil.ID("project-group-cron"))
 	job.GroupID = group.ID
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NoError(t, q.PauseJobsByGroup(ctx, group.
-		ID))
+	require.NoError(t, q.PauseJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	// Pause via group.
 
@@ -416,8 +415,7 @@ func TestGroupPause_ExcludesCronJobs(t *testing.T) {
 			ID, j.ID)
 
 	}
-	require.NoError(t, q.ResumeJobsByGroup(ctx,
-		group.ID))
+	require.NoError(t, q.ResumeJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	// Resume via group.
 
@@ -446,14 +444,13 @@ func TestPauseJobsByGroup_SkipsDuplicateGroupPauseWrites(t *testing.T) {
 		ProjectID: testutil.ID("project-group-pause-noop"),
 		Name:      "test-group",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	job := baseJob(newID(), group.ProjectID)
 	job.GroupID = group.ID
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NoError(t, q.PauseJobsByGroup(ctx, group.
-		ID))
+	require.NoError(t, q.PauseJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	var pausedXmin string
 	var pausedAt time.Time
@@ -465,8 +462,7 @@ func TestPauseJobsByGroup_SkipsDuplicateGroupPauseWrites(t *testing.T) {
 		WHERE id = $1`,
 
 		job.ID).Scan(&pausedXmin, &pausedAt))
-	require.NoError(t, q.PauseJobsByGroup(ctx, group.
-		ID))
+	require.NoError(t, q.PauseJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	var duplicateXmin string
 	var duplicatePausedAt time.Time
@@ -485,8 +481,7 @@ func TestPauseJobsByGroup_SkipsDuplicateGroupPauseWrites(t *testing.T) {
 	)
 	require.True(t, duplicatePausedAt.
 		Equal(pausedAt))
-	require.NoError(t, q.ResumeJobsByGroup(ctx,
-		group.ID))
+	require.NoError(t, q.ResumeJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	var resumedXmin string
 	require.NoError(t, testDB.
@@ -499,8 +494,7 @@ func TestPauseJobsByGroup_SkipsDuplicateGroupPauseWrites(t *testing.T) {
 
 		resumedXmin,
 	)
-	require.NoError(t, q.ResumeJobsByGroup(ctx,
-		group.ID))
+	require.NoError(t, q.ResumeJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	var duplicateResumeXmin string
 	require.NoError(t, testDB.

@@ -146,7 +146,11 @@ func (s *Server) handleListProjects(ctx context.Context, input *ListProjectsInpu
 		return nil, huma.Error400BadRequest("org_id query parameter is required")
 	}
 
-	projects, err := s.store.ListProjectsByOrg(ctx, input.OrgID)
+	org, err := s.requestOrgScope(ctx, input.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	projects, err := s.store.ListProjectsByOrg(ctx, org)
 	if err != nil {
 		slog.Error("failed to list projects", "error", err)
 		return nil, huma.Error500InternalServerError("failed to list projects")
@@ -192,7 +196,11 @@ func (s *Server) handleGetProject(ctx context.Context, input *GetProjectInput) (
 		}
 	}
 
-	project, err := s.store.GetProject(ctx, input.ProjectID)
+	scope, err := requestProjectScope(input.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	project, err := s.store.GetProject(ctx, scope)
 	if err != nil {
 		if errors.Is(err, store.ErrProjectNotFound) {
 			return nil, huma.Error404NotFound("project not found")
@@ -230,7 +238,11 @@ func (s *Server) handleDeleteProject(ctx context.Context, input *DeleteProjectIn
 		}
 	}
 
-	if err := s.store.DeleteProject(ctx, input.ProjectID); err != nil {
+	scope, err := requestProjectScope(input.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteProject(ctx, scope); err != nil {
 		if errors.Is(err, store.ErrProjectNotFound) {
 			return nil, huma.Error404NotFound("project not found")
 		}
@@ -260,14 +272,22 @@ func (s *Server) validateProjectBelongsToCallerOrg(ctx context.Context, targetPr
 	if callerProjectID == "" {
 		return errors.New("no project context")
 	}
-	caller, err := s.store.GetProject(ctx, callerProjectID)
+	callerScope, err := store.NewProjectScope(callerProjectID)
+	if err != nil {
+		return fmt.Errorf("resolve caller org: %w", err)
+	}
+	caller, err := s.store.GetProject(ctx, callerScope)
 	if err != nil {
 		return fmt.Errorf("resolve caller org: %w", err)
 	}
 	if caller == nil || caller.OrgID == "" {
 		return errors.New("caller project has no associated organization")
 	}
-	target, err := s.store.GetProject(ctx, targetProjectID)
+	targetScope, err := store.NewProjectScope(targetProjectID)
+	if err != nil {
+		return fmt.Errorf("resolve target org: %w", err)
+	}
+	target, err := s.store.GetProject(ctx, targetScope)
 	if err != nil {
 		return fmt.Errorf("resolve target org: %w", err)
 	}

@@ -82,15 +82,15 @@ type JobStore interface {
 }
 
 type JobGroupStore interface {
-	CreateJobGroup(ctx context.Context, group *domain.JobGroup) error
-	GetJobGroup(ctx context.Context, id string) (*domain.JobGroup, error)
-	ListJobGroups(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobGroup, error)
-	UpdateJobGroup(ctx context.Context, group *domain.JobGroup) error
-	DeleteJobGroup(ctx context.Context, id string) error
-	ListJobsByGroup(ctx context.Context, groupID string, limit int, cursor *time.Time) ([]domain.Job, error)
-	PauseJobsByGroup(ctx context.Context, groupID string) error
-	ResumeJobsByGroup(ctx context.Context, groupID string) error
-	GetJobGroupStats(ctx context.Context, groupID string) (*JobGroupStats, error)
+	CreateJobGroup(ctx context.Context, scope ProjectScope, group *domain.JobGroup) error
+	GetJobGroup(ctx context.Context, scope ProjectScope, id string) (*domain.JobGroup, error)
+	ListJobGroups(ctx context.Context, scope ProjectScope, limit int, cursor *time.Time) ([]domain.JobGroup, error)
+	UpdateJobGroup(ctx context.Context, scope ProjectScope, group *domain.JobGroup) error
+	DeleteJobGroup(ctx context.Context, scope ProjectScope, id string) error
+	ListJobsByGroup(ctx context.Context, scope ProjectScope, groupID string, limit int, cursor *time.Time) ([]domain.Job, error)
+	PauseJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error
+	ResumeJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error
+	GetJobGroupStats(ctx context.Context, scope ProjectScope, groupID string) (*JobGroupStats, error)
 }
 
 type JobGroupStats struct {
@@ -99,13 +99,13 @@ type JobGroupStats struct {
 }
 
 type EnvironmentStore interface {
-	CreateEnvironment(ctx context.Context, env *domain.Environment) error
-	GetEnvironment(ctx context.Context, id, projectID string) (*domain.Environment, error)
-	ListEnvironments(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Environment, error)
-	UpdateEnvironment(ctx context.Context, env *domain.Environment) error
-	DeleteEnvironment(ctx context.Context, id, projectID string) error
-	GetResolvedEnvironmentVariables(ctx context.Context, projectID, id string) (map[string]string, error)
-	CreateStandardEnvironments(ctx context.Context, projectID string) error
+	CreateEnvironment(ctx context.Context, scope ProjectScope, env *domain.Environment) error
+	GetEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error)
+	ListEnvironments(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error)
+	UpdateEnvironment(ctx context.Context, scope TenantScope, env *domain.Environment) error
+	DeleteEnvironment(ctx context.Context, scope TenantScope, id string) error
+	GetResolvedEnvironmentVariables(ctx context.Context, scope TenantScope, id string) (map[string]string, error)
+	CreateStandardEnvironments(ctx context.Context, scope ProjectScope) error
 }
 
 type JobSecretStore interface {

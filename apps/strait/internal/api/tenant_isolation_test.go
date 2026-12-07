@@ -81,7 +81,8 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListEnvironmentsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+			projectID := tenant.ProjectID()
 			if projectID == projectA {
 				return []domain.Environment{{ID: "env-a", ProjectID: projectA, Name: "production", Slug: "production", CreatedAt: now, UpdatedAt: now}}, nil
 			}
@@ -135,7 +136,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			if id == "env-a" {
 				return &domain.Environment{ID: "env-a", ProjectID: projectA, Name: "production", Slug: "production", CreatedAt: now, UpdatedAt: now}, nil
 			}
@@ -772,7 +773,7 @@ func TestTenantIsolation_DeleteEnvironment_CrossProject(t *testing.T) {
 	t.Parallel()
 
 	ms := newIsolationStore()
-	ms.DeleteEnvironmentFunc = func(_ context.Context, _ string, _ string) error {
+	ms.DeleteEnvironmentFunc = func(_ context.Context, _ store.TenantScope, _ string) error {
 		return nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -785,7 +786,7 @@ func TestTenantIsolation_DeleteEnvironment_CrossProject(t *testing.T) {
 	}{
 		{"own project env", "env-b", projectB, http.StatusNoContent},
 		{"cross project env", "env-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "env-a", "", http.StatusNoContent},
+		{"no project context (internal)", "env-a", "", http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -805,7 +806,8 @@ func TestTenantIsolation_GetResolvedVariables_CrossProject(t *testing.T) {
 
 	ms := newIsolationStore()
 	var gotProjectID string
-	ms.GetResolvedEnvironmentVariablesFunc = func(_ context.Context, projectID string, _ string) (map[string]string, error) {
+	ms.GetResolvedEnvironmentVariablesFunc = func(_ context.Context, tenant store.TenantScope, _ string) (map[string]string, error) {
+		projectID := tenant.ProjectID()
 		gotProjectID = projectID
 		return map[string]string{"FOO": "bar"}, nil
 	}
@@ -819,7 +821,7 @@ func TestTenantIsolation_GetResolvedVariables_CrossProject(t *testing.T) {
 	}{
 		{"own project env", "env-b", projectB, http.StatusOK},
 		{"cross project env", "env-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "env-a", "", http.StatusOK},
+		{"no project context (internal)", "env-a", "", http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

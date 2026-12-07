@@ -109,7 +109,7 @@ func TestCountEnvironmentsByProject(t *testing.T) {
 		}
 		_ = i
 		require.NoError(t, q.CreateEnvironment(ctx,
-			env))
+			scopedProject(env.ProjectID), env))
 
 	}
 
@@ -120,7 +120,7 @@ func TestCountEnvironmentsByProject(t *testing.T) {
 		Slug:      "other-env-slug",
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		otherEnv))
+		scopedProject(otherEnv.ProjectID), otherEnv))
 
 	count, err = q.CountEnvironmentsByProject(ctx, projectID)
 	require.NoError(t, err)
@@ -293,7 +293,7 @@ func TestDeactivateExcessEnvironments(t *testing.T) {
 			Slug:      "env-slug-" + newID(),
 		}
 		require.NoError(t, q.CreateEnvironment(ctx,
-			env))
+			scopedProject(env.ProjectID), env))
 
 		// Small sleep to ensure different created_at ordering.
 		time.Sleep(5 * time.Millisecond)
@@ -323,9 +323,9 @@ func TestDeactivateExcessEnvironments_PreservesStandardEnvironments(t *testing.T
 
 		OrgID: orgID, Name: "P",
 	}))
-	require.NoError(t, q.CreateStandardEnvironments(ctx, projectID))
+	require.NoError(t, q.CreateStandardEnvironments(ctx, scopedProject(projectID)))
 
-	standardBefore, err := q.ListEnvironments(ctx, projectID, 10, nil)
+	standardBefore, err := q.ListEnvironments(ctx, scopedProject(projectID), 10, nil)
 	require.NoError(t, err)
 
 	standardIDs := map[string]bool{}
@@ -346,7 +346,7 @@ func TestDeactivateExcessEnvironments_PreservesStandardEnvironments(t *testing.T
 			Slug:      "custom-env-slug-" + newID(),
 		}
 		require.NoError(t, q.CreateEnvironment(ctx,
-			env))
+			scopedProject(env.ProjectID), env))
 
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -355,7 +355,7 @@ func TestDeactivateExcessEnvironments_PreservesStandardEnvironments(t *testing.T
 	require.NoError(t, err)
 	require.EqualValues(t, 3, deactivated)
 
-	remaining, err := q.ListEnvironments(ctx, projectID, 20, nil)
+	remaining, err := q.ListEnvironments(ctx, scopedProject(projectID), 20, nil)
 	require.NoError(t, err)
 
 	var standardCount, customCount int

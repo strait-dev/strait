@@ -31,10 +31,10 @@ func TestPanicCleanupRunsAfterContextCancel(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		DeleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			deleteCalled = true
@@ -94,10 +94,10 @@ func TestPanicCleanupStripsRequestTransactionFromDetachedContext(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		DeleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			_, deleteTxOK = store.TxFromContext(ctx)
@@ -142,10 +142,10 @@ func TestNonSuccessCleanupSurvivesTimeout(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		DeleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			deleteCalled = true
@@ -195,10 +195,10 @@ func TestCleanupBoundsCleanupDuration(t *testing.T) {
 	deadlineCh := make(chan time.Duration, 1)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		DeleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			deadline, ok := ctx.Deadline()
 			if ok {
 				deadlineCh <- time.Until(deadline)
@@ -257,15 +257,15 @@ func TestSuccessCompletionRunsInsideRLSTx(t *testing.T) {
 	tx := &rlsFakeTx{}
 	var completeBeforeCommit, completeOnRequestTx bool
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string, _ int, _ http.Header, _ []byte) error {
+		CompleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string, _ int, _ http.Header, _ []byte) error {
 			completeBeforeCommit = tx.commitCalls == 0
 			_, completeOnRequestTx = store.TxFromContext(ctx)
 			return nil
 		},
-		DeleteIdempotencyKeyFunc: func(context.Context, string, string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string) (int64, error) {
 			require.Fail(t,
 
 				"DeleteIdempotencyKey should not run on committed success")
@@ -302,13 +302,13 @@ func TestSuccessKeyIsNotReleasedOutsideTheTxWhenRLSTxCommitFails(t *testing.T) {
 	tx := &rlsFakeTx{commitErr: errors.New("commit failed")}
 	var deleteCalled bool
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 			return nil
 		},
-		DeleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			if _, onTx := store.TxFromContext(ctx); !onTx {
 				deleteCalled = true
 			}

@@ -819,9 +819,9 @@ func TestProjects_DeleteProject_HappyPath(t *testing.T) {
 	projectID := testutil.ID("project-delete-" + newID())
 	project := &domain.Project{ID: projectID, Name: "to-delete", OrgID: "org-delete"}
 	require.NoError(t, q.CreateProject(ctx, project))
-	require.NoError(t, q.DeleteProject(ctx, projectID))
+	require.NoError(t, q.DeleteProject(ctx, scopedProject(projectID)))
 
-	_, err := q.GetProject(ctx, projectID)
+	_, err := q.GetProject(ctx, scopedProject(projectID))
 	require.True(t, errors.Is(err, store.
 		ErrProjectNotFound,
 	))
@@ -833,7 +833,7 @@ func TestProjects_DeleteProject_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.DeleteProject(ctx, testutil.ID("nonexistent-project-"+newID()))
+	err := q.DeleteProject(ctx, scopedProject(testutil.ID("nonexistent-project-"+newID())))
 	require.True(t, errors.Is(err, store.
 		ErrProjectNotFound,
 	))
@@ -850,7 +850,7 @@ func TestProjects_DeleteProject_DisablesJobs(t *testing.T) {
 	require.NoError(t, q.CreateProject(ctx, project))
 
 	job := mustCreateJob(t, ctx, q, projectID)
-	require.NoError(t, q.DeleteProject(ctx, projectID))
+	require.NoError(t, q.DeleteProject(ctx, scopedProject(projectID)))
 
 	// Job should still exist but be disabled.
 	got, err := q.GetJob(ctx, job.ID)
@@ -876,7 +876,7 @@ func TestJobs_ListJobsByOrg_HappyPath(t *testing.T) {
 		_ = mustCreateJob(t, ctx, q, projectID)
 	}
 
-	jobs, err := q.ListJobsByOrg(ctx, orgID, 100, nil)
+	jobs, err := q.ListJobsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 3)
 
@@ -887,7 +887,7 @@ func TestJobs_ListJobsByOrg_EmptyOrg(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	jobs, err := q.ListJobsByOrg(ctx, "nonexistent-org-"+newID(), 100, nil)
+	jobs, err := q.ListJobsByOrg(ctx, scopedOrg(ctx, q, "nonexistent-org-"+newID()), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 0)
 
@@ -909,13 +909,13 @@ func TestJobs_ListJobsByOrg_WithCursor(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 
-	allJobs, _ := q.ListJobsByOrg(ctx, orgID, 100, nil)
+	allJobs, _ := q.ListJobsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, nil)
 	require.GreaterOrEqual(
 		t,
 		len(allJobs), 2)
 
 	cursor := allJobs[0].CreatedAt
-	paged, err := q.ListJobsByOrg(ctx, orgID, 100, &cursor)
+	paged, err := q.ListJobsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, &cursor)
 	require.NoError(t, err)
 	require.Len(t, paged, len(allJobs)-1)
 
@@ -939,7 +939,7 @@ func TestJobs_ListRunsByOrg_HappyPath(t *testing.T) {
 		_ = mustCreateRun(t, ctx, q, job)
 	}
 
-	runs, err := q.ListRunsByOrg(ctx, orgID, 100, nil)
+	runs, err := q.ListRunsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 2)
 
@@ -950,7 +950,7 @@ func TestJobs_ListRunsByOrg_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	runs, err := q.ListRunsByOrg(ctx, "nonexistent-org-"+newID(), 100, nil)
+	runs, err := q.ListRunsByOrg(ctx, scopedOrg(ctx, q, "nonexistent-org-"+newID()), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 0)
 
@@ -969,9 +969,9 @@ func TestJobs_ListRunsByOrg_ExcludesDeletedProjects(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, projectID)
 	_ = mustCreateRun(t, ctx, q, job)
-	require.NoError(t, q.DeleteProject(ctx, projectID))
+	require.NoError(t, q.DeleteProject(ctx, scopedProject(projectID)))
 
-	runs, err := q.ListRunsByOrg(ctx, orgID, 100, nil)
+	runs, err := q.ListRunsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 0)
 
@@ -997,7 +997,7 @@ func TestJobs_ListRunsByOrg_ExcludesRetentionMaskedRuns(t *testing.T) {
 			"mask run: %v", err)
 	}
 
-	runs, err := q.ListRunsByOrg(ctx, orgID, 100, nil)
+	runs, err := q.ListRunsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, visibleRun.

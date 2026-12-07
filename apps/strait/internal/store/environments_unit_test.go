@@ -25,7 +25,7 @@ func environmentScanFn(t *testing.T, q *Queries, now time.Time, vars map[string]
 		require.NoError(t, err)
 
 		*dest[0].(*string) = "env-1"
-		*dest[1].(*string) = "project-1"
+		*dest[1].(*string) = unitScopeProjectID
 		*dest[2].(*string) = "Production"
 		*dest[3].(*string) = "production"
 		*dest[4].(**string) = parentID
@@ -52,7 +52,7 @@ func environmentChainScanFn(
 		require.NoError(t, err)
 
 		*dest[0].(*string) = envID
-		*dest[1].(*string) = "project-1"
+		*dest[1].(*string) = unitScopeProjectID
 		*dest[2].(**string) = parentID
 		*dest[3].(*[]byte) = variablesRaw
 		*dest[4].(*[]byte) = variablesEncrypted
@@ -85,7 +85,7 @@ func TestEnvironmentCreateUpdateAndOrgLimitUnit(t *testing.T) {
 			createCalls++
 			require.Len(t, args, 8)
 			require.NotEmpty(t, args[0])
-			require.Equal(t, "project-1", args[1])
+			require.Equal(t, unitScopeProjectID, args[1])
 			require.Equal(t, "Production", args[2])
 			require.Equal(t, "production", args[3])
 			require.Nil(t, args[4])
@@ -104,8 +104,8 @@ func TestEnvironmentCreateUpdateAndOrgLimitUnit(t *testing.T) {
 	}
 
 	q := New(db)
-	env := &domain.Environment{ProjectID: "project-1", Name: "Production", Slug: "production"}
-	require.NoError(t, q.CreateEnvironmentWithOrgLimit(context.Background(), env, "org-1", 2))
+	env := &domain.Environment{ProjectID: unitScopeProjectID, Name: "Production", Slug: "production"}
+	require.NoError(t, q.CreateEnvironmentWithOrgLimit(context.Background(), scopedProject(env.ProjectID), env, "org-1", 2))
 	require.NotEmpty(t, env.ID)
 	require.Equal(t, now, env.CreatedAt)
 	require.Equal(t, now.Add(time.Minute), env.UpdatedAt)
@@ -126,7 +126,8 @@ func TestEnvironmentCreateUpdateAndOrgLimitUnit(t *testing.T) {
 	}}
 	err := New(limitDB).CreateEnvironmentWithOrgLimit(
 		context.Background(),
-		&domain.Environment{ProjectID: "project-1", Name: "Extra", Slug: "extra"},
+		scopedProject(unitScopeProjectID),
+		&domain.Environment{ProjectID: unitScopeProjectID, Name: "Extra", Slug: "extra"},
 		"org-1",
 		3,
 	)
@@ -146,19 +147,17 @@ func TestEnvironmentPersistenceUnit(t *testing.T) {
 	db.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
 		switch {
 		case strings.Contains(sql, "SELECT id, project_id, name, slug"):
-			require.Equal(t, "env-1", args[0])
-			require.Equal(t, "project-1", args[1])
+			require.Equal(t, []any{"env-1", unitScopeProjectID, ""}, args)
 			return &mockRow{scanFn: environmentScanFn(t, q, now, map[string]string{"TOKEN": "secret"}, &parentID)}
 		case strings.Contains(sql, "UPDATE environments"):
-			require.Len(t, args, 7)
-			require.Equal(t, "Renamed", args[0])
-			require.Equal(t, "renamed", args[1])
-			require.Equal(t, parentID, args[2])
-			require.JSONEq(t, `{}`, string(args[3].([]byte)))
-			updateEncrypted = append([]byte(nil), args[4].([]byte)...)
+			require.Len(t, args, 8)
+			require.Equal(t, []any{"env-1", unitScopeProjectID, ""}, args[:3])
+			require.Equal(t, "Renamed", args[3])
+			require.Equal(t, "renamed", args[4])
+			require.Equal(t, parentID, args[5])
+			require.JSONEq(t, `{}`, string(args[6].([]byte)))
+			updateEncrypted = append([]byte(nil), args[7].([]byte)...)
 			require.NotEmpty(t, updateEncrypted)
-			require.Equal(t, "env-1", args[5])
-			require.Equal(t, "project-1", args[6])
 			return &mockRow{scanFn: func(dest ...any) error {
 				*dest[0].(*time.Time) = now.Add(2 * time.Minute)
 				return nil
@@ -170,7 +169,7 @@ func TestEnvironmentPersistenceUnit(t *testing.T) {
 	}
 	q.db = db
 
-	got, err := q.GetEnvironment(context.Background(), "env-1", "project-1")
+	got, err := q.GetEnvironment(context.Background(), scopedProject(unitScopeProjectID), "env-1")
 	require.NoError(t, err)
 	require.Equal(t, "env-1", got.ID)
 	require.Equal(t, parentID, got.ParentID)
@@ -180,7 +179,7 @@ func TestEnvironmentPersistenceUnit(t *testing.T) {
 	got.Name = "Renamed"
 	got.Slug = "renamed"
 	got.Variables = map[string]string{"TOKEN": "rotated"}
-	require.NoError(t, q.UpdateEnvironment(context.Background(), got))
+	require.NoError(t, q.UpdateEnvironment(context.Background(), scopedProject(got.ProjectID), got))
 	require.Equal(t, now.Add(2*time.Minute), got.UpdatedAt)
 	require.NotEmpty(t, updateEncrypted)
 }
@@ -193,9 +192,9 @@ func TestEnvironmentListAndDeleteUnit(t *testing.T) {
 	cursor := now.Add(time.Hour)
 	db := &mockDBTX{}
 	db.queryFn = func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-		require.Contains(t, sql, "created_at < $2")
-		require.Contains(t, sql, "LIMIT $3")
-		require.Equal(t, []any{"project-1", cursor, 2}, args)
+		require.Contains(t, sql, "created_at < $3")
+		require.Contains(t, sql, "LIMIT $4")
+		require.Equal(t, []any{unitScopeProjectID, "", cursor, 2}, args)
 		return &mockRows{scanFns: []func(dest ...any) error{
 			environmentScanFn(t, q, now, nil, nil),
 			environmentScanFn(t, q, now.Add(time.Minute), nil, nil),
@@ -204,18 +203,18 @@ func TestEnvironmentListAndDeleteUnit(t *testing.T) {
 	var deleteCalls int
 	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 		require.Contains(t, sql, "is_standard = FALSE")
-		require.Equal(t, []any{"env-1", "project-1"}, args)
+		require.Equal(t, []any{"env-1", unitScopeProjectID, ""}, args)
 		deleteCalls++
 		return pgconn.NewCommandTag("DELETE 1"), nil
 	}
 	q.db = db
 
-	envs, err := q.ListEnvironments(context.Background(), "project-1", 2, &cursor)
+	envs, err := q.ListEnvironments(context.Background(), scopedProject(unitScopeProjectID), 2, &cursor)
 	require.NoError(t, err)
 	require.Len(t, envs, 2)
 	require.Equal(t, "env-1", envs[0].ID)
 
-	require.NoError(t, q.DeleteEnvironment(context.Background(), "env-1", "project-1"))
+	require.NoError(t, q.DeleteEnvironment(context.Background(), scopedProject(unitScopeProjectID), "env-1"))
 	require.Equal(t, 1, deleteCalls)
 
 	db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -227,13 +226,13 @@ func TestEnvironmentListAndDeleteUnit(t *testing.T) {
 			return nil
 		}}
 	}
-	err = q.DeleteEnvironment(context.Background(), "env-standard", "project-1")
+	err = q.DeleteEnvironment(context.Background(), scopedProject(unitScopeProjectID), "env-standard")
 	require.ErrorIs(t, err, ErrStandardEnvironment)
 
 	db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 		return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 	}
-	err = q.DeleteEnvironment(context.Background(), "missing", "project-1")
+	err = q.DeleteEnvironment(context.Background(), scopedProject(unitScopeProjectID), "missing")
 	require.ErrorIs(t, err, ErrEnvironmentNotFound)
 }
 
@@ -244,7 +243,7 @@ func TestCreateStandardEnvironmentsUnit(t *testing.T) {
 	var slugs []string
 	db := &mockDBTX{queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 		require.Contains(t, sql, "INSERT INTO environments")
-		require.Equal(t, "project-1", args[1])
+		require.Equal(t, unitScopeProjectID, args[1])
 		name, ok := domain.StandardEnvironmentNames[args[3].(string)]
 		require.True(t, ok)
 		require.Equal(t, name, args[2])
@@ -257,14 +256,14 @@ func TestCreateStandardEnvironmentsUnit(t *testing.T) {
 		}}
 	}}
 
-	require.NoError(t, New(db).CreateStandardEnvironments(context.Background(), "project-1"))
+	require.NoError(t, New(db).CreateStandardEnvironments(context.Background(), scopedProject(unitScopeProjectID)))
 	require.Equal(t, domain.StandardEnvironmentSlugs, slugs)
 
 	insertErr := errors.New("insert failed")
 	failDB := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 		return &mockRow{scanFn: func(...any) error { return insertErr }}
 	}}
-	err := New(failDB).CreateStandardEnvironments(context.Background(), "project-1")
+	err := New(failDB).CreateStandardEnvironments(context.Background(), scopedProject(unitScopeProjectID))
 	require.ErrorIs(t, err, insertErr)
 	require.Contains(t, err.Error(), "create standard environment development")
 }
@@ -278,7 +277,7 @@ func TestEnvironmentResolvedVariablesUnit(t *testing.T) {
 	db := &mockDBTX{}
 	db.queryFn = func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 		require.Contains(t, sql, "WITH RECURSIVE chain")
-		require.Equal(t, []any{"child-1", 10, "project-1"}, args)
+		require.Equal(t, []any{"child-1", 10, unitScopeProjectID, ""}, args)
 		return &mockRows{scanFns: []func(dest ...any) error{
 			environmentChainScanFn(t, q, "parent-1", nil, map[string]string{
 				"BASE":   "parent",
@@ -292,7 +291,7 @@ func TestEnvironmentResolvedVariablesUnit(t *testing.T) {
 	}
 	q.db = db
 
-	got, err := q.GetResolvedEnvironmentVariables(context.Background(), "project-1", "child-1")
+	got, err := q.GetResolvedEnvironmentVariables(context.Background(), scopedProject(unitScopeProjectID), "child-1")
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{
 		"BASE":   "parent",
@@ -315,7 +314,7 @@ func TestEnvironmentErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 				}}
-				_, err := New(db).GetEnvironment(context.Background(), "missing", "project-1")
+				_, err := New(db).GetEnvironment(context.Background(), scopedProject(unitScopeProjectID), "missing")
 				require.ErrorIs(t, err, ErrEnvironmentNotFound)
 			},
 		},
@@ -327,7 +326,7 @@ func TestEnvironmentErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 					return nil, queryErr
 				}}
-				_, err := New(db).ListEnvironments(context.Background(), "project-1", 10, nil)
+				_, err := New(db).ListEnvironments(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 				require.ErrorIs(t, err, queryErr)
 				require.Contains(t, err.Error(), "list environments")
 			},
@@ -340,7 +339,7 @@ func TestEnvironmentErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 					return &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return scanErr }}}, nil
 				}}
-				_, err := New(db).ListEnvironments(context.Background(), "project-1", 10, nil)
+				_, err := New(db).ListEnvironments(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 				require.ErrorIs(t, err, scanErr)
 				require.Contains(t, err.Error(), "list environments scan")
 			},
@@ -353,7 +352,7 @@ func TestEnvironmentErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 					return &mockRows{err: rowsErr}, nil
 				}}
-				_, err := New(db).ListEnvironments(context.Background(), "project-1", 10, nil)
+				_, err := New(db).ListEnvironments(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 				require.ErrorIs(t, err, rowsErr)
 				require.Contains(t, err.Error(), "list environments rows")
 			},
@@ -365,7 +364,7 @@ func TestEnvironmentErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 				}}
-				err := New(db).UpdateEnvironment(context.Background(), &domain.Environment{ID: "missing", ProjectID: "project-1"})
+				err := New(db).UpdateEnvironment(context.Background(), scopedProject(unitScopeProjectID), &domain.Environment{ID: "missing", ProjectID: unitScopeProjectID})
 				require.ErrorIs(t, err, ErrEnvironmentNotFound)
 			},
 		},
@@ -377,7 +376,7 @@ func TestEnvironmentErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					return pgconn.CommandTag{}, execErr
 				}}
-				err := New(db).DeleteEnvironment(context.Background(), "env-1", "project-1")
+				err := New(db).DeleteEnvironment(context.Background(), scopedProject(unitScopeProjectID), "env-1")
 				require.ErrorIs(t, err, execErr)
 				require.Contains(t, err.Error(), "delete environment")
 			},
@@ -390,7 +389,7 @@ func TestEnvironmentErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 					return nil, queryErr
 				}}
-				_, err := New(db).GetResolvedEnvironmentVariables(context.Background(), "project-1", "env-1")
+				_, err := New(db).GetResolvedEnvironmentVariables(context.Background(), scopedProject(unitScopeProjectID), "env-1")
 				require.ErrorIs(t, err, queryErr)
 				require.Contains(t, err.Error(), "resolve environment variables")
 			},
@@ -402,7 +401,7 @@ func TestEnvironmentErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 					return &mockRows{}, nil
 				}}
-				_, err := New(db).GetResolvedEnvironmentVariables(context.Background(), "project-1", "missing")
+				_, err := New(db).GetResolvedEnvironmentVariables(context.Background(), scopedProject(unitScopeProjectID), "missing")
 				require.ErrorIs(t, err, ErrEnvironmentNotFound)
 			},
 		},
@@ -426,7 +425,7 @@ func TestEnvironmentErrorPathsUnit(t *testing.T) {
 					return &mockRows{scanFns: scans}, nil
 				}}
 				q.db = db
-				_, err := q.GetResolvedEnvironmentVariables(context.Background(), "project-1", "env-9")
+				_, err := q.GetResolvedEnvironmentVariables(context.Background(), scopedProject(unitScopeProjectID), "env-9")
 				require.Error(t, err)
 				require.Contains(t, err.Error(), "exceeded max inheritance depth")
 			},

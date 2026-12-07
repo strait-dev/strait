@@ -222,13 +222,13 @@ func TestCrossTenant_DeleteEnvironment_OnlyAcceptsByID(t *testing.T) {
 		Name:      "prod",
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		env))
-	require.Error(t, q.DeleteEnvironment(ctx, "", projA))
+		scopedProject(env.ProjectID), env))
+	require.Error(t, q.DeleteEnvironment(ctx, scopedProject(projA), ""))
 
 	// Empty id must error, not mass-delete.
 
 	// Sanity: env still exists.
-	got, err := q.GetEnvironment(ctx, env.ID, env.ProjectID)
+	got, err := q.GetEnvironment(ctx, scopedProject(env.ProjectID), env.ID)
 	require.NoError(t, err)
 	require.Equal(t, env.ID,
 

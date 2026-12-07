@@ -1288,7 +1288,7 @@ func startMaintenanceWorker(g *pool.ContextPool, queries *store.Queries) {
 			case <-ctx.Done():
 				return nil
 			case <-ticker.C:
-				if n, err := queries.CleanExpiredIdempotencyKeys(ctx); err != nil {
+				if n, err := queries.CleanExpiredIdempotencyKeys(ctx, store.NewSystemScope("idempotency_gc")); err != nil {
 					slog.Warn("failed to clean expired idempotency keys", "error", err)
 				} else if n > 0 {
 					slog.Info("cleaned expired idempotency keys", "count", n)

@@ -71,7 +71,7 @@ func TestEnvironmentSlugConflictP2(t *testing.T) {
 	t.Run("PROJ-024 a duplicate slug on create is SlugTaken (409), not a server error", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			CreateEnvironmentFunc: func(_ context.Context, _ *domain.Environment) error {
+			CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.Environment) error {
 				return store.ErrEnvironmentSlugTaken
 			},
 		}
@@ -86,10 +86,11 @@ func TestEnvironmentSlugConflictP2(t *testing.T) {
 	t.Run("PROJ-024 a slug change onto an existing slug is SlugTaken (409)", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			GetEnvironmentFunc: func(_ context.Context, id, projectID string) (*domain.Environment, error) {
+			GetEnvironmentFunc: func(_ context.Context, tenant store.TenantScope, id string) (*domain.Environment, error) {
+				projectID := tenant.ProjectID()
 				return &domain.Environment{ID: id, ProjectID: projectID, Name: "Staging", Slug: "staging"}, nil
 			},
-			UpdateEnvironmentFunc: func(_ context.Context, _ *domain.Environment) error {
+			UpdateEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Environment) error {
 				return store.ErrEnvironmentSlugTaken
 			},
 		}
@@ -102,7 +103,9 @@ func TestEnvironmentSlugConflictP2(t *testing.T) {
 	t.Run("PROJ-024 another store failure on create stays a server error", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			CreateEnvironmentFunc: func(_ context.Context, _ *domain.Environment) error { return errors.New("disk full") },
+			CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.Environment) error {
+				return errors.New("disk full")
+			},
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
@@ -141,7 +144,8 @@ func TestEnvironmentEndpointURLGuardP2(t *testing.T) {
 	t.Run("PROJ-038 an environment cannot store a private or malformed ENDPOINT_URL on update", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			GetEnvironmentFunc: func(_ context.Context, id, projectID string) (*domain.Environment, error) {
+			GetEnvironmentFunc: func(_ context.Context, tenant store.TenantScope, id string) (*domain.Environment, error) {
+				projectID := tenant.ProjectID()
 				return &domain.Environment{ID: id, ProjectID: projectID, Name: "Staging", Slug: "staging"}, nil
 			},
 		}
@@ -158,7 +162,7 @@ func TestEnvironmentEndpointURLGuardP2(t *testing.T) {
 		t.Parallel()
 		var stored map[string]string
 		ms := &APIStoreMock{
-			CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+			CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 				stored = env.Variables
 				env.ID = "env-1"
 				return nil
@@ -179,7 +183,7 @@ func TestSecretDuplicateNameP2(t *testing.T) {
 	t.Run("PROJ-047 a duplicate secret name in the same scope is SecretExists (409) and echoes no value", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			ListEnvironmentsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Environment, error) {
+			ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
 				return nil, nil
 			},
 			CreateJobSecretFunc: func(_ context.Context, _ *domain.JobSecret) error {

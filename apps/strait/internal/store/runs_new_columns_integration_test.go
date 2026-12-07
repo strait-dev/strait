@@ -138,13 +138,13 @@ func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T)
 		Project{ID: projectID,
 		OrgID: "org-filtered-runs",
 		Name:  "Filtered Runs"}))
-	require.NoError(t, q.CreateEnvironment(ctx,
+	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(projectID),
 		&domain.Environment{ID: testutil.ID("env-prod"),
 
 			ProjectID: projectID,
 
 			Name: "Production", Slug: "production"}))
-	require.NoError(t, q.CreateEnvironment(ctx,
+	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(projectID),
 		&domain.Environment{ID: testutil.ID("env-staging"),
 
 			ProjectID: projectID,

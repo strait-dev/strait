@@ -34,6 +34,7 @@ func TestEdge_NotFoundResponses(t *testing.T) {
 		tgt.URL = baseURL + notFoundPaths[i%int64(len(notFoundPaths))]
 		tgt.Header = http.Header{
 			"X-Internal-Secret": []string{"test-secret-value"},
+			"X-Project-Id":      []string{testutil.ID("proj-edge-not-found")},
 		}
 		return nil
 	}

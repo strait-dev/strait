@@ -119,7 +119,7 @@ func TestCreateEnvironmentWithOrgLimit_SerializesConcurrentCreates(t *testing.T)
 				Name:      fmt.Sprintf("env-%d", i),
 				Slug:      fmt.Sprintf("env-%d-%s", i, newID()),
 			}
-			errs <- q.CreateEnvironmentWithOrgLimit(ctx, env, orgID, 2)
+			errs <- q.CreateEnvironmentWithOrgLimit(ctx, scopedProject(env.ProjectID), env, orgID, 2)
 		}(i)
 	}
 	wg.Wait()

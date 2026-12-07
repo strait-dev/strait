@@ -60,8 +60,8 @@ func newFuzzIsolationStore() *APIStoreMock {
 	}
 
 	origGetEnv := ms.GetEnvironmentFunc
-	ms.GetEnvironmentFunc = func(ctx context.Context, id string, projectID string) (*domain.Environment, error) {
-		env, err := origGetEnv(ctx, id, projectID)
+	ms.GetEnvironmentFunc = func(ctx context.Context, tenant store.TenantScope, id string) (*domain.Environment, error) {
+		env, err := origGetEnv(ctx, tenant, id)
 		if env == nil && err == nil {
 			return nil, store.ErrEnvironmentNotFound
 		}
