@@ -31,7 +31,8 @@ which function or statement each action stands for.
 | [spawn-wait](spawn-wait/README.md) | runs that await a child: the event trigger limit, the resume and the reaper of expired waits |
 | [request-keys](request-keys/README.md) | one `Idempotency-Key` header across requests with the same or different bodies |
 | [workflow-canary](workflow-canary/README.md) | a workflow canary moved by operators and by the health evaluator of several replicas |
-| [child-resume](child-resume/README.md) | which finished child may queue its waiting parent, with two children finishing at once |
+| [child-resume](child-resume/README.md) | which finished child may queue its waiting parent, and when the repair of a received event may |
+| [wait-lock-order](wait-lock-order/README.md) | the row locks of a run and its event wait across a send, a finished child and a timeout |
 | [redisadapter](redisadapter/README.md) | a node's Redis subscription (resubscribe, ring drops, L1 flush) and the breaker in front of Redis commands |
 | [ratelease](ratelease/README.md) | a rate limit window in Redis and the slices of it that API nodes lease and spend on their own |
 | [connlease](connlease/README.md) | a worker stream renewing the connection slot it holds while Redis comes and goes |
