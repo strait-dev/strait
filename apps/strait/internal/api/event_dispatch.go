@@ -32,6 +32,7 @@ const (
 	eventDispatchSignatureKeyName = "signature:"
 
 	eventDispatchEnvironmentDenied = "environment_denied"
+	eventDispatchPermissionDenied  = "permission_denied"
 )
 
 // DispatchEventRequest is one event sent to an event source.
@@ -207,7 +208,13 @@ func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatc
 	}
 
 	var rejected []domain.InboundEventOutcome
-	record := func(outcome domain.InboundEventOutcome) {
+	record := func(outcome domain.InboundEventOutcome, callerRefused bool) {
+		// Only failed targets are due on a redelivery. A refusal of this caller
+		// says nothing about the target, so the failure stays for a caller that
+		// may act on it.
+		if d.duplicate && callerRefused {
+			return
+		}
 		switch outcome.Result {
 		case domain.InboundEventStarted, domain.InboundEventWoke:
 		case domain.InboundEventFailed:
@@ -241,7 +248,7 @@ func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatc
 			continue
 		}
 		if outcome, matched := s.dispatchEventSubscription(ctx, d, &subs[i]); matched {
-			record(outcome)
+			record(outcome, outcome.Reason == eventDispatchPermissionDenied)
 		}
 	}
 	// The wait has no subscription, so it is recorded under the empty id.
@@ -415,7 +422,7 @@ func eventDispatchRejectReason(err error) (reason string, final bool) {
 // project through the subscription, whose creator is recorded on it.
 func (s *Server) dispatchEventToJob(ctx context.Context, d *eventDispatch, outcome domain.InboundEventOutcome) domain.InboundEventOutcome {
 	if !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
-		return eventDispatchRejected(outcome, "permission_denied")
+		return eventDispatchRejected(outcome, eventDispatchPermissionDenied)
 	}
 
 	job, err := s.store.GetJob(ctx, outcome.TargetID)
@@ -485,7 +492,7 @@ func (s *Server) dispatchEventToJob(ctx context.Context, d *eventDispatch, outco
 
 func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, outcome domain.InboundEventOutcome) domain.InboundEventOutcome {
 	if !s.hasProjectPermission(ctx, domain.ScopeWorkflowsTrigger) {
-		return eventDispatchRejected(outcome, "permission_denied")
+		return eventDispatchRejected(outcome, eventDispatchPermissionDenied)
 	}
 
 	wf, err := s.store.GetWorkflow(ctx, outcome.TargetID)
@@ -546,36 +553,38 @@ func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, 
 }
 
 // dispatchEventToWait wakes the wait registered under the event key, under the
-// same checks as sending to it directly.
-func (s *Server) dispatchEventToWait(ctx context.Context, d *eventDispatch) domain.InboundEventOutcome {
-	outcome := domain.InboundEventOutcome{TargetType: eventDispatchWaitTargetType}
+// same checks as sending to it directly. callerRefused reports that this caller
+// may not send to it, whatever the state of the wait.
+func (s *Server) dispatchEventToWait(ctx context.Context, d *eventDispatch) (outcome domain.InboundEventOutcome, callerRefused bool) {
+	outcome = domain.InboundEventOutcome{TargetType: eventDispatchWaitTargetType}
 
 	trigger, err := s.resolveEventTriggerByKey(ctx, d.eventKey, d.source.ProjectID)
 	switch {
 	case err != nil:
-		return eventDispatchError(d, outcome, "lookup_failed", err)
-	case trigger == nil || trigger.ProjectID != d.source.ProjectID,
-		requireEnvironmentMatch(ctx, trigger.EnvironmentID) != nil:
-		return eventDispatchRejected(outcome, "wait_not_found")
+		return eventDispatchError(d, outcome, "lookup_failed", err), false
+	case trigger == nil || trigger.ProjectID != d.source.ProjectID:
+		return eventDispatchRejected(outcome, "wait_not_found"), false
+	case requireEnvironmentMatch(ctx, trigger.EnvironmentID) != nil:
+		return eventDispatchRejected(outcome, "wait_not_found"), true
 	}
 	outcome.TargetID = trigger.ID
 	if s.requireEventTriggerMutationPermission(ctx, trigger, eventTriggerMutationSend) != nil {
-		return eventDispatchRejected(outcome, "permission_denied")
+		return eventDispatchRejected(outcome, eventDispatchPermissionDenied), true
 	}
 	if trigger.Status != domain.EventTriggerStatusWaiting {
-		return eventDispatchRejected(outcome, "not_waiting")
+		return eventDispatchRejected(outcome, "not_waiting"), false
 	}
 
 	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, _ store.DBTX) error {
 		return s.deliverEventToWait(txCtx, trigger, d.event.Payload, d.eventKey)
 	})
 	if err != nil {
-		return eventDispatchError(d, outcome, "wake_failed", err)
+		return eventDispatchError(d, outcome, "wake_failed", err), false
 	}
 	outcome.Result = domain.InboundEventWoke
 	outcome.RunID = trigger.JobRunID
 	if outcome.RunID == "" {
 		outcome.RunID = trigger.WorkflowRunID
 	}
-	return outcome
+	return outcome, false
 }
