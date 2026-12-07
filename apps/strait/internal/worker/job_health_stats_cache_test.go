@@ -145,3 +145,80 @@ func sameJobHealthStats(got, want *orcstore.JobHealthStats) bool {
 		got.P99DurationSecs == want.P99DurationSecs &&
 		got.AvgDurationSecs == want.AvgDurationSecs
 }
+
+// A load is shared by every dispatch waiting for the job, so the one that
+// started it giving up must not fail the others.
+func TestGetJobHealthStats_LoadOutlivesItsFirstCaller(t *testing.T) {
+	t.Run("RUNS-133 a canceled dispatch does not cancel the load", func(t *testing.T) {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var loadErr atomic.Value
+		store := &mockExecutorStore{
+			getJobHealthStatsFn: func(ctx context.Context, _ string, _ time.Time) (*orcstore.JobHealthStats, error) {
+				deadline, bounded := ctx.Deadline()
+				if !bounded || time.Until(deadline) > jobHealthLoadTimeout {
+					loadErr.Store("the load has no deadline of its own")
+				}
+				close(started)
+				<-release
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				return &orcstore.JobHealthStats{TotalRuns: 5}, nil
+			},
+		}
+		e := newExecutorWithHealthStatsCache(t, time.Minute, store)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			_, err := e.getJobHealthStats(ctx, "job-detached", time.Now())
+			done <- err
+		}()
+
+		<-started
+		cancel()
+		close(release)
+
+		require.NoError(t, <-done)
+		require.Nil(t, loadErr.Load())
+		got, err := e.getJobHealthStats(t.Context(), "job-detached", time.Now())
+		require.NoError(t, err)
+		require.Equal(t, 5, got.TotalRuns)
+	})
+}
+
+// A job dispatched all the time must not stall on its entry expiring: a read
+// past the refresh point is served the old value while one load replaces it.
+func TestGetJobHealthStats_RefreshesAhead(t *testing.T) {
+	t.Run("RUNS-133 a read past the refresh point does not wait for the store", func(t *testing.T) {
+		var calls atomic.Int32
+		release := make(chan struct{})
+		store := &mockExecutorStore{
+			getJobHealthStatsFn: func(context.Context, string, time.Time) (*orcstore.JobHealthStats, error) {
+				n := calls.Add(1)
+				if n > 1 {
+					<-release
+				}
+				return &orcstore.JobHealthStats{TotalRuns: int(n)}, nil
+			},
+		}
+		// Entries refresh after at most 1 s and expire after at least 1.6 s.
+		e := newExecutorWithHealthStatsCache(t, 2*time.Second, store)
+		t.Cleanup(e.jobHealthCache.tier.Close)
+		read := func() int {
+			got, err := e.getJobHealthStats(t.Context(), "job-refresh", time.Now())
+			require.NoError(t, err)
+			return got.TotalRuns
+		}
+		require.Equal(t, 1, read())
+
+		time.Sleep(1100 * time.Millisecond)
+		require.Equal(t, 1, read())
+		require.Eventually(t, func() bool { return calls.Load() == 2 }, time.Second, time.Millisecond)
+		require.Equal(t, 1, read())
+		close(release)
+
+		require.Eventually(t, func() bool { return read() == 2 }, time.Second, time.Millisecond)
+		require.EqualValues(t, 2, calls.Load())
+	})
+}

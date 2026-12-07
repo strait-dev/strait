@@ -89,8 +89,11 @@ func (e *Executor) getJobHealthStats(ctx context.Context, jobID string, now time
 	if e.jobHealthCache == nil {
 		return e.store.GetJobHealthStats(ctx, jobID, since)
 	}
-	key := e.jobHealthCache.Key(jobID, now)
-	return e.jobHealthCache.Load(ctx, key, func(loadCtx context.Context, loadKey jobHealthKey) (*store.JobHealthStats, error) {
-		return e.store.GetJobHealthStats(loadCtx, loadKey.JobID, since)
+	return e.jobHealthCache.Load(ctx, jobID, func(loadCtx context.Context, id string) (*store.JobHealthStats, error) {
+		// Other dispatches of the job wait on this load, and a refresh runs after
+		// the one that triggered it is done.
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(loadCtx), jobHealthLoadTimeout)
+		defer cancel()
+		return e.store.GetJobHealthStats(loadCtx, id, since)
 	})
 }

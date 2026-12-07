@@ -54,29 +54,6 @@ func BenchmarkEndpointStateKey(b *testing.B) {
 	}
 }
 
-func TestWorkerJobHealthKeyString(t *testing.T) {
-	t.Parallel()
-
-	got := workerJobHealthKeyString(jobHealthKey{JobID: "job-1", Bucket: 42})
-	if got != "job-1\x0042" {
-		t.Fatalf("workerJobHealthKeyString() = %q, want %q", got, "job-1\x0042")
-	}
-}
-
-func BenchmarkWorkerJobHealthKeyString(b *testing.B) {
-	key := jobHealthKey{JobID: "job-health-cache-key", Bucket: 1_234_567}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for range b.N {
-		out := workerJobHealthKeyString(key)
-		if out == "" {
-			b.Fatal("workerJobHealthKeyString() returned empty key")
-		}
-	}
-}
-
 func TestRunStatusChangePayloadAndChannel(t *testing.T) {
 	t.Parallel()
 

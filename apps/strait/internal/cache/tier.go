@@ -101,10 +101,14 @@ func NewTier[K comparable, V any](cfg TierConfig[K, V]) *Tier[K, V] {
 			}
 		}
 		if cfg.TTL > 0 {
-			opts.ExpiryCalculator = otter.ExpiryWriting[K, cacheEntry[V]](cfg.TTL)
+			opts.ExpiryCalculator = otter.ExpiryWritingFunc(func(otter.Entry[K, cacheEntry[V]]) time.Duration {
+				return jitterDown(cfg.TTL, cfg.TTLJitter)
+			})
 		}
 		if cfg.RefreshAfter > 0 {
-			opts.RefreshCalculator = otter.RefreshWriting[K, cacheEntry[V]](cfg.RefreshAfter)
+			opts.RefreshCalculator = otter.RefreshWritingFunc(func(otter.Entry[K, cacheEntry[V]]) time.Duration {
+				return jitterDown(cfg.RefreshAfter, cfg.TTLJitter)
+			})
 		}
 		t.l1 = otter.Must(opts)
 	}

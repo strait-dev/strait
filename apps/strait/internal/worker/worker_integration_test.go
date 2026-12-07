@@ -34,7 +34,7 @@ var (
 	testEnvErr  error
 )
 
-func mustEnv(t *testing.T) *testutil.TestEnv {
+func mustEnv(t testing.TB) *testutil.TestEnv {
 	t.Helper()
 	testEnvOnce.Do(func() {
 		ctx := context.Background()
@@ -88,7 +88,7 @@ func mustCreateJob(t *testing.T, ctx context.Context, st *store.Queries, project
 // newWorkerQueue returns a queue of the test's own consumer. Every queue of one test shares that
 // consumer, as processes share one in production: a consumer registered after an event was ticked
 // never sees it.
-func newWorkerQueue(t *testing.T, env *testutil.TestEnv) *queue.PgQueQueue {
+func newWorkerQueue(t testing.TB, env *testutil.TestEnv) *queue.PgQueQueue {
 	t.Helper()
 	q := queue.NewPgQueQueue(env.DB.Pool, queue.NewPostgresRunWriter(env.DB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,

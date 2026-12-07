@@ -5,9 +5,11 @@ package worker
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // EndpointStateKeyForTest exposes the project-scoped circuit and health key so
@@ -37,3 +39,8 @@ func (e *Executor) ResetSecretCacheForTest() {
 
 // SetLoggerForTest replaces the executor's logger.
 func (e *Executor) SetLoggerForTest(logger *slog.Logger) { e.logger = logger }
+
+// HealthStatsForTest is the health lookup the dispatch path makes for a job.
+func (e *Executor) HealthStatsForTest(ctx context.Context, jobID string) (*store.JobHealthStats, error) {
+	return e.getJobHealthStats(ctx, jobID, time.Now())
+}

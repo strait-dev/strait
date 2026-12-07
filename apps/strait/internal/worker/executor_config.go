@@ -155,7 +155,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 	jobVersionCache := newTierVersionedJobCache(cfg.VersionCacheTTL, cacheDeps)
 	runVersionCache := newTierWorkflowRunVersionCache(cfg.RunVersionCacheTTL, cacheDeps)
 	stepsVersionCache := newTierWorkflowStepsVersionCache(cfg.VersionCacheTTL, cacheDeps)
-	jobHealthCache := newTierJobHealthCache(cfg.JobHealthCacheTTL, cacheDeps)
+	jobHealthCache := newTierJobHealthCache(cfg.JobHealthCacheTTL)
 	terminalRetryInitial, terminalRetryMax := resolveTerminalRetryBackoff(cfg.TerminalRetryInitial, cfg.TerminalRetryMax)
 
 	return &Executor{
