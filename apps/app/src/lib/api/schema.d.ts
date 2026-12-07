@@ -1907,7 +1907,7 @@ export type paths = {
     put?: never;
     /**
      * Dispatch an event
-     * @description Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means a target failed or the event could not be stored; send the same event again. A dedupe_key (or Idempotency-Key header) makes that redelivery retry only the targets that failed.
+     * @description Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice.
      */
     post: operations["dispatch-event"];
     delete?: never;
@@ -12993,7 +12993,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description A target failed: the body says what each target did, and the targets that succeeded stay done. When the event could not be stored the body is an error and nothing was started. Send the same event again in both cases. */
+      /** @description A target failed on an event that has a dedupe key or a signature: the body says what each target did, and the targets that succeeded stay done. When the event could not be stored the body is an error and nothing was started. Send the same event again in both cases. */
       503: {
         headers: {
           [name: string]: unknown;

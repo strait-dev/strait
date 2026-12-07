@@ -1500,12 +1500,12 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Events --
 	RegisterTypedOp(api, OpMeta{
 		ID: "dispatch-event", Method: http.MethodPost, Path: "/v1/events/dispatch",
-		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means a target failed or the event could not be stored; send the same event again. A dedupe_key (or Idempotency-Key header) makes that redelivery retry only the targets that failed. An API key scoped to one environment starts only the jobs and workflows of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.",
+		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and workflows of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.",
 		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
 	}, s.handleDispatchEvent)
-	// A failed target answers 503 with the body of a 200, not with an error.
+	// A 503 for a failed target has the body of a 200, not of an error.
 	dispatchResponses := api.OpenAPI().Paths["/v1/events/dispatch"].Post.Responses
-	dispatchResponses["503"].Description = "A target failed: the body says what each target did, and the targets that succeeded stay done. When the event could not be stored the body is an error and nothing was started. Send the same event again in both cases."
+	dispatchResponses["503"].Description = "A target failed on an event that has a dedupe key or a signature: the body says what each target did, and the targets that succeeded stay done. When the event could not be stored the body is an error and nothing was started. Send the same event again in both cases."
 	for _, media := range dispatchResponses["503"].Content {
 		media.Schema = &huma.Schema{OneOf: []*huma.Schema{dispatchResponses["200"].Content["application/json"].Schema, media.Schema}}
 	}
