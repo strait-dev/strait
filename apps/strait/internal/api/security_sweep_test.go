@@ -30,8 +30,8 @@ import (
 // fails the sweep, whatever resource it serves.
 
 const (
-	secSweepOwner  = "proj-sweep-a"
-	secSweepCaller = "proj-sweep-b"
+	secSweepOwner  = "5ee9a000-0000-4000-8000-00000000000a"
+	secSweepCaller = "5ee9b000-0000-4000-8000-00000000000b"
 	secSweepCanary = "CANARY-TENANT-A"
 
 	// secSweepForeignID is the id of a parent that tenant A owns.

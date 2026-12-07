@@ -121,6 +121,9 @@ seams.
 ## Testing
 
 Unit tests use fakes at each seam. Scenario ID prefix: `ACC`.
+`api/tenant_route_grid_test.go` replays every route with each kind of credential and lists
+every way one project's credential reaches another. A route that adds a way across fails it
+until the list says so.
 
 ## Changing it
 
