@@ -35,8 +35,10 @@ const (
 	leaseTick = time.Second
 	leaseTTL  = 30 * time.Second
 	leaseIdle = 5 * time.Second
-	// leaseRetry is how long a node waits after a grant gave nothing.
+	// leaseRetry is how long a node waits after a grant gave nothing, and leaseBusyRetry
+	// after one that could not get the meter's lock, which is soon free again.
 	leaseRetry     = time.Second
+	leaseBusyRetry = 20 * time.Millisecond
 	leaseOpTimeout = 5 * time.Second
 	leaseReapBatch = 100
 )
@@ -193,7 +195,8 @@ func (a *allocator) asks() []leaseAsk {
 	return out
 }
 
-func (a *allocator) answer(key leaseKey, slice domain.UsageLeaseSlice) {
+// answer ends a refill. When it gave no lease, the node does not ask again before retry.
+func (a *allocator) answer(key leaseKey, slice domain.UsageLeaseSlice, retry time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	h := a.held[key]
@@ -202,7 +205,7 @@ func (a *allocator) answer(key leaseKey, slice domain.UsageLeaseSlice) {
 	}
 	h.asking = false
 	if slice.LeaseID == "" {
-		h.retryAt = time.Now().Add(leaseRetry)
+		h.retryAt = time.Now().Add(retry)
 		return
 	}
 	if h.id != slice.LeaseID {
@@ -420,7 +423,11 @@ func (s *Service) refillLeases(ctx context.Context, leases leaseStore) {
 		opCtx, cancel := leaseContext(ctx)
 		slice, err := leases.grant(opCtx, s.db, ask.key.projectID, grant)
 		cancel()
+		retry := leaseRetry
 		switch {
+		case errors.Is(err, store.ErrUsageLeaseBusy):
+			retry = leaseBusyRetry
+			recordLeaseRefill(ctx, refillBusy)
 		case err != nil:
 			s.logger.WarnContext(ctx, "usage lease refill failed", "project_id", ask.key.projectID,
 				"meter", ask.key.meter, "error", err)
@@ -430,7 +437,7 @@ func (s *Service) refillLeases(ctx context.Context, leases leaseStore) {
 		default:
 			recordLeaseRefill(ctx, refillGranted)
 		}
-		s.leases.answer(ask.key, slice)
+		s.leases.answer(ask.key, slice, retry)
 	}
 }
 
