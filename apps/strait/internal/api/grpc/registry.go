@@ -68,6 +68,8 @@ type ConnectedWorker struct {
 	// handoff tracks what this stream has sent. A reconnect under the same
 	// worker ID marks it replaced.
 	handoff *streamHandoff
+	// live is what the stream still has to record about its liveness.
+	live *streamLiveness
 }
 
 // ConnectionRegistry is an in-memory store of all active worker streams on
@@ -165,6 +167,9 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	}
 	if w.handoff == nil {
 		w.handoff = newStreamHandoff()
+	}
+	if w.live == nil {
+		w.live = newStreamLiveness("", w.Status, time.Now())
 	}
 	w.lastMessageAt.Store(time.Now().UnixNano())
 	r.mu.Lock()
@@ -310,6 +315,28 @@ func (r *ConnectionRegistry) AbortStream(projectID, workerID string, err error) 
 	r.mu.Unlock()
 	w.abortOnce.Do(func() { close(w.abortCh) })
 	return true
+}
+
+// abortRegistration is AbortStream for one registration: a stream that has
+// since reconnected is left alone.
+func (r *ConnectionRegistry) abortRegistration(projectID, workerID string, token uint64, err error) {
+	r.mu.RLock()
+	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
+	current := ok && w.regToken == token
+	r.mu.RUnlock()
+	if current {
+		r.AbortStream(projectID, workerID, err)
+	}
+}
+
+// recordHeartbeat notes in memory that the worker sent a heartbeat. The
+// liveness flush writes it.
+func (r *ConnectionRegistry) recordHeartbeat(projectID, workerID string, at time.Time) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if w, ok := r.workers[workerRegistryKey(projectID, workerID)]; ok {
+		w.live.heartbeatAt.Store(at.UnixNano())
+	}
 }
 
 // AbortSilentStreams ends every stream whose worker has sent nothing since

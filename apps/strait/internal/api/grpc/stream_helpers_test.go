@@ -95,42 +95,6 @@ func (f *fakeWorkerAckQueries) UpdateWorkerTaskStatus(_ context.Context, taskID 
 	return nil
 }
 
-type fakeWorkerHeartbeatQueries struct {
-	renewErr  error
-	calls     int
-	workerID  string
-	projectID string
-	expiresAt time.Time
-}
-
-func (f *fakeWorkerHeartbeatQueries) RenewWorkerStreamLease(_ context.Context, workerID, projectID string, expiresAt time.Time) error {
-	f.calls++
-	f.workerID = workerID
-	f.projectID = projectID
-	f.expiresAt = expiresAt
-	return f.renewErr
-}
-
-type fakeHeartbeatReservationEnforcer struct {
-	renewErr      error
-	renewCalls    int
-	projectID     string
-	reservationID string
-	lease         time.Duration
-}
-
-func (f *fakeHeartbeatReservationEnforcer) ReserveConnection(context.Context, string, string, time.Duration) (func(), error) {
-	return func() {}, nil
-}
-
-func (f *fakeHeartbeatReservationEnforcer) RenewConnection(_ context.Context, projectID, reservationID string, lease time.Duration) error {
-	f.renewCalls++
-	f.projectID = projectID
-	f.reservationID = reservationID
-	f.lease = lease
-	return f.renewErr
-}
-
 func TestHandleWorkerAck(t *testing.T) {
 	t.Parallel()
 
@@ -194,107 +158,6 @@ func TestHandleWorkerAck(t *testing.T) {
 		}
 		err := handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{Id: "run-1"})
 		require.ErrorContains(t, err, "update failed")
-	})
-}
-
-func TestHandleWorkerHeartbeat(t *testing.T) {
-	t.Parallel()
-
-	t.Run("nil heartbeat skips renewals", func(t *testing.T) {
-		t.Parallel()
-
-		queries := &fakeWorkerHeartbeatQueries{}
-		enforcer := &fakeHeartbeatReservationEnforcer{}
-		require.NoError(t, handleWorkerHeartbeat(
-			context.Background(),
-			queries,
-			enforcer,
-			"worker-1",
-			"proj-1",
-			"reservation-1",
-			time.Minute,
-			nil,
-		))
-		require.Zero(t, queries.calls)
-		require.Zero(t, enforcer.renewCalls)
-	})
-
-	t.Run("renews stream lease and reservation", func(t *testing.T) {
-		t.Parallel()
-
-		queries := &fakeWorkerHeartbeatQueries{}
-		enforcer := &fakeHeartbeatReservationEnforcer{}
-		lease := 2 * time.Minute
-		before := time.Now().Add(lease)
-		require.NoError(t, handleWorkerHeartbeat(
-			context.Background(),
-			queries,
-			enforcer,
-			"worker-1",
-			"proj-1",
-			"reservation-1",
-			lease,
-			&workerv1.Heartbeat{},
-		))
-		require.Equal(t, 1, queries.calls)
-		require.Equal(t, "worker-1", queries.workerID)
-		require.Equal(t, "proj-1", queries.projectID)
-		require.False(t, queries.expiresAt.Before(before))
-		require.Equal(t, 1, enforcer.renewCalls)
-		require.Equal(t, "proj-1", enforcer.projectID)
-		require.Equal(t, "reservation-1", enforcer.reservationID)
-		require.Equal(t, lease, enforcer.lease)
-	})
-
-	t.Run("renewal errors are best effort", func(t *testing.T) {
-		t.Parallel()
-
-		queries := &fakeWorkerHeartbeatQueries{renewErr: errors.New("stream lease failed")}
-		enforcer := &fakeHeartbeatReservationEnforcer{renewErr: errors.New("reservation failed")}
-		require.NoError(t, handleWorkerHeartbeat(
-			context.Background(),
-			queries,
-			enforcer,
-			"worker-1",
-			"proj-1",
-			"reservation-1",
-			time.Minute,
-			&workerv1.Heartbeat{},
-		))
-		require.Equal(t, 1, queries.calls)
-		require.Equal(t, 1, enforcer.renewCalls)
-	})
-
-	t.Run("reservation renewal requires a reservation id and a connection limit", func(t *testing.T) {
-		t.Parallel()
-
-		queries := &fakeWorkerHeartbeatQueries{}
-		enforcer := &fakeHeartbeatReservationEnforcer{}
-		require.NoError(t, handleWorkerHeartbeat(
-			context.Background(),
-			queries,
-			enforcer,
-			"worker-1",
-			"proj-1",
-			"",
-			time.Minute,
-			&workerv1.Heartbeat{},
-		))
-		require.Equal(t, 1, queries.calls)
-		require.Zero(t, enforcer.renewCalls)
-
-		nilLimitQueries := &fakeWorkerHeartbeatQueries{}
-		require.NoError(t, handleWorkerHeartbeat(
-			context.Background(),
-			nilLimitQueries,
-			nil,
-			"worker-1",
-			"proj-1",
-			"reservation-1",
-			time.Minute,
-			&workerv1.Heartbeat{},
-		))
-		require.Equal(t, 1, nilLimitQueries.calls)
 	})
 }
 
@@ -415,12 +278,11 @@ func TestWorkerStreamGoroutineCount(t *testing.T) {
 	t.Cleanup(disconnectSub.Close)
 	t.Cleanup(revokeSub.Close)
 
-	require.Equal(t, 2, workerStreamGoroutineCount(nil, nil, false, false))
-	require.Equal(t, 3, workerStreamGoroutineCount(disconnectSub, nil, false, false))
-	require.Equal(t, 3, workerStreamGoroutineCount(nil, revokeSub, false, false))
-	require.Equal(t, 3, workerStreamGoroutineCount(nil, nil, true, false))
-	require.Equal(t, 3, workerStreamGoroutineCount(nil, nil, false, true))
-	require.Equal(t, 6, workerStreamGoroutineCount(disconnectSub, revokeSub, true, true))
+	require.Equal(t, 2, workerStreamGoroutineCount(nil, nil, false))
+	require.Equal(t, 3, workerStreamGoroutineCount(disconnectSub, nil, false))
+	require.Equal(t, 3, workerStreamGoroutineCount(nil, revokeSub, false))
+	require.Equal(t, 3, workerStreamGoroutineCount(nil, nil, true))
+	require.Equal(t, 5, workerStreamGoroutineCount(disconnectSub, revokeSub, true))
 }
 
 func TestStartWorkerSendLoop(t *testing.T) {
@@ -502,7 +364,7 @@ func TestStartWorkerRecvLoop(t *testing.T) {
 	var wg conc.WaitGroup
 
 	svc := &workerService{}
-	svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "worker-1", "proj-1", "")
+	svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "worker-1", "proj-1")
 
 	require.ErrorIs(t, requireLoopErr(t, streamErr), io.EOF)
 	wg.Wait()
@@ -669,21 +531,6 @@ func TestListenForAPIKeyExpiry(t *testing.T) {
 		require.ErrorIs(t, requireLoopErr(t, streamErr), errAPIKeyExpired)
 		wg.Wait()
 	})
-}
-
-func TestWorkerServiceWorkerConnectionRenewer(t *testing.T) {
-	t.Parallel()
-
-	limit := &fakeHeartbeatReservationEnforcer{}
-	svc := &workerService{connectionLimit: limit}
-
-	require.Nil(t, (&workerService{}).workerConnectionRenewer(registeredWorkerStream{
-		workerConnectionReservationID: "reservation-1",
-	}))
-	require.Nil(t, svc.workerConnectionRenewer(registeredWorkerStream{}))
-	require.Same(t, limit, svc.workerConnectionRenewer(registeredWorkerStream{
-		workerConnectionReservationID: "reservation-1",
-	}))
 }
 
 func TestWorkerConnectionLease(t *testing.T) {

@@ -13,12 +13,12 @@ Redis (the `workers` limit).
 
 ## What each action stands for
 
-All are `grpc.workerService.startWorkerConnectionReservationRenewal`.
+All are `grpc.workerLiveness`, which renews the reservations of every stream on a node together.
 
 | Action | Code |
 |---|---|
-| `Renew` | the ticker calling `ConnectionLimit.RenewConnection` |
-| `Lapse` | the timer set for the end of the lease: one last renewal, then `errWorkerConnectionRenewalFailed` |
+| `Renew` | `renewConnections` calling `ConnectionLimit.RenewConnections`, from a third of the lease on |
+| `Lapse` | `run` waking when a reservation that failed to renew runs out: one last renewal, then `errWorkerConnectionRenewalFailed` |
 | `Outage` | Redis, or the network to it, going away and coming back |
 
 ## Design points the broken configurations hold in place
@@ -30,9 +30,8 @@ All are `grpc.workerService.startWorkerConnectionReservationRenewal`.
 
 ## Bounds and what is left out
 
-A lease of 3 ticks, renewals every tick, 9 ticks. Left out: the renewal each heartbeat also makes
-(it only lengthens what Redis holds), and the time a renewal call takes (the gateway bounds it by
-the renewal interval).
+A lease of 3 ticks, renewals every tick, 9 ticks. Left out: the time a renewal call takes (the
+gateway bounds it by a third of the lease, at most 2 s).
 
 ## Run
 

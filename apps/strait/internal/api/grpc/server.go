@@ -51,6 +51,7 @@ type Server struct {
 	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
 	deadLetterCap   *deadletter.Cap
+	liveness        *workerLiveness
 	gs              *grpc.Server
 	version         string
 	// background replaces the database sync and sweep loops that Serve runs;
@@ -64,13 +65,15 @@ type Server struct {
 //
 // ReserveConnection returns a release function that the server calls when the
 // stream ends or its registration fails. A non-nil error refuses the stream
-// with codes.ResourceExhausted. RenewConnection extends the reservation lease;
-// the server calls it on every heartbeat and on a timer, and closes the stream
-// only once timer renewals have failed for as long as a lease lasts. Existing
-// connections are never evicted: this is a connect-time gate.
+// with codes.ResourceExhausted. RenewConnections extends the leases of many
+// reservations in one call and returns one error per reservation, in order; the
+// server calls it for reservations that have used a third of their lease, and
+// closes the stream of one only once its renewals have failed for as long as a
+// lease lasts. Existing connections are never evicted: this is a connect-time
+// gate.
 type ConnectionLimit interface {
 	ReserveConnection(ctx context.Context, projectID, reservationID string, lease time.Duration) (release func(), err error)
-	RenewConnection(ctx context.Context, projectID, reservationID string, lease time.Duration) error
+	RenewConnections(ctx context.Context, refs []domain.WorkerConnectionRef, lease time.Duration) []error
 }
 
 // ReadyRunEnqueuer is implemented by queue backends that can emit a ready
@@ -161,7 +164,10 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 		// deployment that omits it does not silently run without throttling.
 		slog.Warn("grpc server: no auth limiter configured; gRPC worker authentication is NOT rate limited")
 	}
-	gs, err := s.buildServer()
+	svc := s.newWorkerService()
+	s.liveness = newWorkerLiveness(s.registry, s.queries, s.connectionLimit, svc.workerConnectionLease(), s.dbSyncInterval())
+	svc.liveness = s.liveness
+	gs, err := s.buildServer(svc)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +197,30 @@ func (s *Server) SetRunResultFinalizer(finalizer WorkerRunResultFinalizer) {
 	}
 }
 
-func (s *Server) buildServer() (*grpc.Server, error) {
+func (s *Server) dbSyncInterval() time.Duration {
+	if s.cfg == nil {
+		return 0
+	}
+	return s.cfg.WorkerDBSyncInterval
+}
+
+func (s *Server) newWorkerService() *workerService {
+	return &workerService{
+		queries:         s.queries,
+		pub:             s.pub,
+		registry:        s.registry,
+		cfg:             s.cfg,
+		resultChannels:  s.resultChannels,
+		runFinalizer:    &s.runFinalizer,
+		authLimiter:     s.authLimiter,
+		apiKeyResolver:  s.apiKeyResolver,
+		connectionLimit: s.connectionLimit,
+		readyRunQueue:   s.readyRunQueue,
+		deadLetterCap:   s.deadLetterCap,
+	}
+}
+
+func (s *Server) buildServer(svc *workerService) (*grpc.Server, error) {
 	kpParams := keepalive.ServerParameters{
 		Time:    s.cfg.GRPCKeepaliveTime,
 		Timeout: s.cfg.GRPCKeepaliveTimeout,
@@ -237,19 +266,6 @@ func (s *Server) buildServer() (*grpc.Server, error) {
 	gs := grpc.NewServer(opts...)
 
 	// Register worker service.
-	svc := &workerService{
-		queries:         s.queries,
-		pub:             s.pub,
-		registry:        s.registry,
-		cfg:             s.cfg,
-		resultChannels:  s.resultChannels,
-		runFinalizer:    &s.runFinalizer,
-		authLimiter:     s.authLimiter,
-		apiKeyResolver:  s.apiKeyResolver,
-		connectionLimit: s.connectionLimit,
-		readyRunQueue:   s.readyRunQueue,
-		deadLetterCap:   s.deadLetterCap,
-	}
 	workerv1.RegisterWorkerServiceServer(gs, svc)
 
 	// Register standard health service.
@@ -273,7 +289,7 @@ func (s *Server) sentryMetadata() grpcSentryMetadata {
 }
 
 // Serve starts the gRPC listener and blocks until ctx is cancelled or an error occurs.
-// It also starts the DB sync and sweep background loops.
+// It also starts the liveness flush and sweep background loops.
 func (s *Server) Serve(ctx context.Context) error {
 	if !s.cfg.GRPCEnabled {
 		slog.Info("grpc server disabled via GRPC_ENABLED=false")
@@ -292,6 +308,18 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 	slog.Info("grpc server listening", "addr", addr)
 
+	// Streams stay open while the server stops gracefully, so the liveness flush
+	// runs on a context detached from ctx and stops only after everything below
+	// has ended (it is deferred first, so it runs last); their leases are
+	// renewed until then.
+	livenessCtx, stopLiveness := context.WithCancel(context.WithoutCancel(ctx))
+	var livenessWG conc.WaitGroup
+	livenessWG.Go(func() { s.liveness.run(livenessCtx) })
+	defer func() {
+		stopLiveness()
+		livenessWG.Wait()
+	}()
+
 	// Serve returns only after everything it started has ended, so the caller can
 	// close the database and Redis behind it. The context is ended on every
 	// return, which also ends the loops and the stop watcher when Serve fails on
@@ -305,9 +333,6 @@ func (s *Server) Serve(ctx context.Context) error {
 	loops := s.background
 	if loops == nil {
 		loops = []func(context.Context){
-			func(ctx context.Context) {
-				runDBSync(ctx, s.registry, s.queries, s.cfg.WorkerDBSyncInterval)
-			},
 			func(ctx context.Context) {
 				runSweep(ctx, s.registry, s.queries, s.cfg.WorkerHeartbeatTimeout, s.cfg.WorkerDisconnectSweepInterval, s.runResultFinalizer, s.readyRunQueue)
 			},

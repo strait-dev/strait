@@ -17,6 +17,7 @@ which function or statement each action stands for.
 | [lockorder](lockorder/README.md) | the row lock order of set moves, the reaper batch, the heartbeat batch and single moves |
 | [deadletter-trim](deadletter-trim/README.md) | the dead-letter cap trimmed in the transaction of the move, with concurrent movers and kills |
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
+| [workerliveness](workerliveness/README.md) | the batched write of a worker stream lease against disconnect cleanup and the lost-worker sweep |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
 | [wake](wake/README.md) | the wake a node sends after its commits: coalescing, lost notifications and the poll |
 | [job-stats](job-stats/README.md) | finished runs reaching the job health rollup exactly once through the outbox relay |

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/domain"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -49,8 +51,8 @@ func (c *cappedConnectionLimit) ReserveConnection(_ context.Context, projectID, 
 	}, nil
 }
 
-func (c *cappedConnectionLimit) RenewConnection(context.Context, string, string, time.Duration) error {
-	return nil
+func (c *cappedConnectionLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {
+	return make([]error, len(refs))
 }
 
 func (c *cappedConnectionLimit) liveCount(projectID string) int {
@@ -202,6 +204,6 @@ func (nilReleaseLimit) ReserveConnection(context.Context, string, string, time.D
 	return nil, nil
 }
 
-func (nilReleaseLimit) RenewConnection(context.Context, string, string, time.Duration) error {
-	return nil
+func (nilReleaseLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {
+	return make([]error, len(refs))
 }
