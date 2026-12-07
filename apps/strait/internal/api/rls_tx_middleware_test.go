@@ -73,6 +73,52 @@ func TestRLSTxMiddleware_TimeoutCommitFailureReturnsRetryable429(t *testing.T) {
 	require.True(t, tx.setProjectContext)
 }
 
+// A commit that fails because the request context ended never committed, or its
+// outcome is unknown. Either way the buffered success response must not be sent
+// and the work must not be treated as committed.
+func TestRLSTxMiddleware_CanceledCommitReturnsError(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name         string
+		backpressure bool
+		wantStatus   int
+	}{
+		{name: "REST-100 a canceled commit answers a retryable 429", backpressure: true, wantStatus: http.StatusTooManyRequests},
+		{name: "REST-100 a canceled commit answers 500 without backpressure", wantStatus: http.StatusInternalServerError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tx := &fakeRLSTx{commitErr: fmt.Errorf("timeout: %w", context.Canceled)}
+			srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+			srv.txPool = fakeTxBeginner{tx: tx}
+			if !tt.backpressure {
+				srv.config = &config.Config{DBBackpressureDisabled: true}
+			}
+			var committed, rolledBack atomic.Bool
+			handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				registerTxCompletionHooks(r.Context(),
+					func(context.Context) { committed.Store(true) },
+					func(context.Context) { rolledBack.Store(true) })
+				w.Header().Set("X-Test-Header", "success")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte("success body"))
+			}))
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req = req.WithContext(context.WithValue(req.Context(), ctxProjectIDKey, "proj-1"))
+
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+
+			require.Equal(t, tt.wantStatus, w.Code, w.Body.String())
+			require.Empty(t, w.Header().Get("X-Test-Header"))
+			require.NotContains(t, w.Body.String(), "success body")
+			require.False(t, committed.Load(), "commit hooks ran for a failed commit")
+			require.True(t, rolledBack.Load(), "rollback hooks did not run")
+		})
+	}
+}
+
 func TestRLSTxMiddleware_UsesAdmissionTimeoutForDatabaseBoundaries(t *testing.T) {
 	t.Parallel()
 
