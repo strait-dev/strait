@@ -437,7 +437,7 @@ func (q *Queries) ListRunsByOrg(ctx context.Context, org OrgScope, limit int, cu
 		return nil, fmt.Errorf("list runs by org: %w", err)
 	}
 
-	query := `SELECT ` + runSelectColumns() + `
+	query := `SELECT ` + runSummaryColumns() + `
 		FROM runs r
 		WHERE r.project_id = ANY($1::uuid[])
 		  AND (r.visible_until IS NULL OR r.visible_until > now())`

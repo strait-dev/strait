@@ -54,7 +54,7 @@ type ListRunsInput struct {
 
 // ListRunsOutput is the typed output for listing runs.
 type ListRunsOutput struct {
-	Body PaginatedResponse
+	Body RunListResponse
 }
 
 func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*ListRunsOutput, error) {
@@ -97,11 +97,7 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 		return nil, huma.Error500InternalServerError("failed to list runs")
 	}
 
-	return &ListRunsOutput{
-		Body: paginatedResult(runs, query.limit, func(run domain.JobRun) string {
-			return rowCursor(run.CreatedAt, run.ID)
-		}),
-	}, nil
+	return &ListRunsOutput{Body: runListPage(runs, query.limit)}, nil
 }
 
 func buildRunStatusFilter(status string, statuses []string) (map[domain.RunStateName]struct{}, *domain.RunStateName, error) {
@@ -330,7 +326,7 @@ type ListDeadLetterRunsInput struct {
 
 // ListDeadLetterRunsOutput is the typed output for listing dead letter runs.
 type ListDeadLetterRunsOutput struct {
-	Body PaginatedResponse
+	Body RunListResponse
 }
 
 func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLetterRunsInput) (*ListDeadLetterRunsOutput, error) {
@@ -354,9 +350,7 @@ func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLe
 		return nil, huma.Error500InternalServerError("failed to list dead letter runs")
 	}
 
-	return &ListDeadLetterRunsOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string {
-		return rowCursor(run.CreatedAt, run.ID)
-	})}, nil
+	return &ListDeadLetterRunsOutput{Body: runListPage(runs, limit)}, nil
 }
 
 // ReplayDeadLetterRunInput is the typed input for replaying a dead letter run.
@@ -552,7 +546,7 @@ type ListChildRunsInput struct {
 
 // ListChildRunsOutput is the typed output for listing child runs.
 type ListChildRunsOutput struct {
-	Body PaginatedResponse
+	Body RunListResponse
 }
 
 func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsInput) (*ListChildRunsOutput, error) {
@@ -570,9 +564,7 @@ func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsIn
 		return nil, huma.Error500InternalServerError("failed to list children")
 	}
 
-	return &ListChildRunsOutput{Body: paginatedResult(children, limit, func(run domain.JobRun) string {
-		return rowCursor(run.CreatedAt, run.ID)
-	})}, nil
+	return &ListChildRunsOutput{Body: runListPage(children, limit)}, nil
 }
 
 // GetDebugBundleInput is the typed input for getting a debug bundle.
@@ -650,7 +642,7 @@ type ListRunLineageInput struct {
 
 // ListRunLineageOutput is the typed output for listing run lineage.
 type ListRunLineageOutput struct {
-	Body PaginatedResponse
+	Body RunListResponse
 }
 
 func (s *Server) handleListRunLineage(ctx context.Context, input *ListRunLineageInput) (*ListRunLineageOutput, error) {
@@ -668,9 +660,7 @@ func (s *Server) handleListRunLineage(ctx context.Context, input *ListRunLineage
 		return nil, huma.Error500InternalServerError("failed to list run lineage")
 	}
 
-	return &ListRunLineageOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string {
-		return rowCursor(run.CreatedAt, run.ID)
-	})}, nil
+	return &ListRunLineageOutput{Body: runListPage(runs, limit)}, nil
 }
 
 // ResetIdempotencyKeyInput is the typed input for resetting a run's idempotency key.

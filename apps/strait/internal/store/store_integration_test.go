@@ -5906,8 +5906,11 @@ func TestListRunLineage(t *testing.T) {
 		RunStateCompleted,
 		lineage[2].Status,
 	)
-	require.True(t, jsonEqual(lineage[2].Result,
-		[]byte(`{"lineage":true}`)))
+	// REST-160: a list carries summaries; the result is on the run.
+	assert.Empty(t, lineage[2].Result)
+	last, err := q.GetRun(ctx, lineage[2].ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"lineage":true}`, string(last.Result))
 
 	// Should be ordered by lineage_depth ASC (run1 first)
 

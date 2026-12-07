@@ -242,8 +242,7 @@ func TestHandleAdminListDLQ_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
 	out, err := srv.handleAdminListDLQ(ctx, &ListAdminDLQInput{Limit: "10"})
 	require.NoError(t, err)
 
-	runs, ok := out.Body.Data.([]domain.JobRun)
-	require.True(t, ok)
+	runs := out.Body.Data
 	require.False(t, len(runs) != 1 ||
 		runs[0].ID !=
 			"run-prod",
@@ -288,8 +287,7 @@ func TestHandleAdminListDLQ_FilteredEnvironmentScopeFiltersForeignRuns(t *testin
 	out, err := srv.handleAdminListDLQ(ctx, &ListAdminDLQInput{Masked: "true", Limit: "10"})
 	require.NoError(t, err)
 
-	runs, ok := out.Body.Data.([]domain.JobRun)
-	require.True(t, ok)
+	runs := out.Body.Data
 	require.False(t, len(runs) != 1 ||
 		runs[0].ID !=
 			"run-prod",

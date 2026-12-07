@@ -61,6 +61,12 @@ export type Job = Schema["Job"];
 /** Job run. */
 export type JobRun = Schema["JobRun"];
 
+/**
+ * A run as the list endpoints return it. Payload, result and execution trace
+ * only come from GET /v1/runs/:id.
+ */
+export type RunSummary = Omit<JobRun, "payload" | "result" | "execution_trace">;
+
 /** Workflow step (node in a workflow DAG). */
 export type WorkflowStep = Schema["WorkflowStep"];
 

@@ -20,7 +20,8 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   `CountRunsSince` are the same counts for a caller that checks many items at once.
 - `Chain` starts what a finished run chains to. `Enqueue` creates the run of a chained job;
   `TriggerWorkflow` starts a chained workflow. Both start a target once per finished run.
-- `Service` adds `Get`, `List` and `Cancel`, each by `store.TenantScope`.
+- `Service` adds `Get`, `List` and `Cancel`, each by `store.TenantScope`. `List` returns summaries:
+  `Get` is what reads a run's payload, result and execution trace.
 
 Errors: `ErrInvalidTrigger` (as `*InvalidTriggerError` with `job_disabled` or `job_paused`),
 `ErrLimitReached`, `ErrDeadLetterFull`, `ErrQueuedQuota`, `ErrExecutingQuota`, `ErrJobRateLimit`,

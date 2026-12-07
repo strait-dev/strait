@@ -39,9 +39,11 @@ import type {
   JobRun,
   PaginatedResponse,
   RunEvent,
+  RunSummary,
 } from "@/hooks/api/types";
 import {
   runEventsQueryOptions,
+  runQueryOptions,
   useCancelRun,
   useRetryRun,
 } from "@/hooks/api/use-runs";
@@ -54,7 +56,7 @@ import {
 } from "@/lib/icons";
 
 type RunDetailSheetProps = {
-  run: JobRun | null;
+  run: RunSummary | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 };
@@ -75,6 +77,15 @@ function formatDuration(start: string | null, end: string | null): string {
   return `${(ms / 60_000).toFixed(1)}m`;
 }
 
+function formatPayload(detail: JobRun | undefined): string {
+  if (!detail) {
+    return "Loading payload";
+  }
+  return detail.payload
+    ? JSON.stringify(detail.payload, null, 2)
+    : "No payload";
+}
+
 const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
   const retryRun = useRetryRun();
   const cancelRun = useCancelRun();
@@ -83,6 +94,11 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
     enabled: Boolean(run?.id) && open,
   }) as { data: PaginatedResponse<RunEvent> | undefined };
   const events = eventsData?.data ?? [];
+  // The row comes from a list, which leaves these fields to the run detail.
+  const { data: detail } = useQuery({
+    ...runQueryOptions(run?.id ?? ""),
+    enabled: Boolean(run?.id) && open,
+  }) as { data: JobRun | undefined };
 
   if (!run) {
     return null;
@@ -171,7 +187,7 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
           </div>
 
           {/* Execution trace */}
-          {run.execution_trace && (
+          {detail?.execution_trace && (
             <div>
               <h4 className="mb-3 font-medium text-muted-foreground text-xs uppercase">
                 Execution trace
@@ -179,12 +195,12 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
               <DescriptionList orientation="horizontal" size="sm">
                 {(
                   [
-                    ["Queue wait", run.execution_trace.queue_wait_ms],
-                    ["Dequeue", run.execution_trace.dequeue_ms],
-                    ["Connect", run.execution_trace.connect_ms],
-                    ["TTFB", run.execution_trace.ttfb_ms],
-                    ["Transfer", run.execution_trace.transfer_ms],
-                    ["Total", run.execution_trace.total_ms],
+                    ["Queue wait", detail.execution_trace.queue_wait_ms],
+                    ["Dequeue", detail.execution_trace.dequeue_ms],
+                    ["Connect", detail.execution_trace.connect_ms],
+                    ["TTFB", detail.execution_trace.ttfb_ms],
+                    ["Transfer", detail.execution_trace.transfer_ms],
+                    ["Total", detail.execution_trace.total_ms],
                   ] as const
                 ).map(([label, ms]) => (
                   <Fragment key={label}>
@@ -233,23 +249,19 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
               <AccordionTrigger>Payload</AccordionTrigger>
               <AccordionContent>
                 <CodeBlock
-                  code={
-                    run.payload
-                      ? JSON.stringify(run.payload, null, 2)
-                      : "No payload"
-                  }
+                  code={formatPayload(detail)}
                   language="json"
                   maxHeight={200}
                   wrap
                 />
               </AccordionContent>
             </AccordionItem>
-            {run.result != null && (
+            {detail?.result != null && (
               <AccordionItem value="result">
                 <AccordionTrigger>Result</AccordionTrigger>
                 <AccordionContent>
                   <CodeBlock
-                    code={JSON.stringify(run.result, null, 2)}
+                    code={JSON.stringify(detail.result, null, 2)}
                     language="json"
                     maxHeight={200}
                     wrap

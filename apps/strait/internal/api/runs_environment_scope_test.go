@@ -161,9 +161,7 @@ func TestHandleListRuns_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
 	out, err := srv.handleListRuns(envScopedRunCtx(), &ListRunsInput{Limit: "10"})
 	require.NoError(t, err)
 
-	runs, ok := out.Body.Data.([]domain.JobRun)
-	require.True(
-		t, ok)
+	runs := out.Body.Data
 	require.False(t, len(runs) !=
 		1 || runs[0].ID !=
 		"run-prod",
@@ -234,9 +232,7 @@ func TestHandleListDeadLetterRuns_EnvironmentScopeFiltersForeignRuns(t *testing.
 	out, err := srv.handleListDeadLetterRuns(envScopedRunCtx(), &ListDeadLetterRunsInput{Limit: "10"})
 	require.NoError(t, err)
 
-	runs, ok := out.Body.Data.([]domain.JobRun)
-	require.True(
-		t, ok)
+	runs := out.Body.Data
 	require.False(t, len(runs) !=
 		1 || runs[0].ID !=
 		"run-prod",

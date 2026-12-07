@@ -202,7 +202,11 @@ func RunNeverStarted(r string) string {
 
 // RunColumns is the select list over runs alias r that dbscan.ScanRun reads. heartbeat is the
 // expression for the heartbeat column, usually RunHeartbeatColumn(r).
-func RunColumns(r, heartbeat string) string {
+func RunColumns(r, heartbeat string) string { return runColumns(r, heartbeat, false) }
+
+// runColumns is RunColumns; a summary selects NULL for the payload, result and execution
+// trace, so a list never reads them.
+func runColumns(r, heartbeat string, summary bool) string {
 	columns := []string{
 		"id", "definition_id", "project_id", "state", "attempt", "payload", "result", "metadata",
 		"error", "failure_reason", "triggered_by", "scheduled_at", "started_at", "finished_at",
@@ -213,16 +217,22 @@ func RunColumns(r, heartbeat string) string {
 		"deadline_at",
 	}
 	for i, column := range columns {
-		if column == "" {
+		switch {
+		case column == "":
 			columns[i] = heartbeat
-			continue
+		case summary && (column == "payload" || column == "result" || column == "execution_trace"):
+			columns[i] = "NULL::jsonb"
+		default:
+			columns[i] = r + "." + column
 		}
-		columns[i] = r + "." + column
 	}
 	return strings.Join(columns, ", ")
 }
 
 func runSelectColumns() string { return RunColumns("r", RunHeartbeatColumn("r")) }
+
+// runSummaryColumns is runSelectColumns for the lists the API returns.
+func runSummaryColumns() string { return runColumns("r", RunHeartbeatColumn("r"), true) }
 
 // runCacheVersionColumn orders two reads of one run for the status read model.
 const runCacheVersionColumn = "(extract(epoch FROM r.updated_at) * 1000000)::bigint"
