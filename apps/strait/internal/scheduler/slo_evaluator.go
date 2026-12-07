@@ -20,6 +20,7 @@ type SLOEvaluator struct {
 	logger         *slog.Logger
 	notifier       SLOWebhookNotifier
 	advisoryLocker AdvisoryLocker
+	wake           sloWake
 }
 
 type sloEvaluationStore interface {
@@ -57,7 +58,7 @@ func NewSLOEvaluator(store sloEvaluationStore, logger *slog.Logger, opts ...SLOE
 	if logger == nil {
 		logger = slog.Default()
 	}
-	e := &SLOEvaluator{store: store, logger: logger}
+	e := &SLOEvaluator{store: store, logger: logger, wake: newSLOWake()}
 	for _, opt := range opts {
 		opt(e)
 	}
@@ -105,7 +106,7 @@ func (e *SLOEvaluator) Evaluate(ctx context.Context) error {
 			return ctx.Err()
 		default:
 		}
-		if err := e.evaluateSLO(ctx, slo, now); err != nil {
+		if err := e.evaluateSLO(ctx, slo, now, true); err != nil {
 			e.logger.Warn("slo evaluation failed",
 				"slo_id", slo.ID,
 				"job_id", slo.JobID,
@@ -133,6 +134,9 @@ func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
+	// early fires once the wake delay has passed since the first wake, so the
+	// runs that finish meanwhile share one evaluation.
+	var early <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -143,6 +147,15 @@ func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 					e.logger.Warn("slo evaluation cycle failed", "error", err)
 				}
 			})
+		case <-e.wake.signal:
+			if early == nil {
+				early = time.After(e.wake.delay)
+			}
+		case <-early:
+			early = nil
+			if _, err := runWithOptionalAdvisoryLock(ctx, e.advisoryLocker, sloEvaluatorLockID, e.evaluateWoken); err != nil {
+				e.logger.Warn("early slo evaluation failed", "error", err)
+			}
 		}
 	}
 }
@@ -153,7 +166,8 @@ func (e *SLOEvaluator) evaluateWithOptionalLeader(ctx context.Context) (bool, er
 
 // evaluateSLO queries the hot job_runs table only. WindowHours exceeding
 // hot retention is rejected at the store write boundary (CreateJobSLO).
-func (e *SLOEvaluator) evaluateSLO(ctx context.Context, slo domain.JobSLO, now time.Time) error {
+// notify sends the budget warning webhook when the budget is below the threshold.
+func (e *SLOEvaluator) evaluateSLO(ctx context.Context, slo domain.JobSLO, now time.Time, notify bool) error {
 	since := now.Add(-time.Duration(slo.WindowHours) * time.Hour)
 
 	stats, err := e.getStatsForSLOMetric(ctx, slo.Metric, slo.JobID, since)
@@ -192,7 +206,7 @@ func (e *SLOEvaluator) evaluateSLO(ctx context.Context, slo domain.JobSLO, now t
 			"budget_remaining", budget,
 		)
 
-		if e.notifier != nil {
+		if notify && e.notifier != nil {
 			alertPayload, marshalErr := json.Marshal(map[string]any{
 				"event":            domain.WebhookEventSLOBudgetWarning,
 				"slo_id":           slo.ID,

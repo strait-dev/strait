@@ -1,0 +1,92 @@
+package scheduler
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"strait/internal/domain"
+)
+
+const (
+	// sloWakeDelay is how long wakes are gathered before the jobs they named are
+	// evaluated.
+	sloWakeDelay = 15 * time.Second
+	// sloWakeLimit bounds the jobs held between evaluations. A job past it waits
+	// for the timer.
+	sloWakeLimit = 10_000
+)
+
+// sloWake holds the jobs due an early evaluation.
+type sloWake struct {
+	mu     sync.Mutex
+	jobs   map[string]struct{}
+	signal chan struct{}
+	delay  time.Duration
+}
+
+func newSLOWake() sloWake {
+	return sloWake{signal: make(chan struct{}, 1), delay: sloWakeDelay}
+}
+
+type sloJobLister interface {
+	ListJobSLOs(ctx context.Context, jobID string) ([]domain.JobSLOStatus, error)
+}
+
+// Wake asks Run to evaluate the job's objectives before the next timer. It never
+// blocks. The timer evaluates every objective regardless, so a lost wake only
+// delays one.
+func (e *SLOEvaluator) Wake(jobID string) {
+	if jobID == "" {
+		return
+	}
+	e.wake.mu.Lock()
+	if e.wake.jobs == nil {
+		e.wake.jobs = make(map[string]struct{})
+	}
+	if len(e.wake.jobs) < sloWakeLimit {
+		e.wake.jobs[jobID] = struct{}{}
+	}
+	e.wake.mu.Unlock()
+
+	select {
+	case e.wake.signal <- struct{}{}:
+	default:
+	}
+}
+
+// evaluateWoken evaluates the objectives of the jobs woken since the last call.
+// It warns only for an objective whose last evaluation was not already below the
+// threshold: a busy job is woken every few seconds, and the repeated warning
+// stays on the timer.
+func (e *SLOEvaluator) evaluateWoken(ctx context.Context) error {
+	e.wake.mu.Lock()
+	jobs := slices.Sorted(maps.Keys(e.wake.jobs))
+	e.wake.jobs = nil
+	e.wake.mu.Unlock()
+
+	lister, ok := e.store.(sloJobLister)
+	if !ok {
+		return nil
+	}
+	now := time.Now()
+	for _, jobID := range jobs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		objectives, err := lister.ListJobSLOs(ctx, jobID)
+		if err != nil {
+			e.logger.Warn("list slos for early evaluation", "job_id", jobID, "error", err)
+			continue
+		}
+		for _, objective := range objectives {
+			warned := objective.BudgetRemaining != nil && budgetBelowWarning(*objective.BudgetRemaining)
+			if err := e.evaluateSLO(ctx, objective.JobSLO, now, !warned); err != nil {
+				e.logger.Warn("slo evaluation failed", "slo_id", objective.ID, "job_id", jobID, "error", err)
+			}
+		}
+	}
+	return nil
+}
