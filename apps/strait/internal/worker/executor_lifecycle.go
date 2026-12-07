@@ -99,6 +99,10 @@ func (e *Executor) Run(ctx context.Context) {
 // ended, which lease recovery picks up.
 func (e *Executor) Drain(ctx context.Context) (poolErr, err error) {
 	e.stopClaiming(ctx)
+	// The pool's tasks wait on their completions, so none is held for a window from here on.
+	if e.completions != nil {
+		e.completions.hurry()
+	}
 	poolErr = e.pool.Shutdown(ctx)
 	return poolErr, e.Shutdown(ctx)
 }
@@ -122,8 +126,8 @@ func (e *Executor) Shutdown(ctx context.Context) error {
 		close(e.stop)
 	})
 
-	// Completions held for their window are written now, while the database pool is open and
-	// before this waits for the work that submits them.
+	// Completions can also come from outside the pool (a worker's result); every one held is
+	// written before this returns, while the database pool is open.
 	if e.completions != nil {
 		if err := e.completions.drain(ctx); err != nil {
 			return fmt.Errorf("drain run completions: %w", err)
