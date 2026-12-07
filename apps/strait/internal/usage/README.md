@@ -18,7 +18,8 @@ outside Strait, which only exposes the meters and the costs.
   run kind counts once (job, pipeline, workflow, child, replay, agent, external). `Attempt > 1`
   and `Repeat` (an idempotency key matched an existing run) count nothing and are never refused.
 - `AdmitResource(ctx, tx, project, key, count) error`: before inserting a counted resource
-  (jobs, environments, members, log drains, channels, cron schedules, workers, projects).
+  (jobs, environments, members, log drains, channels, cron schedules, workers, projects, event
+  triggers).
   `count` must count rows with the same transaction. `Admit` and `AdmitResource` publish
   `usage.limit_reached` from the call that uses up a limit; `AdmitResource` only when the caller
   passes a transaction.
@@ -99,7 +100,7 @@ Existing connections are never evicted.
 
 **Limits config** (`limits.go`, with the types in `domain/usage_limits.go`): `ParseLimits(json)`. Keys: `<meter>_per_day` and
 `<meter>_per_month` for each meter, the counted resources (`jobs`, `environments`, `members`,
-`log_drains`, `channels`, `cron_schedules`, `workers`), `concurrency`, `run_retention_days`,
+`log_drains`, `channels`, `cron_schedules`, `workers`, `event_triggers`), `concurrency`, `run_retention_days`,
 `record_retention_days`, `rest_requests_per_minute`, `projects` (live projects per organization),
 `max_dispatch_priority` (the highest priority a project may dispatch), and `pipeline_steps` (the
 most steps one pipeline may have). A value is a positive integer or
@@ -170,8 +171,9 @@ budget uses the project's `timezone` setting.
 - **API seams** (`cmd/strait/usage.go`): project create, member assign, and dispatch priority
   through `APILimits`; counted-resource creates (environments, log drains, channels, jobs,
   cron schedules) through `Server.admitCreate`, which uses the per-request transaction so the
-  count and the insert are serialized per project; the pipeline step limit through
-  `PipelineStepLimit`.
+  count and the insert are serialized per project; the SDK calls that open an event wait
+  through `Server.admitEventTrigger`, in the transaction that writes the wait; the pipeline step
+  limit through `PipelineStepLimit`.
 - **Errors**: `*OverLimitError` is 429 `limit_exceeded` with `kind`, `limit`, `current`,
   `reset_at`, and `Retry-After`; `*DegradedError` is 503 `service_degraded`. Cron skips a fire
   that a limit refuses; the debounce poller drops it (and reschedules on an outage); the outbox

@@ -10,7 +10,7 @@ project never has more open event waits from SDK calls than its `event_triggers`
 | Action | Code |
 |---|---|
 | `Lock`, `Count` | `usage.Service.AdmitResource`, called through `Server.admitEventTrigger` |
-| `Commit` | the commit of `Server.enqueueAwaitedForSDKRun`; `wait-for-event` has the same shape |
+| `Commit` | the commit of an awaited spawn in `Server.createChildRun`; `Server.openSDKWait` (wait-for-event) has the same shape |
 | `Resume` | any move from `waiting` to `queued`; the close is the `run_wait_close` effect in `store.RunMoveEffects` |
 | `Claim` | a worker claims the resumed run |
 | `List` | `store.ListExpiredEventTriggers` |

@@ -322,7 +322,7 @@ func (s *Service) AdmitRun(ctx context.Context, tx DBTX, run RunMeta) (Receipt, 
 }
 
 // AdmitResource checks a counted-resource limit (jobs, environments, members, log drains,
-// channels, cron schedules, workers) before the caller inserts one more row, in the
+// channels, cron schedules, workers, event triggers) before the caller inserts one more row, in the
 // caller's transaction. count must count the project's current rows with the same
 // transaction. A lock serializes the count and the insert for the project and resource,
 // so two creates at limit minus one see exactly one succeed (USE-043).

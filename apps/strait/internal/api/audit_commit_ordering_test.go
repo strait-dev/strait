@@ -17,11 +17,10 @@ import (
 // a runInTx closure. The audit emit must appear AFTER the closure returns,
 // otherwise a rollback would leave a phantom event in the log.
 var runInTxHandlers = map[string]struct{}{
-	"handleCreateWorkflow":  {},
-	"handleUpdateWorkflow":  {},
-	"handleCloneWorkflow":   {},
-	"handleSendEvent":       {},
-	"handleSDKWaitForEvent": {},
+	"handleCreateWorkflow": {},
+	"handleUpdateWorkflow": {},
+	"handleCloneWorkflow":  {},
+	"handleSendEvent":      {},
 }
 
 // TestAuditEmitOrdering_OutsideRunInTx verifies that for every handler

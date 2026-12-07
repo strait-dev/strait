@@ -178,14 +178,13 @@ type ProjectQuota struct {
 	MaxJobs          int
 	Timezone         string
 	// MaxDailyCostMicrousd is the limit of the project's blocking daily cost budget, or 0.
-	MaxDailyCostMicrousd   int64
-	MaxActiveEventTriggers int // 0 = unlimited
-	RateLimitRequests      int
-	RateLimitWindowSecs    int
-	DefaultRegion          string
-	MaxMemoryPerKeyBytes   int
-	MaxMemoryPerJobBytes   int
-	MaxKeyLifetimeDays     int
+	MaxDailyCostMicrousd int64
+	RateLimitRequests    int
+	RateLimitWindowSecs  int
+	DefaultRegion        string
+	MaxMemoryPerKeyBytes int
+	MaxMemoryPerJobBytes int
+	MaxKeyLifetimeDays   int
 	// MinScheduleIntervalSecs is the shortest interval a schedule may have.
 	MinScheduleIntervalSecs int
 	// MaxChildRuns and MaxLineageDepth are read through RunLineageLimits.

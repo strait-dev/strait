@@ -18,7 +18,8 @@ var resourceCountSQL = map[LimitKey]string{
 	LimitCronSchedules: `SELECT
 		(SELECT COUNT(*) FROM jobs WHERE project_id = $1 AND cron IS NOT NULL AND cron != '') +
 		(SELECT COUNT(*) FROM workflows WHERE project_id = $1 AND cron IS NOT NULL AND cron != '')`,
-	LimitProjects: `SELECT COUNT(*) FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL`,
+	LimitProjects:      `SELECT COUNT(*) FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL`,
+	LimitEventTriggers: `SELECT COUNT(*) FROM event_triggers WHERE project_id = $1 AND status = 'waiting'`,
 }
 
 // CountResource counts how many rows of a counted resource scopeID holds, with db. scopeID

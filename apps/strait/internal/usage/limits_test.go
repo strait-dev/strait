@@ -101,7 +101,7 @@ func TestParseLimits(t *testing.T) {
 		t.Parallel()
 		raw := `{"default":{"concurrency":10,"run_retention_days":30,"record_retention_days":90,` +
 			`"rest_requests_per_minute":600,"jobs":1,"environments":1,"members":1,"log_drains":1,` +
-			`"channels":1,"cron_schedules":1,"workers":1,"projects":1,` +
+			`"channels":1,"cron_schedules":1,"workers":1,"projects":1,"event_triggers":1,` +
 			`"max_dispatch_priority":5,"pipeline_steps":20}}`
 		limits, err := ParseLimits(raw)
 		require.NoError(t, err)

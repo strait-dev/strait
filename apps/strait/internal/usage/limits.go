@@ -29,6 +29,7 @@ const (
 	LimitCronSchedules         = domain.UsageLimitCronSchedules
 	LimitWorkers               = domain.UsageLimitWorkers
 	LimitProjects              = domain.UsageLimitProjects
+	LimitEventTriggers         = domain.UsageLimitEventTriggers
 	LimitConcurrency           = domain.UsageLimitConcurrency
 	LimitRunRetentionDays      = domain.UsageLimitRunRetentionDays
 	LimitRecordRetentionDays   = domain.UsageLimitRecordRetentionDays
