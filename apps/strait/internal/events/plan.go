@@ -24,6 +24,8 @@ type batchEvent struct {
 	// run is nil for an event that is not about a run. Its project is the
 	// event's, never one read from the payload.
 	run *runPayload
+	// workflow is set for a workflow run entering a state.
+	workflow *workflowRunPayload
 
 	// hooks and channels are the targets the event is to be delivered to.
 	hooks    []hookMatch
@@ -48,6 +50,9 @@ func decodeEvent(event store.OutboxEvent) *batchEvent {
 		run.ProjectID = event.ProjectID
 		e.run = &run
 	}
+	if run, ok := decodeWorkflowRun(event); ok {
+		e.workflow = &run
+	}
 	return e
 }
 
@@ -68,6 +73,10 @@ func (e *batchEvent) finished() bool {
 
 // mayDeliver reports whether a subscription or a channel could ask for the event.
 func (e *batchEvent) mayDeliver() bool {
+	if e.workflow != nil {
+		_, announced := workflowWebhookType(e.workflow.State)
+		return announced
+	}
 	if !e.fansOut() || e.event.Topic == topicRunDeleted {
 		return false
 	}
@@ -123,10 +132,14 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 		if held[e.aggregate()] {
 			return true
 		}
-		if e.fansOut() {
-			if e.err = r.build(e, runDetail(details, e.event.ProjectID, e.run.RunID), due); e.err != nil {
-				held[e.aggregate()] = true
-			}
+		switch {
+		case e.fansOut():
+			e.err = r.build(e, runDetail(details, e.event.ProjectID, e.run.RunID), due)
+		case e.workflow != nil:
+			e.err = r.buildWorkflow(e, due)
+		}
+		if e.err != nil {
+			held[e.aggregate()] = true
 		}
 		return false
 	}), nil
@@ -155,6 +168,10 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 		if !e.mayDeliver() {
 			continue
 		}
+		if e.workflow != nil {
+			e.hooks = workflowHooks(hooks[e.event.ProjectID], e.workflow.State)
+			continue
+		}
 		state, _ := runState(e.run.State)
 		for _, hook := range hooks[e.event.ProjectID] {
 			if eventType := subscribedType(hook.EventTypes, state); eventType != "" {
@@ -173,6 +190,9 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[string]store.OutboxRunDetail, error) {
 	var runIDs, withResult []string
 	for _, e := range events {
+		if e.run == nil {
+			continue
+		}
 		if len(e.hooks) > 0 {
 			withResult = append(withResult, e.run.RunID)
 		}
@@ -208,5 +228,14 @@ func (r *Relay) build(e *batchEvent, detail store.OutboxRunDetail, due time.Time
 		return &sinkError{sink: sinkNotification, err: err}
 	}
 	e.entry, e.webhooks, e.notifications = entry, webhooks, notifications
+	return nil
+}
+
+func (r *Relay) buildWorkflow(e *batchEvent, due time.Time) error {
+	webhooks, err := r.workflowWebhookRows(e, due)
+	if err != nil {
+		return &sinkError{sink: sinkWebhook, err: err}
+	}
+	e.webhooks = webhooks
 	return nil
 }

@@ -185,8 +185,6 @@ func (s *Server) handleCancelWorkflowRun(ctx context.Context, input *CancelWorkf
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated workflow run")
 	}
-	s.publishWorkflowRunHook(ctx, updatedRun, run.Status, domain.WfStatusCanceled, "cancel")
-
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunCancelled, "workflow_run", run.ID, map[string]any{
 		"workflow_id":     run.WorkflowID,
 		"previous_status": string(run.Status),
@@ -237,8 +235,6 @@ func (s *Server) handlePauseWorkflowRun(ctx context.Context, input *PauseWorkflo
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated workflow run")
 	}
-	s.publishWorkflowRunHook(ctx, updatedRun, run.Status, domain.WfStatusPaused, "pause")
-
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunPaused, "workflow_run", run.ID, map[string]any{
 		"workflow_id": run.WorkflowID,
 	})
@@ -281,8 +277,6 @@ func (s *Server) handleResumeWorkflowRun(ctx context.Context, input *ResumeWorkf
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated workflow run")
 	}
-	s.publishWorkflowRunHook(ctx, updatedRun, run.Status, domain.WfStatusRunning, "resume")
-
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunResumed, "workflow_run", run.ID, map[string]any{
 		"workflow_id": run.WorkflowID,
 	})
@@ -380,8 +374,7 @@ func (s *Server) handleApproveWorkflowStep(ctx context.Context, input *ApproveWo
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	beforeRun, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID)
-	if err != nil {
+	if _, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID); err != nil {
 		return nil, err
 	}
 
@@ -401,14 +394,6 @@ func (s *Server) handleApproveWorkflowStep(ctx context.Context, input *ApproveWo
 	approval, err := s.store.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to fetch workflow step approval")
-	}
-
-	afterRun, afterErr := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
-	if afterErr != nil {
-		slog.Warn("failed to get workflow run after approve step", "workflow_run_id", input.WorkflowRunID, "error", afterErr)
-	}
-	if afterErr == nil && afterRun != nil && beforeRun.Status != afterRun.Status {
-		s.publishWorkflowRunHook(ctx, afterRun, beforeRun.Status, afterRun.Status, "approve_step")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepApproved, "workflow_step", stepRun.ID, map[string]any{
@@ -435,8 +420,7 @@ func (s *Server) handleSkipWorkflowStep(ctx context.Context, input *SkipWorkflow
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	beforeRun, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID)
-	if err != nil {
+	if _, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID); err != nil {
 		return nil, err
 	}
 
@@ -447,14 +431,6 @@ func (s *Server) handleSkipWorkflowStep(ctx context.Context, input *SkipWorkflow
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to fetch workflow step run")
-	}
-
-	afterRun, afterErr := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
-	if afterErr != nil {
-		slog.Warn("failed to get workflow run after skip step", "workflow_run_id", input.WorkflowRunID, "error", afterErr)
-	}
-	if afterErr == nil && afterRun != nil && beforeRun.Status != afterRun.Status {
-		s.publishWorkflowRunHook(ctx, afterRun, beforeRun.Status, afterRun.Status, "skip_step")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepSkipped, "workflow_step", stepRun.ID, map[string]any{
@@ -478,8 +454,7 @@ func (s *Server) handleForceCompleteWorkflowStep(ctx context.Context, input *For
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	beforeRun, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID)
-	if err != nil {
+	if _, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID); err != nil {
 		return nil, err
 	}
 
@@ -490,14 +465,6 @@ func (s *Server) handleForceCompleteWorkflowStep(ctx context.Context, input *For
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to fetch workflow step run")
-	}
-
-	afterRun, afterErr := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
-	if afterErr != nil {
-		slog.Warn("failed to get workflow run after force-complete step", "workflow_run_id", input.WorkflowRunID, "error", afterErr)
-	}
-	if afterErr == nil && afterRun != nil && beforeRun.Status != afterRun.Status {
-		s.publishWorkflowRunHook(ctx, afterRun, beforeRun.Status, afterRun.Status, "force_complete_step")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepForceCompleted, "workflow_step", stepRun.ID, map[string]any{
@@ -543,8 +510,6 @@ func (s *Server) handleRetryWorkflowRun(ctx context.Context, input *RetryWorkflo
 		}
 		return nil, huma.Error500InternalServerError(fmt.Sprintf("failed to retry workflow run: %v", err))
 	}
-
-	s.publishWorkflowRunHook(ctx, newRun, domain.WfStatusPending, newRun.Status, "retry")
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunRetried, "workflow_run", newRun.ID, map[string]any{
 		"original_run_id": input.WorkflowRunID,

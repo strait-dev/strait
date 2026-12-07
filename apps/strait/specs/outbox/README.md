@@ -41,6 +41,11 @@ lock when the event takes its `seq`, and keeps it to commit:
   `internal/store` and by the claim in `internal/queue/pgque_claim.go`;
 - deletion (`run.deleted`): the `DELETE` in `runDeleteSQL`, `internal/store/run_sql.go`.
 
+A workflow run is serialized the same way: its events come from a statement trigger on
+`workflow_runs`, so the statement that changes the row holds its lock when the event takes its
+`seq`. The webhook deliveries and analytics rows of a workflow run are sinks of those events, which
+the model covers as any delivery row and export; no action or promise changes for them.
+
 `OutboxFindingUnserializedProducers.cfg` shows what happens without it: the later `seq` commits and
 is published, then the earlier one. This is by design, not a defect to fix in the relay: the doc
 comment of `events.Publish` states the requirement. Only the crash test harness calls it today.

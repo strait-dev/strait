@@ -1351,7 +1351,6 @@ linters:
           allow:
             - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/cache$"
-            - "strait/internal/clickhouse$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"

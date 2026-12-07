@@ -204,25 +204,32 @@ func (r *Relay) webhookRows(e *batchEvent, detail store.OutboxRunDetail, due tim
 				return nil, fmt.Errorf("marshal webhook payload: %w", err)
 			}
 		}
+		delivery := r.webhookDelivery(e.event, hook.target, payload, due)
+		delivery.RunID, delivery.JobID = e.run.RunID, e.run.JobID
 		rows = append(rows, store.OutboxWebhookDelivery{
-			Delivery: domain.WebhookDelivery{
-				SubscriptionID: hook.target.ID,
-				RunID:          e.run.RunID,
-				JobID:          e.run.JobID,
-				ProjectID:      e.run.ProjectID,
-				WebhookURL:     hook.target.URL,
-				RetryPolicy:    domain.WebhookRetryPolicyExponential,
-				Status:         domain.WebhookStatusPending,
-				MaxAttempts:    r.cfg.WebhookMaxAttempts,
-				NextRetryAt:    &due,
-				Payload:        payload,
-				DedupeKey:      deliveryKey(e.event.ID, hook.target.ID),
-			},
+			Delivery:  delivery,
 			EventType: eventType,
 			ChangedAt: e.event.CreatedAt,
 		})
 	}
 	return rows, nil
+}
+
+// webhookDelivery is the pending delivery of an event to a subscription. Its key
+// is the event's and the subscription's, so a relay that handles the event again
+// writes nothing.
+func (r *Relay) webhookDelivery(event store.OutboxEvent, target store.OutboxWebhookTarget, payload []byte, due time.Time) domain.WebhookDelivery {
+	return domain.WebhookDelivery{
+		SubscriptionID: target.ID,
+		ProjectID:      event.ProjectID,
+		WebhookURL:     target.URL,
+		RetryPolicy:    domain.WebhookRetryPolicyExponential,
+		Status:         domain.WebhookStatusPending,
+		MaxAttempts:    r.cfg.WebhookMaxAttempts,
+		NextRetryAt:    &due,
+		Payload:        payload,
+		DedupeKey:      deliveryKey(event.ID, target.ID),
+	}
 }
 
 // subscribedType returns the event type a subscription gets a run's new state as,

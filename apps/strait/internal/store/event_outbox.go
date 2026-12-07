@@ -403,6 +403,54 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 	return details, nil
 }
 
+// OutboxStepError is what a workflow step run failed with, and the project of
+// its workflow run.
+type OutboxStepError struct {
+	ProjectID string
+	Error     string
+}
+
+// ListOutboxStepErrors returns the error of each workflow step run that has one.
+// A step run that is gone, or an id that is not a uuid, has no entry.
+func (q *Queries) ListOutboxStepErrors(ctx context.Context, system SystemScope, stepRunIDs []string) (map[string]OutboxStepError, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxStepErrors")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list outbox step errors: %w", err)
+	}
+	stepRunIDs = outboxRunIDs(stepRunIDs)
+	stepErrors := make(map[string]OutboxStepError, len(stepRunIDs))
+	if len(stepRunIDs) == 0 {
+		return stepErrors, nil
+	}
+	const query = `
+		SELECT s.id::text, w.project_id::text, s.error
+		FROM workflow_step_runs s
+		JOIN workflow_runs w ON w.id = s.workflow_run_id
+		WHERE s.id = ANY($1::uuid[]) AND s.error <> ''`
+	rows, err := q.db.Query(ctx, query, stepRunIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list outbox step errors: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id string
+			e  OutboxStepError
+		)
+		if err := rows.Scan(&id, &e.ProjectID, &e.Error); err != nil {
+			return nil, fmt.Errorf("scan outbox step error: %w", err)
+		}
+		stepErrors[id] = e
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list outbox step errors: %w", err)
+	}
+	return stepErrors, nil
+}
+
 const outboxPartitionPrefix = "event_outbox_p"
 
 // outboxDay returns the start of the UTC day that t is in.

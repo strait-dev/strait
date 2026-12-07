@@ -76,6 +76,10 @@ type relayMemory struct {
 	webhookInserts, notificationInserts []int
 	// poisoned is a run whose webhook deliveries cannot be inserted.
 	poisoned string
+
+	stepErrors map[string]store.OutboxStepError
+	// stepErrorReads are the step runs each read of step errors asked for.
+	stepErrorReads [][]string
 }
 
 var _ Store = (*relayMemory)(nil)
@@ -206,6 +210,11 @@ func (m *relayMemory) ListOutboxRunDetails(_ context.Context, _ store.SystemScop
 		}
 	}
 	return details, nil
+}
+
+func (m *relayMemory) ListOutboxStepErrors(_ context.Context, _ store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepError, error) {
+	m.stepErrorReads = append(m.stepErrorReads, slices.Clone(stepRunIDs))
+	return maps.Clone(m.stepErrors), nil
 }
 
 func (m *relayMemory) ListOutboxSinkTargets(_ context.Context, _ store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error) {

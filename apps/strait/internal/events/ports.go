@@ -30,6 +30,7 @@ type Store interface {
 
 	ListOutboxSinkTargets(ctx context.Context, system store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error)
 	ListOutboxRunDetails(ctx context.Context, system store.SystemScope, runIDs, withResult []string) (map[string]store.OutboxRunDetail, error)
+	ListOutboxStepErrors(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepError, error)
 	CreateOutboxWebhookDeliveries(ctx context.Context, system store.SystemScope, deliveries []store.OutboxWebhookDelivery) error
 	CreateOutboxNotificationDeliveries(ctx context.Context, system store.SystemScope, deliveries []domain.NotificationDelivery) error
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
@@ -87,7 +88,7 @@ type SLOWaker interface {
 	Wake(jobID string)
 }
 
-// Analytics stores run analytics rows.
+// Analytics stores the analytics rows of finished runs, workflow runs and steps.
 type Analytics interface {
 	// Insert writes the records now and reports whether they were accepted.
 	Insert(ctx context.Context, records []any) error
