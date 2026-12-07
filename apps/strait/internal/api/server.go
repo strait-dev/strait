@@ -188,6 +188,7 @@ type RunLifecycleStore interface {
 	ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	CountChildRunsForUpdate(ctx context.Context, scope store.ProjectScope, parentRunID string, atMost int) (int, error)
+	GetRunEnvironmentID(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
 	ListRunLineage(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	ListDeadLetterRunIDs(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error)
 	ReplayDeadLetter(ctx context.Context, scope store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error

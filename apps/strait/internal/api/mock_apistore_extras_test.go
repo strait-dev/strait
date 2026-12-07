@@ -259,3 +259,9 @@ func (mock *APIStoreMock) ReceiveSpawnWait(_ context.Context, parentRunID, child
 
 // spawnWaitReceivers holds the function a test gives a mock store.
 var spawnWaitReceivers sync.Map
+
+// GetRunEnvironmentID reports a run in no environment: the environment rule for
+// child runs is proven against Postgres.
+func (mock *APIStoreMock) GetRunEnvironmentID(context.Context, store.ProjectScope, string) (string, error) {
+	return "", nil
+}

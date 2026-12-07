@@ -28,11 +28,22 @@ type childRun struct {
 	failure string
 }
 
-// createChildRun creates a run on behalf of its parent. The child passes the
-// same job check and admission as a trigger. The settings of the parent's project
+// createChildRun creates a run on behalf of its parent. The child stays in the
+// parent's environment, passes the same job check and admission as a trigger. The settings of the parent's project
 // bound how many runs one run starts and how deep a chain goes, so that runs
 // cannot start runs without end.
 func (s *Server) createChildRun(ctx context.Context, child childRun) error {
+	parentScope, err := store.NewProjectScope(child.parent.ProjectID)
+	if err != nil {
+		return huma.Error404NotFound("run not found")
+	}
+	// First, so that nothing about a job in another environment is answered.
+	if err := s.requireChildEnvironment(ctx, parentScope, child); err != nil {
+		return err
+	}
+	if err := s.requireNewRunAllowed(ctx, child.job.ProjectID, child.job); err != nil {
+		return err
+	}
 	if err := runs.CheckJob(child.job); err != nil {
 		return s.childRunAPIError(ctx, err, child.failure)
 	}
@@ -55,10 +66,6 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 	}
 	if err := s.checkTriggerDailyCostBudget(ctx, child.job.ProjectID, quota); err != nil {
 		return err
-	}
-	parentScope, err := store.NewProjectScope(child.parent.ProjectID)
-	if err != nil {
-		return huma.Error404NotFound("run not found")
 	}
 
 	err = s.withTriggerLimitGuard(ctx, child.job, quota, func(guardCtx context.Context, guardTx store.DBTX) error {
@@ -97,6 +104,26 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 		})
 	})
 	return s.childRunAPIError(ctx, err, child.failure)
+}
+
+// requireChildEnvironment keeps the run token of a run that belongs to an
+// environment from starting a job outside it. A run in no environment is bound
+// to none, like a project-wide key. A child in another project is allowed by
+// the key the spawn named for that project, which carries its own environment.
+func (s *Server) requireChildEnvironment(ctx context.Context, parentScope store.ProjectScope, child childRun) error {
+	if child.job.ProjectID != child.parent.ProjectID {
+		return nil
+	}
+	environmentID, err := s.store.GetRunEnvironmentID(ctx, parentScope, child.parent.ID)
+	switch {
+	case errors.Is(err, store.ErrRunNotFound):
+		return huma.Error404NotFound("run not found")
+	case err != nil:
+		return huma.Error500InternalServerError(child.failure)
+	case environmentID != "" && environmentID != child.job.EnvironmentID:
+		return huma.Error404NotFound("job not found")
+	}
+	return nil
 }
 
 // holdParentClaim keeps the parent claimed by the token's attempt until tx

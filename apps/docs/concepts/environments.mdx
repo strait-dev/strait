@@ -118,7 +118,7 @@ An API key scoped to one environment is held to that environment when it starts,
 | Create, edit, delete, or clone a workflow, or create, change, or roll back its canary | The workflow before the change and after it |
 | Create, edit, or clone a job that [chains](/concepts/job-chaining) to another job or workflow | Every chain target of the saved job |
 
-A workflow has no environment of its own, so Strait derives one from the jobs it can run. It is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, compensation jobs, sub-workflows, and both versions of an active canary. An action on a run is judged by the version the run started with.
+A workflow has no environment of its own, so Strait derives one from the jobs it can run. It is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, compensation jobs, sub-workflows, both versions of an active canary, and the source version a rolled back canary still sends runs to. An action on a run is judged by the version the run started with.
 
 A workflow that runs no job, such as one made only of approvals, waits, or sleeps, needs a project-wide key.
 
@@ -135,6 +135,10 @@ The limit applies to what the key asks for, not to what saved work does later.
 | A [chain](/concepts/job-chaining) saved by a project-wide key | It runs when an environment-scoped key triggers its source job, and its target may be in another environment. |
 | [Usage meters](/api-reference/usage) | A key with `projects:read` reads the meters of its whole project, not only of its environment. |
 | An `event_emit_key` step | It wakes a matching wait anywhere in the project. |
+
+## Runs and their run tokens
+
+A run belongs to the environment its job was in when the run was created. Through the SDK it can [spawn or continue into](/concepts/runs#child-runs) jobs of that environment only: any other job in the project, including one in no environment, answers `404`. So a staging run cannot start a production job. A run in no environment is not limited, and a spawn into another project is limited by the environment of the `target_api_key` it names.
 
 ## Related
 

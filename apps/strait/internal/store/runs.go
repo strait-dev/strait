@@ -98,6 +98,28 @@ func (q *Queries) GetRunTokenState(ctx context.Context, id string) (RunTokenStat
 	return run, nil
 }
 
+// GetRunEnvironmentID returns the environment a run of the scope's project was
+// created in, "" for one in no environment.
+func (q *Queries) GetRunEnvironmentID(ctx context.Context, scope ProjectScope, runID string) (string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunEnvironmentID")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return "", fmt.Errorf("get run environment: %w", err)
+	}
+	var environmentID string
+	err = q.db.QueryRow(ctx, `SELECT COALESCE(environment_id::text, '') FROM runs
+		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"), runID, projectID).Scan(&environmentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrRunNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("get run environment: %w", err)
+	}
+	return environmentID, nil
+}
+
 // EnsureRunActiveForAttempt returns ErrRunConflict unless the run is running or waiting on the
 // given attempt.
 func (q *Queries) EnsureRunActiveForAttempt(ctx context.Context, id string, attempt int) error {

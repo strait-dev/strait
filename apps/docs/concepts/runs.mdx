@@ -55,6 +55,8 @@ Canceling a run takes effect at once. A run canceled after it was claimed but be
 A running run starts further runs through the SDK: `spawn` creates a child run, and `continue`
 creates the next run of a chain.
 
+- A run that belongs to an [environment](/concepts/environments#runs-and-their-run-tokens) starts runs
+  only of jobs in that environment. Any other job in the project answers `404`.
 - A run starts at most `max_child_runs` runs (default 1000), spawned and continued together. The
   next call answers `409` with the reason `child_limit`.
 - A chain goes at most `max_lineage_depth` runs (default 10) below its first run. A run at that depth
