@@ -30,6 +30,11 @@ const (
 	spikeWarning  = 3.0
 	spikeHigh     = 5.0
 	spikeCritical = 10.0
+
+	// DefaultAnomalyMinAmountMicroUSD is the default floor of an alert: $1 in a day.
+	DefaultAnomalyMinAmountMicroUSD int64 = 1_000_000
+	// MaxAnomalyMinAmountMicroUSD bounds the floor: $1,000,000 in a day.
+	MaxAnomalyMinAmountMicroUSD int64 = 1_000_000_000_000
 )
 
 // AnomalyKind names the daily amount an alert is about. The amounts are judged separately
@@ -46,31 +51,40 @@ const (
 // AnomalyKinds lists every kind of alert.
 func AnomalyKinds() []AnomalyKind { return []AnomalyKind{AnomalyKindSpend, AnomalyKindReportedCost} }
 
-// AnomalyConfig holds configurable thresholds for anomaly detection.
-// When HighThreshold is zero, it is auto-computed as the midpoint of
-// WarningThreshold and CriticalThreshold.
+// AnomalyConfig is when a daily amount counts as a spike. The API and the anomaly monitor
+// both get it from Service.ConfigFor, so they raise the same alerts.
 type AnomalyConfig struct {
 	WarningThreshold  float64
-	HighThreshold     float64
 	CriticalThreshold float64
+	// MinAmountMicroUSD is what today's amount must reach to raise an alert. Zero is no floor.
+	MinAmountMicroUSD int64
 }
 
-// DefaultAnomalyConfig returns the default anomaly detection thresholds.
+// DefaultAnomalyConfig returns the config of an organization that set nothing.
 func DefaultAnomalyConfig() AnomalyConfig {
 	return AnomalyConfig{
 		WarningThreshold:  spikeWarning,
-		HighThreshold:     spikeHigh,
 		CriticalThreshold: spikeCritical,
+		MinAmountMicroUSD: DefaultAnomalyMinAmountMicroUSD,
 	}
 }
 
-// highThreshold returns the effective high threshold. If HighThreshold is set,
-// it is used directly; otherwise it is auto-computed as the midpoint.
-func (c AnomalyConfig) highThreshold() float64 {
-	if c.HighThreshold > 0 {
-		return c.HighThreshold
+// Severity grades a spike ratio that reached the warning threshold. It is the only severity
+// rule. High starts at 5x with the default thresholds, and at the midpoint of the two
+// thresholds otherwise.
+func (c AnomalyConfig) Severity(ratio float64) AnomalySeverity {
+	high := (c.WarningThreshold + c.CriticalThreshold) / 2
+	if c.WarningThreshold == spikeWarning && c.CriticalThreshold == spikeCritical {
+		high = spikeHigh
 	}
-	return (c.WarningThreshold + c.CriticalThreshold) / 2
+	switch {
+	case ratio >= c.CriticalThreshold:
+		return AnomalySeverityCritical
+	case ratio >= high:
+		return AnomalySeverityHigh
+	default:
+		return AnomalySeverityWarning
+	}
 }
 
 // AnomalyAlert describes a detected spending anomaly for an organization. SpikeRatio,
@@ -112,7 +126,7 @@ func NewAnomalyDetectorWithConfig(store CostReader, cfg AnomalyConfig) *AnomalyD
 
 // DetectAnomalies checks all provided org IDs for spikes. It compares today's spend,
 // and separately today's reported cost, against the rolling 7-day average and returns
-// one alert for each that is at or above the warning threshold.
+// one alert for each that is at or above both the warning threshold and the floor.
 func (d *AnomalyDetector) DetectAnomalies(ctx context.Context, orgIDs []string) ([]AnomalyAlert, error) {
 	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -169,7 +183,7 @@ func (d *AnomalyDetector) detectForOrg(ctx context.Context, orgID string, today 
 		{AnomalyKindReportedCost, reported},
 	} {
 		average := series.amounts.average()
-		if average == 0 {
+		if average == 0 || series.amounts.today < d.config.MinAmountMicroUSD {
 			continue
 		}
 		ratio := float64(series.amounts.today) / float64(average)
@@ -178,7 +192,7 @@ func (d *AnomalyDetector) detectForOrg(ctx context.Context, orgID string, today 
 		}
 		alert := figures
 		alert.Kind, alert.SpikeRatio = series.kind, ratio
-		alert.TopContributor, alert.Severity = series.amounts.top, d.classifySeverity(ratio)
+		alert.TopContributor, alert.Severity = series.amounts.top, d.config.Severity(ratio)
 		alerts = append(alerts, alert)
 	}
 	return alerts, nil
@@ -219,28 +233,4 @@ func (a *dailyAmounts) average() int64 {
 // says nothing about priced spend, so it does not count toward that baseline.
 func reportedOnly(r usage.CostRecord) bool {
 	return r.ReportedCostMicro > 0 && r.RunsCount == 0 && r.ComputeCostMicro == 0 && r.UsageCostMicro == 0
-}
-
-func (d *AnomalyDetector) classifySeverity(ratio float64) AnomalySeverity {
-	switch {
-	case ratio >= d.config.CriticalThreshold:
-		return AnomalySeverityCritical
-	case ratio >= d.config.highThreshold():
-		return AnomalySeverityHigh
-	default:
-		return AnomalySeverityWarning
-	}
-}
-
-// classifySeverity is kept as a package-level function for backwards compatibility
-// with existing tests, using default thresholds.
-func classifySeverity(ratio float64) AnomalySeverity {
-	switch {
-	case ratio >= spikeCritical:
-		return AnomalySeverityCritical
-	case ratio >= spikeHigh:
-		return AnomalySeverityHigh
-	default:
-		return AnomalySeverityWarning
-	}
 }

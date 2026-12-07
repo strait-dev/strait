@@ -117,16 +117,12 @@ func (am *AnomalyMonitor) checkLocked(ctx context.Context) error {
 			continue
 		}
 
-		// Load org-specific thresholds. A lookup failure keeps the defaults so a
-		// settings outage does not silence detection.
-		cfg := insights.DefaultAnomalyConfig()
-		if warning, critical, ok, thErr := am.store.GetAnomalyThresholds(ctx, orgID); thErr == nil && ok {
-			if warning > 0 {
-				cfg.WarningThreshold = warning
-			}
-			if critical > 0 {
-				cfg.CriticalThreshold = critical
-			}
+		// The config the API uses. A lookup failure keeps the defaults so a settings
+		// outage does not silence detection.
+		cfg, cfgErr := insights.NewService(am.store).ConfigFor(ctx, orgID)
+		if cfgErr != nil {
+			am.logger.Warn("anomaly monitor: failed to load anomaly config, using defaults",
+				"org_id", orgID, "error", cfgErr)
 		}
 
 		detector := insights.NewAnomalyDetectorWithConfig(am.store, cfg)
@@ -198,7 +194,7 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 		return
 	}
 
-	// Send email for high (5x+) and critical (10x+) spikes in addition to all channels.
+	// Email only takes high and critical spikes; the other channels take every spike.
 	isHighOrCritical := alert.Severity == insights.AnomalySeverityHigh || alert.Severity == insights.AnomalySeverityCritical
 
 	// Bulk-fetch all channels for all projects in one query (eliminates N+1).
@@ -219,7 +215,7 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 			}
 			seen[ch.ID] = true
 
-			// Email channels only fire for high/critical spikes (5x+).
+			// Email channels only fire for high and critical spikes.
 			if ch.ChannelType == domain.ChannelTypeEmail && !isHighOrCritical {
 				continue
 			}

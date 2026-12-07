@@ -267,7 +267,9 @@ func (s *Server) handleGetAnomalyAlerts(ctx context.Context, input *GetAnomalyAl
 type GetAnomalyConfigInput struct {
 	OrgID string `query:"org_id"`
 }
-type GetAnomalyConfigOutput struct{ Body any }
+type GetAnomalyConfigOutput struct {
+	Body *insights.AnomalyConfigResponse
+}
 
 func (s *Server) handleGetAnomalyConfig(ctx context.Context, input *GetAnomalyConfigInput) (*GetAnomalyConfigOutput, error) {
 	if s.anomalyService == nil {
@@ -289,8 +291,9 @@ func (s *Server) handleGetAnomalyConfig(ctx context.Context, input *GetAnomalyCo
 }
 
 type updateAnomalyConfigRequest struct {
-	Warning  float64 `json:"warning_threshold"`
-	Critical float64 `json:"critical_threshold"`
+	Warning   float64 `json:"warning_threshold"`
+	Critical  float64 `json:"critical_threshold"`
+	MinAmount *int64  `json:"min_amount_microusd,omitempty" minimum:"0" maximum:"1000000000000" doc:"What a day's amount must reach to raise an alert, in micro-dollars. Zero means no floor. Omit it to keep the current value; the default is 1000000 ($1)."`
 }
 type UpdateAnomalyConfigInput struct {
 	OrgID string `query:"org_id"`
@@ -309,12 +312,16 @@ func (s *Server) handleUpdateAnomalyConfig(ctx context.Context, input *UpdateAno
 	if err := requireOrgScopedWrite(ctx, orgID); err != nil {
 		return nil, err
 	}
-	if err := s.anomalyService.SetAnomalyConfig(ctx, orgID, input.Body.Warning, input.Body.Critical); err != nil {
+	if err := s.anomalyService.SetAnomalyConfig(ctx, orgID, input.Body.Warning, input.Body.Critical, input.Body.MinAmount); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionAnomalyConfigUpdated, "org", orgID, map[string]any{
+	details := map[string]any{
 		"warning_threshold":  input.Body.Warning,
 		"critical_threshold": input.Body.Critical,
-	})
+	}
+	if input.Body.MinAmount != nil {
+		details["min_amount_microusd"] = *input.Body.MinAmount
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionAnomalyConfigUpdated, "org", orgID, details)
 	return &UpdateAnomalyConfigOutput{Body: map[string]string{"status": "updated"}}, nil
 }

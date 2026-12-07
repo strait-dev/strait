@@ -5,14 +5,15 @@ import (
 	"fmt"
 )
 
-// AnomalyConfigResponse is the API response for anomaly threshold queries.
+// AnomalyConfigResponse is the API response for anomaly config queries.
 type AnomalyConfigResponse struct {
 	WarningThreshold  float64 `json:"warning_threshold"`
 	CriticalThreshold float64 `json:"critical_threshold"`
+	MinAmountMicroUSD int64   `json:"min_amount_microusd" doc:"What a day's amount must reach to raise an alert, in micro-dollars. Zero means no floor."`
 }
 
 // Service detects cost anomalies for one org and reads and writes the org's
-// thresholds.
+// anomaly config.
 type Service struct {
 	store Store
 }
@@ -25,51 +26,59 @@ func NewService(store Store) *Service {
 	return &Service{store: store}
 }
 
-// ConfigFor returns the detector config for an org: the defaults, with the
-// org's thresholds replacing the warning and critical multiples when set.
+// ConfigFor returns the detector config for an org: the defaults, with what the
+// org set replacing them. On an error it returns the defaults with it.
 func (s *Service) ConfigFor(ctx context.Context, orgID string) (AnomalyConfig, error) {
 	cfg := DefaultAnomalyConfig()
-	warning, critical, ok, err := s.store.GetAnomalyThresholds(ctx, orgID)
+	stored, ok, err := s.store.GetAnomalySettings(ctx, orgID)
 	if err != nil {
 		return cfg, err
 	}
 	if ok {
-		if warning > 0 {
-			cfg.WarningThreshold = warning
+		if stored.WarningThreshold > 0 {
+			cfg.WarningThreshold = stored.WarningThreshold
 		}
-		if critical > 0 {
-			cfg.CriticalThreshold = critical
+		if stored.CriticalThreshold > 0 {
+			cfg.CriticalThreshold = stored.CriticalThreshold
 		}
-		cfg.HighThreshold = 0
+		cfg.MinAmountMicroUSD = stored.MinAmountMicroUSD
 	}
 	return cfg, nil
 }
 
-// DetectAnomalies runs detection for one org with its thresholds.
+// DetectAnomalies runs detection for one org with its config.
 func (s *Service) DetectAnomalies(ctx context.Context, orgID string) ([]AnomalyAlert, error) {
 	cfg, err := s.ConfigFor(ctx, orgID)
 	if err != nil {
-		return nil, fmt.Errorf("loading anomaly thresholds: %w", err)
+		return nil, fmt.Errorf("loading anomaly config: %w", err)
 	}
 	return NewAnomalyDetectorWithConfig(s.store, cfg).DetectAnomalies(ctx, []string{orgID})
 }
 
-// GetAnomalyConfig returns the org's thresholds, or the defaults.
+// GetAnomalyConfig returns the org's config, or the defaults.
 func (s *Service) GetAnomalyConfig(ctx context.Context, orgID string) (*AnomalyConfigResponse, error) {
 	cfg, err := s.ConfigFor(ctx, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("getting anomaly config: %w", err)
 	}
-	return &AnomalyConfigResponse{WarningThreshold: cfg.WarningThreshold, CriticalThreshold: cfg.CriticalThreshold}, nil
+	return &AnomalyConfigResponse{
+		WarningThreshold:  cfg.WarningThreshold,
+		CriticalThreshold: cfg.CriticalThreshold,
+		MinAmountMicroUSD: cfg.MinAmountMicroUSD,
+	}, nil
 }
 
-// SetAnomalyConfig validates and stores the org's thresholds.
-func (s *Service) SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64) error {
+// SetAnomalyConfig validates and stores the org's config. A nil floor keeps the one the
+// org has.
+func (s *Service) SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64, minAmountMicroUSD *int64) error {
 	if warning <= 1.0 {
 		return fmt.Errorf("warning_threshold must be greater than 1.0")
 	}
 	if critical <= warning {
 		return fmt.Errorf("critical_threshold must be greater than warning_threshold")
 	}
-	return s.store.SetAnomalyThresholds(ctx, orgID, warning, critical)
+	if minAmountMicroUSD != nil && (*minAmountMicroUSD < 0 || *minAmountMicroUSD > MaxAnomalyMinAmountMicroUSD) {
+		return fmt.Errorf("min_amount_microusd must be between 0 and %d", MaxAnomalyMinAmountMicroUSD)
+	}
+	return s.store.SetAnomalySettings(ctx, orgID, warning, critical, minAmountMicroUSD)
 }

@@ -132,13 +132,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-anomaly-config", Method: http.MethodGet, Path: "/v1/anomaly-config",
-		Summary: "Get anomaly detection config", Description: "Returns the cost spike thresholds of an organization.",
+		Summary: "Get anomaly detection config", Description: "Returns the cost spike thresholds of an organization and the smallest daily amount that can raise an alert.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetAnomalyConfig)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-anomaly-config", Method: http.MethodPut, Path: "/v1/anomaly-config",
-		Summary: "Update anomaly detection config", Description: "Sets the cost spike thresholds of an organization.",
+		Summary: "Update anomaly detection config", Description: "Sets the cost spike thresholds of an organization and, optionally, the smallest daily amount that can raise an alert.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleUpdateAnomalyConfig)
 
