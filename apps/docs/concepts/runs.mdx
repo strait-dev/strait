@@ -19,28 +19,39 @@ Runs are what you watch while work is happening: a job defines what can run, and
 Most runs follow a simple path:
 
 ```text
-queued -> executing -> completed
+queued -> running -> completed
 ```
 
-When something fails, Strait retries according to the job policy. If the run still cannot complete, it moves to `dead_letter`.
+When an attempt fails, Strait retries according to the job policy. When no further attempt will be made, the run moves to `dead_letter`.
 
 | State | Meaning |
 |---|---|
-| `delayed` | The run is scheduled for a future time. |
-| `queued` | The run is waiting to start. |
-| `dequeued` | A worker claimed the run and is preparing execution. |
-| `executing` | Strait is calling your endpoint or connected worker. |
-| `waiting` | The run is paused on a durable wait, such as an external event or workflow dependency. |
+| `scheduled` | The run is due at a future time. |
+| `queued` | The run is waiting to start, or waiting for its next retry. |
+| `running` | Strait is calling your endpoint or connected worker. |
+| `waiting` | The run is held on an external event or on child runs. |
+| `paused` | The run is paused by an operator. |
 | `completed` | The work finished successfully. |
-| `failed` | The endpoint returned an error and no retry remains. |
-| `timed_out` | The endpoint did not finish before `timeout_secs`. |
-| `crashed` | The worker stopped while executing the run. |
-| `system_failed` | Strait failed the run because of an internal system error. |
-| `canceled` | The run was canceled before completion. |
+| `failed` | The run failed without being dead-lettered, for example because your code called the SDK `fail` endpoint. |
+| `timed_out` | The event the run waited for did not arrive in time. |
 | `expired` | The run was not picked up before its TTL. |
-| `dead_letter` | Retries were exhausted. The run can be inspected and replayed. |
-| `replay_staged` | A dead-letter replay is being staged before a new queued attempt is created. |
-| `paused` | The run is paused by an operator or policy. |
+| `canceled` | The run was canceled before completion. |
+| `dead_letter` | No further attempt will be made. The run can be inspected and replayed. |
+
+### Failure Reasons
+
+A `failed` or `dead_letter` run has a `failure_reason`. No other run has one.
+
+| Reason | Meaning |
+|---|---|
+| `job_error` | Your endpoint or worker failed: a `5xx`, `408`, `425`, or `429` answer, an attempt that ran out of time, or a reported failure. |
+| `non_retryable` | Another attempt cannot help: a `3xx` or other `4xx` answer, or a target address that is not allowed. Strait does not retry it. |
+| `unreachable` | The endpoint could not be reached, or no worker was available. |
+| `crash` | The attempt stopped without an answer, for example because a worker lost its heartbeat. |
+| `system_error` | Strait could not run the attempt. |
+| `code_changed` | The code a waiting run would resume has changed. |
+
+Filter runs by reason with `GET /v1/runs?failure_reason=unreachable`.
 
 ## Trigger a Run
 
@@ -72,7 +83,7 @@ curl https://api.strait.dev/v1/runs/run_abc123 \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
-Completed runs include a `result`. Failed and timed-out runs include error details.
+Completed runs include a `result`. Failed, dead-lettered, and timed-out runs include error details.
 
 ## Watch Live Updates
 
@@ -92,6 +103,7 @@ When a run fails, check:
 | Field | What to look for |
 |---|---|
 | `status` | Whether the run is retrying, terminal, or in `dead_letter`. |
+| `failure_reason` | What kind of failure ended the run. |
 | `attempt` | How many attempts have already run. |
 | `error` | The last error returned by your endpoint or worker. |
 | `execution_trace` | Timing information for the attempt. |

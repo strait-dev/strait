@@ -60,7 +60,7 @@ Use HTTP jobs when your code is already exposed as an endpoint. Use worker jobs 
 
 ## Runs and Workflows
 
-A job trigger creates a run. Most runs move from `queued` to `executing` to `completed`. Failed runs retry according to the job's retry policy. If retries are exhausted, the run moves to `dead_letter` so it can be inspected and replayed.
+A job trigger creates a run. Most runs move from `queued` to `running` to `completed`. Failed runs retry according to the job's retry policy. If retries are exhausted, the run moves to `dead_letter` so it can be inspected and replayed.
 
 Workflows connect jobs into ordered steps. Steps can run in parallel, wait for approvals or external events, pass data between steps, and recover failed branches.
 

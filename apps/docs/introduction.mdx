@@ -25,7 +25,7 @@ Most teams should start with Strait Cloud. Strait hosts the control plane at `ht
 4. Strait records a run, dispatches the work, retries failures, and stores the result.
 5. You inspect, stream, replay, or recover runs from the API or dashboard.
 
-A normal run moves from `queued` to `executing` to `completed`. If the endpoint fails and retries are exhausted, the run moves to `dead_letter` so you can inspect and replay it after the underlying problem is fixed.
+A normal run moves from `queued` to `running` to `completed`. If the endpoint fails and retries are exhausted, the run moves to `dead_letter` so you can inspect and replay it after the underlying problem is fixed.
 
 ## Cloud And Self-Hosting
 

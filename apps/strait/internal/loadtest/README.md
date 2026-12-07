@@ -120,7 +120,7 @@ pass bar and `evaluateChaos` applies it:
 | `worker_sigkill` | SIGKILL `strait-api`, restart after 30 s | Last run settles within 5 min of the restart. A repeat is allowed: a hard kill mid-call makes delivery at least once. |
 | `database_failover` | SIGKILL `strait-postgres`, restart after 10 s | Fault start to first completed run under 30 s; no repeats |
 | `redis_total_failure` | SIGKILL `strait-redis` for 2 min | Every run completes; runs keep completing during the fault; a run stream event arrives within 10 s of Redis returning |
-| `connection_pool_exhaustion` | Hold every Postgres connection slot for 30 s | First completed run within 30 s of the release; refused triggers are counted. Runs that end `crashed`, `system_failed`, or `dead_letter` while no connection is free are reported in `EndedBy`, not judged. |
+| `connection_pool_exhaustion` | Hold every Postgres connection slot for 30 s | First completed run within 30 s of the release; refused triggers are counted. Runs that end `failed` or `dead_letter` while no connection is free are reported in `EndedBy`, not judged. |
 | `run_event_flood` | Insert `LOADTEST_RUN_EVENT_FLOOD_EVENTS` run events in one statement | Every run completes; runs keep completing; the insert lands whole or not at all |
 | `clock_skew` | Insert 100 runs dated 24 h ahead | Every run completes; all 100 survive the reaper and none is delivered |
 | `cascading_failure` | Redis killed, 10x spike, `strait-api` killed after 5 s, both restarted after 2 min | Last run settles within 10 min of the fault. A repeat is allowed, as in `worker_sigkill`. |

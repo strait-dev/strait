@@ -250,7 +250,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 |---|---|---|
 | `DLQ_MAX_PER_PROJECT` | `10000` | Maximum visible dead-letter runs per project. Set `0` to disable the project cap. |
 | `DLQ_MAX_PER_JOB` | `1000` | Maximum visible dead-letter runs per job. Set `0` to disable the job cap. |
-| `DLQ_OVERFLOW_POLICY` | `drop_oldest` | `drop_oldest` masks the oldest visible DLQ row before adding a new one. `reject` marks the new terminal failure `system_failed` with `error_class=dlq_overflow`. |
+| `DLQ_OVERFLOW_POLICY` | `drop_oldest` | `drop_oldest` masks the oldest visible DLQ row before adding a new one. `reject` ends the new run `failed` instead, keeping its `failure_reason` and starting its `error` with `dlq overflow`. |
 
 ## Audit Events
 

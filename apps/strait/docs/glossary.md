@@ -146,13 +146,13 @@ _In code today_: `domain.EncodeID` and `domain.ParseID`; the REST API does not u
 Where a run is in its life: scheduled, queued, running, waiting, paused, completed, failed,
 timed_out, expired, canceled, or dead_letter.
 _Avoid_: Status values outside this list, such as delayed, dequeued, or crashed
-_In code today_: `domain.RunStateName`; stored job runs still hold `domain.RunStatus`.
+_In code today_: `domain.RunStateName`; see [run lifecycle](architecture/run-lifecycle.md).
 
 **Failure reason**:
 Why a run ended failed or dead_letter, or a step ended failed: job_error, system_error, crash,
 non_retryable, unreachable, or code_changed.
 _Avoid_: Extra states for kinds of failure, error class
-_In code today_: `domain.FailureReason`; stored job runs still hold an error class.
+_In code today_: `domain.FailureReason`, on `failed` and `dead_letter` job runs.
 
 **Run kind**:
 What a run executes: job, workflow, pipeline, agent, or external (an agent that runs outside
@@ -220,10 +220,10 @@ _Avoid_: Graceful kill, shutdown (for the waiting part)
 _In code today_: `WORKER_DRAIN_TIMEOUT` and the executor drain in `internal/worker`.
 
 **Timer**:
-A stored due time after which the engine wakes a run: a delayed run's `scheduled_at`, or a
+A stored due time after which the engine wakes a run: a scheduled run's `scheduled_at`, or a
 failed attempt's retry. Timers are rows, not in-memory state, so they survive restarts.
 _Avoid_: Cron (that is a schedule), sleep (for the stored row)
-_In code today_: delayed runs are promoted by the delayed poller (`scheduler.DelayedPoller`,
+_In code today_: scheduled runs are promoted by the delayed poller (`scheduler.DelayedPoller`,
 every worker runs one) against the database's `NOW()`; retries are `job_retries` rows whose
 `next_retry_at` the failing engine process stamps from its own clock.
 
@@ -231,7 +231,7 @@ every worker runs one) against the database's `NOW()`; retries are `job_retries`
 How long a claimed run may go without a heartbeat before another engine process takes it
 over.
 _Avoid_: Lock, timeout (that is the call's limit)
-_In code today_: `STALE_THRESHOLD`; the reaper requeues an `executing` run whose last
+_In code today_: `STALE_THRESHOLD`; the reaper requeues a `running` run whose last
 heartbeat (stamped with the database's `NOW()`) is older than it.
 
 ## Secrets
@@ -343,8 +343,8 @@ _In code today_: `crash.Endpoint.Effects()`; the `RepeatedEffects` and
 `CompletedWithoutEffect` fields of the crash `Report`.
 
 **Wake**:
-The moment a stored timer makes its run claimable: a delayed run's first move from `delayed`
-to `queued`. Lateness is the wake time minus the due time, both on the database clock.
+The moment a stored timer makes its run claimable: a scheduled run's first move from
+`scheduled` to `queued`. Lateness is the wake time minus the due time, both on the database clock.
 _Avoid_: Fire (alone), trigger (that starts a run)
 _In code today_: `crash.TimerWake`, read by `Stack.TimerWakes`.
 

@@ -90,7 +90,7 @@ the `Report` of the project's runs) read and drive pipeline runs.
   kill point kills (`ByPoint`), and unexpected exits.
 - `KillAll(ctx, procs)` and `KillsFromEnv(tb, def)` (`STRAIT_CRASH_KILLS`).
 
-**Timers and clocks** (`timers.go`, `clock.go`): `TimerWakes(ctx)` reads every delayed run with
+**Timers and clocks** (`timers.go`, `clock.go`): `TimerWakes(ctx)` reads every scheduled run with
 its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, `Clock.Set`,
 `Clock.WaitApplied(ctx)`, and `Process.UseClock(binary, clock)` skew one process's wall clock.
 
@@ -160,7 +160,7 @@ Owns no table. Each stack creates and drops its own database and reads `job_runs
 - Lease timings: `HEARTBEAT_INTERVAL=1s`, `STALE_THRESHOLD=4s`, `REAPER_INTERVAL=1s` (the config
   validator needs `STALE_THRESHOLD >= 3 x HEARTBEAT_INTERVAL`). A run killed many times retries
   with the reaper's stale backoff, so recovery after a long loop takes minutes.
-- `ScheduleRuns` uses the single trigger route (the bulk route answered 500 for delayed items on
+- `ScheduleRuns` uses the single trigger route (the bulk route answered 500 for scheduled items on
   a fresh stack) at 400 a second with 8 in flight. More in flight turns into 429 "trigger
   admission busy"; a faster rate drains the project enqueue token bucket (1,000 burst, 500 a
   second), and a throttled trigger leaves its idempotency key locked for over a minute.
@@ -182,7 +182,7 @@ Owns no table. Each stack creates and drops its own database and reads `job_runs
   cannot do this. A process applies a new offset within 50 ms and acknowledges it in a file, and
   `Clock.WaitApplied` waits for that.
 - The fake worker reports each task it dropped without a result as an `abandoned` in-flight task
-  on reconnect, as the SDK does; without it the gateway keeps the run `executing`. Its `Kill`
+  on reconnect, as the SDK does; without it the gateway keeps the run `running`. Its `Kill`
   closes the connection instead of signalling a process. Worker-mode runs make no endpoint call,
   so `Report.Problems()` counts them as completed without an effect; check the fake worker's
   ledger instead.

@@ -121,7 +121,7 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 | `step_id` | Domain | Identifier | Workflow step identifier when available. |
 | `delivery_id` | Webhooks | Identifier | Webhook delivery identifier. |
 | `attempt` | Domain | Low | Retry or run attempt number. |
-| `error_class` | Capture path | Low | Normalized class such as `server`, `timeout`, or `network`. |
+| `failure_reason` | Capture path | Low | Why an attempt or run failed, such as `job_error`, `unreachable`, or `system_error`. |
 
 New Sentry capture paths should use the typed helpers in `internal/telemetry/sentry_tags.go` instead of introducing free-form tag keys.
 

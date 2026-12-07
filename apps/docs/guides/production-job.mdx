@@ -43,7 +43,7 @@ Return:
 | `2xx` | Marks the run `completed`. |
 | `408`, `429`, or `5xx` | Retries if attempts remain. |
 | Other `4xx` | Treats the attempt as a failure. |
-| Timeout | Marks the attempt `timed_out` and retries if attempts remain. |
+| Timeout | Retries if attempts remain, and otherwise moves the run to `dead_letter`. |
 
 Make the endpoint idempotent by `run_id` or by a business key in the payload. Strait may retry after network failures.
 

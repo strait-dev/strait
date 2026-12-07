@@ -95,6 +95,10 @@ const DOMAIN_TYPES_GO = readFileSync(
   join(REPO, "apps", "strait", "internal", "domain", "types.go"),
   "utf8"
 );
+const RUN_STATE_GO = readFileSync(
+  join(REPO, "apps", "strait", "internal", "domain", "run_state.go"),
+  "utf8"
+);
 const WEBHOOK_SUBSCRIPTIONS_GO = readFileSync(
   join(REPO, "apps", "strait", "internal", "api", "webhook_subscriptions.go"),
   "utf8"
@@ -885,14 +889,6 @@ function stringConstMap() {
 
 const domainConstants = stringConstMap();
 
-function valuesByConstPrefix(prefix) {
-  return new Set(
-    [...domainConstants.entries()]
-      .filter(([name]) => name.startsWith(prefix))
-      .map(([, value]) => value)
-  );
-}
-
 function tableCodeValues(text) {
   const values = new Set();
   for (const cell of parseTableRows(text).keys()) {
@@ -917,9 +913,13 @@ function checkRunStateDocs() {
   const file = "concepts/runs.mdx";
   const text = readFileSync(join(DOCS, file), "utf8");
   const documented = tableCodeValues(
-    sectionText(text, "## Run States", "## Trigger a Run")
+    sectionText(text, "## Run States", "### Failure Reasons")
   );
-  const source = valuesByConstPrefix("Status");
+  const source = new Set(
+    [...RUN_STATE_GO.matchAll(/RunStateName = "([a-z_]+)"/g)].map(
+      (match) => match[1]
+    )
+  );
   for (const status of documented) {
     if (!source.has(status)) {
       err(

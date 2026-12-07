@@ -6,8 +6,10 @@ errors. Almost every package under `internal/` imports it; it imports none of th
 
 ## Interface
 
-Two run models live here. Stored runs and every caller use `RunStatus`, `ValidateTransition`,
-`ErrorClassEnum` and the `ver_` ids of `NewVersionID`. The types below have no caller yet.
+Job runs use `RunStateName` and `FailureReason`; the
+[run lifecycle](../../docs/architecture/run-lifecycle.md) says who makes each move. Workflow
+versions use the `ver_` ids of `NewVersionID`. The public ids, step and action states, run kind,
+risk tier, limits and `SealedValue` have no caller yet.
 
 | Concern | Names |
 |---|---|
@@ -23,8 +25,7 @@ Typed errors implement `TaggedError` (a unique tag, an `ErrorKind`, a JSON form 
 `DecodeError` reads back): `InvalidIDError`, `UnknownValueError`, `InvalidTransitionError`,
 `InvalidFailureReasonError`, `HeldActionRunStateError`, `RunDefinitionError`, `InvalidTagError`,
 `PayloadTooLargeError`, `InvalidAmountError`, `InvalidMetadataError`, `RunNotFoundError` and
-`UndecodableError`. `TransitionError`, `UnknownStatusError`, `EndpointError`, `FieldError` and
-`ConfigError` carry no tag.
+`UndecodableError`. `EndpointError`, `FieldError` and `ConfigError` carry no tag.
 
 A transport maps `ErrorKind` to its own status codes; no error holds an HTTP status.
 
@@ -68,6 +69,11 @@ None. It owns no table. Types with `Scan` and `Value` are written and read by `i
 - Errors never repeat the input that caused them, which may hold a secret.
 - `SealedValue` cannot be decoded, so the `[sealed]` placeholder is never stored as a secret.
 - `RunState` is the key and value state a run keeps; the lifecycle state is `RunStateName`.
+- `RunStateName` refuses to encode or store an unknown or empty value. A response or struct that
+  may hold no state needs `omitempty` or a plain string.
+- `FailureReasonNone` is the empty reason and is stored as `NULL`.
+- `run_status_cdc.go` keeps the old status names for `internal/cdc` and the cron scheduler.
+  Nothing else may use them.
 
 ## Testing
 

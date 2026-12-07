@@ -61,8 +61,8 @@ A `secret` field in the request body is ignored. Server-side generation guarante
 | Event Type | Description |
 | :--- | :--- |
 | `run.completed` | A job run finishes successfully. |
-| `run.failed` | A job run fails with an error. |
-| `run.timed_out` | A job run exceeds its timeout limit. |
+| `run.failed` | A job run ends `failed` or `dead_letter`, including when its last attempt timed out. |
+| `run.timed_out` | A job run ends `timed_out` because the event it waited for did not arrive in time. |
 | `run.canceled` | A job run is manually canceled. |
 | `workflow.completed` | A workflow finishes successfully. |
 | `workflow.failed` | A workflow fails. |

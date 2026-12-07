@@ -19,7 +19,7 @@ process there.
 | Constant | Name | Where |
 |---|---|---|
 | `WorkerAfterClaim` | `worker.after_claim` | after the executor claimed a batch, before the pool gets it |
-| `WorkerBeforeDispatch` | `worker.before_dispatch` | run is `executing`, before the endpoint call |
+| `WorkerBeforeDispatch` | `worker.before_dispatch` | run is `running`, before the endpoint call |
 | `WorkerAfterDispatch` | `worker.after_dispatch` | endpoint replied, result not saved |
 | `WorkerBeforeComplete` | `worker.before_complete` | before the terminal completion write, for every outcome (completed, failed, timed out), so it also fires when the write then fails and is retried |
 | `WorkerAfterComplete` | `worker.after_complete` | only after the terminal completion write succeeded, for every outcome |

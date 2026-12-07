@@ -101,7 +101,7 @@ Save the run ID:
 export STRAIT_RUN_ID=$(jq -r '.id' /tmp/strait-run.json)
 ```
 
-The initial status is usually `queued` or `executing`.
+The initial status is usually `queued` or `running`.
 
 ## 4. Inspect The Run
 
@@ -124,7 +124,7 @@ Expected fields:
 }
 ```
 
-If the run is still `queued` or `executing`, repeat the same `GET /v1/runs/{runID}` command.
+If the run is still `queued` or `running`, repeat the same `GET /v1/runs/{runID}` command.
 
 For events, logs, outputs, checkpoints, and live streams, read [Inspect Runs and Logs](/guides/inspect-runs).
 

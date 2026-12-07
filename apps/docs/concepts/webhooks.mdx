@@ -15,7 +15,7 @@ Webhooks notify your services when something happens in Strait: a job completes,
 
 Strait has two webhook models with different delivery guarantees:
 
-**Job webhooks** are configured on the job itself (`webhook_url`). When a run reaches a terminal state (`completed`, `failed`, `timed_out`), Strait sends a signed POST to that URL. Delivery is retried in-memory up to 3 times.
+**Job webhooks** are configured on the job itself (`webhook_url`). When a run reaches a terminal state (`completed`, `failed`, `dead_letter`), Strait sends a signed POST to that URL. Delivery is retried in-memory up to 3 times.
 
 **Event trigger webhooks** are configured on wait-for-event steps (`notify_url`). These use durable delivery: Strait persists the delivery to the database before dispatch, so notifications survive process restarts.
 
@@ -39,7 +39,7 @@ When a run finishes, Strait sends a POST with this payload:
 | `run_id` | `string` | Which run triggered this webhook. |
 | `job_id` | `string` | The job this run belongs to. |
 | `project_id` | `string` | The project that owns the job. |
-| `status` | `string` | Terminal status: `completed`, `failed`, `timed_out`. |
+| `status` | `string` | Terminal status: `completed`, `failed`, `dead_letter`. |
 | `attempt` | `int` | How many attempts the run made. |
 | `result` | `json` | Output data from a successful run (null on failure). |
 | `error` | `string` | Error message from a failed run (null on success). |
