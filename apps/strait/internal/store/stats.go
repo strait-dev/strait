@@ -15,6 +15,29 @@ type QueueStats struct {
 	Scheduled int `json:"scheduled"`
 }
 
+// Ping runs the smallest query there is, to tell whether PostgreSQL answers.
+func (q *Queries) Ping(ctx context.Context) error {
+	var one int
+	if err := q.db.QueryRow(ctx, "SELECT 1").Scan(&one); err != nil {
+		return fmt.Errorf("ping database: %w", err)
+	}
+	return nil
+}
+
+// QueuedRunsUpTo counts queued runs and stops at limit, so its cost does not
+// grow with the backlog.
+func (q *Queries) QueuedRunsUpTo(ctx context.Context, limit int64) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.QueuedRunsUpTo")
+	defer span.End()
+
+	query := fmt.Sprintf(`SELECT count(*) FROM (SELECT 1 FROM runs WHERE state = '%s' LIMIT $1) q`, domain.RunStateQueued)
+	var queued int64
+	if err := q.db.QueryRow(ctx, query, limit).Scan(&queued); err != nil {
+		return 0, fmt.Errorf("count queued runs: %w", err)
+	}
+	return queued, nil
+}
+
 func (q *Queries) QueueStats(ctx context.Context) (*QueueStats, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.QueueStats")
 	defer span.End()

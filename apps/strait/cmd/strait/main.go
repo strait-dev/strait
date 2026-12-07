@@ -391,11 +391,14 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return nil
 	})
 
-	healthReg := health.NewRegistry()
-	healthReg.Register(health.NewChecker("database", func(ctx context.Context) error {
-		_, err := queries.QueueStats(ctx)
+	probePool, err := connectProbeDatabase(ctx, cfg)
+	if err != nil {
 		return err
-	}))
+	}
+	defer probePool.Close()
+
+	healthReg := health.NewRegistry()
+	healthReg.Register(health.NewChecker("database", store.New(probePool).Ping))
 	healthReg.Register(health.NewRedisChecker(redisPingerAdapter{rdb}))
 	healthReg.Register(health.NewAuditProbe(queries))
 	healthReg.Register(health.NewAuditDMLGuardProbe(queries))

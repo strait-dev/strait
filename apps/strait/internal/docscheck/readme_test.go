@@ -27,7 +27,6 @@ var undocumented = []string{
 	"e2e",
 	"errors",
 	"eventfilter",
-	"health",
 	"httputil",
 	"logdrain",
 	"migrationlint",

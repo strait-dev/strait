@@ -1030,42 +1030,6 @@ func TestSDKAuth_SDKVersionHeaders_Legacy(t *testing.T) {
 	))
 }
 
-func TestHandleHealthReady_Success(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{}, nil
-		},
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
-
-	srv.ServeHTTP(w, r)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-}
-
-func TestHandleHealthReady_StoreError(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return nil, errors.New("db unavailable")
-		},
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
-
-	srv.ServeHTTP(w, r)
-	require.Equal(t, http.StatusServiceUnavailable,
-
-		w.Code,
-	)
-}
-
 func TestHandleGetRun_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
