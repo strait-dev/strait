@@ -60,6 +60,8 @@ creates the next run of a chain.
 - A chain is at most 10 runs deep. A run at that depth answers `400` to `spawn` and `continue`.
 - A new run passes the same limits as a trigger: the project quotas, the job rate limit and the
   dead letter cap. A refused call creates nothing and leaves the calling run as it was.
+- A disabled job answers `400` with the reason `job_disabled`, and a paused job `409` with the
+  reason `job_paused`, as for a trigger.
 
 ### Failure Reasons
 

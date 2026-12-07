@@ -189,3 +189,56 @@ func TestSecurityChildRunLimits(t *testing.T) {
 		assert.Len(t, *enqueued, 1)
 	})
 }
+
+// A run cannot start what a trigger could not: spawn and continue refuse a job
+// that is disabled or paused, and the calling run stays as it was.
+func TestChildRunRefusesUnavailableJob(t *testing.T) {
+	tests := []struct {
+		name   string
+		job    domain.Job
+		status int
+		reason string
+	}{
+		{name: "RUNS-004 a paused job", job: domain.Job{Enabled: true, Paused: true}, status: http.StatusConflict, reason: "reason=job_paused"},
+		{name: "RUNS-004 a disabled job", job: domain.Job{}, status: http.StatusBadRequest, reason: "reason=job_disabled"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name+" takes neither a spawn nor a continuation", func(t *testing.T) {
+			var enqueued, parentMoves int
+			job := func(id, projectID string) *domain.Job {
+				found := tc.job
+				found.ID, found.ProjectID = id, projectID
+				return &found
+			}
+			ms := &APIStoreMock{
+				GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+					return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
+				},
+				GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return job(id, "proj-1"), nil },
+				GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
+					return job("job-1", projectID), nil
+				},
+				UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+					parentMoves++
+					return nil
+				},
+			}
+			mq := &mockQueue{enqueueFn: func(context.Context, *domain.JobRun) error { enqueued++; return nil }}
+			srv := newTestServer(t, ms, mq, nil)
+
+			_, spawnErr := srv.handleSDKSpawn(context.Background(), &SDKSpawnInput{RunID: "run-parent", Body: SDKSpawnRequest{
+				JobSlug: "child", ProjectID: "proj-1", AwaitCompletion: true,
+			}})
+			_, continueErr := srv.handleSDKContinue(context.Background(), &SDKContinueInput{RunID: "run-parent"})
+
+			for _, err := range []error{spawnErr, continueErr} {
+				var refusal *typedAPIError
+				require.ErrorAs(t, err, &refusal)
+				assert.Equal(t, tc.status, refusal.GetStatus())
+				assert.Equal(t, []string{tc.reason}, refusal.apiError.Details)
+			}
+			assert.Zero(t, enqueued)
+			assert.Zero(t, parentMoves, "a refused spawn does not park its parent")
+		})
+	}
+}

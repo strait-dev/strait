@@ -37,9 +37,12 @@ type childRun struct {
 }
 
 // createChildRun creates a run on behalf of its parent. The child passes the
-// same admission as a trigger, and one parent holds at most
+// same job check and admission as a trigger, and one parent holds at most
 // domain.MaxRunChildren of them.
 func (s *Server) createChildRun(ctx context.Context, child childRun) error {
+	if err := runs.CheckJob(child.job); err != nil {
+		return s.childRunAPIError(err, child.failure)
+	}
 	child.run.LineageDepth = child.parent.LineageDepth + 1
 
 	quota, err := s.quotaCache.Get(ctx, child.job.ProjectID)
