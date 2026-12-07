@@ -64,10 +64,14 @@ timestamps; migration `000008_usage`). It reads `usage_daily` and `projects` thr
 - A threshold of zero or below in a stored row is ignored and the default applies.
 - Thresholds are per organization, not per project. The organization is the `org_id` on the
   project.
-- Cost comes from the `compute_cost` and `token_cost` meters in `usage_daily`; the run count in the cost reads comes from `runs`.
-- An alert carries today's `reported_cost` meter as `reported_cost_microusd`. It is not part of
-  the spend or the ratio, and a day with only reported cost is not a day of history. The
-  notification sent to project channels holds no organization amounts, this one included.
+- Cost comes from the `compute_cost`, `token_cost`, and `reported_cost` meters in `usage_daily`;
+  the run count in the cost reads comes from `runs`.
+- Two amounts are judged on their own and never added: spend (`compute_cost`) and reported cost.
+  Each can raise an alert, told apart by `kind`. A day with only reported cost is a day of history
+  for reported cost and not for spend.
+- The monitor keeps one cooldown per organization and kind. Runs decide what they report, so an
+  alert about it must not silence one about spend.
+- The notification sent to project channels holds `kind` and no organization amounts.
 
 ## Testing
 

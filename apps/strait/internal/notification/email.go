@@ -98,12 +98,17 @@ func emailMessageForEvent(to []string, from, deliveryID, eventType string, paylo
 
 	switch eventType {
 	case domain.NotificationEventCostAnomaly:
-		msg.Subject = fmt.Sprintf("Cost anomaly detected (%s)", safeStr(data, "severity"))
+		anomaly := "cost anomaly"
+		if safeStr(data, "kind") == "reported_cost" {
+			anomaly = "reported cost anomaly"
+		}
+		msg.Subject = fmt.Sprintf("%s%s detected (%s)", strings.ToUpper(anomaly[:1]), anomaly[1:], safeStr(data, "severity"))
 		if _, orgWide := data["spike_ratio"]; !orgWide {
 			// The anomaly monitor sends a project-scoped payload that holds no
 			// organization-wide spend figures; render only what it carries.
 			msg.Text = fmt.Sprintf(
-				"A cost anomaly with %s severity was detected.\nProject: %s\nThis project is the top contributor: %t\n",
+				"A %s with %s severity was detected.\nProject: %s\nThis project is the top contributor: %t\n",
+				anomaly,
 				safeStr(data, "severity"),
 				safeStr(data, "project_id"),
 				data["is_top_contributor"] == true,

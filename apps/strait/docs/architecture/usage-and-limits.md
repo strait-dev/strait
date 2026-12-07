@@ -57,8 +57,9 @@ cost (`usage.RunCostRecorder`). One transaction adds the ledger row in `billing_
 to the `compute_cost` meter in `usage_daily`, drops the run's reservation, and announces each
 budget that the cost used up. Budgets sum the ledger by the time of each row. The organization
 cost reads (history, project costs, CSV export, anomalies) sum the `usage_daily` cost meters;
-`/v1/analytics/costs` sums `cost_stats_hourly`. Reported cost is a separate field in project
-costs, the CSV export, anomaly alerts, and `/v1/analytics/costs`, never part of a priced total.
+`/v1/analytics/costs` and its trends sum `cost_stats_hourly`. Reported cost is a separate field
+in every one of these reads, never part of a priced total, and a spike in it raises an anomaly
+alert of its own.
 `usage.Record` adds usage that already happened in the caller's transaction, with no refusal.
 
 **A running run reports cost.** `POST /sdk/v1/runs/{runID}/cost`, authenticated by the run

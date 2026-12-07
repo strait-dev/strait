@@ -168,15 +168,69 @@ func TestAnomalyDetector_ReportedCost(t *testing.T) {
 		))
 
 		require.Len(t, alerts, 1)
+		assert.Equal(t, AnomalyKindSpend, alerts[0].Kind)
 		assert.Equal(t, int64(5000), alerts[0].TodaySpend)
 		assert.Equal(t, int64(70_001), alerts[0].ReportedCostMicro)
 		assert.InDelta(t, 5.0, alerts[0].SpikeRatio, 1e-9)
 		assert.Equal(t, "proj-a", alerts[0].TopContributor)
 	})
 
-	t.Run("INS-075 USE-061 reported cost alone raises no alert", func(t *testing.T) {
+	// reportedHistory has days on which runs reported 100 and spend was 1000.
+	reportedHistory := func(days int) []usage.CostRecord {
+		records := history(days)
+		for i := range records {
+			records[i].ReportedCostMicro = 100
+		}
+		return records
+	}
+
+	t.Run("INS-070 USE-061 a spike in reported cost raises an alert of its own", func(t *testing.T) {
+		alerts := detect(t, append(reportedHistory(7),
+			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 1000},
+			usage.CostRecord{ProjectID: "proj-b", PeriodDate: today, ReportedCostMicro: 500},
+		))
+
+		assert.Equal(t, []AnomalyAlert{{
+			OrgID: "org-1", Kind: AnomalyKindReportedCost, SpikeRatio: 5, Severity: AnomalySeverityHigh,
+			TopContributor: "proj-b", TodaySpend: 1000, Avg7dSpend: 1000,
+			ReportedCostMicro: 500, Avg7dReportedCostMicro: 100,
+		}}, alerts)
+	})
+
+	t.Run("INS-070 USE-061 spend and reported cost that both spike raise one alert each", func(t *testing.T) {
+		alerts := detect(t, append(reportedHistory(7),
+			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 3000},
+			usage.CostRecord{ProjectID: "proj-b", PeriodDate: today, ReportedCostMicro: 2000},
+		))
+
+		require.Len(t, alerts, 2)
+		assert.Equal(t, AnomalyKindSpend, alerts[0].Kind)
+		assert.Equal(t, "proj-a", alerts[0].TopContributor)
+		assert.InDelta(t, 3.0, alerts[0].SpikeRatio, 1e-9)
+		assert.Equal(t, AnomalyKindReportedCost, alerts[1].Kind)
+		assert.Equal(t, "proj-b", alerts[1].TopContributor)
+		assert.InDelta(t, 20.0, alerts[1].SpikeRatio, 1e-9)
+	})
+
+	t.Run("INS-070 USE-061 days with only reported cost are history for reported cost", func(t *testing.T) {
+		var records []usage.CostRecord
+		for i := 1; i <= 7; i++ {
+			records = append(records, usage.CostRecord{ProjectID: "proj-a", PeriodDate: today.AddDate(0, 0, -i), ReportedCostMicro: 100})
+		}
+
+		alerts := detect(t, append(records, usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ReportedCostMicro: 1000}))
+
+		require.Len(t, alerts, 1)
+		assert.Equal(t, AnomalyKindReportedCost, alerts[0].Kind)
+		assert.Zero(t, alerts[0].Avg7dSpend)
+	})
+
+	t.Run("INS-073 USE-061 reported cost with no baseline raises no alert", func(t *testing.T) {
 		assert.Empty(t, detect(t, append(history(7),
 			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 1000, ReportedCostMicro: 90_000},
+		)))
+		assert.Empty(t, detect(t, append(reportedHistory(6),
+			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ReportedCostMicro: 90_000},
 		)))
 	})
 

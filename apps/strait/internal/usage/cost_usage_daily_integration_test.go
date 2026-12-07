@@ -125,6 +125,16 @@ func TestCostStoreUsageDaily(t *testing.T) {
 		assert.Equal(t, int64(900), records[0].ReportedCostMicro)
 	})
 
+	t.Run("USE-061 the insights org list includes an organization with only reported cost", func(t *testing.T) {
+		orgID, projectID := newOrgProject(t)
+		require.NoError(t, usage.PGStore{}.Add(ctx, testDB.Pool, projectID, usage.MeterReportedCost, today, 5))
+
+		ids, err := insights.NewPgStore(testDB.Pool).ListOrgIDsWithCost(ctx, today.AddDate(0, 0, -1))
+
+		require.NoError(t, err)
+		assert.Contains(t, ids, orgID)
+	})
+
 	t.Run("the insights org list reads usage_daily", func(t *testing.T) {
 		orgID, projectID := newOrgProject(t)
 		require.NoError(t, usage.PGStore{}.Add(ctx, testDB.Pool, projectID, usage.MeterComputeCost, today, 5))

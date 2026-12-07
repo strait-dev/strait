@@ -18,6 +18,11 @@ import { type AnomalySeverity, REFETCH_10M } from "./types";
 export type AnomalyAlert = {
   /** Organization ID that triggered the alert. */
   org_id: string;
+  /**
+   * Which amount spiked. `spike_ratio`, `top_contributor`, and `severity` are
+   * about that amount.
+   */
+  kind: "spend" | "reported_cost";
   /** Today's total spend in micro-USD. */
   today_spend: number;
   /** 7-day average daily spend in micro-USD. */
@@ -28,6 +33,10 @@ export type AnomalyAlert = {
   top_contributor: string;
   /** Alert severity level. */
   severity: AnomalySeverity;
+  /** Cost today's runs reported themselves, in micro-USD. Never charged for. */
+  reported_cost_microusd: number;
+  /** 7-day average daily reported cost in micro-USD. */
+  avg_7d_reported_cost_microusd: number;
 };
 
 /** Server function to fetch active anomaly alerts. */

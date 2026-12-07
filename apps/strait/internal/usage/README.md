@@ -86,7 +86,7 @@ Existing connections are never evicted.
 - `CostService` (`cost_service.go`): `GetCostHistory`, `GetProjectCosts`, and
   `ExportCostCSV`. `ExportCSV` neutralises spreadsheet formulas. Project costs and the CSV show
   the `reported_cost` meter on its own (`reported_cost_microusd`, `reported_cost_usd`); spend and
-  totals never include it. History has no reported field.
+  totals never include it. History has the same `reported_cost_microusd` field per day.
 - `RunCostRecorder` (`cost_recorder.go`): `RecordHTTPRunCost`, `RecordWorkerRunCost`, and
   `RecordRunCost`. Each completed run adds a flat 20 microusd to the `compute_cost` meter in
   `usage_daily` (token cost goes to `token_cost`). The run count is not written here: runs are
