@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 type fakeBudgetRun struct {
 	state      domain.RunStateName
 	generation int64
+	attempt    int
 	jobID      string
 	failure    map[string]any
 }
@@ -67,7 +69,7 @@ func (f *fakeBudgetData) spends(microUSD int64) *fakeBudgetData {
 func (f *fakeBudgetData) claim(runID string) RunClaim {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.runs[runID] = &fakeBudgetRun{state: domain.RunStateRunning, generation: 1, jobID: "job-1"}
+	f.runs[runID] = &fakeBudgetRun{state: domain.RunStateRunning, generation: 1, attempt: 1, jobID: "job-1"}
 	return RunClaim{ProjectID: "proj-1", JobID: "job-1", RunID: runID, Generation: 1, State: domain.RunStateRunning}
 }
 
@@ -102,6 +104,28 @@ func (f *fakeBudgetData) RunJobID(_ context.Context, _ store.ProjectScope, runID
 		return run.jobID, nil
 	}
 	return "", nil
+}
+
+func (f *fakeBudgetData) LockRunForCost(_ context.Context, _ store.ProjectScope, runID string) (domain.CostRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	run, ok := f.runs[runID]
+	if !ok {
+		return domain.CostRun{}, store.ErrRunNotFound
+	}
+	return domain.CostRun{JobID: run.jobID, State: run.state, Attempt: run.attempt, Generation: run.generation}, nil
+}
+
+func (f *fakeBudgetData) SumReportedRunCost(_ context.Context, _ store.ProjectScope, runID, keyPrefix string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var total int64
+	for key, charge := range f.charges {
+		if charge.RunID == runID && strings.HasPrefix(key, keyPrefix) {
+			total = saturatingAdd(total, charge.AmountMicroUSD)
+		}
+	}
+	return total, nil
 }
 
 func (f *fakeBudgetData) LockCostBudgets(_ context.Context, scope store.ProjectScope, orgKey string) error {

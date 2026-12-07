@@ -391,22 +391,39 @@ func TestBudgetDefinitions(t *testing.T) {
 func TestBudgetPerRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	charge := func(key string, amount int64) RunCharge {
-		return RunCharge{Key: key, ExecutionMode: "http", AmountMicroUSD: amount}
+	scope, err := store.NewProjectScope("proj-1")
+	require.NoError(t, err)
+	// report sends what the first attempt of run-1 has cost so far.
+	report := func(budgets *Budgets, total int64) (CostReportResult, error) {
+		return budgets.ReportRunCost(ctx, scope, CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: total})
+	}
+	setup := func(budgetList ...domain.CostBudget) (*fakeBudgetData, *Budgets) {
+		data := newFakeBudgetData(budgetList...)
+		data.claim("run-1")
+		return data, newTestBudgets(data, budgetNow)
+	}
+	perRun := func(action domain.CostBudgetAction) domain.CostBudget {
+		return jobBudget("b1", domain.CostPeriodRun, 100, action)
 	}
 
 	t.Run("USE-061 a block budget ends the run when its spend passes the limit and keeps the cost", func(t *testing.T) {
 		t.Parallel()
-		data := newFakeBudgetData(jobBudget("b1", domain.CostPeriodRun, 100, domain.CostBudgetBlock))
-		budgets := newTestBudgets(data, budgetNow)
-		claim := data.claim("run-1")
+		data, budgets := setup(perRun(domain.CostBudgetBlock))
 
-		require.NoError(t, budgets.ChargeRun(ctx, claim, charge("step-1", 100)), "the limit itself may be spent")
-		err := budgets.ChargeRun(ctx, claim, charge("step-2", 1))
+		atLimit, err := report(budgets, 100)
+		require.NoError(t, err, "the limit itself may be spent")
+		assert.Equal(t, int64(100), atLimit.RunMicroUSD)
+		assert.Equal(t, domain.RunStateRunning, atLimit.State)
+
+		over, err := report(budgets, 101)
 		require.ErrorIs(t, err, ErrBudgetExhausted)
 
+		assert.Equal(t, CostReportResult{
+			RunMicroUSD: 101, PreviousState: domain.RunStateRunning, State: domain.RunStateDeadLetter,
+		}, over)
 		assert.Equal(t, domain.RunStateDeadLetter, data.state("run-1"))
 		assert.Equal(t, domain.FailureReasonNonRetryable, data.runs["run-1"].failure["failure_reason"])
+		assert.Equal(t, budgetNow, data.runs["run-1"].failure["finished_at"])
 		assert.Contains(t, data.runs["run-1"].failure["error"], "b1")
 		assert.Len(t, data.charges, 2, "what the run did stays recorded")
 		assert.Len(t, data.breaches, 1)
@@ -414,32 +431,119 @@ func TestBudgetPerRun(t *testing.T) {
 
 	t.Run("USE-061 a warn budget only announces", func(t *testing.T) {
 		t.Parallel()
-		data := newFakeBudgetData(jobBudget("b1", domain.CostPeriodRun, 100, domain.CostBudgetWarn))
-		budgets := newTestBudgets(data, budgetNow)
-		claim := data.claim("run-1")
-		require.NoError(t, budgets.ChargeRun(ctx, claim, charge("step-1", 500)))
+		data, budgets := setup(perRun(domain.CostBudgetWarn))
+		_, err := report(budgets, 500)
+		require.NoError(t, err)
 		assert.Equal(t, domain.RunStateRunning, data.state("run-1"))
 		assert.Len(t, data.breaches, 1)
 	})
 
-	t.Run("USE-061 a hold budget pauses the run", func(t *testing.T) {
+	t.Run("USE-061 a hold budget pauses the run, and an approved run is not held again", func(t *testing.T) {
 		t.Parallel()
-		data := newFakeBudgetData(jobBudget("b1", domain.CostPeriodRun, 100, domain.CostBudgetHold))
-		claim := data.claim("run-1")
-		require.ErrorIs(t, newTestBudgets(data, budgetNow).ChargeRun(ctx, claim, charge("step-1", 101)), ErrBudgetHeld)
+		data, budgets := setup(perRun(domain.CostBudgetHold))
+		_, err := report(budgets, 101)
+		require.ErrorIs(t, err, ErrBudgetHeld)
 		assert.Equal(t, domain.RunStatePaused, data.state("run-1"))
-	})
+		require.True(t, data.holds["run-1"].open)
 
-	t.Run("USE-061 the same cost reported again changes nothing and a negative cost is rejected", func(t *testing.T) {
-		t.Parallel()
-		data := newFakeBudgetData(jobBudget("b1", domain.CostPeriodRun, 100, domain.CostBudgetBlock))
-		budgets := newTestBudgets(data, budgetNow)
-		claim := data.claim("run-1")
-		require.NoError(t, budgets.ChargeRun(ctx, claim, charge("step-1", 80)))
-		require.NoError(t, budgets.ChargeRun(ctx, claim, charge("step-1", 80)))
-		require.ErrorIs(t, budgets.ChargeRun(ctx, claim, charge("step-2", -1)), ErrBudgetInvalid)
+		// The execution that was held may still say what it went on to spend.
+		late, err := report(budgets, 150)
+		require.ErrorIs(t, err, ErrBudgetHeld)
+		assert.Equal(t, int64(150), late.RunMicroUSD)
+		assert.Equal(t, domain.RunStatePaused, late.State)
+
+		require.NoError(t, budgets.Approve(ctx, scope, "run-1", "person", false))
+		data.runs["run-1"].state = domain.RunStateRunning
+		_, err = report(budgets, 40)
+		require.NoError(t, err)
 		assert.Equal(t, domain.RunStateRunning, data.state("run-1"))
 	})
+
+	t.Run("USE-061 a report is a total, so sending it again or late records nothing twice", func(t *testing.T) {
+		t.Parallel()
+		data, budgets := setup(perRun(domain.CostBudgetBlock))
+		for _, total := range []int64{30, 80, 80, 50, 0} {
+			result, err := report(budgets, total)
+			require.NoError(t, err)
+			assert.LessOrEqual(t, result.RunMicroUSD, int64(80))
+		}
+		require.Len(t, data.charges, 2)
+		var recorded int64
+		for _, charge := range data.charges {
+			recorded += charge.AmountMicroUSD
+			assert.Equal(t, domain.UsageMeterTokenCost, charge.Meter, "compute_cost is Strait's price, not the run's")
+			assert.Equal(t, domain.CostExecutionModeReported, charge.ExecutionMode)
+			assert.True(t, charge.KeepReservation, "the run's own price is still to come")
+		}
+		assert.Equal(t, int64(80), recorded)
+	})
+
+	t.Run("USE-061 a later claim reports from zero and the run's budget counts every claim", func(t *testing.T) {
+		t.Parallel()
+		data, budgets := setup(perRun(domain.CostBudgetBlock))
+		_, err := report(budgets, 60)
+		require.NoError(t, err)
+		data.runs["run-1"].generation = 2
+
+		result, err := report(budgets, 60)
+
+		require.ErrorIs(t, err, ErrBudgetExhausted)
+		assert.Equal(t, int64(120), result.RunMicroUSD)
+	})
+
+	t.Run("USE-061 a waiting run records the cost and is stopped at its next claim, not now", func(t *testing.T) {
+		t.Parallel()
+		data, budgets := setup(perRun(domain.CostBudgetBlock))
+		data.runs["run-1"].state = domain.RunStateWaiting
+
+		result, err := report(budgets, 101)
+
+		require.ErrorIs(t, err, ErrBudgetExhausted)
+		assert.Equal(t, domain.RunStateWaiting, result.State)
+		assert.Equal(t, int64(101), result.RunMicroUSD)
+	})
+
+	t.Run("USE-061 USE-058 a day budget the report uses up is announced and does not stop the run", func(t *testing.T) {
+		t.Parallel()
+		data, budgets := setup(projectBudget("day", domain.CostPeriodDay, 100, domain.CostBudgetBlock))
+		_, err := report(budgets, 500)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateRunning, data.state("run-1"))
+		assert.Len(t, data.breaches, 1)
+	})
+
+	t.Run("USE-061 a report with no budget is still recorded", func(t *testing.T) {
+		t.Parallel()
+		data, budgets := setup()
+		result, err := report(budgets, 7)
+		require.NoError(t, err)
+		assert.Equal(t, int64(7), result.RunMicroUSD)
+		assert.Len(t, data.charges, 1)
+	})
+
+	for name, tc := range map[string]struct {
+		change  func(*fakeBudgetRun)
+		report  CostReport
+		wantErr error
+	}{
+		"USE-060 USE-061 a negative cost is rejected":   {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: -1}, wantErr: ErrBudgetInvalid},
+		"USE-060 USE-061 a mistaken unit is rejected":   {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: MaxReportedRunCostMicroUSD + 1}, wantErr: ErrBudgetInvalid},
+		"USE-061 another attempt cannot report":         {report: CostReport{RunID: "run-1", Attempt: 2, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict},
+		"USE-061 a run that is queued again cannot":     {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict, change: func(r *fakeBudgetRun) { r.state = domain.RunStateQueued }},
+		"USE-061 an unknown run is not found":           {report: CostReport{RunID: "run-2", Attempt: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunNotFound},
+		"USE-061 an ended run cannot report more spend": {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict, change: func(r *fakeBudgetRun) { r.state = domain.RunStateCompleted }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			data, budgets := setup(perRun(domain.CostBudgetBlock))
+			if tc.change != nil {
+				tc.change(data.runs["run-1"])
+			}
+			_, err := budgets.ReportRunCost(ctx, scope, tc.report)
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Empty(t, data.charges)
+		})
+	}
 }
 
 func TestBudgetWindows(t *testing.T) {

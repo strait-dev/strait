@@ -125,11 +125,25 @@ type CostCharge struct {
 	RunID          string
 	ExecutionMode  string
 	AmountMicroUSD int64
+	// Meter is the usage meter AmountMicroUSD is added to; empty is compute_cost.
+	Meter UsageMeter
 	// TokenMicroUSD is added to the token_cost meter. Budgets do not count it.
 	TokenMicroUSD int64
 	At            time.Time
 	// KeepReservation leaves the run's reservation in place: the run is still working.
 	KeepReservation bool
+}
+
+// CostExecutionModeReported marks a cost a run reported about itself, as opposed to the
+// price Strait records for running it.
+const CostExecutionModeReported = "reported"
+
+// CostRun is what a cost report needs to know about the run it is for.
+type CostRun struct {
+	JobID      string
+	State      RunStateName
+	Attempt    int
+	Generation int64
 }
 
 // CostHold is a run that a budget paused for a person.

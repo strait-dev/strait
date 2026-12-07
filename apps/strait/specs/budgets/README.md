@@ -63,5 +63,8 @@ several minutes for the same result.
   assumes the cost write lands inside it.
 - The model has one budget. Several budgets add no new interleaving: one lock covers the
   organization's budgets and one the project's, always taken in that order.
+- Cost a running run reports about itself is not modeled. Nothing reserves it, so it can take a
+  day or month budget past its limit by what the running runs report. Its stop of the run takes
+  the same lock and writes the same hold as `AdmitWrite`.
 - A run's price is fixed. Reserving less than a run later costs would raise the bound by the
   difference.

@@ -169,3 +169,34 @@ func isolationUsageDaily(t *testing.T, ctx context.Context, q *store.Queries, ow
 		args:  []any{owner.ProjectID()},
 	}
 }
+
+// TestCostReportReadsAreScoped covers the reads a cost report makes: another project
+// neither finds the run it would lock nor sees what the run's reports recorded.
+func TestCostReportReadsAreScoped(t *testing.T) {
+	ctx := t.Context()
+	q := mustStore(t)
+	owner, other := scopedProject(newID()), scopedProject(newID())
+	run := isolationCostRun(t, ctx, q, owner)
+	charge := isolationCostCharge(run)
+	charge.Key = "run_report:" + run.ID + ":1:20"
+	_, err := q.SettleCost(ctx, owner, charge)
+	require.NoError(t, err)
+
+	t.Run("DB-023 USE-061 the run is locked only by its project", func(t *testing.T) {
+		locked, err := q.LockRunForCost(ctx, owner, run.ID)
+		require.NoError(t, err)
+		require.Equal(t, run.JobID, locked.JobID)
+		_, err = q.LockRunForCost(ctx, other, run.ID)
+		require.ErrorIs(t, err, store.ErrRunNotFound)
+	})
+
+	t.Run("DB-023 USE-061 reported cost is summed only for its project", func(t *testing.T) {
+		prefix := "run_report:" + run.ID + ":1:"
+		own, err := q.SumReportedRunCost(ctx, owner, run.ID, prefix)
+		require.NoError(t, err)
+		require.Equal(t, int64(20), own)
+		foreign, err := q.SumReportedRunCost(ctx, other, run.ID, prefix)
+		require.NoError(t, err)
+		require.Zero(t, foreign)
+	})
+}

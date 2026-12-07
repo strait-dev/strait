@@ -63,9 +63,11 @@ Existing connections are never evicted.
 - `Admit(ctx, RunClaim) error`: decide a claimed run before it is called. Nil reserves the run's
   expected cost; `ErrBudgetExhausted` means a `block` budget is breached; `ErrBudgetHeld` means
   the run was moved to `paused` for a person.
-- `ChargeRun(ctx, RunClaim, RunCharge) error`: record a cost a running run reports and apply its
-  per-run budgets: `block` ends the run in `dead_letter` as `non_retryable`, `hold` pauses it,
-  `warn` only announces. No production caller reports mid-run cost.
+- `ReportRunCost(ctx, scope, CostReport) (CostReportResult, error)`: record the total a running
+  run says it has cost and apply its per-run budgets to everything it spent: `block` ends the run
+  in `dead_letter` as `non_retryable`, `hold` pauses it, `warn` only announces. `internal/api`
+  serves it as `POST /sdk/v1/runs/{runID}/cost`. A report for another attempt, or for a run that
+  is not running, waiting, or paused, is `store.ErrRunConflict`.
 - `SetProjectBudget`, `ListProjectBudgets`, `DeleteProjectBudget`, `ProjectMonth`: project and
   job budgets. `SetOrgBudget`, `ListOrgBudgets`, `DeleteOrgBudget`, `OrgTimezone`,
   `SetOrgTimezone`: organization budgets. The API checks who may call which.
@@ -136,8 +138,8 @@ Migration `000008_usage`. The queries live in `store/cost_*.go` and take a scope
 
 | Table | Holds |
 |---|---|
-| `usage_daily` | one total per `project_id, day, meter`; run cost is `compute_cost` and `token_cost`, in microusd |
-| `billing_cost_events` | the cost ledger: one row per charge key, which makes a repeat do nothing; budgets sum it |
+| `usage_daily` | one total per `project_id, day, meter`; Strait's run price is `compute_cost`, cost a run reports is `token_cost`, in microusd |
+| `billing_cost_events` | the cost ledger: one row per charge key, which makes a repeat do nothing; budgets sum it. Its `compute_cost_microusd` column is the amount of any row; `execution_mode` `reported` marks a run's own report |
 | `cost_budgets` | one budget per owner, scope, and period |
 | `cost_reservations` | what each claimed run is expected to cost until its cost is recorded |
 | `cost_holds` | why a run is paused, and which budgets a person approved it to pass |
@@ -216,6 +218,13 @@ budget uses the project's `timezone` setting.
   `Reconcile` and the next day boundary; with the request transaction it rolls back cleanly.
 - The finish-time cost write is separate from run creation: a run counts on the `runs` meter
   even if it never finishes, and its cost lands on `compute_cost` only when it completes.
+- A cost report is a total per claim of the run, keyed by the run and its claim generation, and
+  records only the difference. A later claim runs the work again and reports from zero, and the
+  per-run budget counts every claim.
+- A report adds cost that no reservation covered, so a day or month budget can be passed by what
+  running runs report. Only a per-run budget stops a run that is working.
+- The run token is bound to the attempt, not yet to the claim: a report from an execution that a
+  later claim of the same attempt replaced is recorded under the later claim.
 - Amounts are whole `int64` and never negative. Sums saturate at the largest `int64` in the
   store, in the Postgres upsert, and in the reads, so a runaway value cannot wrap into a
   negative total or fail a read.

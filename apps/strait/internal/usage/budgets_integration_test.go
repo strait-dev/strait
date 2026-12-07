@@ -3,9 +3,11 @@
 package usage_test
 
 import (
+	"context"
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -68,6 +70,16 @@ func newPGBudgets() *usage.Budgets {
 	return usage.NewBudgets(usage.NewPGBudgetStore(store.New(testDB.Pool)), nil)
 }
 
+// reportCost sends what the first attempt of the claimed run has cost so far.
+func reportCost(ctx context.Context, t *testing.T, budgets *usage.Budgets, claim usage.RunClaim, total int64) (usage.CostReportResult, error) {
+	t.Helper()
+	scope, err := store.NewProjectScope(claim.ProjectID)
+	require.NoError(t, err)
+	var attempt int
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT attempt FROM runs WHERE id = $1`, claim.RunID).Scan(&attempt))
+	return budgets.ReportRunCost(ctx, scope, usage.CostReport{RunID: claim.RunID, Attempt: attempt, TotalMicroUSD: total})
+}
+
 // TestBudgetsPostgres proves what the in-memory store cannot: decisions of concurrent
 // claims, sums over the cost ledger, and a hold released once.
 func TestBudgetsPostgres(t *testing.T) {
@@ -117,7 +129,8 @@ func TestBudgetsPostgres(t *testing.T) {
 		})
 		require.NoError(t, err)
 		spent := first.claim(t)
-		require.NoError(t, budgets.ChargeRun(ctx, spent, usage.RunCharge{Key: spent.RunID, ExecutionMode: "http", AmountMicroUSD: 100}))
+		_, err = reportCost(ctx, t, budgets, spent, 100)
+		require.NoError(t, err)
 
 		for _, f := range []budgetFixture{first, second} {
 			err := budgets.Admit(ctx, f.claim(t))
@@ -162,13 +175,79 @@ func TestBudgetsPostgres(t *testing.T) {
 		require.NoError(t, err)
 		claim := f.claim(t)
 
-		err = newPGBudgets().ChargeRun(ctx, claim, usage.RunCharge{Key: claim.RunID + ":1", ExecutionMode: "http", AmountMicroUSD: 51})
+		_, err = reportCost(ctx, t, newPGBudgets(), claim, 51)
 		require.ErrorIs(t, err, usage.ErrBudgetExhausted)
 
 		var state, reason string
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT state, failure_reason FROM runs WHERE id = $1`, claim.RunID).Scan(&state, &reason))
 		assert.Equal(t, "dead_letter", state)
 		assert.Equal(t, "non_retryable", reason)
-		assert.EqualValues(t, 51, usedTotal(t, testDB.Pool, f.project, usage.MeterComputeCost))
+		assert.EqualValues(t, 51, usedTotal(t, testDB.Pool, f.project, usage.MeterTokenCost))
+		assert.Zero(t, usedTotal(t, testDB.Pool, f.project, usage.MeterComputeCost))
+	})
+
+	t.Run("USE-061 concurrent reports of one run record its largest total once", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		claim := f.claim(t)
+		budgets := newPGBudgets()
+
+		var wg conc.WaitGroup
+		for _, total := range []int64{10, 40, 20, 40, 30, 40, 5, 25} {
+			wg.Go(func() {
+				_, err := reportCost(ctx, t, budgets, claim, total)
+				assert.NoError(t, err)
+			})
+		}
+		wg.Wait()
+
+		assert.EqualValues(t, 40, usedTotal(t, testDB.Pool, f.project, usage.MeterTokenCost))
+	})
+
+	t.Run("USE-061 a run held mid-run is paused with a hold and released when the limit is raised", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		perRun := domain.CostBudget{
+			Scope: domain.CostBudgetJob, ScopeID: f.job.ID, Period: domain.CostPeriodRun,
+			LimitMicroUSD: 50, OnBreach: domain.CostBudgetHold,
+		}
+		_, err := store.New(testDB.Pool).UpsertCostBudget(ctx, f.scope, perRun)
+		require.NoError(t, err)
+		claim := f.claim(t)
+		budgets := newPGBudgets()
+
+		_, err = reportCost(ctx, t, budgets, claim, 51)
+		require.ErrorIs(t, err, usage.ErrBudgetHeld)
+		require.Equal(t, "paused", runState(t, claim.RunID))
+		holds, err := budgets.ListHolds(ctx, f.scope)
+		require.NoError(t, err)
+		require.Len(t, holds, 1)
+
+		perRun.LimitMicroUSD = 500
+		_, err = store.New(testDB.Pool).UpsertCostBudget(ctx, f.scope, perRun)
+		require.NoError(t, err)
+		_, err = budgets.ReleaseHeld(ctx)
+		require.NoError(t, err)
+
+		assert.Equal(t, "queued", runState(t, claim.RunID))
+		_, err = reportCost(ctx, t, budgets, claim, 60)
+		require.ErrorIs(t, err, store.ErrRunConflict, "the held execution is over once the run is queued again")
+	})
+
+	t.Run("USE-061 the hourly cost stats keep reported cost apart from the run price", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		claim := f.claim(t)
+		_, err := reportCost(ctx, t, newPGBudgets(), claim, 300)
+		require.NoError(t, err)
+		recorder := usage.NewRunCostRecorder(usage.NewCostPGStore(testDB.Pool), nil, nil)
+		require.NoError(t, recorder.RecordRunCost(ctx, f.project, claim.RunID, false))
+		hour := time.Now().UTC().Truncate(time.Hour)
+		require.NoError(t, store.New(testDB.Pool).AggregateCostStatsHourly(ctx, hour))
+
+		var reported, compute, runs int64
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `
+			SELECT usage_cost_microusd, compute_cost_microusd, run_count
+			FROM cost_stats_hourly WHERE project_id = $1 AND hour = $2`, f.project, hour).Scan(&reported, &compute, &runs))
+		assert.EqualValues(t, 300, reported)
+		assert.Equal(t, usage.HTTPCostPerRunMicrousd, compute)
+		assert.EqualValues(t, 1, runs)
 	})
 }

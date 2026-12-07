@@ -29,6 +29,41 @@ If Strait cannot check a `block` or `hold` budget, it does not call the run. The
 
 Days and months begin at midnight in the project's timezone. For an organization budget they begin at midnight in the organization's timezone, which is UTC until you set it.
 
+## Reporting what a run costs
+
+Strait records its own flat price for each completed run. A run can also report what it spends itself, for example on a model provider, so that your budgets count it.
+
+Call the SDK endpoint from your job with the run token Strait sent in the `X-Run-Token` header. Send the **total** this execution has spent so far, not the amount since the last call:
+
+```bash
+curl -X POST "https://api.strait.dev/sdk/v1/runs/$RUN_ID/cost" \
+  -H "Authorization: Bearer $RUN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"cost_microusd": 125000}'
+```
+
+```json
+{
+  "run_cost_microusd": 125020,
+  "status": "running",
+  "stop": false
+}
+```
+
+Because the value is a total, sending a report again or out of order records nothing twice. `run_cost_microusd` is everything recorded for the run, including earlier executions. The largest value you can send is `1000000000000` ($1,000,000).
+
+Reported cost counts against every budget that applies to the run and shows under `token_cost` in your usage. Each report applies the **per-run** budgets (`period: run`). Once the run has spent **more** than the limit:
+
+| `on_breach` | Effect of the report |
+| :--- | :--- |
+| `block` | A running run ends as `dead_letter` with `failure_reason` `non_retryable`. The response has `stop: true`. |
+| `hold` | A running run is `paused` for approval. The response has `stop: true`. When it is released, Strait calls your job again from the start. |
+| `warn` | The run goes on, and `budget.breached` is published. |
+
+When `stop` is true, stop working: Strait ignores the result of an execution whose run it ended or paused. A run that is waiting is not moved by a report; it is checked again before it is next called. Day and month budgets never stop a run that is already working; they apply to the next run.
+
+The endpoint answers `409` when the run is no longer executing this attempt, and `410` once the run has ended.
+
 ## Setting a budget
 
 A project or job budget is identified by its scope and period: sending it again changes it.

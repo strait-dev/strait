@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,6 +58,46 @@ func (q *Queries) RunJobID(ctx context.Context, scope ProjectScope, runID string
 		return "", fmt.Errorf("run job: %w", err)
 	}
 	return jobID, nil
+}
+
+// LockRunForCost reads one of the project's runs and locks its row, so that its state
+// holds until the transaction ends. It returns ErrRunNotFound when there is no such run.
+func (q *Queries) LockRunForCost(ctx context.Context, scope ProjectScope, runID string) (domain.CostRun, error) {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return domain.CostRun{}, fmt.Errorf("lock run for cost: %w", err)
+	}
+	var run domain.CostRun
+	err = q.db.QueryRow(ctx,
+		`SELECT COALESCE(definition_id::text, ''), state, attempt, ready_generation
+		 FROM runs WHERE project_id = $1 AND id = $2 FOR UPDATE`,
+		projectID, runID).Scan(&run.JobID, &run.State, &run.Attempt, &run.Generation)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.CostRun{}, ErrRunNotFound
+	}
+	if err != nil {
+		return domain.CostRun{}, fmt.Errorf("lock run for cost: %w", err)
+	}
+	return run, nil
+}
+
+// SumReportedRunCost returns what the cost reports whose keys start with keyPrefix have
+// recorded for the run.
+func (q *Queries) SumReportedRunCost(ctx context.Context, scope ProjectScope, runID, keyPrefix string) (int64, error) {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("sum reported run cost: %w", err)
+	}
+	var total int64
+	err = q.db.QueryRow(ctx,
+		`SELECT LEAST(COALESCE(SUM(compute_cost_microusd), 0), 9223372036854775807)::bigint
+		 FROM billing_cost_events
+		 WHERE project_id = $1 AND run_id = $2 AND starts_with(idempotency_key, $3)`,
+		projectID, runID, keyPrefix).Scan(&total)
+	if err != nil {
+		return 0, fmt.Errorf("sum reported run cost: %w", err)
+	}
+	return total, nil
 }
 
 // SumCostUse returns what was spent and what is reserved. Both sums come from one
@@ -172,11 +213,12 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 		}
 		recorded = tag.RowsAffected() > 0
 		if recorded {
+			amountMeter := cmp.Or(charge.Meter, domain.UsageMeterComputeCost)
 			for _, meter := range []struct {
 				name   domain.UsageMeter
 				amount int64
 			}{
-				{name: domain.UsageMeterComputeCost, amount: charge.AmountMicroUSD},
+				{name: amountMeter, amount: charge.AmountMicroUSD},
 				{name: domain.UsageMeterTokenCost, amount: charge.TokenMicroUSD},
 			} {
 				if meter.amount <= 0 {
