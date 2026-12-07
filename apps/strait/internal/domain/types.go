@@ -89,7 +89,7 @@ type EventType string
 
 const (
 	EventLog         EventType = "log"
-	EventStateChange EventType = "state_change"
+	EventStateChange EventType = "state_changed"
 	EventError       EventType = "error"
 	EventProgress    EventType = "progress"
 )

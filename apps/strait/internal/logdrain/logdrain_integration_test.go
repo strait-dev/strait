@@ -241,6 +241,8 @@ func TestWorker_ProcessDrain_WithRealStore(t *testing.T) {
 		"run moved to running", "run moved to completed", "step started", "step completed",
 	}, messages)
 	assert.Equal(t, []string{evt1.ID, evt2.ID}, []string{received[2].ID, received[3].ID})
+	assert.Equal(t, []domain.EventType{domain.EventStateChange, domain.EventStateChange},
+		[]domain.EventType{received[0].Type, received[1].Type})
 
 }
 

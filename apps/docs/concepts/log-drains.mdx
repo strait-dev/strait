@@ -111,6 +111,10 @@ Each log event delivered to your drain endpoint is a JSON object:
 
 Fields: timestamp (ISO 8601), level (debug/info/warn/error), message, run_id, job_id, project_id, attempt number.
 
+### State moves
+
+A drain also receives the entry Strait writes to a run's timeline each time the run changes state, along with what the run logged. These entries have `type` `state_changed`, `level` `info`, a message such as `run moved to completed`, and `data` with `from`, `to`, and `attempt`. To keep only what your code logged, drop entries of that type at your endpoint.
+
 ## Configuration
 
 | Variable | Default | Description |
