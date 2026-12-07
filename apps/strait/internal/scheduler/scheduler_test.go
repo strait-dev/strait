@@ -43,8 +43,8 @@ type mockSchedulerStore struct {
 	index  *mockIndexMaintenanceStore
 }
 
-func (m *mockSchedulerStore) ListCronJobs(ctx context.Context) ([]domain.Job, error) {
-	return m.cron.ListCronJobs(ctx)
+func (m *mockSchedulerStore) ListCronJobs(ctx context.Context, system store.SystemScope) ([]domain.Job, error) {
+	return m.cron.ListCronJobs(ctx, system)
 }
 
 func (m *mockSchedulerStore) ListCronWorkflows(ctx context.Context) ([]domain.Workflow, error) {

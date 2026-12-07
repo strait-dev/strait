@@ -41,7 +41,7 @@ func (s *trigJobStore) remove() {
 	s.deleted = true
 }
 
-func (s *trigJobStore) ListCronJobs(context.Context) ([]domain.Job, error) {
+func (s *trigJobStore) ListCronJobs(context.Context, store.SystemScope) ([]domain.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleted || !s.job.Enabled || s.job.Paused || s.job.Cron == "" {

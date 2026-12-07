@@ -410,7 +410,7 @@ func TestListJobs_IncludesPauseState(t *testing.T) {
 	t.Parallel()
 	pausedAt := time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC)
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
 			return []domain.Job{{
 				ID: "job-1", ProjectID: "proj-1", Name: "paused-job", Slug: "paused-job",
 				EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 30,

@@ -60,6 +60,8 @@ GET /v1/batch-operations/{batchID}?project_id=...
 }
 ```
 
+A batch operation belongs to the environment of its job. An [environment-scoped API key](/concepts/environments#environment-scoped-api-keys) lists and reads only those of its own environment, and gets `404` for another.
+
 - `item_count`: Number of items submitted.
 - `created_count`: Number of runs actually created (may be less due to deduplication).
 - `finished_at`: Set when all items have been processed. Null while in progress.

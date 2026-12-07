@@ -72,6 +72,18 @@ var isolationScoped = map[string]isolationCase{
 	"project_roles":        isolationProjectRole,
 	"resource_policies":    isolationResourcePolicy,
 	"tag_policies":         isolationTagPolicy,
+
+	"jobs":               isolationJob,
+	"job_versions":       isolationJobVersion,
+	"canary_deployments": isolationCanary,
+	"batch_operations":   isolationBatchOperation,
+}
+
+// isolationWritesByID names the scoped tables whose reads take a scope while
+// their writes still name a row by id alone, after the caller has checked the
+// row's project. Their cases carry no update or remove.
+var isolationWritesByID = map[string]string{
+	"jobs": "UpdateJob, DeleteJob, PauseJob, ResumeJob",
 }
 
 var isolationUnscoped = map[string]string{
@@ -82,11 +94,6 @@ var isolationUnscoped = map[string]string{
 	"record_legal_holds": "phase G",
 	// Written by a trigger on projects and read only by the system sweeps.
 	"project_tombstones": "no tenant data",
-
-	"jobs":               "P3-17",
-	"job_versions":       "P3-17",
-	"canary_deployments": "P3-17",
-	"batch_operations":   "P3-17",
 
 	// Written for the project of the job that was triggered and drained by a
 	// system loop. No caller reads them by tenant.
@@ -176,6 +183,10 @@ func TestProjectIsolationHarness(t *testing.T) {
 	}
 	for _, table := range slices.Sorted(maps.Keys(isolationScoped)) {
 		assert.Contains(t, tables, table, "scoped table is not in the schema")
+	}
+	for _, table := range slices.Sorted(maps.Keys(isolationWritesByID)) {
+		assert.Contains(t, isolationScoped, table, "a table with writes by id must have scoped reads")
+		t.Logf("writes by id: %s (%s)", table, isolationWritesByID[table])
 	}
 	t.Log("tables not scoped yet:")
 	for _, table := range slices.Sorted(maps.Keys(isolationUnscoped)) {
@@ -733,5 +744,92 @@ func isolationInboundEvent(t *testing.T, ctx context.Context, q *store.Queries, 
 		},
 		where: `id = $1`,
 		args:  []any{event.ID},
+	}
+}
+
+func isolationJob(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	job := mustCreateJob(t, ctx, q, owner.ProjectID())
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetJobBySlug(ctx, scope, job.Slug)
+			return isolationSeen(err, store.ErrJobNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListJobs(ctx, scope, 10, nil)
+			return slices.ContainsFunc(listed, func(j domain.Job) bool { return j.ID == job.ID }), err
+		},
+		where: `id = $1`,
+		args:  []any{job.ID},
+	}
+}
+
+func isolationJobVersion(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	job := mustCreateJob(t, ctx, q, owner.ProjectID())
+	job.Name = "renamed"
+	require.NoError(t, q.UpdateJob(ctx, job))
+	versions, err := q.ListJobVersionsByJob(ctx, owner, job.ID, 10, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, versions)
+	version := versions[0]
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetJobVersionByVersionID(ctx, scope, job.ID, version.VersionID)
+			return isolationSeen(err, store.ErrJobVersionNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListJobVersionsByJob(ctx, scope, job.ID, 10, nil)
+			return len(listed) > 0, err
+		},
+		where: `id = $1`,
+		args:  []any{version.ID},
+	}
+}
+
+func isolationCanary(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	wf := &domain.Workflow{ID: newID(), ProjectID: owner.ProjectID(), Name: "isolated", Slug: "isolated-" + newID(), Enabled: true}
+	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	canary := &domain.CanaryDeployment{
+		WorkflowID: wf.ID, ProjectID: owner.ProjectID(),
+		SourceVersion: 1, TargetVersion: 2, TrafficPct: 10, Status: "active",
+	}
+	require.NoError(t, q.CreateCanaryDeployment(ctx, canary))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetActiveCanaryDeployment(ctx, scope, wf.ID)
+			return isolationSeen(err, store.ErrCanaryNotFound)
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.UpdateCanaryDeploymentTraffic(ctx, scope, wf.ID, 90), store.ErrCanaryNotFound)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.CompleteCanaryDeployment(ctx, scope, wf.ID, "rolled_back"), store.ErrCanaryNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{canary.ID},
+	}
+}
+
+func isolationBatchOperation(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	job := mustCreateJob(t, ctx, q, owner.ProjectID())
+	op := &domain.BatchOperation{ID: newID(), ProjectID: owner.ProjectID(), JobID: job.ID, ItemCount: 3, CreatedBy: "isolation"}
+	require.NoError(t, q.CreateBatchOperation(ctx, op))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetBatchOperation(ctx, scope, op.ID)
+			return isolationSeen(err, store.ErrBatchOperationNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListBatchOperations(ctx, scope, 10, nil)
+			return slices.ContainsFunc(listed, func(o domain.BatchOperation) bool { return o.ID == op.ID }), err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			return q.FinalizeBatchOperation(ctx, scope, op.ID, 3)
+		},
+		where: `id = $1`,
+		args:  []any{op.ID},
 	}
 }

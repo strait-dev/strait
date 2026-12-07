@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/danielgtaylor/huma/v2"
-
 	"strait/internal/domain"
+	"strait/internal/store"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -127,7 +127,8 @@ func TestSecurityChildRunLimits(t *testing.T) {
 			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 				return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true}, nil
 			},
-			GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
+			GetJobBySlugFunc: func(_ context.Context, scope store.TenantScope, _ string) (*domain.Job, error) {
+				projectID := scope.ProjectID()
 				return &domain.Job{ID: "job-1", ProjectID: projectID, Enabled: true}, nil
 			},
 			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
@@ -215,7 +216,8 @@ func TestChildRunRefusesUnavailableJob(t *testing.T) {
 					return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 				},
 				GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return job(id, "proj-1"), nil },
-				GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
+				GetJobBySlugFunc: func(_ context.Context, scope store.TenantScope, _ string) (*domain.Job, error) {
+					projectID := scope.ProjectID()
 					return job("job-1", projectID), nil
 				},
 				UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {

@@ -27,7 +27,8 @@ const (
 func newIsolationStore() *APIStoreMock {
 	now := time.Now()
 	return &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
+			projectID := scope.ProjectID()
 			if projectID == projectA {
 				return []domain.Job{{ID: "job-a", ProjectID: projectA, Name: "Job A", Slug: "job-a", CreatedAt: now}}, nil
 			}

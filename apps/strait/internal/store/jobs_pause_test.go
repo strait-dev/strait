@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
@@ -256,7 +257,7 @@ func TestListCronJobs_ExcludesPausedJobs(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-cron-pause"))
 
 	// Verify the cron job appears before pausing.
-	jobsBefore, err := q.ListCronJobs(ctx)
+	jobsBefore, err := q.ListCronJobs(ctx, store.NewSystemScope("test"))
 	require.NoError(t, err)
 
 	var foundBefore bool
@@ -274,7 +275,7 @@ func TestListCronJobs_ExcludesPausedJobs(t *testing.T) {
 	// Pause the job.
 
 	// Paused cron job should NOT appear in ListCronJobs.
-	jobsAfter, err := q.ListCronJobs(ctx)
+	jobsAfter, err := q.ListCronJobs(ctx, store.NewSystemScope("test"))
 	require.NoError(t, err)
 
 	for _, j := range jobsAfter {
@@ -298,7 +299,7 @@ func TestListCronJobs_ResumedJobReappears(t *testing.T) {
 
 	// Pause then resume.
 
-	jobs, err := q.ListCronJobs(ctx)
+	jobs, err := q.ListCronJobs(ctx, store.NewSystemScope("test"))
 	require.NoError(t, err)
 
 	var found bool
@@ -325,7 +326,7 @@ func TestListCronJobs_MixedPausedAndActive(t *testing.T) {
 			ID, "paused",
 	))
 
-	jobs, err := q.ListCronJobs(ctx)
+	jobs, err := q.ListCronJobs(ctx, store.NewSystemScope("test"))
 	require.NoError(t, err)
 
 	var foundPaused, foundActive bool
@@ -357,7 +358,7 @@ func TestListCronJobs_LongPauseNoCronAccumulation(t *testing.T) {
 	// Simulate multiple cron scheduler ticks -- each calls ListCronJobs.
 	// The paused job should never be returned, so no runs would be queued.
 	for range 10 {
-		jobs, err := q.ListCronJobs(ctx)
+		jobs, err := q.ListCronJobs(ctx, store.NewSystemScope("test"))
 		require.NoError(t, err)
 
 		for _, j := range jobs {
@@ -371,7 +372,7 @@ func TestListCronJobs_LongPauseNoCronAccumulation(t *testing.T) {
 
 	// Resume and verify it appears again.
 
-	jobs, err := q.ListCronJobs(ctx)
+	jobs, err := q.ListCronJobs(ctx, store.NewSystemScope("test"))
 	require.NoError(t, err)
 
 	var found bool
@@ -407,7 +408,7 @@ func TestGroupPause_ExcludesCronJobs(t *testing.T) {
 	// Pause via group.
 
 	// Cron should not see the group-paused job.
-	jobs, err := q.ListCronJobs(ctx)
+	jobs, err := q.ListCronJobs(ctx, store.NewSystemScope("test"))
 	require.NoError(t, err)
 
 	for _, j := range jobs {
@@ -420,7 +421,7 @@ func TestGroupPause_ExcludesCronJobs(t *testing.T) {
 	// Resume via group.
 
 	// Should reappear.
-	jobs, err = q.ListCronJobs(ctx)
+	jobs, err = q.ListCronJobs(ctx, store.NewSystemScope("test"))
 	require.NoError(t, err)
 
 	var found bool

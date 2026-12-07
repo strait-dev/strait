@@ -71,6 +71,11 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+
 	// Slug lookup: return a single-item list when ?slug= is provided.
 	if input.Slug != "" {
 		emptyPage := func() *ListJobsOutput {
@@ -78,15 +83,12 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 				return j.CreatedAt.Format(time.RFC3339Nano)
 			})}
 		}
-		job, jobErr := s.store.GetJobBySlug(ctx, projectID, input.Slug)
+		job, jobErr := s.store.GetJobBySlug(ctx, scope, input.Slug)
 		if jobErr != nil {
 			if errors.Is(jobErr, store.ErrJobNotFound) {
 				return emptyPage(), nil
 			}
 			return nil, huma.Error500InternalServerError("failed to look up job by slug")
-		}
-		if callerEnv := environmentIDFromContext(ctx); callerEnv != "" && job.EnvironmentID != callerEnv {
-			return emptyPage(), nil
 		}
 		return &ListJobsOutput{Body: paginatedResult([]domain.Job{*job}, limit, func(j domain.Job) string {
 			return j.CreatedAt.Format(time.RFC3339Nano)
@@ -98,30 +100,15 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 		listErr error
 	)
 	if input.TagKey != "" {
-		jobs, listErr = s.store.ListJobsByTag(ctx, projectID, input.TagKey, input.TagValue, limit+1, cursor)
+		jobs, listErr = s.store.ListJobsByTag(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
 	} else {
-		jobs, listErr = s.store.ListJobs(ctx, projectID, limit+1, cursor)
+		jobs, listErr = s.store.ListJobs(ctx, scope, limit+1, cursor)
 	}
 	if listErr != nil {
 		return nil, huma.Error500InternalServerError("failed to list jobs")
 	}
-	jobs = filterJobsForEnvironment(ctx, jobs)
 
 	return &ListJobsOutput{Body: paginatedResult(jobs, limit, func(j domain.Job) string {
 		return j.CreatedAt.Format(time.RFC3339Nano)
 	})}, nil
-}
-
-func filterJobsForEnvironment(ctx context.Context, jobs []domain.Job) []domain.Job {
-	callerEnv := environmentIDFromContext(ctx)
-	if callerEnv == "" {
-		return jobs
-	}
-	filtered := jobs[:0]
-	for _, job := range jobs {
-		if job.EnvironmentID == callerEnv {
-			filtered = append(filtered, job)
-		}
-	}
-	return filtered
 }

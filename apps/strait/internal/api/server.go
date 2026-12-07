@@ -102,14 +102,14 @@ type ProjectStore interface {
 type JobStore interface {
 	CreateJob(ctx context.Context, job *domain.Job) error
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
-	GetJobBySlug(ctx context.Context, projectID, slug string) (*domain.Job, error)
-	ListJobs(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Job, error)
+	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)
+	ListJobs(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Job, error)
 	UpdateJob(ctx context.Context, job *domain.Job) error
 	DeleteJob(ctx context.Context, id string) error
 	BatchUpdateJobsEnabled(ctx context.Context, ids []string, enabled bool, projectID string) (int64, error)
-	ListJobsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error)
-	ListJobVersionsByJob(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
-	GetJobVersionByVersionID(ctx context.Context, versionID string) (*domain.JobVersion, error)
+	ListJobsByTag(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListJobVersionsByJob(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
+	GetJobVersionByVersionID(ctx context.Context, scope store.TenantScope, jobID, versionID string) (*domain.JobVersion, error)
 	GetJobHealthStats(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
 	CreateJobGroup(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
 	GetJobGroup(ctx context.Context, scope store.ProjectScope, id string) (*domain.JobGroup, error)
@@ -261,9 +261,9 @@ type RunIdempotencyStore interface {
 // RunBatchStore handles batch operations, debouncing, and bulk cancellation.
 type RunBatchStore interface {
 	CreateBatchOperation(ctx context.Context, op *domain.BatchOperation) error
-	FinalizeBatchOperation(ctx context.Context, batchID string, createdCount int) error
-	GetBatchOperation(ctx context.Context, batchID, projectID string) (*domain.BatchOperation, error)
-	ListBatchOperations(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.BatchOperation, error)
+	FinalizeBatchOperation(ctx context.Context, scope store.ProjectScope, batchID string, createdCount int) error
+	GetBatchOperation(ctx context.Context, scope store.TenantScope, batchID string) (*domain.BatchOperation, error)
+	ListBatchOperations(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.BatchOperation, error)
 	BulkCancelByFilter(ctx context.Context, projectID string, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
 	UpsertDebouncePending(ctx context.Context, d *domain.DebouncePending) error
 	InsertBatchBufferItem(ctx context.Context, item *domain.BatchBufferItem) error
@@ -368,9 +368,9 @@ type WorkflowStore interface {
 
 	// Canary deployments.
 	CreateCanaryDeployment(ctx context.Context, canary *domain.CanaryDeployment) error
-	GetActiveCanaryDeployment(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
-	UpdateCanaryDeploymentTraffic(ctx context.Context, workflowID string, trafficPct int) error
-	CompleteCanaryDeployment(ctx context.Context, workflowID, status string) error
+	GetActiveCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
+	UpdateCanaryDeploymentTraffic(ctx context.Context, scope store.ProjectScope, workflowID string, trafficPct int) error
+	CompleteCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID, status string) error
 }
 
 // DeploymentStore handles deployment version lifecycle operations.

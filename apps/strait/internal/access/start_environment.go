@@ -14,9 +14,9 @@ type StartTargetStore interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
-	GetJobBySlug(ctx context.Context, projectID, slug string) (*domain.Job, error)
+	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
-	GetActiveCanaryDeployment(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
+	GetActiveCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
 }
 
 // StartTargets decides what an environment-scoped key may start, change, or
@@ -93,7 +93,13 @@ func (t StartTargets) CheckChainEnvironment(ctx context.Context, actor Actor, jo
 		if slug == "" || (slug == job.Slug && job.EnvironmentID == actor.EnvironmentID) {
 			continue
 		}
-		target, err := t.Store.GetJobBySlug(ctx, job.ProjectID, slug)
+		project, err := store.NewProjectScope(job.ProjectID)
+		if err != nil {
+			return startCheckFailed(fmt.Errorf("get job %q: %w", slug, err))
+		}
+		// The whole project, so a target in another environment is refused
+		// below and never mistaken for a slug that names nothing.
+		target, err := t.Store.GetJobBySlug(ctx, project, slug)
 		switch {
 		case errors.Is(err, store.ErrJobNotFound):
 			return startOutsideEnvironment()
@@ -175,7 +181,11 @@ func (w *startWalk) workflow(ctx context.Context, id string) error {
 	}
 
 	versions := []int{wf.Version}
-	canary, err := w.store.GetActiveCanaryDeployment(ctx, id)
+	project, err := store.NewProjectScope(wf.ProjectID)
+	if err != nil {
+		return startCheckFailed(fmt.Errorf("get canary of workflow %s: %w", id, err))
+	}
+	canary, err := w.store.GetActiveCanaryDeployment(ctx, project, id)
 	switch {
 	case errors.Is(err, domain.ErrCanaryNotFound):
 	case err != nil:

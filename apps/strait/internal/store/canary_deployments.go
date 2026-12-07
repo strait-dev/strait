@@ -57,19 +57,27 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 	return nil
 }
 
-func (q *Queries) GetActiveCanaryDeployment(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error) {
+// GetActiveCanaryDeployment returns the active canary of a workflow of the
+// scope's project.
+func (q *Queries) GetActiveCanaryDeployment(ctx context.Context, scope ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetActiveCanaryDeployment")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get active canary deployment: %w", err)
+	}
 
 	query := `
 		SELECT id, workflow_id, project_id, source_version, target_version,
 		       traffic_pct, status, auto_promote_config, created_at, updated_at, completed_at
 		FROM canary_deployments
-		WHERE workflow_id = $1 AND status = 'active'
+		WHERE workflow_id = $1 AND project_id = $2 AND status = 'active'
+		  AND ` + liveProject("$2") + `
 		LIMIT 1`
 
 	var canary domain.CanaryDeployment
-	err := q.db.QueryRow(ctx, query, workflowID).Scan(
+	err = q.db.QueryRow(ctx, query, workflowID, projectID).Scan(
 		&canary.ID,
 		&canary.WorkflowID,
 		&canary.ProjectID,
@@ -92,16 +100,24 @@ func (q *Queries) GetActiveCanaryDeployment(ctx context.Context, workflowID stri
 	return &canary, nil
 }
 
-func (q *Queries) UpdateCanaryDeploymentTraffic(ctx context.Context, workflowID string, trafficPct int) error {
+// UpdateCanaryDeploymentTraffic moves the traffic share of the active canary of
+// a workflow of the scope's project.
+func (q *Queries) UpdateCanaryDeploymentTraffic(ctx context.Context, scope ProjectScope, workflowID string, trafficPct int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateCanaryDeploymentTraffic")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update canary traffic: %w", err)
+	}
 
 	query := `
 		UPDATE canary_deployments
 		SET traffic_pct = $1, updated_at = NOW()
-		WHERE workflow_id = $2 AND status = 'active'`
+		WHERE workflow_id = $2 AND project_id = $3 AND status = 'active'
+		  AND ` + liveProject("$3")
 
-	tag, err := q.db.Exec(ctx, query, trafficPct, workflowID)
+	tag, err := q.db.Exec(ctx, query, trafficPct, workflowID, projectID)
 	if err != nil {
 		return fmt.Errorf("update canary traffic: %w", err)
 	}
@@ -112,17 +128,25 @@ func (q *Queries) UpdateCanaryDeploymentTraffic(ctx context.Context, workflowID 
 	return nil
 }
 
-func (q *Queries) CompleteCanaryDeployment(ctx context.Context, workflowID, status string) error {
+// CompleteCanaryDeployment ends the active canary of a workflow of the scope's
+// project.
+func (q *Queries) CompleteCanaryDeployment(ctx context.Context, scope ProjectScope, workflowID, status string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CompleteCanaryDeployment")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("complete canary deployment: %w", err)
+	}
 
 	now := time.Now()
 	query := `
 		UPDATE canary_deployments
 		SET status = $1, completed_at = $2, updated_at = NOW()
-		WHERE workflow_id = $3 AND status = 'active'`
+		WHERE workflow_id = $3 AND project_id = $4 AND status = 'active'
+		  AND ` + liveProject("$4")
 
-	tag, err := q.db.Exec(ctx, query, status, now, workflowID)
+	tag, err := q.db.Exec(ctx, query, status, now, workflowID, projectID)
 	if err != nil {
 		return fmt.Errorf("complete canary deployment: %w", err)
 	}

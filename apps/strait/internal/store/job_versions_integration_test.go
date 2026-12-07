@@ -23,13 +23,14 @@ func TestCreateJobWritesItsFirstVersion(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-create"))
 
-	got, err := q.GetJobVersion(ctx, job.ID, 1)
+	scope := scopedProject(job.ProjectID)
+	got, err := q.GetJobVersionByVersionID(ctx, scope, job.ID, job.VersionID)
 	require.NoError(t, err)
 	require.Equal(t, job.VersionID, got.VersionID)
 	require.Equal(t, job.EndpointURL, got.EndpointURL)
 	require.Equal(t, job.MaxAttempts, got.MaxAttempts)
 
-	_, err = q.GetJobVersion(ctx, job.ID, 99)
+	_, err = q.GetJobVersionByVersionID(ctx, scope, job.ID, newID())
 	require.ErrorIs(t, err, store.ErrJobVersionNotFound)
 }
 
@@ -43,7 +44,7 @@ func TestEveryJobEditMakesAVersion(t *testing.T) {
 	require.NoError(t, q.UpdateJob(ctx, job))
 	require.NoError(t, q.UpdateJobEndpoint(ctx, job.ID, job.ProjectID, "https://example.com/moved", "", "secret"))
 
-	versions, err := q.ListJobVersionsByJob(ctx, job.ID, 10, nil)
+	versions, err := q.ListJobVersionsByJob(ctx, scopedProject(job.ProjectID), job.ID, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, versions, 3)
 	require.Equal(t, []int{3, 2, 1}, []int{versions[0].Version, versions[1].Version, versions[2].Version})
@@ -55,7 +56,7 @@ func TestEveryJobEditMakesAVersion(t *testing.T) {
 	require.Equal(t, "second", before.Name)
 	require.NotEqual(t, "https://example.com/moved", before.EndpointURL)
 
-	empty, err := q.ListJobVersionsByJob(ctx, newID(), 10, nil)
+	empty, err := q.ListJobVersionsByJob(ctx, scopedProject(job.ProjectID), newID(), 10, nil)
 	require.NoError(t, err)
 	require.Empty(t, empty)
 }
@@ -67,12 +68,12 @@ func TestGetJobVersionByVersionID_Lookup(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-by-vid"))
 
-	got, err := q.GetJobVersionByVersionID(ctx, job.VersionID)
+	got, err := q.GetJobVersionByVersionID(ctx, scopedProject(job.ProjectID), job.ID, job.VersionID)
 	require.NoError(t, err)
 	require.Equal(t, job.ID, got.JobID)
 
 	for _, unknown := range []string{newID(), "nonexistent"} {
-		_, err = q.GetJobVersionByVersionID(ctx, unknown)
+		_, err = q.GetJobVersionByVersionID(ctx, scopedProject(job.ProjectID), job.ID, unknown)
 		require.ErrorIs(t, err, store.ErrJobVersionNotFound)
 	}
 }

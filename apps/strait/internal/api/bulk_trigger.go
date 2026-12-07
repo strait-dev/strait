@@ -104,7 +104,11 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 		return nil, s.triggerLimitAPIError(err, "failed to enqueue bulk trigger")
 	}
 
-	if err := s.store.FinalizeBatchOperation(ctx, batchID, state.created); err != nil {
+	batchScope, err := requestProjectScope(job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.FinalizeBatchOperation(ctx, batchScope, batchID, state.created); err != nil {
 		slog.Error("failed to finalize batch operation", "batch_id", batchID, "error", err)
 	}
 

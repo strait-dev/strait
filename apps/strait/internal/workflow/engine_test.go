@@ -56,7 +56,7 @@ func (m *mockEngineStore) GetWorkflow(ctx context.Context, id string) (*domain.W
 	return nil, nil
 }
 
-func (m *mockEngineStore) GetActiveCanaryDeployment(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error) {
+func (m *mockEngineStore) GetActiveCanaryDeployment(ctx context.Context, _ store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
 	if m.getActiveCanaryDeploymentFn != nil {
 		return m.getActiveCanaryDeploymentFn(ctx, workflowID)
 	}

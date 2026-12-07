@@ -204,7 +204,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 					require.Equal(t, []any{"job-1"}, args)
 					return &mockRow{scanFn: jobScanFn(now, true)}
 				case strings.Contains(sql, "WHERE project_id = $1 AND slug = $2"):
-					require.Equal(t, []any{"project-1", "job-one"}, args)
+					require.Equal(t, []any{unitScopeProjectID, "job-one", ""}, args)
 					return &mockRow{scanFn: jobScanFn(now, false)}
 				default:
 					require.Failf(t, "unexpected query", "sql=%s args=%v", sql, args)
@@ -220,7 +220,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		require.Equal(t, map[string]string{"tier": "gold"}, got.Tags)
 		require.JSONEq(t, `{"tenant":"acme"}`, mustMarshalString(t, got.DefaultRunMetadata))
 
-		got, err = New(db).GetJobBySlug(context.Background(), "project-1", "job-one")
+		got, err = New(db).GetJobBySlug(context.Background(), scopedProject(unitScopeProjectID), "job-one")
 		require.NoError(t, err)
 		require.Equal(t, domain.ExecutionModeHTTP, got.ExecutionMode)
 		require.Empty(t, got.Queue)
@@ -230,7 +230,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		}
 		_, err = New(db).GetJob(context.Background(), "missing")
 		require.ErrorIs(t, err, ErrJobNotFound)
-		_, err = New(db).GetJobBySlug(context.Background(), "project-1", "missing")
+		_, err = New(db).GetJobBySlug(context.Background(), scopedProject(unitScopeProjectID), "missing")
 		require.ErrorIs(t, err, ErrJobNotFound)
 
 		scanErr := errors.New("scan failed")
@@ -240,7 +240,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		_, err = New(db).GetJob(context.Background(), "job-1")
 		require.ErrorContains(t, err, "get job")
 		require.ErrorIs(t, err, scanErr)
-		_, err = New(db).GetJobBySlug(context.Background(), "project-1", "job-one")
+		_, err = New(db).GetJobBySlug(context.Background(), scopedProject(unitScopeProjectID), "job-one")
 		require.ErrorContains(t, err, "get job by slug")
 		require.ErrorIs(t, err, scanErr)
 	})
@@ -405,20 +405,20 @@ func TestJobListAndTagUnit(t *testing.T) {
 		cursor := now.Add(time.Minute)
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "created_at < $2")
-				require.Contains(t, sql, "LIMIT $3")
-				require.Equal(t, []any{"project-1", cursor, 20}, args)
+				require.Contains(t, sql, "created_at < $3")
+				require.Contains(t, sql, "LIMIT $4")
+				require.Equal(t, []any{unitScopeProjectID, "", cursor, 20}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{jobScanFn(now, true)}}, nil
 			},
 		}
 
-		got, err := New(db).ListJobs(context.Background(), "project-1", 20, &cursor)
+		got, err := New(db).ListJobs(context.Background(), scopedProject(unitScopeProjectID), 20, &cursor)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "job-1", got[0].ID)
 
 		assertJobListErrors(t, func(q *Queries) ([]domain.Job, error) {
-			return q.ListJobs(context.Background(), "project-1", 10, nil)
+			return q.ListJobs(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 		}, "list jobs", "list jobs scan", "list jobs rows")
 	})
 
@@ -434,12 +434,12 @@ func TestJobListAndTagUnit(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListCronJobs(context.Background())
+		got, err := New(db).ListCronJobs(context.Background(), NewSystemScope("test"))
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 
 		assertJobListErrors(t, func(q *Queries) ([]domain.Job, error) {
-			return q.ListCronJobs(context.Background())
+			return q.ListCronJobs(context.Background(), NewSystemScope("test"))
 		}, "list cron jobs", "list cron jobs scan", "list cron jobs rows")
 	})
 
@@ -458,16 +458,16 @@ func TestJobListAndTagUnit(t *testing.T) {
 		}{
 			{
 				name:      "key only",
-				wantSQL:   []string{"tags ? $2", "LIMIT $3"},
-				wantArgs:  []any{"project-1", "tier", 10},
-				wantNoSQL: "tags ->> $2",
+				wantSQL:   []string{"tags ? $3", "LIMIT $4"},
+				wantArgs:  []any{unitScopeProjectID, "", "tier", 10},
+				wantNoSQL: "tags ->> $3",
 			},
 			{
 				name:     "key value cursor",
 				tagValue: "gold",
 				cursor:   &cursor,
-				wantSQL:  []string{"tags ->> $2 = $3", "created_at < $4", "LIMIT $5"},
-				wantArgs: []any{"project-1", "tier", "gold", cursor, 10},
+				wantSQL:  []string{"tags ->> $3 = $4", "created_at < $5", "LIMIT $6"},
+				wantArgs: []any{unitScopeProjectID, "", "tier", "gold", cursor, 10},
 			},
 		}
 		for _, tc := range tests {
@@ -487,14 +487,14 @@ func TestJobListAndTagUnit(t *testing.T) {
 					},
 				}
 
-				got, err := New(db).ListJobsByTag(context.Background(), "project-1", "tier", tc.tagValue, 10, tc.cursor)
+				got, err := New(db).ListJobsByTag(context.Background(), scopedProject(unitScopeProjectID), "tier", tc.tagValue, 10, tc.cursor)
 				require.NoError(t, err)
 				require.Len(t, got, 1)
 			})
 		}
 
 		assertJobListErrors(t, func(q *Queries) ([]domain.Job, error) {
-			return q.ListJobsByTag(context.Background(), "project-1", "tier", "", 10, nil)
+			return q.ListJobsByTag(context.Background(), scopedProject(unitScopeProjectID), "tier", "", 10, nil)
 		}, "list jobs by tag", "list jobs by tag scan", "list jobs by tag rows")
 	})
 }

@@ -74,7 +74,7 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, id string, version int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "run", JobID: versions[id][version]}}, nil
 		},
-		GetActiveCanaryDeploymentFunc: func(context.Context, string) (*domain.CanaryDeployment, error) {
+		GetActiveCanaryDeploymentFunc: func(context.Context, store.ProjectScope, string) (*domain.CanaryDeployment, error) {
 			return nil, domain.ErrCanaryNotFound
 		},
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {

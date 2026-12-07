@@ -30,7 +30,7 @@ type WorkflowTriggerer interface {
 
 // JobLookup resolves a job by slug within a project.
 type JobLookup interface {
-	GetJobBySlug(ctx context.Context, projectID, slug string) (*domain.Job, error)
+	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)
 }
 
 // JobEnqueuer enqueues a new job run.
@@ -93,7 +93,12 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		return
 	}
 
-	targetJob, err := t.jobLookup.GetJobBySlug(ctx, job.ProjectID, slug)
+	project, err := store.NewProjectScope(job.ProjectID)
+	if err != nil {
+		t.logger.Warn("chained job not looked up", "job_id", job.ID, "run_id", run.ID, "error", err)
+		return
+	}
+	targetJob, err := t.jobLookup.GetJobBySlug(ctx, project, slug)
 	if err != nil {
 		t.logger.Warn("chained job not found",
 			"job_id", job.ID,

@@ -343,7 +343,8 @@ func TestHandleGetJob_NotFound(t *testing.T) {
 func TestHandleListJobs_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
+			projectID := scope.ProjectID()
 			return []domain.Job{
 				{ID: "job-1", ProjectID: projectID, Name: "Job 1"},
 				{ID: "job-2", ProjectID: projectID, Name: "Job 2"},
@@ -532,7 +533,8 @@ func TestHandleListJobsByGroup_Success(t *testing.T) {
 func TestHandleListJobs_FilterByTag(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobsByTagFunc: func(_ context.Context, projectID, tagKey, tagValue string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByTagFunc: func(_ context.Context, scope store.TenantScope, tagKey string, tagValue string, _ int, _ *time.Time) ([]domain.Job, error) {
+			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||
 				tagKey !=

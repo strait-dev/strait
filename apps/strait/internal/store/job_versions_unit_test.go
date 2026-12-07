@@ -96,18 +96,18 @@ func TestJobVersionQueriesUnit(t *testing.T) {
 		var args []any
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, gotArgs ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "created_at < $2")
-				require.Contains(t, sql, "LIMIT $3")
+				require.Contains(t, sql, "created_at < $4")
+				require.Contains(t, sql, "LIMIT $5")
 				args = append([]any(nil), gotArgs...)
 				return &mockRows{scanFns: []func(dest ...any) error{jobVersionScanFn(want)}}, nil
 			},
 		}
 
-		got, err := New(db).ListJobVersionsByJob(context.Background(), "job-1", 10, &cursor)
+		got, err := New(db).ListJobVersionsByJob(context.Background(), scopedProject(unitScopeProjectID), "job-1", 10, &cursor)
 
 		require.NoError(t, err)
 		require.Equal(t, []domain.JobVersion{want}, got)
-		require.Equal(t, []any{"job-1", cursor, 10}, args)
+		require.Equal(t, []any{"job-1", unitScopeProjectID, "", cursor, 10}, args)
 	})
 
 	t.Run("list wraps query scan and row errors", func(t *testing.T) {
@@ -143,72 +143,13 @@ func TestJobVersionQueriesUnit(t *testing.T) {
 					},
 				}
 
-				versions, err := New(db).ListJobVersionsByJob(context.Background(), "job-1", 10, nil)
+				versions, err := New(db).ListJobVersionsByJob(context.Background(), scopedProject(unitScopeProjectID), "job-1", 10, nil)
 
 				if tt.queryErr != nil {
 					require.Nil(t, versions)
 				} else {
 					require.Empty(t, versions)
 				}
-				require.ErrorContains(t, err, tt.wantSubstr)
-			})
-		}
-	})
-
-	t.Run("gets by job version and maps not found", func(t *testing.T) {
-		t.Parallel()
-
-		now := time.Now().UTC()
-		want := domain.JobVersion{
-			ID:          "version-row-1",
-			JobID:       "job-1",
-			Version:     3,
-			Name:        "Job One",
-			Slug:        "job-one",
-			EndpointURL: "https://example.com/run",
-			MaxAttempts: 3,
-			TimeoutSecs: 30,
-			CreatedAt:   now,
-		}
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Contains(t, sql, "WHERE job_id = $1 AND version = $2")
-				require.Equal(t, []any{"job-1", 3}, args)
-				return &mockRow{scanFn: jobVersionScanFn(want)}
-			},
-		}
-
-		got, err := New(db).GetJobVersion(context.Background(), "job-1", 3)
-
-		require.NoError(t, err)
-		require.Equal(t, &want, got)
-	})
-
-	t.Run("get by job version maps no rows and wraps other errors", func(t *testing.T) {
-		t.Parallel()
-
-		tests := []struct {
-			name       string
-			scanErr    error
-			wantSubstr string
-		}{
-			{name: "not found", scanErr: pgx.ErrNoRows, wantSubstr: "job version not found"},
-			{name: "other", scanErr: errors.New("scan failed"), wantSubstr: "get job version"},
-		}
-
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					queryRowFn: func(context.Context, string, ...any) pgx.Row {
-						return &mockRow{scanFn: func(...any) error { return tt.scanErr }}
-					},
-				}
-
-				got, err := New(db).GetJobVersion(context.Background(), "job-1", 3)
-
-				require.Nil(t, got)
 				require.ErrorContains(t, err, tt.wantSubstr)
 			})
 		}
@@ -363,12 +304,12 @@ func TestGetJobVersionByVersionIDUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "WHERE version_id = $1")
-				require.Equal(t, []any{"01920000-0000-7000-8000-000000000001"}, args)
+				require.Equal(t, []any{"01920000-0000-7000-8000-000000000001", "job-1", unitScopeProjectID, ""}, args)
 				return &mockRow{scanFn: jobVersionScanFn(want)}
 			},
 		}
 
-		got, err := New(db).GetJobVersionByVersionID(context.Background(), "01920000-0000-7000-8000-000000000001")
+		got, err := New(db).GetJobVersionByVersionID(context.Background(), scopedProject(unitScopeProjectID), "job-1", "01920000-0000-7000-8000-000000000001")
 
 		require.NoError(t, err)
 		require.Equal(t, &want, got)
@@ -396,7 +337,7 @@ func TestGetJobVersionByVersionIDUnit(t *testing.T) {
 					},
 				}
 
-				got, err := New(db).GetJobVersionByVersionID(context.Background(), "01920000-0000-7000-8000-000000000001")
+				got, err := New(db).GetJobVersionByVersionID(context.Background(), scopedProject(unitScopeProjectID), "job-1", "01920000-0000-7000-8000-000000000001")
 
 				require.Nil(t, got)
 				if tt.wantErr != nil {

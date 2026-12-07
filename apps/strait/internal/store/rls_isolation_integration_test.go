@@ -128,7 +128,7 @@ func TestRLS_Jobs_CrossTenantIsolation(t *testing.T) {
 
 	// Query as A: only A's job visible.
 	runAsProject(t, ctx, projA, false, func(q *store.Queries) {
-		jobs, err := q.ListJobs(ctx, projA, 100, nil)
+		jobs, err := q.ListJobs(ctx, scopedProject(projA), 100, nil)
 		require.NoError(t, err)
 		require.Len(t, jobs, 1)
 		require.Equal(t, jobA.ID,
@@ -140,7 +140,7 @@ func TestRLS_Jobs_CrossTenantIsolation(t *testing.T) {
 
 	// Query as B: only B's job visible.
 	runAsProject(t, ctx, projB, false, func(q *store.Queries) {
-		jobs, err := q.ListJobs(ctx, projB, 100, nil)
+		jobs, err := q.ListJobs(ctx, scopedProject(projB), 100, nil)
 		require.NoError(t, err)
 		require.Len(t, jobs, 1)
 		require.Equal(t, jobB.ID,
@@ -451,7 +451,7 @@ func TestRLS_MultipleQueriesInOneTx_ShareProjectContext(t *testing.T) {
 	// was lost after the first ListJobs and the second call would return
 	// everything via the escape hatch.
 	runAsProject(t, ctx, projA, false, func(q *store.Queries) {
-		firstA, err := q.ListJobs(ctx, projA, 100, nil)
+		firstA, err := q.ListJobs(ctx, scopedProject(projA), 100, nil)
 		require.NoError(t, err)
 		require.Len(t, firstA,
 			2,
@@ -459,11 +459,11 @@ func TestRLS_MultipleQueriesInOneTx_ShareProjectContext(t *testing.T) {
 
 		// Sanity check: listing project B from inside project A's tx
 		// should also be empty because the B rows are not visible.
-		b, err := q.ListJobs(ctx, projB, 100, nil)
+		b, err := q.ListJobs(ctx, scopedProject(projB), 100, nil)
 		require.NoError(t, err)
 		require.Len(t, b, 0)
 
-		secondA, err := q.ListJobs(ctx, projA, 100, nil)
+		secondA, err := q.ListJobs(ctx, scopedProject(projA), 100, nil)
 		require.NoError(t, err)
 		require.Len(t, secondA,
 

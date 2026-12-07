@@ -91,7 +91,7 @@ func TestRESTRequestTimeout(t *testing.T) {
 		t.Parallel()
 		interrupted := make(chan error, 1)
 		ms := &APIStoreMock{
-			ListJobsFunc: func(ctx context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+			ListJobsFunc: func(ctx context.Context, _ store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
 				select {
 				case <-ctx.Done():
 					interrupted <- ctx.Err()
@@ -123,7 +123,7 @@ func TestRESTRequestTimeout(t *testing.T) {
 	t.Run("REST-009 a request that finishes before the timeout is untouched", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			ListJobsFunc: func(context.Context, string, int, *time.Time) ([]domain.Job, error) { return nil, nil },
+			ListJobsFunc: func(context.Context, store.TenantScope, int, *time.Time) ([]domain.Job, error) { return nil, nil },
 		}
 		srv := newTestServerWithRequestTimeout(t, ms, 5*time.Second)
 
@@ -209,7 +209,7 @@ func TestRESTPagination(t *testing.T) {
 		t.Helper()
 		var gotLimit int
 		ms := &APIStoreMock{
-			ListJobsFunc: func(_ context.Context, _ string, limit int, _ *time.Time) ([]domain.Job, error) {
+			ListJobsFunc: func(_ context.Context, _ store.TenantScope, limit int, _ *time.Time) ([]domain.Job, error) {
 				gotLimit = limit
 				return jobsAt(min(rows, limit)), nil
 			},

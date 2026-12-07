@@ -785,7 +785,7 @@ func TestHandleGetJob_StoreError(t *testing.T) {
 func TestHandleListJobs_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
 			return nil, errors.New("db down")
 		},
 	}

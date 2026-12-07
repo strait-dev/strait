@@ -39,11 +39,11 @@ func (f startTargetsFake) GetWorkflow(_ context.Context, id string) (*domain.Wor
 	if !ok {
 		return nil, store.ErrWorkflowNotFound
 	}
-	return &domain.Workflow{ID: id, Version: version}, nil
+	return &domain.Workflow{ID: id, ProjectID: "proj-1", Version: version}, nil
 }
 
 // Slugs equal ids in this fake.
-func (f startTargetsFake) GetJobBySlug(ctx context.Context, _, slug string) (*domain.Job, error) {
+func (f startTargetsFake) GetJobBySlug(ctx context.Context, _ store.TenantScope, slug string) (*domain.Job, error) {
 	return f.GetJob(ctx, slug)
 }
 
@@ -55,7 +55,7 @@ func (f startTargetsFake) ListStepsByWorkflowVersion(_ context.Context, id strin
 	return f.steps[id][version], nil
 }
 
-func (f startTargetsFake) GetActiveCanaryDeployment(_ context.Context, id string) (*domain.CanaryDeployment, error) {
+func (f startTargetsFake) GetActiveCanaryDeployment(_ context.Context, _ store.ProjectScope, id string) (*domain.CanaryDeployment, error) {
 	if canary, ok := f.canaries[id]; ok {
 		return canary, nil
 	}
@@ -160,6 +160,7 @@ func TestStartEnvironment(t *testing.T) {
 			"itself":                        {domain.Job{Slug: "new", EnvironmentID: "env-a", OnFailureTriggerJob: "new"}, true},
 			"itself, saved elsewhere":       {domain.Job{Slug: "new", EnvironmentID: "env-b", OnFailureTriggerJob: "new"}, false},
 		} {
+			tc.job.ProjectID = "proj-1"
 			err := targets.CheckChainEnvironment(context.Background(), bound, &tc.job)
 			if tc.allowed {
 				require.NoError(t, err, name)

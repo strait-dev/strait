@@ -110,10 +110,12 @@ func TestSTR526BatchCreateJobsPersistsWebhookSecretAlias(t *testing.T) {
 		w.Code,
 	)
 
-	endpointJob, err := testStore.GetJobBySlug(context.Background(), projectID, endpointSlug)
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	endpointJob, err := testStore.GetJobBySlug(context.Background(), scope, endpointSlug)
 	require.NoError(t, err)
 
-	webhookJob, err := testStore.GetJobBySlug(context.Background(), projectID, webhookSlug)
+	webhookJob, err := testStore.GetJobBySlug(context.Background(), scope, webhookSlug)
 	require.NoError(t, err)
 
 	requirePersistedEndpointSigningSecret(t, endpointJob.ID, endpointSecret)

@@ -323,7 +323,7 @@ func TestGetJobBySlug(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	got, err := q.GetJobBySlug(ctx, job.ProjectID, job.Slug)
+	got, err := q.GetJobBySlug(ctx, scopedProject(job.ProjectID), job.Slug)
 	require.NoError(t, err)
 
 	assertJobEqual(t, job, got)
@@ -338,7 +338,7 @@ func TestGetJobBySlug_NotFound(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	_, err := q.GetJobBySlug(ctx, job.ProjectID, "does-not-exist")
+	_, err := q.GetJobBySlug(ctx, scopedProject(job.ProjectID), "does-not-exist")
 	require.True(t, errors.Is(err, store.
 		ErrJobNotFound,
 	))
@@ -485,7 +485,7 @@ func TestListJobs(t *testing.T) {
 
 	}
 
-	jobs, err := q.ListJobs(ctx, projectID, 10000, nil)
+	jobs, err := q.ListJobs(ctx, scopedProject(projectID), 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 3)
 
@@ -512,7 +512,7 @@ func TestListJobs_FiltersByProject(t *testing.T) {
 		other),
 	)
 
-	jobs, err := q.ListJobs(ctx, targetProject, 10000, nil)
+	jobs, err := q.ListJobs(ctx, scopedProject(targetProject), 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 2)
 
@@ -546,7 +546,7 @@ func TestListJobsByTag(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		jobC))
 
-	jobs, err := q.ListJobsByTag(ctx, projectID, "team", "core", 10000, nil)
+	jobs, err := q.ListJobsByTag(ctx, scopedProject(projectID), "team", "core", 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 	require.Equal(t, jobA.ID,
@@ -558,7 +558,7 @@ func TestListJobsByTag(t *testing.T) {
 		jobs[0].Tags["service"],
 	)
 
-	jobs, err = q.ListJobsByTag(ctx, projectID, "team", "", 10000, nil)
+	jobs, err = q.ListJobsByTag(ctx, scopedProject(projectID), "team", "", 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 2)
 
@@ -670,7 +670,7 @@ func TestListCronJobs(t *testing.T) {
 		enabledNoCron,
 	))
 
-	jobs, err := q.ListCronJobs(ctx)
+	jobs, err := q.ListCronJobs(ctx, store.NewSystemScope("test"))
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 	require.Equal(t, enabledCron.
@@ -7382,12 +7382,12 @@ func TestListJobsByTag_KeyOnly(t *testing.T) {
 		job))
 
 	// Search by key only (any value)
-	jobs, err := q.ListJobsByTag(ctx, testutil.ID("proj-tags-key"), "env", "", 50, nil)
+	jobs, err := q.ListJobsByTag(ctx, scopedProject(testutil.ID("proj-tags-key")), "env", "", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 
 	// Key doesn't exist
-	jobs2, err := q.ListJobsByTag(ctx, testutil.ID("proj-tags-key"), "missing", "", 50, nil)
+	jobs2, err := q.ListJobsByTag(ctx, scopedProject(testutil.ID("proj-tags-key")), "missing", "", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs2, 0)
 
@@ -7408,7 +7408,7 @@ func TestListJobsByTag_KeyValue(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		job2))
 
-	jobs, err := q.ListJobsByTag(ctx, testutil.ID("proj-tags-kv"), "env", "prod", 50, nil)
+	jobs, err := q.ListJobsByTag(ctx, scopedProject(testutil.ID("proj-tags-kv")), "env", "prod", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 	require.Equal(t, job1.ID,
@@ -8104,7 +8104,7 @@ func TestListJobs_IncludesNewFields(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	jobs, err := q.ListJobs(ctx, projID, 50, nil)
+	jobs, err := q.ListJobs(ctx, scopedProject(projID), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 	require.NotEqual(t, "",
@@ -8133,7 +8133,7 @@ func TestGetJobBySlug_IncludesNewFields(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	got, err := q.GetJobBySlug(ctx, projID, job.Slug)
+	got, err := q.GetJobBySlug(ctx, scopedProject(projID), job.Slug)
 	require.NoError(t, err)
 	require.NotEqual(t, "",
 
@@ -8247,17 +8247,17 @@ func TestListJobsByTag_MultipleTagsOnJob(t *testing.T) {
 		job))
 
 	// Search for just "team" key.
-	jobs, err := q.ListJobsByTag(ctx, projID, "team", "", 50, nil)
+	jobs, err := q.ListJobsByTag(ctx, scopedProject(projID), "team", "", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 
 	// Search for "env":"prod".
-	jobs2, err := q.ListJobsByTag(ctx, projID, "env", "prod", 50, nil)
+	jobs2, err := q.ListJobsByTag(ctx, scopedProject(projID), "env", "prod", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs2, 1)
 
 	// Search for non-existent tag.
-	jobs3, err := q.ListJobsByTag(ctx, projID, "missing", "", 50, nil)
+	jobs3, err := q.ListJobsByTag(ctx, scopedProject(projID), "missing", "", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs3, 0)
 
@@ -8282,7 +8282,7 @@ func TestListJobsByTag_CrossProjectIsolation(t *testing.T) {
 		jobB))
 
 	// Query project A — should only return jobA.
-	jobsA, err := q.ListJobsByTag(ctx, projA, "team", "core", 50, nil)
+	jobsA, err := q.ListJobsByTag(ctx, scopedProject(projA), "team", "core", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobsA, 1)
 	require.Equal(t, jobA.ID,
@@ -8290,7 +8290,7 @@ func TestListJobsByTag_CrossProjectIsolation(t *testing.T) {
 		jobsA[0].ID)
 
 	// Query project B — should only return jobB.
-	jobsB, err := q.ListJobsByTag(ctx, projB, "team", "core", 50, nil)
+	jobsB, err := q.ListJobsByTag(ctx, scopedProject(projB), "team", "core", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobsB, 1)
 	require.Equal(t, jobB.ID,
@@ -8310,7 +8310,7 @@ func TestListJobsByTag_SpecialCharsInTagValue(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	jobs, err := q.ListJobsByTag(ctx, projID, "note", "hello world: special & chars <> 🚀", 50, nil)
+	jobs, err := q.ListJobsByTag(ctx, scopedProject(projID), "note", "hello world: special & chars <> 🚀", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 
@@ -8884,13 +8884,13 @@ func TestGetJobVersionByVersionID(t *testing.T) {
 	require.NoError(t, q.UpdateJob(ctx,
 		job))
 
-	versions, err := q.ListJobVersionsByJob(ctx, job.ID, 10, nil)
+	versions, err := q.ListJobVersionsByJob(ctx, scopedProject(job.ProjectID), job.ID, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, versions, 2)
 	first := versions[1]
 	require.NotEqual(t, "", first.VersionID)
 
-	got, err := q.GetJobVersionByVersionID(ctx, first.VersionID)
+	got, err := q.GetJobVersionByVersionID(ctx, scopedProject(job.ProjectID), job.ID, first.VersionID)
 	require.NoError(t, err)
 	require.Equal(t, first.ID, got.ID)
 	require.Equal(t, 1, got.Version)

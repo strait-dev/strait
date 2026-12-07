@@ -766,7 +766,8 @@ func TestHandleSDKSpawn_Success(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		GetJobBySlugFunc: func(_ context.Context, projectID, slug string) (*domain.Job, error) {
+		GetJobBySlugFunc: func(_ context.Context, scope store.TenantScope, slug string) (*domain.Job, error) {
+			projectID := scope.ProjectID()
 			getJobCalled.Store(true)
 			require.False(t, projectID !=
 				"proj-1" ||
@@ -827,7 +828,7 @@ func TestHandleSDKSpawn_MissingFields(t *testing.T) {
 func TestHandleSDKSpawn_JobNotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobBySlugFunc: func(_ context.Context, _, _ string) (*domain.Job, error) {
+		GetJobBySlugFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.Job, error) {
 			return nil, nil
 		},
 	}
@@ -848,7 +849,8 @@ func TestHandleSDKSpawn_EnqueueError(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
+		GetJobBySlugFunc: func(_ context.Context, scope store.TenantScope, _ string) (*domain.Job, error) {
+			projectID := scope.ProjectID()
 			return &domain.Job{Enabled: true, ID: "job-123", ProjectID: projectID}, nil
 		},
 	}

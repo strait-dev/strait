@@ -54,7 +54,7 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 		return &job, nil
 	}
 	ms.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) { return getJob(id) }
-	ms.GetJobBySlugFunc = func(_ context.Context, _, slug string) (*domain.Job, error) { return getJob(slug) }
+	ms.GetJobBySlugFunc = func(_ context.Context, _ store.TenantScope, slug string) (*domain.Job, error) { return getJob(slug) }
 	getWorkflow := ms.GetWorkflowFunc
 	ms.GetWorkflowBySlugFunc = func(ctx context.Context, _, slug string) (*domain.Workflow, error) { return getWorkflow(ctx, slug) }
 	ms.CreateJobFunc = func(_ context.Context, job *domain.Job) error {
@@ -67,7 +67,7 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 		return nil
 	}
 
-	ms.GetActiveCanaryDeploymentFunc = func(_ context.Context, id string) (*domain.CanaryDeployment, error) {
+	ms.GetActiveCanaryDeploymentFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.CanaryDeployment, error) {
 		if id != "wf-staging" && id != "wf-prod" {
 			return nil, domain.ErrCanaryNotFound
 		}
@@ -93,7 +93,7 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 		f.record("canary " + canary.WorkflowID)
 		return nil
 	}
-	ms.UpdateCanaryDeploymentTrafficFunc = func(_ context.Context, id string, _ int) error {
+	ms.UpdateCanaryDeploymentTrafficFunc = func(_ context.Context, _ store.ProjectScope, id string, _ int) error {
 		f.record("canary traffic " + id)
 		return nil
 	}

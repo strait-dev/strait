@@ -301,7 +301,7 @@ func TestHandlerGetJobVersion_HappyPath(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		GetJobVersionByVersionIDFunc: func(_ context.Context, versionID string) (*domain.JobVersion, error) {
+		GetJobVersionByVersionIDFunc: func(_ context.Context, _ store.TenantScope, _ string, versionID string) (*domain.JobVersion, error) {
 			return &domain.JobVersion{
 				ID:    versionID,
 				JobID: "job-1",
@@ -324,7 +324,7 @@ func TestHandlerGetJobVersion_HappyPath(t *testing.T) {
 func TestHandlerGetJobVersion_VersionNotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobVersionByVersionIDFunc: func(_ context.Context, _ string) (*domain.JobVersion, error) {
+		GetJobVersionByVersionIDFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string) (*domain.JobVersion, error) {
 			return nil, store.ErrJobNotFound
 		},
 	}
@@ -340,7 +340,7 @@ func TestHandlerGetJobVersion_VersionNotFound(t *testing.T) {
 func TestHandlerGetJobVersion_JobIDMismatch(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobVersionByVersionIDFunc: func(_ context.Context, versionID string) (*domain.JobVersion, error) {
+		GetJobVersionByVersionIDFunc: func(_ context.Context, _ store.TenantScope, _ string, versionID string) (*domain.JobVersion, error) {
 			return &domain.JobVersion{
 				ID:    versionID,
 				JobID: "other-job",
@@ -359,7 +359,10 @@ func TestHandlerGetJobVersion_JobIDMismatch(t *testing.T) {
 func TestHandlerGetJobVersion_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobVersionByVersionIDFunc: func(_ context.Context, _ string) (*domain.JobVersion, error) {
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
+		},
+		GetJobVersionByVersionIDFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string) (*domain.JobVersion, error) {
 			return nil, errors.New("db crash")
 		},
 	}

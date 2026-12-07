@@ -82,7 +82,7 @@ func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 		UpdateEventTriggerStatusFromFunc: func(context.Context, string, string, string, json.RawMessage, *time.Time, string) error {
 			return nil
 		},
-		GetActiveCanaryDeploymentFunc: func(context.Context, string) (*domain.CanaryDeployment, error) {
+		GetActiveCanaryDeploymentFunc: func(context.Context, store.ProjectScope, string) (*domain.CanaryDeployment, error) {
 			return nil, domain.ErrCanaryNotFound
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, event *domain.AuditEvent) error {

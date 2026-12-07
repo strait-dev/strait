@@ -1088,7 +1088,8 @@ func TestSDKMutations_RevalidateAfterAtomicGuardConflict(t *testing.T) {
 					GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 						return &domain.Job{ID: id, ProjectID: "proj-1", Slug: "child"}, nil
 					},
-					GetJobBySlugFunc: func(_ context.Context, projectID, slug string) (*domain.Job, error) {
+					GetJobBySlugFunc: func(_ context.Context, scope store.TenantScope, slug string) (*domain.Job, error) {
+						projectID := scope.ProjectID()
 						return &domain.Job{ID: "child-job", ProjectID: projectID, Slug: slug}, nil
 					},
 					GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {

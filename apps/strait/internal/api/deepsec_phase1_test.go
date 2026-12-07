@@ -153,29 +153,54 @@ func TestDeepSec_UpdateJobRejectsEnvironmentScopedMove(t *testing.T) {
 		))
 }
 
+// An environment-bound key's job reads carry its environment to the store,
+// which narrows the statement. TestScopedJobReadsHoldAnEnvironment proves the
+// statements.
 func TestDeepSec_ListJobsFiltersEnvironmentScopedResults(t *testing.T) {
 	t.Parallel()
 
+	var scopes []store.TenantScope
 	ms := &APIStoreMock{
-		ListJobsFunc: func(context.Context, string, int, *time.Time) ([]domain.Job, error) {
-			return []domain.Job{
-				{ID: "job-prod", ProjectID: "proj-1", EnvironmentID: "env-prod", CreatedAt: time.Now()},
-				{ID: "job-staging", ProjectID: "proj-1", EnvironmentID: "env-staging", CreatedAt: time.Now()},
-				{ID: "job-unscoped", ProjectID: "proj-1", CreatedAt: time.Now()},
-			}, nil
+		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
+			scopes = append(scopes, scope)
+			return nil, nil
+		},
+		ListJobsByTagFunc: func(_ context.Context, scope store.TenantScope, _, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+			scopes = append(scopes, scope)
+			return nil, nil
+		},
+		GetJobBySlugFunc: func(_ context.Context, scope store.TenantScope, _ string) (*domain.Job, error) {
+			scopes = append(scopes, scope)
+			return nil, store.ErrJobNotFound
+		},
+		ListBatchOperationsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *time.Time) ([]domain.BatchOperation, error) {
+			scopes = append(scopes, scope)
+			return nil, nil
+		},
+		GetBatchOperationFunc: func(_ context.Context, scope store.TenantScope, _ string) (*domain.BatchOperation, error) {
+			scopes = append(scopes, scope)
+			return nil, store.ErrBatchOperationNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-prod")
 
-	out, err := srv.handleListJobs(ctx, &ListJobsInput{})
+	for _, input := range []*ListJobsInput{{}, {TagKey: "team"}, {Slug: "nightly"}} {
+		_, err := srv.handleListJobs(ctx, input)
+		require.NoError(t, err)
+	}
+	_, err := srv.handleListBatchOperations(ctx, &ListBatchOperationsInput{})
 	require.NoError(t, err)
+	_, err = srv.handleGetBatchOperation(ctx, &GetBatchOperationInput{BatchID: "batch-1"})
+	require.True(t, isHumaStatusError(err, http.StatusNotFound))
 
-	got := out.Body.Data.([]domain.Job)
-	require.False(t, len(got) !=
-		1 || got[0].ID !=
-		"job-prod")
+	want, err := store.NewScope("proj-1", "env-prod")
+	require.NoError(t, err)
+	require.Len(t, scopes, 5)
+	for _, scope := range scopes {
+		require.Equal(t, want, scope)
+	}
 }
 
 func TestDeepSec_BatchCreateRejectsInvalidCron(t *testing.T) {

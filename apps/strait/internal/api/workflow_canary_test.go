@@ -37,13 +37,13 @@ func TestHandleUpdateCanaryDeployment_CompletesAt100Pct(t *testing.T) {
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
 			return &domain.Workflow{ID: id, ProjectID: "proj-1", Name: "Workflow", Slug: "workflow", Version: 2}, nil
 		},
-		GetActiveCanaryDeploymentFunc: func(_ context.Context, workflowID string) (*domain.CanaryDeployment, error) {
+		GetActiveCanaryDeploymentFunc: func(_ context.Context, _ store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
 			return activeCanary(workflowID), nil
 		},
-		UpdateCanaryDeploymentTrafficFunc: func(_ context.Context, _ string, _ int) error {
+		UpdateCanaryDeploymentTrafficFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int) error {
 			return nil
 		},
-		CompleteCanaryDeploymentFunc: func(_ context.Context, _ string, status string) error {
+		CompleteCanaryDeploymentFunc: func(_ context.Context, _ store.ProjectScope, _ string, status string) error {
 			completeCalledWith = status
 			return nil
 		},
@@ -72,13 +72,13 @@ func TestHandleUpdateCanaryDeployment_PartialUpdate(t *testing.T) {
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
 			return &domain.Workflow{ID: id, ProjectID: "proj-1", Name: "Workflow", Slug: "workflow", Version: 2}, nil
 		},
-		GetActiveCanaryDeploymentFunc: func(_ context.Context, workflowID string) (*domain.CanaryDeployment, error) {
+		GetActiveCanaryDeploymentFunc: func(_ context.Context, _ store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
 			return activeCanary(workflowID), nil
 		},
-		UpdateCanaryDeploymentTrafficFunc: func(_ context.Context, _ string, _ int) error {
+		UpdateCanaryDeploymentTrafficFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int) error {
 			return nil
 		},
-		CompleteCanaryDeploymentFunc: func(_ context.Context, _ string, _ string) error {
+		CompleteCanaryDeploymentFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string) error {
 			completeCalled = true
 			return nil
 		},
@@ -105,7 +105,7 @@ func TestHandleUpdateCanaryDeployment_NotFound(t *testing.T) {
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
 			return &domain.Workflow{ID: id, ProjectID: "proj-1", Name: "Workflow", Slug: "workflow", Version: 2}, nil
 		},
-		GetActiveCanaryDeploymentFunc: func(_ context.Context, _ string) (*domain.CanaryDeployment, error) {
+		GetActiveCanaryDeploymentFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.CanaryDeployment, error) {
 			return nil, store.ErrCanaryNotFound
 		},
 	}

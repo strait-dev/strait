@@ -14,19 +14,36 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-func (q *Queries) ListJobVersionsByJob(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error) {
+// jobOfVersionInScope is the clause that holds a job_versions statement to the
+// scope: a version belongs to the project and environment of its job. The
+// three placeholders are the ones bound to the job id, the project id and the
+// environment id.
+func jobOfVersionInScope(job, project, environment string) string {
+	return `EXISTS (SELECT 1 FROM jobs owner WHERE owner.id = ` + job + ` AND owner.project_id = ` + project + `
+		AND (` + environment + `::text = '' OR owner.environment_id = NULLIF(` + environment + `::text, '')::uuid))
+		AND ` + liveProject(project)
+}
+
+// ListJobVersionsByJob lists the superseded versions of a job of the scope,
+// newest first. A job outside the scope has none.
+func (q *Queries) ListJobVersionsByJob(ctx context.Context, scope TenantScope, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobVersionsByJob")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list job versions: %w", err)
+	}
 
 	query := `
 		SELECT id, job_id, version, version_id, backwards_compatible,
 		       name, slug, description, cron, payload_schema,
 		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, webhook_url, webhook_secret, run_ttl_secs, created_at
 		FROM job_versions
-		WHERE job_id = $1`
+		WHERE job_id = $1 AND ` + jobOfVersionInScope("$1", "$2", "$3")
 
-	args := []any{jobID}
-	param := 2
+	args := []any{jobID, projectID, environmentID}
+	param := 4
 
 	if cursor != nil {
 		query += fmt.Sprintf(" AND created_at < $%d", param)
@@ -52,27 +69,6 @@ func (q *Queries) ListJobVersionsByJob(ctx context.Context, jobID string, limit 
 		versions = append(versions, *v)
 	}
 	return versions, rows.Err()
-}
-
-func (q *Queries) GetJobVersion(ctx context.Context, jobID string, version int) (*domain.JobVersion, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobVersion")
-	defer span.End()
-
-	query := `
-		SELECT id, job_id, version, version_id, backwards_compatible,
-		       name, slug, description, cron, payload_schema,
-		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, webhook_url, webhook_secret, run_ttl_secs, created_at
-		FROM job_versions
-		WHERE job_id = $1 AND version = $2`
-
-	v, err := scanJobVersion(q.db.QueryRow(ctx, query, jobID, version))
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrJobVersionNotFound
-		}
-		return nil, fmt.Errorf("get job version: %w", err)
-	}
-	return v, nil
 }
 
 // GetJobAtVersion returns the job configuration as it was at the given version: a superseded
@@ -198,22 +194,28 @@ func scanJobVersion(scanner scanTarget) (*domain.JobVersion, error) {
 	return &v, nil
 }
 
-// GetJobVersionByVersionID looks up a specific version by its version id.
-func (q *Queries) GetJobVersionByVersionID(ctx context.Context, versionID string) (*domain.JobVersion, error) {
+// GetJobVersionByVersionID returns one superseded version of a job of the
+// scope by its version id.
+func (q *Queries) GetJobVersionByVersionID(ctx context.Context, scope TenantScope, jobID, versionID string) (*domain.JobVersion, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobVersionByVersionID")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get job version by version_id: %w", err)
+	}
+	if _, err := uuid.Parse(versionID); err != nil {
+		return nil, ErrJobVersionNotFound
+	}
 
 	query := `
 		SELECT id, job_id, version, version_id, backwards_compatible,
 		       name, slug, description, cron, payload_schema,
 		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, webhook_url, webhook_secret, run_ttl_secs, created_at
 		FROM job_versions
-		WHERE version_id = $1`
+		WHERE version_id = $1 AND job_id = $2 AND ` + jobOfVersionInScope("$2", "$3", "$4")
 
-	if _, err := uuid.Parse(versionID); err != nil {
-		return nil, ErrJobVersionNotFound
-	}
-	v, err := scanJobVersion(q.db.QueryRow(ctx, query, versionID))
+	v, err := scanJobVersion(q.db.QueryRow(ctx, query, versionID, jobID, projectID, environmentID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrJobVersionNotFound

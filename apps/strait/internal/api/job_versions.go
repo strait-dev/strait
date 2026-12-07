@@ -36,7 +36,11 @@ func (s *Server) handleListJobVersions(ctx context.Context, input *ListJobVersio
 	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
 	}
-	versions, err := s.store.ListJobVersionsByJob(ctx, input.JobID, limit+1, cursor)
+	scope, err := requestScopeIn(ctx, job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := s.store.ListJobVersionsByJob(ctx, scope, input.JobID, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list job versions")
 	}
@@ -50,16 +54,6 @@ type GetJobVersionInput struct {
 type GetJobVersionOutput struct{ Body *domain.JobVersion }
 
 func (s *Server) handleGetJobVersion(ctx context.Context, input *GetJobVersionInput) (*GetJobVersionOutput, error) {
-	version, err := s.store.GetJobVersionByVersionID(ctx, input.VersionID)
-	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("version not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job version")
-	}
-	if version.JobID != input.JobID {
-		return nil, huma.Error404NotFound("version not found")
-	}
 	job, err := s.store.GetJob(ctx, input.JobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
@@ -67,11 +61,25 @@ func (s *Server) handleGetJobVersion(ctx context.Context, input *GetJobVersionIn
 		}
 		return nil, huma.Error500InternalServerError("failed to get job")
 	}
+	if job == nil {
+		return nil, huma.Error404NotFound("version not found")
+	}
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("version not found")
 	}
 	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
 		return nil, huma.Error404NotFound("version not found")
+	}
+	scope, err := requestScopeIn(ctx, job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	version, err := s.store.GetJobVersionByVersionID(ctx, scope, input.JobID, input.VersionID)
+	if err != nil {
+		if errors.Is(err, store.ErrJobNotFound) {
+			return nil, huma.Error404NotFound("version not found")
+		}
+		return nil, huma.Error500InternalServerError("failed to get job version")
 	}
 	return &GetJobVersionOutput{Body: version}, nil
 }

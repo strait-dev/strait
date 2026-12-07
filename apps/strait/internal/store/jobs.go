@@ -210,9 +210,15 @@ func (q *Queries) GetJob(ctx context.Context, id string) (*domain.Job, error) {
 	return job, nil
 }
 
-func (q *Queries) GetJobBySlug(ctx context.Context, projectID, slug string) (*domain.Job, error) {
+// GetJobBySlug returns the job of the scope that has this slug.
+func (q *Queries) GetJobBySlug(ctx context.Context, scope TenantScope, slug string) (*domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobBySlug")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get job by slug: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
@@ -222,9 +228,11 @@ func (q *Queries) GetJobBySlug(ctx context.Context, projectID, slug string) (*do
 		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
-		WHERE project_id = $1 AND slug = $2`
+		WHERE project_id = $1 AND slug = $2
+		  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+		  AND ` + liveProject("$1")
 
-	job, err := scanJob(q.db.QueryRow(ctx, query, projectID, slug))
+	job, err := scanJob(q.db.QueryRow(ctx, query, projectID, slug, environmentID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrJobNotFound
@@ -235,9 +243,15 @@ func (q *Queries) GetJobBySlug(ctx context.Context, projectID, slug string) (*do
 	return job, nil
 }
 
-func (q *Queries) ListJobs(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Job, error) {
+// ListJobs lists the jobs of the scope, newest first.
+func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobs")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list jobs: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
@@ -247,10 +261,12 @@ func (q *Queries) ListJobs(ctx context.Context, projectID string, limit int, cur
 		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
-		WHERE project_id = $1`
+		WHERE project_id = $1
+		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
+		  AND ` + liveProject("$1")
 
-	args := []any{projectID}
-	param := 2
+	args := []any{projectID, environmentID}
+	param := 3
 
 	if cursor != nil {
 		query += fmt.Sprintf(" AND created_at < $%d", param)
@@ -586,9 +602,13 @@ func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, ids []string, enab
 
 // ListCronJobs returns the job schedules that may fire. The timezone of a job
 // with none of its own is the project's.
-func (q *Queries) ListCronJobs(ctx context.Context) ([]domain.Job, error) {
+func (q *Queries) ListCronJobs(ctx context.Context, system SystemScope) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCronJobs")
 	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list cron jobs: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
@@ -1095,9 +1115,16 @@ func hasNonEmptyJSONObject(raw []byte) bool {
 	return value != "{}" && value != "null"
 }
 
-func (q *Queries) ListJobsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error) {
+// ListJobsByTag lists the jobs of the scope that carry the tag key, and the
+// value when one is given, newest first.
+func (q *Queries) ListJobsByTag(ctx context.Context, scope TenantScope, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobsByTag")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list jobs by tag: %w", err)
+	}
 
 	base := `
 		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
@@ -1107,14 +1134,16 @@ func (q *Queries) ListJobsByTag(ctx context.Context, projectID, tagKey, tagValue
 		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
-		WHERE project_id = $1`
+		WHERE project_id = $1
+		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
+		  AND ` + liveProject("$1")
 
-	args := []any{projectID, tagKey}
-	param := 3
+	args := []any{projectID, environmentID, tagKey}
+	param := 4
 	if tagValue == "" {
-		base += ` AND tags ? $2`
+		base += ` AND tags ? $3`
 	} else {
-		base += ` AND tags ->> $2 = $3`
+		base += ` AND tags ->> $3 = $4`
 		args = append(args, tagValue)
 		param++
 	}

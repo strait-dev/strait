@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -119,7 +120,7 @@ func TestHandleSDKSpawn_RejectsEmptyResolvedJobID(t *testing.T) {
 	t.Parallel()
 
 	store := &APIStoreMock{
-		GetJobBySlugFunc: func(_ context.Context, _, _ string) (*domain.Job, error) {
+		GetJobBySlugFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "", ProjectID: "proj-1", Enabled: true}, nil
 		},
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {

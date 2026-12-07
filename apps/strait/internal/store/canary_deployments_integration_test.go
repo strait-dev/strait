@@ -103,7 +103,7 @@ func TestGetActiveCanaryDeployment(t *testing.T) {
 	require.NoError(t, q.CreateCanaryDeployment(
 		ctx, canary))
 
-	got, err := q.GetActiveCanaryDeployment(ctx, wf.ID)
+	got, err := q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), wf.ID)
 	require.NoError(t, err)
 	require.Equal(t, canary.
 		ID, got.ID,
@@ -113,7 +113,7 @@ func TestGetActiveCanaryDeployment(t *testing.T) {
 	)
 
 	// Not found.
-	_, err = q.GetActiveCanaryDeployment(ctx, newID())
+	_, err = q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), newID())
 	require.True(t, errors.Is(err, store.
 		ErrCanaryNotFound,
 	))
@@ -140,17 +140,17 @@ func TestUpdateCanaryDeploymentTraffic(t *testing.T) {
 	}
 	require.NoError(t, q.CreateCanaryDeployment(
 		ctx, canary))
-	require.NoError(t, q.UpdateCanaryDeploymentTraffic(ctx, wf.ID,
+	require.NoError(t, q.UpdateCanaryDeploymentTraffic(ctx, scopedProject(projectID), wf.ID,
 		50))
 
-	got, err := q.GetActiveCanaryDeployment(ctx, wf.ID)
+	got, err := q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), wf.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 50, got.
 		TrafficPct,
 	)
 
 	// Not found.
-	err = q.UpdateCanaryDeploymentTraffic(ctx, newID(), 50)
+	err = q.UpdateCanaryDeploymentTraffic(ctx, scopedProject(projectID), newID(), 50)
 	require.True(t, errors.Is(err, store.
 		ErrCanaryNotFound,
 	))
@@ -177,16 +177,16 @@ func TestCompleteCanaryDeployment(t *testing.T) {
 	}
 	require.NoError(t, q.CreateCanaryDeployment(
 		ctx, canary))
-	require.NoError(t, q.CompleteCanaryDeployment(ctx, wf.ID, "completed"))
+	require.NoError(t, q.CompleteCanaryDeployment(ctx, scopedProject(projectID), wf.ID, "completed"))
 
 	// Should now be not found (no longer active).
-	_, err := q.GetActiveCanaryDeployment(ctx, wf.ID)
+	_, err := q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), wf.ID)
 	require.True(t, errors.Is(err, store.
 		ErrCanaryNotFound,
 	))
 
 	// Not found.
-	err = q.CompleteCanaryDeployment(ctx, newID(), "completed")
+	err = q.CompleteCanaryDeployment(ctx, scopedProject(projectID), newID(), "completed")
 	require.True(t, errors.Is(err, store.
 		ErrCanaryNotFound,
 	))

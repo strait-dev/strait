@@ -231,7 +231,13 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 			return nil, huma.Error403Forbidden("target api key cannot trigger jobs")
 		}
 	}
-	job, err := s.store.GetJobBySlug(ctx, req.ProjectID, req.JobSlug)
+	// The whole project: a cross-project spawn checks the target key's
+	// environment against the job below.
+	targetScope, err := requestProjectScope(req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	job, err := s.store.GetJobBySlug(ctx, targetScope, req.JobSlug)
 	if err != nil {
 		return nil, huma.Error404NotFound("job not found")
 	}

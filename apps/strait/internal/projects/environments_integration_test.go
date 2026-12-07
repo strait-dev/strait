@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/projects"
+	"strait/internal/store"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -39,7 +40,7 @@ func TestArchiveEnvironment(t *testing.T) {
 		job, err := f.q.GetJob(ctx, scheduled.ID)
 		require.NoError(t, err)
 		assert.True(t, job.EnvironmentArchived(), "a new run of the job must be refused")
-		cron, err := f.q.ListCronJobs(ctx)
+		cron, err := f.q.ListCronJobs(ctx, store.NewSystemScope("test"))
 		require.NoError(t, err)
 		assert.Empty(t, cron, "the schedules of an archived environment do not fire")
 		_, err = f.svc.Secret(ctx, scope, secret.ID)

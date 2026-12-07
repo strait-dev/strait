@@ -51,7 +51,7 @@ func newWorkflowIsolationStore() *APIStoreMock {
 		CreateCanaryDeploymentFunc: func(_ context.Context, _ *domain.CanaryDeployment) error {
 			return nil
 		},
-		GetActiveCanaryDeploymentFunc: func(_ context.Context, wfID string) (*domain.CanaryDeployment, error) {
+		GetActiveCanaryDeploymentFunc: func(_ context.Context, _ store.ProjectScope, wfID string) (*domain.CanaryDeployment, error) {
 			switch wfID {
 			case "wf-a":
 				return &domain.CanaryDeployment{ID: "canary-a", WorkflowID: "wf-a", ProjectID: projectA, SourceVersion: 1, TargetVersion: 2, TrafficPct: 10, Status: "active"}, nil
@@ -60,10 +60,10 @@ func newWorkflowIsolationStore() *APIStoreMock {
 			}
 			return nil, store.ErrCanaryNotFound
 		},
-		UpdateCanaryDeploymentTrafficFunc: func(_ context.Context, _ string, _ int) error {
+		UpdateCanaryDeploymentTrafficFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int) error {
 			return nil
 		},
-		CompleteCanaryDeploymentFunc: func(_ context.Context, _ string, _ string) error {
+		CompleteCanaryDeploymentFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string) error {
 			return nil
 		},
 		UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {

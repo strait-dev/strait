@@ -31,7 +31,8 @@ func TestHandleGetBatchOperation_Success(t *testing.T) {
 	}
 
 	srv := newTestServer(t, &APIStoreMock{
-		GetBatchOperationFunc: func(ctx context.Context, batchID, projectID string) (*domain.BatchOperation, error) {
+		GetBatchOperationFunc: func(ctx context.Context, scope store.TenantScope, batchID string) (*domain.BatchOperation, error) {
+			projectID := scope.ProjectID()
 			if batchID != "batch-1" || projectID != "proj-1" {
 				return nil, fmt.Errorf("unexpected args: %s, %s", batchID, projectID)
 			}
@@ -58,7 +59,7 @@ func TestHandleGetBatchOperation_NotFound(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{
-		GetBatchOperationFunc: func(ctx context.Context, batchID, projectID string) (*domain.BatchOperation, error) {
+		GetBatchOperationFunc: func(ctx context.Context, _ store.TenantScope, batchID string) (*domain.BatchOperation, error) {
 			return nil, fmt.Errorf("not found")
 		},
 	}, &mockQueue{}, nil)
@@ -83,7 +84,8 @@ func TestHandleListBatchOperations_Success(t *testing.T) {
 	}
 
 	srv := newTestServer(t, &APIStoreMock{
-		ListBatchOperationsFunc: func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.BatchOperation, error) {
+		ListBatchOperationsFunc: func(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.BatchOperation, error) {
+			projectID := scope.ProjectID()
 			if projectID != "proj-1" {
 				return nil, fmt.Errorf("unexpected project_id: %s", projectID)
 			}

@@ -24,7 +24,8 @@ type mockJobLookup struct {
 	jobs map[string]*domain.Job
 }
 
-func (m *mockJobLookup) GetJobBySlug(_ context.Context, projectID, slug string) (*domain.Job, error) {
+func (m *mockJobLookup) GetJobBySlug(_ context.Context, scope store.TenantScope, slug string) (*domain.Job, error) {
+	projectID := scope.ProjectID()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := projectID + "/" + slug

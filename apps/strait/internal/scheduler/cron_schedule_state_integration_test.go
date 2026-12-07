@@ -163,7 +163,7 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 		f.fire(ctx, at.Add(2*time.Minute))
 		assert.Equal(t, 2, f.activeRuns(t, ctx))
 
-		jobs, err := f.st.ListCronJobs(ctx)
+		jobs, err := f.st.ListCronJobs(ctx, store.NewSystemScope("test"))
 		require.NoError(t, err)
 		for _, j := range jobs {
 			assert.NotEqual(t, f.job.ID, j.ID)

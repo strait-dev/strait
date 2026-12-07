@@ -288,7 +288,7 @@ func BenchmarkHandleListJobs(b *testing.B) {
 	}
 
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
 			return jobs, nil
 		},
 	}

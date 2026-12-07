@@ -65,7 +65,7 @@ type EngineQueue interface {
 }
 
 type workflowCanaryStore interface {
-	GetActiveCanaryDeployment(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
+	GetActiveCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
 	GetWorkflowVersion(ctx context.Context, workflowID string, version int) (*domain.WorkflowVersion, error)
 }
 
@@ -595,14 +595,18 @@ func (e *WorkflowEngine) applyCanaryRouting(ctx context.Context, wf *domain.Work
 	if !ok {
 		return nil
 	}
-	canary, err := canaryStore.GetActiveCanaryDeployment(ctx, wf.ID)
+	scope, err := store.NewProjectScope(wf.ProjectID)
+	if err != nil {
+		return fmt.Errorf("load active workflow canary: %w", err)
+	}
+	canary, err := canaryStore.GetActiveCanaryDeployment(ctx, scope, wf.ID)
 	if err != nil {
 		if errors.Is(err, domain.ErrCanaryNotFound) {
 			return nil
 		}
 		return fmt.Errorf("load active workflow canary: %w", err)
 	}
-	if canary == nil || canary.ProjectID != wf.ProjectID {
+	if canary == nil {
 		return nil
 	}
 	resolved := NewCanaryRouter().ResolveVersion(&CanaryDeployment{

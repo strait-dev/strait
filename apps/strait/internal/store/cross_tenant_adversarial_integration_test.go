@@ -255,8 +255,8 @@ func TestCrossTenant_EmptyProjectID_ReturnsEmpty(t *testing.T) {
 	projA := testutil.ID("proj-xt-empty-" + newID())
 	mustCreateJob(t, ctx, q, projA)
 
-	jobs, err := q.ListJobs(ctx, "", 100, nil)
-	requireNotAUUID(t, err)
+	jobs, err := q.ListJobs(ctx, store.ProjectScope{}, 100, nil)
+	require.ErrorIs(t, err, store.ErrMissingScope)
 	require.Empty(t, jobs)
 
 }
@@ -269,12 +269,12 @@ func TestCrossTenant_SQLMetaInProjectID_ReturnsEmpty(t *testing.T) {
 	projA := testutil.ID("proj-xt-meta-" + newID())
 	mustCreateJob(t, ctx, q, projA)
 
-	// A classic SQL injection attempt via the project filter must reach the
-	// database as one bound value, which is then refused as not a uuid. Rows or
-	// a syntax error would mean the query string is built by concatenation.
+	// A classic SQL injection attempt via the project filter is refused as not a
+	// project id before any statement is sent.
 	const attack = "' OR '1'='1"
-	jobs, err := q.ListJobs(ctx, attack, 100, nil)
-	requireNotAUUID(t, err)
+	jobs, err := q.ListJobs(ctx, scopedProject(attack), 100, nil)
+	var invalid *domain.InvalidIDError
+	require.ErrorAs(t, err, &invalid)
 	require.Empty(t, jobs)
 
 }

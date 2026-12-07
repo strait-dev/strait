@@ -124,6 +124,8 @@ A workflow that runs no job, such as one made only of approvals, waits, or sleep
 
 A key outside the environment gets `404`, the same answer as for something that does not exist. A bulk request leaves such runs out.
 
+The same key lists and reads only the jobs, job versions, and [batch operations](/concepts/batch-operations) of its environment, and a page of a list is full whenever its environment has enough rows to fill it.
+
 ### What the limit does not cover
 
 The limit applies to what the key asks for, not to what saved work does later.

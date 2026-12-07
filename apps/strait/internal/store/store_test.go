@@ -532,7 +532,7 @@ func TestListCronJobs_QueryDoesNotSilentlyCapCronSchedules(t *testing.T) {
 		},
 	}
 	q := New(db)
-	_, _ = q.ListCronJobs(context.Background())
+	_, _ = q.ListCronJobs(context.Background(), NewSystemScope("test"))
 	assert.NotContains(t,
 		capturedSQL, "LIMIT 10000",
 	)

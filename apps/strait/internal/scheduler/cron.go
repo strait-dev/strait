@@ -26,7 +26,7 @@ import (
 
 // CronStore is the subset of store operations needed by CronScheduler.
 type CronStore interface {
-	ListCronJobs(ctx context.Context) ([]domain.Job, error)
+	ListCronJobs(ctx context.Context, system store.SystemScope) ([]domain.Job, error)
 	ListCronWorkflows(ctx context.Context) ([]domain.Workflow, error)
 	CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error)
 	CountActiveRunsForJob(ctx context.Context, jobID string) (int, error)
@@ -151,7 +151,7 @@ func (cs *CronScheduler) LoadJobs(ctx context.Context) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "cron.LoadJobs")
 	defer span.End()
 
-	jobs, err := cs.store.ListCronJobs(ctx)
+	jobs, err := cs.store.ListCronJobs(ctx, store.NewSystemScope("cron scheduler"))
 	if err != nil {
 		return fmt.Errorf("list cron jobs: %w", err)
 	}

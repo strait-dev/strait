@@ -187,7 +187,7 @@ func FuzzJobSlugLookup(f *testing.F) {
 			return
 		}
 
-		got, err := q.GetJobBySlug(ctx, projectID, slug)
+		got, err := q.GetJobBySlug(ctx, scopedProject(projectID), slug)
 		require.NoError(t, err)
 		require.Equal(t, slug,
 			got.

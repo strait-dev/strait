@@ -68,7 +68,7 @@ type mockCronStore struct {
 	cronFireKeys                map[string]struct{}
 }
 
-func (m *mockCronStore) ListCronJobs(ctx context.Context) ([]domain.Job, error) {
+func (m *mockCronStore) ListCronJobs(ctx context.Context, _ store.SystemScope) ([]domain.Job, error) {
 	if m.listCronJobsFn != nil {
 		return m.listCronJobsFn(ctx)
 	}

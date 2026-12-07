@@ -386,7 +386,7 @@ func TestStoredSettings(t *testing.T) {
 		require.NoError(t, f.svc.UpdateSettings(ctx, scope, domain.ProjectSettingsPatch{Timezone: &timezone}))
 		job := f.createJob(t, project.ID, "", "0 9 * * *")
 
-		scheduled, err := f.q.ListCronJobs(ctx)
+		scheduled, err := f.q.ListCronJobs(ctx, store.NewSystemScope("test"))
 
 		require.NoError(t, err)
 		require.Len(t, scheduled, 1)

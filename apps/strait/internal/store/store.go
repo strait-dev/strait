@@ -70,11 +70,11 @@ type DBTX interface {
 type JobStore interface {
 	CreateJob(ctx context.Context, job *domain.Job) error
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
-	GetJobBySlug(ctx context.Context, projectID, slug string) (*domain.Job, error)
-	ListJobs(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Job, error)
+	GetJobBySlug(ctx context.Context, scope TenantScope, slug string) (*domain.Job, error)
+	ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Job, error)
 	UpdateJob(ctx context.Context, job *domain.Job) error
 	DeleteJob(ctx context.Context, id string) error
-	ListCronJobs(ctx context.Context) ([]domain.Job, error)
+	ListCronJobs(ctx context.Context, system SystemScope) ([]domain.Job, error)
 	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
@@ -265,8 +265,7 @@ type APIKeyStore interface {
 }
 
 type JobVersionStore interface {
-	ListJobVersionsByJob(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
-	GetJobVersion(ctx context.Context, jobID string, version int) (*domain.JobVersion, error)
+	ListJobVersionsByJob(ctx context.Context, scope TenantScope, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
 }
 
 type WorkflowStore interface {
@@ -359,9 +358,9 @@ type EventTriggerStore interface {
 
 type BatchOperationStore interface {
 	CreateBatchOperation(ctx context.Context, op *domain.BatchOperation) error
-	FinalizeBatchOperation(ctx context.Context, batchID string, createdCount int) error
-	GetBatchOperation(ctx context.Context, batchID, projectID string) (*domain.BatchOperation, error)
-	ListBatchOperations(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.BatchOperation, error)
+	FinalizeBatchOperation(ctx context.Context, scope ProjectScope, batchID string, createdCount int) error
+	GetBatchOperation(ctx context.Context, scope TenantScope, batchID string) (*domain.BatchOperation, error)
+	ListBatchOperations(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.BatchOperation, error)
 }
 
 type DeploymentStore interface {

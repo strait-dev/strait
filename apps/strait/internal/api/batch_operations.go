@@ -16,12 +16,15 @@ type ListBatchOperationsInput struct {
 type ListBatchOperationsOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListBatchOperations(ctx context.Context, input *ListBatchOperationsInput) (*ListBatchOperationsOutput, error) {
-	projectID := projectIDFromContext(ctx)
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	ops, err := s.store.ListBatchOperations(ctx, projectID, limit+1, cursor)
+	ops, err := s.store.ListBatchOperations(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list batch operations")
 	}
@@ -34,7 +37,11 @@ type GetBatchOperationInput struct {
 type GetBatchOperationOutput struct{ Body *domain.BatchOperation }
 
 func (s *Server) handleGetBatchOperation(ctx context.Context, input *GetBatchOperationInput) (*GetBatchOperationOutput, error) {
-	op, err := s.store.GetBatchOperation(ctx, input.BatchID, projectIDFromContext(ctx))
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	op, err := s.store.GetBatchOperation(ctx, scope, input.BatchID)
 	if err != nil {
 		return nil, huma.Error404NotFound("batch operation not found")
 	}
