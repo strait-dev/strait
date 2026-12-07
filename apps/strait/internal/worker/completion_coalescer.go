@@ -189,12 +189,19 @@ func (c *completionCoalescer) finish(batch *completionBatch) {
 	}
 }
 
-// drain ends the window of the open batch, makes every later batch immediate, and waits until
-// no batch is unanswered or ctx ends. Callers that submit after it returns are still written.
-func (c *completionCoalescer) drain(ctx context.Context) error {
+// hurry ends the window of the open batch and makes every later batch immediate.
+func (c *completionCoalescer) hurry() {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.draining = true
 	c.closeOpenLocked()
+}
+
+// drain hurries, then waits until no batch is unanswered or ctx ends. Callers that submit after
+// it returns are still written.
+func (c *completionCoalescer) drain(ctx context.Context) error {
+	c.hurry()
+	c.mu.Lock()
 	if c.unfinished == 0 {
 		c.mu.Unlock()
 		return nil

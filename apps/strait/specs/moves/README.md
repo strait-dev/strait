@@ -35,7 +35,7 @@ npx everystate -workers auto -config specs/moves/MovesBroken.cfg specs/moves/Mov
 | `ReapScan`, `ReapBatch` | `Reaper.reapStale` (`internal/scheduler/reaper.go`): one scan, then one `Queries.MoveRuns` that checks every row's generation again; `Reaper.moveRuns` writes the rows alone when the statement fails. |
 | `Claim` | the next claim of a requeued run (modelled in full by [claim](../claim/README.md)). |
 | `Crash` | SIGKILL. The coalescer is memory; committed statements stay. |
-| `BeginShutdown`, `Exit` | `Executor.Shutdown`: drain mode, then waits for every batch to be answered. |
+| `BeginShutdown`, `Exit` | `Executor.Drain`: the coalescer stops holding batches before the pool drains, and `Executor.Shutdown` waits for every batch to be answered. |
 
 ## What the guards are for
 

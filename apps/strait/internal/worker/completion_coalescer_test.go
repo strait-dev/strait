@@ -332,7 +332,7 @@ func TestCompletionCoalescer(t *testing.T) {
 func TestExecutorShutdown_WritesHeldCompletions(t *testing.T) {
 	t.Parallel()
 
-	t.Run("DUR-022 shutdown writes a completion the coalescer holds, before the pool drains", func(t *testing.T) {
+	t.Run("DUR-022 a drain writes a completion the coalescer holds before it waits for the pool", func(t *testing.T) {
 		t.Parallel()
 		completions := &fakeCompletionStore{holdBusy: make(chan struct{})}
 		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
@@ -362,10 +362,11 @@ func TestExecutorShutdown_WritesHeldCompletions(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		time.AfterFunc(20*time.Millisecond, func() { close(completions.holdBusy) })
-		require.NoError(t, exec.Shutdown(ctx))
+		poolErr, err := exec.Drain(ctx)
 
-		require.Len(t, completions.written(), 2, "both are written by the time shutdown returns")
-		require.NoError(t, exec.pool.Shutdown(ctx))
+		require.NoError(t, poolErr, "the pool drains because the completion its task waits on is written")
+		require.NoError(t, err)
+		require.Len(t, completions.written(), 2, "both are written by the time the drain returns")
 		assert.NoError(t, <-finished)
 	})
 }
