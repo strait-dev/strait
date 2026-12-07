@@ -152,13 +152,15 @@ type TagPolicy struct {
 }
 
 // SystemRolePermissions defines the default permission sets for system roles.
+// Only admin manages roles and members: a role that may do so can remove the
+// admins and rewrite who holds what.
 var SystemRolePermissions = map[string][]string{
 	"admin": {"*"},
 	"operator": {
 		ScopeJobsRead, ScopeJobsWrite, ScopeJobsTrigger,
 		ScopeRunsRead, ScopeRunsWrite,
 		ScopeWorkflowsRead, ScopeWorkflowsWrite, ScopeWorkflowsTrigger,
-		ScopeSecretsRead, ScopeStatsRead, ScopeRBACManage,
+		ScopeSecretsRead, ScopeStatsRead,
 		ScopeProjectsRead, ScopeProjectsWrite,
 		ScopeDLQRead, ScopeDLQReplay,
 		ScopeOutboxRead, ScopeOutboxRetry, ScopeOutboxPurge,

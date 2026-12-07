@@ -90,15 +90,14 @@ func TestSystemRolePermissions_ViewerCannotWrite(t *testing.T) {
 	}
 }
 
-func TestSystemRolePermissions_OperatorHasRBACManage(t *testing.T) {
+// Managing roles and members stays with admin: an operator that could do it
+// could remove admins and rewrite roles.
+func TestSystemRolePermissions_OnlyAdminManagesRBAC(t *testing.T) {
 	t.Parallel()
 
-	operatorPerms := SystemRolePermissions["operator"]
-	require.True(t, slices.
-		Contains(
-			operatorPerms,
-
-			ScopeRBACManage))
+	for name, permissions := range SystemRolePermissions {
+		assert.Equal(t, name == "admin", HasScope(permissions, ScopeRBACManage), name)
+	}
 }
 
 func TestSystemRolePermissions_OperatorHasOutboxMutationScopes(t *testing.T) {
