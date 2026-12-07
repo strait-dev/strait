@@ -70,7 +70,7 @@ func TestSweepWindows(t *testing.T) {
 		plain := mustCreateJob(t, ctx, q, project)
 		sweepExec(t, ctx, `UPDATE jobs SET dedup_window_secs = 20 * 86400 WHERE id = $1`, dedup.ID)
 		sweepExec(t, ctx, `UPDATE jobs SET rate_limit_max = 5, rate_limit_window_secs = 20 * 86400 WHERE id = $1`, limited.ID)
-		var kept []string
+		kept := make([]string, 0, 2)
 		for _, job := range []*domain.Job{dedup, limited} {
 			run := finishedKeyedRun(t, ctx, q, job, newID(), 10*24*time.Hour)
 			sweepExec(t, ctx, `UPDATE runs SET created_at = now() - interval '10 days' WHERE id = $1`, run.ID)

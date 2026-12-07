@@ -160,7 +160,7 @@ func TestRetentionRuns(t *testing.T) {
 			domain.RunStateCompleted, domain.RunStateFailed, domain.RunStateTimedOut,
 			domain.RunStateExpired, domain.RunStateCanceled, domain.RunStateDeadLetter,
 		}
-		var old, young []string
+		old, young := make([]string, 0, len(states)), make([]string, 0, len(states))
 		for _, state := range states {
 			old = append(old, f.run(f.job, state, 31*retentionDay))
 			young = append(young, f.run(f.job, state, 29*retentionDay))

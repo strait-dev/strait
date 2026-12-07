@@ -69,7 +69,7 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 	t.Run("RUNS-261 a repeated or interrupted retention pass leaves no orphan rows and the next pass finishes", func(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-261"))
-		var old []*domain.JobRun
+		old := make([]*domain.JobRun, 0, 5)
 		for range 5 {
 			old = append(old, endedRun(t, ctx, q, job, 100*day, 40*day))
 		}
