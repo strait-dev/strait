@@ -303,23 +303,13 @@ func receiveEventAPIError(err error, fallback string) error {
 	return huma.Error500InternalServerError(fallback)
 }
 
+// resumeEventSource tells a workflow that one of its steps received its event. A job run's wait is
+// never resumed here: it is received in the transaction that queues the run.
 func (s *Server) resumeEventSource(ctx context.Context, trigger *domain.EventTrigger) error {
-	switch trigger.SourceType {
-	case domain.EventSourceWorkflowStep:
-		if trigger.WorkflowStepRunID == "" {
-			return nil
-		}
-		if s.workflowCallback != nil {
-			return s.workflowCallback.OnEventReceived(ctx, trigger)
-		}
+	if trigger.SourceType != domain.EventSourceWorkflowStep || trigger.WorkflowStepRunID == "" || s.workflowCallback == nil {
 		return nil
-	case domain.EventSourceJobRun:
-		if trigger.JobRunID == "" {
-			return nil
-		}
-		return s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateQueued, map[string]any{"checkpoint_data": trigger.ResponsePayload})
 	}
-	return nil
+	return s.workflowCallback.OnEventReceived(ctx, trigger)
 }
 
 type GetEventTriggerInput struct {
@@ -666,30 +656,7 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 		return &SendEventByPrefixOutput{Body: map[string]any{"resolved": 0, "triggers": []any{}}}, nil
 	}
 	now := time.Now()
-	sentBy := senderIdentity(ctx)
-	triggerIDs := make([]string, len(triggers))
-	triggerMap := make(map[string]*domain.EventTrigger, len(triggers))
-	for i := range triggers {
-		triggerIDs[i] = triggers[i].ID
-		triggerMap[triggers[i].ID] = &triggers[i]
-	}
-	resolvedIDs, err := s.store.BatchReceiveEventTriggers(ctx, triggerIDs, req.Payload, now, sentBy)
-	if err != nil {
-		slog.Error("batch receive failed", "prefix", prefix, "project_id", projectID, "trigger_count", len(triggerIDs), "error", err)
-	}
-	resolved := make([]domain.EventTrigger, 0, len(resolvedIDs))
-	for _, id := range resolvedIDs {
-		trigger := triggerMap[id]
-		trigger.Status = domain.EventTriggerStatusReceived
-		trigger.ReceivedAt = &now
-		trigger.ResponsePayload = req.Payload
-		trigger.SentBy = sentBy
-		if err := s.resumeEventSource(ctx, trigger); err != nil {
-			slog.Error("failed to resume event source by prefix", "trigger_id", trigger.ID, "project_id", trigger.ProjectID, "event_key", trigger.EventKey, "error", err)
-		}
-		s.publishTriggerStatusChange(ctx, trigger)
-		resolved = append(resolved, *trigger)
-	}
+	resolved := s.receiveEventTriggers(ctx, triggers, req.Payload, now, senderIdentity(ctx))
 	for i := range resolved {
 		s.enqueueEventTriggerRecord(&resolved[i], domain.EventTriggerStatusReceived)
 	}
@@ -706,6 +673,68 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 		"payload_size":  len(req.Payload),
 	})
 	return &SendEventByPrefixOutput{Body: map[string]any{"resolved": len(resolved), "triggers": resolved}}, nil
+}
+
+// receiveEventTriggers delivers payload to each wait and returns those it received, in order. A
+// job run's wait is received in the transaction that queues its run, as a single send does, so a
+// run that cannot resume keeps its wait. The other waits are marked together and their sources
+// resumed after.
+func (s *Server) receiveEventTriggers(
+	ctx context.Context,
+	triggers []domain.EventTrigger,
+	payload json.RawMessage,
+	now time.Time,
+	sentBy string,
+) []domain.EventTrigger {
+	received := make(map[string]bool, len(triggers))
+	var others []string
+	for i := range triggers {
+		trigger := &triggers[i]
+		if trigger.SourceType != domain.EventSourceJobRun || trigger.JobRunID == "" {
+			others = append(others, trigger.ID)
+			continue
+		}
+		err := s.store.ReceiveEventAndRequeueRun(ctx, trigger.ID, payload, now, trigger.JobRunID)
+		if err != nil {
+			// A conflict means the wait closed or the run moved since the list.
+			if !errors.Is(err, store.ErrEventTriggerConflict) {
+				slog.Error("failed to receive event by prefix", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)
+			}
+			continue
+		}
+		received[trigger.ID] = true
+		if err := s.store.SetEventTriggerSentBy(ctx, trigger.ID, sentBy); err != nil {
+			slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, "error", err)
+		}
+		if err := s.enqueueExistingReadyRun(ctx, trigger.JobRunID); err != nil {
+			slog.Error("failed to enqueue resumed run", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)
+		}
+	}
+	if len(others) > 0 {
+		marked, err := s.store.BatchReceiveEventTriggers(ctx, others, payload, now, sentBy)
+		if err != nil {
+			slog.Error("batch receive failed", "trigger_count", len(others), "error", err)
+		}
+		for _, id := range marked {
+			received[id] = true
+		}
+	}
+
+	resolved := make([]domain.EventTrigger, 0, len(received))
+	for i := range triggers {
+		trigger := &triggers[i]
+		if !received[trigger.ID] {
+			continue
+		}
+		markEventTriggerReceived(trigger, payload, now)
+		trigger.SentBy = sentBy
+		if err := s.resumeEventSource(ctx, trigger); err != nil {
+			slog.Error("failed to resume event source by prefix", "trigger_id", trigger.ID, "project_id", trigger.ProjectID, "event_key", trigger.EventKey, "error", err)
+		}
+		s.publishTriggerStatusChange(ctx, trigger)
+		resolved = append(resolved, *trigger)
+	}
+	return resolved
 }
 
 type purgeEventTriggersRequest struct {

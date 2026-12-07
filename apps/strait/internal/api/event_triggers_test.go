@@ -578,7 +578,7 @@ func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now().Add(-time.Minute)
-	var batchResolvedIDs []string
+	var resumed []string
 
 	ms := &APIStoreMock{
 		ListEventTriggersByKeyPrefixFunc: func(_ context.Context, prefix string, _ string) ([]domain.EventTrigger, error) {
@@ -590,13 +590,11 @@ func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
 			}
 			return nil, nil
 		},
-		BatchReceiveEventTriggersFunc: func(_ context.Context, ids []string, _ json.RawMessage, _ time.Time, _ string) ([]string, error) {
-			batchResolvedIDs = ids
-			return ids, nil
-		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		ReceiveEventAndRequeueRunFunc: func(_ context.Context, triggerID string, _ json.RawMessage, _ time.Time, runID string) error {
+			resumed = append(resumed, triggerID+" "+runID)
 			return nil
 		},
+		SetEventTriggerSentByFunc: func(context.Context, string, string) error { return nil },
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
@@ -610,9 +608,7 @@ func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
 	srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK,
 		rr.Code)
-	require.Len(t,
-		batchResolvedIDs,
-		2)
+	require.Equal(t, []string{"evt-1 run-1", "evt-2 run-2"}, resumed)
 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(rr.Body.

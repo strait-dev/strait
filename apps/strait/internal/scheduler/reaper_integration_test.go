@@ -123,8 +123,8 @@ func (baseReaperStore) PurgeQuarantinedOutboxOlderThan(_ context.Context, _ time
 	return 0, nil
 }
 
-func (baseReaperStore) RequeueWaitingRun(_ context.Context, _ string, _ json.RawMessage) error {
-	return nil
+func (baseReaperStore) ResumeFromReceivedWait(_ context.Context, _, _ string) (bool, error) {
+	return false, nil
 }
 
 // 1. monitorQueueDepth

@@ -51,7 +51,7 @@ type ReaperStore interface {
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	// MoveRuns is UpdateRunStatus for the runs of one pass, with a result for each.
 	MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error)
-	RequeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error
+	ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error)
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error)
 	UpdateEventTriggerStatusFrom(ctx context.Context, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
@@ -969,9 +969,10 @@ func (r *Reaper) reapInconsistentEventTriggers(ctx context.Context) {
 			if trigger.JobRunID == "" {
 				continue
 			}
-			if err := r.store.RequeueWaitingRun(ctx, trigger.JobRunID, trigger.ResponsePayload); err != nil {
+			resumed, err := r.store.ResumeFromReceivedWait(ctx, trigger.ID, trigger.JobRunID)
+			if err != nil {
 				slog.Error("failed to reconcile event trigger job run", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)
-			} else {
+			} else if resumed {
 				slog.Info("reconciled inconsistent event trigger", "trigger_id", trigger.ID, "source_type", trigger.SourceType)
 			}
 		}

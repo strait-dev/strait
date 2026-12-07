@@ -40,7 +40,7 @@ type mockReaperStore struct {
 	updateWorkflowApprovalFn                  func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	updateRunStatusFn                         func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	getJobFn                                  func(ctx context.Context, id string) (*domain.Job, error)
-	requeueWaitingRunFn                       func(ctx context.Context, runID string, payload json.RawMessage) error
+	resumeFromReceivedWaitFn                  func(ctx context.Context, triggerID, runID string) (bool, error)
 	deleteOldWorkflowRunsFn                   func(ctx context.Context, before time.Time, limit int) (int64, error)
 	listExpiredEventTriggersFn                func(ctx context.Context) ([]domain.EventTrigger, error)
 	updateEventTriggerStatusFn                func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
@@ -265,11 +265,11 @@ func (m *mockReaperStore) GetJobsByIDs(ctx context.Context, _ store.SystemScope,
 	return jobs, nil
 }
 
-func (m *mockReaperStore) RequeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error {
-	if m.requeueWaitingRunFn != nil {
-		return m.requeueWaitingRunFn(ctx, runID, payload)
+func (m *mockReaperStore) ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error) {
+	if m.resumeFromReceivedWaitFn != nil {
+		return m.resumeFromReceivedWaitFn(ctx, triggerID, runID)
 	}
-	return nil
+	return false, nil
 }
 
 func (m *mockReaperStore) GetJob(ctx context.Context, id string) (*domain.Job, error) {

@@ -114,6 +114,14 @@ func newReceiveEventTx(t *testing.T, payload json.RawMessage, failStep string, f
 			}
 		},
 		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+			if strings.Contains(sql, "FOR NO KEY UPDATE OF r") {
+				require.Zero(t, execCalls, "the run is locked before its wait is written")
+				require.Equal(t, []any{"run-1"}, args)
+				return &mockRow{scanFn: func(dest ...any) error {
+					*(dest[0].(*domain.RunStateName)) = domain.RunStateWaiting
+					return nil
+				}}
+			}
 			if strings.Contains(sql, "SELECT count(*) FROM moved") {
 				require.Equal(t, []any{"run-1", domain.RunStateWaiting}, args[:2])
 				return &mockRow{scanFn: func(dest ...any) error {
