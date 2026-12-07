@@ -85,6 +85,28 @@ func testReadScope(t *testing.T, mode pgx.QueryExecMode) {
 		assert.EqualValues(t, 1, counter.Count())
 	})
 
+	t.Run("DB-098 a read moved to another pool is held to the same project there", func(t *testing.T) {
+		otherCounter := &testutil.RoundTrips{}
+		other := rlsPool(t, ctx, otherCounter, mode)
+		moved := store.ContextReadingFrom(scoped, other)
+		visibleProjects(t, moved)
+		otherCounter.Reset()
+		counter.Reset()
+
+		assert.Equal(t, []string{projectA}, visibleProjects(t, moved))
+		_, err := q.GetJob(moved, jobB.ID)
+		assert.ErrorIs(t, err, store.ErrJobNotFound)
+		require.NoError(t, store.WithTx(moved, db.(store.TxBeginner), func(tx *store.Queries) error {
+			_, err := tx.GetJob(moved, jobA.ID)
+			return err
+		}))
+		assert.Zero(t, counter.Count(), "the pool the store was built on is not used")
+		assert.Positive(t, otherCounter.Count())
+
+		plain := store.ContextReadingFrom(ctx, other)
+		assert.Equal(t, ctx, plain, "a context with no read scope is left as it is")
+	})
+
 	t.Run("DB-089 a row read is held to the scope's project", func(t *testing.T) {
 		got, err := q.GetJob(scoped, jobA.ID)
 		require.NoError(t, err)

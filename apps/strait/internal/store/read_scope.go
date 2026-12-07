@@ -31,6 +31,17 @@ type ReadScope struct {
 	projectID      string
 	acquireTimeout time.Duration
 	saturated      *atomic.Bool
+	// from, when set, is the pool the reads run on instead of the one the
+	// Queries was built on.
+	from DBTX
+}
+
+// on returns the pool the scope's reads run on.
+func (s *ReadScope) on(pool DBTX) DBTX {
+	if s.from != nil {
+		return s.from
+	}
+	return pool
 }
 
 // Saturated reports whether a statement of the request got no connection within
@@ -59,6 +70,19 @@ func ContextAcrossProjects(ctx context.Context) (context.Context, bool) {
 	wide := *scope
 	wide.projectID = ""
 	return context.WithValue(ctx, readScopeKey{}, &wide), true
+}
+
+// ContextReadingFrom returns ctx with the reads of its read scope moved to
+// pool, still held to the same project. A context with no read scope is
+// returned as it is.
+func ContextReadingFrom(ctx context.Context, pool DBTX) context.Context {
+	scope, ok := readScopeFromContext(ctx)
+	if !ok {
+		return ctx
+	}
+	moved := *scope
+	moved.from = pool
+	return context.WithValue(ctx, readScopeKey{}, &moved)
 }
 
 func readScopeFromContext(ctx context.Context) (*ReadScope, bool) {

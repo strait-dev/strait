@@ -120,6 +120,7 @@ func (c Config) Validate() error {
 	if c.DBMaxConns < 1 {
 		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= 1, got %d", c.DBMaxConns))
 	}
+	errs = append(errs, c.validatePoolSizes()...)
 	if c.DBBackpressureAcquireWaitThreshold < 0 {
 		errs = append(errs, fmt.Errorf("DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD must be >= 0, got %v", c.DBBackpressureAcquireWaitThreshold))
 	}
@@ -156,4 +157,31 @@ func (c Config) Validate() error {
 		return errors.Join(errs...)
 	}
 	return nil
+}
+
+// DBMinConnsForPoolSplit is the smallest DB_MAX_CONNS that is split into one
+// pool per path. Below it one pool serves every path.
+const DBMinConnsForPoolSplit = 16
+
+func (c Config) validatePoolSizes() []error {
+	var errs []error
+	for _, size := range []struct {
+		name  string
+		conns int32
+	}{
+		{name: "DB_API_MAX_CONNS", conns: c.DBAPIMaxConns},
+		{name: "DB_DISPATCH_MAX_CONNS", conns: c.DBDispatchMaxConns},
+		{name: "DB_BACKGROUND_MAX_CONNS", conns: c.DBBackgroundMaxConns},
+		{name: "DB_ANALYTICS_MAX_CONNS", conns: c.DBAnalyticsMaxConns},
+		{name: "DB_LOCK_MAX_CONNS", conns: c.DBLockMaxConns},
+	} {
+		switch {
+		case size.conns < 0:
+			errs = append(errs, fmt.Errorf("%s must be >= 0, got %d", size.name, size.conns))
+		case size.conns > 0 && c.DBMaxConns < DBMinConnsForPoolSplit:
+			errs = append(errs, fmt.Errorf("%s needs DB_MAX_CONNS of at least %d, got %d",
+				size.name, DBMinConnsForPoolSplit, c.DBMaxConns))
+		}
+	}
+	return errs
 }

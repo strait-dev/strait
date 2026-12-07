@@ -667,6 +667,7 @@ type Server struct {
 	validate                   *validator.Validate
 	maxRequestBodySize         int64
 	poolStatter                PoolStatter
+	analyticsDB                store.DBTX
 	poolBackpressure           *poolBackpressureSampler
 	permCache                  *permissionCache
 	quotaCache                 *quotaCache
@@ -812,19 +813,21 @@ type Encryptor interface {
 
 // ServerDeps holds all dependencies required to construct a Server.
 type ServerDeps struct {
-	Config               *config.Config
-	Store                APIStore
-	AnalyticsStore       AnalyticsStore // Optional: ClickHouse-backed analytics queries.
-	Queue                queue.Queue
-	PubSub               pubsub.Publisher
-	MetricsHandler       http.Handler
-	HealthRegistry       *health.Registry
-	WorkflowCallback     WorkflowCallback
-	WorkflowEngine       WorkflowTrigger
-	Metrics              *telemetry.Metrics
-	TxPool               store.TxBeginner // Optional: enables transactional event trigger sends.
-	ActorSyncer          ActorSyncer
-	PoolStatter          PoolStatter           // Optional: enables DB pool backpressure middleware.
+	Config           *config.Config
+	Store            APIStore
+	AnalyticsStore   AnalyticsStore // Optional: ClickHouse-backed analytics queries.
+	Queue            queue.Queue
+	PubSub           pubsub.Publisher
+	MetricsHandler   http.Handler
+	HealthRegistry   *health.Registry
+	WorkflowCallback WorkflowCallback
+	WorkflowEngine   WorkflowTrigger
+	Metrics          *telemetry.Metrics
+	TxPool           store.TxBeginner // Optional: enables transactional event trigger sends.
+	ActorSyncer      ActorSyncer
+	PoolStatter      PoolStatter // Optional: enables DB pool backpressure middleware.
+	// AnalyticsDB, when set, is the pool /v1/analytics reads run on.
+	AnalyticsDB          store.DBTX
 	RedisClient          *redis.Client         // Required in production startup; enables rate limiting.
 	CacheBus             *straitcache.Bus      // Optional: enables cross-replica cache update/invalidation publishing.
 	CacheRegistry        *straitcache.Registry // Optional: registers API cache namespaces for cachebus fanout.
@@ -907,6 +910,7 @@ func NewServer(deps ServerDeps) *Server {
 		validate:           newRequestValidator(),
 		maxRequestBodySize: maxBody,
 		poolStatter:        deps.PoolStatter,
+		analyticsDB:        deps.AnalyticsDB,
 		permCache:          newPermissionCache(permCacheTTL(deps.Config), cacheDeps),
 		quotaCache: newQuotaCache(quotaCacheTTL(deps.Config), func(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
 			scope, err := store.NewProjectScope(projectID)

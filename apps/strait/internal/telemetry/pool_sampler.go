@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
 
@@ -21,6 +22,8 @@ type PoolSampler struct {
 	idle     metric.Int64Gauge
 	total    metric.Int64Gauge
 	maxConns metric.Int64Gauge
+	// attributes names the pool on every gauge once Named is called.
+	attributes []metric.RecordOption
 }
 
 // NewPoolSampler creates a sampler that records DB pool metrics every interval.
@@ -61,6 +64,11 @@ func NewPoolSampler(pool *pgxpool.Pool, interval time.Duration, logger *slog.Log
 	}, nil
 }
 
+// Named labels the sampler's gauges with the pool it reads.
+func (s *PoolSampler) Named(pool string) {
+	s.attributes = []metric.RecordOption{metric.WithAttributes(attribute.String("pool", pool))}
+}
+
 // Run samples pool stats on every tick until ctx is cancelled.
 func (s *PoolSampler) Run(ctx context.Context) {
 	ticker := time.NewTicker(s.interval)
@@ -77,10 +85,10 @@ func (s *PoolSampler) Run(ctx context.Context) {
 					}
 				}()
 				stat := s.pool.Stat()
-				s.acquired.Record(ctx, int64(stat.AcquiredConns()))
-				s.idle.Record(ctx, int64(stat.IdleConns()))
-				s.total.Record(ctx, int64(stat.TotalConns()))
-				s.maxConns.Record(ctx, int64(stat.MaxConns()))
+				s.acquired.Record(ctx, int64(stat.AcquiredConns()), s.attributes...)
+				s.idle.Record(ctx, int64(stat.IdleConns()), s.attributes...)
+				s.total.Record(ctx, int64(stat.TotalConns()), s.attributes...)
+				s.maxConns.Record(ctx, int64(stat.MaxConns()), s.attributes...)
 			}()
 		}
 	}

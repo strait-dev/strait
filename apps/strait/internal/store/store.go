@@ -466,6 +466,10 @@ type Queries struct {
 
 	// recordClock stamps new Record entries; nil is time.Now.
 	recordClock func() time.Time
+
+	// lockSessions, when set, is where RunWithAdvisoryLock pins its session;
+	// nil pins one of db's own connections.
+	lockSessions connAcquirer
 }
 
 func New(db DBTX) *Queries {
@@ -714,9 +718,13 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 		return false, fmt.Errorf("run with advisory lock: fn is nil")
 	}
 
-	acquirer, ok := advisoryConnAcquirer(q.db)
-	if !ok {
-		return false, fmt.Errorf("run with advisory lock: underlying db does not support pinned connections")
+	acquirer := q.lockSessions
+	if acquirer == nil {
+		pinned, ok := advisoryConnAcquirer(q.db)
+		if !ok {
+			return false, fmt.Errorf("run with advisory lock: underlying db does not support pinned connections")
+		}
+		acquirer = pinned
 	}
 
 	conn, err := acquirer.Acquire(ctx)
@@ -747,6 +755,15 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 	}()
 
 	return true, fn(ctx)
+}
+
+// SetLockSessionPool makes RunWithAdvisoryLock pin its session in pool instead
+// of in the pool the statements run on. A caller that holds its lock while it
+// queries then cannot take the last connection it is waiting for.
+func (q *Queries) SetLockSessionPool(pool *pgxpool.Pool) {
+	if pool != nil {
+		q.lockSessions = pool
+	}
 }
 
 func advisoryConnAcquirer(db DBTX) (connAcquirer, bool) {

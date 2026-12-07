@@ -25,8 +25,9 @@ Strait refuses to boot when Postgres or Redis is missing or unreachable.
 ## Modes
 
 `cmd/strait` reads `--mode` (or `MODE`) and starts only what that mode needs. It holds wiring,
-not product logic: `main.go` connects dependencies, `services.go` holds one `start*` function
-per service, each returning early when the mode does not run it.
+not product logic: `main.go` connects dependencies, `pools.go` opens
+[one connection pool per path](data-and-tenancy.md#connection-pools), `services.go` holds one
+`start*` function per service, each returning early when the mode does not run it.
 
 | Mode | Starts |
 |---|---|

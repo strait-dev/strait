@@ -51,6 +51,11 @@ type PgQueConfig struct {
 	// RunAdmission, when set, counts and limits new runs inside the enqueue
 	// transaction; see RunAdmission.
 	RunAdmission RunAdmission
+	// OnNewRoute, when set, is called when this queue sets up a route. A queue
+	// of the same process that claims on another pool passes its
+	// ForgetWorkerRoutes, so the first run of a route does not wait for that
+	// queue's list of routes to expire.
+	OnNewRoute func(routeKey string)
 }
 
 func (c PgQueConfig) normalized() PgQueConfig {

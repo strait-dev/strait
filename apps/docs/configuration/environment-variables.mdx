@@ -387,8 +387,13 @@ Use these when running connected workers.
 
 | Variable | Default | Description |
 |---|---|---|
-| `DB_MAX_CONNS` | `50` | Maximum PostgreSQL pool size per Strait process. Keep this above `WORKER_CONCURRENCY` and multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside the pool for the database health check. |
-| `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process. |
+| `DB_MAX_CONNS` | `50` | PostgreSQL connection budget of one Strait process, split into [one pool per path](#connection-pools). Multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside this budget for the database health check. |
+| `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, split in the same proportions. |
+| `DB_API_MAX_CONNS` | `0` | Size of the pool for HTTP requests, triggers included. `0` takes its share of `DB_MAX_CONNS`. |
+| `DB_DISPATCH_MAX_CONNS` | `0` | Size of the pool for claims, heartbeats, and completions. `0` takes its share. |
+| `DB_BACKGROUND_MAX_CONNS` | `0` | Size of the pool for the scheduler, the event relay, and the delivery workers. `0` takes its share. |
+| `DB_ANALYTICS_MAX_CONNS` | `0` | Size of the pool for analytics reads. `0` takes its share. |
+| `DB_LOCK_MAX_CONNS` | `0` | Sessions for the scheduler's leader locks. `0` takes between 4 and 8 of `DB_MAX_CONNS`. |
 | `DB_MAX_CONN_LIFETIME` | `30m` | Maximum lifetime for one PostgreSQL connection. |
 | `DB_MAX_CONN_IDLE_TIME` | `5m` | Maximum idle time for one PostgreSQL connection. |
 | `DB_HEALTH_CHECK_PERIOD` | `30s` | PostgreSQL pool health-check period. |
@@ -415,6 +420,25 @@ Use these when running connected workers.
 | `REDIS_SENTINEL_MASTER` | - | Redis Sentinel master name. |
 | `REDIS_SENTINEL_ADDRS` | - | Comma-separated Redis Sentinel addresses. |
 | `WORKER_CONCURRENCY` | `25` | Maximum concurrent job executions per worker process. |
+
+## Connection pools
+
+Each path of a Strait process has a connection pool of its own, so a path that holds every connection cannot stall the others. A slow retention pass fills the background pool while claims and heartbeats keep their own.
+
+| Pool | Share in `all` mode | Share in `api` mode | Share in `worker` mode |
+|---|---|---|---|
+| Leader lock sessions | `DB_MAX_CONNS / 8`, between 4 and 8 | none | `DB_MAX_CONNS / 8`, between 4 and 8 |
+| API | 40% of the rest | 40% | uses the background pool |
+| Dispatch | 30% of the rest | 30% | 60% of the rest |
+| Background | 20% of the rest | 20% | 40% of the rest |
+| Analytics | 10% of the rest | 10% | uses the background pool |
+
+With `DB_MAX_CONNS=50` in `all` mode that is 6 lock sessions, 18 API, 14 dispatch, 8 background, and 4 analytics connections.
+
+- A per-pool variable replaces that pool's share, and the process then opens the sum of the pools.
+- Below 16 connections one pool serves every path, and the per-pool variables are refused at startup.
+- Two sessions stay outside the budget in a worker: the event relay's listener and the queue wake-up listener. `DATABASE_PURGE_URL` adds a pool of 2.
+- Connections report `strait-api`, `strait-dispatch`, `strait-background`, `strait-analytics`, or `strait-locks` as `application_name` (not with `DB_PGBOUNCER_MODE`), and the `strait_db_pool_*` metrics carry a `pool` label.
 
 ## Related
 
