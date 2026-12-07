@@ -198,6 +198,9 @@ func (q *Queries) ListDependentsByDependencyJob(ctx context.Context, dependsOnJo
 	return deps, nil
 }
 
+// ListWaitingRunsByJobIDs lists the runs held on their job's dependencies, which have never
+// started. A run that started and went back to waiting holds an event or child wait that only
+// that wait may end.
 func (q *Queries) ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, limit int) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWaitingRunsByJobIDs")
 	defer span.End()
@@ -211,7 +214,8 @@ func (q *Queries) ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, 
 
 	rows, err := q.db.Query(ctx, `SELECT `+runSelectColumns()+`
 		FROM runs r
-		WHERE r.state = 'waiting' AND r.next_retry_at IS NULL AND r.definition_id = ANY($1)
+		WHERE r.state = 'waiting' AND r.next_retry_at IS NULL AND r.started_at IS NULL
+		  AND r.definition_id = ANY($1)
 		ORDER BY r.created_at
 		LIMIT $2`, jobIDs, limit)
 	if err != nil {

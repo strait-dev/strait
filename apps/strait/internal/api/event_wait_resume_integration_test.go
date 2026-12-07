@@ -16,6 +16,8 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
+	"strait/internal/workflow"
 )
 
 // movesOnAfterList lets the listed run be resumed and wait again before the repair acts on
@@ -136,5 +138,24 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 
 		require.NoError(t, sendErr)
 		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
+	})
+
+	// A run held on its job's dependencies has never started. A run that started and waits
+	// for an event is not held on them, so a finished dependency must leave it alone.
+	t.Run("SDK-092 a finished dependency does not resume a run that waits for an event", func(t *testing.T) {
+		upstream := testutil.MustCreateJob(t, ctx, f.q, &testutil.JobOpts{ProjectID: &f.job.ProjectID})
+		require.NoError(t, f.q.CreateJobDependency(ctx, &domain.JobDependency{JobID: f.job.ID, DependsOnJobID: upstream.ID}))
+		waiting := f.newParent(t)
+		_, err := f.db.Pool.Exec(ctx, `UPDATE runs SET started_at = now() WHERE id = $1`, waiting.ID)
+		require.NoError(t, err)
+		f.mustWaitForEvent(t, waiting.ID)
+		held, completed := domain.RunStateWaiting, domain.RunStateCompleted
+		heldRun := testutil.MustCreateRun(t, ctx, f.q, f.job, &testutil.RunOpts{Status: &held})
+		done := testutil.MustCreateRun(t, ctx, f.q, upstream, &testutil.RunOpts{Status: &completed})
+
+		require.NoError(t, workflow.NewStepCallback(f.q, nil, nil).OnJobRunTerminal(ctx, done))
+
+		assert.Equal(t, domain.RunStateQueued, f.read(t, heldRun.ID).Parent, "the held run")
+		assert.Equal(t, awaitedWrites{Parent: domain.RunStateWaiting, Waiting: 1, Total: 1}, f.read(t, waiting.ID))
 	})
 }
