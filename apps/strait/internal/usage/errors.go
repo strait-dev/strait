@@ -77,15 +77,3 @@ func (e *DegradedError) Is(target error) bool { return target == ErrServiceDegra
 func (e *DegradedError) Code() string { return CodeServiceDegraded }
 
 func degraded(op string, err error) error { return &DegradedError{Op: op, Err: err} }
-
-// ConfigError says a usage limit value in config is invalid. Start fails with it and
-// nothing is applied (USE-127). Key names the config key at fault.
-type ConfigError struct {
-	Key     string
-	Message string
-}
-
-// Error implements error.
-func (e *ConfigError) Error() string {
-	return fmt.Sprintf("invalid usage limit config %s: %s", e.Key, e.Message)
-}

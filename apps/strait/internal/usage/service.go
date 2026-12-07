@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -343,10 +344,5 @@ func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, 
 }
 
 func isResourceKey(key LimitKey) bool {
-	for _, k := range resourceKeys {
-		if k == key {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ResourceKeys(), key)
 }
