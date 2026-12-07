@@ -1,0 +1,729 @@
+package events
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"strait/internal/clickhouse"
+	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/store"
+	"strait/internal/testutil"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// relayMemory is an in-memory Store. A transaction that returns an error
+// restores the rows it wrote, which is what a savepoint does.
+type relayMemory struct {
+	events        []store.OutboxEvent
+	published     map[string]bool
+	exported      map[string]bool
+	outcomes      map[string]store.OutboxOutcome
+	dead          []store.OutboxEvent
+	webhooks      []domain.WebhookDelivery
+	notifications []domain.NotificationDelivery
+	audits        []domain.AuditEvent
+
+	subscriptions []domain.WebhookSubscription
+	channels      []domain.NotificationChannel
+	backlog       store.OutboxBacklog
+
+	// fail names a write that returns its error: "audit", "webhook" or
+	// "notification".
+	fail map[string]error
+
+	// batches is the size of every batch a pass read.
+	batches []int
+}
+
+var _ Store = (*relayMemory)(nil)
+
+func newRelayMemory() *relayMemory {
+	return &relayMemory{
+		published: map[string]bool{},
+		exported:  map[string]bool{},
+		outcomes:  map[string]store.OutboxOutcome{},
+		fail:      map[string]error{},
+	}
+}
+
+func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
+	webhooks, notifications, audits := len(m.webhooks), len(m.notifications), len(m.audits)
+	published, outcomes := maps.Clone(m.published), maps.Clone(m.outcomes)
+	if err := fn(m); err != nil {
+		m.webhooks, m.notifications, m.audits = m.webhooks[:webhooks], m.notifications[:notifications], m.audits[:audits]
+		m.published, m.outcomes = published, outcomes
+		return err
+	}
+	return nil
+}
+
+func (m *relayMemory) ClearProjectContext(context.Context) error         { return nil }
+func (m *relayMemory) AcquireOutboxFence(context.Context) (int64, error) { return 1, nil }
+
+func (m *relayMemory) HoldOutboxFence(context.Context, int64) (bool, error) { return true, nil }
+
+// ListPendingOutboxEvents mirrors the query: unpublished, not failed, due, and
+// not behind an earlier row of the same aggregate that is backing off.
+func (m *relayMemory) ListPendingOutboxEvents(_ context.Context, limit int) ([]store.OutboxEvent, error) {
+	var out []store.OutboxEvent
+	waiting := map[aggregateKey]bool{}
+	for _, event := range m.events {
+		if m.published[event.ID] || m.outcomes[event.ID].Failed {
+			continue
+		}
+		key := aggregateKey{projectID: event.ProjectID, kind: event.AggregateType, id: event.AggregateID}
+		if next := m.outcomes[event.ID].NextAttemptAt; next != nil && next.After(time.Now()) {
+			waiting[key] = true
+			continue
+		}
+		if waiting[key] || len(out) == limit {
+			continue
+		}
+		event.Attempts = m.outcomes[event.ID].Attempts
+		out = append(out, event)
+	}
+	if len(out) > 0 {
+		m.batches = append(m.batches, len(out))
+	}
+	return out, nil
+}
+
+func (m *relayMemory) MarkOutboxEvents(_ context.Context, outcomes []store.OutboxOutcome, exportDone bool) error {
+	for _, outcome := range outcomes {
+		m.outcomes[outcome.ID] = outcome
+		if outcome.Error == "" {
+			m.published[outcome.ID] = true
+			if exportDone {
+				m.exported[outcome.ID] = true
+			}
+		}
+	}
+	return nil
+}
+
+func (m *relayMemory) ListUnexportedOutboxEvents(_ context.Context, limit int) ([]store.OutboxEvent, error) {
+	var out []store.OutboxEvent
+	for _, event := range m.events {
+		if m.published[event.ID] && !m.exported[event.ID] && len(out) < limit {
+			out = append(out, event)
+		}
+	}
+	return out, nil
+}
+
+func (m *relayMemory) MarkOutboxExported(_ context.Context, ids []string) error {
+	for _, id := range ids {
+		m.exported[id] = true
+	}
+	return nil
+}
+
+func (m *relayMemory) RecordDeadExport(_ context.Context, e store.OutboxEvent, _ string) error {
+	m.dead = append(m.dead, e)
+	return nil
+}
+
+func (m *relayMemory) ReadOutboxBacklog(context.Context) (store.OutboxBacklog, error) {
+	return m.backlog, nil
+}
+
+func (m *relayMemory) EnsureOutboxPartitions(context.Context, time.Time, int) error { return nil }
+
+func (m *relayMemory) PruneOutbox(context.Context, time.Time, time.Time) (int, error) { return 0, nil }
+
+func (m *relayMemory) ListOutboxRunDetails(context.Context, []string) (map[string]store.OutboxRunDetail, error) {
+	return map[string]store.OutboxRunDetail{}, nil
+}
+
+func (m *relayMemory) ListWebhookSubscriptions(_ context.Context, projectID string) ([]domain.WebhookSubscription, error) {
+	var out []domain.WebhookSubscription
+	for _, sub := range m.subscriptions {
+		if sub.ProjectID == projectID {
+			out = append(out, sub)
+		}
+	}
+	return out, nil
+}
+
+func (m *relayMemory) RunWebhookDeliveryExists(context.Context, string, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+
+func (m *relayMemory) CreateWebhookDelivery(_ context.Context, d *domain.WebhookDelivery) error {
+	if err := m.fail["webhook"]; err != nil {
+		return err
+	}
+	m.webhooks = append(m.webhooks, *d)
+	return nil
+}
+
+func (m *relayMemory) ListEnabledNotificationChannels(_ context.Context, projectID string) ([]domain.NotificationChannel, error) {
+	var out []domain.NotificationChannel
+	for _, channel := range m.channels {
+		if channel.ProjectID == projectID {
+			out = append(out, channel)
+		}
+	}
+	return out, nil
+}
+
+func (m *relayMemory) CreateNotificationDelivery(_ context.Context, d *domain.NotificationDelivery) error {
+	if err := m.fail["notification"]; err != nil {
+		return err
+	}
+	m.notifications = append(m.notifications, *d)
+	return nil
+}
+
+func (m *relayMemory) CreateAuditEvent(_ context.Context, ev *domain.AuditEvent) error {
+	if err := m.fail["audit"]; err != nil {
+		return err
+	}
+	m.audits = append(m.audits, *ev)
+	return nil
+}
+
+type relayRecorder struct {
+	messages      []pubsub.PubSubMessage
+	invalidations []string
+	woken         []string
+}
+
+func (r *relayRecorder) PublishBatch(_ context.Context, messages []pubsub.PubSubMessage) error {
+	r.messages = append(r.messages, messages...)
+	return nil
+}
+
+func (r *relayRecorder) PublishInvalidate(_ context.Context, namespace, key string, _ int64) error {
+	r.invalidations = append(r.invalidations, namespace+"/"+key)
+	return nil
+}
+
+func (r *relayRecorder) Wake(jobID string) { r.woken = append(r.woken, jobID) }
+
+func newTestRelay(t *testing.T, memory *relayMemory, configure ...func(*Config)) (*Relay, *relayRecorder) {
+	t.Helper()
+	sinks := &relayRecorder{}
+	cfg := Config{
+		Store:    memory,
+		Dial:     func(context.Context) (Listener, error) { return nil, errors.New("not dialed in unit tests") },
+		Realtime: sinks,
+		Cache:    sinks,
+		SLO:      sinks,
+		Logger:   slog.New(slog.DiscardHandler),
+	}
+	for _, apply := range configure {
+		apply(&cfg)
+	}
+	relay, err := NewRelay(cfg)
+	require.NoError(t, err)
+	return relay, sinks
+}
+
+// relayRunEvent is the row the capture triggers write for a run.
+func relayRunEvent(t *testing.T, seq int, projectID, runID, topic, state string) store.OutboxEvent {
+	t.Helper()
+	payload, err := json.Marshal(runPayload{
+		RunID:     runID,
+		JobID:     testutil.ID("relay-job"),
+		ProjectID: projectID,
+		State:     state,
+		Attempt:   1,
+	})
+	require.NoError(t, err)
+	return store.OutboxEvent{
+		Seq:           int64(seq),
+		ID:            uuid.Must(uuid.NewV7()).String(),
+		ProjectID:     projectID,
+		Topic:         topic,
+		AggregateType: "run",
+		AggregateID:   runID,
+		Payload:       payload,
+		CreatedAt:     time.Now(),
+	}
+}
+
+func relaySubscription(projectID, url string, types ...string) domain.WebhookSubscription {
+	return domain.WebhookSubscription{
+		ID:         testutil.ID("relay-sub-" + projectID),
+		ProjectID:  projectID,
+		WebhookURL: url,
+		EventTypes: types,
+		Active:     true,
+	}
+}
+
+func relayChannel(projectID string) domain.NotificationChannel {
+	return domain.NotificationChannel{ID: testutil.ID("relay-channel-" + projectID), ProjectID: projectID, Enabled: true}
+}
+
+func envelopeIDs(t *testing.T, messages []pubsub.PubSubMessage) []string {
+	t.Helper()
+	ids := make([]string, 0, len(messages))
+	for _, message := range messages {
+		var envelope realtimeEnvelope
+		require.NoError(t, json.Unmarshal(message.Data, &envelope))
+		ids = append(ids, envelope.ID)
+	}
+	return ids
+}
+
+func TestRelayFanOut(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-fanout-project")
+	run := testutil.ID("relay-fanout-run")
+
+	t.Run("EVT-027 one delivery row per match, in one pass", func(t *testing.T) {
+		memory := newRelayMemory()
+		memory.subscriptions = []domain.WebhookSubscription{relaySubscription(project, "https://example.com/hook", "run.completed")}
+		memory.channels = []domain.NotificationChannel{relayChannel(project)}
+		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, run, topicRunStateChanged, "completed")}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		require.Len(t, memory.webhooks, 1)
+		require.Len(t, memory.notifications, 1)
+		require.Len(t, memory.audits, 1)
+		assert.Len(t, sinks.messages, 1)
+		assert.True(t, memory.published[memory.events[0].ID])
+		assert.Equal(t, []int{1}, memory.batches)
+		assert.Equal(t, domain.WebhookStatusPending, memory.webhooks[0].Status)
+		assert.Equal(t, "run.completed", memory.notifications[0].EventType)
+		assert.Equal(t, "run.completed", memory.audits[0].Action)
+		assert.Equal(t, memory.events[0].ID, memory.audits[0].ID)
+		assert.Equal(t, []string{testutil.ID("relay-job")}, sinks.woken)
+	})
+
+	t.Run("EVT-028 no matching sink still publishes", func(t *testing.T) {
+		memory := newRelayMemory()
+		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, run, topicRunStateChanged, "queued")}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		assert.Empty(t, memory.webhooks)
+		assert.Empty(t, memory.notifications)
+		assert.Empty(t, memory.audits)
+		assert.Empty(t, sinks.woken)
+		assert.Len(t, sinks.messages, 1)
+		assert.True(t, memory.published[memory.events[0].ID])
+	})
+}
+
+func TestRelayNeverCallsACustomerEndpoint(t *testing.T) {
+	t.Parallel()
+	t.Run("EVT-026 delivery is a pending row, not a request", func(t *testing.T) {
+		var calls atomic.Int32
+		endpoint := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+		t.Cleanup(endpoint.Close)
+
+		project := testutil.ID("relay-endpoint-project")
+		memory := newRelayMemory()
+		memory.subscriptions = []domain.WebhookSubscription{relaySubscription(project, endpoint.URL, "run.failed")}
+		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, testutil.ID("relay-endpoint-run"), topicRunStateChanged, "failed")}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		require.Len(t, memory.webhooks, 1)
+		assert.Equal(t, endpoint.URL, memory.webhooks[0].WebhookURL)
+		assert.Zero(t, calls.Load())
+	})
+}
+
+func TestRelayKeepsProjectsApart(t *testing.T) {
+	t.Parallel()
+	t.Run("EVT-038 every sink carries the event's project", func(t *testing.T) {
+		projectA, projectB := testutil.ID("relay-tenant-a"), testutil.ID("relay-tenant-b")
+		memory := newRelayMemory()
+		memory.subscriptions = []domain.WebhookSubscription{
+			relaySubscription(projectA, "https://a.example.com", "*"),
+			relaySubscription(projectB, "https://b.example.com", "*"),
+		}
+		memory.channels = []domain.NotificationChannel{relayChannel(projectA), relayChannel(projectB)}
+		event := relayRunEvent(t, 1, projectA, testutil.ID("relay-tenant-run"), topicRunStateChanged, "completed")
+		// A payload that claims another project changes nothing.
+		event.Payload = bytes.ReplaceAll(event.Payload, []byte(projectA), []byte(projectB))
+		memory.events = []store.OutboxEvent{event}
+		analytics := &relayAnalytics{healthy: true}
+		relay, sinks := newTestRelay(t, memory, func(c *Config) { c.Analytics = analytics })
+
+		require.NoError(t, relay.Drain(context.Background()))
+		require.NoError(t, relay.ExportPending(context.Background()))
+
+		require.Len(t, memory.webhooks, 1)
+		require.Len(t, memory.notifications, 1)
+		require.Len(t, memory.audits, 1)
+		require.Len(t, sinks.messages, 1)
+		require.Len(t, analytics.rows, 1)
+		assert.Equal(t, projectA, memory.webhooks[0].ProjectID)
+		assert.Equal(t, "https://a.example.com", memory.webhooks[0].WebhookURL)
+		assert.Equal(t, projectA, memory.notifications[0].ProjectID)
+		assert.Equal(t, projectA, memory.audits[0].ProjectID)
+		assert.Equal(t, domain.RealtimeChannel(projectA, domain.RealtimeRuns), sinks.messages[0].Channel)
+		assert.Equal(t, projectA, analytics.rows[0].ProjectID)
+	})
+}
+
+func TestRelayRetries(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-retry-project")
+
+	failing := func(t *testing.T, cause error) (*relayMemory, *Relay, *relayRecorder) {
+		t.Helper()
+		memory := newRelayMemory()
+		memory.subscriptions = []domain.WebhookSubscription{relaySubscription(project, "https://example.com", "run.completed")}
+		memory.channels = []domain.NotificationChannel{relayChannel(project)}
+		memory.fail["notification"] = cause
+		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, testutil.ID("relay-retry-run"), topicRunStateChanged, "completed")}
+		relay, sinks := newTestRelay(t, memory, func(c *Config) { c.MaxAttempts = 3 })
+		return memory, relay, sinks
+	}
+	due := func(memory *relayMemory, id string) {
+		outcome := memory.outcomes[id]
+		past := time.Now().Add(-time.Second)
+		outcome.NextAttemptAt = &past
+		memory.outcomes[id] = outcome
+	}
+
+	t.Run("EVT-034 a failed sink leaves no half fan-out", func(t *testing.T) {
+		memory, relay, sinks := failing(t, errors.New("insert failed"))
+		require.NoError(t, relay.Drain(context.Background()))
+
+		id := memory.events[0].ID
+		assert.Empty(t, memory.webhooks)
+		assert.Empty(t, memory.audits)
+		assert.Empty(t, sinks.messages)
+		assert.False(t, memory.published[id])
+		assert.Equal(t, 1, memory.outcomes[id].Attempts)
+		assert.Equal(t, "notification deliveries: failed", memory.outcomes[id].Error)
+		require.NotNil(t, memory.outcomes[id].NextAttemptAt)
+		assert.True(t, memory.outcomes[id].NextAttemptAt.After(time.Now()))
+	})
+
+	t.Run("EVT-059 it succeeds on a later attempt", func(t *testing.T) {
+		memory, relay, _ := failing(t, errors.New("insert failed"))
+		require.NoError(t, relay.Drain(context.Background()))
+		id := memory.events[0].ID
+
+		delete(memory.fail, "notification")
+		due(memory, id)
+		require.NoError(t, relay.Drain(context.Background()))
+
+		assert.True(t, memory.published[id])
+		assert.Len(t, memory.webhooks, 1)
+		assert.Len(t, memory.notifications, 1)
+	})
+
+	t.Run("EVT-061 it is marked failed at the attempt limit and left alone", func(t *testing.T) {
+		memory, relay, _ := failing(t, errors.New("insert failed"))
+		id := memory.events[0].ID
+		for range 3 {
+			require.NoError(t, relay.Drain(context.Background()))
+			if !memory.outcomes[id].Failed {
+				due(memory, id)
+			}
+		}
+		assert.True(t, memory.outcomes[id].Failed)
+		assert.Equal(t, 3, memory.outcomes[id].Attempts)
+		assert.Nil(t, memory.outcomes[id].NextAttemptAt)
+
+		batches := len(memory.batches)
+		require.NoError(t, relay.Drain(context.Background()))
+		assert.Len(t, memory.batches, batches)
+	})
+
+	t.Run("EVT-060 other events keep flowing past a poison one", func(t *testing.T) {
+		memory, relay, _ := failing(t, errors.New("insert failed"))
+		other := relayRunEvent(t, 2, project, testutil.ID("relay-retry-other"), topicRunStateChanged, "queued")
+		memory.events = append(memory.events, other)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		assert.True(t, memory.published[other.ID])
+		assert.False(t, memory.published[memory.events[0].ID])
+	})
+
+	t.Run("EVT-062 last_error never repeats the cause", func(t *testing.T) {
+		secret := "postgres://admin:hunter2@db.internal/strait?payload=customer-data"
+		memory, relay, _ := failing(t, errors.New(secret))
+		var logs bytes.Buffer
+		relay.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		stored := memory.outcomes[memory.events[0].ID].Error
+		assert.NotContains(t, stored, "hunter2")
+		assert.NotContains(t, stored, "customer-data")
+		assert.NotContains(t, logs.String(), "hunter2")
+		assert.Equal(t, "notification deliveries: timed out", describe(&sinkError{sink: sinkNotification, err: context.DeadlineExceeded}))
+	})
+}
+
+func TestRelayBackoff(t *testing.T) {
+	t.Parallel()
+	t.Run("EVT-059 doubles from one second up to the cap", func(t *testing.T) {
+		assert.Equal(t, time.Second, backoff(0))
+		assert.Equal(t, time.Second, backoff(1))
+		assert.Equal(t, 4*time.Second, backoff(3))
+		assert.Equal(t, maxBackoff, backoff(10))
+		assert.Equal(t, maxBackoff, backoff(1000))
+	})
+}
+
+func TestRelayBatches(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-batch-project")
+
+	for name, tc := range map[string]struct {
+		rows int
+		want []int
+	}{
+		"EVT-020 nothing pending":           {rows: 0, want: nil},
+		"EVT-021 499 rows":                  {rows: 499, want: []int{499}},
+		"EVT-021 500 rows":                  {rows: 500, want: []int{500}},
+		"EVT-021 501 rows":                  {rows: 501, want: []int{500, 1}},
+		"EVT-022 a burst drains in batches": {rows: 1100, want: []int{500, 500, 100}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			memory := newRelayMemory()
+			for i := range tc.rows {
+				memory.events = append(memory.events,
+					relayRunEvent(t, i, project, testutil.ID("relay-batch-"+strconv.Itoa(i)), topicRunStateChanged, "queued"))
+			}
+			relay, sinks := newTestRelay(t, memory)
+
+			require.NoError(t, relay.Drain(context.Background()))
+
+			assert.Equal(t, tc.want, memory.batches)
+			assert.Len(t, sinks.messages, tc.rows)
+		})
+	}
+}
+
+func TestRelayOrder(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-order-project")
+
+	t.Run("EVT-057 live updates follow seq order", func(t *testing.T) {
+		memory := newRelayMemory()
+		states := []string{"queued", "running", "completed"}
+		want := make([]string, 0, len(states))
+		for i, state := range states {
+			event := relayRunEvent(t, i, project, testutil.ID("relay-order-run"), topicRunStateChanged, state)
+			memory.events = append(memory.events, event)
+			want = append(want, event.ID)
+		}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		assert.Equal(t, want, envelopeIDs(t, sinks.messages))
+	})
+
+	t.Run("EVT-055 a backing-off event holds back its aggregate only", func(t *testing.T) {
+		memory := newRelayMemory()
+		memory.fail["audit"] = errors.New("audit unavailable")
+		first := relayRunEvent(t, 1, project, testutil.ID("relay-held"), topicRunCreated, "queued")
+		later := relayRunEvent(t, 2, project, testutil.ID("relay-held"), topicRunStateChanged, "running")
+		other := relayRunEvent(t, 3, project, testutil.ID("relay-free"), topicRunStateChanged, "running")
+		memory.events = []store.OutboxEvent{first, later, other}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+		require.NoError(t, relay.Drain(context.Background()))
+
+		assert.Equal(t, []string{other.ID}, envelopeIDs(t, sinks.messages))
+		assert.False(t, memory.published[later.ID])
+		assert.Zero(t, memory.outcomes[later.ID].Attempts)
+	})
+
+	t.Run("EVT-209 a repeated publication keeps the event id", func(t *testing.T) {
+		memory := newRelayMemory()
+		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, testutil.ID("relay-repeat"), topicRunStateChanged, "running")}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+		// A pass whose commit was lost runs again.
+		delete(memory.published, memory.events[0].ID)
+		require.NoError(t, relay.Drain(context.Background()))
+
+		ids := envelopeIDs(t, sinks.messages)
+		assert.Equal(t, []string{memory.events[0].ID, memory.events[0].ID}, ids)
+	})
+}
+
+func FuzzRelayOrderAcrossAggregates(f *testing.F) {
+	f.Add([]byte{0, 1, 0, 1, 2}, uint8(2))
+	f.Add([]byte{3, 3, 3}, uint8(1))
+
+	f.Fuzz(func(t *testing.T, aggregates []byte, batch uint8) {
+		if len(aggregates) > 64 {
+			aggregates = aggregates[:64]
+		}
+		memory := newRelayMemory()
+		want := map[string][]string{}
+		project := testutil.ID("relay-fuzz-project")
+		for i, aggregate := range aggregates {
+			run := testutil.ID("relay-fuzz-" + strconv.Itoa(int(aggregate%5)))
+			event := relayRunEvent(t, i, project, run, topicRunStateChanged, "queued")
+			memory.events = append(memory.events, event)
+			want[run] = append(want[run], event.ID)
+		}
+		relay, sinks := newTestRelay(t, memory, func(c *Config) { c.BatchSize = int(batch%7) + 1 })
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		got := map[string][]string{}
+		for i, id := range envelopeIDs(t, sinks.messages) {
+			var envelope struct {
+				Record runPayload `json:"record"`
+			}
+			require.NoError(t, json.Unmarshal(sinks.messages[i].Data, &envelope))
+			got[envelope.Record.RunID] = append(got[envelope.Record.RunID], id)
+		}
+		assert.Equal(t, want, got, "EVT-053 each aggregate keeps its own order")
+	})
+}
+
+func TestRelayCacheInvalidation(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-cache-project")
+	cacheEvent := func(aggregate, payload string) store.OutboxEvent {
+		return store.OutboxEvent{
+			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: project, Topic: cacheTopicPrefix + aggregate,
+			AggregateType: aggregate, AggregateID: "x", Payload: json.RawMessage(payload), CreatedAt: time.Now(),
+		}
+	}
+
+	t.Run("EVT-035 a cache event reaches the invalidation bus", func(t *testing.T) {
+		memory := newRelayMemory()
+		memory.events = []store.OutboxEvent{
+			cacheEvent("api_key", `{"key_hash":"abc","version":3}`),
+			cacheEvent("member_permission", `{"project_id":"p","user_id":"u"}`),
+		}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		assert.Equal(t, []string{"authn_keys/abc", "permission/p\x00u"}, sinks.invalidations)
+		assert.Empty(t, sinks.messages)
+	})
+
+	t.Run("EVT-036 a row with no addressable key is skipped", func(t *testing.T) {
+		memory := newRelayMemory()
+		memory.events = []store.OutboxEvent{
+			cacheEvent("api_key", `{}`),
+			cacheEvent("member_permission", `{"project_id":"p"}`),
+			cacheEvent("job_dependency", `{}`),
+			cacheEvent("unknown", `{"id":"1"}`),
+			cacheEvent("job", `[`),
+		}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		assert.Empty(t, sinks.invalidations)
+		assert.Len(t, memory.published, 5)
+	})
+}
+
+func TestRelayBacklogAlert(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		age   time.Duration
+		alert bool
+	}{
+		"EVT-063 under the alert age": {age: lagAlertAfter, alert: false},
+		"EVT-063 over the alert age":  {age: lagAlertAfter + time.Second, alert: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			memory := newRelayMemory()
+			memory.backlog = store.OutboxBacklog{Pending: 1, OldestAge: tc.age}
+			var logs bytes.Buffer
+			relay, _ := newTestRelay(t, memory, func(c *Config) { c.Logger = slog.New(slog.NewTextHandler(&logs, nil)) })
+
+			relay.checkBacklog(context.Background())
+
+			assert.Equal(t, tc.alert, bytes.Contains(logs.Bytes(), []byte("outbox relay is behind")))
+		})
+	}
+}
+
+// relayAnalytics refuses the run ids in refuse.
+type relayAnalytics struct {
+	healthy bool
+	refuse  []string
+	rows    []clickhouse.RunAnalyticsRecord
+}
+
+func (a *relayAnalytics) Insert(_ context.Context, records []any) error {
+	if !a.healthy {
+		return errors.New("unreachable")
+	}
+	rows := make([]clickhouse.RunAnalyticsRecord, 0, len(records))
+	for _, record := range records {
+		row, ok := record.(clickhouse.RunAnalyticsRecord)
+		if !ok || slices.Contains(a.refuse, row.RunID) {
+			return errors.New("refused")
+		}
+		rows = append(rows, row)
+	}
+	a.rows = append(a.rows, rows...)
+	return nil
+}
+
+func (a *relayAnalytics) Healthy(context.Context) bool { return a.healthy }
+
+func TestRelayAnalyticsExport(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-export-project")
+	good, bad := testutil.ID("relay-export-good"), testutil.ID("relay-export-bad")
+
+	setup := func(t *testing.T, analytics *relayAnalytics) (*relayMemory, *Relay) {
+		t.Helper()
+		memory := newRelayMemory()
+		memory.events = []store.OutboxEvent{
+			relayRunEvent(t, 1, project, good, topicRunStateChanged, "completed"),
+			relayRunEvent(t, 2, project, bad, topicRunStateChanged, "failed"),
+		}
+		relay, _ := newTestRelay(t, memory, func(c *Config) { c.Analytics = analytics })
+		require.NoError(t, relay.Drain(context.Background()))
+		return memory, relay
+	}
+
+	t.Run("EVT-027 an unreachable store delays only the export", func(t *testing.T) {
+		memory, relay := setup(t, &relayAnalytics{})
+		require.Error(t, relay.ExportPending(context.Background()))
+		assert.Len(t, memory.published, 2)
+		assert.Empty(t, memory.exported)
+		assert.Empty(t, memory.dead)
+	})
+
+	t.Run("EVT-060 a refused row is set aside and the rest are exported", func(t *testing.T) {
+		analytics := &relayAnalytics{healthy: true, refuse: []string{bad}}
+		memory, relay := setup(t, analytics)
+		require.NoError(t, relay.ExportPending(context.Background()))
+		require.Len(t, analytics.rows, 1)
+		assert.Equal(t, good, analytics.rows[0].RunID)
+		require.Len(t, memory.dead, 1)
+		assert.Equal(t, memory.events[1].ID, memory.dead[0].ID)
+		assert.Len(t, memory.exported, 2)
+	})
+}
