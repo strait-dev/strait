@@ -650,25 +650,24 @@ SELECT count(*) FROM moved`
 	return nil
 }
 
-// A heartbeat extends the lease by the length the claim gave it. $2 holds, for each run of $1,
-// the claim the caller has on it, or 0.
+// A heartbeat writes heartbeat_at and nothing else. The lease is measured from it and no index
+// covers it, so the update can be HOT and no other table is written. $2 holds, for each run of
+// $1, the claim the caller has on it, or 0.
 const runHeartbeatSQL = `
-WITH beat AS (
-	UPDATE run_attempts a SET
-		heartbeat_at = now(),
-		lease_expires_at = now() + (a.lease_expires_at - a.heartbeat_at)
-	FROM unnest($1::uuid[], $2::bigint[]) AS held(run_id, generation), runs r
-	WHERE r.id = held.run_id AND a.run_id = r.id AND a.attempt_number = r.attempt
-	  AND a.outcome IS NULL
-	  AND (held.generation = 0 OR a.claim_generation = held.generation)
-	RETURNING a.run_id, a.lease_expires_at
-),
-slots AS (
-	UPDATE run_slots s SET lease_expires_at = b.lease_expires_at
-	FROM beat b
-	WHERE s.run_id = b.run_id
-)
-SELECT count(*) FROM beat`
+UPDATE run_attempts a SET heartbeat_at = now()
+FROM unnest($1::uuid[], $2::bigint[]) AS held(run_id, generation), runs r
+WHERE r.id = held.run_id AND a.run_id = r.id AND a.attempt_number = r.attempt
+  AND a.outcome IS NULL
+  AND (held.generation = 0 OR a.claim_generation = held.generation)`
+
+// beatRuns heartbeats the open attempts of ids and returns how many it found.
+func (q *Queries) beatRuns(ctx context.Context, ids []string, claims []int64) (int64, error) {
+	tag, err := q.db.Exec(ctx, runHeartbeatSQL, ids, claims)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
 
 // UpdateHeartbeat records that the holder of a run is alive. It returns ErrRunNotFound for a run
 // that does not exist, and ErrRunConflict when the caller holds a claim the run has left.
@@ -677,8 +676,8 @@ func (q *Queries) UpdateHeartbeat(ctx context.Context, id string) error {
 	defer span.End()
 
 	claim, held := runClaimGeneration(ctx, id)
-	var beaten int
-	if err := q.db.QueryRow(ctx, runHeartbeatSQL, []string{id}, []int64{claim}).Scan(&beaten); err != nil {
+	beaten, err := q.beatRuns(ctx, []string{id}, []int64{claim})
+	if err != nil {
 		return fmt.Errorf("update heartbeat: %w", err)
 	}
 	if beaten > 0 {
@@ -709,8 +708,8 @@ func (q *Queries) UpdateHeartbeatForActiveRun(ctx context.Context, id string, at
 	// Zero beats whichever claim is open. A caller that holds one beats only its
 	// own, so a late holder cannot keep its successor looking alive.
 	claim, _ := runClaimGeneration(ctx, id)
-	var beaten int
-	if err := q.db.QueryRow(ctx, runHeartbeatSQL, []string{id}, []int64{claim}).Scan(&beaten); err != nil {
+	beaten, err := q.beatRuns(ctx, []string{id}, []int64{claim})
+	if err != nil {
 		return fmt.Errorf("update active run heartbeat: %w", err)
 	}
 	if beaten > 0 {
@@ -734,8 +733,7 @@ func (q *Queries) BatchUpdateHeartbeat(ctx context.Context, ids []string) error 
 		generation, _ := runClaimGeneration(ctx, id)
 		return generation
 	})
-	var beaten int
-	if err := q.db.QueryRow(ctx, runHeartbeatSQL, ids, claims).Scan(&beaten); err != nil {
+	if _, err := q.beatRuns(ctx, ids, claims); err != nil {
 		return fmt.Errorf("batch update heartbeat: %w", err)
 	}
 	return nil

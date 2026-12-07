@@ -583,8 +583,10 @@ CREATE INDEX idx_runs_continued_from ON runs (continued_from_run_id)
 -- tenant-index: parent-lookup
 CREATE INDEX idx_runs_batch ON runs (batch_id) WHERE batch_id IS NOT NULL;
 
--- One try at running a run. A row is open (outcome NULL) while a claim holds the run, and its
--- lease is what the lost-worker reaper watches.
+-- One try at running a run. A row is open (outcome NULL) while a claim holds the run. A claim's
+-- lease is over when heartbeat_at is more than lease_duration old; the lost-worker reaper reads
+-- both from the open rows. No expiry is stored and no index covers either column, so a heartbeat
+-- stays a HOT update.
 CREATE TABLE run_attempts (
     id uuid DEFAULT uuidv7() NOT NULL,
     run_id uuid NOT NULL,
@@ -597,7 +599,8 @@ CREATE TABLE run_attempts (
     http_status integer,
     error text,
     duration_ms bigint,
-    lease_expires_at timestamp with time zone,
+    -- The lease the claim gave. NULL for a run that no claim moved into running.
+    lease_duration interval,
     heartbeat_at timestamp with time zone,
     late_result jsonb,
     started_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -608,8 +611,9 @@ CREATE TABLE run_attempts (
 )
 WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
 
+-- The open attempts, which are as many as the runs being executed.
 -- tenant-index: queue-scan
-CREATE INDEX idx_run_attempts_lease ON run_attempts (lease_expires_at) WHERE outcome IS NULL;
+CREATE INDEX idx_run_attempts_open ON run_attempts (run_id) WHERE outcome IS NULL;
 
 -- One row per running run. Concurrency limits count these rows, so a count cannot drift from
 -- the runs that hold a slot.
@@ -621,7 +625,6 @@ CREATE TABLE run_slots (
     concurrency_key text,
     queue_name text NOT NULL,
     taken_at timestamp with time zone DEFAULT now() NOT NULL,
-    lease_expires_at timestamp with time zone,
     CONSTRAINT run_slots_pkey PRIMARY KEY (run_id)
 )
 WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
@@ -630,9 +633,6 @@ CREATE INDEX idx_run_slots_project ON run_slots (project_id, environment_id, def
 
 -- tenant-index: definition-lookup
 CREATE INDEX idx_run_slots_definition ON run_slots (definition_id, concurrency_key);
-
--- tenant-index: queue-scan
-CREATE INDEX idx_run_slots_lease ON run_slots (lease_expires_at);
 
 -- The timeline of a run: state moves, logs and progress, at most 10,000 rows per run.
 CREATE TABLE run_events (

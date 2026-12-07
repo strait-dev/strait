@@ -436,11 +436,13 @@ func (q *Queries) ListRunsByTag(ctx context.Context, projectID, tagKey, tagValue
 	})
 }
 
-// ListStaleRuns lists running runs whose attempt stopped heartbeating or outlived its lease,
-// oldest heartbeat first. A worker-mode run is listed only when no worker task is open for its
-// attempt: with an open task the worker gateway recovers it, and without one (the process died
-// between the claim and the assignment) nothing else would. Each run carries its claim
-// generation, so the caller can fence its writes on the claim it judged stale.
+// ListStaleRuns lists running runs whose attempt stopped heartbeating for threshold, or for the
+// lease its claim gave it, oldest heartbeat first. It reads the open attempts through their
+// partial index and judges each by heartbeat_at, which no index covers. A worker-mode run is
+// listed only when no worker task is open for its attempt: with an open task the worker gateway
+// recovers it, and without one (the process died between the claim and the assignment) nothing
+// else would. Each run carries its claim generation, so the caller can fence its writes on the
+// claim it judged stale.
 func (q *Queries) ListStaleRuns(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStaleRuns")
 	defer span.End()
@@ -449,7 +451,7 @@ func (q *Queries) ListStaleRuns(ctx context.Context, threshold time.Duration) ([
 		FROM runs r
 		JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
 		WHERE r.state = 'running'
-		  AND (a.heartbeat_at < now() - $1::interval OR a.lease_expires_at < now())
+		  AND (a.heartbeat_at < now() - $1::interval OR a.heartbeat_at < now() - a.lease_duration)
 		  AND (r.execution_mode <> 'worker' OR NOT EXISTS (
 		    SELECT 1 FROM worker_tasks wt
 		    WHERE wt.run_id = r.id AND wt.attempt = r.attempt

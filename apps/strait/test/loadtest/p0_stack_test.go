@@ -480,10 +480,12 @@ func waitRunCount(t *testing.T, jobID, status string, want int, timeout time.Dur
 	}
 }
 
-// startRecorder is the job endpoint. It answers 200 at once and records the
-// first time it saw each run ID (the X-Run-ID dispatch header).
+// startRecorder is the job endpoint. It answers 200 at once, unless a test
+// holds its calls, and records the first time it saw each run ID (the X-Run-ID
+// dispatch header).
 type startRecorder struct {
 	URL        string
+	hold       atomic.Pointer[chan struct{}]
 	mu         sync.Mutex
 	first      map[string]time.Time
 	calls      atomic.Int64
@@ -514,9 +516,24 @@ func (r *startRecorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		r.mu.Unlock()
 	}
+	if release := r.hold.Load(); release != nil {
+		select {
+		case <-*release:
+		case <-req.Context().Done():
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"ok":true}`))
+}
+
+// holdCalls makes every later call wait until the test ends.
+func (r *startRecorder) holdCalls(t *testing.T) {
+	t.Helper()
+	release := make(chan struct{})
+	r.hold.Store(&release)
+	t.Cleanup(func() { close(release) })
 }
 
 func (r *startRecorder) startedAt(runID string) (time.Time, bool) {

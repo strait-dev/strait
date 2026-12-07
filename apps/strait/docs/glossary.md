@@ -245,8 +245,9 @@ _In code today_: scheduled runs and due retries are released by the delayed poll
 How long a claimed run may go without a heartbeat before another engine process takes it
 over.
 _Avoid_: Lock, timeout (that is the call's limit)
-_In code today_: `STALE_THRESHOLD`; the reaper requeues a `running` run whose open attempt has
-a heartbeat (stamped with the database's `NOW()`) older than it, or an expired lease.
+_In code today_: `STALE_THRESHOLD`, which a claim stores as `run_attempts.lease_duration`; the
+reaper requeues a `running` run whose open attempt has a heartbeat (stamped with the database's
+`NOW()`) older than the threshold or than that duration.
 
 ## Secrets
 

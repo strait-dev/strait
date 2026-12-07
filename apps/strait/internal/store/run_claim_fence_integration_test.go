@@ -13,7 +13,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -150,11 +150,11 @@ type beforeHeartbeat struct {
 	step func()
 }
 
-func (b beforeHeartbeat) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+func (b beforeHeartbeat) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	if strings.Contains(sql, "UPDATE run_attempts") {
 		b.step()
 	}
-	return b.DBTX.QueryRow(ctx, sql, args...)
+	return b.DBTX.Exec(ctx, sql, args...)
 }
 
 func TestSDKHeartbeatIsFencedByTheClaim(t *testing.T) {
@@ -181,27 +181,27 @@ func TestSDKHeartbeatIsFencedByTheClaim(t *testing.T) {
 		require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateQueued, nil))
 		claim(t, runID)
 	}
-	lease := func(t *testing.T, runID string) (heartbeat, expires time.Time) {
+	lease := func(t *testing.T, runID string) (heartbeat time.Time, length time.Duration) {
 		t.Helper()
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT heartbeat_at, lease_expires_at FROM run_attempts WHERE run_id = $1 AND outcome IS NULL`,
-			runID).Scan(&heartbeat, &expires))
-		return heartbeat, expires
+			`SELECT heartbeat_at, lease_duration FROM run_attempts WHERE run_id = $1 AND outcome IS NULL`,
+			runID).Scan(&heartbeat, &length))
+		return heartbeat, length
 	}
 
 	t.Run("ACC-089 a superseded claim is refused and leaves the new lease alone", func(t *testing.T) {
 		run, stale := claimedRun(t)
 		reclaim(t, run.ID)
 		_, err := testDB.Pool.Exec(ctx, `UPDATE run_attempts SET heartbeat_at = now() - interval '1 minute',
-			lease_expires_at = now() + interval '1 minute' WHERE run_id = $1 AND outcome IS NULL`, run.ID)
+			lease_duration = interval '2 minutes' WHERE run_id = $1 AND outcome IS NULL`, run.ID)
 		require.NoError(t, err)
-		beatBefore, expiresBefore := lease(t, run.ID)
+		beatBefore, lengthBefore := lease(t, run.ID)
 
 		require.ErrorIs(t, q.UpdateHeartbeatForActiveRun(stale, run.ID, 1), store.ErrRunConflict)
 
-		beatAfter, expiresAfter := lease(t, run.ID)
+		beatAfter, lengthAfter := lease(t, run.ID)
 		assert.Equal(t, beatBefore, beatAfter)
-		assert.Equal(t, expiresBefore, expiresAfter)
+		assert.Equal(t, lengthBefore, lengthAfter)
 	})
 
 	t.Run("ACC-089 a claim lost between the check and the write is refused", func(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1433,7 +1434,7 @@ func mustStartStaleRun(t *testing.T, ctx context.Context, q *store.Queries, runI
 	t.Helper()
 	require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, nil))
 	tag, err := testDB.Pool.Exec(ctx, `
-		UPDATE run_attempts SET heartbeat_at = now() - interval '1 hour', lease_expires_at = now() - interval '59 minutes'
+		UPDATE run_attempts SET heartbeat_at = now() - interval '1 hour', lease_duration = interval '1 minute'
 		WHERE run_id = $1`, runID)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, tag.RowsAffected())
@@ -4841,28 +4842,45 @@ func TestRunMgmt_ListStaleRuns_WorkerMode(t *testing.T) {
 	})
 }
 
+// A claim's lease is measured from the last heartbeat, so a run is stale once its heartbeat is
+// older than the lease, and a heartbeat renews the whole lease without storing an expiry.
 func TestRunMgmt_ListStaleRuns_ExpiredLease(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-lease"))
-	newRunningWithLease := func(lease time.Duration) *domain.JobRun {
+	// silentFor30s starts a run whose claim gave it lease and which last beat 30 seconds ago.
+	silentFor30s := func(lease *time.Duration) *domain.JobRun {
 		run := baseRun(job, newID())
 		run.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx, run))
-		_, err := testDB.Pool.Exec(ctx,
-			`UPDATE run_attempts SET lease_expires_at = now() + $2::interval WHERE run_id = $1`, run.ID, lease)
+		_, err := testDB.Pool.Exec(ctx, `
+			UPDATE run_attempts SET heartbeat_at = now() - interval '30 seconds', lease_duration = $2::interval
+			WHERE run_id = $1`, run.ID, lease)
 		require.NoError(t, err)
 		return run
 	}
-	expired := newRunningWithLease(-time.Second)
-	newRunningWithLease(time.Hour)
+	short, long := 20*time.Second, time.Hour
+	expired := silentFor30s(&short)
+	silentFor30s(&long)
+	silentFor30s(nil)
 
-	runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
-	require.NoError(t, err)
-	require.Len(t, runs, 1)
-	require.Equal(t, expired.ID, runs[0].ID)
+	staleIDs := func() []string {
+		runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
+		require.NoError(t, err)
+		return lo.Map(runs, func(run domain.JobRun, _ int) string { return run.ID })
+	}
+
+	t.Run("RUNS-268 a run silent for longer than its lease is stale", func(t *testing.T) {
+		assert.Equal(t, []string{expired.ID}, staleIDs())
+	})
+
+	t.Run("RUNS-268 a heartbeat renews the lease", func(t *testing.T) {
+		require.NoError(t, q.UpdateHeartbeat(ctx, expired.ID))
+
+		assert.Empty(t, staleIDs())
+	})
 }
 
 func TestRunMgmt_ListDueRuns(t *testing.T) {

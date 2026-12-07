@@ -91,7 +91,6 @@ run_slot_release AS (
 const runAttemptCloseEffect = `
 run_attempt_close AS (
 	UPDATE run_attempts a SET
-		lease_expires_at = NULL,
 		outcome = CASE WHEN o.requeued AND a.attempt_number = o.attempt THEN 'canceled' ELSE o.outcome END,
 		finished_at = CASE WHEN o.outcome IS NOT NULL THEN clock_timestamp() END,
 		duration_ms = CASE WHEN o.outcome IS NOT NULL
@@ -114,28 +113,27 @@ run_attempt_close AS (
 	WHERE a.run_id = o.id AND a.outcome IS NULL
 )`
 
-func runSlotTakeEffect(lease string) string {
-	return `
+// A slot has no lease of its own: it lives as long as its run is running, and a lost claim frees
+// it when the reaper moves the run.
+const runSlotTakeEffect = `
 run_slot_take AS (
-	INSERT INTO run_slots (run_id, project_id, environment_id, definition_id, concurrency_key, queue_name, lease_expires_at)
-	SELECT m.id, m.project_id, m.environment_id, m.definition_id, m.concurrency_key, m.queue_name,
-	       now() + ` + lease + `
+	INSERT INTO run_slots (run_id, project_id, environment_id, definition_id, concurrency_key, queue_name)
+	SELECT m.id, m.project_id, m.environment_id, m.definition_id, m.concurrency_key, m.queue_name
 	FROM moved m
 	WHERE m.state = 'running' AND m.definition_id IS NOT NULL
-	ON CONFLICT (run_id) DO UPDATE SET lease_expires_at = EXCLUDED.lease_expires_at
+	ON CONFLICT (run_id) DO NOTHING
 )`
-}
 
 func runAttemptOpenEffect(lease, heartbeat string) string {
 	return `
 run_attempt_open AS (
-	INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, lease_expires_at, heartbeat_at, started_at)
-	SELECT m.id, m.project_id, m.attempt, m.ready_generation, now() + ` + lease + `, ` + heartbeat + `, now()
+	INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, lease_duration, heartbeat_at, started_at)
+	SELECT m.id, m.project_id, m.attempt, m.ready_generation, ` + lease + `, ` + heartbeat + `, now()
 	FROM moved m
 	WHERE m.state = 'running'
 	ON CONFLICT (run_id, attempt_number) DO UPDATE SET
 		claim_generation = EXCLUDED.claim_generation,
-		lease_expires_at = EXCLUDED.lease_expires_at,
+		lease_duration = EXCLUDED.lease_duration,
 		heartbeat_at = EXCLUDED.heartbeat_at,
 		started_at = CASE WHEN run_attempts.outcome IS NULL THEN run_attempts.started_at
 		                  ELSE EXCLUDED.started_at END,
@@ -164,7 +162,7 @@ func RunMoveEffects(lease string) string {
 		runTimelineEffect,
 		runMovedOutboxEffect,
 		runSlotReleaseEffect,
-		runSlotTakeEffect(lease),
+		runSlotTakeEffect,
 		runAttemptCloseEffect,
 		runAttemptOpenEffect(lease, "now()"),
 		runWaitCloseEffect,
@@ -175,7 +173,7 @@ func RunMoveEffects(lease string) string {
 func runInsertEffects() string {
 	return "," + strings.Join([]string{
 		runCreatedOutboxEffect,
-		runSlotTakeEffect(RunNoLease),
+		runSlotTakeEffect,
 		runAttemptOpenEffect(RunNoLease, "COALESCE($36::timestamptz, now())"),
 	}, ",")
 }
