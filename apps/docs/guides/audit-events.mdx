@@ -91,7 +91,18 @@ curl -H "Authorization: Bearer $TOKEN" \
   "https://api.strait.dev/v1/audit-events/export?from=2026-06-01T00:00:00Z&to=2026-06-30T00:00:00Z&format=ndjson"
 ```
 
-Exports support the same `actor_id` and `resource_type` filters as the list endpoint. Large exports should use narrow time windows.
+Exports support the same `actor_id` and `resource_type` filters as the list endpoint. Events come out in chain order. Each one carries `seq`, `previous_hash`, `entry_hash`, and `signature`.
+
+### Capped exports
+
+One response holds at most the project's export row cap (`AUDIT_EXPORT_ROW_CAP_DEFAULT`, 1,000,000 by default). When there is more, the response ends with a marker:
+
+| Format | Last item |
+| :--- | :--- |
+| `json`, `ndjson` | `{"_capped": true, "exported": 1000000, "next": "1000000-1204511"}` |
+| `csv` | a row whose first three cells are `_capped`, the number exported, and the cursor |
+
+Request the same export again with `cursor=<next>` to continue it. The end of the export is fixed by the first request, so events recorded while you page through are left out. Each page counts toward the hourly export limit.
 
 ## Chain Verification
 
@@ -102,7 +113,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   "https://api.strait.dev/v1/audit-events/verify"
 ```
 
-For large audit logs, use incremental mode to check only events added since the last verification:
+Verification always checks the whole chain. Add `incremental=true` to also save a checkpoint of a valid result, which lets a later check find events removed from the end:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
@@ -110,7 +121,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 ```
 
 <Tip>
-Run full verification periodically (e.g. weekly) and incremental checks more frequently.
+Run a check with `incremental=true` on a schedule, so there is always a recent checkpoint to compare against.
 </Tip>
 
 ## Key Rotation
@@ -119,7 +130,7 @@ Rotate the audit signing key with `POST /v1/projects/{id}/audit/rotate-key`. Exi
 
 ## Retention
 
-Audit events are pruned automatically after 365 days by default (`AUDIT_RETENTION_DEFAULT_DAYS`). Per-project overrides are available:
+Audit events are kept for at least 365 days and are pruned from the oldest end after the retention window, 365 days by default (`AUDIT_RETENTION_DEFAULT_DAYS`). Per-project overrides of 365 days or more are available:
 
 ```bash
 curl -X PUT \

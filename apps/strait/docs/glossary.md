@@ -131,9 +131,16 @@ _Avoid_: Reviewer, signer
 _In code today_: the step's `approval_approvers` list; the actor comes from `X-Actor-Id`.
 
 **Audit event**:
-One entry in the tamper-proof record of what happened.
+One entry in the Record: who did what to which thing, and when.
 _Avoid_: Log entry, history item
-_In code today_: `domain.AuditEvent`, hash-chained per project in `internal/store`.
+_In code today_: `domain.AuditEvent`, a row of `record_entries`.
+
+**Record**:
+The tamper-evident history of one project: a single chain of audit events in which each entry
+covers the one before it.
+_Avoid_: Audit log, ledger
+_In code today_: `internal/record`, tables `record_entries`, `record_heads`, `record_checkpoints`
+and `record_legal_holds`.
 
 ## States and ids
 

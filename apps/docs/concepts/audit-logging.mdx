@@ -42,9 +42,18 @@ curl "https://your-strait-instance/v1/audit-events?limit=25" \
 
 Each event includes the action, resource type, resource ID, actor, timestamp, and request metadata (IP address, user agent, request ID, trace ID).
 
+## What an Event Stores
+
+The details of an event are cleaned before they are signed:
+
+- A value that has the shape of a known secret (provider keys, tokens, private key blocks, raw Strait API keys) is replaced with `[redacted:<shape>]`, and the details list the shapes under `_redacted`.
+- Details over 64 KB are replaced with a marker that has `_truncated`, the original size, and the SHA-256 of the full details.
+
 ## Integrity
 
-Every audit event is signed and linked to the previous event in the same project. This creates a tamper-evident log. Any insertion, deletion, or modification breaks the chain.
+A project's audit events form its Record: one chain in which every entry has a sequence number, a hash that covers the whole entry and the hash before it, and a signature. Any insertion, deletion, reorder, or modification breaks the chain.
+
+Events are only added. The API has no way to edit or delete one, and the database role of the application cannot either. Only [retention](#retention) removes events, from the oldest end.
 
 Verify the chain at any time:
 
@@ -52,16 +61,20 @@ Verify the chain at any time:
 curl "https://your-strait-instance/v1/audit-events/verify" \
   -H "Authorization: Bearer strait_..."
 
-# Incremental verification (from last verified point)
+# Also record how far the chain verified
 curl "https://your-strait-instance/v1/audit-events/verify?incremental=true" \
   -H "Authorization: Bearer strait_..."
 ```
+
+Both calls check the whole chain. With `incremental=true`, a valid result is also saved as a checkpoint, so a later check finds events removed from the end.
 
 Key rotation is supported via `POST /v1/projects/{id}/audit/rotate-key`. Existing audit history remains verifiable after rotation.
 
 ## Forwarding to SIEM
 
-Operators can forward persisted audit events to an external security platform in real time by setting `AUDIT_SIEM_ENDPOINT` on the Strait server. Events are batched as newline-delimited JSON.
+Operators can forward persisted audit events to an external security platform by setting `AUDIT_SIEM_ENDPOINT` on the nodes that run in `worker` or `all` mode. Events are forwarded after they commit and are batched as newline-delimited JSON.
+
+Forwarding is best effort: a destination that stays unreachable, or a node that stops, can lose forwarded copies. It never blocks or fails the change being recorded. The Record keeps every event, so use an export to fill a gap.
 
 This is infrastructure configuration for the operator of the Strait server.
 
@@ -73,15 +86,17 @@ This is infrastructure configuration for the operator of the Strait server.
 
 ## Export
 
-Export audit events via `GET /v1/audit-events/export` in JSON, NDJSON, or CSV format. In Strait Cloud, export requires Scale or above. Exports are rate-limited to 10 per project per hour. The response includes an `X-Audit-Signature` header for integrity verification.
+Export audit events via `GET /v1/audit-events/export` in JSON, NDJSON, or CSV format. Events come out in chain order with their sequence number, hashes, and signature. In Strait Cloud, export requires Scale or above. Exports are rate-limited to 10 per project per hour. The response includes an `X-Audit-Signature` header for integrity verification.
+
+One response holds at most the project's export row cap. A capped export ends with a marker that carries a `next` cursor: see [Capped exports](/guides/audit-events#capped-exports).
 
 ## Retention
 
-Audit events are automatically pruned after a configurable retention window. The server-wide default is 365 days.
+Audit events are kept for at least 365 days. After the retention window, the oldest part of the chain is removed, a signed anchor takes its place so the rest still verifies, and an `audit.retention_trimmed` event records what was removed. The server-wide default is 365 days.
 
 Per-project overrides are available:
 
-- `PUT /v1/projects/{id}/audit/retention` with body `{"days": 90}`: set a custom window.
+- `PUT /v1/projects/{id}/audit/retention` with body `{"days": 730}`: set a custom window of 365 days or more.
 - Set `days` to `0` to disable pruning (events are never deleted).
 - `GET /v1/projects/{id}/audit/retention`: check the current setting.
 
@@ -89,8 +104,8 @@ Per-project overrides are available:
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `SECRET_ENCRYPTION_KEY` | _(required)_ | Base key used to derive the audit signing key. |
-| `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Default retention window in days. |
+| `INTERNAL_SECRET` | _(required)_ | Base secret used to derive the audit signing keys. |
+| `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Default retention window in days: `0` (keep forever) or at least `365`. |
 | `AUDIT_SIEM_ENDPOINT` | _(disabled)_ | SIEM forwarding target URL. |
 | `AUDIT_SIEM_BATCH_SIZE` | `100` | Events per SIEM batch. |
 | `AUDIT_SIEM_FLUSH_INTERVAL` | `10s` | Max interval between SIEM flushes. |

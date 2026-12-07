@@ -140,7 +140,7 @@ TrimCrash ==
   /\ trimPc' = "idle"
   /\ UNCHANGED <<entries, head, anchor, pc, buffer, done, trimTo, trimmed, verifyPc, seen, verdict>>
 
-\* store.ReadRecordChain: one statement returns the anchor, the head and the
+\* store.readRecordChain: one statement returns the anchor, the head and the
 \* entries, so they come from one snapshot.
 VerifyAtOnce ==
   /\ OneSnapshot

@@ -2,7 +2,7 @@
 
 The transactional outbox and its relay. `events` owns how a committed change reaches everything
 that reacts to it: live updates, webhook and notification deliveries, run audit entries, cache
-invalidation, SLO wakes, and analytics export. `cmd/strait` runs the relay in `worker` and `all`
+invalidation, SLO wakes, analytics export, and the audit log drain. `cmd/strait` runs the relay in `worker` and `all`
 modes. Most events are written by database capture triggers; Go code that has an event of its own
 calls `Publish` in the transaction that makes the change.
 
@@ -37,6 +37,7 @@ Exported interfaces:
 - `CacheInvalidator`: `PublishInvalidate`.
 - `SLOWaker`: `Wake`. It must not block.
 - `Analytics`: `Insert`, `Healthy`.
+- `LogDrain`: `Enqueue` takes each new Record entry. It must not block.
 
 `Store` and `Dial` are required; a nil sink is off. The listener must reach PostgreSQL directly:
 behind a transaction-mode pooler, set `DATABASE_DIRECT_URL`.
@@ -54,6 +55,7 @@ the outbox partitions and their retention, and the shape of the rows the sinks w
 - `CacheInvalidator`: the cache bus and test recorders. Real.
 - `SLOWaker`: the scheduler's SLO evaluator and test recorders. Real.
 - `Analytics`: the ClickHouse exporter and test recorders. Real.
+- `LogDrain`: the SIEM drain in `internal/logdrain` and test recorders. Real.
 
 ## Edges
 
@@ -66,7 +68,8 @@ Owns `event_outbox` (partitioned by day on the time inside the UUIDv7 id), `even
 (the fence), and `event_export_dead` (events whose analytics row ClickHouse refused).
 
 Reads runs, webhook subscriptions, and notification channels. Writes `webhook_deliveries`,
-`notification_deliveries`, and run entries in `audit_events`.
+`notification_deliveries`, and run entries in the Record (`record_entries`). Reads the Record
+entries that `record.appended` events name.
 
 ### Topics
 
@@ -81,6 +84,7 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
 | `connection.created`, `.updated`, `.expired`, `.revoked`, `.deleted` | triggers on `connections` | none |
 | `member.added`, `.updated`, `.removed` | triggers on `project_member_roles` | none |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
+| `record.appended` | every Record append | log drain |
 
 ## How it works
 
@@ -93,7 +97,8 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
    each event's rows under a savepoint, publish live updates and invalidations, mark the events.
 4. An event that fails keeps `attempts`, `last_error`, and `next_attempt_at` (backoff from 1 s,
    doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
-5. After the commit, jobs with a finished run are woken for an SLO evaluation.
+5. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record
+   entries the pass announced are queued on the log drain.
 6. A separate loop on the leader exports finished runs to ClickHouse. It holds the fence while it
    reads a batch and again while it marks it, so a replaced relay marks nothing.
 7. Hourly, the leader creates partitions 7 days ahead and drops those whose events were published
@@ -119,10 +124,13 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
 - Order holds per aggregate only: an event in backoff holds back later events of its aggregate.
 - Order per aggregate also needs its producers to serialize. `seq` is taken at insert, not at
   commit, so every producer of one aggregate takes a common lock before it publishes and holds it
-  until it commits (run producers lock the `job_run_state` row). Otherwise a lower `seq` can
+  until it commits (run producers lock the `job_run_state` row, and Record appends the chain's
+  `record_heads` row). Otherwise a lower `seq` can
   commit after a higher one was delivered, and consumers ignore it.
 - The scan is by `published_at IS NULL`, not a high-water mark, so a lower `seq` that commits
   late is still published. The scan does not use `SKIP LOCKED`; one relay reads at a time.
+- The log drain gets an entry only after the pass commits, and only when the entry belongs to the
+  event's project. The drain buffers in memory, so a process that dies can lose what it queued.
 - Redis publishes are best effort. A Redis outage must not hold back delivery rows, a client
   reads current state when it reconnects, and cached values expire.
 - Sinks take the project from the event row, never from its payload. A run id does come out of

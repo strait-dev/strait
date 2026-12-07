@@ -10,6 +10,7 @@ which function or statement each action stands for.
 | [runs](runs/README.md) | the life of one job run: claims, completion, cancel, retries, the reaper, dead-letter replay |
 | [schedules](schedules/README.md) | the claim of a schedule's fire time by several schedulers, catch-up, overlap policies |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
+| [record](record/README.md) | the per-project hash chain: concurrent appends, crashes, retention, verification |
 
 ## Running
 

@@ -6,7 +6,7 @@ Concurrent appends in one project never fork the chain or leave a gap, a crash b
 of an append leaves nothing that verifies wrong, retention keeps the surviving chain valid, and
 the verifier never reports an untouched chain as broken.
 
-## Actions
+## What each action stands for
 
 | Action | Code |
 |---|---|
@@ -15,12 +15,12 @@ the verifier never reports an untouched chain as broken.
 | `Commit` | `store.appendRecordEntry`: head update, then the commit of the caller's transaction |
 | `Crash` | the process dies or the recorded change fails, and PostgreSQL rolls back |
 | `TrimStart`, `TrimCommit`, `TrimCrash` | `store.TrimRecordChain`: anchor, delete and `audit.retention_trimmed` entry in one transaction under the head lock |
-| `VerifyAtOnce` | `store.ReadRecordChain`: anchor, head and entries from one statement |
+| `VerifyAtOnce` | `store.readRecordChain`: anchor, head and entries from one statement |
 
 ## Run
 
 ```sh
-# npm install -g everystate (run from this directory; npx resolves -config elsewhere)
+# npm install -g everystate; `make specs` from apps/strait runs every spec
 cd apps/strait/specs/record
 everystate Record.tla                                  # exit 0
 everystate -config RecordBroken.cfg Record.tla         # exit 12, NoFork
