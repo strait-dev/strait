@@ -357,6 +357,9 @@ func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	projectID := projectIDFromContext(ctx)
+	if projectID == "" {
+		return nil, huma.Error400BadRequest("project_id is required")
+	}
 	effectivePermissions, err := s.rolePermissionsIncludingParents(ctx, projectID, req.Permissions, req.ParentRoleID)
 	if err != nil {
 		return nil, err

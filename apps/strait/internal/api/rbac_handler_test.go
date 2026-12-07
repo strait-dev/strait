@@ -27,7 +27,7 @@ func TestHandleCreateRole(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"name":"deployer","description":"Can deploy","permissions":["jobs:write","jobs:trigger"]}`
-	req := authedRequest(http.MethodPost, "/v1/roles", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/roles", body, "proj_1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusCreated,
@@ -39,6 +39,26 @@ func TestHandleCreateRole(t *testing.T) {
 		Body).Decode(&role))
 	require.Equal(t, "role_1", role.
 		ID)
+}
+
+// A role belongs to a project, so a caller that names none is told so before anything is written.
+func TestHandleCreateRole_WithoutProject(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{}
+	srv := newTestServer(t, ms, nil, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/roles", `{"name":"deployer","permissions":["jobs:read"]}`))
+
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	var body struct {
+		Error APIError `json:"error"`
+	}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	assert.Equal(t, ErrorCodeBadRequest, body.Error.Code)
+	assert.Equal(t, "project_id is required", body.Error.Message)
+	assert.Empty(t, ms.CreateProjectRoleCalls())
 }
 
 func TestHandleCreateRole_InvalidScope(t *testing.T) {
@@ -551,7 +571,7 @@ func TestHandleCreateRole_StoreError(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"name":"deployer","permissions":["jobs:write"]}`
-	req := authedRequest(http.MethodPost, "/v1/roles", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/roles", body, "proj_1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -570,7 +590,7 @@ func TestHandleCreateRole_ResponseShape(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"name":"deployer","description":"Deploy stuff","permissions":["jobs:write","jobs:trigger"]}`
-	req := authedRequest(http.MethodPost, "/v1/roles", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/roles", body, "proj_1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusCreated,

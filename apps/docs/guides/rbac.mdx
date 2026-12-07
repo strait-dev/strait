@@ -67,12 +67,13 @@ Everyone else needs another member with `rbac:manage` to assign their role; nobo
 
 When built-in roles don't fit, create a custom role with exactly the permissions you need. This example creates a `deployer` role that can trigger jobs and view runs but cannot delete anything.
 
+The role belongs to the project of the request: the project of your API key, or the one named in the `X-Project-Id` header. The body does not name a project, and a request without one gets `400` with `project_id is required`.
+
 ```bash
 curl -X POST https://your-strait-instance/v1/roles \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "deployer",
     "permissions": ["jobs:read", "jobs:trigger", "runs:read", "workflows:read", "workflows:trigger"]
   }'
@@ -103,7 +104,6 @@ curl -X POST https://your-strait-instance/v1/roles \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "senior-operator",
     "parent_role_id": "role_operator",
     "permissions": ["secrets:read", "secrets:write"]
