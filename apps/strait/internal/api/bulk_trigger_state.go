@@ -81,17 +81,11 @@ func (b *bulkTriggerState) loadAdmissionCounters() error {
 }
 
 func (b *bulkTriggerState) countProjectQueuedRuns() (int, error) {
-	if b.tx != nil {
-		return countProjectQueuedRuns(b.ctx, b.tx, b.job.ProjectID)
-	}
-	return b.server.store.CountProjectQueuedRuns(b.ctx, b.job.ProjectID)
+	return b.server.triggerAdmission().CountQueued(b.ctx, b.tx, b.job.ProjectID)
 }
 
 func (b *bulkTriggerState) countProjectActiveRuns() (int, error) {
-	if b.tx != nil {
-		return countProjectActiveRuns(b.ctx, b.tx, b.job.ProjectID)
-	}
-	return b.server.store.CountProjectActiveRuns(b.ctx, b.job.ProjectID)
+	return b.server.triggerAdmission().CountExecuting(b.ctx, b.tx, b.job.ProjectID)
 }
 
 func (b *bulkTriggerState) processItem(item BulkTriggerItem) error {
@@ -194,15 +188,7 @@ func (b *bulkTriggerState) checkAdmissionLimits() error {
 		return nil
 	}
 	since := time.Now().Add(-time.Duration(b.job.RateLimitWindowSecs) * time.Second)
-	var (
-		runCount int
-		err      error
-	)
-	if b.tx != nil {
-		runCount, err = countRunsForJobSince(b.ctx, b.tx, b.job.ID, since)
-	} else {
-		runCount, err = b.server.store.CountRunsForJobSince(b.ctx, b.job.ID, since)
-	}
+	runCount, err := b.server.triggerAdmission().CountRunsSince(b.ctx, b.tx, b.job.ID, since)
 	if err != nil {
 		return huma.Error500InternalServerError("failed to evaluate job rate limit")
 	}

@@ -1,0 +1,202 @@
+package runs
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+)
+
+var (
+	// ErrQueuedQuota means the project holds as many queued runs as it may.
+	ErrQueuedQuota = fmt.Errorf("%w: project queued quota exceeded", ErrLimitReached)
+	// ErrExecutingQuota means the project runs as many runs as it may.
+	ErrExecutingQuota = fmt.Errorf("%w: project executing quota exceeded", ErrLimitReached)
+	// ErrJobRateLimit means the job's rate limit is used up.
+	ErrJobRateLimit = fmt.Errorf("%w: job rate limit exceeded", ErrLimitReached)
+	// ErrCostBudget means the project spent its daily cost budget.
+	ErrCostBudget = fmt.Errorf("%w: project daily cost budget exceeded", ErrLimitReached)
+	// ErrAdmissionBusy means other triggers held the locks of this one for too
+	// long. The same trigger may be sent again.
+	ErrAdmissionBusy = store.ErrAdmissionLockBusy
+)
+
+// AdmissionStore reads what the limits are checked against.
+type AdmissionStore interface {
+	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
+	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
+	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
+	SumProjectDailyCostMicrousd(ctx context.Context, projectID, timezone string) (int64, error)
+}
+
+// routePreparer is a queue that has to set up a job's route before its first run.
+type routePreparer interface {
+	PrepareRouteForJob(ctx context.Context, job *domain.Job) error
+}
+
+// Admission checks the limits a new run must pass: the project's queued and
+// executing quotas, the job's rate limit and the project's daily cost budget.
+// Every source that creates a run when asked uses it, so a limit means the same
+// whichever way the run was asked for.
+type Admission struct {
+	Store AdmissionStore
+	Queue Queue
+	// Observe, when set, is told how Guard held the limits: direct, transaction
+	// or fallback.
+	Observe func(ctx context.Context, path string)
+}
+
+// CheckCostBudget returns ErrCostBudget once the project spent its daily budget.
+func (a Admission) CheckCostBudget(ctx context.Context, projectID string, quota *store.ProjectQuota) error {
+	if quota == nil || quota.MaxDailyCostMicrousd <= 0 {
+		return nil
+	}
+	timezone := quota.Timezone
+	if timezone == "" {
+		timezone = "UTC"
+	}
+	spent, err := a.Store.SumProjectDailyCostMicrousd(ctx, projectID, timezone)
+	if err != nil {
+		return fmt.Errorf("evaluate daily cost budget (timezone: %s): %w", timezone, err)
+	}
+	if spent >= quota.MaxDailyCostMicrousd {
+		return ErrCostBudget
+	}
+	return nil
+}
+
+// Guard checks the count limits of a job and its project and calls fn. When a
+// limit applies and the store has transactions, fn runs in the transaction that
+// holds the counted rows, which it gets as tx, so the run it creates there is
+// counted by the next check. Otherwise tx is nil.
+func (a Admission) Guard(ctx context.Context, job *domain.Job, quota *store.ProjectQuota, fn func(ctx context.Context, tx store.DBTX) error) error {
+	if preparer, ok := a.Queue.(routePreparer); ok {
+		if err := preparer.PrepareRouteForJob(ctx, job); err != nil {
+			return fmt.Errorf("prepare trigger queue route: %w", err)
+		}
+	}
+	if !NeedsTransaction(job, quota) {
+		a.observe(ctx, "direct")
+		return fn(ctx, nil)
+	}
+	if txStore, ok := a.Store.(triggerTxStore); ok {
+		a.observe(ctx, "transaction")
+		return txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+			if tx != nil {
+				if err := store.SetAdmissionStatementTimeout(txCtx, tx); err != nil {
+					return err
+				}
+			}
+			if err := lockAdmissionRows(txCtx, tx, job, quota); err != nil {
+				return err
+			}
+			if err := a.checkCounts(txCtx, tx, job, quota); err != nil {
+				return err
+			}
+			return fn(txCtx, tx)
+		})
+	}
+	a.observe(ctx, "fallback")
+	if err := a.checkCounts(ctx, nil, job, quota); err != nil {
+		return err
+	}
+	return fn(ctx, nil)
+}
+
+// NeedsTransaction reports whether a count limit applies to the job.
+func NeedsTransaction(job *domain.Job, quota *store.ProjectQuota) bool {
+	return hasRateLimit(job) || hasRunQuota(quota)
+}
+
+func (a Admission) observe(ctx context.Context, path string) {
+	if a.Observe != nil {
+		a.Observe(ctx, path)
+	}
+}
+
+func hasRateLimit(job *domain.Job) bool {
+	return job != nil && job.RateLimitMax > 0 && job.RateLimitWindowSecs > 0
+}
+
+func hasRunQuota(quota *store.ProjectQuota) bool {
+	return quota != nil && (quota.MaxQueuedRuns > 0 || quota.MaxExecutingRuns > 0)
+}
+
+// lockAdmissionRows locks the rows whose limits are about to be counted.
+func lockAdmissionRows(ctx context.Context, tx store.DBTX, job *domain.Job, quota *store.ProjectQuota) error {
+	if tx == nil || job == nil {
+		return nil
+	}
+	var projectID, jobID string
+	if hasRunQuota(quota) {
+		projectID = job.ProjectID
+	}
+	if hasRateLimit(job) {
+		jobID = job.ID
+	}
+	return store.LockAdmissionRows(ctx, tx, projectID, jobID)
+}
+
+// checkCounts compares the run counts with the limits. With a transaction it
+// counts there, so that it sees what the lock holder before it wrote.
+func (a Admission) checkCounts(ctx context.Context, tx store.DBTX, job *domain.Job, quota *store.ProjectQuota) error {
+	if quota != nil && quota.MaxQueuedRuns > 0 {
+		queued, err := a.CountQueued(ctx, tx, job.ProjectID)
+		if err != nil {
+			return fmt.Errorf("evaluate project queued quota: %w", err)
+		}
+		if queued >= quota.MaxQueuedRuns {
+			return ErrQueuedQuota
+		}
+	}
+	if quota != nil && quota.MaxExecutingRuns > 0 {
+		executing, err := a.CountExecuting(ctx, tx, job.ProjectID)
+		if err != nil {
+			return fmt.Errorf("evaluate project active quota: %w", err)
+		}
+		if executing >= quota.MaxExecutingRuns {
+			return ErrExecutingQuota
+		}
+	}
+	if !hasRateLimit(job) {
+		return nil
+	}
+	since := time.Now().Add(-time.Duration(job.RateLimitWindowSecs) * time.Second)
+	recent, err := a.CountRunsSince(ctx, tx, job.ID, since)
+	if err != nil {
+		return fmt.Errorf("evaluate job rate limit: %w", err)
+	}
+	if recent >= job.RateLimitMax {
+		return ErrJobRateLimit
+	}
+	return nil
+}
+
+// CountQueued returns the project's queued and scheduled runs, counted in tx
+// when there is one.
+func (a Admission) CountQueued(ctx context.Context, tx store.DBTX, projectID string) (int, error) {
+	if tx == nil {
+		return a.Store.CountProjectQueuedRuns(ctx, projectID)
+	}
+	return store.New(tx).CountProjectQueuedRuns(ctx, projectID)
+}
+
+// CountExecuting returns the project's running runs, counted in tx when there
+// is one.
+func (a Admission) CountExecuting(ctx context.Context, tx store.DBTX, projectID string) (int, error) {
+	if tx == nil {
+		return a.Store.CountProjectActiveRuns(ctx, projectID)
+	}
+	return store.New(tx).CountProjectActiveRuns(ctx, projectID)
+}
+
+// CountRunsSince returns the runs the job got since a time, counted in tx when
+// there is one.
+func (a Admission) CountRunsSince(ctx context.Context, tx store.DBTX, jobID string, since time.Time) (int, error) {
+	if tx == nil {
+		return a.Store.CountRunsForJobSince(ctx, jobID, since)
+	}
+	return store.New(tx).CountRunsForJobSince(ctx, jobID, since)
+}
