@@ -80,11 +80,7 @@ func TestSnoozeTransitionStateFields(t *testing.T) {
 	require.Equal(t,
 		"3", metadata["snooze_count"])
 
-	if _, ok := fields["next_retry_at"]; ok {
-		require.Fail(t,
-
-			"next_retry_at must not be stored on job_runs fields")
-	}
+	require.NotContains(t, fields, "next_retry_at", "the caller adds the retry time to the write")
 }
 
 func TestSnoozeTransitionStateExceeds(t *testing.T) {
@@ -220,12 +216,7 @@ func TestSnoozeRun_SetsRetryAt(t *testing.T) {
 	run.Status = domain.RunStateRunning
 	exec.snoozeRun(context.Background(), run, "health score low", &retryAt)
 
-	calls := store.statusUpdates()
-	if _, ok := calls[0].fields["next_retry_at"]; ok {
-		require.Failf(t, "test failure",
-
-			"next_retry_at must not be in fields map; retry schedule lives in job_retries")
-	}
+	require.Len(t, store.statusUpdates(), 1, "one write moves the run and sets its retry time")
 	scheduled := store.scheduleRetries()
 	require.Len(t, scheduled,
 
@@ -293,22 +284,10 @@ func TestSnoozeRun_FieldsMap(t *testing.T) {
 		require.Equal(t,
 			reason, f["error"])
 	})
-	t.Run("NoNextRetryAtInFields", func(t *testing.T) {
-		if _, ok := f["next_retry_at"]; ok {
-			require.Failf(t, "test failure",
-
-				"next_retry_at must not appear in fields map; lives in job_retries side table")
-		}
-		if scheduled := store.scheduleRetries(); len(scheduled) != 0 {
-			require.Failf(t, "test failure",
-
-				"expected no ScheduleRetry calls for nil retryAt, got %d", len(scheduled))
-		}
-		if cleared := store.clearRetries(); len(cleared) != 1 || cleared[0] != run.ID {
-			require.Failf(t, "test failure",
-
-				"expected ClearRetry for run %s, got %v", run.ID, cleared)
-		}
+	t.Run("ClearsAnyRetryTimeLeftOver", func(t *testing.T) {
+		require.Contains(t, f, "next_retry_at")
+		require.Empty(t, store.scheduleRetries())
+		require.Equal(t, []string{run.ID}, store.clearRetries())
 	})
 }
 

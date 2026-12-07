@@ -137,6 +137,16 @@ func (c pgQueClient) nack(ctx context.Context, msg pgQueMessage, delay time.Dura
 	return nil
 }
 
+// redeliverRetries moves a few events whose nack delay has passed back to their
+// queue and returns how many it moved.
+func (c pgQueClient) redeliverRetries(ctx context.Context) (int, error) {
+	var moved int
+	if err := c.db.QueryRow(ctx, `SELECT pgque.maint_retry_events()`).Scan(&moved); err != nil {
+		return 0, fmt.Errorf("pgque redeliver retries: %w", err)
+	}
+	return moved, nil
+}
+
 // createQueue creates the PgQue queue when it does not exist. pgque.create_queue
 // checks for the queue and then inserts it, so two processes creating the same
 // queue at once both pass the check and the loser fails on the unique queue

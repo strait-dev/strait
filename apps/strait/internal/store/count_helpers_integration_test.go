@@ -205,7 +205,7 @@ func TestDeleteRunsByOrgOlderThan(t *testing.T) {
 
 	past := time.Now().UTC().Add(-48 * time.Hour)
 	if _, err := testDB.Pool.Exec(ctx,
-		"UPDATE job_runs SET status = 'completed', finished_at = $1 WHERE id = $2", past, run.ID); err != nil {
+		"UPDATE runs SET state = 'completed', finished_at = $1 WHERE id = $2", past, run.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update finished_at: %v", err)
@@ -220,7 +220,7 @@ func TestDeleteRunsByOrgOlderThan(t *testing.T) {
 
 	recentTime := time.Now().UTC().Add(-1 * time.Hour)
 	if _, err := testDB.Pool.Exec(ctx,
-		"UPDATE job_runs SET status = 'completed', finished_at = $1 WHERE id = $2", recentTime, recentRun.ID); err != nil {
+		"UPDATE runs SET state = 'completed', finished_at = $1 WHERE id = $2", recentTime, recentRun.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update finished_at(recent): %v", err)

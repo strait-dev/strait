@@ -11,7 +11,6 @@ import (
 	"strait/internal/domain"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 )
 
@@ -98,7 +97,7 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		var args []any
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-				require.Contains(t, sql, "INSERT INTO job_runs")
+				require.Contains(t, sql, "INSERT INTO runs")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*time.Time)) = createdAt
@@ -121,26 +120,26 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		require.Equal(t, domain.RunStateScheduled, run.Status)
 		require.Equal(t, 1, run.Attempt)
 		require.Equal(t, domain.TriggerManual, run.TriggeredBy)
-		require.Len(t, args, 37)
-		require.Equal(t, domain.FailureReasonNone, args[36])
+		require.Len(t, args, 36)
 		require.Equal(t, run.ID, args[0])
-		require.Equal(t, domain.RunStateScheduled, args[3])
-		require.Equal(t, 1, args[4])
-		require.JSONEq(t, `{"input":true}`, string(args[5].(json.RawMessage)))
-		require.Nil(t, args[6])
-		require.Nil(t, args[7])
-		require.Equal(t, domain.TriggerManual, args[8])
-		require.Nil(t, args[15])
-		require.Nil(t, args[17])
-		require.JSONEq(t, `{"region":"iad"}`, string(args[23].([]byte)))
-		require.Nil(t, args[24])
-		require.Nil(t, args[25])
-		require.Nil(t, args[26])
-		require.Nil(t, args[27])
-		require.Equal(t, string(domain.ExecutionModeHTTP), args[28])
-		require.Equal(t, defaultJobQueueName, args[29])
-		require.JSONEq(t, `{"tenant":"acme"}`, string(args[34].([]byte)))
-		require.Equal(t, false, args[35])
+		require.Nil(t, args[3], "job version id")
+		require.Equal(t, domain.RunStateScheduled, args[5])
+		require.Nil(t, args[6], "failure reason")
+		require.Equal(t, 1, args[7])
+		require.Equal(t, defaultJobQueueName, args[9])
+		require.Nil(t, args[11], "concurrency key")
+		require.Equal(t, string(domain.ExecutionModeHTTP), args[12])
+		require.JSONEq(t, `{"input":true}`, string(args[13].(json.RawMessage)))
+		require.Nil(t, args[14], "result")
+		require.Nil(t, args[15], "error")
+		require.JSONEq(t, `{"tenant":"acme"}`, string(args[16].([]byte)))
+		require.JSONEq(t, `{"region":"iad"}`, string(args[17].([]byte)))
+		require.Nil(t, args[20], "parent run")
+		require.Equal(t, domain.TriggerManual, args[25])
+		require.Nil(t, args[26], "created by")
+		require.Nil(t, args[27], "batch")
+		require.Equal(t, false, args[28])
+		require.Nil(t, args[29], "idempotency key")
 	})
 
 	t.Run("preserves explicit execution mode queue and active status", func(t *testing.T) {
@@ -168,27 +167,41 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		}
 
 		require.NoError(t, New(db).CreateRun(context.Background(), run))
-		require.Equal(t, domain.RunStateRunning, args[3])
-		require.Equal(t, 3, args[4])
-		require.Equal(t, "workflow", args[8])
-		require.Equal(t, string(domain.ExecutionModeWorker), args[28])
-		require.Equal(t, "critical", args[29])
+		require.Equal(t, domain.RunStateRunning, args[5])
+		require.Equal(t, 3, args[7])
+		require.Equal(t, "critical", args[9])
+		require.Equal(t, string(domain.ExecutionModeWorker), args[12])
+		require.Equal(t, "workflow", args[25])
 	})
 
-	t.Run("maps idempotent empty insert to conflict", func(t *testing.T) {
+	t.Run("an empty insert is a key conflict or a job outside the project", func(t *testing.T) {
 		t.Parallel()
 
-		db := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-			},
+		emptyInsert := func(jobInProject bool) *mockDBTX {
+			return &mockDBTX{
+				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+					if strings.Contains(sql, "SELECT EXISTS") {
+						return &mockRow{scanFn: func(dest ...any) error {
+							*(dest[0].(*bool)) = jobInProject
+							return nil
+						}}
+					}
+					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+				},
+			}
 		}
-		err := New(db).CreateRun(context.Background(), &domain.JobRun{
-			JobID:          "job-1",
-			ProjectID:      "project-1",
-			IdempotencyKey: "idem-1",
-		})
+		run := func(key string) *domain.JobRun {
+			return &domain.JobRun{JobID: "job-1", ProjectID: "project-1", IdempotencyKey: key}
+		}
+
+		err := New(emptyInsert(true)).CreateRun(context.Background(), run("idem-1"))
 		require.ErrorIs(t, err, domain.ErrIdempotencyConflict)
+
+		err = New(emptyInsert(false)).CreateRun(context.Background(), run("idem-1"))
+		require.ErrorIs(t, err, ErrJobNotFound)
+
+		err = New(emptyInsert(true)).CreateRun(context.Background(), run(""))
+		require.ErrorIs(t, err, ErrJobNotFound)
 	})
 
 	t.Run("wraps non-idempotent insert errors", func(t *testing.T) {
@@ -211,13 +224,14 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 func TestRunStatusAndTokenStateFallbacksUnit(t *testing.T) {
 	t.Parallel()
 
-	t.Run("status returns hot row without history query", func(t *testing.T) {
+	t.Run("status returns the row in one query", func(t *testing.T) {
 		t.Parallel()
 
 		calls := 0
 		db := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
+			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				calls++
+				require.Contains(t, sql, "FROM runs")
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*domain.RunStateName)) = domain.RunStateRunning
 					return nil
@@ -230,62 +244,30 @@ func TestRunStatusAndTokenStateFallbacksUnit(t *testing.T) {
 		require.Equal(t, 1, calls)
 	})
 
-	t.Run("status falls back to history and maps missing rows", func(t *testing.T) {
+	t.Run("status maps missing rows and wraps errors", func(t *testing.T) {
 		t.Parallel()
-
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				if sql == `SELECT status FROM job_runs_history WHERE id = $1` {
-					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*domain.RunStateName)) = domain.RunStateCompleted
-						return nil
-					}}
-				}
-				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-			},
-		}
-		status, err := New(db).GetRunStatus(context.Background(), "run-1")
-		require.NoError(t, err)
-		require.Equal(t, domain.RunStateCompleted, status)
 
 		missingDB := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
 				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			},
 		}
-		_, err = New(missingDB).GetRunStatus(context.Background(), "missing-run")
+		_, err := New(missingDB).GetRunStatus(context.Background(), "missing-run")
 		require.ErrorIs(t, err, ErrRunNotFound)
-	})
 
-	t.Run("status wraps hot and history errors", func(t *testing.T) {
-		t.Parallel()
-
-		hotDB := &mockDBTX{
+		errDB := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return errors.New("hot failed") }}
+				return &mockRow{scanFn: func(...any) error { return errors.New("read failed") }}
 			},
 		}
-		_, err := New(hotDB).GetRunStatus(context.Background(), "run-1")
-		require.ErrorContains(t, err, "get run status: hot failed")
-
-		calls := 0
-		historyDB := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				calls++
-				if calls == 1 {
-					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-				}
-				return &mockRow{scanFn: func(...any) error { return errors.New("history failed") }}
-			},
-		}
-		_, err = New(historyDB).GetRunStatus(context.Background(), "run-1")
-		require.ErrorContains(t, err, "get run status: history fallback: history failed")
+		_, err = New(errDB).GetRunStatus(context.Background(), "run-1")
+		require.ErrorContains(t, err, "get run status: read failed")
 	})
 
-	t.Run("token state returns hot and history rows", func(t *testing.T) {
+	t.Run("token state returns the row", func(t *testing.T) {
 		t.Parallel()
 
-		hotDB := &mockDBTX{
+		db := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*domain.RunStateName)) = domain.RunStateWaiting
@@ -295,44 +277,23 @@ func TestRunStatusAndTokenStateFallbacksUnit(t *testing.T) {
 				}}
 			},
 		}
-		status, attempt, projectID, err := New(hotDB).GetRunTokenState(context.Background(), "run-1")
+		status, attempt, projectID, err := New(db).GetRunTokenState(context.Background(), "run-1")
 		require.NoError(t, err)
 		require.Equal(t, domain.RunStateWaiting, status)
 		require.Equal(t, 4, attempt)
 		require.Equal(t, "project-1", projectID)
-
-		calls := 0
-		historyDB := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				calls++
-				if calls == 1 {
-					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-				}
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*domain.RunStateName)) = domain.RunStateCompleted
-					*(dest[1].(*int)) = 2
-					*(dest[2].(*string)) = "project-history"
-					return nil
-				}}
-			},
-		}
-		status, attempt, projectID, err = New(historyDB).GetRunTokenState(context.Background(), "run-1")
-		require.NoError(t, err)
-		require.Equal(t, domain.RunStateCompleted, status)
-		require.Equal(t, 2, attempt)
-		require.Equal(t, "project-history", projectID)
 	})
 
 	t.Run("token state maps and wraps errors", func(t *testing.T) {
 		t.Parallel()
 
-		hotDB := &mockDBTX{
+		errDB := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return errors.New("hot token failed") }}
+				return &mockRow{scanFn: func(...any) error { return errors.New("token failed") }}
 			},
 		}
-		_, _, _, err := New(hotDB).GetRunTokenState(context.Background(), "run-1")
-		require.ErrorContains(t, err, "get run token state: hot token failed")
+		_, _, _, err := New(errDB).GetRunTokenState(context.Background(), "run-1")
+		require.ErrorContains(t, err, "get run token state: token failed")
 
 		missingDB := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
@@ -341,19 +302,6 @@ func TestRunStatusAndTokenStateFallbacksUnit(t *testing.T) {
 		}
 		_, _, _, err = New(missingDB).GetRunTokenState(context.Background(), "run-1")
 		require.ErrorIs(t, err, ErrRunNotFound)
-
-		calls := 0
-		historyDB := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				calls++
-				if calls == 1 {
-					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-				}
-				return &mockRow{scanFn: func(...any) error { return errors.New("history token failed") }}
-			},
-		}
-		_, _, _, err = New(historyDB).GetRunTokenState(context.Background(), "run-1")
-		require.ErrorContains(t, err, "get run token state: history fallback: history token failed")
 	})
 }
 
@@ -427,8 +375,7 @@ func TestRunLookupUnit(t *testing.T) {
 		run, err := New(db).GetRun(context.Background(), "run-1")
 
 		require.NoError(t, err)
-		require.Contains(t, query, "FROM job_runs jr")
-		require.Contains(t, query, "job_run_lifecycle_events")
+		require.Contains(t, query, "FROM runs r WHERE r.id = $1")
 		require.Equal(t, []any{"run-1"}, args)
 		require.Equal(t, "run-1", run.ID)
 		require.Equal(t, "job-1", run.JobID)
@@ -449,29 +396,7 @@ func TestRunLookupUnit(t *testing.T) {
 		require.Equal(t, "replay-1", run.ReplayedRunID)
 	})
 
-	t.Run("get run falls back to history", func(t *testing.T) {
-		t.Parallel()
-
-		now := time.Now().UTC()
-		calls := 0
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				calls++
-				if strings.Contains(sql, "FROM job_runs_history") {
-					return &mockRow{scanFn: runScanFn(now, false)}
-				}
-				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-			},
-		}
-
-		run, err := New(db).GetRun(context.Background(), "run-1")
-
-		require.NoError(t, err)
-		require.Equal(t, "run-1", run.ID)
-		require.Equal(t, 2, calls)
-	})
-
-	t.Run("get run maps missing and wraps hot and history errors", func(t *testing.T) {
+	t.Run("get run maps missing and wraps errors", func(t *testing.T) {
 		t.Parallel()
 
 		missingDB := &mockDBTX{
@@ -483,58 +408,29 @@ func TestRunLookupUnit(t *testing.T) {
 		require.Nil(t, run)
 		require.ErrorIs(t, err, ErrRunNotFound)
 
-		hotDB := &mockDBTX{
+		errDB := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return errors.New("hot failed") }}
+				return &mockRow{scanFn: func(...any) error { return errors.New("read failed") }}
 			},
 		}
-		_, err = New(hotDB).GetRun(context.Background(), "run-1")
-		require.ErrorContains(t, err, "get run: hot failed")
-
-		calls := 0
-		historyDB := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				calls++
-				if calls == 1 {
-					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-				}
-				return &mockRow{scanFn: func(...any) error { return errors.New("history failed") }}
-			},
-		}
-		_, err = New(historyDB).GetRun(context.Background(), "run-1")
-		require.ErrorContains(t, err, "get run: history fallback: get run from history: history failed")
+		_, err = New(errDB).GetRun(context.Background(), "run-1")
+		require.ErrorContains(t, err, "get run: read failed")
 	})
 
-	t.Run("get run with cache version scans hot and history rows", func(t *testing.T) {
+	t.Run("get run with cache version scans the version", func(t *testing.T) {
 		t.Parallel()
 
 		now := time.Now().UTC()
-		hotDB := &mockDBTX{
+		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				require.Contains(t, sql, "COALESCE(v.cache_version, jr.cache_version)")
+				require.Contains(t, sql, runCacheVersionColumn)
 				return &mockRow{scanFn: runScanFn(now, true)}
 			},
 		}
-		run, version, err := New(hotDB).GetRunWithCacheVersion(context.Background(), "run-1")
+		run, version, err := New(db).GetRunWithCacheVersion(context.Background(), "run-1")
 		require.NoError(t, err)
 		require.Equal(t, "run-1", run.ID)
 		require.Equal(t, int64(42), version)
-
-		calls := 0
-		historyDB := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				calls++
-				if strings.Contains(sql, "FROM job_runs_history") {
-					return &mockRow{scanFn: runScanFn(now, false)}
-				}
-				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-			},
-		}
-		run, version, err = New(historyDB).GetRunWithCacheVersion(context.Background(), "run-1")
-		require.NoError(t, err)
-		require.Equal(t, "run-1", run.ID)
-		require.Equal(t, int64(42), version)
-		require.Equal(t, 2, calls)
 	})
 
 	t.Run("get run with cache version maps missing and wraps errors", func(t *testing.T) {
@@ -550,26 +446,13 @@ func TestRunLookupUnit(t *testing.T) {
 		require.Zero(t, version)
 		require.ErrorIs(t, err, ErrRunNotFound)
 
-		hotDB := &mockDBTX{
+		errDB := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return errors.New("hot failed") }}
+				return &mockRow{scanFn: func(...any) error { return errors.New("read failed") }}
 			},
 		}
-		_, _, err = New(hotDB).GetRunWithCacheVersion(context.Background(), "run-1")
-		require.ErrorContains(t, err, "get run with cache version: hot failed")
-
-		calls := 0
-		historyDB := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				calls++
-				if calls == 1 {
-					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-				}
-				return &mockRow{scanFn: func(...any) error { return errors.New("history failed") }}
-			},
-		}
-		_, _, err = New(historyDB).GetRunWithCacheVersion(context.Background(), "run-1")
-		require.ErrorContains(t, err, "get run with cache version: history fallback: get run from history with cache version: history failed")
+		_, _, err = New(errDB).GetRunWithCacheVersion(context.Background(), "run-1")
+		require.ErrorContains(t, err, "get run: read failed")
 	})
 }
 
@@ -583,8 +466,8 @@ func TestRunLookupByIdempotencyAndPayloadUnit(t *testing.T) {
 		var args []any
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-				require.Contains(t, sql, "jr.idempotency_key = $2")
-				require.Contains(t, sql, "NOW() - INTERVAL '24 hours'")
+				require.Contains(t, sql, "r.idempotency_key = $2")
+				require.Contains(t, sql, "now() - INTERVAL '24 hours'")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: runScanFn(now, false)}
 			},
@@ -626,7 +509,7 @@ func TestRunLookupByIdempotencyAndPayloadUnit(t *testing.T) {
 		var args []any
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-				require.Contains(t, sql, "payload = $2::jsonb")
+				require.Contains(t, sql, "r.payload = $2::jsonb")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: runScanFn(now, false)}
 			},
@@ -816,7 +699,7 @@ func TestListRunsByJobUnit(t *testing.T) {
 		var args []any
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, gotArgs ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "WHERE jr.job_id = $1")
+				require.Contains(t, sql, "WHERE r.definition_id = $1")
 				args = append([]any(nil), gotArgs...)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					runScanFn(now, false),
@@ -904,18 +787,19 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Empty(t, runs)
-		require.Contains(t, query, "COALESCE(s.status, jr.status) = $2")
-		require.Contains(t, query, "metadata_delta.metadata, '{}'::jsonb)) ->> $3 = $4")
-		require.Contains(t, query, "jr.triggered_by = $5")
-		require.Contains(t, query, "jr.batch_id = $6")
-		require.Contains(t, query, "jr.payload @> $7::jsonb")
-		require.Contains(t, query, "COALESCE(NULLIF(s.execution_mode, ''), jr.execution_mode) = $8")
-		require.Contains(t, query, "jr.failure_reason END = $9")
-		require.Contains(t, query, "jr.created_at < $10")
+		require.Contains(t, query, "r.project_id = $1")
+		require.Contains(t, query, "r.state = $2")
+		require.Contains(t, query, "r.metadata ->> $3 = $4")
+		require.Contains(t, query, "r.triggered_by = $5")
+		require.Contains(t, query, "r.batch_id = $6")
+		require.Contains(t, query, "r.payload @> $7::jsonb")
+		require.Contains(t, query, "r.execution_mode = $8")
+		require.Contains(t, query, "r.failure_reason = $9")
+		require.Contains(t, query, "r.created_at < $10")
 		require.Contains(t, query, "LIMIT $11")
 		require.Equal(t, []any{
 			"project-1",
-			status,
+			string(status),
 			metadataKey,
 			metadataValue,
 			triggeredBy,
@@ -948,7 +832,7 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Empty(t, runs)
-		require.Contains(t, query, "metadata_delta.metadata, '{}'::jsonb)) ? $2")
+		require.Contains(t, query, "r.metadata ? $2")
 		require.Contains(t, query, "LIMIT $3")
 		require.Equal(t, []any{"project-1", metadataKey, 10}, args)
 	})
@@ -1031,17 +915,17 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Empty(t, runs)
-		require.Contains(t, query, "JOIN jobs j ON j.id = jr.job_id")
-		require.Contains(t, query, "COALESCE(s.status, jr.status) = $2")
-		require.Contains(t, query, "jr.tags ->> $3 = $4")
+		require.Contains(t, query, "JOIN jobs j ON j.id = r.definition_id")
+		require.Contains(t, query, "r.state = $2")
+		require.Contains(t, query, "r.tags ->> $3 = $4")
 		require.Contains(t, query, "j.environment_id = $5")
-		require.Contains(t, query, "metadata_delta.metadata, '{}'::jsonb)) ->> $6 = $7")
-		require.Contains(t, query, "jr.triggered_by = $8")
-		require.Contains(t, query, "jr.batch_id = $9")
-		require.Contains(t, query, "jr.payload @> $10::jsonb")
-		require.Contains(t, query, "COALESCE(NULLIF(s.execution_mode, ''), jr.execution_mode) = $11")
-		require.Contains(t, query, "jr.failure_reason END = $12")
-		require.Contains(t, query, "jr.created_at < $13")
+		require.Contains(t, query, "r.metadata ->> $6 = $7")
+		require.Contains(t, query, "r.triggered_by = $8")
+		require.Contains(t, query, "r.batch_id = $9")
+		require.Contains(t, query, "r.payload @> $10::jsonb")
+		require.Contains(t, query, "r.execution_mode = $11")
+		require.Contains(t, query, "r.failure_reason = $12")
+		require.Contains(t, query, "r.created_at < $13")
 		require.Contains(t, query, "LIMIT $14")
 		require.Equal(t, []any{
 			"project-1",
@@ -1098,10 +982,10 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Empty(t, runs)
-		require.NotContains(t, query, "JOIN jobs j ON j.id = jr.job_id")
-		require.Contains(t, query, "COALESCE(s.status, jr.status) = ANY($2)")
-		require.Contains(t, query, "jr.tags ? $3")
-		require.Contains(t, query, "metadata_delta.metadata, '{}'::jsonb)) ? $4")
+		require.NotContains(t, query, "JOIN jobs j")
+		require.Contains(t, query, "r.state = ANY($2)")
+		require.Contains(t, query, "r.tags ? $3")
+		require.Contains(t, query, "r.metadata ? $4")
 		require.Contains(t, query, "LIMIT $5")
 		require.Equal(t, []any{
 			"project-1",
@@ -1151,7 +1035,7 @@ func TestListFinishedRunsSinceUnit(t *testing.T) {
 		var args []any
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, gotArgs ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "FROM job_runs jr")
+				require.Contains(t, sql, "FROM runs r")
 				args = append([]any(nil), gotArgs...)
 				return &mockRows{}, nil
 			},
@@ -1200,400 +1084,18 @@ func TestListFinishedRunsSinceUnit(t *testing.T) {
 	})
 }
 
-func TestRunStateTransitionHelpersUnit(t *testing.T) {
+func TestRunClaimContextUnit(t *testing.T) {
 	t.Parallel()
 
-	require.True(t, activeClaimRunStateShouldRequeue(domain.RunStateRunning, domain.RunStateQueued))
-	require.False(t, activeClaimRunStateShouldRequeue(domain.RunStateWaiting, domain.RunStateQueued))
-	require.False(t, activeClaimRunStateShouldRequeue(domain.RunStateRunning, domain.RunStateCompleted))
+	ctx := WithRunClaims(context.Background(), map[string]int64{"run-1": 3, "run-2": 0, "": 5})
 
-	require.False(t, activeClaimRunStateShouldRequeue(domain.RunStateQueued, domain.RunStateQueued))
+	generation, ok := runClaimGeneration(ctx, "run-1")
+	require.True(t, ok)
+	require.Equal(t, int64(3), generation)
 
-	require.True(t, terminalRunStateShouldMove(domain.RunStateCompleted))
-	require.False(t, terminalRunStateShouldMove(domain.RunStateRunning))
-	require.True(t, terminalRunStateShouldReactivate(domain.RunStateDeadLetter, domain.RunStateQueued))
-	require.False(t, terminalRunStateShouldReactivate(domain.RunStateFailed, domain.RunStateQueued))
-	require.False(t, terminalRunStateShouldReactivate(domain.RunStateDeadLetter, domain.RunStateCompleted))
+	_, ok = runClaimGeneration(ctx, "run-2")
+	require.False(t, ok, "generation zero names no claim")
 
-	fields := runLedgerFields(map[string]any{
-		"payload":         json.RawMessage(`{"ok":true}`),
-		"triggered_by":    "workflow",
-		"lineage_depth":   2,
-		"next_retry_at":   time.Now().UTC(),
-		"concurrency_key": "tenant-1",
-	})
-	require.Len(t, fields, 3)
-	require.Contains(t, fields, "payload")
-	require.Contains(t, fields, "triggered_by")
-	require.Contains(t, fields, "lineage_depth")
-	require.NotContains(t, fields, "next_retry_at")
-	require.NotContains(t, fields, "concurrency_key")
-}
-
-func TestAppendRunTerminalStateUnit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("uses attempt query and normalizes optional fields", func(t *testing.T) {
-		t.Parallel()
-
-		attempt := 3
-		var query string
-		var args []any
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-				query = sql
-				args = append([]any(nil), gotArgs...)
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 7
-					return nil
-				}}
-			},
-		}
-		fields := map[string]any{
-			"priority":        9,
-			"concurrency_key": "",
-			"execution_mode":  string(domain.ExecutionModeWorker),
-		}
-
-		moved, eventAttempt, err := New(db).appendRunTerminalState(
-			context.Background(), "run-1", domain.RunStateRunning, domain.RunStateCompleted, fields, &attempt,
-		)
-
-		require.NoError(t, err)
-		require.True(t, moved)
-		require.Equal(t, 7, eventAttempt)
-		require.Contains(t, query, "COALESCE(c.attempt, ready.attempt, s.attempt) = $14")
-		require.Len(t, args, 14)
-		require.Equal(t, "run-1", args[0])
-		require.Equal(t, domain.RunStateRunning, args[1])
-		require.Equal(t, domain.RunStateCompleted, args[2])
-		require.Equal(t, 9, args[3])
-		require.Nil(t, args[10])
-		require.Equal(t, string(domain.ExecutionModeWorker), args[11])
-		require.Nil(t, args[12])
-		require.Equal(t, attempt, args[13])
-	})
-
-	t.Run("maps no rows to unmoved and wraps errors", func(t *testing.T) {
-		t.Parallel()
-
-		noRowsDB := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-			},
-		}
-		moved, eventAttempt, err := New(noRowsDB).appendRunTerminalState(
-			context.Background(), "run-1", domain.RunStateRunning, domain.RunStateCompleted, nil, nil,
-		)
-		require.NoError(t, err)
-		require.False(t, moved)
-		require.Zero(t, eventAttempt)
-
-		errDB := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return errors.New("terminal insert failed") }}
-			},
-		}
-		_, _, err = New(errDB).appendRunTerminalState(
-			context.Background(), "run-1", domain.RunStateRunning, domain.RunStateCompleted, nil, nil,
-		)
-		require.ErrorContains(t, err, "append run terminal state: terminal insert failed")
-	})
-}
-
-func TestReactivateRunTerminalStateUnit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("deletes terminal state and normalizes state update fields", func(t *testing.T) {
-		t.Parallel()
-
-		attempt := 2
-		var deleteQuery string
-		var deleteArgs []any
-		var updateQuery string
-		var updateArgs []any
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-				deleteQuery = sql
-				deleteArgs = append([]any(nil), gotArgs...)
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 4
-					return nil
-				}}
-			},
-			execFn: func(_ context.Context, sql string, gotArgs ...any) (pgconn.CommandTag, error) {
-				updateQuery = sql
-				updateArgs = append([]any(nil), gotArgs...)
-				return pgconn.NewCommandTag("UPDATE 1"), nil
-			},
-		}
-		fields := map[string]any{
-			"payload":         json.RawMessage(`{"ignored":"ledger"}`),
-			"priority":        5,
-			"concurrency_key": "",
-			"execution_mode":  string(domain.ExecutionModeWorker),
-		}
-
-		moved, eventAttempt, err := New(db).reactivateRunTerminalState(
-			context.Background(), "run-1", domain.RunStateDeadLetter, domain.RunStateQueued, fields, &attempt,
-		)
-
-		require.NoError(t, err)
-		require.True(t, moved)
-		require.Equal(t, 4, eventAttempt)
-		require.Contains(t, deleteQuery, "AND attempt = $3")
-		require.Equal(t, []any{"run-1", domain.RunStateDeadLetter, attempt}, deleteArgs)
-		require.Contains(t, updateQuery, "ready_generation = ready_generation + 1")
-		require.Contains(t, updateQuery, "concurrency_key = $3")
-		require.Contains(t, updateQuery, "execution_mode = $4")
-		require.Contains(t, updateQuery, "priority = $5")
-		require.Equal(t, []any{domain.RunStateQueued, "run-1", nil, string(domain.ExecutionModeWorker), 5}, updateArgs)
-	})
-
-	t.Run("maps no terminal row to unmoved", func(t *testing.T) {
-		t.Parallel()
-
-		db := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-			},
-		}
-		moved, eventAttempt, err := New(db).reactivateRunTerminalState(
-			context.Background(), "run-1", domain.RunStateDeadLetter, domain.RunStateQueued, nil, nil,
-		)
-		require.NoError(t, err)
-		require.False(t, moved)
-		require.Zero(t, eventAttempt)
-	})
-
-	t.Run("wraps delete and update errors", func(t *testing.T) {
-		t.Parallel()
-
-		deleteDB := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return errors.New("delete failed") }}
-			},
-		}
-		_, _, err := New(deleteDB).reactivateRunTerminalState(
-			context.Background(), "run-1", domain.RunStateDeadLetter, domain.RunStateQueued, nil, nil,
-		)
-		require.ErrorContains(t, err, "reactivate terminal run state: delete failed")
-
-		updateDB := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 1
-					return nil
-				}}
-			},
-			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-				return pgconn.CommandTag{}, errors.New("update failed")
-			},
-		}
-		_, _, err = New(updateDB).reactivateRunTerminalState(
-			context.Background(), "run-1", domain.RunStateDeadLetter, domain.RunStateQueued, nil, nil,
-		)
-		require.ErrorContains(t, err, "reactivate run state: update failed")
-	})
-
-	t.Run("maps missing state update to run not found", func(t *testing.T) {
-		t.Parallel()
-
-		db := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 1
-					return nil
-				}}
-			},
-			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-				return pgconn.NewCommandTag("UPDATE 0"), nil
-			},
-		}
-		_, _, err := New(db).reactivateRunTerminalState(
-			context.Background(), "run-1", domain.RunStateDeadLetter, domain.RunStateQueued, nil, nil,
-		)
-		require.ErrorIs(t, err, ErrRunNotFound)
-	})
-}
-
-func TestRunLifecycleEventUnit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("falls back to current attempt and normalizes result bytes", func(t *testing.T) {
-		t.Parallel()
-
-		var execArgs []any
-		db := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 0
-					return nil
-				}}
-			},
-			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-				require.Contains(t, sql, "INSERT INTO job_run_lifecycle_events")
-				execArgs = append([]any(nil), args...)
-				return pgconn.NewCommandTag("INSERT 1"), nil
-			},
-		}
-
-		err := New(db).appendRunLifecycleEvent(
-			context.Background(),
-			"run-1",
-			domain.RunStateRunning,
-			domain.RunStateCompleted,
-			map[string]any{"result": []byte(`{"ok":true}`)},
-			nil,
-		)
-
-		require.NoError(t, err)
-		require.Len(t, execArgs, 5)
-		require.Equal(t, "run-1", execArgs[0])
-		require.Equal(t, domain.RunStateRunning, execArgs[1])
-		require.Equal(t, domain.RunStateCompleted, execArgs[2])
-		require.Equal(t, 1, execArgs[3])
-		require.JSONEq(t, `{"result":{"ok":true}}`, string(execArgs[4].([]byte)))
-	})
-
-	t.Run("uses explicit attempt and wraps marshal and exec errors", func(t *testing.T) {
-		t.Parallel()
-
-		attempt := 5
-		var execArgs []any
-		db := &mockDBTX{
-			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-				execArgs = append([]any(nil), attempt)
-				return pgconn.NewCommandTag("INSERT 1"), nil
-			},
-		}
-		err := New(db).appendRunLifecycleEvent(
-			context.Background(), "run-1", domain.RunStateQueued, domain.RunStateRunning, nil, &attempt,
-		)
-		require.NoError(t, err)
-		require.Equal(t, []any{attempt}, execArgs)
-
-		marshalErr := New(&mockDBTX{}).appendRunLifecycleEvent(
-			context.Background(),
-			"run-1",
-			domain.RunStateQueued,
-			domain.RunStateRunning,
-			map[string]any{"bad": make(chan int)},
-			&attempt,
-		)
-		require.ErrorContains(t, marshalErr, "marshal run lifecycle fields")
-
-		execDB := &mockDBTX{
-			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-				return pgconn.CommandTag{}, errors.New("insert failed")
-			},
-		}
-		err = New(execDB).appendRunLifecycleEvent(
-			context.Background(), "run-1", domain.RunStateQueued, domain.RunStateRunning, nil, &attempt,
-		)
-		require.ErrorContains(t, err, "append run lifecycle event: insert failed")
-	})
-
-	t.Run("normalizes empty and non-result fields", func(t *testing.T) {
-		t.Parallel()
-
-		require.Nil(t, normalizeRunLifecycleFields(nil))
-		require.Empty(t, normalizeRunLifecycleFields(map[string]any{}))
-
-		fields := normalizeRunLifecycleFields(map[string]any{
-			"result": []byte(`{"ok":true}`),
-			"error":  "failed",
-		})
-		require.IsType(t, json.RawMessage{}, fields["result"])
-		require.Equal(t, "failed", fields["error"])
-	})
-}
-
-func TestUpdateRunLedgerFieldsUnit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns without exec for empty fields", func(t *testing.T) {
-		t.Parallel()
-
-		db := &mockDBTX{
-			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-				require.Fail(t, "empty ledger update should not execute SQL")
-				return pgconn.CommandTag{}, nil
-			},
-		}
-		require.NoError(t, New(db).updateRunLedgerFields(context.Background(), "run-1", nil))
-	})
-
-	t.Run("builds deterministic update and normalizes field values", func(t *testing.T) {
-		t.Parallel()
-
-		var query string
-		var args []any
-		db := &mockDBTX{
-			execFn: func(_ context.Context, sql string, gotArgs ...any) (pgconn.CommandTag, error) {
-				query = sql
-				args = append([]any(nil), gotArgs...)
-				return pgconn.NewCommandTag("UPDATE 1"), nil
-			},
-		}
-		trace := &domain.ExecutionTrace{TotalMs: 42}
-		fields := map[string]any{
-			"metadata":        map[string]string{"tenant": "acme"},
-			"execution_trace": trace,
-			"error":           "",
-			"result":          json.RawMessage{},
-		}
-
-		err := New(db).updateRunLedgerFields(context.Background(), "run-1", fields)
-
-		require.NoError(t, err)
-		require.Contains(t, query, "error = $2")
-		require.Contains(t, query, "execution_trace = $3")
-		require.Contains(t, query, "metadata = COALESCE(metadata, '{}'::jsonb) || $4::jsonb")
-		require.Contains(t, query, "result = $5")
-		require.Contains(t, query, "IS DISTINCT FROM")
-		require.Equal(t, "run-1", args[0])
-		require.Nil(t, args[1])
-		require.JSONEq(t, `{"total_ms":42,"queue_wait_ms":0,"dequeue_ms":0,"connect_ms":0,"ttfb_ms":0,"transfer_ms":0,"dispatch_ms":0}`, string(args[2].(json.RawMessage)))
-		require.JSONEq(t, `{"tenant":"acme"}`, string(args[3].([]byte)))
-		require.Nil(t, args[4])
-	})
-
-	t.Run("accepts value execution trace and nil pointer trace", func(t *testing.T) {
-		t.Parallel()
-
-		var args []any
-		db := &mockDBTX{
-			execFn: func(_ context.Context, _ string, gotArgs ...any) (pgconn.CommandTag, error) {
-				args = append([]any(nil), gotArgs...)
-				return pgconn.NewCommandTag("UPDATE 1"), nil
-			},
-		}
-
-		err := New(db).updateRunLedgerFields(context.Background(), "run-1", map[string]any{
-			"execution_trace": domain.ExecutionTrace{DispatchMs: 7},
-		})
-		require.NoError(t, err)
-		require.JSONEq(t, `{"dispatch_ms":7,"queue_wait_ms":0,"dequeue_ms":0,"connect_ms":0,"ttfb_ms":0,"transfer_ms":0,"total_ms":0}`, string(args[1].(json.RawMessage)))
-
-		args = nil
-		var nilTrace *domain.ExecutionTrace
-		err = New(db).updateRunLedgerFields(context.Background(), "run-1", map[string]any{
-			"execution_trace": nilTrace,
-		})
-		require.NoError(t, err)
-		require.Nil(t, args[1])
-	})
-
-	t.Run("wraps exec errors", func(t *testing.T) {
-		t.Parallel()
-
-		db := &mockDBTX{
-			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-				return pgconn.CommandTag{}, errors.New("update failed")
-			},
-		}
-		err := New(db).updateRunLedgerFields(context.Background(), "run-1", map[string]any{"error": "failed"})
-		require.ErrorContains(t, err, "update run ledger fields: update failed")
-	})
+	_, ok = runClaimGeneration(WithRunClaim(context.Background(), "run-1", 3), "run-other")
+	require.False(t, ok, "a claim fences only the run it holds")
 }

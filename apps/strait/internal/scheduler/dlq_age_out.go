@@ -26,9 +26,8 @@ const dlqAgeOutScanPoolSize = 4
 // and not useful for debugging.
 //
 // The age-out archiver soft-deletes DLQ rows older than a configurable
-// retention via the visible_until column. The dlq_counts trigger
-// already decrements the counter on mask, so DLQ caps free up
-// automatically.
+// retention via the visible_until column. The caps count only unmasked
+// rows, so masking frees room under them.
 
 const dlqAgeOutAdvisoryLockID int64 = 0x5374446C5130 // "StDlQ0"
 

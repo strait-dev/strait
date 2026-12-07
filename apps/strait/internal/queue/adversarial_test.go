@@ -133,14 +133,8 @@ func TestPriority_IntMin(t *testing.T) {
 			Priority,
 	)
 
-	// Verify the priority was passed as arg index 16 (0-based).
-	if len(capturedArgs) > 16 {
-		if p, ok := capturedArgs[16].(int); ok && p != math.MinInt32 {
-			assert.Failf(t, "test failure",
-
-				"captured priority arg = %d, want %d", p, math.MinInt32)
-		}
-	}
+	require.Greater(t, len(capturedArgs), runPriorityArg)
+	assert.Equal(t, math.MinInt32, capturedArgs[runPriorityArg])
 }
 
 func TestPriority_IntMax(t *testing.T) {

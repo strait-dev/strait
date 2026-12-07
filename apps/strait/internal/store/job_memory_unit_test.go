@@ -423,7 +423,7 @@ func TestUpsertJobMemoryWithQuotaForActiveRunTransactionUnit(t *testing.T) {
 		}}
 		tx.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
 			switch {
-			case strings.Contains(sql, "FROM job_runs"):
+			case strings.Contains(sql, "FROM runs"):
 				require.Equal(t, []any{"run-1", "job-1", 2}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*bool)) = true

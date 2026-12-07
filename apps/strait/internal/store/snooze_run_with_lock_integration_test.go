@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSnoozeRunWithLock_HappyPath verifies a clean dequeued -> queued
+// TestSnoozeRunWithLock_HappyPath verifies a clean running -> queued
 // transition on a row that nobody else holds.
 func TestSnoozeRunWithLock_HappyPath(t *testing.T) {
 	ctx := context.Background()
@@ -45,7 +45,9 @@ func TestSnoozeRunWithLock_HappyPath(t *testing.T) {
 
 }
 
-func TestSnoozeRunWithLock_RequeuesActiveClaimOverlay(t *testing.T) {
+// Snoozing a claimed run ends its claim: the next ready generation, no slot and
+// no open attempt.
+func TestSnoozeRunWithLock_RequeuesClaimedRun(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -54,43 +56,29 @@ func TestSnoozeRunWithLock_RequeuesActiveClaimOverlay(t *testing.T) {
 	run := baseRun(job, newID())
 	run.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx, run))
+	require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+	slots, open := runSlotsAndOpenAttempts(t, ctx, run.ID)
+	require.Equal(t, 1, slots)
+	require.Equal(t, 1, open)
 
 	var beforeGeneration int64
-	require.NoError(t, testDB.Pool.QueryRow(ctx, `
-		SELECT ready_generation
-		FROM job_run_state
-		WHERE run_id = $1`,
-		run.ID,
-	).Scan(&beforeGeneration))
-	started := time.Now().UTC().Add(-10 * time.Minute)
-	_, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_active_claims (run_id, ready_generation, attempt, started_at)
-		VALUES ($1, $2, 1, $3)`,
-		run.ID, beforeGeneration, started,
-	)
-	require.NoError(t, err)
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT ready_generation FROM runs WHERE id = $1`, run.ID).Scan(&beforeGeneration))
 
-	err = q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
+	require.NoError(t, q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
 		"error":        nil,
 		"started_at":   nil,
 		"finished_at":  nil,
 		"heartbeat_at": nil,
-	})
-	require.NoError(t, err)
+	}))
 
-	var stateStatus domain.RunStateName
 	var afterGeneration int64
-	var activeClaims int
-	require.NoError(t, testDB.Pool.QueryRow(ctx, `
-		SELECT s.status, s.ready_generation,
-		       (SELECT COUNT(*) FROM job_run_active_claims WHERE run_id = s.run_id)
-		FROM job_run_state s
-		WHERE s.run_id = $1`,
-		run.ID,
-	).Scan(&stateStatus, &afterGeneration, &activeClaims))
-	require.Equal(t, domain.RunStateQueued, stateStatus)
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT ready_generation FROM runs WHERE id = $1`, run.ID).Scan(&afterGeneration))
 	require.Equal(t, beforeGeneration+1, afterGeneration)
-	require.Equal(t, 1, activeClaims)
+	slots, open = runSlotsAndOpenAttempts(t, ctx, run.ID)
+	require.Zero(t, slots)
+	require.Zero(t, open)
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.RunStateQueued, got.Status)
@@ -133,7 +121,7 @@ func TestSnoozeRunWithLock_StatusConflictReturnsConflict(t *testing.T) {
 
 // TestSnoozeRunWithLock_LockedRowReturnsErrRunLocked verifies that when
 // another transaction holds the row, SnoozeRunWithLock returns ErrRunLocked
-// rather than blocking (the SELECT uses SKIP LOCKED) or erroring loudly.
+// rather than blocking (the SELECT uses NOWAIT) or erroring loudly.
 func TestSnoozeRunWithLock_LockedRowReturnsErrRunLocked(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -154,7 +142,7 @@ func TestSnoozeRunWithLock_LockedRowReturnsErrRunLocked(t *testing.T) {
 
 	var locked string
 	require.NoError(t, tx.QueryRow(ctx,
-		`SELECT run_id FROM job_run_state WHERE run_id = $1 FOR UPDATE`,
+		`SELECT id FROM runs WHERE id = $1 FOR UPDATE`,
 
 		run.ID).Scan(&locked))
 

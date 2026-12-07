@@ -55,15 +55,14 @@ func (q *Queries) AggregateHourlyStats(ctx context.Context, hour time.Time) erro
 		WITH target_runs AS (
 			SELECT
 				jr.id,
-				jr.job_id,
+				jr.definition_id AS job_id,
 				jr.project_id,
-				COALESCE(s.status, jr.status) AS status,
-				COALESCE(s.started_at, jr.started_at) AS started_at,
-				COALESCE(s.finished_at, jr.finished_at) AS finished_at
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+				jr.state AS status,
+				jr.started_at,
+				jr.finished_at
+			FROM runs jr
 			WHERE jr.created_at >= $1 AND jr.created_at < $2
-			  AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'dead_letter', 'timed_out', 'canceled')
+			  AND jr.state IN ('completed', 'failed', 'dead_letter', 'timed_out', 'canceled')
 		)
 		INSERT INTO job_stats_hourly (job_id, project_id, hour, total, completed, failed, timed_out, canceled, avg_duration_ms, p95_duration_ms, total_cost_microusd)
 		SELECT
@@ -113,15 +112,14 @@ func (q *Queries) GetPerformanceAnalytics(ctx context.Context, projectID string,
 	}
 
 	slowestQuery := `
-		WITH runs AS (
+		WITH recent AS (
 			SELECT
-				r.job_id,
+				r.definition_id AS job_id,
 				r.created_at,
-				COALESCE(s.status, r.status) AS status,
-				COALESCE(s.started_at, r.started_at) AS started_at,
-				COALESCE(s.finished_at, r.finished_at) AS finished_at
-			FROM job_runs r
-			LEFT JOIN job_run_read_state s ON s.run_id = r.id
+				r.state AS status,
+				r.started_at,
+				r.finished_at
+			FROM runs r
 			WHERE r.project_id = $1
 			  AND r.created_at >= $2
 		)
@@ -130,7 +128,7 @@ func (q *Queries) GetPerformanceAnalytics(ctx context.Context, projectID string,
 			COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (r.finished_at - r.started_at))), 0) as p95_duration,
 			COUNT(*) as total_runs,
 			COUNT(*) FILTER (WHERE r.status IN ('failed', 'dead_letter')) as failed_runs
-		FROM runs r
+		FROM recent r
 		JOIN jobs j ON j.id = r.job_id
 		WHERE r.finished_at IS NOT NULL
 			AND r.started_at IS NOT NULL
@@ -157,10 +155,9 @@ func (q *Queries) GetPerformanceAnalytics(ctx context.Context, projectID string,
 	}
 
 	throughputQuery := `
-		WITH runs AS (
-			SELECT COALESCE(s.status, r.status) AS status
-			FROM job_runs r
-			LEFT JOIN job_run_read_state s ON s.run_id = r.id
+		WITH recent AS (
+			SELECT r.state AS status
+			FROM runs r
 			WHERE r.project_id = $1 AND r.created_at >= $2
 		)
 		SELECT
@@ -168,7 +165,7 @@ func (q *Queries) GetPerformanceAnalytics(ctx context.Context, projectID string,
 			COUNT(*) FILTER (WHERE status IN ('failed', 'dead_letter')) as failed,
 			COUNT(*) FILTER (WHERE status = 'timed_out') as timed_out,
 			COUNT(*) FILTER (WHERE status = 'canceled') as canceled
-		FROM runs`
+		FROM recent`
 
 	err = q.db.QueryRow(ctx, throughputQuery, projectID, since).Scan(
 		&result.Throughput.Completed,
@@ -181,13 +178,12 @@ func (q *Queries) GetPerformanceAnalytics(ctx context.Context, projectID string,
 	}
 
 	healthQuery := `
-		WITH runs AS (
+		WITH recent AS (
 			SELECT
-				COALESCE(s.status, r.status) AS status,
-				COALESCE(s.started_at, r.started_at) AS started_at,
-				COALESCE(s.finished_at, r.finished_at) AS finished_at
-			FROM job_runs r
-			LEFT JOIN job_run_read_state s ON s.run_id = r.id
+				r.state AS status,
+				r.started_at,
+				r.finished_at
+			FROM runs r
 			WHERE r.project_id = $1 AND r.created_at >= $2
 		)
 		SELECT
@@ -198,8 +194,8 @@ func (q *Queries) GetPerformanceAnalytics(ctx context.Context, projectID string,
 				ELSE 0
 			END as success_rate,
 			COALESCE(AVG(EXTRACT(EPOCH FROM (finished_at - started_at))) FILTER (WHERE finished_at IS NOT NULL AND started_at IS NOT NULL), 0) as avg_duration,
-			(SELECT COUNT(*) FROM job_run_read_state WHERE project_id = $1 AND status = 'queued') as queue_depth
-		FROM runs`
+			(SELECT COUNT(*) FROM runs WHERE project_id = $1 AND state = 'queued') as queue_depth
+		FROM recent`
 
 	err = q.db.QueryRow(ctx, healthQuery, projectID, since).Scan(
 		&result.HealthSummary.TotalJobs,
@@ -286,7 +282,7 @@ func (q *Queries) getPerformanceAnalyticsMaterialized(ctx context.Context, proje
 				ELSE 0
 			END as success_rate,
 			COALESCE(AVG(s.avg_duration_ms) / 1000.0, 0) as avg_duration,
-			(SELECT COUNT(*) FROM job_run_read_state WHERE project_id = $1 AND status = 'queued') as queue_depth
+			(SELECT COUNT(*) FROM runs WHERE project_id = $1 AND state = 'queued') as queue_depth
 		FROM job_stats_hourly s
 		WHERE s.project_id = $1 AND s.hour >= $2`
 

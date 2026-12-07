@@ -17,30 +17,29 @@ func (q *Queries) GetJobHealthStats(ctx context.Context, jobID string, since tim
 	query := `
 		SELECT
 			COUNT(*) AS total_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'completed') AS completed_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'failed'
-				OR (COALESCE(s.status, jr.status) = 'dead_letter' AND (CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END) NOT IN ('crash', 'system_error'))) AS failed_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'timed_out') AS timed_out_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'dead_letter' AND (CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END) IN ('crash', 'system_error')) AS crashed_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'canceled') AS canceled_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'expired') AS expired_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'completed') AS completed_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'failed'
+				OR (jr.state = 'dead_letter' AND jr.failure_reason NOT IN ('crash', 'system_error'))) AS failed_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'timed_out') AS timed_out_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'dead_letter' AND jr.failure_reason IN ('crash', 'system_error')) AS crashed_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'canceled') AS canceled_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'expired') AS expired_runs,
 			COALESCE(
-				AVG(EXTRACT(EPOCH FROM (COALESCE(s.finished_at, jr.finished_at) - COALESCE(s.started_at, jr.started_at)))) FILTER (WHERE COALESCE(s.finished_at, jr.finished_at) IS NOT NULL AND COALESCE(s.started_at, jr.started_at) IS NOT NULL),
+				AVG(EXTRACT(EPOCH FROM (jr.finished_at - jr.started_at))) FILTER (WHERE jr.finished_at IS NOT NULL AND jr.started_at IS NOT NULL),
 				0
 			) AS avg_duration_secs,
 			COALESCE(
-				PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (COALESCE(s.finished_at, jr.finished_at) - COALESCE(s.started_at, jr.started_at)))) FILTER (WHERE COALESCE(s.finished_at, jr.finished_at) IS NOT NULL AND COALESCE(s.started_at, jr.started_at) IS NOT NULL),
+				PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (jr.finished_at - jr.started_at))) FILTER (WHERE jr.finished_at IS NOT NULL AND jr.started_at IS NOT NULL),
 				0
 			) AS p95_duration_secs,
 			COALESCE(
-				PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (COALESCE(s.finished_at, jr.finished_at) - COALESCE(s.started_at, jr.started_at)))) FILTER (WHERE COALESCE(s.finished_at, jr.finished_at) IS NOT NULL AND COALESCE(s.started_at, jr.started_at) IS NOT NULL),
+				PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (jr.finished_at - jr.started_at))) FILTER (WHERE jr.finished_at IS NOT NULL AND jr.started_at IS NOT NULL),
 				0
 			) AS p99_duration_secs
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE jr.job_id = $1
+		FROM runs jr
+		WHERE jr.definition_id = $1
 			AND jr.created_at >= $2
-			AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
+			AND jr.state IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
 
 	stats := &JobHealthStats{}
 	err := q.db.QueryRow(ctx, query, jobID, since).Scan(
@@ -74,18 +73,17 @@ func (q *Queries) GetJobHealthCounts(ctx context.Context, jobID string, since ti
 	query := `
 		SELECT
 			COUNT(*) AS total_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'completed') AS completed_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'failed'
-				OR (COALESCE(s.status, jr.status) = 'dead_letter' AND (CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END) NOT IN ('crash', 'system_error'))) AS failed_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'timed_out') AS timed_out_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'dead_letter' AND (CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END) IN ('crash', 'system_error')) AS crashed_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'canceled') AS canceled_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'expired') AS expired_runs
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE jr.job_id = $1
+			COUNT(*) FILTER (WHERE jr.state = 'completed') AS completed_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'failed'
+				OR (jr.state = 'dead_letter' AND jr.failure_reason NOT IN ('crash', 'system_error'))) AS failed_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'timed_out') AS timed_out_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'dead_letter' AND jr.failure_reason IN ('crash', 'system_error')) AS crashed_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'canceled') AS canceled_runs,
+			COUNT(*) FILTER (WHERE jr.state = 'expired') AS expired_runs
+		FROM runs jr
+		WHERE jr.definition_id = $1
 			AND jr.created_at >= $2
-			AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
+			AND jr.state IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
 
 	stats := &JobHealthStats{}
 	err := q.db.QueryRow(ctx, query, jobID, since).Scan(

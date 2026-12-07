@@ -12,7 +12,6 @@ package queue
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -45,7 +44,10 @@ type PgQueConfig struct {
 	ConsumerName        string
 	NackDelay           time.Duration
 	ReceiveWindow       int
-	Logger              *slog.Logger
+	// Lease is how long a claim holds a run without a heartbeat before the
+	// run counts as lost.
+	Lease  time.Duration
+	Logger *slog.Logger
 	// RunAdmission, when set, counts and limits new runs inside the enqueue
 	// transaction; see RunAdmission.
 	RunAdmission RunAdmission
@@ -69,6 +71,9 @@ func (c PgQueConfig) normalized() PgQueConfig {
 	}
 	if c.ReceiveWindow <= 0 {
 		c.ReceiveWindow = 100
+	}
+	if c.Lease <= 0 {
+		c.Lease = time.Minute
 	}
 	return c
 }
@@ -138,13 +143,6 @@ func NewPgQueQueue(db store.DBTX, runWriter *PostgresRunWriter, cfg PgQueConfig)
 		routeCache:    make(map[string]pgQueRouteCacheEntry),
 		routeRefCache: make(map[domain.WorkerQueueRef]pgQueRouteCacheEntry),
 	}
-}
-
-func (q *PgQueQueue) markPgQueStorage(ctx context.Context, db store.DBTX) error {
-	if _, err := db.Exec(ctx, `SET LOCAL strait.queue_backend = 'pgque'`); err != nil {
-		return fmt.Errorf("pgque mark queue storage: %w", err)
-	}
-	return nil
 }
 
 var _ Queue = (*PgQueQueue)(nil)

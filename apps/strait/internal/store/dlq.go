@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/dbscan"
 	"strait/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -90,6 +89,7 @@ func (q *Queries) ReplayDeadLetterRunWithAudit(ctx context.Context, runID string
 // helpers on Queries; this file adds the mutations that did not previously
 // have dedicated entry points (unmask + purge).
 
+// ListDeadLetterRuns lists the project's dead_letter runs, newest first.
 func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRuns")
 	defer span.End()
@@ -97,80 +97,23 @@ func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limi
 	if limit <= 0 {
 		limit = 50
 	}
-
-	// Static SQL with a nullable-aware cursor predicate so pgx's statement
-	// cache sees a single plan per connection regardless of whether the
-	// caller supplied a cursor. Avoids per-call fmt.Sprintf and []any
-	// append churn.
-	const query = `
-		SELECT jr.id, jr.job_id, jr.project_id, COALESCE(s.status, jr.status), COALESCE(s.attempt, jr.attempt), jr.payload,
-		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
-		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
-		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
-		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
-		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
-		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
-		       jr.debug_mode, jr.continuation_of, jr.lineage_depth, jr.tags, jr.job_version_id, jr.created_by, jr.batch_id, COALESCE(NULLIF(s.concurrency_key, ''), jr.concurrency_key), COALESCE(NULLIF(s.execution_mode, ''), jr.execution_mode), jr.is_rollback, jr.replayed_run_id
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		LEFT JOIN LATERAL (
-			SELECT heartbeat_at
-			FROM job_run_heartbeats h
-			WHERE h.run_id = jr.id
-			  AND h.cleared = FALSE
-			ORDER BY h.id DESC
-			LIMIT 1
-		) h ON true
-		LEFT JOIN LATERAL (
-			SELECT fields
-			FROM job_run_lifecycle_events e
-			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
-			ORDER BY e.created_at DESC, e.id DESC
-			LIMIT 1
-		) terminal ON true
-		LEFT JOIN LATERAL (
-			SELECT jsonb_object_agg(entry.key, entry.value ORDER BY e.created_at, e.id) AS metadata
-			FROM job_run_lifecycle_events e
-			CROSS JOIN LATERAL jsonb_each(COALESCE(e.fields->'metadata', '{}'::jsonb)) AS entry(key, value)
-			WHERE e.run_id = jr.id
-			  AND e.fields ? 'metadata'
-		) metadata_delta ON true
-		WHERE jr.project_id = $1
-		  AND COALESCE(s.status, jr.status) = 'dead_letter'
-		  AND ($2::timestamptz IS NULL OR jr.created_at < $2::timestamptz)
-		ORDER BY jr.created_at DESC
+	// Nullable cursor predicate: one cached plan with or without a cursor.
+	query := `SELECT ` + runSelectColumns() + `
+		FROM runs r
+		WHERE r.project_id = $1
+		  AND r.state = 'dead_letter'
+		  AND ($2::timestamptz IS NULL OR r.created_at < $2::timestamptz)
+		ORDER BY r.created_at DESC
 		LIMIT $3`
-
-	rows, err := q.db.Query(ctx, query, projectID, cursor, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list dead letter runs: %w", err)
-	}
-	defer rows.Close()
-
-	runs := make([]domain.JobRun, 0, limit)
-	for rows.Next() {
-		run, err := dbscan.ScanRun(rows)
-		if err != nil {
-			return nil, fmt.Errorf("list dead letter runs scan: %w", err)
-		}
-		runs = append(runs, *run)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list dead letter runs rows: %w", err)
-	}
-
-	return runs, nil
+	return q.queryRuns(ctx, "list dead letter runs", query, projectID, cursor, limit)
 }
 
 // ListDeadLetterRunsFiltered is the filtered counterpart to
 // ListDeadLetterRuns. Both jobID and masked are optional; when masked is
-// non-nil it selects masked (true) vs visible (false) rows via the
-// latest visibility state (masked == visible_until IS NOT NULL). Pushing the
-// filter into SQL keeps pagination honest — client-side filtering of a
-// single page would under-report results that live on earlier pages.
+// non-nil it selects masked (true) vs visible (false) runs (masked ==
+// visible_until IS NOT NULL). Pushing the filter into SQL keeps pagination
+// honest: client-side filtering of a single page would under-report results
+// that live on earlier pages.
 func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsFiltered")
 	defer span.End()
@@ -178,106 +121,23 @@ func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID stri
 	if limit <= 0 {
 		limit = 50
 	}
-
-	// Static SQL with nullable-aware predicates so all 2^3 filter
-	// combinations (job/masked/cursor) share a single cached plan per
-	// connection. The masked filter is expressed as
-	// (latest visible_until IS NOT NULL) = $masked, which lets a NULL
-	// parameter disable the predicate entirely while still using the same plan.
-	const query = `
-		SELECT jr.id, jr.job_id, jr.project_id, COALESCE(s.status, jr.status), COALESCE(s.attempt, jr.attempt), jr.payload,
-		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
-		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
-		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
-		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
-		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
-		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
-		       jr.debug_mode, jr.continuation_of, jr.lineage_depth, jr.tags, jr.job_version_id, jr.created_by, jr.batch_id, COALESCE(NULLIF(s.concurrency_key, ''), jr.concurrency_key), COALESCE(NULLIF(s.execution_mode, ''), jr.execution_mode), jr.is_rollback, jr.replayed_run_id
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		LEFT JOIN LATERAL (
-			SELECT heartbeat_at
-			FROM job_run_heartbeats h
-			WHERE h.run_id = jr.id
-			  AND h.cleared = FALSE
-			ORDER BY h.id DESC
-			LIMIT 1
-		) h ON true
-		LEFT JOIN LATERAL (
-			SELECT fields
-			FROM job_run_lifecycle_events e
-			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
-			ORDER BY e.created_at DESC, e.id DESC
-			LIMIT 1
-		) terminal ON true
-		LEFT JOIN LATERAL (
-			SELECT jsonb_object_agg(entry.key, entry.value ORDER BY e.created_at, e.id) AS metadata
-			FROM job_run_lifecycle_events e
-			CROSS JOIN LATERAL jsonb_each(COALESCE(e.fields->'metadata', '{}'::jsonb)) AS entry(key, value)
-			WHERE e.run_id = jr.id
-			  AND e.fields ? 'metadata'
-		) metadata_delta ON true
-		LEFT JOIN LATERAL (
-			SELECT e.visible_until, TRUE AS has_event
-			FROM job_run_visibility_events e
-			WHERE e.run_id = jr.id
-			ORDER BY e.id DESC
-			LIMIT 1
-		) visibility ON TRUE
-		WHERE jr.project_id = $1
-		  AND COALESCE(s.status, jr.status) = 'dead_letter'
-		  AND ($2::uuid IS NULL OR jr.job_id = $2::uuid)
-		  AND ($3::bool IS NULL OR (
-		       CASE WHEN COALESCE(visibility.has_event, FALSE)
-		            THEN visibility.visible_until IS NOT NULL
-		            ELSE jr.visible_until IS NOT NULL
-		       END
-		  ) = $3::bool)
-		  AND ($4::timestamptz IS NULL OR jr.created_at < $4::timestamptz)
-		ORDER BY jr.created_at DESC
-		LIMIT $5`
-
-	// Normalize the optional job filter: callers pass either nil or a
-	// pointer to an empty string when the filter is absent. pgx marshals
-	// *string to text or NULL directly, so no allocation is needed for
-	// the default path.
+	// Callers pass either nil or a pointer to an empty string when the job
+	// filter is absent.
 	var jobArg any
 	if jobID != nil && *jobID != "" {
 		jobArg = *jobID
 	}
 
-	var maskedArg any
-	if masked != nil {
-		maskedArg = *masked
-	}
-
-	var cursorArg any
-	if cursor != nil {
-		cursorArg = *cursor
-	}
-
-	rows, err := q.db.Query(ctx, query, projectID, jobArg, maskedArg, cursorArg, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list dead letter runs filtered: %w", err)
-	}
-	defer rows.Close()
-
-	runs := make([]domain.JobRun, 0, limit)
-	for rows.Next() {
-		run, err := dbscan.ScanRun(rows)
-		if err != nil {
-			return nil, fmt.Errorf("list dead letter runs filtered scan: %w", err)
-		}
-		runs = append(runs, *run)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list dead letter runs filtered rows: %w", err)
-	}
-
-	return runs, nil
+	query := `SELECT ` + runSelectColumns() + `
+		FROM runs r
+		WHERE r.project_id = $1
+		  AND r.state = 'dead_letter'
+		  AND ($2::uuid IS NULL OR r.definition_id = $2::uuid)
+		  AND ($3::bool IS NULL OR (r.visible_until IS NOT NULL) = $3::bool)
+		  AND ($4::timestamptz IS NULL OR r.created_at < $4::timestamptz)
+		ORDER BY r.created_at DESC
+		LIMIT $5`
+	return q.queryRuns(ctx, "list dead letter runs filtered", query, projectID, jobArg, masked, cursor, limit)
 }
 
 // reopenDeadLetterRun puts a dead_letter run back in the queue in place, with
@@ -285,12 +145,11 @@ func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID stri
 // dead_letter, so this replay path is the only caller that may leave it, and it
 // only applies to a run that is still dead_letter.
 func (q *Queries) reopenDeadLetterRun(ctx context.Context, runID string) error {
-	reopened, err := q.tryUpdateRunStateStatus(ctx, runID, domain.RunStateDeadLetter, domain.RunStateQueued, map[string]any{
+	reopened, err := q.moveRun(ctx, runID, domain.RunStateDeadLetter, domain.RunStateQueued, map[string]any{
 		"attempt":       1,
 		"error":         "",
 		"started_at":    nil,
 		"finished_at":   nil,
-		"heartbeat_at":  nil,
 		"next_retry_at": nil,
 	}, nil)
 	if err != nil {
@@ -299,21 +158,26 @@ func (q *Queries) reopenDeadLetterRun(ctx context.Context, runID string) error {
 	if reopened {
 		return nil
 	}
-	current, _, err := q.currentRunMutableState(ctx, runID)
+	current, _, _, err := q.currentRunMutableState(ctx, runID)
 	if err != nil {
 		return fmt.Errorf("reopen dead letter run: load status: %w", err)
 	}
-	if current == domain.RunStateQueued {
+	switch current {
+	case domain.RunStateQueued:
 		return nil // a concurrent replay already queued it
+	case domain.RunStateDeadLetter:
+		// The state matched, so the move was refused for its project.
+		return fmt.Errorf("%w: run %s", ErrProjectNotFound, runID)
 	}
 	return fmt.Errorf("%w: run %s has status %s, expected dead_letter", ErrRunConflict, runID, current)
 }
 
+// ReplayDeadLetterRun queues a dead_letter run again.
 func (q *Queries) ReplayDeadLetterRun(ctx context.Context, runID string) (*domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayDeadLetterRun")
 	defer span.End()
 
-	current, _, err := q.currentRunMutableState(ctx, runID)
+	current, _, _, err := q.currentRunMutableState(ctx, runID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrRunNotFound
@@ -324,27 +188,10 @@ func (q *Queries) ReplayDeadLetterRun(ctx context.Context, runID string) (*domai
 		return nil, fmt.Errorf("%w: run %s has status %s, expected dead_letter", ErrRunConflict, runID, current)
 	}
 
-	if err := q.reopenDeadLetterRun(ctx, runID); err == nil {
-		return q.GetRun(ctx, runID)
-	} else if !errors.Is(err, ErrRunConflict) {
+	if err := q.reopenDeadLetterRun(ctx, runID); err != nil {
 		return nil, fmt.Errorf("replay dead letter run: %w", err)
 	}
-
-	var status domain.RunStateName
-	loadErr := q.db.QueryRow(ctx, `
-		SELECT COALESCE(s.status, jr.status)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE jr.id = $1`,
-		runID,
-	).Scan(&status)
-	if loadErr != nil {
-		if errors.Is(loadErr, pgx.ErrNoRows) {
-			return nil, ErrRunNotFound
-		}
-		return nil, fmt.Errorf("replay dead letter run: disambiguate: %w", loadErr)
-	}
-	return nil, fmt.Errorf("%w: run %s has status %s, expected dead_letter", ErrRunConflict, runID, status)
+	return q.GetRun(ctx, runID)
 }
 
 func (q *Queries) BulkReplayDeadLetterRuns(ctx context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error) {
@@ -364,11 +211,9 @@ func (q *Queries) BulkReplayDeadLetterRuns(ctx context.Context, runIDs []string,
 			limit = 100
 		}
 		query := `
-			SELECT jr.id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-			WHERE jr.project_id = $1 AND COALESCE(s.status, jr.status) = 'dead_letter'
-			ORDER BY jr.created_at ASC
+			SELECT id FROM runs
+			WHERE project_id = $1 AND state = 'dead_letter'
+			ORDER BY created_at
 			LIMIT $2`
 		rows, err := q.db.Query(ctx, query, projectID, limit)
 		if err != nil {
@@ -442,19 +287,19 @@ type DLQJobDepth struct {
 	DLQAlertThreshold int
 }
 
+// ListDLQDepthByJob lists the jobs whose dead_letter runs reached their alert threshold.
 func (q *Queries) ListDLQDepthByJob(ctx context.Context) ([]DLQJobDepth, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDLQDepthByJob")
 	defer span.End()
 
 	query := `
-		SELECT jr.job_id, COALESCE(j.webhook_url, ''), COUNT(*) AS dlq_count, j.dlq_alert_threshold
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		JOIN jobs j ON j.id = jr.job_id
-		WHERE COALESCE(s.status, jr.status) = 'dead_letter'
+		SELECT r.definition_id, COALESCE(j.webhook_url, ''), count(*) AS dlq_count, j.dlq_alert_threshold
+		FROM runs r
+		JOIN jobs j ON j.id = r.definition_id
+		WHERE r.state = 'dead_letter'
 		  AND j.dlq_alert_threshold IS NOT NULL
-		GROUP BY jr.job_id, j.webhook_url, j.dlq_alert_threshold
-		HAVING COUNT(*) >= j.dlq_alert_threshold`
+		GROUP BY r.definition_id, j.webhook_url, j.dlq_alert_threshold
+		HAVING count(*) >= j.dlq_alert_threshold`
 
 	rows, err := q.db.Query(ctx, query)
 	if err != nil {
@@ -473,6 +318,18 @@ func (q *Queries) ListDLQDepthByJob(ctx context.Context) ([]DLQJobDepth, error) 
 	return results, rows.Err()
 }
 
+// deadLetterConflict explains why a dead_letter-only write matched no row.
+func (q *Queries) deadLetterConflict(ctx context.Context, op, runID string) error {
+	status, _, _, err := q.currentRunMutableState(ctx, runID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrRunNotFound
+		}
+		return fmt.Errorf("%s: disambiguate: %w", op, err)
+	}
+	return fmt.Errorf("%w: run %s has status %s, expected dead_letter", ErrRunConflict, runID, status)
+}
+
 // UnmaskDLQRun clears visible_until on a dead-letter run so it is no
 // longer hidden by the DLQ age-out process. The run must already be in
 // dead_letter status; otherwise ErrRunConflict is returned. Returns
@@ -481,192 +338,33 @@ func (q *Queries) UnmaskDLQRun(ctx context.Context, runID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UnmaskDLQRun")
 	defer span.End()
 
-	// Single-statement mutation with guard: avoids a check-then-act race
-	// where two concurrent callers both observe status=dead_letter before
-	// either lands its UPDATE. The loser's RETURNING comes back empty; we
-	// then do a follow-up SELECT to disambiguate ErrRunNotFound (row is
-	// gone) from ErrRunConflict (row exists but is no longer dead_letter).
-	var id string
-	err := q.db.QueryRow(ctx, `
-		WITH selected AS (
-			SELECT
-				jr.id,
-				jr.project_id,
-				jr.job_id,
-				jr.status AS ledger_status,
-				CASE WHEN COALESCE(visibility.has_event, FALSE)
-				     THEN (visibility.visible_until IS NULL OR visibility.visible_until > NOW())
-				     ELSE (jr.visible_until IS NULL OR jr.visible_until > NOW())
-				END AS was_visible
-			FROM job_runs jr
-			LEFT JOIN LATERAL (
-				SELECT e.visible_until, TRUE AS has_event
-				FROM job_run_visibility_events e
-				WHERE e.run_id = jr.id
-				ORDER BY e.id DESC
-				LIMIT 1
-			) visibility ON TRUE
-			WHERE jr.id = $1
-			  AND COALESCE((
-				SELECT s.status
-				FROM job_run_read_state s
-				WHERE s.run_id = jr.id
-			  ), jr.status) = 'dead_letter'
-			FOR UPDATE OF jr
-			),
-			updated AS (
-				INSERT INTO job_run_visibility_events (run_id, visible_until)
-				SELECT id, NULL
-				FROM selected
-				RETURNING run_id
-			),
-		incremented AS (
-			INSERT INTO dlq_counts (project_id, job_id, count)
-			SELECT project_id, job_id, 1
-			FROM selected
-			WHERE NOT was_visible
-			ON CONFLICT (project_id, job_id)
-			DO UPDATE SET count = dlq_counts.count + 1, updated_at = NOW()
-			RETURNING 1
-		)
-		SELECT run_id FROM updated`, runID).Scan(&id)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	tag, err := q.db.Exec(ctx,
+		`UPDATE runs SET visible_until = NULL WHERE id = $1 AND state = 'dead_letter'`, runID)
+	if err != nil {
 		return fmt.Errorf("unmask dlq run: %w", err)
 	}
-
-	status, _, loadErr := q.currentRunMutableState(ctx, runID)
-	if loadErr != nil {
-		if errors.Is(loadErr, pgx.ErrNoRows) {
-			return ErrRunNotFound
-		}
-		return fmt.Errorf("unmask dlq run: disambiguate: %w", loadErr)
+	if tag.RowsAffected() == 0 {
+		return q.deadLetterConflict(ctx, "unmask dlq run", runID)
 	}
-	return fmt.Errorf("%w: run %s has status %s, expected dead_letter", ErrRunConflict, runID, status)
+	return nil
 }
 
 // PurgeDLQRun hard-deletes a dead-letter run. Requires the caller to
 // already hold the dlq:purge scope. Returns ErrRunNotFound if the run
-// does not exist or is not in dead_letter status.
+// does not exist and ErrRunConflict if it is not in dead_letter status.
 func (q *Queries) PurgeDLQRun(ctx context.Context, runID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PurgeDLQRun")
 	defer span.End()
 
-	// Single-statement DELETE with status guard; see UnmaskDLQRun for the
-	// rationale. Side tables owned by the split run-state model are removed
-	// in the same statement so hard purge does not leave cold-state or
-	// lifecycle rows behind.
-	var id string
-	err := q.db.QueryRow(ctx, `
-		WITH victim AS (
-			SELECT
-				jr.id,
-				jr.project_id,
-				jr.job_id,
-				jr.status AS ledger_status,
-				(jr.visible_until IS NULL OR jr.visible_until > NOW()) AS ledger_visible,
-				CASE WHEN COALESCE(visibility.has_event, FALSE)
-				     THEN (visibility.visible_until IS NULL OR visibility.visible_until > NOW())
-				     ELSE (jr.visible_until IS NULL OR jr.visible_until > NOW())
-				END AS was_visible
-			FROM job_runs jr
-			LEFT JOIN LATERAL (
-				SELECT e.visible_until, TRUE AS has_event
-				FROM job_run_visibility_events e
-				WHERE e.run_id = jr.id
-				ORDER BY e.id DESC
-				LIMIT 1
-			) visibility ON TRUE
-			WHERE jr.id = $1
-			  AND COALESCE((
-				SELECT s.status
-				FROM job_run_read_state s
-				WHERE s.run_id = jr.id
-			  ), jr.status) = 'dead_letter'
-			FOR UPDATE OF jr
-		),
-		deleted_active_claims AS (
-			DELETE FROM job_run_active_claims
-			WHERE run_id IN (SELECT id FROM victim)
-		),
-		deleted_lifecycle_events AS (
-			DELETE FROM job_run_lifecycle_events
-			WHERE run_id IN (SELECT id FROM victim)
-		),
-		deleted_ready_events AS (
-			DELETE FROM job_run_ready_events
-			WHERE run_id IN (SELECT id FROM victim)
-		),
-		deleted_retries AS (
-			DELETE FROM job_retries
-			WHERE run_id IN (SELECT id FROM victim)
-		),
-		deleted_priority_events AS (
-			DELETE FROM job_run_priority_events
-			WHERE run_id IN (SELECT id FROM victim)
-		),
-		deleted_terminal_state AS (
-			DELETE FROM job_run_terminal_state
-			WHERE run_id IN (SELECT id FROM victim)
-		),
-		deleted_heartbeats AS (
-			DELETE FROM job_run_heartbeats
-			WHERE run_id IN (SELECT id FROM victim)
-		),
-		deleted_visibility_events AS (
-			DELETE FROM job_run_visibility_events
-			WHERE run_id IN (SELECT id FROM victim)
-		),
-		deleted_cache_versions AS (
-			DELETE FROM job_run_cache_versions
-			WHERE run_id IN (SELECT id FROM victim)
-		),
-		decremented AS (
-			UPDATE dlq_counts c
-			SET count = GREATEST(c.count - 1, 0),
-			    updated_at = NOW()
-			FROM victim v
-			WHERE v.ledger_status <> 'dead_letter'
-			  AND v.was_visible
-			  AND c.project_id = v.project_id
-			  AND c.job_id = v.job_id
-			RETURNING 1
-		),
-		deleted_run AS (
-			DELETE FROM job_runs
-			WHERE id IN (SELECT id FROM victim)
-			RETURNING id
-		),
-		restored_trigger_decrement AS (
-			INSERT INTO dlq_counts (project_id, job_id, count)
-			SELECT v.project_id, v.job_id, 1
-			FROM victim v
-			JOIN deleted_run d ON d.id = v.id
-			WHERE v.ledger_status = 'dead_letter'
-			  AND v.ledger_visible
-			  AND NOT v.was_visible
-			ON CONFLICT (project_id, job_id)
-			DO UPDATE SET count = dlq_counts.count + 1, updated_at = NOW()
-			RETURNING 1
-		)
-		SELECT id FROM deleted_run`, runID).Scan(&id)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	var purged int64
+	query := runDeleteSQL(`SELECT id FROM runs WHERE id = $1 AND state = 'dead_letter' FOR UPDATE`)
+	if err := q.db.QueryRow(ctx, query, runID).Scan(&purged); err != nil {
 		return fmt.Errorf("purge dlq run: %w", err)
 	}
-
-	status, _, loadErr := q.currentRunMutableState(ctx, runID)
-	if loadErr != nil {
-		if errors.Is(loadErr, pgx.ErrNoRows) {
-			return ErrRunNotFound
-		}
-		return fmt.Errorf("purge dlq run: disambiguate: %w", loadErr)
+	if purged == 0 {
+		return q.deadLetterConflict(ctx, "purge dlq run", runID)
 	}
-	return fmt.Errorf("%w: run %s has status %s, expected dead_letter", ErrRunConflict, runID, status)
+	return nil
 }
 
 // MarkRunReplayed sets replayed_run_id on an original dead-letter run to
@@ -688,7 +386,7 @@ func (q *Queries) MarkRunReplayed(ctx context.Context, originalRunID, replayedBy
 
 	var id string
 	err := q.db.QueryRow(ctx,
-		`UPDATE job_runs SET replayed_run_id = $1 WHERE id = $2 AND replayed_run_id IS NULL RETURNING id`,
+		`UPDATE runs SET replayed_run_id = $1 WHERE id = $2 AND replayed_run_id IS NULL RETURNING id`,
 		replayedByRunID, originalRunID,
 	).Scan(&id)
 	if err == nil {
@@ -700,7 +398,7 @@ func (q *Queries) MarkRunReplayed(ctx context.Context, originalRunID, replayedBy
 
 	// Disambiguate: row absent vs already stamped.
 	var existing *string
-	loadErr := q.db.QueryRow(ctx, `SELECT replayed_run_id FROM job_runs WHERE id = $1`, originalRunID).Scan(&existing)
+	loadErr := q.db.QueryRow(ctx, `SELECT replayed_run_id FROM runs WHERE id = $1`, originalRunID).Scan(&existing)
 	if loadErr != nil {
 		if errors.Is(loadErr, pgx.ErrNoRows) {
 			return ErrRunNotFound

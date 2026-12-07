@@ -183,7 +183,7 @@ func TestWorkflowStepDurability(t *testing.T) {
 		_, _, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-durable-orphan"), domain.StepRunning)
 		job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(testutil.ID("project-durable-orphan"))})
 		run := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: new(domain.RunStateRunning)})
-		_, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET workflow_step_run_id = $1 WHERE id = $2`, stepRun.ID, run.ID)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET workflow_step_run_id = $1 WHERE id = $2`, stepRun.ID, run.ID)
 		require.NoError(t, err)
 		_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_step_runs SET job_run_id = $1 WHERE id = $2`, run.ID, stepRun.ID)
 		require.NoError(t, err)

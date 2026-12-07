@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Integration tests for soft-delete retention via append-only visibility events.
+// Integration tests for soft-delete retention through runs.visible_until.
 // These tests complement the existing TestDeleteRunsByOrgOlderThan which
 // already asserts RowsAffected — they additionally verify that the rows
 // physically remain in the table (masked, not deleted).
@@ -43,7 +43,7 @@ func TestMaskRunsByOrgOlderThan_RowsPhysicallyRemain(t *testing.T) {
 
 	past := time.Now().UTC().Add(-48 * time.Hour)
 	if _, err := testDB.Pool.Exec(ctx,
-		"UPDATE job_runs SET status='completed', finished_at=$1 WHERE id=$2", past, run.ID); err != nil {
+		"UPDATE runs SET state='completed', finished_at=$1 WHERE id=$2", past, run.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update finished_at: %v", err)
@@ -55,26 +55,14 @@ func TestMaskRunsByOrgOlderThan_RowsPhysicallyRemain(t *testing.T) {
 
 	// Physically still there.
 	var count int
-	err = testDB.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM job_runs WHERE id = $1", run.ID).Scan(&count)
+	err = testDB.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM runs WHERE id = $1", run.ID).Scan(&count)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, count)
 
-	var ledgerVisibleUntil *time.Time
-	err = testDB.Pool.QueryRow(ctx, "SELECT visible_until FROM job_runs WHERE id = $1", run.ID).Scan(&ledgerVisibleUntil)
+	var visibleUntil *time.Time
+	err = testDB.Pool.QueryRow(ctx, "SELECT visible_until FROM runs WHERE id = $1", run.ID).Scan(&visibleUntil)
 	require.NoError(t, err)
-	require.Nil(t, ledgerVisibleUntil)
-
-	var eventVisibleUntil *time.Time
-	err = testDB.Pool.QueryRow(ctx, `
-		SELECT visible_until
-		FROM job_run_visibility_events
-		WHERE run_id = $1
-		ORDER BY id DESC
-		LIMIT 1
-	`, run.ID).Scan(&eventVisibleUntil)
-	require.NoError(t, err)
-	assert.NotNil(t, eventVisibleUntil)
-
+	assert.NotNil(t, visibleUntil)
 }
 
 func TestMaskRunsByOrgOlderThan_IdempotentWithinSameCutoff(t *testing.T) {
@@ -101,26 +89,26 @@ func TestMaskRunsByOrgOlderThan_IdempotentWithinSameCutoff(t *testing.T) {
 
 	past := time.Now().UTC().Add(-48 * time.Hour)
 	_, _ = testDB.Pool.Exec(ctx,
-		"UPDATE job_runs SET status='completed', finished_at=$1 WHERE id=$2", past, run.ID)
+		"UPDATE runs SET state='completed', finished_at=$1 WHERE id=$2", past, run.ID)
 
 	first, err := q.DeleteRunsByOrgOlderThan(ctx, orgID, 24*time.Hour)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, first)
 
-	// Second call should see the visibility event and skip the row.
+	// Second call sees the mask and skips the row.
 	second, err := q.DeleteRunsByOrgOlderThan(ctx, orgID, 24*time.Hour)
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, second)
 
 }
 
-func TestMaskRunsByOrgOlderThan_DoesNotUpdateLedger(t *testing.T) {
+func TestMaskRunsByOrgOlderThan_MasksWholeBatch(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	orgID := "org-mask-hot-" + newID()
-	projectID := testutil.ID("proj-mask-hot-" + newID())
+	orgID := "org-mask-batch-" + newID()
+	projectID := testutil.ID("proj-mask-batch-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{ID: projectID,
 
@@ -141,28 +129,19 @@ func TestMaskRunsByOrgOlderThan_DoesNotUpdateLedger(t *testing.T) {
 	}
 	past := time.Now().UTC().Add(-48 * time.Hour)
 	_, _ = testDB.Pool.Exec(ctx,
-		"UPDATE job_runs SET status='completed', finished_at=$1 WHERE project_id=$2", past, projectID)
+		"UPDATE runs SET state='completed', finished_at=$1 WHERE project_id=$2", past, projectID)
 
-	_, err := q.DeleteRunsByOrgOlderThan(ctx, orgID, 24*time.Hour)
+	masked, err := q.DeleteRunsByOrgOlderThan(ctx, orgID, 24*time.Hour)
 	require.NoError(t, err)
+	require.EqualValues(t, 50, masked)
 
-	var ledgerMasks int
+	var visible int
 	err = testDB.Pool.QueryRow(ctx, `
 		SELECT COUNT(*)
-		FROM job_runs
+		FROM runs
 		WHERE project_id = $1
-		  AND visible_until IS NOT NULL
-	`, projectID).Scan(&ledgerMasks)
+		  AND visible_until IS NULL
+	`, projectID).Scan(&visible)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, ledgerMasks)
-
-	var events int
-	err = testDB.Pool.QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM job_run_visibility_events
-		WHERE run_id IN (SELECT id FROM job_runs WHERE project_id = $1)
-	`, projectID).Scan(&events)
-	require.NoError(t, err)
-	require.EqualValues(t, 50, events)
-
+	require.Zero(t, visible)
 }

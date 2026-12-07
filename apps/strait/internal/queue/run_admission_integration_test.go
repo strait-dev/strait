@@ -45,7 +45,7 @@ func usageRuns(t *testing.T, ctx context.Context, projectID string) int64 {
 func jobRunCount(t *testing.T, ctx context.Context, projectID string) int64 {
 	t.Helper()
 	var n int64
-	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM job_runs WHERE project_id = $1`, projectID).Scan(&n))
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM runs WHERE project_id = $1`, projectID).Scan(&n))
 	return n
 }
 

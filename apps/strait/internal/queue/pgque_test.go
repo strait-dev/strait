@@ -20,18 +20,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var pgQueCandidateBenchmarkSink []pgQueCandidate
 var pgQueWorkerRefArgsBenchmarkSink struct {
 	projectIDs     []string
 	queueNames     []string
 	environmentIDs []string
 }
-var pgQueClaimSelectionBenchmarkSink pgQueClaimSelection
-var pgQueCandidateRunIDBenchmarkSink string
+
 var pgQueReadyEmitBatchErrBenchmarkSink error
+
 var pgQueReadyRunsBenchmarkSink []pgQueReadyRun
+
 var pgQueSendReadyEventsErrBenchmarkSink error
+
 var pgQueScanWorkerRoutesBenchmarkSink []domain.JobRun
+
 var pgQueWorkerRefsBenchmarkSink []domain.WorkerQueueRef
 
 func TestPgQueConfigNormalizedUsesMaintenanceDefaults(t *testing.T) {
@@ -676,17 +678,12 @@ func TestPgQueDequeueFromRouteNacksUnclaimableCandidates(t *testing.T) {
 
 	var nacked []string
 	var acked bool
-	queryCalls := 0
-	db := &mockDBTX{
+	db := &pgQueClaimDB{claimFn: func() ([]domain.JobRun, []pgQueGenerationRow, error) {
+		return nil, []pgQueGenerationRow{{runID: "run-1", generation: 1}}, nil
+	}}
+	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-			queryCalls++
 			switch {
-			case strings.Contains(sql, "COALESCE(priority.priority"):
-				return &pgQueCandidateClaimStateRows{values: []pgQueCandidateClaimState{
-					{runID: "run-1", priority: 5, hasConcurrencyLimit: false},
-				}}, nil
-			case strings.Contains(sql, "inserted_claims"):
-				return routeErrorRows{}, nil
 			case strings.Contains(sql, "pgque.receive"):
 				return &noRows{}, nil
 			default:
@@ -721,7 +718,7 @@ func TestPgQueDequeueFromRouteNacksUnclaimableCandidates(t *testing.T) {
 	state.activeBatch = &pgQueActiveBatch{
 		BatchID: 8,
 		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 8, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1"})), CreatedAt: time.Now()},
+			{ID: 1, BatchID: 8, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1})), CreatedAt: time.Now()},
 		},
 	}
 
@@ -730,7 +727,7 @@ func TestPgQueDequeueFromRouteNacksUnclaimableCandidates(t *testing.T) {
 	require.Empty(t, runs)
 	require.True(t, acked)
 	require.Equal(t, []string{"not claimable"}, nacked)
-	require.GreaterOrEqual(t, queryCalls, 3)
+	require.Equal(t, 1, db.batches, "one claim covers the batch")
 }
 
 func TestPgQueDequeueFromRouteReturnsClaimErrorAfterReturningCandidates(t *testing.T) {
@@ -738,15 +735,12 @@ func TestPgQueDequeueFromRouteReturnsClaimErrorAfterReturningCandidates(t *testi
 
 	wantErr := errors.New("claim failed")
 	var acked bool
-	db := &mockDBTX{
+	db := &pgQueClaimDB{claimFn: func() ([]domain.JobRun, []pgQueGenerationRow, error) {
+		return nil, nil, wantErr
+	}}
+	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			switch {
-			case strings.Contains(sql, "COALESCE(priority.priority"):
-				return &pgQueCandidateClaimStateRows{values: []pgQueCandidateClaimState{
-					{runID: "run-1", priority: 5, hasConcurrencyLimit: false},
-				}}, nil
-			case strings.Contains(sql, "inserted_claims"):
-				return nil, wantErr
 			default:
 				t.Fatalf("unexpected query SQL = %s", sql)
 				return nil, nil
@@ -767,7 +761,7 @@ func TestPgQueDequeueFromRouteReturnsClaimErrorAfterReturningCandidates(t *testi
 	batch := &pgQueActiveBatch{
 		BatchID: 9,
 		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 9, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1"})), CreatedAt: time.Now()},
+			{ID: 1, BatchID: 9, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1})), CreatedAt: time.Now()},
 		},
 	}
 	state.activeBatch = batch
@@ -785,15 +779,12 @@ func TestPgQueDequeueFromRouteReturnsFinishError(t *testing.T) {
 	t.Parallel()
 
 	wantErr := errors.New("ack failed")
-	db := &mockDBTX{
+	db := &pgQueClaimDB{claimFn: func() ([]domain.JobRun, []pgQueGenerationRow, error) {
+		return nil, nil, nil
+	}}
+	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			switch {
-			case strings.Contains(sql, "COALESCE(priority.priority"):
-				return &pgQueCandidateClaimStateRows{values: []pgQueCandidateClaimState{
-					{runID: "run-1", priority: 5, hasConcurrencyLimit: false},
-				}}, nil
-			case strings.Contains(sql, "inserted_claims"):
-				return routeErrorRows{}, nil
 			default:
 				t.Fatalf("unexpected query SQL = %s", sql)
 				return nil, nil
@@ -816,7 +807,7 @@ func TestPgQueDequeueFromRouteReturnsFinishError(t *testing.T) {
 	state.activeBatch = &pgQueActiveBatch{
 		BatchID: 10,
 		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 10, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1"})), CreatedAt: time.Now()},
+			{ID: 1, BatchID: 10, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1})), CreatedAt: time.Now()},
 		},
 	}
 
@@ -829,21 +820,12 @@ func TestPgQueDequeueFromRouteReturnsFinishError(t *testing.T) {
 func TestPgQueDequeueFromRouteReturnsClaimedRunsWhenCandidatesRemain(t *testing.T) {
 	t.Parallel()
 
-	db := &mockDBTX{
+	db := &pgQueClaimDB{claimFn: func() ([]domain.JobRun, []pgQueGenerationRow, error) {
+		return []domain.JobRun{{ID: "run-1", JobID: "job-1", ProjectID: "project-a", Status: domain.RunStateRunning}}, []pgQueGenerationRow{{runID: "run-2", generation: 1}}, nil
+	}}
+	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			switch {
-			case strings.Contains(sql, "COALESCE(priority.priority"):
-				return &pgQueCandidateClaimStateRows{values: []pgQueCandidateClaimState{
-					{runID: "run-1", priority: 10, hasConcurrencyLimit: false},
-					{runID: "run-2", priority: 5, hasConcurrencyLimit: false},
-				}}, nil
-			case strings.Contains(sql, "inserted_claims"):
-				return &pgQueClaimedRunRows{values: []domain.JobRun{{
-					ID:        "run-1",
-					JobID:     "job-1",
-					ProjectID: "project-a",
-					Status:    domain.RunStateRunning,
-				}}}, nil
 			default:
 				t.Fatalf("unexpected query SQL = %s", sql)
 				return nil, nil
@@ -863,8 +845,8 @@ func TestPgQueDequeueFromRouteReturnsClaimedRunsWhenCandidatesRemain(t *testing.
 	batch := &pgQueActiveBatch{
 		BatchID: 11,
 		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 11, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1"})), CreatedAt: time.Now()},
-			{ID: 2, BatchID: 11, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-2"})), CreatedAt: time.Now()},
+			{ID: 1, BatchID: 11, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1})), CreatedAt: time.Now()},
+			{ID: 2, BatchID: 11, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-2", Generation: 1})), CreatedAt: time.Now()},
 		},
 	}
 	state.activeBatch = batch
@@ -882,20 +864,12 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenFillStops(t *testing.T) {
 	t.Parallel()
 
 	receiveErr := errors.New("receive failed")
-	db := &mockDBTX{
+	db := &pgQueClaimDB{claimFn: func() ([]domain.JobRun, []pgQueGenerationRow, error) {
+		return []domain.JobRun{{ID: "run-1", JobID: "job-1", ProjectID: "project-a", Status: domain.RunStateRunning}}, nil, nil
+	}}
+	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			switch {
-			case strings.Contains(sql, "COALESCE(priority.priority"):
-				return &pgQueCandidateClaimStateRows{values: []pgQueCandidateClaimState{
-					{runID: "run-1", priority: 10, hasConcurrencyLimit: false},
-				}}, nil
-			case strings.Contains(sql, "inserted_claims"):
-				return &pgQueClaimedRunRows{values: []domain.JobRun{{
-					ID:        "run-1",
-					JobID:     "job-1",
-					ProjectID: "project-a",
-					Status:    domain.RunStateRunning,
-				}}}, nil
 			case strings.Contains(sql, "pgque.receive"):
 				return nil, receiveErr
 			default:
@@ -917,7 +891,7 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenFillStops(t *testing.T) {
 	state.activeBatch = &pgQueActiveBatch{
 		BatchID: 12,
 		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 12, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1"})), CreatedAt: time.Now()},
+			{ID: 1, BatchID: 12, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1})), CreatedAt: time.Now()},
 		},
 	}
 
@@ -933,20 +907,12 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenEmptyBatchFinishFails(t *te
 	ackErr := errors.New("ack failed")
 	receiveCalls := 0
 	ackCalls := 0
-	db := &mockDBTX{
+	db := &pgQueClaimDB{claimFn: func() ([]domain.JobRun, []pgQueGenerationRow, error) {
+		return []domain.JobRun{{ID: "run-1", JobID: "job-1", ProjectID: "project-a", Status: domain.RunStateRunning}}, nil, nil
+	}}
+	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			switch {
-			case strings.Contains(sql, "COALESCE(priority.priority"):
-				return &pgQueCandidateClaimStateRows{values: []pgQueCandidateClaimState{
-					{runID: "run-1", priority: 10, hasConcurrencyLimit: false},
-				}}, nil
-			case strings.Contains(sql, "inserted_claims"):
-				return &pgQueClaimedRunRows{values: []domain.JobRun{{
-					ID:        "run-1",
-					JobID:     "job-1",
-					ProjectID: "project-a",
-					Status:    domain.RunStateRunning,
-				}}}, nil
 			case strings.Contains(sql, "pgque.receive"):
 				receiveCalls++
 				return &pgQueMessageRows{values: []pgQueMessage{
@@ -986,7 +952,7 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenEmptyBatchFinishFails(t *te
 	state.activeBatch = &pgQueActiveBatch{
 		BatchID: 12,
 		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 12, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1"})), CreatedAt: time.Now()},
+			{ID: 1, BatchID: 12, Type: pgQueReadyEventType, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1})), CreatedAt: time.Now()},
 		},
 	}
 
@@ -1139,10 +1105,14 @@ type stringRows struct {
 	idx    int
 }
 
-func (r *stringRows) Close()                                       {}
-func (r *stringRows) Err() error                                   { return nil }
-func (r *stringRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *stringRows) Close() {}
+
+func (r *stringRows) Err() error { return nil }
+
+func (r *stringRows) CommandTag() pgconn.CommandTag { return pgconn.CommandTag{} }
+
 func (r *stringRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+
 func (r *stringRows) Next() bool {
 	if r.idx >= len(r.values) {
 		return false
@@ -1150,6 +1120,7 @@ func (r *stringRows) Next() bool {
 	r.idx++
 	return true
 }
+
 func (r *stringRows) Scan(dest ...any) error {
 	if len(dest) != 1 {
 		return errors.New("stringRows: expected one destination")
@@ -1161,20 +1132,28 @@ func (r *stringRows) Scan(dest ...any) error {
 	*ptr = r.values[r.idx-1]
 	return nil
 }
+
 func (r *stringRows) Values() ([]any, error) { return nil, nil }
-func (r *stringRows) TypeMap() *pgtype.Map   { return nil }
-func (r *stringRows) RawValues() [][]byte    { return nil }
-func (r *stringRows) Conn() *pgx.Conn        { return nil }
+
+func (r *stringRows) TypeMap() *pgtype.Map { return nil }
+
+func (r *stringRows) RawValues() [][]byte { return nil }
+
+func (r *stringRows) Conn() *pgx.Conn { return nil }
 
 type pgQueMessageRows struct {
 	values []pgQueMessage
 	idx    int
 }
 
-func (r *pgQueMessageRows) Close()                                       {}
-func (r *pgQueMessageRows) Err() error                                   { return nil }
-func (r *pgQueMessageRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *pgQueMessageRows) Close() {}
+
+func (r *pgQueMessageRows) Err() error { return nil }
+
+func (r *pgQueMessageRows) CommandTag() pgconn.CommandTag { return pgconn.CommandTag{} }
+
 func (r *pgQueMessageRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+
 func (r *pgQueMessageRows) Next() bool {
 	if r.idx >= len(r.values) {
 		return false
@@ -1182,6 +1161,7 @@ func (r *pgQueMessageRows) Next() bool {
 	r.idx++
 	return true
 }
+
 func (r *pgQueMessageRows) Scan(dest ...any) error {
 	if len(dest) != 10 {
 		return errors.New("pgQueMessageRows: expected ten destinations")
@@ -1209,10 +1189,14 @@ func (r *pgQueMessageRows) Scan(dest ...any) error {
 	}
 	return nil
 }
+
 func (r *pgQueMessageRows) Values() ([]any, error) { return nil, nil }
-func (r *pgQueMessageRows) TypeMap() *pgtype.Map   { return nil }
-func (r *pgQueMessageRows) RawValues() [][]byte    { return nil }
-func (r *pgQueMessageRows) Conn() *pgx.Conn        { return nil }
+
+func (r *pgQueMessageRows) TypeMap() *pgtype.Map { return nil }
+
+func (r *pgQueMessageRows) RawValues() [][]byte { return nil }
+
+func (r *pgQueMessageRows) Conn() *pgx.Conn { return nil }
 
 func assignPgQueMessageValue(dest, src any) error {
 	switch ptr := dest.(type) {
@@ -1254,16 +1238,25 @@ func assignPgQueMessageValue(dest, src any) error {
 
 type noRows struct{}
 
-func (r *noRows) Close()                                       {}
-func (r *noRows) Err() error                                   { return nil }
-func (r *noRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *noRows) Close() {}
+
+func (r *noRows) Err() error { return nil }
+
+func (r *noRows) CommandTag() pgconn.CommandTag { return pgconn.CommandTag{} }
+
 func (r *noRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
-func (r *noRows) Next() bool                                   { return false }
-func (r *noRows) Scan(...any) error                            { return pgx.ErrNoRows }
-func (r *noRows) Values() ([]any, error)                       { return nil, nil }
-func (r *noRows) TypeMap() *pgtype.Map                         { return nil }
-func (r *noRows) RawValues() [][]byte                          { return nil }
-func (r *noRows) Conn() *pgx.Conn                              { return nil }
+
+func (r *noRows) Next() bool { return false }
+
+func (r *noRows) Scan(...any) error { return pgx.ErrNoRows }
+
+func (r *noRows) Values() ([]any, error) { return nil, nil }
+
+func (r *noRows) TypeMap() *pgtype.Map { return nil }
+
+func (r *noRows) RawValues() [][]byte { return nil }
+
+func (r *noRows) Conn() *pgx.Conn { return nil }
 
 func TestPgQueActiveBatchLockedReturnsSentinelForEmptyReceive(t *testing.T) {
 	ctx := context.Background()
@@ -1427,13 +1420,13 @@ func TestPgQueReserveFromActiveBatchReturnsClosingAndDrainedBatches(t *testing.T
 	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 
 	closingState := &pgQueRouteState{activeBatch: &pgQueActiveBatch{Closing: true}}
-	reservation, err := q.reserveFromActiveBatch(context.Background(), closingState, "stq_closing", 1)
+	reservation, err := q.reserveFromActiveBatch(context.Background(), closingState, "stq_closing")
 	require.NoError(t, err)
 	require.Nil(t, reservation.Batch)
 
 	drainedBatch := &pgQueActiveBatch{}
 	drainedState := &pgQueRouteState{activeBatch: drainedBatch}
-	reservation, err = q.reserveFromActiveBatch(context.Background(), drainedState, "stq_drained", 1)
+	reservation, err = q.reserveFromActiveBatch(context.Background(), drainedState, "stq_drained")
 	require.NoError(t, err)
 	require.Same(t, drainedBatch, reservation.Batch)
 	require.Empty(t, reservation.Candidates)
@@ -1460,7 +1453,7 @@ func TestPgQueReserveFromActiveBatchHandlesReceiveMissAndErrors(t *testing.T) {
 			},
 		}, nil, PgQueConfig{})
 
-		reservation, err := q.reserveFromActiveBatch(context.Background(), &pgQueRouteState{}, "stq_empty", 1)
+		reservation, err := q.reserveFromActiveBatch(context.Background(), &pgQueRouteState{}, "stq_empty")
 		require.NoError(t, err)
 		require.Nil(t, reservation.Batch)
 	})
@@ -1475,384 +1468,46 @@ func TestPgQueReserveFromActiveBatchHandlesReceiveMissAndErrors(t *testing.T) {
 			},
 		}, nil, PgQueConfig{})
 
-		reservation, err := q.reserveFromActiveBatch(context.Background(), &pgQueRouteState{}, "stq_error", 1)
+		reservation, err := q.reserveFromActiveBatch(context.Background(), &pgQueRouteState{}, "stq_error")
 		require.ErrorIs(t, err, wantErr)
 		require.Nil(t, reservation.Batch)
 	})
 }
 
-func TestPgQueReserveFromActiveBatchParsesSortsAndLimitsCandidates(t *testing.T) {
+func TestPgQueReserveFromActiveBatchHandsOverEveryEventOfTheBatch(t *testing.T) {
 	t.Parallel()
 
+	event := func(runID string) string {
+		return string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: runID, Generation: 1, Priority: 1}))
+	}
 	batch := &pgQueActiveBatch{
 		BatchID: 50,
 		Messages: []pgQueMessage{
 			{ID: 1, BatchID: 50, Payload: "not json"},
-			{ID: 2, BatchID: 50, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-low", Generation: 1, Priority: 1}))},
-			{ID: 3, BatchID: 50, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-missing", Generation: 1, Priority: 9}))},
-			{ID: 4, BatchID: 50, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-high", Generation: 1, Priority: 1}))},
-			{ID: 5, BatchID: 50, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "", Generation: 1, Priority: 1}))},
-			{ID: 6, BatchID: 50, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-also-high", Generation: 1, Priority: 1}))},
+			{ID: 2, BatchID: 50, Payload: event("run-a")},
+			{ID: 3, BatchID: 50, Payload: event("run-b")},
+			{ID: 4, BatchID: 50, Payload: event("")},
+			{ID: 5, BatchID: 50, Payload: event("run-c")},
 		},
 	}
-	q := NewPgQueQueue(&mockDBTX{
-		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-			return &pgQueCandidateClaimStateRows{values: []pgQueCandidateClaimState{
-				{runID: "run-low", priority: 10, hasConcurrencyLimit: false},
-				{runID: "run-high", priority: 30, hasConcurrencyLimit: true},
-				{runID: "run-also-high", priority: 30, hasConcurrencyLimit: false},
-				{runID: "run-missing", priority: 20, hasConcurrencyLimit: false},
-			}}, nil
-		},
-	}, nil, PgQueConfig{})
+	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 	state := &pgQueRouteState{activeBatch: batch}
 
-	reservation, err := q.reserveFromActiveBatch(context.Background(), state, "stq_ready", 3)
+	reservation, err := q.reserveFromActiveBatch(context.Background(), state, "stq_ready")
+
 	require.NoError(t, err)
 	require.Same(t, batch, reservation.Batch)
 	require.Len(t, reservation.Invalid, 2)
 	require.EqualValues(t, 1, reservation.Invalid[0].ID)
-	require.EqualValues(t, 5, reservation.Invalid[1].ID)
+	require.EqualValues(t, 4, reservation.Invalid[1].ID)
+	require.Equal(t, []string{"run-a", "run-b", "run-c"}, []string{
+		reservation.Candidates[0].Event.RunID,
+		reservation.Candidates[1].Event.RunID,
+		reservation.Candidates[2].Event.RunID,
+	})
 	require.Len(t, reservation.Candidates, 3)
-	require.Equal(t, "run-high", reservation.Candidates[0].Event.RunID)
-	require.True(t, reservation.Candidates[0].HasConcurrencyLimit)
-	require.Equal(t, "run-also-high", reservation.Candidates[1].Event.RunID)
-	require.Equal(t, "run-missing", reservation.Candidates[2].Event.RunID)
 	require.Equal(t, 1, batch.InFlight)
-	require.Equal(t, []pgQueMessage{{ID: 2, BatchID: 50, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-low", Generation: 1, Priority: 1}))}}, batch.Messages)
-}
-
-func TestPgQueReserveFromActiveBatchPropagatesRefreshError(t *testing.T) {
-	t.Parallel()
-
-	wantErr := errors.New("claim state failed")
-	q := NewPgQueQueue(&mockDBTX{
-		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-			return nil, wantErr
-		},
-	}, nil, PgQueConfig{})
-	state := &pgQueRouteState{activeBatch: &pgQueActiveBatch{
-		Messages: []pgQueMessage{
-			{ID: 1, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1"}))},
-		},
-	}}
-
-	reservation, err := q.reserveFromActiveBatch(context.Background(), state, "stq_refresh_error", 1)
-	require.ErrorIs(t, err, wantErr)
-	require.Nil(t, reservation.Batch)
-}
-
-func TestUnclaimedReservedCandidates(t *testing.T) {
-	newCandidates := func() []pgQueCandidate {
-		return []pgQueCandidate{
-			{Event: pgQueReadyEvent{RunID: "run-1"}},
-			{Event: pgQueReadyEvent{RunID: "run-2"}},
-			{Event: pgQueReadyEvent{RunID: "run-3"}},
-		}
-	}
-	candidates := newCandidates()
-	wantCandidates := newCandidates()
-
-	unclaimed := unclaimedReservedCandidates(candidates, []domain.JobRun{
-		{ID: "run-1"},
-		{ID: "run-3"},
-	})
-	require.False(t, len(unclaimed) != 1 || unclaimed[0].Event.RunID !=
-		"run-2",
-	)
-
-	allClaimed := unclaimedReservedCandidates(newCandidates(), []domain.JobRun{
-		{ID: "run-1"},
-		{ID: "run-2"},
-		{ID: "run-3"},
-	})
-	require.Empty(t,
-		allClaimed)
-
-	noneClaimed := unclaimedReservedCandidates(newCandidates(), nil)
-	require.True(
-		t, slices.Equal(noneClaimed,
-			wantCandidates,
-		))
-}
-
-func TestUnclaimedReservedCandidatesLargeBatch(t *testing.T) {
-	candidates := []pgQueCandidate{
-		{Event: pgQueReadyEvent{RunID: "run-1"}},
-		{Event: pgQueReadyEvent{RunID: "run-2"}},
-		{Event: pgQueReadyEvent{RunID: "run-3"}},
-		{Event: pgQueReadyEvent{RunID: "run-4"}},
-		{Event: pgQueReadyEvent{RunID: "run-5"}},
-		{Event: pgQueReadyEvent{RunID: "run-6"}},
-		{Event: pgQueReadyEvent{RunID: "run-7"}},
-		{Event: pgQueReadyEvent{RunID: "run-8"}},
-		{Event: pgQueReadyEvent{RunID: "run-9"}},
-		{Event: pgQueReadyEvent{RunID: "run-10"}},
-	}
-	runs := []domain.JobRun{
-		{ID: "run-1"},
-		{ID: "run-2"},
-		{ID: "run-3"},
-		{ID: "run-4"},
-		{ID: "run-5"},
-		{ID: "run-6"},
-		{ID: "run-7"},
-		{ID: "run-8"},
-		{ID: "run-9"},
-	}
-
-	unclaimed := unclaimedReservedCandidates(candidates, runs)
-	require.False(t, len(unclaimed) != 1 || unclaimed[0].Event.RunID !=
-		"run-10",
-	)
-}
-
-func BenchmarkUnclaimedReservedCandidatesAllClaimed(b *testing.B) {
-	candidates := []pgQueCandidate{
-		{Event: pgQueReadyEvent{RunID: "run-1"}},
-		{Event: pgQueReadyEvent{RunID: "run-2"}},
-		{Event: pgQueReadyEvent{RunID: "run-3"}},
-		{Event: pgQueReadyEvent{RunID: "run-4"}},
-		{Event: pgQueReadyEvent{RunID: "run-5"}},
-		{Event: pgQueReadyEvent{RunID: "run-6"}},
-		{Event: pgQueReadyEvent{RunID: "run-7"}},
-		{Event: pgQueReadyEvent{RunID: "run-8"}},
-	}
-	runs := []domain.JobRun{
-		{ID: "run-1"},
-		{ID: "run-2"},
-		{ID: "run-3"},
-		{ID: "run-4"},
-		{ID: "run-5"},
-		{ID: "run-6"},
-		{ID: "run-7"},
-		{ID: "run-8"},
-	}
-
-	for b.Loop() {
-		pgQueCandidateBenchmarkSink = unclaimedReservedCandidates(candidates, runs)
-	}
-}
-
-func BenchmarkUnclaimedReservedCandidatesPartialSmallBatch(b *testing.B) {
-	baseCandidates := []pgQueCandidate{
-		{Event: pgQueReadyEvent{RunID: "run-1"}},
-		{Event: pgQueReadyEvent{RunID: "run-2"}},
-		{Event: pgQueReadyEvent{RunID: "run-3"}},
-		{Event: pgQueReadyEvent{RunID: "run-4"}},
-		{Event: pgQueReadyEvent{RunID: "run-5"}},
-		{Event: pgQueReadyEvent{RunID: "run-6"}},
-		{Event: pgQueReadyEvent{RunID: "run-7"}},
-		{Event: pgQueReadyEvent{RunID: "run-8"}},
-	}
-	runs := []domain.JobRun{
-		{ID: "run-2"},
-		{ID: "run-7"},
-	}
-	candidates := make([]pgQueCandidate, len(baseCandidates))
-
-	for b.Loop() {
-		copy(candidates, baseCandidates)
-		pgQueCandidateBenchmarkSink = unclaimedReservedCandidates(candidates, runs)
-	}
-}
-
-func TestSelectPgQueClaimCandidates(t *testing.T) {
-	candidates := []pgQueCandidate{
-		{Event: pgQueReadyEvent{RunID: "run-1", Generation: 10}},
-		{Event: pgQueReadyEvent{RunID: "run-2", Generation: 20}, HasConcurrencyLimit: true},
-		{Event: pgQueReadyEvent{RunID: "run-3", Generation: 30}},
-	}
-
-	var buffer pgQueClaimSelectionBuffer
-	selection := selectPgQueClaimCandidates(candidates, 2, &buffer)
-	require.True(
-		t, slices.Equal(selection.RunIDs,
-			[]string{"run-1",
-				"run-2"},
-		))
-	require.True(
-		t, slices.Equal(selection.Generations,
-
-			[]int64{10,
-				20}))
-	require.True(
-		t, selection.
-			HasConcurrencyLimit,
-	)
-	require.Len(t,
-		selection.
-			Candidates, 2)
-}
-
-func TestClaimReservedCandidatesEmptySkipsClaim(t *testing.T) {
-	t.Parallel()
-
-	q := NewPgQueQueue(&mockDBTX{
-		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-			t.Fatal("empty candidate set must not query claims")
-			return nil, nil
-		},
-	}, nil, PgQueConfig{})
-
-	runs, unclaimed, retry, err := q.claimReservedCandidates(context.Background(), nil, 1, pgQueClaimFilter{})
-	require.NoError(t, err)
-	require.Nil(t, runs)
-	require.Nil(t, unclaimed)
-	require.False(t, retry)
-}
-
-func TestClaimReservedCandidatesReturnsRetryableSelectionWhenNothingClaimed(t *testing.T) {
-	t.Parallel()
-
-	q := NewPgQueQueue(&mockDBTX{
-		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-			return routeErrorRows{}, nil
-		},
-	}, nil, PgQueConfig{})
-	candidates := []pgQueCandidate{
-		{Event: pgQueReadyEvent{RunID: "run-1", Generation: 1}},
-		{Event: pgQueReadyEvent{RunID: "run-2", Generation: 2}},
-	}
-
-	runs, unclaimed, retry, err := q.claimReservedCandidates(context.Background(), candidates, 1, pgQueClaimFilter{})
-	require.NoError(t, err)
-	require.Nil(t, runs)
-	require.True(t, retry)
-	require.Len(t, unclaimed, 1)
-	require.Equal(t, "run-1", unclaimed[0].Event.RunID)
-}
-
-func TestClaimReservedCandidatesPropagatesClaimError(t *testing.T) {
-	t.Parallel()
-
-	wantErr := errors.New("claim failed")
-	q := NewPgQueQueue(&mockDBTX{
-		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-			return nil, wantErr
-		},
-	}, nil, PgQueConfig{})
-	candidates := []pgQueCandidate{{Event: pgQueReadyEvent{RunID: "run-1", Generation: 1}}}
-
-	runs, unclaimed, retry, err := q.claimReservedCandidates(context.Background(), candidates, 1, pgQueClaimFilter{})
-	require.ErrorIs(t, err, wantErr)
-	require.Nil(t, runs)
-	require.Nil(t, unclaimed)
-	require.False(t, retry)
-}
-
-func TestClaimRunsValidatesRequestShape(t *testing.T) {
-	t.Parallel()
-
-	q := NewPgQueQueue(&mockDBTX{
-		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-			t.Fatal("invalid request must not query claims")
-			return nil, nil
-		},
-	}, nil, PgQueConfig{})
-
-	runs, err := q.claimRuns(context.Background(), pgQueClaimRunRequest{})
-	require.NoError(t, err)
-	require.Nil(t, runs)
-
-	runs, err = q.claimRuns(context.Background(), pgQueClaimRunRequest{
-		RunIDs:      []string{"run-1"},
-		Generations: nil,
-		Limit:       1,
-	})
-	require.ErrorContains(t, err, "mismatched id/generation counts")
-	require.Nil(t, runs)
-}
-
-func TestClaimRunsWrapsQueryErrors(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name                string
-		hasConcurrencyLimit bool
-		want                string
-	}{
-		{
-			name: "unconstrained",
-			want: "pgque claim unconstrained runs",
-		},
-		{
-			name:                "with concurrency",
-			hasConcurrencyLimit: true,
-			want:                "pgque claim runs",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			wantErr := errors.New("query failed")
-			q := NewPgQueQueue(&mockDBTX{
-				queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-					return nil, wantErr
-				},
-			}, nil, PgQueConfig{})
-
-			runs, err := q.claimRuns(context.Background(), pgQueClaimRunRequest{
-				RunIDs:              []string{"run-1"},
-				Generations:         []int64{1},
-				Limit:               1,
-				HasConcurrencyLimit: tt.hasConcurrencyLimit,
-			})
-			require.ErrorContains(t, err, tt.want)
-			require.ErrorIs(t, err, wantErr)
-			require.Nil(t, runs)
-		})
-	}
-}
-
-func TestScanPgQueClaimedRunsWrapsScanAndRowsErrors(t *testing.T) {
-	t.Parallel()
-
-	t.Run("scan error", func(t *testing.T) {
-		t.Parallel()
-
-		wantErr := errors.New("scan failed")
-		runs, err := scanPgQueClaimedRuns(&claimScanErrorRows{err: wantErr}, 1, "claim test")
-		require.ErrorContains(t, err, "claim test scan")
-		require.ErrorIs(t, err, wantErr)
-		require.Nil(t, runs)
-	})
-
-	t.Run("rows error", func(t *testing.T) {
-		t.Parallel()
-
-		wantErr := errors.New("rows failed")
-		runs, err := scanPgQueClaimedRuns(routeErrorRows{err: wantErr}, 1, "claim test")
-		require.ErrorContains(t, err, "claim test rows")
-		require.ErrorIs(t, err, wantErr)
-		require.Nil(t, runs)
-	})
-}
-
-func TestScanPgQueReadyRunsWrapsScanAndRowsErrors(t *testing.T) {
-	t.Parallel()
-
-	t.Run("scan error", func(t *testing.T) {
-		t.Parallel()
-
-		wantErr := errors.New("scan failed")
-		runs, err := scanPgQueReadyRuns(&claimScanErrorRows{err: wantErr}, 1, "ready test")
-		require.ErrorContains(t, err, "ready test scan")
-		require.ErrorIs(t, err, wantErr)
-		require.Nil(t, runs)
-	})
-
-	t.Run("rows error", func(t *testing.T) {
-		t.Parallel()
-
-		wantErr := errors.New("rows failed")
-		runs, err := scanPgQueReadyRuns(routeErrorRows{err: wantErr}, 1, "ready test")
-		require.ErrorContains(t, err, "ready test rows")
-		require.ErrorIs(t, err, wantErr)
-		require.Nil(t, runs)
-	})
+	require.Empty(t, batch.Messages)
 }
 
 func TestMarshalPgQueReadyEventEscapesFields(t *testing.T) {
@@ -1892,246 +1547,6 @@ func TestMarshalPgQueReadyEventEscapesControlCharacters(t *testing.T) {
 	var got pgQueReadyEvent
 	require.NoError(t, json.Unmarshal([]byte(payload), &got))
 	require.Equal(t, want, got)
-}
-
-func TestPgQueCandidateRunIDsPreservesOrder(t *testing.T) {
-	candidates := []pgQueCandidate{
-		{Event: pgQueReadyEvent{RunID: "run-1"}},
-		{Event: pgQueReadyEvent{RunID: "run-2"}},
-		{Event: pgQueReadyEvent{RunID: "run-3"}},
-	}
-
-	var buffer pgQueCandidateRunIDBuffer
-	runIDs := buffer.collect(candidates)
-	require.True(
-		t, slices.Equal(runIDs, []string{"run-1",
-			"run-2",
-			"run-3"}),
-	)
-}
-
-func TestPgQueRefreshCandidateClaimStateUpdatesSmallBatch(t *testing.T) {
-	ctx := context.Background()
-	candidates := []pgQueCandidate{
-		{Event: pgQueReadyEvent{RunID: "run-1", Priority: 1}},
-		{Event: pgQueReadyEvent{RunID: "run-2", Priority: 2}},
-		{Event: pgQueReadyEvent{RunID: "run-1", Priority: 3}},
-	}
-	db := &mockDBTX{
-		queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-			require.Contains(
-				t, sql, "job_run_state")
-			require.Len(t,
-				args, 1)
-
-			runIDs, ok := args[0].([]string)
-			require.True(
-				t, ok)
-			require.True(
-				t, slices.Equal(runIDs, []string{"run-1",
-					"run-2",
-					"run-1"}),
-			)
-
-			return &pgQueCandidateClaimStateRows{
-				values: []pgQueCandidateClaimState{
-					{runID: "run-1", priority: 9, hasConcurrencyLimit: true},
-					{runID: "run-2", priority: 7, hasConcurrencyLimit: false},
-				},
-			}, nil
-		},
-	}
-	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
-	require.NoError(t, q.refreshCandidateClaimState(ctx,
-		candidates,
-	))
-	require.False(t, candidates[0].Event.Priority !=
-		9 ||
-		!candidates[0].HasConcurrencyLimit,
-	)
-	require.False(t, candidates[1].Event.Priority !=
-		7 ||
-		candidates[1].HasConcurrencyLimit,
-	)
-	require.False(t, candidates[2].Event.Priority !=
-		9 ||
-		!candidates[2].HasConcurrencyLimit,
-	)
-}
-
-func TestPgQueRefreshCandidateClaimStateSkipsEmptyInput(t *testing.T) {
-	t.Parallel()
-
-	q := NewPgQueQueue(&mockDBTX{
-		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-			t.Fatal("empty candidate set must not query claim state")
-			return nil, nil
-		},
-	}, nil, PgQueConfig{})
-
-	require.NoError(t, q.refreshCandidateClaimState(context.Background(), nil))
-}
-
-func TestPgQueRefreshCandidateClaimStateWrapsQueryScanAndRowsErrors(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		rows    pgx.Rows
-		queryFn func() (pgx.Rows, error)
-		want    string
-	}{
-		{
-			name: "query error",
-			queryFn: func() (pgx.Rows, error) {
-				return nil, errors.New("query failed")
-			},
-			want: "pgque candidate priorities",
-		},
-		{
-			name: "scan error",
-			queryFn: func() (pgx.Rows, error) {
-				return &claimScanErrorRows{err: errors.New("scan failed")}, nil
-			},
-			want: "pgque candidate claim state scan",
-		},
-		{
-			name: "rows error",
-			queryFn: func() (pgx.Rows, error) {
-				return routeErrorRows{err: errors.New("rows failed")}, nil
-			},
-			want: "pgque candidate claim state rows",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			q := NewPgQueQueue(&mockDBTX{
-				queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-					return tt.queryFn()
-				},
-			}, nil, PgQueConfig{})
-			candidates := []pgQueCandidate{{Event: pgQueReadyEvent{RunID: "run-1"}}}
-
-			err := q.refreshCandidateClaimState(context.Background(), candidates)
-			require.ErrorContains(t, err, tt.want)
-		})
-	}
-}
-
-func TestPgQueRefreshCandidateClaimStateUpdatesLargeBatchByMap(t *testing.T) {
-	t.Parallel()
-
-	candidates := []pgQueCandidate{
-		{Event: pgQueReadyEvent{RunID: "run-1", Priority: 1}},
-		{Event: pgQueReadyEvent{RunID: "run-2", Priority: 2}},
-		{Event: pgQueReadyEvent{RunID: "run-3", Priority: 3}},
-		{Event: pgQueReadyEvent{RunID: "run-4", Priority: 4}},
-		{Event: pgQueReadyEvent{RunID: "run-5", Priority: 5}},
-		{Event: pgQueReadyEvent{RunID: "run-6", Priority: 6}},
-		{Event: pgQueReadyEvent{RunID: "run-7", Priority: 7}},
-		{Event: pgQueReadyEvent{RunID: "run-8", Priority: 8}},
-		{Event: pgQueReadyEvent{RunID: "run-9", Priority: 9}},
-	}
-	q := NewPgQueQueue(&mockDBTX{
-		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-			return &pgQueCandidateClaimStateRows{values: []pgQueCandidateClaimState{
-				{runID: "run-2", priority: 20, hasConcurrencyLimit: true},
-				{runID: "run-9", priority: 90, hasConcurrencyLimit: true},
-			}}, nil
-		},
-	}, nil, PgQueConfig{})
-
-	require.NoError(t, q.refreshCandidateClaimState(context.Background(), candidates))
-	require.Equal(t, 1, candidates[0].Event.Priority)
-	require.False(t, candidates[0].HasConcurrencyLimit)
-	require.Equal(t, 20, candidates[1].Event.Priority)
-	require.True(t, candidates[1].HasConcurrencyLimit)
-	require.Equal(t, 90, candidates[8].Event.Priority)
-	require.True(t, candidates[8].HasConcurrencyLimit)
-}
-
-func TestPgQueRefreshCandidateClaimStateWrapsLargeBatchScanAndRowsErrors(t *testing.T) {
-	t.Parallel()
-
-	newLargeCandidates := func() []pgQueCandidate {
-		candidates := make([]pgQueCandidate, pgQueSmallCandidateSetLimit+1)
-		for i := range candidates {
-			candidates[i] = pgQueCandidate{Event: pgQueReadyEvent{RunID: fmt.Sprintf("run-%d", i+1)}}
-		}
-		return candidates
-	}
-
-	tests := []struct {
-		name string
-		rows pgx.Rows
-		want string
-	}{
-		{
-			name: "scan error",
-			rows: &claimScanErrorRows{err: errors.New("scan failed")},
-			want: "pgque candidate claim state scan",
-		},
-		{
-			name: "rows error",
-			rows: routeErrorRows{err: errors.New("rows failed")},
-			want: "pgque candidate claim state rows",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			q := NewPgQueQueue(&mockDBTX{
-				queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-					return tt.rows, nil
-				},
-			}, nil, PgQueConfig{})
-
-			err := q.refreshCandidateClaimState(context.Background(), newLargeCandidates())
-			require.ErrorContains(t, err, tt.want)
-		})
-	}
-}
-
-func BenchmarkSelectPgQueClaimCandidates(b *testing.B) {
-	candidates := []pgQueCandidate{
-		{Event: pgQueReadyEvent{RunID: "run-1", Generation: 1}},
-		{Event: pgQueReadyEvent{RunID: "run-2", Generation: 2}},
-		{Event: pgQueReadyEvent{RunID: "run-3", Generation: 3}},
-		{Event: pgQueReadyEvent{RunID: "run-4", Generation: 4}},
-		{Event: pgQueReadyEvent{RunID: "run-5", Generation: 5}},
-		{Event: pgQueReadyEvent{RunID: "run-6", Generation: 6}},
-		{Event: pgQueReadyEvent{RunID: "run-7", Generation: 7}, HasConcurrencyLimit: true},
-		{Event: pgQueReadyEvent{RunID: "run-8", Generation: 8}},
-	}
-	var buffer pgQueClaimSelectionBuffer
-
-	for b.Loop() {
-		pgQueClaimSelectionBenchmarkSink = selectPgQueClaimCandidates(candidates, len(candidates), &buffer)
-	}
-}
-
-func BenchmarkPgQueCandidateRunIDs(b *testing.B) {
-	candidates := []pgQueCandidate{
-		{Event: pgQueReadyEvent{RunID: "run-1"}},
-		{Event: pgQueReadyEvent{RunID: "run-2"}},
-		{Event: pgQueReadyEvent{RunID: "run-3"}},
-		{Event: pgQueReadyEvent{RunID: "run-4"}},
-		{Event: pgQueReadyEvent{RunID: "run-5"}},
-		{Event: pgQueReadyEvent{RunID: "run-6"}},
-		{Event: pgQueReadyEvent{RunID: "run-7"}},
-		{Event: pgQueReadyEvent{RunID: "run-8"}},
-	}
-	var buffer pgQueCandidateRunIDBuffer
-
-	for b.Loop() {
-		runIDs := buffer.collect(candidates)
-		pgQueCandidateRunIDBenchmarkSink = runIDs[len(runIDs)-1]
-	}
 }
 
 func BenchmarkPgQueClaimFilterWorkerRefArgs(b *testing.B) {
@@ -2285,206 +1700,6 @@ func TestPgQueClaimFilterWorkerArgsUsesPrecomputedArgs(t *testing.T) {
 			args.
 				EnvironmentIDs,
 		))
-}
-
-func TestRemoveReservedMessagesKeepsUnreservedBatchMessages(t *testing.T) {
-	batch := &pgQueActiveBatch{
-		Messages: []pgQueMessage{
-			{ID: 1},
-			{ID: 2},
-			{ID: 3},
-			{ID: 4},
-		},
-	}
-	invalid := []pgQueMessage{{ID: 2}}
-	candidates := []pgQueCandidate{
-		{Message: pgQueMessage{ID: 4}},
-	}
-
-	removeReservedMessages(batch, invalid, candidates)
-
-	gotIDs := make([]int64, 0, len(batch.Messages))
-	for _, msg := range batch.Messages {
-		gotIDs = append(gotIDs, msg.ID)
-	}
-	wantIDs := []int64{1, 3}
-	require.True(
-		t, slices.Equal(gotIDs, wantIDs))
-}
-
-func TestRemoveReservedMessagesClearsCompactedTail(t *testing.T) {
-	messages := []pgQueMessage{
-		{ID: 1, Payload: "keep-1"},
-		{ID: 2, Payload: "remove-2"},
-		{ID: 3, Payload: "keep-3"},
-		{ID: 4, Payload: "remove-4"},
-		{ID: 5, Payload: "keep-5"},
-	}
-	batch := &pgQueActiveBatch{Messages: messages}
-	candidates := []pgQueCandidate{
-		{Message: pgQueMessage{ID: 2}},
-		{Message: pgQueMessage{ID: 4}},
-	}
-
-	removeReservedMessages(batch, nil, candidates)
-
-	gotIDs := make([]int64, 0, len(batch.Messages))
-	for _, msg := range batch.Messages {
-		gotIDs = append(gotIDs, msg.ID)
-	}
-	wantIDs := []int64{1, 3, 5}
-	require.True(
-		t, slices.Equal(gotIDs, wantIDs))
-
-	for _, msg := range messages[len(batch.Messages):] {
-		require.Equal(t, (pgQueMessage{}), msg)
-	}
-}
-
-func TestRemoveReservedMessagesCoversEdgeCases(t *testing.T) {
-	t.Parallel()
-
-	t.Run("nil and empty batch", func(t *testing.T) {
-		t.Parallel()
-
-		require.NotPanics(t, func() {
-			removeReservedMessages(nil, []pgQueMessage{{ID: 1}}, nil)
-		})
-		batch := &pgQueActiveBatch{}
-		removeReservedMessages(batch, []pgQueMessage{{ID: 1}}, nil)
-		require.Empty(t, batch.Messages)
-	})
-
-	t.Run("no removals", func(t *testing.T) {
-		t.Parallel()
-
-		batch := &pgQueActiveBatch{Messages: []pgQueMessage{{ID: 1}, {ID: 2}}}
-		removeReservedMessages(batch, nil, nil)
-		require.Equal(t, []pgQueMessage{{ID: 1}, {ID: 2}}, batch.Messages)
-	})
-
-	t.Run("all removals", func(t *testing.T) {
-		t.Parallel()
-
-		messages := []pgQueMessage{{ID: 1}, {ID: 2}}
-		batch := &pgQueActiveBatch{Messages: messages}
-		removeReservedMessages(batch, []pgQueMessage{{ID: 1}}, []pgQueCandidate{{Message: pgQueMessage{ID: 2}}})
-		require.Empty(t, batch.Messages)
-		require.Equal(t, pgQueMessage{}, messages[0])
-		require.Equal(t, pgQueMessage{}, messages[1])
-	})
-
-	t.Run("single invalid", func(t *testing.T) {
-		t.Parallel()
-
-		batch := &pgQueActiveBatch{Messages: []pgQueMessage{{ID: 1}, {ID: 2}, {ID: 3}}}
-		removeReservedMessages(batch, []pgQueMessage{{ID: 2}}, nil)
-		require.Equal(t, []pgQueMessage{{ID: 1}, {ID: 3}}, batch.Messages)
-	})
-
-	t.Run("single candidate", func(t *testing.T) {
-		t.Parallel()
-
-		batch := &pgQueActiveBatch{Messages: []pgQueMessage{{ID: 1}, {ID: 2}, {ID: 3}}}
-		removeReservedMessages(batch, nil, []pgQueCandidate{{Message: pgQueMessage{ID: 1}}})
-		require.Equal(t, []pgQueMessage{{ID: 2}, {ID: 3}}, batch.Messages)
-	})
-
-	t.Run("missing single id", func(t *testing.T) {
-		t.Parallel()
-
-		batch := &pgQueActiveBatch{Messages: []pgQueMessage{{ID: 1}, {ID: 2}}}
-		removeReservedMessage(batch, 99)
-		require.Equal(t, []pgQueMessage{{ID: 1}, {ID: 2}}, batch.Messages)
-	})
-}
-
-func TestRemoveReservedMessagesLargeRemovalSet(t *testing.T) {
-	t.Parallel()
-
-	messages := []pgQueMessage{
-		{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}, {ID: 5},
-		{ID: 6}, {ID: 7}, {ID: 8}, {ID: 9}, {ID: 10}, {ID: 11},
-	}
-	batch := &pgQueActiveBatch{Messages: messages}
-	invalid := []pgQueMessage{{ID: 2}, {ID: 4}, {ID: 6}, {ID: 8}, {ID: 10}}
-	candidates := []pgQueCandidate{
-		{Message: pgQueMessage{ID: 3}},
-		{Message: pgQueMessage{ID: 5}},
-		{Message: pgQueMessage{ID: 7}},
-		{Message: pgQueMessage{ID: 9}},
-	}
-
-	removeReservedMessages(batch, invalid, candidates)
-
-	require.Equal(t, []pgQueMessage{{ID: 1}, {ID: 11}}, batch.Messages)
-	for _, msg := range messages[len(batch.Messages):] {
-		require.Equal(t, pgQueMessage{}, msg)
-	}
-}
-
-func TestPgQueMessageIDInSet(t *testing.T) {
-	t.Parallel()
-
-	require.True(t, pgQueMessageIDInSet([]int64{1, 3, 5}, 3))
-	require.False(t, pgQueMessageIDInSet([]int64{1, 3, 5}, 2))
-	require.False(t, pgQueMessageIDInSet(nil, 1))
-}
-
-func BenchmarkRemoveReservedMessagesSingleCandidate(b *testing.B) {
-	for b.Loop() {
-		batch := &pgQueActiveBatch{
-			Messages: []pgQueMessage{
-				{ID: 1},
-				{ID: 2},
-				{ID: 3},
-				{ID: 4},
-			},
-		}
-		removeReservedMessages(batch, nil, []pgQueCandidate{
-			{Message: pgQueMessage{ID: 2}},
-		})
-	}
-}
-
-func BenchmarkRemoveReservedMessagesFullBatch(b *testing.B) {
-	candidates := []pgQueCandidate{
-		{Message: pgQueMessage{ID: 1}},
-		{Message: pgQueMessage{ID: 2}},
-		{Message: pgQueMessage{ID: 3}},
-		{Message: pgQueMessage{ID: 4}},
-	}
-	for b.Loop() {
-		batch := &pgQueActiveBatch{
-			Messages: []pgQueMessage{
-				{ID: 1},
-				{ID: 2},
-				{ID: 3},
-				{ID: 4},
-			},
-		}
-		removeReservedMessages(batch, nil, candidates)
-	}
-}
-
-func BenchmarkRemoveReservedMessagesPartialBatch(b *testing.B) {
-	candidates := []pgQueCandidate{
-		{Message: pgQueMessage{ID: 2}},
-		{Message: pgQueMessage{ID: 4}},
-	}
-	for b.Loop() {
-		batch := &pgQueActiveBatch{
-			Messages: []pgQueMessage{
-				{ID: 1},
-				{ID: 2},
-				{ID: 3},
-				{ID: 4},
-				{ID: 5},
-				{ID: 6},
-			},
-		}
-		removeReservedMessages(batch, nil, candidates)
-	}
 }
 
 func TestPgQueEnsureRouteConfiguresRotationPeriod(t *testing.T) {
@@ -2874,7 +2089,7 @@ func TestPgQueSendReadyEventsFetchesWorkerRoutesSetBased(t *testing.T) {
 						{jobID: "job-b", queueName: "bulk"},
 					},
 				}, nil
-			case strings.Contains(sql, "FROM job_run_state"):
+			case strings.Contains(sql, "SELECT id, ready_generation"):
 				generationQueries++
 				return &pgQueGenerationRows{
 					values: []pgQueGenerationRow{
@@ -2958,7 +2173,7 @@ func BenchmarkPgQueSendReadyEventsHTTPBatch(b *testing.B) {
 	ctx := context.Background()
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-			if !strings.Contains(sql, "FROM job_run_state") {
+			if !strings.Contains(sql, "SELECT id, ready_generation") {
 				b.Fatalf("unexpected Query SQL = %q", sql)
 			}
 			return &pgQueGenerationRows{
@@ -3245,7 +2460,7 @@ func TestPgQueSendFreshReadyEventsFetchesWorkerRoutesButNotGenerations(t *testin
 						{jobID: "job-b", queueName: "bulk"},
 					},
 				}, nil
-			case strings.Contains(sql, "FROM job_run_state"):
+			case strings.Contains(sql, "SELECT id, ready_generation"):
 				generationQueries++
 				require.Failf(t, "test failure", "fresh ready events must not query generations: %q", sql)
 				return nil, nil
@@ -3469,11 +2684,12 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 		wantErr := errors.New("query failed")
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "job_run_read_state")
+				require.Contains(t, sql, "FROM runs r")
 				return nil, wantErr
 			},
 		}
-		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+		leader := pgQueLeaderDB(&readyMockTx{queryFn: db.queryFn, execFn: db.execFn})
+		q := NewPgQueQueue(leader, NewPostgresRunWriter(leader), PgQueConfig{})
 
 		count, err := q.ReconcileReadyRuns(ctx, 1)
 
@@ -3489,7 +2705,8 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 				return &claimScanErrorRows{err: wantErr}, nil
 			},
 		}
-		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+		leader := pgQueLeaderDB(&readyMockTx{queryFn: db.queryFn, execFn: db.execFn})
+		q := NewPgQueQueue(leader, NewPostgresRunWriter(leader), PgQueConfig{})
 
 		count, err := q.ReconcileReadyRuns(ctx, 1)
 
@@ -3505,7 +2722,8 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 				return routeErrorRows{err: wantErr}, nil
 			},
 		}
-		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+		leader := pgQueLeaderDB(&readyMockTx{queryFn: db.queryFn, execFn: db.execFn})
+		q := NewPgQueQueue(leader, NewPostgresRunWriter(leader), PgQueConfig{})
 
 		count, err := q.ReconcileReadyRuns(ctx, 1)
 
@@ -3520,7 +2738,8 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 				return routeErrorRows{}, nil
 			},
 		}
-		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+		leader := pgQueLeaderDB(&readyMockTx{queryFn: db.queryFn, execFn: db.execFn})
+		q := NewPgQueQueue(leader, NewPostgresRunWriter(leader), PgQueConfig{})
 
 		count, err := q.ReconcileReadyRuns(ctx, 1)
 
@@ -3534,7 +2753,7 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 				queryCalls++
-				if strings.Contains(sql, "job_run_read_state") {
+				if strings.Contains(sql, "FROM runs r") {
 					return &pgQueReconcileReadyRows{
 						values: []domain.JobRun{{
 							ID:            "run-a",
@@ -3557,7 +2776,8 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 				return pgconn.CommandTag{}, wantErr
 			},
 		}
-		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+		leader := pgQueLeaderDB(&readyMockTx{queryFn: db.queryFn, execFn: db.execFn})
+		q := NewPgQueQueue(leader, NewPostgresRunWriter(leader), PgQueConfig{})
 		q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 
 		count, err := q.ReconcileReadyRuns(ctx, 1)
@@ -3567,36 +2787,23 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 		require.Zero(t, count)
 		require.Equal(t, 2, queryCalls)
 	})
-}
 
-func TestPgQueReadyPromotionHelpersHandleGuardsAndQueryErrors(t *testing.T) {
-	ctx := context.Background()
-	wantErr := errors.New("query failed")
-	db := &mockDBTX{
-		queryFn: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
-			return nil, wantErr
-		},
-	}
-	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+	t.Run("another process holds the leader lock", func(t *testing.T) {
+		tx := &readyMockTx{
+			queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+				require.Failf(t, "test failure", "unexpected Query SQL = %q", sql)
+				return nil, nil
+			},
+			queryRowFn: func(context.Context, string, ...any) pgx.Row { return pgQueLeaderRow(false) },
+		}
+		db := &mockTxDBTX{beginFn: func(context.Context) (pgx.Tx, error) { return tx, nil }}
+		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
-	runs, err := q.promoteDueRunsInTx(ctx, db, 1)
-	require.ErrorContains(t, err, "pgque promote due runs")
-	require.ErrorIs(t, err, wantErr)
-	require.Nil(t, runs)
+		count, err := q.ReconcileReadyRuns(ctx, 1)
 
-	runs, err = q.promoteReadyRetriesInTx(ctx, db, 0)
-	require.NoError(t, err)
-	require.Nil(t, runs)
-
-	runs, err = q.promoteReadyRetriesInTx(ctx, db, 1)
-	require.ErrorContains(t, err, "pgque promote ready retries")
-	require.ErrorIs(t, err, wantErr)
-	require.Nil(t, runs)
-
-	runs, err = q.requeuePausedJobRunsInTx(ctx, db, "workflow-run-a")
-	require.ErrorContains(t, err, "pgque requeue paused job runs")
-	require.ErrorIs(t, err, wantErr)
-	require.Nil(t, runs)
+		require.NoError(t, err)
+		require.Zero(t, count)
+	})
 }
 
 func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testing.T) {
@@ -3640,6 +2847,7 @@ func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testi
 
 	t.Run("empty promotion commits", func(t *testing.T) {
 		tx := &readyMockTx{
+			queryRowFn: pgQueLeaderQueryRow,
 			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 				return routeErrorRows{}, nil
 			},
@@ -3662,7 +2870,8 @@ func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testi
 	t.Run("empty promotion commit error", func(t *testing.T) {
 		wantErr := errors.New("commit failed")
 		tx := &readyMockTx{
-			commitErr: wantErr,
+			commitErr:  wantErr,
+			queryRowFn: pgQueLeaderQueryRow,
 			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 				return routeErrorRows{}, nil
 			},
@@ -3676,7 +2885,7 @@ func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testi
 
 		count, err := q.ActivateDueRuns(ctx, 1)
 
-		require.ErrorContains(t, err, "pgque activate due runs: commit empty promotion")
+		require.ErrorContains(t, err, "pgque activate due runs: commit")
 		require.ErrorIs(t, err, wantErr)
 		require.Zero(t, count)
 	})
@@ -3689,15 +2898,16 @@ func TestPgQueActivateDueRunsSendsReadyEventsAndHandlesNotifyAndCommitErrors(t *
 		t.Helper()
 		queryCalls := 0
 		return &readyMockTx{
-			commitErr: commitErr,
+			commitErr:  commitErr,
+			queryRowFn: pgQueLeaderQueryRow,
 			queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 				queryCalls++
 				switch queryCalls {
 				case 1, 3:
-					require.Contains(t, sql, "scheduled_at")
+					require.Contains(t, sql, "scheduled_at <= now()")
 					return routeErrorRows{}, nil
 				case 2:
-					require.Contains(t, sql, "job_retries")
+					require.Contains(t, sql, "next_retry_at <= now()")
 					return &pgQueClaimedRunRows{
 						values: []domain.JobRun{{
 							ID:            "run-a",
@@ -3928,7 +3138,7 @@ func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
 		var recordCalls int
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				require.Contains(t, sql, "INSERT INTO job_runs")
+				require.Contains(t, sql, "INSERT INTO runs")
 				return &mockRow{scanFn: func(dest ...any) error {
 					inserted = true
 					return assignTimeDest(dest[0], time.Now())
@@ -3977,8 +3187,8 @@ func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
 		var execCalls int
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Contains(t, sql, "INSERT INTO job_runs")
-				insertedStatus = args[3].(domain.RunStateName)
+				require.Contains(t, sql, "INSERT INTO runs")
+				insertedStatus = args[5].(domain.RunStateName)
 				return &mockRow{scanFn: func(dest ...any) error {
 					return assignTimeDest(dest[0], time.Now())
 				}}
@@ -4057,7 +3267,7 @@ func TestPgQueEnqueueTransactionalRouteBeginCommitAndSendErrors(t *testing.T) {
 		tx := &readyMockTx{
 			commitErr: wantErr,
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				require.Contains(t, sql, "INSERT INTO job_runs")
+				require.Contains(t, sql, "INSERT INTO runs")
 				return &mockRow{scanFn: func(dest ...any) error {
 					return assignTimeDest(dest[0], time.Now())
 				}}
@@ -4088,27 +3298,11 @@ func TestPgQueEnqueueTransactionalRouteBeginCommitAndSendErrors(t *testing.T) {
 func TestPgQueEnqueueInTxHandlesMarkWriterAndNonReadyPaths(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("mark storage error", func(t *testing.T) {
-		wantErr := errors.New("set local failed")
-		tx := &readyMockTx{
-			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-				require.Contains(t, sql, "SET LOCAL strait.queue_backend")
-				return pgconn.CommandTag{}, wantErr
-			},
-		}
-		q := NewPgQueQueue(tx, NewPostgresRunWriter(tx), PgQueConfig{})
-
-		err := q.EnqueueInTx(ctx, tx, &domain.JobRun{ID: "run-a", JobID: "job-a", ProjectID: "project-a"})
-
-		require.ErrorContains(t, err, "pgque mark queue storage")
-		require.ErrorIs(t, err, wantErr)
-	})
-
 	t.Run("run writer error", func(t *testing.T) {
 		wantErr := errors.New("insert failed")
 		tx := &readyMockTx{
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				require.Contains(t, sql, "INSERT INTO job_runs")
+				require.Contains(t, sql, "INSERT INTO runs")
 				return &mockRow{scanFn: func(...any) error { return wantErr }}
 			},
 		}
@@ -4132,7 +3326,7 @@ func TestPgQueEnqueueInTxHandlesMarkWriterAndNonReadyPaths(t *testing.T) {
 				return pgconn.CommandTag{}, nil
 			},
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				require.Contains(t, sql, "INSERT INTO job_runs")
+				require.Contains(t, sql, "INSERT INTO runs")
 				return &mockRow{scanFn: func(dest ...any) error {
 					inserted = true
 					return assignTimeDest(dest[0], time.Now())
@@ -4191,7 +3385,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 			ProjectID: "project-a",
 		}})
 
-		require.ErrorContains(t, err, "underlying db does not support CopyFrom")
+		require.ErrorContains(t, err, "underlying db does not support batches")
 		require.Zero(t, inserted)
 	})
 
@@ -4236,36 +3430,9 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 		require.Zero(t, inserted)
 	})
 
-	t.Run("transaction mark storage error", func(t *testing.T) {
-		wantErr := errors.New("set local failed")
-		tx := &readyMockTx{
-			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-				require.Contains(t, sql, "SET LOCAL strait.queue_backend")
-				return pgconn.CommandTag{}, wantErr
-			},
-		}
-		db := &mockTxDBTX{
-			beginFn: func(context.Context) (pgx.Tx, error) {
-				return tx, nil
-			},
-		}
-		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
-		q.routeState(pgQueHTTPRouteKey).configured.Store(true)
-
-		inserted, err := q.EnqueueBatch(ctx, []*domain.JobRun{{ID: "run-a", JobID: "job-a", ProjectID: "project-a"}})
-
-		require.ErrorContains(t, err, "pgque mark queue storage")
-		require.ErrorIs(t, err, wantErr)
-		require.Zero(t, inserted)
-	})
-
 	t.Run("transaction writer error", func(t *testing.T) {
-		wantErr := errors.New("copy failed")
-		tx := &readyMockTx{
-			copyFromFn: func(context.Context, pgx.Identifier, []string, pgx.CopyFromSource) (int64, error) {
-				return 0, wantErr
-			},
-		}
+		wantErr := errors.New("insert failed")
+		tx := &readyMockTx{batchResults: &mockInsertResults{scanErr: wantErr}}
 		db := &mockTxDBTX{
 			beginFn: func(context.Context) (pgx.Tx, error) {
 				return tx, nil
@@ -4276,7 +3443,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 
 		inserted, err := q.EnqueueBatch(ctx, []*domain.JobRun{{ID: "run-a", JobID: "job-a", ProjectID: "project-a"}})
 
-		require.ErrorContains(t, err, "enqueue batch: copy from")
+		require.ErrorContains(t, err, "enqueue batch")
 		require.ErrorIs(t, err, wantErr)
 		require.Zero(t, inserted)
 	})
@@ -4284,13 +3451,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 	t.Run("transaction ready event error", func(t *testing.T) {
 		wantErr := errors.New("send failed")
 		tx := &readyMockTx{
-			copyFromFn: func(_ context.Context, _ pgx.Identifier, _ []string, rowSrc pgx.CopyFromSource) (int64, error) {
-				var count int64
-				for rowSrc.Next() {
-					count++
-				}
-				return count, rowSrc.Err()
-			},
+			batchResults: &mockInsertResults{},
 			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 				if strings.Contains(sql, "pgque.send_batch") {
 					return pgconn.CommandTag{}, wantErr
@@ -4317,14 +3478,8 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 		wantErr := errors.New("commit failed")
 		future := time.Now().Add(time.Hour)
 		tx := &readyMockTx{
-			commitErr: wantErr,
-			copyFromFn: func(_ context.Context, _ pgx.Identifier, _ []string, rowSrc pgx.CopyFromSource) (int64, error) {
-				var count int64
-				for rowSrc.Next() {
-					count++
-				}
-				return count, rowSrc.Err()
-			},
+			commitErr:    wantErr,
+			batchResults: &mockInsertResults{},
 		}
 		db := &mockTxDBTX{
 			beginFn: func(context.Context) (pgx.Tx, error) {
@@ -4537,10 +3692,14 @@ type pgQueWorkerJobRouteRows struct {
 	idx    int
 }
 
-func (r *pgQueWorkerJobRouteRows) Close()                                       {}
-func (r *pgQueWorkerJobRouteRows) Err() error                                   { return nil }
-func (r *pgQueWorkerJobRouteRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *pgQueWorkerJobRouteRows) Close() {}
+
+func (r *pgQueWorkerJobRouteRows) Err() error { return nil }
+
+func (r *pgQueWorkerJobRouteRows) CommandTag() pgconn.CommandTag { return pgconn.CommandTag{} }
+
 func (r *pgQueWorkerJobRouteRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+
 func (r *pgQueWorkerJobRouteRows) Next() bool {
 	if r.idx >= len(r.values) {
 		return false
@@ -4548,6 +3707,7 @@ func (r *pgQueWorkerJobRouteRows) Next() bool {
 	r.idx++
 	return true
 }
+
 func (r *pgQueWorkerJobRouteRows) Scan(dest ...any) error {
 	if len(dest) != 3 {
 		return errors.New("pgQueWorkerJobRouteRows: expected three destinations")
@@ -4570,63 +3730,28 @@ func (r *pgQueWorkerJobRouteRows) Scan(dest ...any) error {
 	*environmentID = row.environmentID
 	return nil
 }
+
 func (r *pgQueWorkerJobRouteRows) Values() ([]any, error) { return nil, nil }
-func (r *pgQueWorkerJobRouteRows) TypeMap() *pgtype.Map   { return nil }
-func (r *pgQueWorkerJobRouteRows) RawValues() [][]byte    { return nil }
-func (r *pgQueWorkerJobRouteRows) Conn() *pgx.Conn        { return nil }
 
-type pgQueCandidateClaimStateRows struct {
-	values []pgQueCandidateClaimState
-	idx    int
-}
+func (r *pgQueWorkerJobRouteRows) TypeMap() *pgtype.Map { return nil }
 
-func (r *pgQueCandidateClaimStateRows) Close()                                       {}
-func (r *pgQueCandidateClaimStateRows) Err() error                                   { return nil }
-func (r *pgQueCandidateClaimStateRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
-func (r *pgQueCandidateClaimStateRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
-func (r *pgQueCandidateClaimStateRows) Next() bool {
-	if r.idx >= len(r.values) {
-		return false
-	}
-	r.idx++
-	return true
-}
-func (r *pgQueCandidateClaimStateRows) Scan(dest ...any) error {
-	if len(dest) != 3 {
-		return errors.New("pgQueCandidateClaimStateRows: expected three destinations")
-	}
-	runID, ok := dest[0].(*string)
-	if !ok {
-		return errors.New("pgQueCandidateClaimStateRows: run id destination is not *string")
-	}
-	priority, ok := dest[1].(*int)
-	if !ok {
-		return errors.New("pgQueCandidateClaimStateRows: priority destination is not *int")
-	}
-	hasConcurrencyLimit, ok := dest[2].(*bool)
-	if !ok {
-		return errors.New("pgQueCandidateClaimStateRows: concurrency destination is not *bool")
-	}
-	row := r.values[r.idx-1]
-	*runID = row.runID
-	*priority = row.priority
-	*hasConcurrencyLimit = row.hasConcurrencyLimit
-	return nil
-}
-func (r *pgQueCandidateClaimStateRows) Values() ([]any, error) { return nil, nil }
-func (r *pgQueCandidateClaimStateRows) TypeMap() *pgtype.Map   { return nil }
-func (r *pgQueCandidateClaimStateRows) RawValues() [][]byte    { return nil }
-func (r *pgQueCandidateClaimStateRows) Conn() *pgx.Conn        { return nil }
+func (r *pgQueWorkerJobRouteRows) RawValues() [][]byte { return nil }
+
+func (r *pgQueWorkerJobRouteRows) Conn() *pgx.Conn { return nil }
 
 type claimScanErrorRows struct {
 	err     error
 	scanned bool
 }
 
-func (r *claimScanErrorRows) Close()                                       {}
-func (r *claimScanErrorRows) Err() error                                   { return nil }
-func (r *claimScanErrorRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *claimScanErrorRows) Close() {}
+
+func (r *claimScanErrorRows) Err() error { return nil }
+
+func (r *claimScanErrorRows) CommandTag() pgconn.CommandTag { return pgconn.CommandTag{} }
+
 func (r *claimScanErrorRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+
 func (r *claimScanErrorRows) Next() bool {
 	if r.scanned {
 		return false
@@ -4634,21 +3759,159 @@ func (r *claimScanErrorRows) Next() bool {
 	r.scanned = true
 	return true
 }
-func (r *claimScanErrorRows) Scan(...any) error      { return r.err }
+
+func (r *claimScanErrorRows) Scan(...any) error { return r.err }
+
 func (r *claimScanErrorRows) Values() ([]any, error) { return nil, nil }
-func (r *claimScanErrorRows) TypeMap() *pgtype.Map   { return nil }
-func (r *claimScanErrorRows) RawValues() [][]byte    { return nil }
-func (r *claimScanErrorRows) Conn() *pgx.Conn        { return nil }
+
+func (r *claimScanErrorRows) TypeMap() *pgtype.Map { return nil }
+
+func (r *claimScanErrorRows) RawValues() [][]byte { return nil }
+
+func (r *claimScanErrorRows) Conn() *pgx.Conn { return nil }
+
+// pgQueClaimDB answers the one batch a claim sends.
+type pgQueClaimDB struct {
+	mockDBTX
+	claimFn  func() ([]domain.JobRun, []pgQueGenerationRow, error)
+	closeErr error
+	batches  int
+}
+
+func (m *pgQueClaimDB) SendBatch(context.Context, *pgx.Batch) pgx.BatchResults {
+	m.batches++
+	claimed, queued, err := m.claimFn()
+	return &pgQueClaimBatchResults{claimed: claimed, queued: queued, err: err, closeErr: m.closeErr}
+}
+
+type pgQueClaimBatchResults struct {
+	claimed  []domain.JobRun
+	queued   []pgQueGenerationRow
+	err      error
+	closeErr error
+	queries  int
+}
+
+func (r *pgQueClaimBatchResults) Exec() (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil }
+func (r *pgQueClaimBatchResults) Query() (pgx.Rows, error) {
+	r.queries++
+	if r.err != nil {
+		return nil, r.err
+	}
+	if r.queries == 1 {
+		return &pgQueClaimedRunRows{values: r.claimed}, nil
+	}
+	return &pgQueGenerationRows{values: r.queued}, nil
+}
+func (r *pgQueClaimBatchResults) QueryRow() pgx.Row { return &mockRow{} }
+func (r *pgQueClaimBatchResults) Tx() pgx.Tx        { return nil }
+func (r *pgQueClaimBatchResults) Close() error      { return r.closeErr }
+
+func pgQueLeaderRow(leader bool) pgx.Row {
+	return &mockRow{scanFn: func(dest ...any) error {
+		held, ok := dest[0].(*bool)
+		if !ok {
+			return fmt.Errorf("destination %T is not *bool", dest[0])
+		}
+		*held = leader
+		return nil
+	}}
+}
+
+func pgQueLeaderQueryRow(context.Context, string, ...any) pgx.Row { return pgQueLeaderRow(true) }
+
+// pgQueLeaderDB opens tx for a background loop that holds its leader lock.
+func pgQueLeaderDB(tx *readyMockTx) *mockTxDBTX {
+	tx.queryRowFn = pgQueLeaderQueryRow
+	return &mockTxDBTX{beginFn: func(context.Context) (pgx.Tx, error) { return tx, nil }}
+}
+
+func TestPgQueClaimBatch(t *testing.T) {
+	t.Parallel()
+
+	candidate := func(runID string, generation int64) pgQueCandidate {
+		return pgQueCandidate{Event: pgQueReadyEvent{RunID: runID, Generation: generation}}
+	}
+	newQueue := func(db *pgQueClaimDB) *PgQueQueue {
+		return NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+	}
+
+	t.Run("keeps the events of queued runs and drops stale and repeated ones", func(t *testing.T) {
+		t.Parallel()
+
+		db := &pgQueClaimDB{claimFn: func() ([]domain.JobRun, []pgQueGenerationRow, error) {
+			return []domain.JobRun{{ID: "run-claimed", ClaimGeneration: 3}}, []pgQueGenerationRow{
+				{runID: "run-waiting", generation: 2},
+				{runID: "run-moved-on", generation: 5},
+			}, nil
+		}}
+
+		result, err := newQueue(db).claimBatch(context.Background(), []pgQueCandidate{
+			candidate("run-claimed", 3),
+			candidate("run-waiting", 2),
+			candidate("run-waiting", 2),
+			candidate("run-moved-on", 4),
+			candidate("run-finished", 1),
+		}, 10, pgQueClaimFilter{})
+
+		require.NoError(t, err)
+		require.Len(t, result.Claimed, 1)
+		require.EqualValues(t, 3, result.Claimed[0].ClaimGeneration)
+		require.Equal(t, []pgQueCandidate{candidate("run-waiting", 2)}, result.Waiting)
+		require.Equal(t, 1, db.batches)
+	})
+
+	t.Run("a failed commit claims nothing", func(t *testing.T) {
+		t.Parallel()
+
+		wantErr := errors.New("commit failed")
+		db := &pgQueClaimDB{closeErr: wantErr, claimFn: func() ([]domain.JobRun, []pgQueGenerationRow, error) {
+			return []domain.JobRun{{ID: "run-1"}}, nil, nil
+		}}
+
+		result, err := newQueue(db).claimBatch(context.Background(), []pgQueCandidate{candidate("run-1", 1)}, 1, pgQueClaimFilter{})
+
+		require.ErrorIs(t, err, wantErr)
+		require.Empty(t, result.Claimed)
+	})
+
+	t.Run("no room sends nothing", func(t *testing.T) {
+		t.Parallel()
+
+		db := &pgQueClaimDB{}
+		candidates := []pgQueCandidate{candidate("run-1", 1)}
+
+		result, err := newQueue(db).claimBatch(context.Background(), candidates, 0, pgQueClaimFilter{})
+
+		require.NoError(t, err)
+		require.Equal(t, candidates, result.Waiting)
+		require.Zero(t, db.batches)
+	})
+
+	t.Run("a database without batches is an error", func(t *testing.T) {
+		t.Parallel()
+
+		q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
+
+		_, err := q.claimBatch(context.Background(), []pgQueCandidate{candidate("run-1", 1)}, 1, pgQueClaimFilter{})
+
+		require.ErrorContains(t, err, "does not support batches")
+	})
+}
 
 type pgQueClaimedRunRows struct {
 	values []domain.JobRun
 	idx    int
 }
 
-func (r *pgQueClaimedRunRows) Close()                                       {}
-func (r *pgQueClaimedRunRows) Err() error                                   { return nil }
-func (r *pgQueClaimedRunRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *pgQueClaimedRunRows) Close() {}
+
+func (r *pgQueClaimedRunRows) Err() error { return nil }
+
+func (r *pgQueClaimedRunRows) CommandTag() pgconn.CommandTag { return pgconn.CommandTag{} }
+
 func (r *pgQueClaimedRunRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+
 func (r *pgQueClaimedRunRows) Next() bool {
 	if r.idx >= len(r.values) {
 		return false
@@ -4656,9 +3919,10 @@ func (r *pgQueClaimedRunRows) Next() bool {
 	r.idx++
 	return true
 }
+
 func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
-	if len(dest) != 35 {
-		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 35", len(dest))
+	if len(dest) != 36 {
+		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 36", len(dest))
 	}
 	run := r.values[r.idx-1]
 	now := time.Now()
@@ -4698,6 +3962,14 @@ func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 		func() error { return assignStringPtrDest(dest[32], stringPtr(string(domain.ExecutionModeHTTP))) },
 		func() error { return assignBoolDest(dest[33], false) },
 		func() error { return assignStringPtrDest(dest[34], nil) },
+		func() error {
+			generation, ok := dest[35].(*int64)
+			if !ok {
+				return fmt.Errorf("destination %T is not *int64", dest[35])
+			}
+			*generation = max(run.ClaimGeneration, 1)
+			return nil
+		},
 	}
 	for _, assign := range assignments {
 		if err := assign(); err != nil {
@@ -4706,10 +3978,14 @@ func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 	}
 	return nil
 }
+
 func (r *pgQueClaimedRunRows) Values() ([]any, error) { return nil, nil }
-func (r *pgQueClaimedRunRows) TypeMap() *pgtype.Map   { return nil }
-func (r *pgQueClaimedRunRows) RawValues() [][]byte    { return nil }
-func (r *pgQueClaimedRunRows) Conn() *pgx.Conn        { return nil }
+
+func (r *pgQueClaimedRunRows) TypeMap() *pgtype.Map { return nil }
+
+func (r *pgQueClaimedRunRows) RawValues() [][]byte { return nil }
+
+func (r *pgQueClaimedRunRows) Conn() *pgx.Conn { return nil }
 
 func assignStringDest(dest any, value string) error {
 	ptr, ok := dest.(*string)
@@ -4792,10 +4068,14 @@ type pgQueGenerationRows struct {
 	idx    int
 }
 
-func (r *pgQueGenerationRows) Close()                                       {}
-func (r *pgQueGenerationRows) Err() error                                   { return nil }
-func (r *pgQueGenerationRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *pgQueGenerationRows) Close() {}
+
+func (r *pgQueGenerationRows) Err() error { return nil }
+
+func (r *pgQueGenerationRows) CommandTag() pgconn.CommandTag { return pgconn.CommandTag{} }
+
 func (r *pgQueGenerationRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+
 func (r *pgQueGenerationRows) Next() bool {
 	if r.idx >= len(r.values) {
 		return false
@@ -4803,6 +4083,7 @@ func (r *pgQueGenerationRows) Next() bool {
 	r.idx++
 	return true
 }
+
 func (r *pgQueGenerationRows) Scan(dest ...any) error {
 	if len(dest) != 2 {
 		return errors.New("pgQueGenerationRows: expected two destinations")
@@ -4820,20 +4101,28 @@ func (r *pgQueGenerationRows) Scan(dest ...any) error {
 	*generation = row.generation
 	return nil
 }
+
 func (r *pgQueGenerationRows) Values() ([]any, error) { return nil, nil }
-func (r *pgQueGenerationRows) TypeMap() *pgtype.Map   { return nil }
-func (r *pgQueGenerationRows) RawValues() [][]byte    { return nil }
-func (r *pgQueGenerationRows) Conn() *pgx.Conn        { return nil }
+
+func (r *pgQueGenerationRows) TypeMap() *pgtype.Map { return nil }
+
+func (r *pgQueGenerationRows) RawValues() [][]byte { return nil }
+
+func (r *pgQueGenerationRows) Conn() *pgx.Conn { return nil }
 
 type pgQueReconcileReadyRows struct {
 	values []domain.JobRun
 	idx    int
 }
 
-func (r *pgQueReconcileReadyRows) Close()                                       {}
-func (r *pgQueReconcileReadyRows) Err() error                                   { return nil }
-func (r *pgQueReconcileReadyRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *pgQueReconcileReadyRows) Close() {}
+
+func (r *pgQueReconcileReadyRows) Err() error { return nil }
+
+func (r *pgQueReconcileReadyRows) CommandTag() pgconn.CommandTag { return pgconn.CommandTag{} }
+
 func (r *pgQueReconcileReadyRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+
 func (r *pgQueReconcileReadyRows) Next() bool {
 	if r.idx >= len(r.values) {
 		return false
@@ -4841,6 +4130,7 @@ func (r *pgQueReconcileReadyRows) Next() bool {
 	r.idx++
 	return true
 }
+
 func (r *pgQueReconcileReadyRows) Scan(dest ...any) error {
 	if len(dest) != 8 {
 		return errors.New("pgQueReconcileReadyRows: expected eight destinations")
@@ -4863,10 +4153,14 @@ func (r *pgQueReconcileReadyRows) Scan(dest ...any) error {
 	}
 	return nil
 }
+
 func (r *pgQueReconcileReadyRows) Values() ([]any, error) { return nil, nil }
-func (r *pgQueReconcileReadyRows) TypeMap() *pgtype.Map   { return nil }
-func (r *pgQueReconcileReadyRows) RawValues() [][]byte    { return nil }
-func (r *pgQueReconcileReadyRows) Conn() *pgx.Conn        { return nil }
+
+func (r *pgQueReconcileReadyRows) TypeMap() *pgtype.Map { return nil }
+
+func (r *pgQueReconcileReadyRows) RawValues() [][]byte { return nil }
+
+func (r *pgQueReconcileReadyRows) Conn() *pgx.Conn { return nil }
 
 func assignExecutionModeDest(dest any, value domain.ExecutionMode) error {
 	ptr, ok := dest.(*domain.ExecutionMode)
@@ -4881,7 +4175,6 @@ type readyMockTx struct {
 	queryFn       func(context.Context, string, ...any) (pgx.Rows, error)
 	execFn        func(context.Context, string, ...any) (pgconn.CommandTag, error)
 	queryRowFn    func(context.Context, string, ...any) pgx.Row
-	copyFromFn    func(context.Context, pgx.Identifier, []string, pgx.CopyFromSource) (int64, error)
 	commitErr     error
 	rollbackErr   error
 	batchResults  pgx.BatchResults
@@ -4891,51 +4184,53 @@ type readyMockTx struct {
 }
 
 func (m *readyMockTx) Begin(context.Context) (pgx.Tx, error) { return nil, errors.New("nested") }
+
 func (m *readyMockTx) Commit(context.Context) error {
 	m.commitCalls++
 	return m.commitErr
 }
+
 func (m *readyMockTx) Rollback(context.Context) error {
 	m.rollbackCalls++
 	return m.rollbackErr
 }
-func (m *readyMockTx) CopyFrom(
-	ctx context.Context,
-	tableName pgx.Identifier,
-	columnNames []string,
-	rowSrc pgx.CopyFromSource,
-) (int64, error) {
-	if m.copyFromFn != nil {
-		return m.copyFromFn(ctx, tableName, columnNames, rowSrc)
-	}
+
+func (m *readyMockTx) CopyFrom(context.Context, pgx.Identifier, []string, pgx.CopyFromSource) (int64, error) {
 	return 0, nil
 }
+
 func (m *readyMockTx) SendBatch(_ context.Context, b *pgx.Batch) pgx.BatchResults {
 	m.sentBatch = b
 	return m.batchResults
 }
+
 func (m *readyMockTx) LargeObjects() pgx.LargeObjects { return pgx.LargeObjects{} }
+
 func (m *readyMockTx) Prepare(context.Context, string, string) (*pgconn.StatementDescription, error) {
 	return nil, nil
 }
+
 func (m *readyMockTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	if m.execFn != nil {
 		return m.execFn(ctx, sql, args...)
 	}
 	return pgconn.CommandTag{}, nil
 }
+
 func (m *readyMockTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	if m.queryFn != nil {
 		return m.queryFn(ctx, sql, args...)
 	}
 	return routeErrorRows{}, nil
 }
+
 func (m *readyMockTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	if m.queryRowFn != nil {
 		return m.queryRowFn(ctx, sql, args...)
 	}
 	return &mockRow{}
 }
+
 func (m *readyMockTx) Conn() *pgx.Conn { return nil }
 
 func assertPgQueReadyEvent(t *testing.T, payload string, want pgQueReadyEvent) {

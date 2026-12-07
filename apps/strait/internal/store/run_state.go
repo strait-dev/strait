@@ -61,11 +61,10 @@ func (q *Queries) UpsertRunStateForActiveRun(ctx context.Context, s *domain.RunS
 	query := `
 		WITH active_run AS MATERIALIZED (
 			SELECT jr.id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $1
-			  AND COALESCE(s.attempt, jr.attempt) = $4
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+			  AND jr.attempt = $4
+			  AND jr.state IN ('running', 'waiting')
 		),
 		inserted AS (
 			INSERT INTO run_state (run_id, state_key, value)
@@ -145,11 +144,10 @@ func (q *Queries) GetRunStateForActiveRun(ctx context.Context, runID, key string
 		  AND rs.state_key = $2
 		  AND EXISTS (
 			SELECT 1
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $1
-			  AND COALESCE(s.attempt, jr.attempt) = $3
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+			  AND jr.attempt = $3
+			  AND jr.state IN ('running', 'waiting')
 		  )`
 	var s domain.RunState
 	err := q.db.QueryRow(ctx, query, runID, key, attempt).Scan(&s.RunID, &s.StateKey, &s.Value, &s.UpdatedAt)
@@ -159,11 +157,10 @@ func (q *Queries) GetRunStateForActiveRun(ctx context.Context, runID, key string
 			activeErr := q.db.QueryRow(ctx, `
 				SELECT EXISTS (
 					SELECT 1
-					FROM job_runs jr
-					LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+					FROM runs jr
 					WHERE jr.id = $1
-					  AND COALESCE(s.attempt, jr.attempt) = $2
-					  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+					  AND jr.attempt = $2
+					  AND jr.state IN ('running', 'waiting')
 				)`, runID, attempt).Scan(&active)
 			if activeErr != nil {
 				return nil, fmt.Errorf("check run active for attempt: %w", activeErr)
@@ -212,11 +209,10 @@ func (q *Queries) ListRunStateForActiveRun(ctx context.Context, runID string, at
 	if err := q.db.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $1
-			  AND COALESCE(s.attempt, jr.attempt) = $2
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+			  AND jr.attempt = $2
+			  AND jr.state IN ('running', 'waiting')
 		)`, runID, attempt).Scan(&active); err != nil {
 		return nil, fmt.Errorf("check run active for attempt: %w", err)
 	}
@@ -280,11 +276,10 @@ func (q *Queries) DeleteRunStateForActiveRun(ctx context.Context, runID, key str
 	query := `
 		WITH active_run AS (
 			SELECT jr.id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $1
-			  AND COALESCE(s.attempt, jr.attempt) = $3
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+			  AND jr.attempt = $3
+			  AND jr.state IN ('running', 'waiting')
 			FOR UPDATE OF jr
 		),
 		deleted AS (

@@ -74,7 +74,7 @@ func (q *Queries) getCostAnalyticsLive(ctx context.Context, projectID string, fr
 	if result.RunCount == 0 {
 		runCountQuery := `
 			SELECT COUNT(*)::bigint
-			FROM job_runs
+			FROM runs
 			WHERE project_id = $1 AND created_at >= $2 AND created_at < $3`
 		var runCount int64
 		if err := q.db.QueryRow(ctx, runCountQuery, projectID, from, to).Scan(&runCount); err != nil {
@@ -85,14 +85,14 @@ func (q *Queries) getCostAnalyticsLive(ctx context.Context, projectID string, fr
 
 	// By job breakdown.
 	jobQuery := `
-		SELECT jr.job_id,
-		       COALESCE(j.slug, jr.job_id::text),
+		SELECT jr.definition_id,
+		       COALESCE(j.slug, jr.definition_id::text),
 		       0::bigint,
 		       COUNT(DISTINCT jr.id)
-		FROM job_runs jr
-		LEFT JOIN jobs j ON j.id = jr.job_id
+		FROM runs jr
+		LEFT JOIN jobs j ON j.id = jr.definition_id
 		WHERE jr.project_id = $1 AND jr.created_at >= $2 AND jr.created_at < $3
-		GROUP BY jr.job_id, j.slug
+		GROUP BY jr.definition_id, j.slug
 		ORDER BY COUNT(DISTINCT jr.id) DESC`
 	jobRows, err := q.db.Query(ctx, jobQuery, projectID, from, to)
 	if err != nil {
@@ -126,14 +126,14 @@ func (q *Queries) getCostAnalyticsMaterialized(ctx context.Context, projectID st
 	}
 
 	jobQuery := `
-		SELECT jr.job_id,
-		       COALESCE(j.slug, jr.job_id::text),
+		SELECT jr.definition_id,
+		       COALESCE(j.slug, jr.definition_id::text),
 		       0::bigint,
 		       COUNT(DISTINCT jr.id)
-		FROM job_runs jr
-		LEFT JOIN jobs j ON j.id = jr.job_id
+		FROM runs jr
+		LEFT JOIN jobs j ON j.id = jr.definition_id
 		WHERE jr.project_id = $1 AND jr.created_at >= $2 AND jr.created_at < $3
-		GROUP BY jr.job_id, j.slug
+		GROUP BY jr.definition_id, j.slug
 		ORDER BY COUNT(DISTINCT jr.id) DESC`
 	jobRows, err := q.db.Query(ctx, jobQuery, projectID, from, to)
 	if err != nil {
@@ -172,7 +172,7 @@ func (q *Queries) getCostTrendsLive(ctx context.Context, projectID string, from,
 		SELECT date_trunc('hour', jr.created_at) AS period,
 		       0::BIGINT,
 		       COUNT(DISTINCT jr.id)
-		FROM job_runs jr
+		FROM runs jr
 		WHERE jr.project_id = $1 AND jr.created_at >= $2 AND jr.created_at < $3
 		GROUP BY date_trunc('hour', jr.created_at)
 		ORDER BY period`

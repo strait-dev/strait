@@ -14,16 +14,15 @@ import (
 // share a database. Equals "StraitIx" packed into an int64.
 const indexMaintainerAdvisoryLockID int64 = 0x5374726169744978
 
-// defaultReindexTargets are the partial indexes on job_runs that accumulate
-// bloat fastest because they churn on every queue state transition. They
-// benefit most from periodic REINDEX CONCURRENTLY.
+// defaultReindexTargets are the partial indexes that accumulate bloat fastest
+// because they churn on queue state transitions. They benefit most from
+// periodic REINDEX CONCURRENTLY.
 var defaultReindexTargets = []string{
-	"idx_runs_queue_covering",
+	"idx_runs_queued",
 	"idx_webhook_deliveries_pending",
-	"idx_job_runs_retry",
-	"idx_job_runs_inflight_started",
-	"idx_job_runs_queue_priority",
-	"idx_job_runs_job_id_created",
+	"idx_runs_retry_due",
+	"idx_runs_unfinished",
+	"idx_runs_definition_created",
 }
 
 type IndexMaintenanceStore interface {

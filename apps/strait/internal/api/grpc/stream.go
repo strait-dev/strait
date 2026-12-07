@@ -139,6 +139,7 @@ type workerService struct {
 	apiKeyResolver  apiKeyResolver
 	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
+	deadLetterCap   DeadLetterCap
 }
 
 // StreamTasks is the bidirectional streaming RPC between the server and a worker SDK.
@@ -1529,7 +1530,7 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 				if len(t.OutputJson) > 0 {
 					reconcileFields["result"] = copyJSONBytes(t.OutputJson)
 				}
-				if err := s.queries.UpdateRunStatus(ctx, t.RunId, domain.RunStateRunning, domain.RunStateCompleted, reconcileFields); err != nil {
+				if err := s.queries.UpdateRunStatusForActiveRun(ctx, t.RunId, domain.RunStateRunning, domain.RunStateCompleted, reconcileFields, int(t.Attempt)); err != nil {
 					slog.Warn("grpc reconcile: mark completed failed",
 						"run_id", t.RunId,
 						"error", err,
@@ -1618,14 +1619,18 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 	}
 
 	job, err := s.queries.GetJob(ctx, run.JobID)
-	if err != nil || job == nil {
+	if errors.Is(err, store.ErrJobNotFound) || (err == nil && job == nil) {
+		s.reconcileMarkFailed(ctx, t, run)
+		return
+	}
+	if err != nil {
+		// The attempt budget is unknown, so ending the run here could drop one
+		// with attempts left. With its task closed, the reaper decides.
 		slog.Warn("grpc reconcile: get job failed",
 			"run_id", t.RunId,
 			"job_id", run.JobID,
 			"error", err,
 		)
-		// Fall back: mark failed without retry.
-		s.reconcileMarkFailed(ctx, t)
 		return
 	}
 
@@ -1636,24 +1641,19 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 	}
 
 	if run.Attempt < maxAttempts {
-		// Schedule retry via side table so the job_runs UPDATE stays HOT.
+		// One write requeues the run and sets its retry time, fenced on the
+		// attempt the worker held.
 		retryAt := time.Now().Add(retryBackoffDuration(run.Attempt))
 		fields := map[string]any{
-			"attempt":     run.Attempt + 1,
-			"started_at":  nil,
-			"finished_at": nil,
+			"attempt":       run.Attempt + 1,
+			"started_at":    nil,
+			"finished_at":   nil,
+			"next_retry_at": retryAt,
 		}
 		if t.ErrorMessage != "" {
 			fields["error"] = t.ErrorMessage
 		}
-		if err := s.queries.ScheduleRetry(ctx, t.RunId, retryAt, run.Attempt+1); err != nil {
-			slog.Warn("grpc reconcile: schedule retry failed",
-				"run_id", t.RunId,
-				"error", err,
-			)
-			return
-		}
-		if err := s.queries.UpdateRunStatus(ctx, t.RunId, domain.RunStateRunning, domain.RunStateQueued, fields); err != nil {
+		if err := s.queries.UpdateRunStatusForActiveRun(ctx, t.RunId, domain.RunStateRunning, domain.RunStateQueued, fields, int(t.Attempt)); err != nil {
 			slog.Warn("grpc reconcile: retry requeue failed",
 				"run_id", t.RunId,
 				"error", err,
@@ -1669,12 +1669,12 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 	}
 
 	// Exhausted retries: mark dead-letter.
-	s.reconcileMarkFailed(ctx, t)
+	s.reconcileMarkFailed(ctx, t, run)
 }
 
 // reconcileMarkFailed ends a run with no attempt left as dead_letter. A task the
 // worker reports as abandoned never produced an answer, so it counts as a crash.
-func (s *workerService) reconcileMarkFailed(ctx context.Context, t *workerv1.InFlightTask) {
+func (s *workerService) reconcileMarkFailed(ctx context.Context, t *workerv1.InFlightTask, run *domain.JobRun) {
 	reason := domain.FailureReasonJobError
 	if t.Status == "abandoned" {
 		reason = domain.FailureReasonCrash
@@ -1683,7 +1683,18 @@ func (s *workerService) reconcileMarkFailed(ctx context.Context, t *workerv1.InF
 	if t.ErrorMessage != "" {
 		fields["error"] = t.ErrorMessage
 	}
-	if err := s.queries.UpdateRunStatus(ctx, t.RunId, domain.RunStateRunning, domain.RunStateDeadLetter, fields); err != nil {
+	target := domain.RunStateDeadLetter
+	if s.deadLetterCap != nil {
+		proceed, err := s.deadLetterCap.EnforceBeforeTransition(ctx, run.ProjectID, run.JobID)
+		switch {
+		case !proceed:
+			target = domain.RunStateFailed
+			fields["error"] = "dlq overflow: cap reached before dead-lettering run: " + t.ErrorMessage
+		case err != nil:
+			slog.Warn("grpc reconcile: dlq cap check failed; allowing dead-letter transition", "run_id", t.RunId, "error", err)
+		}
+	}
+	if err := s.queries.UpdateRunStatusForActiveRun(ctx, t.RunId, domain.RunStateRunning, target, fields, int(t.Attempt)); err != nil {
 		slog.Warn("grpc reconcile: mark failed",
 			"run_id", t.RunId,
 			"error", err,

@@ -137,8 +137,8 @@ func excludeClockExpired(t *testing.T, s *Stack, rep *Report, bug string) {
 	rep.NotCompleted = slices.DeleteFunc(slices.Clone(rep.NotCompleted), func(r RunState) bool { return slices.Contains(ids, r.ID) })
 }
 
-// explain logs, for each listed run, its state, its calls, its retry rows,
-// and its lifecycle events.
+// explain logs, for each listed run, its state, its calls, its attempts, and
+// its timeline.
 func (r retryResult) explain(ctx context.Context, t *testing.T, s *Stack, lines []string) {
 	t.Helper()
 	for _, line := range lines {
@@ -148,32 +148,31 @@ func (r retryResult) explain(ctx context.Context, t *testing.T, s *Stack, lines 
 			calls = append(calls, fmt.Sprintf("attempt=%d status=%d at=%s answered=%s", c.Attempt, c.Status, c.At.Format("15:04:05.000"), c.AnsweredAt.Format("15:04:05.000")))
 		}
 		rows, err := s.DB.Query(ctx, `
-			SELECT rt.attempt, rt.cleared, COALESCE(to_char(rt.next_retry_at, 'HH24:MI:SS.MS'), '-'), to_char(rt.scheduled_at, 'HH24:MI:SS.MS')
-			FROM job_retries rt WHERE rt.run_id = $1 ORDER BY rt.id`, id)
+			SELECT attempt_number, COALESCE(outcome, 'open'), to_char(started_at, 'HH24:MI:SS.MS'), COALESCE(to_char(finished_at, 'HH24:MI:SS.MS'), '-')
+			FROM run_attempts WHERE run_id = $1 ORDER BY attempt_number`, id)
 		require.NoError(t, err)
-		var retries []string
+		var attempts []string
 		for rows.Next() {
 			var attempt int
-			var cleared bool
-			var next, at string
-			require.NoError(t, rows.Scan(&attempt, &cleared, &next, &at))
-			retries = append(retries, fmt.Sprintf("attempt=%d cleared=%t next=%s written=%s", attempt, cleared, next, at))
+			var outcome, started, finished string
+			require.NoError(t, rows.Scan(&attempt, &outcome, &started, &finished))
+			attempts = append(attempts, fmt.Sprintf("attempt=%d outcome=%s started=%s finished=%s", attempt, outcome, started, finished))
 		}
 		rows.Close()
 		var events []string
 		erows, err := s.DB.Query(ctx, `
-			SELECT COALESCE(from_status, '-'), to_status, attempt, to_char(created_at, 'HH24:MI:SS.MS')
-			FROM job_run_lifecycle_events WHERE run_id = $1 ORDER BY id`, id)
+			SELECT COALESCE(data->>'from', '-'), data->>'to', (data->>'attempt')::int, to_char(created_at, 'HH24:MI:SS.MS'), COALESCE(data->>'next_retry_at', '-')
+			FROM run_events WHERE run_id = $1 AND type = 'state_changed' ORDER BY created_at, id`, id)
 		require.NoError(t, err)
 		for erows.Next() {
-			var from, to, at string
+			var from, to, at, retryAt string
 			var attempt int
-			require.NoError(t, erows.Scan(&from, &to, &attempt, &at))
-			events = append(events, fmt.Sprintf("%s>%s#%d@%s", from, to, attempt, at))
+			require.NoError(t, erows.Scan(&from, &to, &attempt, &at, &retryAt))
+			events = append(events, fmt.Sprintf("%s>%s#%d@%s retry_at=%s", from, to, attempt, at, retryAt))
 		}
 		erows.Close()
-		t.Logf("run %s ends %s attempt=%d; calls: %s; retries: %s; events: %s", id, r.runs[id].Status, r.runs[id].Attempt,
-			strings.Join(calls, ", "), strings.Join(retries, ", "), strings.Join(events, " "))
+		t.Logf("run %s ends %s attempt=%d; calls: %s; attempts: %s; events: %s", id, r.runs[id].Status, r.runs[id].Attempt,
+			strings.Join(calls, ", "), strings.Join(attempts, ", "), strings.Join(events, " "))
 	}
 }
 
@@ -281,9 +280,10 @@ func (p clockProbe) retries(ctx context.Context, t *testing.T, s *Stack, prefix 
 		}
 	}
 	rows, err := s.DB.Query(ctx, `
-		SELECT rt.run_id, EXTRACT(EPOCH FROM (rt.next_retry_at - rt.scheduled_at))::float8
-		FROM job_retries rt
-		WHERE rt.run_id = ANY($1) AND NOT rt.cleared AND rt.attempt = 2`, res.ids)
+		SELECT run_id, EXTRACT(EPOCH FROM ((data->>'next_retry_at')::timestamptz - created_at))::float8
+		FROM run_events
+		WHERE run_id = ANY($1) AND type = 'state_changed' AND data->>'to' = 'queued'
+		  AND data ? 'next_retry_at' AND (data->>'attempt')::int = 2`, res.ids)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -493,7 +493,7 @@ func TestEngineProcessClocks(t *testing.T) {
 		require.Contains(t, []int{200, 201}, status)
 		require.NoError(t, s.DB.QueryRow(ctx, `
 			SELECT EXTRACT(EPOCH FROM (expires_at - NOW() - interval '600 seconds'))::float8
-			FROM job_run_state WHERE run_id = $1`, out.ID).Scan(&expiryShift))
+			FROM runs WHERE id = $1`, out.ID).Scan(&expiryShift))
 		shift := time.Duration(expiryShift * float64(time.Second))
 		t.Logf("run expiry stamped by an API process at -1 h: expires_at sits %s from the database clock", shift.Round(time.Millisecond))
 		checkBar(t, "DUR-095", absDuration(shift), timerWakeBound, "run expiry shift from the database clock with the API clock at -1 h")

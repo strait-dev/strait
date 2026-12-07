@@ -258,11 +258,6 @@ func TestSnooze_MaxTimestamp(t *testing.T) {
 	require.Len(t, calls,
 		1)
 
-	if _, ok := calls[0].fields["next_retry_at"]; ok {
-		require.Failf(t, "test failure",
-
-			"next_retry_at must not be in fields map; retry schedule lives in job_retries")
-	}
 	scheduled := store.scheduleRetries()
 	require.Len(t, scheduled,
 		1)

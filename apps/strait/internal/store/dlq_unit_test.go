@@ -10,6 +10,7 @@ import (
 	"strait/internal/domain"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,8 +32,8 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 		cursor := now.Add(-time.Hour)
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "COALESCE(s.status, jr.status) = 'dead_letter'")
-				require.Contains(t, sql, "jr.created_at < $2")
+				require.Contains(t, sql, "r.state = 'dead_letter'")
+				require.Contains(t, sql, "r.created_at < $2::timestamptz")
 				require.Equal(t, []any{"project-1", &cursor, 50}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{dlqRunScanFn(now, true)}}, nil
 			},
@@ -57,11 +58,11 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				calls++
-				require.Contains(t, sql, "$2::uuid IS NULL OR jr.job_id = $2::uuid")
+				require.Contains(t, sql, "$2::uuid IS NULL OR r.definition_id = $2::uuid")
 				require.Contains(t, sql, "$3::bool IS NULL")
 				require.Contains(t, sql, "$4::timestamptz IS NULL")
 				if calls == 1 {
-					require.Equal(t, []any{"project-1", "job-1", true, cursor, 25}, args)
+					require.Equal(t, []any{"project-1", "job-1", &masked, &cursor, 25}, args)
 				} else {
 					require.Nil(t, args[1])
 					require.Nil(t, args[2])
@@ -132,7 +133,7 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "HAVING COUNT(*) >= j.dlq_alert_threshold")
+				require.Contains(t, sql, "HAVING count(*) >= j.dlq_alert_threshold")
 				require.Empty(t, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
@@ -163,33 +164,27 @@ func TestDLQUnmaskPurgeAndMarkUnit(t *testing.T) {
 	t.Run("unmasks and purges guarded dead-letter rows", func(t *testing.T) {
 		t.Parallel()
 
-		queries := 0
 		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				queries++
+			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				require.Contains(t, sql, "UPDATE runs SET visible_until = NULL")
+				require.Contains(t, sql, "state = 'dead_letter'")
 				require.Equal(t, []any{"run-1"}, args)
-				switch {
-				case strings.Contains(sql, "job_run_visibility_events"):
-					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "run-1"
-						return nil
-					}}
-				case strings.Contains(sql, "deleted_run"):
-					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "run-1"
-						return nil
-					}}
-				default:
-					require.Failf(t, "unexpected query", "sql=%s", sql)
-					return &mockRow{}
-				}
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			},
+			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+				require.Contains(t, sql, "DELETE FROM runs")
+				require.Contains(t, sql, "state = 'dead_letter'")
+				require.Equal(t, []any{"run-1"}, args)
+				return &mockRow{scanFn: func(dest ...any) error {
+					*(dest[0].(*int64)) = 1
+					return nil
+				}}
 			},
 		}
 		q := New(db)
 
 		require.NoError(t, q.UnmaskDLQRun(context.Background(), "run-1"))
 		require.NoError(t, q.PurgeDLQRun(context.Background(), "run-1"))
-		require.Equal(t, 2, queries)
 	})
 
 	t.Run("unmask and purge disambiguate empty returning", func(t *testing.T) {
@@ -212,12 +207,13 @@ func TestDLQUnmaskPurgeAndMarkUnit(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 
-				call := 0
 				db := &mockDBTX{
-					queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
-						call++
-						if call == 1 {
-							return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+					execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+						return pgconn.NewCommandTag("UPDATE 0"), nil
+					},
+					queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+						if strings.Contains(sql, "DELETE FROM runs") {
+							return &mockRow{scanFn: func(...any) error { return nil }}
 						}
 						return &mockRow{scanFn: func(dest ...any) error {
 							if tt.loadErr != nil {
@@ -248,7 +244,7 @@ func TestDLQUnmaskPurgeAndMarkUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Contains(t, sql, "UPDATE job_runs SET replayed_run_id")
+				require.Contains(t, sql, "UPDATE runs SET replayed_run_id")
 				require.Equal(t, []any{"replay-1", "run-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*string)) = "run-1"
@@ -302,7 +298,7 @@ func TestDLQBulkReplayUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "ORDER BY jr.created_at ASC")
+				require.Contains(t, sql, "ORDER BY created_at")
 				require.Equal(t, []any{"project-1", 100}, args)
 				return &mockRows{}, nil
 			},

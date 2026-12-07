@@ -114,22 +114,6 @@ func TestHealthSamplerScalarSamplesHandleSuccessAndFailure(t *testing.T) {
 		assign func(dest ...any) error
 	}{
 		{
-			name:   "history live tuples",
-			sample: (*HealthSampler).sampleHistoryLiveTuples,
-			assign: func(dest ...any) error {
-				*dest[0].(*int64) = 12
-				return nil
-			},
-		},
-		{
-			name:   "stranded terminal",
-			sample: (*HealthSampler).sampleStrandedTerminal,
-			assign: func(dest ...any) error {
-				*dest[0].(*int64) = 4
-				return nil
-			},
-		},
-		{
 			name:   "oldest queued",
 			sample: (*HealthSampler).sampleOldestQueued,
 			assign: func(dest ...any) error {

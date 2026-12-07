@@ -26,7 +26,7 @@ func TestPostgresRunWriterEnqueueInTxAcquiresIdempotencyLock(t *testing.T) {
 		},
 		queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			require.True(t, advisoryLocked)
-			require.Contains(t, sql, "INSERT INTO job_runs")
+			require.Contains(t, sql, "INSERT INTO runs")
 			return &mockRow{scanFn: func(dest ...any) error {
 				return assignTimeDest(dest[0], time.Now())
 			}}
@@ -177,7 +177,7 @@ func TestPostgresRunWriterManagedTxErrors(t *testing.T) {
 		wantErr := errors.New("insert failed")
 		tx := &readyMockTx{
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				require.Contains(t, sql, "INSERT INTO job_runs")
+				require.Contains(t, sql, "INSERT INTO runs")
 				return &mockRow{scanFn: func(...any) error {
 					return wantErr
 				}}
@@ -210,7 +210,7 @@ func TestPostgresRunWriterManagedTxErrors(t *testing.T) {
 		tx := &readyMockTx{
 			commitErr: wantErr,
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				require.Contains(t, sql, "INSERT INTO job_runs")
+				require.Contains(t, sql, "INSERT INTO runs")
 				return &mockRow{scanFn: func(dest ...any) error {
 					return assignTimeDest(dest[0], time.Now())
 				}}
@@ -286,7 +286,6 @@ func TestEnqueueBatchConsumesBackpressureAndSerializesMetadata(t *testing.T) {
 	t.Parallel()
 
 	var batchConsumed bool
-	var capturedMetadata string
 	db := &mockBatchDB{
 		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 			require.Contains(t, sql, "project_rate_limits")
@@ -298,18 +297,6 @@ func TestEnqueueBatchConsumesBackpressureAndSerializesMetadata(t *testing.T) {
 				require.NoError(t, assignIntDest(dest[2], 10))
 				return nil
 			}}
-		},
-		copyFromFn: func(_ context.Context, _ pgx.Identifier, _ []string, rowSrc pgx.CopyFromSource) (int64, error) {
-			var count int64
-			for rowSrc.Next() {
-				values, err := rowSrc.Values()
-				require.NoError(t, err)
-				metadata, ok := values[34].([]byte)
-				require.True(t, ok)
-				capturedMetadata = string(metadata)
-				count++
-			}
-			return count, rowSrc.Err()
 		},
 	}
 	bp := NewBackpressure(db, BackpressureConfig{
@@ -334,7 +321,11 @@ func TestEnqueueBatchConsumesBackpressureAndSerializesMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, inserted)
 	require.True(t, batchConsumed)
-	require.Contains(t, capturedMetadata, "source")
+	args := db.insertArgs(t)
+	require.Len(t, args, 2)
+	metadata, ok := args[1][runMetadataArg].([]byte)
+	require.True(t, ok)
+	require.JSONEq(t, `{"source":"bulk"}`, string(metadata))
 }
 
 func TestRecordClaimMetricsHandlesRetryLagBoundaries(t *testing.T) {

@@ -64,7 +64,7 @@ timestamps; migration `000008_usage`). It reads `usage_daily` and `projects` thr
 - A threshold of zero or below in a stored row is ignored and the default applies.
 - Thresholds are per organization, not per project. The organization is the `org_id` on the
   project.
-- Cost comes from the `compute_cost` and `token_cost` meters in `usage_daily`; the run count in the cost reads comes from `job_runs`.
+- Cost comes from the `compute_cost` and `token_cost` meters in `usage_daily`; the run count in the cost reads comes from `runs`.
 
 ## Testing
 

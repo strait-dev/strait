@@ -168,7 +168,7 @@ func TestCheckTriggerLimitsInTx_UsesTransactionalCounts(t *testing.T) {
 
 	joined := strings.Join(tx.queryRowSQL, "\n")
 	require.Equal(t, 3, strings.Count(joined,
-		"FROM job_runs",
+		"FROM runs",
 	))
 }
 
@@ -416,9 +416,9 @@ func (tx *triggerAdmissionTx) QueryRow(_ context.Context, sql string, _ ...any) 
 	}
 	normalized := strings.Join(strings.Fields(sql), " ")
 	switch {
-	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "status IN ('queued', 'scheduled')"):
+	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "state IN ('queued', 'scheduled')"):
 		return triggerAdmissionRow{value: tx.counts["queued"]}
-	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "status = 'running'"):
+	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "state = 'running'"):
 		return triggerAdmissionRow{value: tx.counts["active"]}
 	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "created_at >= $2"):
 		return triggerAdmissionRow{value: tx.counts["job"]}

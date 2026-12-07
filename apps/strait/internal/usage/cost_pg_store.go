@@ -134,7 +134,7 @@ func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, fro
 				0::bigint AS usage_cost_microusd,
 				MIN(jr.created_at) AS created_at,
 				MAX(jr.created_at) AS updated_at
-			FROM job_runs jr
+			FROM runs jr
 			JOIN projects p ON p.id = jr.project_id
 			WHERE p.org_id = org_id_of($1)
 			  AND jr.created_at >= $2

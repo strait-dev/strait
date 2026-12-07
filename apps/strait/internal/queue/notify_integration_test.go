@@ -268,8 +268,8 @@ func TestQueueNotifyTrigger_StatusUpdateQueuedEmitsOneWakePerStatement(t *testin
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
 	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE job_runs
-		SET status = 'queued', scheduled_at = NULL
+		UPDATE runs
+		SET state = 'queued', scheduled_at = NULL
 		WHERE id = ANY($1)
 	`, ids); err != nil {
 		require.Failf(t, "test failure",
@@ -297,8 +297,8 @@ func TestQueueNotifyTrigger_NonQueuedTransitionEmitsNoWake(t *testing.T) {
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
 	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE job_runs
-		SET status = 'running', started_at = NOW()
+		UPDATE runs
+		SET state = 'running', started_at = NOW()
 		WHERE id = $1
 	`, run.ID); err != nil {
 		require.Failf(t, "test failure",

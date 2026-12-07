@@ -54,7 +54,7 @@ func TestIntegration_RunsDebounceFireOnTwoNodes(t *testing.T) {
 
 		var runs, distinct int
 		require.NoError(t, pool.QueryRow(context.Background(),
-			`SELECT count(*), count(DISTINCT idempotency_key) FROM job_runs WHERE job_id = $1`, job.ID).Scan(&runs, &distinct))
+			`SELECT count(*), count(DISTINCT idempotency_key) FROM runs WHERE definition_id = $1`, job.ID).Scan(&runs, &distinct))
 		assert.Equal(t, 5, runs, "one run per pending row, however many nodes poll")
 		assert.Equal(t, 5, distinct)
 	})

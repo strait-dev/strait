@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,10 +56,10 @@ type runSnapshot struct {
 func readRunSnapshot(ctx context.Context, s *Stack, runID string) (runSnapshot, error) {
 	var snap runSnapshot
 	err := s.DB.QueryRow(ctx, `
-		SELECT rs.status, rs.attempt, COALESCE(rs.finished_at::text, ''),
-		       (SELECT count(*) FROM run_events e WHERE e.run_id = rs.run_id)
-		FROM job_run_read_state rs
-		WHERE rs.run_id = $1`, runID).Scan(&snap.Status, &snap.Attempt, &snap.FinishedAt, &snap.Events)
+		SELECT r.state, r.attempt, COALESCE(r.finished_at::text, ''),
+		       (SELECT count(*) FROM run_events e WHERE e.run_id = r.id)
+		FROM runs r
+		WHERE r.id = $1`, runID).Scan(&snap.Status, &snap.Attempt, &snap.FinishedAt, &snap.Events)
 	if err != nil {
 		return snap, fmt.Errorf("read run %s: %w", runID, err)
 	}
@@ -540,9 +541,9 @@ func TestJobRunWithoutReadyEvent(t *testing.T) {
 	var stuckStatus string
 	var markers int
 	require.NoError(t, g.DB.QueryRow(ctx, `
-		SELECT rs.status,
-		       (SELECT count(*) FROM strait_pgque_ready_events e WHERE e.run_id = rs.run_id AND e.ready_generation = rs.ready_generation)::int
-		FROM job_run_read_state rs WHERE rs.run_id = $1`, runID).Scan(&stuckStatus, &markers))
+		SELECT r.state,
+		       (SELECT count(*) FROM strait_pgque_ready_events e WHERE e.run_id = r.id AND e.ready_generation = r.ready_generation)::int
+		FROM runs r WHERE r.id = $1`, runID).Scan(&stuckStatus, &markers))
 	t.Logf("after the kill: run %s is %s with %d ready events for its generation", runID, stuckStatus, markers)
 	t.Logf("reconciler conditions after the kill: %s", reconcileConditions(ctx, t, g.Stack, runID))
 	survivor := g.worker(ctx, t, "worker-survivor", g.addrs, nil)
@@ -579,30 +580,26 @@ func TestJobRunWithoutReadyEvent(t *testing.T) {
 func reconcileConditions(ctx context.Context, t *testing.T, s *Stack, runID string) string {
 	t.Helper()
 	var status string
-	var hasState, claimed, terminal, emitted, enabled, paused, due, retryDue, retryBlocked bool
+	var emitted, enabled, paused, retryDue bool
 	err := s.DB.QueryRow(ctx, `
-		SELECT rs.status,
-		       EXISTS (SELECT 1 FROM job_run_state s WHERE s.run_id = rs.run_id),
-		       EXISTS (SELECT 1 FROM job_run_active_claims c WHERE c.run_id = rs.run_id AND c.ready_generation = rs.ready_generation),
-		       EXISTS (SELECT 1 FROM job_run_terminal_state x WHERE x.run_id = rs.run_id),
-		       EXISTS (SELECT 1 FROM strait_pgque_ready_events e WHERE e.run_id = rs.run_id AND e.ready_generation = rs.ready_generation),
-		       COALESCE(rs.job_enabled, true),
-		       COALESCE(rs.job_paused, false),
-		       rs.scheduled_at IS NULL OR rs.scheduled_at <= NOW(),
-		       rs.next_retry_at IS NULL OR rs.next_retry_at <= NOW(),
-		       strait_run_retry_blocked(rs.run_id)
-		FROM job_run_read_state rs WHERE rs.run_id = $1`, runID).Scan(
-		&status, &hasState, &claimed, &terminal, &emitted, &enabled, &paused, &due, &retryDue, &retryBlocked)
+		SELECT r.state,
+		       EXISTS (SELECT 1 FROM strait_pgque_ready_events e WHERE e.run_id = r.id AND e.ready_generation = r.ready_generation),
+		       j.enabled,
+		       j.paused,
+		       r.next_retry_at IS NULL OR r.next_retry_at <= NOW()
+		FROM runs r
+		JOIN jobs j ON j.id = r.definition_id
+		WHERE r.id = $1`, runID).Scan(&status, &emitted, &enabled, &paused, &retryDue)
 	if err != nil {
 		return fmt.Sprintf("read failed: %v", err)
 	}
-	return fmt.Sprintf("status=%s has_state=%v claimed=%v terminal=%v ready_event=%v job_enabled=%v job_paused=%v scheduled_due=%v retry_due=%v retry_blocked=%v",
-		status, hasState, claimed, terminal, emitted, enabled, paused, due, retryDue, retryBlocked)
+	return fmt.Sprintf("status=%s ready_event=%v job_enabled=%v job_paused=%v retry_due=%v",
+		status, emitted, enabled, paused, retryDue)
 }
 
 // TestJobCountersAfterKills runs a kill loop over a concurrency-limited job
-// and a job whose calls always fail into dead_letter, then compares the
-// active and dead_letter counter tables with the run table.
+// and a job whose calls always fail into dead_letter, then compares the active
+// slots, the open attempts and the dead_letter depth with the run table.
 func TestJobCountersAfterKills(t *testing.T) {
 	const kills = 40
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -640,29 +637,24 @@ func TestJobCountersAfterKills(t *testing.T) {
 	t.Logf("kill loop: %s", stats)
 	t.Logf("runs: %s", rep)
 
-	var activeDrift, activeRows int
-	require.NoError(t, s.DB.QueryRow(ctx, `
-		WITH truth AS (
-		    SELECT s.job_id, COALESCE(s.concurrency_key, '') AS concurrency_key, COUNT(*)::int AS count
-		    FROM job_run_state s
-		    JOIN job_run_active_claims claim ON claim.run_id = s.run_id AND claim.ready_generation = s.ready_generation
-		    LEFT JOIN job_run_terminal_state terminal ON terminal.run_id = s.run_id
-		    WHERE terminal.run_id IS NULL AND s.job_id = $1
-		    GROUP BY s.job_id, COALESCE(s.concurrency_key, '')
-		)
-		SELECT COALESCE(SUM(ABS(COALESCE(t.count, 0) - COALESCE(c.count, 0))), 0)::int,
-		       (SELECT count(*) FROM job_active_counts WHERE job_id = $1 AND count <> 0)::int
-		FROM truth t
-		FULL OUTER JOIN (SELECT * FROM job_active_counts WHERE job_id = $1) c
-		  ON c.job_id = t.job_id AND c.concurrency_key = t.concurrency_key`, limited).Scan(&activeDrift, &activeRows))
-
-	var deadLetterRuns, deadLetterCounted int
+	var slotDrift, slots, strayAttempts int
 	require.NoError(t, s.DB.QueryRow(ctx, `
 		SELECT
-		    (SELECT count(*) FROM job_runs jr JOIN job_run_read_state rs ON rs.run_id = jr.id
-		     WHERE jr.project_id = $1 AND rs.status = 'dead_letter')::int,
-		    (SELECT COALESCE(SUM(count), 0) FROM dlq_counts WHERE project_id = $1)::int`, s.ProjectID()).Scan(&deadLetterRuns, &deadLetterCounted))
-	t.Logf("active counter drift %d (%d nonzero rows); dead_letter runs %d, counted %d", activeDrift, activeRows, deadLetterRuns, deadLetterCounted)
+		    (SELECT count(*) FROM runs r LEFT JOIN run_slots sl ON sl.run_id = r.id
+		     WHERE r.project_id = $1 AND (r.state = 'running') <> (sl.run_id IS NOT NULL))::int,
+		    (SELECT count(*) FROM run_slots WHERE project_id = $1)::int,
+		    (SELECT count(*) FROM run_attempts a JOIN runs r ON r.id = a.run_id
+		     WHERE r.project_id = $1 AND a.outcome IS NULL AND r.state <> 'running')::int`,
+		s.ProjectID()).Scan(&slotDrift, &slots, &strayAttempts))
+
+	var deadLetterRuns int
+	require.NoError(t, s.DB.QueryRow(ctx,
+		`SELECT count(*) FROM runs WHERE project_id = $1 AND state = 'dead_letter' AND visible_until IS NULL`,
+		s.ProjectID()).Scan(&deadLetterRuns))
+	deadLetterCounted, err := store.New(s.DB).DLQDepthByProject(ctx, s.ProjectID())
+	require.NoError(t, err)
+	t.Logf("slot drift %d (%d slots held, %d open attempts of runs that are not running); dead_letter runs %d, counted %d",
+		slotDrift, slots, strayAttempts, deadLetterRuns, deadLetterCounted)
 
 	byJob := make(map[string]map[domain.RunStateName]int)
 	for name, jobID := range map[string]string{"limited": limited, "doomed": doomed} {
@@ -674,16 +666,10 @@ func TestJobCountersAfterKills(t *testing.T) {
 		}
 	}
 	t.Logf("run states per job: %v", byJob)
-	// A leaked active count holds the job at its limit until the hourly
-	// counter reconciler runs, so its queued runs expire.
-	if activeDrift != 0 || activeRows != 0 {
-		t.Logf("DUR-062 finding: after %d kills the limited job's active count is off by %d with no run active (%d nonzero counter rows); run states %v",
-			kills, activeDrift, activeRows, byJob["limited"])
-	}
 	t.Run("DUR-062 the active counter returns to zero after crashes", func(t *testing.T) {
-		knownFailure(t, "strait-v2-plan#22")
-		assert.Zero(t, activeDrift, "active counter drift with no run active")
-		assert.Zero(t, activeRows, "nonzero active counter rows with no run active")
+		assert.Zero(t, slotDrift, "runs whose slot does not match their state")
+		assert.Zero(t, slots, "slots held with no run running")
+		assert.Zero(t, strayAttempts, "open attempts of runs that are not running")
 	})
 
 	t.Run("DUR-062 the dead_letter counter equals the run table after crashes", func(t *testing.T) {
@@ -722,8 +708,8 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 
 		var rows, orphans int
 		require.NoError(t, s.DB.QueryRow(ctx, `
-			SELECT (SELECT count(*) FROM job_runs WHERE job_id = $1 AND (idempotency_key = $2 OR payload->>'key' = $2))::int,
-			       (SELECT count(*) FROM strait_pgque_ready_events e LEFT JOIN job_runs r ON r.id = e.run_id WHERE r.id IS NULL)::int`,
+			SELECT (SELECT count(*) FROM runs WHERE definition_id = $1 AND (idempotency_key = $2 OR payload->>'key' = $2))::int,
+			       (SELECT count(*) FROM strait_pgque_ready_events e LEFT JOIN runs r ON r.id = e.run_id WHERE r.id IS NULL)::int`,
 			jobID, key).Scan(&rows, &orphans))
 		rowsAfterKill = append(rowsAfterKill, rows)
 		orphanEvents = append(orphanEvents, orphans)
@@ -1139,9 +1125,9 @@ func TestJobWorkerNoCapacity(t *testing.T) {
 	read := func() fields {
 		var f fields
 		require.NoError(t, g.DB.QueryRow(ctx, `
-			SELECT rs.status, rs.attempt, rs.started_at IS NOT NULL,
-			       (SELECT count(*) FROM worker_tasks wt WHERE wt.run_id = rs.run_id)::int
-			FROM job_run_read_state rs WHERE rs.run_id = $1`, waiting).Scan(&f.Status, &f.Attempt, &f.StartedAt, &f.Tasks))
+			SELECT r.state, r.attempt, r.started_at IS NOT NULL,
+			       (SELECT count(*) FROM worker_tasks wt WHERE wt.run_id = r.id)::int
+			FROM runs r WHERE r.id = $1`, waiting).Scan(&f.Status, &f.Attempt, &f.StartedAt, &f.Tasks))
 		return f
 	}
 	time.Sleep(wait / 2)

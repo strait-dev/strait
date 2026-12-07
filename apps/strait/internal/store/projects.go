@@ -341,7 +341,8 @@ func (q *Queries) ListProjectsByOrg(ctx context.Context, org OrgScope) ([]domain
 }
 
 // DeleteProject tombstones a project and removes its access records in one
-// transaction. It refuses while runs of the project are unfinished. Jobs and
+// transaction. It refuses while runs of the project are unfinished, holding the
+// project row so that no run starts between that check and the commit. Jobs and
 // workflows are disabled rather than deleted, and environments, secrets, and
 // settings stay so the project can be revived until it is purged.
 func (q *Queries) DeleteProject(ctx context.Context, scope ProjectScope) error {
@@ -373,10 +374,8 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 	err = q.db.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-			WHERE jr.project_id = $1
-			  AND COALESCE(s.status, jr.status) IN ('scheduled', 'queued', 'running', 'waiting', 'paused')
+			FROM runs
+			WHERE project_id = $1 AND state IN ('scheduled', 'queued', 'running', 'waiting', 'paused')
 		) OR EXISTS (
 			SELECT 1 FROM workflow_runs
 			WHERE project_id = $1 AND status IN ('pending', 'running', 'paused', 'compensating')

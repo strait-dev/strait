@@ -761,7 +761,7 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 
 	ce.markFaultStart()
 	tag, err := ce.harness.Pool.Exec(ctx, `
-		INSERT INTO job_runs (id, job_id, project_id, status, payload, triggered_by, created_at)
+		INSERT INTO runs (id, definition_id, project_id, state, payload, triggered_by, created_at)
 		SELECT $3, id, project_id, 'completed', '{}'::jsonb, 'loadtest', NOW()
 		FROM jobs
 		WHERE project_id = $1 AND (slug = $2 OR id::text = $2)
@@ -782,7 +782,7 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 		defer cleanupCancel()
 		_, _ = ce.harness.Pool.Exec(cleanupCtx, `
 			DELETE FROM run_events re
-			USING job_runs jr
+			USING runs jr
 			WHERE re.run_id = jr.id
 			  AND jr.project_id = $1
 			  AND re.run_id = $2
@@ -792,7 +792,7 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 			floodRunID,
 		)
 		_, _ = ce.harness.Pool.Exec(cleanupCtx, `
-			DELETE FROM job_runs
+			DELETE FROM runs
 			WHERE id = $2
 			  AND project_id = $1`,
 			ce.projectID,
@@ -845,7 +845,7 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 
 func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 	// We cannot change system time inside containers without privileged access.
-	// Instead, simulate clock skew by inserting job_runs rows with created_at
+	// Instead, simulate clock skew by inserting run rows with created_at
 	// set 24 hours in the future. This tests whether the reaper and other
 	// time-dependent components (cron scheduling, retention, budget enforcement)
 	// handle future timestamps gracefully without panicking or corrupting data.
@@ -861,13 +861,14 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 			WHERE project_id = $1 AND (slug = $2 OR id::text = $2)
 			LIMIT 1
 		)
-		INSERT INTO job_runs (id, job_id, project_id, status, payload, triggered_by, created_at)
+		INSERT INTO runs (id, definition_id, project_id, state, payload, triggered_by, created_at, scheduled_at)
 		SELECT gen_random_uuid(),
 		       id,
 		       project_id,
-		       'pending',
+		       'scheduled',
 		       jsonb_build_object('source', 'loadtest', 'scenario', 'clock_skew'),
 		       'loadtest',
+		       NOW() + INTERVAL '24 hours',
 		       NOW() + INTERVAL '24 hours'
 		FROM target_job, generate_series(1, $3)
 		RETURNING id`,
@@ -894,7 +895,7 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 	// reaped or that the system didn't crash
 	var remaining int64
 	err = ce.harness.Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM job_runs
+		`SELECT COUNT(*) FROM runs
 		 WHERE project_id = $1 AND created_at > NOW() + INTERVAL '23 hours'`,
 		ce.projectID,
 	).Scan(&remaining)
@@ -915,7 +916,7 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 	cleanupCtx, cleanupCancel := chaosCleanupContext()
 	defer cleanupCancel()
 	_, _ = ce.harness.Pool.Exec(cleanupCtx,
-		`DELETE FROM job_runs
+		`DELETE FROM runs
 		 WHERE project_id = $1
 		   AND payload @> '{"source":"loadtest","scenario":"clock_skew"}'::jsonb
 		   AND created_at > NOW() + INTERVAL '23 hours'`,
@@ -924,7 +925,7 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 	return nil
 }
 
-// clockSkewRows is the number of future-dated job_runs the clock-skew scenario
+// clockSkewRows is the number of future-dated runs the clock-skew scenario
 // inserts and expects to survive the reaper soak.
 const clockSkewRows = 100
 

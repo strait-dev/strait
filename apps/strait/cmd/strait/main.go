@@ -319,6 +319,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	q := queue.NewPgQueQueue(dbPool, runWriter, queue.PgQueConfig{
 		MaintenanceInterval: cfg.QueuePgQueMaintenanceInterval,
 		RotationPeriod:      cfg.QueuePgQueRotationPeriod,
+		Lease:               cfg.StaleThreshold,
 		RunAdmission:        queue.UsageRunAdmission(usageRT.svc),
 	})
 

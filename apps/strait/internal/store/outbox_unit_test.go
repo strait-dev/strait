@@ -125,6 +125,7 @@ func TestOutboxClaimHelpers(t *testing.T) {
 
 		createdAt := time.Now().UTC()
 		tx := &fakeTx{
+			queryRowFn: outboxLeaderRow(true),
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Equal(t, claimOutboxSQL, sql)
 				require.Equal(t, []any{500, "outbox-flusher", 30 * time.Second}, args)
@@ -165,6 +166,7 @@ func TestOutboxClaimHelpers(t *testing.T) {
 				t.Parallel()
 
 				tx := &fakeTx{
+					queryRowFn: outboxLeaderRow(true),
 					queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 						if tc.queryErr != nil {
 							return nil, tc.queryErr
@@ -185,72 +187,25 @@ func TestOutboxClaimHelpers(t *testing.T) {
 		}
 	})
 
-	t.Run("claim unconsumed wrappers use shared query path", func(t *testing.T) {
+	t.Run("claims nothing while another transaction owns the outbox", func(t *testing.T) {
 		t.Parallel()
 
-		createdAt := time.Now().UTC()
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "FROM enqueue_outbox")
-				require.Equal(t, []any{500}, args)
-				return &mockRows{scanFns: []func(dest ...any) error{
-					func(dest ...any) error {
-						fillOutboxRowDest(dest, "outbox-1", createdAt)
-						return nil
-					},
-				}}, nil
-			},
-		}
-
-		got, err := New(db).ClaimUnconsumedOutbox(context.Background(), 0)
+		tx := &fakeTx{queryRowFn: outboxLeaderRow(false)}
+		got, err := ClaimOutboxInTx(context.Background(), tx, 10, "owner", time.Second)
 		require.NoError(t, err)
-		require.Len(t, got, 1)
-
-		tx := &fakeTx{queryFn: db.queryFn}
-		got, err = ClaimUnconsumedOutboxInTx(context.Background(), tx, 0)
-		require.NoError(t, err)
-		require.Len(t, got, 1)
+		require.Empty(t, got)
+		require.Zero(t, tx.queryCalls)
 	})
+}
 
-	t.Run("shared claim wraps query scan and row errors", func(t *testing.T) {
-		t.Parallel()
-
-		tests := []struct {
-			name       string
-			queryErr   error
-			scanErr    error
-			rowErr     error
-			wantString string
-		}{
-			{name: "query", queryErr: errors.New("query failed"), wantString: "claim outbox"},
-			{name: "scan", scanErr: errors.New("scan failed"), wantString: "scan outbox"},
-			{name: "rows", rowErr: errors.New("rows failed"), wantString: "rows failed"},
-		}
-
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-						if tc.queryErr != nil {
-							return nil, tc.queryErr
-						}
-						rows := &mockRows{err: tc.rowErr}
-						if tc.scanErr != nil {
-							rows.scanFns = []func(dest ...any) error{func(...any) error {
-								return tc.scanErr
-							}}
-						}
-						return rows, nil
-					},
-				}
-
-				_, err := claimOutboxOnConn(context.Background(), db, 10)
-				require.ErrorContains(t, err, tc.wantString)
-			})
-		}
-	})
+// outboxLeaderRow answers the outbox advisory lock.
+func outboxLeaderRow(leader bool) func(context.Context, string, ...any) pgx.Row {
+	return func(context.Context, string, ...any) pgx.Row {
+		return &mockRow{scanFn: func(dest ...any) error {
+			*(dest[0].(*bool)) = leader
+			return nil
+		}}
+	}
 }
 
 func TestOutboxClaimStatusUpdates(t *testing.T) {

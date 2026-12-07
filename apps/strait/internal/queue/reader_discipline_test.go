@@ -16,31 +16,28 @@ import (
 
 // Reader-discipline AST audit.
 //
-// After visible_until was introduced as a soft-delete
-// marker, all reader queries over job_runs are supposed to filter out
-// masked rows via store.VisibleRunsClause. This test walks the store
-// package AST and fails if any SELECT over job_runs omits the filter
-// without an explicit //lint:ignore comment.
+// visible_until is the soft-delete marker of a run, so reader queries over
+// runs are supposed to filter out masked rows. This test walks the store
+// package sources and reports the SELECTs over runs that do not.
 //
 // It runs as a regular unit test (no DB) and is cheap enough to keep
 // in the default test invocation.
 
-// allowlistedFiles are files whose job_runs SELECTs are permitted to
+// allowlistedFiles are files whose runs SELECTs are permitted to
 // skip the visible_until filter (for example, reconcilers and reaper
 // that deliberately see every row).
 var allowlistedFiles = map[string]bool{
-	"runs.go":                 false, // default: audit
-	"count_helpers.go":        true,  // reaper/mask path
-	"heartbeat_side_table.go": true,  // joins on job_runs.status only
-	"dlq_caps.go":             true,  // masks deliberately
-	"run_state.go":            true,  // terminal transitions
+	"runs.go":          false, // default: audit
+	"count_helpers.go": true,  // reaper/mask path
+	"dlq_caps.go":      true,  // masks deliberately
+	"run_moves.go":     true,  // state changes
 }
 
-// selectFromJobRuns matches any SELECT that references FROM job_runs
-// (including aliases like "FROM job_runs jr").
-var selectFromJobRuns = regexp.MustCompile(`(?i)SELECT\s[\s\S]*?FROM\s+job_runs\b`)
+// selectFromRuns matches any SELECT that references FROM runs (including
+// aliases like "FROM runs r").
+var selectFromRuns = regexp.MustCompile(`(?i)SELECT\s[\s\S]*?FROM\s+runs\b`)
 
-func TestReaderDiscipline_JobRunsSelectsFilterVisibility(t *testing.T) {
+func TestReaderDiscipline_RunSelectsFilterVisibility(t *testing.T) {
 	storeDir := filepath.Join("..", "store")
 	entries, err := os.ReadDir(storeDir)
 	require.NoError(t, err)
@@ -66,16 +63,16 @@ func TestReaderDiscipline_JobRunsSelectsFilterVisibility(t *testing.T) {
 
 		sqlStrings := extractStringLiterals(src)
 		for _, s := range sqlStrings {
-			if !selectFromJobRuns.MatchString(s) {
+			if !selectFromRuns.MatchString(s) {
 				continue
 			}
 			// Status-scoped queries (queued/scheduled/running) are
 			// exempt because those statuses can never have a past
 			// visible_until.
 			if containsAny(s, []string{
-				"status = 'queued'", "status IN ('queued'",
-				"status = 'scheduled'", "status = 'running'",
-				"status IN ('running'",
+				"state = 'queued'", "state IN ('queued'",
+				"state = 'scheduled'", "state = 'running'",
+				"state IN ('running'",
 			}) {
 				continue
 			}
@@ -101,7 +98,7 @@ func TestReaderDiscipline_JobRunsSelectsFilterVisibility(t *testing.T) {
 	// reporting-only test with an explicit t.Log of the count. Flip to a
 	// failing assertion once readers are fully migrated.
 	if len(violations) > 0 {
-		t.Logf("reader discipline: %d unfiltered SELECT FROM job_runs queries", len(violations))
+		t.Logf("reader discipline: %d unfiltered SELECT FROM runs queries", len(violations))
 		for _, v := range violations[:min(10, len(violations))] {
 			t.Logf("  - %s", v)
 		}
@@ -110,14 +107,14 @@ func TestReaderDiscipline_JobRunsSelectsFilterVisibility(t *testing.T) {
 
 func extractStringLiterals(src []byte) []string {
 	// Crude but effective: find backtick strings and double-quoted strings
-	// that contain SELECT and job_runs. A proper AST walk would be cleaner
+	// that mention runs. A proper AST walk would be cleaner
 	// but the regex matches the single case we care about.
 	var out []string
 	s := string(src)
 	// backtick strings
 	tickRE := regexp.MustCompile("(?s)`([^`]*)`")
 	for _, m := range tickRE.FindAllStringSubmatch(s, -1) {
-		if strings.Contains(m[1], "job_runs") {
+		if strings.Contains(m[1], "runs") {
 			out = append(out, m[1])
 		}
 	}

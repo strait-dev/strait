@@ -806,8 +806,8 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "FROM job_runs jr")
-				require.Contains(t, sql, "jr.project_id = ANY($1::uuid[])")
+				require.Contains(t, sql, "FROM runs r")
+				require.Contains(t, sql, "r.project_id = ANY($1::uuid[])")
 				require.Contains(t, sql, "created_at < $2")
 				require.Contains(t, sql, "LIMIT $3")
 				require.Equal(t, []any{[]string{unitScopeProjectID}, cursor, 25}, args)

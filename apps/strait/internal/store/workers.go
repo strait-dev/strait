@@ -204,6 +204,37 @@ func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.T
 	return tag.RowsAffected(), nil
 }
 
+// requeueLostWorkerRunsSQL builds the statement that gives up open worker tasks. open_tasks
+// selects (id, run_id) of the tasks. A running run with attempts left goes back to the queue with
+// the attempt spent; one on its last attempt keeps running with no open task, and the reaper ends
+// it. reason is the placeholder of the error recorded on the run. It returns the number of tasks.
+func requeueLostWorkerRunsSQL(openTasks, reason string) string {
+	return `
+WITH open_tasks AS (` + openTasks + `),
+candidates AS (
+	SELECT r.id FROM runs r
+	JOIN jobs j ON j.id = r.definition_id AND j.project_id = r.project_id
+	WHERE r.id IN (SELECT run_id FROM open_tasks) AND r.state = 'running' AND r.attempt < j.max_attempts
+	ORDER BY r.id
+	FOR UPDATE OF r
+),
+moved AS (
+	UPDATE runs r SET
+		state = 'queued', attempt = r.attempt + 1, ready_generation = r.ready_generation + 1,
+		queued_at = now(), started_at = NULL, finished_at = NULL, next_retry_at = NULL,
+		error = NULLIF(` + reason + `::text, ''), ` + RunTimelineSet + `
+	FROM candidates c
+	WHERE r.id = c.id
+	RETURNING old.state AS from_state, r.*
+)` + RunMoveEffects(RunNoLease) + `,
+failed_tasks AS (
+	UPDATE worker_tasks SET status = 'failed', finished_at = now()
+	WHERE id IN (SELECT id FROM open_tasks)
+	RETURNING id
+)
+SELECT count(*) FROM failed_tasks`
+}
+
 // RecoverStaleWorkerTasks marks stale workers' open assignments failed and
 // requeues still-executing worker-mode runs before the worker row is evicted.
 func (q *Queries) RecoverStaleWorkerTasks(ctx context.Context, cutoff time.Time, reason string) (int64, error) {
@@ -223,121 +254,22 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 	defer span.End()
 	activeWorkerIDs, activeProjectIDs := activeWorkerRefArrays(activeWorkers)
 
-	_, ok := q.db.(TxBeginner)
-	if !ok {
-		return 0, fmt.Errorf("recover stale worker tasks requires transaction support: %w", ErrTransactionUnsupported)
-	}
+	query := requeueLostWorkerRunsSQL(`
+	SELECT wt.id, wt.run_id
+	FROM worker_tasks wt
+	JOIN workers w ON w.id = wt.worker_id AND w.project_id = wt.project_id
+	WHERE wt.status IN ('assigned', 'accepted')
+	  AND w.last_seen_at < $1
+	  AND (w.stream_lease_expires_at IS NULL OR w.stream_lease_expires_at < now())
+	  AND NOT EXISTS (
+	    SELECT 1 FROM unnest($3::text[], $4::uuid[]) AS active(id, project_id)
+	    WHERE active.id = w.id AND active.project_id = w.project_id
+	  )`, "$2")
 
 	var affected int64
-	err := q.withTx(ctx, func(txQ *Queries) error {
-		const query = `
-			WITH stale_workers AS (
-				SELECT id, project_id
-				FROM workers
-				WHERE last_seen_at < $1
-				  AND (stream_lease_expires_at IS NULL OR stream_lease_expires_at < NOW())
-				  AND NOT EXISTS (
-				    SELECT 1
-				    FROM unnest($3::text[], $4::uuid[]) AS active(id, project_id)
-				    WHERE active.id = workers.id
-				      AND active.project_id = workers.project_id
-				  )
-			),
-			open_tasks AS (
-				SELECT wt.id, wt.run_id
-				FROM worker_tasks wt
-				JOIN stale_workers sw
-				  ON sw.id = wt.worker_id
-				 AND sw.project_id = wt.project_id
-				WHERE wt.status IN ('assigned', 'accepted')
-			),
-			candidates AS MATERIALIZED (
-				SELECT
-					ot.id AS task_id,
-					s.run_id,
-					s.job_id,
-					COALESCE(s.concurrency_key, '') AS concurrency_key,
-					COALESCE(c.attempt, s.attempt) AS attempt,
-					s.status AS from_status,
-					s.ready_generation,
-					s.job_max_concurrency,
-					s.job_max_concurrency_per_key,
-					c.run_id IS NOT NULL AS uses_active_claim
-				FROM open_tasks ot
-				JOIN job_run_state s ON s.run_id = ot.run_id
-				LEFT JOIN job_run_active_claims c
-				  ON c.run_id = s.run_id
-				 AND c.ready_generation = s.ready_generation
-				WHERE NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-				  AND (s.status = 'running' OR (s.status IN ('queued', 'scheduled') AND c.run_id IS NOT NULL))
-				FOR UPDATE OF s SKIP LOCKED
-			),
-			requeued_runs AS (
-				UPDATE job_run_state s
-				SET status = CASE WHEN c.uses_active_claim THEN s.status ELSE 'queued' END,
-				    started_at = NULL,
-				    finished_at = NULL,
-				    heartbeat_at = NULL,
-				    next_retry_at = NULL,
-				    ready_generation = s.ready_generation + 1,
-				    updated_at = NOW()
-				FROM candidates c
-				WHERE s.run_id = c.run_id
-				RETURNING s.run_id, c.job_id, c.concurrency_key, c.attempt, c.from_status,
-				          c.job_max_concurrency, c.job_max_concurrency_per_key,
-				          c.uses_active_claim, s.ready_generation
-			),
-			ready_events AS (
-				INSERT INTO job_run_ready_events (run_id, ready_generation, attempt, reason)
-				SELECT run_id, ready_generation, attempt, 'worker_recovered'
-				FROM requeued_runs
-				WHERE uses_active_claim
-				ON CONFLICT (run_id, ready_generation, reason) DO NOTHING
-				RETURNING 1
-			),
-			released AS (
-				UPDATE job_active_counts c
-				SET count = GREATEST(c.count - 1, 0),
-				    updated_at = NOW()
-				FROM requeued_runs r
-				WHERE (COALESCE(r.job_max_concurrency, 0) > 0 OR COALESCE(r.job_max_concurrency_per_key, 0) > 0)
-				  AND NOT r.uses_active_claim
-				  AND c.job_id = r.job_id
-				  AND c.concurrency_key = r.concurrency_key
-				  AND c.count <> 0
-				RETURNING 1
-			),
-			lifecycle_events AS (
-				INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-				SELECT run_id, from_status, 'queued', attempt,
-				       jsonb_build_object('error', $2::text)
-				FROM requeued_runs
-				RETURNING 1
-			),
-			cache_versions AS (
-				INSERT INTO job_run_cache_versions (run_id, cache_version)
-				SELECT run_id, strait_next_run_cache_version(run_id)
-				FROM requeued_runs
-				RETURNING 1
-			),
-			failed_tasks AS (
-				UPDATE worker_tasks
-				SET status = 'failed',
-				    finished_at = NOW()
-				WHERE id IN (SELECT id FROM open_tasks)
-				RETURNING id
-			)
-			SELECT COUNT(*) FROM failed_tasks`
-
-		if err := txQ.db.QueryRow(ctx, query, cutoff, reason, activeWorkerIDs, activeProjectIDs).Scan(&affected); err != nil {
-			return fmt.Errorf("recover stale worker tasks: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
+	if err := q.db.QueryRow(ctx, query, cutoff, reason, activeWorkerIDs, activeProjectIDs).Scan(&affected); err != nil {
+		return 0, fmt.Errorf("recover stale worker tasks: %w", err)
 	}
-
 	return affected, nil
 }
 
@@ -371,12 +303,8 @@ func (q *Queries) ListRecoverableStaleWorkerTaskRunIDs(ctx context.Context, cuto
 		)
 		SELECT ot.run_id
 		FROM open_tasks ot
-		JOIN job_run_state s ON s.run_id = ot.run_id
-		LEFT JOIN job_run_active_claims c
-		  ON c.run_id = s.run_id
-		 AND c.ready_generation = s.ready_generation
-		WHERE NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-		  AND (s.status = 'running' OR (s.status IN ('queued', 'scheduled') AND c.run_id IS NOT NULL))`,
+		JOIN runs r ON r.id = ot.run_id
+		WHERE r.state = 'running'`,
 		cutoff,
 		activeWorkerIDs,
 		activeProjectIDs,
@@ -595,13 +523,12 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 		`WITH target AS (
 			SELECT wt.id
 			FROM worker_tasks wt
-			JOIN job_runs jr ON jr.id = wt.run_id
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			JOIN runs jr ON jr.id = wt.run_id
 			WHERE wt.status = $1
 			  AND wt.result_status IS NOT NULL
 			  AND wt.result_received_at IS NOT NULL
 			  AND wt.result_received_at < $2
-			  AND COALESCE(s.status, jr.status) = 'running'
+			  AND jr.state = 'running'
 			ORDER BY wt.result_received_at ASC
 			LIMIT $3
 			FOR UPDATE OF wt SKIP LOCKED
@@ -854,110 +781,18 @@ func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeueOpenWorkerTasks")
 	defer span.End()
 
-	_, ok := q.db.(TxBeginner)
-	if !ok {
-		return 0, fmt.Errorf("requeue open worker tasks requires transaction support: %w", ErrTransactionUnsupported)
-	}
+	query := requeueLostWorkerRunsSQL(`
+	SELECT id, run_id
+	FROM worker_tasks
+	WHERE worker_id = $1
+	  AND project_id = $2
+	  AND status IN ('assigned', 'accepted')
+	  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)`, "$3")
 
 	var affected int64
-	err := q.withTx(ctx, func(txQ *Queries) error {
-		const query = `
-			WITH open_tasks AS (
-				SELECT id, run_id
-				FROM worker_tasks
-				WHERE worker_id = $1
-				  AND project_id = $2
-				  AND status IN ('assigned', 'accepted')
-				  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)
-			),
-			candidates AS MATERIALIZED (
-				SELECT
-					ot.id AS task_id,
-					s.run_id,
-					s.job_id,
-					COALESCE(s.concurrency_key, '') AS concurrency_key,
-					COALESCE(c.attempt, s.attempt) AS attempt,
-					s.status AS from_status,
-					s.ready_generation,
-					s.job_max_concurrency,
-					s.job_max_concurrency_per_key,
-					c.run_id IS NOT NULL AS uses_active_claim
-				FROM open_tasks ot
-				JOIN job_run_state s ON s.run_id = ot.run_id
-				LEFT JOIN job_run_active_claims c
-				  ON c.run_id = s.run_id
-				 AND c.ready_generation = s.ready_generation
-				WHERE NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-				  AND (s.status = 'running' OR (s.status IN ('queued', 'scheduled') AND c.run_id IS NOT NULL))
-				FOR UPDATE OF s SKIP LOCKED
-			),
-			requeued_runs AS (
-				UPDATE job_run_state s
-				SET status = CASE WHEN c.uses_active_claim THEN s.status ELSE 'queued' END,
-				    attempt = c.attempt + 1,
-				    started_at = NULL,
-				    finished_at = NULL,
-				    heartbeat_at = NULL,
-				    next_retry_at = NULL,
-				    ready_generation = s.ready_generation + 1,
-				    updated_at = NOW()
-				FROM candidates c
-				WHERE s.run_id = c.run_id
-				RETURNING s.run_id, c.job_id, c.concurrency_key, s.attempt, c.from_status,
-				          c.job_max_concurrency, c.job_max_concurrency_per_key,
-				          c.uses_active_claim, s.ready_generation
-			),
-			ready_events AS (
-				INSERT INTO job_run_ready_events (run_id, ready_generation, attempt, reason)
-				SELECT run_id, ready_generation, attempt, 'worker_recovered'
-				FROM requeued_runs
-				WHERE uses_active_claim
-				ON CONFLICT (run_id, ready_generation, reason) DO NOTHING
-				RETURNING 1
-			),
-			released AS (
-				UPDATE job_active_counts c
-				SET count = GREATEST(c.count - 1, 0),
-				    updated_at = NOW()
-				FROM requeued_runs r
-				WHERE (COALESCE(r.job_max_concurrency, 0) > 0 OR COALESCE(r.job_max_concurrency_per_key, 0) > 0)
-				  AND NOT r.uses_active_claim
-				  AND c.job_id = r.job_id
-				  AND c.concurrency_key = r.concurrency_key
-				  AND c.count <> 0
-				RETURNING 1
-			),
-			lifecycle_events AS (
-				INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-				SELECT run_id, from_status, 'queued', attempt,
-				       jsonb_build_object('error', $3::text)
-				FROM requeued_runs
-				RETURNING 1
-			),
-			cache_versions AS (
-				INSERT INTO job_run_cache_versions (run_id, cache_version)
-				SELECT run_id, strait_next_run_cache_version(run_id)
-				FROM requeued_runs
-				RETURNING 1
-			),
-			failed_tasks AS (
-				UPDATE worker_tasks
-				SET status = 'failed',
-				    finished_at = NOW()
-				WHERE id IN (SELECT id FROM open_tasks)
-				RETURNING id
-			)
-			SELECT COUNT(*) FROM failed_tasks`
-
-		if err := txQ.db.QueryRow(ctx, query, workerID, projectID, reason, taskID).Scan(&affected); err != nil {
-			return fmt.Errorf("requeue open worker tasks: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
+	if err := q.db.QueryRow(ctx, query, workerID, projectID, reason, taskID).Scan(&affected); err != nil {
+		return 0, fmt.Errorf("requeue open worker tasks: %w", err)
 	}
-
 	return affected, nil
 }
 

@@ -174,7 +174,10 @@ func TestRetryQuarantinedOutbox_CopiesEnqueueFieldsAndTracksLineage(t *testing.T
 			testutil.ID("outbox-source"),
 	)
 
-	rows, err := q.ClaimUnconsumedOutbox(ctx, 10)
+	claimTx, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer claimTx.Rollback(ctx) //nolint:errcheck // read-only claim.
+	rows, err := store.ClaimOutboxInTx(ctx, claimTx, 10, "test-flusher", time.Minute)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, cloned.

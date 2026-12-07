@@ -486,11 +486,10 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 		       et.timeout_secs, et.requested_at, et.received_at, et.expires_at, et.error,
 		       et.notify_url, et.notify_status, et.trigger_type, et.sent_by
 		FROM event_triggers et
-		JOIN job_runs r ON r.id = et.job_run_id
-		LEFT JOIN job_run_read_state s ON s.run_id = r.id
+		JOIN runs r ON r.id = et.job_run_id
 		WHERE et.status = 'received'
 		  AND et.source_type = 'job_run'
-		  AND COALESCE(s.status, r.status) = 'waiting'
+		  AND r.state = 'waiting'
 		  AND et.received_at < NOW() - INTERVAL '30 seconds'
 		LIMIT 1000)
 	`
@@ -734,30 +733,6 @@ func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, triggerID strin
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventAndRequeueRun")
 	defer span.End()
 
-	requeueRun := func(txQ *Queries) error {
-		// Event receipt is the one valid resume edge from waiting back to
-		// queued. It intentionally bypasses the public FSM validator while
-		// still using the split-state transition helper for cache, lifecycle,
-		// and ready-generation updates.
-		moved, err := txQ.tryUpdateRunStateStatus(ctx, jobRunID, domain.RunStateWaiting, domain.RunStateQueued, nil, nil)
-		if err != nil {
-			return fmt.Errorf("requeue run: %w", err)
-		}
-		if !moved {
-			return fmt.Errorf("%w: id %s from %s", ErrRunConflict, jobRunID, domain.RunStateWaiting)
-		}
-		if len(payload) > 0 {
-			if err := txQ.CreateRunCheckpoint(ctx, &domain.RunCheckpoint{
-				RunID:  jobRunID,
-				Source: "event_trigger",
-				State:  payload,
-			}); err != nil {
-				return fmt.Errorf("create event checkpoint: %w", err)
-			}
-		}
-		return nil
-	}
-
 	_, ok := q.db.(TxBeginner)
 	if !ok {
 		// Non-atomic fallback is unsafe: marking the trigger as received and
@@ -771,8 +746,42 @@ func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, triggerID strin
 		if err := txQ.UpdateEventTriggerStatusFrom(ctx, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
 			return fmt.Errorf("update trigger status: %w", err)
 		}
-		return requeueRun(txQ)
+		return txQ.requeueWaitingRun(ctx, jobRunID, payload)
 	})
+}
+
+// RequeueWaitingRun resumes a run that waited for an event: the move back to the queue and the
+// checkpoint holding the event payload commit together. A run that is no longer waiting returns
+// ErrRunConflict.
+func (q *Queries) RequeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeueWaitingRun")
+	defer span.End()
+
+	if _, ok := q.db.(TxBeginner); !ok {
+		return fmt.Errorf("requeue waiting run requires transaction support: %w", ErrTransactionUnsupported)
+	}
+	return q.withTx(ctx, func(txQ *Queries) error {
+		return txQ.requeueWaitingRun(ctx, runID, payload)
+	})
+}
+
+// requeueWaitingRun is the one resume edge from waiting to queued, so it skips the move table and
+// keeps the compare-and-set. It runs inside the caller's transaction.
+func (q *Queries) requeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error {
+	moved, err := q.moveRun(ctx, runID, domain.RunStateWaiting, domain.RunStateQueued, nil, nil)
+	if err != nil {
+		return fmt.Errorf("requeue run: %w", err)
+	}
+	if !moved {
+		return fmt.Errorf("%w: id %s from %s", ErrRunConflict, runID, domain.RunStateWaiting)
+	}
+	if len(payload) == 0 {
+		return nil
+	}
+	if err := q.CreateRunCheckpoint(ctx, &domain.RunCheckpoint{RunID: runID, Source: "event_trigger", State: payload}); err != nil {
+		return fmt.Errorf("create event checkpoint: %w", err)
+	}
+	return nil
 }
 
 // BatchReceiveEventTriggers atomically marks multiple triggers as received

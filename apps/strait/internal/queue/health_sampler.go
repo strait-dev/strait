@@ -13,7 +13,7 @@ import (
 )
 
 // HealthSampler periodically queries pg_stat_user_tables and publishes
-// per-partition live/dead tuple counts and HOT update ratio. It also samples
+// live/dead tuple counts and the HOT update ratio of the run tables. It also samples
 // the oldest queued row age so the dashboard has a direct signal for
 // backlog growth.
 //
@@ -79,9 +79,7 @@ func (h *HealthSampler) SampleOnce(ctx context.Context) {
 
 	h.samplePartitions(ctx)
 	h.sampleOldestQueued(ctx)
-	h.sampleHistoryLiveTuples(ctx)
 	h.sampleQueueDepthByStatus(ctx)
-	h.sampleStrandedTerminal(ctx)
 	h.sampleIndexHealth(ctx)
 	h.sampleOutboxClaimHealth(ctx)
 }
@@ -95,7 +93,7 @@ SELECT
   COALESCE(n_tup_upd, 0)           AS upd,
   COALESCE(n_tup_hot_upd, 0)       AS hot_upd
 FROM pg_stat_user_tables
-WHERE relname = 'job_runs' OR relname LIKE 'job_runs_%'
+WHERE relname IN ('runs', 'run_attempts', 'run_slots', 'run_events')
 `
 	rows, err := h.db.Query(ctx, q)
 	if err != nil {
@@ -121,24 +119,12 @@ WHERE relname = 'job_runs' OR relname LIKE 'job_runs_%'
 	}
 }
 
-func (h *HealthSampler) sampleHistoryLiveTuples(ctx context.Context) {
-	const q = `
-SELECT COALESCE(n_live_tup, 0) FROM pg_stat_user_tables
-WHERE relname = 'job_runs_history'
-`
-	var liveTuples int64
-	if err := h.db.QueryRow(ctx, q).Scan(&liveTuples); err != nil {
-		h.logger.Debug("queue health sample: history live tuples query failed", "error", err)
-		return
-	}
-	h.metrics.HistoryLiveTuples.Record(ctx, liveTuples)
-}
-
 func (h *HealthSampler) sampleQueueDepthByStatus(ctx context.Context) {
 	const q = `
-SELECT status, COUNT(*) FROM job_run_read_state
-WHERE status IN ('queued', 'scheduled', 'running', 'waiting', 'dead_letter')
-GROUP BY status
+SELECT state, COUNT(*) FROM runs
+WHERE state IN ('queued', 'scheduled', 'running', 'waiting')
+   OR (state = 'dead_letter' AND visible_until IS NULL)
+GROUP BY state
 `
 	rows, err := h.db.Query(ctx, q)
 	if err != nil {
@@ -158,27 +144,11 @@ GROUP BY status
 	}
 }
 
-func (h *HealthSampler) sampleStrandedTerminal(ctx context.Context) {
-	const q = `
-SELECT COUNT(*) FROM job_runs
-WHERE finished_at IS NOT NULL
-  AND finished_at < NOW() - INTERVAL '48 hours'
-  AND status IN ('completed', 'failed', 'canceled', 'expired', 'timed_out')
-`
-	var count int64
-	if err := h.db.QueryRow(ctx, q).Scan(&count); err != nil {
-		h.logger.Debug("queue health sample: stranded terminal query failed", "error", err)
-		return
-	}
-	h.metrics.ArchiveStrandedTerminal.Record(ctx, count)
-}
-
 func (h *HealthSampler) sampleOldestQueued(ctx context.Context) {
 	const q = `
 SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(created_at))), 0)
-FROM job_runs jr
-LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-WHERE COALESCE(s.status, jr.status) = 'queued'
+FROM runs
+WHERE state = 'queued'
 `
 	var age float64
 	if err := h.db.QueryRow(ctx, q).Scan(&age); err != nil {
@@ -197,7 +167,7 @@ func (h *HealthSampler) sampleIndexHealth(ctx context.Context) {
 	// is not installed (common on managed Postgres without explicit
 	// CREATE EXTENSION), hasPgstatindex skips this query so Postgres does
 	// not log an ERROR for every sampler tick.
-	const q = `SELECT COALESCE(dead_items, 0) FROM pgstatindex('idx_runs_queue_covering'::regclass)`
+	const q = `SELECT COALESCE(dead_items, 0) FROM pgstatindex('idx_runs_queued'::regclass)`
 	var deadItems int64
 	if err := h.db.QueryRow(ctx, q).Scan(&deadItems); err != nil {
 		h.logger.Debug("queue health sample: pgstatindex query failed", "error", err)

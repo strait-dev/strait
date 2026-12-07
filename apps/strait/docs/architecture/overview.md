@@ -46,7 +46,7 @@ and queue samplers.
    limits, and project quotas (`trigger_idempotency.go`, `trigger_dedup.go`,
    `trigger_admission.go`).
 2. **Persist and enqueue.** `queue.Queue.Enqueue` (or `EnqueueInTx` inside the caller's
-   transaction) writes the `job_runs` row and, when the run is ready, a PgQue ready event in
+   transaction) writes the `runs` row and, when the run is ready, a PgQue ready event in
    the same transaction (`internal/queue/pgque_enqueue.go`). Future enqueues go through the
    enqueue outbox (`internal/queue/outbox.go`).
 3. **Wake and claim.** In `worker` mode the executor wakes on Postgres LISTEN/NOTIFY
@@ -67,8 +67,7 @@ and queue samplers.
 
 The scheduler loops recover what the path above can drop: the reaper retries or fails runs
 whose executor went stale and expires old ones (`reaper.go`), the ready-run reconciler re-emits
-missing or stale PgQue ready events every 10 seconds, the counter reconciler repairs counters, and retention loops delete
-old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
+missing or stale PgQue ready events every 10 seconds, and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
 The cron scheduler runs in every worker: a job fire commits its claim and its run in one
 transaction, and each schedule load replays the latest due time that has no claim
 (`internal/scheduler/cron_fire.go`).

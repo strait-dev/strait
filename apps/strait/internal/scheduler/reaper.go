@@ -47,6 +47,7 @@ type ReaperStore interface {
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	DeleteTerminalRunsPastRetention(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	RequeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
@@ -65,17 +66,20 @@ type ReaperStore interface {
 	DeleteAuditDeadletterOlderThan(ctx context.Context, cutoff time.Time) (map[string]int64, error)
 	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
 	DeleteAuditEventDeadletter(ctx context.Context, id, projectID string) error
-	ArchiveTerminalRunsPastRetention(ctx context.Context, shortRetention, longRetention time.Duration, batchSize int) (int64, error)
-	DeleteHistoryRunsPastRetention(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 	ArchiveConsumedOutboxBatch(ctx context.Context, olderThan time.Duration, batchSize int) (int64, error)
 	DeleteOutboxHistoryPastRetention(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 	PurgeQuarantinedOutboxOlderThan(ctx context.Context, cutoff time.Time, limit int) (int64, error)
-	GetRunFromHistory(ctx context.Context, id string) (*domain.JobRun, error)
 }
 
 type staleRunRetryStore interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
-	ScheduleRetry(ctx context.Context, runID string, at time.Time, attempt int) error
+}
+
+// DeadLetterCap bounds the dead-letter queue. proceed=false means the queue is
+// full and the run must end in another terminal state. With proceed=true an
+// error is a failed depth check, which does not block the move.
+type DeadLetterCap interface {
+	EnforceBeforeTransition(ctx context.Context, projectID, jobID string) (proceed bool, err error)
 }
 
 // DLQMonitorStore is an optional interface for DLQ depth monitoring.
@@ -192,6 +196,7 @@ type Reaper struct {
 	auditDLQMaxAgeDays         int
 	auditDLQMaxReclaimAttempts int
 	archiveEnabled             bool
+	deadLetterCap              DeadLetterCap
 	allowPrivateEndpoints      bool
 	rotationWebhookClient      *http.Client
 	rotationSecretDecryptor    SecretDecryptor
@@ -347,6 +352,12 @@ func (r *Reaper) WithChExporter(e *clickhouse.Exporter) *Reaper {
 
 func (r *Reaper) WithArchiveEnabled(enabled bool) *Reaper {
 	r.archiveEnabled = enabled
+	return r
+}
+
+// WithDeadLetterCap applies the dead-letter queue cap to runs the reaper ends.
+func (r *Reaper) WithDeadLetterCap(limit DeadLetterCap) *Reaper {
+	r.deadLetterCap = limit
 	return r
 }
 
@@ -948,9 +959,7 @@ func (r *Reaper) reapInconsistentEventTriggers(ctx context.Context) {
 			if trigger.JobRunID == "" {
 				continue
 			}
-			if err := r.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateQueued, map[string]any{
-				"checkpoint_data": trigger.ResponsePayload,
-			}); err != nil {
+			if err := r.store.RequeueWaitingRun(ctx, trigger.JobRunID, trigger.ResponsePayload); err != nil {
 				slog.Error("failed to reconcile event trigger job run", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)
 			} else {
 				slog.Info("reconciled inconsistent event trigger", "trigger_id", trigger.ID, "source_type", trigger.SourceType)
@@ -1050,11 +1059,15 @@ func (r *Reaper) reapStale(ctx context.Context) {
 	r.recordOperation(ctx, operation, "success")
 
 	for _, run := range runs {
-		switch r.retryStaleRun(ctx, &run) {
+		// Every write for this run is fenced on the claim this pass judged
+		// stale and on its last heartbeat, so a run that moved on or reported
+		// in since the read is left alone.
+		claimCtx := store.WithRunSilentSince(store.WithRunClaim(ctx, run.ID, run.ClaimGeneration), run.ID, run.HeartbeatAt)
+		switch r.retryStaleRun(claimCtx, &run) {
 		case staleRetryRequeued, staleRetryDeferred:
 			continue
 		case staleRetryExhausted:
-			r.crashStaleRun(ctx, &run)
+			r.crashStaleRun(claimCtx, &run)
 		}
 	}
 }
@@ -1068,9 +1081,9 @@ const (
 	// staleRetryExhausted means no attempt is left (or the job is gone), so the
 	// run ends dead_letter with reason crash.
 	staleRetryExhausted
-	// staleRetryDeferred means the retry decision could not be made or recorded
-	// because of an error. The run stays running and the next pass decides
-	// again; ending it here would end a run that still has attempts left.
+	// staleRetryDeferred means this pass writes nothing: the decision could not
+	// be made or recorded because of an error, or the run moved on after the
+	// stale read. Ending it here would end a run that still has attempts left.
 	staleRetryDeferred
 )
 
@@ -1099,25 +1112,19 @@ func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) staleRet
 
 	nextAttempt := run.Attempt + 1
 	retryAt := nextStaleRunRetryAt(run.Attempt)
-	if err := retryStore.ScheduleRetry(ctx, run.ID, retryAt, nextAttempt); err != nil {
-		slog.Error("failed to schedule stale run retry; leaving the run for the next pass", "run_id", run.ID, "job_id", run.JobID, "error", err)
-		return staleRetryDeferred
-	}
-
+	// One write requeues the run and sets its retry time, so a crash cannot
+	// leave one without the other.
 	fields := map[string]any{
-		"attempt":      nextAttempt,
-		"started_at":   nil,
-		"finished_at":  nil,
-		"heartbeat_at": nil,
-		"error":        "heartbeat lost; retry scheduled",
+		"attempt":       nextAttempt,
+		"started_at":    nil,
+		"finished_at":   nil,
+		"next_retry_at": retryAt,
+		"error":         "heartbeat lost; retry scheduled",
 	}
 	if err := r.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, fields); err != nil {
 		if errors.Is(err, store.ErrRunConflict) {
-			// The run is not in a state the requeue can move. Retrying every
-			// pass would leave it running forever, so end it the way a run
-			// with no attempts left is ended.
-			slog.Warn("stale run cannot be requeued; dead lettering it", "run_id", run.ID, "job_id", run.JobID, "error", err)
-			return staleRetryExhausted
+			slog.Info("stale run moved on before it could be requeued", "run_id", run.ID, "job_id", run.JobID)
+			return staleRetryDeferred
 		}
 		slog.Error("failed to requeue stale run; leaving the run for the next pass", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		return staleRetryDeferred
@@ -1129,23 +1136,45 @@ func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) staleRet
 	return staleRetryRequeued
 }
 
+// crashStaleRun ends a run that lost its heartbeat on its last attempt.
 func (r *Reaper) crashStaleRun(ctx context.Context, run *domain.JobRun) {
-	err := r.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{
+	target, errMsg := r.deadLetterTarget(ctx, run, "heartbeat lost")
+	err := r.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, target, map[string]any{
 		"finished_at":    time.Now(),
-		"error":          "heartbeat lost",
+		"error":          errMsg,
 		"failure_reason": domain.FailureReasonCrash,
 	})
 	if err != nil {
-		slog.Error("failed to dead letter stale run", "run_id", run.ID, "job_id", run.JobID, "error", err)
+		if errors.Is(err, store.ErrRunConflict) {
+			slog.Info("stale run moved on before it could be ended", "run_id", run.ID, "job_id", run.JobID)
+			return
+		}
+		slog.Error("failed to end stale run", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		return
 	}
-	run.Status = domain.RunStateDeadLetter
+	run.Status = target
 	run.FailureReason = domain.FailureReasonCrash
-	run.Error = "heartbeat lost"
+	run.Error = errMsg
 
 	r.notifyWorkflowCallback(ctx, run)
 
-	slog.Warn("stale run dead lettered after heartbeat loss", "run_id", run.ID, "job_id", run.JobID)
+	slog.Warn("stale run ended after heartbeat loss", "run_id", run.ID, "job_id", run.JobID, "status", target)
+}
+
+// deadLetterTarget applies the dead-letter cap: a full queue ends the run
+// failed, with the overflow stated in its error.
+func (r *Reaper) deadLetterTarget(ctx context.Context, run *domain.JobRun, errMsg string) (domain.RunStateName, string) {
+	if r.deadLetterCap == nil {
+		return domain.RunStateDeadLetter, errMsg
+	}
+	proceed, err := r.deadLetterCap.EnforceBeforeTransition(ctx, run.ProjectID, run.JobID)
+	if !proceed {
+		return domain.RunStateFailed, "dlq overflow: cap reached before dead-lettering run: " + errMsg
+	}
+	if err != nil {
+		slog.Warn("dlq cap check failed; allowing dead-letter transition", "run_id", run.ID, "job_id", run.JobID, "error", err)
+	}
+	return domain.RunStateDeadLetter, errMsg
 }
 
 func nextStaleRunRetryAt(attempt int) time.Time {
@@ -1199,17 +1228,17 @@ func (r *Reaper) reapTerminalRetention(ctx context.Context) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapTerminalRetention")
 	defer span.End()
 
+	short := r.shortRetention
 	if r.archiveEnabled {
-		r.archiveTerminalRuns(ctx)
 		r.archiveConsumedOutbox(ctx)
 		r.purgeStaleQuarantinedOutbox(ctx)
-		r.reapHistoryRetention(ctx)
 		r.reapOutboxHistoryRetention(ctx)
-		return
+		// With archiving on, every terminal run is kept for the long window.
+		short = r.longRetention
 	}
 
 	const operation = "reap_terminal_retention"
-	deleted, err := r.store.DeleteTerminalRunsPastRetention(ctx, r.shortRetention, r.longRetention)
+	deleted, err := r.store.DeleteTerminalRunsPastRetention(ctx, short, r.longRetention)
 	if err != nil {
 		slog.Error("failed to delete retained terminal runs", "error", err)
 		r.recordOperation(ctx, operation, "error")
@@ -1219,47 +1248,6 @@ func (r *Reaper) reapTerminalRetention(ctx context.Context) {
 	r.recordDeleted(ctx, "terminal_runs", deleted)
 	if deleted > 0 {
 		slog.Info("deleted terminal runs past retention", "count", deleted)
-	}
-}
-
-func (r *Reaper) archiveTerminalRuns(ctx context.Context) {
-	const operation = "archive_terminal_runs"
-	batchSize := r.deleteBatchLimit
-	if batchSize <= 0 {
-		batchSize = 100
-	}
-
-	archived, err := r.store.ArchiveTerminalRunsPastRetention(ctx, r.shortRetention, r.longRetention, batchSize)
-	if err != nil {
-		slog.Error("failed to archive terminal runs", "error", err)
-		r.recordOperation(ctx, operation, "error")
-		return
-	}
-	r.recordOperation(ctx, operation, "success")
-	r.recordDeleted(ctx, "archived_runs", archived)
-	if archived > 0 {
-		slog.Info("archived terminal runs to history", "count", archived)
-	}
-}
-
-func (r *Reaper) reapHistoryRetention(ctx context.Context) {
-	const operation = "reap_history_retention"
-	batchSize := r.deleteBatchLimit
-	if batchSize <= 0 {
-		batchSize = 100
-	}
-
-	cutoff := time.Now().Add(-r.longRetention)
-	deleted, err := r.store.DeleteHistoryRunsPastRetention(ctx, cutoff, batchSize)
-	if err != nil {
-		slog.Error("failed to delete history runs past retention", "error", err)
-		r.recordOperation(ctx, operation, "error")
-		return
-	}
-	r.recordOperation(ctx, operation, "success")
-	r.recordDeleted(ctx, "history_runs", deleted)
-	if deleted > 0 {
-		slog.Info("deleted history runs past retention", "count", deleted)
 	}
 }
 

@@ -33,8 +33,7 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 	transition := newTimeoutRunTransition(run, job, policy, now)
 	if transition.retry {
 		e.requeueRunForRetry(ctx, run, job, transition.retryAt, transition.fields, execTrace, retryRequeueLogMessages{
-			scheduleFailure: "failed to schedule timeout retry",
-			updateFailure:   "failed to re-enqueue timed out run",
+			updateFailure: "failed to re-enqueue timed out run",
 		})
 		return
 	}

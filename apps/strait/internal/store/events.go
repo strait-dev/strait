@@ -15,70 +15,72 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-func (q *Queries) InsertEvent(ctx context.Context, event *domain.RunEvent) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertEvent")
-	defer span.End()
+// insertTimelineEventSQL appends an event to the timeline of the run `where` selects, counting it
+// against the cap. It returns no row when `where` selects no run.
+func insertTimelineEventSQL(where string) string {
+	return `
+		WITH counted AS (
+			UPDATE runs r SET ` + RunTimelineSet + `
+			WHERE ` + where + `
+			RETURNING r.id, r.timeline_events, r.timeline_dropped
+		),
+		inserted AS (
+			INSERT INTO run_events (id, run_id, type, level, message, data)
+			SELECT $1::uuid, c.id,
+			       CASE WHEN c.timeline_events <= 10000 THEN $3::text ELSE 'timeline_truncated' END,
+			       CASE WHEN c.timeline_events <= 10000 THEN $4::text ELSE 'info' END,
+			       CASE WHEN c.timeline_events <= 10000 THEN $5::text
+			            ELSE 'timeline is full; later events are dropped' END,
+			       CASE WHEN c.timeline_events <= 10000 THEN COALESCE($6::jsonb, '{}'::jsonb)
+			            ELSE '{}'::jsonb END
+			FROM counted c
+			WHERE c.timeline_events <= 10000 OR c.timeline_dropped = 1
+			RETURNING created_at
+		)
+		SELECT COALESCE((SELECT created_at FROM inserted), now()) FROM counted`
+}
 
+func timelineEventArgs(event *domain.RunEvent) []any {
 	if event.ID == "" {
 		event.ID = uuid.Must(uuid.NewV7()).String()
 	}
-
-	query := `
-		INSERT INTO run_events (id, run_id, type, level, message, data)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING created_at`
-
-	err := q.db.QueryRow(
-		ctx,
-		query,
+	return []any{
 		event.ID,
 		event.RunID,
 		event.Type,
 		dbscan.NilIfEmptyString(event.Level),
 		event.Message,
 		dbscan.NilIfEmptyRawMessage(event.Data),
-	).Scan(&event.CreatedAt)
+	}
+}
+
+// InsertEvent appends an event to a run's timeline. Past the cap the event is counted and
+// dropped, and the call still succeeds.
+func (q *Queries) InsertEvent(ctx context.Context, event *domain.RunEvent) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertEvent")
+	defer span.End()
+
+	args := timelineEventArgs(event)
+	err := q.db.QueryRow(ctx, insertTimelineEventSQL("r.id = $2::uuid"), args...).Scan(&event.CreatedAt)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("insert event: %w", ErrRunNotFound)
+		}
 		return fmt.Errorf("insert event: %w", err)
 	}
 
 	return nil
 }
 
+// InsertEventForActiveRun is InsertEvent for the holder of one attempt of a running or waiting
+// run.
 func (q *Queries) InsertEventForActiveRun(ctx context.Context, event *domain.RunEvent, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertEventForActiveRun")
 	defer span.End()
 
-	if event.ID == "" {
-		event.ID = uuid.Must(uuid.NewV7()).String()
-	}
-
-	query := `
-		WITH active_run AS (
-			SELECT jr.id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-			WHERE jr.id = $2
-			  AND COALESCE(s.attempt, jr.attempt) = $7
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
-		)
-		INSERT INTO run_events (id, run_id, type, level, message, data)
-		SELECT $1, id, $3, $4, $5, $6
-		FROM active_run
-		RETURNING created_at`
-
-	err := q.db.QueryRow(
-		ctx,
-		query,
-		event.ID,
-		event.RunID,
-		event.Type,
-		dbscan.NilIfEmptyString(event.Level),
-		event.Message,
-		dbscan.NilIfEmptyRawMessage(event.Data),
-		attempt,
-	).Scan(&event.CreatedAt)
-	if err != nil {
+	args := append(timelineEventArgs(event), attempt)
+	query := insertTimelineEventSQL("r.id = $2::uuid AND r.attempt = $7 AND r.state IN ('running', 'waiting')")
+	if err := q.db.QueryRow(ctx, query, args...).Scan(&event.CreatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, event.RunID, attempt)
 		}

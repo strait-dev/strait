@@ -467,7 +467,7 @@ func TestAreJobDependenciesSatisfiedUnit(t *testing.T) {
 					return &mockRows{scanFns: []func(dest ...any) error{jobDependencyScanFn(dep)}}, nil
 				}
 				db.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
-					require.Contains(t, sql, "FROM job_runs")
+					require.Contains(t, sql, "FROM runs")
 					require.Equal(t, "job-2", args[0])
 					if tt.wantFilter != "" {
 						require.Contains(t, sql, tt.wantFilter)

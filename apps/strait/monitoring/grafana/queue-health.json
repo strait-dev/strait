@@ -124,7 +124,7 @@
         }
       },
       {
-        "title": "Contention and visibility",
+        "title": "Lost runs and visibility",
         "type": "timeseries",
         "gridPos": {
           "h": 8,
@@ -133,15 +133,6 @@
           "y": 8
         },
         "targets": [
-          {
-            "refId": "A",
-            "expr": "sum by (queue) (rate(strait_queue_lock_skipped_total[$interval]))",
-            "legendFormat": "lock skipped {{queue}}",
-            "datasource": {
-              "type": "prometheus",
-              "uid": "${datasource}"
-            }
-          },
           {
             "refId": "B",
             "expr": "sum by (queue) (rate(strait_queue_visibility_timeout_expirations_total[$interval]))",

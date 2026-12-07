@@ -206,7 +206,7 @@ func (f trigCronFixture) claims(t *testing.T, ctx context.Context, at time.Time)
 
 func (f trigCronFixture) runsFor(t *testing.T, ctx context.Context, at time.Time) int {
 	t.Helper()
-	return f.count(t, ctx, `SELECT count(*) FROM job_runs WHERE job_id = $1 AND idempotency_key = $2`,
+	return f.count(t, ctx, `SELECT count(*) FROM runs WHERE definition_id = $1 AND idempotency_key = $2`,
 		f.job.ID, cronFireKey(f.job.ID, at))
 }
 

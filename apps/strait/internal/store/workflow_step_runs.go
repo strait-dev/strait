@@ -946,14 +946,13 @@ func (q *Queries) ListOrphanedStepRuns(ctx context.Context) ([]OrphanedStepRun, 
 	defer span.End()
 
 	query := `
-		SELECT wsr.id, wsr.step_ref, wsr.workflow_run_id, jr.id AS job_run_id, rs.status AS job_status
+		SELECT wsr.id, wsr.step_ref, wsr.workflow_run_id, jr.id AS job_run_id, jr.state AS job_status
 		FROM workflow_step_runs wsr
-		JOIN job_runs jr ON jr.workflow_step_run_id = wsr.id AND jr.id = wsr.job_run_id
-		JOIN job_run_read_state rs ON rs.run_id = jr.id
+		JOIN runs jr ON jr.workflow_step_run_id = wsr.id AND jr.id = wsr.job_run_id
 		WHERE wsr.status = 'running'
-		  AND rs.status IN ('completed','failed','timed_out','canceled','dead_letter','expired')
-		  AND rs.finished_at < NOW() - interval '30 seconds'
-		ORDER BY rs.finished_at ASC
+		  AND jr.state IN ('completed','failed','timed_out','canceled','dead_letter','expired')
+		  AND jr.finished_at < NOW() - interval '30 seconds'
+		ORDER BY jr.finished_at ASC
 		LIMIT 100`
 
 	rows, err := q.db.Query(ctx, query)

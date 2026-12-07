@@ -37,17 +37,8 @@ func TestRunStateChecksMatchDomain(t *testing.T) {
 		constraint string
 		want       []string
 	}{
-		{"job_runs", "job_runs_status_check", states},
-		{"job_run_state", "job_run_state_status_check", states},
-		{"job_run_terminal_state", "job_run_terminal_state_status_check", states},
-		{"job_runs_history", "job_runs_history_status_check", states},
-		{"job_run_lifecycle_events", "job_run_lifecycle_events_from_status_check", states},
-		{"job_run_lifecycle_events", "job_run_lifecycle_events_to_status_check", states},
-		{"queue_entries", "queue_entries_run_status_check", states},
-		{"job_runs", "job_runs_failure_reason_check", reasons},
-		{"job_run_state", "job_run_state_failure_reason_check", reasons},
-		{"job_run_terminal_state", "job_run_terminal_state_failure_reason_check", reasons},
-		{"job_runs_history", "job_runs_history_failure_reason_check", reasons},
+		{"runs", "runs_state_check", states},
+		{"runs", "runs_failure_reason_check", reasons},
 	}
 	for _, check := range checks {
 		var definition string
@@ -84,25 +75,24 @@ func TestRunStateChecksRejectBadRows(t *testing.T) {
 
 	for _, retired := range []string{"delayed", "dequeued", "executing", "crashed", "system_failed", "replay_staged"} {
 		t.Run("the retired state "+retired+" is rejected", func(t *testing.T) {
-			rejects(t, "UPDATE job_run_state SET status = '"+retired+"' WHERE run_id = $1")
-			rejects(t, "UPDATE job_runs SET status = '"+retired+"' WHERE id = $1")
+			rejects(t, "UPDATE runs SET state = '"+retired+"' WHERE id = $1")
 		})
 	}
 
 	t.Run("failed and dead_letter require a failure reason", func(t *testing.T) {
-		rejects(t, "UPDATE job_run_state SET status = 'failed' WHERE run_id = $1")
-		rejects(t, "UPDATE job_run_state SET status = 'dead_letter' WHERE run_id = $1")
+		rejects(t, "UPDATE runs SET state = 'failed' WHERE id = $1")
+		rejects(t, "UPDATE runs SET state = 'dead_letter' WHERE id = $1")
 	})
 
 	t.Run("a state that is not a failure carries no reason", func(t *testing.T) {
-		rejects(t, "UPDATE job_run_state SET failure_reason = 'job_error' WHERE run_id = $1")
+		rejects(t, "UPDATE runs SET failure_reason = 'job_error' WHERE id = $1")
 	})
 
 	t.Run("code_changed belongs to dead_letter only", func(t *testing.T) {
-		rejects(t, "UPDATE job_run_state SET status = 'failed', failure_reason = 'code_changed' WHERE run_id = $1")
+		rejects(t, "UPDATE runs SET state = 'failed', failure_reason = 'code_changed' WHERE id = $1")
 	})
 
 	t.Run("an unknown reason is rejected", func(t *testing.T) {
-		rejects(t, "UPDATE job_run_state SET status = 'failed', failure_reason = 'transient' WHERE run_id = $1")
+		rejects(t, "UPDATE runs SET state = 'failed', failure_reason = 'transient' WHERE id = $1")
 	})
 }

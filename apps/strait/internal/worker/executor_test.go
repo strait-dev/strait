@@ -34,8 +34,6 @@ type mockExecutorStore struct {
 	snoozeRunWithLockFn      func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	updateHeartbeatFn        func(ctx context.Context, id string) error
 	batchUpdateHeartbeatFn   func(ctx context.Context, ids []string) error
-	scheduleRetryFn          func(ctx context.Context, runID string, at time.Time, attempt int) error
-	clearRetryFn             func(ctx context.Context, runID string) error
 	canDispatchFn            func(ctx context.Context, endpointURL string, now time.Time) (bool, *time.Time, error)
 	recordFailureFn          func(ctx context.Context, endpointURL string, now time.Time, threshold int, openDuration time.Duration) error
 	recordSuccessFn          func(ctx context.Context, endpointURL string) error
@@ -49,12 +47,10 @@ type mockExecutorStore struct {
 	claimHealthProbeFn       func(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
 	recordHealthResultErr    error
 
-	mu                 sync.Mutex
-	statusCalls        []statusUpdateCall
-	heartbeatRunIDs    []string
-	scheduleRetryCalls []scheduleRetryCall
-	clearRetryCalls    []string
-	healthResultKeys   []string
+	mu               sync.Mutex
+	statusCalls      []statusUpdateCall
+	heartbeatRunIDs  []string
+	healthResultKeys []string
 }
 
 type scheduleRetryCall struct {
@@ -144,40 +140,45 @@ func (m *mockExecutorStore) BatchUpdateHeartbeat(ctx context.Context, ids []stri
 	return m.batchUpdateHeartbeatFn(ctx, ids)
 }
 
-func (m *mockExecutorStore) ScheduleRetry(ctx context.Context, runID string, at time.Time, attempt int) error {
-	m.mu.Lock()
-	m.scheduleRetryCalls = append(m.scheduleRetryCalls, scheduleRetryCall{runID: runID, at: at, attempt: attempt})
-	m.mu.Unlock()
-	if m.scheduleRetryFn != nil {
-		return m.scheduleRetryFn(ctx, runID, at, attempt)
-	}
-	return nil
-}
-
-func (m *mockExecutorStore) ClearRetry(ctx context.Context, runID string) error {
-	m.mu.Lock()
-	m.clearRetryCalls = append(m.clearRetryCalls, runID)
-	m.mu.Unlock()
-	if m.clearRetryFn != nil {
-		return m.clearRetryFn(ctx, runID)
-	}
-	return nil
-}
-
+// scheduleRetries lists the status writes that set a retry time. The retry time
+// is part of the write that moves the run, so there is no separate call to record.
 func (m *mockExecutorStore) scheduleRetries() []scheduleRetryCall {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]scheduleRetryCall, len(m.scheduleRetryCalls))
-	copy(out, m.scheduleRetryCalls)
+	var out []scheduleRetryCall
+	for _, call := range m.statusUpdates() {
+		at, ok := retryTimeField(call.fields)
+		if !ok || at == nil {
+			continue
+		}
+		attempt, _ := call.fields["attempt"].(int)
+		out = append(out, scheduleRetryCall{runID: call.id, at: *at, attempt: attempt})
+	}
 	return out
 }
 
+// clearRetries lists the runs whose status write removed any retry time.
 func (m *mockExecutorStore) clearRetries() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]string, len(m.clearRetryCalls))
-	copy(out, m.clearRetryCalls)
+	var out []string
+	for _, call := range m.statusUpdates() {
+		if at, ok := retryTimeField(call.fields); ok && at == nil {
+			out = append(out, call.id)
+		}
+	}
 	return out
+}
+
+func retryTimeField(fields map[string]any) (*time.Time, bool) {
+	value, ok := fields["next_retry_at"]
+	if !ok {
+		return nil, false
+	}
+	switch at := value.(type) {
+	case time.Time:
+		return &at, true
+	case *time.Time:
+		return at, true
+	default:
+		return nil, true
+	}
 }
 
 func (m *mockExecutorStore) GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error) {

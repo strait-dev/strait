@@ -42,8 +42,8 @@ func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) 
 
 	rows, err := testEnv.DB.Pool.Query(ctx,
 		`SELECT jr.id, jr.execution_mode, jr.queue_name
-		 FROM job_runs jr
-		 WHERE jr.job_id = $1`,
+		 FROM runs jr
+		 WHERE jr.definition_id = $1`,
 		jobID,
 	)
 	require.NoError(t, err)

@@ -50,32 +50,6 @@ func TestSentinelErrors(t *testing.T) {
 	}
 }
 
-func TestDeleteInactiveActiveClaims_UsesPrimaryKeyOrder(t *testing.T) {
-	t.Parallel()
-
-	var capturedSQL string
-	var capturedArgs []any
-	db := &mockDBTX{
-		execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-			capturedSQL = sql
-			capturedArgs = append(capturedArgs, args...)
-			return pgconn.NewCommandTag("DELETE 0"), nil
-		},
-	}
-
-	_, err := New(db).DeleteInactiveActiveClaims(context.Background(), 250)
-	require.NoError(t, err)
-	require.Contains(t,
-		capturedSQL, "ORDER BY c.run_id ASC, c.ready_generation ASC")
-	require.NotContains(t,
-		capturedSQL, "ORDER BY c.started_at",
-	)
-	require.False(t,
-		len(capturedArgs) !=
-			1 || capturedArgs[0] !=
-			250)
-}
-
 func TestSentinelErrors_Wrapping(t *testing.T) {
 	t.Parallel()
 	sentinels := []error{ErrJobNotFound, ErrRunNotFound, ErrRunConflict, ErrOutboxRowConflict}
@@ -118,9 +92,8 @@ func TestCreateRun_NonIdempotentUsesFastInsert(t *testing.T) {
 		ProjectID: "project-1",
 	})
 	require.NoError(t, err)
-	require.NotContains(t, capturedSQL, "idempotency_check")
-	require.NotContains(t, capturedSQL, "job_run_read_state")
-	require.Contains(t, capturedSQL, "VALUES")
+	require.Contains(t, capturedSQL, "INSERT INTO runs")
+	require.NotContains(t, capturedSQL, "d.idempotency_key")
 }
 
 func TestCreateRun_IdempotentUsesConflictCheck(t *testing.T) {
@@ -144,9 +117,8 @@ func TestCreateRun_IdempotentUsesConflictCheck(t *testing.T) {
 		IdempotencyKey: "idem-1",
 	})
 	require.NoError(t, err)
-	require.Contains(t, capturedSQL, "idempotency_check")
-	require.Contains(t, capturedSQL, "job_run_read_state")
-	require.Contains(t, capturedSQL, "WHERE NOT EXISTS")
+	require.Contains(t, capturedSQL, "AND NOT EXISTS")
+	require.Contains(t, capturedSQL, "d.idempotency_key = $30::text")
 }
 
 // mockDBTX implements DBTX for unit testing store queries.
@@ -325,10 +297,6 @@ func TestUpdateRunStatus_IdempotentSameTarget(t *testing.T) {
 
 	callCount := 0
 	db := &mockDBTX{
-		execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-			// Simulate 0 rows affected (optimistic lock miss)
-			return pgconn.NewCommandTag("UPDATE 0"), nil
-		},
 		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 			callCount++
 			return &mockRow{
@@ -352,9 +320,6 @@ func TestUpdateRunStatus_ConflictDifferentTarget(t *testing.T) {
 	t.Parallel()
 
 	db := &mockDBTX{
-		execFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("UPDATE 0"), nil
-		},
 		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 			return &mockRow{
 				scanFn: func(dest ...any) error {
@@ -377,9 +342,6 @@ func TestUpdateRunStatus_NotFound(t *testing.T) {
 	t.Parallel()
 
 	db := &mockDBTX{
-		execFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("UPDATE 0"), nil
-		},
 		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 			return &mockRow{
 				scanFn: func(_ ...any) error {
@@ -399,8 +361,11 @@ func TestUpdateRunStatus_NormalTransition(t *testing.T) {
 	t.Parallel()
 
 	db := &mockDBTX{
-		execFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("UPDATE 1"), nil
+		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &mockRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*int)) = 1
+				return nil
+			}}
 		},
 	}
 
@@ -409,60 +374,11 @@ func TestUpdateRunStatus_NormalTransition(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestActiveClaimRunStateShouldRequeue(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		from domain.RunStateName
-		to   domain.RunStateName
-		want bool
-	}{
-		{name: "running to queued", from: domain.RunStateRunning, to: domain.RunStateQueued, want: true},
-		{name: "queued to queued", from: domain.RunStateQueued, to: domain.RunStateQueued, want: false},
-		{name: "running to completed", from: domain.RunStateRunning, to: domain.RunStateCompleted, want: false},
-		{name: "failed to queued", from: domain.RunStateFailed, to: domain.RunStateQueued, want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			require.Equal(t, tt.want, activeClaimRunStateShouldRequeue(tt.from, tt.to))
-		})
-	}
-}
-
-func TestActiveClaimRequeueByStatus(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		status domain.RunStateName
-		want   bool
-	}{
-		{name: "running", status: domain.RunStateRunning, want: true},
-		{name: "waiting", status: domain.RunStateWaiting, want: false},
-		{name: "queued", status: domain.RunStateQueued, want: false},
-		{name: "completed", status: domain.RunStateCompleted, want: false},
-		{name: "failed", status: domain.RunStateFailed, want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			require.Equal(t, tt.want, activeClaimRunStateShouldRequeue(tt.status, domain.RunStateQueued))
-		})
-	}
-}
-
 func TestQueueStats_Success(t *testing.T) {
 	t.Parallel()
 	db := &mockDBTX{
 		queryRowFn: func(_ context.Context, query string, _ ...any) pgx.Row {
-			assert.Contains(t, query, "FROM job_run_read_state")
-			assert.NotContains(t, query, "FROM job_runs")
+			assert.Contains(t, query, "FROM runs")
 			return &mockRow{
 				scanFn: func(dest ...any) error {
 					*dest[0].(*int) = 5
@@ -540,9 +456,6 @@ func TestReplayDeadLetterRun_CASConflict(t *testing.T) {
 
 	calls := 0
 	db := &mockDBTX{
-		execFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("UPDATE 0"), nil
-		},
 		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 			calls++
 			return &mockRow{

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 
 	"strait/internal/domain"
 
@@ -28,11 +27,6 @@ type pgQueBatchReservation struct {
 }
 
 type pgQueWorkerRouteScanner func(routeKey string, remaining int) ([]domain.JobRun, error)
-
-const (
-	pgQueSmallCandidateSetLimit = 8
-	pgQueSmallRemoveSetLimit    = 8
-)
 
 func (q *PgQueQueue) Dequeue(ctx context.Context) (*domain.JobRun, error) {
 	runs, err := q.DequeueN(ctx, 1)
@@ -119,7 +113,7 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 	emptyAttempts := 0
 	for batchScan := 0; batchScan < pgQueMaxDequeueFillBatches && len(claimed) < n && emptyAttempts < pgQueMaxAttempts; batchScan++ {
 		remaining := n - len(claimed)
-		reservation, err := q.reserveFromActiveBatch(ctx, state, queueName, remaining)
+		reservation, err := q.reserveFromActiveBatch(ctx, state, queueName)
 		if err != nil {
 			if len(claimed) > 0 {
 				q.logBackgroundError(ctx, "dequeue_fill", "pgque dequeue fill stopped after partial claim", err)
@@ -146,49 +140,43 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 			continue
 		}
 
-		runs, unclaimed, nackUnclaimed, err := q.claimReservedCandidates(ctx, reservation.Candidates, remaining, filter)
-		returnCandidates := unclaimed
-		if nackUnclaimed {
-			for _, candidate := range unclaimed {
+		result, claimErr := q.claimBatch(ctx, reservation.Candidates, remaining, filter)
+		returned := result.Waiting
+		switch {
+		case claimErr != nil:
+			returned = reservation.Candidates
+		case len(result.Claimed) == 0:
+			// Nothing in the batch can run now: delay its queued runs so the
+			// batch can be acked and later events read.
+			for _, candidate := range result.Waiting {
 				q.nackReservedMessage(ctx, candidate.Message, "not claimable")
 			}
-			returnCandidates = nil
+			returned = nil
 		}
-		if err != nil {
-			returnCandidates = reservation.Candidates
+		for i := range result.Claimed {
+			q.runWriter.recordClaimMetrics(ctx, &result.Claimed[i])
 		}
-		if finishErr := q.finishBatchReservation(ctx, state, reservation.Batch, returnCandidates); finishErr != nil {
-			if len(runs) > 0 {
-				for i := range runs {
-					q.runWriter.recordClaimMetrics(ctx, &runs[i])
-				}
-				claimed = append(claimed, runs...)
-			}
-			if len(claimed) > 0 {
-				q.logBackgroundError(ctx, "dequeue_fill", "pgque batch finish failed after partial claim", finishErr)
-				return claimed, nil
-			}
-			return nil, finishErr
+		claimed = append(claimed, result.Claimed...)
+
+		err = q.finishBatchReservation(ctx, state, reservation.Batch, returned)
+		if claimErr != nil {
+			err = claimErr
 		}
 		if err != nil {
 			if len(claimed) > 0 {
-				q.logBackgroundError(ctx, "dequeue_fill", "pgque claim failed after partial claim", err)
+				q.logBackgroundError(ctx, "dequeue_fill", "pgque dequeue fill stopped after partial claim", err)
 				return claimed, nil
 			}
 			return nil, err
 		}
-		if len(runs) > 0 {
-			for i := range runs {
-				q.runWriter.recordClaimMetrics(ctx, &runs[i])
-			}
-			claimed = append(claimed, runs...)
-			if len(unclaimed) > 0 {
-				return claimed, nil
-			}
-			emptyAttempts = 0
+		if len(result.Claimed) == 0 {
+			emptyAttempts++
 			continue
 		}
-		emptyAttempts++
+		if len(returned) > 0 {
+			return claimed, nil
+		}
+		emptyAttempts = 0
 	}
 	return claimed, nil
 }
@@ -199,7 +187,10 @@ func (q *PgQueQueue) nackReservedMessage(ctx context.Context, msg pgQueMessage, 
 	}
 }
 
-func (q *PgQueQueue) reserveFromActiveBatch(ctx context.Context, state *pgQueRouteState, queueName string, limit int) (pgQueBatchReservation, error) {
+// reserveFromActiveBatch hands the caller every event left in the route's batch,
+// so one claim statement covers the whole batch. Events the claim leaves behind
+// come back through finishBatchReservation.
+func (q *PgQueQueue) reserveFromActiveBatch(ctx context.Context, state *pgQueRouteState, queueName string) (pgQueBatchReservation, error) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 
@@ -225,229 +216,20 @@ func (q *PgQueQueue) reserveFromActiveBatch(ctx context.Context, state *pgQueRou
 	}
 
 	candidates := make([]pgQueCandidate, 0, len(batch.Messages))
-	invalid := make([]pgQueMessage, 0)
-	for i, msg := range batch.Messages {
+	var invalid []pgQueMessage
+	for _, msg := range batch.Messages {
 		var event pgQueReadyEvent
 		if err := json.Unmarshal([]byte(msg.Payload), &event); err != nil || event.RunID == "" {
 			invalid = append(invalid, msg)
 			continue
 		}
-		candidates = append(candidates, pgQueCandidate{Message: msg, Event: event, Order: i})
+		candidates = append(candidates, pgQueCandidate{Message: msg, Event: event})
 	}
+	batch.Messages = nil
 	if len(candidates) > 0 {
-		if err := q.refreshCandidateClaimState(ctx, candidates); err != nil {
-			return pgQueBatchReservation{}, err
-		}
-		sort.SliceStable(candidates, func(i, j int) bool {
-			if candidates[i].Event.Priority != candidates[j].Event.Priority {
-				return candidates[i].Event.Priority > candidates[j].Event.Priority
-			}
-			return candidates[i].Order < candidates[j].Order
-		})
-		candidates = candidates[:min(len(candidates), limit)]
 		batch.InFlight++
 	}
-	removeReservedMessages(batch, invalid, candidates)
 	return pgQueBatchReservation{Batch: batch, Candidates: candidates, Invalid: invalid}, nil
-}
-
-func removeReservedMessages(batch *pgQueActiveBatch, invalid []pgQueMessage, candidates []pgQueCandidate) {
-	if batch == nil || len(batch.Messages) == 0 {
-		return
-	}
-	removeCount := len(invalid) + len(candidates)
-	if removeCount == 0 {
-		return
-	}
-	if removeCount == len(batch.Messages) {
-		clear(batch.Messages)
-		batch.Messages = batch.Messages[:0]
-		return
-	}
-	if removeCount == 1 {
-		var removeID int64
-		if len(invalid) == 1 {
-			removeID = invalid[0].ID
-		} else {
-			removeID = candidates[0].Message.ID
-		}
-		removeReservedMessage(batch, removeID)
-		return
-	}
-	if removeCount <= pgQueSmallRemoveSetLimit {
-		var removeIDs [pgQueSmallRemoveSetLimit]int64
-		writeID := 0
-		for _, msg := range invalid {
-			removeIDs[writeID] = msg.ID
-			writeID++
-		}
-		for _, candidate := range candidates {
-			removeIDs[writeID] = candidate.Message.ID
-			writeID++
-		}
-
-		write := 0
-		for _, msg := range batch.Messages {
-			if pgQueMessageIDInSet(removeIDs[:writeID], msg.ID) {
-				continue
-			}
-			batch.Messages[write] = msg
-			write++
-		}
-		clear(batch.Messages[write:])
-		batch.Messages = batch.Messages[:write]
-		return
-	}
-
-	removeIDs := make(map[int64]struct{}, removeCount)
-	for _, msg := range invalid {
-		removeIDs[msg.ID] = struct{}{}
-	}
-	for _, candidate := range candidates {
-		removeIDs[candidate.Message.ID] = struct{}{}
-	}
-
-	write := 0
-	for _, msg := range batch.Messages {
-		if _, ok := removeIDs[msg.ID]; ok {
-			continue
-		}
-		batch.Messages[write] = msg
-		write++
-	}
-	clear(batch.Messages[write:])
-	batch.Messages = batch.Messages[:write]
-}
-
-func pgQueMessageIDInSet(ids []int64, id int64) bool {
-	for _, candidate := range ids {
-		if candidate == id {
-			return true
-		}
-	}
-	return false
-}
-
-func removeReservedMessage(batch *pgQueActiveBatch, removeID int64) {
-	for i, msg := range batch.Messages {
-		if msg.ID != removeID {
-			continue
-		}
-		copy(batch.Messages[i:], batch.Messages[i+1:])
-		last := len(batch.Messages) - 1
-		batch.Messages[last] = pgQueMessage{}
-		batch.Messages = batch.Messages[:last]
-		return
-	}
-}
-
-func (q *PgQueQueue) refreshCandidateClaimState(ctx context.Context, candidates []pgQueCandidate) error {
-	if len(candidates) == 0 {
-		return nil
-	}
-	var runIDBuffer pgQueCandidateRunIDBuffer
-	runIDs := runIDBuffer.collect(candidates)
-
-	rows, err := q.db.Query(ctx, `
-		WITH input AS (
-			SELECT *
-			FROM unnest($1::uuid[]) AS input(run_id)
-		)
-		SELECT input.run_id,
-		       COALESCE(priority.priority, s.priority) AS priority,
-		       COALESCE(s.job_max_concurrency, 0) > 0
-		           OR COALESCE(s.job_max_concurrency_per_key, 0) > 0 AS has_concurrency_limit
-		FROM input
-		JOIN job_run_state s ON s.run_id = input.run_id
-		LEFT JOIN LATERAL (
-		    SELECT e.priority
-		    FROM job_run_priority_events e
-		    WHERE e.run_id = input.run_id
-		    ORDER BY e.id DESC
-		    LIMIT 1
-		) priority ON true`,
-		runIDs,
-	)
-	if err != nil {
-		return fmt.Errorf("pgque candidate priorities: %w", err)
-	}
-	defer rows.Close()
-
-	if len(candidates) <= pgQueSmallCandidateSetLimit {
-		for rows.Next() {
-			var state pgQueCandidateClaimState
-			if err := rows.Scan(
-				&state.runID,
-				&state.priority,
-				&state.hasConcurrencyLimit,
-			); err != nil {
-				return fmt.Errorf("pgque candidate claim state scan: %w", err)
-			}
-			applyPgQueCandidateClaimState(candidates, state)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("pgque candidate claim state rows: %w", err)
-		}
-		return nil
-	}
-
-	stateByRunID := make(map[string]pgQueCandidateClaimState, len(candidates))
-	for rows.Next() {
-		var state pgQueCandidateClaimState
-		if err := rows.Scan(
-			&state.runID,
-			&state.priority,
-			&state.hasConcurrencyLimit,
-		); err != nil {
-			return fmt.Errorf("pgque candidate claim state scan: %w", err)
-		}
-		stateByRunID[state.runID] = state
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("pgque candidate claim state rows: %w", err)
-	}
-	for i := range candidates {
-		state, ok := stateByRunID[candidates[i].Event.RunID]
-		if !ok {
-			continue
-		}
-		candidates[i].Event.Priority = state.priority
-		candidates[i].HasConcurrencyLimit = state.hasConcurrencyLimit
-	}
-	return nil
-}
-
-type pgQueCandidateRunIDBuffer struct {
-	small  [pgQueSmallCandidateSetLimit]string
-	values []string
-}
-
-func (b *pgQueCandidateRunIDBuffer) collect(candidates []pgQueCandidate) []string {
-	if len(candidates) <= len(b.small) {
-		b.values = b.small[:len(candidates)]
-	} else {
-		b.values = make([]string, len(candidates))
-	}
-	for i, candidate := range candidates {
-		b.values[i] = candidate.Event.RunID
-	}
-	return b.values
-}
-
-func applyPgQueCandidateClaimState(candidates []pgQueCandidate, state pgQueCandidateClaimState) {
-	for i := range candidates {
-		if candidates[i].Event.RunID != state.runID {
-			continue
-		}
-		candidates[i].Event.Priority = state.priority
-		candidates[i].HasConcurrencyLimit = state.hasConcurrencyLimit
-	}
-}
-
-type pgQueCandidateClaimState struct {
-	runID               string
-	priority            int
-	hasConcurrencyLimit bool
 }
 
 func (q *PgQueQueue) finishBatchReservation(ctx context.Context, state *pgQueRouteState, batch *pgQueActiveBatch, returnCandidates []pgQueCandidate) error {

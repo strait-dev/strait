@@ -7,35 +7,19 @@ import (
 	"testing"
 )
 
-// strictEnv makes known failures run and fail instead of skipping.
+// strictEnv makes known misses fail instead of only being logged.
 const strictEnv = "STRAIT_CRASH_STRICT"
 
-// strictMode reports whether known failures are asserted.
+// strictMode reports whether known misses are asserted.
 func strictMode() bool { return os.Getenv(strictEnv) == "1" }
-
-// knownFailure skips a crash test that fails against the engine because of a
-// filed bug, unless STRAIT_CRASH_STRICT=1. Pull request runs skip them so an
-// unrelated engine change is not red; pushes to v2 and the nightly run are
-// strict, so every known miss stays visible until its bug is fixed. Remove the
-// call in the pull request that fixes the bug.
-//
-// Call it first in a test or subtest whose every assertion depends on the bug.
-// A test with other assertions after the one that misses uses knownMiss, which
-// never skips.
-func knownFailure(t *testing.T, bug string) {
-	t.Helper()
-	if strictMode() {
-		return
-	}
-	t.Skipf("known failure against the engine (%s); set %s=1 to run it", bug, strictEnv)
-}
 
 // knownMiss reports whether a bar that the engine misses because of a filed
 // bug should be asserted, which is only under STRAIT_CRASH_STRICT=1. Outside
 // strict mode it logs the miss with its issue and returns false, so the caller
 // skips that one assertion and every assertion after it still runs. It never
 // skips the test: a met bar passes, and a missed known bar passes with the
-// finding in the log.
+// finding in the log. Pushes to v2 and the nightly run are strict, so every
+// known miss stays visible; remove the call in the pull request that fixes it.
 func knownMiss(t *testing.T, bug string) bool {
 	t.Helper()
 	if strictMode() {

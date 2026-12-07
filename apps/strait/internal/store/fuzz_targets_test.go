@@ -184,13 +184,11 @@ func FuzzListRunsByProject_MetadataFilter_NoInjection(f *testing.F) {
 				err, cap1.
 					sentinel)
 			require.False(t,
-				!strings.Contains(cap1.sql, "COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb)") ||
+				!strings.Contains(cap1.sql, "r.metadata ") ||
 					!strings.Contains(cap1.sql,
 						"? $"))
 
-			// The SQL must query the merged ledger + append-only metadata
-			// overlay. The key must NOT appear as a literal in the query
-			// string.
+			// The key must NOT appear as a literal in the query string.
 
 			// Strip all placeholders ($1, $2, …) then assert the key
 			// does not appear as a literal. Short keys are still
@@ -218,7 +216,7 @@ func FuzzListRunsByProject_MetadataFilter_NoInjection(f *testing.F) {
 			require.Error(t,
 				err)
 			require.False(t,
-				!strings.Contains(cap2.sql, "COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb)") ||
+				!strings.Contains(cap2.sql, "r.metadata ") ||
 					!strings.Contains(cap2.sql,
 						"->> $"))
 

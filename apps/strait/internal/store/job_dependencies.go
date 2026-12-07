@@ -194,16 +194,10 @@ func (q *Queries) ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, 
 		limit = 1000
 	}
 
-	rows, err := q.db.Query(ctx, `
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
-		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at, next_retry_at,
-		       expires_at, parent_run_id, priority, idempotency_key, job_version, created_at,
-		       workflow_step_run_id, execution_trace,
-		       debug_mode, continuation_of, lineage_depth, tags,
-		       job_version_id, created_by, batch_id, concurrency_key, execution_mode, is_rollback, replayed_run_id
-		FROM job_runs
-		WHERE status = 'waiting' AND job_id = ANY($1)
-		ORDER BY created_at ASC
+	rows, err := q.db.Query(ctx, `SELECT `+runSelectColumns()+`
+		FROM runs r
+		WHERE r.state = 'waiting' AND r.definition_id = ANY($1)
+		ORDER BY r.created_at
 		LIMIT $2`, jobIDs, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list waiting runs by job ids: %w", err)
@@ -272,28 +266,22 @@ func (q *Queries) AreJobDependenciesSatisfied(ctx context.Context, run *domain.J
 }
 
 func (q *Queries) findLatestTerminalDependencyRun(ctx context.Context, jobID, idempotencyKey, dependencyKey string) (*domain.JobRun, error) {
-	baseQuery := `
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
-		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at, next_retry_at,
-		       expires_at, parent_run_id, priority, idempotency_key, job_version, created_at,
-		       workflow_step_run_id, execution_trace,
-		       debug_mode, continuation_of, lineage_depth, tags,
-		       job_version_id, created_by, batch_id, concurrency_key, execution_mode, is_rollback, replayed_run_id
-		FROM job_runs
-		WHERE job_id = $1
-		  AND status IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
+	baseQuery := `SELECT ` + runSelectColumns() + `
+		FROM runs r
+		WHERE r.definition_id = $1
+		  AND r.state IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
 
 	args := []any{jobID}
 	param := 2
 	if idempotencyKey != "" {
-		baseQuery += fmt.Sprintf(" AND idempotency_key = $%d", param)
+		baseQuery += fmt.Sprintf(" AND r.idempotency_key = $%d", param)
 		args = append(args, idempotencyKey)
 	} else if dependencyKey != "" {
-		baseQuery += fmt.Sprintf(" AND metadata->>'dependency_key' = $%d", param)
+		baseQuery += fmt.Sprintf(" AND r.metadata->>'dependency_key' = $%d", param)
 		args = append(args, dependencyKey)
 	}
 
-	baseQuery += " ORDER BY finished_at DESC NULLS LAST, created_at DESC LIMIT 1"
+	baseQuery += " ORDER BY r.finished_at DESC NULLS LAST, r.created_at DESC LIMIT 1"
 
 	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, baseQuery, args...))
 	if err != nil {

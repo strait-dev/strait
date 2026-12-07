@@ -8,6 +8,8 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
+// ArchiveConsumedOutboxBatch moves up to batchSize consumed rows to the history
+// table. One caller at a time archives; the others move nothing.
 func (q *Queries) ArchiveConsumedOutboxBatch(ctx context.Context, olderThan time.Duration, batchSize int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ArchiveConsumedOutboxBatch")
 	defer span.End()
@@ -15,12 +17,17 @@ func (q *Queries) ArchiveConsumedOutboxBatch(ctx context.Context, olderThan time
 	cutoff := time.Now().Add(-olderThan)
 
 	query := `
-		WITH to_archive AS (
+		WITH archiver AS (
+			SELECT pg_try_advisory_xact_lock(hashtextextended('strait:enqueue-outbox-archiver', 0)) AS leader
+		),
+		to_archive AS (
 			SELECT eo.id,
 			       COALESCE(eo.consumed_at, oc.updated_at, NOW()) AS archive_consumed_at
-			FROM enqueue_outbox eo
+			FROM archiver
+			CROSS JOIN enqueue_outbox eo
 			LEFT JOIN outbox_claims oc ON oc.outbox_id = eo.id
-			WHERE (eo.error IS NULL OR eo.error = '')
+			WHERE archiver.leader
+			  AND (eo.error IS NULL OR eo.error = '')
 			  AND (
 			      (eo.consumed_at IS NOT NULL AND eo.consumed_at < $1)
 			      OR (
@@ -31,7 +38,6 @@ func (q *Queries) ArchiveConsumedOutboxBatch(ctx context.Context, olderThan time
 			  )
 			ORDER BY COALESCE(eo.consumed_at, oc.updated_at, eo.created_at) ASC, eo.id ASC
 			LIMIT $2
-			FOR UPDATE OF eo SKIP LOCKED
 		),
 		archived AS (
 			INSERT INTO enqueue_outbox_history (

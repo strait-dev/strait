@@ -153,7 +153,7 @@ func TestDBFullDeploy(t *testing.T) {
 	})
 
 	t.Run("DB-062 a fresh database applies the full deploy order and a second run changes nothing", func(t *testing.T) {
-		for _, qualified := range []string{"public.jobs", "public.job_runs", "public.strait_pgque_routes", "pgque.queue", "pgque.event_template"} {
+		for _, qualified := range []string{"public.jobs", "public.runs", "public.strait_pgque_routes", "pgque.queue", "pgque.event_template"} {
 			assert.True(t, tableExists(t, pool, qualified), "%s exists after the deploy", qualified)
 		}
 		var schemas []string

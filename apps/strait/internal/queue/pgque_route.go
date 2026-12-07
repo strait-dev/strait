@@ -332,7 +332,7 @@ func (q *PgQueQueue) workerJobRoutes(ctx context.Context, db store.DBTX, jobIDs 
 
 func (q *PgQueQueue) readyGeneration(ctx context.Context, db store.DBTX, runID string) (int64, error) {
 	var generation int64
-	if err := db.QueryRow(ctx, `SELECT ready_generation FROM job_run_state WHERE run_id = $1`, runID).Scan(&generation); err != nil {
+	if err := db.QueryRow(ctx, `SELECT ready_generation FROM runs WHERE id = $1`, runID).Scan(&generation); err != nil {
 		return 0, fmt.Errorf("pgque ready generation: %w", err)
 	}
 	return generation, nil
@@ -344,9 +344,9 @@ func (q *PgQueQueue) readyGenerations(ctx context.Context, db store.DBTX, runIDs
 		return generations, nil
 	}
 	rows, err := db.Query(ctx, `
-		SELECT run_id, ready_generation
-		FROM job_run_state
-		WHERE run_id = ANY($1::uuid[])`, runIDs)
+		SELECT id, ready_generation
+		FROM runs
+		WHERE id = ANY($1::uuid[])`, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("pgque ready generations: %w", err)
 	}

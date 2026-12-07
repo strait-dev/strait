@@ -90,7 +90,6 @@ func (s *Server) newImmediateTriggerRun(
 		DebugMode:      req.DebugMode,
 		Metadata:       metadata,
 	}
-	stampRunJobConfig(run, job)
 	run.Metadata = applyDefaultRunMetadata(run.Metadata, job.DefaultRunMetadata)
 	run.ConcurrencyKey = req.ConcurrencyKey
 	run.Metadata = applyRunTraceHeaderMetadata(

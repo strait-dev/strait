@@ -40,7 +40,7 @@ type mockReaperStore struct {
 	updateWorkflowApprovalFn                  func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	updateRunStatusFn                         func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	getJobFn                                  func(ctx context.Context, id string) (*domain.Job, error)
-	scheduleRetryFn                           func(ctx context.Context, runID string, at time.Time, attempt int) error
+	requeueWaitingRunFn                       func(ctx context.Context, runID string, payload json.RawMessage) error
 	deleteOldWorkflowRunsFn                   func(ctx context.Context, before time.Time, limit int) (int64, error)
 	deleteRetentionFn                         func(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error)
 	listExpiredEventTriggersFn                func(ctx context.Context) ([]domain.EventTrigger, error)
@@ -235,18 +235,18 @@ func (m *mockReaperStore) UpdateRunStatus(ctx context.Context, id string, from, 
 	return nil
 }
 
+func (m *mockReaperStore) RequeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error {
+	if m.requeueWaitingRunFn != nil {
+		return m.requeueWaitingRunFn(ctx, runID, payload)
+	}
+	return nil
+}
+
 func (m *mockReaperStore) GetJob(ctx context.Context, id string) (*domain.Job, error) {
 	if m.getJobFn != nil {
 		return m.getJobFn(ctx, id)
 	}
 	return nil, nil
-}
-
-func (m *mockReaperStore) ScheduleRetry(ctx context.Context, runID string, at time.Time, attempt int) error {
-	if m.scheduleRetryFn != nil {
-		return m.scheduleRetryFn(ctx, runID, at, attempt)
-	}
-	return nil
 }
 
 func (m *mockReaperStore) ListTimedOutWorkflowRuns(ctx context.Context) ([]domain.WorkflowRun, error) {
@@ -412,14 +412,6 @@ func (m *mockReaperStore) DeleteAuditDeadletterOlderThan(_ context.Context, _ ti
 	return nil, nil
 }
 
-func (m *mockReaperStore) ArchiveTerminalRunsPastRetention(_ context.Context, _, _ time.Duration, _ int) (int64, error) {
-	return 0, nil
-}
-
-func (m *mockReaperStore) DeleteHistoryRunsPastRetention(_ context.Context, _ time.Time, _ int) (int64, error) {
-	return 0, nil
-}
-
 func (m *mockReaperStore) ArchiveConsumedOutboxBatch(_ context.Context, _ time.Duration, _ int) (int64, error) {
 	return 0, nil
 }
@@ -430,10 +422,6 @@ func (m *mockReaperStore) DeleteOutboxHistoryPastRetention(_ context.Context, _ 
 
 func (m *mockReaperStore) PurgeQuarantinedOutboxOlderThan(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
-}
-
-func (m *mockReaperStore) GetRunFromHistory(_ context.Context, _ string) (*domain.JobRun, error) {
-	return nil, nil
 }
 
 // mockWorkflowCallback implements WorkflowCallback for testing.

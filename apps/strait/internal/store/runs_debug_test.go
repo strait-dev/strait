@@ -60,7 +60,7 @@ func TestGetDebugBundle(t *testing.T) {
 
 	db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
 		require.Contains(t,
-			sql, "FROM job_runs")
+			sql, "FROM runs")
 
 		// GetDebugBundle now probes visibility (visible_until) before
 		// fetching the full run row; serve a "visible" answer here so
@@ -169,61 +169,23 @@ func TestUpdateRunDebugMode(t *testing.T) {
 	t.Parallel()
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
-		db := &mockDBTX{queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-			require.False(t,
-				!strings.Contains(sql, "UPDATE job_runs") || !strings.Contains(sql, "debug_mode IS DISTINCT FROM"))
-			require.Len(t,
-				args, 2)
-			require.False(t,
-				args[0] != true ||
-					args[1] != "run-1",
-			)
-
-			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = true
-				*dest[1].(*bool) = true
-				return nil
-			}}
+		db := &mockDBTX{execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			require.Contains(t, sql, "UPDATE runs SET debug_mode")
+			require.Equal(t, []any{true, "run-1"}, args)
+			return pgconn.NewCommandTag("UPDATE 1"), nil
 		}}
 
-		q := New(db)
-		require.NoError(t, q.UpdateRunDebugMode(context.
-			Background(), "run-1",
-			true,
-		))
+		require.NoError(t, New(db).UpdateRunDebugMode(context.Background(), "run-1", true))
 	})
 
 	t.Run("not found", func(t *testing.T) {
 		t.Parallel()
-		db := &mockDBTX{queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
-			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = false
-				*dest[1].(*bool) = false
-				return nil
-			}}
+		db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 0"), nil
 		}}
 
-		q := New(db)
-		err := q.UpdateRunDebugMode(context.Background(), "missing-run", false)
-		require.ErrorIs(t,
-			err, ErrRunNotFound)
-	})
-
-	t.Run("no-op existing run", func(t *testing.T) {
-		t.Parallel()
-		db := &mockDBTX{queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
-			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = true
-				*dest[1].(*bool) = false
-				return nil
-			}}
-		}}
-
-		q := New(db)
-		require.NoError(t, q.UpdateRunDebugMode(context.
-			Background(), "run-1",
-			true,
-		))
+		err := New(db).UpdateRunDebugMode(context.Background(), "missing-run", false)
+		require.ErrorIs(t, err, ErrRunNotFound)
 	})
 }
 

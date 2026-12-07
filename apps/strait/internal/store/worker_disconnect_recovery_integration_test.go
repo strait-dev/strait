@@ -77,26 +77,6 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 			nil || gotRun.HeartbeatAt !=
 		nil)
 
-	var ledgerStatus, stateStatus domain.RunStateName
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT jr.status, s.status
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		WHERE jr.id = $1`,
-
-		run.ID).Scan(&ledgerStatus, &stateStatus))
-	require.Equal(t, domain.
-		RunStateRunning,
-		ledgerStatus,
-	)
-	require.Equal(t, domain.
-		RunStateQueued,
-		stateStatus,
-	)
-
 	gotTask, err := q.GetWorkerTask(ctx, testutil.ID("task-disconnect-recovery"))
 	require.NoError(t, err)
 	require.Equal(t, domain.
@@ -110,75 +90,54 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 
 }
 
-func TestIntegration_RequeueOpenWorkerTasks_PgQueActiveClaimDoesNotTouchActiveCounter(t *testing.T) {
+func TestIntegration_RequeueLostWorkerRunReleasesItsClaim(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t, ctx)
-	fixture := seedPgQueClaimedWorkerTask(t, ctx, env, "disconnect")
 
-	count, err := fixture.q.RequeueOpenWorkerTasks(ctx, fixture.workerID, fixture.projectID, "worker disconnected before reporting result")
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	t.Run("RUNS-274 a disconnect frees the slot and ends the claim", func(t *testing.T) {
+		fixture := seedClaimedWorkerTask(t, ctx, env, "disconnect")
 
-	assertPgQueWorkerRecoveryReleasedClaimOnly(t, ctx, env, fixture)
-}
+		count, err := fixture.q.RequeueOpenWorkerTasks(ctx, fixture.workerID, fixture.projectID, "worker disconnected before reporting result")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count)
 
-func TestIntegration_RequeueOpenWorkerTasks_PgQueDelayedActiveClaimBumpsGeneration(t *testing.T) {
-	ctx := context.Background()
-	env := mustEnv(t, ctx)
-	fixture := seedPgQueClaimedWorkerTask(t, ctx, env, "disconnect-delayed")
-	beforeGeneration := markPgQueClaimedWorkerRunDelayed(t, ctx, env, fixture.runID)
+		assertWorkerRecoveryEndedClaim(t, ctx, env, fixture)
+	})
 
-	count, err := fixture.q.RequeueOpenWorkerTasks(ctx, fixture.workerID, fixture.projectID, "worker disconnected before reporting result")
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	t.Run("RUNS-274 a stale worker's run is listed, then loses its claim", func(t *testing.T) {
+		fixture := seedClaimedWorkerTask(t, ctx, env, "stale")
+		_, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, fixture.workerID)
+		require.NoError(t, err)
 
-	assertPgQueWorkerRecoveryReleasedClaimOnly(t, ctx, env, fixture)
-	assertPgQueWorkerRecoveryBumpedGeneration(t, ctx, env, fixture.runID, beforeGeneration)
-	assertPgQueWorkerRecoveryPreservedDelayedState(t, ctx, env, fixture.runID)
-	assertLatestWorkerRecoveryLifecycleEvent(t, ctx, env, fixture.runID, domain.RunStateScheduled, domain.RunStateQueued)
-}
+		recoverable, err := fixture.q.ListRecoverableStaleWorkerTaskRunIDs(ctx, time.Now().Add(-5*time.Minute), nil)
+		require.NoError(t, err)
+		require.Contains(t, recoverable, fixture.runID)
 
-func TestIntegration_RecoverStaleWorkerTasks_PgQueActiveClaimDoesNotTouchActiveCounter(t *testing.T) {
-	ctx := context.Background()
-	env := mustEnv(t, ctx)
-	fixture := seedPgQueClaimedWorkerTask(t, ctx, env, "stale")
-	if _, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, fixture.workerID); err != nil {
-		require.Failf(t, "test failure",
+		count, err := fixture.q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count)
 
-			"age worker: %v", err)
-	}
+		assertWorkerRecoveryEndedClaim(t, ctx, env, fixture)
+	})
 
-	count, err := fixture.q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	t.Run("DUR-061 a run lost on its last attempt stays running for the reaper", func(t *testing.T) {
+		fixture := seedClaimedWorkerTask(t, ctx, env, "last-attempt")
+		_, err := env.DB.Pool.Exec(ctx, `
+			UPDATE runs r SET attempt = j.max_attempts FROM jobs j
+			WHERE j.id = r.definition_id AND r.id = $1`, fixture.runID)
+		require.NoError(t, err)
 
-	assertPgQueWorkerRecoveryReleasedClaimOnly(t, ctx, env, fixture)
-}
+		count, err := fixture.q.RequeueOpenWorkerTasks(ctx, fixture.workerID, fixture.projectID, "worker disconnected before reporting result")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count, "the task is given up")
 
-func TestIntegration_RecoverStaleWorkerTasks_PgQueDelayedActiveClaimIsListedForReadyEvent(t *testing.T) {
-	ctx := context.Background()
-	env := mustEnv(t, ctx)
-	fixture := seedPgQueClaimedWorkerTask(t, ctx, env, "stale-delayed")
-	beforeGeneration := markPgQueClaimedWorkerRunDelayed(t, ctx, env, fixture.runID)
-	if _, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, fixture.workerID); err != nil {
-		require.Failf(t, "test failure",
-
-			"age worker: %v", err)
-	}
-
-	recoverableRunIDs, err := fixture.q.ListRecoverableStaleWorkerTaskRunIDs(ctx, time.Now().Add(-5*time.Minute), nil)
-	require.NoError(t, err)
-	require.False(t, len(recoverableRunIDs) != 1 ||
-		recoverableRunIDs[0] != fixture.runID)
-
-	count, err := fixture.q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
-	assertPgQueWorkerRecoveryReleasedClaimOnly(t, ctx, env, fixture)
-	assertPgQueWorkerRecoveryBumpedGeneration(t, ctx, env, fixture.runID, beforeGeneration)
-	assertPgQueWorkerRecoveryPreservedDelayedState(t, ctx, env, fixture.runID)
-	assertLatestWorkerRecoveryLifecycleEvent(t, ctx, env, fixture.runID, domain.RunStateScheduled, domain.RunStateQueued)
+		run, err := fixture.q.GetRun(ctx, fixture.runID)
+		require.NoError(t, err)
+		require.Equal(t, domain.RunStateRunning, run.Status)
+		task, err := fixture.q.GetWorkerTask(ctx, fixture.taskID)
+		require.NoError(t, err)
+		require.Equal(t, domain.WorkerTaskStatusFailed, task.Status)
+	})
 }
 
 func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T) {
@@ -302,26 +261,6 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_RequeuesExecutingRuns(t *tes
 		gotRun.
 			Status)
 
-	var ledgerStatus, stateStatus domain.RunStateName
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT jr.status, s.status
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		WHERE jr.id = $1`,
-
-		run.ID).Scan(&ledgerStatus, &stateStatus))
-	require.Equal(t, domain.
-		RunStateRunning,
-		ledgerStatus,
-	)
-	require.Equal(t, domain.
-		RunStateQueued,
-		stateStatus,
-	)
-
 	gotTask, err := q.GetWorkerTask(ctx, testutil.ID("task-stale-recovery"))
 	require.NoError(t, err)
 	require.Equal(t, domain.
@@ -332,279 +271,74 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_RequeuesExecutingRuns(t *tes
 
 }
 
-type pgQueClaimedWorkerFixture struct {
-	q                *store.Queries
-	projectID        string
-	workerID         string
-	jobID            string
-	runID            string
-	taskID           string
-	counterUpdatedAt time.Time
+type claimedWorkerFixture struct {
+	q         *store.Queries
+	projectID string
+	workerID  string
+	runID     string
+	taskID    string
 }
 
-func seedPgQueClaimedWorkerTask(
-	t *testing.T,
-	ctx context.Context,
-	env *testutil.TestEnv,
-	suffix string,
-) pgQueClaimedWorkerFixture {
+// seedClaimedWorkerTask creates a running worker-mode run that holds a concurrency slot, with an
+// open task on a registered worker.
+func seedClaimedWorkerTask(t *testing.T, ctx context.Context, env *testutil.TestEnv, suffix string) claimedWorkerFixture {
 	t.Helper()
 
 	q := store.New(env.DB.Pool)
-	projectID := testutil.ID("proj-pgque-worker-recovery-" + suffix)
-	workerID := "worker-pgque-recovery-" + suffix
-	taskID := testutil.ID("task-pgque-recovery-" + suffix)
-	runID := testutil.ID("run-pgque-recovery-" + suffix)
-	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+	projectID := testutil.ID("proj-claimed-worker-" + suffix)
+	workerID := "worker-claimed-" + suffix
+	taskID := testutil.ID("task-claimed-" + suffix)
+	runID := testutil.ID("run-claimed-" + suffix)
+	require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-1", Name: "claimed-worker-" + suffix}))
 
-		OrgID: "org-1", Name: "pgque-worker-recovery-" +
-			suffix}))
-
-	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
-	require.NoError(t, q.RegisterWorker(ctx, &domain.
-		Worker{ID: workerID,
-
-		ProjectID: projectID,
-		QueueName: "default", Hostname: "host", Version: "1.0",
-
-		Status: domain.WorkerStatusActive}))
-
-	queued := domain.RunStateQueued
-	run := testutil.BuildRun(job, &testutil.RunOpts{
-		ID:     &runID,
-		Status: &queued,
-	})
-	run.ExecutionMode = domain.ExecutionModeWorker
-	require.NoError(t, q.CreateRun(ctx,
-		run))
-
-	if _, err := env.DB.Pool.Exec(ctx, `UPDATE job_run_state SET job_max_concurrency = 1 WHERE run_id = $1`, runID); err != nil {
-		require.Failf(t, "test failure",
-
-			"mark limited worker run: %v", err)
-	}
-	if _, err := env.DB.Pool.Exec(ctx, `
-		INSERT INTO job_run_active_claims (run_id, ready_generation, attempt, started_at)
-		SELECT run_id, ready_generation, attempt, NOW()
-		FROM job_run_state
-		WHERE run_id = $1`,
-		runID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert active claim: %v", err)
-	}
-	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: taskID, WorkerID: workerID,
-		RunID: runID, ProjectID: projectID, Status: domain.
-			WorkerTaskStatusAssigned,
+	job := testutil.BuildJob(&testutil.JobOpts{ProjectID: &projectID})
+	job.MaxConcurrency = 1
+	require.NoError(t, q.CreateJob(ctx, job))
+	require.NoError(t, q.RegisterWorker(ctx, &domain.Worker{
+		ID: workerID, ProjectID: projectID, QueueName: "default", Hostname: "host", Version: "1.0",
+		Status: domain.WorkerStatusActive,
 	}))
 
-	counterUpdatedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	if _, err := env.DB.Pool.Exec(ctx, `
-		INSERT INTO job_active_counts (job_id, concurrency_key, count, updated_at)
-		VALUES ($1, '', 0, $2)
-		ON CONFLICT (job_id, concurrency_key)
-		DO UPDATE SET count = 0, updated_at = EXCLUDED.updated_at`,
-		job.ID, counterUpdatedAt,
-	); err != nil {
-		require.Failf(t, "test failure",
+	running := domain.RunStateRunning
+	run := testutil.BuildRun(job, &testutil.RunOpts{ID: &runID, Status: &running})
+	run.ExecutionMode = domain.ExecutionModeWorker
+	require.NoError(t, q.CreateRun(ctx, run))
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID: taskID, WorkerID: workerID, RunID: runID, ProjectID: projectID,
+		Status: domain.WorkerTaskStatusAssigned,
+	}))
 
-			"seed active count row: %v", err)
-	}
+	var slots int
+	require.NoError(t, env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM run_slots WHERE run_id = $1`, runID).Scan(&slots))
+	require.Equal(t, 1, slots)
 
-	return pgQueClaimedWorkerFixture{
-		q:                q,
-		projectID:        projectID,
-		workerID:         workerID,
-		jobID:            job.ID,
-		runID:            runID,
-		taskID:           taskID,
-		counterUpdatedAt: counterUpdatedAt,
-	}
+	return claimedWorkerFixture{q: q, projectID: projectID, workerID: workerID, runID: runID, taskID: taskID}
 }
 
-func markPgQueClaimedWorkerRunDelayed(
-	t *testing.T,
-	ctx context.Context,
-	env *testutil.TestEnv,
-	runID string,
-) int64 {
-	t.Helper()
-
-	var readyGeneration int64
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		UPDATE job_run_state
-		SET status = 'scheduled',
-		    scheduled_at = NOW() + INTERVAL '5 minutes',
-		    next_retry_at = NOW() + INTERVAL '5 minutes'
-		WHERE run_id = $1
-		RETURNING ready_generation`,
-
-		runID).Scan(&readyGeneration))
-
-	return readyGeneration
-}
-
-func assertPgQueWorkerRecoveryReleasedClaimOnly(
-	t *testing.T,
-	ctx context.Context,
-	env *testutil.TestEnv,
-	fixture pgQueClaimedWorkerFixture,
-) {
+func assertWorkerRecoveryEndedClaim(t *testing.T, ctx context.Context, env *testutil.TestEnv, fixture claimedWorkerFixture) {
 	t.Helper()
 
 	run, err := fixture.q.GetRun(ctx, fixture.runID)
 	require.NoError(t, err)
-	require.Equal(t, domain.
-		RunStateQueued,
-		run.Status,
-	)
+	require.Equal(t, domain.RunStateQueued, run.Status)
+	require.Equal(t, 2, run.Attempt)
 
-	var activeClaims int
-	var counterUpdatedAt time.Time
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT
-			(SELECT COUNT(*) FROM job_run_active_claims WHERE run_id = $1),
-			(SELECT updated_at FROM job_active_counts WHERE job_id = $2 AND concurrency_key = '')`,
+	var slots, openAttempts int
+	require.NoError(t, env.DB.Pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM run_slots WHERE run_id = $1),
+		       (SELECT count(*) FROM run_attempts WHERE run_id = $1 AND outcome IS NULL)`,
+		fixture.runID).Scan(&slots, &openAttempts))
+	require.Zero(t, slots)
+	require.Zero(t, openAttempts)
 
-		fixture.runID,
-		fixture.jobID).Scan(&activeClaims,
-		&counterUpdatedAt,
-	),
-	)
-	require.EqualValues(t, 1, activeClaims)
-	require.True(t, counterUpdatedAt.
-		Equal(fixture.
-			counterUpdatedAt,
-		),
-	)
-
-	deleted, err := fixture.q.DeleteInactiveActiveClaims(ctx, 100)
-	require.NoError(t, err)
-	require.GreaterOrEqual(
-		t,
-		deleted,
-		int64(1))
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_active_claims
-		WHERE run_id = $1`,
-
-		fixture.runID).Scan(&activeClaims))
-	require.EqualValues(t, 0, activeClaims)
+	// The lost worker's claim no longer writes to the run.
+	err = fixture.q.UpdateRunStatus(store.WithRunClaim(ctx, fixture.runID, 1), fixture.runID,
+		domain.RunStateRunning, domain.RunStateCompleted, nil)
+	require.ErrorIs(t, err, store.ErrRunConflict)
 
 	task, err := fixture.q.GetWorkerTask(ctx, fixture.taskID)
 	require.NoError(t, err)
-	require.Equal(t, domain.
-		WorkerTaskStatusFailed,
-
-		task.Status,
-	)
-
-}
-
-func assertPgQueWorkerRecoveryBumpedGeneration(
-	t *testing.T,
-	ctx context.Context,
-	env *testutil.TestEnv,
-	runID string,
-	beforeGeneration int64,
-) {
-	t.Helper()
-
-	var afterGeneration int64
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT ready_generation
-		FROM job_run_state
-		WHERE run_id = $1`,
-
-		runID).Scan(&afterGeneration),
-	)
-	require.Equal(t, beforeGeneration+
-		1, afterGeneration,
-	)
-
-}
-
-func assertPgQueWorkerRecoveryPreservedDelayedState(
-	t *testing.T,
-	ctx context.Context,
-	env *testutil.TestEnv,
-	runID string,
-) {
-	t.Helper()
-
-	var stateStatus, readStatus domain.RunStateName
-	var readyEvents int
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT s.status, rs.status,
-		       (SELECT COUNT(*)
-		        FROM job_run_ready_events e
-		        WHERE e.run_id = s.run_id
-		          AND e.ready_generation = s.ready_generation
-		          AND e.reason = 'worker_recovered')
-		FROM job_run_state s
-		JOIN job_run_read_state rs ON rs.run_id = s.run_id
-		WHERE s.run_id = $1`,
-
-		runID).Scan(&stateStatus,
-
-		&readStatus, &readyEvents))
-	require.Equal(t, domain.
-		RunStateScheduled,
-		stateStatus,
-	)
-	require.Equal(t, domain.
-		RunStateQueued,
-		readStatus,
-	)
-	require.EqualValues(t, 1, readyEvents)
-
-}
-
-func assertLatestWorkerRecoveryLifecycleEvent(
-	t *testing.T,
-	ctx context.Context,
-	env *testutil.TestEnv,
-	runID string,
-	wantFrom domain.RunStateName,
-	wantTo domain.RunStateName,
-) {
-	t.Helper()
-
-	var fromStatus, toStatus domain.RunStateName
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT from_status, to_status
-		FROM job_run_lifecycle_events
-		WHERE run_id = $1
-		ORDER BY created_at DESC, id DESC
-		LIMIT 1`,
-
-		runID).Scan(&fromStatus, &toStatus))
-	require.False(t, fromStatus !=
-		wantFrom ||
-		toStatus !=
-			wantTo)
-
+	require.Equal(t, domain.WorkerTaskStatusFailed, task.Status)
 }
 
 func TestIntegration_DeepSecRecoverStaleWorkerTasksExcept_SkipsConnectedWorker(t *testing.T) {

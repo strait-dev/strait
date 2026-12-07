@@ -12,7 +12,7 @@ import (
 
 const partitionReclaimerAdvisoryLockID int64 = 0x5374507274526563 // "StPrtRec"
 
-var partitionMonthRe = regexp.MustCompile(`^(?:job_runs|enqueue_outbox_history)_p(\d{4})_(\d{2})$`)
+var partitionMonthRe = regexp.MustCompile(`^enqueue_outbox_history_p(\d{4})_(\d{2})$`)
 
 type PartitionReclaimer struct {
 	store          PartitionReclaimerStore
@@ -26,7 +26,6 @@ type PartitionReclaimer struct {
 }
 
 type PartitionReclaimerStore interface {
-	ListJobRunsPartitions(ctx context.Context) ([]string, error)
 	ListOutboxHistoryPartitions(ctx context.Context) ([]string, error)
 	PartitionEstimatedRowCount(ctx context.Context, partition string) (int64, error)
 	DropPartitionIfEmptyWithTimeout(ctx context.Context, partition string, timeout time.Duration) (bool, error)
@@ -108,14 +107,6 @@ func (p *PartitionReclaimer) runOnce(ctx context.Context) error {
 }
 
 func (p *PartitionReclaimer) runLocked(ctx context.Context) error {
-	jobPartitions, err := p.store.ListJobRunsPartitions(ctx)
-	if err != nil {
-		p.logger.Warn("partition reclaimer: list job_runs partitions failed", "error", err)
-		p.errors.Add(1)
-		return err
-	}
-	p.reclaimPartitions(ctx, jobPartitions)
-
 	outboxPartitions, err := p.store.ListOutboxHistoryPartitions(ctx)
 	if err != nil {
 		p.logger.Warn("partition reclaimer: list outbox history partitions failed", "error", err)

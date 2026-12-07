@@ -93,7 +93,7 @@ func countRunsByStatus(t *testing.T, ctx context.Context, jobID string, status d
 	t.Helper()
 	var n int
 	err := testEnv.DB.Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM job_run_read_state WHERE job_id = $1 AND status = $2`,
+		`SELECT COUNT(*) FROM runs WHERE definition_id = $1 AND state = $2`,
 		jobID, string(status),
 	).Scan(&n)
 	require.NoError(t, err)

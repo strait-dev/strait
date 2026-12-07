@@ -83,9 +83,9 @@ share a defect with the code it measures.
 
 ## Data
 
-Owns no tables. It reads `job_run_read_state` for run outcomes and `pg_stat_activity`,
+Owns no tables. It reads `runs` for run outcomes and `pg_stat_activity`,
 `pg_locks`, and the reaper counter `strait_reaper_operations_total` from `/metrics`. Chaos
-scenarios insert and then delete their own rows in `job_runs` and `run_events`, marked
+scenarios insert and then delete their own rows in `runs` and `run_events`, marked
 by the `clock_skew` or `run_event_flood` scenario in their JSON or by the `loadtest_flood`
 event type; the ids are UUIDs.
 
@@ -106,7 +106,7 @@ The verdict counts runs, not trigger calls:
 | Count | Source |
 |---|---|
 | Accepted, rejected (by reason: `http_429`, `http_503`, `transport`, `timeout`, `client_saturated`) | Trigger responses. A refused trigger is backpressure, not a lost run. |
-| Lost | Accepted runs with no row, or not terminal after the settle window (`job_run_read_state`). |
+| Lost | Accepted runs with no row, or not terminal after the settle window (`runs.state`). |
 | Repeated | Accepted runs the endpoint received more than once: the number of requests per `X-Run-ID` in the dispatch ledger, not the number of distinct runs. |
 | Ended not completed | Terminal runs whose status is not `completed`. |
 | Downtime, first progress, last finish | `finished_at` of completed runs against the fault window. |

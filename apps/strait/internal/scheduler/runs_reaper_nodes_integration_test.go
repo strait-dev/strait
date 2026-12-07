@@ -37,13 +37,7 @@ func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
 
 		stale := time.Now().Add(-10 * time.Minute)
 		for _, id := range ids {
-			_, err := pool.Exec(ctx, `
-				UPDATE job_run_state
-				SET status = $2, started_at = $3, heartbeat_at = $4, finished_at = NULL, updated_at = NOW()
-				WHERE run_id = $1`, id, domain.RunStateRunning, stale.Add(-5*time.Minute), stale)
-			require.NoError(t, err)
-			_, err = pool.Exec(ctx, `INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared) VALUES ($1, $2, FALSE)`, id, stale)
-			require.NoError(t, err)
+			intAgeAttempt(t, ctx, id, stale)
 		}
 
 		runCtx, stop := context.WithCancel(ctx)
@@ -55,7 +49,7 @@ func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
 		}
 		require.Eventually(t, func() bool {
 			var moved int
-			return pool.QueryRow(ctx, `SELECT count(*) FROM job_retries WHERE run_id = ANY($1) AND cleared = FALSE`, ids).Scan(&moved) == nil && moved >= total
+			return pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE id = ANY($1::uuid[]) AND next_retry_at IS NOT NULL`, ids).Scan(&moved) == nil && moved >= total
 		}, 20*time.Second, 50*time.Millisecond, "the stale runs are reaped")
 		time.Sleep(500 * time.Millisecond)
 		stop()
@@ -67,10 +61,12 @@ func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
 			assert.Equal(t, domain.RunStateQueued, got.Status, "run %s is requeued for its retry", id)
 			assert.EqualValues(t, 2, got.Attempt, "run %s moved exactly once", id)
 
-			var retries int
+			require.NotNil(t, got.NextRetryAt, "run %s has its retry scheduled", id)
+
+			var openAttempts int
 			require.NoError(t, pool.QueryRow(ctx,
-				`SELECT count(*) FROM job_retries WHERE run_id = $1 AND cleared = FALSE AND attempt = 2`, id).Scan(&retries))
-			assert.Equal(t, 1, retries, "run %s has one retry scheduled", id)
+				`SELECT count(*) FROM run_attempts WHERE run_id = $1::uuid AND outcome IS NULL`, id).Scan(&openAttempts))
+			assert.Zero(t, openAttempts, "run %s holds no attempt while it waits", id)
 		}
 	})
 }

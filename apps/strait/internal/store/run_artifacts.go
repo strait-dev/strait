@@ -63,18 +63,17 @@ func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, checkpoin
 func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *domain.RunCheckpoint, attempt int, requireActive bool) error {
 	lockQuery := `
 		SELECT id
-		FROM job_runs
+		FROM runs
 		WHERE id = $1
 		FOR UPDATE`
 	args := []any{checkpoint.RunID}
 	if requireActive {
 		lockQuery = `
 			SELECT jr.id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $1
-			  AND COALESCE(s.attempt, jr.attempt) = $2
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+			  AND jr.attempt = $2
+			  AND jr.state IN ('running', 'waiting')
 			FOR UPDATE OF jr`
 		args = append(args, attempt)
 	}
@@ -244,11 +243,10 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domai
 	query := `
 		WITH active_run AS MATERIALIZED (
 			SELECT jr.id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $2
-			  AND COALESCE(s.attempt, jr.attempt) = $6
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+			  AND jr.attempt = $6
+			  AND jr.state IN ('running', 'waiting')
 		),
 		inserted AS (
 			INSERT INTO run_outputs (id, run_id, output_key, schema, value)

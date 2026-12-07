@@ -372,14 +372,9 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 		return details, nil
 	}
 	const query = `
-		SELECT id::text, project_id::text, triggered_by, COALESCE(job_version_id, ''), created_at, result, COALESCE(error, ''), tags
-		FROM job_runs
-		WHERE id = ANY($1::uuid[])
-		UNION ALL
-		SELECT h.id::text, h.project_id::text, h.triggered_by, COALESCE(h.job_version_id, ''), h.created_at, h.result, COALESCE(h.error, ''), h.tags
-		FROM job_runs_history h
-		WHERE h.id = ANY($1::uuid[])
-		  AND NOT EXISTS (SELECT 1 FROM job_runs r WHERE r.id = h.id)`
+		SELECT id::text, project_id::text, triggered_by, COALESCE(version_id, ''), created_at, result, COALESCE(error, ''), tags
+		FROM runs
+		WHERE id = ANY($1::uuid[])`
 	rows, err := q.db.Query(ctx, query, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list outbox run details: %w", err)

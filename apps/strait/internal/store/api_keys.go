@@ -440,34 +440,21 @@ func (q *Queries) ListRunsByOrg(ctx context.Context, org OrgScope, limit int, cu
 		return nil, fmt.Errorf("list runs by org: %w", err)
 	}
 
-	query := `
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
-		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at,
-		       next_retry_at, expires_at, parent_run_id, priority, idempotency_key, job_version, created_at, workflow_step_run_id, execution_trace, debug_mode, continuation_of, lineage_depth, tags, job_version_id, created_by, batch_id, concurrency_key, execution_mode, is_rollback, replayed_run_id
-		FROM job_runs jr
-		LEFT JOIN LATERAL (
-			SELECT e.visible_until, TRUE AS has_event
-			FROM job_run_visibility_events e
-			WHERE e.run_id = jr.id
-			ORDER BY e.id DESC
-			LIMIT 1
-		) visibility ON TRUE
-		WHERE jr.project_id = ANY($1::uuid[])
-		  AND CASE WHEN COALESCE(visibility.has_event, FALSE)
-		           THEN (visibility.visible_until IS NULL OR visibility.visible_until > NOW())
-		           ELSE (jr.visible_until IS NULL OR jr.visible_until > NOW())
-		      END`
+	query := `SELECT ` + runSelectColumns() + `
+		FROM runs r
+		WHERE r.project_id = ANY($1::uuid[])
+		  AND (r.visible_until IS NULL OR r.visible_until > now())`
 
 	args := []any{projectIDs}
 	param := 2
 
 	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
+		query += fmt.Sprintf(" AND r.created_at < $%d", param)
 		args = append(args, *cursor)
 		param++
 	}
 
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
+	query += fmt.Sprintf(" ORDER BY r.created_at DESC LIMIT $%d", param)
 	args = append(args, limit)
 
 	rows, err := q.db.Query(ctx, query, args...)

@@ -18,7 +18,6 @@ import (
 func TestReaper_ReapStale_RetriesWhenAttemptsRemain(t *testing.T) {
 	t.Parallel()
 	var transitioned atomic.Int32
-	var scheduled atomic.Int32
 	ms := &mockReaperStore{
 		listStaleRunsFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
 			return []domain.JobRun{
@@ -28,15 +27,6 @@ func TestReaper_ReapStale_RetriesWhenAttemptsRemain(t *testing.T) {
 		},
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{MaxAttempts: 3}, nil
-		},
-		scheduleRetryFn: func(_ context.Context, _ string, at time.Time, attempt int) error {
-			assert.False(t, at.
-				Before(time.Now()))
-			assert.Equal(t, 2,
-				attempt)
-
-			scheduled.Add(1)
-			return nil
 		},
 		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
 			return nil, nil
@@ -51,6 +41,9 @@ func TestReaper_ReapStale_RetriesWhenAttemptsRemain(t *testing.T) {
 			assert.EqualValues(t, 2,
 				fields["attempt"],
 			)
+			retryAt, ok := fields["next_retry_at"].(time.Time)
+			assert.True(t, ok, "the requeue write carries the retry time")
+			assert.False(t, retryAt.Before(time.Now()))
 
 			transitioned.Add(1)
 			return nil
@@ -61,9 +54,6 @@ func TestReaper_ReapStale_RetriesWhenAttemptsRemain(t *testing.T) {
 	r.reapStale(context.Background())
 	require.EqualValues(t, 2,
 		transitioned.Load())
-	require.EqualValues(t, 2,
-		scheduled.Load(),
-	)
 }
 
 func TestReaper_ReapStale_CrashesWhenAttemptsExhausted(t *testing.T) {

@@ -194,9 +194,8 @@ func (s *Stack) WaitFinished(ctx context.Context, accepted map[string]string, ti
 // Runs reads every run row of the stack's project.
 func (s *Stack) Runs(ctx context.Context) ([]RunState, error) {
 	rows, err := s.DB.Query(ctx, `
-		SELECT r.id, rs.status, rs.attempt, COALESCE(r.payload->>'key', r.idempotency_key, '')
-		FROM job_runs r
-		JOIN job_run_read_state rs ON rs.run_id = r.id
+		SELECT r.id, r.state, r.attempt, COALESCE(r.payload->>'key', r.idempotency_key, '')
+		FROM runs r
 		WHERE r.project_id = $1`, s.projectID)
 	if err != nil {
 		return nil, fmt.Errorf("read runs: %w", err)

@@ -325,15 +325,11 @@ func (c *snapshotCollector) collect() healthSnapshot {
 		       pg_total_relation_size(relid),
 		       pg_indexes_size(relid)
 		FROM pg_stat_user_tables
-		WHERE relname = 'job_run_state'
-		   OR relname = 'job_run_active_claims'
-		   OR relname = 'job_run_terminal_state'
-		   OR relname = 'job_active_counts'
-		   OR relname = 'job_run_lifecycle_events'
-		   OR relname = 'queue_entries'
+		WHERE relname = 'runs'
+		   OR relname = 'run_attempts'
+		   OR relname = 'run_slots'
+		   OR relname = 'run_events'
 		   OR relname = 'strait_pgque_routes'
-		   OR relname = 'job_runs'
-		   OR relname LIKE 'job_runs_%'
 		   OR relname = 'event_template'
 		   OR relname ~ '^event_[0-9]+(_[0-9]+)?$'
 		ORDER BY relname
@@ -373,15 +369,14 @@ func (c *snapshotCollector) collect() healthSnapshot {
 
 	_ = testDB.Pool.QueryRow(c.ctx, `
 		SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(created_at))), 0)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE COALESCE(s.status, jr.status) = 'queued'
+		FROM runs
+		WHERE state = 'queued'
 	`).Scan(&snap.OldestQueuedAge)
 
 	snap.IndexDeadItems = -1
 	_ = testDB.Pool.QueryRow(c.ctx, `
 		SELECT COALESCE(dead_items, -1)
-		FROM pgstatindex('idx_runs_queue_covering')
+		FROM pgstatindex('idx_runs_queued')
 	`).Scan(&snap.IndexDeadItems)
 
 	_ = testDB.Pool.QueryRow(c.ctx, `
@@ -429,7 +424,7 @@ func TestQueueHealthBench(t *testing.T) {
 		t.Logf("warning: DB pool max connections (%d) is lower than workers plus producer/sampler (%d); set STRAIT_TEST_DB_MAX_CONNS for capacity benchmarks", maxConns, cfg.Workers+2)
 	}
 
-	if _, err := testDB.Pool.Exec(ctx, "ANALYZE job_runs, job_run_state"); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "ANALYZE runs, run_slots"); err != nil {
 		require.Failf(t, "test failure",
 
 			"analyze: %v", err)
@@ -578,7 +573,7 @@ func TestQueueHealthBench_WithLongTxn(t *testing.T) {
 	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-longtxn"))
 	benchQ := mustHealthBenchQueue(t, ctx, cfg)
 
-	if _, err := testDB.Pool.Exec(ctx, "ANALYZE job_runs, job_run_state"); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "ANALYZE runs, run_slots"); err != nil {
 		require.Failf(t, "test failure",
 
 			"analyze: %v", err)
@@ -596,7 +591,7 @@ func TestQueueHealthBench_WithLongTxn(t *testing.T) {
 	require.NoError(
 		t, err)
 
-	if _, err := longTx.Exec(ctx, "SELECT count(*) FROM job_runs LEFT JOIN job_run_state ON job_run_state.run_id = job_runs.id"); err != nil {
+	if _, err := longTx.Exec(ctx, "SELECT count(*) FROM runs"); err != nil {
 		require.Failf(t, "test failure",
 
 			"long txn read: %v", err)
@@ -771,7 +766,7 @@ func TestQueueHealthBench_WithLogicalSlot(t *testing.T) {
 		`, slotName)
 	}()
 
-	if _, err := testDB.Pool.Exec(ctx, "ANALYZE job_runs, job_run_state"); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "ANALYZE runs, run_slots"); err != nil {
 		require.Failf(t, "test failure",
 
 			"analyze: %v", err)

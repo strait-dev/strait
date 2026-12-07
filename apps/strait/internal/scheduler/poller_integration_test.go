@@ -39,10 +39,8 @@ func intCountRunsByStatus(t *testing.T, ctx context.Context, st *store.Queries, 
 	require.NoError(t, getTestDB(t).Pool.
 		QueryRow(ctx,
 			`SELECT COUNT(*)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE jr.job_id = $1
-		  AND COALESCE(s.status, jr.status) = $2`,
+		FROM runs
+		WHERE definition_id = $1::uuid AND state = $2`,
 
 			jobID, status).Scan(&count))
 

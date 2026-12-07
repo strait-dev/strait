@@ -923,7 +923,7 @@ func TestGetRunByIdempotencyKey_TerminalOutsideWindow(t *testing.T) {
 		run))
 
 	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE job_runs SET status = 'completed', finished_at = NOW() - INTERVAL '25 hours' WHERE id = $1`,
+		`UPDATE runs SET state = 'completed', finished_at = NOW() - INTERVAL '25 hours' WHERE id = $1`,
 		run.ID,
 	); err != nil {
 		require.Failf(t, "test failure",
@@ -954,7 +954,7 @@ func TestGetRunByIdempotencyKey_TerminalInsideWindow(t *testing.T) {
 		run))
 
 	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE job_runs SET status = 'completed', finished_at = NOW() - INTERVAL '1 hour' WHERE id = $1`,
+		`UPDATE runs SET state = 'completed', finished_at = NOW() - INTERVAL '1 hour' WHERE id = $1`,
 		run.ID,
 	); err != nil {
 		require.Failf(t, "test failure",
@@ -1308,7 +1308,7 @@ func TestUpdateRunStatus(t *testing.T) {
 
 }
 
-func TestUpdateRunStatusMetadataIsAppendOnly(t *testing.T) {
+func TestUpdateRunStatusMergesMetadata(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -1330,15 +1330,6 @@ func TestUpdateRunStatusMetadataIsAppendOnly(t *testing.T) {
 		domain.RunStateRunning,
 
 		fields))
-
-	var ledgerHasSnooze bool
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT metadata ? 'snooze_count' FROM job_runs WHERE id = $1`,
-
-		run.ID,
-	).Scan(&ledgerHasSnooze))
-	require.False(t, ledgerHasSnooze)
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -1559,7 +1550,7 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 
 	// Backdate created_at so the run is in a cold partition (the reaper's
 	// hot-partition filter skips the current month).
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET created_at = $1 WHERE id = $2`, finishedOldCompleted, oldCompleted.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET created_at = $1 WHERE id = $2`, finishedOldCompleted, oldCompleted.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"backdate oldCompleted: %v", err)
@@ -1573,7 +1564,7 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 		oldTimedOut,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET created_at = $1 WHERE id = $2`, finishedOldTimedOut, oldTimedOut.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET created_at = $1 WHERE id = $2`, finishedOldTimedOut, oldTimedOut.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"backdate oldTimedOut: %v", err)
@@ -1641,96 +1632,16 @@ func TestDeleteTerminalRunsPastRetention_BatchCleansSideRows(t *testing.T) {
 	}
 	finishedAt := time.Now().UTC().Add(-45 * 24 * time.Hour)
 
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_runs (id, job_id, project_id, status, attempt, triggered_by, created_at, finished_at)
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO runs (id, definition_id, project_id, state, attempt, triggered_by, created_at, finished_at)
 		SELECT run_id, $2, $3, 'completed', 1, 'manual', $4, $4
-		FROM unnest($1::uuid[]) AS run_id`, runIDs, job.ID, job.ProjectID, finishedAt); err != nil {
-		require.Failf(t, "test failure",
+		FROM unnest($1::uuid[]) AS run_id`, runIDs, job.ID, job.ProjectID, finishedAt)
+	require.NoError(t, err)
+	seedRetentionSideRows(t, ctx, runIDs...)
 
-			"seed batch job_runs: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_active_claims (run_id, ready_generation, attempt)
-		SELECT run_id, ready_generation, attempt
-		FROM job_run_state
-		WHERE run_id = ANY($1)`, runIDs); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch active claims: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-		SELECT run_id, 'queued', 'completed', attempt, '{"source":"retention-batch"}'::jsonb
-		FROM job_run_state
-		WHERE run_id = ANY($1)`, runIDs); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch lifecycle events: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_ready_events (run_id, ready_generation, attempt, reason)
-		SELECT run_id, ready_generation, attempt, 'retention_batch'
-		FROM job_run_state
-		WHERE run_id = ANY($1)
-		ON CONFLICT DO NOTHING`, runIDs); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch ready events: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_retries (run_id, next_retry_at, attempt, scheduled_at, cleared)
-		SELECT run_id, NOW() + INTERVAL '1 minute', attempt + 1, NOW(), FALSE
-		FROM job_run_state
-		WHERE run_id = ANY($1)`, runIDs); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch retries: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_priority_events (run_id, priority)
-		SELECT run_id, priority + 1
-		FROM job_run_state
-		WHERE run_id = ANY($1)`, runIDs); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch priority events: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_visibility_events (run_id, visible_until)
-		SELECT run_id, NOW() + INTERVAL '1 hour'
-		FROM job_run_state
-		WHERE run_id = ANY($1)`, runIDs); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch visibility events: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_cache_versions (run_id, cache_version)
-		SELECT run_id, 2
-		FROM job_run_state
-		WHERE run_id = ANY($1)`, runIDs); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch cache versions: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_heartbeats (run_id, heartbeat_at)
-		SELECT run_id, NOW()
-		FROM job_run_state
-		WHERE run_id = ANY($1)
-		ON CONFLICT DO NOTHING`, runIDs); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch heartbeats: %v", err)
-	}
-
-	for _, table := range []string{"job_runs", "job_run_state", "job_run_active_claims", "job_run_lifecycle_events", "job_run_ready_events", "job_retries", "job_run_priority_events", "job_run_visibility_events", "job_run_cache_versions", "job_run_heartbeats"} {
-		require.EqualValues(t, runCount,
-
-			countRunRowsByIDs(t, ctx,
-				table, runIDs),
-		)
-
+	tables := []string{"runs", "run_attempts", "run_slots", "run_events"}
+	for _, table := range tables {
+		require.EqualValues(t, runCount, countRunRowsByIDs(t, ctx, table, runIDs), table)
 	}
 
 	deleted, err := q.DeleteTerminalRunsPastRetention(ctx, 30*24*time.Hour, 90*24*time.Hour)
@@ -1739,7 +1650,7 @@ func TestDeleteTerminalRunsPastRetention_BatchCleansSideRows(t *testing.T) {
 		deleted,
 	)
 
-	for _, table := range []string{"job_runs", "job_run_state", "job_run_active_claims", "job_run_lifecycle_events", "job_run_ready_events", "job_retries", "job_run_priority_events", "job_run_visibility_events", "job_run_cache_versions", "job_run_heartbeats"} {
+	for _, table := range tables {
 		require.Equal(t, runCount-
 			deleted,
 			countRunRowsByIDs(t, ctx, table,
@@ -1754,7 +1665,7 @@ func TestDeleteTerminalRunsPastRetention_BatchCleansSideRows(t *testing.T) {
 		5000,
 		deleted)
 
-	for _, table := range []string{"job_runs", "job_run_state", "job_run_active_claims", "job_run_lifecycle_events", "job_run_ready_events", "job_retries", "job_run_priority_events", "job_run_visibility_events", "job_run_cache_versions", "job_run_heartbeats"} {
+	for _, table := range tables {
 		require.EqualValues(t, 0, countRunRowsByIDs(t,
 			ctx, table,
 			runIDs))
@@ -1765,148 +1676,36 @@ func TestDeleteTerminalRunsPastRetention_BatchCleansSideRows(t *testing.T) {
 func seedRetentionSideRows(t *testing.T, ctx context.Context, runIDs ...string) {
 	t.Helper()
 
-	for _, runID := range runIDs {
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_active_claims (run_id, ready_generation, attempt)
-			VALUES ($1, 0, 1)
-			ON CONFLICT DO NOTHING`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed active claim for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-			VALUES ($1, 'queued', 'running', 1, '{"source":"retention-test"}'::jsonb)`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed lifecycle event for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_ready_events (run_id, ready_generation, attempt, reason)
-			VALUES ($1, 0, 1, 'retention_test')
-			ON CONFLICT DO NOTHING`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed ready event for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_retries (run_id, next_retry_at, attempt, scheduled_at, cleared)
-			VALUES ($1, NOW() + INTERVAL '1 minute', 2, NOW(), FALSE)`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed retry for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_priority_events (run_id, priority)
-			VALUES ($1, 10)`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed priority event for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_visibility_events (run_id, visible_until)
-			VALUES ($1, NOW() + INTERVAL '1 hour')`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed visibility event for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_cache_versions (run_id, cache_version)
-			VALUES ($1, 2)`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed cache version for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_heartbeats (run_id, heartbeat_at)
-			VALUES ($1, NOW())
-			ON CONFLICT DO NOTHING`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed heartbeat for %s: %v", runID, err)
-		}
-	}
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation)
+		SELECT id, project_id, attempt, ready_generation FROM runs WHERE id = ANY($1::uuid[])
+		ON CONFLICT DO NOTHING`, runIDs)
+	require.NoError(t, err)
+	_, err = testDB.Pool.Exec(ctx, `
+		INSERT INTO run_slots (run_id, project_id, definition_id, queue_name)
+		SELECT id, project_id, definition_id, queue_name FROM runs WHERE id = ANY($1::uuid[])
+		ON CONFLICT DO NOTHING`, runIDs)
+	require.NoError(t, err)
+	_, err = testDB.Pool.Exec(ctx, `
+		INSERT INTO run_events (run_id, type)
+		SELECT id, 'log' FROM runs WHERE id = ANY($1::uuid[])`, runIDs)
+	require.NoError(t, err)
 }
 
 func assertNoRunRetentionSideRows(t *testing.T, ctx context.Context, runID string) {
 	t.Helper()
 
-	for _, table := range []string{
-		"job_run_state",
-		"job_run_terminal_state",
-		"job_run_active_claims",
-		"job_run_lifecycle_events",
-		"job_run_ready_events",
-		"job_retries",
-		"job_run_priority_events",
-		"job_run_visibility_events",
-		"job_run_cache_versions",
-		"job_run_heartbeats",
-	} {
-		require.EqualValues(t, 0, countRunSideTableRows(
-			t, ctx, table,
-			runID))
-
+	for _, table := range []string{"run_attempts", "run_slots", "run_events"} {
+		require.Zero(t, countRunRowsByIDs(t, ctx, table, []string{runID}), table)
 	}
 }
 
 func assertRunRetentionSideRowsRemain(t *testing.T, ctx context.Context, runID string) {
 	t.Helper()
 
-	for _, table := range []string{
-		"job_run_state",
-		"job_run_active_claims",
-		"job_run_lifecycle_events",
-		"job_run_ready_events",
-		"job_retries",
-		"job_run_priority_events",
-		"job_run_visibility_events",
-		"job_run_cache_versions",
-		"job_run_heartbeats",
-	} {
-		require.NotEqual(t, 0,
-			countRunSideTableRows(t, ctx,
-				table, runID))
-
+	for _, table := range []string{"run_attempts", "run_slots", "run_events"} {
+		require.NotZero(t, countRunRowsByIDs(t, ctx, table, []string{runID}), table)
 	}
-}
-
-func countRunSideTableRows(t *testing.T, ctx context.Context, table, runID string) int64 {
-	t.Helper()
-
-	var query string
-	switch table {
-	case "job_run_state":
-		query = `SELECT COUNT(*) FROM job_run_state WHERE run_id = $1`
-	case "job_run_terminal_state":
-		query = `SELECT COUNT(*) FROM job_run_terminal_state WHERE run_id = $1`
-	case "job_run_active_claims":
-		query = `SELECT COUNT(*) FROM job_run_active_claims WHERE run_id = $1`
-	case "job_run_lifecycle_events":
-		query = `SELECT COUNT(*) FROM job_run_lifecycle_events WHERE run_id = $1`
-	case "job_run_ready_events":
-		query = `SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = $1`
-	case "job_retries":
-		query = `SELECT COUNT(*) FROM job_retries WHERE run_id = $1`
-	case "job_run_priority_events":
-		query = `SELECT COUNT(*) FROM job_run_priority_events WHERE run_id = $1`
-	case "job_run_visibility_events":
-		query = `SELECT COUNT(*) FROM job_run_visibility_events WHERE run_id = $1`
-	case "job_run_cache_versions":
-		query = `SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id = $1`
-	case "job_run_heartbeats":
-		query = `SELECT COUNT(*) FROM job_run_heartbeats WHERE run_id = $1`
-	default:
-		require.Failf(t, "test failure", "unknown side table %q", table)
-	}
-
-	var count int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		query, runID,
-	).Scan(&count))
-
-	return count
 }
 
 func countRunRowsByIDs(t *testing.T, ctx context.Context, table string, runIDs []string) int64 {
@@ -1914,36 +1713,20 @@ func countRunRowsByIDs(t *testing.T, ctx context.Context, table string, runIDs [
 
 	var query string
 	switch table {
-	case "job_runs":
-		query = `SELECT COUNT(*) FROM job_runs WHERE id = ANY($1)`
-	case "job_run_state":
-		query = `SELECT COUNT(*) FROM job_run_state WHERE run_id = ANY($1)`
-	case "job_run_active_claims":
-		query = `SELECT COUNT(*) FROM job_run_active_claims WHERE run_id = ANY($1)`
-	case "job_run_lifecycle_events":
-		query = `SELECT COUNT(*) FROM job_run_lifecycle_events WHERE run_id = ANY($1)`
-	case "job_run_ready_events":
-		query = `SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = ANY($1)`
-	case "job_retries":
-		query = `SELECT COUNT(*) FROM job_retries WHERE run_id = ANY($1)`
-	case "job_run_priority_events":
-		query = `SELECT COUNT(*) FROM job_run_priority_events WHERE run_id = ANY($1)`
-	case "job_run_visibility_events":
-		query = `SELECT COUNT(*) FROM job_run_visibility_events WHERE run_id = ANY($1)`
-	case "job_run_cache_versions":
-		query = `SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id = ANY($1)`
-	case "job_run_heartbeats":
-		query = `SELECT COUNT(*) FROM job_run_heartbeats WHERE run_id = ANY($1)`
+	case "runs":
+		query = `SELECT count(*) FROM runs WHERE id = ANY($1)`
+	case "run_attempts":
+		query = `SELECT count(*) FROM run_attempts WHERE run_id = ANY($1)`
+	case "run_slots":
+		query = `SELECT count(*) FROM run_slots WHERE run_id = ANY($1)`
+	case "run_events":
+		query = `SELECT count(*) FROM run_events WHERE run_id = ANY($1)`
 	default:
 		require.Failf(t, "test failure", "unknown run table %q", table)
 	}
 
 	var count int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		query, runIDs,
-	).Scan(&count))
-
+	require.NoError(t, testDB.Pool.QueryRow(ctx, query, runIDs).Scan(&count))
 	return count
 }
 
@@ -2029,66 +1812,12 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 			"phase": "two"},
 		activeRun.
 			Attempt))
-
-	var metadataEventsBeforeNoop int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_lifecycle_events
-		WHERE run_id = $1
-		  AND fields ? 'metadata'`,
-
-		activeRun.
-			ID).Scan(&metadataEventsBeforeNoop))
-
-	var cacheVersionsBeforeNoop int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_cache_versions
-		WHERE run_id = $1`,
-
-		activeRun.
-			ID).Scan(&cacheVersionsBeforeNoop))
 	require.NoError(t, q.UpdateRunMetadataForActiveRun(ctx,
 		activeRun.ID,
 		map[string]string{"sdk": "active-v2",
 			"phase": "two"},
 		activeRun.
 			Attempt))
-
-	var metadataEventsAfterNoop int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_lifecycle_events
-		WHERE run_id = $1
-		  AND fields ? 'metadata'`,
-
-		activeRun.
-			ID).Scan(&metadataEventsAfterNoop))
-	require.Equal(t, metadataEventsBeforeNoop,
-
-		metadataEventsAfterNoop,
-	)
-
-	var cacheVersionsAfterNoop int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_cache_versions
-		WHERE run_id = $1`,
-
-		activeRun.
-			ID).Scan(&cacheVersionsAfterNoop))
-	require.Equal(t, cacheVersionsBeforeNoop,
-
-		cacheVersionsAfterNoop,
-	)
 	require.NoError(t, q.UpdateHeartbeatForActiveRun(ctx,
 		activeRun.ID, activeRun.
 			Attempt,
@@ -2272,17 +2001,6 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 		activeRun.
 			Attempt))
-
-	var ledgerHasSDK bool
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT metadata ? 'sdk' FROM job_runs WHERE id = $1`,
-
-		activeRun.
-			ID).
-		Scan(&ledgerHasSDK),
-	)
-	require.False(t, ledgerHasSDK)
 
 	stored, err := q.GetRun(ctx, activeRun.ID)
 	require.NoError(t, err)
@@ -2702,30 +2420,6 @@ func TestUpdateRunMetadata(t *testing.T) {
 			"infra" ||
 		stored.
 			Metadata["region"] != "eu")
-
-	var beforeNoopXmin string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT xmin::text FROM job_runs WHERE id = $1`,
-
-		run.ID).Scan(&beforeNoopXmin))
-	require.NoError(t, q.UpdateRunMetadata(ctx,
-		run.ID, map[string]string{
-			"team": "infra",
-
-			"region": "eu"}),
-	)
-
-	var afterNoopXmin string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT xmin::text FROM job_runs WHERE id = $1`,
-
-		run.ID).Scan(&afterNoopXmin))
-	require.Equal(t, beforeNoopXmin,
-
-		afterNoopXmin,
-	)
 
 }
 
@@ -3830,13 +3524,13 @@ func TestGetJobHealthStats(t *testing.T) {
 		}
 
 		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_runs (
-				id, job_id, project_id, status, attempt, payload, triggered_by, created_at, started_at, finished_at, failure_reason
-			) VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, 'manual', $5, $6, $7, $8)
+			INSERT INTO runs (
+				id, definition_id, project_id, state, attempt, payload, triggered_by, created_at, started_at, finished_at, failure_reason
+			) VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, 'manual', $5, $6, $7, NULLIF($8, ''))
 		`, runID, job.ID, job.ProjectID, fixture.status, fixture.createdAt, startedAt, finishedAt, fixture.reason); err != nil {
 			require.Failf(t, "test failure",
 
-				"insert job_runs fixture %d error = %v", i, err)
+				"insert runs fixture %d error = %v", i, err)
 		}
 	}
 
@@ -5271,132 +4965,91 @@ func TestRunMgmt_ListStaleRuns(t *testing.T) {
 
 	stale := baseRun(job, newID())
 	stale.Status = domain.RunStateRunning
-	staleStarted := time.Now().UTC().Add(-15 * time.Minute)
-	stale.StartedAt = &staleStarted
-	require.NoError(t, q.CreateRun(ctx,
-		stale),
-	)
+	stale.HeartbeatAt = new(time.Now().UTC().Add(-10 * time.Minute))
+	require.NoError(t, q.CreateRun(ctx, stale))
 
 	fresh := baseRun(job, newID())
 	fresh.Status = domain.RunStateRunning
-	freshStarted := time.Now().UTC().Add(-5 * time.Minute)
-	fresh.StartedAt = &freshStarted
-	require.NoError(t, q.CreateRun(ctx,
-		fresh),
-	)
-
-	queued := baseRun(job, newID())
-	queued.Status = domain.RunStateQueued
-	require.NoError(t, q.CreateRun(ctx,
-		queued,
-	))
-
-	// Heartbeat liveness is read from the job_run_heartbeats side table.
-	oldHeartbeat := time.Now().UTC().Add(-10 * time.Minute)
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-		VALUES ($1, $2, FALSE)`,
-		stale.ID, oldHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert stale heartbeat error = %v", err)
-	}
-	recentHeartbeat := time.Now().UTC().Add(-1 * time.Minute)
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-		VALUES ($1, $2, FALSE)`,
-		fresh.ID, recentHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert fresh heartbeat error = %v", err)
-	}
-
-	runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
-	require.NoError(t, err)
-	require.Len(t, runs, 1)
-	require.Equal(t, stale.
-		ID,
-		runs[0].ID)
-
-}
-
-func TestRunMgmt_ListStaleRuns_ExcludesWorkerMode(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-runs-worker"))
-
-	httpRun := baseRun(job, newID())
-	httpRun.Status = domain.RunStateRunning
-	httpRun.ExecutionMode = domain.ExecutionModeHTTP
-	started := time.Now().UTC().Add(-15 * time.Minute)
-	httpRun.StartedAt = &started
-	require.NoError(t, q.CreateRun(ctx,
-		httpRun,
-	))
-
-	workerRun := baseRun(job, newID())
-	workerRun.Status = domain.RunStateRunning
-	workerRun.ExecutionMode = domain.ExecutionModeWorker
-	workerRun.StartedAt = &started
-	require.NoError(t, q.CreateRun(ctx,
-		workerRun,
-	))
-
-	oldHeartbeat := time.Now().UTC().Add(-10 * time.Minute)
-	for _, id := range []string{httpRun.ID, workerRun.ID} {
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-			VALUES ($1, $2, FALSE)`,
-			id, oldHeartbeat); err != nil {
-			require.Failf(t, "test failure",
-
-				"insert heartbeat error = %v", err)
-		}
-	}
-
-	runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
-	require.NoError(t, err)
-	require.Len(t, runs, 1)
-	require.Equal(t, httpRun.
-		ID, runs[0].ID)
-
-}
-
-func TestRunMgmt_ListStaleRuns_IncludesActiveClaimOverlay(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-active-claim"))
-
-	stale := baseRun(job, newID())
-	stale.Status = domain.RunStateQueued
-	require.NoError(t, q.CreateRun(ctx, stale))
-	fresh := baseRun(job, newID())
-	fresh.Status = domain.RunStateQueued
+	fresh.HeartbeatAt = new(time.Now().UTC().Add(-time.Minute))
 	require.NoError(t, q.CreateRun(ctx, fresh))
 
-	insertActiveClaim := func(runID string, startedAt time.Time) {
-		t.Helper()
-		_, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_active_claims (run_id, ready_generation, attempt, started_at)
-			SELECT run_id, ready_generation, attempt, $2
-			FROM job_run_state
-			WHERE run_id = $1`,
-			runID, startedAt,
-		)
-		require.NoErrorf(t, err, "insert active claim for %s", runID)
-	}
-	insertActiveClaim(stale.ID, time.Now().UTC().Add(-15*time.Minute))
-	insertActiveClaim(fresh.ID, time.Now().UTC().Add(-1*time.Minute))
+	queued := baseRun(job, newID())
+	require.NoError(t, q.CreateRun(ctx, queued))
 
 	runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, stale.ID, runs[0].ID)
-	require.Equal(t, domain.RunStateRunning, runs[0].Status)
+
+	t.Run("R4 a new claim is not stale because of the attempt before it", func(t *testing.T) {
+		require.NoError(t, q.UpdateRunStatus(ctx, stale.ID, domain.RunStateRunning, domain.RunStateQueued,
+			map[string]any{"attempt": 2}))
+		require.NoError(t, q.UpdateRunStatus(ctx, stale.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+
+		runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
+		require.NoError(t, err)
+		require.Empty(t, runs)
+	})
+}
+
+func TestRunMgmt_ListStaleRuns_WorkerMode(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-worker-mode"))
+	oldHeartbeat := time.Now().UTC().Add(-10 * time.Minute)
+	workerID := "worker-stale-list"
+	require.NoError(t, q.RegisterWorker(ctx, &domain.Worker{
+		ID: workerID, ProjectID: job.ProjectID, QueueName: "default", Hostname: "host", Version: "1.0",
+		Status: domain.WorkerStatusActive,
+	}))
+
+	newStaleWorkerRun := func() *domain.JobRun {
+		run := baseRun(job, newID())
+		run.Status = domain.RunStateRunning
+		run.ExecutionMode = domain.ExecutionModeWorker
+		run.HeartbeatAt = &oldHeartbeat
+		require.NoError(t, q.CreateRun(ctx, run))
+		return run
+	}
+	dispatched := newStaleWorkerRun()
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID: newID(), WorkerID: workerID, RunID: dispatched.ID, ProjectID: job.ProjectID,
+		Status: domain.WorkerTaskStatusAssigned,
+	}))
+	undispatched := newStaleWorkerRun()
+
+	t.Run("R8 a claimed worker run with no open task is reaped", func(t *testing.T) {
+		runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
+		require.NoError(t, err)
+		require.Len(t, runs, 1)
+		require.Equal(t, undispatched.ID, runs[0].ID)
+	})
+}
+
+func TestRunMgmt_ListStaleRuns_ExpiredLease(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-lease"))
+	newRunningWithLease := func(lease time.Duration) *domain.JobRun {
+		run := baseRun(job, newID())
+		run.Status = domain.RunStateRunning
+		require.NoError(t, q.CreateRun(ctx, run))
+		_, err := testDB.Pool.Exec(ctx,
+			`UPDATE run_attempts SET lease_expires_at = now() + $2::interval WHERE run_id = $1`, run.ID, lease)
+		require.NoError(t, err)
+		return run
+	}
+	expired := newRunningWithLease(-time.Second)
+	newRunningWithLease(time.Hour)
+
+	runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	require.Equal(t, expired.ID, runs[0].ID)
 }
 
 func TestRunMgmt_ListDueRuns(t *testing.T) {
@@ -5479,19 +5132,6 @@ func TestRunMgmt_ListExpiredRuns(t *testing.T) {
 	),
 	)
 
-	expiredActiveClaim := baseRun(job, newID())
-	expiredActiveClaim.Status = domain.RunStateQueued
-	expiredActiveClaim.ExpiresAt = &past
-	require.NoError(t, q.CreateRun(ctx, expiredActiveClaim))
-	_, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_active_claims (run_id, ready_generation, attempt, started_at)
-		SELECT run_id, ready_generation, attempt, NOW()
-		FROM job_run_state
-		WHERE run_id = $1`,
-		expiredActiveClaim.ID,
-	)
-	require.NoError(t, err)
-
 	runs, err := q.ListExpiredRuns(ctx)
 	require.NoError(t, err)
 	require.Len(t, runs, 2)
@@ -5505,6 +5145,26 @@ func TestRunMgmt_ListExpiredRuns(t *testing.T) {
 		!got[expiredQueued.
 			ID])
 
+	t.Run("R5 a delayed run past its deadline is listed and can expire", func(t *testing.T) {
+		delayed := baseRun(job, newID())
+		delayed.Status = domain.RunStateScheduled
+		delayed.ScheduledAt = new(time.Now().UTC().Add(time.Hour))
+		delayed.ExpiresAt = new(time.Now().UTC().Add(-time.Second))
+		require.NoError(t, q.CreateRun(ctx, delayed))
+
+		listed, err := q.ListExpiredRuns(ctx)
+		require.NoError(t, err)
+		var found *domain.JobRun
+		for i := range listed {
+			if listed[i].ID == delayed.ID {
+				found = &listed[i]
+			}
+		}
+		require.NotNil(t, found)
+		require.Equal(t, domain.RunStateScheduled, found.Status, "a delayed run reads as it is stored")
+		require.NoError(t, q.UpdateRunStatus(ctx, found.ID, found.Status, domain.RunStateExpired,
+			map[string]any{"finished_at": time.Now().UTC()}))
+	})
 }
 
 func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
@@ -5524,7 +5184,7 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 		oldMatch,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(-10*time.Minute), oldMatch.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(-10*time.Minute), oldMatch.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update oldMatch created_at error = %v", err)
@@ -5536,7 +5196,7 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 		recentMatch,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(5*time.Minute), recentMatch.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(5*time.Minute), recentMatch.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update recentMatch created_at error = %v", err)
@@ -5548,7 +5208,7 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 		newestMatch,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(10*time.Minute), newestMatch.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(10*time.Minute), newestMatch.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update newestMatch created_at error = %v", err)
@@ -5587,7 +5247,7 @@ func TestAnalytics_CountRunsForJobSince(t *testing.T) {
 		oldRun,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(-1*time.Minute), oldRun.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(-1*time.Minute), oldRun.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update oldRun created_at error = %v", err)
@@ -5598,7 +5258,7 @@ func TestAnalytics_CountRunsForJobSince(t *testing.T) {
 		recentRun1,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(1*time.Minute), recentRun1.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(1*time.Minute), recentRun1.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update recentRun1 created_at error = %v", err)
@@ -5609,7 +5269,7 @@ func TestAnalytics_CountRunsForJobSince(t *testing.T) {
 		recentRun2,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(2*time.Minute), recentRun2.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(2*time.Minute), recentRun2.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update recentRun2 created_at error = %v", err)
@@ -6422,10 +6082,10 @@ func TestListRunLineage(t *testing.T) {
 	run2 := mustCreateRun(t, ctx, q, job)
 	run3 := mustCreateRun(t, ctx, q, job)
 
-	_, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET continuation_of = $1, lineage_depth = $2 WHERE id = $3`, run1.ID, 1, run2.ID)
+	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET continued_from_run_id = $1, lineage_depth = $2 WHERE id = $3`, run1.ID, 1, run2.ID)
 	require.NoError(t, err)
 
-	_, err = testDB.Pool.Exec(ctx, `UPDATE job_runs SET continuation_of = $1, lineage_depth = $2 WHERE id = $3`, run2.ID, 2, run3.ID)
+	_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET continued_from_run_id = $1, lineage_depth = $2 WHERE id = $3`, run2.ID, 2, run3.ID)
 	require.NoError(t, err)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run3.ID, domain.
@@ -6572,26 +6232,6 @@ func TestUpdateRunDebugMode(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, got.DebugMode)
 
-	var beforeNoopXmin string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT xmin::text FROM job_runs WHERE id = $1`,
-
-		run.ID).Scan(&beforeNoopXmin))
-	require.NoError(t, q.UpdateRunDebugMode(ctx,
-		run.ID,
-		true))
-
-	var afterNoopXmin string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT xmin::text FROM job_runs WHERE id = $1`,
-
-		run.ID).Scan(&afterNoopXmin))
-	require.Equal(t, beforeNoopXmin,
-
-		afterNoopXmin,
-	)
 	require.NoError(t, q.UpdateRunDebugMode(ctx,
 		run.ID,
 		false))
@@ -9974,8 +9614,8 @@ func TestGetPerformanceAnalytics(t *testing.T) {
 		finishedAt := startedAt.Add(time.Duration(20+i*5) * time.Second)
 		createdAt := startedAt.Add(-15 * time.Second)
 		if _, err := testDB.Pool.Exec(ctx, `
-			UPDATE job_runs
-			SET status = $2, started_at = $3, finished_at = $4, created_at = $5, failure_reason = $6
+			UPDATE runs
+			SET state = $2, started_at = $3, finished_at = $4, created_at = $5, failure_reason = $6
 			WHERE id = $1
 		`, run.ID, st, startedAt, finishedAt, createdAt, testutil.FailureReasonFor(st)); err != nil {
 			require.Failf(t, "test failure",
@@ -10056,17 +9696,17 @@ func TestGetJobHealthStats_RecentWindow(t *testing.T) {
 	oldStart := now.Add(-4 * time.Hour)
 	oldEnd := oldStart.Add(40 * time.Second)
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'completed', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runRecentCompleted.ID, now.Add(-8*time.Minute), recentStartA, recentEndA); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'completed', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runRecentCompleted.ID, now.Add(-8*time.Minute), recentStartA, recentEndA); err != nil {
 		require.Failf(t, "test failure",
 
 			"update runRecentCompleted error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'failed', failure_reason = 'job_error', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runRecentFailed.ID, now.Add(-6*time.Minute), recentStartB, recentEndB); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'failed', failure_reason = 'job_error', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runRecentFailed.ID, now.Add(-6*time.Minute), recentStartB, recentEndB); err != nil {
 		require.Failf(t, "test failure",
 
 			"update runRecentFailed error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'completed', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runOldCompleted.ID, now.Add(-4*time.Hour), oldStart, oldEnd); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'completed', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runOldCompleted.ID, now.Add(-4*time.Hour), oldStart, oldEnd); err != nil {
 		require.Failf(t, "test failure",
 
 			"update runOldCompleted error = %v", err)
@@ -11068,8 +10708,8 @@ func TestReceiveEventAndRequeueRun(t *testing.T) {
 		Pool.QueryRow(ctx,
 		`
 		SELECT ready_generation
-		FROM job_run_state
-		WHERE run_id = $1`,
+		FROM runs
+		WHERE id = $1`,
 
 		run.ID).Scan(&beforeGeneration))
 
@@ -11089,23 +10729,16 @@ func TestReceiveEventAndRequeueRun(t *testing.T) {
 			Status,
 	)
 
-	var ledgerStatus, stateStatus domain.RunStateName
+	var stateStatus domain.RunStateName
 	var afterGeneration int64
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`
-		SELECT jr.status, s.status, s.ready_generation
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		WHERE jr.id = $1`,
+		SELECT state, ready_generation
+		FROM runs
+		WHERE id = $1`,
 
-		run.ID).Scan(&ledgerStatus,
-		&stateStatus, &afterGeneration,
-	))
-	require.Equal(t, domain.
-		RunStateWaiting,
-		ledgerStatus,
-	)
+		run.ID).Scan(&stateStatus, &afterGeneration))
 	require.Equal(t, domain.
 		RunStateQueued,
 		stateStatus,

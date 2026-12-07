@@ -49,6 +49,8 @@ var isolationScoped = map[string]isolationCase{
 	"job_groups":       isolationJobGroup,
 	"project_settings": isolationProjectSettings,
 	"secrets":          isolationSecret,
+	"runs":             isolationRun,
+	"enqueue_outbox":   isolationEnqueueOutbox,
 
 	"record_entries":     isolationRecordEntry,
 	"record_heads":       isolationRecordHead,
@@ -56,16 +58,6 @@ var isolationScoped = map[string]isolationCase{
 }
 
 var isolationUnscoped = map[string]string{
-	"job_runs":               "P3-13",
-	"job_run_queue":          "P3-13",
-	"job_run_state":          "P3-13",
-	"job_run_terminal_state": "P3-13",
-	"job_runs_history":       "P3-13",
-	"queue_entries":          "P3-13",
-	"enqueue_outbox":         "P3-13",
-	"enqueue_outbox_history": "P3-13",
-	"dlq_counts":             "P3-13",
-
 	"audit_events_deadletter": "phase G",
 	"audit_signing_keys":      "phase G",
 	// No store query reads or writes a hold. The retention trim reads the holds
@@ -114,6 +106,12 @@ var isolationUnscoped = map[string]string{
 	"job_slos":                "phase 6",
 	"job_stats_hourly":        "phase 6",
 	"deployment_versions":     "phase 6",
+
+	// Written only by the statements that move a run, or by the outbox
+	// archiver, which works across projects. No query lists them for a caller.
+	"run_attempts":           "run moves",
+	"run_slots":              "run moves",
+	"enqueue_outbox_history": "outbox archiver",
 
 	// Written for one project and read by the event relay, which works across
 	// projects under a system scope. No query lists them for a caller.
@@ -457,5 +455,55 @@ func isolationRecordCheckpoint(t *testing.T, ctx context.Context, _ *store.Queri
 		},
 		where: `project_id = $1`,
 		args:  []any{owner.ProjectID()},
+	}
+}
+
+func isolationRun(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	job := mustCreateJob(t, ctx, q, owner.ProjectID())
+	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: owner.ProjectID()}
+	require.NoError(t, q.CreateRun(ctx, run))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetRunScoped(ctx, scope, run.ID)
+			return isolationSeen(err, store.ErrRunNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListRunsScoped(ctx, scope, 10, nil)
+			return slices.ContainsFunc(listed, func(r domain.JobRun) bool { return r.ID == run.ID }), err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			err := q.UpdateRunStatusScoped(ctx, scope, run.ID, domain.RunStateQueued, domain.RunStateCanceled, nil)
+			return isolationRefused(err, store.ErrRunNotFound)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			_, err := q.BulkCancelRunsScoped(ctx, scope, []string{run.ID}, time.Now(), "isolation")
+			return isolationRefused(err, store.ErrRunNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{run.ID},
+	}
+}
+
+func isolationEnqueueOutbox(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	job := mustCreateJob(t, ctx, q, owner.ProjectID())
+	id := newID()
+	writeQuarantinedOutboxRow(t, ctx, owner.ProjectID(), job.ID, id, time.Now(), "isolation")
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetQuarantinedOutbox(ctx, scope.ProjectID(), id)
+			return isolationSeen(err, store.ErrOutboxRowNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListQuarantinedOutbox(ctx, scope.ProjectID(), 10, nil, "")
+			return slices.ContainsFunc(listed, func(r store.QuarantinedOutboxRow) bool { return r.ID == id }), err
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			_, err := q.PurgeQuarantinedOutbox(ctx, scope.ProjectID(), id)
+			return isolationRefused(err, store.ErrOutboxRowNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{id},
 	}
 }

@@ -153,12 +153,11 @@ func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, runI
 		var active bool
 		if err := txQ.db.QueryRow(ctx, `
 			SELECT TRUE
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $1
-			  AND jr.job_id = $2
-			  AND COALESCE(s.attempt, jr.attempt) = $3
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+			  AND jr.definition_id = $2
+			  AND jr.attempt = $3
+			  AND jr.state IN ('running', 'waiting')
 			FOR UPDATE OF jr`, runID, mem.JobID, attempt).Scan(&active); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, runID, attempt)
@@ -230,12 +229,11 @@ func (q *Queries) GetJobMemoryForActiveRun(ctx context.Context, runID, jobID, ke
 	if err := q.db.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $1
-			  AND COALESCE(s.attempt, jr.attempt) = $2
-			  AND jr.job_id = $3
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+			  AND jr.attempt = $2
+			  AND jr.definition_id = $3
+			  AND jr.state IN ('running', 'waiting')
 		)`, runID, attempt, jobID).Scan(&active); err != nil {
 		return nil, fmt.Errorf("check run active for attempt: %w", err)
 	}
@@ -255,12 +253,11 @@ func (q *Queries) ListJobMemoryForActiveRun(ctx context.Context, runID, jobID st
 	if err := q.db.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $1
-			  AND COALESCE(s.attempt, jr.attempt) = $2
-			  AND jr.job_id = $3
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+			  AND jr.attempt = $2
+			  AND jr.definition_id = $3
+			  AND jr.state IN ('running', 'waiting')
 		)`, runID, attempt, jobID).Scan(&active); err != nil {
 		return nil, fmt.Errorf("check run active for attempt: %w", err)
 	}
@@ -321,12 +318,11 @@ func (q *Queries) DeleteJobMemoryForActiveRun(ctx context.Context, runID, jobID,
 	query := `
 		WITH active_run AS (
 			SELECT jr.id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $1
-			  AND jr.job_id = $2
-			  AND COALESCE(s.attempt, jr.attempt) = $4
-			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
+			  AND jr.definition_id = $2
+			  AND jr.attempt = $4
+			  AND jr.state IN ('running', 'waiting')
 			FOR UPDATE OF jr
 		),
 		deleted AS (

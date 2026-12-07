@@ -39,74 +39,23 @@ func (m *mockHeartbeatStore) calls() [][]string {
 	return out
 }
 
-type mockHeartbeatSideTableStore struct {
-	mu          sync.Mutex
-	legacyCall  int
-	sideCalls   [][]string
-	singleCalls []string
-}
-
-func (m *mockHeartbeatSideTableStore) UpdateHeartbeat(context.Context, string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.legacyCall++
-	return nil
-}
-
-func (m *mockHeartbeatSideTableStore) UpsertHeartbeatSideTable(_ context.Context, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.singleCalls = append(m.singleCalls, id)
-	return nil
-}
-
-func (m *mockHeartbeatSideTableStore) BatchUpsertHeartbeatSideTable(_ context.Context, ids []string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	clone := make([]string, len(ids))
-	copy(clone, ids)
-	m.sideCalls = append(m.sideCalls, clone)
-	return nil
-}
-
-func (m *mockHeartbeatSideTableStore) snapshot() (int, [][]string, []string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	side := make([][]string, len(m.sideCalls))
-	for i := range m.sideCalls {
-		side[i] = append([]string(nil), m.sideCalls[i]...)
-	}
-	return m.legacyCall, side, append([]string(nil), m.singleCalls...)
-}
-
-func TestNewHeartbeatSender_PrefersSideTableStore(t *testing.T) {
+func TestHeartbeatManagerRegisterClaim(t *testing.T) {
 	t.Parallel()
 
-	store := &mockHeartbeatSideTableStore{}
-	h := NewHeartbeatSender(store, time.Hour)
-	h.Register("run-1")
-	h.Register("run-2")
+	t.Run("RUNS-274 a heartbeat is sent for the claim the run was registered with", func(t *testing.T) {
+		t.Parallel()
+		h := NewHeartbeatSender(&mockHeartbeatStore{}, time.Hour)
+		h.RegisterClaim("run-1", 3)
+		h.RegisterClaim("run-2", 7)
+		h.Register("run-3")
 
-	h.flush(context.Background())
+		require.Equal(t, map[string]int64{"run-1": 3, "run-2": 7}, h.activeClaims())
+		require.Equal(t, 3, h.ActiveCount())
 
-	legacyCalls, sideCalls, singleCalls := store.snapshot()
-	require.Equal(t, 0, legacyCalls)
-	require.Empty(t, singleCalls)
-	require.Len(t, sideCalls,
-
-		1)
-
-	got := map[string]struct{}{}
-	for _, id := range sideCalls[0] {
-		got[id] = struct{}{}
-	}
-	for _, id := range []string{"run-1", "run-2"} {
-		if _, ok := got[id]; !ok {
-			require.Failf(t, "test failure",
-
-				"side-table batch ids = %v, missing %s", sideCalls[0], id)
-		}
-	}
+		h.Deregister("run-1")
+		require.Equal(t, map[string]int64{"run-2": 7}, h.activeClaims(),
+			"a finished attempt leaves no claim behind")
+	})
 }
 
 func TestHeartbeatManager_RegisterDeregister(t *testing.T) {

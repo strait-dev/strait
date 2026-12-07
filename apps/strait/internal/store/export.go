@@ -94,17 +94,12 @@ func (q *Queries) StreamRuns(ctx context.Context, projectID string, from, to tim
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.StreamRuns")
 	defer span.End()
 
-	query := `
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
-		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at,
-		       next_retry_at, expires_at, parent_run_id, priority, idempotency_key, job_version, created_at,
-		       workflow_step_run_id, execution_trace, debug_mode, continuation_of, lineage_depth, tags,
-		       job_version_id, created_by, batch_id, concurrency_key, execution_mode, is_rollback, replayed_run_id
-		FROM job_runs
-		WHERE project_id = $1
-		  AND created_at >= $2
-		  AND created_at <= $3
-		ORDER BY created_at ASC
+	query := `SELECT ` + runSelectColumns() + `
+		FROM runs r
+		WHERE r.project_id = $1
+		  AND r.created_at >= $2
+		  AND r.created_at <= $3
+		ORDER BY r.created_at
 		LIMIT 1000000`
 
 	rows, err := q.db.Query(ctx, query, projectID, from, to)

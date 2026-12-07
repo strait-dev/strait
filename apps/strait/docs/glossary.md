@@ -98,13 +98,13 @@ _In code today_: pipeline steps only (`domain.WorkflowStep`, `domain.WorkflowSte
 **Run**:
 One execution of a job, a workflow, a pipeline, or an agent, from start to finish.
 _Avoid_: Execution, job run, workflow run, agent run (as separate words)
-_In code today_: job runs (`domain.JobRun`, table `job_runs`) and pipeline runs
+_In code today_: job runs (`domain.JobRun`, table `runs`) and pipeline runs
 (`domain.WorkflowRun`, table `workflow_runs`) are separate types with separate status sets.
 
 **Attempt**:
 One try at running a run or an action. A retry makes a new attempt.
 _Avoid_: Try, execution
-_In code today_: the `attempt` counter on a job run.
+_In code today_: the `attempt` counter on a job run, with one `run_attempts` row per attempt.
 
 **Dead letter**:
 A run that failed every attempt, or ended for a cause retries cannot fix, kept aside for a
@@ -231,16 +231,16 @@ _In code today_: `WORKER_DRAIN_TIMEOUT` and the executor drain in `internal/work
 A stored due time after which the engine wakes a run: a scheduled run's `scheduled_at`, or a
 failed attempt's retry. Timers are rows, not in-memory state, so they survive restarts.
 _Avoid_: Cron (that is a schedule), sleep (for the stored row)
-_In code today_: scheduled runs are promoted by the delayed poller (`scheduler.DelayedPoller`,
-every worker runs one) against the database's `NOW()`; retries are `job_retries` rows whose
-`next_retry_at` the failing engine process stamps from its own clock.
+_In code today_: scheduled runs and due retries are released by the delayed poller
+(`scheduler.DelayedPoller`, every worker runs one) against the database's `NOW()`; a retry is
+`runs.next_retry_at`, which the failing engine process stamps from its own clock.
 
 **Claim lease**:
 How long a claimed run may go without a heartbeat before another engine process takes it
 over.
 _Avoid_: Lock, timeout (that is the call's limit)
-_In code today_: `STALE_THRESHOLD`; the reaper requeues a `running` run whose last
-heartbeat (stamped with the database's `NOW()`) is older than it.
+_In code today_: `STALE_THRESHOLD`; the reaper requeues a `running` run whose open attempt has
+a heartbeat (stamped with the database's `NOW()`) older than it, or an expired lease.
 
 ## Secrets
 

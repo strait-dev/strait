@@ -17,15 +17,11 @@ type fakePartitionStore struct {
 	calls    int
 }
 
-func (f *fakePartitionStore) EnsureJobRunsPartitions(_ context.Context, _ int) error {
+func (f *fakePartitionStore) EnsureOutboxHistoryPartitions(_ context.Context, _ int) error {
 	f.calls++
 	if f.panicRun {
 		panic("partition store panic")
 	}
-	return f.err
-}
-
-func (f *fakePartitionStore) EnsureOutboxHistoryPartitions(_ context.Context, _ int) error {
 	return f.err
 }
 

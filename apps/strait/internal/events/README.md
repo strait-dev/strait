@@ -2,9 +2,10 @@
 
 The transactional outbox and its relay. `events` owns how a committed change reaches everything
 that reacts to it: live updates, webhook and notification deliveries, run audit entries, cache
-invalidation, SLO wakes, analytics export, and the audit log drain. `cmd/strait` runs the relay in `worker` and `all`
-modes. Most events are written by database capture triggers; Go code that has an event of its own
-calls `Publish` in the transaction that makes the change.
+invalidation, SLO wakes, analytics export, and the audit log drain. `cmd/strait` runs the relay in
+`worker` and `all` modes. Run events are written by the statements in `internal/store` and
+`internal/queue` that change a run, workflow and cache events by database capture triggers, and Go
+code that has an event of its own calls `Publish` in the transaction that makes the change.
 
 ## Interface
 
@@ -75,7 +76,7 @@ entries that `record.appended` events name.
 
 | Topic | Written by | Sinks |
 |---|---|---|
-| `run.created`, `run.state_changed`, `run.deleted` | triggers on the run tables | realtime, webhooks, notifications, audit, SLO wake, analytics |
+| `run.created`, `run.state_changed`, `run.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, audit, SLO wake, analytics |
 | `workflow_run.*`, `event_trigger.*` | triggers | realtime |
 | `workflow_step_run.*` | triggers | none |
 | `project.created`, `.updated`, `.deleted`, `.revived`, `.suspended`, `.resumed`, `.settings_updated` | triggers on `projects` and `project_settings` | none |
@@ -88,7 +89,8 @@ entries that `record.appended` events name.
 
 ## How it works
 
-1. A change and its event commit together. A statement trigger sends `NOTIFY strait_outbox`.
+1. A change and its event commit together. A statement trigger on `event_outbox` sends
+   `NOTIFY strait_outbox`.
 2. Each node dials a listener and tries the advisory lock. The one that gets it listens, raises
    the fence on that same session, and drains. It wakes on a notification or after the poll interval (2 s). The
    database ends a listener session that sends nothing for 30 s; a running relay sends at least
@@ -144,8 +146,9 @@ entries that `record.appended` events name.
   `run.failed`, and an `expired` one as `run.canceled`, to a subscription that names those.
 - The executor writes some webhook deliveries in the transaction that moves the run. The relay
   skips a subscription that already has a delivery of the same type from that transaction.
-- Capture triggers fire for writers with no project context, so the `event_outbox` insert policy
-  allows a session that never set one. Reads stay scoped.
+- Run statements and capture triggers also write for sessions with no project context, so the
+  `event_outbox` insert policy allows a session that never set one. Reads stay scoped. A run
+  statement inserts without `RETURNING` or a conflict target, which that policy requires.
 - Alerts are on `strait_events_outbox_oldest_unpublished_seconds` (over 60) and
   `strait_events_outbox_failed` (over 0). Every node reports them, leader or not.
 

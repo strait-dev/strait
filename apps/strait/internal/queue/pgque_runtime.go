@@ -207,10 +207,16 @@ func (q *PgQueQueue) RunTicker(ctx context.Context) {
 	defer ticker.Stop()
 	maintenance := time.NewTicker(q.cfg.MaintenanceInterval)
 	defer maintenance.Stop()
+	redelivery := time.NewTicker(q.cfg.NackDelay)
+	defer redelivery.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-redelivery.C:
+			if err := q.redeliverDelayedEvents(ctx); err != nil {
+				q.logBackgroundError(ctx, "maintenance", "pgque redelivery failed", err)
+			}
 		case <-ticker.C:
 			if err := q.pgque(q.db).tickerAll(ctx); err != nil {
 				q.logBackgroundError(ctx, "ticker", "pgque ticker failed", err)
@@ -221,6 +227,24 @@ func (q *PgQueQueue) RunTicker(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// pgQueMaxRedeliveryPasses bounds one redelivery tick; PgQue moves ten events a
+// pass.
+const pgQueMaxRedeliveryPasses = 100
+
+// redeliverDelayedEvents returns nacked events to their queues. Without it a
+// nacked event stays in the retry queue and only the ready-run reconciler would
+// send the run again.
+func (q *PgQueQueue) redeliverDelayedEvents(ctx context.Context) error {
+	client := q.pgque(q.db)
+	for range pgQueMaxRedeliveryPasses {
+		moved, err := client.redeliverRetries(ctx)
+		if err != nil || moved == 0 {
+			return err
+		}
+	}
+	return nil
 }
 
 func (q *PgQueQueue) logBackgroundError(ctx context.Context, operation, message string, err error) {

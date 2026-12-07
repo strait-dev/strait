@@ -28,15 +28,8 @@ func TestCacheVersion_SchemaCoversStrongAndStatusTables(t *testing.T) {
 		"project_settings",
 		"jobs",
 		"job_dependencies",
-		"job_runs",
-		"job_run_cache_versions",
-		"job_runs_history",
 		"workflow_runs",
 		"workflow_step_runs",
-	}
-	triggerTables := map[string]bool{
-		"job_run_cache_versions": false,
-		"job_runs_history":       false,
 	}
 	for _, table := range tables {
 		var nullable, columnDefault string
@@ -56,9 +49,6 @@ func TestCacheVersion_SchemaCoversStrongAndStatusTables(t *testing.T) {
 			"1",
 		))
 
-		if shouldHaveTrigger, ok := triggerTables[table]; ok && !shouldHaveTrigger {
-			continue
-		}
 		var triggerCount int
 		require.NoError(t, testDB.
 			Pool.QueryRow(ctx,
@@ -96,7 +86,7 @@ func TestCacheVersion_DefaultsBumpsAndRollback(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	assertRunCacheVersion(t, ctx, run.ID, 1)
+	queuedVersion := runCacheVersion(t, ctx, q, run.ID)
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
 		ID, domain.
 		RunStateQueued,
@@ -105,7 +95,7 @@ func TestCacheVersion_DefaultsBumpsAndRollback(t *testing.T) {
 
 		map[string]any{}))
 
-	assertRunCacheVersion(t, ctx, run.ID, 2)
+	require.Greater(t, runCacheVersion(t, ctx, q, run.ID), queuedVersion)
 
 	if _, err := testDB.Pool.Exec(
 		ctx,
@@ -363,68 +353,34 @@ func assertCacheVersion(t *testing.T, ctx context.Context, table, id string, wan
 
 }
 
-func assertRunCacheVersion(t *testing.T, ctx context.Context, runID string, want int64) {
+func runCacheVersion(t *testing.T, ctx context.Context, q *store.Queries, runID string) int64 {
 	t.Helper()
-	var got int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COALESCE(v.cache_version, jr.cache_version)
-		FROM job_runs jr
-		LEFT JOIN LATERAL (
-			SELECT cache_version
-			FROM job_run_cache_versions v
-			WHERE v.run_id = jr.id
-			ORDER BY v.id DESC
-			LIMIT 1
-		) v ON true
-		WHERE jr.id = $1`,
-
-		runID).Scan(&got),
-	)
-	require.Equal(t, want,
-		got,
-	)
-
+	_, version, err := q.GetRunWithCacheVersion(ctx, runID)
+	require.NoError(t, err)
+	return version
 }
 
-func TestCacheVersion_RunSideTableAppendsVersions(t *testing.T) {
+// A run's version orders two reads of it, so every move must raise it.
+func TestCacheVersion_RunVersionGrowsWithEveryMove(t *testing.T) {
 	ctx := t.Context()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-cache-version-append"))
 	run := baseRun(job, newID())
-	require.NoError(t, q.CreateRun(ctx,
-		run))
+	require.NoError(t, q.CreateRun(ctx, run))
 
+	previous := runCacheVersion(t, ctx, q, run.ID)
 	for i := range 3 {
 		from := domain.RunStateQueued
 		to := domain.RunStateRunning
 		if i%2 == 1 {
 			from, to = domain.RunStateRunning, domain.RunStateQueued
 		}
-		err := q.UpdateRunStatus(ctx, run.ID, from, to, map[string]any{
-			"started_at": nil,
-		})
-		require.NoError(t, err)
+		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, from, to, map[string]any{"started_at": nil}))
 
+		version := runCacheVersion(t, ctx, q, run.ID)
+		require.Greater(t, version, previous)
+		previous = version
 	}
-
-	var versions []int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COALESCE(ARRAY_AGG(cache_version ORDER BY id ASC), '{}'::bigint[])
-		FROM job_run_cache_versions
-		WHERE run_id = $1`,
-
-		run.ID).Scan(&versions))
-	require.Len(t, versions, 3)
-	require.Greater(t, versions[0], int64(1))
-	require.Greater(t, versions[1], versions[0])
-	require.Greater(t, versions[2], versions[1])
-
-	latestVersion := versions[len(versions)-1]
-	assertRunCacheVersion(t, ctx, run.ID, latestVersion)
 }

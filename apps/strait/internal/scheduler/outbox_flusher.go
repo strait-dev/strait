@@ -33,12 +33,12 @@ type outboxEnqueuer interface {
 
 // Outbox flusher.
 //
-// Promotes pending enqueue_outbox rows into job_runs. Each tick opens a
-// transaction, claims up to BatchSize rows via SKIP LOCKED, enqueues each
-// as a JobRun, marks them consumed, and commits. On any individual row
-// error the row is skipped (logged) and the rest of the batch proceeds.
+// Promotes pending enqueue_outbox rows into runs. Each tick opens a
+// transaction, takes the outbox advisory lock, claims up to BatchSize rows,
+// enqueues each as a run, marks them consumed, and commits. On any individual
+// row error the row is skipped (logged) and the rest of the batch proceeds.
 
-// OutboxFlusher promotes outbox entries into job_runs.
+// OutboxFlusher promotes outbox entries into runs.
 type OutboxFlusher struct {
 	pool                  *pgxpool.Pool
 	queue                 outboxEnqueuer

@@ -14,10 +14,9 @@ import (
 // JobRuns reads every run row of one job, like Runs does for the project.
 func (s *Stack) JobRuns(ctx context.Context, jobID string) ([]RunState, error) {
 	rows, err := s.DB.Query(ctx, `
-		SELECT r.id, rs.status, rs.attempt, COALESCE(r.payload->>'key', r.idempotency_key, '')
-		FROM job_runs r
-		JOIN job_run_read_state rs ON rs.run_id = r.id
-		WHERE r.project_id = $1 AND r.job_id = $2
+		SELECT r.id, r.state, r.attempt, COALESCE(r.payload->>'key', r.idempotency_key, '')
+		FROM runs r
+		WHERE r.project_id = $1 AND r.definition_id = $2
 		ORDER BY r.created_at, r.id`, s.projectID, jobID)
 	if err != nil {
 		return nil, fmt.Errorf("read runs of job %s: %w", jobID, err)
@@ -48,7 +47,7 @@ func (s *Stack) WaitRunStatus(ctx context.Context, runID string, done func(domai
 	var last domain.RunStateName
 	for {
 		var status string
-		err := s.DB.QueryRow(ctx, `SELECT status FROM job_run_read_state WHERE run_id = $1`, runID).Scan(&status)
+		err := s.DB.QueryRow(ctx, `SELECT state FROM runs WHERE id = $1`, runID).Scan(&status)
 		if err == nil {
 			last = domain.RunStateName(status)
 			if done(last) {

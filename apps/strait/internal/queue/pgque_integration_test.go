@@ -28,22 +28,46 @@ func mustPgQueQueue(t *testing.T) *queue.PgQueQueue {
 
 func assertCurrentGenerationActiveClaim(t *testing.T, ctx context.Context, runID string) {
 	t.Helper()
-	var readyGeneration int64
-	var activeClaims int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT s.ready_generation, COUNT(c.run_id)
-		FROM job_run_state s
-		LEFT JOIN job_run_active_claims c
-		  ON c.run_id = s.run_id
-		 AND c.ready_generation = s.ready_generation
-		WHERE s.run_id = $1
-		GROUP BY s.ready_generation`,
+	var slots, attempts int
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM run_slots s WHERE s.run_id = r.id),
+		       (SELECT count(*) FROM run_attempts a
+		        WHERE a.run_id = r.id AND a.attempt_number = r.attempt
+		          AND a.claim_generation = r.ready_generation AND a.outcome IS NULL)
+		FROM runs r WHERE r.id = $1 AND r.state = 'running'`, runID).Scan(&slots, &attempts))
+	require.Equal(t, 1, slots)
+	require.Equal(t, 1, attempts)
+}
 
-		runID).Scan(&readyGeneration, &activeClaims))
-	require.EqualValues(t, 1, activeClaims)
+func pgQueRunState(t *testing.T, ctx context.Context, runID string) (state domain.RunStateName, generation int64) {
+	t.Helper()
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT state, ready_generation FROM runs WHERE id = $1`, runID).Scan(&state, &generation))
+	return state, generation
+}
 
+func pgQueMoveEvents(t *testing.T, ctx context.Context, runIDs []string, from, to domain.RunStateName) int {
+	t.Helper()
+	var count int
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM run_events
+		WHERE run_id = ANY($1::uuid[]) AND type = 'state_changed' AND data->>'from' = $2 AND data->>'to' = $3`,
+		runIDs, from, to).Scan(&count))
+	return count
+}
+
+func pgQueLimitJob(t *testing.T, ctx context.Context, jobID string, limit int) {
+	t.Helper()
+	_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET max_concurrency = $2 WHERE id = $1`, jobID, limit)
+	require.NoError(t, err)
+}
+
+func pgQueSlots(t *testing.T, ctx context.Context, jobID string) int {
+	t.Helper()
+	var count int
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT count(*) FROM run_slots WHERE definition_id = $1`, jobID).Scan(&count))
+	return count
 }
 
 func TestPgQue_ConstructsQueue(t *testing.T) {
@@ -151,8 +175,8 @@ func TestPgQue_EnqueueReadyRunRecordsEmitMarker(t *testing.T) {
 		`
 		SELECT COUNT(*)
 		FROM strait_pgque_ready_events emit
-		JOIN job_run_state s
-		  ON s.run_id = emit.run_id
+		JOIN runs s
+		  ON s.id = emit.run_id
 		 AND s.ready_generation = emit.ready_generation
 		WHERE emit.run_id = $1`,
 
@@ -370,69 +394,6 @@ func TestPgQue_MaintainRotatesEventTables(t *testing.T) {
 
 }
 
-func TestPgQue_DoesNotCreateLegacyQueueEntries(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	mustClean(t, ctx)
-	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-no-legacy-queue-entry"))
-	q := mustPgQueQueue(t)
-
-	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
-	require.NoError(t, q.Enqueue(ctx,
-		run))
-
-	var queueEntries int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM queue_entries WHERE run_id = $1`,
-
-		run.
-			ID).Scan(&queueEntries))
-	require.EqualValues(t, 0, queueEntries)
-	require.NoError(t, q.ForceTick(ctx,
-		"http"))
-
-	claimed, err := q.DequeueN(ctx, 1)
-	require.NoError(t, err)
-	require.False(t, len(claimed) !=
-		1 || claimed[0].ID !=
-		run.
-			ID)
-	require.NoError(t, st.UpdateRunStatus(ctx, run.
-		ID,
-		domain.RunStateRunning,
-
-		domain.
-			RunStateCompleted, map[string]any{"finished_at": time.
-			Now()}))
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM queue_entries WHERE run_id = $1`,
-
-		run.
-			ID).Scan(&queueEntries))
-	require.EqualValues(t, 0, queueEntries)
-
-	batchRuns := []*domain.JobRun{
-		{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID},
-		{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID},
-	}
-	inserted, err := q.EnqueueBatch(ctx, batchRuns)
-	require.NoError(t, err)
-	require.Equal(t, int64(
-		len(batchRuns)), inserted,
-	)
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM queue_entries WHERE run_id = ANY($1)`,
-
-		[]string{batchRuns[0].ID,
-			batchRuns[1].ID}).Scan(&queueEntries))
-	require.EqualValues(t, 0, queueEntries)
-
-}
-
 func TestPgQue_ReplayedDeadLetterRunBecomesClaimable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -500,369 +461,83 @@ func TestPgQue_ReplayedDeadLetterRunBecomesClaimable(t *testing.T) {
 
 }
 
-func TestPgQue_ActivateDueRunsAppendsReadyEventWithoutMutatingState(t *testing.T) {
+func TestPgQue_ActivateDueRunsQueuesDelayedRunOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
 	q := mustPgQueQueue(t)
 	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-delayed-promotion"))
-	past := time.Now().UTC().Add(-time.Minute)
 	run := &domain.JobRun{
-		ID:          newID(),
-		JobID:       job.ID,
-		ProjectID:   job.ProjectID,
-		Status:      domain.RunStateScheduled,
-		Attempt:     1,
-		Priority:    7,
-		TriggeredBy: domain.TriggerManual,
-		ScheduledAt: &past,
+		ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Status: domain.RunStateScheduled,
+		Attempt: 1, Priority: 7, TriggeredBy: domain.TriggerManual,
+		ScheduledAt: new(time.Now().UTC().Add(-time.Minute)),
 	}
-	require.NoError(t, st.CreateRun(ctx,
-		run))
-
-	var beforeGeneration int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT ready_generation
-		FROM job_run_state
-		WHERE run_id = $1`,
-
-		run.ID).Scan(&beforeGeneration))
+	require.NoError(t, st.CreateRun(ctx, run))
+	_, before := pgQueRunState(t, ctx, run.ID)
 
 	promoted, err := q.ActivateDueRuns(ctx, 10)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, promoted)
-
-	var ledgerStatus, stateStatus, readStatus domain.RunStateName
-	var afterGeneration int64
-	var readyEvents int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT jr.status, s.status, rs.status, s.ready_generation,
-		       (SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = jr.id AND reason = 'delayed_due')
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		JOIN job_run_read_state rs ON rs.run_id = jr.id
-		WHERE jr.id = $1`,
-
-		run.ID).Scan(&ledgerStatus,
-		&stateStatus, &readStatus, &afterGeneration,
-		&readyEvents))
-	require.Equal(t, domain.
-		RunStateScheduled,
-		ledgerStatus,
-	)
-	require.Equal(t, domain.
-		RunStateScheduled,
-		stateStatus,
-	)
-	require.Equal(t, domain.
-		RunStateQueued,
-		readStatus,
-	)
-	require.Equal(t, beforeGeneration,
-
-		afterGeneration,
-	)
-	require.EqualValues(t, 1, readyEvents)
+	state, after := pgQueRunState(t, ctx, run.ID)
+	require.Equal(t, domain.RunStateQueued, state)
+	require.Equal(t, before+1, after)
 
 	promotedAgain, err := q.ActivateDueRuns(ctx, 10)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, promotedAgain)
+	require.Zero(t, promotedAgain)
+	require.Equal(t, 1, pgQueMoveEvents(t, ctx, []string{run.ID}, domain.RunStateScheduled, domain.RunStateQueued))
 
-	var queueEntries int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM queue_entries WHERE run_id = $1`,
-
-		run.
-			ID).Scan(&queueEntries))
-	require.EqualValues(t, 0, queueEntries)
-	require.NoError(t, q.ForceTick(ctx,
-		"http"))
-
+	require.NoError(t, q.ForceTick(ctx, "http"))
 	claimed, err := q.DequeueN(ctx, 1)
 	require.NoError(t, err)
-	require.False(t, len(claimed) !=
-		1 || claimed[0].ID !=
-		run.
-			ID)
-	require.Equal(t, domain.
-		RunStateRunning,
-		claimed[0].
-			Status)
-
+	require.Len(t, claimed, 1)
+	require.Equal(t, run.ID, claimed[0].ID)
+	require.Equal(t, domain.RunStateRunning, claimed[0].Status)
 	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
-	require.NoError(t, st.UpdateRunStatus(ctx, run.
-		ID,
-		domain.RunStateRunning,
-
-		domain.
-			RunStateCompleted, map[string]any{"finished_at": time.
-			Now().UTC()}))
-
-	var terminalStatus domain.RunStateName
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT status FROM job_run_read_state WHERE run_id = $1`,
-
-		run.
-			ID).Scan(&terminalStatus))
-	require.Equal(t, domain.
-		RunStateCompleted,
-		terminalStatus,
-	)
-
 }
 
-func TestPgQue_WorkerRecoveredReadyEventOverridesDelayedSchedule(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	mustClean(t, ctx)
-	st := mustStore(t)
-	q := mustPgQueQueue(t)
-	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-worker-recovered"))
-	future := time.Now().UTC().Add(time.Hour)
-	run := &domain.JobRun{
-		ID:          newID(),
-		JobID:       job.ID,
-		ProjectID:   job.ProjectID,
-		Status:      domain.RunStateScheduled,
-		Attempt:     1,
-		Priority:    4,
-		TriggeredBy: domain.TriggerManual,
-		ScheduledAt: &future,
-		NextRetryAt: &future,
-	}
-	require.NoError(t, st.CreateRun(ctx,
-		run))
+func TestPgQue_RequeuePausedJobRuns(t *testing.T) {
+	t.Run("R1 a resumed run is stored queued, sent once and claimable", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		mustClean(t, ctx)
+		st := mustStore(t)
+		q := mustPgQueQueue(t)
 
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_ready_events (run_id, ready_generation, attempt, reason)
-		SELECT run_id, ready_generation, attempt, 'worker_recovered'
-		FROM job_run_state
-		WHERE run_id = $1`,
-		run.ID,
-	); err != nil {
-		require.Failf(t, "test failure",
+		projectID := testutil.ID("project-pgque-paused-requeue")
+		wf := testutil.MustCreateWorkflow(t, ctx, st, &testutil.WorkflowOpts{ProjectID: &projectID})
+		stepJob := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
+		step := testutil.MustCreateWorkflowStep(t, ctx, st, wf.ID, &testutil.WorkflowStepOpts{JobID: &stepJob.ID})
+		wfRun := testutil.MustCreateWorkflowRun(t, ctx, st, wf.ID, &testutil.WorkflowRunOpts{ProjectID: &projectID})
 
-			"insert worker_recovered ready event: %v", err)
-	}
+		run := &domain.JobRun{
+			ID: newID(), JobID: stepJob.ID, ProjectID: projectID, Status: domain.RunStatePaused,
+			Attempt: 1, Priority: 5, TriggeredBy: domain.TriggerWorkflow,
+		}
+		require.NoError(t, st.CreateRun(ctx, run))
+		testutil.MustCreateWorkflowStepRun(t, ctx, st, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{JobRunID: &run.ID})
+		_, before := pgQueRunState(t, ctx, run.ID)
 
-	readyRun, err := st.GetRun(ctx, run.ID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		RunStateQueued,
-		readyRun.
-			Status,
-	)
-	require.NoError(t, q.EnqueueExisting(ctx, readyRun))
-	require.NoError(t, q.ForceTick(ctx,
-		"http"))
+		requeued, err := q.RequeuePausedJobRuns(ctx, wfRun.ID)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, requeued)
+		state, after := pgQueRunState(t, ctx, run.ID)
+		require.Equal(t, domain.RunStateQueued, state)
+		require.Equal(t, before+1, after)
 
-	claimed, err := q.DequeueN(ctx, 1)
-	require.NoError(t, err)
-	require.False(t, len(claimed) !=
-		1 || claimed[0].ID !=
-		run.
-			ID)
-	require.Equal(t, domain.
-		RunStateRunning,
-		claimed[0].
-			Status)
+		requeued, err = q.RequeuePausedJobRuns(ctx, wfRun.ID)
+		require.NoError(t, err)
+		require.Zero(t, requeued)
+		require.Equal(t, 1, pgQueMoveEvents(t, ctx, []string{run.ID}, domain.RunStatePaused, domain.RunStateQueued))
 
-	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
-
-	var stateStatus domain.RunStateName
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT status FROM job_run_state WHERE run_id = $1`,
-
-		run.ID,
-	).Scan(&stateStatus))
-	require.Equal(t, domain.
-		RunStateScheduled,
-		stateStatus,
-	)
-
-}
-
-func TestPgQue_RequeuePausedJobRunsAppendsReadyEventWithoutStatusFlip(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	mustClean(t, ctx)
-	st := mustStore(t)
-	q := mustPgQueQueue(t)
-
-	projectID := testutil.ID("project-pgque-paused-requeue")
-	wf := testutil.MustCreateWorkflow(t, ctx, st, &testutil.WorkflowOpts{ProjectID: &projectID})
-	stepJob := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
-	step := testutil.MustCreateWorkflowStep(t, ctx, st, wf.ID, &testutil.WorkflowStepOpts{JobID: &stepJob.ID})
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, st, wf.ID, &testutil.WorkflowRunOpts{ProjectID: &projectID})
-
-	run := &domain.JobRun{
-		ID:          newID(),
-		JobID:       stepJob.ID,
-		ProjectID:   projectID,
-		Status:      domain.RunStatePaused,
-		Attempt:     1,
-		Priority:    5,
-		TriggeredBy: domain.TriggerWorkflow,
-	}
-	require.NoError(t, st.CreateRun(ctx,
-		run))
-
-	testutil.MustCreateWorkflowStepRun(t, ctx, st, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{JobRunID: &run.ID})
-
-	var beforeGeneration int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT ready_generation
-		FROM job_run_state
-		WHERE run_id = $1`,
-
-		run.ID).Scan(&beforeGeneration))
-
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_active_claims (run_id, ready_generation, attempt, started_at)
-		VALUES ($1, $2, $3, NOW())`,
-		run.ID,
-		beforeGeneration,
-		run.Attempt,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert stale paused active claim: %v", err)
-	}
-
-	requeued, err := q.RequeuePausedJobRuns(ctx, wfRun.ID)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, requeued)
-
-	var ledgerStatus, stateStatus, readStatus domain.RunStateName
-	var afterGeneration int64
-	var readyEvents int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT jr.status, s.status, rs.status, s.ready_generation,
-		       (SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = jr.id AND reason = 'paused_resume')
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		JOIN job_run_read_state rs ON rs.run_id = jr.id
-		WHERE jr.id = $1`,
-
-		run.ID).Scan(&ledgerStatus,
-		&stateStatus, &readStatus, &afterGeneration,
-		&readyEvents))
-	require.Equal(t, domain.
-		RunStatePaused,
-		ledgerStatus,
-	)
-	require.Equal(t, domain.
-		RunStatePaused,
-		stateStatus,
-	)
-	require.Equal(t, beforeGeneration+
-		1, afterGeneration,
-	)
-	require.Equal(t, domain.
-		RunStateQueued,
-		readStatus,
-	)
-	require.EqualValues(t, 1, readyEvents)
-
-	var firstResumeLifecycleEvents, firstResumeCacheVersions int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT
-		       (SELECT COUNT(*) FROM job_run_lifecycle_events WHERE run_id = s.run_id AND from_status = 'paused' AND to_status = 'queued'),
-		       (SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id = s.run_id)
-		FROM job_run_state s
-		WHERE s.run_id = $1`,
-
-		run.ID).Scan(&firstResumeLifecycleEvents, &firstResumeCacheVersions))
-	require.EqualValues(t, 1, firstResumeLifecycleEvents)
-
-	requeued, err = q.RequeuePausedJobRuns(ctx, wfRun.ID)
-	require.NoError(t, err)
-	require.EqualValues(t, 0, requeued)
-
-	var duplicateGeneration int64
-	var duplicateReadyEvents, duplicateLifecycleEvents, duplicateCacheVersions int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT s.ready_generation,
-		       (SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = s.run_id AND reason = 'paused_resume'),
-		       (SELECT COUNT(*) FROM job_run_lifecycle_events WHERE run_id = s.run_id AND from_status = 'paused' AND to_status = 'queued'),
-		       (SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id = s.run_id)
-		FROM job_run_state s
-		WHERE s.run_id = $1`,
-
-		run.
-			ID).Scan(&duplicateGeneration,
-
-		&duplicateReadyEvents, &duplicateLifecycleEvents, &duplicateCacheVersions))
-	require.Equal(t, afterGeneration,
-
-		duplicateGeneration,
-	)
-	require.EqualValues(t, 1, duplicateReadyEvents)
-	require.EqualValues(t, 1, duplicateLifecycleEvents)
-	require.Equal(t, firstResumeCacheVersions,
-
-		duplicateCacheVersions,
-	)
-
-	var queueEntries int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM queue_entries WHERE run_id = $1`,
-
-		run.
-			ID).Scan(&queueEntries))
-	require.EqualValues(t, 0, queueEntries)
-	require.NoError(t, q.ForceTick(ctx,
-		"http"))
-
-	claimed, err := q.DequeueN(ctx, 1)
-	require.NoError(t, err)
-	require.False(t, len(claimed) !=
-		1 || claimed[0].ID !=
-		run.
-			ID)
-	require.Equal(t, domain.
-		RunStateRunning,
-		claimed[0].
-			Status)
-
-	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
-	require.NoError(t, st.UpdateRunStatus(ctx, run.
-		ID,
-		domain.RunStateRunning,
-
-		domain.
-			RunStateCompleted, map[string]any{"finished_at": time.
-			Now().UTC()}))
-
-	var terminalStatus domain.RunStateName
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT status FROM job_run_read_state WHERE run_id = $1`,
-
-		run.
-			ID).Scan(&terminalStatus))
-	require.Equal(t, domain.
-		RunStateCompleted,
-		terminalStatus,
-	)
-
+		require.NoError(t, q.ForceTick(ctx, "http"))
+		claimed, err := q.DequeueN(ctx, 1)
+		require.NoError(t, err)
+		require.Len(t, claimed, 1)
+		require.Equal(t, run.ID, claimed[0].ID)
+		assertCurrentGenerationActiveClaim(t, ctx, run.ID)
+	})
 }
 
 func TestPgQue_ActivateDueRunsPromotesReadyRetries(t *testing.T) {
@@ -873,106 +548,39 @@ func TestPgQue_ActivateDueRunsPromotesReadyRetries(t *testing.T) {
 	q := mustPgQueQueue(t)
 	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-ready-retry"))
 	run := &domain.JobRun{
-		ID:          newID(),
-		JobID:       job.ID,
-		ProjectID:   job.ProjectID,
-		Status:      domain.RunStateQueued,
-		Attempt:     1,
-		Priority:    3,
-		TriggeredBy: domain.TriggerManual,
+		ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Status: domain.RunStateQueued,
+		Attempt: 2, Priority: 3, TriggeredBy: domain.TriggerManual,
 	}
-	require.NoError(t, st.CreateRun(ctx,
-		run))
-
-	future := time.Now().UTC().Add(time.Hour)
-	require.NoError(t, st.ScheduleRetry(ctx, run.
-		ID, future,
-		2),
-	)
+	require.NoError(t, st.CreateRun(ctx, run))
+	require.NoError(t, st.ScheduleRetry(ctx, run.ID, time.Now().UTC().Add(time.Hour), 2))
 
 	promoted, err := q.ActivateDueRuns(ctx, 10)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, promoted)
+	require.Zero(t, promoted)
+	_, before := pgQueRunState(t, ctx, run.ID)
 
-	var beforeGeneration int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT ready_generation FROM job_run_state WHERE run_id = $1`,
-
-		run.ID).Scan(&beforeGeneration))
-
-	past := time.Now().UTC().Add(-time.Second)
-	require.NoError(t, st.ScheduleRetry(ctx, run.
-		ID, past,
-		2))
-
+	require.NoError(t, st.ScheduleRetry(ctx, run.ID, time.Now().UTC().Add(-time.Second), 2))
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
 
 	promoted, err = q.ActivateDueRuns(ctx, 10)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, promoted)
-	require.EqualValues(t, 1, countQueueWakeNotifications(t, ctx,
-		listener,
-	))
+	require.EqualValues(t, 1, countQueueWakeNotifications(t, ctx, listener))
 
-	var stateStatus, readStatus domain.RunStateName
-	var stateAttempt, readAttempt int
-	var afterGeneration int64
-	var rawRetryRows, pendingRetries, readyEvents int
-	var latestRetryCleared bool
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT s.status, s.attempt, rs.status, rs.attempt, s.ready_generation,
-		       (SELECT COUNT(*) FROM job_retries WHERE run_id = s.run_id),
-		       COALESCE((SELECT cleared FROM job_retries WHERE run_id = s.run_id ORDER BY id DESC LIMIT 1), FALSE),
-		       (SELECT COUNT(*) FROM job_retries r
-		        WHERE r.run_id = s.run_id
-		          AND r.cleared = FALSE
-		          AND r.next_retry_at IS NOT NULL
-		          AND NOT EXISTS (
-		              SELECT 1 FROM job_retries newer WHERE newer.run_id = r.run_id AND newer.id > r.id
-		          )),
-		       (SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = s.run_id AND reason = 'retry_ready')
-		FROM job_run_state s
-		JOIN job_run_read_state rs ON rs.run_id = s.run_id
-		WHERE s.run_id = $1`,
+	state, after := pgQueRunState(t, ctx, run.ID)
+	require.Equal(t, domain.RunStateQueued, state)
+	require.Equal(t, before, after, "releasing a retry is not a new claim generation")
+	pending, err := st.CountPendingRetries(ctx)
+	require.NoError(t, err)
+	require.Zero(t, pending)
 
-		run.ID).Scan(&stateStatus, &stateAttempt,
-		&readStatus, &readAttempt,
-		&afterGeneration, &rawRetryRows,
-
-		&latestRetryCleared, &pendingRetries, &readyEvents))
-	require.Equal(t, domain.
-		RunStateQueued,
-		stateStatus,
-	)
-	require.EqualValues(t, 1, stateAttempt)
-	require.Equal(t, domain.
-		RunStateQueued,
-		readStatus,
-	)
-	require.EqualValues(t, 2, readAttempt)
-	require.Equal(t, beforeGeneration,
-
-		afterGeneration,
-	)
-	require.EqualValues(t, 3, rawRetryRows)
-	require.True(t, latestRetryCleared)
-	require.EqualValues(t, 0, pendingRetries)
-	require.EqualValues(t, 1, readyEvents)
-	require.NoError(t, q.ForceTick(ctx,
-		"http"))
-
+	require.NoError(t, q.ForceTick(ctx, "http"))
 	claimed, err := q.DequeueN(ctx, 1)
 	require.NoError(t, err)
-	require.False(t, len(claimed) !=
-		1 || claimed[0].ID !=
-		run.
-			ID)
-	require.EqualValues(t, 2, claimed[0].Attempt)
-
+	require.Len(t, claimed, 1)
+	require.Equal(t, run.ID, claimed[0].ID)
+	require.Equal(t, 2, claimed[0].Attempt)
 	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
 }
 
@@ -1023,49 +631,15 @@ func TestPgQue_ActivateDueRunsPromotesRetriesWithDelayedBacklog(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, promoted)
 
-	var delayedReady, retryReady, rawRetryRows, pendingRetries int
-	var latestRetryCleared bool
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT
-			(SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = ANY($1) AND reason = 'delayed_due'),
-			(SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = $2 AND reason = 'retry_ready'),
-			(SELECT COUNT(*) FROM job_retries WHERE run_id = $2),
-			COALESCE((SELECT cleared FROM job_retries WHERE run_id = $2 ORDER BY id DESC LIMIT 1), FALSE),
-			(SELECT COUNT(*) FROM job_retries r
-			 WHERE r.run_id = $2
-			   AND r.cleared = FALSE
-			   AND r.next_retry_at IS NOT NULL
-			   AND NOT EXISTS (
-			       SELECT 1 FROM job_retries newer WHERE newer.run_id = r.run_id AND newer.id > r.id
-			   ))`,
-
-		delayedIDs,
-		retryRun.ID).Scan(&delayedReady, &retryReady,
-		&rawRetryRows, &latestRetryCleared,
-		&pendingRetries))
-	require.EqualValues(t, 1, delayedReady)
-	require.EqualValues(t, 1, retryReady)
-	require.EqualValues(t, 2, rawRetryRows)
-	require.True(t, latestRetryCleared)
-	require.EqualValues(t, 0, pendingRetries)
+	require.Equal(t, 1, pgQueMoveEvents(t, ctx, delayedIDs, domain.RunStateScheduled, domain.RunStateQueued))
+	pending, err := st.CountPendingRetries(ctx)
+	require.NoError(t, err)
+	require.Zero(t, pending, "the retry was released alongside the delayed run")
 
 	promoted, err = q.ActivateDueRuns(ctx, 2)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, promoted)
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_ready_events
-		WHERE run_id = ANY($1)
-		  AND reason = 'delayed_due'`,
-
-		delayedIDs,
-	).Scan(&delayedReady))
-	require.EqualValues(t, 2, delayedReady)
-
+	require.Equal(t, 2, pgQueMoveEvents(t, ctx, delayedIDs, domain.RunStateScheduled, domain.RunStateQueued))
 }
 
 func TestPgQue_DequeueWindowDoesNotLoseUnseenBatchMessages(t *testing.T) {
@@ -1270,7 +844,7 @@ func TestPgQue_ConcurrentDequeueDrainsSingleBatchWithoutDuplicates(t *testing.T)
 
 }
 
-func TestPgQue_DequeueUsesAppendOnlyPriorityEvents(t *testing.T) {
+func TestPgQue_DequeueUsesTheCurrentPriority(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	mustClean(t, ctx)
@@ -1295,15 +869,8 @@ func TestPgQue_DequeueUsesAppendOnlyPriorityEvents(t *testing.T) {
 	require.NoError(t, q.Enqueue(ctx,
 		high))
 
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_priority_events (run_id, priority)
-		VALUES ($1, 100)`,
-		low.ID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"append priority event: %v", err)
-	}
+	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET priority = 100 WHERE id = $1`, low.ID)
+	require.NoError(t, err)
 	require.NoError(t, q.ForceTick(ctx,
 		"http"))
 
@@ -1317,21 +884,9 @@ func TestPgQue_DequeueUsesAppendOnlyPriorityEvents(t *testing.T) {
 		claimed[0].ID)
 	require.EqualValues(t, 100, claimed[0].
 		Priority)
-
-	var statePriority int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT priority
-		FROM job_run_state
-		WHERE run_id = $1`,
-
-		low.ID).Scan(&statePriority))
-	require.EqualValues(t, 1, statePriority)
-
 }
 
-func TestPgQue_ClaimUsesRunStateNotFatLedger(t *testing.T) {
+func TestPgQue_ClaimMovesTheRunToRunning(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	mustClean(t, ctx)
@@ -1352,76 +907,19 @@ func TestPgQue_ClaimUsesRunStateNotFatLedger(t *testing.T) {
 		domain.RunStateRunning,
 	)
 
-	var ledgerStatus, stateStatus string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT status FROM job_runs WHERE id = $1`,
-
-		run.ID).Scan(&ledgerStatus))
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT status FROM job_run_state WHERE run_id = $1`,
-
-		run.ID,
-	).Scan(&stateStatus))
-	require.Equal(t, string(
-		domain.RunStateQueued,
-	),
-		ledgerStatus,
-	)
-	require.Equal(t, string(
-		domain.RunStateQueued,
-	),
-		stateStatus,
-	)
-
-	var claimRows int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_active_claims
-		WHERE run_id = $1`,
-
-		run.ID).Scan(&claimRows))
-	require.EqualValues(t, 1, claimRows)
-
-	var readStatus string
-	var readStartedAt, readUpdatedAt time.Time
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT status, started_at, updated_at
-		FROM job_run_read_state
-		WHERE run_id = $1`,
-
-		run.ID).Scan(&readStatus,
-
-		&readStartedAt, &readUpdatedAt))
-	require.Equal(t, string(
-		domain.RunStateRunning,
-	), readStatus,
-	)
-	require.False(t, readStartedAt.
-		IsZero())
-	require.False(t, readUpdatedAt.
-		Before(readStartedAt))
+	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
+	var leased bool
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `
+		SELECT lease_expires_at > now() FROM run_attempts WHERE run_id = $1`, run.ID).Scan(&leased))
+	require.True(t, leased)
 
 	got, err := st.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, domain.
-		RunStateRunning,
-		got.
-			Status,
-	)
-	require.False(t, got.StartedAt ==
-		nil || got.
-		StartedAt.
-		IsZero())
-
+	require.Equal(t, domain.RunStateRunning, got.Status)
+	require.NotNil(t, got.StartedAt)
 }
 
-func TestPgQue_TerminalTransitionCompletesActiveClaimWithoutUpdatingHotState(t *testing.T) {
+func TestPgQue_TerminalTransitionReleasesTheClaim(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	mustClean(t, ctx)
@@ -1450,56 +948,18 @@ func TestPgQue_TerminalTransitionCompletesActiveClaimWithoutUpdatingHotState(t *
 		domain.
 			RunStateCompleted, map[string]any{"finished_at": finishedAt}))
 
-	var hotStatus, readStatus, terminalStatus domain.RunStateName
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT status FROM job_run_state WHERE run_id = $1`,
-
-		run.ID,
-	).Scan(&hotStatus))
-	require.Equal(t, domain.
-		RunStateQueued,
-		hotStatus,
-	)
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT status FROM job_run_terminal_state WHERE run_id = $1`,
-
-		run.ID).Scan(&terminalStatus))
-	require.Equal(t, domain.
-		RunStateCompleted,
-		terminalStatus,
-	)
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT status FROM job_run_read_state WHERE run_id = $1`,
-
-		run.
-			ID).Scan(&readStatus))
-	require.Equal(t, domain.
-		RunStateCompleted,
-		readStatus,
-	)
-
-	var activeClaims int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM job_run_active_claims WHERE run_id = $1`,
-
-		run.ID).Scan(&activeClaims))
-	require.EqualValues(t, 0, activeClaims)
-
-	var queueRows int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM job_run_queue WHERE run_id = $1`,
-
-		run.ID).Scan(&queueRows))
-	require.EqualValues(t, 0, queueRows)
-
+	var slots int
+	var outcome string
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM run_slots WHERE run_id = $1),
+		       (SELECT outcome FROM run_attempts WHERE run_id = $1)`, run.ID).Scan(&slots, &outcome))
+	require.Zero(t, slots)
+	require.Equal(t, "succeeded", outcome)
+	state, _ := pgQueRunState(t, ctx, run.ID)
+	require.Equal(t, domain.RunStateCompleted, state)
 }
 
-func TestPgQue_ActiveClaimEnforcesLimitedConcurrencyWithoutCounterWrites(t *testing.T) {
+func TestPgQue_SlotsEnforceLimitedConcurrency(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	mustClean(t, ctx)
@@ -1516,11 +976,7 @@ func TestPgQue_ActiveClaimEnforcesLimitedConcurrencyWithoutCounterWrites(t *test
 			run))
 
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_run_state SET job_max_concurrency = 1 WHERE job_id = $1`, job.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set max concurrency: %v", err)
-	}
+	pgQueLimitJob(t, ctx, job.ID, 1)
 
 	claimed, err := q.DequeueN(ctx, 2)
 	require.NoError(t, err)
@@ -1528,70 +984,14 @@ func TestPgQue_ActiveClaimEnforcesLimitedConcurrencyWithoutCounterWrites(t *test
 
 		1)
 
-	var activeClaims int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_active_claims claim
-		JOIN job_run_state s
-		  ON s.run_id = claim.run_id
-		 AND s.ready_generation = claim.ready_generation
-		LEFT JOIN job_run_terminal_state terminal ON terminal.run_id = s.run_id
-		WHERE s.job_id = $1
-		  AND s.status = 'queued'
-		  AND terminal.run_id IS NULL`,
-
-		job.ID,
-	).Scan(&activeClaims))
-	require.EqualValues(t, 1, activeClaims)
-
-	var count int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COALESCE(SUM(count), 0)
-		FROM job_active_counts
-		WHERE job_id = $1`,
-
-		job.
-			ID).Scan(&count))
-	require.EqualValues(t, 0, count)
-
-	counterUpdatedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_active_counts (job_id, concurrency_key, count, updated_at)
-		VALUES ($1, '', 0, $2)
-		ON CONFLICT (job_id, concurrency_key)
-		DO UPDATE SET count = 0, updated_at = EXCLUDED.updated_at`,
-		job.ID, counterUpdatedAt,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed active count row: %v", err)
-	}
+	require.Equal(t, 1, pgQueSlots(t, ctx, job.ID))
 	require.NoError(t, st.UpdateRunStatus(ctx, claimed[0].ID, domain.
 		RunStateRunning,
 
 		domain.RunStateCompleted,
 		map[string]any{"finished_at": time.Now()}))
 
-	var afterCounterUpdatedAt time.Time
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COALESCE(SUM(count), 0), MAX(updated_at)
-		FROM job_active_counts
-		WHERE job_id = $1`,
-
-		job.ID).Scan(&count,
-
-		&afterCounterUpdatedAt))
-	require.EqualValues(t, 0, count)
-	require.True(t, afterCounterUpdatedAt.
-		Equal(
-			counterUpdatedAt,
-		))
+	require.Zero(t, pgQueSlots(t, ctx, job.ID))
 
 	next, err := q.DequeueN(ctx, 2)
 	require.NoError(t, err)
@@ -1602,7 +1002,7 @@ func TestPgQue_ActiveClaimEnforcesLimitedConcurrencyWithoutCounterWrites(t *test
 
 }
 
-func TestPgQue_ConcurrentLimitedClaimsSerializeOnActiveClaims(t *testing.T) {
+func TestPgQue_ConcurrentLimitedClaimsAdmitTheLimit(t *testing.T) {
 	t.Run("RUNS-187 concurrent claims at the limit admit exactly the limit (strait-v2-plan#9)", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -1617,11 +1017,7 @@ func TestPgQue_ConcurrentLimitedClaimsSerializeOnActiveClaims(t *testing.T) {
 				run))
 
 		}
-		if _, err := testDB.Pool.Exec(ctx, `UPDATE job_run_state SET job_max_concurrency = 1 WHERE job_id = $1`, job.ID); err != nil {
-			require.Failf(t, "test failure",
-
-				"set max concurrency: %v", err)
-		}
+		pgQueLimitJob(t, ctx, job.ID, 1)
 		require.NoError(t, q.ForceTick(ctx,
 			"http"))
 
@@ -1667,18 +1063,7 @@ func TestPgQue_ConcurrentLimitedClaimsSerializeOnActiveClaims(t *testing.T) {
 
 			1)
 
-		var count int
-		require.NoError(t, testDB.
-			Pool.QueryRow(ctx,
-			`
-		SELECT COALESCE(SUM(count), 0)
-		FROM job_active_counts
-		WHERE job_id = $1`,
-
-			job.
-				ID).Scan(&count))
-		require.EqualValues(t, 0, count)
-
+		require.Equal(t, 1, pgQueSlots(t, ctx, job.ID))
 	})
 }
 
@@ -1694,7 +1079,7 @@ func TestPgQue_StaleGenerationEventIsIgnored(t *testing.T) {
 	require.NoError(t, q.Enqueue(ctx,
 		run))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_run_state SET ready_generation = ready_generation + 1 WHERE run_id = $1`, run.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET ready_generation = ready_generation + 1 WHERE id = $1`, run.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"bump ready generation: %v", err)
@@ -1963,7 +1348,7 @@ func TestPgQue_WorkerEnvironmentClaimsAreUniqueAndComplete(t *testing.T) {
 		Pool.QueryRow(ctx,
 		`
 		SELECT COUNT(*), COUNT(DISTINCT run_id)
-		FROM job_run_active_claims
+		FROM run_slots
 		WHERE run_id = ANY($1::uuid[])`,
 
 		allRunIDs,
@@ -1977,7 +1362,7 @@ func TestPgQue_WorkerEnvironmentClaimsAreUniqueAndComplete(t *testing.T) {
 
 }
 
-func TestPgQue_MaxConcurrencyEnforcedFromRunState(t *testing.T) {
+func TestPgQue_MaxConcurrencyEnforced(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	mustClean(t, ctx)
@@ -1994,11 +1379,7 @@ func TestPgQue_MaxConcurrencyEnforcedFromRunState(t *testing.T) {
 			run))
 
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_run_state SET job_max_concurrency = 1 WHERE job_id = $1`, job.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set max concurrency: %v", err)
-	}
+	pgQueLimitJob(t, ctx, job.ID, 1)
 
 	claimed, err := q.DequeueN(ctx, 2)
 	require.NoError(t, err)

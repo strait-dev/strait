@@ -679,6 +679,7 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 		grpcserver.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
 		grpcserver.WithVersion(version),
 		grpcserver.WithSecretDecryptor(decryptor),
+		grpcserver.WithDeadLetterCap(newDeadLetterCap(cfg, queries)),
 	}
 	if readyRunQueue, ok := q.(grpcserver.ReadyRunEnqueuer); ok {
 		opts = append(opts, grpcserver.WithReadyRunEnqueuer(readyRunQueue))
@@ -920,6 +921,15 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	return nil
 }
 
+// newDeadLetterCap builds the cap every path that dead-letters a run applies.
+func newDeadLetterCap(cfg *config.Config, queries *store.Queries) *worker.DLQCapEnforcer {
+	return worker.NewDLQCapEnforcer(queries, worker.DLQCapConfig{
+		MaxPerJob:     cfg.DLQMaxPerJob,
+		MaxPerProject: cfg.DLQMaxPerProject,
+		Policy:        worker.DLQOverflowPolicy(cfg.DLQOverflowPolicy),
+	}, slog.Default())
+}
+
 func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 	queries := deps.queries
 	dbPool := deps.dbPool
@@ -937,23 +947,11 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 				Logger:       slog.Default(),
 			}).WithAdvisoryLocker(queries),
 		),
-		scheduler.WithCounterReconciler(
-			scheduler.NewCounterReconciler(dbPool, scheduler.CounterReconcilerConfig{
-				Interval: time.Hour,
-				Logger:   slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
 		scheduler.WithPartitionEnsurer(
 			scheduler.NewPartitionEnsurer(queries, scheduler.PartitionEnsurerConfig{
 				Interval:    24 * time.Hour,
 				MonthsAhead: 2,
 				Logger:      slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithPartitionTuner(
-			scheduler.NewPartitionTuner(queries, scheduler.PartitionTunerConfig{
-				Interval: 7 * 24 * time.Hour,
-				Logger:   slog.Default(),
 			}).WithAdvisoryLocker(queries),
 		),
 		scheduler.WithDLQAgeOut(
@@ -992,14 +990,8 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 				Logger:     slog.Default(),
 			}).WithAdvisoryLocker(queries),
 		),
-		scheduler.WithHeartbeatGC(
-			scheduler.NewHeartbeatGC(queries, scheduler.HeartbeatGCConfig{
-				Interval:   time.Hour,
-				BatchLimit: 10000,
-				Logger:     slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
 		scheduler.WithSLOEvaluator(deps.sloEvaluator),
+		scheduler.WithDeadLetterCap(newDeadLetterCap(deps.config, queries)),
 	}
 	if repairer, ok := deps.queue.(scheduler.ReadyRunRepairer); ok {
 		opts = append(opts, scheduler.WithReadyRunReconciler(
@@ -1118,11 +1110,7 @@ func buildExecutorConfig(
 		Version:                  version,
 		EventChannelSize:         cfg.WorkerEventChannelSize,
 		SecretDecryptor:          deps.encryptor,
-		DLQCapEnforcer: worker.NewDLQCapEnforcer(deps.queries, worker.DLQCapConfig{
-			MaxPerJob:     cfg.DLQMaxPerJob,
-			MaxPerProject: cfg.DLQMaxPerProject,
-			Policy:        worker.DLQOverflowPolicy(cfg.DLQOverflowPolicy),
-		}, slog.Default()),
+		DLQCapEnforcer:           newDeadLetterCap(cfg, deps.queries),
 	}
 	applyUsageToExecutorConfig(&execCfg, deps)
 	applyWorkerPlaneToExecutorConfig(&execCfg, deps.workerPlane, cfg.JWTSigningKey)
@@ -1259,7 +1247,7 @@ func startMaintenanceWorker(g *pool.ContextPool, queries *store.Queries) {
 	})
 }
 
-// startQueueHealthSampler reads pg_stat_user_tables for job_runs partitions
+// startQueueHealthSampler reads pg_stat_user_tables for the run tables
 // every 30s and publishes live/
 // dead tuple counts, HOT ratio, and oldest queued age gauges.
 func startQueueHealthSampler(g *pool.ContextPool, dbPool *pgxpool.Pool) {

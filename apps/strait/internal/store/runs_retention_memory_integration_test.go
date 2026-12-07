@@ -21,7 +21,7 @@ func endedRun(t *testing.T, ctx context.Context, q *store.Queries, job *domain.J
 	run := baseRun(job, newID())
 	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx, run))
-	_, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET created_at = $2 WHERE id = $1`, run.ID, time.Now().Add(-createdAgo))
+	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET created_at = $2 WHERE id = $1`, run.ID, time.Now().Add(-createdAgo))
 	require.NoError(t, err)
 	require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
 		map[string]any{"finished_at": time.Now().Add(-finishedAgo)}))
@@ -31,7 +31,7 @@ func endedRun(t *testing.T, ctx context.Context, q *store.Queries, job *domain.J
 func runExists(t *testing.T, ctx context.Context, id string) bool {
 	t.Helper()
 	var n int
-	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM job_runs WHERE id = $1`, id).Scan(&n))
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE id = $1`, id).Scan(&n))
 	return n > 0
 }
 
@@ -80,10 +80,10 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, again, "a repeated pass deletes nothing twice")
 
-		for _, table := range []string{"job_run_terminal_state", "job_run_lifecycle_events", "job_run_ready_events", "job_run_heartbeats", "job_retries"} {
+		for _, table := range []string{"run_attempts", "run_slots", "run_events"} {
 			var orphans int
 			require.NoError(t, testDB.Pool.QueryRow(ctx,
-				`SELECT count(*) FROM `+table+` c WHERE NOT EXISTS (SELECT 1 FROM job_runs r WHERE r.id = c.run_id)`).Scan(&orphans))
+				`SELECT count(*) FROM `+table+` c WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = c.run_id)`).Scan(&orphans))
 			assert.Zero(t, orphans, "%s has no row for a deleted run", table)
 		}
 		assert.True(t, runExists(t, ctx, kept.ID))

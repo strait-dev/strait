@@ -102,7 +102,7 @@ func TestPriorityPromoter_Defaults(t *testing.T) {
 	)
 }
 
-func TestPriorityPromoter_RunOnce_AppendsPriorityEvents(t *testing.T) {
+func TestPriorityPromoter_RunOnce_CountsPromotedRuns(t *testing.T) {
 	db := &fakeDB{rows: 3}
 	p := NewPriorityPromoter(db, PriorityPromoterConfig{
 		Interval:     time.Second,
@@ -163,7 +163,7 @@ func TestPriorityPromoter_RunOnce_LockError(t *testing.T) {
 		db.calls)
 }
 
-func TestPriorityPromoter_RunOnce_InsertError(t *testing.T) {
+func TestPriorityPromoter_RunOnce_UpdateError(t *testing.T) {
 	db := &fakeDB{err: errors.New("deadlock")}
 	p := NewPriorityPromoter(db, PriorityPromoterConfig{})
 	require.Error(t, p.runOnce(context.
@@ -186,25 +186,16 @@ func TestPriorityPromoter_QuerySanity(t *testing.T) {
 
 	// The exec must be parameterized (no inline values) so pg can cache the
 	// plan. $1 $2 $3 should appear.
-	for _, p := range []string{"$1", "$2", "$3", "job_run_state", "job_run_priority_events", "s.status = 'queued'", "FOR UPDATE OF s SKIP LOCKED", "INSERT INTO job_run_priority_events", "LEAST(COALESCE(priority.priority, s.priority) + 1"} {
-		assert.True(t, contains(db.lastSQL,
-			p))
+	for _, fragment := range []string{"$1", "$2", "$3", "UPDATE runs r", "LEAST(r.priority + 1, $1)", "r.state = 'queued'"} {
+		assert.Contains(t, db.lastSQL, fragment)
 	}
+	assert.NotContains(t, db.lastSQL, "SKIP LOCKED")
 	assert.Len(t, db.lastArgs,
 		3)
 	assert.EqualValues(t, 42,
 		db.lastArgs[0])
 	assert.EqualValues(t, 100,
 		db.lastArgs[2])
-}
-
-func contains(haystack, needle string) bool {
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			return true
-		}
-	}
-	return false
 }
 
 func TestPriorityPromoter_RunExitsOnContextCancel(t *testing.T) {

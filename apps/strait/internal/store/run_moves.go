@@ -1,0 +1,819 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
+	"go.opentelemetry.io/otel"
+)
+
+// sqlArgs collects the arguments of a statement built from optional parts.
+type sqlArgs []any
+
+// add appends value and returns its placeholder.
+func (a *sqlArgs) add(value any) string {
+	*a = append(*a, value)
+	return fmt.Sprintf("$%d", len(*a))
+}
+
+// runStatusColumns are the fields a status change may write, by the column they write. The
+// heartbeat belongs to the attempt, not to the run, so a status change ignores it.
+var runStatusColumns = map[string]string{
+	"attempt":              "attempt",
+	"payload":              "payload",
+	"result":               "result",
+	"error":                "error",
+	"failure_reason":       "failure_reason",
+	"triggered_by":         "triggered_by",
+	"scheduled_at":         "scheduled_at",
+	"started_at":           "started_at",
+	"finished_at":          "finished_at",
+	"heartbeat_at":         "",
+	"next_retry_at":        "next_retry_at",
+	"expires_at":           "expires_at",
+	"execution_trace":      "execution_trace",
+	"workflow_step_run_id": "workflow_step_run_id",
+	"debug_mode":           "debug_mode",
+	"continuation_of":      "continued_from_run_id",
+	"lineage_depth":        "lineage_depth",
+	"priority":             "priority",
+	"metadata":             "metadata",
+}
+
+func validateRunStatusFields(fields map[string]any) error {
+	keys := lo.Keys(fields)
+	sort.Strings(keys)
+	for _, key := range keys {
+		if _, ok := runStatusColumns[key]; !ok {
+			return &domain.FieldError{Field: key}
+		}
+	}
+	return nil
+}
+
+// checkRunStatusMove checks a move against the move table together with the
+// failure reason the caller records on it.
+func checkRunStatusMove(from, to domain.RunStateName, fields map[string]any) error {
+	reason := domain.FailureReasonNone
+	if value, present := fields["failure_reason"]; present {
+		typed, ok := value.(domain.FailureReason)
+		if !ok {
+			return fmt.Errorf("invalid status transition: failure_reason must be a domain.FailureReason, got %T", value)
+		}
+		reason = typed
+	}
+	if _, err := domain.TransitionRun(from, to, reason); err != nil {
+		return fmt.Errorf("invalid status transition: %w", err)
+	}
+	return nil
+}
+
+func runStatusValue(key string, value any) (any, error) {
+	switch typed := value.(type) {
+	case json.RawMessage:
+		return dbscan.NilIfEmptyRawMessage(typed), nil
+	case string:
+		if key == "error" || key == "continuation_of" || key == "workflow_step_run_id" {
+			return dbscan.NilIfEmptyString(typed), nil
+		}
+		return typed, nil
+	case *domain.ExecutionTrace:
+		if typed == nil {
+			return nil, nil
+		}
+		return marshalRunField(key, typed)
+	case domain.ExecutionTrace:
+		return marshalRunField(key, typed)
+	default:
+		return value, nil
+	}
+}
+
+func marshalRunField(key string, value any) (any, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("marshal %s: %w", key, err)
+	}
+	return encoded, nil
+}
+
+// runStatusSets returns the SET list of a move of runs r into state to.
+func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any) ([]string, error) {
+	sets := []string{"state = " + args.add(to), RunTimelineSet}
+	reason, _ := fields["failure_reason"].(domain.FailureReason)
+	sets = append(sets, "failure_reason = "+args.add(dbscan.NilIfEmptyString(string(reason))))
+
+	keys := lo.Keys(fields)
+	sort.Strings(keys)
+	for _, key := range keys {
+		column := runStatusColumns[key]
+		if column == "" || key == "failure_reason" || (key == "finished_at" && to.IsFinal()) ||
+			(key == "started_at" && to == domain.RunStateRunning) {
+			continue
+		}
+		value, err := runStatusValue(key, fields[key])
+		if err != nil {
+			return nil, err
+		}
+		if key == "metadata" {
+			if annotations, ok := value.(map[string]string); ok {
+				encoded, err := marshalRunField(key, annotations)
+				if err != nil {
+					return nil, err
+				}
+				sets = append(sets, "metadata = r.metadata || "+args.add(encoded)+"::jsonb")
+				continue
+			}
+		}
+		sets = append(sets, column+" = "+args.add(value))
+	}
+
+	switch {
+	case to == domain.RunStateQueued:
+		sets = append(sets, "ready_generation = r.ready_generation + 1", "queued_at = now()")
+	case to == domain.RunStateRunning:
+		sets = append(sets, "started_at = COALESCE("+args.add(fields["started_at"])+"::timestamptz, r.started_at, now())")
+	case to.IsFinal():
+		sets = append(sets, "finished_at = COALESCE("+args.add(fields["finished_at"])+"::timestamptz, r.finished_at, now())")
+	}
+	return sets, nil
+}
+
+// moveRun applies one compare-and-set move. It reports false when the run is not in the state,
+// attempt or claim the caller saw.
+func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt *int) (bool, error) {
+	var args sqlArgs
+	where := []string{"r.id = " + args.add(id), "r.state = " + args.add(from)}
+	if attempt != nil {
+		where = append(where, "r.attempt = "+args.add(*attempt))
+	}
+	if generation, ok := runClaimGeneration(ctx, id); ok {
+		where = append(where, "r.ready_generation = "+args.add(generation))
+	}
+	var with []string
+	// A replay is the one move that gives a finished run work again.
+	if from == domain.RunStateDeadLetter {
+		with = append(with, runProjectLock("(SELECT project_id FROM runs WHERE id = "+args.add(id)+")"))
+		where = append(where, runProjectLive)
+	}
+	// Locking the open attempt orders this move after a heartbeat in flight, which then no
+	// longer matches the one the caller saw.
+	if lastBeat, ok := runSilentSince(ctx, id); ok {
+		with = append(with, "silent AS (\n\tSELECT run_id FROM run_attempts WHERE run_id = "+args.add(id)+
+			" AND outcome IS NULL AND heartbeat_at IS NOT DISTINCT FROM "+args.add(lastBeat)+
+			"::timestamptz\n\tFOR UPDATE\n)")
+		where = append(where, "EXISTS (SELECT 1 FROM silent)")
+	}
+	sets, err := runStatusSets(&args, to, fields)
+	if err != nil {
+		return false, err
+	}
+	with = append(with, "moved AS (\n\tUPDATE runs r SET "+strings.Join(sets, ", ")+
+		"\n\tWHERE "+strings.Join(where, " AND ")+
+		"\n\tRETURNING old.state AS from_state, r.*\n)")
+	query := "WITH " + strings.Join(with, ",\n") + RunMoveEffects(RunNoLease) + "\nSELECT count(*) FROM moved"
+
+	var moved int
+	if err := q.db.QueryRow(ctx, query, args...).Scan(&moved); err != nil {
+		return false, fmt.Errorf("update run status: %w", err)
+	}
+	return moved > 0, nil
+}
+
+func (q *Queries) currentRunMutableState(ctx context.Context, id string) (state domain.RunStateName, attempt int, generation int64, err error) {
+	err = q.db.QueryRow(ctx, `SELECT state, attempt, ready_generation FROM runs WHERE id = $1`, id).
+		Scan(&state, &attempt, &generation)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	return state, attempt, generation, nil
+}
+
+// runAlreadyMoved reports whether a refused move repeats one that already happened. A claim
+// holder only repeats its own move: its generation is current, or it queued the run itself.
+func runAlreadyMoved(ctx context.Context, id string, current, to domain.RunStateName, generation int64) bool {
+	if current != to {
+		return false
+	}
+	held, ok := runClaimGeneration(ctx, id)
+	if !ok {
+		return true
+	}
+	return generation == held || (to == domain.RunStateQueued && generation == held+1)
+}
+
+func (q *Queries) updateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
+	if err := validateRunStatusFields(fields); err != nil {
+		return err
+	}
+	if err := checkRunStatusMove(from, to, fields); err != nil {
+		return err
+	}
+
+	moved, err := q.moveRun(ctx, id, from, to, fields, nil)
+	if err != nil {
+		return err
+	}
+	if moved {
+		return nil
+	}
+
+	current, _, generation, err := q.currentRunMutableState(ctx, id)
+	if err != nil {
+		return fmt.Errorf("checking current status: %w", err)
+	}
+	if runAlreadyMoved(ctx, id, current, to, generation) {
+		return nil
+	}
+	return fmt.Errorf("%w: id %s from %s", ErrRunConflict, id, from)
+}
+
+// UpdateRunStatus moves a run from one state to another. A repeat of a move that already
+// happened succeeds; a move from a state the run left returns ErrRunConflict and writes nothing.
+func (q *Queries) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatus")
+	defer span.End()
+
+	return q.updateRunStatus(ctx, id, from, to, fields)
+}
+
+// UpdateRunStatusReturningOld is UpdateRunStatus that returns the state the run left.
+func (q *Queries) UpdateRunStatusReturningOld(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) (domain.RunStateName, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatus")
+	defer span.End()
+
+	if err := q.updateRunStatus(ctx, id, from, to, fields); err != nil {
+		return "", err
+	}
+	return from, nil
+}
+
+// UpdateRunStatusForActiveRun mirrors UpdateRunStatus but additionally
+// constrains the WHERE clause to the supplied attempt. SDK terminal handlers
+// route through this so a stale token (run retried, attempt advanced) cannot
+// flip a fresh run's status. When zero rows are affected because the attempt
+// no longer matches, the call is translated to ErrRunConflict.
+func (q *Queries) UpdateRunStatusForActiveRun(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt int) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatusForActiveRun")
+	defer span.End()
+
+	if err := validateRunStatusFields(fields); err != nil {
+		return err
+	}
+	if err := checkRunStatusMove(from, to, fields); err != nil {
+		return err
+	}
+
+	moved, err := q.moveRun(ctx, id, from, to, fields, &attempt)
+	if err != nil {
+		return err
+	}
+	if moved {
+		return nil
+	}
+
+	current, currentAttempt, generation, err := q.currentRunMutableState(ctx, id)
+	if err != nil {
+		return fmt.Errorf("checking current status: %w", err)
+	}
+	if currentAttempt != attempt {
+		return fmt.Errorf("%w: run %s active attempt %d, requested %d", ErrRunConflict, id, currentAttempt, attempt)
+	}
+	if runAlreadyMoved(ctx, id, current, to, generation) {
+		return nil
+	}
+	return fmt.Errorf("%w: id %s from %s", ErrRunConflict, id, from)
+}
+
+// SnoozeRunWithLock moves a run from `from` to `to` without waiting for another writer. When
+// another transaction holds the row (reaper, completion, sibling worker), it returns
+// ErrRunLocked so callers can no-op instead of dueling for the status update.
+//
+// The caller observes one of:
+//   - nil: the row was locked and moved.
+//   - ErrRunLocked: the row is held by another transaction.
+//   - ErrRunConflict: the row is no longer in `from`.
+//   - ErrRunNotFound: the row does not exist.
+func (q *Queries) SnoozeRunWithLock(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SnoozeRunWithLock")
+	defer span.End()
+
+	if _, ok := q.db.(TxBeginner); !ok {
+		return noTxSupportError("snooze run with lock")
+	}
+
+	return q.withTx(ctx, func(txQ *Queries) error {
+		var actual domain.RunStateName
+		err := txQ.db.QueryRow(ctx, `SELECT state FROM runs WHERE id = $1 FOR UPDATE NOWAIT`, id).Scan(&actual)
+		var pgErr *pgconn.PgError
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return ErrRunNotFound
+		case errors.As(err, &pgErr) && pgErr.Code == pgLockNotAvailable:
+			return ErrRunLocked
+		case err != nil:
+			return fmt.Errorf("snooze run with lock: select: %w", err)
+		case actual != from:
+			return fmt.Errorf("%w: id %s from %s actual %s", ErrRunConflict, id, from, actual)
+		}
+		return txQ.UpdateRunStatus(ctx, id, from, to, fields)
+	})
+}
+
+const pgLockNotAvailable = "55P03"
+
+// moveRunsSQL builds a statement that moves every run candidates selects. candidates locks the
+// rows in id order so concurrent bulk moves cannot deadlock, and result selects from moved.
+func moveRunsSQL(candidates, set, result string) string {
+	return "WITH candidates AS (\n\t" + candidates + "\n),\nmoved AS (\n\tUPDATE runs r SET " + set +
+		", " + RunTimelineSet +
+		"\n\tFROM candidates c\n\tWHERE r.id = c.id\n\tRETURNING old.state AS from_state, r.*\n)" +
+		RunMoveEffects(RunNoLease) + "\n" + result
+}
+
+const runCancelSet = `state = 'canceled', failure_reason = NULL, finished_at = $1::timestamptz,
+	error = COALESCE(NULLIF($2::text, ''), r.error), next_retry_at = NULL`
+
+const runCancelableStates = `('scheduled', 'queued', 'running', 'waiting')`
+
+// BulkCancelResult holds the per-run outcome of a bulk cancel.
+type BulkCancelResult struct {
+	ID             string
+	PreviousStatus domain.RunStateName
+	Canceled       bool
+	Error          string
+}
+
+// BulkCancelRuns cancels the listed runs that have not finished, and returns them in the order
+// of ids.
+func (q *Queries) BulkCancelRuns(ctx context.Context, ids []string, finishedAt time.Time, reason string) ([]BulkCancelResult, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelRuns")
+	defer span.End()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	query := moveRunsSQL(
+		`SELECT id FROM runs WHERE id = ANY($3::uuid[]) AND state IN `+runCancelableStates+` ORDER BY id FOR UPDATE`,
+		runCancelSet,
+		`SELECT id, from_state FROM moved`,
+	)
+	rows, err := q.db.Query(ctx, query, finishedAt, reason, ids)
+	if err != nil {
+		return nil, fmt.Errorf("bulk cancel runs: %w", err)
+	}
+	defer rows.Close()
+	canceled := make(map[string]domain.RunStateName, len(ids))
+	for rows.Next() {
+		var id string
+		var previousStatus domain.RunStateName
+		if err := rows.Scan(&id, &previousStatus); err != nil {
+			return nil, fmt.Errorf("scan canceled id: %w", err)
+		}
+		canceled[id] = previousStatus
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("bulk cancel rows: %w", err)
+	}
+	results := make([]BulkCancelResult, 0, len(ids))
+	for _, id := range ids {
+		if previousStatus, ok := canceled[id]; ok {
+			results = append(results, BulkCancelResult{
+				ID:             id,
+				PreviousStatus: previousStatus,
+				Canceled:       true,
+			})
+		}
+	}
+	return results, nil
+}
+
+// CancelChildRunsByParentIDs cancels the unfinished children of the listed runs.
+func (q *Queries) CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelChildRunsByParentIDs")
+	defer span.End()
+	if len(parentIDs) == 0 {
+		return 0, nil
+	}
+	query := moveRunsSQL(
+		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND state IN `+runCancelableStates+` ORDER BY id FOR UPDATE`,
+		runCancelSet,
+		`SELECT count(*) FROM moved`,
+	)
+	var count int64
+	if err := q.db.QueryRow(ctx, query, finishedAt, reason, parentIDs).Scan(&count); err != nil {
+		return 0, fmt.Errorf("cancel child runs: %w", err)
+	}
+	return count, nil
+}
+
+// BulkCancelFilter defines optional filters for bulk-canceling runs by criteria.
+type BulkCancelFilter struct {
+	JobID       string
+	BatchID     string
+	TriggeredBy string
+	Status      domain.RunStateName
+}
+
+// BulkCancelByFilter cancels the project's runs that have not started and match f, at most
+// 10000 per call.
+func (q *Queries) BulkCancelByFilter(ctx context.Context, projectID string, f BulkCancelFilter, now time.Time, reason string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelByFilter")
+	defer span.End()
+
+	args := sqlArgs{now, reason}
+	where := []string{
+		"project_id = " + args.add(projectID),
+		"state IN ('scheduled', 'queued')",
+		"started_at IS NULL",
+	}
+	if f.JobID != "" {
+		where = append(where, "definition_id = "+args.add(f.JobID))
+	}
+	if f.BatchID != "" {
+		where = append(where, "batch_id = "+args.add(f.BatchID))
+	}
+	if f.TriggeredBy != "" {
+		where = append(where, "triggered_by = "+args.add(f.TriggeredBy))
+	}
+	if f.Status != "" {
+		where = append(where, "state = "+args.add(f.Status))
+	}
+
+	query := moveRunsSQL(
+		`SELECT id FROM runs WHERE `+strings.Join(where, " AND ")+` ORDER BY id LIMIT 10000 FOR UPDATE`,
+		runCancelSet,
+		`SELECT id FROM moved ORDER BY id`,
+	)
+	rows, err := q.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("bulk cancel by filter: %w", err)
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("bulk cancel by filter scan: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// CanceledRun is a run canceled with the other runs of its job.
+type CanceledRun struct {
+	ID                string
+	JobID             string
+	ProjectID         string
+	WorkflowStepRunID string
+	ExecutionMode     domain.ExecutionMode
+}
+
+// CancelActiveRunsForJob cancels all unfinished runs of a job.
+func (q *Queries) CancelActiveRunsForJob(ctx context.Context, jobID string, reason string) ([]CanceledRun, error) {
+	return q.cancelActiveRunsForJob(ctx, jobID, "", reason)
+}
+
+// CancelActiveRunsForJobExcept cancels all non-terminal runs for a job except
+// excludeRunID. Cron cancel_running uses this after inserting the replacement
+// run so the replacement cannot be canceled by the broad active-run update.
+func (q *Queries) CancelActiveRunsForJobExcept(ctx context.Context, jobID string, excludeRunID string, reason string) ([]CanceledRun, error) {
+	return q.cancelActiveRunsForJob(ctx, jobID, excludeRunID, reason)
+}
+
+func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID string, excludeRunID string, reason string) ([]CanceledRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelActiveRunsForJob")
+	defer span.End()
+
+	query := moveRunsSQL(
+		`SELECT id FROM runs WHERE definition_id = $3::uuid AND state IN `+runCancelableStates+`
+		 AND ($4::text = '' OR id <> NULLIF($4::text, '')::uuid) ORDER BY id FOR UPDATE`,
+		runCancelSet,
+		`SELECT id, definition_id, project_id, COALESCE(workflow_step_run_id::text, ''), execution_mode
+		 FROM moved ORDER BY id`,
+	)
+	rows, err := q.db.Query(ctx, query, time.Now().UTC(), reason, jobID, excludeRunID)
+	if err != nil {
+		return nil, fmt.Errorf("cancel active runs for job: %w", err)
+	}
+	defer rows.Close()
+
+	var result []CanceledRun
+	for rows.Next() {
+		var cr CanceledRun
+		var execMode string
+		if err := rows.Scan(&cr.ID, &cr.JobID, &cr.ProjectID, &cr.WorkflowStepRunID, &execMode); err != nil {
+			return nil, fmt.Errorf("scan canceled run: %w", err)
+		}
+		cr.ExecutionMode = domain.ExecutionMode(execMode)
+		result = append(result, cr)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("cancel active runs rows: %w", err)
+	}
+	return result, nil
+}
+
+const workflowRunMembers = `SELECT r.id FROM runs r
+	JOIN workflow_step_runs wsr ON wsr.job_run_id = r.id
+	WHERE wsr.workflow_run_id = $1::uuid`
+
+// CancelJobRunsByWorkflowRun bulk-cancels all non-terminal job runs linked
+// to step runs of the given workflow run.
+func (q *Queries) CancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByWorkflowRun")
+	defer span.End()
+
+	query := moveRunsSQL(
+		`SELECT r.id FROM runs r
+		 JOIN workflow_step_runs wsr ON wsr.job_run_id = r.id
+		 WHERE wsr.workflow_run_id = $3::uuid AND r.state IN `+runCancelableStates+`
+		 ORDER BY r.id FOR UPDATE OF r`,
+		runCancelSet,
+		`SELECT count(*) FROM moved`,
+	)
+	var count int64
+	if err := q.db.QueryRow(ctx, query, finishedAt, reason, workflowRunID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("cancel job runs by workflow run: %w", err)
+	}
+	return count, nil
+}
+
+// MarkJobRunsPausedByWorkflowRun pauses the running job runs of a workflow run.
+func (q *Queries) MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkJobRunsPausedByWorkflowRun")
+	defer span.End()
+
+	query := moveRunsSQL(
+		workflowRunMembers+` AND r.state = 'running' ORDER BY r.id FOR UPDATE OF r`,
+		`state = 'paused'`,
+		`SELECT count(*) FROM moved`,
+	)
+	var count int64
+	if err := q.db.QueryRow(ctx, query, workflowRunID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("pause job runs by workflow run: %w", err)
+	}
+	return count, nil
+}
+
+// RequeuePausedJobRuns queues the paused job runs of a workflow run again.
+func (q *Queries) RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeuePausedJobRuns")
+	defer span.End()
+
+	runs, err := RequeuePausedRuns(ctx, q.db, workflowRunID)
+	return int64(len(runs)), err
+}
+
+// ActivateDueRuns queues at most limit scheduled runs whose time has come, oldest first.
+func (q *Queries) ActivateDueRuns(ctx context.Context, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ActivateDueRuns")
+	defer span.End()
+
+	if limit <= 0 {
+		return 0, nil
+	}
+	runs, err := ActivateScheduledRuns(ctx, q.db, limit)
+	return int64(len(runs)), err
+}
+
+// RescheduleRun changes the start time, and optionally the payload, of a run that has not
+// started. It returns ErrRunNotFound when there is no such run.
+func (q *Queries) RescheduleRun(ctx context.Context, runID string, scheduledAt time.Time, payload json.RawMessage) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RescheduleRun")
+	defer span.End()
+
+	query := `
+WITH candidates AS (
+	SELECT id, CASE WHEN $2::timestamptz <= now() THEN 'queued' ELSE 'scheduled' END AS target
+	FROM runs
+	WHERE id = $1::uuid AND state IN ('scheduled', 'queued') AND started_at IS NULL
+	FOR UPDATE
+),
+moved AS (
+	UPDATE runs r SET
+		state = c.target,
+		scheduled_at = $2::timestamptz,
+		payload = COALESCE($3::jsonb, r.payload),
+		ready_generation = r.ready_generation + (c.target = 'queued' AND r.state <> 'queued')::int,
+		queued_at = CASE WHEN c.target = 'queued' AND r.state <> 'queued' THEN now() ELSE r.queued_at END,
+		timeline_events = CASE WHEN r.state <> c.target THEN LEAST(r.timeline_events + 1, 10001)
+		                       ELSE r.timeline_events END,
+		timeline_dropped = r.timeline_dropped + (r.state <> c.target AND r.timeline_events >= 10000)::int
+	FROM candidates c
+	WHERE r.id = c.id
+	RETURNING old.state AS from_state, r.*
+)` + RunMoveEffects(RunNoLease) + `
+SELECT count(*) FROM moved`
+
+	var moved int
+	if err := q.db.QueryRow(ctx, query, runID, scheduledAt, dbscan.NilIfEmptyRawMessage(payload)).Scan(&moved); err != nil {
+		return fmt.Errorf("reschedule run: %w", err)
+	}
+	if moved == 0 {
+		return ErrRunNotFound
+	}
+	return nil
+}
+
+// A heartbeat extends the lease by the length the claim gave it. $2 holds, for each run of $1,
+// the claim the caller has on it, or 0.
+const runHeartbeatSQL = `
+WITH beat AS (
+	UPDATE run_attempts a SET
+		heartbeat_at = now(),
+		lease_expires_at = now() + (a.lease_expires_at - a.heartbeat_at)
+	FROM unnest($1::uuid[], $2::bigint[]) AS held(run_id, generation), runs r
+	WHERE r.id = held.run_id AND a.run_id = r.id AND a.attempt_number = r.attempt
+	  AND a.outcome IS NULL
+	  AND (held.generation = 0 OR a.claim_generation = held.generation)
+	RETURNING a.run_id, a.lease_expires_at
+),
+slots AS (
+	UPDATE run_slots s SET lease_expires_at = b.lease_expires_at
+	FROM beat b
+	WHERE s.run_id = b.run_id
+)
+SELECT count(*) FROM beat`
+
+// UpdateHeartbeat records that the holder of a run is alive. It returns ErrRunNotFound for a run
+// that does not exist, and ErrRunConflict when the caller holds a claim the run has left.
+func (q *Queries) UpdateHeartbeat(ctx context.Context, id string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateHeartbeat")
+	defer span.End()
+
+	claim, held := runClaimGeneration(ctx, id)
+	var beaten int
+	if err := q.db.QueryRow(ctx, runHeartbeatSQL, []string{id}, []int64{claim}).Scan(&beaten); err != nil {
+		return fmt.Errorf("update heartbeat: %w", err)
+	}
+	if beaten > 0 {
+		return nil
+	}
+	if held {
+		return fmt.Errorf("%w: run %s left claim %d", ErrRunConflict, id, claim)
+	}
+	var exists bool
+	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1)`, id).Scan(&exists); err != nil {
+		return fmt.Errorf("update heartbeat: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("%w: %s", ErrRunNotFound, id)
+	}
+	return nil
+}
+
+// UpdateHeartbeatForActiveRun is UpdateHeartbeat for the holder of one attempt of a running or
+// waiting run.
+func (q *Queries) UpdateHeartbeatForActiveRun(ctx context.Context, id string, attempt int) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateHeartbeatForActiveRun")
+	defer span.End()
+
+	if err := q.EnsureRunActiveForAttempt(ctx, id, attempt); err != nil {
+		return err
+	}
+	var beaten int
+	if err := q.db.QueryRow(ctx, runHeartbeatSQL, []string{id}, []int64{0}).Scan(&beaten); err != nil {
+		return fmt.Errorf("update active run heartbeat: %w", err)
+	}
+	return nil
+}
+
+// BatchUpdateHeartbeat records a heartbeat for each of the runs. A run whose claim in ctx has
+// been superseded is skipped, so a stalled holder cannot keep its successor looking alive.
+func (q *Queries) BatchUpdateHeartbeat(ctx context.Context, ids []string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.BatchUpdateHeartbeat")
+	defer span.End()
+
+	if len(ids) == 0 {
+		return nil
+	}
+	claims := lo.Map(ids, func(id string, _ int) int64 {
+		generation, _ := runClaimGeneration(ctx, id)
+		return generation
+	})
+	var beaten int
+	if err := q.db.QueryRow(ctx, runHeartbeatSQL, ids, claims).Scan(&beaten); err != nil {
+		return fmt.Errorf("batch update heartbeat: %w", err)
+	}
+	return nil
+}
+
+// UpdateRunMetadata merges annotations into the run's metadata.
+func (q *Queries) UpdateRunMetadata(ctx context.Context, id string, annotations map[string]string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunMetadata")
+	defer span.End()
+
+	encoded, err := json.Marshal(annotations)
+	if err != nil {
+		return fmt.Errorf("marshal annotations: %w", err)
+	}
+
+	tag, err := q.db.Exec(ctx, `UPDATE runs SET metadata = metadata || $1::jsonb WHERE id = $2`, encoded, id)
+	if err != nil {
+		return fmt.Errorf("update run metadata: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: %s", ErrRunNotFound, id)
+	}
+	return nil
+}
+
+// UpdateRunMetadataForActiveRun is UpdateRunMetadata for the holder of one attempt of a running
+// or waiting run.
+func (q *Queries) UpdateRunMetadataForActiveRun(ctx context.Context, id string, annotations map[string]string, attempt int) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunMetadataForActiveRun")
+	defer span.End()
+
+	encoded, err := json.Marshal(annotations)
+	if err != nil {
+		return fmt.Errorf("marshal annotations: %w", err)
+	}
+
+	tag, err := q.db.Exec(ctx, `
+		UPDATE runs SET metadata = metadata || $1::jsonb
+		WHERE id = $2 AND attempt = $3 AND state IN ('running', 'waiting')`,
+		encoded, id, attempt)
+	if err != nil {
+		return fmt.Errorf("update active run metadata: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, id, attempt)
+	}
+	return nil
+}
+
+// UpdateRunDebugMode turns debug capture on or off for a run.
+func (q *Queries) UpdateRunDebugMode(ctx context.Context, runID string, debugMode bool) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunDebugMode")
+	defer span.End()
+
+	tag, err := q.db.Exec(ctx, `UPDATE runs SET debug_mode = $1 WHERE id = $2`, debugMode, runID)
+	if err != nil {
+		return fmt.Errorf("update run debug mode: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: %s", ErrRunNotFound, runID)
+	}
+	return nil
+}
+
+// ResetRunIdempotencyKey frees the key of a run that is not running or waiting.
+func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, runID string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResetRunIdempotencyKey")
+	defer span.End()
+
+	if _, ok := q.db.(TxBeginner); !ok {
+		return fmt.Errorf("reset idempotency key requires transaction support: %w", ErrTransactionUnsupported)
+	}
+
+	return q.withTx(ctx, func(txQ *Queries) error {
+		var idempotencyKey *string
+		var jobID string
+		err := txQ.db.QueryRow(ctx, `
+			SELECT idempotency_key, definition_id
+			FROM runs
+			WHERE id = $1 AND state NOT IN ('running', 'waiting')
+			FOR UPDATE`,
+			runID,
+		).Scan(&idempotencyKey, &jobID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrRunNotFound
+			}
+			return fmt.Errorf("reset idempotency key fetch: %w", err)
+		}
+
+		if idempotencyKey == nil || *idempotencyKey == "" {
+			return nil
+		}
+
+		if _, err := txQ.db.Exec(ctx, `UPDATE runs SET idempotency_key = NULL WHERE id = $1`, runID); err != nil {
+			return fmt.Errorf("reset idempotency key update: %w", err)
+		}
+
+		// Remove from global dedup table.
+		_, err = txQ.db.Exec(ctx, `
+			DELETE FROM job_run_idempotency
+			WHERE job_id = $1 AND idempotency_key = $2`,
+			jobID, *idempotencyKey,
+		)
+		if err != nil {
+			return fmt.Errorf("reset idempotency key cleanup: %w", err)
+		}
+
+		return nil
+	})
+}

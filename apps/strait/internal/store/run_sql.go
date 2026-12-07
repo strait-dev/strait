@@ -1,0 +1,447 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// Run writes. A change to a run's state is one statement that also writes the timeline row, the
+// outbox row, the attempt row and the concurrency slot, so they commit or roll back together and
+// cost one round trip. The statements are shared with internal/queue, which claims runs.
+//
+// The pieces are written around a CTE named moved whose rows are the runs rows after the change,
+// plus from_state, the state before it (NULL for a new run).
+
+// RunTimelineSet advances a run's timeline counters. Every UPDATE of runs r that changes the
+// state includes it; the first 10,000 events are kept, the next one is replaced by a single
+// timeline_truncated row and later ones are only counted.
+const RunTimelineSet = `timeline_events = LEAST(r.timeline_events + 1, 10001),
+	timeline_dropped = r.timeline_dropped + (r.timeline_events >= 10000)::int`
+
+// RunNoLease is the lease of a move into running that no claim made. Such a run is stale by the
+// age of its heartbeat alone.
+const RunNoLease = "NULL::interval"
+
+const runTimelineEffect = `
+run_timeline AS (
+	INSERT INTO run_events (run_id, type, level, message, data)
+	SELECT m.id,
+	       CASE WHEN m.timeline_events <= 10000 THEN 'state_changed' ELSE 'timeline_truncated' END,
+	       'info',
+	       CASE WHEN m.timeline_events <= 10000 THEN 'run moved to ' || m.state
+	            ELSE 'timeline is full; later events are dropped' END,
+	       jsonb_build_object('from', m.from_state, 'to', m.state, 'attempt', m.attempt,
+	                          'failure_reason', m.failure_reason)
+	       || CASE WHEN m.next_retry_at IS NULL THEN '{}'::jsonb
+	               ELSE jsonb_build_object('next_retry_at', m.next_retry_at) END
+	FROM moved m
+	WHERE m.from_state IS DISTINCT FROM m.state
+	  AND (m.timeline_events <= 10000 OR m.timeline_dropped = 1)
+)`
+
+// Outbox rows hold ids, states and times only: inputs, outputs, errors, tags and metadata stay on
+// the run. The insert has no RETURNING and no conflict target, which row level security on the
+// outbox requires.
+const runMovedOutboxEffect = `
+run_outbox AS (
+	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+	SELECT m.project_id, m.environment_id, 'run.state_changed', 'run', m.id::text,
+	       jsonb_build_object(
+	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
+	           'state', m.state, 'attempt', m.attempt, 'execution_mode', m.execution_mode,
+	           'scheduled_at', m.scheduled_at, 'started_at', m.started_at, 'finished_at', m.finished_at)
+	FROM moved m
+	WHERE m.from_state IS DISTINCT FROM m.state
+)`
+
+const runCreatedOutboxEffect = `
+run_outbox AS (
+	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+	SELECT m.project_id, m.environment_id, 'run.created', 'run', m.id::text,
+	       jsonb_build_object(
+	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
+	           'state', m.state, 'attempt', m.attempt, 'execution_mode', m.execution_mode,
+	           'created_at', m.created_at, 'scheduled_at', m.scheduled_at)
+	FROM moved m
+)`
+
+const runSlotReleaseEffect = `
+run_slot_release AS (
+	DELETE FROM run_slots s USING moved m
+	WHERE s.run_id = m.id AND m.state <> 'running'
+)`
+
+// A run that leaves running ends its open attempt, except into waiting or paused, which suspend
+// the attempt: the same attempt continues when the run runs again.
+const runAttemptCloseEffect = `
+run_attempt_close AS (
+	UPDATE run_attempts a SET
+		lease_expires_at = NULL,
+		outcome = o.outcome,
+		finished_at = CASE WHEN o.outcome IS NOT NULL THEN clock_timestamp() END,
+		duration_ms = CASE WHEN o.outcome IS NOT NULL
+		                   THEN (extract(epoch FROM clock_timestamp() - a.started_at) * 1000)::bigint END,
+		error = CASE WHEN o.outcome IN ('failed', 'timed_out') THEN o.error END
+	FROM (
+		SELECT m.id, m.error,
+		       CASE
+		           WHEN m.state = 'completed' THEN 'succeeded'
+		           WHEN m.state = 'timed_out' THEN 'timed_out'
+		           WHEN m.state IN ('canceled', 'expired') THEN 'canceled'
+		           WHEN m.state IN ('failed', 'dead_letter') THEN 'failed'
+		           WHEN m.state = 'queued' AND m.from_state = 'running' THEN 'failed'
+		       END AS outcome
+		FROM moved m
+		WHERE m.state <> 'running'
+	) o
+	WHERE a.run_id = o.id AND a.outcome IS NULL
+)`
+
+func runSlotTakeEffect(lease string) string {
+	return `
+run_slot_take AS (
+	INSERT INTO run_slots (run_id, project_id, environment_id, definition_id, concurrency_key, queue_name, lease_expires_at)
+	SELECT m.id, m.project_id, m.environment_id, m.definition_id, m.concurrency_key, m.queue_name,
+	       now() + ` + lease + `
+	FROM moved m
+	WHERE m.state = 'running' AND m.definition_id IS NOT NULL
+	ON CONFLICT (run_id) DO UPDATE SET lease_expires_at = EXCLUDED.lease_expires_at
+)`
+}
+
+func runAttemptOpenEffect(lease, heartbeat string) string {
+	return `
+run_attempt_open AS (
+	INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, lease_expires_at, heartbeat_at, started_at)
+	SELECT m.id, m.project_id, m.attempt, m.ready_generation, now() + ` + lease + `, ` + heartbeat + `, now()
+	FROM moved m
+	WHERE m.state = 'running'
+	ON CONFLICT (run_id, attempt_number) DO UPDATE SET
+		claim_generation = EXCLUDED.claim_generation,
+		lease_expires_at = EXCLUDED.lease_expires_at,
+		heartbeat_at = EXCLUDED.heartbeat_at,
+		started_at = CASE WHEN run_attempts.outcome IS NULL THEN run_attempts.started_at
+		                  ELSE EXCLUDED.started_at END,
+		outcome = NULL, finished_at = NULL, duration_ms = NULL, error = NULL, http_status = NULL
+)`
+}
+
+// RunMoveEffects returns the CTEs that follow moved when moved holds state changes. lease is a
+// SQL interval expression for the lease of a run that moves into running, or RunNoLease.
+func RunMoveEffects(lease string) string {
+	return "," + strings.Join([]string{
+		runTimelineEffect,
+		runMovedOutboxEffect,
+		runSlotReleaseEffect,
+		runSlotTakeEffect(lease),
+		runAttemptCloseEffect,
+		runAttemptOpenEffect(lease, "now()"),
+	}, ",")
+}
+
+// runInsertEffects returns the CTEs that follow moved when moved holds new runs.
+func runInsertEffects() string {
+	return "," + strings.Join([]string{
+		runCreatedOutboxEffect,
+		runSlotTakeEffect(RunNoLease),
+		runAttemptOpenEffect(RunNoLease, "COALESCE($36::timestamptz, now())"),
+	}, ",")
+}
+
+// RunHeartbeatColumn is the last heartbeat of the current attempt of runs alias r.
+func RunHeartbeatColumn(r string) string {
+	return "(SELECT hb.heartbeat_at FROM run_attempts hb WHERE hb.run_id = " + r +
+		".id AND hb.attempt_number = " + r + ".attempt)"
+}
+
+// RunColumns is the select list over runs alias r that dbscan.ScanRun reads. heartbeat is the
+// expression for the heartbeat column, usually RunHeartbeatColumn(r).
+func RunColumns(r, heartbeat string) string {
+	columns := []string{
+		"id", "definition_id", "project_id", "state", "attempt", "payload", "result", "metadata",
+		"error", "failure_reason", "triggered_by", "scheduled_at", "started_at", "finished_at",
+		"", "next_retry_at", "expires_at", "parent_run_id", "priority", "idempotency_key",
+		"job_version", "created_at", "workflow_step_run_id", "execution_trace", "debug_mode",
+		"continued_from_run_id", "lineage_depth", "tags", "version_id", "created_by", "batch_id",
+		"concurrency_key", "execution_mode", "is_rollback", "replayed_run_id",
+	}
+	for i, column := range columns {
+		if column == "" {
+			columns[i] = heartbeat
+			continue
+		}
+		columns[i] = r + "." + column
+	}
+	return strings.Join(columns, ", ")
+}
+
+func runSelectColumns() string { return RunColumns("r", RunHeartbeatColumn("r")) }
+
+// runCacheVersionColumn orders two reads of one run for the status read model.
+const runCacheVersionColumn = "(extract(epoch FROM r.updated_at) * 1000000)::bigint"
+
+type runClaimKey struct{}
+
+// WithRunClaim marks ctx as the holder of one claim of a run. Status and heartbeat writes for
+// that run are refused with ErrRunConflict once the run has moved to a newer claim, so a worker
+// that stalled past its lease cannot overwrite the run it lost.
+func WithRunClaim(ctx context.Context, runID string, generation int64) context.Context {
+	return WithRunClaims(ctx, map[string]int64{runID: generation})
+}
+
+// WithRunClaims is WithRunClaim for the holder of several runs, keyed by run id.
+func WithRunClaims(ctx context.Context, generations map[string]int64) context.Context {
+	claims := make(map[string]int64, len(generations))
+	for runID, generation := range generations {
+		if runID != "" && generation > 0 {
+			claims[runID] = generation
+		}
+	}
+	if len(claims) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, runClaimKey{}, claims)
+}
+
+type runSilenceKey struct{}
+
+type runSilence struct {
+	runID    string
+	lastBeat *time.Time
+}
+
+// WithRunSilentSince marks ctx as acting on the silence of a run's holder, last heard at
+// lastBeat. A status write for that run is refused with ErrRunConflict once a newer heartbeat has
+// arrived, so a holder that was only slow keeps its claim.
+func WithRunSilentSince(ctx context.Context, runID string, lastBeat *time.Time) context.Context {
+	return context.WithValue(ctx, runSilenceKey{}, runSilence{runID: runID, lastBeat: lastBeat})
+}
+
+func runSilentSince(ctx context.Context, runID string) (*time.Time, bool) {
+	silence, ok := ctx.Value(runSilenceKey{}).(runSilence)
+	if !ok || silence.runID != runID {
+		return nil, false
+	}
+	return silence.lastBeat, true
+}
+
+func runClaimGeneration(ctx context.Context, runID string) (int64, bool) {
+	claims, ok := ctx.Value(runClaimKey{}).(map[string]int64)
+	if !ok {
+		return 0, false
+	}
+	generation, ok := claims[runID]
+	return generation, ok
+}
+
+const runInsertColumns = `id, project_id, environment_id, definition_id, version_id, job_version,
+	state, failure_reason, attempt, max_attempts, queue_name, priority, concurrency_key,
+	execution_mode, payload, result, error, metadata, tags, debug_mode, execution_trace,
+	parent_run_id, root_run_id, workflow_step_run_id, replayed_run_id, continued_from_run_id,
+	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
+	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at`
+
+// The environment and the attempt limit come from the job when the run is created. A job of
+// another project matches no row.
+const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, $4::text, $5::int,
+	$6::text, $7::text, $8::int, COALESCE(NULLIF($9::int, 0), j.max_attempts, 1), $10::text,
+	$11::int, $12::text, $13::text, $14::jsonb, $15::jsonb, $16::text, $17::jsonb, $18::jsonb,
+	$19::boolean, $20::jsonb, $21::uuid,
+	COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $21::uuid), $21::uuid),
+	$22::uuid, $23::uuid, $24::uuid, $25::int, $26::text, $27::text, $28::uuid, $29::boolean,
+	$30::text, $31::timestamptz,
+	CASE WHEN $6::text = 'queued' THEN now() END,
+	$32::timestamptz, $33::timestamptz, $34::timestamptz, $35::timestamptz`
+
+const runInsertIdempotencyGuard = `
+	  AND NOT EXISTS (
+		SELECT 1 FROM runs d
+		WHERE d.definition_id = j.id AND d.idempotency_key = $30::text
+		  AND d.state IN ('scheduled', 'queued', 'running', 'waiting')
+	  )`
+
+// runProjectLock reads the project of a run about to start work, holding its row until commit.
+// FOR KEY SHARE conflicts with the FOR UPDATE of DeleteProject and with nothing a running project
+// does, so of a delete and a run that starts at the same moment, the second sees the first: the
+// delete finds the run, or the statement that follows reads the project deleted. A project with no
+// row is not refused. project is a SQL expression for the project id.
+func runProjectLock(project string) string {
+	return "run_project AS MATERIALIZED (\n\tSELECT deleted_at FROM projects WHERE id = " + project +
+		"\n\tFOR KEY SHARE\n)"
+}
+
+const runProjectLive = "NOT EXISTS (SELECT 1 FROM run_project WHERE deleted_at IS NOT NULL)"
+
+// RunInsert is the statement that creates one run and returns its created_at. It returns no row
+// when the job does not exist in the run's project, when the project is deleted, or when another
+// unfinished run of the job holds the idempotency key.
+type RunInsert struct {
+	SQL  string
+	Args []any
+}
+
+// PrepareRunInsert fills the defaults of run (id, attempt, trigger, mode, queue and state) and
+// returns the statement that creates it. A run with no state is queued, or scheduled when its
+// scheduled time is ahead.
+func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
+	if run.ID == "" {
+		run.ID = uuid.Must(uuid.NewV7()).String()
+	}
+	if run.Attempt == 0 {
+		run.Attempt = 1
+	}
+	if run.TriggeredBy == "" {
+		run.TriggeredBy = domain.TriggerManual
+	}
+	if run.Status == "" || run.Status == domain.RunStateQueued {
+		run.Status = domain.RunStateQueued
+		if run.ScheduledAt != nil && run.ScheduledAt.After(time.Now()) {
+			run.Status = domain.RunStateScheduled
+		}
+	}
+	mode := run.ExecutionMode
+	if mode == "" {
+		mode = domain.ExecutionModeHTTP
+	}
+	tags, err := marshalRunObject("tags", run.Tags)
+	if err != nil {
+		return RunInsert{}, err
+	}
+	metadata, err := marshalRunObject("metadata", run.Metadata)
+	if err != nil {
+		return RunInsert{}, err
+	}
+	var trace []byte
+	if run.ExecutionTrace != nil {
+		trace, err = json.Marshal(run.ExecutionTrace)
+		if err != nil {
+			return RunInsert{}, fmt.Errorf("marshal execution trace: %w", err)
+		}
+	}
+
+	where := "WHERE j.id = $3::uuid AND j.project_id = $2::uuid AND " + runProjectLive
+	if run.IdempotencyKey != "" {
+		where += runInsertIdempotencyGuard
+	}
+	query := "WITH " + runProjectLock("$2::uuid") + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " + runInsertValues +
+		"\n\tFROM jobs j\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
+		runInsertEffects() + "\nSELECT m.created_at FROM moved m"
+
+	return RunInsert{
+		SQL: query,
+		Args: []any{
+			run.ID,
+			run.ProjectID,
+			run.JobID,
+			dbscan.NilIfEmptyString(run.JobVersionID),
+			run.JobVersion,
+			run.Status,
+			dbscan.NilIfEmptyString(string(run.FailureReason)),
+			run.Attempt,
+			run.MaxAttemptsOverride,
+			runQueueNameOrDefault(run.QueueName),
+			run.Priority,
+			dbscan.NilIfEmptyString(run.ConcurrencyKey),
+			string(mode),
+			dbscan.NilIfEmptyRawMessage(run.Payload),
+			dbscan.NilIfEmptyRawMessage(run.Result),
+			dbscan.NilIfEmptyString(run.Error),
+			metadata,
+			tags,
+			run.DebugMode,
+			trace,
+			dbscan.NilIfEmptyString(run.ParentRunID),
+			dbscan.NilIfEmptyString(run.WorkflowStepRunID),
+			dbscan.NilIfEmptyString(run.ReplayedRunID),
+			dbscan.NilIfEmptyString(run.ContinuationOf),
+			run.LineageDepth,
+			run.TriggeredBy,
+			dbscan.NilIfEmptyString(run.CreatedBy),
+			dbscan.NilIfEmptyString(run.BatchID),
+			run.IsRollback,
+			dbscan.NilIfEmptyString(run.IdempotencyKey),
+			run.ScheduledAt,
+			run.StartedAt,
+			run.FinishedAt,
+			run.ExpiresAt,
+			run.NextRetryAt,
+			run.HeartbeatAt,
+		},
+	}, nil
+}
+
+// InsertRun runs a prepared insert on db and sets run.CreatedAt. It returns
+// domain.ErrIdempotencyConflict when an unfinished run of the job holds the key, and
+// ErrJobNotFound when the job is not in the run's project or the project is deleted.
+func InsertRun(ctx context.Context, db DBTX, run *domain.JobRun, insert RunInsert) error {
+	err := db.QueryRow(ctx, insert.SQL, insert.Args...).Scan(&run.CreatedAt)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if run.IdempotencyKey == "" {
+		return ErrJobNotFound
+	}
+	var found bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM jobs j
+		WHERE j.id = $1::uuid AND j.project_id = $2::uuid
+		  AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = j.project_id AND p.deleted_at IS NOT NULL))`,
+		run.JobID, run.ProjectID).Scan(&found); err != nil {
+		return fmt.Errorf("look up job of run: %w", err)
+	}
+	if !found {
+		return ErrJobNotFound
+	}
+	return domain.ErrIdempotencyConflict
+}
+
+func marshalRunObject(name string, object map[string]string) ([]byte, error) {
+	if len(object) == 0 {
+		return []byte("{}"), nil
+	}
+	encoded, err := json.Marshal(object)
+	if err != nil {
+		return nil, fmt.Errorf("marshal %s: %w", name, err)
+	}
+	return encoded, nil
+}
+
+func runQueueNameOrDefault(queueName string) string {
+	if queueName == "" {
+		return defaultJobQueueName
+	}
+	return queueName
+}
+
+// runDeleteSQL deletes the runs doomed selects, with their attempts, slots and timeline, and
+// publishes run.deleted for each. doomed is a SELECT of ids from runs that locks the rows.
+func runDeleteSQL(doomed string) string {
+	return `
+WITH doomed AS (` + doomed + `),
+gone AS (
+	DELETE FROM runs r USING doomed d WHERE r.id = d.id RETURNING r.*
+),
+gone_attempts AS (DELETE FROM run_attempts x USING gone g WHERE x.run_id = g.id),
+gone_slots AS (DELETE FROM run_slots x USING gone g WHERE x.run_id = g.id),
+gone_events AS (DELETE FROM run_events x USING gone g WHERE x.run_id = g.id),
+run_outbox AS (
+	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+	SELECT g.project_id, g.environment_id, 'run.deleted', 'run', g.id::text,
+	       jsonb_build_object(
+	           'run_id', g.id, 'job_id', g.definition_id, 'project_id', g.project_id,
+	           'state', g.state, 'attempt', g.attempt, 'execution_mode', g.execution_mode,
+	           'created_at', g.created_at)
+	FROM gone g
+)
+SELECT count(*) FROM gone`
+}

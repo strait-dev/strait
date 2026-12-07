@@ -61,7 +61,7 @@ func TestCrashRecovery_TransactionIsolation(t *testing.T) {
 
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	_, err = tx.Exec(ctx, `UPDATE job_runs SET status = 'running', started_at = NOW() WHERE id = $1`, runID)
+	_, err = tx.Exec(ctx, `UPDATE runs SET state = 'running', started_at = NOW() WHERE id = $1`, runID)
 	require.NoError(t, err)
 
 	// In a separate connection (not the tx), read the run.

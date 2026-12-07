@@ -44,7 +44,7 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 		dispatchOutcome = workerDispatchOutcomeError
 		return
 	}
-	e.heartbeat.Register(run.ID)
+	e.heartbeat.RegisterClaim(run.ID, run.ClaimGeneration)
 	defer e.heartbeat.Deregister(run.ID)
 
 	timeout := time.Duration(policy.timeoutSecs) * time.Second

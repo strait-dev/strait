@@ -37,24 +37,12 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 			},
 		},
 		{
-			name: "DUR-089 scheduling the retry fails",
-			store: func(crashed *atomic.Int32) *mockReaperStore {
-				return &mockReaperStore{
-					getJobFn: func(context.Context, string) (*domain.Job, error) {
-						return &domain.Job{MaxAttempts: 10}, nil
-					},
-					scheduleRetryFn: func(context.Context, string, time.Time, int) error { return errTransient },
-				}
-			},
-		},
-		{
 			name: "DUR-089 requeueing the run fails",
 			store: func(crashed *atomic.Int32) *mockReaperStore {
 				return &mockReaperStore{
 					getJobFn: func(context.Context, string) (*domain.Job, error) {
 						return &domain.Job{MaxAttempts: 10}, nil
 					},
-					scheduleRetryFn: func(context.Context, string, time.Time, int) error { return nil },
 					updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
 						if to == domain.RunStateQueued {
 							return errTransient
@@ -106,7 +94,6 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 				}
 				return &domain.Job{MaxAttempts: 10}, nil
 			},
-			scheduleRetryFn: func(context.Context, string, time.Time, int) error { return nil },
 			updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
 				if to == domain.RunStateQueued {
 					requeued.Add(1)
@@ -126,10 +113,17 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 		assert.Zero(t, crashed.Load())
 	})
 
-	t.Run("DUR-089 a run the requeue cannot move is crashed, not left executing", func(t *testing.T) {
+	t.Run("DUR-089 R3 a run that moved on after the stale read is left alone", func(t *testing.T) {
 		t.Parallel()
 
-		var crashed atomic.Int32
+		var writes []domain.RunStateName
+		var ended atomic.Int32
+		callback := &mockWorkflowCallback{
+			onJobRunTerminalFn: func(context.Context, *domain.JobRun) error {
+				ended.Add(1)
+				return nil
+			},
+		}
 		store := &mockReaperStore{
 			listStaleRunsFn: func(context.Context, time.Duration) ([]domain.JobRun, error) {
 				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 1}}, nil
@@ -137,22 +131,17 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 			getJobFn: func(context.Context, string) (*domain.Job, error) {
 				return &domain.Job{MaxAttempts: 10}, nil
 			},
-			scheduleRetryFn: func(context.Context, string, time.Time, int) error { return nil },
 			updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
-				if to == domain.RunStateQueued {
-					return fmt.Errorf("requeue: %w", storepkg.ErrRunConflict)
-				}
-				if to == domain.RunStateDeadLetter {
-					crashed.Add(1)
-				}
-				return nil
+				writes = append(writes, to)
+				return fmt.Errorf("requeue: %w", storepkg.ErrRunConflict)
 			},
 		}
 
-		reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
+		reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, callback)
 		reaper.reapStale(context.Background())
 
-		require.EqualValues(t, 1, crashed.Load())
+		assert.Equal(t, []domain.RunStateName{domain.RunStateQueued}, writes)
+		assert.Zero(t, ended.Load())
 	})
 
 	t.Run("DUR-089 a run with no attempts left is still crashed", func(t *testing.T) {

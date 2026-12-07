@@ -78,41 +78,20 @@ func (q *Queries) DeleteRunsByOrgOlderThan(ctx context.Context, orgID string, re
 	defer span.End()
 
 	cutoff := time.Now().Add(-retention)
-	var masked int64
-	err := q.db.QueryRow(ctx, `
-		WITH to_mask AS (
-			SELECT jr.id FROM job_runs jr
-			JOIN jobs j ON jr.job_id = j.id
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-			LEFT JOIN LATERAL (
-				SELECT e.visible_until, TRUE AS has_event
-				FROM job_run_visibility_events e
-				WHERE e.run_id = jr.id
-				ORDER BY e.id DESC
-				LIMIT 1
-			) visibility ON TRUE
-			WHERE j.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
-			  AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'canceled', 'timed_out')
-			  AND COALESCE(s.finished_at, jr.finished_at) IS NOT NULL
-			  AND COALESCE(s.finished_at, jr.finished_at) < $2
-			  AND CASE WHEN COALESCE(visibility.has_event, FALSE)
-			           THEN visibility.visible_until IS NULL
-			           ELSE jr.visible_until IS NULL
-			      END
+	tag, err := q.db.Exec(ctx, `
+		UPDATE runs SET visible_until = now()
+		WHERE id IN (
+			SELECT r.id FROM runs r
+			WHERE r.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
+			  AND r.state IN ('completed', 'failed', 'canceled', 'timed_out')
+			  AND r.finished_at < $2
+			  AND r.visible_until IS NULL
 			LIMIT 1000
-		)
-		, inserted AS (
-			INSERT INTO job_run_visibility_events (run_id, visible_until)
-			SELECT id, NOW()
-			FROM to_mask
-			RETURNING run_id
-		)
-		SELECT COUNT(*) FROM inserted
-	`, orgID, cutoff).Scan(&masked)
+		) AND visible_until IS NULL`, orgID, cutoff)
 	if err != nil {
 		return 0, fmt.Errorf("mask runs by org older than %v: %w", retention, err)
 	}
-	return masked, nil
+	return tag.RowsAffected(), nil
 }
 
 // VisibleRunsClause is the shared SQL fragment that readers append to their

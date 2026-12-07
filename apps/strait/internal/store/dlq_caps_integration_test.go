@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Integration tests for the dlq_counts trigger + store helpers.
+// Integration tests for the dead-letter depth and cap helpers.
 
-func TestDLQCounts_TriggerMaintainsCounter(t *testing.T) {
+func TestDLQDepth_CountsVisibleDeadLetters(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -47,8 +47,8 @@ func TestDLQCounts_TriggerMaintainsCounter(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 3, depth)
 
-	// Soft-delete one row; counter should drop.
-	_, err = testDB.Pool.Exec(ctx, `UPDATE job_runs SET visible_until = NOW() WHERE id = $1`, ids[0])
+	// A masked row leaves the depth.
+	_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET visible_until = NOW() WHERE id = $1`, ids[0])
 	require.NoError(t, err)
 
 	depth, _ = q.DLQDepth(ctx, projectID, job.ID)
@@ -61,7 +61,7 @@ func TestDLQCounts_TriggerMaintainsCounter(t *testing.T) {
 
 }
 
-func TestDLQCounts_SplitStateTransitionsMaintainCounter(t *testing.T) {
+func TestDLQDepth_FollowsStateMoves(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -79,25 +79,6 @@ func TestDLQCounts_SplitStateTransitionsMaintainCounter(t *testing.T) {
 
 		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC().Truncate(time.
 			Microsecond)}))
-
-	var ledgerStatus, readStatus domain.RunStateName
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT jr.status, s.status
-		FROM job_runs jr
-		JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE jr.id = $1`,
-
-		run.ID).Scan(&ledgerStatus, &readStatus))
-	require.Equal(t, domain.
-		RunStateRunning,
-		ledgerStatus,
-	)
-	require.Equal(t, domain.
-		RunStateDeadLetter,
-		readStatus,
-	)
 
 	depth, err := q.DLQDepth(ctx, job.ProjectID, job.ID)
 	require.NoError(t, err)
@@ -146,7 +127,7 @@ func TestMaskOldestDLQRow_PicksOldest(t *testing.T) {
 			run))
 
 		_, err := testDB.Pool.Exec(ctx,
-			`UPDATE job_runs SET finished_at = $1 WHERE id = $2`,
+			`UPDATE runs SET finished_at = $1 WHERE id = $2`,
 			base.Add(time.Duration(i)*time.Minute),
 			run.ID,
 		)
@@ -160,7 +141,7 @@ func TestMaskOldestDLQRow_PicksOldest(t *testing.T) {
 		ID,
 		got)
 
-	// Counter should drop by one.
+	// Depth drops by one.
 	depth, _ := q.DLQDepth(ctx, projectID, job.ID)
 	assert.EqualValues(t, 2, depth)
 

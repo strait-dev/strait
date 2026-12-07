@@ -54,9 +54,9 @@ func (s *Stack) DescribeDatabase(ctx context.Context, runIDs ...string) string {
 		WHERE a.datname = current_database() AND (l.locktype = 'advisory' OR NOT l.granted)`)
 	if len(runIDs) > 0 {
 		section("runs (id, status, attempt, heartbeat age)", `
-			SELECT rs.run_id, rs.status, rs.attempt, COALESCE(to_char(now() - h.heartbeat_at, 'SS.MS'), '-')
-			FROM job_run_read_state rs LEFT JOIN job_run_heartbeats h ON h.run_id = rs.run_id
-			WHERE rs.run_id = ANY($1)`, runIDs)
+			SELECT r.id, r.state, r.attempt, COALESCE(to_char(now() - a.heartbeat_at, 'SS.MS'), '-')
+			FROM runs r LEFT JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
+			WHERE r.id = ANY($1)`, runIDs)
 	}
 	return b.String()
 }

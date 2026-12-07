@@ -126,36 +126,21 @@ func (p *PriorityPromoter) runOnce(ctx context.Context) error {
 	return nil
 }
 
+// promoteAgedRunsSQL bumps one step per tick. The advisory lock keeps one
+// promoter running; the repeated state and ceiling predicates make a run that
+// was claimed between the read and the write a no-op instead of a wait.
+const promoteAgedRunsSQL = `
+UPDATE runs r SET priority = LEAST(r.priority + 1, $1)
+FROM (
+	SELECT id FROM runs
+	WHERE state = 'queued' AND priority < $1 AND created_at < now() - make_interval(secs => $2)
+	ORDER BY created_at
+	LIMIT $3
+) aged
+WHERE r.id = aged.id AND r.state = 'queued' AND r.priority < $1`
+
 func (p *PriorityPromoter) runLocked(ctx context.Context) error {
-	const q = `
-WITH candidates AS (
-    SELECT
-        s.run_id,
-        LEAST(COALESCE(priority.priority, s.priority) + 1, $1) AS priority
-    FROM job_run_state s
-    JOIN job_runs jr ON jr.id = s.run_id
-    LEFT JOIN LATERAL (
-        SELECT e.priority
-        FROM job_run_priority_events e
-        WHERE e.run_id = s.run_id
-        ORDER BY e.id DESC
-        LIMIT 1
-    ) priority ON true
-    WHERE s.status = 'queued'
-      AND COALESCE(priority.priority, s.priority) < $1
-      AND jr.created_at < NOW() - make_interval(secs => $2)
-      AND NOT EXISTS (
-          SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id
-      )
-    ORDER BY jr.created_at ASC
-    LIMIT $3
-    FOR UPDATE OF s SKIP LOCKED
-)
-INSERT INTO job_run_priority_events (run_id, priority)
-SELECT run_id, priority
-FROM candidates
-`
-	tag, err := p.db.Exec(ctx, q, p.maxPriority, p.ageThreshold.Seconds(), p.batchLimit)
+	tag, err := p.db.Exec(ctx, promoteAgedRunsSQL, p.maxPriority, p.ageThreshold.Seconds(), p.batchLimit)
 	if err != nil {
 		p.logger.Warn("priority promoter update failed", "error", err)
 		return err

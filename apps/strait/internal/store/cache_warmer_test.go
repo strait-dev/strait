@@ -68,7 +68,7 @@ func TestCacheWarmer_WarmIgnoresNoRows(t *testing.T) {
 func TestCacheWarmer_WarmReturnsError(t *testing.T) {
 	t.Parallel()
 
-	query := "COALESCE(s.status, jr.status) = 'queued'"
+	query := "jr.state = 'queued'"
 	fakeDB := &fakeQueryRower{errs: map[string]error{query: errors.New("boom")}}
 	w := &CacheWarmer{db: fakeDB, logger: slog.New(slog.DiscardHandler)}
 

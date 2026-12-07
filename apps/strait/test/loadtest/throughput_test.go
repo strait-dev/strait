@@ -424,7 +424,7 @@ func createTimers(t *testing.T, stack *p0Stack, jobID string, due []time.Time, p
 	return all
 }
 
-// waitTimerWakes waits until want delayed_due ready events exist for the job,
+// waitTimerWakes waits until want delayed runs of the job were queued,
 // then returns each run's wake time on the database clock.
 func waitTimerWakes(t *testing.T, jobID string, want int, timeout time.Duration) map[string]time.Time {
 	t.Helper()
@@ -434,9 +434,10 @@ func waitTimerWakes(t *testing.T, jobID string, want int, timeout time.Duration)
 		var n int
 		err := testEnv.DB.Pool.QueryRow(ctx, `
 			SELECT COUNT(*)
-			FROM job_run_ready_events re
-			JOIN job_run_state s ON s.run_id = re.run_id
-			WHERE s.job_id = $1 AND re.reason = 'delayed_due'`, jobID).Scan(&n)
+			FROM run_events e
+			JOIN runs r ON r.id = e.run_id
+			WHERE r.definition_id = $1 AND e.type = 'state_changed'
+			  AND e.data->>'from' = 'scheduled' AND e.data->>'to' = 'queued'`, jobID).Scan(&n)
 		require.NoError(t, err)
 		if n >= want || time.Now().After(deadline) {
 			break
@@ -445,11 +446,12 @@ func waitTimerWakes(t *testing.T, jobID string, want int, timeout time.Duration)
 	}
 
 	rows, err := testEnv.DB.Pool.Query(ctx, `
-		SELECT re.run_id, MIN(re.created_at)
-		FROM job_run_ready_events re
-		JOIN job_run_state s ON s.run_id = re.run_id
-		WHERE s.job_id = $1 AND re.reason = 'delayed_due'
-		GROUP BY re.run_id`, jobID)
+		SELECT e.run_id, MIN(e.created_at)
+		FROM run_events e
+		JOIN runs r ON r.id = e.run_id
+		WHERE r.definition_id = $1 AND e.type = 'state_changed'
+		  AND e.data->>'from' = 'scheduled' AND e.data->>'to' = 'queued'
+		GROUP BY e.run_id`, jobID)
 	require.NoError(t, err)
 	defer rows.Close()
 	woke := make(map[string]time.Time, want)

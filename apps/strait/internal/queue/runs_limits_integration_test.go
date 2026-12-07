@@ -16,8 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// limitedRunSet stores runs of one job and sets the job's limits on their state
-// rows, the way the trigger path stamps them.
+// limitedRunSet stores runs of one job under concurrency limits set on the job.
 type limitedRunSet struct {
 	ctx context.Context
 	q   *queue.PgQueQueue
@@ -51,7 +50,7 @@ func (s *limitedRunSet) enqueue(t *testing.T, key string) string {
 func (s *limitedRunSet) setLimits(t *testing.T, maxConcurrency, maxPerKey int) {
 	t.Helper()
 	_, err := testDB.Pool.Exec(s.ctx,
-		`UPDATE job_run_state SET job_max_concurrency = $2, job_max_concurrency_per_key = $3 WHERE job_id = $1`,
+		`UPDATE jobs SET max_concurrency = $2, max_concurrency_per_key = $3 WHERE id = $1`,
 		s.job.ID, maxConcurrency, maxPerKey)
 	require.NoError(t, err)
 }
@@ -79,11 +78,7 @@ func (s *limitedRunSet) active(t *testing.T) int {
 	t.Helper()
 	var n int
 	require.NoError(t, testDB.Pool.QueryRow(s.ctx, `
-		SELECT count(*)
-		FROM job_run_active_claims c
-		JOIN job_run_state st ON st.run_id = c.run_id AND st.ready_generation = c.ready_generation
-		LEFT JOIN job_run_terminal_state t ON t.run_id = c.run_id
-		WHERE st.job_id = $1 AND t.run_id IS NULL`, s.job.ID).Scan(&n))
+		SELECT count(*) FROM run_slots WHERE definition_id = $1`, s.job.ID).Scan(&n))
 	return n
 }
 

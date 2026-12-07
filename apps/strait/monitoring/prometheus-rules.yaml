@@ -307,7 +307,7 @@ groups:
           summary: Scheduler component exceeded shutdown deadline
           description: |
             At least one scheduler component (reaper, retention, pruner,
-            cron, plan-drift monitor, partition tuner) exceeded its
+            cron, plan-drift monitor) exceeded its
             configured shutdown deadline in the past hour. Risks in-flight
             work loss on the next restart.
 
@@ -339,21 +339,6 @@ groups:
             last 15 minutes. Event promotion for those rows will not retry
             until an operator inspects the stored error and fixes the
             underlying cause.
-
-      - alert: StraitCounterDriftHigh
-        expr: max(strait_queue_counter_drift) > 10
-        for: 15m
-        labels:
-          app: strait
-          owner: platform
-          severity: warning
-        annotations:
-          summary: Trigger-maintained counters drifting from ground truth
-          description: |
-            The reconciler observed absolute drift above 10 between
-            trigger-maintained counters (job_active_counts, dlq_counts)
-            and the authoritative row counts. Admission control decisions
-            may be based on stale numbers.
 
       - alert: StraitHeartbeatReclaimsSurge
         expr: sum(rate(strait_queue_heartbeat_reclaims_total[5m])) > 1

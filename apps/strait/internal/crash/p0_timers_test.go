@@ -193,10 +193,10 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 	var dueAt time.Time
 	require.NoError(t, s.DB.QueryRow(ctx, `
 		WITH moved AS (
-			UPDATE job_run_state
+			UPDATE runs
 			SET scheduled_at = NOW() + $2::interval,
 			    expires_at = expires_at - (scheduled_at - (NOW() + $2::interval))
-			WHERE project_id = $1 AND status = 'scheduled'
+			WHERE project_id = $1 AND state = 'scheduled'
 			RETURNING scheduled_at
 		)
 		SELECT count(*), max(scheduled_at) FROM moved`, s.ProjectID(), dueAfter.String()).Scan(&shifted, &dueAt))

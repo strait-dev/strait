@@ -64,12 +64,6 @@ func (s *Scheduler) components() []schedulerComponent {
 			run:  s.priorityPromoter.Run,
 		})
 	}
-	if s.counterReconciler != nil {
-		components = append(components, schedulerComponent{
-			name: "counter_reconciler",
-			run:  s.counterReconciler.Run,
-		})
-	}
 	if s.readyRunReconciler != nil {
 		components = append(components, schedulerComponent{
 			name: "ready_run_reconciler",
@@ -80,12 +74,6 @@ func (s *Scheduler) components() []schedulerComponent {
 		components = append(components, schedulerComponent{
 			name: "partition_ensurer",
 			run:  s.partitionEnsurer.Run,
-		})
-	}
-	if s.partitionTuner != nil {
-		components = append(components, schedulerComponent{
-			name: "partition_tuner",
-			run:  s.partitionTuner.Run,
 		})
 	}
 	if s.partitionReclaimer != nil {
@@ -128,12 +116,6 @@ func (s *Scheduler) components() []schedulerComponent {
 		components = append(components, schedulerComponent{
 			name: "idempotency_gc",
 			run:  s.idempotencyGC.Run,
-		})
-	}
-	if s.heartbeatGC != nil {
-		components = append(components, schedulerComponent{
-			name: "heartbeat_gc",
-			run:  s.heartbeatGC.Run,
 		})
 	}
 	return components

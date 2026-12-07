@@ -52,8 +52,7 @@ func dequeuedRun(t *testing.T, env *testutil.TestEnv, job *domain.Job) *domain.J
 	q := newWorkerQueue(t, env)
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx, run))
-	_, err := env.DB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'running' WHERE id = $1`, run.ID)
-	require.NoError(t, err)
+	require.NoError(t, store.New(env.DB.Pool).UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
 	run.Status = domain.RunStateRunning
 	run.Attempt = 1
 	return run

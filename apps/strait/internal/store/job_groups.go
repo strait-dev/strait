@@ -308,14 +308,13 @@ func (q *Queries) GetJobGroupStats(ctx context.Context, scope ProjectScope, grou
 	}
 
 	query := `
-		SELECT COALESCE(s.status, jr.status), COUNT(*)
-		FROM job_runs jr
-		JOIN jobs j ON j.id = jr.job_id
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+		SELECT jr.state, COUNT(*)
+		FROM runs jr
+		JOIN jobs j ON j.id = jr.definition_id
 		WHERE j.group_id = $1
 		  AND j.project_id = $2
 		  AND jr.project_id = $2
-		GROUP BY COALESCE(s.status, jr.status)`
+		GROUP BY jr.state`
 
 	rows, err := q.db.Query(ctx, query, groupID, scope.ProjectID())
 	if err != nil {

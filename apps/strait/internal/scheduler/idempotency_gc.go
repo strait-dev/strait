@@ -12,7 +12,7 @@ import (
 //
 // job_run_idempotency is a small global dedup table that records
 // (job_id, idempotency_key, run_id) so cross-partition deduplication
-// can outlive any single job_runs partition. Rows accumulate as
+// can outlive any single run. Rows accumulate as
 // idempotent triggers fire; without a GC the table grows without
 // bound, even though entries past their expires_at are no longer
 // consulted by any reader.

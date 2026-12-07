@@ -71,14 +71,8 @@ func (e *Executor) snoozeRunFromStatus(ctx context.Context, run *domain.JobRun, 
 	}
 
 	fields := state.fields()
-	if retryAt != nil {
-		if err := e.store.ScheduleRetry(ctx, run.ID, *retryAt, run.Attempt); err != nil {
-			e.logger.Error("failed to schedule snooze retry", "run_id", run.ID, "job_id", run.JobID, "from", cfg.from, "error", err)
-			return
-		}
-	} else if err := e.store.ClearRetry(ctx, run.ID); err != nil {
-		e.logger.Warn("failed to clear retry on snooze", "run_id", run.ID, "job_id", run.JobID, "from", cfg.from, "error", err)
-	}
+	// The retry time moves with the run; a snooze without one clears any left over.
+	fields["next_retry_at"] = retryAt
 	if err := e.store.SnoozeRunWithLock(ctx, run.ID, cfg.from, domain.RunStateQueued, fields); err != nil {
 		if errors.Is(err, store.ErrRunLocked) {
 			recordSnoozeSkipped(ctx, string(cfg.from), snoozeSkippedReasonLocked)

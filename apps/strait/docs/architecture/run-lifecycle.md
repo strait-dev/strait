@@ -36,9 +36,35 @@ form) is the one exception: it puts the same run back to `queued` at attempt 1 a
 error and failure reason. `POST /v1/runs/{runID}/replay` does not move the old run; it creates a
 new one, from a run that is `failed`, `timed_out`, or `dead_letter`.
 
-A claim does not rewrite the run's stored state: `job_run_state` still says `queued` while
-`job_run_active_claims` holds the claim, and the `job_run_read_state` view reports `running`.
-Read the state through the view or `store`, never from one table.
+## Rows a run owns
+
+A run is one row in `runs`, and `runs.state` is its state.
+
+| Table | Holds |
+|---|---|
+| `runs` | The run: state, failure reason, attempt number, retry time, and the current claim generation. |
+| `run_attempts` | One row per attempt: the claim generation that opened it, its heartbeat and lease, and its outcome. |
+| `run_slots` | One row per `running` run. Concurrency limits count these rows. |
+| `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. |
+
+A move is one statement: it changes the run only if the run is still in the state the caller
+saw, and in the same statement opens or closes the attempt, takes or frees the slot, adds the
+timeline event, and publishes `run.state_changed` to the
+[event outbox](data-and-tenancy.md#the-event-outbox). A move that changes nothing returns a
+conflict. A run keeps its first 10,000 timeline events; one `timeline_truncated` event follows
+them and later ones are only counted.
+
+## The claim
+
+`runs.ready_generation` rises each time a run is queued, and a PgQue ready event names the
+generation it was sent for. A claim moves a `queued` run to `running` only if the generation
+still matches, so a repeated or old event claims nothing, and concurrent claimers cannot both
+win a run. No claim locks rows to skip them.
+
+The claim holder carries that generation on its heartbeats and on every write that ends or
+requeues the attempt. When the run has been claimed again, the writes of the earlier holder
+match no row and change nothing. The reaper's write names the generation too, and also requires
+that no heartbeat arrived since it judged the run stale.
 
 ## Who makes each move
 
@@ -47,7 +73,7 @@ Read the state through the view or `store`, never from one table.
 | `scheduled` to `queued` | The delayed poller, when the run is due. |
 | `queued` to `running` | The queue claim. |
 | `running` to `completed` | The executor, or the SDK `complete` call. |
-| `running` to `queued` | A retry, a snooze (the call could not be made yet), a restart, or the reaper after a lost heartbeat. |
+| `running` to `queued` | A retry, a snooze (the call could not be made yet), a restart, or the reaper after a lost heartbeat or an expired lease. |
 | `running` to `waiting` | The SDK `wait-for-event` call, or `spawn` with `await_completion`. |
 | `waiting` to `queued` | The event arriving, or the last child run ending. |
 | `waiting` to `timed_out` | The reaper, when the event does not arrive in time. |
@@ -89,11 +115,10 @@ The database enforces both, and `code_changed` is allowed on `dead_letter` only.
 
 ### Dead-letter cap
 
-The executor checks the cap before it dead-letters a run (`internal/worker/dlq_cap.go`).
-Under `drop_oldest` the oldest visible dead letter is hidden to make room. Under `reject` the
-run ends `failed` with the same reason, and its error starts with `dlq overflow`. A cap check
-that errors lets the run be dead-lettered. The reaper's and the gRPC gateway's own
-dead-letter writes do not check the cap.
+The executor, the reaper, and the gRPC worker plane check the cap before they dead-letter a run
+(`internal/worker/dlq_cap.go`). Under `drop_oldest` the oldest visible dead letter is hidden to
+make room. Under `reject` the run ends `failed` with the same reason, and its error starts with
+`dlq overflow`. A cap check that errors lets the run be dead-lettered.
 
 ## Pipeline steps
 
@@ -105,6 +130,7 @@ keeps the result, `canceled` cancels it, and `failed`, `dead_letter`, `timed_out
 
 A new state, move, or reason changes `internal/domain`, the `CHECK` constraints in
 `migrations/000004_runs.up.sql`, the state names written in the triggers and functions of that
-file and `000003_jobs.up.sql`, and this file.
+file and `000003_jobs.up.sql`, the statements in `internal/store` and `internal/queue` that name
+states, the model in `specs/runs`, and this file.
 `internal/store/run_state_check_integration_test.go` compares the constraints with the domain
 lists.

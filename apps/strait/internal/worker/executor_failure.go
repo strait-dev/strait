@@ -49,9 +49,8 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 			"failure_reason": string(reason),
 		})
 		return e.requeueRunForRetry(ctx, run, job, transition.retryAt, transition.fields, execTrace, retryRequeueLogMessages{
-			scheduleFailure: "failed to schedule retry",
-			updateFailure:   "failed to re-enqueue run",
-			success:         "run re-enqueued for retry",
+			updateFailure: "failed to re-enqueue run",
+			success:       "run re-enqueued for retry",
 		})
 	}
 

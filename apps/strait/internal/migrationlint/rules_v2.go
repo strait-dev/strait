@@ -32,14 +32,13 @@ const v2BaselineMarker = "000001_extensions_pgque.up.sql"
 // factor settings are tuned on purpose.
 var hotTables = tableSet(
 	"actions", "event_outbox", "outbox", "run_attempts", "run_events", "run_slots", "runs", "timers", "workers",
-	"job_active_counts", "job_run_active_claims", "job_run_queue", "job_run_state", "job_run_terminal_state",
-	"job_runs", "job_runs_default", "webhook_deliveries", "workflow_runs", "workflow_step_runs",
+	"webhook_deliveries", "workflow_runs", "workflow_step_runs",
 )
 
 // bigTables carry no foreign keys: the application keeps them consistent and
 // retention deletes children first.
 var bigTables = tableSet(
-	"actions", "event_outbox", "events", "job_runs", "outbox", "pipeline_step_runs", "record_entries",
+	"actions", "event_outbox", "events", "outbox", "pipeline_step_runs", "record_entries",
 	"run_attempts", "run_events", "runs", "timers", "webhook_deliveries", "workflow_step_runs", "workflow_steps",
 )
 

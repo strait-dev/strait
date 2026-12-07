@@ -10,7 +10,7 @@ Dashboards:
 
 - `service-overview.json` - top-level health, latency, queue, API, and dependency posture
 - `api-ingress.json` - HTTP ingress latency, route rate, inflight load, and error-class volume
-- `queue-health.json` - queue depth, lag, claim latency, lock contention, backpressure, and DLQ age
+- `queue-health.json` - queue depth, lag, claim latency, lost runs, backpressure, and DLQ age
 - `worker-execution.json` - worker pool, dispatch, retry, payload, response, and gRPC worker-plane health
 - `scheduler-workflows.json` - scheduler loops, cron drift, workflow progress, durable waits, and compensation
 - `triggers-webhooks.json` - event triggers, webhook delivery health, retry pressure, and breaker state

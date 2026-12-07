@@ -23,44 +23,30 @@ func TestIntegration_RunsSlotOfADeadWorkerIsReleased(t *testing.T) {
 		q := intTestQueue(t)
 		pool := getTestDB(t).Pool
 
-		job := intCreateJob(t, ctx, st, testutil.ID("proj-runs-193"))
+		job := intCreateJob(t, ctx, st, testutil.ID("proj-runs-193"), func(j *domain.Job) {
+			j.MaxConcurrency = 1
+		})
 		held := &domain.JobRun{ID: intNewID(), JobID: job.ID, ProjectID: job.ProjectID}
 		waiting := &domain.JobRun{ID: intNewID(), JobID: job.ID, ProjectID: job.ProjectID}
 		require.NoError(t, q.Enqueue(ctx, held))
-
-		_, err := pool.Exec(ctx, `UPDATE job_run_state SET job_max_concurrency = 1 WHERE job_id = $1`, job.ID)
-		require.NoError(t, err)
 
 		claimed := intClaimRuns(t, ctx, q, 1)
 		require.Len(t, claimed, 1)
 		require.Equal(t, held.ID, claimed[0].ID)
 
 		require.NoError(t, q.Enqueue(ctx, waiting))
-		_, err = pool.Exec(ctx, `UPDATE job_run_state SET job_max_concurrency = 1 WHERE job_id = $1`, job.ID)
-		require.NoError(t, err)
 		require.NoError(t, q.ForceTick(ctx, "http"))
 		blocked, err := q.DequeueN(ctx, 1)
 		require.NoError(t, err)
 		assert.Empty(t, blocked, "the live slot blocks the second run")
 
-		stale := time.Now().Add(-10 * time.Minute)
-		_, err = pool.Exec(ctx, `
-			UPDATE job_run_state
-			SET status = $2, started_at = $3, heartbeat_at = $4, finished_at = NULL, updated_at = NOW()
-			WHERE run_id = $1`, held.ID, domain.RunStateRunning, stale.Add(-5*time.Minute), stale)
-		require.NoError(t, err)
-		_, err = pool.Exec(ctx, `INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared) VALUES ($1, $2, FALSE)`, held.ID, stale)
-		require.NoError(t, err)
+		intAgeAttempt(t, ctx, held.ID, time.Now().Add(-10*time.Minute))
 
 		scheduler.NewReaper(st, time.Second, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil).ReapOnce(ctx)
 
 		var active int
-		require.NoError(t, pool.QueryRow(ctx, `
-			SELECT count(*)
-			FROM job_run_active_claims c
-			JOIN job_run_state s ON s.run_id = c.run_id AND s.ready_generation = c.ready_generation
-			LEFT JOIN job_run_terminal_state t ON t.run_id = c.run_id
-			WHERE s.job_id = $1 AND t.run_id IS NULL`, job.ID).Scan(&active))
+		require.NoError(t, pool.QueryRow(ctx,
+			`SELECT count(*) FROM run_slots WHERE definition_id = $1::uuid`, job.ID).Scan(&active))
 		assert.Zero(t, active, "the dead worker's slot is gone")
 
 		_, err = pool.Exec(ctx, `UPDATE strait_pgque_ready_events SET emitted_at = emitted_at - interval '1 minute'`)

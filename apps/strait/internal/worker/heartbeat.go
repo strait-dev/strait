@@ -3,9 +3,12 @@ package worker
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"strait/internal/store"
 )
 
 type HeartbeatManager struct {
@@ -13,6 +16,7 @@ type HeartbeatManager struct {
 	interval            time.Duration
 	activeMu            sync.RWMutex
 	active              map[string]time.Time
+	claims              map[string]int64 // guarded by activeMu
 	activeCount         atomic.Int64
 	now                 func() time.Time
 	consecutiveFailures int
@@ -23,6 +27,7 @@ func NewHeartbeatManager(s HeartbeatStore, interval time.Duration) *HeartbeatMan
 		store:    s,
 		interval: interval,
 		active:   make(map[string]time.Time),
+		claims:   make(map[string]int64),
 		now:      time.Now,
 	}
 }
@@ -39,8 +44,24 @@ func (h *HeartbeatManager) Register(runID string) {
 	h.activeMu.Unlock()
 }
 
+// RegisterClaim is Register for a claimed run: its heartbeats stop counting once
+// the run moves to a newer claim.
+func (h *HeartbeatManager) RegisterClaim(runID string, generation int64) {
+	h.Register(runID)
+	h.activeMu.Lock()
+	h.claims[runID] = generation
+	h.activeMu.Unlock()
+}
+
+func (h *HeartbeatManager) activeClaims() map[string]int64 {
+	h.activeMu.RLock()
+	defer h.activeMu.RUnlock()
+	return maps.Clone(h.claims)
+}
+
 func (h *HeartbeatManager) Deregister(runID string) {
 	h.activeMu.Lock()
+	delete(h.claims, runID)
 	if _, loaded := h.active[runID]; loaded {
 		delete(h.active, runID)
 		h.activeCount.Add(-1)
@@ -85,7 +106,7 @@ func (h *HeartbeatManager) flush(ctx context.Context) {
 	defer cancel()
 
 	start := time.Now()
-	err := h.store.BatchUpdateHeartbeat(flushCtx, ids)
+	err := h.store.BatchUpdateHeartbeat(store.WithRunClaims(flushCtx, h.activeClaims()), ids)
 	elapsed := time.Since(start).Seconds()
 	h.recordOldestLag(ctx, ids)
 

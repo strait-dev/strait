@@ -33,8 +33,8 @@ func TestPgQue_ReconcileReadyRunsReemitsARunWhoseReadyEventWasLost(t *testing.T)
 		// The marker says an event was sent a minute ago; no event is in flight.
 		_, err := testDB.Pool.Exec(ctx, `
 			INSERT INTO strait_pgque_ready_events (run_id, ready_generation, emitted_at)
-			SELECT run_id, ready_generation, NOW() - INTERVAL '1 minute'
-			FROM job_run_state WHERE run_id = $1`, run.ID)
+			SELECT id, ready_generation, NOW() - INTERVAL '1 minute'
+			FROM runs WHERE id = $1`, run.ID)
 		require.NoError(t, err)
 
 		repaired, err := q.ReconcileReadyRuns(ctx, 10)
@@ -64,7 +64,7 @@ func TestPgQue_ReconcileReadyRunsReemitsARunWhoseReadyEventWasLost(t *testing.T)
 		require.NoError(t, st.CreateRun(ctx, run))
 		_, err := testDB.Pool.Exec(ctx, `
 			INSERT INTO strait_pgque_ready_events (run_id, ready_generation, emitted_at)
-			SELECT run_id, ready_generation, NOW() FROM job_run_state WHERE run_id = $1`, run.ID)
+			SELECT id, ready_generation, NOW() FROM runs WHERE id = $1`, run.ID)
 		require.NoError(t, err)
 
 		repaired, err := q.ReconcileReadyRuns(ctx, 10)

@@ -30,7 +30,7 @@ func TestMetrics_SingletonIsShared(t *testing.T) {
 func TestRecordPartitionStats_NilSafe(t *testing.T) {
 	var m *QueueMetrics
 	// Must not panic.
-	m.RecordPartitionStats(context.Background(), "job_runs_p2026_04", PartitionStats{LiveTuples: 10})
+	m.RecordPartitionStats(context.Background(), "runs", PartitionStats{LiveTuples: 10})
 }
 
 func TestRecordPartitionStats_HotRatioNoDivByZero(t *testing.T) {
@@ -38,7 +38,7 @@ func TestRecordPartitionStats_HotRatioNoDivByZero(t *testing.T) {
 	require.NoError(t, err)
 
 	// TotalUpdates=0 must not panic, must not record a ratio.
-	m.RecordPartitionStats(context.Background(), "job_runs_p_empty", PartitionStats{
+	m.RecordPartitionStats(context.Background(), "run_slots", PartitionStats{
 		LiveTuples:   100,
 		TotalUpdates: 0,
 		HotUpdates:   0,
@@ -49,7 +49,7 @@ func TestRecordPartitionStats_BasicRatio(t *testing.T) {
 	m, err := Metrics()
 	require.NoError(t, err)
 
-	m.RecordPartitionStats(context.Background(), "job_runs_p2026_04", PartitionStats{
+	m.RecordPartitionStats(context.Background(), "runs", PartitionStats{
 		LiveTuples:     500,
 		DeadTuples:     50,
 		TotalUpdates:   200,
@@ -66,10 +66,10 @@ func TestPartitionMetricLabelBoundsPartitionNames(t *testing.T) {
 		partition string
 		want      string
 	}{
-		{name: "root table", partition: "job_runs", want: "job_runs"},
-		{name: "monthly partition", partition: "job_runs_p2026_04", want: "job_runs_partition"},
+		{name: "runs", partition: "runs", want: "runs"},
+		{name: "attempts", partition: "run_attempts", want: "run_attempts"},
 		{name: "empty", partition: "", want: "unknown"},
-		{name: "tenant controlled", partition: "job_runs_project_a", want: "other"},
+		{name: "tenant controlled", partition: "runs_project_a", want: "other"},
 	}
 
 	for _, tt := range tests {
@@ -225,7 +225,7 @@ func TestRecordPartitionStats_AllGaugesExercised(t *testing.T) {
 	m, err := Metrics()
 	require.NoError(t, err)
 
-	m.RecordPartitionStats(context.Background(), "job_runs_p2026_04", PartitionStats{
+	m.RecordPartitionStats(context.Background(), "runs", PartitionStats{
 		LiveTuples:     1000,
 		DeadTuples:     100,
 		TotalUpdates:   500,
@@ -238,7 +238,7 @@ func TestRecordPartitionStats_ZeroLiveTuples(t *testing.T) {
 	m, err := Metrics()
 	require.NoError(t, err)
 
-	m.RecordPartitionStats(context.Background(), "job_runs_empty", PartitionStats{
+	m.RecordPartitionStats(context.Background(), "run_events", PartitionStats{
 		LiveTuples:     0,
 		DeadTuples:     0,
 		TotalUpdates:   0,
@@ -251,7 +251,7 @@ func TestRecordPartitionStats_MaxValues(t *testing.T) {
 	m, err := Metrics()
 	require.NoError(t, err)
 
-	m.RecordPartitionStats(context.Background(), "job_runs_big", PartitionStats{
+	m.RecordPartitionStats(context.Background(), "run_attempts", PartitionStats{
 		LiveTuples:     1<<62 - 1,
 		DeadTuples:     1<<62 - 1,
 		TotalUpdates:   1<<62 - 1,
@@ -262,13 +262,13 @@ func TestRecordPartitionStats_MaxValues(t *testing.T) {
 
 func TestPartitionMetricLabel_BoundsCardinality(t *testing.T) {
 	tests := map[string]string{
-		"job_runs":              "job_runs",
-		"job_runs_p2026_04":     "job_runs_partition",
-		"job_runs_p9999_12":     "job_runs_partition",
-		"":                      "unknown",
-		"customer_123_job_runs": "other",
-		"job_runs_p2026_13":     "other",
-		"job_runs_p2026_04_x":   "other",
+		"runs":              "runs",
+		"run_attempts":      "run_attempts",
+		"run_slots":         "run_slots",
+		"run_events":        "run_events",
+		"":                  "unknown",
+		"customer_123_runs": "other",
+		"runs_p2026_04":     "other",
 	}
 	for partition, want := range tests {
 		assert.Equal(t,
@@ -277,27 +277,22 @@ func TestPartitionMetricLabel_BoundsCardinality(t *testing.T) {
 }
 
 func TestPartitionMetricLabel_FuzzSeedsCollapseUnboundedNames(t *testing.T) {
-	for _, partition := range []string{
-		"job_runs_p2026_04",
-		"job_runs_p2027_05",
-		"job_runs_p2028_06",
+	for _, table := range []string{
+		"runs_p2026_04",
+		"runs_p2027_05",
 		"tenant_a_jobs",
 		"tenant_b_jobs",
 		"tenant_c_jobs",
 	} {
-		got := partitionMetricLabel(partition)
-		assert.False(t,
-			got != "job_runs_partition" &&
-				got !=
-					"other")
+		assert.Equal(t, "other", partitionMetricLabel(table))
 	}
 }
 
 // FuzzPartitionLabelCardinality ensures arbitrary partition label values
 // never cause the recorder to panic and always collapses to the bounded label set.
 func FuzzPartitionLabelCardinality(f *testing.F) {
-	f.Add("job_runs")
-	f.Add("job_runs_p2026_04")
+	f.Add("runs")
+	f.Add("run_attempts")
 	f.Add("")
 	f.Add("!!drop!!")
 	f.Fuzz(func(t *testing.T, label string) {
@@ -306,10 +301,12 @@ func FuzzPartitionLabelCardinality(f *testing.F) {
 		}
 		got := partitionMetricLabel(label)
 		allowed := map[string]bool{
-			"job_runs":           true,
-			"job_runs_partition": true,
-			"unknown":            true,
-			"other":              true,
+			"runs":         true,
+			"run_attempts": true,
+			"run_slots":    true,
+			"run_events":   true,
+			"unknown":      true,
+			"other":        true,
 		}
 		require.True(t,
 			allowed[got])

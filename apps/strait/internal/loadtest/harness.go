@@ -219,7 +219,7 @@ func (h *Harness) Teardown() error {
 	// Flush queued/running runs left over from load tests
 	if h.Pool != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, err := h.Pool.Exec(ctx, "DELETE FROM job_runs WHERE status IN ('queued', 'running') AND project_id = $1", testutil.ID("loadtest-project"))
+		_, err := h.Pool.Exec(ctx, "DELETE FROM runs WHERE state IN ('queued', 'running') AND project_id = $1", testutil.ID("loadtest-project"))
 		cancel()
 		setErr(err)
 	}

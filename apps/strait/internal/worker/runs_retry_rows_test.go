@@ -176,29 +176,7 @@ func TestRunsRetryRows(t *testing.T) {
 		}
 	})
 
-	t.Run("RUNS-123 a retry whose schedule cannot be saved leaves the run running and emits no retry", func(t *testing.T) {
-		t.Parallel()
-		store := &mockExecutorStore{
-			scheduleRetryFn: func(context.Context, string, time.Time, int) error { return errors.New("db down") },
-		}
-		exec := newSnoozeTestExecutor(t, store, 0)
-		getEvents := collectEvents(exec)
-		t.Cleanup(func() { close(exec.eventCh) })
-
-		run := testRun(1)
-		run.Status = domain.RunStateRunning
-		job := testJob("http://localhost", 3, 30)
-		handled := exec.handleFailure(context.Background(), run, job, executionPolicy{maxAttempts: 3, timeoutSecs: 30}, serverError(), nil)
-
-		assert.False(t, handled, "the caller learns the retry was not written")
-		assert.Empty(t, store.statusUpdates(), "the run is not moved, so the reaper recovers it")
-		assert.Equal(t, 1, run.Attempt, "the attempt number does not advance")
-		for _, ev := range getEvents() {
-			assert.NotEqual(t, EventRetried, ev.Type)
-		}
-	})
-
-	t.Run("RUNS-123 a requeue that fails after the schedule is saved emits no retry and no terminal move", func(t *testing.T) {
+	t.Run("RUNS-123 R3 a retry that cannot be written leaves the run running and emits no retry", func(t *testing.T) {
 		t.Parallel()
 		store := &mockExecutorStore{
 			updateRunStatusFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
@@ -214,10 +192,12 @@ func TestRunsRetryRows(t *testing.T) {
 		job := testJob("http://localhost", 3, 30)
 		handled := exec.handleFailure(context.Background(), run, job, executionPolicy{maxAttempts: 3, timeoutSecs: 30}, serverError(), nil)
 
-		assert.False(t, handled)
+		assert.False(t, handled, "the caller learns the retry was not written")
 		calls := store.statusUpdates()
 		require.Len(t, calls, 1, "one requeue attempt and no fallback terminal move")
 		assert.Equal(t, domain.RunStateQueued, calls[0].to)
+		assert.Contains(t, calls[0].fields, "next_retry_at", "the retry time is part of the requeue write")
+		assert.Equal(t, 1, run.Attempt, "the attempt number does not advance")
 		for _, ev := range getEvents() {
 			assert.NotEqual(t, EventRetried, ev.Type)
 			assert.NotEqual(t, EventDeadLettered, ev.Type)

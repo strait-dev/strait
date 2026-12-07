@@ -28,18 +28,18 @@ time, so a new row lands at the end of its index.
 
 | Why | Columns |
 |---|---|
-| Someone else issues the value | `organizations.external_ref`, `org_id` outside `projects` and `org_members`, `user_id`, audit `actor_id`, `request_id` and `trace_id`, `workers.id`, `worker_tasks.worker_id`, `known_actors.id`, idempotency and event keys |
+| Someone else issues the value | `organizations.external_ref`, `org_id` outside `projects` and `org_members`, `user_id`, audit `actor_id`, `request_id` and `trace_id`, `workers.id`, `worker_tasks.worker_id`, `run_attempts.worker_id`, `known_actors.id`, idempotency and event keys |
 | The workflow engine builds the id from other values | `event_triggers.id`, `webhook_deliveries.event_trigger_id`, `workflow_step_approvals.id` |
 | A snapshot id is built from the workflow id, version and step | `workflow_versions.id`, `workflow_version_steps.id` and `workflow_version_id` |
-| Version ids are short random strings | `version_id`, `job_runs.job_version_id`, `workflow_runs.workflow_version_id` |
+| Version ids are short random strings | `version_id`, `runs.version_id`, `workflow_runs.workflow_version_id` |
 | One column names rows of several kinds | `resource_id`, audit `shard_id` |
 
 ### Primary keys that are not a UUIDv7 `id`
 
-- Rows keyed by what they describe have no `id` of their own, for example `job_run_state`
+- Rows keyed by what they describe have no `id` of their own, for example `run_slots`
   (`run_id`), `project_settings` (`project_id`) or `endpoint_circuit_state` (`endpoint_url`).
-- Append-only queue and run ledgers use a `bigint` sequence, because readers resume from the
-  highest value they saw.
+- Append-only queue and progression ledgers use a `bigint` sequence, because readers resume
+  from the highest value they saw.
 - The tables listed above whose `id` is text.
 
 `internal/store/schema_conformance_integration_test.go` reads the catalog and holds the full
@@ -133,9 +133,10 @@ function may run more than once, so it must have no effect outside the database.
 ## The event outbox
 
 `event_outbox` holds changes that other parts of Strait react to. A row is written in the
-transaction that made the change, mostly by capture triggers on the run, workflow, event trigger,
-project, environment, secret, connection, member, and cached tables, so an event exists exactly
-when its change committed. The relay in
+transaction that made the change, so an event exists exactly when its change committed. The
+statements that create, move, or delete a run write its event themselves; capture triggers on
+the workflow, event trigger, project, environment, secret, connection, member, and cached tables
+write the others. The relay in
 [`internal/events`](../../internal/events/README.md) delivers committed rows and marks them.
 
 - The payload holds ids, states, and times, and for a project, environment, or secret change its

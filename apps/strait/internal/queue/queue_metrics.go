@@ -3,7 +3,6 @@ package queue
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"sync"
 
 	"go.opentelemetry.io/otel"
@@ -27,7 +26,6 @@ type QueueMetrics struct {
 	HeartbeatReclaims             metric.Int64Counter
 	RetryScheduleLag              metric.Float64Histogram
 	MaskedRowsPending             metric.Int64Gauge
-	CounterDrift                  metric.Int64Gauge
 	PartitionDequeueLag           metric.Float64Histogram
 	ClaimToStart                  metric.Float64Histogram
 	CircuitStateTransitions       metric.Int64Counter
@@ -37,17 +35,12 @@ type QueueMetrics struct {
 	EventChannelDropped           metric.Int64Counter
 	RetryAttempts                 metric.Float64Histogram
 	DLQOldestUnmaskedAge          metric.Float64Gauge
-	HistoryRowsArchivedTotal      metric.Int64Counter
-	HistoryLiveTuples             metric.Int64Gauge
-	HistoryRetentionDeletedTotal  metric.Int64Counter
-	ArchiveStrandedTerminal       metric.Int64Gauge
 	QueueDepthByStatus            metric.Int64Gauge
 	NotifyDegradedDurationSeconds metric.Float64Histogram
 	EventChannelSaturationRatio   metric.Float64Gauge
 	SchedulerShutdownTimeouts     metric.Int64Counter
 	IndexDeadItems                metric.Int64Gauge
 	ClaimDuration                 metric.Float64Histogram
-	LockSkipped                   metric.Int64Counter
 	VisibilityTimeoutExpirations  metric.Int64Counter
 	ConcurrencyUtilization        metric.Float64Gauge
 	OutboxClaimDepth              metric.Int64Gauge
@@ -111,21 +104,21 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	}
 	deadRatio, err := meter.Float64Gauge(
 		"strait_queue_dead_tuple_ratio",
-		metric.WithDescription("Ratio of dead tuples to live tuples per job_runs partition"),
+		metric.WithDescription("Ratio of dead tuples to live tuples per run table"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("dead tuple ratio gauge: %w", err)
 	}
 	liveTuples, err := meter.Int64Gauge(
 		"strait_queue_live_tuples",
-		metric.WithDescription("Live tuple count per job_runs partition"),
+		metric.WithDescription("Live tuple count per run table"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("live tuples gauge: %w", err)
 	}
 	hotRatio, err := meter.Float64Gauge(
 		"strait_queue_hot_update_ratio",
-		metric.WithDescription("HOT updates / total updates per job_runs partition"),
+		metric.WithDescription("HOT updates / total updates per run table"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("hot update ratio gauge: %w", err)
@@ -173,13 +166,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("masked rows pending gauge: %w", err)
-	}
-	counterDrift, err := meter.Int64Gauge(
-		"strait_queue_counter_drift",
-		metric.WithDescription("Absolute drift observed between trigger-maintained counters and ground truth (job_active_counts + dlq_counts combined)"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("counter drift gauge: %w", err)
 	}
 
 	partitionDequeueLag, err := meter.Float64Histogram(
@@ -334,7 +320,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 		HeartbeatReclaims:           heartbeatReclaims,
 		RetryScheduleLag:            retryLag,
 		MaskedRowsPending:           masked,
-		CounterDrift:                counterDrift,
 		PartitionDequeueLag:         partitionDequeueLag,
 		ClaimToStart:                claimToStart,
 		CircuitStateTransitions:     circuitTransitions,
@@ -361,36 +346,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 
 func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	var err error
-	m.HistoryRowsArchivedTotal, err = meter.Int64Counter(
-		"strait_queue_history_rows_archived_total",
-		metric.WithDescription("Terminal runs archived from hot storage to history"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("history rows archived counter: %w", err)
-	}
-	m.HistoryLiveTuples, err = meter.Int64Gauge(
-		"strait_queue_history_live_tuples",
-		metric.WithDescription("Live tuple count in job_runs_history"),
-	)
-	if err != nil {
-		return fmt.Errorf("history live tuples gauge: %w", err)
-	}
-	m.HistoryRetentionDeletedTotal, err = meter.Int64Counter(
-		"strait_queue_history_retention_deleted_total",
-		metric.WithDescription("History rows deleted by retention reaper"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("history retention deleted counter: %w", err)
-	}
-	m.ArchiveStrandedTerminal, err = meter.Int64Gauge(
-		"strait_queue_archive_stranded_terminal",
-		metric.WithDescription("Terminal runs still in hot table past retention cutoff"),
-	)
-	if err != nil {
-		return fmt.Errorf("archive stranded terminal gauge: %w", err)
-	}
 	m.QueueDepthByStatus, err = meter.Int64Gauge(
 		"strait_queue_depth_by_status",
 		metric.WithDescription("Queue depth grouped by run status"),
@@ -423,14 +378,6 @@ func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	)
 	if err != nil {
 		return fmt.Errorf("claim duration histogram: %w", err)
-	}
-	m.LockSkipped, err = meter.Int64Counter(
-		"strait_queue_lock_skipped_total",
-		metric.WithDescription("Queue rows skipped because another worker held a SKIP LOCKED claim"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("lock skipped counter: %w", err)
 	}
 	m.VisibilityTimeoutExpirations, err = meter.Int64Counter(
 		"strait_queue_visibility_timeout_expirations_total",
@@ -489,19 +436,16 @@ func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	return nil
 }
 
-var jobRunsPartitionMetricRE = regexp.MustCompile(`^job_runs_p\d{4}_(0[1-9]|1[0-2])$`)
-
-func partitionMetricLabel(partition string) string {
-	if partition == "job_runs" {
-		return "job_runs"
-	}
-	if jobRunsPartitionMetricRE.MatchString(partition) {
-		return "job_runs_partition"
-	}
-	if partition == "" {
+// partitionMetricLabel keeps the table dimension to the run tables.
+func partitionMetricLabel(table string) string {
+	switch table {
+	case "runs", "run_attempts", "run_slots", "run_events":
+		return table
+	case "":
 		return "unknown"
+	default:
+		return "other"
 	}
-	return "other"
 }
 
 // RecordPartitionStats records gauge values for a single partition. The
@@ -521,7 +465,7 @@ func (m *QueueMetrics) RecordPartitionStats(ctx context.Context, partition strin
 }
 
 // PartitionStats is a plain row from pg_stat_user_tables for a single table
-// (typically a job_runs partition).
+// (one of the run tables).
 type PartitionStats struct {
 	Relname        string
 	LiveTuples     int64

@@ -142,9 +142,10 @@ its environment, signals, and its logs. Nothing imports it.
 
 ## Data
 
-Owns no table of the engine. Each stack creates and drops its own database and reads `job_runs`,
-the `job_run_read_state` view, the workflow tables, and the outbox and its sinks for the projects
-it created. The relay gates add the table `crash_relay_gates` and triggers to that database.
+Owns no table of the engine. Each stack creates and drops its own database and reads `runs` and
+its attempts, slots, and timeline, the workflow tables, and the outbox and its sinks for the
+projects it created. The relay gates add the table `crash_relay_gates` and triggers to that
+database.
 
 ## How it works
 
@@ -163,7 +164,7 @@ it created. The relay gates add the table `crash_relay_gates` and triggers to th
   that claims a run is dispatched once asserts on calls (`RepeatedCallKeys`) and one that claims
   an idempotent outcome asserts on effects (`RepeatedEffects`).
 - A known miss never skips a test: `knownMiss(t, bug)` reports strict mode and the caller asserts
-  only then, so the assertions after it still run. `knownFailure` skips a whole test.
+  only then, so the assertions after it still run.
 - Each test binary starts its own Postgres and Redis containers: `TestMain` sets
   `STRAIT_TEST_CONTAINER_SCOPE` to a per-process value unless the caller set one. The shared
   test containers are keyed by the module path, so without a scope every `go test` in the checkout
@@ -212,7 +213,7 @@ it created. The relay gates add the table `crash_relay_gates` and triggers to th
 
 ## Testing
 
-How to run, kill counts, strict mode, and `knownFailure` are in
+How to run, kill counts, strict mode, and known misses are in
 [testing.md](../../docs/testing.md#crash-tests). Default runs use the short lease; the nightly
 shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefixes: `DUR`, and `EVT` for the outbox.
 

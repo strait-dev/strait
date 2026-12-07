@@ -21,11 +21,11 @@ func (q *Queries) QueueStats(ctx context.Context) (*QueueStats, error) {
 
 	query := fmt.Sprintf(`
 		SELECT
-			COALESCE(SUM(CASE WHEN status = '%s' THEN 1 ELSE 0 END), 0) AS queued,
-			COALESCE(SUM(CASE WHEN status = '%s' THEN 1 ELSE 0 END), 0) AS running,
-			COALESCE(SUM(CASE WHEN status = '%s' THEN 1 ELSE 0 END), 0) AS scheduled
-		FROM job_run_read_state
-		WHERE status IN ('%s', '%s', '%s')`,
+			COALESCE(SUM(CASE WHEN state = '%s' THEN 1 ELSE 0 END), 0) AS queued,
+			COALESCE(SUM(CASE WHEN state = '%s' THEN 1 ELSE 0 END), 0) AS running,
+			COALESCE(SUM(CASE WHEN state = '%s' THEN 1 ELSE 0 END), 0) AS scheduled
+		FROM runs
+		WHERE state IN ('%s', '%s', '%s')`,
 		domain.RunStateQueued, domain.RunStateRunning, domain.RunStateScheduled,
 		domain.RunStateQueued, domain.RunStateRunning, domain.RunStateScheduled)
 

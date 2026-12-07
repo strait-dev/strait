@@ -9,7 +9,6 @@ ALTER TABLE event_subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE event_triggers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_memory ENABLE ROW LEVEL SECURITY;
-ALTER TABLE job_runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE secrets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE connections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_slo_evaluations ENABLE ROW LEVEL SECURITY;
@@ -23,6 +22,9 @@ ALTER TABLE record_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE record_heads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE record_legal_holds ENABLE ROW LEVEL SECURITY;
 ALTER TABLE resource_policies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE run_attempts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE run_slots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tag_policies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE webhook_deliveries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE webhook_subscriptions ENABLE ROW LEVEL SECURITY;
@@ -42,7 +44,6 @@ ALTER TABLE event_subscriptions FORCE ROW LEVEL SECURITY;
 ALTER TABLE event_triggers FORCE ROW LEVEL SECURITY;
 ALTER TABLE job_groups FORCE ROW LEVEL SECURITY;
 ALTER TABLE job_memory FORCE ROW LEVEL SECURITY;
-ALTER TABLE job_runs FORCE ROW LEVEL SECURITY;
 ALTER TABLE secrets FORCE ROW LEVEL SECURITY;
 ALTER TABLE connections FORCE ROW LEVEL SECURITY;
 ALTER TABLE job_slo_evaluations FORCE ROW LEVEL SECURITY;
@@ -56,6 +57,9 @@ ALTER TABLE record_entries FORCE ROW LEVEL SECURITY;
 ALTER TABLE record_heads FORCE ROW LEVEL SECURITY;
 ALTER TABLE record_legal_holds FORCE ROW LEVEL SECURITY;
 ALTER TABLE resource_policies FORCE ROW LEVEL SECURITY;
+ALTER TABLE run_attempts FORCE ROW LEVEL SECURITY;
+ALTER TABLE run_slots FORCE ROW LEVEL SECURITY;
+ALTER TABLE runs FORCE ROW LEVEL SECURITY;
 ALTER TABLE tag_policies FORCE ROW LEVEL SECURITY;
 ALTER TABLE webhook_deliveries FORCE ROW LEVEL SECURITY;
 ALTER TABLE webhook_subscriptions FORCE ROW LEVEL SECURITY;
@@ -96,8 +100,6 @@ CREATE POLICY tenant_isolation ON job_groups USING (((project_id = rls_project_i
 
 CREATE POLICY tenant_isolation ON job_memory USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
-CREATE POLICY tenant_isolation ON job_runs USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
-
 CREATE POLICY tenant_isolation ON secrets USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON connections USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
@@ -125,6 +127,12 @@ CREATE POLICY tenant_isolation ON record_heads USING (((project_id = rls_project
 CREATE POLICY tenant_isolation ON record_legal_holds USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON resource_policies USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+
+CREATE POLICY tenant_isolation ON run_attempts USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+
+CREATE POLICY tenant_isolation ON run_slots USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+
+CREATE POLICY tenant_isolation ON runs USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON tag_policies USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 

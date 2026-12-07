@@ -425,7 +425,7 @@ func TestListOrphanedStepRuns(t *testing.T) {
 
 	// Link job run to step run.
 	_, err := testDB.Pool.Exec(ctx,
-		`UPDATE job_runs SET workflow_step_run_id = $1 WHERE id = $2`,
+		`UPDATE runs SET workflow_step_run_id = $1 WHERE id = $2`,
 		stepRun.ID, jobRun.ID,
 	)
 	require.NoError(t, err)

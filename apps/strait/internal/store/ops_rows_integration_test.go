@@ -122,14 +122,14 @@ func TestINS052_JobHealthStatsForAWindow(t *testing.T) {
 			started := now.Add(-time.Duration(i) * time.Hour).Add(-time.Duration(i) * time.Second)
 			finished := started.Add(time.Duration(i) * time.Second)
 			_, err := testDB.Pool.Exec(ctx, `
-				INSERT INTO job_runs (id, job_id, project_id, status, attempt, payload, triggered_by, created_at, started_at, finished_at, failure_reason)
+				INSERT INTO runs (id, definition_id, project_id, state, attempt, payload, triggered_by, created_at, started_at, finished_at, failure_reason)
 				VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, 'manual', $5, $5, $6, $7)`,
 				newID(), job.ID, job.ProjectID, status, started, finished, testutil.FailureReasonFor(status))
 			require.NoError(t, err)
 		}
 		// A run outside the window must not count.
 		_, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_runs (id, job_id, project_id, status, attempt, payload, triggered_by, created_at, started_at, finished_at)
+			INSERT INTO runs (id, definition_id, project_id, state, attempt, payload, triggered_by, created_at, started_at, finished_at)
 			VALUES ($1, $2, $3, 'completed', 1, '{}'::jsonb, 'manual', $4, $4, $4)`,
 			newID(), job.ID, job.ProjectID, now.Add(-48*time.Hour))
 		require.NoError(t, err)

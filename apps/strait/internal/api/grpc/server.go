@@ -49,6 +49,7 @@ type Server struct {
 	secretDecryptor SecretDecryptor
 	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
+	deadLetterCap   DeadLetterCap
 	gs              *grpc.Server
 	version         string
 }
@@ -111,6 +112,21 @@ func WithConnectionLimit(limit ConnectionLimit) ServerOption {
 func WithReadyRunEnqueuer(enqueuer ReadyRunEnqueuer) ServerOption {
 	return func(s *Server) {
 		s.readyRunQueue = enqueuer
+	}
+}
+
+// DeadLetterCap bounds the dead-letter queue. proceed=false means the queue is
+// full and the run must end in another terminal state. With proceed=true an
+// error is a failed depth check, which does not block the move.
+type DeadLetterCap interface {
+	EnforceBeforeTransition(ctx context.Context, projectID, jobID string) (proceed bool, err error)
+}
+
+// WithDeadLetterCap applies the dead-letter queue cap to runs a reconnecting
+// worker reports as out of attempts.
+func WithDeadLetterCap(limit DeadLetterCap) ServerOption {
+	return func(s *Server) {
+		s.deadLetterCap = limit
 	}
 }
 
@@ -235,6 +251,7 @@ func (s *Server) buildServer() (*grpc.Server, error) {
 		apiKeyResolver:  s.apiKeyResolver,
 		connectionLimit: s.connectionLimit,
 		readyRunQueue:   s.readyRunQueue,
+		deadLetterCap:   s.deadLetterCap,
 	}
 	workerv1.RegisterWorkerServiceServer(gs, svc)
 

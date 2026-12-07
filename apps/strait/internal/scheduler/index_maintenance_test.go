@@ -39,7 +39,7 @@ func TestIndexMaintainer_MissingIndexDoesNotAbortCycle(t *testing.T) {
 
 	s := &mockIndexMaintenanceStore{
 		errs: map[string]error{
-			"idx_runs_queue_covering": store.ErrIndexNotFound,
+			"idx_runs_queued": store.ErrIndexNotFound,
 		},
 	}
 	maintainer := NewIndexMaintainer(s, time.Second)
@@ -55,7 +55,7 @@ func TestIndexMaintainer_ReindexErrorStillContinues(t *testing.T) {
 
 	s := &mockIndexMaintenanceStore{
 		errs: map[string]error{
-			"idx_runs_queue_covering": errors.New("reindex failed"),
+			"idx_runs_queued": errors.New("reindex failed"),
 		},
 	}
 	maintainer := NewIndexMaintainer(s, time.Second)

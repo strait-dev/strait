@@ -96,7 +96,7 @@ func TestScheduleMissedDuringOutage(t *testing.T) {
 	scheduledRuns := func() []scheduled {
 		rows, err := s.DB.Query(ctx, `
 			SELECT COALESCE(metadata->>'_scheduled_at', ''), COALESCE(metadata->>'_catch_up', '')
-			FROM job_runs WHERE project_id = $1 AND job_id = $2
+			FROM runs WHERE project_id = $1 AND definition_id = $2
 			ORDER BY created_at, id`, s.ProjectID(), jobID)
 		require.NoError(t, err)
 		defer rows.Close()

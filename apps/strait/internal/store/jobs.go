@@ -517,10 +517,9 @@ func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
 	var activeCount int
 	err = q.db.QueryRow(ctx,
 		`SELECT COUNT(*)
-		 FROM job_runs jr
-		 LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		 WHERE jr.job_id = $1
-		   AND COALESCE(s.status, jr.status) IN ('queued','scheduled','running','waiting')`,
+		 FROM runs jr
+		 WHERE jr.definition_id = $1
+		   AND jr.state IN ('queued','scheduled','running','waiting')`,
 		id,
 	).Scan(&activeCount)
 	if err != nil {
@@ -531,52 +530,9 @@ func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
 	}
 
 	// Delete related data before removing the job (FK constraints).
-	if _, err := q.db.Exec(ctx, `
-		WITH target_runs AS MATERIALIZED (
-			SELECT id
-			FROM job_runs
-			WHERE job_id = $1
-		),
-		deleted_active_claims AS (
-			DELETE FROM job_run_active_claims
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_lifecycle_events AS (
-			DELETE FROM job_run_lifecycle_events
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_ready_events AS (
-			DELETE FROM job_run_ready_events
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_retries AS (
-			DELETE FROM job_retries
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_priority_events AS (
-			DELETE FROM job_run_priority_events
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_visibility_events AS (
-			DELETE FROM job_run_visibility_events
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_cache_versions AS (
-			DELETE FROM job_run_cache_versions
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_heartbeats AS (
-			DELETE FROM job_run_heartbeats
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_terminal_state AS (
-			DELETE FROM job_run_terminal_state
-			WHERE run_id IN (SELECT id FROM target_runs)
-		)
-		SELECT 1`, id); err != nil {
-		return fmt.Errorf("delete job run side rows: %w", err)
-	}
-	if _, err := q.db.Exec(ctx, `DELETE FROM job_runs WHERE job_id = $1`, id); err != nil {
+	var deletedRuns int64
+	deleteRuns := runDeleteSQL(`SELECT id FROM runs WHERE definition_id = $1 ORDER BY id FOR UPDATE`)
+	if err := q.db.QueryRow(ctx, deleteRuns, id).Scan(&deletedRuns); err != nil {
 		return fmt.Errorf("delete job runs: %w", err)
 	}
 	if _, err := q.db.Exec(ctx, `DELETE FROM job_versions WHERE job_id = $1`, id); err != nil {
@@ -676,10 +632,9 @@ func (q *Queries) CountProjectQueuedRuns(ctx context.Context, projectID string) 
 
 	query := `
 		SELECT COUNT(*)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+		FROM runs jr
 		WHERE jr.project_id = $1
-		  AND COALESCE(s.status, jr.status) IN ('queued', 'scheduled')`
+		  AND jr.state IN ('queued', 'scheduled')`
 
 	var count int
 	if err := q.db.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
@@ -695,10 +650,9 @@ func (q *Queries) CountProjectActiveRuns(ctx context.Context, projectID string) 
 
 	query := `
 		SELECT COUNT(*)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+		FROM runs jr
 		WHERE jr.project_id = $1
-		  AND COALESCE(s.status, jr.status) = 'running'`
+		  AND jr.state = 'running'`
 
 	var count int
 	if err := q.db.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
@@ -715,10 +669,9 @@ func (q *Queries) CountExecutingRunsByOrg(ctx context.Context, orgID string) (in
 
 	query := `
 		SELECT COUNT(*)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+		FROM runs jr
 		WHERE jr.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))
-		  AND COALESCE(s.status, jr.status) = 'running'`
+		  AND jr.state = 'running'`
 
 	var count int
 	if err := q.db.QueryRow(ctx, query, orgID).Scan(&count); err != nil {
@@ -740,11 +693,10 @@ func (q *Queries) BulkCountExecutingRunsByOrg(ctx context.Context, orgIDs []stri
 
 	rows, err := q.db.Query(ctx, `
 		SELECT org_ref_of(p.org_id), COUNT(jr.id)::int
-		FROM job_runs jr
+		FROM runs jr
 		JOIN projects p ON p.id = jr.project_id
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 		WHERE p.org_id IN (SELECT o.id FROM organizations o WHERE o.external_ref = ANY($1))
-		  AND COALESCE(s.status, jr.status) = 'running'
+		  AND jr.state = 'running'
 		GROUP BY p.org_id
 	`, orgIDs)
 	if err != nil {
@@ -771,10 +723,9 @@ func (q *Queries) ListOrgsWithExecutingRuns(ctx context.Context) ([]string, erro
 
 	query := `
 		SELECT DISTINCT org_ref_of(p.org_id)
-		FROM job_runs jr
+		FROM runs jr
 		JOIN projects p ON p.id = jr.project_id
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE COALESCE(s.status, jr.status) = 'running'
+		WHERE jr.state = 'running'
 		  AND p.org_id IS NOT NULL`
 
 	rows, err := q.db.Query(ctx, query)

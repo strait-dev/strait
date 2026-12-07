@@ -295,10 +295,8 @@ func (s *p0Stack) doErr(method, path string, body any, out any) error {
 }
 
 // doUnscopedErr sends the request without X-Project-Id, so the server does
-// not wrap it in a per-request RLS transaction. The bulk trigger needs this
-// today: inside that transaction its batch_operations row is not visible to
-// the queue's COPY on another connection, and the call fails with
-// job_runs_batch_id_fkey (recorded in docs/v2/research/10-baseline.md).
+// not wrap it in a per-request RLS transaction. The recorded baseline was
+// measured this way (docs/v2/research/10-baseline.md).
 func (s *p0Stack) doUnscopedErr(method, path string, body any, out any) error {
 	return s.send(method, path, body, out, false)
 }
@@ -461,7 +459,7 @@ func countRuns(t *testing.T, jobID, status string) int {
 	t.Helper()
 	var n int
 	err := testEnv.DB.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM job_run_read_state WHERE job_id = $1 AND status = $2`,
+		`SELECT COUNT(*) FROM runs WHERE definition_id = $1 AND state = $2`,
 		jobID, status,
 	).Scan(&n)
 	require.NoError(t, err)

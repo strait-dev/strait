@@ -286,8 +286,8 @@ func checkJobRateLimitInTx(ctx context.Context, tx store.DBTX, job *domain.Job) 
 func countProjectQueuedRuns(ctx context.Context, tx store.DBTX, projectID string) (int, error) {
 	const query = `
 		SELECT COUNT(*)
-		FROM job_runs
-		WHERE project_id = $1 AND status IN ('queued', 'scheduled')`
+		FROM runs
+		WHERE project_id = $1 AND state IN ('queued', 'scheduled')`
 
 	var count int
 	if err := tx.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
@@ -299,8 +299,8 @@ func countProjectQueuedRuns(ctx context.Context, tx store.DBTX, projectID string
 func countProjectActiveRuns(ctx context.Context, tx store.DBTX, projectID string) (int, error) {
 	const query = `
 		SELECT COUNT(*)
-		FROM job_runs
-		WHERE project_id = $1 AND status = 'running'`
+		FROM runs
+		WHERE project_id = $1 AND state = 'running'`
 
 	var count int
 	if err := tx.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
@@ -312,8 +312,8 @@ func countProjectActiveRuns(ctx context.Context, tx store.DBTX, projectID string
 func countRunsForJobSince(ctx context.Context, tx store.DBTX, jobID string, since time.Time) (int, error) {
 	const query = `
 		SELECT COUNT(*)
-		FROM job_runs
-		WHERE job_id = $1
+		FROM runs
+		WHERE definition_id = $1
 		  AND created_at >= $2`
 
 	var count int

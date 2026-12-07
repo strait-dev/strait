@@ -39,10 +39,8 @@ type Scheduler struct {
 	anomalyMonitor           *AnomalyMonitor
 	memoryCleanup            *MemoryCleanup
 	priorityPromoter         *PriorityPromoter
-	counterReconciler        *CounterReconciler
 	readyRunReconciler       *ReadyRunReconciler
 	partitionEnsurer         *PartitionEnsurer
-	partitionTuner           *PartitionTuner
 	partitionReclaimer       *PartitionReclaimer
 	dlqAgeOut                *DLQAgeOut
 	outboxFlusher            *OutboxFlusher
@@ -51,7 +49,6 @@ type Scheduler struct {
 	planDriftMonitor         *PlanDriftMonitor
 	backpressureSampler      *BackpressureSampler
 	idempotencyGC            *IdempotencyGC
-	heartbeatGC              *HeartbeatGC
 	wg                       conc.WaitGroup
 	tracker                  componentTracker
 	componentShutdownTimeout time.Duration
@@ -165,13 +162,6 @@ func WithPriorityPromoter(p *PriorityPromoter) SchedulerOption {
 	}
 }
 
-// WithCounterReconciler enables counter drift reconciliation.
-func WithCounterReconciler(r *CounterReconciler) SchedulerOption {
-	return func(s *Scheduler) {
-		s.counterReconciler = r
-	}
-}
-
 // WithReadyRunReconciler enables periodic ready-event repair.
 func WithReadyRunReconciler(r *ReadyRunReconciler) SchedulerOption {
 	return func(s *Scheduler) {
@@ -183,13 +173,6 @@ func WithReadyRunReconciler(r *ReadyRunReconciler) SchedulerOption {
 func WithPartitionEnsurer(p *PartitionEnsurer) SchedulerOption {
 	return func(s *Scheduler) {
 		s.partitionEnsurer = p
-	}
-}
-
-// WithPartitionTuner enables per-partition autovacuum tuning.
-func WithPartitionTuner(p *PartitionTuner) SchedulerOption {
-	return func(s *Scheduler) {
-		s.partitionTuner = p
 	}
 }
 
@@ -213,6 +196,15 @@ func WithOutboxFlusher(f *OutboxFlusher) SchedulerOption {
 	}
 }
 
+// WithDeadLetterCap applies the dead-letter queue cap to runs the reaper ends.
+func WithDeadLetterCap(limit DeadLetterCap) SchedulerOption {
+	return func(s *Scheduler) {
+		if s.reaper != nil {
+			s.reaper.WithDeadLetterCap(limit)
+		}
+	}
+}
+
 func WithOutboxArchiver(a *OutboxArchiver) SchedulerOption {
 	return func(s *Scheduler) {
 		s.outboxArchiver = a
@@ -231,13 +223,6 @@ func WithPlanDriftMonitor(m *PlanDriftMonitor) SchedulerOption {
 func WithIdempotencyGC(g *IdempotencyGC) SchedulerOption {
 	return func(s *Scheduler) {
 		s.idempotencyGC = g
-	}
-}
-
-// WithHeartbeatGC enables periodic deletion of orphaned heartbeat rows.
-func WithHeartbeatGC(g *HeartbeatGC) SchedulerOption {
-	return func(s *Scheduler) {
-		s.heartbeatGC = g
 	}
 }
 

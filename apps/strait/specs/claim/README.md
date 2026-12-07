@@ -23,12 +23,12 @@ npx everystate -workers auto -config specs/claim/ClaimBroken.cfg specs/claim/Cla
 | Action | Code |
 |---|---|
 | `Receive` | `PgQueQueue.reserveFromActiveBatch` (`internal/queue/pgque_dequeue.go`): a PgQue batch is redelivered until it is finished. |
-| `ClaimRun` | `PgQueQueue.claimRuns` (`internal/queue/pgque_claim.go`): one `UPDATE runs ... WHERE state = 'queued' AND ready_generation = ...` that also writes the attempt and the slot. |
+| `ClaimRun` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): one `UPDATE runs ... WHERE state = 'queued' AND ready_generation = ...` that also writes the attempt and the slot. |
 | `Ack` | `PgQueQueue.finishBatchReservation` (`internal/queue/pgque_dequeue.go`): `finish_batch` in its own transaction, after the claim committed. |
 | `Heartbeat` | `Queries.UpdateHeartbeat` (`internal/store`): extends the lease of the open attempt. |
 | `Complete`, `Fail` | the holder's completion writes (`internal/worker`, `Queries.UpdateRunStatus`): `WHERE state = 'running' AND ready_generation = <claim generation>`. |
 | `PauseResume` | workflow pause and resume: running to paused to queued with a new generation. |
-| `ReapScan`, `ReapWrite` | the lost-worker reaper (`internal/scheduler/reaper.go`): scan for lapsed leases, then one write that checks the generation and the lease again. |
+| `ReapScan`, `ReapWrite` | the lost-worker reaper (`internal/scheduler/reaper.go`): scan for lapsed leases and old heartbeats, then one write that checks the generation again and that no heartbeat arrived since the scan. |
 | `ReleaseRetry` | `PgQueQueue.ActivateDueRuns` (`internal/queue/pgque_ready.go`): clears `next_retry_at` and sends the ready event in one transaction. |
 | `Crash`, `Stall`, `LapseDead` | the environment: a killed process, a paused or partitioned one, and a lease running out. |
 

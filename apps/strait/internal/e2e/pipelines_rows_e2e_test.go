@@ -105,7 +105,7 @@ func jobRunCount(t *testing.T, stepRunID string) int {
 	t.Helper()
 	var n int
 	require.NoError(t, testEnv.DB.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM job_runs WHERE workflow_step_run_id = $1`, stepRunID).Scan(&n))
+		`SELECT COUNT(*) FROM runs WHERE workflow_step_run_id = $1`, stepRunID).Scan(&n))
 	return n
 }
 

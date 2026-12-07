@@ -703,7 +703,7 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-				if strings.Contains(sql, "job_run_read_state") {
+				if strings.Contains(sql, "JOIN runs jr") {
 					return &mockRows{scanFns: []func(dest ...any) error{
 						func(dest ...any) error {
 							*(dest[0].(*string)) = "step-run-1"

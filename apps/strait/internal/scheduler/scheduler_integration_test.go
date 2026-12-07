@@ -99,6 +99,20 @@ func intCreateJob(t *testing.T, ctx context.Context, st *store.Queries, projectI
 	return job
 }
 
+// intAgeAttempt makes the open attempt of a claimed run look as if its worker sent its last
+// heartbeat at the given time.
+func intAgeAttempt(t *testing.T, ctx context.Context, runID string, heartbeat time.Time) {
+	t.Helper()
+	tag, err := getTestDB(t).Pool.Exec(ctx, `
+		UPDATE run_attempts
+		SET started_at = $2::timestamptz - interval '5 minutes',
+		    heartbeat_at = $2::timestamptz,
+		    lease_expires_at = $2::timestamptz
+		WHERE run_id = $1::uuid AND outcome IS NULL`, runID, heartbeat)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, tag.RowsAffected())
+}
+
 func intClaimRuns(t *testing.T, ctx context.Context, q *queue.PgQueQueue, want int) []domain.JobRun {
 	t.Helper()
 	claimed := make([]domain.JobRun, 0, want)
@@ -318,26 +332,8 @@ func TestIntegration_ReaperStaleRunDetection_RetriesWhenAttemptsRemain(t *testin
 	// Dequeue to move to dequeued status.
 	_ = intClaimRuns(t, ctx, q, 1)
 
-	// Transition to executing with an old heartbeat (simulating stale).
-	staleHeartbeat := time.Now().Add(-10 * time.Minute)
-	startedAt := time.Now().Add(-15 * time.Minute)
-	if _, err := getTestDB(t).Pool.Exec(ctx, `
-		UPDATE job_run_state
-		SET status = $2, started_at = $3, heartbeat_at = $4, finished_at = NULL, updated_at = NOW()
-		WHERE run_id = $1
-	`, run.ID, domain.RunStateRunning, startedAt, staleHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed stale executing state: %v", err)
-	}
-	if _, err := getTestDB(t).Pool.Exec(ctx, `
-		INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-		VALUES ($1, $2, FALSE)
-	`, run.ID, staleHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"age heartbeat row: %v", err)
-	}
+	// Age the heartbeat of the claimed attempt (simulating stale).
+	intAgeAttempt(t, ctx, run.ID, time.Now().Add(-10*time.Minute))
 
 	// Create a reaper with a 5-minute stale threshold.
 	reaper := scheduler.NewReaper(st, time.Second, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil)
@@ -353,24 +349,8 @@ func TestIntegration_ReaperStaleRunDetection_RetriesWhenAttemptsRemain(t *testin
 	require.EqualValues(t, 2, got.Attempt)
 	require.Nil(t, got.FinishedAt)
 
-	var retryAttempt int
-	var nextRetryAt time.Time
-	require.NoError(t, getTestDB(t).Pool.
-		QueryRow(ctx,
-			`
-		SELECT attempt, next_retry_at
-		FROM job_retries
-		WHERE run_id = $1 AND cleared = FALSE
-		ORDER BY id DESC
-		LIMIT 1`,
-
-			run.ID,
-		).Scan(&retryAttempt, &nextRetryAt))
-	require.EqualValues(t, 2, retryAttempt)
-	require.True(t, nextRetryAt.
-		After(time.
-			Now().Add(-time.Second)))
-
+	require.NotNil(t, got.NextRetryAt)
+	require.True(t, got.NextRetryAt.After(time.Now().Add(-time.Second)))
 }
 
 func TestIntegration_ReaperStaleRunDetection_CrashesWhenAttemptsExhausted(t *testing.T) {
@@ -393,25 +373,7 @@ func TestIntegration_ReaperStaleRunDetection_CrashesWhenAttemptsExhausted(t *tes
 
 	_ = intClaimRuns(t, ctx, q, 1)
 
-	staleHeartbeat := time.Now().Add(-10 * time.Minute)
-	startedAt := time.Now().Add(-15 * time.Minute)
-	if _, err := getTestDB(t).Pool.Exec(ctx, `
-		UPDATE job_run_state
-		SET status = $2, started_at = $3, heartbeat_at = $4, finished_at = NULL, updated_at = NOW()
-		WHERE run_id = $1
-	`, run.ID, domain.RunStateRunning, startedAt, staleHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed stale executing state: %v", err)
-	}
-	if _, err := getTestDB(t).Pool.Exec(ctx, `
-		INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-		VALUES ($1, $2, FALSE)
-	`, run.ID, staleHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"age heartbeat row: %v", err)
-	}
+	intAgeAttempt(t, ctx, run.ID, time.Now().Add(-10*time.Minute))
 
 	reaper := scheduler.NewReaper(st, time.Second, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil)
 	reaper.ReapOnce(ctx)

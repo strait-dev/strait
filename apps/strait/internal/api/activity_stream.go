@@ -126,7 +126,7 @@ func writeActivityStreamKeepalive(w io.Writer) error {
 }
 
 // handleProjectActivityStream serves a real-time SSE stream of a project's
-// events. Subscribes to job_runs, workflow_runs, and event_triggers
+// events. Subscribes to the run, workflow run, and event trigger
 // channels and merges them into a single stream.
 func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectID")

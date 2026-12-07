@@ -123,10 +123,6 @@ func (m *mockSchedulerStore) UpdateRunStatus(ctx context.Context, id string, fro
 	return m.reaper.UpdateRunStatus(ctx, id, from, to, fields)
 }
 
-func (m *mockSchedulerStore) ScheduleRetry(_ context.Context, _ string, _ time.Time, _ int) error {
-	return nil
-}
-
 func (m *mockSchedulerStore) DeleteTerminalRunsPastRetention(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error) {
 	return m.reaper.DeleteTerminalRunsPastRetention(ctx, shortRetention, longRetention)
 }
@@ -274,14 +270,6 @@ func (m *mockSchedulerStore) DeleteAuditDeadletterOlderThan(_ context.Context, _
 	return nil, nil
 }
 
-func (m *mockSchedulerStore) ArchiveTerminalRunsPastRetention(_ context.Context, _, _ time.Duration, _ int) (int64, error) {
-	return 0, nil
-}
-
-func (m *mockSchedulerStore) DeleteHistoryRunsPastRetention(_ context.Context, _ time.Time, _ int) (int64, error) {
-	return 0, nil
-}
-
 func (m *mockSchedulerStore) ArchiveConsumedOutboxBatch(_ context.Context, _ time.Duration, _ int) (int64, error) {
 	return 0, nil
 }
@@ -292,10 +280,6 @@ func (m *mockSchedulerStore) DeleteOutboxHistoryPastRetention(_ context.Context,
 
 func (m *mockSchedulerStore) PurgeQuarantinedOutboxOlderThan(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
-}
-
-func (m *mockSchedulerStore) GetRunFromHistory(_ context.Context, _ string) (*domain.JobRun, error) {
-	return nil, nil
 }
 
 func testSchedulerConfig() *config.Config {
@@ -444,17 +428,6 @@ func TestWithSLOEvaluator_WiresSchedulerComponent(t *testing.T) {
 	require.Equal(t, evaluator,
 		s.sloEvaluator,
 	)
-}
-
-func TestWithHeartbeatGC_WiresSchedulerComponent(t *testing.T) {
-	t.Parallel()
-
-	gc := &HeartbeatGC{}
-	s := &Scheduler{}
-
-	WithHeartbeatGC(gc)(s)
-	require.Equal(t, gc,
-		s.heartbeatGC)
 }
 
 func TestScheduler_Start_Success(t *testing.T) {
@@ -649,4 +622,8 @@ func TestScheduler_Start_LoadJobsError_Wrapped(t *testing.T) {
 	assert.Contains(t, err.
 		Error(), "load cron jobs")
 	assert.ErrorIs(t, err, storeErr)
+}
+
+func (m *mockSchedulerStore) RequeueWaitingRun(context.Context, string, json.RawMessage) error {
+	return nil
 }

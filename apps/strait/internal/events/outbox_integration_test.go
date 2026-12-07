@@ -316,13 +316,11 @@ func TestOutboxCapture(t *testing.T) {
 	t.Run("EVT-001 a resumed run publishes that it is queued", func(t *testing.T) {
 		f := newOutboxFixture(t)
 		run := testutil.MustCreateRun(t, f.ctx, f.queries, f.job, nil)
-		_, err := eventsDB.Pool.Exec(f.ctx, `UPDATE job_run_state SET status = 'paused' WHERE run_id = $1`, run.ID)
+		_, err := eventsDB.Pool.Exec(f.ctx, `UPDATE runs SET state = 'paused' WHERE id = $1`, run.ID)
 		require.NoError(t, err)
 		f.clearOutbox(t)
 
-		// Resuming keeps the paused status and starts a new ready generation.
-		_, err = eventsDB.Pool.Exec(f.ctx, `UPDATE job_run_state SET ready_generation = ready_generation + 1 WHERE run_id = $1`, run.ID)
-		require.NoError(t, err)
+		require.NoError(t, f.queries.UpdateRunStatus(f.ctx, run.ID, domain.RunStatePaused, domain.RunStateQueued, nil))
 
 		assert.Equal(t, []string{"run.state_changed:queued"}, f.topics(t, "run"))
 	})

@@ -1105,7 +1105,7 @@ func assertRunCount(t *testing.T, ctx context.Context, jobID, key string, want i
 	var got int
 	require.NoError(t, getTestDB(t).Pool.
 		QueryRow(ctx,
-			`SELECT COUNT(*) FROM job_runs WHERE job_id = $1 AND idempotency_key = $2`,
+			`SELECT COUNT(*) FROM runs WHERE definition_id = $1 AND idempotency_key = $2`,
 
 			jobID,
 			key).Scan(&got))
@@ -1119,7 +1119,7 @@ func assertRunsForJob(t *testing.T, ctx context.Context, jobID string, want int)
 	var got int
 	require.NoError(t, getTestDB(t).Pool.
 		QueryRow(ctx,
-			`SELECT COUNT(*) FROM job_runs WHERE job_id = $1`,
+			`SELECT COUNT(*) FROM runs WHERE definition_id = $1`,
 
 			jobID).Scan(&got))
 	require.Equal(t, want, got)

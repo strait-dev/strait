@@ -3,7 +3,6 @@ package queue
 import (
 	"context"
 	"errors"
-	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -17,15 +16,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// mockBatchDB implements store.DBTX + CopyFromer for unit testing EnqueueBatch.
+// mockBatchDB implements store.DBTX and pgx batches for unit testing EnqueueBatch.
 type mockBatchDB struct {
-	mu          sync.Mutex
-	copyFromFn  func(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error)
-	execFn      func(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	queryRowFn  func(ctx context.Context, sql string, args ...any) pgx.Row
-	execCalls   []execCall
-	copyFromN   int64
-	copyFromErr error
+	mu         sync.Mutex
+	execFn     func(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	queryRowFn func(ctx context.Context, sql string, args ...any) pgx.Row
+	execCalls  []execCall
+	batches    []*pgx.Batch
+	scanErr    error
+	closeErr   error
 }
 
 type execCall struct {
@@ -33,29 +32,52 @@ type execCall struct {
 	args []any
 }
 
-func (m *mockBatchDB) CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error) {
-	if m.copyFromFn != nil {
-		return m.copyFromFn(ctx, tableName, columnNames, rowSrc)
-	}
-	// Count rows from source to simulate COPY.
-	var count int64
-	for rowSrc.Next() {
-		if _, err := rowSrc.Values(); err != nil {
-			return 0, err
-		}
-		count++
-	}
-	if err := rowSrc.Err(); err != nil {
-		return 0, err
-	}
-	if m.copyFromErr != nil {
-		return 0, m.copyFromErr
-	}
-	if m.copyFromN > 0 {
-		return m.copyFromN, nil
-	}
-	return count, nil
+func (m *mockBatchDB) SendBatch(_ context.Context, b *pgx.Batch) pgx.BatchResults {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.batches = append(m.batches, b)
+	return &mockInsertResults{scanErr: m.scanErr, closeErr: m.closeErr}
 }
+
+// insertArgs returns the arguments of the run inserts of the only batch sent.
+func (m *mockBatchDB) insertArgs(t *testing.T) [][]any {
+	t.Helper()
+	require.Len(t, m.batches, 1, "the runs travel in one round trip")
+	args := make([][]any, 0, m.batches[0].Len())
+	for _, queued := range m.batches[0].QueuedQueries {
+		args = append(args, queued.Arguments)
+	}
+	return args
+}
+
+type mockInsertResults struct {
+	scanErr  error
+	closeErr error
+}
+
+func (r *mockInsertResults) Exec() (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil }
+func (r *mockInsertResults) Query() (pgx.Rows, error)         { return nil, nil }
+func (r *mockInsertResults) QueryRow() pgx.Row {
+	return &mockRow{scanFn: func(dest ...any) error {
+		if r.scanErr != nil {
+			return r.scanErr
+		}
+		if createdAt, ok := dest[0].(*time.Time); ok {
+			*createdAt = time.Now()
+		}
+		return nil
+	}}
+}
+func (r *mockInsertResults) Close() error { return r.closeErr }
+func (r *mockInsertResults) Tx() pgx.Tx   { return nil }
+
+// Positions among the arguments of a run insert.
+const (
+	runPriorityArg      = 10
+	runExecutionModeArg = 12
+	runMetadataArg      = 16
+	runTagsArg          = 17
+)
 
 func (m *mockBatchDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	m.mu.Lock()
@@ -87,9 +109,9 @@ func (m *mockBatchDB) getExecCalls() []execCall {
 }
 
 var _ store.DBTX = (*mockBatchDB)(nil)
-var _ CopyFromer = (*mockBatchDB)(nil)
+var _ batchSender = (*mockBatchDB)(nil)
 
-// mockNoCopyDB implements store.DBTX but NOT CopyFromer.
+// mockNoCopyDB implements store.DBTX without pgx batches.
 type mockNoCopyDB struct{}
 
 func (m *mockNoCopyDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
@@ -214,35 +236,37 @@ func TestEnqueueBatch_PastScheduledAt_StatusQueued(t *testing.T) {
 			Status)
 }
 
-func TestEnqueueBatch_CopyFromError(t *testing.T) {
+func TestEnqueueBatch_InsertAndCommitErrors(t *testing.T) {
 	t.Parallel()
-	db := &mockBatchDB{
-		copyFromErr: errors.New("copy protocol error"),
-	}
-	q := NewPostgresRunWriter(db)
 
-	runs := []*domain.JobRun{{JobID: "job-1", ProjectID: "proj-1"}}
-	_, err := q.EnqueueBatch(context.Background(), runs)
-	require.Error(t,
-		err)
-	require.Equal(t,
-		"enqueue batch: copy from: copy protocol error",
+	run := func() []*domain.JobRun { return []*domain.JobRun{{JobID: "job-1", ProjectID: "proj-1"}} }
+	wantErr := errors.New("connection lost")
 
-		err.Error())
+	_, err := NewPostgresRunWriter(&mockBatchDB{scanErr: wantErr}).EnqueueBatch(context.Background(), run())
+	require.ErrorIs(t, err, wantErr)
+
+	n, err := NewPostgresRunWriter(&mockBatchDB{closeErr: wantErr}).EnqueueBatch(context.Background(), run())
+	require.ErrorIs(t, err, wantErr, "a batch that does not commit created nothing")
+	require.Zero(t, n)
+
+	_, err = NewPostgresRunWriter(&mockBatchDB{scanErr: pgx.ErrNoRows}).EnqueueBatch(context.Background(), run())
+	var terminal *TerminalEnqueueError
+	require.ErrorAs(t, err, &terminal)
+	require.Equal(t, "job_not_found", terminal.Reason)
+
+	keyed := run()
+	keyed[0].IdempotencyKey = "key-1"
+	_, err = NewPostgresRunWriter(&mockBatchDB{scanErr: pgx.ErrNoRows}).EnqueueBatch(context.Background(), keyed)
+	require.ErrorIs(t, err, domain.ErrIdempotencyConflict)
 }
 
-func TestEnqueueBatch_NoCopyFromSupport(t *testing.T) {
+func TestEnqueueBatch_NoBatchSupport(t *testing.T) {
 	t.Parallel()
 	q := NewPostgresRunWriter(&mockNoCopyDB{})
 
 	runs := []*domain.JobRun{{JobID: "job-1", ProjectID: "proj-1"}}
 	_, err := q.EnqueueBatch(context.Background(), runs)
-	require.Error(t,
-		err)
-	require.Equal(t,
-		"enqueue batch: underlying db does not support CopyFrom",
-
-		err.Error())
+	require.EqualError(t, err, "enqueue batch: underlying db does not support batches")
 }
 
 func TestEnqueueBatch_DoesNotIssueExplicitNotify(t *testing.T) {
@@ -268,16 +292,7 @@ func TestEnqueueBatch_DoesNotIssueExplicitNotify(t *testing.T) {
 
 func TestEnqueueBatch_TagsSerialized(t *testing.T) {
 	t.Parallel()
-	var capturedRows [][]any
-	db := &mockBatchDB{
-		copyFromFn: func(_ context.Context, _ pgx.Identifier, _ []string, rowSrc pgx.CopyFromSource) (int64, error) {
-			for rowSrc.Next() {
-				vals, _ := rowSrc.Values()
-				capturedRows = append(capturedRows, slices.Clone(vals))
-			}
-			return int64(len(capturedRows)), rowSrc.Err()
-		},
-	}
+	db := &mockBatchDB{}
 	q := NewPostgresRunWriter(db)
 
 	runs := []*domain.JobRun{{
@@ -287,86 +302,12 @@ func TestEnqueueBatch_TagsSerialized(t *testing.T) {
 	}}
 	_, err := q.EnqueueBatch(context.Background(), runs)
 	require.NoError(t, err)
-	require.Len(t,
-		capturedRows,
-		1)
 
-	// tags is at index 23 in copyFromColumns.
-	tagsVal, ok := capturedRows[0][23].([]byte)
-	require.True(t,
-		ok)
-
-	tagsStr := string(tagsVal)
-	require.Greater(t,
-		len(tagsStr), 2)
-
-	// JSON should contain both keys (order may vary).
-}
-
-func TestPrepareEnqueue_IncludesJobConfigSnapshot(t *testing.T) {
-	t.Parallel()
-
-	enabled := true
-	paused := false
-	maxConcurrency := 12
-	maxConcurrencyPerKey := 3
-	q := NewPostgresRunWriter(&mockNoCopyDB{})
-
-	query, args, err := q.prepareEnqueue(&domain.JobRun{
-		JobID:                   "job-1",
-		ProjectID:               "proj-1",
-		JobEnabled:              &enabled,
-		JobPaused:               &paused,
-		JobMaxConcurrency:       &maxConcurrency,
-		JobMaxConcurrencyPerKey: &maxConcurrencyPerKey,
-	})
-	require.NoError(t, err)
-
-	require.Contains(t, query, "job_enabled, job_paused, job_max_concurrency, job_max_concurrency_per_key")
-	require.Len(t, args, 36)
-	require.Same(t, &enabled, args[30])
-	require.Same(t, &paused, args[31])
-	require.Same(t, &maxConcurrency, args[32])
-	require.Same(t, &maxConcurrencyPerKey, args[33])
-}
-
-func TestEnqueueBatch_JobConfigSnapshotCopied(t *testing.T) {
-	t.Parallel()
-
-	var capturedColumns []string
-	var capturedRows [][]any
-	db := &mockBatchDB{
-		copyFromFn: func(_ context.Context, _ pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error) {
-			capturedColumns = slices.Clone(columnNames)
-			for rowSrc.Next() {
-				vals, _ := rowSrc.Values()
-				capturedRows = append(capturedRows, slices.Clone(vals))
-			}
-			return int64(len(capturedRows)), rowSrc.Err()
-		},
-	}
-	q := NewPostgresRunWriter(db)
-	enabled := true
-	paused := false
-	maxConcurrency := 12
-	maxConcurrencyPerKey := 3
-
-	_, err := q.EnqueueBatch(context.Background(), []*domain.JobRun{{
-		JobID:                   "job-1",
-		ProjectID:               "proj-1",
-		JobEnabled:              &enabled,
-		JobPaused:               &paused,
-		JobMaxConcurrency:       &maxConcurrency,
-		JobMaxConcurrencyPerKey: &maxConcurrencyPerKey,
-	}})
-	require.NoError(t, err)
-
-	require.Equal(t, copyFromColumns, capturedColumns)
-	require.Len(t, capturedRows, 1)
-	require.Same(t, &enabled, capturedRows[0][30])
-	require.Same(t, &paused, capturedRows[0][31])
-	require.Same(t, &maxConcurrency, capturedRows[0][32])
-	require.Same(t, &maxConcurrencyPerKey, capturedRows[0][33])
+	args := db.insertArgs(t)
+	require.Len(t, args, 1)
+	tags, ok := args[0][runTagsArg].([]byte)
+	require.True(t, ok)
+	require.JSONEq(t, `{"env":"prod","region":"us-east-1"}`, string(tags))
 }
 
 // Adversarial batch tests.
@@ -401,16 +342,7 @@ func TestEnqueueBatch_LargeBatch_100Runs(t *testing.T) {
 
 func TestEnqueueBatch_NilTags_DefaultsToEmptyJSON(t *testing.T) {
 	t.Parallel()
-	var capturedRows [][]any
-	db := &mockBatchDB{
-		copyFromFn: func(_ context.Context, _ pgx.Identifier, _ []string, rowSrc pgx.CopyFromSource) (int64, error) {
-			for rowSrc.Next() {
-				vals, _ := rowSrc.Values()
-				capturedRows = append(capturedRows, slices.Clone(vals))
-			}
-			return int64(len(capturedRows)), rowSrc.Err()
-		},
-	}
+	db := &mockBatchDB{}
 	q := NewPostgresRunWriter(db)
 
 	runs := []*domain.JobRun{
@@ -420,12 +352,12 @@ func TestEnqueueBatch_NilTags_DefaultsToEmptyJSON(t *testing.T) {
 	_, err := q.EnqueueBatch(context.Background(), runs)
 	require.NoError(t, err)
 
-	for _, row := range capturedRows {
-		tagsVal, ok := row[23].([]byte)
-		require.True(t,
-			ok)
-		require.Equal(t,
-			"{}", string(tagsVal))
+	args := db.insertArgs(t)
+	require.Len(t, args, 2)
+	for _, row := range args {
+		tags, ok := row[runTagsArg].([]byte)
+		require.True(t, ok)
+		require.Equal(t, "{}", string(tags))
 	}
 }
 

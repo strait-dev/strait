@@ -125,7 +125,7 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 			Area:              "job health stats",
 			Current:           ComplexityJobHistory,
 			Target:            ComplexityConstant,
-			Evidence:          "GetJobHealthStats aggregates over job_runs history for each requested window",
+			Evidence:          "GetJobHealthStats aggregates over finished runs for each requested window",
 			ImprovementReason: "incremental or bounded stats avoid history scans in trigger/executor hot paths",
 		},
 		{
@@ -181,7 +181,7 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 			Area:              "health percentiles",
 			Current:           ComplexityJobHistory,
 			Target:            ComplexityConstant,
-			Evidence:          "PERCENTILE_CONT sorts matching job_runs in synchronous health calls",
+			Evidence:          "PERCENTILE_CONT sorts matching runs in synchronous health calls",
 			ImprovementReason: "hot paths need cheap counts; full percentiles can be async or observability-only",
 		},
 		{

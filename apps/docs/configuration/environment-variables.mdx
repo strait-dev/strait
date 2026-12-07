@@ -329,7 +329,7 @@ longer than the tag value by the longest time a record can wait before its reten
 | `EVENT_TRIGGER_RETENTION_DAYS` | - | Legacy day-based event trigger retention setting. |
 | `INDEX_MAINTENANCE_INTERVAL` | `24h` | Interval for scheduler index maintenance. |
 | `REAPER_DELETE_BATCH_SIZE` | `5000` | Max rows removed per retention reaper batch. |
-| `TERMINAL_ARCHIVE_ENABLED` | `true` | Archive terminal runs out of hot tables when retention jobs run. |
+| `TERMINAL_ARCHIVE_ENABLED` | `true` | Keep finished runs for `RUN_RETENTION_LONG`. When `false`, completed, failed, canceled, and expired runs are deleted after `RUN_RETENTION_SHORT`. |
 | `PARTITION_RECLAIM_ENABLED` | `false` | Enable periodic partition reclaim. |
 | `PARTITION_RECLAIM_INTERVAL` | `24h` | Partition reclaim interval when enabled. |
 | `PARTITION_RECLAIM_SAFETY_MONTHS` | `2` | Minimum months retained before reclaiming partitions. |

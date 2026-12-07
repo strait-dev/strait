@@ -109,7 +109,7 @@ func (h *Harness) RunOutcomes(ctx context.Context, runIDs []string) (map[string]
 	for start := 0; start < len(runIDs); start += chunk {
 		ids := runIDs[start:min(start+chunk, len(runIDs))]
 		rows, err := h.Pool.Query(ctx,
-			`SELECT run_id, status, finished_at FROM job_run_read_state WHERE run_id = ANY($1)`, ids)
+			`SELECT id, state, finished_at FROM runs WHERE id = ANY($1)`, ids)
 		if err != nil {
 			return nil, fmt.Errorf("query run outcomes: %w", err)
 		}

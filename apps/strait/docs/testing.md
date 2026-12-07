@@ -121,13 +121,12 @@ STRAIT_CRASH_KILLS=1000 STRAIT_CRASH_STRICT=1 go test -tags crash -run TestP0Bar
 | `STRAIT_CRASH_LEASE=production` | Starts every process with the shipped lease: `STALE_THRESHOLD` 60 s and `REAPER_INTERVAL` 30 s. Unset, the processes use a 4 s lease and a 1 s reaper, so a takeover takes seconds. |
 | `STRAIT_CRASH_BINARY=/path/to/strait` | Skips the build when iterating on a test. The binary must be built with `-tags crash`, or kill points never fire and the "no kill point fired" check fails. |
 
-**Known failures.** A test that fails against the engine because of a filed bug starts with
-`knownFailure(t, "<issue>")` (`internal/crash/known_failures_test.go`). It skips unless
-`STRAIT_CRASH_STRICT=1`, so an unrelated change is not red on a pull request; CI runs it
-strict on every other trigger, so `v2` stays red until the bug is fixed. A bar the engine
-misses is listed in `knownMisses` with its bug and measured number, logs the finding, and then
-goes through `knownFailure`. The pull request that fixes the bug removes the call. Never fix
-an engine bug inside a test change.
+**Known failures.** A bar the engine misses because of a filed bug is listed in `knownMisses`
+or guarded by `knownMiss(t, "<issue>")` (`internal/crash/known_failures_test.go`). Outside
+`STRAIT_CRASH_STRICT=1` the miss is logged and the rest of the test still runs, so an unrelated
+change is not red on a pull request; CI runs strict on every other trigger, so `v2` stays red
+until the bug is fixed. The pull request that fixes the bug removes the entry. Never fix an
+engine bug inside a test change.
 
 ### In CI
 

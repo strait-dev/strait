@@ -74,7 +74,7 @@ func TestPriorityPromoter_PromotesAgedRuns(t *testing.T) {
 	// Backdate the rows so they are older than the threshold.
 	for _, r := range runs {
 		_, err := tdb.Pool.Exec(ctx, `
-			UPDATE job_runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1
+			UPDATE runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1
 		`, r.ID)
 		require.NoError(t, err)
 
@@ -97,58 +97,12 @@ func TestPriorityPromoter_PromotesAgedRuns(t *testing.T) {
 	cancel()
 	<-done
 
-	var maxStatePriority int
-	require.NoError(t, tdb.Pool.
-		QueryRow(
-			ctx, `SELECT MAX(priority) FROM job_run_state WHERE job_id = $1`,
-
-			runs[0].JobID).Scan(
-		&maxStatePriority))
-	assert.EqualValues(t, 10, maxStatePriority)
-
-	var maxReadPriority int
-	require.NoError(t, tdb.Pool.
-		QueryRow(
-			ctx, `
-		SELECT MAX(priority)
-		FROM job_run_read_state
-		WHERE job_id = $1`,
-
-			runs[0].
-				JobID).Scan(&maxReadPriority))
-	assert.EqualValues(t, 11, maxReadPriority)
-
-	var maxLedgerPriority int
-	require.NoError(t, tdb.Pool.
-		QueryRow(
-			ctx, `SELECT MAX(priority) FROM job_runs WHERE job_id = $1`,
-
-			runs[0].JobID).Scan(&maxLedgerPriority))
-	assert.EqualValues(t, 10, maxLedgerPriority)
-
-	var priorityEvents int
-	require.NoError(t, tdb.Pool.
-		QueryRow(
-			ctx, `
-		SELECT COUNT(*)
-		FROM job_run_priority_events e
-		JOIN job_runs jr ON jr.id = e.run_id
-		WHERE jr.job_id = $1`,
-
-			runs[0].JobID).Scan(&priorityEvents))
-	assert.Equal(t, len(runs),
-		priorityEvents,
-	)
-
-	var maxClaimPri int
-	require.NoError(t, tdb.Pool.
-		QueryRow(
-			ctx, `SELECT MAX(priority) FROM job_run_queue WHERE job_id = $1`,
-
-			runs[0].JobID).Scan(
-		&maxClaimPri))
-	assert.EqualValues(t, 10, maxClaimPri)
-
+	var minPriority, maxPriority int
+	require.NoError(t, tdb.Pool.QueryRow(ctx,
+		`SELECT MIN(priority), MAX(priority) FROM runs WHERE definition_id = $1`, runs[0].JobID,
+	).Scan(&minPriority, &maxPriority))
+	assert.Equal(t, 11, minPriority)
+	assert.Equal(t, 11, maxPriority)
 }
 
 func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
@@ -160,7 +114,7 @@ func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
 	runs := createJobAndQueuedRuns(t, st, q, 3, 1000, 0)
 	// Backdate them.
 	for _, r := range runs {
-		_, err := tdb.Pool.Exec(ctx, `UPDATE job_runs SET created_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, r.ID)
+		_, err := tdb.Pool.Exec(ctx, `UPDATE runs SET created_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, r.ID)
 		require.NoError(t, err)
 
 	}
@@ -183,7 +137,7 @@ func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
 	var maxPri int
 	require.NoError(t, tdb.Pool.
 		QueryRow(
-			ctx, `SELECT MAX(priority) FROM job_run_read_state WHERE job_id = $1`,
+			ctx, `SELECT MAX(priority) FROM runs WHERE definition_id = $1`,
 
 			runs[0].JobID).
 		Scan(&maxPri))
@@ -217,7 +171,7 @@ func TestPriorityPromoter_DoesNotTouchFresh(t *testing.T) {
 	var maxPri int
 	require.NoError(t, tdb.Pool.
 		QueryRow(
-			ctx, `SELECT MAX(priority) FROM job_run_read_state WHERE job_id = $1`,
+			ctx, `SELECT MAX(priority) FROM runs WHERE definition_id = $1`,
 
 			runs[0].JobID).
 		Scan(&maxPri))
@@ -238,7 +192,7 @@ func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {
 	// Rather than reusing, just create another job to keep isolation clean.
 	oldRuns := createJobAndQueuedRuns(t, st, q, 1, 1, 0)
 	// Backdate the low-priority one.
-	_, err := tdb.Pool.Exec(ctx, `UPDATE job_runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, oldRuns[0].ID)
+	_, err := tdb.Pool.Exec(ctx, `UPDATE runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, oldRuns[0].ID)
 	require.NoError(t, err)
 
 	// Run the promoter enough times to bump the low-priority run above the
@@ -263,7 +217,7 @@ func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {
 		var pri int
 		require.NoError(t, tdb.Pool.
 			QueryRow(
-				ctx, `SELECT priority FROM job_run_read_state WHERE run_id = $1`,
+				ctx, `SELECT priority FROM runs WHERE id = $1`,
 
 				oldRuns[0].ID).Scan(
 			&pri))

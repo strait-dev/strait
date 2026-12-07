@@ -57,8 +57,8 @@ func TestIntegration_RunsRateLimitWindowSlides(t *testing.T) {
 		require.True(t, rateLimited(trigger()), "the window is full")
 
 		_, err := db.Pool.Exec(ctx, `
-			UPDATE job_runs SET created_at = NOW() - interval '61 seconds'
-			WHERE id = (SELECT id FROM job_runs WHERE job_id = $1 ORDER BY created_at ASC LIMIT 1)`, job.ID)
+			UPDATE runs SET created_at = NOW() - interval '61 seconds'
+			WHERE id = (SELECT id FROM runs WHERE definition_id = $1 ORDER BY created_at ASC LIMIT 1)`, job.ID)
 		require.NoError(t, err)
 
 		assert.NoError(t, trigger(), "one run left the window, so one slot is free")

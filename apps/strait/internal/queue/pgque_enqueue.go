@@ -51,9 +51,6 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 
 func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
 	ready := normalizePgQueEnqueueStatus(run)
-	if err := q.markPgQueStorage(ctx, tx); err != nil {
-		return err
-	}
 	if err := q.runWriter.EnqueueInTx(ctx, tx, run); err != nil {
 		return err
 	}
@@ -122,9 +119,6 @@ func (q *PgQueQueue) EnqueueBatchInTx(ctx context.Context, tx store.DBTX, runs [
 }
 
 func (q *PgQueQueue) enqueueBatchOnTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) (int64, error) {
-	if err := q.markPgQueStorage(ctx, tx); err != nil {
-		return 0, err
-	}
 	inserted, err := NewPostgresRunWriter(tx).EnqueueBatch(ctx, runs)
 	if err != nil {
 		return 0, err

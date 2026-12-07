@@ -99,19 +99,18 @@ func (w TimerWake) Late() time.Duration { return w.WokeAt.Sub(w.DueAt) }
 // time and its promotions.
 func (s *Stack) TimerWakes(ctx context.Context) ([]TimerWake, error) {
 	rows, err := s.DB.Query(ctx, `
-		SELECT r.id, COALESCE(r.payload->>'key', ''), rs.status, st.scheduled_at,
+		SELECT r.id, COALESCE(r.payload->>'key', ''), r.state, r.scheduled_at,
 		       w.first_wake, COALESCE(w.wakes, 0),
-		       (SELECT count(*) FROM job_run_ready_events re WHERE re.run_id = r.id AND re.reason = 'delayed_due'),
-		       rs.started_at
-		FROM job_runs r
-		JOIN job_run_state st ON st.run_id = r.id
-		JOIN job_run_read_state rs ON rs.run_id = r.id
+		       -- A delayed run is created at ready generation 1 and activated at 2.
+		       (SELECT count(*) FROM strait_pgque_ready_events re WHERE re.run_id = r.id AND re.ready_generation = 2),
+		       r.started_at
+		FROM runs r
 		LEFT JOIN LATERAL (
 			SELECT min(e.created_at) AS first_wake, count(*) AS wakes
-			FROM job_run_lifecycle_events e
-			WHERE e.run_id = r.id AND e.from_status = 'scheduled' AND e.to_status = 'queued'
+			FROM run_events e
+			WHERE e.run_id = r.id AND e.data->>'from' = 'scheduled' AND e.data->>'to' = 'queued'
 		) w ON true
-		WHERE r.project_id = $1 AND st.scheduled_at IS NOT NULL`, s.projectID)
+		WHERE r.project_id = $1 AND r.scheduled_at IS NOT NULL`, s.projectID)
 	if err != nil {
 		return nil, fmt.Errorf("read timer wakes: %w", err)
 	}

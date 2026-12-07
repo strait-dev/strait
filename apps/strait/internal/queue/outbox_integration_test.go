@@ -12,7 +12,6 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -113,7 +112,7 @@ func TestOutbox_ClaimMarkCycle(t *testing.T) {
 	flushTx, err := testDB.Pool.Begin(ctx)
 	require.NoError(t, err)
 
-	rows, err := st.ClaimUnconsumedOutbox(ctx, 10)
+	rows, err := store.ClaimOutboxInTx(ctx, flushTx, 10, "test-flusher", time.Minute)
 	require.NoError(t, err)
 	assert.Len(t, rows, 3)
 
@@ -121,10 +120,9 @@ func TestOutbox_ClaimMarkCycle(t *testing.T) {
 	for _, r := range rows {
 		ids = append(ids, r.ID)
 	}
-	require.NoError(t, st.MarkOutboxConsumed(ctx,
-		ids))
+	require.NoError(t, store.MarkOutboxConsumedInTx(ctx, flushTx, ids))
 
-	_ = flushTx.Commit(ctx)
+	require.NoError(t, flushTx.Commit(ctx))
 
 	// All consumed now.
 	count, _ := st.CountUnconsumedOutbox(ctx)
@@ -188,8 +186,6 @@ func TestOutbox_EmptyWriteNoOp(t *testing.T) {
 }
 
 func TestOutbox_ConcurrentFlushersDoNotDuplicate(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	mustClean(t, ctx)
@@ -208,44 +204,34 @@ func TestOutbox_ConcurrentFlushersDoNotDuplicate(t *testing.T) {
 	_ = tx.Commit(ctx)
 	_ = st
 
-	// Two concurrent flushers claiming with SKIP LOCKED. Each flusher
-	// must hold its own transaction so the row locks persist across the
-	// claim-then-mark-consumed-then-commit sequence.
-	type result struct {
-		ids []string
+	// The first flusher owns the outbox until it commits, so a second flusher
+	// claims nothing in the meantime and nothing twice afterwards.
+	first, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer first.Rollback(ctx) //nolint:errcheck // no-op after commit.
+	claimed, err := store.ClaimOutboxInTx(ctx, first, 5, "first", time.Minute)
+	require.NoError(t, err)
+	require.Len(t, claimed, 5)
+
+	second, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer second.Rollback(ctx) //nolint:errcheck // no-op after commit.
+	blocked, err := store.ClaimOutboxInTx(ctx, second, 20, "second", time.Minute)
+	require.NoError(t, err)
+	require.Empty(t, blocked)
+
+	ids := make([]string, 0, len(claimed))
+	for _, r := range claimed {
+		ids = append(ids, r.ID)
 	}
-	ch := make(chan result, 2)
-	for range 2 {
-		concWG.Go(func() {
-			ftx, _ := testDB.Pool.Begin(ctx)
-			defer ftx.Rollback(ctx)
-			rows, err := store.ClaimUnconsumedOutboxInTx(ctx, ftx, 20)
-			if err != nil {
-				ch <- result{}
-				return
-			}
-			var ids []string
-			for _, r := range rows {
-				ids = append(ids, r.ID)
-			}
-			_ = store.MarkOutboxConsumedInTx(ctx, ftx, ids)
-			_ = ftx.Commit(ctx)
-			ch <- result{ids: ids}
-		})
+	require.NoError(t, store.MarkOutboxConsumedInTx(ctx, first, ids))
+	require.NoError(t, store.MarkOutboxClaimsAckedInTx(ctx, first, ids))
+	require.NoError(t, first.Commit(ctx))
+
+	rest, err := store.ClaimOutboxInTx(ctx, second, 20, "second", time.Minute)
+	require.NoError(t, err)
+	require.Len(t, rest, 15)
+	for _, r := range rest {
+		assert.NotContains(t, ids, r.ID)
 	}
-
-	seen := map[string]bool{}
-	for range 2 {
-		r := <-ch
-		for _, id := range r.ids {
-			assert.False(t, seen[id])
-
-			seen[id] = true
-		}
-	}
-	assert.Len(t, seen, 20)
-
-	count, _ := st.CountUnconsumedOutbox(ctx)
-	assert.EqualValues(t, 0, count)
-
 }

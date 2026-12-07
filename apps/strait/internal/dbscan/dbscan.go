@@ -12,18 +12,24 @@ type Scanner interface {
 	Scan(dest ...any) error
 }
 
-// ScanRun scans a single job_runs row into a domain.JobRun.
+// ScanRun scans a single run row into a domain.JobRun.
 func ScanRun(scanner Scanner) (*domain.JobRun, error) {
-	return scanRun(scanner, false)
+	return scanRun(scanner, nil)
 }
 
 // ScanRunWithCacheVersion scans a job run row with cache_version appended as
 // the final selected column.
 func ScanRunWithCacheVersion(scanner Scanner) (*domain.JobRun, error) {
-	return scanRun(scanner, true)
+	return scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.CacheVersion} })
 }
 
-func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) {
+// ScanClaimedRun scans a job run row a claim returned, with the claim
+// generation as the final selected column.
+func ScanClaimedRun(scanner Scanner) (*domain.JobRun, error) {
+	return scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.ClaimGeneration} })
+}
+
+func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun, error) {
 	var run domain.JobRun
 	var payload []byte
 	var result []byte
@@ -79,8 +85,8 @@ func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) 
 		&isRollback,
 		&replayedRunID,
 	}
-	if includeCacheVersion {
-		dest = append(dest, &run.CacheVersion)
+	if extra != nil {
+		dest = append(dest, extra(&run)...)
 	}
 
 	err := scanner.Scan(dest...)

@@ -51,7 +51,6 @@ func newBatchFlushRun(ctx context.Context, request batchFlushRunRequest) *domain
 		IsRollback:    false,
 		Metadata:      metadata,
 	}
-	stampRunJobConfig(run, request.job)
 	return run
 }
 

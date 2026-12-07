@@ -205,8 +205,8 @@ func TestIntegration_HandleTaskResult_Fallback_DoesNotCompleteTaskWhenRunUpdateF
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	if _, err := env.DB.Pool.Exec(ctx, `
-		UPDATE job_runs
-		SET status = $1, finished_at = NOW(), result = $2::jsonb
+		UPDATE runs
+		SET state = $1, finished_at = NOW(), result = $2::jsonb
 		WHERE id = $3
 	`, domain.RunStateCanceled, json.RawMessage(`{"already":true}`), runID); err != nil {
 		require.Failf(t, "test failure",

@@ -14,7 +14,8 @@ import (
 func TestReaper_RetryStaleRunUsesBackoffAndKeepsWorkflowCallbackSilent(t *testing.T) {
 	t.Parallel()
 
-	var scheduledAttempt int
+	var queuedAttempt any
+	var retryAt time.Time
 	var transitionedTo domain.RunStateName
 	callbackCalled := false
 	callback := &mockWorkflowCallback{
@@ -27,42 +28,24 @@ func TestReaper_RetryStaleRunUsesBackoffAndKeepsWorkflowCallbackSilent(t *testin
 		getJobFn: func(context.Context, string) (*domain.Job, error) {
 			return &domain.Job{MaxAttempts: 3}, nil
 		},
-		scheduleRetryFn: func(_ context.Context, runID string, at time.Time, attempt int) error {
-			require.Equal(t, "run-1",
-				runID,
-			)
-			require.True(t, at.
-				After(time.
-					Now()))
-
-			scheduledAttempt = attempt
-			return nil
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, from, to domain.RunStateName, fields map[string]any) error {
-			require.Equal(t, domain.
-				RunStateRunning,
-
-				from)
-			require.NotContains(t, fields,
-				"failure_reason")
+		updateRunStatusFn: func(_ context.Context, runID string, from, to domain.RunStateName, fields map[string]any) error {
+			require.Equal(t, "run-1", runID)
+			require.Equal(t, domain.RunStateRunning, from)
+			require.NotContains(t, fields, "failure_reason")
 
 			transitionedTo = to
+			queuedAttempt = fields["attempt"]
+			retryAt, _ = fields["next_retry_at"].(time.Time)
 			return nil
 		},
 	}
 	reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, callback)
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 1}
-	require.Equal(t, staleRetryRequeued, reaper.
-		retryStaleRun(context.
-			Background(), run))
-	require.Equal(t, 2,
-		scheduledAttempt,
-	)
-	require.Equal(t, domain.
-		RunStateQueued,
 
-		transitionedTo,
-	)
+	require.Equal(t, staleRetryRequeued, reaper.retryStaleRun(context.Background(), run))
+	require.EqualValues(t, 2, queuedAttempt)
+	require.True(t, retryAt.After(time.Now()), "the requeue write carries the retry time")
+	require.Equal(t, domain.RunStateQueued, transitionedTo)
 	require.False(t, callbackCalled)
 }
 
@@ -73,10 +56,8 @@ func TestReaper_RetryStaleRunStopsWhenAttemptsExhausted(t *testing.T) {
 		getJobFn: func(context.Context, string) (*domain.Job, error) {
 			return &domain.Job{MaxAttempts: 2}, nil
 		},
-		scheduleRetryFn: func(context.Context, string, time.Time, int) error {
-			require.Fail(t,
-
-				"ScheduleRetry should not be called after attempts are exhausted")
+		updateRunStatusFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+			require.Fail(t, "the retry decision must not write when it cannot retry")
 			return nil
 		},
 	}
@@ -95,8 +76,8 @@ func TestReaper_RetryStaleRunStopsWhenJobMissing(t *testing.T) {
 		getJobFn: func(context.Context, string) (*domain.Job, error) {
 			return nil, nil
 		},
-		scheduleRetryFn: func(context.Context, string, time.Time, int) error {
-			require.Fail(t, "ScheduleRetry should not be called when the job is missing")
+		updateRunStatusFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+			require.Fail(t, "the retry decision must not write when it cannot retry")
 			return nil
 		},
 	}
@@ -124,7 +105,6 @@ func TestReaper_LostHeartbeat(t *testing.T) {
 			getJobFn: func(context.Context, string) (*domain.Job, error) {
 				return &domain.Job{MaxAttempts: 2}, nil
 			},
-			scheduleRetryFn: func(context.Context, string, time.Time, int) error { return nil },
 			updateRunStatusFn: func(_ context.Context, id string, from, target domain.RunStateName, got map[string]any) error {
 				require.Equal(t, "run-1", id, "the same run is retried, so its idempotency key is kept")
 				reason, _ := got["failure_reason"].(domain.FailureReason)

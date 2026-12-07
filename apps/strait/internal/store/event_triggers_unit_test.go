@@ -108,36 +108,26 @@ func newReceiveEventTx(t *testing.T, payload json.RawMessage, failStep string, f
 					return pgconn.CommandTag{}, failErr
 				}
 				return pgconn.NewCommandTag("UPDATE 1"), nil
-			case strings.Contains(sql, "UPDATE job_run_state"):
-				require.Equal(t, []any{domain.RunStateQueued, "run-1", domain.RunStateWaiting}, args)
-				if failStep == "run-state-error" {
-					return pgconn.CommandTag{}, failErr
-				}
-				if failStep == "run-state-conflict" {
-					return pgconn.NewCommandTag("UPDATE 0"), nil
-				}
-				return pgconn.NewCommandTag("UPDATE 1"), nil
-			case strings.Contains(sql, "INSERT INTO job_run_cache_versions"):
-				require.Equal(t, []any{"run-1"}, args)
-				return pgconn.NewCommandTag("INSERT 0 1"), nil
-			case strings.Contains(sql, "INSERT INTO job_run_lifecycle_events"):
-				require.Equal(t, "run-1", args[0])
-				require.Equal(t, domain.RunStateWaiting, args[1])
-				require.Equal(t, domain.RunStateQueued, args[2])
-				require.Equal(t, 2, args[3])
-				return pgconn.NewCommandTag("INSERT 0 1"), nil
 			default:
 				require.Failf(t, "unexpected exec", "sql=%s args=%v call=%d", sql, args, execCalls)
 				return pgconn.CommandTag{}, nil
 			}
 		},
 		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-			require.Contains(t, sql, "SELECT attempt")
-			require.Equal(t, []any{"run-1"}, args)
-			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*int)) = 2
-				return nil
-			}}
+			if strings.Contains(sql, "SELECT count(*) FROM moved") {
+				require.Equal(t, []any{"run-1", domain.RunStateWaiting}, args[:2])
+				return &mockRow{scanFn: func(dest ...any) error {
+					if failStep == "run-state-error" {
+						return failErr
+					}
+					if failStep != "run-state-conflict" {
+						*(dest[0].(*int)) = 1
+					}
+					return nil
+				}}
+			}
+			require.Failf(t, "unexpected query row", "sql=%s args=%v", sql, args)
+			return &mockRow{}
 		},
 	}
 	return tx

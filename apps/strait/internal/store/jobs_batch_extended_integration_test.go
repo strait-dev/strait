@@ -985,7 +985,7 @@ func TestJobs_ListRunsByOrg_ExcludesRetentionMaskedRuns(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, projectID)
 	visibleRun := mustCreateRun(t, ctx, q, job)
 	maskedRun := mustCreateRun(t, ctx, q, job)
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET visible_until = NOW() WHERE id = $1`, maskedRun.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET visible_until = NOW() WHERE id = $1`, maskedRun.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"mask run: %v", err)

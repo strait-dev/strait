@@ -82,7 +82,7 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 
 		var batchRuns int
 		require.NoError(t, db.Pool.QueryRow(ctx,
-			`SELECT count(*) FROM job_runs WHERE batch_id = $1 AND project_id = $2`,
+			`SELECT count(*) FROM runs WHERE batch_id = $1 AND project_id = $2`,
 			out.Body.BatchID, projectID).Scan(&batchRuns))
 		assert.Equal(t, 3, batchRuns, "every run of the batch is stored with the batch id")
 
@@ -96,7 +96,7 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 
 	t.Run("strait-v2-plan#11 a rejected bulk trigger stores no run", func(t *testing.T) {
 		var before int
-		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM job_runs WHERE project_id = $1`, projectID).Scan(&before))
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, projectID).Scan(&before))
 
 		_, err, status := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
 			{Payload: []byte(`{"n":1}`)},
@@ -106,7 +106,7 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 		assert.GreaterOrEqual(t, status, http.StatusBadRequest)
 
 		var after int
-		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM job_runs WHERE project_id = $1`, projectID).Scan(&after))
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, projectID).Scan(&after))
 		assert.Equal(t, before, after, "a rejected bulk trigger stores no run")
 	})
 
@@ -127,7 +127,7 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 
 		var stored int
 		require.NoError(t, db.Pool.QueryRow(ctx,
-			`SELECT count(*) FROM job_runs WHERE batch_id = $1`, out.Body.BatchID).Scan(&stored))
+			`SELECT count(*) FROM runs WHERE batch_id = $1`, out.Body.BatchID).Scan(&stored))
 		assert.Equal(t, 2, stored)
 	})
 }

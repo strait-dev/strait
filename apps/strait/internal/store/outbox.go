@@ -48,6 +48,11 @@ type QuarantinedOutboxRow struct {
 	RetryOfOutboxID *string
 }
 
+// outboxFlusherLockSQL makes one flush transaction at a time the owner of the
+// enqueue outbox. It runs as its own statement so the claim that follows reads
+// everything the previous owner committed.
+const outboxFlusherLockSQL = `SELECT pg_try_advisory_xact_lock(hashtextextended('strait:enqueue-outbox-flusher', 0))`
+
 const claimOutboxSQL = `
 	WITH candidates AS (
 		SELECT oc.outbox_id
@@ -60,7 +65,6 @@ const claimOutboxSQL = `
 		        AND eo.consumed_at IS NULL
 		  )
 		ORDER BY oc.created_at ASC, oc.outbox_id ASC
-		FOR UPDATE OF oc SKIP LOCKED
 		LIMIT $1
 	),
 	leased AS (
@@ -72,7 +76,7 @@ const claimOutboxSQL = `
 		    attempts = attempts + 1,
 		    updated_at = NOW()
 		FROM candidates c
-		WHERE oc.outbox_id = c.outbox_id
+		WHERE oc.outbox_id = c.outbox_id AND oc.status = 'ready'
 		RETURNING oc.outbox_id
 	)
 	SELECT eo.id, eo.project_id, eo.job_id, eo.payload, eo.metadata,
@@ -85,27 +89,10 @@ const claimOutboxSQL = `
 	ORDER BY eo.created_at ASC
 `
 
-// ClaimUnconsumedOutbox fetches up to `limit` unconsumed outbox rows on
-// the pool without a holding transaction. The caller must be aware that
-// SKIP LOCKED releases locks as soon as the statement returns, so this
-// variant is NOT safe for concurrent flushers. Use ClaimUnconsumedOutboxInTx
-// with a pgx.Tx when running multiple flushers.
-func (q *Queries) ClaimUnconsumedOutbox(ctx context.Context, limit int) ([]OutboxRow, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimUnconsumedOutbox")
-	defer span.End()
-	return claimOutboxOnConn(ctx, q.db, limit)
-}
-
-// ClaimUnconsumedOutboxInTx is the safe-for-concurrent-flushers variant:
-// the caller passes their own pgx.Tx, and FOR UPDATE SKIP LOCKED row
-// locks are held for the duration of that transaction. Commit marks the
-// claim durable; rollback returns the rows to the unclaimed pool.
-func ClaimUnconsumedOutboxInTx(ctx context.Context, tx pgx.Tx, limit int) ([]OutboxRow, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimUnconsumedOutboxInTx")
-	defer span.End()
-	return claimOutboxOnConn(ctx, tx, limit)
-}
-
+// ClaimOutboxInTx leases up to limit ready rows for the caller's transaction,
+// oldest first. One transaction at a time claims: while another holds the
+// outbox it returns no rows. Commit keeps what the caller did with the rows;
+// rollback returns them.
 func ClaimOutboxInTx(ctx context.Context, tx pgx.Tx, limit int, leaseOwner string, leaseDuration time.Duration) ([]OutboxRow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimOutboxInTx")
 	defer span.End()
@@ -118,6 +105,14 @@ func ClaimOutboxInTx(ctx context.Context, tx pgx.Tx, limit int, leaseOwner strin
 	}
 	if leaseOwner == "" {
 		leaseOwner = "outbox-flusher"
+	}
+
+	var leader bool
+	if err := tx.QueryRow(ctx, outboxFlusherLockSQL).Scan(&leader); err != nil {
+		return nil, fmt.Errorf("lock enqueue outbox: %w", err)
+	}
+	if !leader {
+		return nil, nil
 	}
 
 	rows, err := tx.Query(ctx, claimOutboxSQL, limit, leaseOwner, leaseDuration)
@@ -201,51 +196,8 @@ func MarkOutboxClaimsAckedInTx(ctx context.Context, tx pgx.Tx, ids []string) err
 	return nil
 }
 
-// claimOutboxOnConn is the shared implementation; accepts anything with
-// a Query method so both *Queries.db and pgx.Tx work.
-func claimOutboxOnConn(ctx context.Context, q outboxQuerier, limit int) ([]OutboxRow, error) {
-	if limit <= 0 {
-		limit = 500
-	}
-	rows, err := q.Query(ctx, `
-		SELECT eo.id, eo.project_id, eo.job_id, eo.payload, eo.metadata,
-		       eo.idempotency_key, eo.scheduled_at, eo.priority, eo.created_at, eo.retry_of_outbox_id,
-		       COALESCE(j.execution_mode, 'http'),
-		       COALESCE(NULLIF(j.queue_name, ''), 'default')
-		FROM enqueue_outbox eo
-		LEFT JOIN jobs j ON j.id = eo.job_id
-		WHERE eo.consumed_at IS NULL
-		ORDER BY eo.created_at ASC
-		LIMIT $1
-		FOR UPDATE OF eo SKIP LOCKED
-	`, limit)
-	if err != nil {
-		return nil, fmt.Errorf("claim outbox: %w", err)
-	}
-	defer rows.Close()
-
-	var out []OutboxRow
-	for rows.Next() {
-		var r OutboxRow
-		if err := rows.Scan(
-			&r.ID, &r.ProjectID, &r.JobID, &r.Payload, &r.Metadata,
-			&r.IdempotencyKey, &r.ScheduledAt, &r.Priority, &r.CreatedAt, &r.RetryOfOutboxID,
-			&r.ExecutionMode, &r.QueueName,
-		); err != nil {
-			return nil, fmt.Errorf("scan outbox: %w", err)
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-// outboxQuerier is the minimal surface both pgx.Tx and DBTX satisfy.
-type outboxQuerier interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-}
-
 // MarkOutboxConsumed sets consumed_at=NOW() for each id. Called by the
-// flusher in the same transaction as the job_runs insert.
+// flusher in the same transaction as the run insert.
 func (q *Queries) MarkOutboxConsumed(ctx context.Context, ids []string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkOutboxConsumed")
 	defer span.End()

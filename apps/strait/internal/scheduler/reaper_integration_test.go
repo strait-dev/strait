@@ -116,12 +116,6 @@ func (baseReaperStore) CreateAuditEvent(_ context.Context, _ *domain.AuditEvent)
 func (baseReaperStore) DeleteAuditEventDeadletter(_ context.Context, _, _ string) error {
 	return nil
 }
-func (baseReaperStore) ArchiveTerminalRunsPastRetention(_ context.Context, _, _ time.Duration, _ int) (int64, error) {
-	return 0, nil
-}
-func (baseReaperStore) DeleteHistoryRunsPastRetention(_ context.Context, _ time.Time, _ int) (int64, error) {
-	return 0, nil
-}
 func (baseReaperStore) ArchiveConsumedOutboxBatch(_ context.Context, _ time.Duration, _ int) (int64, error) {
 	return 0, nil
 }
@@ -131,8 +125,9 @@ func (baseReaperStore) DeleteOutboxHistoryPastRetention(_ context.Context, _ tim
 func (baseReaperStore) PurgeQuarantinedOutboxOlderThan(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
 }
-func (baseReaperStore) GetRunFromHistory(_ context.Context, _ string) (*domain.JobRun, error) {
-	return nil, nil
+
+func (baseReaperStore) RequeueWaitingRun(_ context.Context, _ string, _ json.RawMessage) error {
+	return nil
 }
 
 // 1. monitorQueueDepth

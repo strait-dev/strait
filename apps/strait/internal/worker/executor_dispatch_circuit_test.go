@@ -57,11 +57,6 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 				RunStateQueued,
 	)
 
-	if _, ok := calls[0].fields["next_retry_at"]; ok {
-		require.Failf(t, "test failure",
-
-			"next_retry_at must not be in job_runs UPDATE fields; lives in job_retries side table now")
-	}
 	scheduled := store.scheduleRetries()
 	require.Len(t, scheduled,
 		1)

@@ -11,6 +11,7 @@ import (
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/store"
 )
 
 const (
@@ -23,6 +24,9 @@ const (
 
 func (e *Executor) execute(ctx context.Context, run *domain.JobRun) {
 	ctx = withDispatchCache(ctx)
+	// Every status write below is fenced on this claim, so an attempt that
+	// outlived its lease cannot end or requeue the attempt that replaced it.
+	ctx = store.WithRunClaim(ctx, run.ID, run.ClaimGeneration)
 	ec := &ExecutionContext{
 		Run:   run,
 		Start: time.Now(),
@@ -80,7 +84,7 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 		return
 	}
 
-	e.heartbeat.Register(run.ID)
+	e.heartbeat.RegisterClaim(run.ID, run.ClaimGeneration)
 	defer e.heartbeat.Deregister(run.ID)
 
 	attemptTimeout := e.dispatchTimeout(job, policy, readiness.prefetch.adaptiveStats)

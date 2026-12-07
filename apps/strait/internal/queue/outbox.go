@@ -29,8 +29,8 @@ func uniqueJobIDs(entries []OutboxEntry) []string {
 // Callers that have their own DB transaction can write an OutboxEntry
 // to the enqueue_outbox table as part of that transaction, guaranteeing
 // atomic commit of user state and enqueue intent. The scheduler's
-// OutboxFlusher then moves those rows into job_runs asynchronously
-// with SKIP LOCKED so multiple flushers are safe.
+// OutboxFlusher then turns those rows into runs asynchronously; one
+// flusher at a time owns the outbox.
 
 // OutboxEntry describes a future enqueue.
 type OutboxEntry struct {

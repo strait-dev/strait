@@ -420,15 +420,6 @@ func TestLoad_DefaultStatementTimeout(t *testing.T) {
 	)
 }
 
-func TestCopyFromColumnsIncludesMetadata(t *testing.T) {
-	t.Parallel()
-	require.True(t,
-		slices.Contains(copyFromColumns,
-
-			"metadata",
-		))
-}
-
 func TestEnqueue_TagsJSON_NonEmpty(t *testing.T) {
 	t.Parallel()
 	var capturedArgs []any
@@ -455,7 +446,7 @@ func TestEnqueue_TagsJSON_NonEmpty(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	tagsArg, ok := capturedArgs[23].([]byte)
+	tagsArg, ok := capturedArgs[runTagsArg].([]byte)
 	require.True(t,
 		ok)
 	assert.NotEqual(t, "{}",
@@ -489,7 +480,7 @@ func TestEnqueue_TagsJSON_Empty(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	tagsArg, ok := capturedArgs[23].([]byte)
+	tagsArg, ok := capturedArgs[runTagsArg].([]byte)
 	require.True(t,
 		ok)
 	assert.Equal(t,
@@ -522,7 +513,7 @@ func TestEnqueue_MetadataJSON_NonEmpty(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	metaArg, ok := capturedArgs[34].([]byte)
+	metaArg, ok := capturedArgs[runMetadataArg].([]byte)
 	require.True(t,
 		ok)
 	assert.NotEqual(t, "{}",
@@ -556,7 +547,7 @@ func TestEnqueue_MetadataJSON_Empty(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	metaArg, ok := capturedArgs[34].([]byte)
+	metaArg, ok := capturedArgs[runMetadataArg].([]byte)
 	require.True(t,
 		ok)
 	assert.Equal(t,
@@ -588,7 +579,7 @@ func TestEnqueue_DefaultExecutionMode_HTTP(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	execMode, ok := capturedArgs[28].(string)
+	execMode, ok := capturedArgs[runExecutionModeArg].(string)
 	require.True(t,
 		ok)
 	assert.Equal(t,
@@ -624,7 +615,7 @@ func TestEnqueue_ExplicitExecutionMode_Preserved(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	execMode, ok := capturedArgs[28].(string)
+	execMode, ok := capturedArgs[runExecutionModeArg].(string)
 	require.True(t,
 		ok)
 	assert.Equal(t,

@@ -34,12 +34,12 @@ func TestDUR075_RunEventFloodUsesCurrentSchema(t *testing.T) {
 	source := string(data)
 	assert.NotContains(t, source, "event_type")
 	assert.NotContains(t, source, "run_events (id, run_id, project_id")
-	assert.NotContains(t, source, "job_runs (id, job_id, project_id, status, payload, triggered_by, created_at, updated_at)")
+	assert.NotContains(t, source, "job_runs")
 
 	for _, required := range []string{
 		"run_events (id, run_id, type, level, message, data, created_at)",
 		"'loadtest_flood'",
-		"job_runs (id, job_id, project_id, status, payload, triggered_by, created_at)",
+		"runs (id, definition_id, project_id, state, payload, triggered_by, created_at)",
 		"'scenario', 'clock_skew'",
 	} {
 		assert.Contains(t, source, required)
@@ -55,11 +55,11 @@ func TestDUR106_RunEventFloodCleanupIsRunScoped(t *testing.T) {
 	source := string(data)
 	for _, required := range []string{
 		"DELETE FROM run_events re",
-		"USING job_runs jr",
+		"USING runs jr",
 		"re.run_id = jr.id",
 		"jr.project_id = $1",
 		"AND re.run_id = $2",
-		"DELETE FROM job_runs",
+		"DELETE FROM runs",
 		"WHERE id = $2",
 	} {
 		assert.Contains(t, source, required)

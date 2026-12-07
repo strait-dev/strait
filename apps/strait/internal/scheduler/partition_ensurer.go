@@ -12,13 +12,13 @@ import (
 
 // Daily partition ensurer.
 //
-// cmd/strait calls store.EnsureJobRunsPartitions at startup. This
-// goroutine re-runs it daily so a long-lived service never drifts into
-// the "no partition for current month" failure mode.
+// The enqueue outbox history is partitioned by month. This loop creates the
+// current month and the months ahead, so a long-lived service never reaches a
+// month with no partition.
 
 const partitionEnsurerAdvisoryLockID int64 = 0x5450727448454E00 // "StPrtHEN"
 
-// PartitionEnsurer runs periodically to keep job_runs partitions current.
+// PartitionEnsurer runs periodically to keep outbox history partitions current.
 type PartitionEnsurer struct {
 	store          PartitionEnsurerStore
 	advisoryLocker AdvisoryLocker
@@ -32,7 +32,6 @@ type PartitionEnsurer struct {
 // PartitionEnsurerStore is the minimal store surface the ensurer needs.
 // Satisfied by *store.Queries.
 type PartitionEnsurerStore interface {
-	EnsureJobRunsPartitions(ctx context.Context, monthsAhead int) error
 	EnsureOutboxHistoryPartitions(ctx context.Context, monthsAhead int) error
 }
 
@@ -120,11 +119,6 @@ func (p *PartitionEnsurer) runOnce(ctx context.Context) (err error) {
 }
 
 func (p *PartitionEnsurer) runLocked(ctx context.Context) error {
-	if err := p.store.EnsureJobRunsPartitions(ctx, p.monthsAhead); err != nil {
-		p.logger.Warn("ensure partitions failed", "error", err)
-		p.errors.Add(1)
-		return err
-	}
 	if err := p.store.EnsureOutboxHistoryPartitions(ctx, p.monthsAhead); err != nil {
 		p.logger.Warn("ensure outbox history partitions failed", "error", err)
 		p.errors.Add(1)

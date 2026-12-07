@@ -11,10 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type archiveTerminalCall struct {
+type runRetentionCall struct {
 	shortRetention time.Duration
 	longRetention  time.Duration
-	batchSize      int
 }
 
 type retentionCutoffCall struct {
@@ -30,37 +29,25 @@ type consumedOutboxCall struct {
 type recordingArchiveRetentionStore struct {
 	*mockReaperStore
 
-	archiveTerminalCalls []archiveTerminalCall
-	historyCalls         []retentionCutoffCall
-	archiveOutboxCalls   []consumedOutboxCall
-	outboxHistoryCalls   []retentionCutoffCall
-	quarantinedCalls     []retentionCutoffCall
+	runRetentionCalls  []runRetentionCall
+	archiveOutboxCalls []consumedOutboxCall
+	outboxHistoryCalls []retentionCutoffCall
+	quarantinedCalls   []retentionCutoffCall
 
-	archiveTerminalRows int64
-	historyRows         int64
-	archiveOutboxRows   int64
-	outboxHistoryRows   int64
-	quarantinedRows     int64
+	runRows           int64
+	archiveOutboxRows int64
+	outboxHistoryRows int64
+	quarantinedRows   int64
 
-	archiveTerminalErr error
-	historyErr         error
-	archiveOutboxErr   error
-	outboxHistoryErr   error
-	quarantinedErr     error
+	runErr           error
+	archiveOutboxErr error
+	outboxHistoryErr error
+	quarantinedErr   error
 }
 
-func (s *recordingArchiveRetentionStore) ArchiveTerminalRunsPastRetention(_ context.Context, shortRetention, longRetention time.Duration, batchSize int) (int64, error) {
-	s.archiveTerminalCalls = append(s.archiveTerminalCalls, archiveTerminalCall{
-		shortRetention: shortRetention,
-		longRetention:  longRetention,
-		batchSize:      batchSize,
-	})
-	return s.archiveTerminalRows, s.archiveTerminalErr
-}
-
-func (s *recordingArchiveRetentionStore) DeleteHistoryRunsPastRetention(_ context.Context, cutoff time.Time, batchSize int) (int64, error) {
-	s.historyCalls = append(s.historyCalls, retentionCutoffCall{cutoff: cutoff, batchSize: batchSize})
-	return s.historyRows, s.historyErr
+func (s *recordingArchiveRetentionStore) DeleteTerminalRunsPastRetention(_ context.Context, shortRetention, longRetention time.Duration) (int64, error) {
+	s.runRetentionCalls = append(s.runRetentionCalls, runRetentionCall{shortRetention: shortRetention, longRetention: longRetention})
+	return s.runRows, s.runErr
 }
 
 func (s *recordingArchiveRetentionStore) ArchiveConsumedOutboxBatch(_ context.Context, olderThan time.Duration, batchSize int) (int64, error) {
@@ -84,12 +71,11 @@ func TestReaper_ArchiveRetentionUsesDefaultBatchAndRetentionWindows(t *testing.T
 	shortRetention := 7 * 24 * time.Hour
 	longRetention := 30 * 24 * time.Hour
 	store := &recordingArchiveRetentionStore{
-		mockReaperStore:     &mockReaperStore{},
-		archiveTerminalRows: 1,
-		historyRows:         2,
-		archiveOutboxRows:   3,
-		outboxHistoryRows:   4,
-		quarantinedRows:     5,
+		mockReaperStore:   &mockReaperStore{},
+		runRows:           1,
+		archiveOutboxRows: 3,
+		outboxHistoryRows: 4,
+		quarantinedRows:   5,
 	}
 	reaper := NewReaper(store, time.Second, 30*time.Second, shortRetention, longRetention, true, nil).
 		WithArchiveEnabled(true)
@@ -99,21 +85,16 @@ func TestReaper_ArchiveRetentionUsesDefaultBatchAndRetentionWindows(t *testing.T
 	reaper.reapTerminalRetention(context.Background())
 	after := time.Now()
 
-	require.Equal(t, []archiveTerminalCall{{
-		shortRetention: shortRetention,
-		longRetention:  longRetention,
-		batchSize:      100,
-	}}, store.archiveTerminalCalls)
+	// With archiving on, no terminal run is deleted before the long window.
+	require.Equal(t, []runRetentionCall{{shortRetention: longRetention, longRetention: longRetention}}, store.runRetentionCalls)
 	require.Equal(t, []consumedOutboxCall{{
 		olderThan: shortRetention,
 		batchSize: 100,
 	}}, store.archiveOutboxCalls)
-	require.Len(t, store.historyCalls, 1)
 	require.Len(t, store.outboxHistoryCalls, 1)
 	require.Len(t, store.quarantinedCalls, 1)
 
 	for _, call := range []retentionCutoffCall{
-		store.historyCalls[0],
 		store.outboxHistoryCalls[0],
 		store.quarantinedCalls[0],
 	} {
@@ -123,21 +104,15 @@ func TestReaper_ArchiveRetentionUsesDefaultBatchAndRetentionWindows(t *testing.T
 	}
 }
 
-func TestReaper_ArchiveRetentionRecordsEachStoreError(t *testing.T) {
+func TestReaper_ArchiveRetentionRunsEveryStepAfterAnError(t *testing.T) {
 	t.Parallel()
 
-	errArchiveTerminal := errors.New("archive terminal failed")
-	errHistory := errors.New("history failed")
-	errArchiveOutbox := errors.New("archive outbox failed")
-	errOutboxHistory := errors.New("outbox history failed")
-	errQuarantined := errors.New("quarantined failed")
 	store := &recordingArchiveRetentionStore{
-		mockReaperStore:    &mockReaperStore{},
-		archiveTerminalErr: errArchiveTerminal,
-		historyErr:         errHistory,
-		archiveOutboxErr:   errArchiveOutbox,
-		outboxHistoryErr:   errOutboxHistory,
-		quarantinedErr:     errQuarantined,
+		mockReaperStore:  &mockReaperStore{},
+		runErr:           errors.New("run delete failed"),
+		archiveOutboxErr: errors.New("archive outbox failed"),
+		outboxHistoryErr: errors.New("outbox history failed"),
+		quarantinedErr:   errors.New("quarantined failed"),
 	}
 	reaper := NewReaper(store, time.Second, 30*time.Second, time.Hour, 2*time.Hour, true, nil).
 		WithArchiveEnabled(true).
@@ -145,19 +120,16 @@ func TestReaper_ArchiveRetentionRecordsEachStoreError(t *testing.T) {
 
 	reaper.reapTerminalRetention(context.Background())
 
-	require.Len(t, store.archiveTerminalCalls, 1)
-	require.Equal(t, 7, store.archiveTerminalCalls[0].batchSize)
+	require.Len(t, store.runRetentionCalls, 1)
 	require.Len(t, store.archiveOutboxCalls, 1)
 	require.Equal(t, 7, store.archiveOutboxCalls[0].batchSize)
 	require.Len(t, store.quarantinedCalls, 1)
 	require.Equal(t, 7, store.quarantinedCalls[0].batchSize)
-	require.Len(t, store.historyCalls, 1)
-	require.Equal(t, 7, store.historyCalls[0].batchSize)
 	require.Len(t, store.outboxHistoryCalls, 1)
 	require.Equal(t, 7, store.outboxHistoryCalls[0].batchSize)
 }
 
-func TestReaper_ReapHistoryRetentionErrorDoesNotReportDeletedRows(t *testing.T) {
+func TestReaper_RunRetentionErrorDoesNotReportDeletedRows(t *testing.T) {
 	var logs bytes.Buffer
 	previousLogger := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -165,15 +137,14 @@ func TestReaper_ReapHistoryRetentionErrorDoesNotReportDeletedRows(t *testing.T) 
 
 	store := &recordingArchiveRetentionStore{
 		mockReaperStore: &mockReaperStore{},
-		historyRows:     9,
-		historyErr:      errors.New("history delete failed"),
+		runRows:         9,
+		runErr:          errors.New("run delete failed"),
 	}
-	reaper := NewReaper(store, time.Second, 30*time.Second, time.Hour, 2*time.Hour, true, nil).
-		WithDeleteBatchSize(7)
+	reaper := NewReaper(store, time.Second, 30*time.Second, time.Hour, 2*time.Hour, true, nil)
 
-	reaper.reapHistoryRetention(context.Background())
+	reaper.reapTerminalRetention(context.Background())
 
-	require.Len(t, store.historyCalls, 1)
-	require.Contains(t, logs.String(), "failed to delete history runs past retention")
-	require.NotContains(t, logs.String(), "deleted history runs past retention")
+	require.Equal(t, []runRetentionCall{{shortRetention: time.Hour, longRetention: 2 * time.Hour}}, store.runRetentionCalls)
+	require.Contains(t, logs.String(), "failed to delete retained terminal runs")
+	require.NotContains(t, logs.String(), "deleted terminal runs past retention")
 }

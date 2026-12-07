@@ -10,6 +10,7 @@ import (
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 
 	"github.com/getsentry/sentry-go"
@@ -116,7 +117,7 @@ func (e *Executor) poll(ctx context.Context) {
 					})
 					sentry.Flush(2 * time.Second)
 					e.logger.Error("panic in executor goroutine", "run_id", run.ID, "panic", r)
-					e.handleSystemFailure(execCtx, &run, fmt.Sprintf("panic: %v", r))
+					e.handleSystemFailure(store.WithRunClaim(execCtx, run.ID, run.ClaimGeneration), &run, fmt.Sprintf("panic: %v", r))
 				}
 			}()
 			e.execute(execCtx, &run)

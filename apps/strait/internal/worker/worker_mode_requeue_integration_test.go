@@ -321,16 +321,10 @@ func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
 				cancellations.
 				Load())
 
-			// Retry schedule lives in the job_retries side table now;
-			// job_runs.next_retry_at is no longer written by the worker.
 			var nextRetryAt *time.Time
 			require.NoError(t, env.DB.
 				Pool.QueryRow(ctx,
-				`SELECT next_retry_at
-				 FROM job_retries
-				 WHERE run_id = $1 AND cleared = FALSE
-				 ORDER BY id DESC
-				 LIMIT 1`,
+				`SELECT next_retry_at FROM runs WHERE id = $1`,
 
 				run.ID).Scan(&nextRetryAt))
 			require.NotNil(t, nextRetryAt)

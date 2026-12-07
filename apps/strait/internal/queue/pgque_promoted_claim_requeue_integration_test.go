@@ -14,11 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestPgQue_RequeueOfAPromotedTimerClaimedByADeadWorker pins DUR-089: a timer
-// is promoted by a ready event while its state row still says delayed, a worker
-// claims it, and the worker dies before it starts. The reaper's requeue
-// (executing to queued) must move that run back to queued for another attempt;
-// it used to find no row, and the reaper then crashed a run with attempts left.
+// TestPgQue_RequeueOfAPromotedTimerClaimedByADeadWorker pins DUR-089: a timer is
+// promoted, a worker claims it, and the worker dies before it starts. The
+// reaper's requeue (running to queued) must move that run back to queued for
+// another attempt instead of crashing a run with attempts left.
 func TestPgQue_RequeueOfAPromotedTimerClaimedByADeadWorker(t *testing.T) {
 	t.Run("DUR-089 a claimed promoted timer is requeued, not left executing or crashed", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -50,8 +49,8 @@ func TestPgQue_RequeueOfAPromotedTimerClaimedByADeadWorker(t *testing.T) {
 		var stateStatus domain.RunStateName
 		var generationBefore int64
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT status, ready_generation FROM job_run_state WHERE run_id = $1`, run.ID).Scan(&stateStatus, &generationBefore))
-		require.Equal(t, domain.RunStateScheduled, stateStatus, "the state row still says delayed while the claim holds the run")
+			`SELECT state, ready_generation FROM runs WHERE id = $1`, run.ID).Scan(&stateStatus, &generationBefore))
+		require.Equal(t, domain.RunStateRunning, stateStatus)
 
 		err = st.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
 			"attempt":      2,
@@ -65,10 +64,10 @@ func TestPgQue_RequeueOfAPromotedTimerClaimedByADeadWorker(t *testing.T) {
 		var generationAfter int64
 		var claims int
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `
-			SELECT rs.status, s.ready_generation,
-			       (SELECT COUNT(*) FROM job_run_active_claims c WHERE c.run_id = s.run_id AND c.ready_generation = s.ready_generation)
-			FROM job_run_state s JOIN job_run_read_state rs ON rs.run_id = s.run_id
-			WHERE s.run_id = $1`, run.ID).Scan(&readStatus, &generationAfter, &claims))
+			SELECT r.state, r.ready_generation,
+			       (SELECT count(*) FROM run_slots s WHERE s.run_id = r.id)
+			FROM runs r
+			WHERE r.id = $1`, run.ID).Scan(&readStatus, &generationAfter, &claims))
 		assert.Equal(t, domain.RunStateQueued, readStatus)
 		assert.Greater(t, generationAfter, generationBefore, "the requeue must start a new ready generation")
 		assert.Zero(t, claims, "the dead worker's claim must not hold the new generation")

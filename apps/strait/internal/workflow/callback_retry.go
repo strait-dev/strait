@@ -70,7 +70,7 @@ func (s *StepCallback) scheduleStepRetry(ctx context.Context, jobRun *domain.Job
 // scheduleStepRetryWrites performs the three DB writes that record a step retry.
 // It must be called inside a transaction (via scheduleStepRetry) to guarantee
 // atomicity: if the process crashes between writes, the attempt counter and the
-// job_retries row would be inconsistent, permanently stalling the step.
+// run's retry time would be inconsistent, permanently stalling the step.
 func (s *StepCallback) scheduleStepRetryWrites(ctx context.Context, jobRun *domain.JobRun, stepRun *domain.WorkflowStepRun, nextRetryAt time.Time, newAttempt int) error {
 	if err := s.store.IncrementStepRunAttempt(ctx, stepRun.ID, newAttempt); err != nil {
 		return fmt.Errorf("increment step run attempt: %w", err)
