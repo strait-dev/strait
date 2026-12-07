@@ -133,15 +133,15 @@ an engine bug inside a test change.
 
 `.github/workflows/crash.yml` runs `internal/crash` in parallel shards, one job each, picked
 by test name (`-run` and `-skip`). The shards are listed in `.github/crash-shards.json`: `core`,
-`jobs-slow`, `jobs`, `pipelines`, and `timers`. Every top-level crash test belongs to exactly
-one shard. The `plan` job runs `apps/strait/scripts/crash-shards.sh check` and fails when a
+`jobs-slow`, `jobs`, `pipelines`, `timers`, and `outbox`. Every top-level crash test belongs to
+exactly one shard. The `plan` job runs `apps/strait/scripts/crash-shards.sh check` and fails when a
 test is in no shard or in two, or a shard selects nothing, so a new test needs a line in the
 JSON file (give it a shard of its own when it is slow). Each shard also fails first when its
 `-run` pattern selects no test, since an empty selection would pass green. A second job runs
 `go test -tags crash ./internal/crashpoint/...`, the only place the kill points' own tests run.
 
 The path filter is, under `apps/strait`: `cmd/strait`, `migrations`, and `internal/` `api`,
-`config`, `domain`, `queue`, `worker`, `workflow`, `scheduler`, `store`, `crash`, and
+`config`, `domain`, `events`, `queue`, `worker`, `workflow`, `scheduler`, `store`, `crash`, and
 `crashpoint`; plus `.github/workflows/crash.yml`, `.github/crash-shards.json`,
 `apps/strait/scripts/crash-shards.sh`, and `.github/actions/setup-go`.
 
@@ -155,6 +155,9 @@ Pull requests into `v2` do not run crash CI. Before one merges, the full crash p
 in a Boat sandbox twice: once on 16 vCPU and once on 4 vCPU, the GitHub runner size, where
 timing bugs show first (`cd apps/strait && go test -tags crash -count=1 -timeout 70m
 ./internal/crash/...`). The push that merges it then runs the 1,000 kill suite in CI.
+
+The `outbox` shard kills the leading event relay 100 times on every trigger, whatever the
+trigger's kill count.
 
 The `production-lease` shard runs only nightly and on manual dispatch. It runs
 `TestP0BarJobKills` and the job kill rows (`TestJobKillMidCall`, `TestJobKillClaimHolder`,

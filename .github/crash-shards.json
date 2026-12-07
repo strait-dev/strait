@@ -21,6 +21,11 @@
     "run": "^(TestP0Bar(TimerWake|SimulatedThreeDayWait|Failover|StalledEngineProcess)|TestTimer.*|TestEngineProcessClocks)$"
   },
   {
+    "name": "outbox",
+    "run": "^TestOutbox",
+    "kills": "100"
+  },
+  {
     "name": "production-lease",
     "run": "^(TestP0BarJobKills|TestJob(KillMidCall|KillClaimHolder|WorkerKilled|GatewayKilled))$",
     "nightly": true,
