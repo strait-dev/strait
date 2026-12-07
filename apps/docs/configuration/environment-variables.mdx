@@ -319,17 +319,22 @@ longer than the tag value by the longest time a record can wait before its reten
 
 ## Retention
 
+How long finished runs are kept is a project setting, `retention_runs_days` (30 by default), with
+an optional `retention_dead_letter_days` for dead-letter runs. The `run_retention_days` limit caps
+both. A run is never deleted while it still answers its idempotency key (24 hours) or while its
+job's dedup or rate limit window counts it. A deleted project is purged 30 days after the delete.
+
 | Variable | Default | Description |
 |---|---|---|
-| `RUN_RETENTION_SHORT` | `30d` | Retention for common terminal runs. |
-| `RUN_RETENTION_LONG` | `90d` | Retention for timeout, crash, and system-failure runs. |
+| `RUN_RETENTION_SHORT` | `30d` | Longest job `dedup_window_secs`, rate limit window, and SLO window, and the age at which consumed enqueue outbox rows move to history. |
+| `RUN_RETENTION_LONG` | `90d` | Age at which enqueue outbox history and quarantined rows are deleted. |
 | `WORKFLOW_RUN_RETENTION_DAYS` | `30` | Retention for workflow run data. |
 | `WORKFLOW_RETENTION` | `30d` | Legacy workflow retention duration used by scheduler cleanup. |
 | `EVENT_TRIGGER_RETENTION` | - | Duration for event trigger retention. |
 | `EVENT_TRIGGER_RETENTION_DAYS` | - | Legacy day-based event trigger retention setting. |
 | `INDEX_MAINTENANCE_INTERVAL` | `24h` | Interval for scheduler index maintenance. |
 | `REAPER_DELETE_BATCH_SIZE` | `5000` | Max rows removed per retention reaper batch. |
-| `TERMINAL_ARCHIVE_ENABLED` | `true` | Keep finished runs for `RUN_RETENTION_LONG`. When `false`, completed, failed, canceled, and expired runs are deleted after `RUN_RETENTION_SHORT`. |
+| `TERMINAL_ARCHIVE_ENABLED` | `true` | Move consumed enqueue outbox rows to history. When `false`, they are not moved and history is not trimmed. |
 | `PARTITION_RECLAIM_ENABLED` | `false` | Enable periodic partition reclaim. |
 | `PARTITION_RECLAIM_INTERVAL` | `24h` | Partition reclaim interval when enabled. |
 | `PARTITION_RECLAIM_SAFETY_MONTHS` | `2` | Minimum months retained before reclaiming partitions. |

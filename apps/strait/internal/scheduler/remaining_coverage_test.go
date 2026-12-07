@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -16,44 +15,6 @@ import (
 // Section separator.
 // Remaining coverage tests for components with thin coverage.
 // Section separator.
-
-func TestMemoryCleanup_Run_StopsOnCancel_RC(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	t.Parallel()
-
-	s := &rcMockMemoryCleanupStore{}
-	mc := NewMemoryCleanup(s, 10*time.Millisecond)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	concWG.Go(func() {
-		mc.Run(ctx)
-		close(done)
-	})
-
-	cancel()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "Run did not stop on context cancel")
-	}
-}
-
-func TestMemoryCleanup_CleanupError_Continues(t *testing.T) {
-	t.Parallel()
-
-	s := &rcMockMemoryCleanupStore{
-		deleteExpiredFn: func(context.Context) (int64, error) {
-			return 0, errors.New("cleanup failed")
-		},
-	}
-
-	mc := NewMemoryCleanup(s, time.Minute)
-	// Should not panic on error.
-	mc.cleanup(context.Background())
-}
 
 func TestIndexMaintainer_Run_StopsOnCancel(t *testing.T) {
 	var concWG conc.WaitGroup
@@ -140,17 +101,6 @@ func TestBatchFlusher_Run_StopsOnCancel(t *testing.T) {
 // Section separator.
 // Local mock types (prefixed with rc to avoid conflicts).
 // Section separator.
-
-type rcMockMemoryCleanupStore struct {
-	deleteExpiredFn func(ctx context.Context) (int64, error)
-}
-
-func (m *rcMockMemoryCleanupStore) DeleteExpiredJobMemory(ctx context.Context) (int64, error) {
-	if m.deleteExpiredFn != nil {
-		return m.deleteExpiredFn(ctx)
-	}
-	return 0, nil
-}
 
 // Ensure imports are used.
 var (

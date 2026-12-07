@@ -602,31 +602,6 @@ func TestSafeGo_RecoversPanic(t *testing.T) {
 		exitCode)
 }
 
-// Memory cleanup: Run loop
-
-func TestMemoryCleanup_Run_StopsOnCancel(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	t.Parallel()
-
-	s := &advMockMemoryStore{}
-	mc := NewMemoryCleanup(s, 50*time.Millisecond)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	concWG.Go(func() {
-		mc.Run(ctx)
-		close(done)
-	})
-
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "Run did not stop on context cancel")
-	}
-}
-
 // Spending limit notification: CreateNotificationDelivery error
 
 // Spending limit dedup across both 80% and 100%

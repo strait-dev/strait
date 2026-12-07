@@ -42,7 +42,6 @@ type mockReaperStore struct {
 	getJobFn                                  func(ctx context.Context, id string) (*domain.Job, error)
 	requeueWaitingRunFn                       func(ctx context.Context, runID string, payload json.RawMessage) error
 	deleteOldWorkflowRunsFn                   func(ctx context.Context, before time.Time, limit int) (int64, error)
-	deleteRetentionFn                         func(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error)
 	listExpiredEventTriggersFn                func(ctx context.Context) ([]domain.EventTrigger, error)
 	updateEventTriggerStatusFn                func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	listReceivedEventTriggersWithStaleStepsFn func(ctx context.Context) ([]domain.EventTrigger, error)
@@ -315,13 +314,6 @@ func (m *mockReaperStore) UpdateWorkflowStepApproval(ctx context.Context, id str
 func (m *mockReaperStore) DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error) {
 	if m.deleteOldWorkflowRunsFn != nil {
 		return m.deleteOldWorkflowRunsFn(ctx, before, limit)
-	}
-	return 0, nil
-}
-
-func (m *mockReaperStore) DeleteTerminalRunsPastRetention(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error) {
-	if m.deleteRetentionFn != nil {
-		return m.deleteRetentionFn(ctx, shortRetention, longRetention)
 	}
 	return 0, nil
 }

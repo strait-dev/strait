@@ -123,10 +123,6 @@ func (m *mockSchedulerStore) UpdateRunStatus(ctx context.Context, id string, fro
 	return m.reaper.UpdateRunStatus(ctx, id, from, to, fields)
 }
 
-func (m *mockSchedulerStore) DeleteTerminalRunsPastRetention(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error) {
-	return m.reaper.DeleteTerminalRunsPastRetention(ctx, shortRetention, longRetention)
-}
-
 func (m *mockSchedulerStore) DeleteRunsByOrgOlderThan(ctx context.Context, orgID string, retention time.Duration) (int64, error) {
 	return m.reaper.DeleteRunsByOrgOlderThan(ctx, orgID, retention)
 }
@@ -239,9 +235,6 @@ func (m *mockSchedulerStore) ListActiveJobIDs(_ context.Context) ([]string, erro
 	return nil, nil
 }
 func (m *mockSchedulerStore) UpsertJobCostEstimate(_ context.Context, _ string) error { return nil }
-func (m *mockSchedulerStore) DeleteExpiredJobMemory(_ context.Context) (int64, error) {
-	return 0, nil
-}
 func (m *mockSchedulerStore) ListStalledWorkflowRuns(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
 	return nil, nil
 }
@@ -325,7 +318,6 @@ func TestScheduler_Components_RegistersRequiredLoops(t *testing.T) {
 		"debounce_poller",
 		"batch_flusher",
 		"stats_aggregator",
-		"memory_cleanup",
 	}
 	for _, name := range required {
 		require.True(t, names[name])

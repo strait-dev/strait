@@ -97,8 +97,9 @@ type RunRetentionCutoffs struct {
 
 // DeleteRetainedRuns deletes up to limit runs of one project that finished
 // before their cutoff, with their child rows, in one transaction. Whatever the
-// cutoffs say, a run that still answers its idempotency key is kept, and so is a
-// run of a pipeline run that has not finished.
+// cutoffs say, it keeps a run that still answers its idempotency key, a run its
+// job's payload deduplication or rate limit window still counts, and a run of a
+// pipeline run that has not finished.
 func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cutoffs RunRetentionCutoffs, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteRetainedRuns")
 	defer span.End()
@@ -124,6 +125,12 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 			AND r.finished_at < $3::timestamptz
 			AND r.finished_at < CASE WHEN r.state = 'dead_letter' THEN $4::timestamptz ELSE $5::timestamptz END
 			AND r.finished_at < now() - make_interval(secs => $6)
+			AND NOT EXISTS (
+				SELECT 1 FROM jobs j
+				WHERE j.id = r.definition_id
+				  AND r.created_at >= now() - make_interval(secs => GREATEST(
+					COALESCE(j.dedup_window_secs, 0),
+					CASE WHEN j.rate_limit_max > 0 THEN COALESCE(j.rate_limit_window_secs, 0) ELSE 0 END)))
 			AND NOT EXISTS (
 				SELECT 1 FROM workflow_step_runs s
 				JOIN workflow_runs w ON w.id = s.workflow_run_id

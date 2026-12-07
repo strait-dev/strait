@@ -24,6 +24,7 @@ import (
 	"strait/internal/insights"
 	"strait/internal/logdrain"
 	"strait/internal/notification"
+	"strait/internal/projects"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/ratelimit"
@@ -911,6 +912,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	schedOpts = append(schedOpts, scheduler.WithSentryRuntime(cfg.Mode, cfg.DefaultRegion, version))
 	schedOpts = append(schedOpts, scheduler.WithRecordRetention(
 		record.NewRetention(queries, queries, cfg.AuditRetentionDefaultDays)))
+	schedOpts = append(schedOpts, scheduler.WithRetention(newRetention(deps)))
 
 	sched := scheduler.New(ctx, cfg, queries, deps.queue, deps.stepCallback, deps.workflowEngine, schedOpts...)
 	if err := sched.Start(ctx); err != nil {
@@ -920,6 +922,19 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	slog.Info("shutting down scheduler")
 	sched.Stop()
 	return nil
+}
+
+// newRetention builds the background deletes of the scheduler.
+func newRetention(deps workerRuntimeDeps) *scheduler.Retention {
+	return scheduler.NewRetention(scheduler.RetentionConfig{
+		Store:        deps.queries,
+		Projects:     projects.NewPurger(deps.queries),
+		Connections:  projects.NewConnections(deps.queries),
+		RunDaysLimit: usageRunDaysLimit(deps.usage),
+		Locker:       deps.queries,
+		Metrics:      deps.metrics,
+		Logger:       slog.Default(),
+	})
 }
 
 // newDeadLetterCap builds the cap every path that dead-letters a run applies.
@@ -982,13 +997,6 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 				Queries:  scheduler.DefaultWatchedQueries(),
 				Interval: 24 * time.Hour,
 				Logger:   slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithIdempotencyGC(
-			scheduler.NewIdempotencyGC(queries, scheduler.IdempotencyGCConfig{
-				Interval:   time.Hour,
-				BatchLimit: 10000,
-				Logger:     slog.Default(),
 			}).WithAdvisoryLocker(queries),
 		),
 		scheduler.WithSLOEvaluator(deps.sloEvaluator),
@@ -1226,25 +1234,6 @@ func runMigrations(databaseURL, mode string, lockTimeout time.Duration) error {
 		DatabaseURL: databaseURL,
 		Mode:        mode,
 		LockTimeout: lockTimeout,
-	})
-}
-
-func startMaintenanceWorker(g *pool.ContextPool, queries *store.Queries) {
-	g.Go(func(ctx context.Context) error {
-		ticker := time.NewTicker(1 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-ticker.C:
-				if n, err := queries.CleanExpiredIdempotencyKeys(ctx, store.NewSystemScope("idempotency_gc")); err != nil {
-					slog.Warn("failed to clean expired idempotency keys", "error", err)
-				} else if n > 0 {
-					slog.Info("cleaned expired idempotency keys", "count", n)
-				}
-			}
-		}
 	})
 }
 

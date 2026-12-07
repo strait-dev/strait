@@ -86,6 +86,8 @@ Reads `audit_signing_keys` and, through `GetRecordRetention`, `retention_record_
 
 ## Invariants and gotchas
 
+- Purging a deleted project leaves its chain, and the settings row that says how long to keep it.
+  Retention goes on trimming it; each trim appends its own entry, so the chain does not empty.
 - The application role has no UPDATE or DELETE on `record_entries`. `record_restrict_role` sets
   its privileges; run it again after any broad `GRANT ON ALL TABLES`.
 - `record_trim` is the only delete. It refuses a range with no anchor, with an entry younger than

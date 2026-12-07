@@ -152,6 +152,42 @@ write the others. The relay in
   allowed from a session that never set a project, because capture triggers fire for every
   writer.
 
+## Retention and purge
+
+The scheduler runs five background deletes (`internal/scheduler/retention.go`). Each holds an
+advisory lock, works in short transactions, and lists what is due before it takes one project at a
+time.
+
+| Job | Every | Deletes |
+|---|---|---|
+| `retention_runs` | 5 minutes | Finished runs past their project's retention, with their child rows, 500 runs in a transaction |
+| `sweep_keys` | 5 minutes | Expired idempotency keys, job memory, and CLI device codes |
+| `sweep_engine` | 15 minutes | Ready-event rows of runs that ended more than 7 days ago |
+| `purge_project` | 1 hour | Projects deleted more than 30 days ago, 1000 rows in a transaction |
+| `purge_connections` | 1 hour | Connections revoked more than 30 days ago |
+
+A project keeps finished runs for `retention_runs_days` (30 by default), counted from
+`finished_at`. Dead-letter runs follow the same number unless `retention_dead_letter_days` is set.
+The deployment's `run_retention_days` limit caps both. Whatever those say, a run is kept while:
+
+- it still answers its idempotency key (24 hours after it finished),
+- its job's `dedup_window_secs` or rate limit window still counts it,
+- the pipeline run it belongs to is unfinished.
+
+Run retention waits when an event older than 6 hours is still to be exported to analytics, because
+the export reads parts of a run from its row. The runs of a deleted project are kept until the
+purge, so a revived project has them all.
+
+The purge deletes children before parents and the project row last. Its first transaction sets
+`projects.purge_started_at`, and a project that has it is not revived. It keeps the project's
+Record (entries, heads, checkpoints, legal holds, signing keys, and undelivered entries), because
+the application role removes entries only through `record_trim`. A project with a Record also
+keeps its `project_settings` row, stripped of its description, time zone, and region, so record
+retention still reads how long to keep the chain.
+
+A new table with a `project_id` joins the purge in `internal/store/project_purge.go`;
+`TestPurgeCoversEveryProjectTable` fails until it does.
+
 ## Big values
 
 A payload or result lives in its row up to `domain.InlineValueLimit` (256 KB). Above that it
@@ -167,6 +203,9 @@ server code builds a `BigValues`.
 - `Put` tags each object `retention=<days>`, and the bucket's lifecycle rules delete by that tag.
   Nothing else deletes objects. A rule counts from the upload and row retention counts from when
   the record finishes, so a rule must expire later than its tag value.
+- No delete removes objects, because no row refers to one. The first table with a reference column
+  must have `store.DeleteRetainedRuns` or `store.PurgeProjectBatch`, whichever removes its rows,
+  delete the objects after the transaction commits, with the lifecycle rules as the backstop.
 - Keys are `values/<project id>/<uuidv7>`. `Get` refuses a key outside the caller's project as
   not found, without calling object storage.
 - `Get` returns the whole value or an error. `*BigValueUnavailableError` means the object cannot

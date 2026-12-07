@@ -1,0 +1,310 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"time"
+
+	"strait/internal/store"
+	"strait/internal/telemetry"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+)
+
+// The background deletes: finished runs past their project's retention, expired
+// keys, old ready-event rows, deleted projects and revoked connections. Each job
+// holds an advisory lock, so one scheduler does it at a time, and works in short
+// transactions: it lists what is due outside them and then takes one project at a
+// time.
+
+const (
+	retentionRunsLockID        int64 = 900_100_050
+	retentionKeysLockID        int64 = 900_100_051
+	retentionEngineLockID      int64 = 900_100_052
+	retentionPurgeLockID       int64 = 900_100_053
+	retentionConnectionsLockID int64 = 900_100_054
+)
+
+const (
+	retentionRunBatch    = 500
+	retentionEngineBatch = 5000
+	// retentionPassBudget is how long one pass keeps starting transactions. The
+	// next pass takes up what is left.
+	retentionPassBudget = time.Minute
+	// retentionExportLag is how far the analytics export may be behind before run
+	// retention waits for it, because the export reads parts of a run from its row.
+	retentionExportLag = 6 * time.Hour
+)
+
+// RetentionStore is what the run, key and engine sweeps need from the database.
+type RetentionStore interface {
+	ListRetentionProjects(ctx context.Context, system store.SystemScope) ([]store.RetentionProject, error)
+	DeleteRetainedRuns(ctx context.Context, scope store.ProjectScope, cutoffs store.RunRetentionCutoffs, limit int) (int64, error)
+	AnalyticsExportLagging(ctx context.Context, system store.SystemScope, before time.Time) (bool, error)
+	SweepExpiredKeys(ctx context.Context, system store.SystemScope) (int64, error)
+	SweepReadyEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
+}
+
+var _ RetentionStore = (*store.Queries)(nil)
+
+// ProjectPurger removes deleted projects, one transaction at a time.
+type ProjectPurger interface {
+	Due(ctx context.Context, now time.Time) ([]string, error)
+	PurgeBatch(ctx context.Context, projectID string, now time.Time) (deleted int64, done bool, err error)
+}
+
+// ConnectionPurger removes connections revoked long enough ago.
+type ConnectionPurger interface {
+	PurgeRevoked(ctx context.Context, now time.Time) (int64, error)
+}
+
+// RetentionConfig wires Retention. Store, Projects and Connections are required.
+type RetentionConfig struct {
+	Store       RetentionStore
+	Projects    ProjectPurger
+	Connections ConnectionPurger
+	// RunDaysLimit is the longest the deployment lets a project keep finished
+	// runs; ok is false when it sets no limit. It may be nil.
+	RunDaysLimit func(projectID string) (days int, ok bool)
+	Locker       AdvisoryLocker
+	Metrics      *telemetry.Metrics
+	Logger       *slog.Logger
+}
+
+// Retention runs the background deletes.
+type Retention struct {
+	cfg    RetentionConfig
+	logger *slog.Logger
+	now    func() time.Time
+}
+
+// NewRetention returns a Retention over cfg.
+func NewRetention(cfg RetentionConfig) *Retention {
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Retention{cfg: cfg, logger: logger, now: time.Now}
+}
+
+// WithRetention runs the background deletes with the scheduler.
+func WithRetention(r *Retention) SchedulerOption {
+	return func(s *Scheduler) {
+		s.retention = r
+	}
+}
+
+type retentionJob struct {
+	name     string
+	lockID   int64
+	interval time.Duration
+	pass     func(ctx context.Context, now time.Time) (int64, error)
+}
+
+func (r *Retention) jobs() []retentionJob {
+	return []retentionJob{
+		{name: "retention_runs", lockID: retentionRunsLockID, interval: 5 * time.Minute, pass: r.deleteRuns},
+		{name: "sweep_keys", lockID: retentionKeysLockID, interval: 5 * time.Minute, pass: r.sweepKeys},
+		{name: "sweep_engine", lockID: retentionEngineLockID, interval: 15 * time.Minute, pass: r.sweepEngine},
+		{name: "purge_project", lockID: retentionPurgeLockID, interval: time.Hour, pass: r.purgeProjects},
+		{name: "purge_connections", lockID: retentionConnectionsLockID, interval: time.Hour, pass: r.purgeConnections},
+	}
+}
+
+func (r *Retention) components() []schedulerComponent {
+	jobs := r.jobs()
+	components := make([]schedulerComponent, 0, len(jobs))
+	for _, job := range jobs {
+		components = append(components, component(job.name, func(ctx context.Context) {
+			r.loop(ctx, job)
+		}))
+	}
+	return components
+}
+
+func (r *Retention) loop(ctx context.Context, job retentionJob) {
+	ticker := time.NewTicker(job.interval)
+	defer ticker.Stop()
+	for {
+		runSchedulerCycleCheckIn(ctx, job.interval, func() {
+			if err := r.runOnce(ctx, job); err != nil && ctx.Err() == nil {
+				r.logger.Warn("retention job failed", "job", job.name, "error", err)
+			}
+		})
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// RunOnce makes one pass of every job.
+func (r *Retention) RunOnce(ctx context.Context) error {
+	jobs := r.jobs()
+	errs := make([]error, 0, len(jobs))
+	for _, job := range jobs {
+		errs = append(errs, r.runOnce(ctx, job))
+	}
+	return errors.Join(errs...)
+}
+
+// runOnce makes one pass of a job, unless another scheduler is making it.
+func (r *Retention) runOnce(ctx context.Context, job retentionJob) error {
+	_, err := runWithOptionalAdvisoryLock(ctx, r.cfg.Locker, job.lockID, func(ctx context.Context) error {
+		deleted, err := job.pass(ctx, r.now())
+		r.record(ctx, job.name, deleted, err)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("%s: %w", job.name, err)
+	}
+	return nil
+}
+
+func (r *Retention) record(ctx context.Context, job string, deleted int64, err error) {
+	if deleted > 0 {
+		r.logger.Info("retention job deleted rows", "job", job, "deleted", deleted)
+	}
+	m := r.cfg.Metrics
+	if m == nil {
+		return
+	}
+	status := "success"
+	if err != nil {
+		status = "error"
+	}
+	m.ReaperOperations.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("operation", job), attribute.String("status", status)))
+	if deleted > 0 {
+		m.ReaperRecordsDeleted.Add(ctx, deleted, metric.WithAttributes(attribute.String("type", job)))
+	}
+}
+
+// deadline returns a check that is true while a pass may start another
+// transaction.
+func (r *Retention) deadline(ctx context.Context) func() bool {
+	end := r.now().Add(retentionPassBudget)
+	return func() bool { return ctx.Err() == nil && r.now().Before(end) }
+}
+
+// deleteRuns takes one batch from each project in turn until none has runs past
+// its retention, so a project with a long backlog does not hold up the others.
+func (r *Retention) deleteRuns(ctx context.Context, now time.Time) (int64, error) {
+	system := store.NewSystemScope("run_retention")
+	lagging, err := r.cfg.Store.AnalyticsExportLagging(ctx, system, now.Add(-retentionExportLag))
+	if err != nil {
+		return 0, err
+	}
+	if lagging {
+		r.logger.Warn("run retention is waiting for the analytics export", "older_than", retentionExportLag)
+		return 0, nil
+	}
+	pending, err := r.cfg.Store.ListRetentionProjects(ctx, system)
+	if err != nil {
+		return 0, err
+	}
+	// A pass that runs out of time must not always leave out the same projects.
+	rand.Shuffle(len(pending), func(i, j int) { pending[i], pending[j] = pending[j], pending[i] })
+
+	var (
+		deleted int64
+		errs    []error
+		within  = r.deadline(ctx)
+	)
+	for len(pending) > 0 && within() {
+		var more []store.RetentionProject
+		for _, p := range pending {
+			if !within() {
+				break
+			}
+			n, err := r.deleteProjectRuns(ctx, p, now)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			deleted += n
+			if n > 0 {
+				more = append(more, p)
+			}
+		}
+		pending = more
+	}
+	return deleted, errors.Join(errs...)
+}
+
+func (r *Retention) deleteProjectRuns(ctx context.Context, p store.RetentionProject, now time.Time) (int64, error) {
+	scope, err := store.NewProjectScope(p.ProjectID)
+	if err != nil {
+		return 0, fmt.Errorf("retention of project %s: %w", p.ProjectID, err)
+	}
+	runsDays, deadLetterDays := p.RunsDays, p.DeadLetterDays
+	if r.cfg.RunDaysLimit != nil {
+		if limit, ok := r.cfg.RunDaysLimit(p.ProjectID); ok {
+			runsDays, deadLetterDays = min(runsDays, limit), min(deadLetterDays, limit)
+		}
+	}
+	n, err := r.cfg.Store.DeleteRetainedRuns(ctx, scope, store.RunRetentionCutoffs{
+		Finished:   now.AddDate(0, 0, -runsDays),
+		DeadLetter: now.AddDate(0, 0, -deadLetterDays),
+	}, retentionRunBatch)
+	if err != nil {
+		return 0, fmt.Errorf("retention of project %s: %w", p.ProjectID, err)
+	}
+	return n, nil
+}
+
+func (r *Retention) sweepKeys(ctx context.Context, _ time.Time) (int64, error) {
+	return r.cfg.Store.SweepExpiredKeys(ctx, store.NewSystemScope("key_sweep"))
+}
+
+func (r *Retention) sweepEngine(ctx context.Context, _ time.Time) (int64, error) {
+	system := store.NewSystemScope("engine_sweep")
+	var deleted int64
+	for within := r.deadline(ctx); within(); {
+		n, err := r.cfg.Store.SweepReadyEvents(ctx, system, retentionEngineBatch)
+		deleted += n
+		if err != nil {
+			return deleted, err
+		}
+		if n < retentionEngineBatch {
+			break
+		}
+	}
+	return deleted, nil
+}
+
+// purgeProjects works through the due projects in order. One that fails is
+// reported and does not stop the rest.
+func (r *Retention) purgeProjects(ctx context.Context, now time.Time) (int64, error) {
+	due, err := r.cfg.Projects.Due(ctx, now)
+	if err != nil {
+		return 0, err
+	}
+	var (
+		deleted int64
+		errs    []error
+		within  = r.deadline(ctx)
+	)
+	for _, projectID := range due {
+		for within() {
+			n, done, err := r.cfg.Projects.PurgeBatch(ctx, projectID, now)
+			deleted += n
+			if err != nil {
+				errs = append(errs, err)
+				break
+			}
+			if done || n == 0 {
+				break
+			}
+		}
+	}
+	return deleted, errors.Join(errs...)
+}
+
+func (r *Retention) purgeConnections(ctx context.Context, now time.Time) (int64, error) {
+	return r.cfg.Connections.PurgeRevoked(ctx, now)
+}

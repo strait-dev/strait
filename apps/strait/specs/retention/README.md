@@ -37,4 +37,6 @@ The broken configurations remove one guard each:
 ## Bounds and limits
 
 One key, one run and six ticks of time, with a key window of two ticks and an engine window of
-three. Child rows, the batch size and the analytics export check are outside the model.
+three. Child rows, the batch size and the analytics export check are outside the model. A job's
+payload deduplication and rate limit windows are floors of the same shape as the key window and are
+not modelled separately.

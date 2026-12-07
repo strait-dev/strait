@@ -46,7 +46,6 @@ type ReaperStore interface {
 	ListExpiredWorkflowStepApprovals(ctx context.Context) ([]domain.WorkflowStepApproval, error)
 	GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
-	DeleteTerminalRunsPastRetention(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	RequeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
@@ -383,7 +382,7 @@ func (r *Reaper) Run(ctx context.Context) {
 		runCycle := func(ctx context.Context) error {
 			r.runMaintenanceCycle(ctx)
 			if r.retentionEnabled {
-				r.reapTerminalRetention(ctx)
+				r.reapOutboxRetention(ctx)
 				r.reapPerOrgRetention(ctx)
 			}
 			return nil
@@ -1205,31 +1204,18 @@ func (r *Reaper) reapExpired(ctx context.Context) {
 	}
 }
 
-func (r *Reaper) reapTerminalRetention(ctx context.Context) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapTerminalRetention")
-	defer span.End()
-
-	short := r.shortRetention
-	if r.archiveEnabled {
-		r.archiveConsumedOutbox(ctx)
-		r.purgeStaleQuarantinedOutbox(ctx)
-		r.reapOutboxHistoryRetention(ctx)
-		// With archiving on, every terminal run is kept for the long window.
-		short = r.longRetention
-	}
-
-	const operation = "reap_terminal_retention"
-	deleted, err := r.store.DeleteTerminalRunsPastRetention(ctx, short, r.longRetention)
-	if err != nil {
-		slog.Error("failed to delete retained terminal runs", "error", err)
-		r.recordOperation(ctx, operation, "error")
+// reapOutboxRetention moves consumed enqueue outbox rows to history and drops
+// old history, when archiving is on. Finished runs are deleted by Retention.
+func (r *Reaper) reapOutboxRetention(ctx context.Context) {
+	if !r.archiveEnabled {
 		return
 	}
-	r.recordOperation(ctx, operation, "success")
-	r.recordDeleted(ctx, "terminal_runs", deleted)
-	if deleted > 0 {
-		slog.Info("deleted terminal runs past retention", "count", deleted)
-	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapOutboxRetention")
+	defer span.End()
+
+	r.archiveConsumedOutbox(ctx)
+	r.purgeStaleQuarantinedOutbox(ctx)
+	r.reapOutboxHistoryRetention(ctx)
 }
 
 func (r *Reaper) archiveConsumedOutbox(ctx context.Context) {

@@ -23,7 +23,6 @@ type SchedulerStore interface {
 	ReaperStore
 	IndexMaintenanceStore
 	StatsAggregatorStore
-	MemoryCleanupStore
 	store.DebounceStore
 	store.BatchStore
 }
@@ -37,7 +36,6 @@ type Scheduler struct {
 	batchFlusher             *BatchFlusher
 	statsAggregator          *StatsAggregator
 	anomalyMonitor           *AnomalyMonitor
-	memoryCleanup            *MemoryCleanup
 	priorityPromoter         *PriorityPromoter
 	readyRunReconciler       *ReadyRunReconciler
 	partitionEnsurer         *PartitionEnsurer
@@ -48,7 +46,7 @@ type Scheduler struct {
 	sloEvaluator             *SLOEvaluator
 	planDriftMonitor         *PlanDriftMonitor
 	backpressureSampler      *BackpressureSampler
-	idempotencyGC            *IdempotencyGC
+	retention                *Retention
 	wg                       conc.WaitGroup
 	tracker                  componentTracker
 	componentShutdownTimeout time.Duration
@@ -77,7 +75,6 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queu
 		debouncePoller:  NewDebouncePoller(s, q, cfg.DebouncePollerInterval),
 		batchFlusher:    NewBatchFlusher(s, q, cfg.BatchFlushInterval),
 		statsAggregator: NewStatsAggregator(s),
-		memoryCleanup:   NewMemoryCleanup(s, 5*time.Minute),
 		tracker: componentTracker{sentry: sentrySchedulerMetadata{
 			mode:                 cfg.Mode,
 			region:               cfg.DefaultRegion,
@@ -215,14 +212,6 @@ func WithOutboxArchiver(a *OutboxArchiver) SchedulerOption {
 func WithPlanDriftMonitor(m *PlanDriftMonitor) SchedulerOption {
 	return func(s *Scheduler) {
 		s.planDriftMonitor = m
-	}
-}
-
-// WithIdempotencyGC enables periodic deletion of expired
-// job_run_idempotency rows.
-func WithIdempotencyGC(g *IdempotencyGC) SchedulerOption {
-	return func(s *Scheduler) {
-		s.idempotencyGC = g
 	}
 }
 

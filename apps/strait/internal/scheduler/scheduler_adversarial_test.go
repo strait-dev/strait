@@ -928,39 +928,6 @@ func TestIndexMaintainer_NegativeInterval_Clamped(t *testing.T) {
 		interval)
 }
 
-// Memory cleanup edge cases
-
-func TestMemoryCleanup_ZeroInterval_Clamped(t *testing.T) {
-	t.Parallel()
-	s := &advMockMemoryStore{}
-	mc := NewMemoryCleanup(s, 0)
-	require.Equal(t, 5*
-		time.Minute, mc.
-		interval)
-}
-
-func TestMemoryCleanup_StoreError(t *testing.T) {
-	t.Parallel()
-	s := &advMockMemoryStore{
-		deleteExpiredFn: func(_ context.Context) (int64, error) {
-			return 0, errors.New("db error")
-		},
-	}
-	mc := NewMemoryCleanup(s, time.Minute)
-	mc.cleanup(context.Background())
-}
-
-func TestMemoryCleanup_DeletesExpired(t *testing.T) {
-	t.Parallel()
-	s := &advMockMemoryStore{
-		deleteExpiredFn: func(_ context.Context) (int64, error) {
-			return 42, nil
-		},
-	}
-	mc := NewMemoryCleanup(s, time.Minute)
-	mc.cleanup(context.Background())
-}
-
 // Usage flusher edge cases
 
 // Stale subscription checker edge cases
@@ -1024,14 +991,3 @@ func (m *advMockRedisClient) Set(ctx context.Context, key string, value any, ttl
 type advMockIndexStore struct{}
 
 func (m *advMockIndexStore) ReindexIndexConcurrently(_ context.Context, _ string) error { return nil }
-
-type advMockMemoryStore struct {
-	deleteExpiredFn func(ctx context.Context) (int64, error)
-}
-
-func (m *advMockMemoryStore) DeleteExpiredJobMemory(ctx context.Context) (int64, error) {
-	if m.deleteExpiredFn != nil {
-		return m.deleteExpiredFn(ctx)
-	}
-	return 0, nil
-}

@@ -101,7 +101,7 @@ func TestBUN067_DeploymentStateMovesInOrder(t *testing.T) {
 		require.NoError(t, err)
 
 		// Run the retention sweeps that exist for runs and audit data.
-		_, err = q.DeleteTerminalRunsPastRetention(ctx, time.Hour, time.Hour)
+		_, err = retainFor(ctx, q, dep.ProjectID, time.Hour)
 		require.NoError(t, err)
 
 		got, err := q.GetDeploymentVersion(ctx, dep.ID, dep.ProjectID)
@@ -111,8 +111,8 @@ func TestBUN067_DeploymentStateMovesInOrder(t *testing.T) {
 }
 
 // TestBUN067_NoCodePathDeletesDeploymentVersions pins that deployment versions
-// have no age based delete: the only removal is the foreign key cascade of a
-// deleted project, and the self reference is nulled, not cascaded.
+// have no age based delete: the only removal is the purge of a deleted project,
+// and the self reference is nulled, not cascaded.
 func TestBUN067_NoCodePathDeletesDeploymentVersions(t *testing.T) {
 	root := filepath.Join("..", "..", "internal")
 	var offenders []string

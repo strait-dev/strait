@@ -144,6 +144,15 @@ func usageRetentionLimit(rt *usageRuntime) api.RetentionLimit {
 	return rt.svc
 }
 
+func usageRunDaysLimit(rt *usageRuntime) func(projectID string) (int, bool) {
+	if rt == nil {
+		return nil
+	}
+	return func(projectID string) (int, bool) {
+		return rt.svc.RetentionDays(projectID, usage.RetentionRuns)
+	}
+}
+
 func usageResourceLimit(rt *usageRuntime) api.ResourceLimit {
 	if rt == nil {
 		return nil

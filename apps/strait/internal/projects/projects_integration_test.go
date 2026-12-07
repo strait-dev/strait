@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"strait/internal/crypto"
 	"strait/internal/domain"
@@ -14,6 +15,8 @@ import (
 	"strait/internal/testutil"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -399,5 +402,167 @@ func TestStoredSettings(t *testing.T) {
 		var decodeErr *store.SettingsDecodeError
 		require.ErrorAs(t, err, &decodeErr)
 		assert.ErrorContains(t, err, "project_settings.preferences")
+	})
+}
+
+// appRoleStore is a store on connections of the application role that never set
+// a project, as a worker's pool is.
+func (f serviceFixture) appRoleStore(t *testing.T) *store.Queries {
+	t.Helper()
+	cfg := f.db.Pool.Config().Copy()
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "SET ROLE strait_app")
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return store.New(pool)
+}
+
+// projectWithContent makes a project holding runs, a pipeline run with a child
+// pipeline run, an environment tree, a secret and a connection.
+func (f serviceFixture) projectWithContent(t *testing.T, orgID, name string, runs int) (*domain.Project, store.ProjectScope) {
+	t.Helper()
+	ctx := t.Context()
+	project, scope := f.createProject(t, orgID, name)
+	exec := func(query string, args ...any) {
+		_, err := f.db.Pool.Exec(ctx, query, args...)
+		require.NoError(t, err)
+	}
+	newID := func() string { return uuid.Must(uuid.NewV7()).String() }
+
+	job := f.createJob(t, project.ID, "", "")
+	exec(`INSERT INTO runs (id, definition_id, project_id, state, attempt, triggered_by, finished_at)
+		SELECT uuidv7(), $1, $2, 'completed', 1, 'manual', now() FROM generate_series(1, $3::int)`, job.ID, project.ID, runs)
+	exec(`INSERT INTO run_events (run_id, type) SELECT id, 'log' FROM runs WHERE project_id = $1`, project.ID)
+	exec(`INSERT INTO run_outputs (run_id, output_key, value) SELECT id, 'k', '1' FROM runs WHERE project_id = $1`, project.ID)
+
+	workflow, step, parentRun, parentStep, childRun := newID(), newID(), newID(), newID(), newID()
+	exec(`INSERT INTO workflows (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, workflow, project.ID, workflow)
+	exec(`INSERT INTO workflow_steps (id, workflow_id, step_ref) VALUES ($1, $2, 'a')`, step, workflow)
+	exec(`INSERT INTO workflow_runs (id, workflow_id, project_id, status) VALUES ($1, $2, $3, 'completed')`, parentRun, workflow, project.ID)
+	exec(`INSERT INTO workflow_step_runs (id, workflow_run_id, workflow_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
+		parentStep, parentRun, step)
+	exec(`INSERT INTO workflow_runs (id, workflow_id, project_id, status, parent_step_run_id) VALUES ($1, $2, $3, 'completed', $4)`,
+		childRun, workflow, project.ID, parentStep)
+	exec(`INSERT INTO workflow_step_runs (id, workflow_run_id, workflow_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
+		newID(), childRun, step)
+
+	production := f.environmentID(t, project.ID, "production")
+	exec(`INSERT INTO environments (project_id, name, slug, parent_environment_id) VALUES ($1, 'preview', 'preview', $2)`,
+		project.ID, production)
+	require.NoError(t, f.svc.CreateSecret(ctx, scope, &domain.JobSecret{SecretKey: "K", Value: domain.NewSecretValue([]byte("v"))}))
+	environment, err := store.NewScope(project.ID, production)
+	require.NoError(t, err)
+	require.NoError(t, f.connections.Connect(ctx, environment,
+		&domain.Connection{Provider: "openai", ExternalAccountID: "acct"}, crypto.NewSecretString("token")))
+	return project, scope
+}
+
+// rowsByTable counts a project's rows in every table that names a project.
+func (f serviceFixture) rowsByTable(t *testing.T, projectID string) map[string]int {
+	t.Helper()
+	rows, err := f.db.Pool.Query(t.Context(), `
+		SELECT p.relname::text FROM pg_attribute a
+		JOIN pg_class p ON p.oid = a.attrelid
+		WHERE p.relnamespace = 'public'::regnamespace AND p.relkind IN ('r', 'p') AND NOT p.relispartition
+		  AND a.attname = 'project_id' AND NOT a.attisdropped`)
+	require.NoError(t, err)
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	require.NotEmpty(t, tables)
+	counts := map[string]int{}
+	for _, table := range tables {
+		if n := f.count(t, `SELECT count(*) FROM `+table+` WHERE project_id::text = $1`, projectID); n > 0 {
+			counts[table] = n
+		}
+	}
+	return counts
+}
+
+func (f serviceFixture) deletedAgo(t *testing.T, projectID string, ago time.Duration) {
+	t.Helper()
+	_, err := f.db.Pool.Exec(t.Context(), `UPDATE projects SET deleted_at = $2 WHERE id = $1`, projectID, time.Now().Add(-ago))
+	require.NoError(t, err)
+}
+
+func purgeAll(t *testing.T, purger projects.Purger, projectID string) {
+	t.Helper()
+	for range 100 {
+		_, done, err := purger.PurgeBatch(t.Context(), projectID, time.Now())
+		require.NoError(t, err)
+		if done {
+			return
+		}
+	}
+	require.Fail(t, "the purge does not finish")
+}
+
+func TestPurgeProject(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := t.Context()
+	const day = 24 * time.Hour
+	purger := projects.NewPurger(f.appRoleStore(t))
+	_, otherScope := f.projectWithContent(t, "org-purge", "Neighbour", 3)
+	otherBefore := f.rowsByTable(t, otherScope.ProjectID())
+
+	t.Run("PROJ-012 a deleted project keeps its rows at 29 days and loses them at 31", func(t *testing.T) {
+		project, scope := f.projectWithContent(t, "org-purge", "Doomed", 3)
+		require.NoError(t, f.svc.DeleteProject(ctx, scope))
+
+		f.deletedAgo(t, project.ID, 29*day)
+		due, err := purger.Due(ctx, time.Now())
+		require.NoError(t, err)
+		assert.NotContains(t, due, project.ID)
+		purgeAll(t, purger, project.ID)
+		assert.Equal(t, 3, f.count(t, `SELECT count(*) FROM runs WHERE project_id = $1`, project.ID))
+
+		f.deletedAgo(t, project.ID, 31*day)
+		due, err = purger.Due(ctx, time.Now())
+		require.NoError(t, err)
+		assert.Contains(t, due, project.ID)
+		purgeAll(t, purger, project.ID)
+
+		assert.Zero(t, f.count(t, `SELECT count(*) FROM projects WHERE id = $1`, project.ID))
+		for table, n := range f.rowsByTable(t, project.ID) {
+			switch table {
+			case "record_entries", "record_heads", "record_checkpoints", "record_legal_holds",
+				"audit_events_deadletter", "audit_signing_keys":
+			case "project_settings":
+				assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM record_heads WHERE project_id = $1`, project.ID),
+					"settings stay only for a project with a Record")
+			default:
+				assert.Failf(t, "rows left behind", "%d rows in %s", n, table)
+			}
+		}
+		assert.Zero(t, f.count(t, `SELECT count(*) FROM run_outputs o WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = o.run_id)`))
+		assert.Zero(t, f.count(t, `SELECT count(*) FROM workflow_step_runs s
+			WHERE NOT EXISTS (SELECT 1 FROM workflow_runs w WHERE w.id = s.workflow_run_id)`))
+		assert.Equal(t, otherBefore, f.rowsByTable(t, otherScope.ProjectID()), "DB-079 another project is untouched")
+	})
+
+	t.Run("DB-079 a large project is purged in bounded batches and cannot be revived once started", func(t *testing.T) {
+		project, scope := f.projectWithContent(t, "org-purge-large", "Large", 1500)
+		require.NoError(t, f.svc.DeleteProject(ctx, scope))
+		f.deletedAgo(t, project.ID, 31*day)
+
+		deleted, done, err := purger.PurgeBatch(ctx, project.ID, time.Now())
+		require.NoError(t, err)
+		assert.False(t, done)
+		assert.LessOrEqual(t, deleted, int64(1000))
+		assert.Positive(t, f.count(t, `SELECT count(*) FROM runs WHERE project_id = $1`, project.ID))
+
+		// A create that began inside the window sees it as still open.
+		f.deletedAgo(t, project.ID, day)
+		again := &domain.Project{OrgID: "org-purge-large", Name: "Large"}
+		revived, err := f.svc.CreateProject(ctx, again, nil)
+		require.NoError(t, err)
+		assert.False(t, revived)
+		assert.NotEqual(t, project.ID, again.ID)
+
+		f.deletedAgo(t, project.ID, 31*day)
+		purgeAll(t, purger, project.ID)
+		assert.Zero(t, f.count(t, `SELECT count(*) FROM runs WHERE project_id = $1`, project.ID))
 	})
 }

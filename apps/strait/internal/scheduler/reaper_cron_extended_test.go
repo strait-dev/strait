@@ -123,22 +123,6 @@ func TestReaper_OrgRetention_NilResolver_SkipsOrgRetention(t *testing.T) {
 	r.reapPerOrgRetention(context.Background())
 }
 
-func TestReaper_DeleteTerminalRuns_RetentionDisabled(t *testing.T) {
-	t.Parallel()
-
-	retentionCalled := false
-	ms := &mockReaperStore{
-		deleteRetentionFn: func(_ context.Context, _, _ time.Duration) (int64, error) {
-			retentionCalled = true
-			return 0, nil
-		},
-	}
-
-	r := NewReaper(ms, time.Second, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil)
-	r.ReapOnce(context.Background())
-	require.False(t, retentionCalled)
-}
-
 func TestReaper_ReapOldEventTriggers_DeletesFinished(t *testing.T) {
 	t.Parallel()
 

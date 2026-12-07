@@ -1537,7 +1537,7 @@ func TestListChildRuns(t *testing.T) {
 	assertTimesAsc(t, extractRunCreatedAt(children))
 }
 
-func TestDeleteTerminalRunsPastRetention(t *testing.T) {
+func TestDeleteRetainedRuns_ChildRows(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -1560,14 +1560,6 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 
 		map[string]any{"finished_at": finishedOldCompleted}))
 
-	// Backdate created_at so the run is in a cold partition (the reaper's
-	// hot-partition filter skips the current month).
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET created_at = $1 WHERE id = $2`, finishedOldCompleted, oldCompleted.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"backdate oldCompleted: %v", err)
-	}
-
 	oldTimedOut := baseRun(job, newID())
 	oldTimedOut.Status = domain.RunStateTimedOut
 	finishedOldTimedOut := now.Add(-91 * 24 * time.Hour)
@@ -1575,12 +1567,6 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		oldTimedOut,
 	))
-
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET created_at = $1 WHERE id = $2`, finishedOldTimedOut, oldTimedOut.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"backdate oldTimedOut: %v", err)
-	}
 
 	recentCompleted := baseRun(job, newID())
 	recentCompleted.Status = domain.RunStateCompleted
@@ -1598,7 +1584,7 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 
 	seedRetentionSideRows(t, ctx, oldCompleted.ID, oldTimedOut.ID, recentCompleted.ID, queued.ID)
 
-	deleted, err := q.DeleteTerminalRunsPastRetention(ctx, 30*24*time.Hour, 90*24*time.Hour)
+	deleted, err := retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, deleted)
 
@@ -1631,13 +1617,13 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 	}
 }
 
-func TestDeleteTerminalRunsPastRetention_BatchCleansSideRows(t *testing.T) {
+func TestDeleteRetainedRuns_BatchCleansSideRows(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-retention-batch"))
-	const runCount = 5101
+	const runCount = 701
 	runIDs := make([]string, runCount)
 	for i := range runIDs {
 		runIDs[i] = testutil.ID(fmt.Sprintf("retention-batch-run-%d", i))
@@ -1656,11 +1642,9 @@ func TestDeleteTerminalRunsPastRetention_BatchCleansSideRows(t *testing.T) {
 		require.EqualValues(t, runCount, countRunRowsByIDs(t, ctx, table, runIDs), table)
 	}
 
-	deleted, err := q.DeleteTerminalRunsPastRetention(ctx, 30*24*time.Hour, 90*24*time.Hour)
+	deleted, err := retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
 	require.NoError(t, err)
-	require.EqualValues(t, 5000,
-		deleted,
-	)
+	require.EqualValues(t, 500, deleted)
 
 	for _, table := range tables {
 		require.Equal(t, runCount-
@@ -1671,11 +1655,9 @@ func TestDeleteTerminalRunsPastRetention_BatchCleansSideRows(t *testing.T) {
 
 	}
 
-	deleted, err = q.DeleteTerminalRunsPastRetention(ctx, 30*24*time.Hour, 90*24*time.Hour)
+	deleted, err = retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
 	require.NoError(t, err)
-	require.EqualValues(t, runCount-
-		5000,
-		deleted)
+	require.EqualValues(t, runCount-500, deleted)
 
 	for _, table := range tables {
 		require.EqualValues(t, 0, countRunRowsByIDs(t,

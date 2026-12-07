@@ -539,40 +539,6 @@ func (q *Queries) ListChildRuns(ctx context.Context, parentRunID string, limit i
 	return q.queryRuns(ctx, "list child runs", query, args...)
 }
 
-// DeleteTerminalRunsPastRetention deletes finished runs older than their retention, at most
-// 5000 per call. Runs created in the current month are kept.
-func (q *Queries) DeleteTerminalRunsPastRetention(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteTerminalRunsPastRetention")
-	defer span.End()
-
-	shortCutoff := time.Now().Add(-shortRetention)
-	longCutoff := time.Now().Add(-longRetention)
-
-	query := "/* action=reaper */ " + runDeleteSQL(`
-		SELECT id FROM runs
-		WHERE finished_at IS NOT NULL
-		  AND created_at < $3
-		  AND ((state IN ('completed', 'failed', 'canceled', 'expired') AND finished_at <= $1)
-		       OR (state = 'timed_out' AND finished_at <= $2))
-		ORDER BY id
-		LIMIT 5000
-		FOR UPDATE`)
-
-	var deleted int64
-	if err := q.db.QueryRow(ctx, query, shortCutoff, longCutoff, beginningOfMonth(time.Now())).Scan(&deleted); err != nil {
-		return 0, fmt.Errorf("delete terminal runs past retention: %w", err)
-	}
-	return deleted, nil
-}
-
-// beginningOfMonth returns midnight on the first day of t's month in UTC.
-// Converts t to UTC first so the calendar fields (Year, Month) are correct
-// regardless of the host's local timezone.
-func beginningOfMonth(t time.Time) time.Time {
-	u := t.UTC()
-	return time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
-}
-
 // QueueJobDepth represents the queue depth for a single job.
 type QueueJobDepth struct {
 	JobID                    string

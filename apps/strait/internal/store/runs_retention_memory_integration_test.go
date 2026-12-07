@@ -35,6 +35,17 @@ func runExists(t *testing.T, ctx context.Context, id string) bool {
 	return n > 0
 }
 
+// retainFor deletes up to one batch of a project's runs that finished more than
+// age ago, whatever their state.
+func retainFor(ctx context.Context, q *store.Queries, projectID string, age time.Duration) (int64, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return 0, err
+	}
+	cutoff := time.Now().Add(-age)
+	return q.DeleteRetainedRuns(ctx, scope, store.RunRetentionCutoffs{Finished: cutoff, DeadLetter: cutoff}, 500)
+}
+
 func TestRunsRetentionAndMemory(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -47,7 +58,7 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 		waitedThenFinishedNow := endedRun(t, ctx, q, job, 100*day, 0)
 		finishedLongAgo := endedRun(t, ctx, q, job, 100*day, 40*day)
 
-		deleted, err := q.DeleteTerminalRunsPastRetention(ctx, 30*day, 90*day)
+		deleted, err := retainFor(ctx, q, job.ProjectID, 30*day)
 		require.NoError(t, err)
 
 		assert.EqualValues(t, 1, deleted)
@@ -66,17 +77,17 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 
 		interrupted, cancel := context.WithCancel(ctx)
 		cancel()
-		_, err := q.DeleteTerminalRunsPastRetention(interrupted, 30*day, 90*day)
+		_, err := retainFor(interrupted, q, job.ProjectID, 30*day)
 		require.Error(t, err, "a pass that is cut off reports it")
 		for _, run := range old {
 			assert.True(t, runExists(t, ctx, run.ID), "a cut-off pass deletes nothing")
 		}
 
-		deleted, err := q.DeleteTerminalRunsPastRetention(ctx, 30*day, 90*day)
+		deleted, err := retainFor(ctx, q, job.ProjectID, 30*day)
 		require.NoError(t, err)
 		assert.EqualValues(t, len(old), deleted, "the next pass finishes the work")
 
-		again, err := q.DeleteTerminalRunsPastRetention(ctx, 30*day, 90*day)
+		again, err := retainFor(ctx, q, job.ProjectID, 30*day)
 		require.NoError(t, err)
 		assert.Zero(t, again, "a repeated pass deletes nothing twice")
 

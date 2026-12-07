@@ -43,7 +43,6 @@ func (s *Scheduler) components() []schedulerComponent {
 		component("debounce_poller", s.debouncePoller.Run),
 		component("batch_flusher", s.batchFlusher.Run),
 		component("stats_aggregator", s.statsAggregator.Run),
-		component("memory_cleanup", s.memoryCleanup.Run),
 	)
 
 	if s.sloEvaluator != nil {
@@ -112,11 +111,8 @@ func (s *Scheduler) components() []schedulerComponent {
 			run:  s.backpressureSampler.Run,
 		})
 	}
-	if s.idempotencyGC != nil {
-		components = append(components, schedulerComponent{
-			name: "idempotency_gc",
-			run:  s.idempotencyGC.Run,
-		})
+	if s.retention != nil {
+		components = append(components, s.retention.components()...)
 	}
 	return components
 }

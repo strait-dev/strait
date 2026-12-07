@@ -7,7 +7,8 @@ connections, and members, and the sealing of every secret value. The API calls i
 
 ## Interface
 
-`NewService(store)` and `NewConnections(store)` take the part of `store.Queries` they use.
+`NewService(store)`, `NewConnections(store)`, and `NewPurger(store)` take the part of
+`store.Queries` they use.
 
 - Projects: `CreateProject`, `Project`, `ListProjects`, `DeleteProject`, `SetSuspended`,
   `RequireWritable`, `Settings`, `UpdateSettings`.
@@ -19,6 +20,8 @@ connections, and members, and the sealing of every secret value. The API calls i
 - Members: `AddMember`, `RemoveMember`, `AssignRole`.
 - Connections: `Connect`, `Get`, `List`, `Tokens`, `Refresh`, `Expire`, `Revoke`,
   `PurgeRevoked` (rows revoked longer than `RevokedConnectionTTL`).
+- Purge: `Due(ctx, now)` lists projects deleted longer than `domain.ProjectReviveWindow`,
+  `PurgeBatch(ctx, projectID, now)` deletes part of one and reports when it is done.
 - Errors, matched with `errors.Is`; each also matches the store error behind it:
   `ErrProjectNotFound`, `ErrProjectSuspended`, `ErrActiveRuns`, `ErrEnvironmentNotFound`,
   `ErrSlugTaken`, `ErrLimitReached`, `ErrStandardEnvironmentProtected`, `ErrEnvironmentInUse`,
@@ -61,8 +64,8 @@ store errors behind each typed error.
 ## Seams
 
 - **Key store** (`crypto.KeyProvider`): the local key and AWS KMS. Real.
-- **Database** (`Store`, `ConnectionStore`): `store.Queries`, and fakes in unit tests.
-  Hypothetical.
+- **Database** (`Store`, `ConnectionStore`, `PurgeStore`): `store.Queries`, and fakes in unit
+  tests. Hypothetical.
 
 ## Edges
 
@@ -75,7 +78,8 @@ Imports `internal/crypto`, `internal/domain`, `internal/store`. Imported by `int
 Owns `organizations`, `org_members`, `projects`, `project_settings`, `environments`,
 `secrets`, and `connections`. The SQL lives in `internal/store`. Deleting a project reads
 `job_runs` and `workflow_runs` and disables the project's jobs and workflows; archiving an
-environment pauses its jobs.
+environment pauses its jobs. The purge deletes every table of a project except the Record
+([retention and purge](../../docs/architecture/data-and-tenancy.md#retention-and-purge)).
 
 ## How it works
 
@@ -99,7 +103,8 @@ environment pauses its jobs.
   refuses it.
 - A value is bound to its project and environment: a row moved elsewhere does not open.
 - Deleting a project is a soft delete. Creating one with the same slug in the organization
-  within `domain.ProjectReviveWindow` brings back the same id, environments, and secrets.
+  within `domain.ProjectReviveWindow` brings back the same id, environments, and secrets. After
+  that the scheduler purges it, and once the purge has started it is not revived.
 - A `project.Slug` given by the caller is refused when taken; a slug derived from the name
   takes a number instead.
 - Organizations have no events of their own: an event belongs to a project, so removing a
