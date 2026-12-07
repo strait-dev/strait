@@ -57,7 +57,9 @@ func NewHTTPClient(cfg HTTPClientConfig) *http.Client {
 func withoutRedirectLocation(client *http.Client) *http.Client {
 	base := client.Transport
 	if base == nil {
-		base = http.DefaultTransport
+		// A nil Transport already means http.DefaultTransport inside net/http, so this keeps the
+		// caller's client exactly as guarded as it was; NewHTTPClient always sets the SSRF transport.
+		base = http.DefaultTransport //nolint:forbidigo // same transport net/http uses for a nil Transport
 	}
 	guarded := *client
 	guarded.Transport = redirectLocationStripper{base: base}
