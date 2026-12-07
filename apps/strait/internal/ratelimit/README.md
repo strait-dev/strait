@@ -6,10 +6,11 @@ gRPC worker plane.
 ## Interface
 
 - `RedisRateLimiter`: fixed windows keyed by the caller.
-  - `AllowOrLocal` is the general request limit. It never errors: while Redis does not answer it
-    counts the window in this process.
-  - `AllowStrict` is for audit export, audit verify and profiling. It returns an error when Redis
-    does not answer, and the caller must refuse the request.
+  - `AllowOrLocal` is the general request limit. It admits from a slice of the window this node
+    leased, so most requests make no round trip. It never errors: once a slice is needed and Redis
+    does not answer, it counts the window in this process.
+  - `AllowStrict` is for audit export, audit verify and profiling. Every call is counted in Redis.
+    It returns an error when Redis does not answer, and the caller must refuse the request.
   - `Allow` admits the request when Redis does not answer.
 - `RedisConcurrencyLimiter`: numbered slots with a TTL. Admits when Redis does not answer.
 - `AuthLimiter`: failed-authentication counts and lockouts per address and scope. Reports not
@@ -19,7 +20,7 @@ A disabled limiter, or one with no client, admits everything.
 
 ## Hides
 
-The Lua scripts, the key layout, and the local windows.
+The Lua scripts, the key layout, the leased slices, and the local windows.
 
 ## Seams
 
@@ -31,16 +32,28 @@ Imports `redisadapter`. Imported by `api`, `api/grpc` and `cmd/strait`.
 
 ## Data
 
-Redis keys only. No tables.
+Redis keys only. No tables. Metrics: `strait_ratelimit_leases_total{outcome}` and
+`strait_ratelimit_lease_size`.
 
 ## How it works
 
 1. A call names its `redisadapter.Use`, which sets its deadline and failure policy.
-2. One script increments the window and sets its expiry.
-3. On error the method applies its policy.
+2. One script counts the request (`AllowStrict`, `Allow`), or counts a slice for this node
+   (`AllowOrLocal`). Scripts are sent by hash, with the text only when Redis does not know it.
+3. A slice starts at one request and doubles each time it runs out in the same window, up to a
+   tenth of what is left and at most 1000. One call per key is in flight; other requests of that key
+   wait for it. A window with nothing left is refused from memory until it ends.
+4. On error the method applies its policy.
 
 ## Invariants and gotchas
 
+- Redis counts a slice before any of it is used, and a node spends it only until the window ends,
+  timed from before the call was sent. So a window admits at most the limit while Redis keeps the
+  key, and at most one extra slice per node if Redis loses it. The model is
+  [specs/ratelease](../../specs/ratelease/README.md).
+- A slice a node does not use is not given back, so with several nodes a request can be refused
+  short of the limit.
+- A sensitive limit must not be leased: a slice would keep admitting after Redis stopped answering.
 - `AllowOrLocal` counts per node, so while Redis is away a cluster of N API nodes admits up to N
   times the limit. A sensitive limit must use `AllowStrict`.
 - The local windows are bounded; past the bound, live windows are dropped and their keys start
@@ -49,8 +62,9 @@ Redis keys only. No tables.
 
 ## Testing
 
-`local_test.go` drives the local windows with a fake clock (`REST-165`). The integration tests run
-the scripts against a real Redis. `internal/api` covers the failure policies (`REST-113`,
+`local_test.go` drives the local windows with a fake clock (`REST-165`). `lease_test.go` and
+`lease_redis_test.go` cover the slices (`REST-174` to `REST-179`). The integration tests run the
+scripts against a real Redis and hold `BenchmarkGeneralRateLimit`. `internal/api` covers the failure policies (`REST-113`,
 `REST-163`).
 
 ## Changing it
