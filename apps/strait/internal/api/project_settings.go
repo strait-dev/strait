@@ -22,6 +22,8 @@ type ProjectSettingsResponse struct {
 	RetentionRecordDays     int                `json:"retention_record_days"`
 	RetentionRecordForever  bool               `json:"retention_record_forever"`
 	MinScheduleIntervalSecs int                `json:"min_schedule_interval_secs"`
+	MaxChildRuns            int                `json:"max_child_runs" doc:"Most runs one run may spawn or continue into"`
+	MaxLineageDepth         int                `json:"max_lineage_depth" doc:"How far below the first run of its chain a run may be created"`
 	Preferences             ProjectPreferences `json:"preferences"`
 
 	MaxReportedCostPerRunMicroUSD int64 `json:"max_reported_cost_per_run_microusd" doc:"The most one run may report to have spent, in millionths of a US dollar."`
@@ -36,6 +38,8 @@ type UpdateProjectSettingsRequest struct {
 	RetentionRecordDays     *int                `json:"retention_record_days,omitempty"`
 	RetentionRecordForever  *bool               `json:"retention_record_forever,omitempty"`
 	MinScheduleIntervalSecs *int                `json:"min_schedule_interval_secs,omitempty"`
+	MaxChildRuns            *int                `json:"max_child_runs,omitempty" doc:"1 to 10000. Defaults to 1000"`
+	MaxLineageDepth         *int                `json:"max_lineage_depth,omitempty" doc:"1 to 50. Defaults to 10"`
 	Preferences             *ProjectPreferences `json:"preferences,omitempty"`
 
 	MaxReportedCostPerRunMicroUSD *int64 `json:"max_reported_cost_per_run_microusd,omitempty" doc:"The most one run may report to have spent, in millionths of a US dollar, from 1 to 1000000000000. Defaults to 10000000000 (10,000 US dollars)."`
@@ -52,6 +56,8 @@ func (r UpdateProjectSettingsRequest) patch() domain.ProjectSettingsPatch {
 		MinScheduleIntervalSecs: r.MinScheduleIntervalSecs,
 
 		MaxReportedCostPerRunMicroUSD: r.MaxReportedCostPerRunMicroUSD,
+		MaxChildRuns:                  r.MaxChildRuns,
+		MaxLineageDepth:               r.MaxLineageDepth,
 	}
 	if r.Preferences != nil {
 		patch.Preferences = &domain.ProjectPreferences{Description: r.Preferences.Description}
@@ -85,6 +91,8 @@ func (s *Server) handleGetProjectSettings(ctx context.Context, input *GetProject
 		RetentionRecordDays:     settings.RetentionRecordDays,
 		RetentionRecordForever:  settings.RetentionRecordForever,
 		MinScheduleIntervalSecs: settings.MinScheduleIntervalSecs,
+		MaxChildRuns:            settings.MaxChildRuns,
+		MaxLineageDepth:         settings.MaxLineageDepth,
 		Preferences:             ProjectPreferences{Description: settings.Preferences.Description},
 
 		MaxReportedCostPerRunMicroUSD: settings.MaxReportedCostPerRunMicroUSD,

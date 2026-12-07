@@ -188,7 +188,26 @@ type ProjectQuota struct {
 	MaxKeyLifetimeDays     int
 	// MinScheduleIntervalSecs is the shortest interval a schedule may have.
 	MinScheduleIntervalSecs int
-	CacheVersion            int64
+	// MaxChildRuns and MaxLineageDepth are read through RunLineageLimits.
+	MaxChildRuns    int
+	MaxLineageDepth int
+	CacheVersion    int64
+}
+
+// RunLineageLimits returns how many runs one run may start and how deep its
+// chain may go. A nil quota is a project that has changed no setting.
+func (q *ProjectQuota) RunLineageLimits() (children, depth int) {
+	children, depth = domain.DefaultMaxChildRuns, domain.DefaultMaxLineageDepth
+	if q == nil {
+		return children, depth
+	}
+	if q.MaxChildRuns > 0 {
+		children = q.MaxChildRuns
+	}
+	if q.MaxLineageDepth > 0 {
+		depth = q.MaxLineageDepth
+	}
+	return children, depth
 }
 
 // JobHealthStats contains aggregated health metrics for a job.

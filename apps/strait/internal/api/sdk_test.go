@@ -1365,6 +1365,9 @@ func TestHandleSDKContinue_MaxDepthExceeded(t *testing.T) {
 				LineageDepth: 10,
 			}, nil
 		},
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true}, nil
+		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 

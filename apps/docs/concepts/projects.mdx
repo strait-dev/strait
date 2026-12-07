@@ -131,6 +131,8 @@ A key or user reaches only the settings of the project it is acting in. An organ
 | `min_schedule_interval_secs` | The shortest interval a new or changed schedule may have. |
 | `max_key_lifetime_days` | The longest lifetime of a new API key. `0` sets no maximum. |
 | `max_reported_cost_per_run_microusd` | The most one run may [report to have spent](/concepts/cost-budgets#reporting-what-a-run-costs), in millionths of a US dollar. Defaults to `10000000000` ($10,000); from `1` to `1000000000000`. |
+| `max_child_runs` | The most runs one run can [spawn or continue into](/concepts/runs#child-runs). 1 to 10000, default 1000. |
+| `max_lineage_depth` | How far below the first run of its chain a run can be created. 1 to 50, default 10. |
 | `retention_runs_days` | Days a finished run is kept, counted from when it finished. `30` by default. A run is kept longer while it still answers its idempotency key or its job's dedup or rate limit window counts it. |
 | `retention_dead_letter_days` | Days a dead-letter run is kept, when it should differ. `0`, the default, uses `retention_runs_days`. |
 | `retention_record_days` | How long Record entries are kept. |

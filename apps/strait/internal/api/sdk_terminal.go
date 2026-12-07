@@ -206,9 +206,6 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 	if parentRun == nil {
 		return nil, huma.Error404NotFound("parent run not found")
 	}
-	if err := checkChildRunDepth(parentRun); err != nil {
-		return nil, err
-	}
 	isCrossProject := req.ProjectID != parentRun.ProjectID
 	var targetAPIKey *domain.APIKey
 	if isCrossProject {
@@ -341,9 +338,6 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 	}
 	if !canContinueSDKParentRun(parentRun.Status) {
 		return nil, huma.Error409Conflict("run must be running or waiting to continue")
-	}
-	if err := checkChildRunDepth(parentRun); err != nil {
-		return nil, err
 	}
 	job, err := s.store.GetJob(ctx, parentRun.JobID)
 	if err != nil {
