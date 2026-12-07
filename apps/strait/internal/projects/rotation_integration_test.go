@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
@@ -83,10 +82,9 @@ func versionUnavailableCount(t *testing.T, reader sdkmetric.Reader) int64 {
 	return total
 }
 
-// TestSealKeyRotation is serial: it installs a global meter provider.
+// TestSealKeyRotation is serial: it reads totals of a global instrument.
 func TestSealKeyRotation(t *testing.T) {
-	reader := sdkmetric.NewManualReader()
-	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	reader := sealMetricReader()
 
 	for _, adapter := range rotationAdapters() {
 		t.Run(adapter.name, func(t *testing.T) {

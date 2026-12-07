@@ -254,7 +254,9 @@ func (s *Sealer) openAll(ctx context.Context, scope Scope, sealed []Sealed) ([][
 // failure of one key is a *crypto.BatchError naming it; the first failure
 // cancels the calls still in flight.
 func (s *Sealer) unwrapAll(ctx context.Context, scope Scope, wrapped []crypto.WrappedKey) ([]crypto.Secret, error) {
-	if batch, ok := s.keys.(crypto.BatchKeyProvider); ok {
+	batch, together := s.keys.(crypto.BatchKeyProvider)
+	s.recordOpenBatch(ctx, len(wrapped), together)
+	if together {
 		keys, err := callKeyStore(ctx, s, func(ctx context.Context) ([]crypto.Secret, error) {
 			return batch.UnwrapDataKeys(ctx, scope, wrapped)
 		})
@@ -401,12 +403,29 @@ func recordSealError(span trace.Span, err error) {
 	span.SetStatus(codes.Error, err.Error())
 }
 
+// recordOpenBatch measures the size of a batch and whether the key store takes it
+// in one call or is asked for every data key.
+func (s *Sealer) recordOpenBatch(ctx context.Context, values int, together bool) {
+	unwrap := "each"
+	if together {
+		unwrap = "together"
+	}
+	sealMetrics().openBatchValues.Record(ctx, int64(values), metric.WithAttributes(
+		attribute.String("key_provider", s.keys.Name()),
+		attribute.String("unwrap", unwrap),
+	))
+}
+
 type sealInstruments struct {
 	versionUnavailable metric.Int64Counter
+	openBatchValues    metric.Int64Histogram
 }
 
 var sealMetrics = sync.OnceValue(func() sealInstruments {
 	meter := otel.Meter(instrumentationName)
 	versionUnavailable, _ := meter.Int64Counter("strait_seal_key_version_unavailable_total")
-	return sealInstruments{versionUnavailable: versionUnavailable}
+	openBatchValues, _ := meter.Int64Histogram("strait_seal_open_batch_values",
+		metric.WithDescription("Sealed values opened by one batch"),
+		metric.WithExplicitBucketBoundaries(1, 2, 5, 10, 20, 50, 100))
+	return sealInstruments{versionUnavailable: versionUnavailable, openBatchValues: openBatchValues}
 })

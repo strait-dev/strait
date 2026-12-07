@@ -115,6 +115,9 @@ role connection, its Record
 Reducing the KMS calls would need values to share data keys, which the first rule below
 forbids.
 
+`strait_seal_open_batch_values` records the size of each batch, by `key_provider` and
+`unwrap` (`together`, or `each` for a provider without a batch form).
+
 ## Invariants and gotchas
 
 - One data key per value. Never cache or reuse one.

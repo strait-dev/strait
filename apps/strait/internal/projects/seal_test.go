@@ -20,11 +20,78 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 var sealScope = projects.Scope{ProjectID: "project-a", EnvironmentID: "environment-a"}
+
+// sealMetricReader installs the one meter provider of this test binary: the
+// package's instruments bind to the first provider that is set.
+var sealMetricReader = sync.OnceValue(func() sdkmetric.Reader {
+	reader := sdkmetric.NewManualReader()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	return reader
+})
+
+// openBatches returns how many batches of one kind were opened and how many
+// values they held.
+func openBatches(t *testing.T, reader sdkmetric.Reader, provider, unwrap string) (batches uint64, values int64) {
+	t.Helper()
+	var collected metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &collected))
+	want := attribute.NewSet(attribute.String("key_provider", provider), attribute.String("unwrap", unwrap))
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "strait_seal_open_batch_values" {
+				continue
+			}
+			histogram, ok := m.Data.(metricdata.Histogram[int64])
+			require.True(t, ok)
+			for _, point := range histogram.DataPoints {
+				if point.Attributes.Equals(&want) {
+					batches += point.Count
+					values += point.Sum
+				}
+			}
+		}
+	}
+	return batches, values
+}
+
+// TestSealerOpenAllIsMeasured pins PROJ-056: every batch records how many values
+// it opened and whether the key store took them in one call or one at a time. It
+// is serial because it installs the meter provider and reads totals.
+func TestSealerOpenAllIsMeasured(t *testing.T) {
+	reader := sealMetricReader()
+	fake := kmsfake.New()
+	t.Cleanup(fake.Close)
+	kms, err := crypto.NewKMSKeyProvider(fake.Client(), fake.CreateKey())
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		unwrap string
+		keys   crypto.KeyProvider
+	}{
+		{unwrap: "together", keys: newLocalKeys(t)},
+		{unwrap: "each", keys: kms},
+	} {
+		t.Run("PROJ-056 unwrapped "+tt.unwrap, func(t *testing.T) {
+			_, sealed := sealMany(t, tt.keys, 3)
+			batches, values := openBatches(t, reader, tt.keys.Name(), tt.unwrap)
+
+			_, err := projects.NewSealer(tt.keys).OpenAll(t.Context(), sealScope, sealed)
+			require.NoError(t, err)
+
+			batchesAfter, valuesAfter := openBatches(t, reader, tt.keys.Name(), tt.unwrap)
+			assert.Equal(t, batches+1, batchesAfter)
+			assert.Equal(t, values+3, valuesAfter)
+		})
+	}
+}
 
 // scriptedKeys wraps a provider and fails its next calls with queued errors.
 type scriptedKeys struct {
@@ -417,7 +484,7 @@ func TestSealerOpenAll(t *testing.T) {
 		assert.Len(t, fake.Requests()[before:], len(sealed))
 	})
 
-	t.Run("no values need no key store call", func(t *testing.T) {
+	t.Run("PROJ-056 no values need no key store call", func(t *testing.T) {
 		t.Parallel()
 		keys := &batchCountingKeys{LocalKeyProvider: newLocalKeys(t)}
 
