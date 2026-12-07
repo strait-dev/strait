@@ -18,6 +18,8 @@ services:
       INTERNAL_SECRET: ${INTERNAL_SECRET:?run ./packages/scripts/selfhost-init.sh}
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?run ./packages/scripts/selfhost-init.sh}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
+      # PostgreSQL is on the stack's own network and serves no TLS.
+      DATABASE_ALLOW_INSECURE_LOCAL: "true"
 
   strait:
     container_name: strait-api
@@ -29,6 +31,7 @@ services:
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?run ./packages/scripts/selfhost-init.sh}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
       ALLOW_PRIVATE_ENDPOINTS: "false"
+      DATABASE_ALLOW_INSECURE_LOCAL: "true"
       # Set it to delete the audit log of purged projects. See SELFHOST.md.
       DATABASE_PURGE_URL: ${DATABASE_PURGE_URL:-}
 

@@ -197,7 +197,7 @@ func TestParsePositiveInt(t *testing.T) {
 func TestValidateMigrationDatabaseURLRejectsDisableSSLInProduction(t *testing.T) {
 	t.Parallel()
 
-	err := validateMigrationDatabaseURL("postgres://localhost/strait?sslmode=disable", "production")
+	err := validateMigrationDatabaseURL("postgres://localhost/strait?sslmode=disable", "production", false)
 	require.Error(
 		t, err,
 	)
@@ -211,11 +211,11 @@ func TestValidateMigrationDatabaseURLAllowsDisableSSLInDevelopment(t *testing.T)
 	require.NoError(t, validateMigrationDatabaseURL(
 		"postgres://localhost/strait?sslmode=disable",
 
-		"development"))
+		"development", false))
 	require.Error(t, validateMigrationDatabaseURL(
 		"postgres://localhost/strait?sslmode=disable",
 
-		""))
+		"", false))
 }
 
 // TestValidateMigrationDatabaseURLSharesConfigRules guards that the migration
@@ -224,11 +224,19 @@ func TestValidateMigrationDatabaseURLAllowsDisableSSLInDevelopment(t *testing.T)
 func TestValidateMigrationDatabaseURLSharesConfigRules(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait?sslmode=disable", "dev"))
+		"postgres://localhost/strait?sslmode=disable", "dev", false))
 	require.Error(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait", "production"))
+		"postgres://localhost/strait", "production", false))
 	require.NoError(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait?sslmode=require", "production"))
+		"postgres://localhost/strait?sslmode=require", "production", false))
+}
+
+func TestValidateMigrationDatabaseURLHonoursTheLocalOptOut(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, validateMigrationDatabaseURL(
+		"postgres://strait@postgres:5432/strait?sslmode=disable", "production", true))
+	require.Error(t, validateMigrationDatabaseURL(
+		"postgres://strait@db.example.com:5432/strait?sslmode=disable", "production", true))
 }
 
 // migrate.go: sanitizeMigrationName

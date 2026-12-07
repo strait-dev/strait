@@ -32,6 +32,10 @@ func TestComposeRuntimeContract(t *testing.T) {
 		requireContains(t, selfhost, name+": ${"+name+":?run ./packages/scripts/selfhost-init.sh}")
 	}
 	requireContains(t, selfhost, "DATABASE_PURGE_URL: ${DATABASE_PURGE_URL:-}")
+	// The stack runs as production on a database with no TLS.
+	for _, service := range []string{"  strait-migrate:", "  strait:"} {
+		requireContains(t, indentedBlock(selfhost, service, "  "), `DATABASE_ALLOW_INSECURE_LOCAL: "true"`)
+	}
 
 	dev := readRepoFile(t, "../../docker-compose.yml")
 	for _, want := range []string{

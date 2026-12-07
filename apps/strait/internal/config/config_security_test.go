@@ -167,7 +167,7 @@ func TestSSLMode_Unset_RejectedInProduction(t *testing.T) {
 func TestValidateDatabaseSSLMode_UnsetRejectedOutsideDevelopment(t *testing.T) {
 	t.Parallel()
 
-	err := ValidateDatabaseSSLMode("postgres://localhost:5432/test", "production")
+	err := ValidateDatabaseSSLMode("postgres://localhost:5432/test", "production", false)
 	require.Error(t, err)
 
 	want := "config DATABASE_URL: sslmode must be set to require, verify-ca, or verify-full in non-development environments (an unset sslmode defaults to 'prefer' and can use an unencrypted connection)"
@@ -192,6 +192,97 @@ func TestSSLMode_PurgeURL_FollowsTheDatabaseURLRule(t *testing.T) {
 	cfg, err := Load()
 	require.NoError(t, err)
 	assert.Equal(t, "postgres://strait_purge@localhost:5432/test?sslmode=verify-full", cfg.DatabasePurgeURL)
+}
+
+// DATABASE_ALLOW_INSECURE_LOCAL opens sslmode=disable only when every server the
+// driver would try is local, however the URL names it.
+func TestDatabaseAllowInsecureLocal_Hosts(t *testing.T) {
+	t.Parallel()
+
+	allowed := map[string]string{
+		"loopback name":        "postgres://u@localhost:5432/db?sslmode=disable",
+		"loopback v4":          "postgres://u@127.0.0.1/db?sslmode=disable",
+		"loopback v4 range":    "postgres://u@127.5.6.7/db?sslmode=disable",
+		"loopback v6":          "postgres://u@[::1]:5432/db?sslmode=disable",
+		"compose service":      "postgres://u:p@postgres:5432/db?sslmode=disable",
+		"compose underscore":   "postgres://u@strait_postgres/db?sslmode=disable",
+		"postgresql scheme":    "postgresql://u@postgres/db?sslmode=disable",
+		"loopback in params":   "postgres:///db?host=::1&sslmode=disable",
+		"every host local":     "postgres://u@postgres,localhost/db?sslmode=disable",
+		"socket in the params": "postgres:///db?host=/var/run/postgresql&sslmode=disable",
+	}
+	for name, databaseURL := range allowed {
+		t.Run("allowed "+name, func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, ValidateDatabaseSSLMode(databaseURL, "production", true))
+			require.Error(t, ValidateDatabaseSSLMode(databaseURL, "production", false), "off by default")
+		})
+	}
+
+	refused := map[string]string{
+		"public name":                       "postgres://u@db.example.com/db?sslmode=disable",
+		"trailing dot":                      "postgres://u@postgres./db?sslmode=disable",
+		"private address":                   "postgres://u@10.0.0.5/db?sslmode=disable",
+		"public address":                    "postgres://u@203.0.113.9/db?sslmode=disable",
+		"public v6, which is dotless":       "postgres://u@[2001:db8::1]/db?sslmode=disable",
+		"address as one number":             "postgres://u@134744072/db?sslmode=disable",
+		"address in hex":                    "postgres://u@0x08080808/db?sslmode=disable",
+		"unspecified address":               "postgres://u@0.0.0.0/db?sslmode=disable",
+		"host parameter wins":               "postgres://u@localhost/db?host=db.example.com&sslmode=disable",
+		"second host is remote":             "postgres://u@localhost,db.example.com/db?sslmode=disable",
+		"no host, so the environment picks": "postgres:///db?sslmode=disable",
+		"keyword form":                      "host=postgres user=u sslmode=disable",
+		"prefer on a local host":            "postgres://u@postgres/db?sslmode=prefer",
+		"unset on a local host":             "postgres://u@postgres/db",
+	}
+	for name, databaseURL := range refused {
+		t.Run("refused "+name, func(t *testing.T) {
+			t.Parallel()
+			require.Error(t, ValidateDatabaseSSLMode(databaseURL, "production", true))
+		})
+	}
+}
+
+// A keyword string whose sslmode reads as secure but that the driver would
+// connect in plaintext is refused, with or without the opt-out.
+func TestSSLMode_KeywordFormsTheDriverReadsAsPlaintext(t *testing.T) {
+	t.Parallel()
+
+	for name, databaseURL := range map[string]string{
+		"quoted disable":   "host=db.example.com user=u sslmode='disable'",
+		"repeated sslmode": "host=db.example.com user=u sslmode=require sslmode=disable",
+		"uppercase key":    "host=db.example.com user=u SSLMODE=require",
+		"spaced override":  "host=db.example.com user=u sslmode=require sslmode = disable",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Error(t, ValidateDatabaseSSLMode(databaseURL, "production", false))
+			require.Error(t, ValidateDatabaseSSLMode(databaseURL, "production", true))
+		})
+	}
+}
+
+// The direct and purge connections follow the same rule as DATABASE_URL.
+func TestSSLMode_EveryDatabaseURLFollowsTheRule(t *testing.T) {
+	for _, field := range []string{"DATABASE_DIRECT_URL", "DATABASE_PURGE_URL"} {
+		t.Run(field, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://u@postgres:5432/test?sslmode=disable")
+			t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")
+			t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
+			setRequiredRuntimeEnv(t)
+			t.Setenv("STRAIT_ENV", "production")
+			t.Setenv("DATABASE_ALLOW_INSECURE_LOCAL", "true")
+			t.Setenv(field, "postgres://u@db.example.com:5432/test?sslmode=disable")
+
+			_, err := Load()
+			require.Error(t, err)
+			assert.Equal(t, field, loadErrorField(t, err))
+
+			t.Setenv(field, "postgres://u@postgres:5432/test?sslmode=disable")
+			_, err = Load()
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestSSLMode_Disable_AllowedInDev(t *testing.T) {

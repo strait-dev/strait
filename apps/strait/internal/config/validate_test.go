@@ -540,7 +540,7 @@ func TestValidateDatabaseSSLMode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := ValidateDatabaseSSLMode(tt.databaseURL, tt.environment)
+			err := ValidateDatabaseSSLMode(tt.databaseURL, tt.environment, false)
 			if tt.wantErr {
 				require.Error(t, err)
 			} else {

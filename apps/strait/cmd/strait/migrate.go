@@ -177,7 +177,8 @@ func openMigratorFromEnv(ctx context.Context) (*migrate.Migrate, error) {
 	if databaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required")
 	}
-	if err := validateMigrationDatabaseURL(databaseURL, os.Getenv("STRAIT_ENV")); err != nil {
+	allowInsecureLocal, _ := strconv.ParseBool(os.Getenv("DATABASE_ALLOW_INSECURE_LOCAL"))
+	if err := validateMigrationDatabaseURL(databaseURL, os.Getenv("STRAIT_ENV"), allowInsecureLocal); err != nil {
 		return nil, err
 	}
 	if err := store.CheckMigrationDatabaseURL(databaseURL); err != nil {
@@ -240,8 +241,8 @@ func parsePositiveInt(raw string) (int, error) {
 // rejects sslmode=disable (and other modes that allow plaintext, including an
 // unset sslmode that defaults to "prefer") outside development, and accepts the
 // same set of development aliases (development, dev, test).
-func validateMigrationDatabaseURL(databaseURL, environment string) error {
-	return config.ValidateDatabaseSSLMode(databaseURL, environment)
+func validateMigrationDatabaseURL(databaseURL, environment string, allowInsecureLocal bool) error {
+	return config.ValidateDatabaseSSLMode(databaseURL, environment, allowInsecureLocal)
 }
 
 func nextMigrationVersion(dir string) (int, error) {

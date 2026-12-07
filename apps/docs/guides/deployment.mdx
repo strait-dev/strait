@@ -30,6 +30,8 @@ Set these through your platform's secret manager.
 
 Generate unique values per environment. Do not reuse production secrets in staging or development.
 
+Outside development, `DATABASE_URL`, `DATABASE_DIRECT_URL`, and `DATABASE_PURGE_URL` need `sslmode=require`, `verify-ca`, or `verify-full`. `DATABASE_ALLOW_INSECURE_LOCAL=true` allows `sslmode=disable` only for a database on the same machine or Compose network.
+
 ## Purge Role
 
 A deleted project is purged 30 days after the delete. Deleting its audit log takes a second database connection, `DATABASE_PURGE_URL`, as the `strait_purge` role. Without the variable the logs are kept, and the scheduler logs how many purged projects still have one.

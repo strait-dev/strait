@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,50 +24,53 @@ type Config struct {
 	DatabaseDirectURL string `env:"DATABASE_DIRECT_URL" secret:"true"`
 	// DatabasePurgeURL connects as the strait_purge role, the only one that may
 	// delete a purged project's Record. Empty means the Record is kept.
-	DatabasePurgeURL          string        `env:"DATABASE_PURGE_URL" secret:"true"`
-	RedisURL                  string        `env:"REDIS_URL" secret:"true"`
-	RedisSentinelMaster       string        `env:"REDIS_SENTINEL_MASTER"`
-	RedisSentinelAddrs        []string      `env:"REDIS_SENTINEL_ADDRS"`
-	RedisPoolSize             int           `env:"REDIS_POOL_SIZE" default:"30"`
-	RedisMinIdleConns         int           `env:"REDIS_MIN_IDLE_CONNS" default:"5"`
-	RedisReadTimeout          time.Duration `env:"REDIS_READ_TIMEOUT" default:"3s"`
-	RedisWriteTimeout         time.Duration `env:"REDIS_WRITE_TIMEOUT" default:"3s"`
-	RedisConnMaxLifetime      time.Duration `env:"REDIS_CONN_MAX_LIFETIME" default:"30m"`
-	Mode                      string        `env:"MODE" default:"all"`
-	Port                      int           `env:"PORT" default:"8080"`
-	WorkerConcurrency         int           `env:"WORKER_CONCURRENCY" default:"25"`
-	InternalSecret            string        `env:"INTERNAL_SECRET" secret:"true"`
-	JWTSigningKey             string        `env:"JWT_SIGNING_KEY" secret:"true"`
-	SecretEncryptionKey       string        `env:"SECRET_ENCRYPTION_KEY" secret:"true"`
-	EncryptionKey             string        `env:"ENCRYPTION_KEY" secret:"true"`
-	EncryptionKeyOld          []string      `env:"ENCRYPTION_KEY_OLD" secret:"true"`
-	KeyProvider               string        `env:"KEY_PROVIDER" default:"local" secret:"false"`
-	KMSRequired               bool          `env:"KMS_REQUIRED" default:"false"`
-	KMSKeyID                  string        `env:"KMS_KEY_ID" secret:"false"`
-	OIDCEnabled               bool          `env:"OIDC_ENABLED" default:"false"`
-	OIDCIssuer                string        `env:"OIDC_ISSUER"`
-	OIDCAudience              string        `env:"OIDC_AUDIENCE"`
-	OIDCPublicKeyPEM          string        `env:"OIDC_PUBLIC_KEY_PEM" secret:"false"`
-	LogLevel                  string        `env:"LOG_LEVEL" default:"info"`
-	LogFormat                 string        `env:"LOG_FORMAT" default:"json"`
-	DeploymentEnvironment     string        `env:"STRAIT_ENV" default:"production"`
-	HeartbeatInterval         time.Duration `env:"HEARTBEAT_INTERVAL" default:"10s"`
-	ReaperInterval            time.Duration `env:"REAPER_INTERVAL" default:"30s"`
-	StaleThreshold            time.Duration `env:"STALE_THRESHOLD" default:"1m"`
-	PollerInterval            time.Duration `env:"POLLER_INTERVAL" default:"1s"`
-	RunRetentionShort         time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
-	RunRetentionLong          time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
-	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
-	OTELTracesSampleRate      float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1"`
-	WorkflowRunRetentionDays  int           `env:"WORKFLOW_RUN_RETENTION_DAYS" default:"30"`
-	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
-	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
-	AuditAsyncBufferSize      int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
-	AuditSIEMEndpoint         string        `env:"AUDIT_SIEM_ENDPOINT" secret:"true"`
-	AuditSIEMAuthToken        string        `env:"AUDIT_SIEM_AUTH_TOKEN" secret:"true"`
-	AuditSIEMBatchSize        int           `env:"AUDIT_SIEM_BATCH_SIZE" default:"100"`
-	AuditSIEMFlushInterval    time.Duration `env:"AUDIT_SIEM_FLUSH_INTERVAL" default:"10s"`
-	AuditDLQReclaimBatch      int           `env:"AUDIT_DLQ_RECLAIM_BATCH" default:"200"`
+	DatabasePurgeURL string `env:"DATABASE_PURGE_URL" secret:"true"`
+	// DatabaseAllowInsecureLocal permits sslmode=disable outside development, only
+	// for database hosts on this machine or on a compose network.
+	DatabaseAllowInsecureLocal bool          `env:"DATABASE_ALLOW_INSECURE_LOCAL" default:"false"`
+	RedisURL                   string        `env:"REDIS_URL" secret:"true"`
+	RedisSentinelMaster        string        `env:"REDIS_SENTINEL_MASTER"`
+	RedisSentinelAddrs         []string      `env:"REDIS_SENTINEL_ADDRS"`
+	RedisPoolSize              int           `env:"REDIS_POOL_SIZE" default:"30"`
+	RedisMinIdleConns          int           `env:"REDIS_MIN_IDLE_CONNS" default:"5"`
+	RedisReadTimeout           time.Duration `env:"REDIS_READ_TIMEOUT" default:"3s"`
+	RedisWriteTimeout          time.Duration `env:"REDIS_WRITE_TIMEOUT" default:"3s"`
+	RedisConnMaxLifetime       time.Duration `env:"REDIS_CONN_MAX_LIFETIME" default:"30m"`
+	Mode                       string        `env:"MODE" default:"all"`
+	Port                       int           `env:"PORT" default:"8080"`
+	WorkerConcurrency          int           `env:"WORKER_CONCURRENCY" default:"25"`
+	InternalSecret             string        `env:"INTERNAL_SECRET" secret:"true"`
+	JWTSigningKey              string        `env:"JWT_SIGNING_KEY" secret:"true"`
+	SecretEncryptionKey        string        `env:"SECRET_ENCRYPTION_KEY" secret:"true"`
+	EncryptionKey              string        `env:"ENCRYPTION_KEY" secret:"true"`
+	EncryptionKeyOld           []string      `env:"ENCRYPTION_KEY_OLD" secret:"true"`
+	KeyProvider                string        `env:"KEY_PROVIDER" default:"local" secret:"false"`
+	KMSRequired                bool          `env:"KMS_REQUIRED" default:"false"`
+	KMSKeyID                   string        `env:"KMS_KEY_ID" secret:"false"`
+	OIDCEnabled                bool          `env:"OIDC_ENABLED" default:"false"`
+	OIDCIssuer                 string        `env:"OIDC_ISSUER"`
+	OIDCAudience               string        `env:"OIDC_AUDIENCE"`
+	OIDCPublicKeyPEM           string        `env:"OIDC_PUBLIC_KEY_PEM" secret:"false"`
+	LogLevel                   string        `env:"LOG_LEVEL" default:"info"`
+	LogFormat                  string        `env:"LOG_FORMAT" default:"json"`
+	DeploymentEnvironment      string        `env:"STRAIT_ENV" default:"production"`
+	HeartbeatInterval          time.Duration `env:"HEARTBEAT_INTERVAL" default:"10s"`
+	ReaperInterval             time.Duration `env:"REAPER_INTERVAL" default:"30s"`
+	StaleThreshold             time.Duration `env:"STALE_THRESHOLD" default:"1m"`
+	PollerInterval             time.Duration `env:"POLLER_INTERVAL" default:"1s"`
+	RunRetentionShort          time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
+	RunRetentionLong           time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
+	OTELEndpoint               string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
+	OTELTracesSampleRate       float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1"`
+	WorkflowRunRetentionDays   int           `env:"WORKFLOW_RUN_RETENTION_DAYS" default:"30"`
+	EventTriggerRetentionDays  int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
+	AuditRetentionDefaultDays  int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
+	AuditAsyncBufferSize       int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
+	AuditSIEMEndpoint          string        `env:"AUDIT_SIEM_ENDPOINT" secret:"true"`
+	AuditSIEMAuthToken         string        `env:"AUDIT_SIEM_AUTH_TOKEN" secret:"true"`
+	AuditSIEMBatchSize         int           `env:"AUDIT_SIEM_BATCH_SIZE" default:"100"`
+	AuditSIEMFlushInterval     time.Duration `env:"AUDIT_SIEM_FLUSH_INTERVAL" default:"10s"`
+	AuditDLQReclaimBatch       int           `env:"AUDIT_DLQ_RECLAIM_BATCH" default:"200"`
 	// AuditDLQMaxAgeDays bounds how long a deadletter row may live before the
 	// DLQ retention reaper drops it. 0 disables the sweep — useful for
 	// installations where operators want to retain forever and rely on
@@ -502,63 +508,125 @@ func validateMigrationConfig(cfg *Config) error {
 }
 
 func validateDatabaseConfig(cfg *Config) error {
-	if err := ValidateDatabaseSSLMode(cfg.DatabaseURL, cfg.DeploymentEnvironment); err != nil {
+	if err := ValidateDatabaseSSLMode(cfg.DatabaseURL, cfg.DeploymentEnvironment, cfg.DatabaseAllowInsecureLocal); err != nil {
 		return err
 	}
-	if cfg.DatabasePurgeURL == "" {
-		return nil
+	optional := []struct{ field, url string }{
+		{field: "DATABASE_DIRECT_URL", url: cfg.DatabaseDirectURL},
+		{field: "DATABASE_PURGE_URL", url: cfg.DatabasePurgeURL},
 	}
-	return validateSSLMode("DATABASE_PURGE_URL", cfg.DatabasePurgeURL, cfg.DeploymentEnvironment)
+	for _, database := range optional {
+		if database.url == "" {
+			continue
+		}
+		err := validateSSLMode(database.field, database.url, cfg.DeploymentEnvironment, cfg.DatabaseAllowInsecureLocal)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// insecureSSLModes are libpq sslmode values that permit (or silently fall back
-// to) an unencrypted connection. "prefer" — the effective default when sslmode
-// is unset — downgrades to plaintext when the server does not advertise TLS.
-var insecureSSLModes = map[string]bool{
-	"disable": true,
-	"allow":   true,
-	"prefer":  true,
+// secureSSLModes are the libpq sslmode values that never use an unencrypted
+// connection. The rest either allow one or fall back to it, as "prefer", the
+// default when sslmode is unset, does.
+var secureSSLModes = map[string]bool{
+	"require":     true,
+	"verify-ca":   true,
+	"verify-full": true,
 }
 
 // databaseSSLMode extracts the (lowercased) sslmode from a postgres URL or a
-// keyword/value DSN. It returns "" when sslmode is not specified at all.
+// keyword/value DSN. It returns "" when sslmode is not specified at all, and
+// "repeated" for a DSN that gives it twice, which the driver reads differently.
 func databaseSSLMode(databaseURL string) string {
 	if u, err := url.Parse(databaseURL); err == nil && u.Scheme != "" {
 		return strings.ToLower(strings.TrimSpace(u.Query().Get("sslmode")))
 	}
+	mode, seen := "", 0
 	for _, field := range strings.Fields(databaseURL) {
-		if k, v, ok := strings.Cut(field, "="); ok && strings.EqualFold(strings.TrimSpace(k), "sslmode") {
-			return strings.ToLower(strings.TrimSpace(v))
+		if k, v, _ := strings.Cut(field, "="); k == "sslmode" {
+			mode = strings.ToLower(v)
+			seen++
 		}
 	}
-	return ""
+	if seen > 1 {
+		return "repeated"
+	}
+	return mode
 }
 
 // ValidateDatabaseSSLMode rejects database URLs that would permit an
 // unencrypted connection outside development. An unset sslmode is rejected as
 // well: libpq treats it as "prefer", which silently uses a plaintext
-// connection when the server does not advertise TLS.
-func ValidateDatabaseSSLMode(databaseURL, environment string) error {
-	return validateSSLMode("DATABASE_URL", databaseURL, environment)
+// connection when the server does not advertise TLS. allowInsecureLocal permits
+// sslmode=disable, and nothing else, in a URL whose every host is local.
+func ValidateDatabaseSSLMode(databaseURL, environment string, allowInsecureLocal bool) error {
+	return validateSSLMode("DATABASE_URL", databaseURL, environment, allowInsecureLocal)
 }
 
 // validateSSLMode applies the TLS rule to the connection string of the variable
 // named field.
-func validateSSLMode(field, databaseURL, environment string) error {
+func validateSSLMode(field, databaseURL, environment string, allowInsecureLocal bool) error {
+	sslMode := databaseSSLMode(databaseURL)
 	if IsRelaxedDeploymentEnvironment(environment) {
-		if databaseSSLMode(databaseURL) == "disable" {
+		if sslMode == "disable" {
 			slog.Warn(field + " has sslmode=disable; connections are not encrypted")
 		}
 		return nil
 	}
-	sslMode := databaseSSLMode(databaseURL)
-	if sslMode == "" {
+	switch {
+	case secureSSLModes[sslMode]:
+		return nil
+	case sslMode == "":
 		return &domain.ConfigError{Field: field, Message: "sslmode must be set to require, verify-ca, or verify-full in non-development environments (an unset sslmode defaults to 'prefer' and can use an unencrypted connection)"}
-	}
-	if insecureSSLModes[sslMode] {
+	case sslMode == "disable" && allowInsecureLocal:
+		return validateLocalDatabaseHosts(field, databaseURL)
+	default:
 		return &domain.ConfigError{Field: field, Message: "sslmode=" + sslMode + " is not allowed in non-development environments; use require, verify-ca, or verify-full"}
 	}
+}
+
+// validateLocalDatabaseHosts refuses a URL that can reach a server that is not
+// local. It reads the hosts as the driver does: a host parameter replaces the
+// ones before the path, and each of a list is tried. Only a URL is accepted, so
+// that there is one way to read it.
+func validateLocalDatabaseHosts(field, databaseURL string) error {
+	refuse := func(why string) error {
+		return &domain.ConfigError{Field: field, Message: "DATABASE_ALLOW_INSECURE_LOCAL allows sslmode=disable only " + why}
+	}
+	u, err := url.Parse(databaseURL)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return refuse("in a postgres:// URL")
+	}
+	hosts := u.Host
+	if override := u.Query()["host"]; len(override) > 0 {
+		hosts = override[0]
+	}
+	for hostport := range strings.SplitSeq(hosts, ",") {
+		host, _, err := net.SplitHostPort(hostport)
+		if err != nil {
+			host = strings.Trim(hostport, "[]")
+		}
+		if !localDatabaseHost(host) {
+			return refuse("for loopback, unix socket, or single-label hosts, not " + strconv.Quote(host))
+		}
+	}
 	return nil
+}
+
+// singleLabelHost is a name with no dot, such as a compose service. It starts
+// with a letter, so no numeric form of an address matches.
+var singleLabelHost = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+
+func localDatabaseHost(host string) bool {
+	if strings.HasPrefix(host, "/") {
+		return true
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap().IsLoopback()
+	}
+	return singleLabelHost.MatchString(host)
 }
 
 func validateClickHouseConfig(cfg *Config) error {

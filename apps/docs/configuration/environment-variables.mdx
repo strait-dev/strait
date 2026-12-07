@@ -50,6 +50,7 @@ export STRAIT_ENV="production"
 | `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. |
 | `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. `auto` and `validate` refuse a `DATABASE_URL` on a connection pooler port (`6432` or `6543`), because migrations need a direct connection; behind a pooler, use `manual` and run `strait migrate up` against the direct port. Every mode refuses a database created by Strait v1. Migrations need PostgreSQL 18 or newer. |
 | `MIGRATION_LOCK_TIMEOUT` | `30s` | How long startup waits for the migration advisory lock. |
+| `DATABASE_ALLOW_INSECURE_LOCAL` | `false` | Allow `sslmode=disable` outside development, only in a `postgres://` URL whose every host is a loopback address, a unix socket, or a name with no dot such as a Compose service. It covers `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PURGE_URL`, and `strait migrate`. Leave it off where a single-label name can resolve to another machine. |
 
 ## Scheduler
 
@@ -181,7 +182,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `CORS_ALLOWED_ORIGINS` | `*` | Comma-separated list of allowed origins. |
 | `CORS_ALLOW_CREDENTIALS` | `false` | Whether CORS requests may include credentials. |
 | `TRUSTED_PROXIES` | - | CIDR or IP list allowed to provide `X-Forwarded-For`. Leave empty unless Strait is behind trusted load balancers. |
-| `STRAIT_ENV` | `production` | Runtime environment used by safety checks. Wildcard CORS and `DATABASE_URL` with `sslmode=disable` are allowed only when this is `development` or `test`. |
+| `STRAIT_ENV` | `production` | Runtime environment used by safety checks. Wildcard CORS and database URLs without TLS are allowed only when this is `development` or `test`, or for local database hosts with `DATABASE_ALLOW_INSECURE_LOCAL`. |
 | `OIDC_ENABLED` | `false` | Enable OIDC bearer-token authentication. |
 | `OIDC_ISSUER` | - | Expected OIDC issuer. |
 | `OIDC_AUDIENCE` | - | Expected OIDC audience. |
