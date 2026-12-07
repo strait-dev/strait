@@ -1101,7 +1101,6 @@ func TestJobWorkerStaleReconnect(t *testing.T) {
 			missed, rounds, dispatchWait)
 	}
 	t.Run("DUR-046 every run reaches the newer stream after it replaces the older one", func(t *testing.T) {
-		knownFailure(t, "strait-v2-plan#21")
 		assert.Zero(t, missed, "rounds where the run never reached the newer stream: %+v", results)
 	})
 

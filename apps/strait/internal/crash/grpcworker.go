@@ -197,7 +197,7 @@ func (w *WorkerClient) Tasks() []Task {
 	return out
 }
 
-// Streams counts the streams the worker opened, reconnects included.
+// Streams counts the streams the server acknowledged, reconnects included.
 func (w *WorkerClient) Streams() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -216,7 +216,7 @@ func (w *WorkerClient) WaitTasks(ctx context.Context, n int) ([]Task, error) {
 	return w.waitFor(ctx, fmt.Sprintf("%d tasks", n), func() bool { return len(w.tasks) >= n })
 }
 
-// WaitStreams waits until the worker opened at least n streams.
+// WaitStreams waits until the server acknowledged at least n streams.
 func (w *WorkerClient) WaitStreams(ctx context.Context, n int) error {
 	_, err := w.waitFor(ctx, fmt.Sprintf("%d streams", n), func() bool { return w.streams >= n })
 	return err
@@ -297,10 +297,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 	for _, i := range reported {
 		w.tasks[i].Abandoned = true
 	}
-	w.streams++
-	w.gateway = addr
 	w.drop = drop
-	w.progress.broadcast()
 	w.mu.Unlock()
 
 	var tasks conc.WaitGroup
@@ -314,6 +311,15 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			if err != nil {
 				drop()
 				return
+			}
+			// The server acknowledges after the stream replaced any older one,
+			// so only then is the stream open for the tests that order two.
+			if msg.GetAck() != nil {
+				w.mu.Lock()
+				w.streams++
+				w.gateway = addr
+				w.progress.broadcast()
+				w.mu.Unlock()
 			}
 			if a := msg.GetTaskAssignment(); a != nil {
 				select {
