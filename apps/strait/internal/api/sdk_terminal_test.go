@@ -439,62 +439,6 @@ func TestSDKTerminal_Fail_PublishesPubSubEvent(t *testing.T) {
 			Load())
 }
 
-func TestSDKTerminal_Complete_ResumesWaitingParent(t *testing.T) {
-	t.Parallel()
-	var parentResumed atomic.Bool
-	childRun := &domain.JobRun{
-		ID:          "child-1",
-		JobID:       "job-1",
-		ProjectID:   "proj-1",
-		Status:      domain.RunStateRunning,
-		ParentRunID: "parent-1",
-	}
-	parentRun := &domain.JobRun{
-		ID:        "parent-1",
-		JobID:     "job-1",
-		ProjectID: "proj-1",
-		Status:    domain.RunStateWaiting,
-	}
-	completedChild := *childRun
-	completedChild.Status = domain.RunStateCompleted
-
-	var updateCount atomic.Int32
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			switch id {
-			case "child-1":
-				if updateCount.Load() > 0 {
-					return &completedChild, nil
-				}
-				return childRun, nil
-			case "parent-1":
-				return parentRun, nil
-			}
-			return nil, store.ErrRunNotFound
-		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
-			updateCount.Add(1)
-			if id == "parent-1" && from == domain.RunStateWaiting && to == domain.RunStateQueued {
-				parentResumed.Store(true)
-			}
-			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
-		},
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
-
-	w := httptest.NewRecorder()
-	r := sdkRequest(t, http.MethodPost, "/sdk/v1/runs/child-1/complete", "child-1", `{}`)
-	srv.ServeHTTP(w, r)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	require.True(
-		t, parentResumed.
-			Load())
-}
-
 func TestSDKTerminal_Complete_VeryLargePayloadWithinLimit(t *testing.T) {
 	t.Parallel()
 	run := &domain.JobRun{

@@ -89,6 +89,8 @@ curl -X POST https://api.strait.dev/sdk/v1/runs/{runID}/wait-for-event \
 
 When the event arrives, Strait re-queues the run with the event payload available to the handler.
 
+A job can also wait for a child run: spawn it with `await_completion`. When the child reports `complete` or `fail`, its wait closes, and the parent is re-queued once it has no other wait open. A child spawned without `await_completion` never re-queues its parent.
+
 When the project has an [`event_triggers` limit](/configuration/environment-variables) and already holds that many waits open, the call returns `429` with code `limit_exceeded` and the run keeps executing.
 
 ## Sending an Event
