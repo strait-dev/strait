@@ -23,7 +23,7 @@ func loadErrorField(t *testing.T, err error) string {
 func TestCFG009RequiredVariableSetButEmptyIsMissing(t *testing.T) {
 	required := []string{
 		"DATABASE_URL", "INTERNAL_SECRET", "JWT_SIGNING_KEY", "REDIS_URL",
-		"SEQUIN_BASE_URL", "SEQUIN_CONSUMER_NAME", "SEQUIN_API_TOKEN",
+		"ENCRYPTION_KEY",
 	}
 	for _, name := range required {
 		t.Run("CFG-009 "+name+" set to empty equals unset", func(t *testing.T) {
@@ -128,11 +128,11 @@ func lookupFrom(values map[string]string) func(string) (string, bool) {
 func TestCFG037LegacyVariableNames(t *testing.T) {
 	t.Run("CFG-037 only the old name is set: it works and logs a deprecation naming it", func(t *testing.T) {
 		logger, buf := captureWarnings(t)
-		err := checkLegacyEnvNames(logger, lookupFrom(map[string]string{"SEQUIN_BATCH_SIZE": "77"}))
+		err := checkLegacyEnvNames(logger, lookupFrom(map[string]string{"EVENT_TRIGGER_RETENTION_DAYS": "77"}))
 		require.NoError(t, err)
 		out := buf.String()
-		assert.Contains(t, out, "SEQUIN_BATCH_SIZE")
-		assert.Contains(t, out, "CDC_BATCH_SIZE")
+		assert.Contains(t, out, "EVENT_TRIGGER_RETENTION_DAYS")
+		assert.Contains(t, out, "EVENT_TRIGGER_RETENTION")
 		assert.NotContains(t, out, "77", "the value is never logged")
 	})
 	t.Run("CFG-037 both set to the same setting: accepted with a warning", func(t *testing.T) {
@@ -146,20 +146,20 @@ func TestCFG037LegacyVariableNames(t *testing.T) {
 	t.Run("CFG-037 both set to different values is an error naming both", func(t *testing.T) {
 		logger, _ := captureWarnings(t)
 		err := checkLegacyEnvNames(logger, lookupFrom(map[string]string{
-			"SEQUIN_WAIT_TIME_MS": "1000", "CDC_WAIT_TIME_MS": "2000",
+			"EVENT_TRIGGER_RETENTION_DAYS": "7", "EVENT_TRIGGER_RETENTION": "24h",
 		}))
 		require.Error(t, err)
-		assert.Equal(t, "CDC_WAIT_TIME_MS", loadErrorField(t, err))
-		assert.Contains(t, err.Error(), "SEQUIN_WAIT_TIME_MS")
+		assert.Equal(t, "EVENT_TRIGGER_RETENTION", loadErrorField(t, err))
+		assert.Contains(t, err.Error(), "EVENT_TRIGGER_RETENTION_DAYS")
 	})
 	t.Run("CFG-037 only the new name is set: silent", func(t *testing.T) {
 		logger, buf := captureWarnings(t)
-		require.NoError(t, checkLegacyEnvNames(logger, lookupFrom(map[string]string{"CDC_BATCH_SIZE": "10"})))
+		require.NoError(t, checkLegacyEnvNames(logger, lookupFrom(map[string]string{"EVENT_TRIGGER_RETENTION": "24h"})))
 		assert.Empty(t, buf.String())
 	})
 	t.Run("CFG-037 an empty old name counts as unset", func(t *testing.T) {
 		logger, buf := captureWarnings(t)
-		require.NoError(t, checkLegacyEnvNames(logger, lookupFrom(map[string]string{"SEQUIN_BATCH_SIZE": ""})))
+		require.NoError(t, checkLegacyEnvNames(logger, lookupFrom(map[string]string{"EVENT_TRIGGER_RETENTION_DAYS": ""})))
 		assert.Empty(t, buf.String())
 	})
 }

@@ -27,8 +27,8 @@ func writeEventTriggerKeepaliveFrame(w io.Writer) error {
 // handleEventTriggerStream streams SSE updates for a specific event trigger.
 // Subscribes to the trigger-specific channel ("event_trigger:{id}") which receives
 // direct publishes from send/cancel handlers for sub-millisecond delivery.
-// CDC also publishes to the project-level channel as a reliable catch-all;
-// we subscribe to the trigger-specific channel for targeted, low-latency updates.
+// The outbox relay also publishes every trigger change on the project's feed;
+// the trigger-specific channel is the targeted, low-latency one.
 func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request) {
 	eventKey := chi.URLParam(r, "eventKey")
 	if errMsg := validateEventKey(eventKey); errMsg != "" {

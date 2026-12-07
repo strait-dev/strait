@@ -142,7 +142,7 @@ func TestSecurityOutboundSignature(t *testing.T) {
 // secSigCompareScope lists the packages whose code compares signatures,
 // digests, or secrets received from a caller.
 var secSigCompareScope = []string{
-	"internal/webhook", "internal/api", "internal/cdc", "internal/crypto", "internal/worker", "internal/store",
+	"internal/webhook", "internal/api", "internal/crypto", "internal/worker", "internal/store",
 }
 
 var secSigSecretName = regexp.MustCompile(`(?i)(signature|hmac|digest|sig$|^sig|mac$|^expected|secret|token)`)

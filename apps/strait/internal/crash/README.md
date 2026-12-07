@@ -12,7 +12,7 @@ Everything except `doc.go` builds only with `-tags crash`.
 **Stack** (`stack.go`)
 
 - `Start(tb, Config) *Stack` brings up Postgres and Redis (shared `testutil` containers), an
-  empty database, a fake Sequin, a fake customer endpoint, and `Config.Processes` (default
+  empty database, a fake customer endpoint, and `Config.Processes` (default
   `DefaultProcesses()`: `api`, `worker-1`, `worker-2`). The first process migrates alone, then
   the rest start together. `Config.Env` adds environment to every process,
   `ProcessSpec.Env` to one; `Config.ReadyTimeout` bounds each start (60 s).
@@ -105,7 +105,7 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
 ## Hides
 
 How the binary is built and configured: the environment (short lease timings, private endpoints
-allowed, gRPC off, rate limits off), free port choice, the fake Sequin, process groups, and log
+allowed, gRPC off, rate limits off), free port choice, process groups, and log
 scanning for readiness and kill point hits.
 
 ## Seams

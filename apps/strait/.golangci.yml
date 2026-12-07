@@ -332,32 +332,6 @@ linters:
               desc: "cache may import domain, errors, telemetry; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
-        cdc:
-          list-mode: lax
-          files:
-            - "**/internal/cdc/**"
-            - "!$test"
-          allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
-            - "strait/internal/cache$"
-            - "strait/internal/cdc$"
-            - "strait/internal/cdc/"
-            - "strait/internal/clickhouse$"
-            - "strait/internal/config$"
-            - "strait/internal/crashpoint$"
-            - "strait/internal/crypto$"
-            - "strait/internal/domain$"
-            - "strait/internal/errors$"
-            - "strait/internal/httputil$"
-            - "strait/internal/pubsub$"
-            - "strait/internal/store$"
-            - "strait/internal/telemetry$"
-            - "strait/internal/testutil$"
-          deny:
-            - pkg: "strait/"
-              desc: "cdc may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
-            - pkg: "github.com/jackc/pgx"
-              desc: "only internal/store imports the database driver"
         clickhouse:
           list-mode: lax
           files:
@@ -1392,7 +1366,6 @@ linters:
             - "!**/internal/bundle/**"
             - "!**/internal/bundles/**"
             - "!**/internal/cache/**"
-            - "!**/internal/cdc/**"
             - "!**/internal/clickhouse/**"
             - "!**/internal/config/**"
             - "!**/internal/coveragecheck/**"

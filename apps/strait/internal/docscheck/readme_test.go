@@ -20,7 +20,6 @@ var undocumented = []string{
 	"apikeycache",
 	"bundle",
 	"cache",
-	"cdc",
 	"clickhouse",
 	"config",
 	"dbscan",

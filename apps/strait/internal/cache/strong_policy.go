@@ -9,10 +9,13 @@ type StrongNamespacePolicy struct {
 	MutationPaths    []string
 	WriteThroughPath string
 	BusPath          string
-	CDCRepairPath    string
-	CDCTables        []string
-	FailureMode      string
-	TestMarker       string
+	// Tables and OutboxTopics are the repair path: a change to one of the tables
+	// publishes an event on one of the topics, and the outbox relay invalidates
+	// the namespace.
+	Tables       []string
+	OutboxTopics []string
+	FailureMode  string
+	TestMarker   string
 }
 
 // StrongNamespacePolicies is the executable counterpart to the human-readable
@@ -30,8 +33,8 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		},
 		WriteThroughPath: "apiKeyCache.Set / apiKeyCache.Invalidate via StrongWriteThrough or StrongInvalidate",
 		BusPath:          "cachebus update/invalidate namespace authn_keys",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(api_keys)",
-		CDCTables:        []string{"api_keys"},
+		Tables:           []string{"api_keys"},
+		OutboxTopics:     []string{"cache.api_key"},
 		FailureMode:      "fail-closed: DB confirmation before allow when freshness is uncertain",
 		TestMarker:       "TestStrongAPIKeyCache",
 	},
@@ -48,15 +51,15 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		},
 		WriteThroughPath: "permissionCache.SetWithVersion / permissionCache.InvalidateWithVersion",
 		BusPath:          "cachebus invalidate namespace permission and permission_project",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(project_roles, project_member_roles, resource_policies, tag_policies)",
-		CDCTables: []string{
+		Tables: []string{
 			"project_roles",
 			"project_member_roles",
 			"resource_policies",
 			"tag_policies",
 		},
-		FailureMode: "fail-open to DB",
-		TestMarker:  "TestStrongPermissionCache",
+		OutboxTopics: []string{"cache.project_role", "cache.member_permission"},
+		FailureMode:  "fail-open to DB",
+		TestMarker:   "TestStrongPermissionCache",
 	},
 	{
 		Namespace:        "quota",
@@ -65,8 +68,8 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		MutationPaths:    []string{"UpdateProjectMaxKeyLifetimeDays", "project quota upserts", "quota admin mutations"},
 		WriteThroughPath: "quotaCache.SetWithVersion / quotaCache.InvalidateWithVersion",
 		BusPath:          "cachebus update/invalidate namespace quota",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(project_quotas)",
-		CDCTables:        []string{"project_quotas"},
+		Tables:           []string{"project_quotas"},
+		OutboxTopics:     []string{"cache.project_quota"},
 		FailureMode:      "fail-open to DB",
 		TestMarker:       "TestStrongQuotaCache",
 	},
@@ -82,8 +85,8 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		},
 		WriteThroughPath: "worker job tier StrongWriteThrough / StrongInvalidate",
 		BusPath:          "cachebus update/invalidate namespace worker_job",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(jobs)",
-		CDCTables:        []string{"jobs"},
+		Tables:           []string{"jobs"},
+		OutboxTopics:     []string{"cache.job"},
 		FailureMode:      "fail-open to DB",
 		TestMarker:       "TestStrongWorkerJobCache",
 	},
@@ -99,8 +102,8 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		},
 		WriteThroughPath: "jobDependencyCache.RefreshJob or StrongInvalidate",
 		BusPath:          "cachebus update/invalidate namespace api_job_dependencies",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(job_dependencies)",
-		CDCTables:        []string{"job_dependencies"},
+		Tables:           []string{"job_dependencies"},
+		OutboxTopics:     []string{"cache.job_dependency"},
 		FailureMode:      "fail-open to DB",
 		TestMarker:       "TestStrongJobDependencyCache",
 	},

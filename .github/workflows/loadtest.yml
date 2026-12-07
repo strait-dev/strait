@@ -132,17 +132,11 @@ jobs:
       - name: Start Strait
         working-directory: apps/strait
         env:
-          # sslmode=disable and an optional Sequin webhook secret are only accepted
-          # outside production, which is the default stage.
+          # sslmode=disable is only accepted outside production, which is the
+          # default stage.
           STRAIT_ENV: development
           DATABASE_URL: postgres://strait:strait@localhost:5432/strait?sslmode=disable
           REDIS_URL: redis://localhost:6379
-          # Config requires the Sequin settings. This job runs no Sequin: change
-          # data capture only feeds the dashboard, and the server starts and runs
-          # jobs while Sequin is unreachable.
-          SEQUIN_BASE_URL: http://127.0.0.1:7376
-          SEQUIN_CONSUMER_NAME: strait-cdc
-          SEQUIN_API_TOKEN: ci-loadtest-sequin-token
           INTERNAL_SECRET: ci-loadtest-secret-that-is-32chars
           JWT_SIGNING_KEY: ci-jwt-key-that-is-at-least-32chars
           ENCRYPTION_KEY: Y2ktbG9hZHRlc3QtZW5jcnlwdGlvbi1rZXktMzJieSE=

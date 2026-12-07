@@ -45,15 +45,15 @@ func (s *Server) requireActivityStreamPermissions(next http.Handler) http.Handle
 }
 
 func activityStreamJobRunsChannel(projectID string) string {
-	return "cdc:project:" + projectID + ":job_runs"
+	return domain.RealtimeChannel(projectID, domain.RealtimeRuns)
 }
 
 func activityStreamWorkflowRunsChannel(projectID string) string {
-	return "cdc:project:" + projectID + ":workflow_runs"
+	return domain.RealtimeChannel(projectID, domain.RealtimeWorkflowRuns)
 }
 
 func activityStreamEventTriggersChannel(projectID string) string {
-	return "cdc:project:" + projectID + ":event_triggers"
+	return domain.RealtimeChannel(projectID, domain.RealtimeEventTriggers)
 }
 
 func activityStreamChannels(projectID string) [3]string {
@@ -80,8 +80,8 @@ func writeActivityStreamKeepalive(w io.Writer) error {
 	return err
 }
 
-// handleProjectActivityStream serves a real-time SSE stream of all CDC events
-// for a project. Subscribes to job_runs, workflow_runs, and event_triggers
+// handleProjectActivityStream serves a real-time SSE stream of a project's
+// events. Subscribes to job_runs, workflow_runs, and event_triggers
 // channels and merges them into a single stream.
 func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectID")
@@ -127,7 +127,7 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	// Subscribe to all CDC channels for this project.
+	// Subscribe to all of the project's feeds.
 	channels := activityStreamChannels(projectID)
 
 	merged := make(chan []byte, 64)

@@ -62,7 +62,7 @@ jobs:
         working-directory: apps/strait
         run: |
           mkdir -p chaos-logs
-          for container in strait-api strait-postgres strait-redis strait-sequin; do
+          for container in strait-api strait-postgres strait-redis; do
             docker logs --tail 2000 "$container" > "chaos-logs/$container.log" 2>&1 || true
           done
 

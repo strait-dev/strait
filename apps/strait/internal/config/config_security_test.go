@@ -10,10 +10,7 @@ import (
 func setRequiredRuntimeEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("REDIS_URL", "redis://localhost:6379")
-	t.Setenv("SEQUIN_BASE_URL", "http://localhost:7376")
-	t.Setenv("SEQUIN_CONSUMER_NAME", "strait-cdc")
-	t.Setenv("SEQUIN_API_TOKEN", "sequin-api-token")
-	t.Setenv("SEQUIN_WEBHOOK_SECRET", "sequin-webhook-secret")
+	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
 }
 
 func TestCORS_WildcardWithCredentials_Rejected(t *testing.T) {

@@ -6,9 +6,6 @@ name: strait
 x-strait-env: &strait-env
   DATABASE_URL: postgres://strait:strait@postgres:5432/strait?sslmode=disable
   REDIS_URL: redis://redis:6379
-  SEQUIN_BASE_URL: http://sequin:7376
-  SEQUIN_CONSUMER_NAME: strait-cdc
-  SEQUIN_API_TOKEN: ${SEQUIN_API_TOKEN:-local-dev-sequin-api-token-change-me}
   INTERNAL_SECRET: ${INTERNAL_SECRET:-local-dev-internal-secret-change-me}
   JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-local-dev-jwt-signing-key-change-me-32chars}
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef}
@@ -43,15 +40,9 @@ services:
       POSTGRES_DB: strait
     volumes:
       - pgdata:/var/lib/postgresql
-      - ./packages/configs/postgres-init.sql:/docker-entrypoint-initdb.d/01-sequin.sql:ro
+      - ./packages/configs/postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
     command:
       - postgres
-      - -c
-      - wal_level=logical
-      - -c
-      - max_replication_slots=10
-      - -c
-      - max_wal_senders=10
       - -c
       - max_connections=100
       - -c
@@ -126,64 +117,6 @@ services:
       redis:
         condition: service_healthy
 
-  postgres-cdc-init:
-    profiles: ["core"]
-    container_name: strait-postgres-cdc-init
-    image: postgres:19-alpine
-    restart: "no"
-    command:
-      - sh
-      - -c
-      - psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 -f /config/postgres-init.sql
-    environment:
-      DATABASE_URL: postgres://strait:strait@postgres:5432/strait?sslmode=disable
-    volumes:
-      - ./packages/configs/postgres-init.sql:/config/postgres-init.sql:ro
-    depends_on:
-      postgres:
-        condition: service_healthy
-      strait-migrate:
-        condition: service_completed_successfully
-
-  sequin:
-    profiles: ["core"]
-    container_name: strait-sequin
-    image: sequin/sequin:v0.14.6
-    restart: unless-stopped
-    environment:
-      PG_HOSTNAME: postgres
-      PG_PORT: "5432"
-      PG_USERNAME: strait
-      PG_PASSWORD: strait
-      PG_DATABASE: strait
-      REDIS_URL: redis://redis:6379
-      SEQUIN_API_TOKEN: ${SEQUIN_API_TOKEN:-local-dev-sequin-api-token-change-me}
-      SECRET_KEY_BASE: ${SEQUIN_SECRET_KEY_BASE:-tONJRnB3NMPNPSbvLsKzE/r6lklVO+04MfFNWPBzBtBt2G5H0rrn8bwdHcRXiSQ3}
-      VAULT_KEY: ${SEQUIN_VAULT_KEY:-Gw1VfMPCshBaUeXrOvIPFTVtW/d5xlv93F7BPfVo7Ys=}
-      CONFIG_FILE_PATH: /etc/sequin/config.yml
-    volumes:
-      - ./packages/configs/sequin.yml:/etc/sequin/config.yml:ro
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      postgres-cdc-init:
-        condition: service_completed_successfully
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:7376/health || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 60s
-    deploy:
-      resources:
-        reservations:
-          memory: 256M
-        limits:
-          memory: 768M
-          cpus: "1.0"
-
   strait:
     profiles: ["core"]
     container_name: strait
@@ -196,8 +129,6 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_healthy
-      sequin:
         condition: service_healthy
       strait-migrate:
         condition: service_completed_successfully

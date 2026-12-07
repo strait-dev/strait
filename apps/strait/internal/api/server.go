@@ -671,7 +671,6 @@ type Server struct {
 	version                    string
 	startedAt                  time.Time
 	authClock                  func() time.Time
-	cdcWebhookReceiver         http.Handler
 	cachedOpenAPISpec          []byte
 	cachedOpenAPISpecGzip      []byte
 
@@ -818,7 +817,6 @@ type ServerDeps struct {
 	PriorityLimit        DispatchPriorityLimit    // Optional: limit seam consulted for non-zero dispatch priorities.
 	CHExporter           *clickhouse.Exporter     // Optional: enables ClickHouse analytics export from API handlers.
 	Version              string                   // Build version (injected via ldflags).
-	CDCWebhookReceiver   http.Handler             // Required in production startup; handles CDC webhook push delivery.
 	AuditAsyncBufferSize int                      // Optional: overrides the audit async channel capacity (default 16384, minimum 256).
 	SIEMDrain            *logdrain.AuditSIEMDrain // Optional: forwards successfully persisted audit events to an external SIEM endpoint.
 }
@@ -914,7 +912,6 @@ func NewServer(deps ServerDeps) *Server {
 		chExporter:                 deps.CHExporter,
 		version:                    deps.Version,
 		startedAt:                  time.Now(),
-		cdcWebhookReceiver:         deps.CDCWebhookReceiver,
 		siemDrain:                  deps.SIEMDrain,
 	}
 	if srv.siemDrain != nil && deps.Metrics != nil {

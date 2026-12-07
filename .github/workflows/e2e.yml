@@ -52,6 +52,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/${{ matrix.shard }}
       INTERNAL_SECRET: e2e-internal-secret-that-is-at-least-32-characters-long
       JWT_SIGNING_KEY: e2e-jwt-signing-key-that-is-at-least-32-characters
+      ENCRYPTION_KEY: Y2ktZTJlLWVuY3J5cHRpb24ta2V5LTMyLWJ5dGVzISE=
       BETTER_AUTH_SECRET: e2e-better-auth-secret-for-testing-only
       BETTER_AUTH_URL: http://localhost:5173
       STRAIT_API_URL: http://localhost:8080

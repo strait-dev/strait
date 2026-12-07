@@ -7,11 +7,6 @@ package loadtest
 // mode against this package's Postgres and Redis containers, dispatching HTTP
 // runs to a local endpoint that records when each run is first called.
 //
-// Sequin is replaced by a fake that reports a healthy consumer and returns
-// empty batches. CDC only feeds the dashboard path (LOAD-008, P3), so the run
-// path measured here is unchanged, but the CDC consumer's CPU cost is not in
-// these numbers.
-//
 // Tiers: LOADTEST_TIER=quick (default, for pushes that touch the engine) or
 // full (nightly and the recorded baseline). Environment variables named
 // LOADTEST_SERVER_<NAME> are passed to the server as <NAME>, so a run can tune
@@ -49,7 +44,6 @@ import (
 const (
 	p0InternalSecret   = "p0-baseline-internal-secret-32-chars-min"
 	p0JWTSigningKey    = "p0-baseline-jwt-signing-key-32-chars-min"
-	p0SequinConsumer   = "strait-cdc"
 	p0ServerEnvPrefix  = "LOADTEST_SERVER_"
 	p0HealthTimeout    = 90 * time.Second
 	p0ShutdownTimeout  = 20 * time.Second
@@ -123,7 +117,7 @@ func p0TierFromEnv() p0Tier {
 	}
 }
 
-// p0Stack is one running strait server plus its fake Sequin and the endpoint
+// p0Stack is one running strait server plus the endpoint
 // that records run starts.
 type p0Stack struct {
 	URL       string
@@ -183,9 +177,6 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 	mustClean(t)
 	bin := p0ServerBinary(t)
 
-	sequin := httptest.NewServer(fakeSequinHandler())
-	t.Cleanup(sequin.Close)
-
 	recorder := newStartRecorder(t)
 
 	port := freeTCPPort(t)
@@ -194,7 +185,7 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 	require.NoError(t, err)
 
 	cmd := exec.Command(bin)
-	cmd.Env = p0ServerEnv(port, sequin.URL, extraEnv...)
+	cmd.Env = p0ServerEnv(port, extraEnv...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	require.NoError(t, cmd.Start())
@@ -248,7 +239,7 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 	}
 }
 
-func p0ServerEnv(port int, sequinURL string, extraEnv ...map[string]string) []string {
+func p0ServerEnv(port int, extraEnv ...map[string]string) []string {
 	settings := map[string]string{
 		"MODE":                        "all",
 		"PORT":                        fmt.Sprintf("%d", port),
@@ -259,10 +250,6 @@ func p0ServerEnv(port int, sequinURL string, extraEnv ...map[string]string) []st
 		"INTERNAL_SECRET":             p0InternalSecret,
 		"JWT_SIGNING_KEY":             p0JWTSigningKey,
 		"SECRET_ENCRYPTION_KEY":       "p0-baseline-encryption-key-32chr",
-		"SEQUIN_BASE_URL":             sequinURL,
-		"SEQUIN_CONSUMER_NAME":        p0SequinConsumer,
-		"SEQUIN_API_TOKEN":            "p0-baseline-sequin-token",
-		"SEQUIN_WEBHOOK_SECRET":       "p0-baseline-sequin-webhook-secret",
 		"ALLOW_PRIVATE_ENDPOINTS":     "true",
 		"RATE_LIMIT_REQUESTS":         "10000000",
 		"TRIGGER_RATE_LIMIT_REQUESTS": "10000000",
@@ -564,50 +551,6 @@ func (r *startRecorder) startedBetween(samples []triggerSample, from, to time.Ti
 		}
 	}
 	return n
-}
-
-// fakeSequinHandler answers the Sequin calls the server makes at startup and
-// while consuming: a healthy, active consumer with no messages.
-func fakeSequinHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	mux.HandleFunc("GET /api/sinks/{name}", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"name":   r.PathValue("name"),
-			"status": "active",
-			"health": map[string]string{"status": "healthy"},
-		})
-	})
-	mux.HandleFunc("POST /api/sinks", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusCreated, map[string]string{"name": p0SequinConsumer})
-	})
-	mux.HandleFunc("POST /api/http_pull_consumers/{name}/receive", func(w http.ResponseWriter, r *http.Request) {
-		// Behave like a long poll with nothing to deliver, so the consumer
-		// does not spin.
-		var req struct {
-			WaitFor int `json:"wait_for"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		wait := min(max(time.Duration(req.WaitFor)*time.Millisecond, 100*time.Millisecond), time.Second)
-		select {
-		case <-r.Context().Done():
-			return
-		case <-time.After(wait):
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"data": []any{}})
-	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{})
-	})
-	return mux
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }
 
 func freeTCPPort(t *testing.T) int {

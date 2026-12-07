@@ -525,7 +525,7 @@ export class ApiHelper {
     );
   }
 
-  /** Seed one webhook delivery for dashboard assertions when local CDC is absent. */
+  /** Seed one webhook delivery for dashboard assertions when no local worker runs the outbox relay. */
   async seedWebhookDelivery(data: {
     subscription_id: string;
     webhook_url: string;
@@ -635,7 +635,7 @@ export class ApiHelper {
     });
   }
 
-  /** Run direct database setup that cannot be produced without CDC locally. */
+  /** Run direct database setup that cannot be produced through the API locally. */
   private async withDatabase<T>(fn: (client: Client) => Promise<T>) {
     const client = new Client({
       connectionString:

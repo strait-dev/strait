@@ -121,12 +121,11 @@ func DefaultProcesses() []ProcessSpec {
 }
 
 // Stack is a running strait deployment: Postgres and Redis from
-// testcontainers, a fake Sequin, a fake customer endpoint, and the strait
+// testcontainers, a fake customer endpoint, and the strait
 // processes. Every stack has its own database and project.
 type Stack struct {
 	tb        testing.TB
 	env       *testutil.TestEnv
-	sequin    interface{ Close() }
 	procs     []*Process
 	byName    map[string]*Process
 	stopOnce  sync.Once
@@ -216,11 +215,9 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	if err != nil {
 		tb.Fatalf("crash harness: setup postgres and redis: %v", err)
 	}
-	sequin := newFakeSequin()
 	s := &Stack{
 		tb:        tb,
 		env:       env,
-		sequin:    sequin,
 		byName:    make(map[string]*Process),
 		http:      &http.Client{Timeout: 10 * time.Second},
 		projectID: testutil.ID("proj-crash-" + uuid.NewString()),
@@ -242,7 +239,7 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	if readyWait <= 0 {
 		readyWait = 60 * time.Second
 	}
-	base := s.baseEnv(sequin.URL)
+	base := s.baseEnv()
 	switch lease := os.Getenv(LeaseEnv); lease {
 	case "", "short":
 	case leaseProduction:
@@ -289,7 +286,7 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	return s
 }
 
-func (s *Stack) baseEnv(sequinURL string) map[string]string {
+func (s *Stack) baseEnv() map[string]string {
 	redisURL := fmt.Sprintf("redis://%s/%d", s.env.Redis.Addr, s.env.Redis.DB)
 	// 16 random bytes in hex: the 32-character key the encryptors expect.
 	encryptionKey := randomHex(16)
@@ -305,10 +302,6 @@ func (s *Stack) baseEnv(sequinURL string) map[string]string {
 		"STRAIT_ENV":                  "development",
 		"LOG_FORMAT":                  "json",
 		"LOG_LEVEL":                   "info",
-		"SEQUIN_BASE_URL":             sequinURL,
-		"SEQUIN_CONSUMER_NAME":        "strait-crash",
-		"SEQUIN_API_TOKEN":            randomSecret(),
-		"SEQUIN_WEBHOOK_SECRET":       randomSecret(),
 		"ALLOW_PRIVATE_ENDPOINTS":     "true",
 		"GRPC_ENABLED":                "false",
 		"RATE_LIMIT_REQUESTS":         "0",
@@ -376,7 +369,6 @@ func (s *Stack) Stop() {
 			}
 		}
 		s.Endpoint.close()
-		s.sequin.Close()
 		if s.DB != nil {
 			s.DB.Close()
 		}

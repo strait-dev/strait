@@ -35,11 +35,6 @@ func validConfig() *Config {
 		GRPCPubsubStartupTimeout:         30 * time.Second,
 		DatabaseURL:                      "postgres://localhost/test?sslmode=require",
 		RedisURL:                         "redis://localhost:6379",
-		SequinBaseURL:                    "http://localhost:7376",
-		SequinConsumerName:               "strait-cdc",
-		SequinAPIToken:                   "sequin-api-token",
-		SequinBatchSize:                  200,
-		SequinWaitTimeMs:                 5000,
 		DBMaxConns:                       50,
 		DBMinConns:                       10,
 		SentryEnvironment:                "development",
@@ -57,40 +52,6 @@ func TestValidate_Happy(t *testing.T) {
 		t, validConfig().Validate())
 }
 
-func TestValidate_SequinWebhookSecretRequiredOutsideDevelopment(t *testing.T) {
-	t.Parallel()
-
-	c := validConfig()
-	c.DeploymentEnvironment = "production"
-	c.SequinWebhookSecret = ""
-	err := c.Validate()
-	require.Error(t,
-		err)
-	assert.Contains(
-		t, err.Error(), "SEQUIN_WEBHOOK_SECRET",
-	)
-
-	c.SequinWebhookSecret = "sequin-webhook-secret"
-	require.NoError(
-		t, c.Validate())
-}
-
-// TestValidate_SequinWebhookSecretGatesOnDeploymentEnv is the regression guard
-// for keying CDC webhook auth on STRAIT_ENV, not SENTRY_ENVIRONMENT: setting
-// SENTRY_ENVIRONMENT=development must NOT relax the requirement in a production
-// deployment.
-func TestValidate_SequinWebhookSecretGatesOnDeploymentEnv(t *testing.T) {
-	t.Parallel()
-
-	c := validConfig()
-	c.DeploymentEnvironment = "production"
-	c.SentryEnvironment = "development" // observability label must not relax security
-	c.SequinWebhookSecret = ""
-	err := c.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "SEQUIN_WEBHOOK_SECRET")
-}
-
 func TestValidate_RedisURLScheme(t *testing.T) {
 	t.Parallel()
 
@@ -102,41 +63,6 @@ func TestValidate_RedisURLScheme(t *testing.T) {
 	assert.Contains(
 		t, err.Error(), "REDIS_URL",
 	)
-}
-
-func TestValidate_SequinPollingSettings(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		mut  func(*Config)
-		want string
-	}{
-		{
-			name: "batch_size_zero",
-			mut:  func(c *Config) { c.SequinBatchSize = 0 },
-			want: "SEQUIN_BATCH_SIZE",
-		},
-		{
-			name: "wait_time_zero",
-			mut:  func(c *Config) { c.SequinWaitTimeMs = 0 },
-			want: "SEQUIN_WAIT_TIME_MS",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			c := validConfig()
-			tt.mut(c)
-			err := c.Validate()
-			require.Error(t,
-				err)
-			assert.Contains(
-				t, err.Error(), tt.
-					want,
-			)
-		})
-	}
 }
 
 func TestValidate_NegativeDuration(t *testing.T) {
@@ -364,10 +290,7 @@ func setRequiredAuditEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://localhost/test?sslmode=require")
 	t.Setenv("REDIS_URL", "redis://localhost:6379")
-	t.Setenv("SEQUIN_BASE_URL", "http://localhost:7376")
-	t.Setenv("SEQUIN_CONSUMER_NAME", "strait-cdc")
-	t.Setenv("SEQUIN_API_TOKEN", "sequin-api-token")
-	t.Setenv("SEQUIN_WEBHOOK_SECRET", "sequin-webhook-secret")
+	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value")
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
 	t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", "365")

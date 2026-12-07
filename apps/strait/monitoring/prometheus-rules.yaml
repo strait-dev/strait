@@ -59,9 +59,6 @@ groups:
       - record: strait:cachebus_p95_lag_ms5m
         expr: histogram_quantile(0.95, sum(rate(strait_cachebus_lag_seconds_bucket[5m])) by (le))
 
-      - record: strait:cdc_shared_dedupe_fallback_rate5m
-        expr: sum(rate(strait_cdc_shared_dedupe_fallback_total[5m]))
-
       - record: strait:trigger_admission_direct_ratio5m
         expr: |
           sum(rate(strait_trigger_admission_guard_total{path="direct"}[5m]))
@@ -162,19 +159,33 @@ groups:
             invalidation may be delayed, although versioned Redis CAS still
             prevents monotonic status read models from moving backward.
 
-      - alert: StraitCDCSharedDedupeFallback
-        expr: strait:cdc_shared_dedupe_fallback_rate5m > 0
+      - alert: StraitEventOutboxStalled
+        expr: max(strait_events_outbox_oldest_unpublished_seconds) > 60
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: Event outbox is not draining
+          description: |
+            The oldest unpublished event is more than 60 seconds old. Realtime
+            updates, subscription webhooks, notifications, run audit entries,
+            and cache invalidations are all late until the relay catches up.
+
+      - alert: StraitEventOutboxFailed
+        expr: max(strait_events_outbox_failed) > 0
         for: 5m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Strait CDC shared dedupe is falling back
+          summary: Events could not be published
           description: |
-            CDC or CDC webhook duplicate suppression has been falling back to
-            process-local memory because Redis SETNX failed. Cross-replica
-            duplicate suppression is degraded until Redis recovers.
+            At least one outbox event reached its attempt limit and is no longer
+            retried. Read last_error on the event_outbox rows with failed_at set
+            before the retention window removes them.
 
   - name: strait.secrets
     interval: 30s
@@ -283,7 +294,7 @@ groups:
           description: |
             Executor lifecycle events are being dropped because the event
             channel buffer is full or closed. Downstream consumers
-            (SSE, audit, CDC fan-out) are losing signal.
+            (SSE and audit) are losing signal.
 
       - alert: StraitSchedulerShutdownTimeout
         expr: increase(strait_scheduler_shutdown_timeouts_total[1h]) > 0
@@ -311,7 +322,7 @@ groups:
           summary: Outbox flush lag p99 exceeds 60s
           description: |
             The 99th percentile outbox row age at flush time is above 60
-            seconds for 10 minutes. Webhook / CDC / event-trigger
+            seconds for 10 minutes. Webhook and event-trigger
             propagation is lagging behind run completion.
 
       - alert: StraitOutboxQuarantinedRowsAppeared

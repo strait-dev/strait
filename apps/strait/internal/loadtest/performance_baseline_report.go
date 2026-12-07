@@ -143,11 +143,11 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 			ImprovementReason: "batching by workflow run bounds progression work per processor batch",
 		},
 		{
-			Area:              "cdc side effects",
+			Area:              "event fan-out",
 			Current:           ComplexityBatch,
 			Target:            ComplexityBatch,
-			Evidence:          "one CDC message can run best-effort fan-out and durable handlers together",
-			ImprovementReason: "separating durable side effects prevents redelivery amplification",
+			Evidence:          "one relay pass writes delivery and audit rows per run event and publishes the batch to Redis",
+			ImprovementReason: "batched inserts would remove the per-event round trips",
 		},
 		{
 			Area:              "side-effect outbox claim",
@@ -160,7 +160,7 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 			Area:              "json envelopes",
 			Current:           ComplexityPayload,
 			Target:            ComplexityPayload,
-			Evidence:          "hot request and CDC envelopes use reflection-backed encoding/json until pprof proves exact cost",
+			Evidence:          "hot request and event envelopes use reflection-backed encoding/json until pprof proves exact cost",
 			ImprovementReason: "fast compatible encoders and generated marshaling reduce CPU/alloc per payload",
 		},
 		{

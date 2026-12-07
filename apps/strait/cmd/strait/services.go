@@ -14,11 +14,11 @@ import (
 	"strait/internal/api"
 	grpcserver "strait/internal/api/grpc"
 	straitcache "strait/internal/cache"
-	"strait/internal/cdc"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/debug"
 	"strait/internal/domain"
+	"strait/internal/events"
 	"strait/internal/health"
 	"strait/internal/httputil"
 	"strait/internal/insights"
@@ -224,49 +224,6 @@ func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *r
 	return nil, nil, fmt.Errorf("ping redis: failed after %d retries", maxRetries)
 }
 
-// cdcLink is the part of the Sequin client that bringing the consumer up needs.
-type cdcLink interface {
-	Health(ctx context.Context) error
-	EnsureConsumer(ctx context.Context, tables []string) error
-}
-
-// cdcConnectDelay is the wait before connect attempt n+1: 1s, 2s, 4s, and so on up to 30s.
-func cdcConnectDelay(attempt int) time.Duration {
-	return min(time.Second<<uint(min(max(attempt, 0), 5)), 30*time.Second)
-}
-
-// connectCDC waits until Sequin answers its health check and the consumer exists. It
-// retries without a limit and returns only when the work is done or ctx ends, because
-// change data capture feeds the dashboard and observers, not run execution: Strait
-// serves runs while Sequin is down and picks capture up again when it returns.
-func connectCDC(ctx context.Context, link cdcLink, consumerName string, delay func(attempt int) time.Duration) error {
-	for attempt := 0; ; attempt++ {
-		err := link.Health(ctx)
-		if err == nil {
-			err = link.EnsureConsumer(ctx, cdc.RequiredConsumerTables())
-			if err != nil {
-				err = fmt.Errorf("ensure sequin consumer %q: %w", consumerName, err)
-			}
-		}
-		if err == nil {
-			slog.Info("connected to sequin")
-			return nil
-		}
-		if ctx.Err() != nil {
-			return fmt.Errorf("connect to sequin cancelled: %w", ctx.Err())
-		}
-		slog.Warn("sequin is not ready, retrying; runs are served without change data capture until it connects",
-			"attempt", attempt+1,
-			"error", err,
-		)
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("connect to sequin cancelled: %w", ctx.Err())
-		case <-time.After(delay(attempt)):
-		}
-	}
-}
-
 // retrySleep sleeps with exponential backoff: 1s, 2s, 4s, 8s, 16s.
 // Returns an error if the context is cancelled during the sleep.
 func retrySleep(ctx context.Context, attempt int) error {
@@ -279,94 +236,56 @@ func retrySleep(ctx context.Context, attempt int) error {
 	}
 }
 
-type cdcHandlerRegistrar interface {
-	RegisterHandler(cdc.Handler)
-	RegisterAdditionalHandler(cdc.Handler)
+// newOutboxRelay wires the event outbox relay. A sink that is not configured is
+// left nil: a typed nil in an interface would read as configured.
+func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
+	cfg := deps.config
+	directURL := cfg.DatabaseDirectURL
+	if directURL == "" {
+		directURL = cfg.DatabaseURL
+	}
+	relayCfg := events.Config{
+		Store: events.NewStore(deps.queries),
+		Dial: func(ctx context.Context) (events.Listener, error) {
+			listener, err := store.DialOutboxListener(ctx, directURL)
+			if err != nil {
+				return nil, err
+			}
+			return listener, nil
+		},
+		WebhookMaxAttempts: cfg.WebhookMaxAttempts,
+		Logger:             slog.Default(),
+	}
+	if deps.publisher != nil {
+		relayCfg.Realtime = deps.publisher
+	}
+	if deps.cacheBus != nil {
+		relayCfg.Cache = deps.cacheBus
+	}
+	if deps.sloEvaluator != nil {
+		relayCfg.SLO = deps.sloEvaluator
+	}
+	if deps.clickHouseExporter != nil {
+		relayCfg.Analytics = deps.clickHouseExporter
+	}
+	return events.NewRelay(relayCfg)
 }
 
-func registerCDCDeliveryHandlers(registrar cdcHandlerRegistrar, pub pubsub.Publisher, queries *store.Queries, chExporter *clickhouse.Exporter, cacheHandlers cdc.CacheReadModelHandlers, cacheBus *straitcache.Bus, sharedDedupe *cdc.SharedDedupeStore) {
-	for _, handler := range cdc.NewRuntimeFanoutHandlers(pub, slog.Default()) {
-		registrar.RegisterHandler(handler)
-	}
-
-	// CDC-driven observers: execution-critical side effects are written through
-	// transactional stores, not CDC redelivery.
-	registrar.RegisterAdditionalHandler(cdc.NewNotificationTriggerHandler(queries, slog.Default()))
-	registrar.RegisterAdditionalHandler(cdc.NewSLOHandler(queries, slog.Default()).WithSharedDedupe(sharedDedupe))
-	if chExporter != nil {
-		registrar.RegisterAdditionalHandler(cdc.NewAnalyticsHandler(chExporter, slog.Default()).WithSharedDedupe(sharedDedupe))
-	}
-	if cacheHandlers.JobRuns != nil {
-		registrar.RegisterAdditionalHandler(cacheHandlers.JobRuns)
-		registrar.RegisterAdditionalHandler(cacheHandlers.WorkflowRuns)
-		registrar.RegisterAdditionalHandler(cacheHandlers.WorkflowStepRuns)
-	}
-	for _, h := range cdc.NewCacheInvalidationHandlers(cacheBus, slog.Default()) {
-		registrar.RegisterAdditionalHandler(h)
-	}
+func startOutboxRelay(deps workerRuntimeDeps) {
+	deps.group.Go(func(ctx context.Context) error {
+		relay, err := newOutboxRelay(deps)
+		if err != nil {
+			return fmt.Errorf("start outbox relay: %w", err)
+		}
+		return relay.Run(ctx)
+	})
 }
 
-// startCDCConsumer registers the Sequin CDC consumer and returns the webhook receiver. It
-// never blocks startup on Sequin: the connect loop and the consumer run in the group and
-// start capture once Sequin is reachable.
-func startCDCConsumer(g *pool.ContextPool, cfg *config.Config, pub pubsub.Publisher, queries *store.Queries, chExporter *clickhouse.Exporter, rdb *redis.Client, cacheBus *straitcache.Bus) *cdc.WebhookReceiver {
-	cdcClient := cdc.NewClient(
-		cfg.SequinBaseURL,
-		cfg.SequinConsumerName,
-		cfg.SequinAPIToken,
-		cdc.WithDatabaseName(cfg.SequinDatabaseName),
+func newSLOEvaluator(queries *store.Queries) *scheduler.SLOEvaluator {
+	return scheduler.NewSLOEvaluator(queries, slog.Default(),
+		scheduler.WithSLOWebhookNotifier(scheduler.NewSLOWebhookAdapter(queries)),
+		scheduler.WithSLOEvaluatorAdvisoryLocker(queries),
 	)
-
-	cdcConsumer := cdc.NewConsumer(cdcClient, cdc.ConsumerConfig{
-		BaseURL:      cfg.SequinBaseURL,
-		ConsumerName: cfg.SequinConsumerName,
-		Credential:   cfg.SequinAPIToken,
-		BatchSize:    cfg.CDCBatchSize,
-		WaitTimeMs:   cfg.CDCWaitTimeMs,
-	}, slog.Default())
-	cdcConsumer.SetPublisher(pub)
-	sharedDedupe := cdc.NewSharedDedupeStore(rdb, cfg.SharedDedupeTTL)
-	cacheHandlers := cdc.NewCacheReadModelHandlers(rdb, cfg.StatusReadModelTTL, slog.Default())
-	registerCDCDeliveryHandlers(cdcConsumer, pub, queries, chExporter, cacheHandlers, cacheBus, sharedDedupe)
-
-	g.Go(func(ctx context.Context) error {
-		if err := connectCDC(ctx, cdcClient, cfg.SequinConsumerName, cdcConnectDelay); err != nil {
-			slog.Info("cdc consumer not started", "reason", err)
-			return nil
-		}
-		cdcConsumer.Run(ctx)
-		return nil
-	})
-
-	g.Go(func(ctx context.Context) error {
-		<-ctx.Done()
-		slog.Info("draining cdc consumer")
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), cfg.WorkerDrainTimeout)
-		defer drainCancel()
-		if err := cdcConsumer.Shutdown(drainCtx); err != nil {
-			return err
-		}
-		slog.Info("cdc consumer drained")
-		return nil
-	})
-
-	// Create webhook receiver for push-based CDC delivery.
-	receiverOpts := []cdc.WebhookReceiverOption{}
-	if cfg.SequinWebhookSecret != "" {
-		receiverOpts = append(receiverOpts, cdc.WithWebhookSecret(cfg.SequinWebhookSecret))
-	} else {
-		slog.Warn("cdc webhook signature verification disabled: SEQUIN_WEBHOOK_SECRET is not set")
-	}
-	receiverOpts = append(receiverOpts, cdc.WithWebhookSharedDedupe(sharedDedupe))
-	webhookReceiver := cdc.NewWebhookReceiver(pub, slog.Default(), receiverOpts...)
-	registerCDCDeliveryHandlers(webhookReceiver, pub, queries, chExporter, cacheHandlers, cacheBus, sharedDedupe)
-
-	slog.Info("cdc consumer enabled",
-		"base_url", httputil.RedactURLForLog(cfg.SequinBaseURL),
-		"consumer", cfg.SequinConsumerName,
-	)
-
-	return webhookReceiver
 }
 
 func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *webhook.DeliveryWorker) {
@@ -484,7 +403,6 @@ type apiServerDeps struct {
 	encryptor          api.Encryptor
 	analyticsStore     api.AnalyticsStore
 	clickHouseExporter *clickhouse.Exporter
-	cdcWebhookReceiver *cdc.WebhookReceiver
 	usage              *usageRuntime
 }
 
@@ -568,7 +486,6 @@ func startAPIServer(deps apiServerDeps) {
 		AnomalyService:       nilSafeAnomalyService(anomalyService),
 		CHExporter:           deps.clickHouseExporter,
 		Version:              version,
-		CDCWebhookReceiver:   deps.cdcWebhookReceiver,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
 		SIEMDrain:            siemDrain,
 	})
@@ -794,6 +711,9 @@ type workerRuntimeDeps struct {
 	workerPlane        *grpcserver.Server
 	encryptor          api.Encryptor
 	usage              *usageRuntime
+	// sloEvaluator is shared by the scheduler, which runs it, and the outbox
+	// relay, which wakes it.
+	sloEvaluator *scheduler.SLOEvaluator
 }
 
 func startCacheBus(g *pool.ContextPool, pub pubsub.Publisher) (*straitcache.Registry, *straitcache.Bus) {
@@ -823,6 +743,9 @@ func startWorker(deps workerRuntimeDeps) {
 	if cfg.Mode != "worker" && cfg.Mode != "all" {
 		return
 	}
+
+	deps.sloEvaluator = newSLOEvaluator(queries)
+	startOutboxRelay(deps)
 
 	var poolOpts []worker.PoolOption
 	if cfg.WorkerQueueSize > 0 {
@@ -1033,12 +956,7 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 				Logger:     slog.Default(),
 			}).WithAdvisoryLocker(queries),
 		),
-		scheduler.WithSLOEvaluator(
-			scheduler.NewSLOEvaluator(queries, slog.Default(),
-				scheduler.WithSLOWebhookNotifier(scheduler.NewSLOWebhookAdapter(queries)),
-				scheduler.WithSLOEvaluatorAdvisoryLocker(queries),
-			),
-		),
+		scheduler.WithSLOEvaluator(deps.sloEvaluator),
 	}
 	if repairer, ok := deps.queue.(scheduler.ReadyRunRepairer); ok {
 		opts = append(opts, scheduler.WithReadyRunReconciler(

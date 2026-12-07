@@ -20,11 +20,8 @@ func setRequiredEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://localhost/test?sslmode=require")
 	t.Setenv("REDIS_URL", "redis://localhost:6379")
-	t.Setenv("SEQUIN_BASE_URL", "http://localhost:7376")
-	t.Setenv("SEQUIN_CONSUMER_NAME", "strait-cdc")
-	t.Setenv("SEQUIN_API_TOKEN", "sequin-api-token")
-	// Relaxed deployment env so the optional SEQUIN_WEBHOOK_SECRET is not required;
-	// keeps the baseline minimal (defaults tests assert the secret stays unset).
+	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+	// A relaxed deployment env keeps the baseline minimal.
 	t.Setenv("STRAIT_ENV", "development")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value")
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
@@ -96,8 +93,6 @@ func TestLoad_Defaults(t *testing.T) {
 		{"StalledWorkflowAction", cfg.StalledWorkflowAction, "reconcile"},
 		{"DependencyStatusCacheTTL", cfg.DependencyStatusCacheTTL, 5 * time.Second},
 		{"MaxWorkflowNestingDepth", cfg.MaxWorkflowNestingDepth, 10},
-		{"CDCBatchSize", cfg.CDCBatchSize, 200},
-		{"CDCWaitTimeMs", cfg.CDCWaitTimeMs, 5000},
 		{"SSEKeepaliveInterval", cfg.SSEKeepaliveInterval, 15 * time.Second},
 		{"WorkerDrainTimeout", cfg.WorkerDrainTimeout, 30 * time.Second},
 		{"PermissionCacheTTL", cfg.PermissionCacheTTL, 5 * time.Minute},
@@ -113,7 +108,6 @@ func TestLoad_Defaults(t *testing.T) {
 		{"EndpointCircuitSuccessSampleInterval", cfg.EndpointCircuitSuccessSampleInterval, time.Second},
 		{"JobDepsCacheTTL", cfg.JobDepsCacheTTL, 5 * time.Minute},
 		{"StatusReadModelTTL", cfg.StatusReadModelTTL, 5 * time.Minute},
-		{"SharedDedupeTTL", cfg.SharedDedupeTTL, 10 * time.Minute},
 		{"MaxResultSize", cfg.MaxResultSize, int64(1 << 20)},
 		{"MigrationMode", cfg.MigrationMode, "auto"},
 		{"MigrationLockTimeout", cfg.MigrationLockTimeout, 30 * time.Second},
@@ -126,9 +120,6 @@ func TestLoad_Defaults(t *testing.T) {
 		{"ClickHouseFlushInterval", cfg.ClickHouseFlushInterval, 5 * time.Second},
 		{"ResendFromEmail", cfg.ResendFromEmail, "noreply@strait.dev"},
 		{"SentryEnvironment", cfg.SentryEnvironment, "development"},
-		{"SequinBatchSize", cfg.SequinBatchSize, 200},
-		{"SequinWaitTimeMs", cfg.SequinWaitTimeMs, 5000},
-		{"SequinWebhookSecret", cfg.SequinWebhookSecret, ""},
 		{"GRPCBindAddr", cfg.GRPCBindAddr, "127.0.0.1"},
 		{"GRPCPort", cfg.GRPCPort, 50051},
 		{"RedisPoolSize", cfg.RedisPoolSize, 30},
@@ -435,6 +426,7 @@ func TestLoad_EncryptionKeyMirroring(t *testing.T) {
 
 	t.Run("secret encryption key fills encryption key", func(t *testing.T) {
 		setRequiredEnv(t)
+		t.Setenv("ENCRYPTION_KEY", "")
 		t.Setenv("SECRET_ENCRYPTION_KEY", "my-secret-key")
 
 		cfg, err := Load()
@@ -460,19 +452,9 @@ func TestLoad_EncryptionKeyMirroring(t *testing.T) {
 	})
 }
 
-func TestLoad_InvalidSequinBaseURL(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("SEQUIN_BASE_URL", "not-a-url")
-
-	_, err := Load()
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "SEQUIN_BASE_URL")
-}
-
 func TestLoad_ValidConfig(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("REDIS_URL", "redis://localhost:6379")
-	t.Setenv("SEQUIN_BASE_URL", "https://sequin.example.com")
 
 	cfg, err := Load()
 	require.NoError(t, err)
@@ -733,39 +715,6 @@ func TestLoad_ProfilingSecurityValidation(t *testing.T) {
 	})
 }
 
-func TestLoad_CDCSequinFallback(t *testing.T) {
-	t.Run("CDC uses Sequin batch size when CDC not set", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_BATCH_SIZE", "50")
-
-		cfg, err := Load()
-		require.NoError(t, err)
-		require.Equal(t, 50, cfg.CDCBatchSize)
-	})
-
-	t.Run("CDC uses Sequin wait time when CDC not set", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_WAIT_TIME_MS", "10000")
-
-		cfg, err := Load()
-		require.NoError(t, err)
-		require.Equal(t, 10000, cfg.
-			CDCWaitTimeMs,
-		)
-	})
-
-	t.Run("CFG-037 a CDC value and a different Sequin value is an error", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("CDC_BATCH_SIZE", "25")
-		t.Setenv("SEQUIN_BATCH_SIZE", "50")
-
-		_, err := Load()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "CDC_BATCH_SIZE")
-		assert.Contains(t, err.Error(), "SEQUIN_BATCH_SIZE")
-	})
-}
-
 func TestLoad_EventTriggerRetentionDaysLegacy(t *testing.T) {
 	t.Run("days converted to duration", func(t *testing.T) {
 		setRequiredEnv(t)
@@ -919,45 +868,6 @@ func TestLoad_ClickHouseValidation(t *testing.T) {
 	})
 }
 
-func TestLoad_SequinBaseURLValidation(t *testing.T) {
-	t.Run("valid HTTPS URL", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_BASE_URL", "https://sequin.example.com")
-
-		cfg, err := Load()
-		require.NoError(t, err)
-		require.Equal(t, "https://sequin.example.com",
-
-			cfg.
-				SequinBaseURL,
-		)
-	})
-
-	t.Run("valid HTTP URL", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_BASE_URL", "http://localhost:8080")
-
-		_, err := Load()
-		require.NoError(t, err)
-	})
-
-	t.Run("invalid URL rejected", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_BASE_URL", "not-a-url")
-
-		_, err := Load()
-		require.Error(t, err)
-	})
-
-	t.Run("empty URL is rejected", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_BASE_URL", "")
-
-		_, err := Load()
-		require.Error(t, err)
-	})
-}
-
 func TestLoad_RequiredRuntimeDependencies(t *testing.T) {
 	t.Run("missing Redis URL", func(t *testing.T) {
 		setRequiredEnv(t)
@@ -967,36 +877,6 @@ func TestLoad_RequiredRuntimeDependencies(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "REDIS_URL")
 	})
-
-	t.Run("missing Sequin consumer", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_CONSUMER_NAME", "")
-
-		_, err := Load()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "SEQUIN_CONSUMER_NAME")
-	})
-
-	t.Run("missing Sequin API token", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_API_TOKEN", "")
-
-		_, err := Load()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "SEQUIN_API_TOKEN")
-	})
-}
-
-func TestDeepSecLoad_SequinWebhookSecret(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("SEQUIN_WEBHOOK_SECRET", "cdc-webhook-secret-32-bytes-min")
-
-	cfg, err := Load()
-	require.NoError(t, err)
-	require.Equal(t, "cdc-webhook-secret-32-bytes-min",
-
-		cfg.SequinWebhookSecret,
-	)
 }
 
 func TestLoad_StringOverrides(t *testing.T) {
@@ -1230,6 +1110,32 @@ func TestDISP072_RunTokenKeyIsRequiredAtStart(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("JWT_SIGNING_KEY", strings.Repeat("k", 32))
 		_, err := Load()
+		require.NoError(t, err)
+	})
+}
+
+// Without the key, jobs could be created that dispatch would always refuse.
+func TestLoad_EncryptionKeyIsRequired(t *testing.T) {
+	t.Run("neither key is set", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("ENCRYPTION_KEY", "")
+		t.Setenv("SECRET_ENCRYPTION_KEY", "")
+
+		_, err := Load()
+		require.Error(t, err)
+		assert.Equal(t, "ENCRYPTION_KEY", loadErrorField(t, err))
+		assert.Contains(t, err.Error(), "openssl rand -base64 32")
+	})
+	t.Run("a transaction pooler needs a direct database URL for the outbox relay", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("DB_PGBOUNCER_MODE", "true")
+
+		_, err := Load()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "DATABASE_DIRECT_URL")
+
+		t.Setenv("DATABASE_DIRECT_URL", "postgres://direct.example/test?sslmode=require")
+		_, err = Load()
 		require.NoError(t, err)
 	})
 }

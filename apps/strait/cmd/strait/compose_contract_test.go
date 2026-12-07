@@ -8,53 +8,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestComposeRuntimeContractIncludesRedisAndSequin(t *testing.T) {
+func TestComposeRuntimeContract(t *testing.T) {
 	t.Parallel()
 
 	base := readRepoFile(t, "../../../../docker-compose.base.yml")
 	for _, want := range []string{
 		"REDIS_URL: redis://redis:6379",
-		"SEQUIN_BASE_URL: http://sequin:7376",
-		"SEQUIN_CONSUMER_NAME: strait-cdc",
-		"SEQUIN_API_TOKEN: ${SEQUIN_API_TOKEN:-local-dev-sequin-api-token-change-me}",
+		"ENCRYPTION_KEY: ${ENCRYPTION_KEY:-",
 		"redis:",
 		"image: redis:8-alpine",
 		"test: [\"CMD\", \"redis-cli\", \"ping\"]",
-		"postgres-cdc-init:",
-		"psql \"$$DATABASE_URL\" -v ON_ERROR_STOP=1 -f /config/postgres-init.sql",
-		"sequin:",
-		"image: sequin/sequin:v0.14.6",
-		"CONFIG_FILE_PATH: /etc/sequin/config.yml",
-		"./packages/configs/sequin.yml:/etc/sequin/config.yml:ro",
-		"test: [\"CMD-SHELL\", \"curl -sf http://localhost:7376/health || exit 1\"]",
 		"condition: service_completed_successfully",
 	} {
 		requireContains(t, base, want)
 	}
-
 	requireServiceDependency(t, base, "strait-migrate:", "redis:", "condition: service_healthy")
-	requireServiceDependency(t, base, "postgres-cdc-init:", "strait-migrate:", "condition: service_completed_successfully")
-	requireServiceDependency(t, base, "sequin:", "postgres:", "condition: service_healthy")
-	requireServiceDependency(t, base, "sequin:", "redis:", "condition: service_healthy")
-	requireServiceDependency(t, base, "sequin:", "postgres-cdc-init:", "condition: service_completed_successfully")
 	requireServiceDependency(t, base, "strait:", "redis:", "condition: service_healthy")
-	requireServiceDependency(t, base, "strait:", "sequin:", "condition: service_healthy")
 
+	// A self-hosted stack must not start on the development secrets the base file
+	// defaults to.
 	selfhost := readRepoFile(t, "../../../../docker-compose.selfhost.yml")
-	for _, want := range []string{
-		"SEQUIN_API_TOKEN: ${SEQUIN_API_TOKEN:?run ./packages/scripts/selfhost-init.sh}",
-		"SECRET_KEY_BASE: ${SEQUIN_SECRET_KEY_BASE:?run ./packages/scripts/selfhost-init.sh}",
-		"VAULT_KEY: ${SEQUIN_VAULT_KEY:?run ./packages/scripts/selfhost-init.sh}",
-	} {
-		requireContains(t, selfhost, want)
+	for _, name := range []string{"INTERNAL_SECRET", "JWT_SIGNING_KEY", "ENCRYPTION_KEY"} {
+		requireContains(t, selfhost, name+": ${"+name+":?run ./packages/scripts/selfhost-init.sh}")
 	}
 
 	dev := readRepoFile(t, "../../docker-compose.yml")
 	for _, want := range []string{
 		"redis:",
 		"- \"16379:6379\"",
-		"sequin:",
-		"- \"7376:7376\"",
 		"STRAIT_ENV: development",
 	} {
 		requireContains(t, dev, want)

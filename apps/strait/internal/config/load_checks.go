@@ -89,14 +89,6 @@ var legacyEnvNames = []legacyEnvName{
 		d, err := time.ParseDuration(strings.TrimSpace(newValue))
 		return err == nil && time.Duration(days)*24*time.Hour == d
 	}},
-	{Old: "SEQUIN_BATCH_SIZE", New: "CDC_BATCH_SIZE", Same: sameInt},
-	{Old: "SEQUIN_WAIT_TIME_MS", New: "CDC_WAIT_TIME_MS", Same: sameInt},
-}
-
-func sameInt(a, b string) bool {
-	x, errA := strconv.Atoi(strings.TrimSpace(a))
-	y, errB := strconv.Atoi(strings.TrimSpace(b))
-	return errA == nil && errB == nil && x == y
 }
 
 // checkLegacyEnvNames applies the precedence for variables that were renamed:

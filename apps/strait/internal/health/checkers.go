@@ -87,27 +87,6 @@ func NewRedisChecker(pinger RedisPinger) Checker {
 	})
 }
 
-type SequinReadinessClient interface {
-	Health(ctx context.Context) error
-	SinkConsumerHealth(ctx context.Context) error
-}
-
-// NewSequinChecker reports Sequin health as a non-critical component. Change data
-// capture feeds the dashboard and observers, not run execution, so an unreachable
-// Sequin makes readiness "degraded" and never "down": a node that fails readiness
-// for it is restarted, and the restart cannot bring Sequin back.
-func NewSequinChecker(client SequinReadinessClient) Checker {
-	return NewCriticalChecker("sequin_cdc", false, func(ctx context.Context) error {
-		if err := client.Health(ctx); err != nil {
-			return fmt.Errorf("sequin health failed: %w", err)
-		}
-		if err := client.SinkConsumerHealth(ctx); err != nil {
-			return fmt.Errorf("sequin sink consumer health failed: %w", err)
-		}
-		return nil
-	})
-}
-
 func NewQueueDepthChecker(depthFn func(ctx context.Context) (int64, error), threshold int64) Checker {
 	return NewChecker("queue_depth", func(ctx context.Context) error {
 		depth, err := depthFn(ctx)

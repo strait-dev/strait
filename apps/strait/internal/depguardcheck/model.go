@@ -215,7 +215,6 @@ func currentUnits() []Unit {
 		grpc,
 		current("apikeycache", "internal/apikeycache"),
 		current("bundle", "internal/bundle"),
-		current("cdc", "internal/cdc"),
 		current("clickhouse", "internal/clickhouse"),
 		current("dbscan", "internal/dbscan"),
 		current("eventfilter", "internal/eventfilter"),

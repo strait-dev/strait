@@ -15,7 +15,10 @@ import (
 )
 
 type Config struct {
-	DatabaseURL               string        `env:"DATABASE_URL" secret:"true"`
+	DatabaseURL string `env:"DATABASE_URL" secret:"true"`
+	// DatabaseDirectURL reaches PostgreSQL without a transaction-mode pooler, for
+	// the session the outbox relay holds. Empty means DatabaseURL is direct.
+	DatabaseDirectURL         string        `env:"DATABASE_DIRECT_URL" secret:"true"`
 	RedisURL                  string        `env:"REDIS_URL" secret:"true"`
 	RedisSentinelMaster       string        `env:"REDIS_SENTINEL_MASTER"`
 	RedisSentinelAddrs        []string      `env:"REDIS_SENTINEL_ADDRS"`
@@ -119,15 +122,6 @@ type Config struct {
 	RequestTimeout      time.Duration `env:"REQUEST_TIMEOUT" default:"30s"`
 	MaxRequestBodySize  int64         `env:"MAX_REQUEST_BODY_SIZE" default:"1048576"`
 	MaxBulkTriggerItems int           `env:"MAX_BULK_TRIGGER_ITEMS" default:"500"`
-
-	// Sequin CDC settings
-	SequinBaseURL       string `env:"SEQUIN_BASE_URL"`
-	SequinConsumerName  string `env:"SEQUIN_CONSUMER_NAME"`
-	SequinDatabaseName  string `env:"SEQUIN_DATABASE_NAME" default:"strait-db"`
-	SequinAPIToken      string `env:"SEQUIN_API_TOKEN" secret:"true"`
-	SequinWebhookSecret string `env:"SEQUIN_WEBHOOK_SECRET" secret:"true"`
-	SequinBatchSize     int    `env:"SEQUIN_BATCH_SIZE" default:"200"`
-	SequinWaitTimeMs    int    `env:"SEQUIN_WAIT_TIME_MS" default:"5000"`
 
 	// CORS settings
 	CORSAllowedOrigins   []string `env:"CORS_ALLOWED_ORIGINS"`
@@ -248,9 +242,6 @@ type Config struct {
 	// Workflow settings
 	MaxWorkflowNestingDepth int `env:"MAX_WORKFLOW_NESTING_DEPTH" default:"10"`
 
-	CDCBatchSize  int `env:"CDC_BATCH_SIZE" default:"200"`
-	CDCWaitTimeMs int `env:"CDC_WAIT_TIME_MS" default:"5000"`
-
 	// SSE settings
 	SSEKeepaliveInterval  time.Duration `env:"SSE_KEEPALIVE_INTERVAL" default:"15s"`
 	SSEMaxConns           int64         `env:"SSE_MAX_CONNS" default:"5000"`
@@ -283,7 +274,6 @@ type Config struct {
 	JobHealthStatsCacheTTL time.Duration `env:"JOB_HEALTH_STATS_CACHE_TTL" default:"5m"`
 	JobDepsCacheTTL        time.Duration `env:"JOB_DEPS_CACHE_TTL" default:"5m"`
 	StatusReadModelTTL     time.Duration `env:"CACHE_STATUS_READMODEL_TTL" default:"5m"`
-	SharedDedupeTTL        time.Duration `env:"CACHE_SHARED_DEDUPE_TTL" default:"10m"`
 	DefaultRunTTLSecs      int           `env:"DEFAULT_RUN_TTL_SECS" default:"0"`
 	MaxResultSize          int64         `env:"MAX_RESULT_SIZE" default:"1048576"`
 	MigrationMode          string        `env:"MIGRATION_MODE" default:"auto"`
@@ -384,14 +374,6 @@ func Load() (*Config, error) {
 	cfg.EncryptionKeyOld = parseCSVEnv("ENCRYPTION_KEY_OLD")
 	cfg.KMSEnvironmentKeyIDs = parseCSVEnv("KMS_ENVIRONMENT_KEY_IDS")
 
-	// CDC fallback to Sequin settings when CDC-specific vars are not set.
-	if os.Getenv("CDC_BATCH_SIZE") == "" && os.Getenv("SEQUIN_BATCH_SIZE") != "" {
-		cfg.CDCBatchSize = cfg.SequinBatchSize
-	}
-	if os.Getenv("CDC_WAIT_TIME_MS") == "" && os.Getenv("SEQUIN_WAIT_TIME_MS") != "" {
-		cfg.CDCWaitTimeMs = cfg.SequinWaitTimeMs
-	}
-
 	// Legacy: support EVENT_TRIGGER_RETENTION_DAYS as days -> duration.
 	if cfg.EventTriggerRetention == 0 && cfg.EventTriggerRetentionDays > 0 {
 		cfg.EventTriggerRetention = time.Duration(cfg.EventTriggerRetentionDays) * 24 * time.Hour
@@ -444,7 +426,6 @@ func validateLoaded(cfg *Config) error {
 		validateMigrationConfig,
 		validateDatabaseURLShape,
 		validateDatabaseConfig,
-		validateSequinConfig,
 		validateClickHouseConfig,
 		validateClickHouseURLShape,
 		validateEncryptionConfig,
@@ -563,35 +544,6 @@ func ValidateDatabaseSSLMode(databaseURL, environment string) error {
 	return nil
 }
 
-func validateSequinConfig(cfg *Config) error {
-	if cfg.SequinBaseURL == "" {
-		return &domain.ConfigError{Field: "SEQUIN_BASE_URL", Message: "is required"}
-	}
-	if u, err := url.Parse(cfg.SequinBaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return &domain.ConfigError{Field: "SEQUIN_BASE_URL", Message: "must be a valid HTTP(S) URL"}
-	}
-	if cfg.SequinConsumerName == "" {
-		return &domain.ConfigError{Field: "SEQUIN_CONSUMER_NAME", Message: "is required"}
-	}
-	if cfg.SequinAPIToken == "" {
-		return &domain.ConfigError{Field: "SEQUIN_API_TOKEN", Message: "is required"}
-	}
-	if cfg.SequinBatchSize <= 0 {
-		return &domain.ConfigError{Field: "SEQUIN_BATCH_SIZE", Message: "must be > 0"}
-	}
-	if cfg.SequinWaitTimeMs <= 0 {
-		return &domain.ConfigError{Field: "SEQUIN_WAIT_TIME_MS", Message: "must be > 0"}
-	}
-	// Gate on the deployment environment (STRAIT_ENV), not SENTRY_ENVIRONMENT.
-	// SENTRY_ENVIRONMENT is an observability label, not a security boundary, so
-	// keying CDC webhook authentication on it let an operator silently disable
-	// signature verification in production by setting SENTRY_ENVIRONMENT=development.
-	if cfg.SequinWebhookSecret == "" && !IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment) {
-		return &domain.ConfigError{Field: "SEQUIN_WEBHOOK_SECRET", Message: "is required in non-development environments"}
-	}
-	return nil
-}
-
 func validateClickHouseConfig(cfg *Config) error {
 	if cfg.ClickHouseEnabled && cfg.ClickHouseURL == "" {
 		return &domain.ConfigError{Field: "CLICKHOUSE_URL", Message: "is required when CLICKHOUSE_ENABLED=true"}
@@ -599,9 +551,12 @@ func validateClickHouseConfig(cfg *Config) error {
 	return nil
 }
 
+// validateEncryptionConfig requires the key. Every HTTP job signs its calls with
+// a secret sealed under it, and dispatch refuses an unsigned call, so a server
+// without the key would accept jobs it can never run.
 func validateEncryptionConfig(cfg *Config) error {
-	if cfg.EncryptionKey == "" && cfg.SecretEncryptionKey == "" {
-		slog.Warn("neither ENCRYPTION_KEY nor SECRET_ENCRYPTION_KEY is set; secret encryption will be unavailable")
+	if cfg.EncryptionKey == "" {
+		return &domain.ConfigError{Field: "ENCRYPTION_KEY", Message: "is required: generate one with openssl rand -base64 32"}
 	}
 	return nil
 }

@@ -38,7 +38,7 @@ func TestStatusReadModel_CASRejectsOutOfOrderUpdate(t *testing.T) {
 			5 || got.Value != "running")
 }
 
-func TestStatusReadModel_SetIfColdDoesNotOverwriteNewerCDCValue(t *testing.T) {
+func TestStatusReadModel_SetIfColdDoesNotOverwriteNewerValue(t *testing.T) {
 	t.Parallel()
 
 	mr := miniredis.RunT(t)
@@ -63,7 +63,7 @@ func TestStatusReadModel_SetIfColdDoesNotOverwriteNewerCDCValue(t *testing.T) {
 	)
 }
 
-func TestStatusReadModel_SetIfColdVersionRejectsOlderCDCOverwrite(t *testing.T) {
+func TestStatusReadModel_SetIfColdVersionRejectsOlderOverwrite(t *testing.T) {
 	t.Parallel()
 
 	mr := miniredis.RunT(t)

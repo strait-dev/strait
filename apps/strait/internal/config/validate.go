@@ -40,32 +40,8 @@ func (c Config) Validate() error {
 			errs = append(errs, fmt.Errorf("REDIS_URL must be a valid redis:// or rediss:// URL"))
 		}
 	}
-	if c.SequinBaseURL == "" {
-		errs = append(errs, fmt.Errorf("SEQUIN_BASE_URL is required"))
-	}
-	if c.SequinBaseURL != "" {
-		u, parseErr := url.Parse(c.SequinBaseURL)
-		if parseErr != nil || (u.Scheme != "http" && u.Scheme != "https") {
-			errs = append(errs, fmt.Errorf("SEQUIN_BASE_URL must be a valid HTTP(S) URL"))
-		}
-	}
-	if c.SequinConsumerName == "" {
-		errs = append(errs, fmt.Errorf("SEQUIN_CONSUMER_NAME is required"))
-	}
-	if c.SequinAPIToken == "" {
-		errs = append(errs, fmt.Errorf("SEQUIN_API_TOKEN is required"))
-	}
-	if c.SequinBatchSize <= 0 {
-		errs = append(errs, fmt.Errorf("SEQUIN_BATCH_SIZE must be > 0, got %d", c.SequinBatchSize))
-	}
-	if c.SequinWaitTimeMs <= 0 {
-		errs = append(errs, fmt.Errorf("SEQUIN_WAIT_TIME_MS must be > 0, got %d", c.SequinWaitTimeMs))
-	}
-	// Gate on STRAIT_ENV, not SENTRY_ENVIRONMENT (an observability label, not a
-	// security boundary): keying CDC webhook auth on Sentry's env let production
-	// disable signature verification by setting SENTRY_ENVIRONMENT=development.
-	if c.SequinWebhookSecret == "" && !IsRelaxedDeploymentEnvironment(c.DeploymentEnvironment) {
-		errs = append(errs, fmt.Errorf("SEQUIN_WEBHOOK_SECRET is required in non-development environments"))
+	if c.DBPgBouncerMode && c.DatabaseDirectURL == "" {
+		errs = append(errs, fmt.Errorf("DATABASE_DIRECT_URL is required when DB_PGBOUNCER_MODE is true: the outbox relay needs a session that does not go through the pooler"))
 	}
 
 	// Positive-required durations.

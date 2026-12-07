@@ -224,7 +224,6 @@ func TestSecuritySweepAllowPrivate(t *testing.T) {
 // guard. Each one calls a URL the operator configures, never a project's.
 var operatorEndpoints = map[string]string{
 	"cmd/strait/root.go":                    "the health command calls the URL given on its command line",
-	"internal/cdc/client.go":                "the Sequin base URL is operator configuration",
 	"internal/notification/email_resend.go": "the Resend API base URL is operator configuration",
 	"internal/telemetry/sentry.go":          "the Sentry DSN is operator configuration",
 }

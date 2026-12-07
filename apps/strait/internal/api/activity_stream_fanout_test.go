@@ -52,7 +52,7 @@ func TestProjectActivityStream_FanoutDrains(t *testing.T) {
 		close(done)
 	}()
 
-	// Wait until every CDC channel has an active fanout goroutine.
+	// Wait until every project channel has an active fanout goroutine.
 	for range 3 {
 		select {
 		case <-subscribed:

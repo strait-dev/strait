@@ -18,19 +18,6 @@ type mockPool struct {
 func (m *mockPool) Available() int   { return m.available }
 func (m *mockPool) ActiveCount() int { return m.active }
 
-type mockSequinReadinessClient struct {
-	healthErr       error
-	sinkConsumerErr error
-}
-
-func (m mockSequinReadinessClient) Health(context.Context) error {
-	return m.healthErr
-}
-
-func (m mockSequinReadinessClient) SinkConsumerHealth(context.Context) error {
-	return m.sinkConsumerErr
-}
-
 func TestNewPoolChecker(t *testing.T) {
 	t.Parallel()
 
@@ -166,35 +153,6 @@ func TestNewRedisChecker(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
-}
-
-func TestNewSequinChecker(t *testing.T) {
-	t.Parallel()
-
-	t.Run("healthy sequin", func(t *testing.T) {
-		t.Parallel()
-		checker := NewSequinChecker(mockSequinReadinessClient{})
-		require.NoError(t, checker.Check(context.Background()))
-		assert.False(t, IsCritical(checker), "Sequin down must degrade readiness, never fail it")
-	})
-
-	t.Run("unhealthy sequin process", func(t *testing.T) {
-		t.Parallel()
-		checker := NewSequinChecker(mockSequinReadinessClient{healthErr: errors.New("HTTP 503")})
-		err := checker.Check(context.Background())
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "sequin health failed")
-		assert.False(t, IsCritical(checker), "Sequin down must degrade readiness, never fail it")
-	})
-
-	t.Run("unhealthy sink consumer", func(t *testing.T) {
-		t.Parallel()
-		checker := NewSequinChecker(mockSequinReadinessClient{sinkConsumerErr: errors.New("consumer paused")})
-		err := checker.Check(context.Background())
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "sequin sink consumer health failed")
-		assert.False(t, IsCritical(checker), "Sequin down must degrade readiness, never fail it")
-	})
 }
 
 func TestNewQueueDepthChecker(t *testing.T) {

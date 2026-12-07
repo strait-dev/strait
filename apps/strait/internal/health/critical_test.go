@@ -72,8 +72,8 @@ func TestRegistry_MultipleNonCriticalDown_ReportsDegraded(t *testing.T) {
 	r.Register(NewCriticalChecker("redis", false, func(context.Context) error {
 		return errors.New("redis down")
 	}))
-	r.Register(NewCriticalChecker("sequin", false, func(context.Context) error {
-		return errors.New("sequin down")
+	r.Register(NewCriticalChecker("clickhouse", false, func(context.Context) error {
+		return errors.New("clickhouse down")
 	}))
 
 	result := r.CheckAll(context.Background())
@@ -94,8 +94,8 @@ func TestRegistry_AllNonCriticalDown_ReportsDegraded(t *testing.T) {
 	r.Register(NewCriticalChecker("redis", false, func(context.Context) error {
 		return errors.New("redis down")
 	}))
-	r.Register(NewCriticalChecker("sequin", false, func(context.Context) error {
-		return errors.New("sequin down")
+	r.Register(NewCriticalChecker("clickhouse", false, func(context.Context) error {
+		return errors.New("clickhouse down")
 	}))
 
 	result := r.CheckAll(context.Background())

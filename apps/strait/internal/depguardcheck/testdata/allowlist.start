@@ -22,10 +22,6 @@ internal/api/grpc strait/internal/pubsub
 internal/api/grpc strait/internal/ratelimit
 internal/apikeycache strait/internal/cache
 internal/cache strait/internal/pubsub
-internal/cdc strait/internal/cache
-internal/cdc strait/internal/clickhouse
-internal/cdc strait/internal/httputil
-internal/cdc strait/internal/pubsub
 internal/clickhouse github.com/jackc/pgx/v5/pgxpool
 internal/config strait/internal/usage
 internal/insights github.com/jackc/pgx/v5

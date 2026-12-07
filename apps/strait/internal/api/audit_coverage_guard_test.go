@@ -30,9 +30,6 @@ var auditCoverageExemptHandlers = map[string]string{
 	// Stripe billing webhooks are verified inbound events, not user mutations.
 	"handleStripeWebhook": "inbound Stripe webhook, not a user-initiated mutation",
 
-	// CDC webhook receiver is internal-only.
-	"handleCDCWebhook": "internal CDC push, not user-initiated",
-
 	// Job trigger dry-run validates payload, limits, and scheduling without
 	// creating runs, enqueueing work, or mutating control-plane state.
 	"handleTriggerDryRun": "read-only validation path; successful job triggers are audited by the enqueue paths",

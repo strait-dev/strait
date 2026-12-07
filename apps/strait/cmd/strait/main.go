@@ -12,7 +12,6 @@ import (
 
 	"strait/internal/api"
 	grpcserver "strait/internal/api/grpc"
-	"strait/internal/cdc"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/crypto"
@@ -404,24 +403,14 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return err
 	}))
 	healthReg.Register(health.NewRedisChecker(redisPingerAdapter{rdb}))
-	healthReg.Register(health.NewSequinChecker(cdc.NewClient(
-		cfg.SequinBaseURL,
-		cfg.SequinConsumerName,
-		cfg.SequinAPIToken,
-		cdc.WithDatabaseName(cfg.SequinDatabaseName),
-	)))
 	healthReg.Register(health.NewAuditProbe(queries))
 	healthReg.Register(health.NewAuditDMLGuardProbe(queries))
 	logAuditDMLGuardStartup(ctx, queries, metrics)
 
 	var apiEncryptor api.Encryptor
-	if cfg.EncryptionKey != "" {
-		enc, encErr := crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...)
-		if encErr != nil {
-			slog.Warn("failed to create encryptor for API; event source signature encryption disabled", "error", encErr)
-		} else {
-			apiEncryptor = enc
-		}
+	apiEncryptor, err = crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...)
+	if err != nil {
+		return fmt.Errorf("ENCRYPTION_KEY or ENCRYPTION_KEY_OLD is not a usable key: %w", err)
 	}
 
 	// Startup safety checks prevent silent corruption when required queue
@@ -433,7 +422,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return fmt.Errorf("migration state: %w", err)
 	}
 
-	cdcWebhookReceiver := startCDCConsumer(g, cfg, pub, queries, chExporter, rdb, cacheBus)
 	startWebhookWorker(g, cfg, eventNotifier)
 	startNotificationWorker(g, cfg, queries, metrics)
 	startLogDrainWorker(g, cfg, queries, metrics)
@@ -469,7 +457,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 		encryptor:          apiEncryptor,
 		analyticsStore:     chAnalytics,
 		clickHouseExporter: chExporter,
-		cdcWebhookReceiver: cdcWebhookReceiver,
 		usage:              usageRT,
 	})
 	startWorker(workerRuntimeDeps{

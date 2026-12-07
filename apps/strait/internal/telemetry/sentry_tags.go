@@ -64,7 +64,7 @@ const (
 	SubsystemWorkflow  = "workflow"
 	SubsystemScheduler = "scheduler"
 	SubsystemWebhook   = "webhook"
-	SubsystemCDC       = "cdc"
+	SubsystemEvents    = "events"
 	SubsystemLogDrain  = "logdrain"
 	SubsystemUnknown   = "unknown"
 )
@@ -228,8 +228,8 @@ func NormalizeSubsystem(subsystem string) string {
 		return SubsystemScheduler
 	case SubsystemWebhook:
 		return SubsystemWebhook
-	case SubsystemCDC:
-		return SubsystemCDC
+	case SubsystemEvents:
+		return SubsystemEvents
 	case SubsystemLogDrain:
 		return SubsystemLogDrain
 	default:

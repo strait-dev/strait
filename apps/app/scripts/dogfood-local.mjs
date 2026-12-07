@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -37,15 +36,10 @@ const redisEndpoint = serviceEndpoint(redisUrl, "localhost", "16379");
 const straitApiUrl =
   process.env.STRAIT_API_URL || `http://localhost:${apiPort}`;
 const appUrl = process.env.EXPECT_BASE_URL || "http://localhost:5173";
-const sequinBaseUrl = process.env.SEQUIN_BASE_URL || "http://localhost:7376";
 const localEncryptionKey =
   process.env.ENCRYPTION_KEY ||
   process.env.SECRET_ENCRYPTION_KEY ||
   "0123456789abcdef0123456789abcdef";
-const sequinEndpoint = serviceEndpoint(sequinBaseUrl, "localhost", "7376");
-const sequinReceivePathPattern = /^\/api\/http_pull_consumers\/[^/]+\/receive$/;
-const sequinAckPathPattern =
-  /^\/api\/http_pull_consumers\/[^/]+\/(?:ack|nack)$/;
 const { Client } = pg;
 
 const batchMap = {
@@ -153,8 +147,6 @@ async function main() {
   await ensureLocalDependencies();
   console.log("Exporting local app environment...");
   await exportInfisicalEnv();
-  console.log("Starting or reusing local Sequin...");
-  await ensureLocalSequin();
   console.log("Building Strait dogfood binary...");
   await buildStraitBinary();
   console.log("Building Strait dogfood gRPC worker...");
@@ -341,11 +333,6 @@ async function runDoctor() {
     straitApiUrl
   );
   addCheck("Dashboard", await serviceHealthy(appUrl), appUrl);
-  addCheck(
-    "Sequin",
-    await serviceHealthy(`${sequinBaseUrl}/health`),
-    sequinBaseUrl
-  );
 
   if (checks.some((check) => !check.ok)) {
     process.exitCode = 1;
@@ -399,9 +386,6 @@ function writeLocalDogfoodEnv() {
     REDIS_URL: redisUrl,
     RESEND_API_KEY: "re_dogfood_local_dummy",
     RESEND_SUPPORT_EMAIL: "noreply@example.com",
-    SEQUIN_API_TOKEN: "dogfood-local-sequin-token",
-    SEQUIN_BASE_URL: sequinBaseUrl,
-    SEQUIN_CONSUMER_NAME: "strait-cdc",
     STRAIT_API_URL: straitApiUrl,
     STRAIT_ENV: "development",
     VITE_BASE_URL: appUrl,
@@ -771,95 +755,6 @@ async function ensureRedis(isListening = false) {
       { timeoutMs: 60_000 }
     );
   }
-}
-
-async function ensureLocalSequin() {
-  if (await serviceHealthy(`${sequinBaseUrl}/health`)) {
-    console.log(`Reusing Sequin at ${sequinBaseUrl}`);
-    return;
-  }
-
-  if (!["localhost", "127.0.0.1", "::1"].includes(sequinEndpoint.host)) {
-    throw new Error(
-      `SEQUIN_BASE_URL is not reachable and cannot be stubbed: ${sequinBaseUrl}`
-    );
-  }
-
-  console.log(`Starting local Sequin stub at ${sequinBaseUrl}`);
-  const sinks = new Set(["strait-cdc"]);
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url || "/", sequinBaseUrl);
-    const path = url.pathname;
-
-    if (req.method === "GET" && path === "/health") {
-      writeJSON(res, 200, { status: "ok" });
-      return;
-    }
-
-    if (req.method === "GET" && path.startsWith("/api/sinks/")) {
-      const name = decodeURIComponent(path.slice("/api/sinks/".length));
-      sinks.add(name);
-      writeJSON(res, 200, sequinSinkResponse(name));
-      return;
-    }
-
-    if (req.method === "POST" && path === "/api/sinks") {
-      const body = await readJSONBody(req);
-      const name = body?.name || "strait-cdc";
-      sinks.add(name);
-      writeJSON(res, 201, sequinSinkResponse(name));
-      return;
-    }
-
-    if (req.method === "POST" && sequinReceivePathPattern.test(path)) {
-      writeJSON(res, 200, { data: [] });
-      return;
-    }
-
-    if (req.method === "POST" && sequinAckPathPattern.test(path)) {
-      writeJSON(res, 200, { ok: true });
-      return;
-    }
-
-    writeJSON(res, 404, { error: `unknown sequin stub route ${path}` });
-  });
-
-  await new Promise((resolvePromise, reject) => {
-    server.once("error", reject);
-    server.listen(Number(sequinEndpoint.port), sequinEndpoint.host, () => {
-      server.off("error", reject);
-      resolvePromise();
-    });
-  });
-  cleanupTasks.push(() => stopServer(server));
-}
-
-function sequinSinkResponse(name) {
-  return {
-    name,
-    status: "active",
-    health: { status: "waiting" },
-  };
-}
-
-async function readJSONBody(req) {
-  let raw = "";
-  for await (const chunk of req) {
-    raw += chunk;
-  }
-  if (!raw) {
-    return {};
-  }
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return {};
-  }
-}
-
-function writeJSON(res, statusCode, body) {
-  res.writeHead(statusCode, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(body));
 }
 
 async function nativeDependenciesAvailable() {
@@ -1307,12 +1202,6 @@ async function stopProcess(child) {
       clearTimeout(timer);
       resolvePromise();
     });
-  });
-}
-
-function stopServer(server) {
-  return new Promise((resolvePromise) => {
-    server.close(() => resolvePromise());
   });
 }
 

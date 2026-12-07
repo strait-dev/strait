@@ -7,17 +7,28 @@ import (
 
 // removedEnvVars lists variables that earlier releases read and that no
 // longer have any effect: the billing, plan, edition, and dashboard email settings
-// removed when Strait became a single edition. A deployment that still sets one
+// removed when Strait became a single edition, and the change data capture
+// settings removed with the event outbox. A deployment that still sets one
 // keeps starting; Load logs one warning that names the variable so the
 // operator can delete it.
 var removedEnvVars = []string{
 	"APP_INTERNAL_URL",
 	"BILLING_ENFORCEMENT_ENABLED",
 	"BILLING_ENTITLEMENTS_AUTHORITATIVE",
+	"CACHE_SHARED_DEDUPE_TTL",
+	"CDC_BATCH_SIZE",
+	"CDC_WAIT_TIME_MS",
 	"POSTHOG_API_KEY",
 	"POSTHOG_HOST",
 	"PROMETHEUS_QUERY_URL",
 	"PROMETHEUS_UPTIME_QUERY",
+	"SEQUIN_API_TOKEN",
+	"SEQUIN_BASE_URL",
+	"SEQUIN_BATCH_SIZE",
+	"SEQUIN_CONSUMER_NAME",
+	"SEQUIN_DATABASE_NAME",
+	"SEQUIN_WAIT_TIME_MS",
+	"SEQUIN_WEBHOOK_SECRET",
 	"STRAIT_EDITION",
 	"STRIPE_BUSINESS_MONTHLY_PRICE_ID",
 	"STRIPE_BUSINESS_YEARLY_PRICE_ID",
