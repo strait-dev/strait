@@ -174,10 +174,8 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 	var roots []retryReadyStep
 	now := time.Now()
 	err = e.runInTx(ctx, func(txStore EngineStore) error {
-		if err := txStore.CreateWorkflowRun(ctx, wfRun); err != nil {
-			return fmt.Errorf("create retry workflow run: %w", err)
-		}
-		if err := txStore.UpdateWorkflowRunStatus(ctx, wfRun.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": now}); err != nil {
+		// A retry is a new run, so it takes a place under the run limit.
+		if err := startWorkflowRun(ctx, txStore, wfRun, nil, now, wf.MaxConcurrentRuns); err != nil {
 			return fmt.Errorf("start retry workflow run: %w", err)
 		}
 		var buildErr error

@@ -147,7 +147,9 @@ Workflows can also run on cron schedules. Use `skip_if_running` to avoid overlap
 
 This is useful for long-running workflows where a second copy would produce duplicate work.
 
-`skip_if_running` applies to scheduled runs. `max_concurrent_runs` applies to every trigger. Strait counts the running runs in the same transaction that creates the new one, so two triggers that arrive together cannot both take the last place. A scheduled time that is refused by either setting is skipped and not tried again.
+`skip_if_running` applies to scheduled runs. `max_concurrent_runs` applies to every trigger. Strait counts the running runs in the same transaction that creates the new one, so two triggers that arrive together cannot both take the last place. A scheduled time that is refused by either setting is skipped and not tried again. A manual trigger or a retry of a workflow run at the limit is refused with `409`.
+
+Only the scheduler starts scheduled runs. A trigger request with `triggered_by: "cron"`, or with a tag key that starts with `cron_`, is refused with `400`.
 
 ## Related
 

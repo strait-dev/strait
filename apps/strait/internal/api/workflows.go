@@ -673,9 +673,12 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	}
 
 	if len(req.Tags) > 0 {
-		if err := validateTags(req.Tags); err != nil {
+		if err := validateTriggerTags(req.Tags); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
+	}
+	if req.TriggeredBy == domain.TriggerCron {
+		return nil, huma.Error400BadRequest("triggered_by cron is reserved for scheduled runs")
 	}
 
 	steps, err := s.store.ListStepsByWorkflowVersion(ctx, workflowID, wf.Version)
@@ -695,6 +698,9 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
+		}
+		if errors.Is(err, domain.ErrWorkflowRunLimit) {
+			return nil, huma.Error409Conflict("workflow is at max_concurrent_runs")
 		}
 		slog.Error("failed to trigger workflow", "error", err, "workflow_id", workflowID)
 		return nil, huma.Error500InternalServerError("failed to trigger workflow")

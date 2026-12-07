@@ -31,6 +31,8 @@ Strait stores the first request for the key and returns the same run for later r
 
 A key is held for 24 hours from the trigger that created its run, and past that for as long as the run is still unfinished. After that, the same key starts a new run. To free a key early, call `DELETE /v1/runs/{runID}/idempotency-key`. Keys belong to one job in one project and environment, so the same string used elsewhere does not collide.
 
+Keys that start with `schedule:` are the ones scheduled runs use, and a trigger that sends one is refused with `400`.
+
 <Note>
 If you trigger with the same idempotency key but a different payload, Strait returns the original run. The new payload is ignored.
 </Note>

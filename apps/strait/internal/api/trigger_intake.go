@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -87,11 +89,39 @@ func (s *Server) validateTriggerJobInput(input *TriggerJobInput, req *TriggerReq
 	if err := validatePayloadSize(req.Payload); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
-	if err := validateTags(req.Tags); err != nil {
+	if err := validateTriggerTags(req.Tags); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
 	if err := validateTriggerScheduledAt(req.ScheduledAt); err != nil {
 		return huma.Error400BadRequest(err.Error())
+	}
+	return nil
+}
+
+// A schedule recognises its own fires by what it writes on their runs, so a
+// caller who could write the same would stop a scheduled run from starting.
+const (
+	triggerScheduleTagPrefix = "cron_"
+	triggerScheduleKeyPrefix = "schedule:"
+)
+
+// validateTriggerTags checks the tags a caller puts on a run.
+func validateTriggerTags(tags map[string]string) error {
+	for key := range tags {
+		if strings.HasPrefix(key, triggerScheduleTagPrefix) {
+			return fmt.Errorf("tag keys starting with %q are reserved for scheduled runs", triggerScheduleTagPrefix)
+		}
+	}
+	return validateTags(tags)
+}
+
+// validateTriggerCallerKey checks an idempotency key a caller chose.
+func validateTriggerCallerKey(key string) error {
+	if len(key) > maxIdempotencyKeyLength {
+		return fmt.Errorf("idempotency key must be %d characters or fewer", maxIdempotencyKeyLength)
+	}
+	if strings.HasPrefix(key, triggerScheduleKeyPrefix) {
+		return fmt.Errorf("idempotency keys starting with %q are reserved for scheduled runs", triggerScheduleKeyPrefix)
 	}
 	return nil
 }

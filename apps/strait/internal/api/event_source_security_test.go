@@ -322,7 +322,7 @@ func TestEventSource_SignatureReplayReleasedOnDispatchFailure(t *testing.T) {
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 
-	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
 	require.NotEmpty(t, acquiredKey, "replay key should have been claimed")
 	require.Equal(t, acquiredKey, deletedKey,
 		"replay key must be released when dispatch fails so a retry is not blocked")

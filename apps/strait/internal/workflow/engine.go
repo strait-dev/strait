@@ -512,20 +512,33 @@ func (e *WorkflowEngine) bootstrapWorkflowRun(
 	now time.Time,
 	maxRunning int,
 ) error {
-	if bs, ok := e.store.(bootstrapStore); ok {
+	return startWorkflowRun(ctx, e.store, wfRun, stepRuns, now, maxRunning)
+}
+
+// startWorkflowRun stores a running workflow run with its step runs. Through
+// bootstrapStore it takes one of the maxRunning places in the same transaction.
+func startWorkflowRun(
+	ctx context.Context,
+	runStore EngineStore,
+	wfRun *domain.WorkflowRun,
+	stepRuns []domain.WorkflowStepRun,
+	now time.Time,
+	maxRunning int,
+) error {
+	if bs, ok := runStore.(bootstrapStore); ok {
 		if err := bs.CreateWorkflowRunBootstrap(ctx, wfRun, stepRuns, now, maxRunning); err != nil {
 			return fmt.Errorf("create workflow bootstrap: %w", err)
 		}
 		return nil
 	}
-	if err := e.store.CreateWorkflowRun(ctx, wfRun); err != nil {
+	if err := runStore.CreateWorkflowRun(ctx, wfRun); err != nil {
 		return fmt.Errorf("create workflow run: %w", err)
 	}
-	if err := e.store.UpdateWorkflowRunStatus(ctx, wfRun.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": now}); err != nil {
+	if err := runStore.UpdateWorkflowRunStatus(ctx, wfRun.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": now}); err != nil {
 		return fmt.Errorf("start workflow run: %w", err)
 	}
 	for i := range stepRuns {
-		if err := e.store.CreateWorkflowStepRun(ctx, &stepRuns[i]); err != nil {
+		if err := runStore.CreateWorkflowStepRun(ctx, &stepRuns[i]); err != nil {
 			return fmt.Errorf("create step run %s: %w", stepRuns[i].StepRef, err)
 		}
 	}

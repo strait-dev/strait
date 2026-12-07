@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -16,9 +15,8 @@ func triggerIdempotencyKey(input *TriggerJobInput) (string, error) {
 	if idempotencyKey == "" {
 		idempotencyKey = input.IdempotencyKeyAlt
 	}
-	if len(idempotencyKey) > maxIdempotencyKeyLength {
-		return "", huma.Error400BadRequest(
-			fmt.Sprintf("idempotency key must be %d characters or fewer", maxIdempotencyKeyLength))
+	if err := validateTriggerCallerKey(idempotencyKey); err != nil {
+		return "", huma.Error400BadRequest(err.Error())
 	}
 	return idempotencyKey, nil
 }

@@ -538,6 +538,9 @@ func (s *Server) handleRetryWorkflowRun(ctx context.Context, input *RetryWorkflo
 
 	newRun, err := s.workflowEngine.RetryWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
+		if errors.Is(err, domain.ErrWorkflowRunLimit) {
+			return nil, huma.Error409Conflict("workflow is at max_concurrent_runs")
+		}
 		return nil, huma.Error500InternalServerError(fmt.Sprintf("failed to retry workflow run: %v", err))
 	}
 

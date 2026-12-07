@@ -144,9 +144,8 @@ func (b *bulkTriggerState) appendIdempotencyHit(item BulkTriggerItem, itemIdx in
 	if item.IdempotencyKey == "" {
 		return false, nil
 	}
-	if len(item.IdempotencyKey) > maxIdempotencyKeyLength {
-		return false, huma.Error400BadRequest(
-			fmt.Sprintf("idempotency key for item %d must be %d characters or fewer", itemIdx, maxIdempotencyKeyLength))
+	if err := validateTriggerCallerKey(item.IdempotencyKey); err != nil {
+		return false, huma.Error400BadRequest(fmt.Sprintf("invalid idempotency key for item %d: %v", itemIdx, err))
 	}
 
 	existingRun, err := b.server.runTriggerer().Existing(b.ctx, b.job.ID, item.IdempotencyKey)
