@@ -14,6 +14,7 @@ which function or statement each action stands for.
 | [record](record/README.md) | the per-project hash chain: concurrent appends, crashes, retention, verification |
 | [budgets](budgets/README.md) | one cost budget shared by runs: reservations, cost settlement, held runs and their release |
 | [retention](retention/README.md) | run retention against idempotency keys, replays and the ready-event sweep |
+| [debounce](debounce/README.md) | a debounce key's pending row: triggers, the poller and the sweep |
 | [purge](purge/README.md) | the purge of a deleted project against a revive, a run insert and a crash |
 
 ## Running
