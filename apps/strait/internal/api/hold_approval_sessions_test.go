@@ -130,7 +130,7 @@ func TestSessionHoldApproval(t *testing.T) {
 		assert.Empty(t, budgets.approvals)
 	})
 
-	t.Run("an organization role opens no other budget route of a project", func(t *testing.T) {
+	t.Run("USE-130 an organization role opens no other budget route of a project", func(t *testing.T) {
 		t.Parallel()
 		person := holdPerson{owns: "org-1", role: domain.OrgRoleOwner}
 		for _, path := range []string{"/v1/cost-holds?project_id=", "/v1/cost-budgets?project_id="} {

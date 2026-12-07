@@ -18,11 +18,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// envEditRoute is one route that changes a job, a workflow, or a workflow run.
-// status is the state the run is in when the route can act on it.
+// envEditRoute is one route that changes a job, a workflow, or a run. status is the run state it can act in.
 type envEditRoute struct {
 	name, method, path, body string
 	status                   domain.WorkflowRunStatus
+	row                      string
 }
 
 // newEnvEditFixture extends the start fixture with what the editing routes read
@@ -149,12 +149,12 @@ func envProgressRoutes(runID string) []envEditRoute {
 	base := "/v1/workflow-runs/" + runID
 	step := base + "/steps/run/"
 	return []envEditRoute{
-		{"approve a step of " + runID, http.MethodPost, step + "approve", `{}`, domain.WfStatusRunning},
-		{"skip a step of " + runID, http.MethodPost, step + "skip", `{"reason":"test"}`, domain.WfStatusRunning},
-		{"force-complete a step of " + runID, http.MethodPost, step + "force-complete", `{}`, domain.WfStatusRunning},
-		{"resume " + runID, http.MethodPost, base + "/resume", "", domain.WfStatusPaused},
-		{"pause " + runID, http.MethodPost, base + "/pause", "", domain.WfStatusRunning},
-		{"cancel " + runID, http.MethodDelete, base, "", domain.WfStatusRunning},
+		{"approve a step of " + runID, http.MethodPost, step + "approve", `{}`, domain.WfStatusRunning, ""},
+		{"skip a step of " + runID, http.MethodPost, step + "skip", `{"reason":"test"}`, domain.WfStatusRunning, ""},
+		{"force-complete a step of " + runID, http.MethodPost, step + "force-complete", `{}`, domain.WfStatusRunning, ""},
+		{"resume " + runID, http.MethodPost, base + "/resume", "", domain.WfStatusPaused, ""},
+		{"pause " + runID, http.MethodPost, base + "/pause", "", domain.WfStatusRunning, ""},
+		{"cancel " + runID, http.MethodDelete, base, "", domain.WfStatusRunning, ""},
 	}
 }
 
@@ -219,10 +219,10 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 	t.Parallel()
 
 	refused := slices.Concat(
-		envProgressRoutes("run-prod"),
-		envProgressRoutes("run-old"),
-		envWorkflowRoutes("wf-prod"),
-		[]envEditRoute{
+		envEditRows("ACC-157", envProgressRoutes("run-prod")...),
+		envEditRows("ACC-157", envProgressRoutes("run-old")...),
+		envEditRows("ACC-158", envWorkflowRoutes("wf-prod")...),
+		envEditRows("ACC-158",
 			envCanaryCreate("wf-moved", 1, 2),
 			envWorkflowCreate("runs a production job", envProdStep),
 			envWorkflowCreate("runs no job", envApprovalStep),
@@ -230,6 +230,8 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 			envWorkflowSteps("wf-staging", "runs a production job", envProdStep),
 			envWorkflowSteps("wf-staging", "runs no job", envApprovalStep),
 			envWorkflowSteps("wf-prod", "runs a staging job", envStagingStep),
+		),
+		envEditRows("ACC-159",
 			envJobCreate("chains to a production job", `"on_complete_trigger_job":"job-prod"`),
 			envJobCreate("chains to a production workflow", `"on_complete_trigger_workflow":"wf-prod"`),
 			envJobCreate("chains on failure to a production job", `"on_failure_trigger_job":"job-prod"`),
@@ -238,12 +240,12 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 			envJobUpdate("job-staging", "chain a job to production", `{"on_complete_trigger_job":"job-prod"}`),
 			envJobUpdate("job-staging", "chain a job to a production workflow", `{"on_failure_trigger_workflow":"wf-prod"}`),
 			envJobUpdate("job-chained", "edit a job that chains to production", `{"description":"edited"}`),
-			{name: "clone a job that chains to production", method: http.MethodPost, path: "/v1/jobs/job-chained/clone", body: `{"name":"copy","slug":"copy"}`},
-		},
+			envEditRoute{name: "clone a job that chains to production", method: http.MethodPost, path: "/v1/jobs/job-chained/clone", body: `{"name":"copy","slug":"copy"}`},
+		),
 	)
 
 	for _, route := range refused {
-		t.Run("an environment key may not "+route.name, func(t *testing.T) {
+		t.Run(route.row+" an environment key may not "+route.name, func(t *testing.T) {
 			t.Parallel()
 			f := newEnvEditFixture(t, "env-staging", route.status)
 
@@ -255,21 +257,23 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 	}
 
 	allowed := slices.Concat(
-		envProgressRoutes("run-staging"),
-		envWorkflowRoutes("wf-staging"),
-		[]envEditRoute{
+		envEditRows("ACC-157", envProgressRoutes("run-staging")...),
+		envEditRows("ACC-158", envWorkflowRoutes("wf-staging")...),
+		envEditRows("ACC-158",
 			envWorkflowCreate("runs a staging job", envStagingStep),
 			envWorkflowSteps("wf-staging", "keeps running a staging job", `{"step_ref":"run","job_id":"job-staging","timeout_secs_override":30}`),
+		),
+		envEditRows("ACC-159",
 			envJobCreate("chains to a staging job", `"on_complete_trigger_job":"job-staging"`),
 			envJobCreate("chains to itself", `"on_failure_trigger_job":"new"`),
 			envJobCreate("chains to a staging workflow", `"on_complete_trigger_workflow":"wf-staging"`),
 			envJobUpdate("job-staging", "chain a job inside staging", `{"on_complete_trigger_job":"job-staging"}`),
 			envJobUpdate("job-chained", "remove a chain to production", `{"on_complete_trigger_job":""}`),
-		},
+		),
 	)
 
 	for _, route := range allowed {
-		t.Run("an environment key may "+route.name, func(t *testing.T) {
+		t.Run(route.row+" an environment key may "+route.name, func(t *testing.T) {
 			t.Parallel()
 			f := newEnvEditFixture(t, "env-staging", route.status)
 
@@ -291,7 +295,7 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 		}
 	})
 
-	t.Run("a bulk cancel cancels only the runs of the key's environment", func(t *testing.T) {
+	t.Run("ACC-157 a bulk cancel cancels only the runs of the key's environment", func(t *testing.T) {
 		t.Parallel()
 		f := newEnvEditFixture(t, "env-staging", domain.WfStatusRunning)
 
@@ -304,7 +308,7 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 		assert.Equal(t, []string{"cancel run-staging", "cancel steps run-staging"}, f.started)
 	})
 
-	t.Run("an environment key may not compensate a production run", func(t *testing.T) {
+	t.Run("ACC-157 an environment key may not compensate a production run", func(t *testing.T) {
 		t.Parallel()
 		f := newEnvEditFixture(t, "env-staging", domain.WfStatusFailed)
 
@@ -343,4 +347,12 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 			assert.Empty(t, f.started, route.name)
 		}
 	})
+}
+
+// envEditRows records the coverage row each route proves.
+func envEditRows(row string, routes ...envEditRoute) []envEditRoute {
+	for i := range routes {
+		routes[i].row = row
+	}
+	return routes
 }

@@ -67,7 +67,7 @@ func TestSystemRoleGridP2(t *testing.T) {
 		}
 	})
 
-	t.Run("ACC-101 ACC-102 every role against every permission against every resource type matches the role table", func(t *testing.T) {
+	t.Run("ACC-101 ACC-102 ACC-151 every role against every permission against every resource type matches the role table", func(t *testing.T) {
 		t.Parallel()
 
 		var perms []string

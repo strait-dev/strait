@@ -241,7 +241,7 @@ func TestSLO_ListAllJobSLOs_Empty(t *testing.T) {
 // An objective never looks back further than its project keeps finished runs:
 // a longer window is refused, and shortening retention afterwards shortens what
 // the evaluator reads without changing the objective.
-func TestSLO_WindowIsCappedByRunRetention(t *testing.T) {
+func TestSLO_WindowIsCappedByRunRetention_INS054(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

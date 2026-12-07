@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestApproveDeviceCodeRollsBackOnApproveFailure pins the atomicity
+// TestApproveDeviceCodeRollsBackOnApproveFailure_ACC071 pins the atomicity
 // invariant of handleApproveDeviceCode: when ApproveDeviceCodeByUserCode
 // fails after CreateAPIKey succeeds, the surrounding transaction must roll
 // back so no orphan api_keys row is left behind.
@@ -20,7 +20,7 @@ import (
 // intercepting runInTx -- "persistence" is only recorded when the closure
 // returns nil. Real Postgres rollback is exercised by the integration
 // counterpart in fix_07_cli_auth_atomicity_integration_test.go.
-func TestApproveDeviceCodeRollsBackOnApproveFailure(t *testing.T) {
+func TestApproveDeviceCodeRollsBackOnApproveFailure_ACC071(t *testing.T) {
 	t.Parallel()
 
 	var (

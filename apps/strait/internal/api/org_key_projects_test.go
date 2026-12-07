@@ -54,7 +54,7 @@ func TestOrganizationKeyProjects(t *testing.T) {
 		}
 	})
 
-	t.Run("a key without projects:read, without an organization, or bound to an environment stays in its project", func(t *testing.T) {
+	t.Run("PROJ-008 a key without projects:read, without an organization, or bound to an environment stays in its project", func(t *testing.T) {
 		t.Parallel()
 		for name, ms := range map[string]func() *APIStoreMock{
 			"no permission":   func() *APIStoreMock { return orgKeyProjectStore("org-1", "", domain.ScopeJobsRead) },

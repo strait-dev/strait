@@ -75,7 +75,7 @@ func TestProjectPathScope(t *testing.T) {
 
 	for name, actor := range callers {
 		for _, target := range []string{"own", "sibling", "foreign"} {
-			t.Run(name+" on "+target, func(t *testing.T) {
+			t.Run("ACC-160 "+name+" on "+target, func(t *testing.T) {
 				t.Parallel()
 				for _, action := range every {
 					scope, err := projects.Scope(context.Background(), actor, action, target)

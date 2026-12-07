@@ -138,26 +138,26 @@ func (f *envStartFixture) post(path, body string) *httptest.ResponseRecorder {
 
 // envStartRoute is one route that starts work, aimed at a target by id.
 type envStartRoute struct {
-	name, path, body string
+	name, path, body, row string
 }
 
 func envStartTrigger(workflowID string) envStartRoute {
-	return envStartRoute{"trigger " + workflowID, "/v1/workflows/" + workflowID + "/trigger", `{"project_id":"proj-1"}`}
+	return envStartRoute{"trigger " + workflowID, "/v1/workflows/" + workflowID + "/trigger", `{"project_id":"proj-1"}`, ""}
 }
 
 func envStartRetries(runID string) []envStartRoute {
 	base := "/v1/workflow-runs/" + runID
 	return []envStartRoute{
-		{"retry " + runID, base + "/retry", ""},
-		{"retry a step of " + runID, base + "/steps/run/retry", ""},
-		{"replay a subtree of " + runID, base + "/steps/run/replay-subtree", ""},
+		{"retry " + runID, base + "/retry", "", ""},
+		{"retry a step of " + runID, base + "/steps/run/retry", "", ""},
+		{"replay a subtree of " + runID, base + "/steps/run/replay-subtree", "", ""},
 	}
 }
 
 func envStartSubscribe(targetType, targetID string) envStartRoute {
 	return envStartRoute{
 		"subscribe " + targetID, "/v1/event-sources/src-1/subscribe",
-		`{"target_type":"` + targetType + `","target_id":"` + targetID + `"}`,
+		`{"target_type":"` + targetType + `","target_id":"` + targetID + `"}`, "",
 	}
 }
 
@@ -165,14 +165,14 @@ func TestEnvironmentKeyStartRoutes(t *testing.T) {
 	t.Parallel()
 
 	refused := slices.Concat(
-		[]envStartRoute{envStartTrigger("wf-prod")},
-		envStartRetries("run-prod"),
-		envStartRetries("run-old"),
-		[]envStartRoute{envStartSubscribe("job", "job-prod"), envStartSubscribe("workflow", "wf-prod")},
+		envStartRows("ACC-154", envStartTrigger("wf-prod")),
+		envStartRows("ACC-155", envStartRetries("run-prod")...),
+		envStartRows("ACC-155", envStartRetries("run-old")...),
+		envStartRows("ACC-156", envStartSubscribe("job", "job-prod"), envStartSubscribe("workflow", "wf-prod")),
 	)
 
 	for _, route := range refused {
-		t.Run("an environment key may not "+route.name, func(t *testing.T) {
+		t.Run(route.row+" an environment key may not "+route.name, func(t *testing.T) {
 			t.Parallel()
 			f := newEnvStartFixture(t, "env-staging")
 
@@ -184,13 +184,13 @@ func TestEnvironmentKeyStartRoutes(t *testing.T) {
 	}
 
 	allowed := slices.Concat(
-		[]envStartRoute{envStartTrigger("wf-staging"), envStartTrigger("wf-moved")},
-		envStartRetries("run-staging"),
-		[]envStartRoute{envStartSubscribe("job", "job-staging"), envStartSubscribe("workflow", "wf-staging")},
+		envStartRows("ACC-154", envStartTrigger("wf-staging"), envStartTrigger("wf-moved")),
+		envStartRows("ACC-155", envStartRetries("run-staging")...),
+		envStartRows("ACC-156", envStartSubscribe("job", "job-staging"), envStartSubscribe("workflow", "wf-staging")),
 	)
 
 	for _, route := range allowed {
-		t.Run("an environment key may "+route.name, func(t *testing.T) {
+		t.Run(route.row+" an environment key may "+route.name, func(t *testing.T) {
 			t.Parallel()
 			f := newEnvStartFixture(t, "env-staging")
 
@@ -202,7 +202,7 @@ func TestEnvironmentKeyStartRoutes(t *testing.T) {
 	}
 
 	for _, route := range refused {
-		t.Run("a project key may "+route.name, func(t *testing.T) {
+		t.Run(route.row+" a project key may "+route.name, func(t *testing.T) {
 			t.Parallel()
 			f := newEnvStartFixture(t, "")
 
@@ -226,7 +226,7 @@ func TestEnvironmentKeyStartRoutes(t *testing.T) {
 		assert.Empty(t, f.started)
 	})
 
-	t.Run("a bulk replay retries only the runs of the key's environment", func(t *testing.T) {
+	t.Run("ACC-155 a bulk replay retries only the runs of the key's environment", func(t *testing.T) {
 		t.Parallel()
 		f := newEnvStartFixture(t, "env-staging")
 
@@ -236,4 +236,12 @@ func TestEnvironmentKeyStartRoutes(t *testing.T) {
 		assert.Contains(t, w.Body.String(), `"replayed":1`)
 		assert.Equal(t, []string{"retry run-staging"}, f.started)
 	})
+}
+
+// envStartRows records the coverage row each route proves.
+func envStartRows(row string, routes ...envStartRoute) []envStartRoute {
+	for i := range routes {
+		routes[i].row = row
+	}
+	return routes
 }

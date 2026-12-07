@@ -122,7 +122,7 @@ func TestSessionOrganizationBudgets(t *testing.T) {
 		assert.Equal(t, sessTestUser, event.ActorID)
 	})
 
-	t.Run("a time zone change is audited with the organization and the new zone", func(t *testing.T) {
+	t.Run("USE-128 a time zone change is audited with the organization and the new zone", func(t *testing.T) {
 		t.Parallel()
 		w, budgets, ms := serve(t, "org-1", domain.OrgRoleOwner, false,
 			sessRequest(issuer.token(t, time.Now()), http.MethodPut, base+"cost-budget-timezone", `{"timezone":"Asia/Tokyo"}`))

@@ -173,7 +173,7 @@ func TestEventDispatchEnvironment(t *testing.T) {
 	t.Parallel()
 	const rawKey = "strait_event_environment_key_for_tests_1"
 
-	t.Run("an environment key starts only the targets in its environment", func(t *testing.T) {
+	t.Run("ACC-152 an environment key starts only the targets in its environment", func(t *testing.T) {
 		t.Parallel()
 		f := newEventEnvFixture(eventEnvKey(rawKey, "env-staging"))
 
@@ -201,7 +201,7 @@ func TestEventDispatchEnvironment(t *testing.T) {
 		assert.Empty(t, f.refusedTargets(t))
 	})
 
-	t.Run("a refused redelivery leaves a failed target to a key that may start it", func(t *testing.T) {
+	t.Run("ACC-153 a refused redelivery leaves a failed target to a key that may start it", func(t *testing.T) {
 		t.Parallel()
 		project := eventEnvKey(rawKey, "")
 		staging := eventEnvKey(rawKey, "env-staging")
@@ -321,7 +321,7 @@ func TestEventDispatchEnvironment(t *testing.T) {
 		assert.Equal(t, 1, released)
 	})
 
-	t.Run("a target that cannot be checked starts nothing and the sender retries", func(t *testing.T) {
+	t.Run("ACC-152 a target that cannot be checked starts nothing and the sender retries", func(t *testing.T) {
 		t.Parallel()
 		f := newEventEnvFixture(eventEnvKey(rawKey, "env-staging"))
 		f.store.ListStepsByWorkflowVersionFunc = func(context.Context, string, int) ([]domain.WorkflowStep, error) {

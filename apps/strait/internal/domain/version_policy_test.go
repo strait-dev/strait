@@ -92,7 +92,7 @@ func TestSystemRolePermissions_ViewerCannotWrite(t *testing.T) {
 
 // Managing roles and members stays with admin: an operator that could do it
 // could remove admins and rewrite roles.
-func TestSystemRolePermissions_OnlyAdminManagesRBAC(t *testing.T) {
+func TestSystemRolePermissions_OnlyAdminManagesRBAC_ACC151(t *testing.T) {
 	t.Parallel()
 
 	for name, permissions := range SystemRolePermissions {

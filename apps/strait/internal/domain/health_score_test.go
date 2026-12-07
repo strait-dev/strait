@@ -103,7 +103,7 @@ func TestEndpointHealthScore_DefaultValues(t *testing.T) {
 		h.HealthLevel())
 }
 
-func TestJobSLO_ValidWindowHours(t *testing.T) {
+func TestJobSLO_ValidWindowHours_INS054(t *testing.T) {
 	t.Parallel()
 	valid := []int{24, 168, 720}
 	for _, w := range valid {
