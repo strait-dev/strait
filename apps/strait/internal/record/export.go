@@ -22,7 +22,8 @@ var errPageFull = errors.New("export page is full")
 type ExportRequest struct {
 	ActorID      string
 	ResourceType string
-	// From and To bound created_at, both inclusive.
+	// From and To bound created_at, both inclusive. To is required: a zero To
+	// matches no entry.
 	From time.Time
 	To   time.Time
 	// Cursor continues an export from ExportPage.Next. Empty starts one.

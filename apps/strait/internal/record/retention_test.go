@@ -1,0 +1,145 @@
+package record_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/record"
+	"strait/internal/store"
+	"strait/internal/testutil"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type retentionFake struct {
+	chains  []store.RecordChain
+	own     map[string]int
+	listErr error
+	trimErr map[string]error
+	cutoffs map[string]time.Time
+}
+
+func (f *retentionFake) ListRecordChains(context.Context, store.SystemScope) ([]store.RecordChain, error) {
+	return f.chains, f.listErr
+}
+
+func (f *retentionFake) TrimRecordChain(_ context.Context, chain store.RecordChain, cutoff time.Time) (store.RecordTrim, error) {
+	if err := f.trimErr[chain.ProjectID()]; err != nil {
+		return store.RecordTrim{}, err
+	}
+	f.cutoffs[chain.ProjectID()] = cutoff
+	return store.RecordTrim{Deleted: 1}, nil
+}
+
+func (f *retentionFake) GetAuditRetentionDays(_ context.Context, projectID string) (int, bool, error) {
+	days, set := f.own[projectID]
+	return days, set, nil
+}
+
+func newRetentionFake(t *testing.T, projects ...string) *retentionFake {
+	t.Helper()
+	f := &retentionFake{own: map[string]int{}, trimErr: map[string]error{}, cutoffs: map[string]time.Time{}}
+	for _, project := range projects {
+		scope, err := store.NewProjectScope(project)
+		require.NoError(t, err)
+		chain, err := store.ProjectRecordChain(t.Context(), scope)
+		require.NoError(t, err)
+		f.chains = append(f.chains, chain)
+	}
+	return f
+}
+
+// assertKeptDays checks the cutoff that was passed for a retention of days.
+func assertKeptDays(t *testing.T, f *retentionFake, project string, days int) {
+	t.Helper()
+	cutoff, trimmed := f.cutoffs[project]
+	require.True(t, trimmed, "project %s was not trimmed", project)
+	assert.WithinDuration(t, time.Now().UTC().AddDate(0, 0, -days), cutoff, time.Minute)
+}
+
+func TestValidateRetentionDays(t *testing.T) {
+	t.Parallel()
+
+	for _, days := range []int{0, 365, 366, domain.MaxAuditRetentionDays} {
+		require.NoError(t, record.ValidateRetentionDays(days), "REC-085 %d days", days)
+	}
+	for _, days := range []int{-1, 1, 90, 364, domain.MaxAuditRetentionDays + 1} {
+		require.ErrorIs(t, record.ValidateRetentionDays(days), record.ErrRetentionOutOfRange, "REC-085 %d days", days)
+	}
+}
+
+func TestRetentionRun(t *testing.T) {
+	t.Parallel()
+	first := testutil.ID("retention-first")
+	second := testutil.ID("retention-second")
+
+	t.Run("REC-085 a stored setting under the floor is raised to it", func(t *testing.T) {
+		t.Parallel()
+		f := newRetentionFake(t, first)
+		f.own[first] = 30
+
+		_, err := record.NewRetention(f, f, 400).Run(t.Context())
+		require.NoError(t, err)
+		assertKeptDays(t, f, first, 365)
+	})
+
+	t.Run("REC-085 a setting of zero keeps every entry", func(t *testing.T) {
+		t.Parallel()
+		f := newRetentionFake(t, first, second)
+		f.own[first] = 0
+
+		removed, err := record.NewRetention(f, f, 400).Run(t.Context())
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, removed)
+		assert.NotContains(t, f.cutoffs, first)
+		assertKeptDays(t, f, second, 400)
+	})
+
+	t.Run("REC-085 a default of zero turns the job off", func(t *testing.T) {
+		t.Parallel()
+		f := newRetentionFake(t, first)
+		f.own[first] = 400
+
+		removed, err := record.NewRetention(f, f, 0).Run(t.Context())
+		require.NoError(t, err)
+		assert.Zero(t, removed)
+		assert.Empty(t, f.cutoffs)
+	})
+
+	t.Run("REC-086 an override applies to its project only", func(t *testing.T) {
+		t.Parallel()
+		f := newRetentionFake(t, first, second)
+		f.own[first] = 800
+
+		_, err := record.NewRetention(f, f, 400).Run(t.Context())
+		require.NoError(t, err)
+		assertKeptDays(t, f, first, 800)
+		assertKeptDays(t, f, second, 400)
+	})
+
+	t.Run("REC-086 a stored value that would overflow is held at the maximum", func(t *testing.T) {
+		t.Parallel()
+		f := newRetentionFake(t, first)
+		f.own[first] = int(^uint(0) >> 1)
+
+		_, err := record.NewRetention(f, f, 400).Run(t.Context())
+		require.NoError(t, err)
+		assertKeptDays(t, f, first, domain.MaxAuditRetentionDays)
+	})
+
+	t.Run("a chain that fails does not stop the others", func(t *testing.T) {
+		t.Parallel()
+		failure := errors.New("trim failed")
+		f := newRetentionFake(t, first, second)
+		f.trimErr[first] = failure
+
+		removed, err := record.NewRetention(f, f, 400).Run(t.Context())
+		require.ErrorIs(t, err, failure)
+		assert.EqualValues(t, 1, removed)
+		assertKeptDays(t, f, second, 400)
+	})
+}
