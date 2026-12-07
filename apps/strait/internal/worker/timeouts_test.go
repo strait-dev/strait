@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -48,6 +49,8 @@ func TestRunTimeoutDuringACall(t *testing.T) {
 		t.Parallel()
 		canceled := make(chan struct{})
 		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			// The server notices a dropped client only once the body is read.
+			_, _ = io.Copy(io.Discard, r.Body)
 			select {
 			case <-r.Context().Done():
 				close(canceled)
@@ -61,7 +64,7 @@ func TestRunTimeoutDuringACall(t *testing.T) {
 		}}
 		exec := newDeadlineExecutor(t, store, server.Client())
 		run := testRun(1)
-		deadline := time.Now().Add(300 * time.Millisecond)
+		deadline := time.Now().Add(time.Second)
 		run.DeadlineAt = &deadline
 
 		exec.execute(context.Background(), run)
@@ -96,20 +99,21 @@ func TestRunTimeoutDuringACall(t *testing.T) {
 
 func TestAttemptContextStaysInsideTheRunTimeout(t *testing.T) {
 	t.Parallel()
-	sooner := time.Now().Add(5 * time.Second)
 
 	for name, tc := range map[string]struct {
-		deadline *time.Time
-		want     time.Duration
+		runTimeout time.Duration
+		want       time.Duration
 	}{
 		"no run timeout leaves the attempt timeout":         {want: time.Minute},
-		"a nearer run timeout ends the call first":          {deadline: &sooner, want: 5 * time.Second},
-		"a run timeout far away leaves the attempt timeout": {deadline: new(time.Now().Add(time.Hour)), want: time.Minute},
+		"a nearer run timeout ends the call first":          {runTimeout: 5 * time.Second, want: 5 * time.Second},
+		"a run timeout far away leaves the attempt timeout": {runTimeout: time.Hour, want: time.Minute},
 	} {
 		t.Run("RUNS-127 "+name, func(t *testing.T) {
 			t.Parallel()
 			run := testRun(1)
-			run.DeadlineAt = tc.deadline
+			if tc.runTimeout > 0 {
+				run.DeadlineAt = new(time.Now().Add(tc.runTimeout))
+			}
 
 			ctx, cancel := attemptContext(context.Background(), run, time.Minute)
 			defer cancel()

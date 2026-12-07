@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,8 +14,8 @@ import (
 )
 
 // TestProperty_RetryDelay_Bounded verifies that for any attempt number and any
-// strategy, the returned delay is always within [800ms, 1h12m] (base 1s with
-// +/-20% jitter, max 1h with +20% jitter).
+// strategy, the returned delay stays within its bounds: at least 800ms (base 1s
+// less 20% jitter), at most 1h12m, or the largest listed delay plus 20% for custom.
 func TestProperty_RetryDelay_Bounded(t *testing.T) {
 	t.Parallel()
 
@@ -39,9 +40,12 @@ func TestProperty_RetryDelay_Bounded(t *testing.T) {
 
 		delay := NextRetryDelayWithStrategy(attempt, strategy, customDelays)
 		require.GreaterOrEqual(t, delay, lowerBound)
-		require.LessOrEqual(t,
-			delay, upperBound,
-		)
+		limit := upperBound
+		if strategy == RetryCustom {
+			longest := max(time.Duration(slices.Max(customDelays))*time.Second, time.Second)
+			limit = time.Duration(float64(longest) * 1.2)
+		}
+		require.LessOrEqual(t, delay, limit)
 	}
 }
 

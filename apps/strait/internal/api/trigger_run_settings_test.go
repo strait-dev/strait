@@ -22,6 +22,9 @@ func newRunSettingsTestServer(t *testing.T, job domain.Job, enqueued func(*domai
 			return &stored, nil
 		},
 		CreateRunFunc: func(context.Context, *domain.JobRun) error { return nil },
+		AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) {
+			return true, nil
+		},
 	}
 	return newTestServer(t, ms, &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
 		if enqueued != nil {
