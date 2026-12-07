@@ -8,6 +8,7 @@ which function or statement each action stands for.
 | Directory | Models |
 |---|---|
 | [runs](runs/README.md) | the life of one job run: claims, completion, cancel, retries, the reaper, dead-letter replay |
+| [claim](claim/README.md) | one run's ready events, claims, heartbeats, lost-worker reapers and retry release |
 | [schedules](schedules/README.md) | the claim of a schedule's fire time by several schedulers, catch-up, overlap policies |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
 | [record](record/README.md) | the per-project hash chain: concurrent appends, crashes, retention, verification |
@@ -19,7 +20,7 @@ Install the checker once (`npm install -g everystate`), then:
 ```sh
 cd apps/strait
 make specs                                    # every configuration, about two minutes
-everystate -config specs/runs/RunsFindingLostAttempt.cfg specs/runs/Runs.tla   # one of them
+everystate -config specs/runs/RunsBrokenUnfenced.cfg specs/runs/Runs.tla      # one of them
 ```
 
 `everystate` prints the shortest list of steps that breaks a property.
