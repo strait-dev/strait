@@ -39,7 +39,8 @@ CREATE TABLE cli_device_codes (
     id uuid DEFAULT uuidv7() NOT NULL,
     device_code text NOT NULL,
     user_code text NOT NULL,
-    project_id uuid NOT NULL,
+    -- NULL until someone approves the code into a project.
+    project_id uuid,
     api_key_id uuid,
     raw_api_key text,
     status text DEFAULT 'pending'::text NOT NULL,

@@ -179,6 +179,10 @@ func TestCLIDeviceFlow(t *testing.T) {
 	pending, err := st.GetDeviceCodeByUserCode(ctx, userCode)
 	require.NoError(t, err)
 	assert.Empty(t, pending.ProjectID, "a code no one approved belongs to no project")
+	var unassigned bool
+	require.NoError(t, db.Pool.QueryRow(ctx,
+		`SELECT project_id IS NULL FROM cli_device_codes WHERE user_code = $1`, userCode).Scan(&unassigned))
+	assert.True(t, unassigned, "the stored row must name no project")
 
 	poll := `{"grant_type":"device_code","device_code":"` + deviceCode + `"}`
 	status, body := serve(public("/v1/cli/auth/token", poll))
