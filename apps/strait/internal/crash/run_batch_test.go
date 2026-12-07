@@ -180,7 +180,7 @@ func TestKillMidStaleBatch(t *testing.T) {
 		{name: "after the commit", point: crashpoint.SchedulerAfterStaleMoves, queued: batchKillRuns},
 	}
 	for _, tc := range cases {
-		t.Run("RUNS-268 DUR-019 a reaper killed "+tc.name+" leaves no run half moved or lost", func(t *testing.T) {
+		t.Run("RUNS-268 a reaper killed "+tc.name+" leaves no run half moved or lost", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 			defer cancel()
 

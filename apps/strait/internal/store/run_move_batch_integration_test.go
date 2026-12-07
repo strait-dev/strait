@@ -287,12 +287,12 @@ func TestMoveRunsMatchesUpdateRunStatus(t *testing.T) {
 		to     domain.RunStateName
 		fields map[string]any
 	}{
-		{name: "RUNS-064 completed", to: domain.RunStateCompleted, fields: map[string]any{"finished_at": at, "result": json.RawMessage(`{"a":1}`), "execution_trace": trace}},
-		{name: "RUNS-064 completed with an empty result", to: domain.RunStateCompleted, fields: map[string]any{"result": json.RawMessage(nil), "error": ""}},
-		{name: "RUNS-064 failed", to: domain.RunStateFailed, fields: map[string]any{"finished_at": at, "error": "boom", "failure_reason": domain.FailureReasonCrash}},
-		{name: "RUNS-269 dead letter", to: domain.RunStateDeadLetter, fields: map[string]any{"error": "heartbeat lost", "failure_reason": domain.FailureReasonCrash}},
-		{name: "RUNS-127 timed out", to: domain.RunStateTimedOut, fields: map[string]any{"finished_at": at, "next_retry_at": nil, "error": "run timeout exceeded"}},
-		{name: "RUNS-268 requeued", to: domain.RunStateQueued, fields: map[string]any{"attempt": 2, "started_at": nil, "finished_at": nil, "next_retry_at": at, "error": "retry"}},
+		{name: "RUNS-070 completed", to: domain.RunStateCompleted, fields: map[string]any{"finished_at": at, "result": json.RawMessage(`{"a":1}`), "execution_trace": trace}},
+		{name: "RUNS-070 completed with an empty result", to: domain.RunStateCompleted, fields: map[string]any{"result": json.RawMessage(nil), "error": ""}},
+		{name: "RUNS-071 failed", to: domain.RunStateFailed, fields: map[string]any{"finished_at": at, "error": "boom", "failure_reason": domain.FailureReasonCrash}},
+		{name: "RUNS-074 dead letter", to: domain.RunStateDeadLetter, fields: map[string]any{"error": "heartbeat lost", "failure_reason": domain.FailureReasonCrash}},
+		{name: "RUNS-072 timed out", to: domain.RunStateTimedOut, fields: map[string]any{"finished_at": at, "next_retry_at": nil, "error": "run timeout exceeded"}},
+		{name: "RUNS-075 requeued", to: domain.RunStateQueued, fields: map[string]any{"attempt": 2, "started_at": nil, "finished_at": nil, "next_retry_at": at, "error": "retry"}},
 	}
 	// Everything a move writes, without ids and without the times the database sets itself.
 	const snapshot = `

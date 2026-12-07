@@ -235,7 +235,7 @@ for the outbox.
   all-process kill (DUR-052), schedules missed during an outage (DUR-058), and the dispatch
   signature through the job cache.
 - `run_batch_test.go`: kills before, during, and after the statements that move many runs: a
-  batch of completions and the reaper's stale-run pass (DUR-018, DUR-019, RUNS-268).
+  batch of completions and the reaper's stale-run pass (DUR-018, RUNS-268).
 - `kill_matrix_pipelines_test.go`: the pipeline kill matrix (DUR-029, DUR-031 to DUR-034).
 - `runs_trigger_test.go`, `runs_shared_txn_test.go`, `runs_zombie_test.go`: a run and its ready
   event under API kills (RUNS-018, RUNS-267), and a stalled claim holder's late writes (RUNS-274).
