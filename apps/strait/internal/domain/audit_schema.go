@@ -470,6 +470,18 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"workflow_id"},
 		Description: "Workflow canary rolled back.",
 	},
+	AuditActionJobCanaryCreated: {
+		Required:    []string{"job_id", "source_version", "target_version", "traffic_pct"},
+		Description: "Job canary created.",
+	},
+	AuditActionJobCanaryUpdated: {
+		Required:    []string{"job_id", "traffic_pct"},
+		Description: "Job canary traffic adjusted.",
+	},
+	AuditActionJobCanaryRolledBack: {
+		Required:    []string{"job_id"},
+		Description: "Job canary rolled back.",
+	},
 
 	// Webhooks.
 	AuditActionWebhookTested: {

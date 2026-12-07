@@ -476,9 +476,12 @@ type JobRun struct {
 	// IsRollback is retained for historical run records; always false for new runs.
 	IsRollback bool `json:"is_rollback,omitempty"`
 	// ReplayOfRunID is set on a replay and names the run it was made from.
-	ReplayOfRunID string    `json:"replay_of_run_id,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	CacheVersion  int64     `json:"-"`
+	ReplayOfRunID string `json:"replay_of_run_id,omitempty"`
+	// VersionNamed marks a run being created on the version its caller chose, which
+	// no job canary reroutes.
+	VersionNamed bool      `json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+	CacheVersion int64     `json:"-"`
 	// ClaimGeneration names the claim that handed this run to an executor. It
 	// is zero for a run that was not read by a claim. A write made on behalf of
 	// the claim is refused once the run has moved to a newer generation.
@@ -1188,10 +1191,12 @@ type StageNotificationConfig struct {
 	OnSkipped  bool `json:"on_skipped,omitempty"`
 }
 
-// CanaryDeployment represents an active canary deployment between workflow versions.
+// CanaryDeployment splits new runs between two versions of one job or one
+// workflow.
 type CanaryDeployment struct {
 	ID            string          `json:"id"`
-	WorkflowID    string          `json:"workflow_id"`
+	WorkflowID    string          `json:"workflow_id,omitempty"`
+	JobID         string          `json:"job_id,omitempty"`
 	ProjectID     string          `json:"project_id"`
 	SourceVersion int             `json:"source_version"`
 	TargetVersion int             `json:"target_version"`

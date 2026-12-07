@@ -1482,6 +1482,97 @@
         "bearer"
       ]
     },
+    "job_canary.created": {
+      "type": "object",
+      "description": "Job canary created.",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "source_version": {
+          "type": "string",
+          "description": "required"
+        },
+        "target_version": {
+          "type": "string",
+          "description": "required"
+        },
+        "traffic_pct": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["job_id", "source_version", "target_version", "traffic_pct"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "job_canary.rolled_back": {
+      "type": "object",
+      "description": "Job canary rolled back.",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["job_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "job_canary.updated": {
+      "type": "object",
+      "description": "Job canary traffic adjusted.",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "traffic_pct": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["job_id", "traffic_pct"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "job_dependency.created": {
       "type": "object",
       "description": "Job dependency edge created.",

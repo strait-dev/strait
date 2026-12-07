@@ -99,6 +99,7 @@ func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, requ
 		ConcurrencyKey: original.ConcurrencyKey,
 		Tags:           original.Tags,
 		JobVersion:     job.Version,
+		VersionNamed:   true,
 		JobVersionID:   job.VersionID,
 		ExecutionMode:  job.ExecutionMode,
 		QueueName:      job.Queue,

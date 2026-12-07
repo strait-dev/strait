@@ -155,6 +155,9 @@ const (
 	AuditActionCanaryDeploymentCreated    = "canary_deployment.created"
 	AuditActionCanaryDeploymentUpdated    = "canary_deployment.updated"
 	AuditActionCanaryDeploymentRolledBack = "canary_deployment.rolled_back"
+	AuditActionJobCanaryCreated           = "job_canary.created"
+	AuditActionJobCanaryUpdated           = "job_canary.updated"
+	AuditActionJobCanaryRolledBack        = "job_canary.rolled_back"
 
 	// Webhooks.
 	AuditActionWebhookTested                   = "webhook.tested"
@@ -324,6 +327,9 @@ var allAuditActions = map[string]struct{}{
 	AuditActionCanaryDeploymentCreated:         {},
 	AuditActionCanaryDeploymentUpdated:         {},
 	AuditActionCanaryDeploymentRolledBack:      {},
+	AuditActionJobCanaryCreated:                {},
+	AuditActionJobCanaryUpdated:                {},
+	AuditActionJobCanaryRolledBack:             {},
 	AuditActionWebhookTested:                   {},
 	AuditActionWebhookDeliveryReplayed:         {},
 	AuditActionWebhookDeliveryRetried:          {},

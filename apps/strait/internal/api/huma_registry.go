@@ -1668,6 +1668,30 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{"Canary Deployments"}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
 	}, s.handleGetCanaryStatus)
 
+	RegisterTypedOp(api, OpMeta{
+		ID: "create-job-canary", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/canary",
+		Summary: "Create job canary", Description: "Splits the new runs of a job between an older version and its current one. A run lands on the same side every time for the same idempotency key.",
+		Tags: []string{"Canary Deployments"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
+	}, s.handleCreateJobCanary)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-job-canary", Method: http.MethodGet, Path: "/v1/jobs/{jobID}/canary",
+		Summary: "Get job canary", Description: "Returns the newest canary of a job, running or ended.",
+		Tags: []string{"Canary Deployments"}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
+	}, s.handleGetJobCanary)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "update-job-canary", Method: http.MethodPatch, Path: "/v1/jobs/{jobID}/canary",
+		Summary: "Update job canary traffic", Description: "Moves the split of a job's running canary. At 100 percent the canary is completed.",
+		Tags: []string{"Canary Deployments"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleUpdateJobCanary)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "rollback-job-canary", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/canary/rollback",
+		Summary: "Rollback job canary", Description: "Ends a job's running canary and keeps new runs on its source version until the job is edited.",
+		Tags: []string{"Canary Deployments"}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
+	}, s.handleRollbackJobCanary)
+
 	// -- SDK --
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-get-payload", Method: http.MethodGet, Path: "/sdk/v1/runs/{runID}/payload",

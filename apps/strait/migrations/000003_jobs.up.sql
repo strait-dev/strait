@@ -2,7 +2,8 @@
 
 CREATE TABLE canary_deployments (
     id uuid DEFAULT uuidv7() NOT NULL,
-    workflow_id uuid NOT NULL,
+    workflow_id uuid,
+    job_id uuid,
     project_id uuid NOT NULL,
     source_version integer NOT NULL,
     target_version integer NOT NULL,
@@ -12,7 +13,8 @@ CREATE TABLE canary_deployments (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     completed_at timestamp with time zone,
-    CONSTRAINT canary_deployments_traffic_pct_check CHECK (((traffic_pct >= 0) AND (traffic_pct <= 100)))
+    CONSTRAINT canary_deployments_traffic_pct_check CHECK (((traffic_pct >= 0) AND (traffic_pct <= 100))),
+    CONSTRAINT canary_deployments_one_definition_check CHECK (num_nonnulls(workflow_id, job_id) = 1)
 );
 
 CREATE TABLE deployment_versions (
@@ -251,6 +253,8 @@ ALTER TABLE ONLY jobs
     ADD CONSTRAINT jobs_project_id_slug_key UNIQUE (project_id, slug);
 
 CREATE UNIQUE INDEX idx_canary_deployments_active_workflow ON canary_deployments USING btree (workflow_id) WHERE (status = 'active'::text);
+CREATE UNIQUE INDEX idx_canary_deployments_active_job ON canary_deployments (job_id) WHERE status = 'active';
+CREATE INDEX idx_canary_deployments_job_latest ON canary_deployments (job_id, created_at DESC) WHERE job_id IS NOT NULL;
 
 CREATE INDEX idx_canary_deployments_project ON canary_deployments USING btree (project_id, status);
 
@@ -288,6 +292,9 @@ CREATE TRIGGER cache_version_bump BEFORE UPDATE ON jobs FOR EACH ROW EXECUTE FUN
 
 ALTER TABLE ONLY deployment_versions
     ADD CONSTRAINT deployment_versions_rollback_from_deployment_id_fkey FOREIGN KEY (rollback_from_deployment_id) REFERENCES deployment_versions(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY canary_deployments
+    ADD CONSTRAINT canary_deployments_job_id_fkey FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY job_dependencies
     ADD CONSTRAINT job_dependencies_depends_on_job_id_fkey FOREIGN KEY (depends_on_job_id) REFERENCES jobs(id) ON DELETE CASCADE;

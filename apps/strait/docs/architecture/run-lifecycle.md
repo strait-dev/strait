@@ -47,6 +47,15 @@ replay routes (`/dlq-replay`, the bulk form, and the admin route) take a run out
 second replay of the same dead letter is refused with 409. Queue depth, caps, alerts, and the
 dead letter lists count only what is still in the queue.
 
+## The version of a run
+
+A run is pinned to one version of its job when it is inserted: the version its caller named, or
+the one the job's canary picks, or the current one. The pick is part of the insert statement
+(`store.PrepareRunInsert`), so every way of creating a run is routed. It hashes the idempotency
+key, or the run id when there is none (`domain.CanaryBucket`). A canary's target is the job's
+current version when it starts. A rolled back canary keeps new runs on its source version until
+the job is edited; a completed one has no further effect.
+
 ## Rows a run owns
 
 A run is one row in `runs`, and `runs.state` is its state.

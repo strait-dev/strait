@@ -307,6 +307,10 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/resume", TypedHandler(s, http.StatusOK, s.handleResumeJob))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/endpoint", TypedHandler(s, http.StatusOK, s.handleSetJobEndpoint))
 				r.With(s.requirePermission(domain.ScopeJobsWrite), rateLimit(10, time.Minute)).Post("/endpoint/verify", TypedHandler(s, http.StatusOK, s.handleVerifyJobEndpoint))
+				r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/canary", TypedHandler(s, http.StatusCreated, s.handleCreateJobCanary))
+				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/canary", TypedHandler(s, http.StatusOK, s.handleGetJobCanary))
+				r.With(s.requirePermission(domain.ScopeJobsWrite)).Patch("/canary", TypedHandler(s, http.StatusOK, s.handleUpdateJobCanary))
+				r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/canary/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackJobCanary))
 			})
 		})
 

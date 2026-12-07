@@ -120,7 +120,7 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		require.Equal(t, domain.RunStateScheduled, run.Status)
 		require.Equal(t, 1, run.Attempt)
 		require.Equal(t, domain.TriggerManual, run.TriggeredBy)
-		require.Len(t, args, 37)
+		require.Len(t, args, 38)
 		require.Equal(t, run.ID, args[0])
 		require.Nil(t, args[3], "job version id")
 		require.Equal(t, domain.RunStateScheduled, args[5])

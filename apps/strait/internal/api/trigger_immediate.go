@@ -81,6 +81,7 @@ func (s *Server) newImmediateTriggerRun(
 		Priority:       req.Priority,
 		IdempotencyKey: state.idempotencyKey,
 		JobVersion:     job.Version,
+		VersionNamed:   req.Version != 0,
 		JobVersionID:   job.VersionID,
 		CreatedBy:      actorFromContext(ctx),
 		ExpiresAt:      &cfg.expiresAt,

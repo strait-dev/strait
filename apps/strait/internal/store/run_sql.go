@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -274,14 +275,18 @@ const runInsertColumns = `id, project_id, environment_id, definition_id, version
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
 	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at`
 
-// A run is pinned to one version of its job: the one it names, or the current one. The attempt
-// limit and the run timeout are that version's, read from the job for the current version. The
-// run timeout counts from the time the run is due. A job of another project, or a version the job
-// does not have, matches no row.
+// A run is pinned to one version of its job: the one it names, or the one the job's canary picks
+// for it, or the current one. The attempt limit and the run timeout are that version's, read from
+// the job for the current version, and so are the queue and execution mode of a run that did not
+// name its version. The run timeout counts from the time the run is due. A job of another
+// project, or a version the job does not have, matches no row.
 const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESCE(v.version_id, $4::uuid), v.version,
 	$6::text, $7::text, $8::int,
-	COALESCE(NULLIF($9::int, 0), CASE WHEN v.version = j.version THEN j.max_attempts ELSE v.max_attempts END, 1), $10::text,
-	$11::int, $12::text, $13::text, $14::jsonb, $15::jsonb, $16::text, $17::jsonb, $18::jsonb,
+	COALESCE(NULLIF($9::int, 0), CASE WHEN v.version = j.version THEN j.max_attempts ELSE v.max_attempts END, 1),
+	CASE WHEN v.version = j.version OR $38::int IS NULL THEN $10::text ELSE COALESCE(NULLIF(v.queue_name, ''), $10::text) END,
+	$11::int, $12::text,
+	CASE WHEN v.version = j.version OR $38::int IS NULL THEN $13::text ELSE COALESCE(NULLIF(v.execution_mode, ''), $13::text) END,
+	$14::jsonb, $15::jsonb, $16::text, $17::jsonb, $18::jsonb,
 	$19::boolean, $20::jsonb, $21::uuid,
 	COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $21::uuid), $21::uuid,
 		(SELECT o.root_run_id FROM runs o WHERE o.id = $23::uuid AND o.project_id = $2::uuid)),
@@ -295,8 +300,21 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESC
 // runUnfinishedStates is the SQL list of the states a run has not ended in.
 const runUnfinishedStates = `('scheduled', 'queued', 'running', 'waiting', 'paused')`
 
+// runInsertCanaryVersion is the version the newest canary of job j sends a run to, or null when
+// it has nothing to say. $38 is the run's canary bucket, null for a run that named its version.
+// A rolled back canary keeps runs on its source version until the job is edited.
+const runInsertCanaryVersion = `(SELECT CASE
+			WHEN c.status = 'active' AND $38::int < c.traffic_pct THEN c.target_version
+			WHEN c.status = 'active' THEN c.source_version
+			WHEN c.status = 'rolled_back' AND c.target_version = j.version THEN c.source_version
+		END
+		FROM canary_deployments c
+		WHERE c.job_id = j.id AND $38::int IS NOT NULL AND COALESCE($5::int, 0) IN (0, j.version)
+		ORDER BY c.created_at DESC, c.id DESC LIMIT 1)`
+
 const runInsertSource = `jobs j
-	JOIN job_versions v ON v.job_id = j.id AND v.version = COALESCE(NULLIF($5::int, 0), j.version)`
+	JOIN job_versions v ON v.job_id = j.id
+		AND v.version = COALESCE(` + runInsertCanaryVersion + `, NULLIF($5::int, 0), j.version)`
 
 const runInsertIdempotencyGuard = `
 	  AND NOT EXISTS (
@@ -374,6 +392,11 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 		}
 	}
 
+	var canaryBucket *int
+	if !run.VersionNamed {
+		canaryBucket = new(domain.CanaryBucket(cmp.Or(run.IdempotencyKey, run.ID)))
+	}
+
 	where := "WHERE j.id = $3::uuid AND j.project_id = $2::uuid AND " + runProjectLive
 	if run.IdempotencyKey != "" {
 		where += runInsertIdempotencyGuard
@@ -384,7 +407,8 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	query := "WITH " + runProjectLock("$2::uuid") + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " + runInsertValues +
 		"\n\tFROM " + runInsertSource + "\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
 		runInsertEffects() +
-		"\nSELECT m.created_at, m.job_version, COALESCE(m.version_id::text, ''), m.max_attempts, m.deadline_at FROM moved m"
+		"\nSELECT m.created_at, m.job_version, COALESCE(m.version_id::text, ''), m.max_attempts, m.deadline_at," +
+		" m.queue_name, m.execution_mode FROM moved m"
 
 	return RunInsert{
 		SQL: query,
@@ -426,14 +450,17 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 			run.NextRetryAt,
 			run.HeartbeatAt,
 			run.RunTimeoutSecsOverride,
+			canaryBucket,
 		},
 	}, nil
 }
 
 // ScanInsertedRun reads the row of a RunInsert statement into run: the creation time and what
-// the statement pinned, which are the job version, the attempt budget and the run deadline.
+// the statement pinned, which are the job version, the attempt budget, the run deadline, the
+// queue and the execution mode.
 func ScanInsertedRun(row pgx.Row, run *domain.JobRun) error {
-	return row.Scan(&run.CreatedAt, &run.JobVersion, &run.JobVersionID, &run.MaxAttempts, &run.DeadlineAt)
+	return row.Scan(&run.CreatedAt, &run.JobVersion, &run.JobVersionID, &run.MaxAttempts, &run.DeadlineAt,
+		&run.QueueName, &run.ExecutionMode)
 }
 
 // InsertRun runs a prepared insert on db and reads the new row into run. It returns
