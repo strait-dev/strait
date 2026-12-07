@@ -96,8 +96,9 @@ and snapshot id (`definition.go`).
 - `RunInTx` runs its function again after a serialization failure or a deadlock, so the function
   resets whatever it collects.
 - The repair sweep in the scheduler is a backstop for processes that died and rows changed outside
-  a transition: it reports unreported job runs and gives other stalled steps a `step_advance`
-  timer. Nothing else depends on it to make progress.
+  a transition: it reports job runs still unreported 10 s after they ended, and gives other stalled
+  steps a `step_advance` timer after 30 s. A kill inside a transition undoes all of it, so this is
+  how such a step finishes.
 - A step with a `step_advance` timer or dead letter belongs to that row. The sweep leaves it alone,
   so the retry count is not reset behind the driver's back.
 - A timer's effect and the transition it causes share a transaction, so a sleep or a run timeout

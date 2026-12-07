@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
 
@@ -85,6 +86,9 @@ func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep)
 		}
 	}
 
+	if len(jobs) > 0 {
+		crashpoint.Hit(crashpoint.WorkflowBeforeStartReady)
+	}
 	if err := s.engine.startJobSteps(ctx, jobs); err != nil {
 		return nil, fmt.Errorf("start ready steps: %w", err)
 	}

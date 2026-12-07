@@ -750,6 +750,10 @@ type OrphanedStepRun struct {
 	JobStatus     domain.RunStateName
 }
 
+// ListOrphanedStepRuns returns running steps whose job run ended at least 10 s
+// ago: a kill undid the transition that would have finished them. The grace
+// keeps the reaper off a step its own process is about to advance; taking one up
+// early costs nothing, because the transition counts a step once.
 func (q *Queries) ListOrphanedStepRuns(ctx context.Context) ([]OrphanedStepRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOrphanedStepRuns")
 	defer span.End()
@@ -760,7 +764,7 @@ func (q *Queries) ListOrphanedStepRuns(ctx context.Context) ([]OrphanedStepRun, 
 		JOIN runs jr ON jr.workflow_step_run_id = wsr.id AND jr.id = wsr.job_run_id
 		WHERE wsr.status = 'running'
 		  AND jr.state IN ('completed','failed','timed_out','canceled','dead_letter','expired')
-		  AND jr.finished_at < NOW() - interval '30 seconds'
+		  AND jr.finished_at < NOW() - interval '10 seconds'
 		  AND NOT EXISTS (SELECT 1 FROM timers t WHERE t.kind = 'step_advance' AND t.subject_id = wsr.id::text)
 		  AND NOT EXISTS (
 		      SELECT 1 FROM workflow_dead_letters d WHERE d.kind = 'step_advance' AND d.subject_id = wsr.id::text)

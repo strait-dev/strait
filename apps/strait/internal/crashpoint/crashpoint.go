@@ -81,11 +81,18 @@ const (
 	QueueBeforeEnqueueExisting Point = "queue.before_enqueue_existing"
 )
 
-// Kill points on the timer leader's passes.
+// Kill points on the workflow transition and timer paths.
 const (
+	// WorkflowBeforeStartReady fires inside a step transition, after the
+	// finished steps are counted and before the job runs of the dependents that
+	// became ready are created.
+	WorkflowBeforeStartReady Point = "workflow.before_start_ready"
 	// TimersBeforeWaitedRunTimeout fires after an expired event wait is marked timed
 	// out and before the run it holds is ended.
 	TimersBeforeWaitedRunTimeout Point = "timers.before_waited_run_timeout"
+	// TimersBeforeCommit fires in the transaction of a timer batch, after every
+	// timer in it took effect and before the commit.
+	TimersBeforeCommit Point = "timers.before_commit"
 )
 
 // Kill points on the schedule fire path, both inside the fire transaction.
@@ -140,7 +147,9 @@ func Names() []Point {
 		WorkerAfterCompletionBatch,
 		SchedulerBeforeStaleMoves,
 		SchedulerAfterStaleMoves,
+		WorkflowBeforeStartReady,
 		TimersBeforeWaitedRunTimeout,
+		TimersBeforeCommit,
 		SchedulerAfterScheduleAdvance,
 		SchedulerBeforeFireCommit,
 		WebhookAfterClaim,

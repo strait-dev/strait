@@ -249,8 +249,8 @@ database.
 
 How to run, kill counts, strict mode, and known misses are in
 [testing.md](../../docs/testing.md#crash-tests). Default runs use the short lease; the nightly
-shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefixes: `DUR`, `RUNS` for runs, `EVT`
-for the outbox, and `TRIG` for schedules.
+shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefixes: `DUR`, `RUNS` for runs, `PIPE` for
+pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 
 - `harness_test.go`, `kills_test.go`, `clock_overlay_test.go`: the harness itself and its unit tests.
 - `scope_test.go`: every API operation, a job and a pipeline as the application role, with no
@@ -279,6 +279,8 @@ for the outbox, and `TRIG` for schedules.
 - `kill_matrix_pipelines_test.go`: the pipeline kill matrix (DUR-029, DUR-031 to DUR-034).
 - `schedules_crash_test.go`: the schedule leader killed inside a fire transaction with a second
   worker standing by (TRIG-034).
+- `pipelines_crash_test.go`: a kill inside a step transition and inside a timer batch (PIPE-194,
+  PIPE-196).
 - `runs_trigger_test.go`, `runs_shared_txn_test.go`, `runs_zombie_test.go`: a run and its ready
   event under API kills (RUNS-018, RUNS-267), and a stalled claim holder's late writes (RUNS-274).
 - `postgres_test.go`, `runs_key_sweep_test.go`: idempotency keys against retention and the sweeps,
