@@ -31,6 +31,15 @@ curl http://localhost:8080/health
 open http://localhost:3000
 ```
 
+The Compose file needs v2 images of the server and the dashboard. If the version it pins is older,
+build both from your checkout:
+
+```bash
+docker build -t strait:local apps/strait
+docker build -t strait-app:local -f apps/app/Dockerfile .
+STRAIT_IMAGE=strait:local STRAIT_APP_IMAGE=strait-app:local make selfhost
+```
+
 The first run creates `.env.selfhost` with random secrets and database passwords. Keep that file private and back it up with the database if you intend to keep the deployment. Do not commit it.
 
 Stop or reset:

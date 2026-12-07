@@ -16,6 +16,17 @@ by hand.
 The version source of truth is `.release-please-manifest.json`. release-please writes it;
 leave it to release-please.
 
+## Release checklist
+
+Check these on the release pull request before merging it.
+
+- **The self-host stack needs v2 images.** `docker-compose.selfhost.yml` runs only with a v2 server
+  image and a v2 dashboard image: its `strait-roles` service calls `strait_grant_app_role` and
+  `strait_setup_dashboard_role`, which the `0.1.x` images' migrations do not create, so the stack
+  stops there. The pins stay where they are until a v2 release exists. Confirm that the release pull
+  request moves all four `x-release-please-version` lines to it, and that both images are published
+  under that tag before pointing anyone at the Compose file.
+
 ## Bump rules
 
 release-please reads the commit types and `release-please-config.json`:
