@@ -65,7 +65,9 @@ transaction takes the budget locks and the run row, records the difference to wh
 reported (a ledger row with `execution_mode` `reported`, on the `reported_cost` meter), announces
 each budget used up, and applies the per-run budgets: `block` moves a running run to
 `dead_letter`, `hold` moves it to `paused`. The executor's later write for that call then finds
-the run moved and changes nothing.
+the run moved and changes nothing. A report that would take the run's reported cost, over all its
+claims, past the project setting `max_reported_cost_per_run_microusd` is refused
+(`run_cost_cap_exceeded`) and records nothing.
 
 **A held run is released.** `POST /v1/cost-holds/{runID}/approve` lets the run pass the budgets
 that held it; a budget that blocks still applies at its next claim. A sweep in `worker` and `all`

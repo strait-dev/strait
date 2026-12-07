@@ -46,6 +46,7 @@ type BudgetTx interface {
 	RunJobID(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
 	LockRunForCost(ctx context.Context, scope store.ProjectScope, runID string) (domain.CostRun, error)
 	SumReportedRunCost(ctx context.Context, scope store.ProjectScope, runID, keyPrefix string) (int64, error)
+	GetProjectSettings(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
 	LockCostBudgets(ctx context.Context, scope store.ProjectScope, orgKey string) error
 	SumCostUse(ctx context.Context, scope store.ProjectScope, query domain.CostUseQuery, grace time.Duration) (domain.CostUse, error)
 	ReserveRunCost(ctx context.Context, scope store.ProjectScope, res domain.CostReservation, chargeKey string) error

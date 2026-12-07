@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -39,6 +40,8 @@ type fakeBudgetData struct {
 	locks   []string
 
 	setErr, useErr, txErr error
+	// reportCap is the project's max_reported_cost_per_run_microusd. Zero is the default.
+	reportCap int64
 
 	runs         map[string]*fakeBudgetRun
 	reservations map[string]domain.CostReservation
@@ -126,6 +129,12 @@ func (f *fakeBudgetData) SumReportedRunCost(_ context.Context, _ store.ProjectSc
 		}
 	}
 	return total, nil
+}
+
+func (f *fakeBudgetData) GetProjectSettings(_ context.Context, scope store.ProjectScope) (domain.ProjectSettings, error) {
+	settings := domain.DefaultProjectSettings(scope.ProjectID())
+	settings.MaxReportedCostPerRunMicroUSD = cmp.Or(f.reportCap, settings.MaxReportedCostPerRunMicroUSD)
+	return settings, nil
 }
 
 func (f *fakeBudgetData) LockCostBudgets(_ context.Context, scope store.ProjectScope, orgKey string) error {

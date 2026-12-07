@@ -107,10 +107,12 @@ CREATE TABLE project_settings (
     min_schedule_interval_secs integer DEFAULT 60 NOT NULL,
     preferences jsonb DEFAULT '{}'::jsonb NOT NULL,
     cache_version bigint DEFAULT 1 NOT NULL,
+    max_reported_cost_per_run_microusd bigint DEFAULT 10000000000 NOT NULL,
     CONSTRAINT project_settings_cache_version_nn CHECK ((cache_version IS NOT NULL)),
     CONSTRAINT project_settings_retention_runs_days_check CHECK ((retention_runs_days >= 1)),
     CONSTRAINT project_settings_retention_record_days_check CHECK ((retention_record_days >= 365)),
-    CONSTRAINT project_settings_min_schedule_interval_check CHECK ((min_schedule_interval_secs >= 60))
+    CONSTRAINT project_settings_min_schedule_interval_check CHECK ((min_schedule_interval_secs >= 60)),
+    CONSTRAINT project_settings_max_reported_cost_check CHECK ((max_reported_cost_per_run_microusd >= 1 AND max_reported_cost_per_run_microusd <= 1000000000000))
 );
 
 CREATE TABLE project_rate_limits (

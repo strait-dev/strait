@@ -18,6 +18,12 @@ const (
 	maxProjectRetentionDays    = 36500
 	maxProjectDescriptionRunes = 500
 	maxMinScheduleIntervalSecs = 24 * 60 * 60
+
+	// DefaultMaxReportedCostPerRunMicroUSD is 10,000 US dollars.
+	DefaultMaxReportedCostPerRunMicroUSD int64 = 10_000_000_000
+	// maxReportedCostPerRunMicroUSD is one million US dollars. A larger cap would stop
+	// catching mistakes of unit and let sums over many runs overflow.
+	maxReportedCostPerRunMicroUSD int64 = 1_000_000_000_000
 )
 
 // ErrInvalidProjectSettings marks a settings value that is out of range.
@@ -53,7 +59,9 @@ type ProjectSettings struct {
 	MinScheduleIntervalSecs int
 	// MaxKeyLifetimeDays bounds API key lifetimes; 0 means no bound.
 	MaxKeyLifetimeDays int
-	Preferences        ProjectPreferences
+	// MaxReportedCostPerRunMicroUSD is the most one run may report to have spent.
+	MaxReportedCostPerRunMicroUSD int64
+	Preferences                   ProjectPreferences
 }
 
 // DefaultProjectSettings are the settings of a project that has changed none.
@@ -64,6 +72,8 @@ func DefaultProjectSettings(projectID string) ProjectSettings {
 		RetentionRunsDays:       DefaultRunRetentionDays,
 		RetentionRecordDays:     MinRecordRetentionDays,
 		MinScheduleIntervalSecs: DefaultMinScheduleIntervalSecs,
+
+		MaxReportedCostPerRunMicroUSD: DefaultMaxReportedCostPerRunMicroUSD,
 	}
 }
 
@@ -76,6 +86,8 @@ type ProjectSettingsPatch struct {
 	MinScheduleIntervalSecs *int
 	MaxKeyLifetimeDays      *int
 	Preferences             *ProjectPreferences
+
+	MaxReportedCostPerRunMicroUSD *int64
 }
 
 // Empty reports whether the patch changes nothing.
@@ -103,13 +115,16 @@ func (p ProjectSettingsPatch) Validate() error {
 	if err := checkSettingRange("max_key_lifetime_days", p.MaxKeyLifetimeDays, 0, maxProjectRetentionDays); err != nil {
 		return err
 	}
+	if err := checkSettingRange("max_reported_cost_per_run_microusd", p.MaxReportedCostPerRunMicroUSD, 1, maxReportedCostPerRunMicroUSD); err != nil {
+		return err
+	}
 	if p.Preferences != nil {
 		return p.Preferences.Validate()
 	}
 	return nil
 }
 
-func checkSettingRange(name string, value *int, low, high int) error {
+func checkSettingRange[T int | int64](name string, value *T, low, high T) error {
 	if value == nil || (*value >= low && *value <= high) {
 		return nil
 	}

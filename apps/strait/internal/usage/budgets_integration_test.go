@@ -204,6 +204,28 @@ func TestBudgetsPostgres(t *testing.T) {
 		assert.EqualValues(t, 40, usedTotal(t, testDB.Pool, f.project, usage.MeterReportedCost))
 	})
 
+	t.Run("USE-061 the project's reported cost cap is stored and refuses a report past it", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		q := store.New(testDB.Pool)
+		settings, err := q.GetProjectSettings(ctx, f.scope)
+		require.NoError(t, err)
+		require.Equal(t, domain.DefaultMaxReportedCostPerRunMicroUSD, settings.MaxReportedCostPerRunMicroUSD)
+		limit := int64(75)
+		require.NoError(t, q.UpdateProjectSettings(ctx, f.scope, domain.ProjectSettingsPatch{MaxReportedCostPerRunMicroUSD: &limit}))
+		claim := f.claim(t)
+
+		_, err = reportCost(ctx, t, newPGBudgets(), claim, 76)
+
+		require.ErrorIs(t, err, usage.ErrRunCostCapExceeded)
+		assert.Zero(t, usedTotal(t, testDB.Pool, f.project, usage.MeterReportedCost))
+		_, err = reportCost(ctx, t, newPGBudgets(), claim, 75)
+		require.NoError(t, err)
+		settings, err = q.GetProjectSettings(ctx, f.scope)
+		require.NoError(t, err)
+		assert.Equal(t, limit, settings.MaxReportedCostPerRunMicroUSD)
+		assert.Equal(t, domain.DefaultRunRetentionDays, settings.RetentionRunsDays, "the other settings keep their defaults")
+	})
+
 	t.Run("USE-061 a run held mid-run is paused with a hold and released when the limit is raised", func(t *testing.T) {
 		f := newBudgetFixture(t)
 		perRun := domain.CostBudget{

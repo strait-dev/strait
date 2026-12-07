@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"strait/internal/domain"
@@ -48,11 +49,18 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 		RunID: input.RunID, Attempt: runTokenAttemptFromContext(ctx), TotalMicroUSD: *input.Body.CostMicroUSD,
 	})
 	body := SDKCostResponse{RunCostMicroUSD: result.RunMicroUSD, Status: result.State}
-	var budgetErr *usage.BudgetError
+	var (
+		budgetErr *usage.BudgetError
+		capErr    *usage.RunCostCapError
+	)
 	switch {
 	case err == nil:
 	case errors.Is(err, usage.ErrBudgetInvalid):
 		return nil, huma.Error400BadRequest(err.Error())
+	case errors.As(err, &capErr):
+		return nil, &typedAPIError{status: http.StatusBadRequest, apiError: APIError{
+			Code: usage.CodeRunCostCapExceeded, Message: capErr.Error(),
+		}}
 	case errors.As(err, &budgetErr):
 		body.Stop, body.Reason, body.BudgetIDs = true, budgetErr.Reason, budgetErr.BudgetIDs
 	default:
