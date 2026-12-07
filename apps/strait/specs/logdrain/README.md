@@ -1,0 +1,54 @@
+# Log drain cursor model
+
+`LogDrain.tla` models one log drain: the outbox relay appending a feed row for each finished run,
+and drain workers on several nodes that lease the drain's cursor, send the rows past it and move
+it. A run is a feed row, named by its `seq`.
+
+```sh
+cd apps/strait
+everystate -workers auto -config specs/logdrain/LogDrain.cfg specs/logdrain/LogDrain.tla
+```
+
+## Promises
+
+| Property | Meaning |
+|---|---|
+| `NoRowSkipped`, `NoRowLost` | the cursor passes a row only after the endpoint accepted it or it was given up on, across crashes, expired leases and failed sends |
+| `CursorNeverGoesBack` | a node that lost its lease writes nothing |
+| `RepeatsAreDroppable` | a batch sent again is the same batch, so it carries the same dedupe token |
+| `OnlyRefusedRunsDie` | only a run the endpoint refuses is given up on |
+| `EveryRunReachesTheDrain` | every finished run is accepted or given up on in the end |
+
+## Configurations
+
+| File | Mutation | Result |
+|---|---|---|
+| `LogDrain.cfg` | the design | holds, 2,062 distinct states |
+| `LogDrainBroken.cfg` | relay passes insert into the feed without the fence | a lower `seq` commits after the cursor passed it and is never sent |
+| `LogDrainBrokenMoveFirst.cfg` | the cursor moves when the batch is claimed | a crash loses the batch |
+| `LogDrainBrokenUnfenced.cfg` | the cursor is written without checking the lease | a stale node moves the cursor back |
+| `LogDrainBrokenUnpinned.cfg` | the batch's upper bound is not stored | a retry sends a larger batch with a new token |
+
+The first mutation is why the feed has its own `seq`, written only by the fenced relay pass: an
+outbox `seq` is taken by producers before they commit, so a cursor over it would skip rows.
+
+## Bounds
+
+3 runs, 2 nodes, run 3 refused, 2 faults (crashes, expired leases, failed sends). Safety and
+liveness were also run once with runs 1 and 2 refused, and with 4 runs and 3 faults.
+
+## What each action stands for
+
+| Action | Code |
+|---|---|
+| `Insert`, `Commit` | `CreateOutboxLogDrainRuns` inside the relay pass, `internal/events`, under `HoldOutboxFence` |
+| `Claim` | `ClaimLogDrains`, then `PinLogDrainBatch` when the batch is cut to fit, `internal/store/log_drain_cursors.go` |
+| `Send` | `Worker.deliver`, `internal/logdrain/worker.go`; `Service.DrainRunEvents` |
+| `Record` | `AdvanceLogDrain`, `NarrowLogDrain`, `FailLogDrain`, all conditional on the lease token |
+| `Crash`, `Expire` | the process dies, or the lease passes `lease_until` |
+
+## Left out
+
+More than one drain (their cursors share nothing but the feed); the removal of feed rows every
+drain has passed, and of rows older than the retention; a run deleted before it was sent; the
+count of attempts after which a run that keeps failing is given up on; disabled drains.
