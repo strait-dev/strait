@@ -47,7 +47,7 @@ func newPipelineRig(t *testing.T) *pipelineRig {
 // a transaction pool so a multi-statement handler commits as one unit.
 func pipelineServer(t *testing.T, engine *workflow.WorkflowEngine, cb *workflow.StepCallback) *api.Server {
 	t.Helper()
-	return api.NewServer(api.ServerDeps{
+	return closeAfterTest(t, api.NewServer(api.ServerDeps{
 		Config: &config.Config{
 			InternalSecret:           "test-secret-value",
 			JWTSigningKey:            testJWTSigningKey,
@@ -63,7 +63,7 @@ func pipelineServer(t *testing.T, engine *workflow.WorkflowEngine, cb *workflow.
 		WorkflowEngine:   engine,
 		WorkflowCallback: cb,
 		TxPool:           testEnv.DB.Pool,
-	})
+	}))
 }
 
 // finishJobStep moves the step's job run to completed and hands it to the

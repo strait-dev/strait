@@ -21,12 +21,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// mustCleanWf is mustClean for the workflow tests: a server still writing its audit entries
+// would deadlock with the truncate, so every server is closed first.
 func mustCleanWf(t *testing.T) {
 	t.Helper()
-	require.NoError(t, testEnv.
-		DB.CleanTables(
-		context.Background()))
-
+	mustClean(t)
 }
 
 func wfSetup(t *testing.T) *api.Server {
@@ -35,7 +34,7 @@ func wfSetup(t *testing.T) *api.Server {
 	engine := workflow.NewWorkflowEngine(testStore, testQueue, slog.Default())
 	callback := workflow.NewStepCallback(testStore, engine, slog.Default())
 
-	return api.NewServer(api.ServerDeps{
+	return closeAfterTest(t, api.NewServer(api.ServerDeps{
 		Config: &config.Config{
 			InternalSecret:           "test-secret-value",
 			JWTSigningKey:            testJWTSigningKey,
@@ -51,7 +50,14 @@ func wfSetup(t *testing.T) *api.Server {
 		Queue:            testQueue,
 		WorkflowEngine:   engine,
 		WorkflowCallback: callback,
-	})
+	}))
+}
+
+// closeAfterTest closes a test's own server before the next test cleans the tables.
+func closeAfterTest(t *testing.T, srv *api.Server) *api.Server {
+	t.Helper()
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 func wfDoReq(t *testing.T, srv *api.Server, method, path, body string) *httptest.ResponseRecorder {
