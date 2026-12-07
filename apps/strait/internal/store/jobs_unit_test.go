@@ -865,10 +865,10 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 			{
 				name: "default region",
 				call: func(q *Queries) error {
-					return q.UpdateProjectDefaultRegion(context.Background(), scopedProject("project-1"), "iad")
+					return q.UpdateProjectDefaultRegion(context.Background(), scopedProject(unitScopeProjectID), "iad")
 				},
 				wantSQL:  "default_region",
-				wantArgs: []any{"project-1", "iad"},
+				wantArgs: []any{unitScopeProjectID, "iad"},
 				wantErr:  "update project default region",
 			},
 		}
