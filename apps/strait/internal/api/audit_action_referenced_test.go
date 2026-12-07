@@ -40,7 +40,8 @@ var auditActionReferenceAllowlist = map[string]string{
 //
 // Scanned files (non-test):
 //   - apps/strait/internal/api/*.go (all handlers)
-//   - apps/strait/internal/store/audit_events.go (retention tombstone)
+//   - apps/strait/internal/store/audit_events.go
+//   - apps/strait/internal/store/audit_record_retention.go (retention tombstone)
 //   - apps/strait/internal/store/audit_key_rotation.go (key rotation anchor)
 //   - apps/strait/internal/scheduler/audit_reaper.go (DLQ retention reaper)
 //
@@ -60,6 +61,7 @@ func TestEveryAuditActionConstHasCallSite(t *testing.T) {
 
 	scanFiles := []string{
 		filepath.Join(straitRoot, "internal", "store", "audit_events.go"),
+		filepath.Join(straitRoot, "internal", "store", "audit_record_retention.go"),
 		filepath.Join(straitRoot, "internal", "store", "audit_key_rotation.go"),
 		filepath.Join(straitRoot, "internal", "scheduler", "audit_reaper.go"),
 	}
@@ -127,8 +129,7 @@ func TestEveryAuditActionConstHasCallSite(t *testing.T) {
 
 	var b strings.Builder
 	b.WriteString("the following AuditAction* constants are defined in internal/domain/audit_actions.go ")
-	b.WriteString("but never referenced from internal/api/, internal/store/audit_events.go, ")
-	b.WriteString("or internal/store/audit_key_rotation.go:\n\n")
+	b.WriteString("but never referenced from any of the scanned emitter files:\n\n")
 	for _, name := range missing {
 		b.WriteString("  - ")
 		b.WriteString(name)
