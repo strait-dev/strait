@@ -9,7 +9,10 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/pubsub"
 	"strait/internal/ratelimit"
+	"strait/internal/redisadapter"
+	"strait/internal/testutil/netfault"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -198,26 +201,62 @@ func TestProjectRateLimit_Headers_SetWhenLimited(t *testing.T) {
 	// Disabled limiter -> fail open -> 200.
 }
 
-func TestProjectRateLimit_RedisErrorReturnsServiceUnavailable(t *testing.T) {
+func TestREST113_ProjectRateLimitFallsBackToALocalLimit(t *testing.T) {
 	t.Parallel()
+	ok, limited := http.StatusOK, http.StatusTooManyRequests
+	cfg := &config.Config{DefaultAPIKeyRateLimit: 2, DefaultAPIKeyRateWindowSecs: 60}
 
-	mr := miniredis.RunT(t)
-	addr := mr.Addr()
-	mr.Close()
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
+	for name, fault := range map[string]func(*netfault.Proxy){
+		"REST-113 a stopped Redis leaves a limit counted on this node":    (*netfault.Proxy).Refuse,
+		"REST-113 a blackholed Redis leaves a limit counted on this node": (*netfault.Proxy).Blackhole,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			client, proxy := faultyRedis(t)
+			ts := newRLTestServer(cfg, ratelimit.NewRedisRateLimiter(client, true))
+			fault(proxy)
 
-	cfg := &config.Config{
-		DefaultAPIKeyRateLimit:      100,
-		DefaultAPIKeyRateWindowSecs: 60,
+			start := time.Now()
+			got := statuses(ts, 3, func() *http.Request { return reqWithAPIKey("key-redis-down", &domain.APIKey{}) })
+
+			require.Equal(t, []int{ok, ok, limited}, got)
+			require.Less(t, time.Since(start), time.Second, "a request must not wait for the Redis read timeout")
+		})
 	}
-	ts := newRLTestServer(cfg, ratelimit.NewRedisRateLimiter(client, true))
+}
 
-	rr := httptest.NewRecorder()
-	ts.handler.ServeHTTP(rr, reqWithAPIKey("key-redis-down", &domain.APIKey{}))
-	require.Equal(t, http.StatusServiceUnavailable,
+func TestREST163_SensitiveLimitsStayClosedWithoutRedis(t *testing.T) {
+	t.Parallel()
+	served := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 
-		rr.Code)
+	t.Run("REST-163 audit verify answers 503", func(t *testing.T) {
+		t.Parallel()
+		client, proxy := faultyRedis(t)
+		s := &Server{config: &config.Config{}, rateLimiter: ratelimit.NewRedisRateLimiter(client, true)}
+		handler := s.auditVerifyRateLimit(served)
+		proxy.Refuse()
+
+		// Past the breaker threshold, so the later answers come from an open breaker.
+		for range 2 * redisadapter.DefaultFailures {
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, projectRequest("p1", "k1", &domain.APIKey{}))
+			require.Equal(t, http.StatusServiceUnavailable, rr.Code)
+		}
+	})
+}
+
+// faultyRedis is a client wired as the server wires it, behind a proxy the test
+// can break.
+func faultyRedis(t *testing.T) (*redis.Client, *netfault.Proxy) {
+	t.Helper()
+	proxy, err := netfault.New(miniredis.RunT(t).Addr())
+	require.NoError(t, err)
+	t.Cleanup(proxy.Close)
+	client, err := pubsub.NewRedisClient("redis://"+proxy.Addr(), "", nil, pubsub.RedisPoolOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	client.AddHook(redisadapter.New(redisadapter.Config{}))
+	return client, proxy
 }
 
 func TestProjectRateLimit_ZeroDefaultConfig_SkipsRateLimit(t *testing.T) {

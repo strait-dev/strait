@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"strait/internal/redisadapter"
+
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
@@ -39,6 +41,7 @@ func (r *RedisConcurrencyLimiter) Acquire(ctx context.Context, key string, maxCo
 		return "", false, errors.New("ttl must be positive")
 	}
 
+	ctx = redisadapter.With(ctx, redisadapter.ConcurrencyLimit)
 	for slot := range maxConcurrent {
 		id := uuid.NewString()
 		slotKey := redisConcurrencySlotKey(key, slot)
@@ -69,6 +72,7 @@ func (r *RedisConcurrencyLimiter) Release(ctx context.Context, key string, token
 	}
 
 	slotKey := redisConcurrencySlotKey(key, slot)
+	ctx = redisadapter.With(ctx, redisadapter.ConcurrencyLimit)
 	if _, err := r.client.Eval(ctx, redisReleaseSlotScript, []string{slotKey}, id).Int(); err != nil {
 		return nil //nolint:nilerr // fail open: release is best-effort when Redis is unavailable
 	}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"strait/internal/redisadapter"
+
 	"github.com/redis/go-redis/v9"
 )
 
@@ -65,7 +67,7 @@ func (r *redisL2[K, V]) Get(ctx context.Context, key K) (cacheEntry[V], error) {
 		var zero cacheEntry[V]
 		return zero, ErrCacheMiss
 	}
-	raw, err := r.client.Get(ctx, r.redisKey(key)).Bytes()
+	raw, err := r.client.Get(redisadapter.With(ctx, redisadapter.Cache), r.redisKey(key)).Bytes()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			var zero cacheEntry[V]
@@ -104,7 +106,7 @@ func (r *redisL2[K, V]) Set(ctx context.Context, key K, entry cacheEntry[V], ttl
 			r.maxValueBytes,
 		)
 	}
-	if err := r.client.Set(ctx, r.redisKey(key), raw, ttl).Err(); err != nil {
+	if err := r.client.Set(redisadapter.With(ctx, redisadapter.Cache), r.redisKey(key), raw, ttl).Err(); err != nil {
 		return fmt.Errorf("redis cache set: %w", err)
 	}
 	return nil
@@ -134,7 +136,12 @@ func (r *redisL2[K, V]) CompareAndSet(
 	if ttl > 0 && ttlMillis <= 0 {
 		ttlMillis = 1
 	}
-	res, err := redisCASScript.Run(ctx, r.client, []string{r.redisKey(key)}, entry.Version, raw, ttlMillis).Int()
+	// A barrier is how an invalidation is written, so it is never skipped.
+	use := redisadapter.Cache
+	if entry.Barrier {
+		use = redisadapter.CacheInvalidate
+	}
+	res, err := redisCASScript.Run(redisadapter.With(ctx, use), r.client, []string{r.redisKey(key)}, entry.Version, raw, ttlMillis).Int()
 	if err != nil {
 		return false, fmt.Errorf("redis cache cas: %w", err)
 	}
@@ -145,7 +152,7 @@ func (r *redisL2[K, V]) Delete(ctx context.Context, key K) error {
 	if r == nil || !redisClientReady(r.client) {
 		return nil
 	}
-	if err := r.client.Del(ctx, r.redisKey(key)).Err(); err != nil {
+	if err := r.client.Del(redisadapter.With(ctx, redisadapter.CacheInvalidate), r.redisKey(key)).Err(); err != nil {
 		return fmt.Errorf("redis cache delete: %w", err)
 	}
 	return nil

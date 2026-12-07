@@ -1486,12 +1486,7 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 		var tightestLimit int
 		for _, rl := range s.applyConfigRateLimit(base, projectID) {
 			window := time.Duration(rl.windowSecs) * time.Second
-			result, rlErr := s.rateLimiter.AllowStrict(ctx, rl.key, rl.limit, window)
-			if rlErr != nil {
-				slog.Error("rate limiter error, failing closed", "key", rl.key, "error", rlErr)
-				respondError(w, r, http.StatusServiceUnavailable, "rate limit service unavailable")
-				return
-			}
+			result := s.rateLimiter.AllowOrLocal(ctx, rl.key, rl.limit, window)
 			if tightest == nil || result.Remaining < tightest.Remaining {
 				res := result
 				tightest, tightestLimit = &res, rl.limit

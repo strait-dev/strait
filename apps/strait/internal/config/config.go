@@ -37,6 +37,10 @@ type Config struct {
 	RedisReadTimeout           time.Duration `env:"REDIS_READ_TIMEOUT" default:"3s"`
 	RedisWriteTimeout          time.Duration `env:"REDIS_WRITE_TIMEOUT" default:"3s"`
 	RedisConnMaxLifetime       time.Duration `env:"REDIS_CONN_MAX_LIFETIME" default:"30m"`
+	RedisCallTimeout           time.Duration `env:"REDIS_CALL_TIMEOUT" default:"50ms"`
+	RedisGuardedCallTimeout    time.Duration `env:"REDIS_GUARDED_CALL_TIMEOUT" default:"500ms"`
+	RedisBreakerFailures       int           `env:"REDIS_BREAKER_FAILURES" default:"5"`
+	RedisBreakerCooldown       time.Duration `env:"REDIS_BREAKER_COOLDOWN" default:"1s"`
 	Mode                       string        `env:"MODE" default:"all"`
 	Port                       int           `env:"PORT" default:"8080"`
 	WorkerConcurrency          int           `env:"WORKER_CONCURRENCY" default:"25"`

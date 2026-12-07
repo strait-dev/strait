@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"strait/internal/redisadapter"
+
 	"github.com/redis/go-redis/v9"
 )
 
@@ -74,6 +76,7 @@ func (a *AuthLimiter) RecordFailureScoped(ctx context.Context, ip, scope string)
 	if !a.isActive() {
 		return
 	}
+	ctx = redisadapter.With(ctx, redisadapter.AuthLockout)
 	failKey := authFailKey(scope, ip)
 	var incr *redis.IntCmd
 	_, _ = a.client.TxPipelined(ctx, func(p redis.Pipeliner) error {
@@ -99,7 +102,7 @@ func (a *AuthLimiter) IsBlockedScoped(ctx context.Context, ip, scope string) (bo
 	if !a.isActive() {
 		return false, 0
 	}
-	ttl, err := a.client.PTTL(ctx, authBlockKey(scope, ip)).Result()
+	ttl, err := a.client.PTTL(redisadapter.With(ctx, redisadapter.AuthLockout), authBlockKey(scope, ip)).Result()
 	if err != nil {
 		return false, 0 // fail open: key missing or Redis error
 	}
@@ -119,7 +122,7 @@ func (a *AuthLimiter) ResetScoped(ctx context.Context, ip, scope string) {
 	if !a.isActive() {
 		return
 	}
-	a.client.Del(ctx, authFailKey(scope, ip), authBlockKey(scope, ip))
+	a.client.Del(redisadapter.With(ctx, redisadapter.AuthLockout), authFailKey(scope, ip), authBlockKey(scope, ip))
 }
 
 func (a *AuthLimiter) isActive() bool {

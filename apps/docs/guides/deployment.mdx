@@ -15,6 +15,21 @@ Strait runs as a single Go binary. You can run everything in one process or spli
 
 Use managed PostgreSQL and Redis if you want the lowest operational overhead. Strait fails fast when PostgreSQL or Redis is missing or unreachable. If `DB_PGBOUNCER_MODE=true`, also set `DATABASE_DIRECT_URL` to a direct PostgreSQL connection for the event relay. If you give the relay its own database role, that role needs `UPDATE` on `event_outbox_relay`.
 
+### When Redis stops answering
+
+Strait needs Redis to start. If Redis stops answering later, each command gets a short deadline and a circuit breaker stops sending after repeated failures, so requests do not wait for it. See the `REDIS_CALL_TIMEOUT` and `REDIS_BREAKER_*` [variables](/configuration/environment-variables).
+
+| What uses Redis | While it does not answer |
+|---|---|
+| General request rate limit | Each node counts the limit by itself, so a cluster admits up to the limit times the number of API nodes. |
+| Audit export, audit verify, and profiling rate limits | The request is refused with `503`. |
+| Failed-authentication lockout | Not enforced. Authentication itself is unchanged. |
+| Worker and stream connection limits | New connections are refused. |
+| Caches | Values are read from PostgreSQL. |
+| Webhook endpoint breaker | Deliveries proceed. |
+
+The `strait_redis_breaker_state` and `strait_redis_unavailable_total` metrics report it.
+
 ## Required Secrets
 
 Set these through your platform's secret manager.

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"strait/internal/redisadapter"
+
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
@@ -81,6 +83,7 @@ func (cb *RedisWebhookCircuitBreaker) CanDeliver(ctx context.Context, url string
 	if !cb.canUseRemoteState(url) {
 		return true, nil
 	}
+	ctx = redisadapter.With(ctx, redisadapter.WebhookBreaker)
 
 	openKey := cb.openKey(url)
 	open, err := cb.client.Exists(ctx, openKey).Result()
@@ -116,6 +119,7 @@ func (cb *RedisWebhookCircuitBreaker) RecordSuccess(ctx context.Context, url str
 	if !cb.canUseRemoteState(url) {
 		return
 	}
+	ctx = redisadapter.With(ctx, redisadapter.WebhookBreaker)
 
 	_ = cb.client.Del(ctx, cb.failureKey(url), cb.openKey(url)).Err()
 }
@@ -124,6 +128,7 @@ func (cb *RedisWebhookCircuitBreaker) RecordFailure(ctx context.Context, url str
 	if !cb.canUseRemoteState(url) {
 		return
 	}
+	ctx = redisadapter.With(ctx, redisadapter.WebhookBreaker)
 
 	now := cb.now()
 	failureKey := cb.failureKey(url)
