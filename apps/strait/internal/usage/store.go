@@ -74,7 +74,7 @@ func (PGStore) Used(ctx context.Context, tx DBTX, projectID string, meter Meter,
 	return committed[0].Used, nil
 }
 
-// Add adds amount to the day's usage_daily row and publishes the change in tx.
+// Add adds amount to the day's usage_daily row in tx.
 func (PGStore) Add(ctx context.Context, tx DBTX, projectID string, meter Meter, day time.Time, amount int64) error {
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {

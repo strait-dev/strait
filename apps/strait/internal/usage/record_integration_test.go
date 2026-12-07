@@ -32,32 +32,28 @@ func outboxPayloads(t *testing.T, project, topic string) []map[string]any {
 	return out
 }
 
-func TestMeterEvents(t *testing.T) {
+// No sink reads a per-write usage event, and every trigger would write one, so a meter
+// change adds nothing to the outbox.
+func TestMeterWritesPublishNothing(t *testing.T) {
 	ctx := t.Context()
-	at := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return at }
 
-	t.Run("USE-122 a meter change publishes one event with the project, meter, and amount", func(t *testing.T) {
+	t.Run("USE-122 a recorded or admitted amount adds no outbox row", func(t *testing.T) {
 		project := newProject()
-		svc := newService(t, "", clock)
-		require.NoError(t, inTx(t, func(tx pgx.Tx) error { return svc.Record(ctx, tx, project, usage.MeterComputeCost, 25) }))
+		svc := newService(t, `{"default":{"runs_per_day":10}}`, nil)
 
-		assert.Equal(t, []map[string]any{{
-			"project_id": project, "meter": "compute_cost", "amount": float64(25), "unit": "microusd", "day": "2026-12-10",
-		}}, outboxPayloads(t, project, domain.TopicUsageRecorded))
-	})
-
-	t.Run("USE-122 a rolled back change publishes nothing", func(t *testing.T) {
-		project := newProject()
-		svc := newService(t, "", clock)
-		failed := errors.New("later step failed")
-		require.ErrorIs(t, inTx(t, func(tx pgx.Tx) error {
-			if err := svc.Record(ctx, tx, project, usage.MeterRuns, 1); err != nil {
+		require.NoError(t, inTx(t, func(tx pgx.Tx) error {
+			if err := svc.Record(ctx, tx, project, usage.MeterComputeCost, 25); err != nil {
 				return err
 			}
-			return failed
-		}), failed)
-		assert.Empty(t, outboxPayloads(t, project, domain.TopicUsageRecorded))
+			_, err := svc.Admit(ctx, tx, project, usage.MeterRuns, 1)
+			return err
+		}))
+
+		var events int
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM event_outbox WHERE project_id = $1`, project).Scan(&events))
+		assert.Zero(t, events)
+		assert.EqualValues(t, 25, usedTotal(t, testDB.Pool, project, usage.MeterComputeCost))
 	})
 }
 

@@ -161,8 +161,8 @@ Migrations `000008_usage`, `000023_cost_budget_counters`, and `000024_usage_leas
 | `cost_holds` | why a run is paused, and which budgets a person approved it to pass |
 | `cost_budget_breaches` | which budget was announced for which period and limit |
 
-Meter writes are upserts in the caller's transaction and publish `usage.recorded` in the same
-statement. The cost reads join `usage_daily` to `projects` for the organization, and take the
+Meter writes are upserts, or lease row updates, in the caller's transaction, and publish no
+event. The cost reads join `usage_daily` to `projects` for the organization, and take the
 per-day run count from `runs`. Counted resources are counted through a function the caller passes.
 `organizations.timezone` says where an organization budget's days and months begin; a project
 budget uses the project's `timezone` setting.
