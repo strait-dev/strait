@@ -26,7 +26,7 @@ func TestRotateWebhookSecret_Success(t *testing.T) {
 		GetWebhookSubscriptionFunc: func(_ context.Context, id string) (*domain.WebhookSubscription, error) {
 			return &domain.WebhookSubscription{ID: id, ProjectID: "proj-1", Secret: "old-secret"}, nil
 		},
-		RotateWebhookSecretFunc: func(_ context.Context, id, newSecret string, grace time.Time) error {
+		RotateWebhookSecretFunc: func(_ context.Context, _ store.ProjectScope, id, newSecret string, grace time.Time) error {
 			rotatedID = id
 			rotatedSecret = newSecret
 			rotatedGrace = grace
@@ -89,7 +89,7 @@ func TestRotateWebhookSecret_DefaultGracePeriod(t *testing.T) {
 		GetWebhookSubscriptionFunc: func(_ context.Context, id string) (*domain.WebhookSubscription, error) {
 			return &domain.WebhookSubscription{ID: id, ProjectID: "proj-1"}, nil
 		},
-		RotateWebhookSecretFunc: func(_ context.Context, _, _ string, grace time.Time) error {
+		RotateWebhookSecretFunc: func(_ context.Context, _ store.ProjectScope, _, _ string, grace time.Time) error {
 			graceMins = time.Until(grace).Minutes()
 			return nil
 		},
@@ -188,7 +188,7 @@ func TestRotateWebhookSecret_StoreError(t *testing.T) {
 		GetWebhookSubscriptionFunc: func(_ context.Context, id string) (*domain.WebhookSubscription, error) {
 			return &domain.WebhookSubscription{ID: id, ProjectID: "proj-1"}, nil
 		},
-		RotateWebhookSecretFunc: func(_ context.Context, _, _ string, _ time.Time) error {
+		RotateWebhookSecretFunc: func(_ context.Context, _ store.ProjectScope, _, _ string, _ time.Time) error {
 			return errors.New("db error")
 		},
 	}

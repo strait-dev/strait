@@ -159,7 +159,7 @@ func newIsolationStore() *APIStoreMock {
 		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
-		DeleteWebhookSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteWebhookSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
 	}
@@ -910,7 +910,7 @@ func TestTenantIsolation_DeleteEventSubscription_CrossProject(t *testing.T) {
 		}
 		return nil, store.ErrEventSubscriptionNotFound
 	}
-	ms.DeleteEventSubscriptionFunc = func(_ context.Context, _ string) error {
+	ms.DeleteEventSubscriptionFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 		return nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -1186,13 +1186,13 @@ func TestTenantIsolation_RetryWebhookDelivery_CrossProject(t *testing.T) {
 	ms.GetWebhookDeliveryFunc = func(_ context.Context, _ string, id string) (*domain.WebhookDelivery, error) {
 		switch id {
 		case "del-a":
-			return &domain.WebhookDelivery{ID: "del-a", JobID: "job-a", WebhookURL: "https://a.example.com", Status: domain.WebhookStatusFailed, CreatedAt: now, UpdatedAt: now}, nil
+			return &domain.WebhookDelivery{ID: "del-a", ProjectID: projectA, JobID: "job-a", WebhookURL: "https://a.example.com", Status: domain.WebhookStatusFailed, CreatedAt: now, UpdatedAt: now}, nil
 		case "del-b":
-			return &domain.WebhookDelivery{ID: "del-b", JobID: "job-b", WebhookURL: "https://b.example.com", Status: domain.WebhookStatusFailed, CreatedAt: now, UpdatedAt: now}, nil
+			return &domain.WebhookDelivery{ID: "del-b", ProjectID: projectB, JobID: "job-b", WebhookURL: "https://b.example.com", Status: domain.WebhookStatusFailed, CreatedAt: now, UpdatedAt: now}, nil
 		}
 		return nil, fmt.Errorf("webhook delivery not found")
 	}
-	ms.RetryWebhookDeliveryFunc = func(_ context.Context, id string) (*domain.WebhookDelivery, error) {
+	ms.RetryWebhookDeliveryFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.WebhookDelivery, error) {
 		return &domain.WebhookDelivery{ID: id, Status: domain.WebhookStatusPending, CreatedAt: now, UpdatedAt: now}, nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

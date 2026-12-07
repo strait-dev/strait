@@ -186,8 +186,7 @@ func TestGetJobAtVersion_PreservesExecutionSnapshot(t *testing.T) {
 	job.OnFailurePayloadMapping = json.RawMessage(`{"failure":"pinned"}`)
 	job.EndpointSigningSecret = "signing-secret-pinned"
 	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
-	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "versioned pause"),
-	)
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "versioned pause"))
 
 	job, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)

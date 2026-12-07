@@ -265,10 +265,10 @@ func TestWebhookSubscriptionListGetDeleteAndSecretsUnit(t *testing.T) {
 		deleteExecs = append(deleteExecs, sql)
 		switch {
 		case strings.Contains(sql, "UPDATE webhook_deliveries SET subscription_id = NULL"):
-			require.Equal(t, []any{"sub-1"}, args)
+			require.Equal(t, []any{"sub-1", unitScopeProjectID}, args)
 			return pgconn.NewCommandTag("UPDATE 2"), nil
 		case strings.Contains(sql, "DELETE FROM webhook_subscriptions"):
-			require.Equal(t, []any{"sub-1"}, args)
+			require.Equal(t, []any{"sub-1", unitScopeProjectID}, args)
 			return pgconn.NewCommandTag("DELETE 1"), nil
 		case strings.Contains(sql, "UPDATE webhook_subscriptions") && strings.Contains(sql, "previous_secret = secret"):
 			require.Equal(t, "sub-1", args[0])
@@ -297,8 +297,8 @@ func TestWebhookSubscriptionListGetDeleteAndSecretsUnit(t *testing.T) {
 	require.Equal(t, "secret-previous", previous)
 	require.Equal(t, &grace, gotGrace)
 
-	require.NoError(t, q.RotateWebhookSecret(context.Background(), "sub-1", "secret-new", grace))
-	require.NoError(t, q.DeleteWebhookSubscription(context.Background(), "sub-1"))
+	require.NoError(t, q.RotateWebhookSecret(context.Background(), scopedProject(unitScopeProjectID), "sub-1", "secret-new", grace))
+	require.NoError(t, q.DeleteWebhookSubscription(context.Background(), scopedProject(unitScopeProjectID), "sub-1"))
 	require.Len(t, deleteExecs, 3)
 }
 
@@ -367,7 +367,7 @@ func TestWebhookSubscriptionErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					return pgconn.CommandTag{}, execErr
 				}}
-				err := New(db).DeleteWebhookSubscription(context.Background(), "sub-1")
+				err := New(db).DeleteWebhookSubscription(context.Background(), scopedProject(unitScopeProjectID), "sub-1")
 				require.ErrorIs(t, err, execErr)
 				require.Contains(t, err.Error(), "detach webhook deliveries")
 			},
@@ -384,7 +384,7 @@ func TestWebhookSubscriptionErrorPathsUnit(t *testing.T) {
 					}
 					return pgconn.NewCommandTag("DELETE 0"), nil
 				}}
-				err := New(db).DeleteWebhookSubscription(context.Background(), "missing")
+				err := New(db).DeleteWebhookSubscription(context.Background(), scopedProject(unitScopeProjectID), "missing")
 				require.ErrorIs(t, err, ErrWebhookSubscriptionNotFound)
 			},
 		},
@@ -395,7 +395,7 @@ func TestWebhookSubscriptionErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					return pgconn.NewCommandTag("UPDATE 0"), nil
 				}}
-				err := New(db).RotateWebhookSecret(context.Background(), "missing", "new", time.Now())
+				err := New(db).RotateWebhookSecret(context.Background(), scopedProject(unitScopeProjectID), "missing", "new", time.Now())
 				require.ErrorIs(t, err, ErrWebhookSubscriptionNotFound)
 			},
 		},

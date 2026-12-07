@@ -353,7 +353,11 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 	if sub.SourceID != input.SourceID {
 		return nil, huma.Error404NotFound("event subscription not found")
 	}
-	if err := s.store.DeleteEventSubscription(ctx, input.SubID); err != nil {
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteEventSubscription(ctx, scope, input.SubID); err != nil {
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("event subscription not found")
 		}

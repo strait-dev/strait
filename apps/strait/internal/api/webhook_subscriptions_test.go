@@ -91,7 +91,7 @@ func TestWebhookSubscriptions_EnvironmentScopedKeyRejected(t *testing.T) {
 				"GetWebhookSubscription must not be called for environment-scoped caller")
 			return nil, nil
 		},
-		RotateWebhookSecretFunc: func(context.Context, string, string, time.Time) error {
+		RotateWebhookSecretFunc: func(context.Context, store.ProjectScope, string, string, time.Time) error {
 			require.Fail(t,
 
 				"RotateWebhookSecret must not be called for environment-scoped caller")
@@ -157,7 +157,7 @@ func TestHandleDeleteWebhookSubscription_NotFound(t *testing.T) {
 		GetWebhookSubscriptionFunc: func(_ context.Context, _ string) (*domain.WebhookSubscription, error) {
 			return nil, store.ErrWebhookSubscriptionNotFound
 		},
-		DeleteWebhookSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteWebhookSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return store.ErrWebhookSubscriptionNotFound
 		},
 	}

@@ -141,7 +141,7 @@ func TestHandleRotateWebhookSecret_EncryptsSecret(t *testing.T) {
 			}
 			return nil, store.ErrWebhookSubscriptionNotFound
 		},
-		RotateWebhookSecretFunc: func(_ context.Context, _ string, newSecret string, _ time.Time) error {
+		RotateWebhookSecretFunc: func(_ context.Context, _ store.ProjectScope, _ string, newSecret string, _ time.Time) error {
 			rotatedSecret = newSecret
 			return nil
 		},

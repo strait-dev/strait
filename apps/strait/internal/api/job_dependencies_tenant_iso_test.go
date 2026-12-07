@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -76,7 +77,7 @@ func TestTenantIso_JobDeps_Delete_RejectsCrossProject(t *testing.T) {
 		GetJobDependencyFunc: func(_ context.Context, id string) (*domain.JobDependency, error) {
 			return &domain.JobDependency{ID: id, JobID: "job-foreign"}, nil
 		},
-		DeleteJobDependencyFunc: func(_ context.Context, _ string) error {
+		DeleteJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			require.Fail(t,
 
 				"DeleteJobDependency must not be called for cross-project access")

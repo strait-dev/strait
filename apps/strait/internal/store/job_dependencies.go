@@ -118,21 +118,28 @@ func (q *Queries) GetJobDependency(ctx context.Context, id string) (*domain.JobD
 	return &dep, nil
 }
 
-func (q *Queries) DeleteJobDependency(ctx context.Context, id string) error {
+func (q *Queries) DeleteJobDependency(ctx context.Context, scope TenantScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJobDependency")
 	defer span.End()
 
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete job dependency: %w", err)
+	}
+
 	query := `
 		WITH deleted AS (
-			DELETE FROM job_dependencies
-			WHERE id = $1
-			RETURNING job_id
+			DELETE FROM job_dependencies d USING jobs owner
+			WHERE d.id = $1 AND owner.id = d.job_id AND owner.project_id = $2
+			  AND ($3::text = '' OR owner.environment_id = NULLIF($3::text, '')::uuid)
+			  AND ` + liveProject("$2") + `
+			RETURNING d.job_id
 		)
 		UPDATE jobs
 		SET cache_version = cache_version + 1
 		FROM deleted
 		WHERE jobs.id = deleted.job_id`
-	if _, err := q.db.Exec(ctx, query, id); err != nil {
+	if _, err := q.db.Exec(ctx, query, id, projectID, environmentID); err != nil {
 		return fmt.Errorf("delete job dependency: %w", err)
 	}
 

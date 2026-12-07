@@ -231,8 +231,8 @@ func TestGetAndDeleteJobDependencyUnit(t *testing.T) {
 			},
 		}
 
-		require.NoError(t, New(db).DeleteJobDependency(context.Background(), "dep-1"))
-		require.Equal(t, []any{"dep-1"}, args)
+		require.NoError(t, New(db).DeleteJobDependency(context.Background(), scopedProject(unitScopeProjectID), "dep-1"))
+		require.Equal(t, []any{"dep-1", unitScopeProjectID, ""}, args)
 	})
 }
 

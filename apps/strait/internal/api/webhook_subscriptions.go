@@ -161,7 +161,11 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, sub.ProjectID, "delete_webhook_subscription.project_match", "handleDeleteWebhookSubscription", "webhook_subscription", input.ID)
 
-	err = s.store.DeleteWebhookSubscription(ctx, input.ID)
+	scope, err := requestProjectScope(sub.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	err = s.store.DeleteWebhookSubscription(ctx, scope, input.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")
@@ -238,7 +242,11 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 	secretToStore := base64.StdEncoding.EncodeToString(enc)
 
 	graceExpiresAt := time.Now().Add(time.Duration(graceMins) * time.Minute)
-	if err := s.store.RotateWebhookSecret(ctx, input.ID, secretToStore, graceExpiresAt); err != nil {
+	scope, err := requestProjectScope(sub.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.RotateWebhookSecret(ctx, scope, input.ID, secretToStore, graceExpiresAt); err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")
 		}

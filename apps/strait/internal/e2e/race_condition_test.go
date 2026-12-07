@@ -382,7 +382,7 @@ func TestRace_WebhookDeliveryRetryAndNew(t *testing.T) {
 
 	// Retry the existing delivery.
 	wg.Go(func() {
-		_, _ = testStore.RetryWebhookDelivery(ctx, delivery.ID)
+		_, _ = testStore.RetryWebhookDelivery(ctx, testutil.AccessProjectScope(job.ProjectID), delivery.ID)
 	})
 
 	// Create new deliveries concurrently.

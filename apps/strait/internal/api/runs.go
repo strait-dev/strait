@@ -608,11 +608,16 @@ type SetDebugModeOutput struct {
 }
 
 func (s *Server) handleSetDebugMode(ctx context.Context, input *SetDebugModeInput) (*SetDebugModeOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	run, err := s.getRunForAccess(ctx, input.RunID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
 		return nil, err
 	}
 
-	if err := s.store.UpdateRunDebugMode(ctx, input.RunID, input.Body.DebugMode); err != nil {
+	if err := s.store.UpdateRunDebugMode(ctx, scope, input.RunID, input.Body.DebugMode); err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
@@ -669,11 +674,16 @@ type ResetIdempotencyKeyOutput struct {
 }
 
 func (s *Server) handleResetIdempotencyKey(ctx context.Context, input *ResetIdempotencyKeyInput) (*ResetIdempotencyKeyOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	run, err := s.getRunForAccess(ctx, input.RunID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
 		return nil, err
 	}
 
-	if err := s.store.ResetRunIdempotencyKey(ctx, input.RunID); err != nil {
+	if err := s.store.ResetRunIdempotencyKey(ctx, scope, input.RunID); err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found or not eligible for idempotency reset")
 		}
@@ -716,7 +726,11 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 		return nil, err
 	}
 
-	if err := s.store.RescheduleRun(ctx, input.RunID, req.ScheduledAt, req.Payload); err != nil {
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.RescheduleRun(ctx, scope, input.RunID, req.ScheduledAt, req.Payload); err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found or not eligible for rescheduling")
 		}

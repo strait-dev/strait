@@ -356,21 +356,27 @@ func (q *Queries) GetWebhookDelivery(ctx context.Context, projectID, id string) 
 	return d, nil
 }
 
-func (q *Queries) RetryWebhookDelivery(ctx context.Context, id string) (*domain.WebhookDelivery, error) {
+func (q *Queries) RetryWebhookDelivery(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookDelivery, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RetryWebhookDelivery")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("retry webhook delivery: %w", err)
+	}
 
 	now := time.Now().UTC()
 	query := `
 		UPDATE webhook_deliveries
 		SET status = 'pending', attempts = 0, last_status_code = NULL, last_error = NULL,
 			next_retry_at = $1, delivered_at = NULL, updated_at = NOW()
-		WHERE id = $2 AND status IN ('failed', 'dead')
+		WHERE id = $2 AND project_id = $3 AND status IN ('failed', 'dead')
+		  AND ` + liveProject("$3") + `
 		RETURNING id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 			last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
 			event_trigger_id, subscription_id, payload, webhook_secret, project_id`
 
-	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, now, id))
+	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, now, id, projectID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("webhook delivery not retriable")

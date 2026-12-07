@@ -412,7 +412,7 @@ func TestDeleteWebhookSubscription(t *testing.T) {
 		Active:     true,
 	}
 	require.NoError(t, q.CreateWebhookSubscription(ctx, sub))
-	require.NoError(t, q.DeleteWebhookSubscription(ctx, sub.ID))
+	require.NoError(t, q.DeleteWebhookSubscription(ctx, scopedProject(sub.ProjectID), sub.ID))
 
 	// Should be gone.
 	_, err := q.GetWebhookSubscription(ctx, sub.ID)
@@ -446,7 +446,7 @@ func TestDeleteWebhookSubscription_WithDeliveriesDetachesHistory(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWebhookDelivery(ctx,
 		delivery))
-	require.NoError(t, q.DeleteWebhookSubscription(ctx, sub.ID))
+	require.NoError(t, q.DeleteWebhookSubscription(ctx, scopedProject(sub.ProjectID), sub.ID))
 
 	if _, err := q.GetWebhookSubscription(ctx, sub.ID); !errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 		require.Failf(t, "test failure",
@@ -470,7 +470,7 @@ func TestDeleteWebhookSubscription_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.DeleteWebhookSubscription(ctx, newID())
+	err := q.DeleteWebhookSubscription(ctx, scopedProject(newID()), newID())
 	require.True(t, errors.Is(err, store.
 		ErrWebhookSubscriptionNotFound,
 	))

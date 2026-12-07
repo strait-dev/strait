@@ -299,8 +299,12 @@ func (s *Server) handleAdminUnmaskDLQ(ctx context.Context, input *AdminDLQRunInp
 		return nil, huma.Error500InternalServerError("failed to audit dlq unmask")
 	}
 
+	scope, err := requestScopeIn(ctx, original.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.UnmaskDLQRun(ctx, input.RunID); err != nil {
+		if err := txStore.UnmaskDLQRun(ctx, scope, input.RunID); err != nil {
 			return err
 		}
 		return record.Append(ctx, txStore, audit)
@@ -366,8 +370,12 @@ func (s *Server) handleAdminPurgeDLQ(ctx context.Context, input *AdminDLQRunInpu
 		return nil, huma.Error500InternalServerError("failed to audit dlq purge")
 	}
 
+	scope, err := requestScopeIn(ctx, original.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.PurgeDLQRun(ctx, input.RunID); err != nil {
+		if err := txStore.PurgeDLQRun(ctx, scope, input.RunID); err != nil {
 			return err
 		}
 		return record.Append(ctx, txStore, audit)

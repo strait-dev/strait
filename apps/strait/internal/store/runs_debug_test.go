@@ -169,22 +169,22 @@ func TestUpdateRunDebugMode(t *testing.T) {
 	t.Parallel()
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
-		db := &mockDBTX{execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		db := &mockDBTX{queryFn: unitRunInScope("run-1"), execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			require.Contains(t, sql, "UPDATE runs SET debug_mode")
 			require.Equal(t, []any{true, "run-1"}, args)
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		}}
 
-		require.NoError(t, New(db).UpdateRunDebugMode(context.Background(), "run-1", true))
+		require.NoError(t, New(db).UpdateRunDebugMode(context.Background(), scopedProject(unitScopeProjectID), "run-1", true))
 	})
 
 	t.Run("not found", func(t *testing.T) {
 		t.Parallel()
-		db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+		db := &mockDBTX{queryFn: unitRunInScope("missing-run"), execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.NewCommandTag("UPDATE 0"), nil
 		}}
 
-		err := New(db).UpdateRunDebugMode(context.Background(), "missing-run", false)
+		err := New(db).UpdateRunDebugMode(context.Background(), scopedProject(unitScopeProjectID), "missing-run", false)
 		require.ErrorIs(t, err, ErrRunNotFound)
 	})
 }

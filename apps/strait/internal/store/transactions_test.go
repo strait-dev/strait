@@ -75,7 +75,7 @@ func TestTransactionRequestOnADatabaseWithoutTransactions(t *testing.T) {
 		t.Parallel()
 		q, statements := newQueries(t)
 
-		require.ErrorIs(t, q.ResetRunIdempotencyKey(context.Background(), "run-1"), ErrTransactionUnsupported)
+		require.ErrorIs(t, q.ResetRunIdempotencyKey(context.Background(), scopedProject(unitScopeProjectID), "run-1"), ErrTransactionUnsupported)
 		require.ErrorIs(t,
 			q.ReceiveEventAndRequeueRun(context.Background(), "trigger-1", nil, time.Now(), "run-1"),
 			ErrTransactionUnsupported)

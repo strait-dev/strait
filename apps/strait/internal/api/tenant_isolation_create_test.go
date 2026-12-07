@@ -235,7 +235,7 @@ func TestDeleteEventSubscription_WrongSourceBlocked(t *testing.T) {
 				SourceID: "source-REAL",
 			}, nil
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			require.Fail(t,
 
 				"store.DeleteEventSubscription should not be called when source mismatch")
@@ -266,7 +266,7 @@ func TestDeleteEventSubscription_CorrectSourceAllowed(t *testing.T) {
 				SourceID: "source-1",
 			}, nil
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
 	}
@@ -443,7 +443,7 @@ func TestDeleteJobDependency_WrongJobBlocked(t *testing.T) {
 				CreatedAt:      time.Now(),
 			}, nil
 		},
-		DeleteJobDependencyFunc: func(_ context.Context, _ string) error {
+		DeleteJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			require.Fail(t,
 
 				"store.DeleteJobDependency should not be called when job mismatch")
@@ -477,7 +477,7 @@ func TestDeleteJobDependency_CorrectJobAllowed(t *testing.T) {
 				CreatedAt:      time.Now(),
 			}, nil
 		},
-		DeleteJobDependencyFunc: func(_ context.Context, _ string) error {
+		DeleteJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 	}

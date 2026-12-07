@@ -151,7 +151,11 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 	if !isRetriableWebhookDeliveryStatus(d.Status) {
 		return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")
 	}
-	retried, err := s.store.RetryWebhookDelivery(ctx, deliveryID)
+	scope, err := requestProjectScope(d.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	retried, err := s.store.RetryWebhookDelivery(ctx, scope, deliveryID)
 	if err != nil {
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "not found") {

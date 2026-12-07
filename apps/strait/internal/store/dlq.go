@@ -217,9 +217,13 @@ func (q *Queries) deadLetterConflict(ctx context.Context, op, runID string) erro
 // longer hidden by the DLQ age-out process. The run must already be in
 // dead_letter status; otherwise ErrRunConflict is returned. Returns
 // ErrRunNotFound if the run does not exist.
-func (q *Queries) UnmaskDLQRun(ctx context.Context, runID string) error {
+func (q *Queries) UnmaskDLQRun(ctx context.Context, scope TenantScope, runID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UnmaskDLQRun")
 	defer span.End()
+
+	if err := q.requireRunsInScope(ctx, scope, runID); err != nil {
+		return fmt.Errorf("unmask dlq run: %w", err)
+	}
 
 	tag, err := q.db.Exec(ctx,
 		`UPDATE runs SET visible_until = NULL WHERE id = $1 AND state = 'dead_letter'`, runID)
@@ -235,9 +239,13 @@ func (q *Queries) UnmaskDLQRun(ctx context.Context, runID string) error {
 // PurgeDLQRun hard-deletes a dead-letter run. Requires the caller to
 // already hold the dlq:purge scope. Returns ErrRunNotFound if the run
 // does not exist and ErrRunConflict if it is not in dead_letter status.
-func (q *Queries) PurgeDLQRun(ctx context.Context, runID string) error {
+func (q *Queries) PurgeDLQRun(ctx context.Context, scope TenantScope, runID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PurgeDLQRun")
 	defer span.End()
+
+	if err := q.requireRunsInScope(ctx, scope, runID); err != nil {
+		return fmt.Errorf("purge dlq run: %w", err)
+	}
 
 	var purged int64
 	query := runDeleteSQL(`SELECT id FROM runs WHERE id = $1 AND state = 'dead_letter' FOR UPDATE`)

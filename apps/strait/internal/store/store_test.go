@@ -511,7 +511,7 @@ func TestResetRunIdempotencyKey_NoTxSupport(t *testing.T) {
 	// mockDBTX does not implement TxBeginner.
 	db := &mockDBTX{}
 	q := New(db)
-	err := q.ResetRunIdempotencyKey(context.Background(), "run-1")
+	err := q.ResetRunIdempotencyKey(context.Background(), scopedProject(unitScopeProjectID), "run-1")
 	require.Error(t,
 		err)
 

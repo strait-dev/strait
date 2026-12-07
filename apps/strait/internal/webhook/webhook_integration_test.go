@@ -659,7 +659,7 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 	subs, err := st.ListWebhookSubscriptions(ctx, projectID)
 	require.NoError(t, err)
 	require.Len(t, subs, 2)
-	require.NoError(t, st.DeleteWebhookSubscription(ctx, sub.ID))
+	require.NoError(t, st.DeleteWebhookSubscription(ctx, testutil.AccessProjectScope(sub.ProjectID), sub.ID))
 
 	// Delete
 
@@ -668,7 +668,7 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 	require.Len(t, subs, 1)
 
 	// Delete non-existent should return error.
-	err = st.DeleteWebhookSubscription(ctx, testutil.ID("non-existent-id"))
+	err = st.DeleteWebhookSubscription(ctx, testutil.AccessProjectScope(sub.ProjectID), testutil.ID("non-existent-id"))
 	require.Error(t, err)
 
 	// Get deleted should return error.

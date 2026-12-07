@@ -38,8 +38,7 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 
 		subs[0].
 			ID)
-	require.NoError(t, q.DeleteWebhookSubscription(ctx, sub.
-		ID))
+	require.NoError(t, q.DeleteWebhookSubscription(ctx, scopedProject(sub.ProjectID), sub.ID))
 
 	_, err = q.GetWebhookSubscription(ctx, sub.ID)
 	require.True(t, errors.Is(err, store.

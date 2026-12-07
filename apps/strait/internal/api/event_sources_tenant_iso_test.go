@@ -40,7 +40,7 @@ func TestTenantIso_EventSources_DeleteSub_RejectsCrossProject(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, _, _ string) (*domain.EventSource, error) {
 			return nil, store.ErrEventSourceNotFound
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			require.Fail(t,
 
 				"DeleteEventSubscription must not be called for cross-project delete")

@@ -80,7 +80,8 @@ func TestDBG008_DebugModeChangeIsAudited(t *testing.T) {
 				events []*domain.AuditEvent
 			)
 			ms := &APIStoreMock{
-				UpdateRunDebugModeFunc: func(context.Context, string, bool) error { return nil },
+				GetRunFunc:             runInOneProject,
+				UpdateRunDebugModeFunc: func(context.Context, store.TenantScope, string, bool) error { return nil },
 				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 					mu.Lock()
 					defer mu.Unlock()
@@ -116,7 +117,8 @@ func TestDBG008_DebugModeChangeIsAudited(t *testing.T) {
 		t.Parallel()
 		audited := false
 		ms := &APIStoreMock{
-			UpdateRunDebugModeFunc: func(context.Context, string, bool) error { return store.ErrRunNotFound },
+			GetRunFunc:             runInOneProject,
+			UpdateRunDebugModeFunc: func(context.Context, store.TenantScope, string, bool) error { return store.ErrRunNotFound },
 			AppendAuditEventsFunc: perAuditEvent(func(context.Context, *domain.AuditEvent) error {
 				audited = true
 				return nil

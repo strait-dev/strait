@@ -3056,7 +3056,7 @@ func TestJobDependency_CRUD(t *testing.T) {
 	}
 	require.NoError(t, q.CreateJobDependency(ctx,
 		dep2))
-	require.NoError(t, q.DeleteJobDependency(ctx,
+	require.NoError(t, q.DeleteJobDependency(ctx, scopedProject(job.ProjectID),
 		dep.ID),
 	)
 
@@ -3086,7 +3086,7 @@ func TestJobDependency_CRUD(t *testing.T) {
 	require.Len(t, emptyDeps,
 
 		0)
-	require.NoError(t, q.DeleteJobDependency(ctx,
+	require.NoError(t, q.DeleteJobDependency(ctx, scopedProject(job.ProjectID),
 		newID(),
 	))
 
@@ -5991,8 +5991,7 @@ func TestUpdateRunDebugMode(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.False(t, got.DebugMode)
-	require.NoError(t, q.UpdateRunDebugMode(ctx,
-		run.ID,
+	require.NoError(t, q.UpdateRunDebugMode(ctx, scopedProject(run.ProjectID), run.ID,
 		true))
 
 	// Enable debug mode
@@ -6001,8 +6000,7 @@ func TestUpdateRunDebugMode(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, got.DebugMode)
 
-	require.NoError(t, q.UpdateRunDebugMode(ctx,
-		run.ID,
+	require.NoError(t, q.UpdateRunDebugMode(ctx, scopedProject(run.ProjectID), run.ID,
 		false))
 
 	// Disable debug mode
@@ -6012,7 +6010,7 @@ func TestUpdateRunDebugMode(t *testing.T) {
 	require.False(t, got.DebugMode)
 
 	// Nonexistent run
-	err = q.UpdateRunDebugMode(ctx, newID(), true)
+	err = q.UpdateRunDebugMode(ctx, scopedProject(newID()), newID(), true)
 	require.True(t, errors.Is(err, store.
 		ErrRunNotFound,
 	))
@@ -9023,7 +9021,7 @@ func TestRetryWebhookDelivery(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWebhookDelivery(ctx, failed))
 
-	retried, err := q.RetryWebhookDelivery(ctx, failed.ID)
+	retried, err := q.RetryWebhookDelivery(ctx, scopedProject(job.ProjectID), failed.ID)
 	require.NoError(t, err)
 	require.False(t, retried.
 		Status !=

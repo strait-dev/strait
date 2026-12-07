@@ -165,6 +165,7 @@ func TestDLQUnmaskAndPurgeUnit(t *testing.T) {
 		t.Parallel()
 
 		db := &mockDBTX{
+			queryFn: unitRunInScope("run-1"),
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				require.Contains(t, sql, "UPDATE runs SET visible_until = NULL")
 				require.Contains(t, sql, "state = 'dead_letter'")
@@ -183,8 +184,8 @@ func TestDLQUnmaskAndPurgeUnit(t *testing.T) {
 		}
 		q := New(db)
 
-		require.NoError(t, q.UnmaskDLQRun(context.Background(), "run-1"))
-		require.NoError(t, q.PurgeDLQRun(context.Background(), "run-1"))
+		require.NoError(t, q.UnmaskDLQRun(context.Background(), scopedProject(unitScopeProjectID), "run-1"))
+		require.NoError(t, q.PurgeDLQRun(context.Background(), scopedProject(unitScopeProjectID), "run-1"))
 	})
 
 	t.Run("unmask and purge disambiguate empty returning", func(t *testing.T) {
@@ -208,6 +209,7 @@ func TestDLQUnmaskAndPurgeUnit(t *testing.T) {
 				t.Parallel()
 
 				db := &mockDBTX{
+					queryFn: unitRunInScope("run-1"),
 					execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 						return pgconn.NewCommandTag("UPDATE 0"), nil
 					},
@@ -227,9 +229,9 @@ func TestDLQUnmaskAndPurgeUnit(t *testing.T) {
 				}
 				var err error
 				if tt.purge {
-					err = New(db).PurgeDLQRun(context.Background(), "run-1")
+					err = New(db).PurgeDLQRun(context.Background(), scopedProject(unitScopeProjectID), "run-1")
 				} else {
-					err = New(db).UnmaskDLQRun(context.Background(), "run-1")
+					err = New(db).UnmaskDLQRun(context.Background(), scopedProject(unitScopeProjectID), "run-1")
 				}
 				require.ErrorIs(t, err, tt.wantErr)
 				if tt.wantString != "" {

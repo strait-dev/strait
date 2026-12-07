@@ -136,8 +136,7 @@ func TestResumeJob_SkipsDuplicateWrite(t *testing.T) {
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-resume-noop"))
-	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "temporary"),
-	)
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "temporary"))
 	require.NoError(t, q.ResumeJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	var resumedXmin string

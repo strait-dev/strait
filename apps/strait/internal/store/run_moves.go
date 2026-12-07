@@ -608,9 +608,13 @@ func (q *Queries) ActivateDueRuns(ctx context.Context, limit int) (int64, error)
 
 // RescheduleRun changes the start time, and optionally the payload, of a run that has not
 // started. It returns ErrRunNotFound when there is no such run.
-func (q *Queries) RescheduleRun(ctx context.Context, runID string, scheduledAt time.Time, payload json.RawMessage) error {
+func (q *Queries) RescheduleRun(ctx context.Context, scope TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RescheduleRun")
 	defer span.End()
+
+	if err := q.requireRunsInScope(ctx, scope, runID); err != nil {
+		return fmt.Errorf("reschedule run: %w", err)
+	}
 
 	query := `
 WITH candidates AS (
@@ -782,9 +786,13 @@ func (q *Queries) UpdateRunMetadataForActiveRun(ctx context.Context, id string, 
 }
 
 // UpdateRunDebugMode turns debug capture on or off for a run.
-func (q *Queries) UpdateRunDebugMode(ctx context.Context, runID string, debugMode bool) error {
+func (q *Queries) UpdateRunDebugMode(ctx context.Context, scope TenantScope, runID string, debugMode bool) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunDebugMode")
 	defer span.End()
+
+	if err := q.requireRunsInScope(ctx, scope, runID); err != nil {
+		return fmt.Errorf("update run debug mode: %w", err)
+	}
 
 	tag, err := q.db.Exec(ctx, `UPDATE runs SET debug_mode = $1 WHERE id = $2`, debugMode, runID)
 	if err != nil {
@@ -797,12 +805,15 @@ func (q *Queries) UpdateRunDebugMode(ctx context.Context, runID string, debugMod
 }
 
 // ResetRunIdempotencyKey frees the key of a run that is not running or waiting.
-func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, runID string) error {
+func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, scope TenantScope, runID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResetRunIdempotencyKey")
 	defer span.End()
 
 	if _, ok := q.db.(TxBeginner); !ok {
 		return fmt.Errorf("reset idempotency key requires transaction support: %w", ErrTransactionUnsupported)
+	}
+	if err := q.requireRunsInScope(ctx, scope, runID); err != nil {
+		return fmt.Errorf("reset idempotency key: %w", err)
 	}
 
 	return q.withTx(ctx, func(txQ *Queries) error {

@@ -292,7 +292,7 @@ func TestCacheVersion_JobDependencyRoundTripAndBump(t *testing.T) {
 	require.EqualValues(t, 2, dependents[0].
 		CacheVersion,
 	)
-	require.NoError(t, q.DeleteJobDependency(ctx,
+	require.NoError(t, q.DeleteJobDependency(ctx, scopedProject(job.ProjectID),
 		dep.ID,
 	))
 

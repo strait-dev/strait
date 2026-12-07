@@ -735,7 +735,7 @@ func TestHandleDeleteJobDependency_Success(t *testing.T) {
 		return &domain.JobDependency{ID: id, JobID: "job-1", DependsOnJobID: "job-other", Condition: "completed"}, nil
 	}
 	deletedID := ""
-	ms.DeleteJobDependencyFunc = func(_ context.Context, id string) error {
+	ms.DeleteJobDependencyFunc = func(_ context.Context, _ store.TenantScope, id string) error {
 		deletedID = id
 		return nil
 	}
@@ -2174,7 +2174,8 @@ func TestHandleSetDebugMode_Success(t *testing.T) {
 	var calledRunID string
 	var calledDebugMode bool
 	ms := &APIStoreMock{
-		UpdateRunDebugModeFunc: func(_ context.Context, runID string, debugMode bool) error {
+		GetRunFunc: runInOneProject,
+		UpdateRunDebugModeFunc: func(_ context.Context, _ store.TenantScope, runID string, debugMode bool) error {
 			calledRunID = runID
 			calledDebugMode = debugMode
 			return nil
@@ -2196,7 +2197,8 @@ func TestHandleSetDebugMode_Success(t *testing.T) {
 func TestHandleSetDebugMode_RunNotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		UpdateRunDebugModeFunc: func(_ context.Context, _ string, _ bool) error {
+		GetRunFunc: runInOneProject,
+		UpdateRunDebugModeFunc: func(_ context.Context, _ store.TenantScope, _ string, _ bool) error {
 			return store.ErrRunNotFound
 		},
 	}

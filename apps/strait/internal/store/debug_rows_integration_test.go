@@ -56,7 +56,7 @@ func TestDBG001_DBG004_DebugModeStoredAndCaptureKeptWhenTurnedOff(t *testing.T) 
 	})
 
 	t.Run("DBG-004 turning debug mode off keeps what was captured while it was on", func(t *testing.T) {
-		require.NoError(t, q.UpdateRunDebugMode(ctx, run.ID, false))
+		require.NoError(t, q.UpdateRunDebugMode(ctx, scopedProject(run.ProjectID), run.ID, false))
 
 		bundle, err := q.GetDebugBundle(ctx, run.ID)
 		require.NoError(t, err)
@@ -67,7 +67,7 @@ func TestDBG001_DBG004_DebugModeStoredAndCaptureKeptWhenTurnedOff(t *testing.T) 
 	})
 
 	t.Run("DBG-004 turning it back on later keeps the earlier capture and adds only new capture", func(t *testing.T) {
-		require.NoError(t, q.UpdateRunDebugMode(ctx, run.ID, true))
+		require.NoError(t, q.UpdateRunDebugMode(ctx, scopedProject(run.ProjectID), run.ID, true))
 		seedDebugCapture(t, ctx, run.ID, "turned-on-again")
 
 		bundle, err := q.GetDebugBundle(ctx, run.ID)

@@ -94,8 +94,7 @@ func TestDeleteJobDependency(t *testing.T) {
 	}
 	require.NoError(t, q.CreateJobDependency(ctx,
 		dep))
-	require.NoError(t, q.DeleteJobDependency(ctx,
-		dep.ID))
+	require.NoError(t, q.DeleteJobDependency(ctx, scopedProject(projectID), dep.ID))
 
 	deps, err := q.ListJobDependencies(ctx, job.ID, 100, nil)
 	require.NoError(t, err)

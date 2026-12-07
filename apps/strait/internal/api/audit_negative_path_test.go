@@ -150,7 +150,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 				ms.GetWebhookSubscriptionFunc = func(_ context.Context, id string) (*domain.WebhookSubscription, error) {
 					return &domain.WebhookSubscription{ID: id, ProjectID: "proj-1"}, nil
 				}
-				ms.DeleteWebhookSubscriptionFunc = func(_ context.Context, _ string) error {
+				ms.DeleteWebhookSubscriptionFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 					return forcedErr
 				}
 			},

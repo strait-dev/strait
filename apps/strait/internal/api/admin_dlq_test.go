@@ -62,12 +62,12 @@ func TestHandleAdminUnmaskDLQ_Conflict(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, ProjectID: "p", Status: domain.RunStateDeadLetter}, nil
 		},
-		UnmaskDLQRunFunc: func(_ context.Context, _ string) error {
+		UnmaskDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return errors.New("wrap: " + store.ErrRunConflict.Error())
 		},
 	}
 	// Wrap properly via the sentinel to exercise the 409 branch.
-	mock.UnmaskDLQRunFunc = func(_ context.Context, _ string) error {
+	mock.UnmaskDLQRunFunc = func(_ context.Context, _ store.TenantScope, _ string) error {
 		return store.ErrRunConflict
 	}
 	srv := newTestServer(t, mock, &mockQueue{}, nil)
@@ -86,7 +86,7 @@ func TestHandleAdminUnmaskDLQ_AuditFailureFailsRequest(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		UnmaskDLQRunFunc: func(_ context.Context, _ string) error {
+		UnmaskDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			unmaskCalls++
 			return nil
 		},
@@ -119,7 +119,7 @@ func TestHandleAdminPurgeDLQ_OK(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
+		PurgeDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			purgeCalls++
 			return nil
 		},
@@ -147,7 +147,7 @@ func TestHandleAdminPurgeDLQ_AuditFailureFailsRequest(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
+		PurgeDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			purgeCalls++
 			return nil
 		},
@@ -311,7 +311,7 @@ func TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
+		PurgeDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {

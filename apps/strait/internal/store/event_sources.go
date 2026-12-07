@@ -243,13 +243,19 @@ func (q *Queries) GetEventSubscription(ctx context.Context, subID string) (*doma
 	return &sub, nil
 }
 
-func (q *Queries) DeleteEventSubscription(ctx context.Context, subID string) error {
+func (q *Queries) DeleteEventSubscription(ctx context.Context, scope ProjectScope, subID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteEventSubscription")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete event subscription: %w", err)
+	}
+
 	result, err := q.db.Exec(ctx, `
-		DELETE FROM event_subscriptions WHERE id = $1
-	`, subID)
+		DELETE FROM event_subscriptions sub USING event_sources src
+		WHERE sub.id = $1 AND src.id = sub.source_id AND src.project_id = $2
+		  AND `+liveProject("$2"), subID, projectID)
 	if err != nil {
 		return fmt.Errorf("delete event subscription: %w", err)
 	}

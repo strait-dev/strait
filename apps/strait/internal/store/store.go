@@ -155,15 +155,15 @@ type RunStore interface {
 	GetEndpointHealthScore(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
 	UpsertEndpointHealthScore(ctx context.Context, score *domain.EndpointHealthScore) error
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
-	UpdateRunDebugMode(ctx context.Context, runID string, debugMode bool) error
+	UpdateRunDebugMode(ctx context.Context, scope TenantScope, runID string, debugMode bool) error
 	ListRunLineage(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	SumRunCostMicrousd(ctx context.Context, runID string) (int64, error)
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error)
 	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
 	BulkCancelRuns(ctx context.Context, ids []string, finishedAt time.Time, reason string) ([]BulkCancelResult, error)
 	CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
-	ResetRunIdempotencyKey(ctx context.Context, runID string) error
-	RescheduleRun(ctx context.Context, runID string, scheduledAt time.Time, payload json.RawMessage) error
+	ResetRunIdempotencyKey(ctx context.Context, scope TenantScope, runID string) error
+	RescheduleRun(ctx context.Context, scope TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error
 	BulkCancelByFilter(ctx context.Context, projectID string, f BulkCancelFilter, now time.Time, reason string) ([]string, error)
 	CreateRunResourceSnapshot(ctx context.Context, snapshot *domain.RunResourceSnapshot) error
 	ListRunResourceSnapshots(ctx context.Context, runID string, from, to *time.Time, limit int) ([]domain.RunResourceSnapshot, error)
@@ -240,7 +240,7 @@ type WebhookDeliveryStore interface {
 	UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries []*domain.WebhookDelivery) ([]string, error)
 	ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error)
 	GetWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error)
-	RetryWebhookDelivery(ctx context.Context, id string) (*domain.WebhookDelivery, error)
+	RetryWebhookDelivery(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookDelivery, error)
 	ListPendingWebhookRetries(ctx context.Context) ([]domain.WebhookDelivery, error)
 	ListPendingRunWebhookDeliveries(ctx context.Context) ([]domain.WebhookDelivery, error)
 	DeleteOldWebhookDeliveries(ctx context.Context, before time.Time, limit int) (int, error)
@@ -250,8 +250,8 @@ type WebhookSubscriptionStore interface {
 	CreateWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error
 	GetWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error)
 	ListWebhookSubscriptions(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
-	DeleteWebhookSubscription(ctx context.Context, id string) error
-	RotateWebhookSecret(ctx context.Context, id, newSecret string, graceExpiresAt time.Time) error
+	DeleteWebhookSubscription(ctx context.Context, scope ProjectScope, id string) error
+	RotateWebhookSecret(ctx context.Context, scope ProjectScope, id, newSecret string, graceExpiresAt time.Time) error
 	GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)
 }
 
@@ -389,7 +389,7 @@ type EventSourceStore interface {
 	CreateEventSubscription(ctx context.Context, sub *domain.EventSubscription) error
 	GetEventSubscription(ctx context.Context, subID string) (*domain.EventSubscription, error)
 	ListEventSubscriptionsBySource(ctx context.Context, sourceID string) ([]domain.EventSubscription, error)
-	DeleteEventSubscription(ctx context.Context, subID string) error
+	DeleteEventSubscription(ctx context.Context, scope ProjectScope, subID string) error
 }
 
 // JobMemoryStore defines operations for job-level persistent memory.

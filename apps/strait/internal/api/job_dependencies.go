@@ -195,7 +195,11 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 	if dep.JobID != input.JobID {
 		return nil, huma.Error404NotFound("job dependency not found")
 	}
-	if err := s.store.DeleteJobDependency(ctx, input.DepID); err != nil {
+	scope, err := requestScopeIn(ctx, job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteJobDependency(ctx, scope, input.DepID); err != nil {
 		return nil, huma.Error500InternalServerError("failed to delete job dependency")
 	}
 	s.refreshJobDependencyCacheAfterMutation(ctx, input.JobID)

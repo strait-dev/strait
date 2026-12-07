@@ -876,8 +876,7 @@ func TestRuns_ResetRunIdempotencyKey_HappyPath(t *testing.T) {
 	r := baseRun(job, newID())
 	r.IdempotencyKey = "unique-key-123"
 	mustCreateKeyedRun(t, ctx, q, r)
-	require.NoError(t, q.ResetRunIdempotencyKey(
-		ctx, r.ID))
+	require.NoError(t, q.ResetRunIdempotencyKey(ctx, scopedProject(r.ProjectID), r.ID))
 
 	got, err := q.GetRun(ctx, r.ID)
 	require.NoError(t, err)
@@ -897,8 +896,7 @@ func TestRuns_ResetRunIdempotencyKey_AlreadyEmpty(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-reset-idemp-empty"))
 	r := mustCreateRun(t, ctx, q, job)
-	require.NoError(t, q.ResetRunIdempotencyKey(
-		ctx, r.ID))
+	require.NoError(t, q.ResetRunIdempotencyKey(ctx, scopedProject(r.ProjectID), r.ID))
 
 	// Should be a no-op when idempotency_key is already empty.
 
@@ -909,7 +907,7 @@ func TestRuns_ResetRunIdempotencyKey_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.ResetRunIdempotencyKey(ctx, newID())
+	err := q.ResetRunIdempotencyKey(ctx, scopedProject(newID()), newID())
 	require.Error(t, err)
 
 }
@@ -928,7 +926,7 @@ func TestRuns_RescheduleRun_HappyPath(t *testing.T) {
 		r))
 
 	newSchedule := time.Now().UTC().Add(2 * time.Hour)
-	require.NoError(t, q.RescheduleRun(ctx, r.ID,
+	require.NoError(t, q.RescheduleRun(ctx, scopedProject(r.ProjectID), r.ID,
 		newSchedule, nil,
 	))
 
@@ -957,7 +955,7 @@ func TestRuns_RescheduleRun_SameScheduleIsNotAMove(t *testing.T) {
 	r.ScheduledAt = &scheduledAt
 	require.NoError(t, q.CreateRun(ctx, r))
 
-	require.NoError(t, q.RescheduleRun(ctx, r.ID, scheduledAt, nil))
+	require.NoError(t, q.RescheduleRun(ctx, scopedProject(r.ProjectID), r.ID, scheduledAt, nil))
 
 	var generation int64
 	var events, outbox int
@@ -976,7 +974,7 @@ func TestRuns_RescheduleRun_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.RescheduleRun(ctx, newID(), time.Now().UTC().Add(time.Hour), nil)
+	err := q.RescheduleRun(ctx, scopedProject(newID()), newID(), time.Now().UTC().Add(time.Hour), nil)
 	require.Error(t, err)
 
 }
@@ -992,7 +990,7 @@ func TestRuns_RescheduleRun_CannotRescheduleExecuting(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 
-	err := q.RescheduleRun(ctx, r.ID, time.Now().UTC().Add(time.Hour), nil)
+	err := q.RescheduleRun(ctx, scopedProject(r.ProjectID), r.ID, time.Now().UTC().Add(time.Hour), nil)
 	require.Error(t, err)
 
 }

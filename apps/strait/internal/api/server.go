@@ -138,7 +138,7 @@ type JobStore interface {
 	CreateJobDependency(ctx context.Context, dep *domain.JobDependency) error
 	GetJobDependency(ctx context.Context, id string) (*domain.JobDependency, error)
 	ListJobDependencies(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error)
-	DeleteJobDependency(ctx context.Context, id string) error
+	DeleteJobDependency(ctx context.Context, scope store.TenantScope, id string) error
 	AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error)
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 	UpdateProjectDefaultRegion(ctx context.Context, scope store.ProjectScope, defaultRegion string) error
@@ -194,18 +194,18 @@ type RunLifecycleStore interface {
 	ReplayDeadLetter(ctx context.Context, scope store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	UpdateRunMetadata(ctx context.Context, id string, annotations map[string]string) error
-	UpdateRunDebugMode(ctx context.Context, runID string, debugMode bool) error
-	UnmaskDLQRun(ctx context.Context, runID string) error
-	PurgeDLQRun(ctx context.Context, runID string) error
+	UpdateRunDebugMode(ctx context.Context, scope store.TenantScope, runID string, debugMode bool) error
+	UnmaskDLQRun(ctx context.Context, scope store.TenantScope, runID string) error
+	PurgeDLQRun(ctx context.Context, scope store.TenantScope, runID string) error
 	AreAllDescendantsTerminal(ctx context.Context, parentRunID string) (bool, error)
 	ReceiveSpawnWait(ctx context.Context, parentRunID, childRunID string) error
 	UpdateHeartbeat(ctx context.Context, id string) error
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
-	RescheduleRun(ctx context.Context, runID string, scheduledAt time.Time, payload json.RawMessage) error
+	RescheduleRun(ctx context.Context, scope store.TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error
 	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
 	BulkCancelRuns(ctx context.Context, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
 	CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
-	ResetRunIdempotencyKey(ctx context.Context, runID string) error
+	ResetRunIdempotencyKey(ctx context.Context, scope store.TenantScope, runID string) error
 }
 
 // RunEventStore handles event, checkpoint, and output data.
@@ -223,15 +223,15 @@ type RunEventStore interface {
 type RunWebhookStore interface {
 	ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error)
 	GetWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error)
-	RetryWebhookDelivery(ctx context.Context, id string) (*domain.WebhookDelivery, error)
+	RetryWebhookDelivery(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookDelivery, error)
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	ReplayWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error)
 	CreateWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error
 	ListWebhookSubscriptions(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
 	GetWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error)
-	DeleteWebhookSubscription(ctx context.Context, id string) error
-	RotateWebhookSecret(ctx context.Context, id, newSecret string, graceExpiresAt time.Time) error
+	DeleteWebhookSubscription(ctx context.Context, scope store.ProjectScope, id string) error
+	RotateWebhookSecret(ctx context.Context, scope store.ProjectScope, id, newSecret string, graceExpiresAt time.Time) error
 	GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)
 }
 
@@ -318,7 +318,7 @@ type EventSourceStore interface {
 	CreateEventSubscription(ctx context.Context, sub *domain.EventSubscription) error
 	GetEventSubscription(ctx context.Context, subID string) (*domain.EventSubscription, error)
 	ListEventSubscriptionsBySource(ctx context.Context, sourceID string) ([]domain.EventSubscription, error)
-	DeleteEventSubscription(ctx context.Context, subID string) error
+	DeleteEventSubscription(ctx context.Context, scope store.ProjectScope, subID string) error
 	AcceptEvent(ctx context.Context, scope store.ProjectScope, event *domain.InboundEvent, window time.Duration) (bool, error)
 	SetEventOutcomes(ctx context.Context, scope store.ProjectScope, eventID string, outcomes []domain.InboundEventOutcome) error
 }

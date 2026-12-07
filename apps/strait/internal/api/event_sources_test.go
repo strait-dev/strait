@@ -326,7 +326,7 @@ func TestHandleDeleteEventSubscription_Success(t *testing.T) {
 		GetEventSubscriptionFunc: func(_ context.Context, subID string) (*domain.EventSubscription, error) {
 			return &domain.EventSubscription{ID: subID, SourceID: "src-1"}, nil
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
 	}

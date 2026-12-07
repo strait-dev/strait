@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +26,7 @@ func TestTenantIso_AdminDLQ_Unmask_UsesScopedFetch(t *testing.T) {
 			getCalls++
 			return &domain.JobRun{ID: id, ProjectID: "proj-other", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		UnmaskDLQRunFunc: func(_ context.Context, _ string) error {
+		UnmaskDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			unmaskCalled = true
 			return nil
 		},
@@ -53,7 +54,7 @@ func TestTenantIso_AdminDLQ_Purge_UsesScopedFetch(t *testing.T) {
 			getCalls++
 			return &domain.JobRun{ID: id, ProjectID: "proj-other", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
+		PurgeDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			purgeCalled = true
 			return nil
 		},

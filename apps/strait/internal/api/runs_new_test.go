@@ -16,10 +16,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// runInOneProject answers the lookup a run handler makes before it writes.
+func runInOneProject(_ context.Context, id string) (*domain.JobRun, error) {
+	return &domain.JobRun{ID: id, ProjectID: "proj-1"}, nil
+}
+
 func TestHandleResetIdempotencyKey_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ResetRunIdempotencyKeyFunc: func(_ context.Context, runID string) error {
+		GetRunFunc: runInOneProject,
+		ResetRunIdempotencyKeyFunc: func(_ context.Context, _ store.TenantScope, runID string) error {
 			require.Equal(t, "run-abc", runID)
 
 			return nil
@@ -37,7 +43,8 @@ func TestHandleResetIdempotencyKey_Success(t *testing.T) {
 func TestHandleResetIdempotencyKey_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ResetRunIdempotencyKeyFunc: func(_ context.Context, _ string) error {
+		GetRunFunc: runInOneProject,
+		ResetRunIdempotencyKeyFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return store.ErrRunNotFound
 		},
 	}
@@ -53,7 +60,7 @@ func TestHandleRescheduleRun_Success(t *testing.T) {
 	t.Parallel()
 	scheduledAt := time.Now().Add(1 * time.Hour).Truncate(time.Second)
 	ms := &APIStoreMock{
-		RescheduleRunFunc: func(_ context.Context, runID string, at time.Time, _ json.RawMessage) error {
+		RescheduleRunFunc: func(_ context.Context, _ store.TenantScope, runID string, at time.Time, _ json.RawMessage) error {
 			require.Equal(t, "run-r1", runID)
 
 			return nil
@@ -84,7 +91,7 @@ func TestHandleRescheduleRun_NotFound(t *testing.T) {
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return nil, store.ErrRunNotFound
 		},
-		RescheduleRunFunc: func(_ context.Context, _ string, _ time.Time, _ json.RawMessage) error {
+		RescheduleRunFunc: func(_ context.Context, _ store.TenantScope, _ string, _ time.Time, _ json.RawMessage) error {
 			return store.ErrRunNotFound
 		},
 	}

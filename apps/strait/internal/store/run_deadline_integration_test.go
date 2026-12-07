@@ -70,7 +70,7 @@ func TestRunTimeoutIsStoredOnTheRun(t *testing.T) {
 		assert.WithinDuration(t, run.ScheduledAt.Add(time.Minute), *got.DeadlineAt, time.Second)
 
 		later := time.Now().Add(3 * time.Hour)
-		require.NoError(t, q.RescheduleRun(ctx, run.ID, later, nil))
+		require.NoError(t, q.RescheduleRun(ctx, scopedProject(run.ProjectID), run.ID, later, nil))
 		got, err = q.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 		require.NotNil(t, got.DeadlineAt)

@@ -269,14 +269,14 @@ func TestDeleteEventSubscription(t *testing.T) {
 		Enabled:    true,
 	}
 	require.NoError(t, q.CreateEventSubscription(ctx, sub))
-	require.NoError(t, q.DeleteEventSubscription(ctx, sub.ID))
+	require.NoError(t, q.DeleteEventSubscription(ctx, scopedProject(src.ProjectID), sub.ID))
 
 	subs, err := q.ListEventSubscriptionsBySource(ctx, src.ID)
 	require.NoError(t, err)
 	require.Len(t, subs, 0)
 
 	// Deleting the same subscription again should return ErrEventSubscriptionNotFound.
-	err = q.DeleteEventSubscription(ctx, sub.ID)
+	err = q.DeleteEventSubscription(ctx, scopedProject(src.ProjectID), sub.ID)
 	require.True(t, errors.Is(err, store.
 		ErrEventSubscriptionNotFound,
 	))

@@ -232,34 +232,42 @@ func (q *Queries) ListWebhookSubscriptions(ctx context.Context, projectID string
 	return subs, nil
 }
 
-func (q *Queries) DeleteWebhookSubscription(ctx context.Context, id string) error {
+func (q *Queries) DeleteWebhookSubscription(ctx context.Context, scope ProjectScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteWebhookSubscription")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete webhook subscription: %w", err)
+	}
+
 	if _, ok := TxFromContext(ctx); ok {
-		return q.deleteWebhookSubscriptionLocked(ctx, id)
+		return q.deleteWebhookSubscriptionLocked(ctx, projectID, id)
 	}
 	if _, ok := q.db.(pgx.Tx); ok {
-		return q.deleteWebhookSubscriptionLocked(ctx, id)
+		return q.deleteWebhookSubscriptionLocked(ctx, projectID, id)
 	}
 
 	_, ok := q.db.(TxBeginner)
 	if !ok {
-		return q.deleteWebhookSubscriptionLocked(ctx, id)
+		return q.deleteWebhookSubscriptionLocked(ctx, projectID, id)
 	}
 
 	return q.withTx(ctx, func(txq *Queries) error {
-		return txq.deleteWebhookSubscriptionLocked(ctx, id)
+		return txq.deleteWebhookSubscriptionLocked(ctx, projectID, id)
 	})
 }
 
-func (q *Queries) deleteWebhookSubscriptionLocked(ctx context.Context, id string) error {
-	if _, err := q.db.Exec(ctx, `UPDATE webhook_deliveries SET subscription_id = NULL WHERE subscription_id = $1`, id); err != nil {
+func (q *Queries) deleteWebhookSubscriptionLocked(ctx context.Context, projectID, id string) error {
+	if _, err := q.db.Exec(ctx, `
+		UPDATE webhook_deliveries SET subscription_id = NULL
+		WHERE subscription_id = $1
+		  AND EXISTS (SELECT 1 FROM webhook_subscriptions s WHERE s.id = $1 AND s.project_id = $2)`, id, projectID); err != nil {
 		return fmt.Errorf("detach webhook deliveries from subscription: %w", err)
 	}
 
-	query := `DELETE FROM webhook_subscriptions WHERE id = $1`
-	tag, err := q.db.Exec(ctx, query, id)
+	query := `DELETE FROM webhook_subscriptions WHERE id = $1 AND project_id = $2 AND ` + liveProject("$2")
+	tag, err := q.db.Exec(ctx, query, id, projectID)
 	if err != nil {
 		return fmt.Errorf("delete webhook subscription: %w", err)
 	}
@@ -294,18 +302,23 @@ func (q *Queries) GetWebhookSubscription(ctx context.Context, id string) (*domai
 // RotateWebhookSecret rotates the signing secret for a webhook subscription.
 // The current secret is moved to previous_secret, and the new secret takes effect.
 // During the grace period, both secrets are available for signing.
-func (q *Queries) RotateWebhookSecret(ctx context.Context, id, newSecret string, graceExpiresAt time.Time) error {
+func (q *Queries) RotateWebhookSecret(ctx context.Context, scope ProjectScope, id, newSecret string, graceExpiresAt time.Time) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RotateWebhookSecret")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("rotate webhook secret: %w", err)
+	}
 
 	query := `
 		UPDATE webhook_subscriptions
 		SET previous_secret = secret,
 		    secret = $2,
 		    secret_grace_expires_at = $3
-		WHERE id = $1`
+		WHERE id = $1 AND project_id = $4 AND ` + liveProject("$4")
 
-	tag, err := q.db.Exec(ctx, query, id, newSecret, graceExpiresAt)
+	tag, err := q.db.Exec(ctx, query, id, newSecret, graceExpiresAt, projectID)
 	if err != nil {
 		return fmt.Errorf("rotate webhook secret: %w", err)
 	}

@@ -521,7 +521,7 @@ func TestDeleteWebhookSubscription_InternalSecretBypass_EmitsAudit(t *testing.T)
 				EventTypes: []string{domain.WebhookEventRunFailed},
 			}, nil
 		},
-		DeleteWebhookSubscriptionFunc: func(context.Context, string) error { return nil },
+		DeleteWebhookSubscriptionFunc: func(context.Context, store.ProjectScope, string) error { return nil },
 		AppendAuditEventsFunc:         perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -543,7 +543,7 @@ func TestRotateWebhookSecret_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		GetWebhookSubscriptionFunc: func(_ context.Context, _ string) (*domain.WebhookSubscription, error) {
 			return &domain.WebhookSubscription{ID: "sub-rotate", ProjectID: "proj-1"}, nil
 		},
-		RotateWebhookSecretFunc: func(context.Context, string, string, time.Time) error { return nil },
+		RotateWebhookSecretFunc: func(context.Context, store.ProjectScope, string, string, time.Time) error { return nil },
 		AppendAuditEventsFunc:   perAuditEvent(cap.record),
 	}
 	srv := newTestServerWithEncryptor(t, ms, &mockQueue{}, &mockEncryptor{})
