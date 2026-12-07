@@ -156,7 +156,7 @@ func TestGrantedAppRole(t *testing.T) {
 		require.NoError(t, err)
 		q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 		q.SetAuditSigningKey(auditKey)
-		require.NoError(t, q.CreateAuditEvent(ctx, &domain.AuditEvent{
+		require.NoError(t, q.AppendAuditEvents(ctx, &domain.AuditEvent{
 			ActorID: "system", ActorType: "system", Action: domain.AuditActionAuditChainVerified, ResourceType: "record",
 		}))
 		restricted, err := q.AuditEventsDMLRestricted(ctx)

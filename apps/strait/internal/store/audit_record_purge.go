@@ -96,14 +96,14 @@ func (q *Queries) PurgeRecordBatch(ctx context.Context, scope ProjectScope, limi
 		if err := tx.ClearProjectContext(ctx); err != nil {
 			return err
 		}
-		if err := tx.appendRecordEntry(ctx, &domain.AuditEvent{
+		if err := tx.appendRecordEntries(ctx, []*domain.AuditEvent{{
 			ActorID:      "system",
 			ActorType:    "system",
 			Action:       domain.AuditActionRecordPurged,
 			ResourceType: "record",
 			ResourceID:   projectID,
 			Details:      details,
-		}); err != nil {
+		}}); err != nil {
 			return fmt.Errorf("record the purge: %w", err)
 		}
 		return nil

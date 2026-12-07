@@ -86,7 +86,7 @@ func (q *Queries) AnnounceProjectDelete(ctx context.Context, system SystemScope,
 	err = q.inEveryProject(ctx, func(ctx context.Context, tx *Queries) error {
 		announced = false
 		// Held until commit, so a second scheduler looks after this append.
-		if _, _, err := tx.lockRecordHead(ctx, auditProjectKey(""), "{}"); err != nil {
+		if _, err := tx.lockRecordHead(ctx, auditProjectKey("")); err != nil {
 			return err
 		}
 		var due bool
@@ -101,14 +101,14 @@ func (q *Queries) AnnounceProjectDelete(ctx context.Context, system SystemScope,
 		if !due {
 			return nil
 		}
-		if err := tx.appendRecordEntry(ctx, &domain.AuditEvent{
+		if err := tx.appendRecordEntries(ctx, []*domain.AuditEvent{{
 			ActorID:      "system",
 			ActorType:    "system",
 			Action:       domain.AuditActionProjectDeleteRequested,
 			ResourceType: "project",
 			ResourceID:   deleted.ProjectID,
 			Details:      data,
-		}); err != nil {
+		}}); err != nil {
 			return err
 		}
 		announced = true

@@ -772,7 +772,7 @@ func TestPurgeProjectRecord(t *testing.T) {
 		t.Helper()
 		project, scope := f.createProject(t, "org-record-purge", name)
 		for range 5 {
-			require.NoError(t, f.q.CreateAuditEvent(ctx, &domain.AuditEvent{
+			require.NoError(t, f.q.AppendAuditEvents(ctx, &domain.AuditEvent{
 				ProjectID: project.ID, ActorID: "user-1", ActorType: "user",
 				Action: domain.AuditActionAuditChainVerified, ResourceType: "record",
 			}))
