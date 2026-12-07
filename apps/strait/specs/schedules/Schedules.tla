@@ -14,9 +14,12 @@ CONSTANTS
     Lease,             \* cronWorkflowFireLease, in minutes
     MaxCrashes,        \* processes that die, and later start again
     MaxFaults,         \* fires that end in a transient error
-    FiresWithinLease,  \* assume no fire outlives its own lease
-    SplitClaim,        \* mutation: a job fire commits its claim by itself
-    Fixes              \* suggested fixes to switch on; {} is the code as it is
+    \* Guards of the code. A configuration that turns one off is a mutation.
+    SplitClaim,        \* a job fire commits its claim by itself (FALSE in the code)
+    LockBeforeCount,   \* a job fire locks the project before it counts
+    HandledOnlyWhenRun,\* a refused workflow claim is handled only with a run
+    UniqueFireKey,     \* one cron workflow run per fire key
+    CountInRunTx       \* the run limit is counted in the creating transaction
 
 VARIABLES
     kind, policy,      \* chosen once
@@ -40,8 +43,8 @@ NoOne == "noone"
 Min(a, b) == IF a < b THEN a ELSE b
 Max(a, b) == IF a > b THEN a ELSE b
 
-PCs == {"idle", "claim", "exists", "count", "lock", "commit", "trigger",
-        "keep", "keepSkip"}
+PCs == {"idle", "claim", "refused", "exists", "count", "lock", "commit",
+        "trigger", "keep", "keepSkip"}
 
 FreeClaim == [state |-> "free", owner |-> NoOne, left |-> 0]
 KeptClaim == [state |-> "kept", owner |-> NoOne, left |-> 0]
@@ -97,16 +100,8 @@ Unlock(i) == lock' = IF lock = i THEN NoOne ELSE lock
 ---------------------------------------------------------------------------
 (* Time, processes, and what starts a fire. *)
 
-\* A fire of i holds its lease and the lease would run out on the next tick.
-AboutToOutlive(i) ==
-    /\ inst[i].pc \notin {"idle", "claim"}
-    /\ claim[inst[i].t].state = "leased"
-    /\ claim[inst[i].t].owner = i
-    /\ claim[inst[i].t].left = 1
-
 Tick ==
     /\ now < MaxClock \/ \E t \in FireTimes : claim[t].left > 0
-    /\ FiresWithinLease => \A i \in Instances : ~AboutToOutlive(i)
     /\ now' = Min(now + 1, MaxClock)
     /\ claim' = [t \in FireTimes |->
                    IF claim[t].left > 0
@@ -176,10 +171,7 @@ Finish(t) ==
 ---------------------------------------------------------------------------
 (* A job fire: startCronJobRun, one transaction. *)
 
-\* The count comes before the lock in the code.
-AfterClaim == IF policy = "skip"
-              THEN IF "lockBeforeCount" \in Fixes THEN "lock" ELSE "count"
-              ELSE "lock"
+AfterClaim == IF policy = "skip" /\ ~LockBeforeCount THEN "count" ELSE "lock"
 
 \* TryAcquireCronFire. A claim held by an open transaction blocks the insert.
 JobClaim(i) ==
@@ -204,17 +196,16 @@ JobCount(i) ==
             /\ skipped' = skipped \cup {inst[i].t}
             /\ Done(i, TRUE)
             /\ Unlock(i)
-       ELSE /\ Goto(i, IF "lockBeforeCount" \in Fixes THEN "commit" ELSE "lock")
+       ELSE /\ Goto(i, IF LockBeforeCount THEN "commit" ELSE "lock")
             /\ UNCHANGED <<claim, skipped, lock>>
     /\ UNCHANGED <<kind, policy, now, created, active, crashes, faults,
                    overlapped>>
 
-\* checkCronAdmission: pg_advisory_xact_lock, held to the end of the fire.
+\* pg_advisory_xact_lock of the project, held to the end of the fire.
 JobLock(i) ==
     /\ kind = "job" /\ inst[i].pc = "lock" /\ lock = NoOne
     /\ lock' = i
-    /\ Goto(i, IF policy = "skip" /\ "lockBeforeCount" \in Fixes
-               THEN "count" ELSE "commit")
+    /\ Goto(i, IF policy = "skip" /\ LockBeforeCount THEN "count" ELSE "commit")
     /\ UNCHANGED <<kind, policy, now, claim, created, active, skipped,
                    crashes, faults, overlapped>>
 
@@ -235,8 +226,8 @@ JobCommit(i) ==
 ---------------------------------------------------------------------------
 (* A workflow fire: startCronWorkflowRun, one statement at a time. *)
 
-\* TryAcquireCronFire with the short lease. When the claim is refused, a fire
-\* time older than the lease is marked handled.
+\* TryAcquireCronFire with the short lease. The mutation reads a refused claim
+\* on a fire time older than the lease as "the run exists".
 WfClaim(i) ==
     /\ kind = "workflow" /\ inst[i].pc = "claim"
     /\ LET t == inst[i].t IN
@@ -245,11 +236,18 @@ WfClaim(i) ==
        THEN /\ claim' = [claim EXCEPT ![t] =
                            [state |-> "leased", owner |-> i, left |-> Lease]]
             /\ Goto(i, "exists")
-       ELSE /\ Done(i, /\ now - t > Lease
-                       /\ "handledOnlyWhenRun" \in Fixes => created[t] > 0)
+       ELSE /\ IF HandledOnlyWhenRun THEN Goto(i, "refused")
+               ELSE Done(i, now - t > Lease)
             /\ UNCHANGED claim
     /\ UNCHANGED <<kind, policy, now, created, active, skipped, lock, crashes,
                    faults, overlapped>>
+
+\* settleRefusedWorkflowFire: handled only when CronWorkflowRunExists.
+WfRefused(i) ==
+    /\ kind = "workflow" /\ inst[i].pc = "refused"
+    /\ Done(i, created[inst[i].t] > 0)
+    /\ UNCHANGED <<kind, policy, now, claim, created, active, skipped, lock,
+                   crashes, faults, overlapped>>
 
 \* CronWorkflowRunExists
 WfExists(i) ==
@@ -259,22 +257,24 @@ WfExists(i) ==
     /\ UNCHANGED <<kind, policy, now, claim, created, active, skipped, lock,
                    crashes, faults, overlapped>>
 
-\* CountRunningWorkflowRuns, with nothing held.
+\* CountRunningWorkflowRuns, an early exit with nothing held.
 WfCount(i) ==
     /\ kind = "workflow" /\ inst[i].pc = "count"
     /\ Goto(i, IF AnyActive THEN "keepSkip" ELSE "trigger")
     /\ UNCHANGED <<kind, policy, now, claim, created, active, skipped, lock,
                    crashes, faults, overlapped>>
 
-\* TriggerWorkflow -> CreateWorkflowRunBootstrap, its own transaction.
+\* TriggerWorkflow -> CreateWorkflowRunBootstrap, one transaction: it locks the
+\* workflow and counts, then inserts under the unique fire key. A refused count
+\* is a skip; a refused key means the run is already there.
 WfTrigger(i) ==
     /\ kind = "workflow" /\ inst[i].pc = "trigger"
     /\ LET t == inst[i].t IN
-       IF "uniqueFireKey" \in Fixes /\ created[t] > 0
-       THEN /\ Done(i, FALSE)                 \* the insert is refused
-            /\ UNCHANGED <<created, active, overlapped>>
-       ELSE IF "countInRunTx" \in Fixes /\ policy = "skip" /\ AnyActive
+       IF CountInRunTx /\ policy = "skip" /\ AnyActive
        THEN /\ Goto(i, "keepSkip")
+            /\ UNCHANGED <<created, active, overlapped>>
+       ELSE IF UniqueFireKey /\ created[t] > 0
+       THEN /\ Goto(i, "keep")
             /\ UNCHANGED <<created, active, overlapped>>
        ELSE /\ created' = [created EXCEPT ![t] = @ + 1]
             /\ active' = [active EXCEPT ![t] = @ + 1]
@@ -295,7 +295,9 @@ WfKeep(i) ==
 ---------------------------------------------------------------------------
 
 JobStep(i) == JobClaim(i) \/ JobCount(i) \/ JobLock(i) \/ JobCommit(i)
-WfStep(i) == WfClaim(i) \/ WfExists(i) \/ WfCount(i) \/ WfTrigger(i) \/ WfKeep(i)
+WfStep(i) ==
+    \/ WfClaim(i) \/ WfRefused(i) \/ WfExists(i) \/ WfCount(i)
+    \/ WfTrigger(i) \/ WfKeep(i)
 
 Next ==
     \/ Tick

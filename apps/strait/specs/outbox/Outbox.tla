@@ -20,7 +20,9 @@ CONSTANTS
     IdleTimeout,     \* idle_session_timeout on the leader's session
     ShareLock,       \* HoldOutboxFence uses FOR SHARE
     Watermark,       \* mutation: scan after the highest published seq
-    Fixes            \* suggested fixes to switch on; {} is the code as it is
+    FenceOnSession,  \* the fence is raised on the leader's own session
+    FencedExport,    \* the export holds the fence while it reads and marks
+    ClientBySeq      \* a client ignores a seq lower than one it has seen
 
 VARIABLES
     ev,              \* "none", "open", "committed", "rolledback", per seq
@@ -41,11 +43,11 @@ MaxFence == 1 + 2 * (MaxFaults + MaxFreezes)
 NoOne == "noone"
 
 Flags == {"rowOrder", "sentOrder", "firstSentOrder", "staleMark",
-          "staleExport", "lateFence"}
+          "staleExport", "lateFence", "clientRegressed"}
 
 Fresh == [pc |-> "follow", fence |-> 0, session |-> FALSE, leads |-> FALSE,
           tx |-> "none", batch |-> {}, bad |-> 0, export |-> {},
-          frozen |-> FALSE]
+          exportFence |-> 0, frozen |-> FALSE]
 
 TypeOK ==
     /\ ev \in [Seqs -> {"none", "open", "committed", "rolledback"}]
@@ -61,6 +63,7 @@ TypeOK ==
           /\ relay[r].tx \in {"none", "open", "dead"}
           /\ relay[r].batch \subseteq Seqs
           /\ relay[r].export \subseteq Seqs
+          /\ relay[r].exportFence \in 0..MaxFence
     /\ sent \subseteq Seqs
     /\ flags \subseteq Flags
 
@@ -111,12 +114,12 @@ TryLead(r) ==
 Holders ==
     {r \in Relays : relay[r].tx = "open" /\ ShareLock}
 
-\* takeFence: UPDATE of the fence row waits for every FOR SHARE holder. It
-\* runs on a pool connection, so it succeeds even when the session that holds
-\* the leader lock is already gone.
+\* OutboxListener.TakeFence: UPDATE of the fence row waits for every FOR SHARE
+\* holder. It runs on the session that holds the leader lock, so a session that
+\* is gone raises nothing. The mutation runs it on a pool connection.
 TakeFence(r) ==
     /\ Running(r) /\ relay[r].pc = "fencing" /\ Holders = {}
-    /\ "fenceOnSession" \in Fixes => relay[r].session
+    /\ FenceOnSession => relay[r].session
     /\ flags' = IF lock # r /\ lock # NoOne THEN flags \cup {"lateFence"} ELSE flags
     /\ fence' = fence + 1
     /\ relay' = [relay EXCEPT ![r].pc = "idle", ![r].fence = fence + 1,
@@ -126,15 +129,16 @@ TakeFence(r) ==
 \* The session ends: Relay.session returns and starts over.
 Leave(r) ==
     \* The export goroutine goes on with the batch it already read.
-    /\ relay' = [relay EXCEPT ![r] = [Fresh EXCEPT !.export = relay[r].export,
-                                                  !.fence = relay[r].fence]]
+    /\ relay' = [relay EXCEPT ![r] =
+                    [Fresh EXCEPT !.export = relay[r].export,
+                                  !.exportFence = relay[r].exportFence]]
     /\ lock' = IF lock = r THEN NoOne ELSE lock
 
-\* Wait or Keepalive finds the session gone.
+\* TakeFence, Wait or Keepalive finds the session gone.
 Notice(r) ==
     /\ Running(r) /\ ~relay[r].session
     /\ \/ relay[r].pc = "idle"
-       \/ relay[r].pc = "fencing" /\ "fenceOnSession" \in Fixes
+       \/ relay[r].pc = "fencing" /\ FenceOnSession
     /\ Leave(r)
     /\ UNCHANGED <<ev, row, sinkRows, fence, sent, budget, flags>>
 
@@ -189,6 +193,10 @@ Deliver(r) ==
                            ![r].bad = f]
     /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, flags>>
 
+\* A client connected all along has seen what Redis carried. By seq it applies an
+\* event that is not older than any of those; by id alone, any it has not seen.
+Applies(s) == IF ClientBySeq THEN s >= Highest(sent) ELSE s \notin sent
+
 \* broadcast: Redis, in seq order, before the commit. It uses no database
 \* connection, so it happens even when the transaction is already gone. A
 \* failure is logged and the events are marked all the same.
@@ -201,6 +209,8 @@ Broadcast(r) ==
                      THEN {"sentOrder"} ELSE {})
                \cup (IF \E s \in b \ sent : \E u \in sent : u > s
                      THEN {"firstSentOrder"} ELSE {})
+               \cup (IF \E s \in b : Applies(s) /\ \E u \in sent : u > s
+                     THEN {"clientRegressed"} ELSE {})
           /\ UNCHANGED budget
        \/ /\ relay[r].batch # {} /\ budget.redis > 0
           /\ budget' = [budget EXCEPT !.redis = @ - 1]
@@ -244,21 +254,27 @@ BackoffElapses(s) ==
     /\ UNCHANGED <<ev, sinkRows, fence, lock, relay, sent, budget, flags>>
 
 ---------------------------------------------------------------------------
-(* The analytics export loop: its own goroutine, gated on r.leader only. *)
+(* The analytics export loop: its own goroutine, which works while the      *)
+(* node leads, with the fence it led with when it read its batch.           *)
 
 Unexported == {s \in Seqs : row[s].published /\ ~row[s].exported}
 
+\* The reading transaction of exportPass. HoldOutboxFence refuses a replaced
+\* relay before it inserts.
 ExportRead(r) ==
     /\ Analytics /\ Running(r) /\ relay[r].leads
+    /\ FencedExport => relay[r].fence = fence
     /\ relay[r].export = {} /\ Unexported # {}
-    /\ relay' = [relay EXCEPT ![r].export = Unexported]
+    /\ relay' = [relay EXCEPT ![r].export = Unexported,
+                              ![r].exportFence = relay[r].fence]
     /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags>>
 
-\* ClickHouse insert, then MarkOutboxExported in a second transaction.
+\* ClickHouse insert, then MarkOutboxExported in a second transaction that holds
+\* the fence: a relay replaced since the read marks nothing.
 ExportMark(r) ==
     /\ Running(r) /\ relay[r].export # {}
-    /\ LET stale == relay[r].fence # fence
-           refused == stale /\ "fencedExport" \in Fixes
+    /\ LET stale == relay[r].exportFence # fence
+           refused == stale /\ FencedExport
        IN
        /\ row' = IF refused THEN row
                  ELSE [s \in Seqs |->
@@ -266,7 +282,7 @@ ExportMark(r) ==
                          THEN [row[s] EXCEPT !.exported = TRUE] ELSE row[s]]
        /\ flags' = IF stale /\ ~refused
                    THEN flags \cup {"staleExport"} ELSE flags
-    /\ relay' = [relay EXCEPT ![r].export = {}]
+    /\ relay' = [relay EXCEPT ![r].export = {}, ![r].exportFence = 0]
     /\ UNCHANGED <<ev, sinkRows, fence, lock, sent, budget>>
 
 ---------------------------------------------------------------------------
@@ -373,6 +389,9 @@ SentInOrder == "sentOrder" \notin flags
 
 \* The same for a client that drops event ids it has already seen.
 FirstSentInOrder == "firstSentOrder" \notin flags
+
+\* A client connected all along never applies an older state over a newer one.
+ClientNeverGoesBack == "clientRegressed" \notin flags
 
 \* Every committed event reaches the delivery rows, and analytics.
 EveryEventDelivered ==
