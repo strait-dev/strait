@@ -173,12 +173,12 @@ type RunStore interface {
 }
 
 type ProjectQuota struct {
-	ProjectID              string
-	MaxQueuedRuns          int
-	MaxExecutingRuns       int
-	MaxJobs                int
-	Timezone               string
-	MaxCostPerRunMicrousd  int64
+	ProjectID        string
+	MaxQueuedRuns    int
+	MaxExecutingRuns int
+	MaxJobs          int
+	Timezone         string
+	// MaxDailyCostMicrousd is the limit of the project's blocking daily cost budget, or 0.
 	MaxDailyCostMicrousd   int64
 	MaxActiveEventTriggers int // 0 = unlimited
 	RateLimitRequests      int

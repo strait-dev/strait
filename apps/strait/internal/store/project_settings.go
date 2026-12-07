@@ -183,7 +183,9 @@ func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*Pro
 	}
 
 	query := `
-		SELECT project_id, max_queued_runs, max_executing_runs, max_jobs, timezone, max_cost_per_run_microusd, max_daily_cost_microusd,
+		SELECT project_id, max_queued_runs, max_executing_runs, max_jobs, timezone,
+		       (SELECT b.limit_microusd FROM cost_budgets b
+		        WHERE b.project_id = $1 AND b.scope_kind = 'project' AND b.period = 'day' AND b.on_breach = 'block'),
 		       rate_limit_requests, rate_limit_window_secs, default_region,
 		       max_memory_per_key_bytes, max_memory_per_job_bytes, max_key_lifetime_days, min_schedule_interval_secs, cache_version
 		FROM project_settings
@@ -194,7 +196,6 @@ func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*Pro
 	var maxExecuting *int
 	var maxJobs *int
 	var timezone *string
-	var maxCostPerRun *int64
 	var maxDailyCost *int64
 	var rateLimitRequests *int
 	var rateLimitWindowSecs *int
@@ -208,7 +209,6 @@ func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*Pro
 		&maxExecuting,
 		&maxJobs,
 		&timezone,
-		&maxCostPerRun,
 		&maxDailyCost,
 		&rateLimitRequests,
 		&rateLimitWindowSecs,
@@ -237,9 +237,6 @@ func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*Pro
 	}
 	if timezone != nil {
 		quota.Timezone = *timezone
-	}
-	if maxCostPerRun != nil {
-		quota.MaxCostPerRunMicrousd = *maxCostPerRun
 	}
 	if maxDailyCost != nil {
 		quota.MaxDailyCostMicrousd = *maxDailyCost

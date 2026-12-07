@@ -1,0 +1,157 @@
+package domain
+
+import (
+	"slices"
+	"time"
+)
+
+// CostBudgetScope is whose spend a cost budget limits.
+type CostBudgetScope string
+
+// The budget scopes. A project, job or agent budget belongs to one project; an
+// organization budget spans every project of the organization.
+const (
+	CostBudgetOrganization CostBudgetScope = "organization"
+	CostBudgetProject      CostBudgetScope = "project"
+	CostBudgetJob          CostBudgetScope = "job"
+	CostBudgetAgent        CostBudgetScope = "agent"
+)
+
+// CostBudgetPeriod is what a cost budget's limit counts over.
+type CostBudgetPeriod string
+
+// The budget periods. A run period limits one run; a day or month begins at local
+// midnight in the timezone of the budget's project, or of its organization.
+const (
+	CostPeriodRun   CostBudgetPeriod = "run"
+	CostPeriodDay   CostBudgetPeriod = "day"
+	CostPeriodMonth CostBudgetPeriod = "month"
+)
+
+// Valid reports whether p is a budget period.
+func (p CostBudgetPeriod) Valid() bool {
+	return slices.Contains([]CostBudgetPeriod{CostPeriodRun, CostPeriodDay, CostPeriodMonth}, p)
+}
+
+// CostBudgetAction is what happens to a run that a breached budget applies to.
+type CostBudgetAction string
+
+// The budget actions, from least to most restrictive: warn lets the run go on and
+// announces the breach, hold pauses it for a person, and block ends it.
+const (
+	CostBudgetWarn  CostBudgetAction = "warn"
+	CostBudgetHold  CostBudgetAction = "hold"
+	CostBudgetBlock CostBudgetAction = "block"
+)
+
+// Valid reports whether a is a budget action.
+func (a CostBudgetAction) Valid() bool { return a.Rank() > 0 }
+
+// Rank orders the actions: the higher rank wins when several budgets are breached.
+func (a CostBudgetAction) Rank() int {
+	switch a {
+	case CostBudgetWarn:
+		return 1
+	case CostBudgetHold:
+		return 2
+	case CostBudgetBlock:
+		return 3
+	default:
+		return 0
+	}
+}
+
+// CostBudget limits the spend of one scope in one period.
+type CostBudget struct {
+	ID string `json:"id"`
+	// OrganizationID is set on an organization budget only.
+	OrganizationID string `json:"organization_id,omitempty"`
+	// ProjectID is set on every other budget.
+	ProjectID string          `json:"project_id,omitempty"`
+	Scope     CostBudgetScope `json:"scope"`
+	// ScopeID is the job or agent of a job or agent budget.
+	ScopeID       string           `json:"scope_id,omitempty"`
+	Period        CostBudgetPeriod `json:"period"`
+	LimitMicroUSD int64            `json:"limit_microusd"`
+	OnBreach      CostBudgetAction `json:"on_breach"`
+	CreatedAt     time.Time        `json:"created_at"`
+	UpdatedAt     time.Time        `json:"updated_at"`
+}
+
+// CostBudgetSet is the budgets that apply to the runs of one job, and the timezones
+// their days and months begin in.
+type CostBudgetSet struct {
+	Budgets []CostBudget
+	// OrgKey identifies the project's organization, or is empty when it has none.
+	OrgKey          string
+	ProjectTimezone string
+	OrgTimezone     string
+}
+
+// CostUseQuery selects the spend and reservations one budget counts.
+type CostUseQuery struct {
+	// Organization counts every project of the project's organization.
+	Organization bool
+	// JobID counts one job's runs.
+	JobID string
+	// RunID counts what one run spent, in any period.
+	RunID string
+	// From and To bound a day or month: spend at or after From and before To.
+	From time.Time
+	To   time.Time
+	// ExcludeRunID leaves out the reservation of the run being decided on.
+	ExcludeRunID string
+}
+
+// CostUse is what a budget has used: what was recorded, and what claimed runs are
+// expected to record.
+type CostUse struct {
+	SpentMicroUSD    int64
+	ReservedMicroUSD int64
+}
+
+// CostReservation is the cost a claimed run is expected to record.
+type CostReservation struct {
+	RunID           string
+	JobID           string
+	ClaimGeneration int64
+	AmountMicroUSD  int64
+}
+
+// CostCharge is one cost a run recorded. Key makes recording it again do nothing.
+type CostCharge struct {
+	Key            string
+	OrganizationID string
+	RunID          string
+	JobID          string
+	ExecutionMode  string
+	AmountMicroUSD int64
+	At             time.Time
+}
+
+// CostHold is a run that a budget paused for a person.
+type CostHold struct {
+	RunID     string    `json:"run_id"`
+	ProjectID string    `json:"project_id"`
+	JobID     string    `json:"job_id"`
+	BudgetIDs []string  `json:"budget_ids"`
+	Reason    string    `json:"reason"`
+	HeldAt    time.Time `json:"held_at"`
+	// ApprovedBudgetIDs are the budgets a person let this run pass.
+	ApprovedBudgetIDs []string `json:"approved_budget_ids,omitempty"`
+	// RunState is the state of the run when the hold was read.
+	RunState RunStateName `json:"run_state,omitempty"`
+}
+
+// CostBreach announces that a budget was breached. PeriodKey names the period and
+// limit it is announced once for.
+type CostBreach struct {
+	Budget    CostBudget
+	PeriodKey string
+	// ProjectID and RunID are the project and run whose spend breached it.
+	ProjectID string
+	RunID     string
+	// SpentMicroUSD is left out of an organization budget's announcement, which is
+	// delivered to one project.
+	SpentMicroUSD int64
+}
