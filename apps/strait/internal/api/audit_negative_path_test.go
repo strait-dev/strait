@@ -174,8 +174,12 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 
 			var auditCalls atomic.Int32
 			ms := &APIStoreMock{
-				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
-					auditCalls.Add(1)
+				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+					// The record of the management secret's attempted write is not
+					// a claim that the change happened.
+					if ev.Action != domain.AuditActionInternalSecretWrite {
+						auditCalls.Add(1)
+					}
 					return nil
 				}),
 			}
