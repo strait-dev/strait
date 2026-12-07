@@ -1275,6 +1275,7 @@ linters:
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
+            - "strait/internal/dispatch$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
             - "strait/internal/httputil$"
@@ -1288,7 +1289,7 @@ linters:
             - "strait/internal/worker/"
           deny:
             - pkg: "strait/"
-              desc: "worker may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
+              desc: "worker may import dispatch and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         workers:
