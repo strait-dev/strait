@@ -28,9 +28,9 @@ var (
 	// ErrBudgetHoldNotPaused means the held run is no longer paused, so there is nothing
 	// to approve.
 	ErrBudgetHoldNotPaused = errors.New("budget hold: run is not paused")
-	// ErrBudgetApprovalForbidden means an organization budget holds the run and the caller
-	// may not act for the organization.
-	ErrBudgetApprovalForbidden = errors.New("budget hold: an organization budget needs an organization approver")
+	// ErrBudgetApprovalForbidden means a budget holds the run that the approver does not
+	// cover: see BudgetApprover.
+	ErrBudgetApprovalForbidden = errors.New("budget hold: the approver does not cover every budget holding the run")
 )
 
 // JobCostEstimator returns the average cost of a job's recent runs. An estimate

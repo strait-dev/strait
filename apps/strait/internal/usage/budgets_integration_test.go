@@ -163,7 +163,7 @@ func TestBudgetsPostgres(t *testing.T) {
 		var generation int64
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT ready_generation FROM runs WHERE id = $1`, claim.RunID).Scan(&generation))
 		assert.Equal(t, claim.Generation+2, generation, "the hold released the claim and the run was queued exactly once")
-		require.ErrorIs(t, budgets.Approve(ctx, f.scope, claim.RunID, "late", false), store.ErrCostHoldNotFound)
+		require.ErrorIs(t, budgets.Approve(ctx, f.scope, claim.RunID, usage.BudgetApprover{ID: "late", Project: true}), store.ErrCostHoldNotFound)
 	})
 
 	t.Run("USE-061 a run budget ends the run non_retryable and keeps its cost", func(t *testing.T) {

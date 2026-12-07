@@ -273,7 +273,7 @@ func (s *Server) routes() chi.Router {
 		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/cost-budgets", TypedHandler(s, http.StatusOK, s.handlePutCostBudget))
 		r.With(s.requirePermission(domain.ScopeProjectsManage)).Delete("/cost-budgets/{budgetID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteCostBudget))
 		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/cost-holds", TypedHandler(s, http.StatusOK, s.handleListCostHolds))
-		r.With(s.requirePermission(domain.ScopeProjectsManage)).Post("/cost-holds/{runID}/approve", TypedHandler(s, http.StatusOK, s.handleApproveCostHold))
+		r.With(s.requireHoldApproval).Post("/cost-holds/{runID}/approve", TypedHandler(s, http.StatusOK, s.handleApproveCostHold))
 		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/anomaly-config", TypedHandler(s, http.StatusOK, s.handleGetAnomalyConfig))
 		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/anomaly-config", TypedHandler(s, http.StatusOK, s.handleUpdateAnomalyConfig))
 		r.Route("/projects", func(r chi.Router) {

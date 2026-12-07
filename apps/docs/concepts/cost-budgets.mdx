@@ -128,7 +128,16 @@ curl -X POST "https://api.strait.dev/v1/cost-holds/$RUN_ID/approve?project_id=$P
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
-Approving lets the run pass the budgets that held it and queues it. A budget that blocks still applies. A run held by an organization budget needs an organization key to approve it.
+Approving lets the run pass the budgets that held it and queues it. A budget that blocks still applies. Every approval is written to the project's [audit log](/concepts/audit-logging).
+
+Who may approve depends on which budget holds the run:
+
+| Holding budget | Who may approve |
+| :--- | :--- |
+| Project or job | `projects:manage` in the project, an organization key, or the management secret |
+| Organization | An organization key, an owner or admin of the organization signed in to the dashboard, or the management secret |
+
+A run held by both needs a caller who may approve both, such as an owner who also holds `projects:manage` in the project. An owner or admin needs no role in the project to approve an organization hold: send the request with the run's project in `X-Project-Id` and `project_id`.
 
 You do not have to approve: when you raise or remove the budget, or its next day or month begins, Strait queues the held runs again within about 15 seconds.
 

@@ -68,6 +68,8 @@ request.
    `GET /v1/api-keys?org_id=` and the organization cost budget routes under
    `/v1/organizations/{orgID}/`, which admit owners and admins of that organization. For a
    person, the organization role decides those budget routes and project roles do not count.
+   They also reach `POST /v1/cost-holds/{runID}/approve`, where an owner or admin passes only
+   the organization's budgets unless a project role gives them `projects:manage`.
 
 The server sets no session cookie. Cookie flags belong to the dashboard.
 

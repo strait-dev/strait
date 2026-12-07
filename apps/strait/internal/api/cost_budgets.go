@@ -27,11 +27,71 @@ type BudgetService interface {
 	OrgTimezone(ctx context.Context, scope store.OrgScope) (string, error)
 	SetOrgTimezone(ctx context.Context, scope store.OrgScope, timezone string) error
 	ListHolds(ctx context.Context, scope store.ProjectScope) ([]domain.CostHold, error)
-	Approve(ctx context.Context, scope store.ProjectScope, runID, approver string, mayApproveOrganization bool) error
+	Approve(ctx context.Context, scope store.ProjectScope, runID string, approver usage.BudgetApprover) error
 	ReportRunCost(ctx context.Context, scope store.ProjectScope, report usage.CostReport) (usage.CostReportResult, error)
 }
 
 var _ BudgetService = (*usage.Budgets)(nil)
+
+const budgetApprovalRefused = "you may not approve a budget holding this run: an organization budget needs an " +
+	"organization key or an owner or admin of the organization, and a project budget needs projects:manage in the project"
+
+// projectApproverKey carries whether a person holds projects:manage for the
+// approval being served.
+type projectApproverKey struct{}
+
+// requireHoldApproval guards the approval of a held run. A person passes the
+// project's budgets with projects:manage and the organization's by their
+// organization role, so one without the permission still reaches the handler,
+// which checks the role. Every other caller needs the permission.
+func (s *Server) requireHoldApproval(next http.Handler) http.Handler {
+	guarded := s.requirePermission(domain.ScopeProjectsManage)(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if accessActor(r.Context()).Kind != access.KindUser {
+			guarded.ServeHTTP(w, r)
+			return
+		}
+		decision := s.authorizePermissionRequest(r, domain.ScopeProjectsManage)
+		if !decision.allowed && decision.status != http.StatusForbidden {
+			respondError(w, r, decision.status, decision.message)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), projectApproverKey{}, decision.allowed)))
+	})
+}
+
+// holdApprover says which budgets the caller may pass on a run of scope.
+func (s *Server) holdApprover(ctx context.Context, scope store.ProjectScope) (usage.BudgetApprover, error) {
+	actor := accessActor(ctx)
+	approver := usage.BudgetApprover{ID: actor.ID, Project: true, Organization: isInternalCaller(ctx)}
+	if approver.ID == "" {
+		approver.ID = "internal"
+	}
+	person := actor.Kind == access.KindUser
+	if !person && actor.OrgID == "" {
+		return approver, nil
+	}
+	project, err := s.store.GetProject(ctx, scope)
+	if err != nil {
+		return usage.BudgetApprover{}, budgetAPIError(err, "approve held run")
+	}
+	if !person {
+		approver.Organization = project != nil && project.OrgID == actor.OrgID
+		return approver, nil
+	}
+	approver.Project, _ = ctx.Value(projectApproverKey{}).(bool)
+	if project != nil && project.OrgID != "" {
+		err = s.organizations().CanManage(ctx, actor, project.OrgID, domain.ScopeProjectsManage)
+		if err != nil && !errors.Is(err, access.ErrForbidden) {
+			return usage.BudgetApprover{}, accessError(err)
+		}
+		approver.Organization = err == nil
+	}
+	if !approver.Project && !approver.Organization {
+		return usage.BudgetApprover{}, huma.Error403Forbidden(budgetApprovalRefused)
+	}
+	return approver, nil
+}
 
 // budgetProjectScope is the scope of the project whose budgets the request names.
 func (s *Server) budgetProjectScope(ctx context.Context, projectID string) (store.ProjectScope, error) {
@@ -147,7 +207,7 @@ func budgetAPIError(err error, action string) error {
 	case errors.Is(err, usage.ErrBudgetHoldNotPaused), errors.Is(err, store.ErrRunConflict):
 		return huma.Error409Conflict("the run is no longer held")
 	case errors.Is(err, usage.ErrBudgetApprovalForbidden):
-		return huma.Error403Forbidden("an organization budget holds this run; an organization key must approve it")
+		return huma.Error403Forbidden(budgetApprovalRefused)
 	case errors.Is(err, store.ErrProjectDeleted):
 		return huma.Error404NotFound("project not found")
 	default:
@@ -484,19 +544,11 @@ func (s *Server) handleApproveCostHold(ctx context.Context, input *ApproveCostHo
 	if err != nil {
 		return nil, err
 	}
-	mayApproveOrganization := isInternalCaller(ctx)
-	if callerOrg := orgIDFromContext(ctx); callerOrg != "" {
-		project, err := s.store.GetProject(ctx, scope)
-		if err != nil {
-			return nil, budgetAPIError(err, "approve held run")
-		}
-		mayApproveOrganization = project != nil && project.OrgID == callerOrg
+	approver, err := s.holdApprover(ctx, scope)
+	if err != nil {
+		return nil, err
 	}
-	approver := actorFromContext(ctx)
-	if approver == "" {
-		approver = "internal"
-	}
-	if err := s.budgetService.Approve(ctx, scope, input.RunID, approver, mayApproveOrganization); err != nil {
+	if err := s.budgetService.Approve(ctx, scope, input.RunID, approver); err != nil {
 		return nil, budgetAPIError(err, "approve held run")
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionCostHoldApproved, "run", input.RunID, map[string]any{

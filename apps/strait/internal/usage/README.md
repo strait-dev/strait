@@ -71,7 +71,10 @@ Existing connections are never evicted.
 - `SetProjectBudget`, `ListProjectBudgets`, `DeleteProjectBudget`, `ProjectMonth`: project and
   job budgets. `SetOrgBudget`, `ListOrgBudgets`, `DeleteOrgBudget`, `OrgTimezone`,
   `SetOrgTimezone`: organization budgets. The API checks who may call which.
-- `ListHolds`, `Approve(ctx, scope, runID, approver, mayApproveOrganization)`: the held runs.
+- `ListHolds`, `Approve(ctx, scope, runID, approver)`: the held runs. `BudgetApprover` says
+  whether the approver may pass the project's budgets, the organization's, or both; it must
+  cover every budget holding the run, and one without the project's acts only on a run an
+  organization budget holds.
 - `ReleaseHeld(ctx)`: queue held runs whose budgets have room again. `cmd/strait` runs it every
   15 s in `worker` and `all` modes; several nodes may run it at once.
 - `WithEstimator`: also stop a run whose job's average cost no longer fits in what a budget has

@@ -1927,7 +1927,7 @@ func registerCostBudgetOps(api huma.API, s *Server) {
 	}, s.handleListCostHolds)
 	RegisterTypedOp(api, OpMeta{
 		ID: "approve-cost-hold", Method: http.MethodPost, Path: "/v1/cost-holds/{runID}/approve",
-		Summary: "Approve a held run", Description: "Lets a held run pass the budgets that hold it and queues it. Budgets that block still apply.",
+		Summary: "Approve a held run", Description: "Lets a held run pass the budgets that hold it and queues it. Budgets that block still apply. A project or job budget needs projects:manage in the project; an organization budget needs an organization key or a signed-in owner or admin of the organization.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 501},
 	}, s.handleApproveCostHold)
 }

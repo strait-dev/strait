@@ -26,10 +26,20 @@ func (b *Budgets) ListHolds(ctx context.Context, scope store.ProjectScope) ([]do
 	return b.data.ListCostHolds(ctx, scope, budgetHoldListLimit)
 }
 
+// BudgetApprover is who approves a held run and which budgets they may pass.
+type BudgetApprover struct {
+	// ID is recorded as who released the hold.
+	ID string
+	// Project covers the budgets of the project and its jobs, Organization the
+	// budgets of its organization.
+	Project      bool
+	Organization bool
+}
+
 // Approve lets a held run pass the budgets that hold it and queues it again. Budgets that
-// block still apply at its next claim. mayApproveOrganization must be set to pass an
-// organization budget.
-func (b *Budgets) Approve(ctx context.Context, scope store.ProjectScope, runID, approver string, mayApproveOrganization bool) error {
+// block still apply at its next claim. The approver must cover every budget holding the
+// run, and one who does not cover the project's acts only on a run the organization holds.
+func (b *Budgets) Approve(ctx context.Context, scope store.ProjectScope, runID string, approver BudgetApprover) error {
 	hold, err := b.data.GetCostHold(ctx, scope, runID)
 	if err != nil {
 		return err
@@ -50,22 +60,39 @@ func (b *Budgets) Approve(ctx context.Context, scope store.ProjectScope, runID, 
 		if current.RunState != domain.RunStatePaused {
 			return ErrBudgetHoldNotPaused
 		}
-		approved := slices.Clone(current.BudgetIDs)
-		if !mayApproveOrganization {
-			for _, budget := range set.Budgets {
-				if budget.Scope != domain.CostBudgetOrganization || !slices.Contains(approved, budget.ID) {
-					continue
-				}
-				if budget.OnBreach == domain.CostBudgetHold {
-					return ErrBudgetApprovalForbidden
-				}
-				// An organization budget that only warned is not approved either: it
-				// must still stop the run if it holds by the next claim.
-				approved = slices.DeleteFunc(approved, func(id string) bool { return id == budget.ID })
-			}
+		approved, err := approver.passes(set.Budgets, current.BudgetIDs)
+		if err != nil {
+			return err
 		}
-		return b.release(ctx, tx, scope, current, approver, approved, estimate)
+		return b.release(ctx, tx, scope, current, approver.ID, approved, estimate)
 	})
+}
+
+// passes returns which of the held budget ids the approver's approval covers.
+func (a BudgetApprover) passes(budgets []domain.CostBudget, held []string) ([]string, error) {
+	approved := slices.Clone(held)
+	organizationHolds := false
+	for _, budget := range budgets {
+		if !slices.Contains(approved, budget.ID) {
+			continue
+		}
+		organization := budget.Scope == domain.CostBudgetOrganization
+		holds := budget.OnBreach == domain.CostBudgetHold
+		organizationHolds = organizationHolds || (organization && holds)
+		if (organization && a.Organization) || (!organization && a.Project) {
+			continue
+		}
+		if holds {
+			return nil, ErrBudgetApprovalForbidden
+		}
+		// A budget that only warned is not approved either: it must still stop the
+		// run if it holds by the next claim.
+		approved = slices.DeleteFunc(approved, func(id string) bool { return id == budget.ID })
+	}
+	if !a.Project && !organizationHolds {
+		return nil, ErrBudgetApprovalForbidden
+	}
+	return approved, nil
 }
 
 // release closes the open hold, queues the run, and reserves for its next claim. A hold

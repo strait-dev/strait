@@ -282,8 +282,8 @@ func TestBudgetHolds(t *testing.T) {
 		t.Parallel()
 		budgets, data := held(t)
 
-		require.NoError(t, budgets.Approve(ctx, scope, "run-1", "user-1", false))
-		require.ErrorIs(t, budgets.Approve(ctx, scope, "run-1", "user-1", false), store.ErrCostHoldNotFound)
+		require.NoError(t, budgets.Approve(ctx, scope, "run-1", projectApprover("user-1")))
+		require.ErrorIs(t, budgets.Approve(ctx, scope, "run-1", projectApprover("user-1")), store.ErrCostHoldNotFound)
 		assert.Equal(t, domain.RunStateQueued, data.state("run-1"))
 		assert.Equal(t, "user-1", data.holds["run-1"].releasedBy)
 
@@ -295,7 +295,7 @@ func TestBudgetHolds(t *testing.T) {
 	t.Run("USE-059 an approval does not pass a budget that blocks", func(t *testing.T) {
 		t.Parallel()
 		budgets, data := held(t)
-		require.NoError(t, budgets.Approve(ctx, scope, "run-1", "user-1", false))
+		require.NoError(t, budgets.Approve(ctx, scope, "run-1", projectApprover("user-1")))
 		data.set.Budgets[0].OnBreach = domain.CostBudgetBlock
 		data.runs["run-1"].state = domain.RunStateRunning
 		claim := RunClaim{ProjectID: "proj-1", JobID: "job-1", RunID: "run-1", Generation: 2, State: domain.RunStateRunning}
@@ -306,7 +306,7 @@ func TestBudgetHolds(t *testing.T) {
 		t.Parallel()
 		budgets, data := held(t)
 		data.runs["run-1"].state = domain.RunStateCanceled
-		require.ErrorIs(t, budgets.Approve(ctx, scope, "run-1", "user-1", false), ErrBudgetHoldNotPaused)
+		require.ErrorIs(t, budgets.Approve(ctx, scope, "run-1", projectApprover("user-1")), ErrBudgetHoldNotPaused)
 
 		released, err := budgets.ReleaseHeld(ctx)
 		require.NoError(t, err)
@@ -324,8 +324,51 @@ func TestBudgetHolds(t *testing.T) {
 		budgets := newTestBudgets(data, budgetNow)
 		require.ErrorIs(t, budgets.Admit(ctx, data.claim("run-1")), ErrBudgetHeld)
 
-		require.NoError(t, budgets.Approve(ctx, scope, "run-1", "user-1", false))
+		require.NoError(t, budgets.Approve(ctx, scope, "run-1", projectApprover("user-1")))
 		assert.Equal(t, []string{"p1"}, data.holds["run-1"].ApprovedBudgetIDs)
+	})
+
+	t.Run("USE-130 an approver for the organization alone releases an organization hold", func(t *testing.T) {
+		t.Parallel()
+		data := newFakeBudgetData(orgBudget("o1", domain.CostPeriodDay, 100, domain.CostBudgetHold)).spends(100)
+		budgets := newTestBudgets(data, budgetNow)
+		require.ErrorIs(t, budgets.Admit(ctx, data.claim("run-1")), ErrBudgetHeld)
+
+		require.NoError(t, budgets.Approve(ctx, scope, "run-1", BudgetApprover{ID: "owner", Organization: true}))
+		assert.Equal(t, domain.RunStateQueued, data.state("run-1"))
+		assert.Equal(t, "owner", data.holds["run-1"].releasedBy)
+		assert.Equal(t, []string{"o1"}, data.holds["run-1"].ApprovedBudgetIDs)
+	})
+
+	t.Run("USE-130 an approver for the organization alone passes no project budget", func(t *testing.T) {
+		t.Parallel()
+		for name, set := range map[string][]domain.CostBudget{
+			"a project hold":                {projectBudget("p1", domain.CostPeriodDay, 100, domain.CostBudgetHold)},
+			"a project hold with a warning": {projectBudget("p1", domain.CostPeriodDay, 100, domain.CostBudgetHold), orgBudget("o1", domain.CostPeriodDay, 100, domain.CostBudgetWarn)},
+			"both holding":                  {projectBudget("p1", domain.CostPeriodDay, 100, domain.CostBudgetHold), orgBudget("o1", domain.CostPeriodDay, 100, domain.CostBudgetHold)},
+		} {
+			data := newFakeBudgetData(set...).spends(100)
+			budgets := newTestBudgets(data, budgetNow)
+			require.ErrorIs(t, budgets.Admit(ctx, data.claim("run-1")), ErrBudgetHeld, name)
+
+			err := budgets.Approve(ctx, scope, "run-1", BudgetApprover{ID: "owner", Organization: true})
+
+			require.ErrorIs(t, err, ErrBudgetApprovalForbidden, name)
+			assert.Equal(t, domain.RunStatePaused, data.state("run-1"), name)
+		}
+	})
+
+	t.Run("USE-130 an approver for the organization alone does not release a hold the organization no longer has", func(t *testing.T) {
+		t.Parallel()
+		data := newFakeBudgetData(projectBudget("p1", domain.CostPeriodDay, 100, domain.CostBudgetHold)).spends(100)
+		budgets := newTestBudgets(data, budgetNow)
+		require.ErrorIs(t, budgets.Admit(ctx, data.claim("run-1")), ErrBudgetHeld)
+		data.set.Budgets[0].OnBreach = domain.CostBudgetWarn
+
+		err := budgets.Approve(ctx, scope, "run-1", BudgetApprover{ID: "owner", Organization: true})
+
+		require.ErrorIs(t, err, ErrBudgetApprovalForbidden)
+		assert.Equal(t, domain.RunStatePaused, data.state("run-1"))
 	})
 
 	t.Run("USE-130 a hold by an organization budget needs an organization approver", func(t *testing.T) {
@@ -334,9 +377,9 @@ func TestBudgetHolds(t *testing.T) {
 		budgets := newTestBudgets(data, budgetNow)
 		require.ErrorIs(t, budgets.Admit(ctx, data.claim("run-1")), ErrBudgetHeld)
 
-		require.ErrorIs(t, budgets.Approve(ctx, scope, "run-1", "user-1", false), ErrBudgetApprovalForbidden)
+		require.ErrorIs(t, budgets.Approve(ctx, scope, "run-1", projectApprover("user-1")), ErrBudgetApprovalForbidden)
 		assert.Equal(t, domain.RunStatePaused, data.state("run-1"))
-		require.NoError(t, budgets.Approve(ctx, scope, "run-1", "org-key", true))
+		require.NoError(t, budgets.Approve(ctx, scope, "run-1", BudgetApprover{ID: "org-key", Project: true, Organization: true}))
 		assert.Equal(t, domain.RunStateQueued, data.state("run-1"))
 	})
 }
@@ -453,7 +496,7 @@ func TestBudgetPerRun(t *testing.T) {
 		assert.Equal(t, int64(150), late.RunMicroUSD)
 		assert.Equal(t, domain.RunStatePaused, late.State)
 
-		require.NoError(t, budgets.Approve(ctx, scope, "run-1", "person", false))
+		require.NoError(t, budgets.Approve(ctx, scope, "run-1", projectApprover("person")))
 		data.runs["run-1"].state = domain.RunStateRunning
 		_, err = reportAs(budgets, data.runs["run-1"].generation, 40)
 		require.NoError(t, err)
@@ -697,4 +740,8 @@ func TestBudgetsCombined(t *testing.T) {
 		require.ErrorIs(t, err, ErrBudgetExhausted)
 		assert.ElementsMatch(t, []string{"o1", "p1"}, budgetError(t, err).BudgetIDs)
 	})
+}
+
+func projectApprover(id string) BudgetApprover {
+	return BudgetApprover{ID: id, Project: true}
 }

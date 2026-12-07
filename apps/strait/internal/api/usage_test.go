@@ -94,7 +94,7 @@ type mockBudgetService struct {
 	orgSet     []domain.CostBudget
 	deleted    []string
 	timezones  []string
-	approvals  []bool
+	approvals  []usage.BudgetApprover
 }
 
 func (m *mockBudgetService) SetProjectBudget(_ context.Context, scope store.ProjectScope, budget domain.CostBudget) (domain.CostBudget, error) {
@@ -143,8 +143,8 @@ func (m *mockBudgetService) SetOrgTimezone(_ context.Context, _ store.OrgScope, 
 	return m.err
 }
 
-func (m *mockBudgetService) Approve(_ context.Context, _ store.ProjectScope, _, _ string, mayApproveOrganization bool) error {
-	m.approvals = append(m.approvals, mayApproveOrganization)
+func (m *mockBudgetService) Approve(_ context.Context, _ store.ProjectScope, _ string, approver usage.BudgetApprover) error {
+	m.approvals = append(m.approvals, approver)
 	return m.err
 }
 
@@ -1080,7 +1080,9 @@ func TestCostBudgetsAndHolds_ProjectAccess(t *testing.T) {
 			_, err := newBudgetTestServer(t, projects(), svc).handleApproveCostHold(budgetCaller("proj-A", orgID),
 				&ApproveCostHoldInput{RunID: "run-1", ProjectID: "proj-A"})
 			require.NoError(t, err)
-			require.Equal(t, []bool{want}, svc.approvals, "org %q", orgID)
+			require.Len(t, svc.approvals, 1)
+			require.True(t, svc.approvals[0].Project, "org %q", orgID)
+			require.Equal(t, want, svc.approvals[0].Organization, "org %q", orgID)
 		}
 	})
 
