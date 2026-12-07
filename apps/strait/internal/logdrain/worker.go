@@ -63,7 +63,7 @@ var (
 // DrainStore holds the feed of finished runs and one cursor per drain.
 type DrainStore interface {
 	ClaimLogDrains(ctx context.Context, system store.SystemScope, limit, batchRuns int, lease time.Duration) ([]domain.LogDrainClaim, error)
-	ListLogDrainBatch(ctx context.Context, claim domain.LogDrainClaim, limit int) ([]domain.LogDrainEvent, error)
+	ListLogDrainBatch(ctx context.Context, system store.SystemScope, claim domain.LogDrainClaim, limit int) ([]domain.LogDrainEvent, error)
 	PinLogDrainBatch(ctx context.Context, claim domain.LogDrainClaim, upTo int64) (bool, error)
 	AdvanceLogDrain(ctx context.Context, claim domain.LogDrainClaim, upTo int64, failures int) (bool, error)
 	DeferLogDrain(ctx context.Context, claim domain.LogDrainClaim, retry domain.LogDrainRetry) (bool, error)
@@ -247,7 +247,7 @@ func (w *Worker) read(ctx context.Context, claim domain.LogDrainClaim) (drainBat
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
 
-	rows, err := w.store.ListLogDrainBatch(ctx, claim, w.batchEvents+1)
+	rows, err := w.store.ListLogDrainBatch(ctx, drainScope, claim, w.batchEvents+1)
 	if err != nil {
 		return drainBatch{}, fmt.Errorf("list batch: %w", err)
 	}
@@ -262,7 +262,7 @@ func (w *Worker) read(ctx context.Context, claim domain.LogDrainClaim) (drainBat
 			upTo = over
 			whole := claim
 			whole.UpTo = over
-			if rows, err = w.store.ListLogDrainBatch(ctx, whole, math.MaxInt32); err != nil {
+			if rows, err = w.store.ListLogDrainBatch(ctx, drainScope, whole, math.MaxInt32); err != nil {
 				return drainBatch{}, fmt.Errorf("list run: %w", err)
 			}
 		}

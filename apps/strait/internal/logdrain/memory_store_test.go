@@ -169,7 +169,9 @@ func (m *memoryStore) ClaimLogDrains(
 	return claims, nil
 }
 
-func (m *memoryStore) ListLogDrainBatch(_ context.Context, claim domain.LogDrainClaim, limit int) ([]domain.LogDrainEvent, error) {
+func (m *memoryStore) ListLogDrainBatch(
+	_ context.Context, _ store.SystemScope, claim domain.LogDrainClaim, limit int,
+) ([]domain.LogDrainEvent, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.fail["list"]; err != nil {

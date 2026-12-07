@@ -149,9 +149,15 @@ func (q *Queries) ClaimLogDrains(
 // in feed order and each run oldest first. A run is read only when it belongs to
 // the drain's project. A drain with a level filter gets only the events of those
 // levels, whatever their case; an event with no level counts as info.
-func (q *Queries) ListLogDrainBatch(ctx context.Context, claim domain.LogDrainClaim, limit int) ([]domain.LogDrainEvent, error) {
+func (q *Queries) ListLogDrainBatch(
+	ctx context.Context, system SystemScope, claim domain.LogDrainClaim, limit int,
+) ([]domain.LogDrainEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListLogDrainBatch")
 	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list log drain batch: %w", err)
+	}
 
 	const query = `
 		SELECT f.seq, f.created_at, e.id::text, e.run_id::text, e.type, COALESCE(e.level, ''),

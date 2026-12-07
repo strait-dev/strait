@@ -66,7 +66,7 @@ func (f logDrainFixture) claim(t *testing.T, ctx context.Context, batchRuns int)
 
 func (f logDrainFixture) batch(t *testing.T, ctx context.Context, claim domain.LogDrainClaim) []domain.LogDrainEvent {
 	t.Helper()
-	events, err := f.q.ListLogDrainBatch(ctx, claim, 1000)
+	events, err := f.q.ListLogDrainBatch(ctx, logDrainTestScope, claim, 1000)
 	require.NoError(t, err)
 	return events
 }
