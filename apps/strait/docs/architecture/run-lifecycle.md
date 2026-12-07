@@ -68,18 +68,17 @@ A run is one row in `runs`, and `runs.state` is its state.
 | `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
 | `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. |
 | `run_timeline_counts` | How many events the timeline has been given and how many it dropped. |
+| `run_child_waits` | For a run that awaits child runs: how many of its waits for them are open, and the claim generation they belong to. |
 
 A move is one statement: it changes the run only if the run is still in the state the caller
 saw, and in the same statement opens or closes the attempt, takes or frees the slot, adds the
 timeline event, and publishes `run.state_changed` to the
 [event outbox](data-and-tenancy.md#the-event-outbox). A move into a final state also cancels the
 event waits of the run and clears its retry time. A move into `queued` cancels the waits the run
-opened for children it spawned, so an expired one cannot end a run that has resumed. A child that
-reports its end closes only the wait opened for it, and queues the parent when no wait is left open
-(`store.ReceiveSpawnWait`); a child nobody awaits changes nothing. A sent event marks its wait and
-queues the run in one transaction. As a backstop, the reaper queues a waiting run whose event
-arrived but never resumed it, only while the run is still on the start that opened that wait
-(`store.ResumeFromReceivedWait`). An event wait that expires is marked `timed_out` in the
+opened for children it spawned, so an expired one cannot end a run that has resumed. A sent event
+marks its wait and queues the run in one transaction. As a backstop, the reaper queues a waiting run
+whose event arrived but never resumed it, only while the run is still on the start that opened that
+wait (`store.ResumeFromReceivedWait`). An event wait that expires is marked `timed_out` in the
 transaction that ends the run it holds (`store.TimeOutEventWait`), so a crash leaves both for the
 next pass. Every transaction that writes both a run and one of its waits locks the run's row
 first. A move that changes nothing returns a conflict. A run keeps its first 10,000 timeline events; one
@@ -97,6 +96,14 @@ A statement that holds several runs locks `runs` rows in id order, then their op
 takes its rows in the same order, and the heartbeat batch locks its attempts in run id order
 before it updates them. Anything else that locks several of these rows follows the order, or the
 two can deadlock (`specs/lockorder`).
+
+A move that ends a child run closes only the wait its parent opened for that child, and counts
+it off `run_child_waits`. The move that closes the last one queues the parent, in the same
+statement, so every path that ends a run resumes the parent and a crash leaves neither half done.
+A child nobody awaits changes nothing, and a parent that also waits for an event stays waiting.
+Only direct children count. The end of an awaited child locks the counter, then the parent row,
+then the wait; a spawn takes the first two in the same order, and a move of the parent the last
+two.
 
 Moves and logged events count against that cap through the same `run_timeline_counts` row, so it
 holds between them. Logging an event locks the run to check the attempt and the claim, and does
@@ -161,7 +168,7 @@ claimed, more than 1,000 runs freed at once, and a run parked while its job was 
 | `running` to `completed` | The executor, or the SDK `complete` call. |
 | `running` to `queued` | A retry, a restart, no worker free, a closed endpoint gate, or the reaper after a lost heartbeat or an expired lease. |
 | `running` to `waiting` | The SDK `wait-for-event` call, `spawn` with `await_completion`, or a snooze. |
-| `waiting` to `queued` | The event arriving, the last child run it awaits reporting its end through the SDK, or a snoozed run reaching its wake time. |
+| `waiting` to `queued` | The event arriving, the last child run it awaits ending in any final state, or a snoozed run reaching its wake time. |
 | `waiting` to `timed_out` | The reaper, when the event does not arrive in time or the run timeout passes. A run that has already left the wait is not timed out by it. |
 | `queued`, `running`, or `paused` to `timed_out` | The reaper, or the executor whose call the run timeout cut short. |
 | `running` to `paused`, `paused` to `queued` | The pause and resume calls. A budget hold ends as [below](#cost-budgets). |

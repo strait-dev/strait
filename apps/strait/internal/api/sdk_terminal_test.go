@@ -72,9 +72,6 @@ func TestSDKTerminal_Complete_Success(t *testing.T) {
 
 			return nil
 		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
-		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
 
@@ -109,9 +106,6 @@ func TestSDKTerminal_Complete_EmptyResult(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateCalled.Store(true)
 			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
@@ -258,9 +252,6 @@ func TestSDKTerminal_Complete_PublishesPubSubEvent(t *testing.T) {
 			updateDone.Store(true)
 			return nil
 		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
-		},
 	}
 	pub := &mockPublisher{
 		publishFn: func(_ context.Context, channel string, _ []byte) error {
@@ -311,9 +302,6 @@ func TestSDKTerminal_Fail_Success(t *testing.T) {
 				fields["error"])
 
 			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
@@ -406,9 +394,6 @@ func TestSDKTerminal_Fail_PublishesPubSubEvent(t *testing.T) {
 			updateDone.Store(true)
 			return nil
 		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
-		},
 	}
 	pub := &mockPublisher{
 		publishFn: func(_ context.Context, channel string, data []byte) error {
@@ -457,9 +442,6 @@ func TestSDKTerminal_Complete_VeryLargePayloadWithinLimit(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateDone.Store(true)
 			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
 		},
 	}
 

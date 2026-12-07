@@ -215,31 +215,6 @@ func (q *Queries) CountActiveRunsForJob(ctx context.Context, jobID string) (int,
 	return count, nil
 }
 
-// AreAllDescendantsTerminal reports whether every child, grandchild and so on has finished.
-func (q *Queries) AreAllDescendantsTerminal(ctx context.Context, parentRunID string) (bool, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.AreAllDescendantsTerminal")
-	defer span.End()
-
-	query := `
-		WITH RECURSIVE descendants AS (
-			SELECT r.id, r.state, 1 AS depth FROM runs r WHERE r.parent_run_id = $1
-			UNION ALL
-			SELECT r.id, r.state, d.depth + 1
-			FROM runs r
-			JOIN descendants d ON r.parent_run_id = d.id
-			WHERE d.depth < 100
-		)
-		SELECT count(*)
-		FROM descendants
-		WHERE state NOT IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
-
-	var nonTerminalCount int
-	if err := q.db.QueryRow(ctx, query, parentRunID).Scan(&nonTerminalCount); err != nil {
-		return false, fmt.Errorf("check descendants terminal: %w", err)
-	}
-	return nonTerminalCount == 0, nil
-}
-
 // SumRunCostMicrousd returns the recorded launch compute cost for a single run.
 func (q *Queries) SumRunCostMicrousd(ctx context.Context, runID string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SumRunCostMicrousd")

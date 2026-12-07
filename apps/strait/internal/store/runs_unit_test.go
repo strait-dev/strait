@@ -600,50 +600,6 @@ func TestRunAggregateHelpersUnit(t *testing.T) {
 		require.ErrorContains(t, err, "count runs for job since: count failed")
 	})
 
-	t.Run("checks descendant terminal state", func(t *testing.T) {
-		t.Parallel()
-
-		tests := []struct {
-			name             string
-			nonTerminalCount int
-			want             bool
-		}{
-			{name: "all terminal", nonTerminalCount: 0, want: true},
-			{name: "has active descendants", nonTerminalCount: 2, want: false},
-		}
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-						require.Contains(t, sql, "WITH RECURSIVE descendants")
-						require.Equal(t, []any{"parent-1"}, args)
-						return &mockRow{scanFn: func(dest ...any) error {
-							*(dest[0].(*int)) = tt.nonTerminalCount
-							return nil
-						}}
-					},
-				}
-				got, err := New(db).AreAllDescendantsTerminal(context.Background(), "parent-1")
-				require.NoError(t, err)
-				require.Equal(t, tt.want, got)
-			})
-		}
-	})
-
-	t.Run("wraps descendant errors", func(t *testing.T) {
-		t.Parallel()
-
-		db := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return errors.New("descendants failed") }}
-			},
-		}
-		_, err := New(db).AreAllDescendantsTerminal(context.Background(), "parent-1")
-		require.ErrorContains(t, err, "check descendants terminal: descendants failed")
-	})
-
 	t.Run("sums run and project daily costs", func(t *testing.T) {
 		t.Parallel()
 

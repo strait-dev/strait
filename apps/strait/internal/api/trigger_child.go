@@ -19,10 +19,10 @@ type childRun struct {
 	job    *domain.Job
 	run    *domain.JobRun
 	// wait, when set, is the event the parent waits on for this child. The
-	// parent's move to waiting, the child and the event commit together, so a
-	// refused child leaves the parent as it was and a parent never waits on an
-	// event that was not written. A project with no room for another wait gets no
-	// child either.
+	// parent's move to waiting, the child, the event and the mark that the end of
+	// the last child resumes the parent commit together, so a refused child
+	// leaves the parent as it was and a parent never waits on an event that was
+	// not written. A project with no room for another wait gets no child either.
 	wait *domain.EventTrigger
 	// failure is the message of an error that has no response of its own.
 	failure string
@@ -100,7 +100,7 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 			if err := s.store.CreateEventTrigger(txCtx, child.wait); err != nil {
 				return fmt.Errorf("create await event trigger: %w", err)
 			}
-			return nil
+			return s.store.AwaitRunChild(txCtx, child.parent.ID)
 		})
 	})
 	return s.childRunAPIError(ctx, err, child.failure)

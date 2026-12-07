@@ -84,9 +84,6 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 			slog.Error("workflow callback failed", "run_id", runID, "error", cbErr)
 		}
 	}
-	if err := s.tellParent(ctx, run); err != nil {
-		slog.Error("failed to report a finished child to its parent", "run_id", runID, "error", err)
-	}
 	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated run")
@@ -145,9 +142,6 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &failedRun); cbErr != nil {
 			slog.Error("workflow callback failed", "run_id", runID, "error", cbErr)
 		}
-	}
-	if err := s.tellParent(ctx, run); err != nil {
-		slog.Error("failed to report a finished child to its parent", "run_id", runID, "error", err)
 	}
 	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
@@ -360,13 +354,4 @@ func canContinueSDKParentRun(status domain.RunStateName) bool {
 	default:
 		return false
 	}
-}
-
-// tellParent reports a finished run to the run that spawned it. Only a parent that awaits this
-// run is affected.
-func (s *Server) tellParent(ctx context.Context, run *domain.JobRun) error {
-	if run == nil || run.ParentRunID == "" {
-		return nil
-	}
-	return s.store.ReceiveSpawnWait(ctx, run.ParentRunID, run.ID)
 }

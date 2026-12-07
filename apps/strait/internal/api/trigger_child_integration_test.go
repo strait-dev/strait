@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -188,4 +190,225 @@ func TestChildRunAdmission(t *testing.T) {
 			map[string]any{"started_at": time.Now().UTC()}))
 		require.NoError(t, spawnFrom(child), "the child may spawn once the project allows its depth")
 	})
+}
+
+type childWaitFixture struct {
+	srv       *Server
+	st        *store.Queries
+	db        *testutil.TestDB
+	projectID string
+	parentJob *domain.Job
+	childJob  *domain.Job
+}
+
+// newChildWaitFixture serves over pool, which is db.Pool unless the test needs
+// the server's connections to itself.
+func newChildWaitFixture(t *testing.T, db *testutil.TestDB, pool *pgxpool.Pool) childWaitFixture {
+	t.Helper()
+	ctx := context.Background()
+	st := store.NewWithContextRouting(pool)
+	srv := NewServer(ServerDeps{
+		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+		Store:  st,
+		Queue:  newTriggerLimitPgQueQueue(t, db),
+		TxPool: pool,
+	})
+	t.Cleanup(srv.Close)
+	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
+	require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-child-waits", Name: "child waits"}))
+	return childWaitFixture{
+		srv: srv, st: st, db: db, projectID: projectID,
+		parentJob: testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID}),
+		childJob:  testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID}),
+	}
+}
+
+func (f childWaitFixture) runningParent(t *testing.T) *domain.JobRun {
+	t.Helper()
+	return testutil.MustCreateRun(t, context.Background(), f.st, f.parentJob,
+		&testutil.RunOpts{Status: testutil.Ptr(domain.RunStateRunning)})
+}
+
+// spawnAwaited spawns a child the parent waits for and returns it.
+func (f childWaitFixture) spawnAwaited(t *testing.T, parent *domain.JobRun) *domain.JobRun {
+	t.Helper()
+	require.NoError(t, f.spawn(parent, true))
+	var childID string
+	require.NoError(t, f.db.Pool.QueryRow(context.Background(),
+		`SELECT id FROM runs WHERE parent_run_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`, parent.ID).Scan(&childID))
+	child, err := f.st.GetRun(context.Background(), childID)
+	require.NoError(t, err)
+	return child
+}
+
+func (f childWaitFixture) spawn(parent *domain.JobRun, await bool) error {
+	ctx := context.WithValue(context.Background(), ctxRunAttemptKey, parent.Attempt)
+	_, err := f.srv.handleSDKSpawn(ctx, &SDKSpawnInput{RunID: parent.ID, Body: SDKSpawnRequest{
+		JobSlug: f.childJob.Slug, ProjectID: f.projectID, AwaitCompletion: await,
+	}})
+	return err
+}
+
+func (f childWaitFixture) complete(run *domain.JobRun) error {
+	ctx := context.WithValue(context.Background(), ctxRunAttemptKey, run.Attempt)
+	ctx = context.WithValue(ctx, ctxProjectIDKey, run.ProjectID)
+	_, err := f.srv.handleSDKComplete(ctx, &SDKCompleteInput{RunID: run.ID})
+	return err
+}
+
+func (f childWaitFixture) status(t *testing.T, runID string) domain.RunStateName {
+	t.Helper()
+	run, err := f.st.GetRun(context.Background(), runID)
+	require.NoError(t, err)
+	return run.Status
+}
+
+// SDK-092: a run that spawns a child and waits for it continues when the child
+// ends.
+func TestAwaitedSpawn(t *testing.T) {
+	ctx := context.Background()
+	db := getTriggerLimitTestDB(t)
+	require.NoError(t, db.CleanTables(ctx))
+	f := newChildWaitFixture(t, db, db.Pool)
+
+	t.Run("SDK-092 a child that ends outside the SDK continues the parent", func(t *testing.T) {
+		parent := f.runningParent(t)
+		child := f.spawnAwaited(t, parent)
+		require.Equal(t, domain.RunStateWaiting, f.status(t, parent.ID))
+
+		// The executor and the reaper end runs through the store.
+		require.NoError(t, f.st.UpdateRunStatus(ctx, child.ID, child.Status, domain.RunStateCanceled,
+			map[string]any{"finished_at": time.Now()}))
+
+		assert.Equal(t, domain.RunStateQueued, f.status(t, parent.ID))
+	})
+
+	t.Run("SDK-092 awaited spawns and child completions of one parent do not deadlock", func(t *testing.T) {
+		parent := f.runningParent(t)
+		// This child never ends, so the parent waits throughout.
+		f.spawnAwaited(t, parent)
+		parent, err := f.st.GetRun(ctx, parent.ID)
+		require.NoError(t, err)
+		kids := make([]*domain.JobRun, 24)
+		for i := range kids {
+			kids[i] = testutil.MustCreateRun(t, ctx, f.st, f.childJob, &testutil.RunOpts{
+				Status: testutil.Ptr(domain.RunStateRunning), ParentRunID: &parent.ID,
+			})
+			testutil.MustAwaitChild(t, ctx, f.st, parent, kids[i].ID)
+		}
+
+		var wg conc.WaitGroup
+		errs := make([]error, 2*len(kids))
+		for i, kid := range kids {
+			wg.Go(func() { errs[2*i] = f.complete(kid) })
+			wg.Go(func() { errs[2*i+1] = f.spawn(parent, true) })
+		}
+		wg.Wait()
+
+		require.NoError(t, errors.Join(errs...))
+		var recorded, open int
+		require.NoError(t, db.Pool.QueryRow(ctx, `
+			SELECT (SELECT remaining_children FROM run_child_waits WHERE run_id = $1),
+			       (SELECT count(*) FROM event_triggers WHERE job_run_id = $1 AND status = 'waiting')`,
+			parent.ID).Scan(&recorded, &open))
+		assert.Equal(t, 1+len(kids), open)
+		assert.Equal(t, open, recorded)
+		assert.Equal(t, domain.RunStateWaiting, f.status(t, parent.ID))
+	})
+}
+
+// rowsReadPerChildEndLimit is how many run and event wait rows the end of one
+// child may read: the child, read before and after the move, the move itself,
+// and the child's own wait.
+const rowsReadPerChildEndLimit = 10
+
+// SDK-088: what the end of a child reads does not grow with the number of
+// children the parent waits for.
+func TestAwaitedSpawnRowsRead(t *testing.T) {
+	const children = 10_000
+	ctx := context.Background()
+	db := getTriggerLimitTestDB(t)
+	require.NoError(t, db.CleanTables(ctx))
+
+	// The server gets connections of its own, so that closing them makes every
+	// backend report what it read.
+	pool, err := pgxpool.New(ctx, db.ConnStr)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	f := newChildWaitFixture(t, db, pool)
+
+	parent := f.runningParent(t)
+	awaited := f.spawnAwaited(t, parent)
+	require.NoError(t, f.st.UpdateRunStatus(ctx, awaited.ID, awaited.Status, domain.RunStateRunning, nil))
+	kids := []*domain.JobRun{awaited}
+	rest := make([]*domain.JobRun, children-1)
+	group := conc.NewWaitGroup()
+	for part := range 8 {
+		group.Go(func() {
+			for i := part; i < len(rest); i += 8 {
+				run := &domain.JobRun{
+					ID: uuid.Must(uuid.NewV7()).String(), JobID: f.childJob.ID, ProjectID: f.projectID,
+					Status: domain.RunStateRunning, ParentRunID: parent.ID, LineageDepth: 1, Attempt: 1,
+				}
+				if assert.NoError(t, f.st.CreateRun(ctx, run)) {
+					rest[i] = run
+				}
+			}
+		})
+	}
+	group.Wait()
+	require.False(t, t.Failed())
+	kids = append(kids, rest...)
+	// The parent awaits every one of them.
+	_, err = db.Pool.Exec(ctx, `
+		INSERT INTO event_triggers (id, event_key, project_id, source_type, job_run_id, status, timeout_secs, requested_at, expires_at)
+		SELECT uuidv7(), $3 || id::text, project_id, 'job_run', $1, 'waiting', 3600, now(), now() + interval '1 hour'
+		FROM runs WHERE parent_run_id = $1 AND id <> $2`,
+		parent.ID, awaited.ID, domain.SpawnAwaitEventKeyPrefix)
+	require.NoError(t, err)
+	_, err = db.Pool.Exec(ctx, `UPDATE run_child_waits SET remaining_children = $2 WHERE run_id = $1`, parent.ID, children)
+	require.NoError(t, err)
+	// Other runs hold waits too. With one run holding every wait in the table, the
+	// planner reads the whole table to find the waits of any run.
+	_, err = db.Pool.Exec(ctx, `
+		INSERT INTO event_triggers (id, event_key, project_id, source_type, job_run_id, status, timeout_secs, requested_at, expires_at)
+		SELECT uuidv7(), 'other-' || n, $1, 'job_run', uuidv7(), 'waiting', 3600, now(), now() + interval '1 hour'
+		FROM generate_series(1, 2000) n`, f.projectID)
+	require.NoError(t, err)
+	_, err = db.Pool.Exec(ctx, `ANALYZE runs, event_triggers`)
+	require.NoError(t, err)
+
+	read := func() (rows, updates int64) {
+		require.NoError(t, db.Pool.QueryRow(ctx, `
+			SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0),
+			       COALESCE(sum(n_tup_upd) FILTER (WHERE relname = 'runs'), 0)
+			FROM pg_stat_user_tables WHERE relname IN ('runs', 'event_triggers')`).Scan(&rows, &updates))
+		return rows, updates
+	}
+	// reported waits for the statistics of closed connections to arrive.
+	reported := func(updates int64) int64 {
+		var rows int64
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			var seen int64
+			rows, seen = read()
+			assert.GreaterOrEqual(c, seen, updates)
+		}, 30*time.Second, 100*time.Millisecond)
+		return rows
+	}
+	pool.Reset()
+	time.Sleep(2 * time.Second)
+	rowsBefore, updatesBefore := read()
+
+	start := time.Now()
+	for _, kid := range kids {
+		require.NoError(t, f.complete(kid))
+	}
+	elapsed := time.Since(start)
+	assert.Equal(t, domain.RunStateQueued, f.status(t, parent.ID))
+	pool.Close()
+	rowsRead := reported(updatesBefore+children) - rowsBefore
+
+	t.Logf("%d children: %d run and event wait rows read, %.1f per child end, %s", children, rowsRead,
+		float64(rowsRead)/children, elapsed.Round(time.Second))
+	assert.Less(t, rowsRead, int64(children*rowsReadPerChildEndLimit))
 }

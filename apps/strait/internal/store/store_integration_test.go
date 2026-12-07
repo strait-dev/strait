@@ -2372,38 +2372,6 @@ func TestUpdateRunMetadata(t *testing.T) {
 
 }
 
-func TestAreAllDescendantsTerminal(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, testutil.ID("project-descendants-terminal"))
-	parent := mustCreateRun(t, ctx, q, job)
-	child := baseRun(job, newID())
-	child.ParentRunID = parent.ID
-	child.Status = domain.RunStateRunning
-	require.NoError(t, q.CreateRun(ctx,
-		child),
-	)
-
-	allTerminal, err := q.AreAllDescendantsTerminal(ctx, parent.ID)
-	require.NoError(t, err)
-	require.False(t, allTerminal)
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		child.ID, domain.
-			RunStateRunning,
-		domain.
-			RunStateCompleted,
-
-		map[string]any{"finished_at": time.
-			Now()}))
-
-	allTerminal, err = q.AreAllDescendantsTerminal(ctx, parent.ID)
-	require.NoError(t, err)
-	require.True(t, allTerminal)
-
-}
-
 func TestAPIKey_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)

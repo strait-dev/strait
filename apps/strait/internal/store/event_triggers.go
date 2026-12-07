@@ -976,51 +976,6 @@ func (q *Queries) requeueWaitingRun(ctx context.Context, runID string, payload j
 	return nil
 }
 
-// ReceiveSpawnWait closes the wait a parent holds on one child that has finished, and queues the
-// parent again once it waits on nothing else. A child nobody waits for changes nothing, and so
-// does one whose wait has already closed.
-func (q *Queries) ReceiveSpawnWait(ctx context.Context, parentRunID, childRunID string) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveSpawnWait")
-	defer span.End()
-
-	if _, ok := q.db.(TxBeginner); !ok {
-		return fmt.Errorf("receive spawn wait requires transaction support: %w", ErrTransactionUnsupported)
-	}
-	return q.withTx(ctx, func(txQ *Queries) error {
-		// The row lock orders the children of one parent: the next one reads what this one
-		// closed. Without it two that end at once each leave the resume to the other.
-		state, found, err := txQ.lockRun(ctx, parentRunID)
-		if err != nil || !found {
-			return err
-		}
-		closed, err := txQ.db.Exec(ctx, `
-			UPDATE event_triggers SET status = 'canceled', error = 'child run finished'
-			WHERE job_run_id = $1 AND status = 'waiting' AND event_key = $2`,
-			parentRunID, domain.SpawnAwaitEventKeyPrefix+childRunID)
-		if err != nil {
-			return fmt.Errorf("close child wait: %w", err)
-		}
-		if closed.RowsAffected() == 0 || state != domain.RunStateWaiting {
-			return nil
-		}
-		var open bool
-		err = txQ.db.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM event_triggers WHERE job_run_id = $1 AND status = 'waiting')`,
-			parentRunID).Scan(&open)
-		if err != nil {
-			return fmt.Errorf("read open waits: %w", err)
-		}
-		if open {
-			return nil
-		}
-		return txQ.UpdateRunStatus(ctx, parentRunID, domain.RunStateWaiting, domain.RunStateQueued, map[string]any{
-			"started_at":    nil,
-			"finished_at":   nil,
-			"next_retry_at": nil,
-		})
-	})
-}
-
 // BatchReceiveEventTriggers atomically marks multiple triggers as received
 // within a single transaction. Returns the list of trigger IDs that were
 // successfully updated. If the underlying DBTX doesn't support transactions,

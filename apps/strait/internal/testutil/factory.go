@@ -192,6 +192,30 @@ func MustCreateRun(t testing.TB, ctx context.Context, s store.Store, job *domain
 	return run
 }
 
+// MustAwaitChild makes the waiting parent wait for the child, as an awaited
+// spawn does: an event wait of its own and a place in the count of them.
+func MustAwaitChild(t testing.TB, ctx context.Context, q *store.Queries, parent *domain.JobRun, childID string) {
+	t.Helper()
+
+	err := q.CreateEventTrigger(ctx, &domain.EventTrigger{
+		ID:          uuid.Must(uuid.NewV7()).String(),
+		EventKey:    domain.SpawnAwaitEventKeyPrefix + childID,
+		ProjectID:   parent.ProjectID,
+		SourceType:  "job_run",
+		JobRunID:    parent.ID,
+		Status:      "waiting",
+		TimeoutSecs: 3600,
+		RequestedAt: time.Now(),
+		ExpiresAt:   time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("CreateEventTrigger() error = %v", err)
+	}
+	if err := q.AwaitRunChild(ctx, parent.ID); err != nil {
+		t.Fatalf("AwaitRunChild() error = %v", err)
+	}
+}
+
 func MustEnqueueRun(t testing.TB, ctx context.Context, q queue.Queue, job *domain.Job, opts *RunOpts) *domain.JobRun {
 	t.Helper()
 
