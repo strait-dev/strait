@@ -21,6 +21,7 @@ const (
 	topicEventWaitCreated     = "event_trigger.created"
 	topicApprovalCreated      = "workflow_step_approval.created"
 	topicApprovalStateChanged = "workflow_step_approval.state_changed"
+	topicEventWaitChanged     = "event_trigger.state_changed"
 
 	// waitNotifyMaxAttempts is the attempt limit of a wait's notification. It is
 	// not the limit of subscription deliveries, which is configured.
@@ -35,6 +36,14 @@ type approvalPayload struct {
 	State         string     `json:"state"`
 	RequestedAt   time.Time  `json:"requested_at"`
 	ApprovedAt    *time.Time `json:"approved_at"`
+}
+
+// closedWaitPayload is what the relay reads from the event of a wait that was
+// answered or ran out of time.
+type closedWaitPayload struct {
+	TriggerID  string     `json:"event_trigger_id"`
+	State      string     `json:"state"`
+	ReceivedAt *time.Time `json:"received_at"`
 }
 
 // waitNotifyPayload tells the receiver of a wait's notify URL where to send the
@@ -54,6 +63,18 @@ func decodeNewWait(event store.OutboxEvent) (string, bool) {
 		return "", false
 	}
 	return event.AggregateID, event.AggregateID != ""
+}
+
+// decodeClosedWait reads a project's wait being answered or running out of time.
+func decodeClosedWait(event store.OutboxEvent) (closedWaitPayload, bool) {
+	var closed closedWaitPayload
+	if event.Topic != topicEventWaitChanged || event.ProjectID == uuid.Nil.String() {
+		return closed, false
+	}
+	if err := json.Unmarshal(event.Payload, &closed); err != nil || closed.TriggerID == "" {
+		return closed, false
+	}
+	return closed, closed.State == domain.EventTriggerStatusReceived || closed.State == domain.EventTriggerStatusTimedOut
 }
 
 // decodeApproval reads an approval being requested or decided, in a project.
@@ -116,6 +137,25 @@ func waitRecord(triggerID string, wait store.OutboxEventWait) clickhouse.EventTr
 		TimeoutSecs: uint32(min(max(wait.TimeoutSecs, 0), math.MaxInt32)), //nolint:gosec // clamped to uint32 range
 		CreatedAt:   wait.RequestedAt,
 	}
+}
+
+// closedWaitRecord is the row of a wait that was answered or ran out of time. A
+// sleep also ends as received, but no event arrived for it and its length is not
+// a latency, so it has no row.
+func closedWaitRecord(event store.OutboxEvent, closed closedWaitPayload, wait store.OutboxEventWait) (clickhouse.EventTriggerEventRecord, bool) {
+	received := closed.State == domain.EventTriggerStatusReceived
+	if received && wait.TriggerType == domain.TriggerTypeSleep {
+		return clickhouse.EventTriggerEventRecord{}, false
+	}
+	record := waitRecord(closed.TriggerID, wait)
+	record.Status = closed.State
+	// A timeout stamps no time on the wait: it ended when the change was made.
+	ended := event.CreatedAt
+	if received && closed.ReceivedAt != nil {
+		record.ReceivedAt, ended = closed.ReceivedAt, *closed.ReceivedAt
+	}
+	record.WaitDurationMs = uint64(max(ended.Sub(wait.RequestedAt).Milliseconds(), 0))
+	return record, true
 }
 
 func approvalRecord(event store.OutboxEvent, approval approvalPayload) clickhouse.WorkflowApprovalEventRecord {

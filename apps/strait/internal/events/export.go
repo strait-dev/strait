@@ -132,6 +132,8 @@ func exportRows(ctx context.Context, tx Store, batch []store.OutboxEvent) ([]pen
 		decoded           = make([]*batchEvent, len(batch))
 		steps             = map[string]workflowStepPayload{}
 		approvals         = map[string]approvalPayload{}
+		closedWaits       = map[string]closedWaitPayload{}
+		closedWaitIDs     []string
 		runIDs, unsettled []string
 	)
 	for i, event := range batch {
@@ -141,6 +143,10 @@ func exportRows(ctx context.Context, tx Store, batch []store.OutboxEvent) ([]pen
 		}
 		if approval, ok := decodeApproval(event); ok {
 			approvals[event.ID] = approval
+		}
+		if closed, ok := decodeClosedWait(event); ok {
+			closedWaits[event.ID] = closed
+			closedWaitIDs = append(closedWaitIDs, closed.TriggerID)
 		}
 		if step, ok := decodeRanStep(event); ok {
 			steps[event.ID] = step
@@ -154,7 +160,7 @@ func exportRows(ctx context.Context, tx Store, batch []store.OutboxEvent) ([]pen
 	if err != nil {
 		return nil, err
 	}
-	waits, err := listWaits(ctx, tx, decoded)
+	waits, err := listWaits(ctx, tx, decoded, closedWaitIDs...)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +189,16 @@ func exportRows(ctx context.Context, tx Store, batch []store.OutboxEvent) ([]pen
 		default:
 			if approval, ok := approvals[e.event.ID]; ok {
 				record = approvalRecord(e.event, approval)
+			} else if closed, ok := closedWaits[e.event.ID]; ok {
+				wait, found := waits[closed.TriggerID]
+				if !found || wait.ProjectID != e.event.ProjectID {
+					continue
+				}
+				row, wanted := closedWaitRecord(e.event, closed, wait)
+				if !wanted {
+					continue
+				}
+				record = row
 			} else if step, ok := steps[e.event.ID]; ok {
 				record = stepRecord(e.event, step, stepErrors[step.StepRunID])
 			} else {

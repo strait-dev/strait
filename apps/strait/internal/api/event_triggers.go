@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"time"
 
-	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -146,7 +145,6 @@ func (s *Server) deliverEventToWait(ctx context.Context, trigger *domain.EventTr
 	}
 	trigger.SentBy = sentBy
 	s.publishTriggerStatusChange(ctx, trigger)
-	s.enqueueEventTriggerRecord(trigger, domain.EventTriggerStatusReceived)
 	if s.metrics != nil {
 		attrs := metric.WithAttributes(attribute.String("source_type", trigger.SourceType))
 		s.metrics.EventTriggersReceived.Add(ctx, 1, attrs)
@@ -590,25 +588,6 @@ func (s *Server) handleGetEventTriggerStats(ctx context.Context, _ *GetEventTrig
 	return &GetEventTriggerStatsOutput{Body: stats}, nil
 }
 
-func (s *Server) enqueueEventTriggerRecord(trigger *domain.EventTrigger, status string) {
-	if s.chExporter == nil || trigger == nil {
-		return
-	}
-	var waitDurationMs uint64
-	var receivedAt *time.Time
-	if trigger.ReceivedAt != nil {
-		t := *trigger.ReceivedAt
-		receivedAt = &t
-		waitDurationMs = uint64(max(trigger.ReceivedAt.Sub(trigger.RequestedAt).Milliseconds(), 0))
-	}
-	s.chExporter.Enqueue(clickhouse.EventTriggerEventRecord{
-		TriggerID: trigger.ID, EventKey: trigger.EventKey, ProjectID: trigger.ProjectID,
-		SourceType: trigger.SourceType, Status: status,
-		TimeoutSecs:    uint32(max(trigger.TimeoutSecs, 0)), //nolint:gosec // timeout is always non-negative
-		WaitDurationMs: waitDurationMs, CreatedAt: trigger.RequestedAt, ReceivedAt: receivedAt,
-	})
-}
-
 func senderIdentity(ctx context.Context) string {
 	if pid := projectIDFromContext(ctx); pid != "" {
 		return "api-key:" + pid
@@ -657,9 +636,6 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	}
 	now := time.Now()
 	resolved := s.receiveEventTriggers(ctx, triggers, req.Payload, now, senderIdentity(ctx))
-	for i := range resolved {
-		s.enqueueEventTriggerRecord(&resolved[i], domain.EventTriggerStatusReceived)
-	}
 	if s.metrics != nil {
 		for _, t := range resolved {
 			attrs := metric.WithAttributes(attribute.String("source_type", t.SourceType))

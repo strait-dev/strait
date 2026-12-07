@@ -134,3 +134,61 @@ func TestRelayApprovalAndEventWaitSinksOnPostgres(t *testing.T) {
 		}, row)
 	})
 }
+
+// The status changes below are the ones the API, the engine and the reaper make.
+// Nothing but the relay turns them into analytics rows.
+func TestRelayClosedEventWaitAnalyticsOnPostgres(t *testing.T) {
+	f := newOutboxFixture(t)
+	requested := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
+	received := requested.Add(20 * time.Second)
+
+	wait := func(key, triggerType, status string, receivedAt *time.Time) string {
+		trigger := &domain.EventTrigger{
+			ID: "evt:" + uuid.Must(uuid.NewV7()).String(), EventKey: key, ProjectID: f.project,
+			SourceType: domain.EventSourceJobRun, TriggerType: triggerType,
+			Status: domain.EventTriggerStatusWaiting, TimeoutSecs: 60,
+			RequestedAt: requested, ExpiresAt: requested.Add(time.Hour),
+		}
+		require.NoError(t, f.queries.CreateEventTrigger(f.ctx, trigger))
+		require.NoError(t, f.queries.UpdateEventTriggerStatusFrom(f.ctx, trigger.ID,
+			domain.EventTriggerStatusWaiting, status, nil, receivedAt, ""))
+		return trigger.ID
+	}
+	answered := wait("answered", domain.TriggerTypeEvent, domain.EventTriggerStatusReceived, &received)
+	expired := wait("expired", domain.TriggerTypeEvent, domain.EventTriggerStatusTimedOut, nil)
+	slept := wait("slept", domain.TriggerTypeSleep, domain.EventTriggerStatusReceived, &received)
+
+	analytics := &collectedRecords{}
+	relay, _ := f.relay(t, func(c *events.Config) { c.Analytics = analytics })
+	require.NoError(t, relay.Drain(f.ctx))
+	require.NoError(t, relay.ExportPending(f.ctx))
+
+	closed := map[string][]clickhouse.EventTriggerEventRecord{}
+	for _, record := range analytics.records {
+		if r, ok := record.(clickhouse.EventTriggerEventRecord); ok && r.Status != domain.EventTriggerStatusWaiting {
+			closed[r.TriggerID] = append(closed[r.TriggerID], r)
+		}
+	}
+
+	t.Run("EVT-220 a received wait is exported once with how long it waited", func(t *testing.T) {
+		require.Len(t, closed[answered], 1)
+		row := closed[answered][0]
+		assert.Equal(t, domain.EventTriggerStatusReceived, row.Status)
+		assert.Equal(t, uint64(20_000), row.WaitDurationMs)
+		require.NotNil(t, row.ReceivedAt)
+		assert.True(t, received.Equal(*row.ReceivedAt))
+		assert.True(t, requested.Equal(row.CreatedAt))
+	})
+
+	t.Run("EVT-220 a timed out wait is exported once", func(t *testing.T) {
+		require.Len(t, closed[expired], 1)
+		row := closed[expired][0]
+		assert.Equal(t, domain.EventTriggerStatusTimedOut, row.Status)
+		assert.GreaterOrEqual(t, row.WaitDurationMs, uint64(time.Minute.Milliseconds()))
+		assert.Nil(t, row.ReceivedAt)
+	})
+
+	t.Run("EVT-220 a sleep that ended is not exported as received", func(t *testing.T) {
+		assert.Empty(t, closed[slept])
+	})
+}

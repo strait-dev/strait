@@ -233,9 +233,9 @@ func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[st
 	return details, nil
 }
 
-// listWaits reads the event waits the events say were created.
-func listWaits(ctx context.Context, tx Store, events []*batchEvent) (map[string]store.OutboxEventWait, error) {
-	var ids []string
+// listWaits reads the event waits the events say were created, and those in also.
+func listWaits(ctx context.Context, tx Store, events []*batchEvent, also ...string) (map[string]store.OutboxEventWait, error) {
+	ids := slices.Clone(also)
 	for _, e := range events {
 		if e.waitID != "" {
 			ids = append(ids, e.waitID)

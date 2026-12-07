@@ -49,13 +49,14 @@ type OutboxWebhookDelivery struct {
 	ChangedAt time.Time
 }
 
-// OutboxEventWait is what the relay reads about a new event wait. The capture
+// OutboxEventWait is what the relay reads about an event wait. The capture
 // trigger leaves these out of the event: live subscribers receive its payload,
 // and a notify URL can carry a token.
 type OutboxEventWait struct {
 	ProjectID   string
 	EventKey    string
 	SourceType  string
+	TriggerType string
 	TimeoutSecs int
 	RequestedAt time.Time
 	ExpiresAt   time.Time
@@ -71,7 +72,7 @@ func (q *Queries) ListOutboxEventWaits(ctx context.Context, system SystemScope, 
 		return nil, fmt.Errorf("list outbox event waits: %w", err)
 	}
 	const query = `
-		SELECT id, project_id::text, event_key, source_type, timeout_secs, requested_at, expires_at,
+		SELECT id, project_id::text, event_key, source_type, trigger_type, timeout_secs, requested_at, expires_at,
 		       COALESCE(notify_url, '')
 		FROM event_triggers
 		WHERE id = ANY($1::text[])`
@@ -87,7 +88,8 @@ func (q *Queries) ListOutboxEventWaits(ctx context.Context, system SystemScope, 
 			id   string
 			wait OutboxEventWait
 		)
-		if err := rows.Scan(&id, &wait.ProjectID, &wait.EventKey, &wait.SourceType, &wait.TimeoutSecs,
+		if err := rows.Scan(&id, &wait.ProjectID, &wait.EventKey, &wait.SourceType, &wait.TriggerType,
+			&wait.TimeoutSecs,
 			&wait.RequestedAt, &wait.ExpiresAt, &wait.NotifyURL); err != nil {
 			return nil, fmt.Errorf("scan outbox event wait: %w", err)
 		}

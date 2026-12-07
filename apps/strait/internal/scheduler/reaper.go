@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/clickhouse"
 	"strait/internal/crashpoint"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
@@ -191,7 +190,6 @@ type Reaper struct {
 	longRetention              time.Duration
 	retentionEnabled           bool
 	workflowCallback           WorkflowCallback
-	chExporter                 *clickhouse.Exporter
 	metrics                    *telemetry.Metrics
 	logger                     *slog.Logger
 	stalledAction              string
@@ -340,12 +338,6 @@ func (r *Reaper) WithStalledAction(action string) *Reaper {
 // WithAdvisoryLocker enables distributed single-leader reaping using pg_try_advisory_lock.
 func (r *Reaper) WithAdvisoryLocker(locker AdvisoryLocker) *Reaper {
 	r.advisoryLocker = locker
-	return r
-}
-
-// WithChExporter attaches the ClickHouse exporter for event trigger timeout analytics.
-func (r *Reaper) WithChExporter(e *clickhouse.Exporter) *Reaper {
-	r.chExporter = e
 	return r
 }
 
@@ -851,20 +843,6 @@ func (r *Reaper) reapExpiredEventTriggers(ctx context.Context) {
 		}
 		if !timedOut {
 			continue
-		}
-
-		if r.chExporter != nil {
-			waitDurationMs := uint64(max(now.Sub(trigger.RequestedAt).Milliseconds(), 0))
-			r.chExporter.Enqueue(clickhouse.EventTriggerEventRecord{
-				TriggerID:      trigger.ID,
-				EventKey:       trigger.EventKey,
-				ProjectID:      trigger.ProjectID,
-				SourceType:     trigger.SourceType,
-				Status:         domain.EventTriggerStatusTimedOut,
-				TimeoutSecs:    uint32(max(trigger.TimeoutSecs, 0)), //nolint:gosec // timeout is always non-negative
-				WaitDurationMs: waitDurationMs,
-				CreatedAt:      trigger.RequestedAt,
-			})
 		}
 
 		if r.metrics != nil {

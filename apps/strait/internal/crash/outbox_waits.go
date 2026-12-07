@@ -34,6 +34,32 @@ func AtWaitCreation() RelayPoint {
 	}
 }
 
+// AtWaitClosing holds the commit of the transaction that moves an event wait to
+// status.
+func AtWaitClosing(status string) RelayPoint {
+	return RelayPoint{
+		table: "event_triggers", timing: "AFTER UPDATE", level: "ROW",
+		when: "WHEN (NEW.status = '" + status + "')", atCommit: true,
+	}
+}
+
+// SendEvent sends the event a wait is for.
+func (s *Stack) SendEvent(ctx context.Context, eventKey string) error {
+	status, err := s.post(ctx, "/v1/events/"+eventKey+"/send", "", map[string]any{"payload": map[string]any{"ok": true}}, nil)
+	if err != nil {
+		return fmt.Errorf("send event %s: %w", eventKey, err)
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("send event %s: status %d", eventKey, status)
+	}
+	return nil
+}
+
+// ExpireWait moves a wait's deadline into the past, for the reaper to find.
+func (s *Stack) ExpireWait(ctx context.Context, triggerID string) error {
+	return s.relayExec(ctx, `UPDATE event_triggers SET expires_at = now() - interval '1 second' WHERE id = $1`, triggerID)
+}
+
 // CreateWaitPipeline creates a pipeline of one step that waits for an event and
 // tells notifyURL that it does.
 func (s *Stack) CreateWaitPipeline(ctx context.Context, name, notifyURL string) (string, error) {
