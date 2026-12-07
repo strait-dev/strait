@@ -88,6 +88,11 @@ schedules spread over the hour, each minute's 1,700 fire within 2 s. It sleeps u
 row is due, at most one second. A workflow run is written by the engine in transactions of its own, so a workflow
 row moves only after its fire is decided. The next leader finds whatever was not committed still
 due.
+Time-based waits (sleep, event wait timeout, approval timeout, run timeout, and pipeline
+timeout) are rows of the `timers` table, written by the statement that creates the wait. One
+worker leads (`internal/workflow/timers.go`): it fires due timers in batches, deleting each row
+in the transaction that applies its effect, then sleeps until the next due time. Adding a timer
+that is due sooner wakes it through `LISTEN`.
 
 ## The monorepo
 

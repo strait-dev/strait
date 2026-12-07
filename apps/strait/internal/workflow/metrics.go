@@ -21,6 +21,9 @@ type workflowRuntimeMetrics struct {
 	compensationRuns metric.Int64Counter
 	durableWait      metric.Float64Histogram
 	activeRuns       metric.Int64UpDownCounter
+	timerLag         metric.Float64Histogram
+	timerBatch       metric.Int64Histogram
+	timersFired      metric.Int64Counter
 }
 
 func newWorkflowMetrics() workflowRuntimeMetrics {
@@ -52,7 +55,27 @@ func newWorkflowMetrics() workflowRuntimeMetrics {
 		metric.WithDescription("Active workflow runs by bounded project label"),
 		metric.WithUnit("1"),
 	)
+	timerLag, _ := meter.Float64Histogram(
+		"strait_workflow_timer_lag_seconds",
+		metric.WithDescription("How long after its due time a timer fired"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 5, 30, 300),
+	)
+	timerBatch, _ := meter.Int64Histogram(
+		"strait_workflow_timer_batch_items",
+		metric.WithDescription("Timers fired by one batch transaction"),
+		metric.WithUnit("1"),
+		metric.WithExplicitBucketBoundaries(1, 5, 10, 25, 50, 100, 250, 500),
+	)
+	timersFired, _ := meter.Int64Counter(
+		"strait_workflow_timers_fired_total",
+		metric.WithDescription("Timers fired by kind and outcome"),
+		metric.WithUnit("1"),
+	)
 	return workflowRuntimeMetrics{
+		timerLag:         timerLag,
+		timerBatch:       timerBatch,
+		timersFired:      timersFired,
 		stepDuration:     stepDuration,
 		stepTransitions:  stepTransitions,
 		compensationRuns: compensationRuns,

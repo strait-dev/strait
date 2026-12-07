@@ -90,7 +90,7 @@ Claim(p) ==
     /\ run' = [run EXCEPT ![p] = "running"]
     /\ UNCHANGED <<trig, expired, reaper, spawn, lock, resumed, reopened>>
 
-\* Reaper.reapExpiredEventTriggers: store.ListExpiredEventTriggers.
+\* store.TakeDueTimers: the timer leader takes the wait's due timer.
 List(p) ==
     /\ reaper[p] = "idle"
     /\ trig[p] = "waiting"
@@ -103,7 +103,7 @@ Ended(p) ==
     THEN [run EXCEPT ![p] = "timed_out"]
     ELSE run
 
-\* store.TimeOutEventWait: the write of "timed_out" on the trigger, later in the same
+\* TimerDriver.timeOutWaits: the write of "timed_out" on the trigger, later in the same
 \* pass. With OneCommit it ends the run in the same transaction, under the run's row
 \* lock.
 Mark(p) ==

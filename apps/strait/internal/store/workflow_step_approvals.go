@@ -17,11 +17,18 @@ func (q *Queries) CreateWorkflowStepApproval(ctx context.Context, approval *doma
 	defer span.End()
 
 	query := `
-		INSERT INTO workflow_step_approvals (
-			id, workflow_run_id, workflow_step_run_id, approvers, status,
-			approved_by, requested_at, approved_at, expires_at, error
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
+		WITH created AS (
+			INSERT INTO workflow_step_approvals (
+				id, workflow_run_id, workflow_step_run_id, approvers, status,
+				approved_by, requested_at, approved_at, expires_at, error
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			RETURNING id, workflow_run_id, status, expires_at
+		),
+		timer AS (` + timerInsert(`SELECT 'approval_timeout', c.id, r.project_id, c.expires_at
+			FROM created c JOIN workflow_runs r ON r.id = c.workflow_run_id
+			WHERE c.status = 'pending' AND c.expires_at IS NOT NULL`) + `)
+		SELECT 1 FROM created`
 
 	if _, err := q.db.Exec(
 		ctx,
@@ -107,40 +114,6 @@ func (q *Queries) UpdateWorkflowStepApproval(
 	}
 
 	return nil
-}
-
-func (q *Queries) ListExpiredWorkflowStepApprovals(ctx context.Context) ([]domain.WorkflowStepApproval, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListExpiredWorkflowStepApprovals")
-	defer span.End()
-
-	query := `
-		SELECT id, workflow_run_id, workflow_step_run_id, approvers, status,
-		       approved_by, requested_at, approved_at, expires_at, error
-		FROM workflow_step_approvals
-		WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= NOW()
-		ORDER BY expires_at ASC
-		LIMIT 1000`
-
-	rows, err := q.db.Query(ctx, query)
-	if err != nil {
-		return nil, fmt.Errorf("list expired workflow step approvals: %w", err)
-	}
-	defer rows.Close()
-
-	approvals := make([]domain.WorkflowStepApproval, 0, 8)
-	for rows.Next() {
-		approval, scanErr := scanWorkflowStepApproval(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan workflow step approval: %w", scanErr)
-		}
-		approvals = append(approvals, *approval)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list expired workflow step approvals rows: %w", err)
-	}
-
-	return approvals, nil
 }
 
 func (q *Queries) ListApprovalsPastReminderPoint(ctx context.Context) ([]domain.WorkflowStepApproval, error) {

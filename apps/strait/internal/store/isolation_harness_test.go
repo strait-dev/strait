@@ -143,6 +143,10 @@ var isolationUnscoped = map[string]string{
 	// Written by the triggers on jobs and workflows and read by the schedule
 	// leader, which works across projects. No query lists them for a caller.
 	"schedules": "schedule leader",
+
+	// Written by the statements that create a wait and read by the timer leader,
+	// which works across projects. No query lists them for a caller.
+	"timers": "timer leader",
 }
 
 // isolationNoPolicy is the project tables row level security does not guard:

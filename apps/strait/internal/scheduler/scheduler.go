@@ -37,6 +37,7 @@ type Scheduler struct {
 	priorityPromoter         *PriorityPromoter
 	readyRunReconciler       *ReadyRunReconciler
 	chainRelay               *ChainRelay
+	timers                   TimerRunner
 	partitionEnsurer         *PartitionEnsurer
 	partitionReclaimer       *PartitionReclaimer
 	dlqAgeOut                *DLQAgeOut
@@ -103,6 +104,16 @@ func delayedPollerForQueue(s SchedulerStore, q queue.Queue, interval time.Durati
 
 // SchedulerOption configures a Scheduler.
 type SchedulerOption func(*Scheduler)
+
+// TimerRunner fires the timers table for as long as its context lasts.
+type TimerRunner interface {
+	Run(ctx context.Context)
+}
+
+// WithTimers runs the timer leader beside the other components.
+func WithTimers(timers TimerRunner) SchedulerOption {
+	return func(s *Scheduler) { s.timers = timers }
+}
 
 // WithRecordRetention makes the reaper run Record retention.
 func WithRecordRetention(retention RecordRetention) SchedulerOption {

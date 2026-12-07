@@ -32,9 +32,6 @@ func (baseReaperStore) ListStaleRuns(_ context.Context, _ time.Duration) ([]doma
 func (baseReaperStore) ListExpiredRuns(_ context.Context) ([]domain.JobRun, error) {
 	return nil, nil
 }
-func (baseReaperStore) ListTimedOutWorkflowRuns(_ context.Context) ([]domain.WorkflowRun, error) {
-	return nil, nil
-}
 func (baseReaperStore) ListStepRunsByWorkflowRun(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	return nil, nil
 }
@@ -45,9 +42,6 @@ func (baseReaperStore) UpdateStepRunStatus(_ context.Context, _ string, _ domain
 	return nil
 }
 func (baseReaperStore) GetRun(_ context.Context, _ string) (*domain.JobRun, error) {
-	return nil, nil
-}
-func (baseReaperStore) ListExpiredWorkflowStepApprovals(_ context.Context) ([]domain.WorkflowStepApproval, error) {
 	return nil, nil
 }
 func (baseReaperStore) GetStepRunByWorkflowRunAndRef(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
@@ -64,9 +58,6 @@ func (baseReaperStore) MoveRuns(_ context.Context, moves []store.RunMove) ([]err
 }
 func (baseReaperStore) DeleteWorkflowRunsFinishedBefore(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
-}
-func (baseReaperStore) ListExpiredEventTriggers(_ context.Context) ([]domain.EventTrigger, error) {
-	return nil, nil
 }
 func (baseReaperStore) UpdateEventTriggerStatus(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 	return nil
@@ -121,10 +112,6 @@ func (baseReaperStore) DeleteOutboxHistoryPastRetention(_ context.Context, _ tim
 }
 func (baseReaperStore) PurgeQuarantinedOutboxOlderThan(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
-}
-
-func (baseReaperStore) TimeOutEventWait(_ context.Context, _, _ string) (bool, error) {
-	return false, nil
 }
 
 func (baseReaperStore) ResumeFromReceivedWait(_ context.Context, _, _ string) (bool, error) {

@@ -245,9 +245,17 @@ func RunMoveEffects(lease string) string {
 }
 
 // runInsertEffects returns the CTEs that follow moved when moved holds new runs.
+// runTimerEffect gives a run with a run timeout its deadline timer. A run that
+// ends first leaves the timer behind; firing it then changes nothing.
+func runTimerEffect() string {
+	return "run_timer AS (" + timerInsert(`SELECT 'run_deadline', m.id::text, m.project_id, m.deadline_at
+	FROM moved m WHERE m.deadline_at IS NOT NULL`) + ")"
+}
+
 func runInsertEffects() string {
 	return "," + strings.Join([]string{
 		runCreatedOutboxEffect,
+		runTimerEffect(),
 		runSlotTakeEffect,
 		runAttemptOpenEffect(RunNoLease, "COALESCE($36::timestamptz, now())"),
 		runChildStartEffect,

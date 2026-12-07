@@ -76,16 +76,21 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 	}
 
 	query := `
-		INSERT INTO workflow_runs (
-			id, workflow_id, project_id, status, triggered_by, payload,
-			workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-			retry_of_run_id, parent_workflow_run_id, parent_step_run_id,
-			tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id,
-			expected_completion_at
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-			$16::jsonb, $17, $18, $19::jsonb, $20, $21)
-		RETURNING created_at`
+		WITH created AS (
+			INSERT INTO workflow_runs (
+				id, workflow_id, project_id, status, triggered_by, payload,
+				workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
+				retry_of_run_id, parent_workflow_run_id, parent_step_run_id,
+				tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id,
+				expected_completion_at
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+				$16::jsonb, $17, $18, $19::jsonb, $20, $21)
+			RETURNING id, project_id, expires_at, created_at
+		),
+		timer AS (` + timerInsert(`SELECT 'workflow_timeout', id::text, project_id, expires_at
+			FROM created WHERE expires_at IS NOT NULL`) + `)
+		SELECT created_at FROM created`
 
 	err := q.db.QueryRow(
 		ctx,

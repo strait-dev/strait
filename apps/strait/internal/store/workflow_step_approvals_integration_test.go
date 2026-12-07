@@ -270,36 +270,5 @@ func TestGetWorkflowStepApprovalByStepRunID_NotFound(t *testing.T) {
 
 }
 
-func TestListExpiredWorkflowStepApprovals_Integration(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-expired-approvals"), domain.StepPending)
-
-	// Already expired.
-	expired := time.Now().UTC().Add(-1 * time.Minute)
-	approval := &domain.WorkflowStepApproval{
-		ID:                newID(),
-		WorkflowRunID:     wfRun.ID,
-		WorkflowStepRunID: stepRun.ID,
-		Approvers:         []string{"user-a"},
-		Status:            "pending",
-		RequestedAt:       time.Now().UTC().Add(-10 * time.Minute),
-		ExpiresAt:         &expired,
-	}
-	require.NoError(t, q.CreateWorkflowStepApproval(ctx, approval))
-
-	approvals, err := q.ListExpiredWorkflowStepApprovals(ctx)
-	require.NoError(t, err)
-	require.Len(t, approvals,
-
-		1)
-	require.Equal(t, approval.
-		ID, approvals[0].ID,
-	)
-
-}
-
 // mustCreateWorkflowStepFixtureApproval helper is intentionally not added;
 // we reuse mustCreateWorkflowStepFixture from the main integration test file.

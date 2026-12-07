@@ -23,10 +23,8 @@ type batchReaperStore struct {
 	down     error
 	jobsErr  error
 
-	jobReads      [][]string
-	statements    [][]store.RunMove
-	past          []domain.JobRun
-	canceledUnder [][]string
+	jobReads   [][]string
+	statements [][]store.RunMove
 }
 
 func (s *batchReaperStore) GetJobsByIDs(ctx context.Context, system store.SystemScope, ids []string) (map[string]*domain.Job, error) {
@@ -50,15 +48,6 @@ func (s *batchReaperStore) MoveRuns(_ context.Context, moves []store.RunMove) ([
 		results[i] = s.refused[move.RunID]
 	}
 	return results, nil
-}
-
-func (s *batchReaperStore) ListRunsPastDeadline(context.Context) ([]domain.JobRun, error) {
-	return s.past, nil
-}
-
-func (s *batchReaperStore) CancelDescendantsOfRuns(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
-	s.canceledUnder = append(s.canceledUnder, parentIDs)
-	return 0, nil
 }
 
 type fakeDeadLetterCap struct {
@@ -252,25 +241,6 @@ func TestReaper_ExpiryPassesMoveAsOneBatch(t *testing.T) {
 		assert.Equal(t, []string{"queued:expired", "scheduled:expired"}, callbacks.ended)
 	})
 
-	t.Run("RUNS-127 runs past their run timeout move in one statement and their children are canceled in one", func(t *testing.T) {
-		t.Parallel()
-		s := staleStore()
-		s.past = []domain.JobRun{
-			{ID: "running", Status: domain.RunStateRunning},
-			{ID: "finished", Status: domain.RunStateRunning},
-			{ID: "waiting", Status: domain.RunStateWaiting},
-		}
-		s.refused = map[string]error{"finished": store.ErrRunConflict}
-		callbacks := &callbackLog{}
-
-		NewReaper(s, time.Second, 30*time.Second, 0, 0, false, callbacks).reapRunDeadlines(context.Background())
-
-		require.Len(t, s.statements, 1)
-		assert.Equal(t, []string{"running>timed_out", "finished>timed_out", "waiting>timed_out"}, movedIDs(s.statements[0]))
-		assert.Equal(t, [][]string{{"running", "waiting"}}, s.canceledUnder)
-		assert.Equal(t, []string{"running:timed_out", "waiting:timed_out"}, callbacks.ended)
-	})
-
 	t.Run("a pass with nothing to do writes nothing", func(t *testing.T) {
 		t.Parallel()
 		s := staleStore()
@@ -279,11 +249,9 @@ func TestReaper_ExpiryPassesMoveAsOneBatch(t *testing.T) {
 
 		reaper.reapStale(context.Background())
 		reaper.reapExpired(context.Background())
-		reaper.reapRunDeadlines(context.Background())
 
 		assert.Empty(t, s.jobReads)
 		assert.Empty(t, s.statements)
-		assert.Empty(t, s.canceledUnder)
 		assert.Empty(t, limit.asked)
 	})
 }

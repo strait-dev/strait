@@ -61,7 +61,7 @@ func readHeldRun(ctx context.Context, t *testing.T, s *Stack, runID string) held
 	return held
 }
 
-// TestEventWaitTimeoutAcrossCrash kills the scheduler between marking an expired wait and
+// TestEventWaitTimeoutAcrossCrash kills the timer leader between marking an expired wait and
 // ending the run it holds. The two are one write: the kill leaves neither, and the next
 // process does both, once.
 func TestEventWaitTimeoutAcrossCrash(t *testing.T) {
@@ -69,7 +69,7 @@ func TestEventWaitTimeoutAcrossCrash(t *testing.T) {
 	defer cancel()
 	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "worker-1", Mode: ModeWorker}}})
 	worker := s.Process("worker-1")
-	point := crashpoint.StoreBeforeWaitedRunTimeout
+	point := crashpoint.TimersBeforeWaitedRunTimeout
 
 	t.Run("DUR-090 an event wait timeout survives a crash between its writes", func(t *testing.T) {
 		worker.SetEnv(crashpoint.EnvVar, string(point))
@@ -81,7 +81,7 @@ func TestEventWaitTimeoutAcrossCrash(t *testing.T) {
 		require.NoError(t, err)
 
 		require.Eventually(t, func() bool { return worker.CrashpointHits()[point] > 0 && !worker.Running() },
-			time.Minute, 100*time.Millisecond, "the scheduler never reached the kill point")
+			time.Minute, 100*time.Millisecond, "the timer leader never reached the kill point")
 		assert.Equal(t, heldRun{Run: "waiting", Wait: "waiting"}, readHeldRun(ctx, t, s, runID),
 			"the killed pass left part of its work behind")
 

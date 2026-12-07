@@ -1,0 +1,475 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
+	"strait/internal/store"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+)
+
+const (
+	// timerBatchSize is how many due timers one transaction fires.
+	timerBatchSize = 500
+	// timerRetryBase and timerRetryCap bound the backoff of a firing that failed.
+	timerRetryBase = time.Second
+	timerRetryCap  = 5 * time.Minute
+	// timerFollowUpTimeout bounds the work a committed batch still has to do when
+	// the process is asked to stop.
+	timerFollowUpTimeout = 30 * time.Second
+
+	costGateApprovalPrefix = "costgate:"
+	costGateTimeoutActor   = "system:cost-gate-timeout"
+)
+
+// TimerDriver fires the timers table. One process at a time leads: it fires what
+// is due in batches, then sleeps until the next due time or until a sooner timer
+// is added. A batch's rows are deleted by the transaction that applies their
+// effects, and every effect applies only to a subject still waiting, so a timer
+// fires at least once and a second firing changes nothing.
+type TimerDriver struct {
+	queries    *store.Queries
+	callback   *StepCallback
+	sessionURL string
+	logger     *slog.Logger
+	batch      int
+}
+
+// NewTimerDriver returns a driver that hands finished steps to callback.
+// sessionURL must reach PostgreSQL without a transaction-mode pooler: the leader
+// holds its lock and listens on one session there.
+func NewTimerDriver(queries *store.Queries, callback *StepCallback, sessionURL string, logger *slog.Logger) *TimerDriver {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &TimerDriver{queries: queries, callback: callback, sessionURL: sessionURL, logger: logger, batch: timerBatchSize}
+}
+
+// Run leads when it can and fires timers until ctx ends.
+func (d *TimerDriver) Run(ctx context.Context) {
+	for ctx.Err() == nil {
+		session, leader, err := store.LeadTimers(ctx, d.sessionURL)
+		if err != nil && ctx.Err() == nil {
+			d.logger.Warn("timer leadership failed", "error", err)
+		}
+		if leader {
+			d.lead(ctx, session)
+			if err := session.Close(ctx); err != nil {
+				d.logger.Warn("timer session close failed", "error", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(store.TimerIdleInterval):
+		}
+	}
+}
+
+// lead fires until ctx ends or the leader's session is lost.
+func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
+	for ctx.Err() == nil {
+		taken, err := d.FireDue(ctx)
+		if err != nil && ctx.Err() == nil {
+			d.logger.Error("firing timers failed", "error", err)
+		}
+		if err == nil && taken >= d.batch {
+			continue
+		}
+		wait := store.TimerIdleInterval
+		if err == nil {
+			delay, ok, nextErr := d.queries.NextTimerDelay(ctx)
+			switch {
+			case nextErr != nil:
+				d.logger.Warn("reading the next timer failed", "error", nextErr)
+			case ok && delay <= 0:
+				continue
+			case ok:
+				wait = min(wait, delay)
+			}
+		}
+		if err := session.Wait(ctx, wait); err != nil {
+			if ctx.Err() == nil {
+				d.logger.Warn("timer session lost", "error", err)
+			}
+			return
+		}
+	}
+}
+
+// FireDue fires one batch of due timers and returns how many it took. When the
+// batch's transaction fails, each of its timers is fired alone, so one that
+// cannot be applied delays only itself.
+func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.FireDueTimers")
+	defer span.End()
+
+	var taken []store.Timer
+	var fired firedTimers
+	err := d.queries.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		fired = firedTimers{}
+		var err error
+		taken, err = q.TakeDueTimers(ctx, d.batch)
+		if err != nil {
+			return err
+		}
+		return d.apply(ctx, q, taken, &fired)
+	})
+	if err == nil {
+		if len(taken) > 0 {
+			workflowMetrics.timerBatch.Record(ctx, int64(len(taken)))
+		}
+		d.recordFired(ctx, taken)
+		d.followUp(ctx, fired)
+		return len(taken), nil
+	}
+	if len(taken) == 0 || ctx.Err() != nil {
+		return 0, fmt.Errorf("fire due timers: %w", err)
+	}
+	d.logger.Warn("timer batch failed, firing one at a time", "timers", len(taken), "error", err)
+	for _, timer := range taken {
+		if ctx.Err() != nil {
+			break
+		}
+		d.fireOne(ctx, timer)
+	}
+	return len(taken), nil
+}
+
+func (d *TimerDriver) fireOne(ctx context.Context, due store.Timer) {
+	var taken []store.Timer
+	var fired firedTimers
+	err := d.queries.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		taken, fired = nil, firedTimers{}
+		timer, ok, err := q.TakeTimer(ctx, due.Kind, due.SubjectID)
+		if err != nil || !ok {
+			return err
+		}
+		taken = []store.Timer{timer}
+		return d.apply(ctx, q, taken, &fired)
+	})
+	if err == nil {
+		d.recordFired(ctx, taken)
+		d.followUp(ctx, fired)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	d.logger.Error("firing timer failed", "kind", due.Kind, "subject_id", due.SubjectID,
+		"project_id", due.ProjectID, "attempt", due.Attempts+1, "error", err)
+	workflowMetrics.timersFired.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("kind", string(due.Kind)), attribute.String("outcome", "error")))
+	if err := d.queries.DelayTimer(ctx, due.Kind, due.SubjectID, err.Error(), retryDelay(due.Attempts+1)); err != nil {
+		d.logger.Error("delaying failed timer", "kind", due.Kind, "subject_id", due.SubjectID, "error", err)
+	}
+}
+
+// retryDelay doubles from one second per failed attempt, up to five minutes.
+func retryDelay(attempt int) time.Duration {
+	delay := timerRetryBase
+	for i := 1; i < attempt && delay < timerRetryCap; i++ {
+		delay *= 2
+	}
+	return min(delay, timerRetryCap)
+}
+
+func (d *TimerDriver) recordFired(ctx context.Context, taken []store.Timer) {
+	for _, timer := range taken {
+		kind := attribute.String("kind", string(timer.Kind))
+		workflowMetrics.timerLag.Record(ctx, timer.Lag.Seconds(), metric.WithAttributes(kind))
+		workflowMetrics.timersFired.Add(ctx, 1, metric.WithAttributes(kind, attribute.String("outcome", "fired")))
+	}
+}
+
+// firedTimers is what a committed batch leaves to do.
+type firedTimers struct {
+	sleeps       []domain.EventTrigger
+	timedOutWait []domain.EventTrigger
+	approvals    []domain.WorkflowStepApproval
+	autoApprove  []store.Timer
+	runs         []domain.JobRun
+	workflows    []timedOutWorkflow
+}
+
+type timedOutWorkflow struct {
+	run  domain.WorkflowRun
+	from domain.WorkflowRunStatus
+}
+
+// apply runs the effects of taken on q, the transaction that deleted them.
+func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store.Timer, fired *firedTimers) error {
+	subjects := make(map[store.TimerKind][]string, len(taken))
+	var costGates []store.Timer
+	for _, timer := range taken {
+		if timer.Kind == store.TimerApprovalTimeout && strings.HasPrefix(timer.SubjectID, costGateApprovalPrefix) {
+			costGates = append(costGates, timer)
+			continue
+		}
+		subjects[timer.Kind] = append(subjects[timer.Kind], timer.SubjectID)
+	}
+	// A fixed order keeps two transactions from taking the same rows crosswise.
+	for _, ids := range subjects {
+		slices.Sort(ids)
+	}
+
+	var err error
+	if ids := subjects[store.TimerSleep]; len(ids) > 0 {
+		if fired.sleeps, err = q.FinishSleeps(ctx, ids); err != nil {
+			return err
+		}
+	}
+	for _, timer := range costGates {
+		if err := d.expireCostGate(ctx, q, timer, fired, subjects); err != nil {
+			return err
+		}
+	}
+	if ids := subjects[store.TimerApprovalTimeout]; len(ids) > 0 {
+		if fired.approvals, err = q.TimeOutApprovals(ctx, ids); err != nil {
+			return err
+		}
+	}
+	if ids := subjects[store.TimerEventTimeout]; len(ids) > 0 {
+		if err := d.timeOutWaits(ctx, q, ids, fired); err != nil {
+			return err
+		}
+	}
+	for _, id := range subjects[store.TimerRunDeadline] {
+		if err := d.timeOutRun(ctx, q, id, fired); err != nil {
+			return err
+		}
+	}
+	for _, id := range subjects[store.TimerWorkflowTimeout] {
+		if err := d.timeOutWorkflow(ctx, q, id, fired); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *TimerDriver) timeOutWaits(ctx context.Context, q *store.Queries, ids []string, fired *firedTimers) error {
+	if err := q.LockRunsOfEventWaits(ctx, ids); err != nil {
+		return err
+	}
+	triggers, err := q.TimeOutEventWaits(ctx, ids)
+	if err != nil {
+		return err
+	}
+	fired.timedOutWait = triggers
+	for _, trigger := range triggers {
+		if trigger.SourceType != domain.EventSourceJobRun || trigger.JobRunID == "" {
+			continue
+		}
+		run, err := q.GetRun(ctx, trigger.JobRunID)
+		if errors.Is(err, store.ErrRunNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("load waiting run: %w", err)
+		}
+		// Only a run the wait still holds is ended: one that was queued or claimed
+		// again has moved on.
+		if run.Status != domain.RunStateWaiting && run.Status != domain.RunStatePaused {
+			continue
+		}
+		now := time.Now()
+		crashpoint.Hit(crashpoint.TimersBeforeWaitedRunTimeout)
+		if err := q.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateTimedOut, map[string]any{
+			"finished_at": now,
+			"error":       "event trigger timed out",
+		}); err != nil {
+			return fmt.Errorf("time out waiting run: %w", err)
+		}
+		run.Status, run.FinishedAt = domain.RunStateTimedOut, &now
+		fired.runs = append(fired.runs, *run)
+	}
+	return nil
+}
+
+// expireCostGate approves a cost gate whose step says to approve on timeout, and
+// otherwise leaves it to time out with the other approvals.
+func (d *TimerDriver) expireCostGate(ctx context.Context, q *store.Queries, timer store.Timer, fired *firedTimers, subjects map[store.TimerKind][]string) error {
+	stepRunID := strings.TrimPrefix(timer.SubjectID, costGateApprovalPrefix)
+	action, err := q.GetCostGateDefaultAction(ctx, stepRunID)
+	if err != nil {
+		return fmt.Errorf("cost gate default action: %w", err)
+	}
+	if action == "approve" {
+		fired.autoApprove = append(fired.autoApprove, timer)
+		return nil
+	}
+	subjects[store.TimerApprovalTimeout] = append(subjects[store.TimerApprovalTimeout], timer.SubjectID)
+	return nil
+}
+
+// timeOutRun ends a run whose run timeout passed, wherever it waits: queued
+// between attempts, running, waiting or paused.
+func (d *TimerDriver) timeOutRun(ctx context.Context, q *store.Queries, runID string, fired *firedTimers) error {
+	run, err := q.GetRun(ctx, runID)
+	if errors.Is(err, store.ErrRunNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load run past its timeout: %w", err)
+	}
+	switch run.Status {
+	case domain.RunStateQueued, domain.RunStateRunning, domain.RunStateWaiting, domain.RunStatePaused:
+	default:
+		return nil
+	}
+	from, now := run.Status, time.Now()
+	if err := q.UpdateRunStatus(ctx, run.ID, from, domain.RunStateTimedOut, map[string]any{
+		"finished_at":   now,
+		"next_retry_at": nil,
+		"error":         "run timeout exceeded",
+	}); err != nil {
+		return fmt.Errorf("time out run: %w", err)
+	}
+	if _, err := q.CancelRunDescendants(ctx, run.ID, now, "parent run timed out"); err != nil {
+		return fmt.Errorf("cancel children of a timed out run: %w", err)
+	}
+	run.Status, run.FinishedAt = domain.RunStateTimedOut, &now
+	fired.runs = append(fired.runs, *run)
+	d.logger.Warn("run timed out", "run_id", run.ID, "job_id", run.JobID, "from_status", from)
+	return nil
+}
+
+func (d *TimerDriver) timeOutWorkflow(ctx context.Context, q *store.Queries, workflowRunID string, fired *firedTimers) error {
+	run, err := q.GetWorkflowRun(ctx, workflowRunID)
+	if errors.Is(err, store.ErrWorkflowRunNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load pipeline run past its timeout: %w", err)
+	}
+	if run.Status != domain.WfStatusRunning && run.Status != domain.WfStatusPaused {
+		return nil
+	}
+	from, now := run.Status, time.Now()
+	if err := q.UpdateWorkflowRunStatus(ctx, run.ID, from, domain.WfStatusTimedOut, map[string]any{
+		"finished_at": now,
+		"error":       "workflow timed out",
+	}); err != nil {
+		return fmt.Errorf("time out pipeline run: %w", err)
+	}
+	if _, err := q.CancelNonTerminalStepRuns(ctx, run.ID, now, "workflow timed out"); err != nil {
+		return fmt.Errorf("cancel steps of a timed out pipeline run: %w", err)
+	}
+	if _, err := q.CancelJobRunsByWorkflowRun(ctx, run.ID, now, "workflow timed out"); err != nil {
+		return fmt.Errorf("cancel runs of a timed out pipeline run: %w", err)
+	}
+	if _, err := q.CancelEventTriggersByWorkflowRun(ctx, run.ID); err != nil {
+		return fmt.Errorf("cancel waits of a timed out pipeline run: %w", err)
+	}
+	run.Status, run.FinishedAt = domain.WfStatusTimedOut, &now
+	fired.workflows = append(fired.workflows, timedOutWorkflow{run: *run, from: from})
+	return nil
+}
+
+// followUp does what a committed batch still owes: advancing the pipelines whose
+// steps it settled, and telling the world.
+func (d *TimerDriver) followUp(ctx context.Context, fired firedTimers) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timerFollowUpTimeout)
+	defer cancel()
+	now := time.Now()
+
+	for i := range fired.sleeps {
+		trigger := &fired.sleeps[i]
+		d.recordWait(ctx, trigger, now)
+		if trigger.WorkflowRunID != "" && trigger.WorkflowStepRunID != "" {
+			d.callback.OnStepCompleted(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)
+		}
+	}
+	for i := range fired.timedOutWait {
+		trigger := &fired.timedOutWait[i]
+		d.recordWait(ctx, trigger, now)
+		if trigger.SourceType == domain.EventSourceWorkflowStep && trigger.WorkflowRunID != "" && trigger.WorkflowStepRunID != "" {
+			d.callback.OnStepFailed(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)
+		}
+	}
+	for i := range fired.approvals {
+		d.approvalExpired(ctx, &fired.approvals[i], now)
+	}
+	for _, timer := range fired.autoApprove {
+		d.autoApprove(ctx, timer)
+	}
+	for i := range fired.runs {
+		if err := d.callback.OnJobRunTerminal(ctx, &fired.runs[i]); err != nil {
+			d.logger.Error("workflow callback after timeout failed", "run_id", fired.runs[i].ID, "error", err)
+		}
+	}
+	for i := range fired.workflows {
+		timedOut := &fired.workflows[i]
+		recordWorkflowActiveRunDelta(ctx, timedOut.run.ProjectID, -1)
+		if err := d.callback.propagateToParent(ctx, &timedOut.run, nil); err != nil {
+			d.logger.Error("propagating a pipeline timeout to its parent failed", "workflow_run_id", timedOut.run.ID, "error", err)
+		}
+	}
+}
+
+// recordWait reports a wait that a timer ended: a sleep that is over, or a wait
+// that timed out.
+func (d *TimerDriver) recordWait(ctx context.Context, trigger *domain.EventTrigger, now time.Time) {
+	waited := now.Sub(trigger.RequestedAt)
+	if d.callback.metrics == nil {
+		return
+	}
+	attrs := []attribute.KeyValue{attribute.String("source_type", trigger.SourceType)}
+	if trigger.Status == domain.EventTriggerStatusTimedOut {
+		d.callback.metrics.EventTriggersTimedOut.Add(ctx, 1, metric.WithAttributes(attrs...))
+	} else {
+		attrs = append(attrs, attribute.String("trigger_type", trigger.TriggerType))
+	}
+	d.callback.metrics.EventTriggerWaitDuration.Record(ctx, waited.Seconds(), metric.WithAttributes(attrs...))
+}
+
+func (d *TimerDriver) approvalExpired(ctx context.Context, approval *domain.WorkflowStepApproval, now time.Time) {
+	run, err := d.queries.GetWorkflowRun(ctx, approval.WorkflowRunID)
+	if err != nil {
+		d.logger.Warn("failed to get pipeline run for approval notification", "workflow_run_id", approval.WorkflowRunID, "error", err)
+	} else {
+		d.callback.engine.enqueueApprovalNotification(ctx, run.ProjectID, domain.NotificationEventApprovalExpired, map[string]any{
+			"approval_id":     approval.ID,
+			"workflow_run_id": approval.WorkflowRunID,
+			"workflow_id":     run.WorkflowID,
+			"step_run_id":     approval.WorkflowStepRunID,
+			"expired_at":      now,
+		})
+	}
+	d.callback.OnStepFailed(ctx, approval.WorkflowRunID, approval.WorkflowStepRunID)
+}
+
+// autoApprove approves a cost gate on timeout. A failed approval puts the timer
+// back, so it is tried again.
+func (d *TimerDriver) autoApprove(ctx context.Context, timer store.Timer) {
+	err := d.approveCostGate(ctx, strings.TrimPrefix(timer.SubjectID, costGateApprovalPrefix))
+	if err == nil {
+		return
+	}
+	d.logger.Error("failed to auto-approve cost gate on timeout", "approval_id", timer.SubjectID, "attempt", timer.Attempts+1, "error", err)
+	if err := d.queries.PutTimer(ctx, timer, timer.Attempts+1, err.Error(), retryDelay(timer.Attempts+1)); err != nil {
+		d.logger.Error("failed to put back cost gate timer", "approval_id", timer.SubjectID, "error", err)
+	}
+}
+
+// approveCostGate does nothing for a gate somebody already decided.
+func (d *TimerDriver) approveCostGate(ctx context.Context, stepRunID string) error {
+	approval, err := d.queries.GetWorkflowStepApprovalByStepRunID(ctx, stepRunID)
+	if err != nil || approval == nil || approval.Status != domain.ApprovalStatusPending {
+		return err
+	}
+	stepRun, err := d.queries.GetWorkflowStepRun(ctx, stepRunID)
+	if err != nil || stepRun == nil || stepRun.Status.IsTerminal() {
+		return err
+	}
+	return d.callback.ApproveStep(ctx, stepRun.WorkflowRunID, stepRun.StepRef, costGateTimeoutActor)
+}

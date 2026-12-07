@@ -8,10 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
-	"strait/internal/scheduler"
 	"strait/internal/testutil"
 	"strait/internal/workflow"
 
@@ -146,25 +144,17 @@ func TestE2E_WaitForEventStep_TimeoutViaReaper(t *testing.T) {
 		waitStep.
 			Status)
 
-	// Force the trigger to expire by updating expires_at in the past.
+	// Force the trigger to expire.
 	trigger, err := testStore.GetEventTriggerByStepRunID(ctx, waitStep.ID)
 	require.False(t, err !=
 		nil ||
 		trigger ==
 			nil)
 
-	pastExpiry := time.Now().Add(-time.Minute)
-	if _, dbErr := testEnv.DB.Pool.Exec(ctx, "UPDATE event_triggers SET expires_at = $1 WHERE id = $2", pastExpiry, trigger.ID); dbErr != nil {
-		require.Failf(t, "test failure",
+	expireWait(t, waitStep.ID)
 
-			"force expire trigger: %v", dbErr)
-	}
-
-	// Run the reaper once.
 	engine := workflow.NewWorkflowEngine(testStore, testQueue, slog.Default())
-	callback := workflow.NewStepCallback(testStore, engine, slog.Default())
-	reaper := scheduler.NewReaper(testStore, time.Second, 30*time.Second, 0, 0, false, callback)
-	reaper.ReapOnce(ctx)
+	fireDueTimers(t, workflow.NewStepCallback(testStore, engine, slog.Default()))
 
 	// Verify trigger timed out.
 	updatedTrigger, err := testStore.GetEventTriggerByStepRunID(ctx, waitStep.ID)

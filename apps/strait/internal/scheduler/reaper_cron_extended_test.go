@@ -50,42 +50,6 @@ func TestReaper_ReapOldEventTriggers_DeleteError_NoPanic(t *testing.T) {
 	r.ReapOnce(context.Background()) // should not panic
 }
 
-func TestReaper_ReapExpiredEventTriggers_MultipleExpired(t *testing.T) {
-	t.Parallel()
-
-	var updateCalls atomic.Int32
-	ms := &mockReaperStore{
-		listExpiredEventTriggersFn: func(_ context.Context) ([]domain.EventTrigger, error) {
-			return []domain.EventTrigger{
-				{ID: "et-1", SourceType: "job_run", JobRunID: "jr-1", Status: "waiting"},
-				{ID: "et-2", SourceType: "job_run", JobRunID: "jr-2", Status: "waiting"},
-			}, nil
-		},
-		timeOutEventWaitFn: func(context.Context, string, string) (bool, error) {
-			updateCalls.Add(1)
-			return true, nil
-		},
-	}
-
-	r := NewReaper(ms, time.Second, 5*time.Minute, 0, 0, false, nil)
-	r.ReapOnce(context.Background())
-	require.EqualValues(t, 2,
-		updateCalls.Load())
-}
-
-func TestReaper_ReapExpiredEventTriggers_ListError(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockReaperStore{
-		listExpiredEventTriggersFn: func(_ context.Context) ([]domain.EventTrigger, error) {
-			return nil, errors.New("list failed")
-		},
-	}
-
-	r := NewReaper(ms, time.Second, 5*time.Minute, 0, 0, false, nil)
-	r.ReapOnce(context.Background()) // should not panic
-}
-
 // Section separator.
 // Cron scheduler extended tests.
 // Section separator.

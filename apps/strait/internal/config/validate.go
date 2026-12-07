@@ -45,7 +45,7 @@ func (c Config) Validate() error {
 		}
 	}
 	if c.DBPgBouncerMode && c.DatabaseDirectURL == "" {
-		errs = append(errs, fmt.Errorf("DATABASE_DIRECT_URL is required when DB_PGBOUNCER_MODE is true: the outbox relay needs a session that does not go through the pooler"))
+		errs = append(errs, fmt.Errorf("DATABASE_DIRECT_URL is required when DB_PGBOUNCER_MODE is true: the outbox relay and the timer leader need sessions that do not go through the pooler"))
 	}
 
 	// Positive-required durations.

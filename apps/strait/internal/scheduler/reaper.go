@@ -12,7 +12,6 @@ import (
 	mathrand "math/rand/v2"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"strait/internal/crashpoint"
@@ -40,26 +39,14 @@ const (
 type ReaperStore interface {
 	ListStaleRuns(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error)
-	ListTimedOutWorkflowRuns(ctx context.Context) ([]domain.WorkflowRun, error)
 	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
-	UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
-	ListExpiredWorkflowStepApprovals(ctx context.Context) ([]domain.WorkflowStepApproval, error)
-	GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
-	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	// MoveRuns is UpdateRunStatus for the runs of one pass, with a result for each.
 	MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error)
 	ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error)
-	TimeOutEventWait(ctx context.Context, triggerID, runID string) (bool, error)
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
-	ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error)
-	UpdateEventTriggerStatusFrom(ctx context.Context, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
-	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
-	CancelEventTriggersByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error)
-	CancelNonTerminalStepRuns(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
-	CancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error)
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	ListAuditEventsDeadletter(ctx context.Context, limit int) ([]domain.AuditEvent, []string, error)
@@ -139,7 +126,6 @@ type WorkflowCallback interface {
 	OnStepCompleted(ctx context.Context, workflowRunID string, stepRunID string)
 	OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string)
 	ResumeWorkflowRun(ctx context.Context, workflowRunID string) error
-	ApproveStep(ctx context.Context, workflowRunID, stepRef, approver string) error
 }
 
 // workflowBatchCallback is a WorkflowCallback that takes the runs a pass ended in
@@ -149,11 +135,6 @@ type WorkflowCallback interface {
 // retried run by run.
 type workflowBatchCallback interface {
 	OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error
-}
-
-// CostGateDefaultActionStore is an optional interface for looking up cost gate default actions.
-type CostGateDefaultActionStore interface {
-	GetCostGateDefaultAction(ctx context.Context, stepRunID string) (string, error)
 }
 
 // ApprovalNotifierStore is an optional interface for sending approval lifecycle notifications.
@@ -473,11 +454,7 @@ func (r *Reaper) Run(ctx context.Context) {
 func (r *Reaper) runMaintenanceCycle(ctx context.Context) {
 	r.reapStale(ctx)
 	r.reapExpired(ctx)
-	r.reapRunDeadlines(ctx)
-	r.reapTimedOutWorkflows(ctx)
-	r.reapExpiredApprovals(ctx)
 	r.reapApprovalReminders(ctx)
-	r.reapExpiredEventTriggers(ctx)
 	r.reapInconsistentEventTriggers(ctx)
 	r.reapStalledWorkflows(ctx)
 	r.reapOldWorkflowRuns(ctx)
@@ -513,141 +490,6 @@ func (r *Reaper) reapOldWorkflowRuns(ctx context.Context) {
 	r.recordDeleted(ctx, "workflow_runs", count)
 	if count > 0 {
 		slog.Info("deleted old workflow runs", "count", count, "before", before.UTC())
-	}
-}
-
-// completeSleepTrigger handles expired sleep triggers by completing the step
-// rather than failing it — the sleep duration has elapsed successfully.
-func (r *Reaper) completeSleepTrigger(ctx context.Context, trigger *domain.EventTrigger, now time.Time) {
-	// Build sleep output metadata for downstream steps.
-	sleptSecs := now.Sub(trigger.RequestedAt).Seconds()
-	sleepOutput := json.RawMessage(fmt.Sprintf(
-		`{"slept_for_secs":%.1f,"completed_at":%q}`,
-		sleptSecs, now.UTC().Format(time.RFC3339),
-	))
-
-	receivedAt := now
-	if err := r.store.UpdateEventTriggerStatus(ctx, trigger.ID, domain.EventTriggerStatusReceived, sleepOutput, &receivedAt, ""); err != nil {
-		slog.Error("failed to complete sleep trigger", "trigger_id", trigger.ID, "error", err)
-		return
-	}
-
-	if trigger.WorkflowStepRunID != "" {
-		if err := r.store.UpdateStepRunStatus(ctx, trigger.WorkflowStepRunID, domain.StepCompleted, map[string]any{
-			"finished_at": now,
-			"output":      sleepOutput,
-		}); err != nil {
-			slog.Error("failed to complete sleep step", "trigger_id", trigger.ID, "step_run_id", trigger.WorkflowStepRunID, "error", err)
-			return
-		}
-
-		if trigger.WorkflowRunID != "" && r.workflowCallback != nil {
-			r.workflowCallback.OnStepCompleted(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)
-		}
-	}
-
-	if r.metrics != nil {
-		attrs := metric.WithAttributes(
-			attribute.String("source_type", trigger.SourceType),
-			attribute.String("trigger_type", trigger.TriggerType),
-		)
-		waitDuration := now.Sub(trigger.RequestedAt).Seconds()
-		r.metrics.EventTriggerWaitDuration.Record(ctx, waitDuration, attrs)
-	}
-
-	slog.Info("sleep trigger completed", "trigger_id", trigger.ID, "step_run_id", trigger.WorkflowStepRunID)
-}
-
-func (r *Reaper) reapTimedOutWorkflows(ctx context.Context) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapTimedOutWorkflows")
-	defer span.End()
-
-	runs, err := r.store.ListTimedOutWorkflowRuns(ctx)
-	if err != nil {
-		slog.Error("failed to list timed out workflow runs", "error", err)
-		return
-	}
-
-	for _, wfRun := range runs {
-		now := time.Now()
-		if err := r.store.UpdateWorkflowRunStatus(ctx, wfRun.ID, wfRun.Status, domain.WfStatusTimedOut, map[string]any{
-			"finished_at": now,
-			"error":       "workflow timed out",
-		}); err != nil {
-			slog.Error("failed to fail timed out workflow run", "workflow_run_id", wfRun.ID, "error", err)
-			continue
-		}
-
-		if _, err := r.store.CancelNonTerminalStepRuns(ctx, wfRun.ID, now, "workflow timed out"); err != nil {
-			slog.Error("failed to cancel step runs for timed out workflow", "workflow_run_id", wfRun.ID, "error", err)
-		}
-
-		if _, err := r.store.CancelJobRunsByWorkflowRun(ctx, wfRun.ID, now, "workflow timed out"); err != nil {
-			slog.Error("failed to cancel job runs for timed out workflow", "workflow_run_id", wfRun.ID, "error", err)
-		}
-
-		if _, cancelErr := r.store.CancelEventTriggersByWorkflowRun(ctx, wfRun.ID); cancelErr != nil {
-			slog.Error("failed to cancel event triggers for timed out workflow", "workflow_run_id", wfRun.ID, "error", cancelErr)
-		}
-	}
-}
-
-func (r *Reaper) reapExpiredApprovals(ctx context.Context) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapExpiredApprovals")
-	defer span.End()
-
-	approvals, err := r.store.ListExpiredWorkflowStepApprovals(ctx)
-	if err != nil {
-		slog.Error("failed to list expired approvals", "error", err)
-		return
-	}
-
-	now := time.Now()
-	for _, approval := range approvals {
-		// Cost gate approvals with default_action=approve should auto-approve on timeout.
-		if strings.HasPrefix(approval.ID, "costgate:") {
-			if r.handleCostGateTimeout(ctx, &approval) {
-				continue
-			}
-		}
-
-		if err := r.store.UpdateWorkflowStepApproval(ctx, approval.ID, "timed_out", "", nil, "approval timed out"); err != nil {
-			slog.Error("failed to mark approval timed out", "approval_id", approval.ID, "error", err)
-			continue
-		}
-
-		if err := r.store.UpdateStepRunStatus(ctx, approval.WorkflowStepRunID, domain.StepFailed, map[string]any{
-			"finished_at": now,
-			"error":       "approval timed out",
-		}); err != nil {
-			slog.Error("failed to mark approval step failed", "approval_id", approval.ID, "error", err)
-		}
-
-		r.sendApprovalNotification(ctx, approval.WorkflowRunID, domain.NotificationEventApprovalExpired, map[string]any{
-			"approval_id":     approval.ID,
-			"workflow_run_id": approval.WorkflowRunID,
-			"step_run_id":     approval.WorkflowStepRunID,
-			"expired_at":      now,
-		})
-
-		// Delegate to the workflow callback, which respects on_failure policy
-		// (continue, skip_dependents, fail_workflow). Falls back to directly
-		// failing the workflow run when the callback is nil.
-		if r.workflowCallback != nil {
-			r.workflowCallback.OnStepFailed(ctx, approval.WorkflowRunID, approval.WorkflowStepRunID)
-		} else {
-			if err := r.store.UpdateWorkflowRunStatus(ctx, approval.WorkflowRunID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
-				"finished_at": now,
-				"error":       "approval timed out",
-			}); err != nil {
-				if errPaused := r.store.UpdateWorkflowRunStatus(ctx, approval.WorkflowRunID, domain.WfStatusPaused, domain.WfStatusFailed, map[string]any{
-					"finished_at": now,
-					"error":       "approval timed out",
-				}); errPaused != nil {
-					slog.Error("failed to fail workflow on approval timeout", "approval_id", approval.ID, "error", errPaused)
-				}
-			}
-		}
 	}
 }
 
@@ -779,188 +621,6 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 			r.reminderSent[approval.ID] = now.Add(time.Hour)
 		}
 	}
-}
-
-// sendApprovalNotification sends an approval lifecycle notification through configured channels.
-// It type-asserts the store to ApprovalNotifierStore; if the store does not implement it, this is a no-op.
-func (r *Reaper) sendApprovalNotification(ctx context.Context, workflowRunID, eventType string, payload map[string]any) {
-	ns, ok := r.store.(ApprovalNotifierStore)
-	if !ok {
-		return
-	}
-
-	wfRun, err := ns.GetWorkflowRun(ctx, workflowRunID)
-	if err != nil {
-		slog.Warn("failed to get workflow run for approval notification", "workflow_run_id", workflowRunID, "error", err)
-		return
-	}
-	if wfRun == nil {
-		slog.Warn("failed to get workflow run for approval notification", "workflow_run_id", workflowRunID)
-		return
-	}
-
-	channels, err := ns.ListEnabledNotificationChannels(ctx, wfRun.ProjectID)
-	if err != nil {
-		slog.Warn("failed to list notification channels for approval notification", "project_id", wfRun.ProjectID, "error", err)
-		return
-	}
-
-	payload["workflow_id"] = wfRun.WorkflowID
-	payloadBytes, marshalErr := json.Marshal(payload)
-	if marshalErr != nil {
-		slog.Warn("failed to marshal approval notification payload", "error", marshalErr)
-		return
-	}
-
-	for _, ch := range channels {
-		d := &domain.NotificationDelivery{
-			ChannelID:   ch.ID,
-			ProjectID:   wfRun.ProjectID,
-			EventType:   eventType,
-			Payload:     payloadBytes,
-			Status:      "pending",
-			MaxAttempts: 3,
-		}
-		if err := ns.CreateNotificationDelivery(ctx, d); err != nil {
-			slog.Warn("failed to create approval notification delivery",
-				"channel_id", ch.ID, "event_type", eventType, "error", err)
-		}
-	}
-}
-
-// handleCostGateTimeout checks if a cost gate approval should be auto-approved on timeout.
-// Returns true if the approval was handled (auto-approved), false to fall through to default fail behavior.
-func (r *Reaper) handleCostGateTimeout(ctx context.Context, approval *domain.WorkflowStepApproval) bool {
-	if r.workflowCallback == nil {
-		return false
-	}
-
-	cgStore, ok := r.store.(CostGateDefaultActionStore)
-	if !ok {
-		return false
-	}
-
-	action, err := cgStore.GetCostGateDefaultAction(ctx, approval.WorkflowStepRunID)
-	if err != nil {
-		slog.Warn("failed to look up cost gate default action", "approval_id", approval.ID, "error", err)
-		return false
-	}
-	if action != "approve" {
-		return false
-	}
-
-	// Look up step run to get the step ref needed by ApproveStep.
-	type stepRunGetter interface {
-		GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
-	}
-	srGetter, ok := r.store.(stepRunGetter)
-	if !ok {
-		return false
-	}
-
-	stepRun, srErr := srGetter.GetWorkflowStepRun(ctx, approval.WorkflowStepRunID)
-	if srErr != nil || stepRun == nil {
-		slog.Warn("failed to get step run for cost gate auto-approve", "approval_id", approval.ID, "error", srErr)
-		return false
-	}
-
-	if err := r.workflowCallback.ApproveStep(ctx, approval.WorkflowRunID, stepRun.StepRef, "system:cost-gate-timeout"); err != nil {
-		slog.Error("failed to auto-approve cost gate on timeout", "approval_id", approval.ID, "error", err)
-		return false
-	}
-
-	slog.Info("cost gate auto-approved on timeout", "approval_id", approval.ID, "workflow_run_id", approval.WorkflowRunID, "step_ref", stepRun.StepRef)
-	return true
-}
-
-func (r *Reaper) reapExpiredEventTriggers(ctx context.Context) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapExpiredEventTriggers")
-	defer span.End()
-	const operation = "reap_expired_event_triggers"
-
-	triggers, err := r.store.ListExpiredEventTriggers(ctx)
-	if err != nil {
-		slog.Error("failed to list expired event triggers", "error", err)
-		r.recordOperation(ctx, operation, "error")
-		return
-	}
-	r.recordOperation(ctx, operation, "success")
-
-	now := time.Now()
-	for _, trigger := range triggers {
-		// Sleep triggers: expiry means completion (success), not timeout.
-		if trigger.TriggerType == domain.TriggerTypeSleep {
-			r.completeSleepTrigger(ctx, &trigger, now)
-			continue
-		}
-
-		timedOut, err := r.timeOutWait(ctx, trigger)
-		if err != nil {
-			slog.Error("failed to time out event trigger", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)
-			continue
-		}
-		if !timedOut {
-			continue
-		}
-
-		if r.metrics != nil {
-			attrs := metric.WithAttributes(
-				attribute.String("source_type", trigger.SourceType),
-			)
-			r.metrics.EventTriggersTimedOut.Add(ctx, 1, attrs)
-			waitDuration := now.Sub(trigger.RequestedAt).Seconds()
-			r.metrics.EventTriggerWaitDuration.Record(ctx, waitDuration, attrs)
-		}
-
-		switch trigger.SourceType {
-		case domain.EventSourceWorkflowStep:
-			if trigger.WorkflowStepRunID == "" {
-				continue
-			}
-			if err := r.store.UpdateStepRunStatus(ctx, trigger.WorkflowStepRunID, domain.StepFailed, map[string]any{
-				"finished_at": now,
-				"error":       "event trigger timed out",
-			}); err != nil {
-				slog.Error("failed to mark event trigger step failed", "trigger_id", trigger.ID, "step_run_id", trigger.WorkflowStepRunID, "error", err)
-			}
-
-			// Delegate to the workflow callback, which respects on_failure policy
-			// (continue, skip_dependents, fail_workflow). Falls back to directly
-			// failing the workflow run when the callback is nil.
-			if trigger.WorkflowRunID != "" {
-				if r.workflowCallback != nil {
-					r.workflowCallback.OnStepFailed(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)
-				} else {
-					if err := r.store.UpdateWorkflowRunStatus(ctx, trigger.WorkflowRunID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
-						"finished_at": now,
-						"error":       "event trigger timed out",
-					}); err != nil {
-						if errPaused := r.store.UpdateWorkflowRunStatus(ctx, trigger.WorkflowRunID, domain.WfStatusPaused, domain.WfStatusFailed, map[string]any{
-							"finished_at": now,
-							"error":       "event trigger timed out",
-						}); errPaused != nil {
-							slog.Error("failed to fail workflow on event trigger timeout", "trigger_id", trigger.ID, "workflow_run_id", trigger.WorkflowRunID, "error", errPaused)
-						}
-					}
-				}
-			}
-		}
-	}
-}
-
-// timeOutWait closes an expired wait and reports whether this pass closed it: it may have closed
-// since the list, when its event arrived or its run moved on. The wait of a job run closes in the
-// transaction that ends the run.
-func (r *Reaper) timeOutWait(ctx context.Context, trigger domain.EventTrigger) (bool, error) {
-	if trigger.SourceType == domain.EventSourceJobRun && trigger.JobRunID != "" {
-		return r.store.TimeOutEventWait(ctx, trigger.ID, trigger.JobRunID)
-	}
-	err := r.store.UpdateEventTriggerStatusFrom(ctx, trigger.ID, domain.EventTriggerStatusWaiting,
-		domain.EventTriggerStatusTimedOut, nil, nil, "event trigger timed out")
-	if errors.Is(err, store.ErrEventTriggerConflict) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 // reapInconsistentEventTriggers finds triggers marked 'received' whose associated

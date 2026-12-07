@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/domain"
-	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/workflow"
@@ -109,8 +109,43 @@ func jobRunCount(t *testing.T, stepRunID string) int {
 	return n
 }
 
-func (r *pipelineRig) reaper() *scheduler.Reaper {
-	return scheduler.NewReaper(testStore, time.Second, 5*time.Minute, 0, 0, false, r.cb)
+// fireTimers fires the timers that are due, as the timer leader does.
+func (r *pipelineRig) fireTimers(t *testing.T) {
+	t.Helper()
+	fireDueTimers(t, r.cb)
+}
+
+func fireDueTimers(t *testing.T, cb *workflow.StepCallback) {
+	t.Helper()
+	_, err := workflow.NewTimerDriver(testStore, cb, "", slog.Default()).FireDue(context.Background())
+	assert.NoError(t, err)
+}
+
+// expireApproval moves the approval of a step run, and its timer, to the given
+// SQL instant.
+func expireApproval(t *testing.T, stepRunID, at string) {
+	t.Helper()
+	_, err := testEnv.DB.Pool.Exec(context.Background(), `
+		WITH moved AS (
+			UPDATE workflow_step_approvals SET expires_at = `+at+` WHERE workflow_step_run_id = $1
+			RETURNING id, expires_at
+		)
+		UPDATE timers t SET fire_at = m.expires_at FROM moved m
+		WHERE t.kind = 'approval_timeout' AND t.subject_id = m.id`, stepRunID)
+	require.NoError(t, err)
+}
+
+// expireWait moves the event wait of a step run, and its timer, into the past.
+func expireWait(t *testing.T, stepRunID string) {
+	t.Helper()
+	_, err := testEnv.DB.Pool.Exec(context.Background(), `
+		WITH moved AS (
+			UPDATE event_triggers SET expires_at = NOW() - interval '1 minute' WHERE workflow_step_run_id = $1
+			RETURNING id, expires_at
+		)
+		UPDATE timers t SET fire_at = m.expires_at FROM moved m
+		WHERE t.kind = 'event_timeout' AND t.subject_id = m.id`, stepRunID)
+	require.NoError(t, err)
 }
 
 func TestPipelineRowsE2E(t *testing.T) {
@@ -178,11 +213,9 @@ func TestPipelineRowsE2E(t *testing.T) {
 		runID := asString(t, run, "id")
 		w := stepRunByRef(t, runID, "W")
 		require.Equal(t, domain.StepWaiting, w.Status)
-		_, err := testEnv.DB.Pool.Exec(context.Background(),
-			`UPDATE event_triggers SET expires_at = NOW() - interval '1 minute' WHERE workflow_step_run_id = $1`, w.ID)
-		require.NoError(t, err)
+		expireWait(t, w.ID)
 
-		rig.reaper().ReapOnce(context.Background())
+		rig.fireTimers(t)
 
 		trigger, err := testStore.GetEventTriggerByStepRunID(context.Background(), w.ID)
 		require.NoError(t, err)
@@ -211,11 +244,9 @@ func TestPipelineRowsE2E(t *testing.T) {
 			runID := asString(t, run, "id")
 			g := stepRunByRef(t, runID, "G")
 			require.Equal(t, domain.StepWaiting, g.Status)
-			_, err := testEnv.DB.Pool.Exec(context.Background(),
-				`UPDATE workflow_step_approvals SET expires_at = NOW() - interval '1 minute' WHERE workflow_step_run_id = $1`, g.ID)
-			require.NoError(t, err)
+			expireApproval(t, g.ID, "NOW() - interval '1 minute'")
 
-			rig.reaper().ReapOnce(context.Background())
+			rig.fireTimers(t)
 			rig.advance(t)
 
 			approval, err := testStore.GetWorkflowStepApprovalByStepRunID(context.Background(), g.ID)
@@ -357,9 +388,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 		for round := range 8 {
 			projectID := testutil.ID("proj-a29-" + newID())
 			runID, g := rig.approvalGate(t, projectID, []string{"ann@example.com"}, 3600)
-			_, err := testEnv.DB.Pool.Exec(ctx,
-				`UPDATE workflow_step_approvals SET expires_at = NOW() - interval '1 second' WHERE workflow_step_run_id = $1`, g.ID)
-			require.NoError(t, err)
+			expireApproval(t, g.ID, "NOW() - interval '1 second'")
 
 			var wg sync.WaitGroup
 			var approveErr error
@@ -373,7 +402,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				rig.reaper().ReapOnce(ctx)
+				rig.fireTimers(t)
 			}()
 			close(start)
 			wg.Wait()
@@ -397,14 +426,12 @@ func TestApprovalRowsE2E(t *testing.T) {
 		}
 	})
 
-	t.Run("APPR-037 one second before expiry the approval is still pending and not listed", func(t *testing.T) {
+	t.Run("APPR-037 one second before expiry the approval is still pending and its timer not due", func(t *testing.T) {
 		mustCleanWf(t)
 		rig := newPipelineRig(t)
 		_, g := rig.approvalGate(t, testutil.ID("proj-a37-"+newID()), []string{"ann@example.com"}, 3600)
 
-		listed := listExpiredAt(t, g.ID, "interval '1 second'", "+")
-
-		assert.NotContains(t, listed, g.ID)
+		assert.False(t, approvalTimerDueAt(t, g.ID, "NOW() + interval '1 second'"))
 		approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.ApprovalStatusPending, approval.Status)
@@ -415,18 +442,16 @@ func TestApprovalRowsE2E(t *testing.T) {
 		rig := newPipelineRig(t)
 		runID, g := rig.approvalGate(t, testutil.ID("proj-a38-"+newID()), []string{"ann@example.com"}, 3600)
 
-		listed := listExpiredAt(t, g.ID, "interval '0 seconds'", "-")
-		require.Contains(t, listed, g.ID, "expires_at <= now includes the boundary")
+		require.True(t, approvalTimerDueAt(t, g.ID, "NOW()"), "the boundary itself is due")
 
-		_, err := testEnv.DB.Pool.Exec(ctx, `UPDATE workflow_step_approvals SET expires_at = NOW() WHERE workflow_step_run_id = $1`, g.ID)
-		require.NoError(t, err)
-		rig.reaper().ReapOnce(ctx)
+		expireApproval(t, g.ID, "NOW()")
+		rig.fireTimers(t)
 		first := stepRunByRef(t, runID, "G")
 		require.Equal(t, domain.StepFailed, first.Status)
-		rig.reaper().ReapOnce(ctx)
+		rig.fireTimers(t)
 
 		second := stepRunByRef(t, runID, "G")
-		assert.Equal(t, first.FinishedAt, second.FinishedAt, "a second sweep does not apply the timeout again")
+		assert.Equal(t, first.FinishedAt, second.FinishedAt, "a second pass does not apply the timeout again")
 		approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
 		require.NoError(t, err)
 		assert.Equal(t, "timed_out", approval.Status)
@@ -468,25 +493,26 @@ func TestApprovalRowsE2E(t *testing.T) {
 	})
 }
 
-// listExpiredAt sets the approval's expiry to the transaction's NOW() plus or
-// minus offset, lists expired approvals in the same transaction, and returns
-// the step run ids of the listed approvals. NOW() is fixed for a transaction,
-// so the boundary is exact.
-func listExpiredAt(t *testing.T, stepRunID, offset, sign string) []string {
+// approvalTimerDueAt sets the approval timer to the given SQL instant and takes
+// what is due in the same transaction. NOW() is fixed for a transaction, so the
+// boundary is exact.
+func approvalTimerDueAt(t *testing.T, stepRunID, at string) bool {
 	t.Helper()
 	ctx := context.Background()
 	tx, err := testEnv.DB.Pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
-	_, err = tx.Exec(ctx, `UPDATE workflow_step_approvals SET expires_at = NOW() `+sign+` `+offset+` WHERE workflow_step_run_id = $1`, stepRunID)
+	var approvalID string
+	require.NoError(t, tx.QueryRow(ctx, `
+		UPDATE timers SET fire_at = `+at+`
+		WHERE kind = 'approval_timeout'
+		  AND subject_id = (SELECT id FROM workflow_step_approvals WHERE workflow_step_run_id = $1)
+		RETURNING subject_id`, stepRunID).Scan(&approvalID))
+	due, err := store.New(tx).TakeDueTimers(ctx, 100)
 	require.NoError(t, err)
-	approvals, err := store.New(tx).ListExpiredWorkflowStepApprovals(ctx)
-	require.NoError(t, err)
-	ids := make([]string, 0, len(approvals))
-	for _, a := range approvals {
-		ids = append(ids, a.WorkflowStepRunID)
-	}
-	return ids
+	return slices.ContainsFunc(due, func(timer store.Timer) bool {
+		return timer.Kind == store.TimerApprovalTimeout && timer.SubjectID == approvalID
+	})
 }
 
 func TestPipelineTriggerIdempotencyE2E(t *testing.T) {

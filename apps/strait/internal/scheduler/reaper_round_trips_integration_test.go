@@ -107,13 +107,6 @@ func TestReaperPassRoundTrips(t *testing.T) {
 			trips: 2,
 			want:  func(n int) map[string]int { return map[string]int{string(domain.RunStateExpired): n} },
 		},
-		{
-			name: "RUNS-127 times out runs", maxAttempts: 1, run: func(r *Reaper) { r.reapRunDeadlines(ctx) },
-			prepare: `UPDATE runs SET deadline_at = now() - interval '1 minute'`,
-			// List, moves, descendants.
-			trips: 3,
-			want:  func(n int) map[string]int { return map[string]int{string(domain.RunStateTimedOut): n} },
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+" in a fixed number of round trips", func(t *testing.T) {

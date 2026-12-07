@@ -1,0 +1,443 @@
+//go:build integration
+
+package workflow_test
+
+import (
+	"context"
+	"log/slog"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/store"
+	"strait/internal/testutil"
+	"strait/internal/workflow"
+
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// timerStack is a real engine, callback and timer driver over one project.
+type timerStack struct {
+	db      *testutil.TestDB
+	queries *store.Queries
+	engine  *workflow.WorkflowEngine
+	driver  *workflow.TimerDriver
+	project string
+	jobID   string
+}
+
+func newTimerStack(t *testing.T) *timerStack {
+	t.Helper()
+	ctx := context.Background()
+	db := workflowTestDB(t)
+	require.NoError(t, db.CleanTables(ctx))
+
+	s := &timerStack{db: db, queries: store.New(db.Pool), project: testutil.ID("timers")}
+	require.NoError(t, s.queries.CreateProject(ctx, &domain.Project{ID: s.project, OrgID: testutil.ID("timers-org"), Name: "timers"}))
+	s.jobID = testutil.MustCreateJob(t, ctx, s.queries, &testutil.JobOpts{ProjectID: &s.project}).ID
+
+	logger := slog.New(slog.DiscardHandler)
+	q := queue.NewPgQueQueue(db.Pool, queue.NewPostgresRunWriter(db.Pool), queue.PgQueConfig{ConsumerName: "timers"})
+	engine, callback, _ := newWorkflowStack(s.queries, q, logger)
+	s.engine = engine
+	s.driver = workflow.NewTimerDriver(s.queries, callback, db.Pool.Config().ConnString(), logger)
+	return s
+}
+
+// run defines a pipeline of steps and triggers it.
+func (s *timerStack) run(t *testing.T, steps ...domain.WorkflowStep) *domain.WorkflowRun {
+	t.Helper()
+	ctx := context.Background()
+	wf := testutil.MustCreateWorkflow(t, ctx, s.queries, &testutil.WorkflowOpts{ProjectID: &s.project})
+	for i := range steps {
+		step := steps[i]
+		step.WorkflowID = wf.ID
+		if step.StepType == domain.WorkflowStepTypeJob {
+			step.JobID = s.jobID
+		}
+		require.NoError(t, s.queries.CreateWorkflowStep(ctx, &step))
+	}
+	require.NoError(t, s.queries.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
+	run, err := s.engine.TriggerWorkflow(ctx, wf.ID, s.project, nil, domain.TriggerManual, nil, nil)
+	require.NoError(t, err)
+	return run
+}
+
+func (s *timerStack) step(t *testing.T, workflowRunID, ref string) *domain.WorkflowStepRun {
+	t.Helper()
+	step, err := s.queries.GetStepRunByWorkflowRunAndRef(context.Background(), workflowRunID, ref)
+	require.NoError(t, err)
+	require.NotNil(t, step)
+	return step
+}
+
+func (s *timerStack) status(t *testing.T, workflowRunID string) domain.WorkflowRunStatus {
+	t.Helper()
+	run, err := s.queries.GetWorkflowRun(context.Background(), workflowRunID)
+	require.NoError(t, err)
+	return run.Status
+}
+
+// timers returns how many seconds from now each timer of the project is due.
+func (s *timerStack) timers(t *testing.T) map[store.TimerKind][]float64 {
+	t.Helper()
+	rows, err := s.db.Pool.Query(context.Background(),
+		`SELECT kind, extract(epoch FROM fire_at - now())::float8 FROM timers WHERE project_id = $1`, s.project)
+	require.NoError(t, err)
+	defer rows.Close()
+	due := map[store.TimerKind][]float64{}
+	for rows.Next() {
+		var kind store.TimerKind
+		var seconds float64
+		require.NoError(t, rows.Scan(&kind, &seconds))
+		due[kind] = append(due[kind], seconds)
+	}
+	require.NoError(t, rows.Err())
+	return due
+}
+
+// fire makes the timers of the given kinds due and fires one batch.
+func (s *timerStack) fire(t *testing.T, kinds ...store.TimerKind) int {
+	t.Helper()
+	ctx := context.Background()
+	_, err := s.db.Pool.Exec(ctx, `UPDATE timers SET fire_at = now() - interval '1 millisecond' WHERE kind = ANY($1)`, kinds)
+	require.NoError(t, err)
+	taken, err := s.driver.FireDue(ctx)
+	require.NoError(t, err)
+	return taken
+}
+
+func TestTimerDriver(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("PIPE-109 a sleep step is completed by its timer and the pipeline goes on", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.run(t,
+			domain.WorkflowStep{StepRef: "nap", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 3600},
+			domain.WorkflowStep{StepRef: "next", StepType: domain.WorkflowStepTypeJob, DependsOn: []string{"nap"}},
+		)
+		due := s.timers(t)
+		require.Len(t, due[store.TimerSleep], 1)
+		assert.InDelta(t, 3600, due[store.TimerSleep][0], 30)
+
+		taken, err := s.driver.FireDue(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, taken, "a timer that is not due does not fire")
+
+		require.Equal(t, 1, s.fire(t, store.TimerSleep))
+
+		nap := s.step(t, run.ID, "nap")
+		assert.Equal(t, domain.StepCompleted, nap.Status)
+		assert.Contains(t, string(nap.Output), "slept_for_secs")
+		next := s.step(t, run.ID, "next")
+		assert.Equal(t, domain.StepRunning, next.Status)
+		assert.NotEmpty(t, next.JobRunID)
+		assert.Empty(t, s.timers(t)[store.TimerSleep])
+		assert.Zero(t, s.fire(t, store.TimerSleep), "a fired timer is gone")
+	})
+
+	t.Run("PIPE-107 an event wait that times out fails its step and the run", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.run(t, domain.WorkflowStep{StepRef: "wait", StepType: domain.WorkflowStepTypeWaitForEvent, EventKey: "go", EventTimeoutSecs: 600})
+		due := s.timers(t)
+		require.Len(t, due[store.TimerEventTimeout], 1)
+		assert.InDelta(t, 600, due[store.TimerEventTimeout][0], 30)
+
+		require.Equal(t, 1, s.fire(t, store.TimerEventTimeout))
+
+		step := s.step(t, run.ID, "wait")
+		assert.Equal(t, domain.StepFailed, step.Status)
+		assert.Equal(t, "event trigger timed out", step.Error)
+		assert.Equal(t, domain.WfStatusFailed, s.status(t, run.ID))
+	})
+
+	t.Run("PIPE-119 an approval that times out fails its step as an approval timeout", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.run(t, domain.WorkflowStep{
+			StepRef: "ok", StepType: domain.WorkflowStepTypeApproval,
+			ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
+		})
+		require.Len(t, s.timers(t)[store.TimerApprovalTimeout], 1)
+
+		// The shadow event trigger comes due at the same instant. Alone it must
+		// leave the decision to the approval.
+		require.Equal(t, 1, s.fire(t, store.TimerEventTimeout))
+		assert.Equal(t, domain.StepWaiting, s.step(t, run.ID, "ok").Status)
+
+		require.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout))
+
+		step := s.step(t, run.ID, "ok")
+		assert.Equal(t, domain.StepFailed, step.Status)
+		assert.Equal(t, "approval timed out", step.Error)
+		assert.Equal(t, domain.WfStatusFailed, s.status(t, run.ID))
+		var waiting int
+		require.NoError(t, s.db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM event_triggers WHERE workflow_run_id = $1 AND status = 'waiting'`, run.ID).Scan(&waiting))
+		assert.Zero(t, waiting)
+	})
+
+	t.Run("PIPE-141 a pipeline run past its timeout ends timed_out with its open steps canceled", func(t *testing.T) {
+		s := newTimerStack(t)
+		wf := testutil.MustCreateWorkflow(t, ctx, s.queries, &testutil.WorkflowOpts{ProjectID: &s.project})
+		testutil.MustCreateWorkflowStep(t, ctx, s.queries, wf.ID, &testutil.WorkflowStepOpts{JobID: &s.jobID})
+		_, err := s.db.Pool.Exec(ctx, `UPDATE workflows SET timeout_secs = 900 WHERE id = $1`, wf.ID)
+		require.NoError(t, err)
+		require.NoError(t, s.queries.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
+		run, err := s.engine.TriggerWorkflow(ctx, wf.ID, s.project, nil, domain.TriggerManual, nil, nil)
+		require.NoError(t, err)
+		due := s.timers(t)
+		require.Len(t, due[store.TimerWorkflowTimeout], 1)
+		assert.InDelta(t, 900, due[store.TimerWorkflowTimeout][0], 30)
+
+		require.Equal(t, 1, s.fire(t, store.TimerWorkflowTimeout))
+
+		assert.Equal(t, domain.WfStatusTimedOut, s.status(t, run.ID))
+		var canceledSteps, canceledRuns int
+		require.NoError(t, s.db.Pool.QueryRow(ctx,
+			`SELECT count(*) FILTER (WHERE s.status = 'canceled'), count(*) FILTER (WHERE r.state = 'canceled')
+			 FROM workflow_step_runs s JOIN runs r ON r.id = s.job_run_id WHERE s.workflow_run_id = $1`,
+			run.ID).Scan(&canceledSteps, &canceledRuns))
+		assert.Equal(t, 1, canceledSteps)
+		assert.Equal(t, 1, canceledRuns)
+	})
+
+	for _, action := range []string{"approve", "reject"} {
+		t.Run("PIPE-121 a cost gate that times out with default action "+action, func(t *testing.T) {
+			s := newTimerStack(t)
+			run := s.run(t, domain.WorkflowStep{
+				StepRef: "spend", StepType: domain.WorkflowStepTypeJob,
+				CostGateThresholdMicrousd: 1, CostGateTimeoutSecs: 600, CostGateDefaultAction: action,
+			})
+			require.Equal(t, domain.StepWaiting, s.step(t, run.ID, "spend").Status)
+
+			require.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout))
+
+			approval, err := s.queries.GetWorkflowStepApprovalByStepRunID(ctx, s.step(t, run.ID, "spend").ID)
+			require.NoError(t, err)
+			require.NotNil(t, approval)
+			step := s.step(t, run.ID, "spend")
+			if action == "approve" {
+				assert.Equal(t, domain.ApprovalStatusApproved, approval.Status)
+				assert.Equal(t, "system:cost-gate-timeout", approval.ApprovedBy)
+				assert.NotEqual(t, domain.StepFailed, step.Status)
+			} else {
+				assert.Equal(t, "timed_out", approval.Status)
+				assert.Equal(t, domain.StepFailed, step.Status)
+			}
+			assert.Empty(t, s.timers(t)[store.TimerApprovalTimeout])
+		})
+	}
+
+	t.Run("APPR-039 an expired approval sends one expired notice", func(t *testing.T) {
+		s := newTimerStack(t)
+		require.NoError(t, s.queries.CreateNotificationChannel(ctx, &domain.NotificationChannel{
+			ProjectID: s.project, ChannelType: "webhook", Name: "ops",
+			Config: []byte(`{"url":"https://example.com/hook"}`), Enabled: true,
+		}))
+		s.run(t, domain.WorkflowStep{
+			StepRef: "ok", StepType: domain.WorkflowStepTypeApproval,
+			ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
+		})
+
+		require.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout))
+
+		var expired int
+		require.NoError(t, s.db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM notification_deliveries WHERE project_id = $1 AND event_type = $2`,
+			s.project, domain.NotificationEventApprovalExpired).Scan(&expired))
+		assert.Equal(t, 1, expired)
+	})
+
+	for _, finished := range []bool{false, true} {
+		name := "PIPE-107 a job run whose event wait times out ends timed_out"
+		if finished {
+			name = "PIPE-107 a job run that already ended is left alone by its wait timeout"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newTimerStack(t)
+			run := s.run(t, domain.WorkflowStep{StepRef: "work", StepType: domain.WorkflowStepTypeJob})
+			runID := s.step(t, run.ID, "work").JobRunID
+			require.NoError(t, s.queries.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now()}))
+			to := domain.RunStateWaiting
+			if finished {
+				to = domain.RunStateCompleted
+			}
+			require.NoError(t, s.queries.UpdateRunStatus(ctx, runID, domain.RunStateRunning, to, nil))
+			require.NoError(t, s.queries.CreateEventTrigger(ctx, &domain.EventTrigger{
+				ID: testutil.ID("job-wait"), EventKey: testutil.ID("job-wait-key"), ProjectID: s.project,
+				SourceType: domain.EventSourceJobRun, JobRunID: runID, Status: domain.EventTriggerStatusWaiting,
+				TimeoutSecs: 600, RequestedAt: time.Now(), ExpiresAt: time.Now().Add(10 * time.Minute),
+			}))
+
+			require.Equal(t, 1, s.fire(t, store.TimerEventTimeout))
+
+			ended, err := s.queries.GetRun(ctx, runID)
+			require.NoError(t, err)
+			if finished {
+				assert.Equal(t, domain.RunStateCompleted, ended.Status)
+				return
+			}
+			assert.Equal(t, domain.RunStateTimedOut, ended.Status)
+			assert.Equal(t, "event trigger timed out", ended.Error)
+		})
+	}
+
+	for _, from := range []domain.RunStateName{domain.RunStateQueued, domain.RunStateRunning, domain.RunStateWaiting} {
+		t.Run("RUNS-127 RUNS-128 RUNS-129 a "+string(from)+" run past its run timeout ends timed_out", func(t *testing.T) {
+			s := newTimerStack(t)
+			run := s.run(t, domain.WorkflowStep{StepRef: "work", StepType: domain.WorkflowStepTypeJob})
+			runID := s.step(t, run.ID, "work").JobRunID
+			_, err := s.db.Pool.Exec(ctx,
+				`INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('run_deadline', $1, $2, now())`,
+				runID, s.project)
+			require.NoError(t, err)
+			if from != domain.RunStateQueued {
+				require.NoError(t, s.queries.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now()}))
+			}
+			if from == domain.RunStateWaiting {
+				require.NoError(t, s.queries.UpdateRunStatus(ctx, runID, domain.RunStateRunning, from, nil))
+			}
+
+			require.Equal(t, 1, s.fire(t, store.TimerRunDeadline))
+
+			ended, err := s.queries.GetRun(ctx, runID)
+			require.NoError(t, err)
+			assert.Equal(t, domain.RunStateTimedOut, ended.Status)
+			assert.Equal(t, "run timeout exceeded", ended.Error)
+			assert.Equal(t, domain.StepFailed, s.step(t, run.ID, "work").Status)
+		})
+	}
+
+	t.Run("PIPE-196 a second firing for a sleep that ended releases nothing", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.run(t,
+			domain.WorkflowStep{StepRef: "nap", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 3600},
+			domain.WorkflowStep{StepRef: "other", StepType: domain.WorkflowStepTypeJob},
+			domain.WorkflowStep{StepRef: "join", StepType: domain.WorkflowStepTypeJob, DependsOn: []string{"nap", "other"}},
+		)
+		require.Equal(t, 1, s.fire(t, store.TimerSleep))
+		finished := s.step(t, run.ID, "nap")
+		require.Equal(t, domain.StepCompleted, finished.Status)
+		receivedAt := func() (at time.Time) {
+			require.NoError(t, s.db.Pool.QueryRow(ctx,
+				`SELECT received_at FROM event_triggers WHERE workflow_run_id = $1`, run.ID).Scan(&at))
+			return at
+		}
+		firstReceived := receivedAt()
+
+		_, err := s.db.Pool.Exec(ctx,
+			`INSERT INTO timers (kind, subject_id, project_id, fire_at)
+			 SELECT 'sleep', id, project_id, now() FROM event_triggers WHERE workflow_run_id = $1`, run.ID)
+		require.NoError(t, err)
+		require.Equal(t, 1, s.fire(t, store.TimerSleep))
+
+		assert.Equal(t, finished.FinishedAt, s.step(t, run.ID, "nap").FinishedAt)
+		assert.Equal(t, firstReceived, receivedAt(), "the wait ends once")
+		join := s.step(t, run.ID, "join")
+		assert.Equal(t, 1, join.DepsCompleted, "one finished parent counts once")
+		assert.Empty(t, join.JobRunID)
+	})
+
+	t.Run("PIPE-196 a firing that cannot be applied is delayed and the rest of its batch fires", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.run(t, domain.WorkflowStep{StepRef: "nap", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 3600})
+		// A run id that is not a uuid makes the run lookup fail every time.
+		_, err := s.db.Pool.Exec(ctx,
+			`INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('run_deadline', 'broken', $1, now())`, s.project)
+		require.NoError(t, err)
+
+		require.Equal(t, 2, s.fire(t, store.TimerSleep, store.TimerRunDeadline))
+
+		assert.Equal(t, domain.StepCompleted, s.step(t, run.ID, "nap").Status)
+		var attempts int
+		var delay float64
+		var cause string
+		require.NoError(t, s.db.Pool.QueryRow(ctx,
+			`SELECT attempts, extract(epoch FROM fire_at - now())::float8, last_error FROM timers WHERE subject_id = 'broken'`).
+			Scan(&attempts, &delay, &cause))
+		assert.Equal(t, 1, attempts)
+		assert.InDelta(t, 1, delay, 0.9)
+		assert.NotEmpty(t, cause)
+	})
+
+	t.Run("APPR-029 an approve that races the expiry has one winner", func(t *testing.T) {
+		s := newTimerStack(t)
+		callback := workflow.NewStepCallback(s.queries, s.engine, slog.New(slog.DiscardHandler))
+		for range 8 {
+			run := s.run(t, domain.WorkflowStep{
+				StepRef: "ok", StepType: domain.WorkflowStepTypeApproval,
+				ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
+			})
+			_, err := s.db.Pool.Exec(ctx, `UPDATE timers SET fire_at = now() WHERE kind = 'approval_timeout'`)
+			require.NoError(t, err)
+			var wg conc.WaitGroup
+			wg.Go(func() { _ = callback.ApproveStep(ctx, run.ID, "ok", "user:reviewer") })
+			wg.Go(func() {
+				_, err := s.driver.FireDue(ctx)
+				assert.NoError(t, err)
+			})
+			wg.Wait()
+
+			step := s.step(t, run.ID, "ok")
+			approval, err := s.queries.GetWorkflowStepApprovalByStepRunID(ctx, step.ID)
+			require.NoError(t, err)
+			require.NotNil(t, approval)
+			switch approval.Status {
+			case domain.ApprovalStatusApproved:
+				assert.Equal(t, domain.StepCompleted, step.Status)
+				assert.Equal(t, domain.WfStatusCompleted, s.status(t, run.ID))
+			default:
+				assert.Equal(t, "timed_out", approval.Status)
+				assert.Equal(t, domain.StepFailed, step.Status)
+				assert.Equal(t, domain.WfStatusFailed, s.status(t, run.ID))
+			}
+		}
+	})
+
+	t.Run("DUR-007 the leader sleeps until a timer is due and wakes for a sooner one", func(t *testing.T) {
+		s := newTimerStack(t)
+		runCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.driver.Run(runCtx)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+
+		run := s.run(t, domain.WorkflowStep{StepRef: "nap", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 2})
+
+		require.Eventually(t, func() bool { return s.step(t, run.ID, "nap").Status == domain.StepCompleted },
+			10*time.Second, 20*time.Millisecond)
+		var lag float64
+		require.NoError(t, s.db.Pool.QueryRow(ctx,
+			`SELECT extract(epoch FROM s.finished_at - t.expires_at)::float8
+			 FROM workflow_step_runs s JOIN event_triggers t ON t.workflow_step_run_id = s.id
+			 WHERE s.workflow_run_id = $1`, run.ID).Scan(&lag))
+		assert.Less(t, lag, 0.5)
+		assert.Greater(t, lag, -0.05, "a timer never fires early")
+	})
+
+	t.Run("DUR-007 adding a timer that is due soon notifies the leader", func(t *testing.T) {
+		s := newTimerStack(t)
+		session, leader, err := store.LeadTimers(ctx, s.db.Pool.Config().ConnString())
+		require.NoError(t, err)
+		require.True(t, leader)
+		defer func() { require.NoError(t, session.Close(ctx)) }()
+
+		second, leads, err := store.LeadTimers(ctx, s.db.Pool.Config().ConnString())
+		require.NoError(t, err)
+		assert.False(t, leads, "one session leads at a time")
+		assert.Nil(t, second)
+
+		s.run(t, domain.WorkflowStep{StepRef: "nap", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 1})
+		start := time.Now()
+		require.NoError(t, session.Wait(ctx, 5*time.Second))
+		assert.Less(t, time.Since(start), time.Second)
+	})
+}

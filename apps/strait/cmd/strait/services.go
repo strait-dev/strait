@@ -381,8 +381,8 @@ func barrierTTLs(cfg *config.Config) map[string]time.Duration {
 	}
 }
 
-// listenURL is where the sessions that listen for wakes connect: the relay's and
-// the executors'. LISTEN, like the relay's leader lock, belongs to one server
+// listenURL is where the sessions that listen for wakes connect: the relay's, the
+// executors' and the timer leader's. LISTEN, like a leader lock, belongs to one server
 // session, which a transaction-mode pooler does not keep, so the direct URL wins
 // when one is set.
 func listenURL(cfg *config.Config) string {
@@ -1081,6 +1081,8 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	// Deferred past sched.Stop, so a purge in flight keeps its connection.
 	defer closePurger()
 	schedOpts = append(schedOpts, scheduler.WithRetention(newRetention(deps, purger)))
+	schedOpts = append(schedOpts, scheduler.WithTimers(
+		workflow.NewTimerDriver(queries, deps.stepCallback, listenURL(cfg), slog.Default())))
 
 	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback)
 	schedOpts = append(schedOpts, scheduler.WithChainRelay(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{

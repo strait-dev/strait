@@ -312,7 +312,6 @@ type WorkflowRunStore interface {
 	ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error)
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
-	ListTimedOutWorkflowRuns(ctx context.Context) ([]domain.WorkflowRun, error)
 	GetWorkflowRunsByParent(ctx context.Context, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
 	BulkCancelWorkflowRunsScoped(ctx context.Context, scope ProjectScope, ids []string, now time.Time) ([]string, error)
 }
@@ -332,7 +331,6 @@ type WorkflowStepRunStore interface {
 	CreateWorkflowStepApproval(ctx context.Context, approval *domain.WorkflowStepApproval) error
 	GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
-	ListExpiredWorkflowStepApprovals(ctx context.Context) ([]domain.WorkflowStepApproval, error)
 	IncrementStepRunAttempt(ctx context.Context, id string, newAttempt int) error
 	CreateWorkflowStepDecision(ctx context.Context, d *domain.WorkflowStepDecision) error
 	ListWorkflowStepDecisions(ctx context.Context, workflowRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error)
@@ -346,7 +344,6 @@ type EventTriggerStore interface {
 	GetEventTriggerByJobRunID(ctx context.Context, jobRunID string) (*domain.EventTrigger, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	UpdateEventTriggerStatusFrom(ctx context.Context, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
-	ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error)
 	ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error)
 	CancelEventTriggersByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error)
 	CancelEventTriggerByJobRun(ctx context.Context, jobRunID string) error

@@ -86,8 +86,8 @@ it after its commit (`workflow.StepCallback.OnJobRunTerminal`); a dependency-rel
 leader lock repairs what that pass loses, whether the process stopped before it, the run was
 inserted after it listed, or more than 1000 older held runs hid it (`scheduler.DependencyRelease`,
 every 5 seconds, `store.ListHeldRuns`). An event wait that expires is marked `timed_out` in the
-transaction that ends the run it holds (`store.TimeOutEventWait`), so a crash leaves both for the
-next pass. Every transaction that writes both a run and one of its waits locks the run's row
+transaction that ends the run it holds (the timer leader, `TimerDriver.timeOutWaits`), so a crash
+leaves both, with their timer, for the next leader. Every transaction that writes both a run and one of its waits locks the run's row
 first. A move that changes nothing returns a conflict. A run keeps its first 10,000 timeline events; one
 `timeline_truncated` event follows them and later ones are only counted.
 
@@ -290,8 +290,8 @@ claimed, more than 1,000 runs freed at once, and a run parked while its job was 
 | `running` to `queued` | A retry, a restart, no worker free, a closed endpoint gate, or the reaper after a lost heartbeat or an expired lease. |
 | `running` to `waiting` | The SDK `wait-for-event` call, `spawn` with `await_completion`, or a snooze. |
 | `waiting` to `queued` | The event arriving, the last child run it awaits ending in any final state, a snoozed run reaching its wake time, or, for a run that never started, the job dependencies it is held on finishing. |
-| `waiting` to `timed_out` | The reaper, when the event does not arrive in time or the run timeout passes. A run that has already left the wait is not timed out by it. |
-| `queued`, `running`, or `paused` to `timed_out` | The reaper, or the executor whose call the run timeout cut short. |
+| `waiting` to `timed_out` | The timer leader, when the event does not arrive in time or the run timeout passes. A run that has already left the wait is not timed out by it. |
+| `queued`, `running`, or `paused` to `timed_out` | The timer leader, or the executor whose call the run timeout cut short. |
 | `running` to `paused`, `paused` to `queued` | The pause and resume calls. A budget hold ends as [below](#cost-budgets). |
 | `scheduled` or `queued` to `expired` | The reaper, for a run that has not started. |
 | any open state to `canceled` | A cancel call. |
@@ -386,8 +386,8 @@ A run has started once a claim of it got as far as a call. A run handed back to 
 any call (a snooze, or no worker free) has not, and its attempt row ends `canceled`. A retry, a
 resume, or a wake of a started run is limited by the run timeout alone.
 
-The claim passes over a run past either deadline, so one that the reaper has not reached yet
-starts no call. The executor bounds each call by what is left of the run timeout, and a worker
+The claim passes over a run past either deadline, so one that the timer leader or the reaper has
+not reached yet starts no call. The executor bounds each call by what is left of the run timeout, and a worker
 task's `timeout_secs` is the time that leaves: whole seconds, rounded up. A run that ends
 `timed_out` cancels its unfinished descendants, and cannot spawn another child: `spawn` answers
 `400`. A job chained on the failure is not a descendant.

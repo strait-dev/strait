@@ -1,0 +1,278 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+)
+
+// TimerKind says what a timer is about and what firing it does.
+type TimerKind string
+
+const (
+	// TimerSleep ends a sleep. The subject is the sleep's event trigger.
+	TimerSleep TimerKind = "sleep"
+	// TimerEventTimeout times out an event wait. The subject is its event trigger.
+	TimerEventTimeout TimerKind = "event_timeout"
+	// TimerApprovalTimeout times out an approval. The subject is the approval.
+	TimerApprovalTimeout TimerKind = "approval_timeout"
+	// TimerRunDeadline ends a run whose run timeout passed. The subject is the run.
+	TimerRunDeadline TimerKind = "run_deadline"
+	// TimerWorkflowTimeout ends a pipeline run whose timeout passed. The subject
+	// is the pipeline run.
+	TimerWorkflowTimeout TimerKind = "workflow_timeout"
+	// TimerStepAdvance runs a step's transition again after it failed or was
+	// lost. The subject is the step run.
+	TimerStepAdvance TimerKind = "step_advance"
+)
+
+// Timer is one row of the timers table.
+type Timer struct {
+	Kind      TimerKind
+	SubjectID string
+	ProjectID string
+	FireAt    time.Time
+	Attempts  int
+	// Lag is how long after FireAt the row was taken, on the database's clock.
+	Lag time.Duration
+}
+
+const (
+	// timerChannel is notified when a timer is added that is due before the
+	// leader would next look for one.
+	timerChannel = "strait_timers"
+	// timerLeaderLockID is the session advisory lock that makes one process fire
+	// timers.
+	timerLeaderLockID int64 = 900_100_060
+
+	// TimerIdleInterval is the longest the leader sleeps without looking for the
+	// next due timer. A timer due later than the notify horizon is found by that
+	// look, so only a timer due within it has to wake the leader.
+	TimerIdleInterval = time.Second
+
+	timerDialTimeout        = 10 * time.Second
+	timerSessionIdleTimeout = time.Minute
+	timerDrainWindow        = time.Millisecond
+)
+
+// timerWake ends an insert into timers. The horizon is twice TimerIdleInterval,
+// which also covers a writer whose transaction commits late.
+const timerWake = `RETURNING CASE WHEN fire_at <= now() + interval '2 seconds' THEN pg_notify('` + timerChannel + `', '') END`
+
+// timerInsert is the data-modifying CTE body that creates the timers of the rows
+// a statement writes. columns selects kind, subject_id, project_id and fire_at.
+func timerInsert(selection string) string {
+	return "INSERT INTO timers (kind, subject_id, project_id, fire_at)\n\t" + selection + "\n\t" +
+		"ON CONFLICT (kind, subject_id) DO UPDATE SET fire_at = EXCLUDED.fire_at, attempts = 0, last_error = NULL\n\t" +
+		timerWake
+}
+
+const timerColumns = `kind, subject_id, project_id::text, fire_at, attempts,
+	GREATEST(extract(epoch FROM clock_timestamp() - fire_at), 0)::float8`
+
+func scanTimer(row pgx.CollectableRow) (Timer, error) {
+	var timer Timer
+	var lag float64
+	if err := row.Scan(&timer.Kind, &timer.SubjectID, &timer.ProjectID, &timer.FireAt, &timer.Attempts, &lag); err != nil {
+		return Timer{}, err
+	}
+	timer.Lag = time.Duration(lag * float64(time.Second))
+	return timer, nil
+}
+
+// TakeDueTimers deletes up to limit due timers, the longest overdue first, and
+// returns them. Call it in the transaction that applies their effects: a
+// rollback leaves every row in place.
+func (q *Queries) TakeDueTimers(ctx context.Context, limit int) ([]Timer, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.TakeDueTimers")
+	defer span.End()
+
+	rows, err := q.db.Query(ctx, `
+		DELETE FROM timers
+		WHERE (kind, subject_id) IN (
+			SELECT kind, subject_id FROM timers
+			WHERE fire_at <= now()
+			ORDER BY fire_at
+			LIMIT $1
+			FOR UPDATE
+		)
+		RETURNING `+timerColumns, limit)
+	if err != nil {
+		return nil, fmt.Errorf("take due timers: %w", err)
+	}
+	timers, err := pgx.CollectRows(rows, scanTimer)
+	if err != nil {
+		return nil, fmt.Errorf("take due timers: %w", err)
+	}
+	return timers, nil
+}
+
+// TakeTimer is TakeDueTimers for one named timer. It reports false when the row
+// is gone or no longer due.
+func (q *Queries) TakeTimer(ctx context.Context, kind TimerKind, subjectID string) (Timer, bool, error) {
+	rows, err := q.db.Query(ctx, `
+		DELETE FROM timers WHERE kind = $1 AND subject_id = $2 AND fire_at <= now()
+		RETURNING `+timerColumns, kind, subjectID)
+	if err != nil {
+		return Timer{}, false, fmt.Errorf("take timer: %w", err)
+	}
+	timer, err := pgx.CollectExactlyOneRow(rows, scanTimer)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Timer{}, false, nil
+	}
+	if err != nil {
+		return Timer{}, false, fmt.Errorf("take timer: %w", err)
+	}
+	return timer, true, nil
+}
+
+// NextTimerDelay returns how long until the next timer is due, zero or less when
+// one is due now. It reports false when there is no timer.
+func (q *Queries) NextTimerDelay(ctx context.Context) (time.Duration, bool, error) {
+	var seconds float64
+	err := q.db.QueryRow(ctx,
+		`SELECT extract(epoch FROM fire_at - clock_timestamp())::float8 FROM timers ORDER BY fire_at LIMIT 1`).Scan(&seconds)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("next timer: %w", err)
+	}
+	return time.Duration(seconds * float64(time.Second)), true, nil
+}
+
+// DelayTimer records a failed firing: one more attempt, and not before delay.
+func (q *Queries) DelayTimer(ctx context.Context, kind TimerKind, subjectID, cause string, delay time.Duration) error {
+	_, err := q.db.Exec(ctx, `
+		UPDATE timers SET attempts = attempts + 1, last_error = $3, fire_at = now() + $4::interval
+		WHERE kind = $1 AND subject_id = $2`, kind, subjectID, cause, delay)
+	if err != nil {
+		return fmt.Errorf("delay timer: %w", err)
+	}
+	return nil
+}
+
+// PutTimer writes back a timer whose firing took its row and then failed.
+func (q *Queries) PutTimer(ctx context.Context, timer Timer, attempts int, cause string, delay time.Duration) error {
+	_, err := q.db.Exec(ctx, `
+		INSERT INTO timers (kind, subject_id, project_id, fire_at, attempts, last_error)
+		VALUES ($1, $2, $3, now() + $4::interval, $5, $6)
+		ON CONFLICT (kind, subject_id) DO NOTHING`,
+		timer.Kind, timer.SubjectID, timer.ProjectID, delay, attempts, cause)
+	if err != nil {
+		return fmt.Errorf("put timer: %w", err)
+	}
+	return nil
+}
+
+// TimerSession is the firing leader's own server session. It holds the leader
+// lock and receives the wake notifications, both of which end with the session,
+// so it must reach PostgreSQL directly and never through a transaction-mode
+// pooler.
+type TimerSession struct {
+	conn *pgx.Conn
+}
+
+// LeadTimers dials databaseURL and takes the leader lock with that session. It
+// reports false when another session holds the lock.
+func LeadTimers(ctx context.Context, databaseURL string) (*TimerSession, bool, error) {
+	cfg, err := pgx.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, false, fmt.Errorf("parse timer session url: %w", err)
+	}
+	cfg.ConnectTimeout = timerDialTimeout
+	if cfg.RuntimeParams == nil {
+		cfg.RuntimeParams = map[string]string{}
+	}
+	cfg.RuntimeParams["application_name"] = "strait-timers"
+	// A leader that stops running keeps its lock only until the server ends the
+	// quiet session.
+	cfg.RuntimeParams["idle_session_timeout"] = strconv.FormatInt(timerSessionIdleTimeout.Milliseconds(), 10)
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return nil, false, fmt.Errorf("connect timer session: %w", err)
+	}
+	session := &TimerSession{conn: conn}
+	var leader bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, timerLeaderLockID).Scan(&leader); err != nil {
+		return nil, false, errors.Join(fmt.Errorf("take timer leader lock: %w", err), session.Close(ctx))
+	}
+	if !leader {
+		return nil, false, session.Close(ctx)
+	}
+	if _, err := conn.Exec(ctx, "LISTEN "+timerChannel); err != nil {
+		return nil, false, errors.Join(fmt.Errorf("listen for timers: %w", err), session.Close(ctx))
+	}
+	return session, true, nil
+}
+
+// Wait returns when a timer wake arrives or timeout passes. An error means the
+// session is no longer usable, and the leader lock with it.
+func (s *TimerSession) Wait(ctx context.Context, timeout time.Duration) error {
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	_, err := s.conn.WaitForNotification(waitCtx)
+	switch {
+	case err == nil:
+		s.drain(ctx)
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case waitCtx.Err() != nil && !s.conn.IsClosed():
+		// A quiet wait: a round trip finds a session that died unnoticed.
+		pingCtx, pingCancel := context.WithTimeout(ctx, timerDialTimeout)
+		defer pingCancel()
+		if err := s.conn.Ping(pingCtx); err != nil {
+			return fmt.Errorf("ping timer session: %w", err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("wait for timer wake: %w", err)
+	}
+}
+
+// drain takes the wakes already received, so a burst of inserts costs one look
+// at the table. One deadline covers it: inserts that keep arriving cannot hold
+// off the firing they ask for.
+func (s *TimerSession) drain(ctx context.Context) {
+	drainCtx, cancel := context.WithTimeout(ctx, timerDrainWindow)
+	defer cancel()
+	for {
+		// The deadline ends the drain; a broken session fails the next wait.
+		if _, err := s.conn.WaitForNotification(drainCtx); err != nil {
+			return
+		}
+	}
+}
+
+// Close ends the session, which releases the leader lock.
+func (s *TimerSession) Close(ctx context.Context) error {
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timerDialTimeout)
+	defer cancel()
+	if err := s.conn.Close(closeCtx); err != nil {
+		return fmt.Errorf("close timer session: %w", err)
+	}
+	return nil
+}
+
+// LockRunsOfEventWaits locks the job runs held by the given event waits, in id
+// order. A run that leaves its wait takes its own row before it closes the wait,
+// so an expiry that does the same cannot deadlock with it.
+func (q *Queries) LockRunsOfEventWaits(ctx context.Context, triggerIDs []string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockRunsOfEventWaits")
+	defer span.End()
+
+	if _, err := q.db.Exec(ctx, `
+		SELECT r.id FROM runs r
+		 WHERE r.id IN (SELECT job_run_id FROM event_triggers WHERE id = ANY($1) AND job_run_id IS NOT NULL)
+		 ORDER BY r.id
+		   FOR NO KEY UPDATE`, triggerIDs); err != nil {
+		return fmt.Errorf("lock runs of event waits: %w", err)
+	}
+	return nil
+}

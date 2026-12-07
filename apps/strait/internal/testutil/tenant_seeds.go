@@ -58,6 +58,7 @@ var TenantSeeds = []TenantSeed{
 	{"workflow_version_steps", `INSERT INTO workflow_version_steps (id, workflow_version_id, step_ref, job_id) VALUES ('{workflow}:v1:a', '{workflow}:v1', 'a', '{job}')`},
 	{"workflow_runs", `INSERT INTO workflow_runs (workflow_id, project_id) VALUES ('{workflow}', '{p}')`},
 	{"schedules", `INSERT INTO schedules (target_kind, target_id, project_id, next_fire_at) VALUES ('job', '{job}', '{p}', now())`},
+	{"timers", `INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('sleep', '{p}', '{p}', now() + interval '1 hour')`},
 	{"event_export_dead", `INSERT INTO event_export_dead (event_id, project_id, topic, payload, error) VALUES (uuidv7(), '{p}', 'run.created', '{}', 'refused')`},
 	{"project_roles", `INSERT INTO project_roles (id, project_id, name) VALUES ('{role}', '{p}', 'r')`},
 	{"project_member_roles", `INSERT INTO project_member_roles (project_id, user_id, role_id) VALUES ('{p}', 'u', '{role}')`},

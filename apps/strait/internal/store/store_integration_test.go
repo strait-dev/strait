@@ -5298,56 +5298,6 @@ func TestWorkflowStepApproval_CRUD(t *testing.T) {
 
 }
 
-func TestListExpiredWorkflowStepApprovals(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-expired-approvals")
-	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-expired", Slug: "wf-expired-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
-
-	step := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "exp-step"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
-		step))
-
-	wfRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		wfRun))
-
-	// Create two step runs
-	sr1 := &domain.WorkflowStepRun{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepID: step.ID, StepRef: "exp-step-1", Status: domain.StepPending}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr1))
-
-	sr2 := &domain.WorkflowStepRun{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepID: step.ID, StepRef: "exp-step-2", Status: domain.StepPending}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr2))
-
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	pastExpiry := now.Add(-1 * time.Hour)
-	futureExpiry := now.Add(1 * time.Hour)
-
-	// Expired pending approval
-	a1 := &domain.WorkflowStepApproval{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepRunID: sr1.ID, Approvers: []string{"alice"}, Status: "pending", RequestedAt: now, ExpiresAt: &pastExpiry}
-	require.NoError(t, q.CreateWorkflowStepApproval(ctx,
-		a1))
-
-	// Not-expired pending approval
-	a2 := &domain.WorkflowStepApproval{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepRunID: sr2.ID, Approvers: []string{"bob"}, Status: "pending", RequestedAt: now, ExpiresAt: &futureExpiry}
-	require.NoError(t, q.CreateWorkflowStepApproval(ctx,
-		a2))
-
-	expired, err := q.ListExpiredWorkflowStepApprovals(ctx)
-	require.NoError(t, err)
-	require.Len(t, expired,
-
-		1)
-	require.Equal(t, a1.ID,
-
-		expired[0].ID)
-
-}
-
 func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -6580,113 +6530,6 @@ func TestWorkflowVersionSnapshot(t *testing.T) {
 
 		steps[0].
 			StepRef)
-
-}
-
-func TestListTimedOutWorkflowRuns(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-timeout-wf-runs")
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-timeout", Slug: "wf-timeout-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
-
-	runningExpired := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		runningExpired,
-	))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, runningExpired.
-		ID, domain.
-		WfStatusPending,
-
-		domain.WfStatusRunning,
-
-		nil))
-
-	_, err := testDB.Pool.Exec(ctx, "UPDATE workflow_runs SET expires_at=$1 WHERE id=$2", time.Now().UTC().Add(-2*time.Hour), runningExpired.ID)
-	require.NoError(t, err)
-
-	pausedExpired := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		pausedExpired,
-	))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, pausedExpired.
-		ID, domain.
-		WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-
-		nil))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, pausedExpired.
-		ID, domain.
-		WfStatusRunning,
-
-		domain.
-			WfStatusPaused,
-
-		nil))
-
-	_, err = testDB.Pool.Exec(ctx, "UPDATE workflow_runs SET expires_at=$1 WHERE id=$2", time.Now().UTC().Add(-1*time.Hour), pausedExpired.ID)
-	require.NoError(t, err)
-
-	runningNotExpired := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		runningNotExpired,
-	))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, runningNotExpired.
-		ID,
-		domain.WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-		nil))
-
-	_, err = testDB.Pool.Exec(ctx, "UPDATE workflow_runs SET expires_at=$1 WHERE id=$2", time.Now().UTC().Add(1*time.Hour), runningNotExpired.ID)
-	require.NoError(t, err)
-
-	completedExpired := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		completedExpired,
-	))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, completedExpired.
-		ID,
-		domain.WfStatusPending,
-
-		domain.WfStatusRunning,
-
-		nil))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, completedExpired.
-		ID,
-		domain.WfStatusRunning,
-
-		domain.WfStatusCompleted,
-
-		map[string]any{"finished_at": time.
-			Now().UTC()}))
-
-	_, err = testDB.Pool.Exec(ctx, "UPDATE workflow_runs SET expires_at=$1 WHERE id=$2", time.Now().UTC().Add(-3*time.Hour), completedExpired.ID)
-	require.NoError(t, err)
-
-	runs, err := q.ListTimedOutWorkflowRuns(ctx)
-	require.NoError(t, err)
-	require.Len(t, runs, 2)
-	require.Equal(t, runningExpired.
-		ID,
-		runs[0].ID)
-	require.Equal(t, pausedExpired.
-		ID,
-		runs[1].
-			ID)
-	require.Equal(t, domain.
-		WfStatusRunning,
-		runs[0].Status,
-	)
-	require.Equal(t, domain.
-		WfStatusPaused,
-		runs[1].Status,
-	)
 
 }
 
@@ -10074,26 +9917,6 @@ func TestListEventTriggersByProject_Cursor(t *testing.T) {
 
 		list[0].
 			ID)
-
-}
-
-func TestListEventTriggersExpired(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("proj-event-trigger-list-expired-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
-	now := time.Now().UTC()
-	expired := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-expired-old-"+newID(), now.Add(-2*time.Hour), nil, new(now.Add(-time.Minute)))
-	mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-expired-future-"+newID(), now.Add(-2*time.Hour), nil, new(now.Add(2*time.Hour)))
-	mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusReceived, "evt-expired-received-"+newID(), now.Add(-2*time.Hour), new(now.Add(-time.Minute)), new(now.Add(-time.Minute)))
-
-	list, err := q.ListExpiredEventTriggers(ctx)
-	require.NoError(t, err)
-	require.Len(t, list, 1)
-	require.Equal(t, expired.
-		ID, list[0].ID)
 
 }
 

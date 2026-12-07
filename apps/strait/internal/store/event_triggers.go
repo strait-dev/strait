@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/crashpoint"
 	"strait/internal/dbscan"
 	"strait/internal/domain"
 
@@ -24,15 +23,23 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEventTrigger")
 	defer span.End()
 
+	// A waiting trigger gets its timer in the same statement: a sleep ends when it
+	// is due, and every other wait times out.
 	query := `
-		INSERT INTO event_triggers (
-			id, event_key, project_id, environment_id, source_type,
-			workflow_run_id, workflow_step_run_id, job_run_id,
-			status, request_payload, response_payload,
-			timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by, filter_expr
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`
+		WITH created AS (
+			INSERT INTO event_triggers (
+				id, event_key, project_id, environment_id, source_type,
+				workflow_run_id, workflow_step_run_id, job_run_id,
+				status, request_payload, response_payload,
+				timeout_secs, requested_at, received_at, expires_at, error,
+				notify_url, notify_status, trigger_type, sent_by, filter_expr
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+			RETURNING id, project_id, trigger_type, status, expires_at
+		),
+		timer AS (` + timerInsert(`SELECT CASE WHEN trigger_type = 'sleep' THEN 'sleep' ELSE 'event_timeout' END, id, project_id, expires_at
+			FROM created WHERE status = 'waiting'`) + `)
+		SELECT 1 FROM created`
 
 	if _, err := q.db.Exec(
 		ctx,
@@ -331,44 +338,6 @@ func (q *Queries) SetEventTriggerSentBy(ctx context.Context, scope TenantScope, 
 		return fmt.Errorf("%w: %s", ErrEventTriggerNotFound, id)
 	}
 	return nil
-}
-
-// ListExpiredEventTriggers returns all event triggers in waiting status whose expires_at has passed.
-func (q *Queries) ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListExpiredEventTriggers")
-	defer span.End()
-
-	query := `
-		SELECT id, event_key, project_id, environment_id, source_type,
-		       workflow_run_id, workflow_step_run_id, job_run_id,
-		       status, request_payload, response_payload,
-		       timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by, filter_expr
-		FROM event_triggers
-		WHERE status = 'waiting' AND expires_at <= NOW()
-		ORDER BY expires_at ASC
-		LIMIT 1000`
-
-	rows, err := q.db.Query(ctx, query)
-	if err != nil {
-		return nil, fmt.Errorf("list expired event triggers: %w", err)
-	}
-	defer rows.Close()
-
-	triggers := make([]domain.EventTrigger, 0, 8)
-	for rows.Next() {
-		trigger, scanErr := scanEventTrigger(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan expired event trigger: %w", scanErr)
-		}
-		triggers = append(triggers, *trigger)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list expired event triggers rows: %w", err)
-	}
-
-	return triggers, nil
 }
 
 // ListEventTriggersByProjectScoped returns the event triggers of the project, optionally filtered by
@@ -935,51 +904,6 @@ func (q *Queries) lockRun(ctx context.Context, runID string) (domain.RunStateNam
 		return "", false, fmt.Errorf("lock run: %w", err)
 	}
 	return state, true, nil
-}
-
-// TimeOutEventWait marks an expired event wait of a job run timed out and ends the run it holds, in
-// one transaction under the run's row lock: a crash leaves both for the next pass, never a run
-// waiting on a closed wait. Only a run the wait still holds is ended, waiting or paused. It reports
-// false when the wait had already closed.
-func (q *Queries) TimeOutEventWait(ctx context.Context, triggerID, runID string) (bool, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.TimeOutEventWait")
-	defer span.End()
-
-	if _, ok := q.db.(TxBeginner); !ok {
-		return false, fmt.Errorf("time out event wait requires transaction support: %w", ErrTransactionUnsupported)
-	}
-	var closed bool
-	err := q.withTx(ctx, func(txQ *Queries) error {
-		closed = false
-		state, found, err := txQ.lockRun(ctx, runID)
-		if err != nil {
-			return err
-		}
-		err = txQ.UpdateEventTriggerStatusFrom(ctx, triggerID, domain.EventTriggerStatusWaiting,
-			domain.EventTriggerStatusTimedOut, nil, nil, "event trigger timed out")
-		if errors.Is(err, ErrEventTriggerConflict) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("mark event trigger timed out: %w", err)
-		}
-		closed = true
-		if !found || (state != domain.RunStateWaiting && state != domain.RunStatePaused) {
-			return nil
-		}
-		crashpoint.Hit(crashpoint.StoreBeforeWaitedRunTimeout)
-		if err := txQ.UpdateRunStatus(ctx, runID, state, domain.RunStateTimedOut, map[string]any{
-			"finished_at": time.Now(),
-			"error":       "event trigger timed out",
-		}); err != nil {
-			return fmt.Errorf("time out waiting run: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return false, err
-	}
-	return closed, nil
 }
 
 // ResumeFromReceivedWait queues the run of a received event wait that never resumed it, and

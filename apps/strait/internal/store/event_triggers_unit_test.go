@@ -475,58 +475,6 @@ func TestEventTriggerUpdateUnit(t *testing.T) {
 func TestEventTriggerListUnit(t *testing.T) {
 	t.Parallel()
 
-	t.Run("lists expired triggers and maps query scan and row errors", func(t *testing.T) {
-		t.Parallel()
-
-		now := time.Now().UTC()
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "expires_at <= NOW()")
-				require.Empty(t, args)
-				return &mockRows{scanFns: []func(dest ...any) error{eventTriggerScanFn(now, false)}}, nil
-			},
-		}
-
-		got, err := New(db).ListExpiredEventTriggers(context.Background())
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		require.Equal(t, "trigger-1", got[0].ID)
-		require.Empty(t, got[0].EnvironmentID)
-
-		tests := []struct {
-			name       string
-			queryErr   error
-			scanErr    error
-			rowErr     error
-			wantString string
-		}{
-			{name: "query", queryErr: errors.New("query failed"), wantString: "list expired event triggers"},
-			{name: "scan", scanErr: errors.New("scan failed"), wantString: "scan expired event trigger"},
-			{name: "rows", rowErr: errors.New("rows failed"), wantString: "list expired event triggers rows"},
-		}
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-						if tc.queryErr != nil {
-							return nil, tc.queryErr
-						}
-						rows := &mockRows{err: tc.rowErr}
-						if tc.scanErr != nil {
-							rows.scanFns = []func(dest ...any) error{func(...any) error { return tc.scanErr }}
-						}
-						return rows, nil
-					},
-				}
-
-				_, err := New(db).ListExpiredEventTriggers(context.Background())
-				require.ErrorContains(t, err, tc.wantString)
-			})
-		}
-	})
-
 	t.Run("lists by project with every optional filter", func(t *testing.T) {
 		t.Parallel()
 

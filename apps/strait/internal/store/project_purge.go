@@ -272,6 +272,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("events"),
 	purgeOwned("event_sources"),
 
+	purgeOwned("timers"),
 	purgeOwned("cost_holds"),
 	purgeOwned("cost_reservations"),
 	purgeRuns,

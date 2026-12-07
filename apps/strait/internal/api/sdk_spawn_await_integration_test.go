@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/usage"
+	"strait/internal/workflow"
 )
 
 // spawnFixture is a server on the real store with one project and the job its runs spawn.
@@ -159,8 +161,22 @@ func (f *spawnFixture) triggerStatuses(t *testing.T, parentID string) []string {
 func (f *spawnFixture) expireWaits(t *testing.T, parentID string) {
 	t.Helper()
 	_, err := f.db.Pool.Exec(context.Background(),
-		`UPDATE event_triggers SET expires_at = now() - interval '1 minute' WHERE job_run_id = $1`, parentID)
+		`WITH expired AS (
+			UPDATE event_triggers SET expires_at = now() - interval '1 minute' WHERE job_run_id = $1 RETURNING id
+		)
+		UPDATE timers SET fire_at = now() - interval '1 minute'
+		 WHERE kind = 'event_timeout' AND subject_id IN (SELECT id FROM expired)`, parentID)
 	require.NoError(t, err)
+}
+
+// fireTimers does what the timer leader does with the waits that came due.
+func (f *spawnFixture) fireTimers(t *testing.T) error {
+	t.Helper()
+	logger := slog.New(slog.DiscardHandler)
+	engine := workflow.NewWorkflowEngine(f.q, newTriggerLimitPgQueQueue(t, f.db), logger)
+	driver := workflow.NewTimerDriver(f.q, workflow.NewStepCallback(f.q, engine, logger), "", logger)
+	_, err := driver.FireDue(context.Background())
+	return err
 }
 
 func reapOnce(s scheduler.ReaperStore) {
@@ -223,18 +239,6 @@ func TestIntegration_SDKSpawnAwaited(t *testing.T) {
 	})
 }
 
-// resumeAfterList resumes a run after the reaper has listed its expired wait.
-type resumeAfterList struct {
-	*store.Queries
-	resume func()
-}
-
-func (s resumeAfterList) ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error) {
-	triggers, err := s.Queries.ListExpiredEventTriggers(ctx)
-	s.resume()
-	return triggers, err
-}
-
 // TestIntegration_SDKSpawnAwaitedResume pins that the wait of an awaited spawn ends with the
 // wait: a parent that is queued again is never timed out by it.
 func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
@@ -248,7 +252,7 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		f.completeChild(t, childID)
 		require.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
 		f.expireWaits(t, parent.ID)
-		reapOnce(f.q)
+		require.NoError(t, f.fireTimers(t))
 
 		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
 		assert.Equal(t, []string{domain.EventTriggerStatusCanceled}, f.triggerStatuses(t, parent.ID))
@@ -271,46 +275,64 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		f.mustSpawn(t, parent.ID)
 
 		f.expireWaits(t, parent.ID)
-		reapOnce(f.q)
+		require.NoError(t, f.fireTimers(t))
 
 		assert.Equal(t, domain.RunStateTimedOut, f.read(t, parent.ID).Parent)
 		assert.Equal(t, []string{domain.EventTriggerStatusTimedOut}, f.triggerStatuses(t, parent.ID))
 	})
 
-	t.Run("SDK-092 a resume after the reaper listed the wait wins", func(t *testing.T) {
+	t.Run("SDK-092 a resume after the wait came due wins", func(t *testing.T) {
 		parent := f.newParent(t)
 		childID, _ := f.mustSpawn(t, parent.ID)
 		f.expireWaits(t, parent.ID)
+		f.completeChild(t, childID)
 
-		reapOnce(resumeAfterList{Queries: f.q, resume: func() { f.completeChild(t, childID) }})
+		require.NoError(t, f.fireTimers(t))
 
 		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
 		assert.Equal(t, []string{domain.EventTriggerStatusCanceled}, f.triggerStatuses(t, parent.ID))
 	})
 
-	t.Run("SDK-092 an event for another child that arrives after the list wins", func(t *testing.T) {
+	t.Run("SDK-092 a resume under way when the wait expires keeps the parent", func(t *testing.T) {
 		parent := f.newParent(t)
-		_, first := f.mustSpawn(t, parent.ID)
-		_, second := f.mustSpawn(t, parent.ID)
-		_, err := f.db.Pool.Exec(ctx,
-			`UPDATE event_triggers SET expires_at = now() - interval '1 minute' WHERE event_key = $1`, first)
+		f.mustSpawn(t, parent.ID)
+		f.expireWaits(t, parent.ID)
+		// A resume moves the run and then closes its waits, in one transaction.
+		resume, err := f.db.Pool.Begin(ctx)
 		require.NoError(t, err)
-		other, err := f.q.GetEventTriggerByEventKeyForProject(ctx, second, f.job.ProjectID)
+		defer func() { _ = resume.Rollback(ctx) }()
+		_, err = resume.Exec(ctx, `UPDATE runs SET state = 'queued' WHERE id = $1`, parent.ID)
 		require.NoError(t, err)
+		var fired error
+		var wg conc.WaitGroup
+		wg.Go(func() { fired = f.fireTimers(t) })
+		require.Eventually(t, func() bool {
+			var blocked bool
+			err := f.db.Pool.QueryRow(ctx, `
+				SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&blocked)
+			return err == nil && blocked
+		}, 10*time.Second, 10*time.Millisecond)
 
-		reapOnce(resumeAfterList{Queries: f.q, resume: func() {
-			require.NoError(t, f.q.ReceiveEventAndRequeueRun(ctx, testutil.AccessProjectScope(f.job.ProjectID), other.ID, json.RawMessage(`{}`), time.Now(), parent.ID))
-		}})
+		// The expiry waits for the run and has not taken the wait.
+		_, err = resume.Exec(ctx, `SELECT 1 FROM event_triggers WHERE job_run_id = $1 FOR UPDATE NOWAIT`, parent.ID)
+		require.NoError(t, err)
+		_, err = resume.Exec(ctx, `UPDATE event_triggers SET status = 'canceled' WHERE job_run_id = $1`, parent.ID)
+		require.NoError(t, err)
+		require.NoError(t, resume.Commit(ctx))
+		wg.Wait()
 
+		require.NoError(t, fired)
 		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
+		assert.Equal(t, []string{domain.EventTriggerStatusCanceled}, f.triggerStatuses(t, parent.ID))
 	})
 
 	t.Run("SDK-092 a child that finishes after its wait expired does not undo the timeout", func(t *testing.T) {
 		parent := f.newParent(t)
 		childID, _ := f.mustSpawn(t, parent.ID)
 		f.expireWaits(t, parent.ID)
+		require.NoError(t, f.fireTimers(t))
 
-		reapOnce(f.q)
 		f.completeChild(t, childID)
 
 		assert.Equal(t, domain.RunStateTimedOut, f.read(t, parent.ID).Parent)
@@ -322,13 +344,13 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		require.NoError(t, f.q.UpdateRunStatus(ctx, parent.ID, domain.RunStateWaiting, domain.RunStateQueued, nil))
 		f.expireWaits(t, parent.ID)
 
-		reapOnce(f.q)
+		require.NoError(t, f.fireTimers(t))
 
 		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
 		assert.Equal(t, []string{domain.EventTriggerStatusTimedOut}, f.triggerStatuses(t, parent.ID))
 	})
 
-	// A wait marked on its own would leave the run waiting on something no pass lists again.
+	// A wait marked on its own would leave the run waiting on something no timer fires again.
 	t.Run("SDK-092 a timeout that cannot end the run leaves its wait open", func(t *testing.T) {
 		parent := f.newParent(t)
 		f.mustWaitForEvent(t, parent.ID)
@@ -345,10 +367,12 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		}
 		t.Cleanup(drop)
 
-		reapOnce(f.q)
+		require.NoError(t, f.fireTimers(t))
 		assert.Equal(t, awaitedWrites{Parent: domain.RunStateWaiting, Waiting: 1, Total: 1}, f.read(t, parent.ID))
 		drop()
-		reapOnce(f.q)
+		// The failed timer waits out its backoff; make it due again.
+		f.expireWaits(t, parent.ID)
+		require.NoError(t, f.fireTimers(t))
 
 		assert.Equal(t, domain.RunStateTimedOut, f.read(t, parent.ID).Parent)
 		assert.Equal(t, []string{domain.EventTriggerStatusTimedOut}, f.triggerStatuses(t, parent.ID))

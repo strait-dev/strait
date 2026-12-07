@@ -39,6 +39,9 @@ func (s *Scheduler) components() []schedulerComponent {
 		component("stats_aggregator", s.statsAggregator.Run),
 	)
 
+	if s.timers != nil {
+		components = append(components, component("timers", s.timers.Run))
+	}
 	if s.sloEvaluator != nil {
 		components = append(components, schedulerComponent{
 			name: "slo_evaluator",

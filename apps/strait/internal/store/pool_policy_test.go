@@ -122,6 +122,7 @@ var databaseOpenerAllowed = map[string]string{
 	"internal/store/migrate.go":               "startup migration connection, same policy as cmd/strait/migrate.go",
 	"internal/queue/notify.go":                "dedicated LISTEN connection: no transactions and no long statements",
 	"internal/store/event_outbox_listener.go": "dedicated LISTEN and leader-lock session: one-row statements, and its fence wait ends with the relay pass, which runs under the pool timeouts",
+	"internal/store/timers.go":                "dedicated LISTEN and leader-lock session of the timer leader: one-row statements only",
 	"internal/crash/":                         "crash harness",
 	"internal/loadtest/":                      "load test harness",
 	"internal/testutil/":                      "test database setup",

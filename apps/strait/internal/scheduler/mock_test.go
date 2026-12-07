@@ -29,21 +29,17 @@ func (m *mockPollerStore) ActivateDueRuns(ctx context.Context, limit int) (int64
 type mockReaperStore struct {
 	listStaleRunsFn                           func(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	listExpiredRunsFn                         func(ctx context.Context) ([]domain.JobRun, error)
-	listTimedOutWfRunsFn                      func(ctx context.Context) ([]domain.WorkflowRun, error)
 	listStalledWorkflowRunsFn                 func(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error)
 	listStepRunsByWfRunFn                     func(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	updateWorkflowRunStatusFn                 func(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	updateStepRunStatusFn                     func(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
 	getRunFn                                  func(ctx context.Context, id string) (*domain.JobRun, error)
-	listExpiredApprovalsFn                    func(ctx context.Context) ([]domain.WorkflowStepApproval, error)
 	getStepRunByRunAndRefFn                   func(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	updateWorkflowApprovalFn                  func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	updateRunStatusFn                         func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	getJobFn                                  func(ctx context.Context, id string) (*domain.Job, error)
 	resumeFromReceivedWaitFn                  func(ctx context.Context, triggerID, runID string) (bool, error)
-	timeOutEventWaitFn                        func(ctx context.Context, triggerID, runID string) (bool, error)
 	deleteOldWorkflowRunsFn                   func(ctx context.Context, before time.Time, limit int) (int64, error)
-	listExpiredEventTriggersFn                func(ctx context.Context) ([]domain.EventTrigger, error)
 	updateEventTriggerStatusFn                func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	listReceivedEventTriggersWithStaleStepsFn func(ctx context.Context) ([]domain.EventTrigger, error)
 	deleteEventTriggersFinishedBeforeFn       func(ctx context.Context, before time.Time, limit int) (int64, error)
@@ -270,13 +266,6 @@ func (m *mockReaperStore) GetJobsByIDs(ctx context.Context, _ store.SystemScope,
 	return jobs, nil
 }
 
-func (m *mockReaperStore) TimeOutEventWait(ctx context.Context, triggerID, runID string) (bool, error) {
-	if m.timeOutEventWaitFn != nil {
-		return m.timeOutEventWaitFn(ctx, triggerID, runID)
-	}
-	return true, nil
-}
-
 func (m *mockReaperStore) ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error) {
 	if m.resumeFromReceivedWaitFn != nil {
 		return m.resumeFromReceivedWaitFn(ctx, triggerID, runID)
@@ -287,13 +276,6 @@ func (m *mockReaperStore) ResumeFromReceivedWait(ctx context.Context, triggerID,
 func (m *mockReaperStore) GetJob(ctx context.Context, id string) (*domain.Job, error) {
 	if m.getJobFn != nil {
 		return m.getJobFn(ctx, id)
-	}
-	return nil, nil
-}
-
-func (m *mockReaperStore) ListTimedOutWorkflowRuns(ctx context.Context) ([]domain.WorkflowRun, error) {
-	if m.listTimedOutWfRunsFn != nil {
-		return m.listTimedOutWfRunsFn(ctx)
 	}
 	return nil, nil
 }
@@ -333,13 +315,6 @@ func (m *mockReaperStore) GetRun(ctx context.Context, id string) (*domain.JobRun
 	return nil, nil
 }
 
-func (m *mockReaperStore) ListExpiredWorkflowStepApprovals(ctx context.Context) ([]domain.WorkflowStepApproval, error) {
-	if m.listExpiredApprovalsFn != nil {
-		return m.listExpiredApprovalsFn(ctx)
-	}
-	return nil, nil
-}
-
 func (m *mockReaperStore) GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error) {
 	if m.getStepRunByRunAndRefFn != nil {
 		return m.getStepRunByRunAndRefFn(ctx, workflowRunID, stepRef)
@@ -359,13 +334,6 @@ func (m *mockReaperStore) DeleteWorkflowRunsFinishedBefore(ctx context.Context, 
 		return m.deleteOldWorkflowRunsFn(ctx, before, limit)
 	}
 	return 0, nil
-}
-
-func (m *mockReaperStore) ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error) {
-	if m.listExpiredEventTriggersFn != nil {
-		return m.listExpiredEventTriggersFn(ctx)
-	}
-	return nil, nil
 }
 
 func (m *mockReaperStore) UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {

@@ -14,8 +14,8 @@ event waits from SDK calls than its `event_triggers` limit.
 | `Commit` | the commit of an awaited spawn in `Server.createChildRun`; `Server.openSDKWait` (wait-for-event) has the same shape |
 | `Resume` | any move from `waiting` to `queued`; the close is the `run_wait_close` effect in `store.RunMoveEffects` |
 | `Claim` | a worker claims the resumed run |
-| `List` | `store.ListExpiredEventTriggers` |
-| `Mark` | `store.TimeOutEventWait`, called by `Reaper.reapExpiredEventTriggers`: it locks the run, marks the wait and ends the run in one transaction |
+| `List` | `store.TakeDueTimers`: the timer leader takes the wait's due timer. The code does this in the transaction of `Mark`, so the model allows more orders than happen |
+| `Mark` | `TimerDriver.timeOutWaits`: it locks the run, marks the wait and ends the run in one transaction |
 | `TimeOut` | the move of the run in a transaction of its own, which no code does any more |
 | `Crash` | the process dies between two transactions of a pass |
 | `Expire` | time passing |
@@ -36,8 +36,8 @@ everystate -config SpawnWaitBrokenCrash.cfg SpawnWait.tla      # exit 12, NotStr
 The broken configurations remove one guard each:
 
 - `SpawnWaitBroken.cfg` resumes the run and leaves its wait open.
-- `SpawnWaitBrokenMark.cfg` writes `timed_out` over a trigger that was closed after the reaper
-  listed it.
+- `SpawnWaitBrokenMark.cfg` writes `timed_out` over a trigger that was closed after it was
+  listed.
 - `SpawnWaitBrokenAnyState.cfg` marks the wait and moves the run in two transactions, and times the
   run out from whatever state it is in. The run is resumed between the mark and the move.
 - `SpawnWaitBrokenNoLock.cfg` counts and inserts without the lock, and two spawns pass the limit
@@ -47,7 +47,7 @@ The broken configurations remove one guard each:
 
 ## Bounds and limits
 
-Two runs, one wait each, a limit of one. Pause is not modelled: the reaper also times out a paused
+Two runs, one wait each, a limit of one. Pause is not modelled: the timer leader also times out a paused
 run, which keeps what it did before. Waits of workflow steps are not modelled: the limit neither
 counts nor refuses them.
 

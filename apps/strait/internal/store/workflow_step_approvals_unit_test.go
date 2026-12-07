@@ -221,30 +221,6 @@ func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
 }
 
 func TestWorkflowStepApprovalLists(t *testing.T) {
-	t.Run("expired approvals scan rows and wrap row errors", func(t *testing.T) {
-		requestedAt := time.Now().UTC()
-		rowErr := errors.New("rows failed")
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "expires_at <= NOW()")
-				require.Empty(t, args)
-				return &mockRows{
-					scanFns: []func(dest ...any) error{
-						func(dest ...any) error {
-							fillWorkflowStepApprovalDest(dest, "approval-1", requestedAt)
-							return nil
-						},
-					},
-					err: rowErr,
-				}, nil
-			},
-		}
-
-		_, err := New(db).ListExpiredWorkflowStepApprovals(context.Background())
-		require.ErrorContains(t, err, "list expired workflow step approvals rows")
-		require.ErrorIs(t, err, rowErr)
-	})
-
 	t.Run("past reminder approvals scan rows and wrap row errors", func(t *testing.T) {
 		requestedAt := time.Now().UTC()
 		rowErr := errors.New("rows failed")
@@ -276,22 +252,6 @@ func TestWorkflowStepApprovalLists(t *testing.T) {
 			scanErr    error
 			wantString string
 		}{
-			{
-				name: "expired query",
-				call: func(q *Queries) ([]domain.WorkflowStepApproval, error) {
-					return q.ListExpiredWorkflowStepApprovals(context.Background())
-				},
-				queryErr:   errors.New("query failed"),
-				wantString: "list expired workflow step approvals",
-			},
-			{
-				name: "expired scan",
-				call: func(q *Queries) ([]domain.WorkflowStepApproval, error) {
-					return q.ListExpiredWorkflowStepApprovals(context.Background())
-				},
-				scanErr:    errors.New("scan failed"),
-				wantString: "scan workflow step approval",
-			},
 			{
 				name: "reminder query",
 				call: func(q *Queries) ([]domain.WorkflowStepApproval, error) {

@@ -815,7 +815,7 @@ moved AS (
 	FROM candidates c
 	WHERE r.id = c.id
 	RETURNING old.state AS from_state, r.*
-)` + RunMoveEffects(RunNoLease) + `
+)` + RunMoveEffects(RunNoLease) + "," + runTimerEffect() + `
 SELECT count(*) FROM moved`
 
 	var moved int

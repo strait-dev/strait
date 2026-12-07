@@ -73,6 +73,8 @@ Use a `sleep` step when the workflow needs to pause for a known amount of time.
 
 Sleep steps are useful for cooling-off periods, reminders, retry-after windows, and delayed follow-ups.
 
+A sleep ends at its wake time, and an event wait or an approval times out at its deadline. Both usually happen within a second of that time, and later when many are due at once.
+
 ## Waiting from a Job
 
 A job can also pause itself with the SDK run endpoint. This endpoint uses the run token Strait sends to the active job handler, not a project API key.

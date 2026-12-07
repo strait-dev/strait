@@ -15,39 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// BenchmarkListExpiredEventTriggers seeds N waiting triggers with expired
-// timestamps and measures the reaper query performance.
-func BenchmarkListExpiredEventTriggers(b *testing.B) {
-	ctx := context.Background()
-
-	// Seed 1000 expired waiting triggers.
-	for i := range 1000 {
-		trigger := &domain.EventTrigger{
-			ID:          testutil.ID(fmt.Sprintf("bench-exp-%d", i)),
-			EventKey:    fmt.Sprintf("bench:expired:%d", i),
-			ProjectID:   testutil.ID("bench-proj"),
-			SourceType:  domain.EventSourceWorkflowStep,
-			TriggerType: domain.TriggerTypeEvent,
-			Status:      domain.EventTriggerStatusWaiting,
-			TimeoutSecs: 1,
-			RequestedAt: time.Now().Add(-10 * time.Minute),
-			ExpiresAt:   time.Now().Add(-5 * time.Minute),
-		}
-		if err := testStore.CreateEventTrigger(ctx, trigger); err != nil {
-			b.Fatalf("seed trigger %d: %v", i, err)
-		}
-	}
-
-	b.ResetTimer()
-	for range b.N {
-		triggers, err := testStore.ListExpiredEventTriggers(ctx)
-		if err != nil {
-			b.Fatalf("ListExpiredEventTriggers: %v", err)
-		}
-		_ = triggers
-	}
-}
-
 // BenchmarkListByKeyPrefix seeds triggers with a common prefix and measures
 // the prefix LIKE query performance with text_pattern_ops index.
 func BenchmarkListByKeyPrefix(b *testing.B) {
@@ -100,8 +67,8 @@ func TestEventTriggerBench_SeedAndQuery(t *testing.T) {
 	require.NoError(t, testStore.
 		CreateEventTrigger(ctx, trigger))
 
-	expired, err := testStore.ListExpiredEventTriggers(ctx)
+	waiting, err := testStore.ListEventTriggersByKeyPrefixScoped(ctx, testutil.AccessProjectScope(testutil.ID("bench-proj")), "bench:verify:")
 	require.NoError(t, err)
-	require.NotEmpty(t, expired)
+	require.NotEmpty(t, waiting)
 
 }

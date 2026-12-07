@@ -92,10 +92,6 @@ func (m *mockSchedulerStore) ListExpiredRuns(ctx context.Context) ([]domain.JobR
 	return m.reaper.ListExpiredRuns(ctx)
 }
 
-func (m *mockSchedulerStore) ListTimedOutWorkflowRuns(ctx context.Context) ([]domain.WorkflowRun, error) {
-	return m.reaper.ListTimedOutWorkflowRuns(ctx)
-}
-
 func (m *mockSchedulerStore) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	return m.reaper.ListStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor)
 }
@@ -110,10 +106,6 @@ func (m *mockSchedulerStore) UpdateStepRunStatus(ctx context.Context, id string,
 
 func (m *mockSchedulerStore) GetRun(ctx context.Context, id string) (*domain.JobRun, error) {
 	return m.reaper.GetRun(ctx, id)
-}
-
-func (m *mockSchedulerStore) ListExpiredWorkflowStepApprovals(ctx context.Context) ([]domain.WorkflowStepApproval, error) {
-	return m.reaper.ListExpiredWorkflowStepApprovals(ctx)
 }
 
 func (m *mockSchedulerStore) GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error) {
@@ -134,10 +126,6 @@ func (m *mockSchedulerStore) MoveRuns(ctx context.Context, moves []store.RunMove
 
 func (m *mockSchedulerStore) GetJobsByIDs(ctx context.Context, _ store.SystemScope, ids []string) (map[string]*domain.Job, error) {
 	return make(map[string]*domain.Job, len(ids)), nil
-}
-
-func (m *mockSchedulerStore) ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error) {
-	return m.reaper.ListExpiredEventTriggers(ctx)
 }
 
 func (m *mockSchedulerStore) UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
@@ -525,10 +513,6 @@ func TestScheduler_Stop_CalledTwice_NoPanic(t *testing.T) {
 	s.Stop()
 	// Second Stop should not panic.
 	s.Stop()
-}
-
-func (m *mockSchedulerStore) TimeOutEventWait(context.Context, string, string) (bool, error) {
-	return false, nil
 }
 
 func (m *mockSchedulerStore) ResumeFromReceivedWait(context.Context, string, string) (bool, error) {

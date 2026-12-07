@@ -81,11 +81,11 @@ const (
 	QueueBeforeEnqueueExisting Point = "queue.before_enqueue_existing"
 )
 
-// Kill points on the scheduler's passes.
+// Kill points on the timer leader's passes.
 const (
-	// StoreBeforeWaitedRunTimeout fires after an expired event wait is marked timed
+	// TimersBeforeWaitedRunTimeout fires after an expired event wait is marked timed
 	// out and before the run it holds is ended.
-	StoreBeforeWaitedRunTimeout Point = "store.before_waited_run_timeout"
+	TimersBeforeWaitedRunTimeout Point = "timers.before_waited_run_timeout"
 )
 
 // Kill points on the schedule fire path, both inside the fire transaction.
@@ -140,7 +140,7 @@ func Names() []Point {
 		WorkerAfterCompletionBatch,
 		SchedulerBeforeStaleMoves,
 		SchedulerAfterStaleMoves,
-		StoreBeforeWaitedRunTimeout,
+		TimersBeforeWaitedRunTimeout,
 		SchedulerAfterScheduleAdvance,
 		SchedulerBeforeFireCommit,
 		WebhookAfterClaim,
