@@ -45,7 +45,7 @@ func TestProjectMembers(t *testing.T) {
 	}
 
 	t.Run("PROJ-043 a user outside the organization gets no role", func(t *testing.T) {
-		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-elsewhere"), "user-outsider"))
+		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-elsewhere"), "user-outsider", domain.OrgRoleMember))
 
 		err := assign(first.ID, "user-outsider")
 
@@ -54,8 +54,8 @@ func TestProjectMembers(t *testing.T) {
 	})
 
 	t.Run("PROJ-044 removing a user from the organization ends their roles there only", func(t *testing.T) {
-		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-members"), "user-both"))
-		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-elsewhere"), "user-both"))
+		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-members"), "user-both", domain.OrgRoleMember))
+		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-elsewhere"), "user-both", domain.OrgRoleMember))
 		require.NoError(t, assign(first.ID, "user-both"))
 		require.NoError(t, assign(second.ID, "user-both"))
 		require.NoError(t, assign(elsewhere.ID, "user-both"))

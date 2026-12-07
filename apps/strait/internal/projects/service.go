@@ -39,7 +39,7 @@ type Store interface {
 	DeleteJobSecret(ctx context.Context, scope store.TenantScope, id string) error
 	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 
-	AddOrgMember(ctx context.Context, org store.OrgScope, userID string) error
+	AddOrgMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error
 	RemoveOrgMember(ctx context.Context, org store.OrgScope, userID string) error
 	AssignMemberRole(ctx context.Context, member *domain.ProjectMemberRole) error
 }
@@ -218,9 +218,10 @@ func (s Service) OpenJobSecrets(ctx context.Context, scope store.ProjectScope, j
 	return list, typedRead(err)
 }
 
-// AddMember records that a user belongs to an organization.
-func (s Service) AddMember(ctx context.Context, org store.OrgScope, userID string) error {
-	return typed(s.store.AddOrgMember(ctx, org, userID))
+// AddMember records that a user belongs to an organization with a role, or
+// changes the role of a member.
+func (s Service) AddMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error {
+	return typed(s.store.AddOrgMember(ctx, org, userID, role))
 }
 
 // RemoveMember ends a user's membership and every grant they hold in the

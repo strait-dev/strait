@@ -24,7 +24,7 @@ var _ APIStore = &APIStoreMock{}
 //
 //		// make and configure a mocked APIStore
 //		mockedAPIStore := &APIStoreMock{
-//			AddOrgMemberFunc: func(ctx context.Context, org store.OrgScope, userID string) error {
+//			AddOrgMemberFunc: func(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error {
 //				panic("mock out the AddOrgMember method")
 //			},
 //			AggregateCostStatsHourlyFunc: func(ctx context.Context, hour time.Time) error {
@@ -410,6 +410,9 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			GetNotificationChannelFunc: func(ctx context.Context, id string, projectID string) (*domain.NotificationChannel, error) {
 //				panic("mock out the GetNotificationChannel method")
+//			},
+//			GetOrgMembershipFunc: func(ctx context.Context, scope store.ProjectScope, userID string) (domain.OrgMembership, error) {
+//				panic("mock out the GetOrgMembership method")
 //			},
 //			GetPerformanceAnalyticsFunc: func(ctx context.Context, projectID string, periodHours int) (*store.PerformanceAnalytics, error) {
 //				panic("mock out the GetPerformanceAnalytics method")
@@ -911,7 +914,7 @@ var _ APIStore = &APIStoreMock{}
 //	}
 type APIStoreMock struct {
 	// AddOrgMemberFunc mocks the AddOrgMember method.
-	AddOrgMemberFunc func(ctx context.Context, org store.OrgScope, userID string) error
+	AddOrgMemberFunc func(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error
 
 	// AggregateCostStatsHourlyFunc mocks the AggregateCostStatsHourly method.
 	AggregateCostStatsHourlyFunc func(ctx context.Context, hour time.Time) error
@@ -1296,6 +1299,9 @@ type APIStoreMock struct {
 
 	// GetNotificationChannelFunc mocks the GetNotificationChannel method.
 	GetNotificationChannelFunc func(ctx context.Context, id string, projectID string) (*domain.NotificationChannel, error)
+
+	// GetOrgMembershipFunc mocks the GetOrgMembership method.
+	GetOrgMembershipFunc func(ctx context.Context, scope store.ProjectScope, userID string) (domain.OrgMembership, error)
 
 	// GetPerformanceAnalyticsFunc mocks the GetPerformanceAnalytics method.
 	GetPerformanceAnalyticsFunc func(ctx context.Context, projectID string, periodHours int) (*store.PerformanceAnalytics, error)
@@ -1799,6 +1805,8 @@ type APIStoreMock struct {
 			Org store.OrgScope
 			// UserID is the userID argument value.
 			UserID string
+			// Role is the role argument value.
+			Role domain.OrgRole
 		}
 		// AggregateCostStatsHourly holds details about calls to the AggregateCostStatsHourly method.
 		AggregateCostStatsHourly []struct {
@@ -2893,6 +2901,15 @@ type APIStoreMock struct {
 			ID string
 			// ProjectID is the projectID argument value.
 			ProjectID string
+		}
+		// GetOrgMembership holds details about calls to the GetOrgMembership method.
+		GetOrgMembership []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// UserID is the userID argument value.
+			UserID string
 		}
 		// GetPerformanceAnalytics holds details about calls to the GetPerformanceAnalytics method.
 		GetPerformanceAnalytics []struct {
@@ -4654,6 +4671,7 @@ type APIStoreMock struct {
 	lockGetLogDrain                                 sync.RWMutex
 	lockGetMemberRole                               sync.RWMutex
 	lockGetNotificationChannel                      sync.RWMutex
+	lockGetOrgMembership                            sync.RWMutex
 	lockGetPerformanceAnalytics                     sync.RWMutex
 	lockGetProject                                  sync.RWMutex
 	lockGetProjectQuota                             sync.RWMutex
@@ -4821,15 +4839,17 @@ type APIStoreMock struct {
 }
 
 // AddOrgMember calls AddOrgMemberFunc.
-func (mock *APIStoreMock) AddOrgMember(ctx context.Context, org store.OrgScope, userID string) error {
+func (mock *APIStoreMock) AddOrgMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error {
 	callInfo := struct {
 		Ctx    context.Context
 		Org    store.OrgScope
 		UserID string
+		Role   domain.OrgRole
 	}{
 		Ctx:    ctx,
 		Org:    org,
 		UserID: userID,
+		Role:   role,
 	}
 	mock.lockAddOrgMember.Lock()
 	mock.calls.AddOrgMember = append(mock.calls.AddOrgMember, callInfo)
@@ -4840,7 +4860,7 @@ func (mock *APIStoreMock) AddOrgMember(ctx context.Context, org store.OrgScope, 
 		)
 		return errOut
 	}
-	return mock.AddOrgMemberFunc(ctx, org, userID)
+	return mock.AddOrgMemberFunc(ctx, org, userID, role)
 }
 
 // AddOrgMemberCalls gets all the calls that were made to AddOrgMember.
@@ -4851,11 +4871,13 @@ func (mock *APIStoreMock) AddOrgMemberCalls() []struct {
 	Ctx    context.Context
 	Org    store.OrgScope
 	UserID string
+	Role   domain.OrgRole
 } {
 	var calls []struct {
 		Ctx    context.Context
 		Org    store.OrgScope
 		UserID string
+		Role   domain.OrgRole
 	}
 	mock.lockAddOrgMember.RLock()
 	calls = mock.calls.AddOrgMember
@@ -10323,6 +10345,50 @@ func (mock *APIStoreMock) GetNotificationChannelCalls() []struct {
 	mock.lockGetNotificationChannel.RLock()
 	calls = mock.calls.GetNotificationChannel
 	mock.lockGetNotificationChannel.RUnlock()
+	return calls
+}
+
+// GetOrgMembership calls GetOrgMembershipFunc.
+func (mock *APIStoreMock) GetOrgMembership(ctx context.Context, scope store.ProjectScope, userID string) (domain.OrgMembership, error) {
+	callInfo := struct {
+		Ctx    context.Context
+		Scope  store.ProjectScope
+		UserID string
+	}{
+		Ctx:    ctx,
+		Scope:  scope,
+		UserID: userID,
+	}
+	mock.lockGetOrgMembership.Lock()
+	mock.calls.GetOrgMembership = append(mock.calls.GetOrgMembership, callInfo)
+	mock.lockGetOrgMembership.Unlock()
+	if mock.GetOrgMembershipFunc == nil {
+		var (
+			orgMembershipOut domain.OrgMembership
+			errOut           error
+		)
+		return orgMembershipOut, errOut
+	}
+	return mock.GetOrgMembershipFunc(ctx, scope, userID)
+}
+
+// GetOrgMembershipCalls gets all the calls that were made to GetOrgMembership.
+// Check the length with:
+//
+//	len(mockedAPIStore.GetOrgMembershipCalls())
+func (mock *APIStoreMock) GetOrgMembershipCalls() []struct {
+	Ctx    context.Context
+	Scope  store.ProjectScope
+	UserID string
+} {
+	var calls []struct {
+		Ctx    context.Context
+		Scope  store.ProjectScope
+		UserID string
+	}
+	mock.lockGetOrgMembership.RLock()
+	calls = mock.calls.GetOrgMembership
+	mock.lockGetOrgMembership.RUnlock()
 	return calls
 }
 

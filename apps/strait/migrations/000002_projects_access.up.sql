@@ -171,7 +171,9 @@ CREATE TABLE organizations (
 CREATE TABLE org_members (
     org_id uuid NOT NULL,
     user_id text NOT NULL,
+    role text DEFAULT 'member'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT org_members_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text]))),
     CONSTRAINT org_members_user_id_check CHECK ((user_id <> ''::text))
 );
 

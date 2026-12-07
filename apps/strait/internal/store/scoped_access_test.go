@@ -430,9 +430,10 @@ func TestRequestCodeCannotReachSystemAccess(t *testing.T) {
 		assert.Empty(t, references(t, "../api", "NewSystemScope", "SystemScope", "CleanExpiredIdempotencyKeys"))
 	})
 
-	t.Run("DB-025 the API builds an organization scope in one place", func(t *testing.T) {
+	t.Run("DB-025 only the access module builds an organization scope", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"../api/store_scope.go ResolveOrgScope"},
-			references(t, "../api", "ResolveOrgScope", "NewOrgScope"))
+		assert.Empty(t, references(t, "../api", "ResolveOrgScope", "NewOrgScope"))
+		assert.Equal(t, []string{"../access/organizations.go ResolveOrgScope"},
+			references(t, "../access", "ResolveOrgScope", "NewOrgScope"))
 	})
 }

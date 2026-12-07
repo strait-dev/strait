@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 
+	"strait/internal/access"
 	"strait/internal/projects"
 	"strait/internal/store"
 
@@ -59,10 +60,16 @@ func (s *Server) projectService() projects.Service {
 	return projects.NewService(s.store)
 }
 
+// organizations is the access module's organization rules over the server's
+// store.
+func (s *Server) organizations() access.Organizations {
+	return access.Organizations{Store: s.store}
+}
+
 // requestOrgScope loads the projects of an organization the handler has already
 // checked the caller may read.
 func (s *Server) requestOrgScope(ctx context.Context, orgID string) (store.OrgScope, error) {
-	scope, err := s.store.ResolveOrgScope(ctx, orgID)
+	scope, err := s.organizations().Scope(ctx, orgID)
 	if err != nil {
 		return store.OrgScope{}, huma.Error500InternalServerError("failed to resolve organization")
 	}

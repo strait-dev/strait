@@ -44,7 +44,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "add-org-member", Method: http.MethodPut, Path: "/v1/organizations/{orgID}/members/{userID}",
-		Summary: "Add an organization member", Description: "Records that a user belongs to the organization. Roles are assigned only to members. Requires the internal secret.",
+		Summary: "Add an organization member", Description: "Records that a user belongs to the organization with an organization role, or changes the role of a member. Project roles are assigned only to members. Requires the internal secret.",
 		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
 	}, s.handleAddOrgMember)
 
@@ -1097,6 +1097,12 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Summary: "Bulk assign members", Description: "Assigns multiple users to roles in a single operation.",
 		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleBulkAssignMembers)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "self-grant-role", Method: http.MethodPost, Path: "/v1/members/self-grant",
+		Summary: "Grant yourself a project role", Description: "Gives the calling person a role in the current project. Only an owner of the project's organization may call it, and the grant is audited in the same transaction.",
+		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500},
+	}, s.handleSelfGrantRole)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-members", Method: http.MethodGet, Path: "/v1/members",

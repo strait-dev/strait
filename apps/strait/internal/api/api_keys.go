@@ -70,8 +70,13 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}
-	if err := requireAPIKeyCreationScope(ctx, req); err != nil {
-		return nil, err
+	if callerEnv := environmentIDFromContext(ctx); callerEnv != "" && req.EnvironmentID != callerEnv {
+		return nil, huma.Error404NotFound("environment not found")
+	}
+	if req.OrgID != "" {
+		if err := s.organizations().CanCreateKey(ctx, accessActor(ctx), req.ProjectID, req.OrgID); err != nil {
+			return nil, accessError(err)
+		}
 	}
 	rawKey, err := generateAPIKey()
 	if err != nil {
@@ -412,6 +417,12 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	if err := s.validateCallerCanGrantPermissions(ctx, oldKey.Scopes); err != nil {
 		return nil, err
 	}
+	// A rotation hands the caller a new secret with the old key's reach.
+	if oldKey.OrgID != "" {
+		if err := s.organizations().CanCreateKey(ctx, accessActor(ctx), oldKey.ProjectID, oldKey.OrgID); err != nil {
+			return nil, accessError(err)
+		}
+	}
 	if oldKey.RevokedAt != nil {
 		return nil, huma.Error409Conflict("api key is already revoked")
 	}
@@ -492,19 +503,6 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 		"grace_expires_at": graceExpiresAt,
 	}
 	return &RotateAPIKeyOutput{Body: body}, nil
-}
-
-func requireAPIKeyCreationScope(ctx context.Context, req CreateAPIKeyRequest) error {
-	if callerEnv := environmentIDFromContext(ctx); callerEnv != "" && req.EnvironmentID != callerEnv {
-		return huma.Error404NotFound("environment not found")
-	}
-	if req.OrgID == "" || isInternalCaller(ctx) {
-		return nil
-	}
-	if callerOrg := orgIDFromContext(ctx); callerOrg == "" || callerOrg != req.OrgID {
-		return huma.Error403Forbidden("org_id does not match authenticated organization")
-	}
-	return nil
 }
 
 func requireOrgAPIKeyListAccess(ctx context.Context, orgID string) error {

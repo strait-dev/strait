@@ -12,6 +12,9 @@ the API wires to the store and its caches.
 - `CanGrant(actor, held, requested)` refuses a grant of anything the caller does not hold.
 - `Roles` assigns and removes project roles and edits custom ones. It refuses with
   `ErrLastAdmin` a change that would leave a project with no admin.
+- `Organizations` builds the store scope of an organization (`Scope`), admits the creation
+  and rotation of organization-wide keys (`CanCreateKey`), and admits an organization owner
+  who grants themselves a project role (`CanSelfGrant`).
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.
 - Errors, matched with `errors.Is`: `ErrUnauthenticated`, `ErrForbidden`, `ErrKeyExpired`,
   `ErrKeyRevoked`, `ErrGraceExpired`, `ErrLockedOut`, `ErrTokenInvalid`, `ErrUnavailable`.
@@ -23,6 +26,7 @@ What a caller must know:
 - An actor reaches only `Actor.ProjectID`. Only `KindInternal`, the management secret, is not
   bound to a project, and only it is not limited by `CanGrant`.
 - `ErrUnavailable` means the check could not be made. Refuse the request.
+- An organization role opens no project. `Authorize` reads project roles only.
 
 ## Hides
 
@@ -35,6 +39,7 @@ person's token ceiling, role, and resource policies combine.
 - `Lockout`: `ratelimit.AuthLimiter` in production, a fake in tests.
 - `Permissions`: the API's cached and uncached role readers in production, a map in tests.
 - `RoleStore`: `store.Queries` in production, a refusing fake in tests.
+- `OrgStore`: `store.Queries` in production, a membership map in tests.
 
 ## Edges
 
@@ -42,8 +47,8 @@ Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `api`.
 
 ## Data
 
-Reads `api_keys`, `project_member_roles`, `project_roles`, `resource_policies`, and
-`tag_policies` through its seams.
+Reads `api_keys`, `org_members`, `project_member_roles`, `project_roles`,
+`resource_policies`, and `tag_policies` through its seams.
 
 ## How it works
 

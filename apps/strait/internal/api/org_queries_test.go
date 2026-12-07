@@ -213,6 +213,11 @@ func TestListOrgRuns_EmptyOrg_ReturnsEmpty(t *testing.T) {
 	require.Empty(t, runs)
 }
 
+// orgOneMembershipStub places every project in org-1, with no members.
+func orgOneMembershipStub(context.Context, store.ProjectScope, string) (domain.OrgMembership, error) {
+	return domain.OrgMembership{OrgID: "org-1"}, nil
+}
+
 // orgScopeStub resolves an organization to itself with no projects, for mocks
 // whose list function answers from the organization id alone.
 func orgScopeStub(_ context.Context, orgID string) (store.OrgScope, error) {

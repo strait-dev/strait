@@ -48,6 +48,21 @@ curl -X POST https://your-strait-instance/v1/members \
 
 A project always keeps one admin. Removing or demoting the only member whose role grants `*`, or editing or deleting that role so nobody holds `*`, answers `409`. Give another member an admin role first.
 
+## Organization owners
+
+An organization owner has no access to a project until they hold a role in it. To get one, the owner calls the self-grant endpoint with the role they want. The grant is written to the audit log in the same transaction.
+
+```bash
+curl -X POST https://your-strait-instance/v1/members/self-grant \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "X-Actor-Id: user_abc123" \
+  -H "X-Project-Id: 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" \
+  -H "Content-Type: application/json" \
+  -d '{"role_id": "role_admin"}'
+```
+
+Everyone else needs another member with `rbac:manage` to assign their role; nobody assigns a role to themselves through `/v1/members`.
+
 ## Creating a Custom Role
 
 When built-in roles don't fit, create a custom role with exactly the permissions you need. This example creates a `deployer` role that can trigger jobs and view runs but cannot delete anything.
@@ -186,6 +201,7 @@ API keys are separate and continue to use scope-based authorization.
 | `POST` | `/v1/seed-roles` | Create built-in roles |
 | `POST` | `/v1/members` | Add a member to a project |
 | `POST` | `/v1/members/bulk` | Add multiple members |
+| `POST` | `/v1/members/self-grant` | Grant yourself a role (organization owners only) |
 | `GET` | `/v1/members` | List members |
 | `DELETE` | `/v1/members/{userID}` | Remove a member |
 | `POST` | `/v1/resource-policies` | Create a resource policy |

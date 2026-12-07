@@ -319,19 +319,38 @@ type OrgMemberInput struct {
 	UserID string `path:"userID"`
 }
 
-func (s *Server) handleAddOrgMember(ctx context.Context, input *OrgMemberInput) (*struct{}, error) {
-	org, err := s.orgMemberScope(ctx, input)
+// AddOrgMemberInput names a user of an organization and their role in it.
+type AddOrgMemberInput struct {
+	OrgID  string `path:"orgID"`
+	UserID string `path:"userID"`
+	Body   *addOrgMemberRequest
+}
+
+type addOrgMemberRequest struct {
+	Role string `json:"role,omitempty" doc:"owner, admin, or member (the default). A comma separated list counts as its highest role."`
+}
+
+func (s *Server) handleAddOrgMember(ctx context.Context, input *AddOrgMemberInput) (*struct{}, error) {
+	var requested string
+	if input.Body != nil {
+		requested = input.Body.Role
+	}
+	org, err := s.orgMemberScope(ctx, input.OrgID, input.UserID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.projectService().AddMember(ctx, org, input.UserID); err != nil {
+	role, err := domain.ParseOrgRole(requested)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	if err := s.projectService().AddMember(ctx, org, input.UserID, role); err != nil {
 		return nil, projectAPIError(err, "add a member to")
 	}
 	return nil, nil
 }
 
 func (s *Server) handleRemoveOrgMember(ctx context.Context, input *OrgMemberInput) (*struct{}, error) {
-	org, err := s.orgMemberScope(ctx, input)
+	org, err := s.orgMemberScope(ctx, input.OrgID, input.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -350,14 +369,14 @@ func (s *Server) handleRemoveOrgMember(ctx context.Context, input *OrgMemberInpu
 
 // orgMemberScope admits only the internal secret: membership is decided by the
 // sign-in service, never by a project's key.
-func (s *Server) orgMemberScope(ctx context.Context, input *OrgMemberInput) (store.OrgScope, error) {
+func (s *Server) orgMemberScope(ctx context.Context, orgID, userID string) (store.OrgScope, error) {
 	if !isInternalCaller(ctx) {
 		return store.OrgScope{}, huma.Error403Forbidden("organization membership requires the internal secret")
 	}
-	if input.OrgID == "" || input.UserID == "" {
+	if orgID == "" || userID == "" {
 		return store.OrgScope{}, huma.Error400BadRequest("org id and user id are required")
 	}
-	org, err := s.requestOrgScope(ctx, input.OrgID)
+	org, err := s.requestOrgScope(ctx, orgID)
 	if err != nil {
 		return store.OrgScope{}, err
 	}

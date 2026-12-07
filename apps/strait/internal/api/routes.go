@@ -517,6 +517,9 @@ func (s *Server) routes() chi.Router {
 		r.Route("/members", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware, rateLimit(40, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleAssignMember))
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware, rateLimit(20, time.Minute)).Post("/bulk", TypedHandler(s, http.StatusOK, s.handleBulkAssignMembers))
+			// No permission gate: an organization owner holds none in a project
+			// until this call, which checks ownership itself.
+			r.With(s.idempotencyMiddleware, rateLimit(10, time.Minute)).Post("/self-grant", TypedHandler(s, http.StatusCreated, s.handleSelfGrantRole))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/", TypedHandler(s, http.StatusOK, s.handleListMembers))
 			r.With(s.requirePermission(domain.ScopeRBACManage), rateLimit(40, time.Minute)).Delete("/{userID}", TypedHandler(s, http.StatusNoContent, s.handleRemoveMember))
 		})

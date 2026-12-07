@@ -1,0 +1,98 @@
+package access
+
+import (
+	"context"
+	"errors"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+)
+
+// OrgStore reads organizations and who belongs to them.
+type OrgStore interface {
+	ResolveOrgScope(ctx context.Context, orgID string) (store.OrgScope, error)
+	GetOrgMembership(ctx context.Context, scope store.ProjectScope, userID string) (domain.OrgMembership, error)
+}
+
+var _ OrgStore = (*store.Queries)(nil)
+
+// Organizations answers what depends on an organization: the scope of its
+// projects, and what its owners and admins may do. An organization role opens
+// no project on its own.
+type Organizations struct {
+	Store OrgStore
+}
+
+// Scope is the store scope of every project of an organization. This is the
+// only place one is built. The caller has already been admitted to orgID.
+func (o Organizations) Scope(ctx context.Context, orgID string) (store.OrgScope, error) {
+	scope, err := o.Store.ResolveOrgScope(ctx, orgID)
+	if err != nil {
+		return store.OrgScope{}, denyCause(ErrUnavailable, "failed to resolve organization", err)
+	}
+	return scope, nil
+}
+
+// CanCreateKey admits a new secret for a key that reaches every project of
+// orgID: the management secret acting for itself, or an owner or admin of the
+// organization. orgID must be the organization of the key's project.
+func (o Organizations) CanCreateKey(ctx context.Context, actor Actor, projectID, orgID string) error {
+	membership, err := o.membership(ctx, projectID, actor.ID)
+	if err != nil {
+		return err
+	}
+	if membership.OrgID == "" || membership.OrgID != orgID {
+		return deny(ErrForbidden, "org_id is not the organization of the project")
+	}
+	if actor.Kind == KindInternal && actor.ID == "" {
+		return nil
+	}
+	if !isPerson(actor) || !membership.Role.ManagesOrg() {
+		return deny(ErrForbidden, "only an owner or admin of the organization manages organization keys")
+	}
+	return nil
+}
+
+// CanSelfGrant admits a person who gives themselves a project role: only an
+// owner of the project's organization, whether or not they hold a role there.
+// A token limited by scopes needs rbac:manage among them.
+func (o Organizations) CanSelfGrant(ctx context.Context, actor Actor, projectID string) error {
+	if !isPerson(actor) {
+		return deny(ErrForbidden, "only a signed-in person grants themselves a role")
+	}
+	if actor.Ceiling != nil && !domain.HasScope(actor.Ceiling, domain.ScopeRBACManage) {
+		return deny(ErrForbidden, "token scopes do not include "+domain.ScopeRBACManage)
+	}
+	membership, err := o.membership(ctx, projectID, actor.ID)
+	if err != nil {
+		return err
+	}
+	if membership.Role != domain.OrgRoleOwner {
+		return deny(ErrForbidden, "only an owner of the organization grants themselves a role")
+	}
+	return nil
+}
+
+func (o Organizations) membership(ctx context.Context, projectID, userID string) (domain.OrgMembership, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return domain.OrgMembership{}, denyCause(ErrForbidden, "project context is required", err)
+	}
+	membership, err := o.Store.GetOrgMembership(ctx, scope, userID)
+	if errors.Is(err, store.ErrProjectNotFound) {
+		return domain.OrgMembership{}, denyCause(ErrForbidden, "project not found", err)
+	}
+	if err != nil {
+		return domain.OrgMembership{}, denyCause(ErrUnavailable, "failed to check organization membership", err)
+	}
+	return membership, nil
+}
+
+// isPerson reports a caller that stands for one human: a signed-in user, or the
+// management secret acting for one.
+func isPerson(actor Actor) bool {
+	if actor.ID == "" {
+		return false
+	}
+	return actor.Kind == KindUser || actor.Kind == KindInternal
+}

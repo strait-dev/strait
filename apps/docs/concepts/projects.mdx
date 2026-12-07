@@ -81,12 +81,16 @@ Only a member of a project's organization can be given a role in the project. Re
 
 ```bash
 curl -X PUT "$STRAIT_BASE_URL/v1/organizations/org_acme/members/user_123" \
-  -H "X-Internal-Secret: $INTERNAL_SECRET"
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"role": "admin"}'
 ```
+
+The organization role is `owner`, `admin`, or `member`, which is the default. Sending the request again changes the role. An organization role opens no project by itself: access comes only from a project role. An organization owner can [grant themselves one](/guides/rbac#organization-owners).
 
 `DELETE` on the same path ends the membership and, with it, every role and resource grant the user holds in the organization's projects.
 
-API keys can also carry an `org_id`, granting access across all projects in that organization instead of a single project.
+API keys can also carry an `org_id`, granting read access across all projects in that organization instead of a single project. The `org_id` must be the organization of the key's project. Only an owner or admin of the organization, or the internal management secret, can create or rotate such a key.
 
 ---
 

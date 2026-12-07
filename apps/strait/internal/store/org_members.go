@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"strait/internal/domain"
+
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 )
 
@@ -12,8 +15,9 @@ import (
 // organization they are not a member of.
 var ErrNotOrgMember = errors.New("user is not a member of the project's organization")
 
-// AddOrgMember records that a user belongs to an organization.
-func (q *Queries) AddOrgMember(ctx context.Context, org OrgScope, userID string) error {
+// AddOrgMember records that a user belongs to an organization, and with which
+// organization role. Adding a member again changes the role.
+func (q *Queries) AddOrgMember(ctx context.Context, org OrgScope, userID string, role domain.OrgRole) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AddOrgMember")
 	defer span.End()
 
@@ -25,8 +29,9 @@ func (q *Queries) AddOrgMember(ctx context.Context, org OrgScope, userID string)
 		return fmt.Errorf("add organization member: %w", err)
 	}
 	if _, err := q.db.Exec(ctx,
-		`INSERT INTO org_members (org_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-		orgID, userID,
+		`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, $3)
+		 ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+		orgID, userID, string(role),
 	); err != nil {
 		return fmt.Errorf("add organization member: %w", err)
 	}
@@ -34,7 +39,9 @@ func (q *Queries) AddOrgMember(ctx context.Context, org OrgScope, userID string)
 }
 
 // RemoveOrgMember ends a user's membership and, in the same transaction, every
-// role and resource grant they hold in the organization's projects.
+// role and resource grant they hold in the organization's projects. The rule
+// that a project keeps one admin does not hold back an offboarding: an
+// organization owner can grant themselves a role again.
 func (q *Queries) RemoveOrgMember(ctx context.Context, org OrgScope, userID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RemoveOrgMember")
 	defer span.End()
@@ -64,6 +71,33 @@ func (q *Queries) RemoveOrgMember(ctx context.Context, org OrgScope, userID stri
 		return fmt.Errorf("remove organization member: %w", err)
 	}
 	return nil
+}
+
+// GetOrgMembership returns what a user is in the organization of a project.
+func (q *Queries) GetOrgMembership(ctx context.Context, scope ProjectScope, userID string) (domain.OrgMembership, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetOrgMembership")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return domain.OrgMembership{}, fmt.Errorf("get organization membership: %w", err)
+	}
+	var membership domain.OrgMembership
+	var role string
+	err = q.db.QueryRow(ctx, `
+		SELECT COALESCE(org_ref_of(p.org_id), ''), COALESCE(m.role, '')
+		FROM projects p
+		LEFT JOIN org_members m ON m.org_id = p.org_id AND m.user_id = $2
+		WHERE p.id = $1 AND p.deleted_at IS NULL`, projectID, userID,
+	).Scan(&membership.OrgID, &role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.OrgMembership{}, ErrProjectNotFound
+	}
+	if err != nil {
+		return domain.OrgMembership{}, fmt.Errorf("get organization membership: %w", err)
+	}
+	membership.Role = domain.OrgRole(role)
+	return membership, nil
 }
 
 // requireOrgMember refuses a user outside the organization of a project. A

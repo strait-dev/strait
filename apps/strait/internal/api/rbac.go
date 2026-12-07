@@ -637,6 +637,54 @@ func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInpu
 	return &AssignMemberOutput{Body: m}, nil
 }
 
+type selfGrantRoleRequest struct {
+	RoleID string `json:"role_id" validate:"required"`
+}
+
+type SelfGrantRoleInput struct{ Body selfGrantRoleRequest }
+
+// handleSelfGrantRole gives the calling organization owner a role in the
+// project. The grant and its audit event commit together.
+func (s *Server) handleSelfGrantRole(ctx context.Context, input *SelfGrantRoleInput) (*AssignMemberOutput, error) {
+	projectID := projectIDFromContext(ctx)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	actor := accessActor(ctx)
+	if err := s.organizations().CanSelfGrant(ctx, actor, projectID); err != nil {
+		return nil, accessError(err)
+	}
+	roleID := input.Body.RoleID
+	if _, err := s.store.GetProjectRole(ctx, scope, roleID); err != nil {
+		if errors.Is(err, store.ErrRoleNotFound) {
+			return nil, huma.Error400BadRequest("role not found")
+		}
+		return nil, huma.Error500InternalServerError("failed to verify role")
+	}
+	member := &domain.ProjectMemberRole{ProjectID: projectID, UserID: actor.ID, RoleID: roleID, GrantedBy: actor.ID}
+	event, err := s.buildAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", roleID, map[string]any{"user_id": actor.ID, "project_id": projectID})
+	if err != nil || event == nil {
+		return nil, huma.Error500InternalServerError("failed to build audit event")
+	}
+	err = s.runInTx(ctx, func(txStore APIStore) error {
+		if err := access.RoleError(projects.NewService(txStore).AssignRole(ctx, member)); err != nil {
+			return err
+		}
+		return txStore.AppendAuditEvents(ctx, event)
+	})
+	switch {
+	case errors.Is(err, access.ErrLastAdmin):
+		return nil, huma.Error409Conflict(access.LastAdminReason)
+	case errors.Is(err, projects.ErrNotOrgMember):
+		return nil, huma.Error400BadRequest(notOrgMemberMessage)
+	case err != nil:
+		return nil, huma.Error500InternalServerError("failed to assign role")
+	}
+	s.invalidatePermissionCacheForUser(ctx, projectID, actor.ID)
+	return &AssignMemberOutput{Body: member}, nil
+}
+
 type BulkAssignMembersInput struct{ Body bulkAssignMembersRequest }
 type BulkAssignMembersOutput struct{ Body any }
 

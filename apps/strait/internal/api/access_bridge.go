@@ -8,6 +8,8 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
+
+	"github.com/danielgtaylor/huma/v2"
 )
 
 // accessActor is the caller of the request as the access module sees it.
@@ -107,4 +109,9 @@ func respondAccessError(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(denial.RetryAfter.Seconds())))
 	}
 	respondError(w, r, accessStatus(err), access.Reason(err, "access denied"))
+}
+
+// accessError is an access refusal as a typed handler returns it.
+func accessError(err error) error {
+	return huma.NewError(accessStatus(err), access.Reason(err, "access denied"))
 }

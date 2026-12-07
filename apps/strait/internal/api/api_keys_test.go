@@ -732,6 +732,7 @@ func TestCreateAPIKey_OrgScoped_Success(t *testing.T) {
 	t.Parallel()
 	var captured *domain.APIKey
 	ms := &APIStoreMock{
+		GetOrgMembershipFunc: orgOneMembershipStub,
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
 			captured = key
 			key.ID = "key-org-1"

@@ -53,7 +53,7 @@ func TestHandleRotateAPIKey(t *testing.T) {
 	t.Parallel()
 
 	expiresAt := time.Now().Add(24 * time.Hour)
-	ms := &APIStoreMock{}
+	ms := &APIStoreMock{GetOrgMembershipFunc: orgOneMembershipStub}
 	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		return &domain.APIKey{ID: id, ProjectID: "proj-1", OrgID: "org-1", Name: "prod key", Scopes: []string{"jobs:read"}, ExpiresAt: &expiresAt}, nil
 	}
@@ -92,7 +92,7 @@ func TestHandleRotateAPIKey_PublishesWorkerExpiryDeadline(t *testing.T) {
 	t.Parallel()
 
 	expiresAt := time.Now().Add(24 * time.Hour)
-	ms := &APIStoreMock{}
+	ms := &APIStoreMock{GetOrgMembershipFunc: orgOneMembershipStub}
 	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		return &domain.APIKey{ID: id, ProjectID: "proj-1", OrgID: "org-1", Name: "worker key", Scopes: []string{domain.ScopeWorkersConnect}, ExpiresAt: &expiresAt}, nil
 	}
@@ -142,7 +142,7 @@ func TestHandleRotateAPIKey_GRPCEnabledRequiresPubSubBeforeRotating(t *testing.T
 	expiresAt := time.Now().Add(24 * time.Hour)
 	created := false
 	rotated := false
-	ms := &APIStoreMock{}
+	ms := &APIStoreMock{GetOrgMembershipFunc: orgOneMembershipStub}
 	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		return &domain.APIKey{ID: id, ProjectID: "proj-1", OrgID: "org-1", Name: "worker key", Scopes: []string{domain.ScopeWorkersConnect}, ExpiresAt: &expiresAt}, nil
 	}
@@ -186,7 +186,7 @@ func TestHandleRotateAPIKey_NoGhostKeyWhenMarkFails(t *testing.T) {
 
 	expiresAt := time.Now().Add(24 * time.Hour)
 	var revokeCalled atomic.Bool
-	ms := &APIStoreMock{}
+	ms := &APIStoreMock{GetOrgMembershipFunc: orgOneMembershipStub}
 	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		return &domain.APIKey{ID: id, ProjectID: "proj-1", OrgID: "org-1", Name: "prod key", Scopes: []string{"jobs:read"}, ExpiresAt: &expiresAt}, nil
 	}

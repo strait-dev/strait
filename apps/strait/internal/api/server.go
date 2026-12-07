@@ -87,7 +87,8 @@ type ProjectStore interface {
 	GetProjectState(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error)
 	GetProjectSettings(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
 	UpdateProjectSettings(ctx context.Context, scope store.ProjectScope, patch domain.ProjectSettingsPatch) error
-	AddOrgMember(ctx context.Context, org store.OrgScope, userID string) error
+	AddOrgMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error
+	GetOrgMembership(ctx context.Context, scope store.ProjectScope, userID string) (domain.OrgMembership, error)
 	RemoveOrgMember(ctx context.Context, org store.OrgScope, userID string) error
 	GetProject(ctx context.Context, scope store.ProjectScope) (*domain.Project, error)
 	ListProjectsByOrg(ctx context.Context, org store.OrgScope) ([]domain.Project, error)
