@@ -460,6 +460,9 @@ func (q *Queries) ListEventTriggersByKeyPrefix(ctx context.Context, prefix strin
 // ListReceivedEventTriggersWithStaleSteps returns triggers that are marked 'received' but whose
 // associated step run or job run is still in a non-terminal 'waiting' state. This indicates
 // a crash between the trigger update and step/run completion (reconciliation target).
+//
+// A job run counts only while it is still on the start that opened the wait. A later start that is
+// waiting, or a snoozed run, which has no start, waits on something else.
 func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListReceivedEventTriggersWithStaleSteps")
 	defer span.End()
@@ -490,6 +493,7 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 		WHERE et.status = 'received'
 		  AND et.source_type = 'job_run'
 		  AND r.state = 'waiting'
+		  AND et.created_at >= r.started_at
 		  AND et.received_at < NOW() - INTERVAL '30 seconds'
 		LIMIT 1000)
 	`

@@ -10121,6 +10121,9 @@ func TestListEventTriggersReceivedWithStaleSteps(t *testing.T) {
 	projectID := testutil.ID("proj-event-trigger-list-stale-" + newID())
 	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
 	_, jobRun := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
+	// A run that waits on an event has been started, and opened the wait afterwards.
+	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET started_at = now() WHERE id = $1`, jobRun.ID)
+	require.NoError(t, err)
 
 	oldReceived := time.Now().UTC().Add(-time.Minute)
 	staleStep := mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-stale-step-"+newID(), oldReceived.Add(-time.Second), &oldReceived)
