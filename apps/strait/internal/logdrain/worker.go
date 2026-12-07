@@ -85,6 +85,7 @@ type Worker struct {
 	batchEvents int
 	grace       time.Duration
 
+	wake     chan struct{}
 	stop     chan struct{}
 	stopOnce sync.Once
 	done     chan struct{}
@@ -92,8 +93,8 @@ type Worker struct {
 	eventsCounter metric.Int64Counter
 }
 
-// NewWorker returns a worker that looks for new runs every interval, and again
-// as soon as a send of its own finishes.
+// NewWorker returns a worker that looks for new runs when it is woken, as soon
+// as a send of its own finishes, and every interval in case a wake is lost.
 func NewWorker(drains DrainStore, service *Service, interval time.Duration) *Worker {
 	return &Worker{
 		store:       drains,
@@ -103,6 +104,7 @@ func NewWorker(drains DrainStore, service *Service, interval time.Duration) *Wor
 		batchRuns:   defaultBatchRuns,
 		batchEvents: defaultBatchEvents,
 		grace:       shutdownGrace,
+		wake:        make(chan struct{}, 1),
 		stop:        make(chan struct{}),
 		done:        make(chan struct{}),
 	}
@@ -146,6 +148,7 @@ func (w *Worker) Run(ctx context.Context) {
 			running = false
 		case <-finished:
 			inFlight--
+		case <-w.wake:
 		case <-poll.C:
 		case <-sweep.C:
 			w.sweep(ctx)
@@ -155,6 +158,14 @@ func (w *Worker) Run(ctx context.Context) {
 	timer := time.AfterFunc(w.grace, abort)
 	defer timer.Stop()
 	sends.Wait()
+}
+
+// Wake makes the worker look for new runs now. It never blocks.
+func (w *Worker) Wake() {
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
 }
 
 // Stop signals the worker to stop and waits for Run to return.

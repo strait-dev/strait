@@ -2,8 +2,8 @@
 
 Wake owns the notification that tells a listener a committed transaction left work for it: events
 for the outbox relay, queued runs for idle executors, due webhook deliveries for the delivery
-worker. `cmd/strait` hooks the server's pool with it, so every writer is covered without calling
-it. `store`, `queue`, and `cmd/strait` take the channel names.
+worker, fed runs for the log drain. `cmd/strait` hooks the server's pool with it, so every writer
+is covered without calling it. `store`, `queue`, and `cmd/strait` take the channel names.
 
 ## Interface
 
@@ -13,7 +13,7 @@ it. `store`, `queue`, and `cmd/strait` take the channel names.
   keeps both. A pool that is not instrumented still writes, and its work waits for a poll.
 - `Waker.Run(ctx, db Execer)`: sends what is owed until `ctx` ends, then once more. Call it
   once. Stop it after the writers and before the pool closes.
-- `Outbox`, `RunQueue`, and `WebhookQueue`: the channels.
+- `Outbox`, `RunQueue`, `WebhookQueue`, and `LogDrainQueue`: the channels.
 
 A notification is a hint, sent at least once per committed transaction that owes one unless the
 node dies or the send fails. Every listener polls as well.
@@ -37,8 +37,8 @@ None. It reads no table.
 ## How it works
 
 1. A statement trigger finds work (`event_outbox` inserts; runs that become queued, or whose retry
-   time is cleared; `webhook_deliveries` inserts that are due) and raises a notice with SQLSTATE
-   `SW001` naming the channel. The notice goes to the writing session only.
+   time is cleared; `webhook_deliveries` inserts that are due; `log_drain_feed` inserts) and raises
+   a notice with SQLSTATE `SW001` naming the channel. The notice goes to the writing session only.
 2. The notice handler records the channel on the connection.
 3. The pool tracer sees each statement end. Once the connection is outside a transaction, a commit
    records the wake and a rollback or a failed commit drops it.

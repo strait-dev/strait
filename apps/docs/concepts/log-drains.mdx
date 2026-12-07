@@ -124,7 +124,7 @@ A drain also receives the entry Strait writes to a run's timeline each time the 
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `LOG_DRAIN_WORKER_INTERVAL` | `1s` | How often a worker looks for finished runs to send. It also looks as soon as a send of its own ends. |
+| `LOG_DRAIN_WORKER_INTERVAL` | `1s` | How often a worker looks for finished runs when nothing else prompts it. It looks at once when new runs are ready and when a send of its own ends, so this mostly sets how soon a retry starts. |
 
 <Info>
 Log drains use at-least-once delivery. If delivery fails, the same events are sent again. Use the `Idempotency-Key` request header, or the event `id`, to drop duplicates.

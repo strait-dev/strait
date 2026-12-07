@@ -29,6 +29,8 @@ const (
 	RunQueue = "strait_queue_wake"
 	// WebhookQueue wakes webhook delivery workers.
 	WebhookQueue = "strait_webhook_wake"
+	// LogDrainQueue wakes log drain workers.
+	LogDrainQueue = "strait_log_drain_wake"
 )
 
 const (
@@ -55,6 +57,7 @@ const (
 	outboxBit channels = 1 << iota
 	runQueueBit
 	webhookQueueBit
+	logDrainQueueBit
 )
 
 var byBit = [...]struct {
@@ -64,6 +67,7 @@ var byBit = [...]struct {
 	{bit: outboxBit, name: Outbox},
 	{bit: runQueueBit, name: RunQueue},
 	{bit: webhookQueueBit, name: WebhookQueue},
+	{bit: logDrainQueueBit, name: LogDrainQueue},
 }
 
 func bitOf(name string) channels {

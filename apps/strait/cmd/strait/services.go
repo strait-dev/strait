@@ -489,6 +489,18 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, queries *store
 		return nil
 	})
 
+	// A committed feed wakes this node's worker at once. The poll covers a lost
+	// wake and the drains that are waiting to try again.
+	listener := queue.NewQueueNotifier(listenURL(cfg), slog.Default()).ForChannel(wake.LogDrainQueue)
+	g.Go(func(ctx context.Context) error {
+		listener.Run(ctx)
+		return nil
+	})
+	g.Go(func(ctx context.Context) error {
+		forwardWakes(ctx, listener.Wake(), w.Wake)
+		return nil
+	})
+
 	g.Go(func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("stopping log drain worker")

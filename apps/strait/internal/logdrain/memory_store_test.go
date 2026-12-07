@@ -28,6 +28,8 @@ type memoryStore struct {
 	cursors map[string]*memoryCursor
 	claims  int
 	nextSeq int64
+	// looks counts the calls to claim.
+	looks int
 
 	// fail names a call that returns its error: "claim", "list", "pin",
 	// "advance", "defer" or "sweep".
@@ -120,6 +122,7 @@ func (m *memoryStore) ClaimLogDrains(
 ) ([]domain.LogDrainClaim, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.looks++
 	if err := m.fail["claim"]; err != nil {
 		return nil, err
 	}

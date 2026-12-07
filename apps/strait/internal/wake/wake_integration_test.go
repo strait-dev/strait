@@ -100,7 +100,7 @@ func newFixture(t *testing.T) fixture {
 	listener, err := pgx.Connect(ctx, wakeDB.ConnStr)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close(context.Background()) })
-	_, err = listener.Exec(ctx, "LISTEN "+wake.Outbox+"; LISTEN "+wake.RunQueue+"; LISTEN "+wake.WebhookQueue)
+	_, err = listener.Exec(ctx, "LISTEN "+wake.Outbox+"; LISTEN "+wake.RunQueue+"; LISTEN "+wake.WebhookQueue+"; LISTEN "+wake.LogDrainQueue)
 	require.NoError(t, err)
 
 	woken := func() []string {
@@ -372,6 +372,31 @@ func TestWebhookDeliveryWake(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, store.New(tx).CreateWebhookDelivery(f.ctx,
 			delivery(f, domain.WebhookStatusPending, time.Now().Add(-time.Second))))
+		require.NoError(t, tx.Rollback(f.ctx))
+
+		assert.Empty(t, f.woken())
+	})
+}
+
+func TestLogDrainWake(t *testing.T) {
+	system := store.NewSystemScope("wake-test")
+	fed := func(f fixture) []store.OutboxLogDrainRun {
+		return []store.OutboxLogDrainRun{{ProjectID: f.project, RunID: uuid.Must(uuid.NewV7()).String()}}
+	}
+
+	t.Run("EVT-195 a committed feed wakes the log drain workers", func(t *testing.T) {
+		f := newFixture(t)
+		require.NoError(t, store.New(f.pool).CreateOutboxLogDrainRuns(f.ctx, system, fed(f)))
+
+		assert.Equal(t, []string{wake.LogDrainQueue}, f.woken())
+	})
+
+	t.Run("EVT-195 a feed that is empty, or rolled back, wakes nobody", func(t *testing.T) {
+		f := newFixture(t)
+		require.NoError(t, store.New(f.pool).CreateOutboxLogDrainRuns(f.ctx, system, nil))
+		tx, err := f.pool.Begin(f.ctx)
+		require.NoError(t, err)
+		require.NoError(t, store.New(tx).CreateOutboxLogDrainRuns(f.ctx, system, fed(f)))
 		require.NoError(t, tx.Rollback(f.ctx))
 
 		assert.Empty(t, f.woken())

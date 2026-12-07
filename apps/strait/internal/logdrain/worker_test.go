@@ -436,6 +436,28 @@ func TestEVT199_Shutdown(t *testing.T) {
 	})
 }
 
+func TestEVT195_AWakeSendsWithoutWaitingForThePoll(t *testing.T) {
+	t.Parallel()
+	t.Run("EVT-195 a wake sends a run fed while the worker was idle", func(t *testing.T) {
+		t.Parallel()
+		rec, srv := newDrainReceiver(t, nil)
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		w := NewWorker(memory, NewService(), time.Hour)
+		startWorker(t, w)
+		require.Eventually(t, func() bool {
+			memory.mu.Lock()
+			defer memory.mu.Unlock()
+			return memory.looks > 0
+		}, 2*time.Second, time.Millisecond)
+
+		memory.feedRuns("proj-1", 1)
+		w.Wake()
+		w.Wake() // never blocks, however many commits arrive
+
+		require.Eventually(t, func() bool { return len(rec.eventIDs()) == 1 }, 2*time.Second, time.Millisecond)
+	})
+}
+
 func TestWorkerKeepsRunningThroughStoreErrors(t *testing.T) {
 	t.Parallel()
 	t.Run("EVT-196 a failed claim or sweep is logged and tried again", func(t *testing.T) {

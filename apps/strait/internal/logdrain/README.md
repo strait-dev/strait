@@ -7,8 +7,9 @@ hands it. `cmd/strait` runs both in `worker` and `all` mode.
 ## Interface
 
 - `NewWorker(DrainStore, *Service, interval)` returns the run log drain. `Run(ctx)` sends until
-  `ctx` ends or `Stop` is called, then waits up to 10 s for requests in flight. `WithEventsCounter`
-  counts events by `success`, `error`, and `dead`.
+  `ctx` ends or `Stop` is called, then waits up to 10 s for requests in flight. `Wake` makes it look
+  for new runs now; `cmd/strait` calls it on `wake.LogDrainQueue`. `WithEventsCounter` counts
+  events by `success`, `error`, and `dead`.
 - `Service.DrainRunEvents(ctx, drain, events)` makes one request, with the drain's authentication
   and an `Idempotency-Key` that is the same for the same drain and events.
   `WithRetryBackoff` adds retries inside the call.
@@ -39,8 +40,8 @@ Reads `log_drains`, `runs`, and `run_events`.
 The model is `specs/logdrain/LogDrain.tla`.
 
 1. The relay appends each finished run of a project that has a log drain to `log_drain_feed`.
-2. Every interval, and when a send of its own ends, a node claims up to 10 drains that have rows
-   past their cursor, the longest unserved first. The claim leases the cursor for 2 minutes and
+2. When woken by a committed feed, when a send of its own ends, and every interval, a node claims
+   up to 10 drains that have rows past their cursor, the longest unserved first. The claim leases the cursor for 2 minutes and
    stores where the batch ends: at most 100 runs.
 3. The node reads the batch's events in one query, leaving out the levels the drain's
    `level_filter` does not name. A batch left with no event moves the cursor and sends nothing. Over
