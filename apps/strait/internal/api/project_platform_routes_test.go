@@ -41,7 +41,7 @@ func TestSecurityPlatformRoutesStayInCallerOrganization(t *testing.T) {
 				}
 				return store.NewOrgScope(orgID, projB)
 			},
-			AddOrgMemberFunc: func(context.Context, store.OrgScope, string) error {
+			AddOrgMemberFunc: func(context.Context, store.OrgScope, string, domain.OrgRole) error {
 				*changes++
 				return nil
 			},

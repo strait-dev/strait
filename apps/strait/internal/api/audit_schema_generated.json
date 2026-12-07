@@ -580,12 +580,7 @@
           "description": "required"
         }
       },
-      "required": [
-        "method",
-        "route",
-        "path",
-        "status"
-      ],
+      "required": ["method", "route", "path", "status"],
       "x-forbidden-keys": [
         "secret",
         "value",
