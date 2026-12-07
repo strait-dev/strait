@@ -15,6 +15,7 @@ import "reflect-metadata";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
+import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import {
   jwt,
   magicLink,
@@ -23,7 +24,7 @@ import {
   twoFactor,
 } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
-import { importPKCS8, SignJWT } from "jose";
+import { SignJWT } from "jose";
 import { Pool as PgPool, type Pool } from "pg";
 import {
   confirmAccountEmail,
@@ -40,8 +41,16 @@ import {
   OIDC_KEY_ID,
   STRAIT_API_SCOPES,
 } from "@/lib/oauth-scopes";
+import { getOIDCPrivateKey } from "@/lib/oidc-key.server";
 import { getResend } from "@/lib/resend.server";
 import { captureException } from "@/lib/sentry";
+import {
+  removeAllOrganizationMembers,
+  removeLeavingMember,
+  removeOrganizationMember,
+  revokeSessions,
+  syncOrganizationMembers,
+} from "@/lib/strait-access.server";
 
 /**
  * Resolve the auth database connection string.
@@ -64,24 +73,22 @@ export const getAuthPool = (): Pool => {
 };
 
 /**
- * Cache the OIDC private key import. `importPKCS8` parses PEM and is CPU
- * work that should happen once, not on every token sign. If import fails
- * (e.g. invalid PEM), the cache is cleared so the next call retries
- * instead of returning the rejected promise forever.
+ * Sends a membership addition on to Strait. A failure is reported and not
+ * thrown: the person gets no access until the next sync, which is the safe side.
  */
-let oidcPrivateKeyPromise: Promise<CryptoKey> | null = null;
-
-const getOIDCPrivateKey = (): Promise<CryptoKey> => {
-  if (!oidcPrivateKeyPromise) {
-    oidcPrivateKeyPromise = importPKCS8(
-      process.env.OIDC_PRIVATE_KEY_PEM as string,
-      OIDC_ALGORITHM
-    ).catch((err) => {
-      oidcPrivateKeyPromise = null;
-      throw err;
+const reportMemberSync = async (
+  pool: Pool,
+  organizationId: string
+): Promise<void> => {
+  try {
+    await syncOrganizationMembers(pool, organizationId);
+  } catch (error) {
+    console.error("Failed to sync organization members", organizationId, error);
+    captureException(error, {
+      tags: { feature: "access", action: "sync_members" },
+      extra: { organizationId },
     });
   }
-  return oidcPrivateKeyPromise;
 };
 
 const DEFAULT_PROJECT_NAME = "Default project";
@@ -241,6 +248,29 @@ const createAuth = () => {
     plugins: [
       organization({
         allowUserToCreateOrganization: true,
+        organizationHooks: {
+          afterCreateOrganization: async ({ organization: created }) => {
+            await reportMemberSync(pool, created.id);
+          },
+          afterAddMember: async ({ organization: joined }) => {
+            await reportMemberSync(pool, joined.id);
+          },
+          afterAcceptInvitation: async ({ organization: joined }) => {
+            await reportMemberSync(pool, joined.id);
+          },
+          // A role change may lower access, so a failure is thrown for the
+          // caller to retry.
+          afterUpdateMemberRole: async ({ organization: changed }) => {
+            await syncOrganizationMembers(pool, changed.id);
+          },
+          // Strait is told first: a removal that cannot be sent does not happen.
+          beforeRemoveMember: async ({ member, organization: left }) => {
+            await removeOrganizationMember(left.id, member.userId);
+          },
+          beforeDeleteOrganization: async ({ organization: deleted }) => {
+            await removeAllOrganizationMembers(pool, deleted.id);
+          },
+        },
         sendInvitationEmail: async (data) => {
           const inviteLink = `${process.env.BETTER_AUTH_URL}/invitation/${data.id}`;
           const { html, text } = organizationInviteEmail({
@@ -403,6 +433,12 @@ const createAuth = () => {
         },
       },
       session: {
+        delete: {
+          // Runs for sign-out and every kind of revocation, once per session.
+          before: async (session) => {
+            await revokeSessions([session.id]);
+          },
+        },
         create: {
           before: async (session) => {
             const result = await pool.query<{
@@ -423,6 +459,28 @@ const createAuth = () => {
           },
         },
       },
+    },
+    // Leaving an organization has no organization hook.
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/organization/leave") {
+          return;
+        }
+        const current = await getSessionFromCtx(ctx);
+        const organizationId = ctx.body?.organizationId;
+        if (current && typeof organizationId === "string") {
+          await removeLeavingMember(pool, organizationId, current.user.id);
+        }
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        const organizationId = ctx.body?.organizationId;
+        if (
+          ctx.path === "/organization/leave" &&
+          typeof organizationId === "string"
+        ) {
+          await reportMemberSync(pool, organizationId);
+        }
+      }),
     },
     user: {
       changeEmail: {

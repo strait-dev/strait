@@ -230,6 +230,7 @@ secrets out of git.
 | `BETTER_AUTH_SECRET` | Better Auth signing secret |
 | `STRAIT_API_URL` | Go API backend URL (default: `http://localhost:8080`) |
 | `INTERNAL_SECRET` | Shared secret for app-to-backend requests |
+| `SESSION_ISSUER` / `SESSION_AUDIENCE` | Session tokens for the Go API, signed with `OIDC_PRIVATE_KEY_PEM`. Match the backend values; leave empty to issue none |
 | `VITE_BASE_URL` | Frontend base URL |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth |
 | `VITE_GOOGLE_CLIENT_ID` | Google One Tap (client-side) |
@@ -259,6 +260,25 @@ The app never writes to the Go service DB directly. All mutations go through ser
 Better Auth handles authentication with support for multiple providers, passkeys, and 2FA.
 
 The `authMiddleware` validates sessions and attaches `user`, `session`, and `activeOrganizationId` to server function context. IDOR protection is enforced via `requireOrgAccess` and `requireProjectAccess` middleware.
+
+### What the Go API is told
+
+`src/lib/strait-access.server.ts` sends the Go API what it needs from sign-in, wired in
+`src/lib/auth.server.ts`:
+
+- Organization membership. A removal is sent before it happens and stops it when it fails. An
+  addition is sent after, and a failure is reported to Sentry. A role change sends the whole
+  list and surfaces a failure to the caller.
+- Ended sessions, before the session row is deleted, when session tokens are configured.
+
+Organizations that existed before this, or that drifted, are sent in one run:
+
+```bash
+bun scripts/sync-organization-members.ts
+```
+
+Server functions still call the Go API with `INTERNAL_SECRET`; `issueSessionToken` signs the
+token that replaces it.
 
 ### Data Fetching
 

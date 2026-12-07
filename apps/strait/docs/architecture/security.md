@@ -61,6 +61,9 @@ All three routes require the internal secret, and replaying any of them is harml
   existing organization and to repair drift. It needs at least one owner, so an empty or
   truncated read of the dashboard's database does not remove everyone.
 
+The dashboard sends these from `apps/app/src/lib/strait-access.server.ts`, and
+`bun scripts/sync-organization-members.ts` there backfills every organization.
+
 Calls are applied in the order they arrive. A per-member add that is retried after that member
 was removed would add them again, so a caller that retries sends the full list instead.
 
