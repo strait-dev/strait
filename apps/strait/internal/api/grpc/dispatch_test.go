@@ -1162,3 +1162,39 @@ func TestWorkerDispatcher_CompleteWorkerTask_RejectsNonTerminalStatus(t *testing
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unsupported terminal worker task status")
 }
+
+func TestBuildAssignmentRunTokenExpiry(t *testing.T) {
+	t.Parallel()
+
+	const jobTimeout = 30 * time.Second
+
+	for name, tc := range map[string]struct {
+		runTimeoutIn, startDeadlineIn time.Duration
+		want                          time.Duration
+	}{
+		"ACC-Q10 the run timeout plus a margin":   {runTimeoutIn: 24 * time.Hour, want: 24*time.Hour + time.Minute},
+		"ACC-Q10 the job timeout without one":     {want: jobTimeout + time.Minute},
+		"ACC-Q10 a near start deadline is not it": {startDeadlineIn: time.Second, want: jobTimeout + time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var run domain.JobRun
+			if tc.runTimeoutIn > 0 {
+				run.DeadlineAt = new(time.Now().Add(tc.runTimeoutIn))
+			}
+			if tc.startDeadlineIn > 0 {
+				run.ExpiresAt = new(time.Now().Add(tc.startDeadlineIn))
+			}
+			dispatcher := &WorkerDispatcher{jwtSigningKey: "test-jwt-key"}
+			run.ID, run.ProjectID, run.Attempt, run.ClaimGeneration = "run-1", "proj-1", 1, 1
+			job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: int(jobTimeout / time.Second)}
+
+			assignment, err := dispatcher.buildAssignment(&run, job, "task-1")
+			require.NoError(t, err)
+
+			claims, err := straitcrypto.ParseRunToken("test-jwt-key", assignment.RunTokenJwt, time.Now)
+			require.NoError(t, err)
+			assert.WithinDuration(t, time.Now().Add(tc.want), claims.ExpiresAt.Time, 2*time.Second)
+		})
+	}
+}

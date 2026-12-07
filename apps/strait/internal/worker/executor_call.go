@@ -10,10 +10,6 @@ import (
 	"strait/internal/domain"
 )
 
-// runTokenGrace is how long a run token outlives the job timeout, so a callback
-// sent at the end of an attempt is still accepted.
-const runTokenGrace = 60 * time.Second
-
 // runCallOptions returns what every call for run carries. The idempotency key
 // comes from the run alone, so retries, the fallback and a redelivery after a
 // crash all send the same one.
@@ -49,19 +45,12 @@ func (e *Executor) httpCall(
 	if err != nil {
 		return nil, dispatch.Options{}, err
 	}
-	// A retry can start after the start deadline, which then no longer bounds the token.
-	now := time.Now()
-	expiresAt := now.Add(time.Duration(job.TimeoutSecs)*time.Second + runTokenGrace)
-	if run.ExpiresAt != nil && run.ExpiresAt.After(now) {
-		expiresAt = *run.ExpiresAt
-	}
-
 	return e.meteredHTTPTarget(&dispatch.HTTPTarget{
 		Client:            e.httpClient,
 		URL:               endpointURL,
 		SigningSecret:     signingSecret,
 		RunTokenKey:       e.jwtSigningKey,
-		RunTokenExpiresAt: expiresAt,
+		RunTokenExpiresAt: domain.RunTokenExpiry(run, job.TimeoutSecs, time.Now()),
 		Header:            headers,
 	}), opts, nil
 }

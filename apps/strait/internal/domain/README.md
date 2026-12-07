@@ -18,6 +18,7 @@ risk tier and limits have no caller yet.
 | Failure reasons | `FailureReason`, `CheckRunFailureReason`, `CheckStepFailureReason`, `NeverRetry` |
 | Retries (used by `api`, `worker` and `scheduler`) | `RetryPolicy`, `RetryBackoffPolicy`, `MaxRetryDelaySecs`, `Job.RetryRules` |
 | Canceled calls | `ErrRunCanceled`, the cause of a call context ended by a cancel |
+| Run tokens (used by `api`, `api/grpc` and `worker`) | `RunTokenIssuer`, `RunTokenExpiry` |
 | Job canaries | `CanaryBucket` |
 | Step and action states | `StepState`, `TransitionStep`, `ActionState`, `ActionMode`, `TransitionAction`, `CheckActionRunState` |
 | Run kind and risk tier | `RunKind`, `CheckRunDefinition`, `RiskTier` |

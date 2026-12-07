@@ -658,18 +658,12 @@ func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, 
 	if d.jwtSigningKey == "" {
 		return nil, errNoRunTokenKey
 	}
-	// A retry can start after the start deadline, which then no longer bounds the token.
-	now := time.Now()
-	expiresAt := now.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-	if run.ExpiresAt != nil && run.ExpiresAt.After(now) {
-		expiresAt = *run.ExpiresAt
-	}
 	signed, err := straitcrypto.SignRunToken(d.jwtSigningKey, straitcrypto.RunTokenClaims{
 		Attempt:          attempt,
 		Claim:            run.ClaimGeneration,
 		AssignmentID:     assignmentID,
 		RegisteredClaims: jwt.RegisteredClaims{Subject: run.ID},
-	}, expiresAt)
+	}, domain.RunTokenExpiry(run, job.TimeoutSecs, time.Now()))
 	if err != nil {
 		// Do not dispatch a worker task with an empty run token: every SDK
 		// callback would 401 and the run would hang in executing. Fail the
