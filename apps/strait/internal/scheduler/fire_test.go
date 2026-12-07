@@ -260,6 +260,17 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 		assert.True(t, nine.Equal(cs.handledThrough(workflow.ID)))
 	})
 
+	t.Run("S3 TRIG-042 a run that lost the last place is a skip, not a retry", func(t *testing.T) {
+		t.Parallel()
+		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}}
+		trigger := &taggingWorkflowTrigger{err: fmt.Errorf("create workflow bootstrap: %w", domain.WorkflowRunLimitReached("wf-1", 1))}
+		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, trigger)
+		cs.now = trigFixedClock(nine)
+		cs.triggerWorkflow(context.Background(), workflow)
+
+		assert.Equal(t, []time.Duration{25 * time.Hour}, st.kept)
+	})
+
 	t.Run("TRIG-033 a workflow at its concurrency limit skips the fire for good", func(t *testing.T) {
 		t.Parallel()
 		st := &replayWorkflowStore{mockCronStore: &mockCronStore{

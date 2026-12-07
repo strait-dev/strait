@@ -74,8 +74,12 @@ type projectExecutionStateStore interface {
 }
 
 type bootstrapStore interface {
-	CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time) error
+	CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time, maxRunning int) error
 }
+
+// The run limit holds only through bootstrapStore, so the real store must not
+// drop out of it unnoticed.
+var _ bootstrapStore = (*store.Queries)(nil)
 
 type rootStepStart struct {
 	stepRun *domain.WorkflowStepRun
@@ -200,7 +204,7 @@ func (e *WorkflowEngine) triggerWorkflowInternal(
 		e.recordTrigger(ctx, triggerStatus)
 	}()
 
-	wf, projectID, err := e.loadRunnableWorkflow(ctx, workflowID, projectID)
+	wf, projectID, skipIfRunning, err := e.loadRunnableWorkflow(ctx, workflowID, projectID)
 	if err != nil {
 		triggerStatus = "error"
 		return nil, err
@@ -223,6 +227,7 @@ func (e *WorkflowEngine) triggerWorkflowInternal(
 		parentWorkflowRunID,
 		parentStepRunID,
 		extraTags,
+		workflowRunLimit(wf, triggeredBy, skipIfRunning),
 	)
 	if err != nil {
 		triggerStatus = "error"
@@ -272,6 +277,18 @@ func (e *WorkflowEngine) prepareWorkflowTrigger(
 	return preparedWorkflowTrigger{steps: steps, snapshot: snapshot}, nil
 }
 
+// workflowRunLimit is how many running runs of the workflow refuse a new one, or
+// 0 for no limit. skip_if_running is a limit of one on scheduled runs.
+func workflowRunLimit(wf *domain.Workflow, triggeredBy string, skipIfRunning bool) int {
+	if skipIfRunning && triggeredBy == domain.TriggerCron {
+		return 1
+	}
+	return wf.MaxConcurrentRuns
+}
+
+// enforceWorkflowConcurrency refuses a workflow that is already at its limit
+// before any work is done for it. Nothing is held here: the transaction that
+// creates the run counts again under a lock.
 func (e *WorkflowEngine) enforceWorkflowConcurrency(ctx context.Context, workflowID string, maxConcurrentRuns int) error {
 	if maxConcurrentRuns <= 0 {
 		return nil
@@ -281,7 +298,7 @@ func (e *WorkflowEngine) enforceWorkflowConcurrency(ctx context.Context, workflo
 		return fmt.Errorf("count running workflow runs: %w", err)
 	}
 	if running >= maxConcurrentRuns {
-		return fmt.Errorf("workflow %s: max concurrent runs (%d) reached", workflowID, maxConcurrentRuns)
+		return domain.WorkflowRunLimitReached(workflowID, maxConcurrentRuns)
 	}
 	return nil
 }
@@ -297,6 +314,7 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 	parentWorkflowRunID string,
 	parentStepRunID string,
 	extraTags map[string]string,
+	maxRunning int,
 ) (*domain.WorkflowRun, []rootStepStart, error) {
 	if triggeredBy == "" {
 		triggeredBy = domain.TriggerManual
@@ -315,7 +333,7 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 	)
 	now := time.Now()
 	stepRuns := initialWorkflowStepRuns(wfRun.ID, prepared.steps)
-	if err := e.bootstrapWorkflowRun(ctx, wfRun, stepRuns, now); err != nil {
+	if err := e.bootstrapWorkflowRun(ctx, wfRun, stepRuns, now, maxRunning); err != nil {
 		return nil, nil, err
 	}
 
@@ -334,41 +352,44 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 	return wfRun, roots, nil
 }
 
-func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, projectID string) (*domain.Workflow, string, error) {
+func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, projectID string) (*domain.Workflow, string, bool, error) {
 	wf, err := e.store.GetWorkflow(ctx, workflowID)
 	if err != nil {
-		return nil, "", fmt.Errorf("get workflow: %w", err)
+		return nil, "", false, fmt.Errorf("get workflow: %w", err)
 	}
 	if wf == nil {
-		return nil, "", fmt.Errorf("workflow not found: %s", workflowID)
+		return nil, "", false, fmt.Errorf("workflow not found: %s", workflowID)
 	}
 	if !wf.Enabled {
-		return nil, "", fmt.Errorf("workflow is disabled: %s", workflowID)
+		return nil, "", false, fmt.Errorf("workflow is disabled: %s", workflowID)
 	}
 
 	if projectID == "" {
 		projectID = wf.ProjectID
 	}
 	if wf.ProjectID != "" && projectID != wf.ProjectID {
-		return nil, "", fmt.Errorf("workflow %s does not belong to project %s", workflowID, projectID)
+		return nil, "", false, fmt.Errorf("workflow %s does not belong to project %s", workflowID, projectID)
 	}
 	if projectChecker, ok := e.store.(projectExecutionStateStore); ok {
 		scope, err := store.NewProjectScope(projectID)
 		if err != nil {
-			return nil, "", fmt.Errorf("check workflow project execution state: %w", err)
+			return nil, "", false, fmt.Errorf("check workflow project execution state: %w", err)
 		}
 		runnable, err := projectChecker.IsProjectRunnable(ctx, scope)
 		if err != nil {
-			return nil, "", fmt.Errorf("check workflow project execution state: %w", err)
+			return nil, "", false, fmt.Errorf("check workflow project execution state: %w", err)
 		}
 		if !runnable {
-			return nil, "", fmt.Errorf("project %s is not active for workflow execution", projectID)
+			return nil, "", false, fmt.Errorf("project %s is not active for workflow execution", projectID)
 		}
 	}
+	// A schedule's overlap is judged on the live definition, the one the
+	// scheduler reads, not on a canary version routed to below.
+	skipIfRunning := wf.SkipIfRunning
 	if err := e.applyCanaryRouting(ctx, wf); err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
-	return wf, projectID, nil
+	return wf, projectID, skipIfRunning, nil
 }
 
 func newWorkflowRun(
@@ -489,9 +510,10 @@ func (e *WorkflowEngine) bootstrapWorkflowRun(
 	wfRun *domain.WorkflowRun,
 	stepRuns []domain.WorkflowStepRun,
 	now time.Time,
+	maxRunning int,
 ) error {
 	if bs, ok := e.store.(bootstrapStore); ok {
-		if err := bs.CreateWorkflowRunBootstrap(ctx, wfRun, stepRuns, now); err != nil {
+		if err := bs.CreateWorkflowRunBootstrap(ctx, wfRun, stepRuns, now, maxRunning); err != nil {
 			return fmt.Errorf("create workflow bootstrap: %w", err)
 		}
 		return nil

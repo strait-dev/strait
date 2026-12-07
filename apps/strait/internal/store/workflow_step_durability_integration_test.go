@@ -208,7 +208,7 @@ func TestWorkflowStepDurability(t *testing.T) {
 		// after the run and the first step run were already written in the transaction.
 		bad := testutil.BuildWorkflowStepRun(run.ID, testutil.ID("no-such-step"), &testutil.WorkflowStepRunOpts{StepRef: new("second")})
 
-		err := q.CreateWorkflowRunBootstrap(ctx, run, []domain.WorkflowStepRun{*good, *bad}, time.Now())
+		err := q.CreateWorkflowRunBootstrap(ctx, run, []domain.WorkflowStepRun{*good, *bad}, time.Now(), 0)
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "create workflow step run bootstrap second", "the error is wrapped and names the step")

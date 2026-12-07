@@ -103,6 +103,43 @@ func TestTRIG025_SlowWorkflowFireCreatesOneRun(t *testing.T) {
 	})
 }
 
+func TestTRIG042_WorkflowRunLimitHoldsAcrossCreations(t *testing.T) {
+	ctx := context.Background()
+	f := newTrigCronFixture(t, ctx)
+	wf := f.cronWorkflow(t, ctx)
+	create := func(q *store.Queries) error {
+		return q.CreateWorkflowRunBootstrap(ctx, &domain.WorkflowRun{
+			ID: uuid.Must(uuid.NewV7()).String(), WorkflowID: wf.ID, ProjectID: wf.ProjectID,
+			Status: domain.WfStatusPending, TriggeredBy: domain.TriggerManual,
+		}, nil, time.Now(), 1)
+	}
+	waiting := func() bool {
+		return f.count(t, ctx, `
+			SELECT count(*) FROM pg_locks
+			WHERE locktype = 'advisory' AND NOT granted
+			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) > 0
+	}
+
+	t.Run("S3 TRIG-042 two creations cannot both take the last place", func(t *testing.T) {
+		var wg conc.WaitGroup
+		defer wg.Wait()
+		second := make(chan error, 1)
+
+		require.NoError(t, f.st.WithTxQueries(ctx, func(first *store.Queries) error {
+			if err := create(first); err != nil {
+				return err
+			}
+			wg.Go(func() { second <- create(f.st) })
+			// The second creation waits for the first to commit, then counts.
+			require.Eventually(t, waiting, 10*time.Second, 10*time.Millisecond)
+			return nil
+		}))
+
+		assert.ErrorIs(t, <-second, domain.ErrWorkflowRunLimit)
+		assert.Equal(t, 1, f.workflowRuns(t, ctx, wf.ID))
+	})
+}
+
 // scheduler builds a scheduler over the store the server uses, whose reads join
 // the fire transaction instead of taking another pool connection.
 func (f trigCronFixture) scheduler(ctx context.Context, q queue.Queue, at time.Time) *CronScheduler {

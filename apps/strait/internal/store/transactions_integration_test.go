@@ -352,7 +352,7 @@ func TestDB044BootstrapIsOneUnit(t *testing.T) {
 		// The third row reuses the second row's primary key, so its insert fails after two rows were written.
 		clash := testutil.BuildWorkflowStepRun(run.ID, step.ID, &testutil.WorkflowStepRunOpts{ID: new(dupID.ID), StepRef: new("third")})
 
-		err := q.CreateWorkflowRunBootstrap(ctx, run, []domain.WorkflowStepRun{*okRow, *dupID, *clash}, time.Now().UTC())
+		err := q.CreateWorkflowRunBootstrap(ctx, run, []domain.WorkflowStepRun{*okRow, *dupID, *clash}, time.Now().UTC(), 0)
 		require.Error(t, err)
 		require.ErrorContains(t, err, "create workflow step run bootstrap third")
 
@@ -378,7 +378,7 @@ func TestDB044BootstrapIsOneUnit(t *testing.T) {
 			*testutil.BuildWorkflowStepRun(run.ID, step.ID, &testutil.WorkflowStepRunOpts{StepRef: new("b")}),
 		}
 
-		require.NoError(t, q.CreateWorkflowRunBootstrap(ctx, run, rows, time.Now().UTC()))
+		require.NoError(t, q.CreateWorkflowRunBootstrap(ctx, run, rows, time.Now().UTC(), 0))
 
 		got, err := q.GetWorkflowRun(ctx, run.ID)
 		require.NoError(t, err)

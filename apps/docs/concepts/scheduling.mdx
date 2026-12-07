@@ -145,6 +145,8 @@ Workflows can also run on cron schedules. Use `skip_if_running` to avoid overlap
 
 This is useful for long-running workflows where a second copy would produce duplicate work.
 
+`skip_if_running` applies to scheduled runs. `max_concurrent_runs` applies to every trigger. Strait counts the running runs in the same transaction that creates the new one, so two triggers that arrive together cannot both take the last place. A scheduled time that is refused by either setting is skipped and not tried again.
+
 ## Related
 
 - [Jobs](/concepts/jobs)

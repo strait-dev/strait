@@ -448,7 +448,7 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_HappyPath(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	require.NoError(t, q.CreateWorkflowRunBootstrap(ctx, run, stepRuns,
-		now),
+		now, 0),
 	)
 
 	got, err := q.GetWorkflowRun(ctx, run.ID)
@@ -487,7 +487,7 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_MultipleSteps(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWorkflowRunBootstrap(ctx, run, stepRuns,
 		time.
-			Now().UTC()))
+			Now().UTC(), 0))
 
 	got, err := q.GetWorkflowRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -510,7 +510,7 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_NoSteps(t *testing.T) {
 
 	run := testutil.BuildWorkflowRun(wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
 	require.NoError(t, q.CreateWorkflowRunBootstrap(ctx, run, nil,
-		time.Now().UTC()),
+		time.Now().UTC(), 0),
 	)
 
 	got, err := q.GetWorkflowRun(ctx, run.ID)

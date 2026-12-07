@@ -503,12 +503,20 @@ func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 	return &run, nil
 }
 
-func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time) error {
+// CreateWorkflowRunBootstrap writes a running workflow run and its step runs in
+// one transaction. With maxRunning above 0 it refuses the run with
+// domain.ErrWorkflowRunLimit when the workflow already has that many running:
+// the count and the insert are made under one lock, so two callers cannot both
+// take the last place.
+func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time, maxRunning int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRunBootstrap")
 	defer span.End()
 
 	_, ok := q.db.(TxBeginner)
 	if !ok {
+		if maxRunning > 0 {
+			return noTxSupportError("create workflow run with a run limit")
+		}
 		if err := q.CreateWorkflowRun(ctx, run); err != nil {
 			return err
 		}
@@ -525,6 +533,11 @@ func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.Wo
 	}
 
 	return q.withTx(ctx, func(txQ *Queries) error {
+		if maxRunning > 0 {
+			if err := txQ.takeWorkflowRunPlace(ctx, run, maxRunning); err != nil {
+				return err
+			}
+		}
 		if err := txQ.CreateWorkflowRun(ctx, run); err != nil {
 			return fmt.Errorf("create workflow run bootstrap: %w", err)
 		}
@@ -539,6 +552,44 @@ func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.Wo
 		}
 		return nil
 	})
+}
+
+// takeWorkflowRunPlace holds the workflow's run-limit lock until the
+// transaction ends and refuses run when maxRunning runs are running.
+func (q *Queries) takeWorkflowRunPlace(ctx context.Context, run *domain.WorkflowRun, maxRunning int) error {
+	scope, err := NewProjectScope(run.ProjectID)
+	if err != nil {
+		return fmt.Errorf("lock workflow run limit: %w", err)
+	}
+	running, err := q.lockRunningWorkflowRuns(ctx, scope, run.WorkflowID)
+	if err != nil {
+		return err
+	}
+	if running >= maxRunning {
+		return domain.WorkflowRunLimitReached(run.WorkflowID, maxRunning)
+	}
+	return nil
+}
+
+// lockRunningWorkflowRuns takes the workflow's run-limit lock for the rest of the
+// transaction and returns how many of its runs are running. The count is a
+// statement after the lock, so it sees the run of whoever held the lock before.
+func (q *Queries) lockRunningWorkflowRuns(ctx context.Context, scope ProjectScope, workflowID string) (int, error) {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("lock workflow run limit: %w", err)
+	}
+	if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('workflow-run-limit:' || $1::text, 0))`, workflowID); err != nil {
+		return 0, fmt.Errorf("lock workflow run limit: %w", err)
+	}
+	var running int
+	if err := q.db.QueryRow(ctx,
+		`SELECT COUNT(*) FROM workflow_runs WHERE project_id = $1 AND workflow_id = $2 AND status = 'running'`,
+		projectID, workflowID,
+	).Scan(&running); err != nil {
+		return 0, fmt.Errorf("count running workflow runs: %w", err)
+	}
+	return running, nil
 }
 
 func (q *Queries) ListStalledWorkflowRuns(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error) {

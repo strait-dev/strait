@@ -749,6 +749,14 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 			decided()
 			return
 		}
+		// The count above holds nothing, so another run can have taken the
+		// last place by the time this one is written.
+		if errors.Is(err, domain.ErrWorkflowRunLimit) {
+			slog.Info("skipping cron workflow trigger because run is active", "workflow_id", workflow.ID, "error", err)
+			cs.recordCronTrigger(ctx, cronStatusSkipped)
+			decided()
+			return
+		}
 		if isCronAdmissionLimitError(err) {
 			slog.Info("skipping cron workflow trigger: admission limit exceeded", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "error", err)
 			cs.recordCronTrigger(ctx, cronStatusSkipped)

@@ -99,6 +99,43 @@ func TestPipelineTrigger(t *testing.T) {
 		assert.Nil(t, run)
 		assert.Contains(t, err.Error(), "max concurrent runs (2)")
 	})
+
+	t.Run("S3 TRIG-042 the run is written with the limit its trigger is held to", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name        string
+			triggeredBy string
+			skip        bool
+			maxRuns     int
+			want        int
+		}{
+			{name: "no limit", triggeredBy: domain.TriggerManual},
+			{name: "max_concurrent_runs", triggeredBy: domain.TriggerManual, maxRuns: 2, want: 2},
+			{name: "skip_if_running on a schedule", triggeredBy: domain.TriggerCron, skip: true, maxRuns: 2, want: 1},
+			{name: "skip_if_running by hand", triggeredBy: domain.TriggerManual, skip: true},
+		}
+		for _, tc := range cases {
+			st := newStore(0, tc.maxRuns)
+			st.getWorkflowFn = func(_ context.Context, id string) (*domain.Workflow, error) {
+				return &domain.Workflow{
+					ID: id, ProjectID: "proj-1", Enabled: true, Version: 1,
+					MaxConcurrentRuns: tc.maxRuns, SkipIfRunning: tc.skip,
+				}, nil
+			}
+			got := -1
+			st.onRunLimit = func(maxRunning int) { got = maxRunning }
+			engine := NewWorkflowEngine(st, &mockEngineQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
+				run.ID = "run-a"
+				return nil
+			}}, slog.Default())
+
+			_, err := engine.TriggerWorkflow(context.Background(), "wf-1", "proj-1", nil, tc.triggeredBy, nil, nil)
+
+			require.NoError(t, err, tc.name)
+			assert.Equal(t, tc.want, got, tc.name)
+		}
+	})
 }
 
 func TestPipelineStepStart(t *testing.T) {

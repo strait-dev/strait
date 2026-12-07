@@ -33,6 +33,7 @@ type mockEngineStore struct {
 	countRunningWorkflowRunsFn        func(ctx context.Context, workflowID string) (int, error)
 	createWorkflowRunFn               func(ctx context.Context, run *domain.WorkflowRun) error
 	createWorkflowRunBootstrapFn      func(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time) error
+	onRunLimit                        func(maxRunning int)
 	isProjectRunnableFn               func(ctx context.Context, projectID string) (bool, error)
 	createWorkflowStepRunFn           func(ctx context.Context, sr *domain.WorkflowStepRun) error
 	createWorkflowStepApprovalFn      func(ctx context.Context, approval *domain.WorkflowStepApproval) error
@@ -97,7 +98,10 @@ func (m *mockEngineStore) CreateWorkflowRun(ctx context.Context, run *domain.Wor
 	return nil
 }
 
-func (m *mockEngineStore) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time) error {
+func (m *mockEngineStore) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time, maxRunning int) error {
+	if m.onRunLimit != nil {
+		m.onRunLimit(maxRunning)
+	}
 	if m.createWorkflowRunBootstrapFn != nil {
 		return m.createWorkflowRunBootstrapFn(ctx, run, stepRuns, startedAt)
 	}
@@ -297,7 +301,7 @@ func TestBootstrapWorkflowRunFallsBackWhenStoreHasNoBootstrapMethod(t *testing.T
 	}
 
 	engine := NewWorkflowEngine(store, &mockEngineQueue{}, slog.Default())
-	err := engine.bootstrapWorkflowRun(context.Background(), wfRun, stepRuns, startedAt)
+	err := engine.bootstrapWorkflowRun(context.Background(), wfRun, stepRuns, startedAt, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"create-run", "start-run", "create-step", "create-step"}, calls)
 	assert.Equal(t, []string{"a", "b"}, createdStepRefs)
@@ -320,7 +324,7 @@ func TestBootstrapWorkflowRunFallbackReportsStepCreateError(t *testing.T) {
 	err := engine.bootstrapWorkflowRun(context.Background(), &domain.WorkflowRun{ID: "wr-fallback"}, []domain.WorkflowStepRun{
 		{ID: "sr-a", StepRef: "a"},
 		{ID: "sr-b", StepRef: "b"},
-	}, time.Now())
+	}, time.Now(), 0)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "create step run b")
 	assert.ErrorIs(t, err, insertErr)

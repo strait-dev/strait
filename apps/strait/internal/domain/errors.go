@@ -18,9 +18,19 @@ var (
 	// time already exists (idx_workflow_runs_cron_fire_key).
 	ErrCronFireAlreadyRun = errors.New("schedule fire already has a workflow run")
 
+	// ErrWorkflowRunLimit is returned when a workflow already has as many running
+	// runs as max_concurrent_runs, or skip_if_running for a scheduled run, allows.
+	ErrWorkflowRunLimit = errors.New("workflow run limit")
+
 	// ErrCanaryNotFound is returned when no active canary deployment exists.
 	ErrCanaryNotFound = errors.New("no active canary deployment found")
 )
+
+// WorkflowRunLimitReached is the refusal of a run that would exceed limit. It
+// matches ErrWorkflowRunLimit.
+func WorkflowRunLimitReached(workflowID string, limit int) error {
+	return fmt.Errorf("workflow %s: max concurrent runs (%d) reached: %w", workflowID, limit, ErrWorkflowRunLimit)
+}
 
 // EndpointError is returned when a job endpoint responds with a non-2xx status.
 type EndpointError struct {

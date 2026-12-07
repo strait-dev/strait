@@ -450,7 +450,7 @@ func TestCreateWorkflowRunBootstrapFallback(t *testing.T) {
 			{WorkflowRunID: "run-1", WorkflowStepID: "step-2", StepRef: "deploy"},
 		}
 
-		require.NoError(t, New(db).CreateWorkflowRunBootstrap(context.Background(), run, stepRuns, time.Now().UTC()))
+		require.NoError(t, New(db).CreateWorkflowRunBootstrap(context.Background(), run, stepRuns, time.Now().UTC(), 0))
 		require.Equal(t, 3, queryRows)
 		require.Equal(t, 1, execs)
 	})
@@ -493,7 +493,7 @@ func TestCreateWorkflowRunBootstrapFallback(t *testing.T) {
 					},
 				}
 
-				err := New(db).CreateWorkflowRunBootstrap(context.Background(), &domain.WorkflowRun{}, []domain.WorkflowStepRun{{StepRef: "build"}}, time.Now().UTC())
+				err := New(db).CreateWorkflowRunBootstrap(context.Background(), &domain.WorkflowRun{}, []domain.WorkflowStepRun{{StepRef: "build"}}, time.Now().UTC(), 0)
 				require.ErrorContains(t, err, tt.want)
 			})
 		}
@@ -558,7 +558,7 @@ func TestCreateWorkflowRunBootstrapTransaction(t *testing.T) {
 		tx := newWorkflowRunBootstrapTx(0, false, "")
 		db := &workflowRunBootstrapBeginner{tx: tx}
 
-		err := New(db).CreateWorkflowRunBootstrap(context.Background(), &domain.WorkflowRun{}, []domain.WorkflowStepRun{{StepRef: "build"}}, time.Now().UTC())
+		err := New(db).CreateWorkflowRunBootstrap(context.Background(), &domain.WorkflowRun{}, []domain.WorkflowStepRun{{StepRef: "build"}}, time.Now().UTC(), 0)
 		require.NoError(t, err)
 		require.Equal(t, 1, tx.commits)
 		require.Zero(t, tx.rollbacks)
@@ -586,7 +586,7 @@ func TestCreateWorkflowRunBootstrapTransaction(t *testing.T) {
 				t.Parallel()
 
 				tx := newWorkflowRunBootstrapTx(tt.failQuery, tt.failExec, tt.failText)
-				err := New(&workflowRunBootstrapBeginner{tx: tx}).CreateWorkflowRunBootstrap(context.Background(), &domain.WorkflowRun{}, []domain.WorkflowStepRun{{StepRef: "build"}}, time.Now().UTC())
+				err := New(&workflowRunBootstrapBeginner{tx: tx}).CreateWorkflowRunBootstrap(context.Background(), &domain.WorkflowRun{}, []domain.WorkflowStepRun{{StepRef: "build"}}, time.Now().UTC(), 0)
 				require.ErrorContains(t, err, tt.want)
 				require.ErrorContains(t, err, tt.failText)
 				require.Zero(t, tx.commits)
