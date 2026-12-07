@@ -72,7 +72,9 @@ saw, and in the same statement opens or closes the attempt, takes or frees the s
 timeline event, and publishes `run.state_changed` to the
 [event outbox](data-and-tenancy.md#the-event-outbox). A move into a final state also cancels the
 event waits of the run and clears its retry time. A move into `queued` cancels the waits the run
-opened for children it spawned, so an expired one cannot end a run that has resumed. A move that
+opened for children it spawned, so an expired one cannot end a run that has resumed. A child that
+reports its end closes only the wait opened for it, and queues the parent when no wait is left open
+(`store.ReceiveSpawnWait`); a child nobody awaits changes nothing. A move that
 changes nothing returns a conflict. A run keeps its first 10,000 timeline events; one
 `timeline_truncated` event follows them and later ones are only counted.
 
@@ -109,7 +111,7 @@ checkpoints and state, because the run has no other holder until it is queued ag
 | `running` to `completed` | The executor, or the SDK `complete` call. |
 | `running` to `queued` | A retry, a restart, no worker free, or the reaper after a lost heartbeat or an expired lease. |
 | `running` to `waiting` | The SDK `wait-for-event` call, `spawn` with `await_completion`, or a snooze. |
-| `waiting` to `queued` | The event arriving, the last child run reporting its end through the SDK, or a snoozed run reaching its wake time. |
+| `waiting` to `queued` | The event arriving, the last child run it awaits reporting its end through the SDK, or a snoozed run reaching its wake time. |
 | `waiting` to `timed_out` | The reaper, when the event does not arrive in time or the run timeout passes. A run that has already left the wait is not timed out by it. |
 | `queued`, `running`, or `paused` to `timed_out` | The reaper, or the executor whose call the run timeout cut short. |
 | `running` to `paused`, `paused` to `queued` | The pause and resume calls. |

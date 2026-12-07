@@ -94,8 +94,8 @@ func (s *Server) afterBudgetStop(ctx context.Context, runID string, result usage
 				slog.Error("workflow callback failed", "run_id", runID, "error", err)
 			}
 		}
-		if err := s.resumeWaitingParentIfReady(ctx, run); err != nil {
-			slog.Error("failed to resume waiting parent", "run_id", runID, "error", err)
+		if err := s.tellParent(ctx, run); err != nil {
+			slog.Error("failed to report a finished child to its parent", "run_id", runID, "error", err)
 		}
 	}
 	if s.pubsub == nil {

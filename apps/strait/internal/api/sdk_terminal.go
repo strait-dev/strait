@@ -84,8 +84,8 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 			slog.Error("workflow callback failed", "run_id", runID, "error", cbErr)
 		}
 	}
-	if err := s.resumeWaitingParentIfReady(ctx, run); err != nil {
-		slog.Error("failed to resume waiting parent", "run_id", runID, "error", err)
+	if err := s.tellParent(ctx, run); err != nil {
+		slog.Error("failed to report a finished child to its parent", "run_id", runID, "error", err)
 	}
 	if s.pubsub != nil {
 		payload, err := marshalSDKStatusChangePayload(runID, string(run.Status), "completed", now.UTC())
@@ -156,8 +156,8 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 			slog.Error("workflow callback failed", "run_id", runID, "error", cbErr)
 		}
 	}
-	if err := s.resumeWaitingParentIfReady(ctx, run); err != nil {
-		slog.Error("failed to resume waiting parent", "run_id", runID, "error", err)
+	if err := s.tellParent(ctx, run); err != nil {
+		slog.Error("failed to report a finished child to its parent", "run_id", runID, "error", err)
 	}
 	if s.pubsub != nil {
 		payload, err := marshalSDKFailedStatusChangePayload(runID, string(run.Status), "failed", req.Error, now.UTC())
@@ -388,30 +388,11 @@ func canContinueSDKParentRun(status domain.RunStateName) bool {
 	}
 }
 
-func (s *Server) resumeWaitingParentIfReady(ctx context.Context, run *domain.JobRun) error {
+// tellParent reports a finished run to the run that spawned it. Only a parent that awaits this
+// run is affected.
+func (s *Server) tellParent(ctx context.Context, run *domain.JobRun) error {
 	if run == nil || run.ParentRunID == "" {
 		return nil
 	}
-	allTerminal, err := s.store.AreAllDescendantsTerminal(ctx, run.ParentRunID)
-	if err != nil {
-		return err
-	}
-	if !allTerminal {
-		return nil
-	}
-	parent, err := s.store.GetRun(ctx, run.ParentRunID)
-	if err != nil {
-		if errors.Is(err, store.ErrRunNotFound) {
-			return nil
-		}
-		return err
-	}
-	if parent.Status != domain.RunStateWaiting {
-		return nil
-	}
-	return s.store.UpdateRunStatus(ctx, parent.ID, domain.RunStateWaiting, domain.RunStateQueued, map[string]any{
-		"started_at":    nil,
-		"finished_at":   nil,
-		"next_retry_at": nil,
-	})
+	return s.store.ReceiveSpawnWait(ctx, run.ParentRunID, run.ID)
 }

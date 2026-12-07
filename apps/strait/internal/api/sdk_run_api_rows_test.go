@@ -254,37 +254,30 @@ func TestSDKCompleteAndFail(t *testing.T) {
 		}
 	})
 
-	t.Run("SDK-088 a child finishing with every sibling terminal resumes the waiting parent", func(t *testing.T) {
+	t.Run("SDK-088 a finished child is reported to its parent", func(t *testing.T) {
 		t.Parallel()
-		var parentTransition [2]domain.RunStateName
-		ms := newStatefulRunStore()
-		inner := ms.GetRunFunc
-		ms.GetRunFunc = func(ctx context.Context, id string) (*domain.JobRun, error) {
-			if id == "run-parent" {
-				return &domain.JobRun{ID: id, Status: domain.RunStateWaiting, ProjectID: "proj-1"}, nil
+		for route, body := range map[string]string{"complete": `{}`, "fail": `{"error":"boom"}`} {
+			var reported [][2]string
+			ms := newStatefulRunStore()
+			inner := ms.GetRunFunc
+			ms.GetRunFunc = func(ctx context.Context, id string) (*domain.JobRun, error) {
+				run, err := inner(ctx, id)
+				if run != nil {
+					run.ParentRunID = "run-parent"
+				}
+				return run, err
 			}
-			run, err := inner(ctx, id)
-			if run != nil {
-				run.ParentRunID = "run-parent"
-			}
-			return run, err
-		}
-		innerUpdate := ms.UpdateRunStatusFunc
-		ms.UpdateRunStatusFunc = func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
-			if id == "run-parent" {
-				parentTransition = [2]domain.RunStateName{from, to}
-				return nil
-			}
-			return innerUpdate(ctx, id, from, to, fields)
-		}
-		ms.AreAllDescendantsTerminalFunc = func(context.Context, string) (bool, error) { return true, nil }
-		srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
+			spawnWaitReceivers.Store(ms.APIStoreMock, func(parentRunID, childRunID string) {
+				reported = append(reported, [2]string{parentRunID, childRunID})
+			})
+			srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
 
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-child/complete", "run-child", `{}`))
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-child/"+route, "run-child", body))
 
-		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Equal(t, [2]domain.RunStateName{domain.RunStateWaiting, domain.RunStateQueued}, parentTransition)
+			require.Equal(t, http.StatusOK, rec.Code, route)
+			assert.Equal(t, [][2]string{{"run-parent", "run-child"}}, reported, route)
+		}
 	})
 }
 

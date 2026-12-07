@@ -197,6 +197,7 @@ type RunLifecycleStore interface {
 	UnmaskDLQRun(ctx context.Context, runID string) error
 	PurgeDLQRun(ctx context.Context, runID string) error
 	AreAllDescendantsTerminal(ctx context.Context, parentRunID string) (bool, error)
+	ReceiveSpawnWait(ctx context.Context, parentRunID, childRunID string) error
 	UpdateHeartbeat(ctx context.Context, id string) error
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
 	RescheduleRun(ctx context.Context, runID string, scheduledAt time.Time, payload json.RawMessage) error

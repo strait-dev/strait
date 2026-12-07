@@ -872,59 +872,6 @@ func TestHandleSDKSpawn_EnqueueError(t *testing.T) {
 	)
 }
 
-func TestHandleSDKComplete_ResumesParentWhenDescendantsTerminal(t *testing.T) {
-	t.Parallel()
-	getRunCalls := 0
-	updatedParent := false
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			if id == "run-child" {
-				getRunCalls++
-				if getRunCalls == 1 {
-					return &domain.JobRun{ID: id, Status: domain.RunStateRunning, ParentRunID: "run-parent"}, nil
-				}
-				return &domain.JobRun{ID: id, Status: domain.RunStateCompleted, ParentRunID: "run-parent"}, nil
-			}
-			if id == "run-parent" {
-				return &domain.JobRun{ID: id, Status: domain.RunStateWaiting}, nil
-			}
-			return nil, store.ErrRunNotFound
-		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
-			if id == "run-parent" {
-				require.False(t, from != domain.
-					RunStateWaiting ||
-					to !=
-						domain.RunStateQueued,
-				)
-
-				updatedParent = true
-				return nil
-			}
-			if id == "run-child" && to == domain.RunStateCompleted {
-				return nil
-			}
-			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, parentRunID string) (bool, error) {
-			require.Equal(t, "run-parent",
-				parentRunID,
-			)
-
-			return true, nil
-		},
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
-
-	w := httptest.NewRecorder()
-	r := sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-child/complete", "run-child", `{}`)
-	srv.ServeHTTP(w, r)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	require.True(
-		t, updatedParent)
-}
-
 func TestSDKAuth_MissingToken(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)

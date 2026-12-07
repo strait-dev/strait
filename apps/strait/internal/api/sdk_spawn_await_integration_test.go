@@ -97,10 +97,33 @@ func (f *spawnFixture) mustSpawn(t *testing.T, parentID string) (childID, eventK
 	return body.ID, body.AwaitEventKey
 }
 
-// completeChild runs the child to its end through the SDK, which resumes the parent.
-func (f *spawnFixture) completeChild(t *testing.T, childID string) {
+// spawnDetached spawns a child the parent does not wait for and returns its ID.
+func (f *spawnFixture) spawnDetached(t *testing.T, parentID string) string {
+	t.Helper()
+	w := f.call(t, parentID, "spawn", `{"job_slug":"`+f.job.Slug+`","project_id":"`+f.job.ProjectID+`"}`)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	var body struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	return body.ID
+}
+
+func (f *spawnFixture) mustWaitForEvent(t *testing.T, runID string) {
+	t.Helper()
+	w := f.call(t, runID, "wait-for-event", `{"event_key":"order:`+runID+`"}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}
+
+func (f *spawnFixture) startChild(t *testing.T, childID string) {
 	t.Helper()
 	require.NoError(t, f.q.UpdateRunStatus(context.Background(), childID, domain.RunStateQueued, domain.RunStateRunning, nil))
+}
+
+// completeChild runs the child to its end through the SDK, which tells the parent.
+func (f *spawnFixture) completeChild(t *testing.T, childID string) {
+	t.Helper()
+	f.startChild(t, childID)
 	w := f.call(t, childID, "complete", `{}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
@@ -279,6 +302,28 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 
 	t.Run("SDK-092 a resume after the reaper marked the wait keeps the parent", func(t *testing.T) {
 		parent := f.newParent(t)
+		_, first := f.mustSpawn(t, parent.ID)
+		_, second := f.mustSpawn(t, parent.ID)
+		_, err := f.db.Pool.Exec(ctx,
+			`UPDATE event_triggers SET expires_at = now() - interval '1 minute' WHERE event_key = $1`, first)
+		require.NoError(t, err)
+		other, err := f.q.GetEventTriggerByEventKeyForProject(ctx, second, f.job.ProjectID)
+		require.NoError(t, err)
+		var once bool
+
+		reapOnce(resumeBeforeRead{Queries: f.q, resume: func() {
+			if !once {
+				once = true
+				require.NoError(t, f.q.ReceiveEventAndRequeueRun(ctx, other.ID, json.RawMessage(`{}`), time.Now(), parent.ID))
+			}
+		}})
+
+		assert.True(t, once)
+		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
+	})
+
+	t.Run("SDK-092 a child that finishes after its wait expired does not undo the timeout", func(t *testing.T) {
+		parent := f.newParent(t)
 		childID, _ := f.mustSpawn(t, parent.ID)
 		f.expireWaits(t, parent.ID)
 		var once bool
@@ -291,6 +336,80 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		}})
 
 		assert.True(t, once)
+		assert.Equal(t, domain.RunStateTimedOut, f.read(t, parent.ID).Parent)
+	})
+}
+
+// TestIntegration_SDKChildResume pins which finished child may queue a waiting parent: only one
+// the parent awaits, only through that child's own wait, and only once nothing else is awaited.
+func TestIntegration_SDKChildResume(t *testing.T) {
+	f := newSpawnFixture(t, "")
+	waiting := domain.RunStateWaiting
+
+	t.Run("SDK-092 a child nobody awaits leaves a parent waiting on an event", func(t *testing.T) {
+		parent := f.newParent(t)
+		f.mustWaitForEvent(t, parent.ID)
+		child := f.spawnDetached(t, parent.ID)
+
+		f.completeChild(t, child)
+
+		assert.Equal(t, awaitedWrites{Parent: waiting, Children: 1, Waiting: 1, Total: 1}, f.read(t, parent.ID))
+	})
+
+	t.Run("SDK-092 an awaited child closes only its own wait", func(t *testing.T) {
+		parent := f.newParent(t)
+		f.mustWaitForEvent(t, parent.ID)
+		child, _ := f.mustSpawn(t, parent.ID)
+
+		f.completeChild(t, child)
+
+		assert.Equal(t, awaitedWrites{Parent: waiting, Children: 1, Waiting: 1, Total: 2}, f.read(t, parent.ID))
+		assert.ElementsMatch(t, []string{domain.EventTriggerStatusWaiting, domain.EventTriggerStatusCanceled},
+			f.triggerStatuses(t, parent.ID))
+	})
+
+	t.Run("SDK-092 a parent of two awaited children is queued by the second to end", func(t *testing.T) {
+		parent := f.newParent(t)
+		first, _ := f.mustSpawn(t, parent.ID)
+		second, _ := f.mustSpawn(t, parent.ID)
+
+		f.completeChild(t, first)
+		require.Equal(t, awaitedWrites{Parent: waiting, Children: 2, Waiting: 1, Total: 2}, f.read(t, parent.ID))
+		f.startChild(t, second)
+		w := f.call(t, second, "fail", `{"error":"boom"}`)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		assert.Equal(t, awaitedWrites{Parent: domain.RunStateQueued, Children: 2, Total: 2}, f.read(t, parent.ID))
+	})
+
+	t.Run("SDK-092 a child nobody awaits does not hold the parent back", func(t *testing.T) {
+		parent := f.newParent(t)
+		awaited, _ := f.mustSpawn(t, parent.ID)
+		f.spawnDetached(t, parent.ID)
+
+		f.completeChild(t, awaited)
+
 		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
+	})
+
+	t.Run("SDK-092 two awaited children ending at once queue the parent", func(t *testing.T) {
+		for range 10 {
+			parent := f.newParent(t)
+			var children [2]string
+			for i := range children {
+				children[i], _ = f.mustSpawn(t, parent.ID)
+				f.startChild(t, children[i])
+			}
+
+			var codes [2]int
+			var wg conc.WaitGroup
+			for i, child := range children {
+				wg.Go(func() { codes[i] = f.call(t, child, "complete", `{}`).Code })
+			}
+			wg.Wait()
+
+			require.Equal(t, [2]int{http.StatusOK, http.StatusOK}, codes)
+			require.Equal(t, awaitedWrites{Parent: domain.RunStateQueued, Children: 2, Total: 2}, f.read(t, parent.ID))
+		}
 	})
 }
