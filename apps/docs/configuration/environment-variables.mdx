@@ -269,7 +269,7 @@ longer than the tag value by the longest time a record can wait before its reten
 | Variable | Default | Description |
 |---|---|---|
 | `AUDIT_ASYNC_BUFFER_SIZE` | `16384` | In-memory buffer size for asynchronous audit emission. |
-| `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Default audit event retention: `0` (keep forever) or at least `365`. |
+| `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Shortest audit event retention: `0` (keep forever) or at least `365`. A project setting can only lengthen it. |
 | `AUDIT_EXPORT_ROW_CAP_DEFAULT` | `1000000` | Default maximum rows in one audit export response. A capped export returns a cursor to continue it. |
 | `AUDIT_SIEM_ENDPOINT` | - | Optional SIEM forwarding endpoint. Set it on nodes that run in `worker` or `all` mode. |
 | `AUDIT_SIEM_AUTH_TOKEN` | - | Bearer token for SIEM forwarding. Required when `AUDIT_SIEM_ENDPOINT` is set. |

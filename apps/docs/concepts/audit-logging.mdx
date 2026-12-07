@@ -92,20 +92,22 @@ One response holds at most the project's export row cap. A capped export ends wi
 
 ## Retention
 
-Audit events are kept for at least 365 days. After the retention window, the oldest part of the chain is removed, a signed anchor takes its place so the rest still verifies, and an `audit.retention_trimmed` event records what was removed. The server-wide default is 365 days.
+Audit events are kept for at least 365 days. After the retention window, the oldest part of the chain is removed, a signed anchor takes its place so the rest still verifies, and an `audit.retention_trimmed` event records what was removed. The deployment sets the shortest window, 365 days by default.
 
-Per-project overrides are available:
+A project can keep its events longer, with the `retention_record_days` and `retention_record_forever` [project settings](/concepts/projects) or these admin endpoints, which read and write the same values:
 
-- `PUT /v1/projects/{id}/audit/retention` with body `{"days": 730}`: set a custom window of 365 days or more.
-- Set `days` to `0` to disable pruning (events are never deleted).
-- `GET /v1/projects/{id}/audit/retention`: check the current setting.
+- `PUT /v1/projects/{id}/audit/retention` with body `{"days": 730}`: keep events for 365 days or more. A window shorter than the deployment's does not shorten it.
+- Set `days` to `0` to keep events forever.
+- `GET /v1/projects/{id}/audit/retention`: check the window in effect. `0` means no event is removed.
+
+The events of a deleted project are not removed by retention.
 
 ## Configuration Reference
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `INTERNAL_SECRET` | _(required)_ | Base secret used to derive the audit signing keys. |
-| `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Default retention window in days: `0` (keep forever) or at least `365`. |
+| `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Shortest retention window in days: `0` (keep forever) or at least `365`. |
 | `AUDIT_SIEM_ENDPOINT` | _(disabled)_ | SIEM forwarding target URL. |
 | `AUDIT_SIEM_BATCH_SIZE` | `100` | Events per SIEM batch. |
 | `AUDIT_SIEM_FLUSH_INTERVAL` | `10s` | Max interval between SIEM flushes. |

@@ -387,9 +387,6 @@ func (m *mockReaperStore) DeleteAuditEventsBefore(_ context.Context, _ string, _
 func (m *mockReaperStore) DeleteAuditEventsBeforeExcluding(_ context.Context, _ time.Time, _ []string) (int64, error) {
 	return 0, nil
 }
-func (m *mockReaperStore) ListAuditRetentionOverrides(_ context.Context) ([]store.AuditRetentionOverride, error) {
-	return nil, nil
-}
 func (m *mockReaperStore) ListAuditEventsDeadletter(_ context.Context, _ int) ([]domain.AuditEvent, []string, error) {
 	return nil, nil, nil
 }

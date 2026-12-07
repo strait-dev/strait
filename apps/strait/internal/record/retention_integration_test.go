@@ -105,7 +105,8 @@ func TestRetentionTrim(t *testing.T) {
 		f.append(t, project, 1)
 		job := record.NewRetention(f.queries, f.queries, 365)
 		run := func(days int) int64 {
-			require.NoError(t, f.queries.SetAuditRetentionDays(f.ctx, project, days))
+			require.NoError(t, f.queries.UpdateProjectSettings(f.ctx, projectScope(t, project),
+				domain.ProjectSettingsPatch{RetentionRecordDays: &days}))
 			removed, err := job.Run(f.ctx)
 			require.NoError(t, err)
 			return removed
@@ -117,6 +118,32 @@ func TestRetentionTrim(t *testing.T) {
 		assert.Zero(t, run(800))
 
 		f.requireValid(t, project, 3)
+	})
+
+	t.Run("REC-085 a project set to keep forever is not trimmed", func(t *testing.T) {
+		f := newRecordFixture(t)
+		f.appendAt(t, project, daysAgo(400))
+		forever := true
+		require.NoError(t, f.queries.UpdateProjectSettings(f.ctx, projectScope(t, project),
+			domain.ProjectSettingsPatch{RetentionRecordForever: &forever}))
+
+		removed, err := record.NewRetention(f.queries, f.queries, 365).Run(f.ctx)
+
+		require.NoError(t, err)
+		assert.Zero(t, removed)
+		assert.Equal(t, 1, f.count(t, entryCount, project))
+	})
+
+	t.Run("a soft-deleted project keeps its entries", func(t *testing.T) {
+		f := newRecordFixture(t)
+		f.appendAt(t, project, daysAgo(400))
+		f.exec(t, `INSERT INTO projects (id, deleted_at) VALUES ($1, now())`, project)
+
+		removed, err := record.NewRetention(f.queries, f.queries, 365).Run(f.ctx)
+
+		require.NoError(t, err)
+		assert.Zero(t, removed)
+		assert.Equal(t, 1, f.count(t, entryCount, project))
 	})
 
 	t.Run("DB-027 each chain is trimmed in its own transaction", func(t *testing.T) {

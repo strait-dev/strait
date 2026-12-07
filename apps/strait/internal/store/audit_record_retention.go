@@ -34,7 +34,9 @@ func ProjectRecordChain(ctx context.Context, scope ProjectScope) (RecordChain, e
 // ProjectID is the chain's project, and "" for the platform chain.
 func (c RecordChain) ProjectID() string { return auditProjectID(c.key) }
 
-// ListRecordChains returns every chain that has had an entry.
+// ListRecordChains returns every chain that has had an entry, except those of
+// soft-deleted projects. Their settings read as the defaults, which could trim
+// entries the project asked to keep.
 func (q *Queries) ListRecordChains(ctx context.Context, system SystemScope) ([]RecordChain, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRecordChains")
 	defer span.End()
@@ -42,7 +44,10 @@ func (q *Queries) ListRecordChains(ctx context.Context, system SystemScope) ([]R
 	if err := bindSystemScope(system); err != nil {
 		return nil, fmt.Errorf("list record chains: %w", err)
 	}
-	rows, err := q.db.Query(ctx, `SELECT project_id::text FROM record_heads WHERE last_seq > 0 ORDER BY project_id`)
+	rows, err := q.db.Query(ctx, `
+		SELECT h.project_id::text FROM record_heads h
+		WHERE h.last_seq > 0 AND `+liveProject("h.project_id")+`
+		ORDER BY h.project_id`)
 	if err != nil {
 		return nil, fmt.Errorf("list record chains: %w", err)
 	}

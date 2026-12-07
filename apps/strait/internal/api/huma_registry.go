@@ -1187,15 +1187,15 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-audit-retention", Method: http.MethodGet, Path: "/v1/projects/{id}/audit/retention",
-		Summary:     "Get audit retention override",
-		Description: "Returns the per-project audit retention window (days). Reports whether the value is inherited from the server default or explicitly overridden (including the explicit 0 = disable-trim case). Admin-only.",
+		Summary:     "Get audit retention",
+		Description: "Returns the audit retention window in effect for the project (days), 0 when no event is removed. inherited_from_default is true when the deployment default decides the window. Admin-only.",
 		Tags:        []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
 	}, s.handleGetAuditRetention)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "set-audit-retention", Method: http.MethodPut, Path: "/v1/projects/{id}/audit/retention",
-		Summary:     "Update audit retention override",
-		Description: "Sets the per-project audit retention window (days). 0 disables retention trimming for the project; any other value must be at least 365. Admin-only, audited.",
+		Summary:     "Update audit retention",
+		Description: "Sets the record retention of the project settings (days). 0 keeps every event; any other value must be at least 365, and one shorter than the deployment default does not shorten it. Admin-only, audited.",
 		Tags:        []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
 	}, s.handleSetAuditRetention)
 

@@ -21,11 +21,12 @@ verifying, exporting, and trimming the chain. `internal/api` verifies and export
 `Log` has no method that edits or removes an entry. `ParseCursor` checks a cursor before a request
 does any work (`ErrInvalidCursor`).
 
-`NewRetention(store, settings, defaultDays).Run(ctx)` trims every chain past its retention. A
-project setting overrides `defaultDays`; zero keeps that project forever, and a `defaultDays` of
-zero or less turns the job off. `ValidateRetentionDays` accepts 0 or `MinRetentionDays` (365) up to
-`domain.MaxAuditRetentionDays` (`ErrRetentionOutOfRange`). A shorter stored value is raised to the
-minimum.
+`NewRetention(store, settings, defaultDays).Run(ctx)` trims every chain past its retention.
+`RetentionDays(setting, defaultDays)` is the window it applies, zero to keep every entry:
+`defaultDays` is the shortest window of the deployment, so a project setting can only lengthen it, a
+project that keeps forever is never trimmed, and a `defaultDays` of zero or less turns the job off.
+The platform chain uses `defaultDays`. `ValidateRetentionDays` accepts 0 or `MinRetentionDays` (365)
+up to `domain.MaxAuditRetentionDays` (`ErrRetentionOutOfRange`).
 
 Entry data is prepared before it is hashed:
 
@@ -65,7 +66,8 @@ with `store.Queries.CreateAuditEvent`, which is the same append.
 | `record_checkpoints` | signed `verified` and `retention_anchor` marks |
 | `record_legal_holds` | ranges that retention must keep |
 
-Reads `audit_signing_keys` and the retention columns of `project_quotas`. Writes one
+Reads `audit_signing_keys` and, through `GetRecordRetention`, `retention_record_days` and
+`retention_record_forever` of `project_settings`. Writes one
 `record.appended` event to `event_outbox` per entry.
 
 ## How it works
@@ -94,6 +96,7 @@ Reads `audit_signing_keys` and the retention columns of `project_quotas`. Writes
 - The hash covers `data` as `jsonb` returns it, not as it was sent.
 - The log drain is best effort. It buffers in memory, so an entry can be lost between the relay's
   commit and delivery. The chain is the durable copy; export it to fill a gap.
+- The chains of soft-deleted projects are not trimmed.
 - No API creates or releases a legal hold. A hold is a row in `record_legal_holds`.
 - Changing `INTERNAL_SECRET` changes the hidden-value hashes of new entries, so they no longer
   match older ones for the same value.

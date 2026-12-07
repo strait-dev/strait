@@ -32,10 +32,6 @@ func TestAdminEndpointsReachability(t *testing.T) {
 		GetAuditEventDeadletterFunc: func(_ context.Context, _, _ string) (*domain.AuditEvent, error) {
 			return nil, nil
 		},
-		GetAuditRetentionDaysFunc: func(_ context.Context, _ string) (int, bool, error) {
-			return 0, false, nil
-		},
-		SetAuditRetentionDaysFunc: func(_ context.Context, _ string, _ int) error { return nil },
 		GetAuditExportRowCapFunc:  func(_ context.Context, _ string) (int64, error) { return 0, nil },
 		SetAuditExportRowCapFunc:  func(_ context.Context, _ string, _ int64) error { return nil },
 		RotateAuditSigningKeyFunc: func(_ context.Context, _, _ string) (int, error) { return 1, nil },

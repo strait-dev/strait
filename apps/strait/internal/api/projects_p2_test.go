@@ -31,7 +31,7 @@ func TestProjectLimitsAreReadOnlyForProjectCallers(t *testing.T) {
 
 	t.Run("PROJ-019 a project key cannot raise audit retention or the export cap", func(t *testing.T) {
 		t.Parallel()
-		// No SetAuditRetentionDays or export cap func is set, so a request that
+		// No settings write or export cap func is set, so a request that
 		// reached either store call would panic the mock.
 		srv := accKeyServer(t, adminKey, &APIStoreMock{})
 

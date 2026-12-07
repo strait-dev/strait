@@ -114,7 +114,7 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	},
 	AuditActionRetentionUpdated: {
 		Required:    []string{"old_days", "new_days"},
-		Description: "Admin operator updated the per-project audit retention window (days). 0 disables retention trimming for the project; a negative value is rejected at the API layer.",
+		Description: "Admin operator updated the per-project audit retention window (days). 0 keeps every event.",
 	},
 
 	// Device code.

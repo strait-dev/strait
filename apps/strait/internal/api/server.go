@@ -483,8 +483,6 @@ type RBACStore interface {
 	VerifyAuditChainIncremental(ctx context.Context, projectID string) (*domain.AuditChainVerification, error)
 	GetAuditExportRowCap(ctx context.Context, projectID string) (int64, error)
 	SetAuditExportRowCap(ctx context.Context, projectID string, rowCap int64) error
-	GetAuditRetentionDays(ctx context.Context, projectID string) (int, bool, error)
-	SetAuditRetentionDays(ctx context.Context, projectID string, days int) error
 	RotateAuditSigningKey(ctx context.Context, projectID, actorID string) (int, error)
 
 	// Data export streaming.

@@ -13,7 +13,7 @@ import (
 
 // TestOpenAPISchema_IncludesAuditAdminEndpoints is a drift guard asserting
 // the audit admin endpoints added in the audit hardening work (DLQ inspection,
-// per-project export cap, per-project retention override) are registered with
+// per-project export cap, per-project audit retention) are registered with
 // Huma and therefore included in the runtime-generated OpenAPI spec served at
 // /reference/openapi.json.
 //

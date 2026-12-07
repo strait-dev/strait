@@ -17,8 +17,9 @@ import (
 
 type retentionFake struct {
 	chains  []store.RecordChain
-	own     map[string]int
+	own     map[string]domain.RecordRetention
 	listErr error
+	readErr map[string]error
 	trimErr map[string]error
 	cutoffs map[string]time.Time
 }
@@ -35,14 +36,22 @@ func (f *retentionFake) TrimRecordChain(_ context.Context, chain store.RecordCha
 	return store.RecordTrim{Deleted: 1}, nil
 }
 
-func (f *retentionFake) GetAuditRetentionDays(_ context.Context, projectID string) (int, bool, error) {
-	days, set := f.own[projectID]
-	return days, set, nil
+func (f *retentionFake) GetRecordRetention(_ context.Context, scope store.ProjectScope) (domain.RecordRetention, error) {
+	if err := f.readErr[scope.ProjectID()]; err != nil {
+		return domain.RecordRetention{}, err
+	}
+	if setting, ok := f.own[scope.ProjectID()]; ok {
+		return setting, nil
+	}
+	return domain.RecordRetention{Days: domain.MinRecordRetentionDays}, nil
 }
 
 func newRetentionFake(t *testing.T, projects ...string) *retentionFake {
 	t.Helper()
-	f := &retentionFake{own: map[string]int{}, trimErr: map[string]error{}, cutoffs: map[string]time.Time{}}
+	f := &retentionFake{
+		own: map[string]domain.RecordRetention{}, readErr: map[string]error{},
+		trimErr: map[string]error{}, cutoffs: map[string]time.Time{},
+	}
 	for _, project := range projects {
 		scope, err := store.NewProjectScope(project)
 		require.NoError(t, err)
@@ -80,17 +89,17 @@ func TestRetentionRun(t *testing.T) {
 	t.Run("REC-085 a stored setting under the floor is raised to it", func(t *testing.T) {
 		t.Parallel()
 		f := newRetentionFake(t, first)
-		f.own[first] = 30
+		f.own[first] = domain.RecordRetention{Days: 30}
 
-		_, err := record.NewRetention(f, f, 400).Run(t.Context())
+		_, err := record.NewRetention(f, f, 365).Run(t.Context())
 		require.NoError(t, err)
 		assertKeptDays(t, f, first, 365)
 	})
 
-	t.Run("REC-085 a setting of zero keeps every entry", func(t *testing.T) {
+	t.Run("REC-085 a project that keeps forever loses no entry", func(t *testing.T) {
 		t.Parallel()
 		f := newRetentionFake(t, first, second)
-		f.own[first] = 0
+		f.own[first] = domain.RecordRetention{Days: 365, Forever: true}
 
 		removed, err := record.NewRetention(f, f, 400).Run(t.Context())
 		require.NoError(t, err)
@@ -102,7 +111,7 @@ func TestRetentionRun(t *testing.T) {
 	t.Run("REC-085 a default of zero turns the job off", func(t *testing.T) {
 		t.Parallel()
 		f := newRetentionFake(t, first)
-		f.own[first] = 400
+		f.own[first] = domain.RecordRetention{Days: 400}
 
 		removed, err := record.NewRetention(f, f, 0).Run(t.Context())
 		require.NoError(t, err)
@@ -110,10 +119,10 @@ func TestRetentionRun(t *testing.T) {
 		assert.Empty(t, f.cutoffs)
 	})
 
-	t.Run("REC-086 an override applies to its project only", func(t *testing.T) {
+	t.Run("REC-086 a longer setting applies to its project only", func(t *testing.T) {
 		t.Parallel()
 		f := newRetentionFake(t, first, second)
-		f.own[first] = 800
+		f.own[first] = domain.RecordRetention{Days: 800}
 
 		_, err := record.NewRetention(f, f, 400).Run(t.Context())
 		require.NoError(t, err)
@@ -121,10 +130,32 @@ func TestRetentionRun(t *testing.T) {
 		assertKeptDays(t, f, second, 400)
 	})
 
+	t.Run("REC-086 a setting shorter than the deployment default does not shorten it", func(t *testing.T) {
+		t.Parallel()
+		f := newRetentionFake(t, first)
+		f.own[first] = domain.RecordRetention{Days: 365}
+
+		_, err := record.NewRetention(f, f, 730).Run(t.Context())
+		require.NoError(t, err)
+		assertKeptDays(t, f, first, 730)
+	})
+
+	t.Run("a chain whose setting cannot be read is not trimmed", func(t *testing.T) {
+		t.Parallel()
+		failure := errors.New("read failed")
+		f := newRetentionFake(t, first, second)
+		f.readErr[first] = failure
+
+		removed, err := record.NewRetention(f, f, 400).Run(t.Context())
+		require.ErrorIs(t, err, failure)
+		assert.EqualValues(t, 1, removed)
+		assert.NotContains(t, f.cutoffs, first)
+	})
+
 	t.Run("REC-086 a stored value that would overflow is held at the maximum", func(t *testing.T) {
 		t.Parallel()
 		f := newRetentionFake(t, first)
-		f.own[first] = int(^uint(0) >> 1)
+		f.own[first] = domain.RecordRetention{Days: int(^uint(0) >> 1)}
 
 		_, err := record.NewRetention(f, f, 400).Run(t.Context())
 		require.NoError(t, err)

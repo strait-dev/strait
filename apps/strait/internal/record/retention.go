@@ -13,7 +13,7 @@ import (
 
 // MinRetentionDays is the shortest time a Record entry is kept. A shorter
 // setting is raised to it.
-const MinRetentionDays = domain.MinAuditRetentionDays
+const MinRetentionDays = domain.MinRecordRetentionDays
 
 // ErrRetentionOutOfRange means a retention setting is neither zero, which keeps
 // every entry, nor between MinRetentionDays and domain.MaxAuditRetentionDays.
@@ -28,10 +28,20 @@ func ValidateRetentionDays(days int) error {
 	return ErrRetentionOutOfRange
 }
 
-// RetentionSettings reads a project's own Record retention. set is false when
-// the project has none, and a set value of zero keeps every entry.
+// RetentionDays is how long a project's entries are kept, zero to keep every
+// entry. defaultDays is the shortest window of the deployment: a project can
+// keep entries longer than it and never shorter, and a default of zero or less
+// keeps everything.
+func RetentionDays(setting domain.RecordRetention, defaultDays int) int {
+	if setting.Forever || defaultDays <= 0 {
+		return 0
+	}
+	return min(max(setting.Days, defaultDays, MinRetentionDays), domain.MaxAuditRetentionDays)
+}
+
+// RetentionSettings reads a project's Record retention setting.
 type RetentionSettings interface {
-	GetAuditRetentionDays(ctx context.Context, projectID string) (days int, set bool, err error)
+	GetRecordRetention(ctx context.Context, scope store.ProjectScope) (domain.RecordRetention, error)
 }
 
 // RetentionStore removes the oldest entries of a chain.
@@ -53,9 +63,8 @@ type Retention struct {
 	now         func() time.Time
 }
 
-// NewRetention returns the retention job. defaultDays applies to projects with
-// no setting of their own and to the platform chain; zero or less turns the job
-// off.
+// NewRetention returns the retention job. defaultDays is the shortest window,
+// applied to the platform chain as it is; zero or less turns the job off.
 func NewRetention(s RetentionStore, settings RetentionSettings, defaultDays int) *Retention {
 	return &Retention{store: s, settings: settings, defaultDays: defaultDays, now: time.Now}
 }
@@ -103,20 +112,17 @@ func (r *Retention) Run(ctx context.Context) (int64, error) {
 	return removed, nil
 }
 
-// daysFor is the retention that applies to a project, zero to keep every entry.
+// daysFor is the retention that applies to a chain, zero to keep every entry.
 func (r *Retention) daysFor(ctx context.Context, projectID string) (int, error) {
-	days := r.defaultDays
+	var setting domain.RecordRetention
 	if projectID != "" {
-		own, set, err := r.settings.GetAuditRetentionDays(ctx, projectID)
+		scope, err := store.NewProjectScope(projectID)
 		if err != nil {
 			return 0, fmt.Errorf("read retention setting: %w", err)
 		}
-		if set {
-			days = own
+		if setting, err = r.settings.GetRecordRetention(ctx, scope); err != nil {
+			return 0, fmt.Errorf("read retention setting: %w", err)
 		}
 	}
-	if days <= 0 {
-		return 0, nil
-	}
-	return min(max(days, MinRetentionDays), domain.MaxAuditRetentionDays), nil
+	return RetentionDays(setting, r.defaultDays), nil
 }
