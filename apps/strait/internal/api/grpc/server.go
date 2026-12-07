@@ -52,6 +52,7 @@ type Server struct {
 	readyRunQueue   ReadyRunEnqueuer
 	deadLetterCap   *deadletter.Cap
 	liveness        *workerLiveness
+	logs            *logPublisher
 	gs              *grpc.Server
 	version         string
 	// background replaces the database sync and sweep loops that Serve runs;
@@ -167,6 +168,8 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 	svc := s.newWorkerService()
 	s.liveness = newWorkerLiveness(s.registry, s.queries, s.connectionLimit, svc.workerConnectionLease(), s.dbSyncInterval())
 	svc.liveness = s.liveness
+	s.logs = newLogPublisher(s.pub, logPublishQueue)
+	svc.logs = s.logs
 	gs, err := s.buildServer(svc)
 	if err != nil {
 		return nil, err
@@ -289,7 +292,7 @@ func (s *Server) sentryMetadata() grpcSentryMetadata {
 }
 
 // Serve starts the gRPC listener and blocks until ctx is cancelled or an error occurs.
-// It also starts the liveness flush and sweep background loops.
+// It also starts the liveness flush, log publisher, and sweep background loops.
 func (s *Server) Serve(ctx context.Context) error {
 	if !s.cfg.GRPCEnabled {
 		slog.Info("grpc server disabled via GRPC_ENABLED=false")
@@ -308,16 +311,17 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 	slog.Info("grpc server listening", "addr", addr)
 
-	// Streams stay open while the server stops gracefully, so the liveness flush
-	// runs on a context detached from ctx and stops only after everything below
-	// has ended (it is deferred first, so it runs last); their leases are
-	// renewed until then.
-	livenessCtx, stopLiveness := context.WithCancel(context.WithoutCancel(ctx))
-	var livenessWG conc.WaitGroup
-	livenessWG.Go(func() { s.liveness.run(livenessCtx) })
+	// Streams stay open while the server stops gracefully, so the stream work
+	// (liveness flush and log publishing) runs on a context detached from ctx and
+	// stops only after everything below has ended (it is deferred first, so it
+	// runs last); until then leases are renewed and log lines published.
+	streamCtx, stopStreamWork := context.WithCancel(context.WithoutCancel(ctx))
+	var streamWG conc.WaitGroup
+	streamWG.Go(func() { s.liveness.run(streamCtx) })
+	streamWG.Go(func() { s.logs.run(streamCtx) })
 	defer func() {
-		stopLiveness()
-		livenessWG.Wait()
+		stopStreamWork()
+		streamWG.Wait()
 	}()
 
 	// Serve returns only after everything it started has ended, so the caller can

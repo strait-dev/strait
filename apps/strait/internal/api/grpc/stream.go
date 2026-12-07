@@ -148,6 +148,9 @@ type workerService struct {
 	// liveness records heartbeats and renews connection reservations for the
 	// streams of this node. A nil workerLiveness records nothing.
 	liveness *workerLiveness
+	// logs batches log line publishes for this node. A nil logPublisher
+	// publishes each line as it arrives.
+	logs *logPublisher
 }
 
 // StreamTasks is the bidirectional streaming RPC between the server and a worker SDK.
@@ -1169,6 +1172,8 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 		)
 		return nil
 	}
+	// The run's last log lines reach subscribers before its result does.
+	s.logs.drain(ctx)
 	// Cap error message so a worker can't bloat DB rows or page logs.
 	tr.ErrorMessage = truncateWithMarker(tr.ErrorMessage, maxErrorMsgBytes)
 	if taskResultOutputInvalid(tr.Status, tr.OutputJson) {
@@ -1211,6 +1216,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 		}
 		if sent {
 			// Successfully delivered to the waiting dispatcher — it owns the rest.
+			s.registry.runsOf(projectID, workerID).closed(tr.RunId)
 			return nil
 		}
 	}
@@ -1251,6 +1257,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 			"worker_id", workerID, "run_id", tr.RunId)
 		return nil
 	}
+	s.registry.runsOf(projectID, workerID).closed(tr.RunId)
 
 	if finalizer := s.finalizer(); finalizer != nil {
 		taskStatus, finalizerErr := finalizer.FinalizeWorkerRunResult(ctx, tr.RunId, tr.Status, tr.ErrorMessage, copyJSONBytes(tr.OutputJson))
@@ -1379,15 +1386,7 @@ func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID s
 			"worker_id", workerID, "run_id_len", len(ll.RunId))
 		return nil
 	}
-	taskRow, err := s.queries.GetOpenWorkerTaskByRunID(ctx, workerID, projectID, ll.RunId)
-	if err != nil {
-		slog.Warn("grpc log line: ownership lookup failed",
-			"worker_id", workerID, "run_id", ll.RunId, "error", err)
-		return nil
-	}
-	if taskRow == nil {
-		slog.Warn("grpc log line: rejecting — run not assigned to this worker",
-			"worker_id", workerID, "run_id", ll.RunId)
+	if !s.ownsLogRun(ctx, workerID, projectID, ll.RunId) {
 		return nil
 	}
 	msg := truncateUTF8(ll.Message, maxLogMessageBytes)
@@ -1412,10 +1411,38 @@ func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID s
 		Timestamp: sanitizeWorkerLogTimestamp(ll.TimestampUnixMs, time.Now()),
 	})
 	channel := grpcWorkerLogChannel(ll.RunId)
+	if s.logs != nil {
+		s.logs.enqueue(ctx, pubsub.PubSubMessage{Channel: channel, Data: payload})
+		return nil
+	}
 	if err := s.pub.Publish(ctx, channel, payload); err != nil {
 		slog.Warn("grpc log line publish failed", "run_id", ll.RunId, "error", err)
 	}
 	return nil
+}
+
+// ownsLogRun reports whether the worker may publish log lines for the run. A
+// run dispatched to this stream needs no query. Any other run, such as one a
+// reconnect brought from another node, is checked against worker_tasks, and the
+// answer is reused for logOwnershipTTL.
+func (s *workerService) ownsLogRun(ctx context.Context, workerID, projectID, runID string) bool {
+	runs := s.registry.runsOf(projectID, workerID)
+	if owned, known := runs.check(runID, time.Now()); known {
+		return owned
+	}
+	taskRow, err := s.queries.GetOpenWorkerTaskByRunID(ctx, workerID, projectID, runID)
+	if err != nil {
+		slog.WarnContext(ctx, "grpc log line: ownership lookup failed",
+			"worker_id", workerID, "run_id", runID, "error", err)
+		return false
+	}
+	runs.remember(runID, taskRow != nil, time.Now())
+	if taskRow == nil {
+		slog.WarnContext(ctx, "grpc log line: rejecting, run not assigned to this worker",
+			"worker_id", workerID, "run_id", runID)
+		return false
+	}
+	return true
 }
 
 func grpcWorkerLogChannel(runID string) string {
@@ -1479,6 +1506,7 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			)
 			continue
 		}
+		s.registry.runsOf(projectID, workerID).closed(t.RunId)
 
 		switch t.Status {
 		case "completed":

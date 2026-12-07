@@ -70,6 +70,9 @@ type ConnectedWorker struct {
 	handoff *streamHandoff
 	// live is what the stream still has to record about its liveness.
 	live *streamLiveness
+	// runs are the runs the worker may publish log lines for. A reconnect under
+	// the same worker ID takes them over.
+	runs *streamRuns
 }
 
 // ConnectionRegistry is an in-memory store of all active worker streams on
@@ -187,6 +190,7 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 		}
 		if existing != w {
 			existing.handoff.replace()
+			w.runs = existing.runs
 		}
 		delete(r.workers, key)
 		if existing.APIKeyID != "" {
@@ -209,6 +213,9 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	}
 	if r.apiKeyStreamQuotaReachedLocked(w.APIKeyID, 0) {
 		return fmt.Errorf("%w: api key %s has reached %d active streams", ErrWorkerStreamQuotaExceeded, w.APIKeyID, r.maxStreamsPerAPIKey)
+	}
+	if w.runs == nil {
+		w.runs = &streamRuns{}
 	}
 	w.regToken = r.nextToken.Add(1)
 	r.workers[key] = w
@@ -329,6 +336,20 @@ func (r *ConnectionRegistry) abortRegistration(projectID, workerID string, token
 	}
 }
 
+// runsOf returns the runs of the worker's live registration, or nil when the
+// worker is not registered on this replica.
+func (r *ConnectionRegistry) runsOf(projectID, workerID string) *streamRuns {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if w, ok := r.workers[workerRegistryKey(projectID, workerID)]; ok {
+		return w.runs
+	}
+	return nil
+}
+
 // recordHeartbeat notes in memory that the worker sent a heartbeat. The
 // liveness flush writes it.
 func (r *ConnectionRegistry) recordHeartbeat(projectID, workerID string, at time.Time) {
@@ -428,24 +449,30 @@ func (r *ConnectionRegistry) PickWorkerForQueue(projectID, queue string) (*Conne
 // failure to actually deliver the work, the caller must call
 // IncrementProjectSlots(projectID, workerID) to release the reservation.
 func (r *ConnectionRegistry) ReserveWorkerForQueue(projectID, queue, environmentID string) (workerID string, sendCh chan<- *workerv1.ServerMessage, ok bool) {
-	workerID, sendCh, _, ok = r.reserveStreamForQueue(projectID, queue, environmentID)
-	return workerID, sendCh, ok
+	reserved, ok := r.reserveStreamForQueue(projectID, queue, environmentID)
+	return reserved.workerID, reserved.sendCh, ok
 }
 
-// reserveStreamForQueue is ReserveWorkerForQueue that also returns the reserved
-// stream's handoff record.
-func (r *ConnectionRegistry) reserveStreamForQueue(projectID, queue, environmentID string) (
-	workerID string, sendCh chan<- *workerv1.ServerMessage, handoff *streamHandoff, ok bool,
-) {
+// reservedStream is one slot reserved on one worker stream.
+type reservedStream struct {
+	workerID string
+	sendCh   chan<- *workerv1.ServerMessage
+	handoff  *streamHandoff
+	runs     *streamRuns
+}
+
+// reserveStreamForQueue is ReserveWorkerForQueue that also returns what the
+// dispatcher keeps on the reserved stream.
+func (r *ConnectionRegistry) reserveStreamForQueue(projectID, queue, environmentID string) (reservedStream, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	best := r.pickLocked(projectID, queue, environmentID)
 	if best == nil {
-		return "", nil, nil, false
+		return reservedStream{}, false
 	}
 	best.SlotsAvailable--
-	return best.WorkerID, best.SendCh, best.handoff, true
+	return reservedStream{workerID: best.WorkerID, sendCh: best.SendCh, handoff: best.handoff, runs: best.runs}, true
 }
 
 // pickLocked returns the least-loaded active worker for the queue, or nil if

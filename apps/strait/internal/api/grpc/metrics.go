@@ -19,6 +19,7 @@ type workerPlaneMetrics struct {
 	renewalFailures   metric.Int64Counter
 	livenessFlushes   metric.Int64Counter
 	livenessRows      metric.Int64Counter
+	logLines          metric.Int64Counter
 }
 
 func newWorkerPlaneMetrics() workerPlaneMetrics {
@@ -59,6 +60,11 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		metric.WithDescription("Worker rows sent in liveness writes"),
 		metric.WithUnit("1"),
 	)
+	logLines, _ := meter.Int64Counter(
+		"strait_grpc_worker_log_lines_total",
+		metric.WithDescription("Worker log lines by result: published, dropped (queue full), or failed"),
+		metric.WithUnit("1"),
+	)
 	return workerPlaneMetrics{
 		streamsOpen:       streamsOpen,
 		streamDisconnects: streamDisconnects,
@@ -67,7 +73,20 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		renewalFailures:   renewalFailures,
 		livenessFlushes:   livenessFlushes,
 		livenessRows:      livenessRows,
+		logLines:          logLines,
 	}
+}
+
+type logLineResult string
+
+const (
+	logLinePublished logLineResult = "published"
+	logLineDropped   logLineResult = "dropped"
+	logLineFailed    logLineResult = "failed"
+)
+
+func recordWorkerLogLines(ctx context.Context, result logLineResult, lines int) {
+	grpcMetrics.logLines.Add(ctx, int64(lines), metric.WithAttributes(attribute.String("result", string(result))))
 }
 
 func recordWorkerLivenessFlush(ctx context.Context, rows int, err error) {
