@@ -73,6 +73,9 @@ func (s *Server) projectSettingsScope(ctx context.Context, projectID string) (st
 	if err := s.validateProjectBelongsToCallerOrg(ctx, projectID); err != nil {
 		return store.ProjectScope{}, huma.Error403Forbidden("access denied")
 	}
+	if err := requireProjectBudgetScope(ctx, projectID); err != nil {
+		return store.ProjectScope{}, err
+	}
 	return requestProjectScope(projectID)
 }
 
@@ -109,6 +112,9 @@ type UpdateProjectSettingsInput struct {
 type UpdateProjectSettingsOutput struct{ Body ProjectSettingsResponse }
 
 func (s *Server) handleUpdateProjectSettings(ctx context.Context, input *UpdateProjectSettingsInput) (*UpdateProjectSettingsOutput, error) {
+	if err := requireProjectWideScope(ctx, "project settings"); err != nil {
+		return nil, err
+	}
 	scope, err := s.projectSettingsScope(ctx, input.ProjectID)
 	if err != nil {
 		return nil, err

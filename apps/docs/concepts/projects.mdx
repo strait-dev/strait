@@ -59,7 +59,7 @@ A new project comes with the `development`, `staging`, and `production` environm
 
 ## Deleting a Project
 
-`DELETE /v1/projects/{projectID}` returns `409` while the project has runs that have not finished. Cancel or wait for them first.
+`DELETE /v1/projects/{projectID}` returns `409` while the project has runs that have not finished. Cancel or wait for them first. A key bound to one environment cannot delete the project and gets `403`.
 
 A deleted project is hidden, its API keys are removed, and its jobs and workflows are disabled. Creating a project with the same slug in the same organization within 30 days brings the deleted project back under its original `id`, with its environments, secrets, and settings.
 
@@ -91,6 +91,8 @@ API keys can also carry an `org_id`, granting access across all projects in that
 ## Settings
 
 `GET` and `PUT /v1/projects/{projectID}/settings` read and change a project's settings. A `PUT` changes only the fields it names and ignores fields it does not know. Retention longer than the deployment's configured limit is refused with `400`.
+
+A key or user reaches only the settings of the project it is acting in. An organization API key reaches every project in its organization. Settings apply to the whole project, so a key bound to one environment cannot change them. Both refusals return `403`.
 
 | Field | Description |
 |---|---|
