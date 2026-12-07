@@ -171,7 +171,7 @@ export class ApiHelper {
     );
   }
 
-  createProject(data: { id: string; org_id: string; name: string }) {
+  createProject(data: { org_id: string; name: string }) {
     return this.request<{ id: string; name: string }>(
       "POST",
       "/v1/projects",
