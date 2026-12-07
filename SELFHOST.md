@@ -57,6 +57,9 @@ The stack uses three database roles:
 without them, run the script once before starting: it adds the two server passwords and leaves the
 others as they are. The owner password of an existing database stays what it was.
 
+`strait_app` reads every project when a session names none, which is how background work runs. See
+[tenant isolation](apps/docs/guides/security.mdx#tenant-isolation-in-the-database).
+
 A deleted project is purged 30 days after the delete, and its audit log with it. Place a legal hold
 to keep the log, or set `OPERATOR_ALERT_WEBHOOK_URL` to be told of every delete.
 

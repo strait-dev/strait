@@ -118,7 +118,7 @@ The full list lives in [Environment Variables](/configuration/environment-variab
 
 `./packages/scripts/selfhost-init.sh` writes their passwords into `.env.selfhost`, and the `strait-roles` service applies them after the migrations on every start. A backup does not carry database roles; after restoring onto a new PostgreSQL server, that service sets them up again.
 
-The server reads across projects in its background work without naming one, so `strait_app` has `app.current_project_id` set to an empty string by default. Row level security still holds a transaction that names a project to that project.
+The server reads across projects in its background work without naming one, so `strait_app` has `app.current_project_id` set to an empty string by default. Row level security still holds a transaction that names a project to that project, and lets every other session of the role through: see [tenant isolation](/guides/security#tenant-isolation-in-the-database).
 
 Because port `5432` is published on the host, keep it closed to other machines: anyone who reaches it can try the owner password.
 

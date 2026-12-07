@@ -164,6 +164,50 @@ func TestGrantedAppRole(t *testing.T) {
 		assert.True(t, restricted)
 	})
 
+	// The role's empty project setting is for work that names no project. Naming
+	// one must still hold the transaction to it, for reads and for writes.
+	t.Run("a transaction that names a project is held to it", func(t *testing.T) {
+		ownerQ := store.New(ownerPool)
+		mine, other := uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String()
+		for _, id := range []string{mine, other} {
+			require.NoError(t, ownerQ.CreateProject(ctx, &domain.Project{ID: id, Name: "probe"}))
+			mustCreateRun(t, ctx, ownerQ, mustCreateJob(t, ctx, ownerQ, id))
+		}
+		projects := func(t *testing.T, db store.DBTX, table string) []string {
+			t.Helper()
+			rows, err := db.Query(ctx, "SELECT DISTINCT project_id::text FROM "+table)
+			require.NoError(t, err)
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			require.NoError(t, err)
+			return ids
+		}
+
+		tx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		require.NoError(t, store.New(tx).SetProjectContext(ctx, mine))
+
+		for _, table := range []string{"jobs", "runs"} {
+			assert.Equal(t, []string{mine}, projects(t, tx, table), table)
+			for _, query := range []string{
+				"UPDATE " + table + " SET project_id = project_id WHERE project_id = $1",
+				"DELETE FROM " + table + " WHERE project_id = $1",
+			} {
+				tag, err := tx.Exec(ctx, query, other)
+				require.NoError(t, err, query)
+				assert.Zero(t, tag.RowsAffected(), query)
+			}
+		}
+		err = store.New(tx).CreateJob(ctx, baseJob(newID(), other))
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		assert.Equal(t, "42501", pgErr.Code, pgErr.Message)
+		require.NoError(t, tx.Rollback(ctx))
+
+		assert.ElementsMatch(t, []string{mine, other}, projects(t, pool, "jobs"),
+			"a session that names no project reads every project")
+	})
+
 	t.Run("it can do nothing an owner can", func(t *testing.T) {
 		for _, query := range []string{
 			`CREATE TABLE public.planted (id int)`,

@@ -84,9 +84,27 @@ none, so partitions are added and dropped through `event_outbox_add_partition`,
 own functions resolve names in. Runtime DDL added later needs a function of this kind;
 `TestGrantedAppRole` exercises what the server does as such a role.
 
-Background work still reads across projects without setting the project, so an application role
-also needs `app.current_project_id = ''` as its default. Giving every such query a scope would
-remove that setting.
+### The empty-setting bypass
+
+The self-host roles script, and the deployment guide for other installations, add
+`ALTER ROLE strait_app SET app.current_project_id = ''`. Every session of that role that names no
+project then passes the tenant policies and reads and writes every project. Without the default
+such a session sees no rows, and triggering a run fails.
+
+These run under it:
+
+- Background work on the shared pool: the executor, queue routing and claim, the scheduler's loops
+  and sweeps, workflow progression, webhook, notification and log drain delivery, and the worker
+  gRPC stream.
+- Enqueue. The run writer uses the pool, not the request's transaction.
+- API requests that hold no project scope: the internal secret without `X-Project-Id`, the event
+  streams, `/sdk/v1`, the CLI sign-in routes, the audit log export and the webhook test.
+
+On these paths a query's own `project_id` filter is the only thing that separates projects. A
+transaction that names a project with `store.SetProjectContext` is held to it for reads and writes
+(`TestGrantedAppRole`). Removing the default takes giving every query above a project scope, or a
+transaction that clears it. The setting is also one any session may change, so row level security
+never protects against someone who holds the role's password.
 
 ## Organizations
 

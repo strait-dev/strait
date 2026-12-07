@@ -115,6 +115,18 @@ RBAC also supports role inheritance and policy-based grants (resource policies a
 
 See [Authentication & Authorization](/guides/authentication#rbac) for details.
 
+## Tenant Isolation in the Database
+
+The API checks that a caller may act on a project, and queries filter by it. PostgreSQL row level security is a second layer: a request for a project runs in a transaction that PostgreSQL holds to that project, for reads and for writes.
+
+That second layer does not cover everything. The server's database role, `strait_app`, has `app.current_project_id` set to an empty string by default, and the policies show every project to an empty setting. These run that way:
+
+- background work, such as dispatch, scheduling, workflows, and webhook delivery;
+- the writes that enqueue a run;
+- requests that name no project, and the event stream, SDK, CLI sign-in, audit export, and webhook test endpoints.
+
+On those paths only the project filter of each query separates tenants. Row level security also does not protect against someone who holds the `strait_app` password, because any database session can change the setting. Guard that password as you guard the owner's, and keep the database port closed to other machines.
+
 ## Actor Identity & Audit Trail
 
 Every mutation records which actor performed it:

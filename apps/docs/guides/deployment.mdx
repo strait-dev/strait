@@ -45,7 +45,7 @@ ALTER ROLE strait_app SET app.current_project_id = '';
 Then point `DATABASE_URL` at `strait_app`, keep the owner for `strait migrate`, and set `MIGRATION_MODE=validate` or `manual` on the server.
 
 - `strait_grant_app_role` is safe to run again. Run it after upgrading.
-- The last statement is required: the server's background work reads across projects without naming one, and a session that never set a project sees no rows. A transaction that names a project is still held to it. On a managed database the user running it needs the right to set that parameter.
+- The last statement is required: the server's background work reads across projects without naming one, and a session that never set a project sees no rows. A transaction that names a project is still held to it; every other session of the role passes row level security. See [tenant isolation](/guides/security#tenant-isolation-in-the-database). On a managed database the user running it needs the right to set that parameter.
 - With `DB_PGBOUNCER_MODE=true`, also set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role.
 
 ## Purge Role
