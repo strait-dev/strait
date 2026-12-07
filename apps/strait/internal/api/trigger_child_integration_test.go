@@ -47,16 +47,25 @@ func TestChildRunAdmission(t *testing.T) {
 		t.Helper()
 		return testutil.MustCreateRun(t, ctx, st, parentJob, &testutil.RunOpts{Status: testutil.Ptr(domain.RunStateRunning)})
 	}
-	// seed gives the parent n runs, linked through the given column.
-	seed := func(t *testing.T, parentID, column string, n int) {
+	// seed gives the parent n runs that ended, spawned or, when continued,
+	// continued from it.
+	seed := func(t *testing.T, parentID string, continued bool, n int) {
 		t.Helper()
-		template := testutil.MustCreateRun(t, ctx, st, childJob, &testutil.RunOpts{Status: testutil.Ptr(domain.RunStateCompleted)})
-		_, err := db.Pool.Exec(ctx, `
-			INSERT INTO runs
-			SELECT (jsonb_populate_record(r, jsonb_build_object('id', uuidv7(), $3::text, $2::uuid))).*
-			FROM runs r, generate_series(1, $4::int)
-			WHERE r.id = $1`, template.ID, parentID, column, n)
-		require.NoError(t, err)
+		var wg conc.WaitGroup
+		for worker := range 8 {
+			wg.Go(func() {
+				for i := worker; i < n; i += 8 {
+					run := testutil.BuildRun(childJob, &testutil.RunOpts{Status: testutil.Ptr(domain.RunStateCompleted)})
+					if continued {
+						run.ContinuationOf = parentID
+					} else {
+						run.ParentRunID = parentID
+					}
+					assert.NoError(t, st.CreateRun(ctx, run))
+				}
+			})
+		}
+		wg.Wait()
 	}
 	count := func(t *testing.T, query string, args ...any) int {
 		t.Helper()
@@ -80,8 +89,8 @@ func TestChildRunAdmission(t *testing.T) {
 
 	t.Run("SEC-080 concurrent spawns cannot pass the child cap", func(t *testing.T) {
 		parent := newParent(t)
-		seed(t, parent.ID, "parent_run_id", domain.DefaultMaxChildRuns-2)
-		seed(t, parent.ID, "continued_from_run_id", 1)
+		seed(t, parent.ID, false, domain.DefaultMaxChildRuns-2)
+		seed(t, parent.ID, true, 1)
 
 		var wg conc.WaitGroup
 		errs := make([]error, 8)
@@ -104,14 +113,14 @@ func TestChildRunAdmission(t *testing.T) {
 
 		foreign, err := store.NewProjectScope(testutil.ID("project-foreign"))
 		require.NoError(t, err)
-		seen, err := st.CountChildRunsForUpdate(ctx, foreign, parent.ID, domain.DefaultMaxChildRuns)
+		seen, err := st.CountChildRunsForUpdate(ctx, foreign, parent.ID)
 		require.NoError(t, err)
 		assert.Zero(t, seen, "another project cannot count the parent's runs")
 	})
 
 	t.Run("SEC-080 a spawn refused at the cap leaves an awaiting parent running", func(t *testing.T) {
 		parent := newParent(t)
-		seed(t, parent.ID, "parent_run_id", domain.DefaultMaxChildRuns)
+		seed(t, parent.ID, false, domain.DefaultMaxChildRuns)
 
 		assert.Equal(t, http.StatusConflict, status(t, spawn(parent, childJob.Slug, true)))
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE id = $1 AND state = 'running'`, parent.ID))

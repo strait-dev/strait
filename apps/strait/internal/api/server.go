@@ -192,7 +192,7 @@ type RunLifecycleStore interface {
 	ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
-	CountChildRunsForUpdate(ctx context.Context, scope store.ProjectScope, parentRunID string, atMost int) (int, error)
+	CountChildRunsForUpdate(ctx context.Context, scope store.ProjectScope, parentRunID string) (int, error)
 	GetRunEnvironmentID(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
 	AwaitRunChild(ctx context.Context, runID string) error
 	ListRunLineage(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)

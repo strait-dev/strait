@@ -1,21 +1,34 @@
--- How many event waits each run holds open for children it spawned. The statement that ends an
--- awaited child closes that child's wait and subtracts from the row, and the one that takes it to
--- zero queues the waiting parent, so a child end reads one row however many siblings it has.
+-- How many event waits each run holds open for children it spawned, and how many runs it has
+-- started. The statement that ends an awaited child closes that child's wait and subtracts from the
+-- row, and the one that takes it to zero queues the waiting parent, so a child end reads one row
+-- however many siblings it has. A spawn reads the number started from the row it locks.
 CREATE TABLE run_child_waits (
     run_id uuid NOT NULL,
     remaining_children integer DEFAULT 0 NOT NULL,
     -- runs.ready_generation of the wait the count belongs to, so a later wait starts again.
     awaiting_generation bigint,
+    -- Runs ever spawned or continued from this one, held to max_child_runs.
+    started_children integer DEFAULT 0 NOT NULL,
     CONSTRAINT run_child_waits_pkey PRIMARY KEY (run_id)
 )
 WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
+
+INSERT INTO run_child_waits (run_id, started_children)
+SELECT link.run_id, count(*)
+FROM runs r
+CROSS JOIN LATERAL (VALUES (r.parent_run_id), (r.continued_from_run_id)) AS link (run_id)
+WHERE link.run_id IS NOT NULL
+GROUP BY link.run_id;
 
 INSERT INTO run_child_waits (run_id, remaining_children, awaiting_generation)
 SELECT r.id, count(*), r.ready_generation
 FROM runs r
 JOIN event_triggers t ON t.job_run_id = r.id
 WHERE r.state = 'waiting' AND t.status = 'waiting' AND t.event_key LIKE 'spawn-await:%'
-GROUP BY r.id, r.ready_generation;
+GROUP BY r.id, r.ready_generation
+ON CONFLICT (run_id) DO UPDATE SET
+    remaining_children = EXCLUDED.remaining_children,
+    awaiting_generation = EXCLUDED.awaiting_generation;
 
 -- Closes the event wait a parent holds on one child that has finished, and queues the parent when no
 -- wait is left. The statement that moves runs calls it only for a child with an open wait, so the

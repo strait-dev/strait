@@ -190,7 +190,7 @@ func eventDispatchMockKey(event *domain.InboundEvent) string {
 }
 
 // CountChildRunsForUpdate reports no children unless a test sets the count.
-func (mock *APIStoreMock) CountChildRunsForUpdate(_ context.Context, _ store.ProjectScope, parentRunID string, _ int) (int, error) {
+func (mock *APIStoreMock) CountChildRunsForUpdate(_ context.Context, _ store.ProjectScope, parentRunID string) (int, error) {
 	if count, ok := triggerChildCounts.Load(mock); ok {
 		if fn, ok := count.(func(string) int); ok {
 			return fn(parentRunID), nil

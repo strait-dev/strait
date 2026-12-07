@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 )
 
@@ -12,15 +14,14 @@ import (
 const runChildrenLockTimeout = "2500ms"
 
 // CountChildRunsForUpdate holds off other children of the parent until the
-// caller's transaction ends and returns how many it has spawned and continued
-// into. Each kind is counted no further than atMost, which is all a cap needs.
-// The scope names the parent's project: a child spawned into another project
-// counts too.
+// caller's transaction ends and returns how many runs it has spawned and
+// continued into, those since deleted included. The scope names the parent's
+// project: a child spawned into another project counts too.
 //
-// It also locks the parent's child counter, which the end of an awaited child
-// takes before the parent row. A spawn takes it first, then the parent row, so
-// the two cannot deadlock.
-func (q *Queries) CountChildRunsForUpdate(ctx context.Context, scope ProjectScope, parentRunID string, atMost int) (int, error) {
+// It locks the parent's child counter, which the end of an awaited child takes
+// before the parent row. A spawn takes it first, then the parent row, so the two
+// cannot deadlock.
+func (q *Queries) CountChildRunsForUpdate(ctx context.Context, scope ProjectScope, parentRunID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountChildRunsForUpdate")
 	defer span.End()
 
@@ -31,32 +32,23 @@ func (q *Queries) CountChildRunsForUpdate(ctx context.Context, scope ProjectScop
 	if _, err := q.db.Exec(ctx, "SET LOCAL lock_timeout = '"+runChildrenLockTimeout+"'"); err != nil {
 		return 0, fmt.Errorf("count child runs: set lock timeout: %w", err)
 	}
-	if _, err := q.db.Exec(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended('run-children:' || $1::text, 0))`, parentRunID); err != nil {
-		return 0, fmt.Errorf("count child runs: lock parent: %w", ClassifyDBError(err))
-	}
-	if _, err := q.db.Exec(ctx, `
-		INSERT INTO run_child_waits (run_id)
-		SELECT id FROM runs WHERE id = $1 AND project_id = $2
-		ON CONFLICT (run_id) DO UPDATE SET run_id = EXCLUDED.run_id`,
-		parentRunID, projectID); err != nil {
-		return 0, fmt.Errorf("count child runs: lock child counter: %w", ClassifyDBError(err))
-	}
 
-	// A new statement, so that it sees the children committed while this one
-	// waited for the lock.
-	var children int
-	if err := q.db.QueryRow(ctx, `
-		SELECT count(*) FROM (
-			(SELECT 1 FROM runs WHERE parent_run_id = $1 LIMIT $3)
-			UNION ALL
-			(SELECT 1 FROM runs WHERE continued_from_run_id = $1 LIMIT $3)
-		) child
-		WHERE EXISTS (SELECT 1 FROM runs WHERE id = $1 AND project_id = $2)`,
-		parentRunID, projectID, atMost).Scan(&children); err != nil {
-		return 0, fmt.Errorf("count child runs: %w", err)
+	// A conflicting upsert returns the version of the row it locked, so a spawn
+	// that waited here sees what the one before it added.
+	var started int
+	err = q.db.QueryRow(ctx, `
+		INSERT INTO run_child_waits AS c (run_id)
+		SELECT id FROM runs WHERE id = $1 AND project_id = $2
+		ON CONFLICT (run_id) DO UPDATE SET run_id = EXCLUDED.run_id
+		RETURNING c.started_children`,
+		parentRunID, projectID).Scan(&started)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
 	}
-	return children, nil
+	if err != nil {
+		return 0, fmt.Errorf("count child runs: %w", ClassifyDBError(err))
+	}
+	return started, nil
 }
 
 // AwaitRunChild counts one more child the current wait of a run is for: the end

@@ -62,7 +62,8 @@ creates the next run of a chain.
   lettered. A child spawned without `await_completion` does not hold the run back, and neither do
   the runs a child spawns. A run that also waits for an event stays `waiting`.
 - A run starts at most `max_child_runs` runs (default 1000), spawned and continued together. The
-  next call answers `409` with the reason `child_limit`.
+  next call answers `409` with the reason `child_limit`. A run that retention has since deleted
+  still counts.
 - A chain goes at most `max_lineage_depth` runs (default 10) below its first run. A run at that depth
   answers `400` with the reason `depth_limit` to `spawn` and `continue`.
 - Both are [settings](/concepts/projects#settings) of the calling run's project.

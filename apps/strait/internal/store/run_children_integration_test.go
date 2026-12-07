@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -227,7 +228,7 @@ func TestRunChildWaits(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback(ctx) }()
 		spawning := store.New(tx)
-		_, err = spawning.CountChildRunsForUpdate(ctx, scope, f.parent.ID, 10)
+		_, err = spawning.CountChildRunsForUpdate(ctx, scope, f.parent.ID)
 		require.NoError(t, err)
 		second := testutil.MustCreateRun(t, ctx, spawning, job,
 			&testutil.RunOpts{Status: &running, ParentRunID: &f.parent.ID})
@@ -262,4 +263,81 @@ func TestRunChildWaits(t *testing.T) {
 		assert.Equal(t, []string{"waiting"}, openWaits(t, ctx, f.parent.ID, f.kids))
 		assert.Equal(t, 1, remainingChildren(t, ctx, f.parent.ID))
 	})
+}
+
+// SEC-080: the child limit counts every run a run has started, spawned or
+// continued into, whether or not that run still exists.
+func TestRunStartedChildren(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-started-children"))
+	scope, err := store.NewProjectScope(job.ProjectID)
+	require.NoError(t, err)
+	running, completed := domain.RunStateRunning, domain.RunStateCompleted
+	parent := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &running})
+	ended := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &completed, ParentRunID: &parent.ID})
+	testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &running, ParentRunID: &parent.ID})
+	next := testutil.BuildRun(job, &testutil.RunOpts{Status: &running})
+	next.ContinuationOf = parent.ID
+	require.NoError(t, q.CreateRun(ctx, next))
+
+	// Retention removes a run that ended long ago.
+	_, err = testDB.Pool.Exec(ctx, `DELETE FROM runs WHERE id = $1`, ended.ID)
+	require.NoError(t, err)
+
+	started, err := q.CountChildRunsForUpdate(ctx, scope, parent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 3, started)
+}
+
+// BenchmarkChildLimitCheck is the check a spawn makes before it creates a
+// child, by how many runs the parent has started.
+func BenchmarkChildLimitCheck(b *testing.B) {
+	ctx := context.Background()
+	for _, started := range []int{10, 1000, 10000} {
+		b.Run(fmt.Sprintf("started=%d", started), func(b *testing.B) {
+			require.NoError(b, testDB.CleanTables(ctx))
+			counter := &testutil.RoundTrips{}
+			config, err := pgxpool.ParseConfig(testDB.ConnStr)
+			require.NoError(b, err)
+			config.ConnConfig.Tracer = counter
+			pool, err := pgxpool.NewWithConfig(ctx, config)
+			require.NoError(b, err)
+			b.Cleanup(pool.Close)
+			q := store.New(pool)
+
+			job := baseJob(newID(), testutil.ID("project-child-limit"))
+			require.NoError(b, q.CreateJob(ctx, job))
+			completed := domain.RunStateCompleted
+			parent := testutil.MustCreateRun(b, ctx, q, job, nil)
+			var wg conc.WaitGroup
+			for range 8 {
+				wg.Go(func() {
+					for range started / 8 {
+						run := testutil.BuildRun(job, &testutil.RunOpts{Status: &completed, ParentRunID: &parent.ID})
+						assert.NoError(b, q.CreateRun(ctx, run))
+					}
+				})
+			}
+			wg.Wait()
+			for range started % 8 {
+				testutil.MustCreateRun(b, ctx, q, job, &testutil.RunOpts{Status: &completed, ParentRunID: &parent.ID})
+			}
+			_, err = pool.Exec(ctx, `ANALYZE runs, run_child_waits`)
+			require.NoError(b, err)
+			scope, err := store.NewProjectScope(job.ProjectID)
+			require.NoError(b, err)
+
+			counter.Reset()
+			b.ReportAllocs()
+			for b.Loop() {
+				require.NoError(b, store.WithTx(ctx, pool, func(tx *store.Queries) error {
+					_, err := tx.CountChildRunsForUpdate(ctx, scope, parent.ID)
+					return err
+				}))
+			}
+			counter.Report(b, b.N)
+		})
+	}
 }
