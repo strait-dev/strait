@@ -44,21 +44,23 @@ func TestHandleCreateRole(t *testing.T) {
 // A role belongs to a project, so a caller that names none is told so before anything is written.
 func TestHandleCreateRole_WithoutProject(t *testing.T) {
 	t.Parallel()
+	t.Run("ACC-103 a role without a project is refused", func(t *testing.T) {
+		t.Parallel()
+		ms := &APIStoreMock{}
+		srv := newTestServer(t, ms, nil, nil)
 
-	ms := &APIStoreMock{}
-	srv := newTestServer(t, ms, nil, nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/roles", `{"name":"deployer","permissions":["jobs:read"]}`))
 
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/roles", `{"name":"deployer","permissions":["jobs:read"]}`))
-
-	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-	var body struct {
-		Error APIError `json:"error"`
-	}
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
-	assert.Equal(t, ErrorCodeBadRequest, body.Error.Code)
-	assert.Equal(t, "project_id is required", body.Error.Message)
-	assert.Empty(t, ms.CreateProjectRoleCalls())
+		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		var body struct {
+			Error APIError `json:"error"`
+		}
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+		assert.Equal(t, ErrorCodeBadRequest, body.Error.Code)
+		assert.Equal(t, "project_id is required", body.Error.Message)
+		assert.Empty(t, ms.CreateProjectRoleCalls())
+	})
 }
 
 func TestHandleCreateRole_InvalidScope(t *testing.T) {

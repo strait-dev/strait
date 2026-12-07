@@ -16,12 +16,15 @@ func (r *startRecorder) Start(ctx context.Context) { r.ctx = ctx }
 // end with the shutdown signal; the deferred Stop ends it once the drain is over.
 func TestStartExporter_OutlivesTheShutdownSignal(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	var exporter startRecorder
+	t.Run("RUNS-197 events of draining runs are still exported", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		var exporter startRecorder
 
-	startExporter(ctx, &exporter)
-	cancel()
+		startExporter(ctx, &exporter)
+		cancel()
 
-	require.NotNil(t, exporter.ctx)
-	assert.NoError(t, exporter.ctx.Err())
+		require.NotNil(t, exporter.ctx)
+		assert.NoError(t, exporter.ctx.Err())
+	})
 }
