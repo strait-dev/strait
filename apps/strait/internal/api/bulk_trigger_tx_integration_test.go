@@ -113,7 +113,7 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 	t.Run("strait-v2-plan#11 a bulk trigger under a queued run quota stores its runs on the guard transaction", func(t *testing.T) {
 		quotaProject := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 		require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: quotaProject, OrgID: "org-bulk-trigger-tx", Name: "bulk trigger quota project"}))
-		_, err := db.Pool.Exec(ctx, `INSERT INTO project_quotas (project_id, max_queued_runs) VALUES ($1, 10)`, quotaProject)
+		_, err := db.Pool.Exec(ctx, `INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, 10)`, quotaProject)
 		require.NoError(t, err)
 		quotaJob := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &quotaProject})
 

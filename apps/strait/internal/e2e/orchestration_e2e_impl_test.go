@@ -188,16 +188,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	const runCount = 10
 
 	// Map projectID → orgID in projects table (required for cost recording).
-	if _, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO projects (id, org_id, name, created_at, updated_at)
-		 VALUES ($1, $2, 'E2E Worker Project', NOW(), NOW())
-		 ON CONFLICT (id) DO UPDATE SET org_id = EXCLUDED.org_id`,
-		projectID, orgID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert project: %v", err)
-	}
+	insertE2EProject(t, projectID, orgID, "E2E Worker Project")
 
 	// Create a worker-mode job.
 	job := createWorkerJob(t, projectID, "E2E Worker Job", "e2e-worker-job-"+newID(), queueName)
@@ -413,16 +404,7 @@ func TestEndToEndHTTPMode(t *testing.T) {
 	const runCount = 5
 
 	// Seed org + project.
-	if _, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO projects (id, org_id, name, created_at, updated_at)
-		 VALUES ($1, $2, 'E2E HTTP Project', NOW(), NOW())
-		 ON CONFLICT (id) DO UPDATE SET org_id = EXCLUDED.org_id`,
-		projectID, orgID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert project: %v", err)
-	}
+	insertE2EProject(t, projectID, orgID, "E2E HTTP Project")
 
 	// Create HTTP-mode job with signing secret.
 	// Use a public-routable placeholder URL: the SSRF guard rejects loopback

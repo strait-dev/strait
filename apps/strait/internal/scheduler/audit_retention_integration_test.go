@@ -34,12 +34,12 @@ func seedAuditEvent(t *testing.T, ctx context.Context, pool *pgxpool.Pool, proje
 
 }
 
-// seedProjectQuotaRetention inserts an explicit project_quotas retention
+// seedProjectQuotaRetention inserts an explicit project_settings retention
 // override. 0 means "disable trim" because the override flag is set.
 func seedProjectQuotaRetention(t *testing.T, ctx context.Context, pool *pgxpool.Pool, projectID string, days int) {
 	t.Helper()
 	_, err := pool.Exec(ctx, `
-		INSERT INTO project_quotas (project_id, audit_retention_days, audit_retention_override_set)
+		INSERT INTO project_settings (project_id, audit_retention_days, audit_retention_override_set)
 		VALUES ($1, $2, TRUE)
 		ON CONFLICT (project_id) DO UPDATE SET
 			audit_retention_days = EXCLUDED.audit_retention_days,
@@ -52,7 +52,7 @@ func seedProjectQuotaRetention(t *testing.T, ctx context.Context, pool *pgxpool.
 func seedDefaultQuotaRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, projectID string) {
 	t.Helper()
 	_, err := pool.Exec(ctx, `
-		INSERT INTO project_quotas (project_id, max_queued_runs)
+		INSERT INTO project_settings (project_id, max_queued_runs)
 		VALUES ($1, 10)
 		ON CONFLICT (project_id) DO UPDATE SET max_queued_runs = EXCLUDED.max_queued_runs
 	`, projectID)

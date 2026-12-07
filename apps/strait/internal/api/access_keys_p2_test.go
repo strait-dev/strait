@@ -36,7 +36,7 @@ func accKeyServer(t *testing.T, key *domain.APIKey, ms *APIStoreMock) *Server {
 		ms.TouchAPIKeyLastUsedFunc = func(_ context.Context, _ string) error { return nil }
 	}
 	if ms.ListJobSecretsFunc == nil {
-		ms.ListJobSecretsFunc = func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ms.ListJobSecretsFunc = func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
 			return nil, nil
 		}
 	}
@@ -264,7 +264,7 @@ func TestAccessKeyGrantAndListP2(t *testing.T) {
 		t.Parallel()
 		var created atomic.Int32
 		ms := &APIStoreMock{
-			GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) { return nil, nil },
+			GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) { return nil, nil },
 			CreateAPIKeyFunc:    func(_ context.Context, k *domain.APIKey) error { created.Add(1); k.ID = "new"; return nil },
 			CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
 				return nil
@@ -338,7 +338,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 		var writes atomic.Int32
 		ms := &APIStoreMock{
 			GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) { return baseKey(id), nil },
-			GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+			GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 				return nil, nil
 			},
 			CreateAPIKeyFunc: func(_ context.Context, k *domain.APIKey) error { writes.Add(1); k.ID = "new"; return nil },
@@ -394,7 +394,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 				}
 				return nil, store.ErrAPIKeyNotFound
 			},
-			GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) { return nil, nil },
+			GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) { return nil, nil },
 			CreateAPIKeyFunc: func(_ context.Context, k *domain.APIKey) error {
 				mu.Lock()
 				defer mu.Unlock()
@@ -410,7 +410,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 				return nil
 			},
 			TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
-			ListJobSecretsFunc: func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+			ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
 				return nil, nil
 			},
 			CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
@@ -434,7 +434,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 		var created atomic.Int32
 		ms := &APIStoreMock{
 			GetAPIKeyByIDFunc:   func(_ context.Context, id string) (*domain.APIKey, error) { return baseKey(id), nil },
-			GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) { return nil, nil },
+			GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) { return nil, nil },
 			CreateAPIKeyFunc:    func(_ context.Context, k *domain.APIKey) error { k.ID = "new"; return nil },
 			// The store's rotation claims the old key with one conditional update, so a
 			// second rotation finds it already replaced.
@@ -481,7 +481,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 				k.GraceExpiresAt = &grace
 				return k, nil
 			},
-			GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) { return nil, nil },
+			GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) { return nil, nil },
 			CreateAPIKeyFunc: func(_ context.Context, _ *domain.APIKey) error {
 				require.Fail(t, "no third key may be created")
 				return nil

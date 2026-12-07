@@ -266,9 +266,9 @@ bun run generate:api-fields
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | string | Yes |  |
 | `name` | string | Yes |  |
 | `org_id` | string | Yes |  |
+| `slug` | string | No |  |
 
 ### Update project settings
 
@@ -277,6 +277,12 @@ bun run generate:api-fields
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `max_key_lifetime_days` | integer | No |  |
+| `min_schedule_interval_secs` | integer | No |  |
+| `preferences` | ProjectPreferences | No |  |
+| `retention_record_days` | integer | No |  |
+| `retention_record_forever` | boolean | No |  |
+| `retention_runs_days` | integer | No |  |
+| `timezone` | string | No |  |
 
 ### Create API key
 

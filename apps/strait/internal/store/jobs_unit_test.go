@@ -684,7 +684,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Contains(t, sql, "FROM project_quotas")
+				require.Contains(t, sql, "FROM project_settings")
 				require.Equal(t, []any{"project-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					maxQueued := 10
@@ -712,13 +712,14 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 					*(dest[10].(**int)) = &memoryPerKey
 					*(dest[11].(**int)) = &memoryPerJob
 					*(dest[12].(**int)) = &lifetimeDays
-					*(dest[13].(*int64)) = 7
+					*(dest[13].(*int)) = 120
+					*(dest[14].(*int64)) = 7
 					return nil
 				}}
 			},
 		}
 
-		got, err := New(db).GetProjectQuota(context.Background(), "project-1")
+		got, err := New(db).GetProjectQuota(context.Background(), scopedProject("project-1"))
 		require.NoError(t, err)
 		require.Equal(t, 10, got.MaxQueuedRuns)
 		require.Equal(t, "UTC", got.Timezone)
@@ -728,7 +729,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		got, err = New(db).GetProjectQuota(context.Background(), "missing")
+		got, err = New(db).GetProjectQuota(context.Background(), scopedProject("missing"))
 		require.NoError(t, err)
 		require.Nil(t, got)
 
@@ -736,7 +737,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return scanErr }}
 		}
-		_, err = New(db).GetProjectQuota(context.Background(), "project-1")
+		_, err = New(db).GetProjectQuota(context.Background(), scopedProject("project-1"))
 		require.ErrorContains(t, err, "get project quota")
 		require.ErrorIs(t, err, scanErr)
 	})
@@ -809,7 +810,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		require.Equal(t, map[string]int{"org-1": 3}, got)
 
 		db.queryFn = func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-			require.Contains(t, sql, "SELECT DISTINCT p.org_id")
+			require.Contains(t, sql, "SELECT DISTINCT org_ref_of(p.org_id)")
 			require.Empty(t, args)
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
@@ -859,20 +860,13 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 			wantErr  string
 		}{
 			{
-				name:     "default region",
-				call:     func(q *Queries) error { return q.UpdateProjectDefaultRegion(context.Background(), "project-1", "iad") },
+				name: "default region",
+				call: func(q *Queries) error {
+					return q.UpdateProjectDefaultRegion(context.Background(), scopedProject("project-1"), "iad")
+				},
 				wantSQL:  "default_region",
 				wantArgs: []any{"project-1", "iad"},
 				wantErr:  "update project default region",
-			},
-			{
-				name: "key lifetime",
-				call: func(q *Queries) error {
-					return q.UpdateProjectMaxKeyLifetimeDays(context.Background(), "project-1", 90)
-				},
-				wantSQL:  "max_key_lifetime_days",
-				wantArgs: []any{"project-1", 90},
-				wantErr:  "update project max key lifetime days",
 			},
 		}
 		for _, tc := range tests {

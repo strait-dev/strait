@@ -39,7 +39,7 @@ func TestAcquireTriggerAdmissionLocks_UsesRowLocksWithoutAdvisoryLock(t *testing
 		t, joined, "SET LOCAL lock_timeout",
 	)
 	require.False(t, !strings.Contains(
-		joined, "FROM project_quotas",
+		joined, "FROM project_settings",
 	) ||
 		!strings.Contains(joined,
 			"FROM jobs"))
@@ -422,7 +422,7 @@ func (tx *triggerAdmissionTx) QueryRow(_ context.Context, sql string, _ ...any) 
 		return triggerAdmissionRow{value: tx.counts["active"]}
 	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "created_at >= $2"):
 		return triggerAdmissionRow{value: tx.counts["job"]}
-	case strings.Contains(normalized, "FROM project_quotas"):
+	case strings.Contains(normalized, "FROM project_settings"):
 		return triggerAdmissionRow{value: "project-1"}
 	case strings.Contains(normalized, "FROM jobs"):
 		return triggerAdmissionRow{value: "job-1"}

@@ -6,8 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"strait/internal/config"
+	"strait/internal/usage"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,16 +45,51 @@ func TestProjectLimitsAreReadOnlyForProjectCallers(t *testing.T) {
 		}
 	})
 
-	t.Run("PROJ-019 the settings route writes the key lifetime only and ignores limit fields", func(t *testing.T) {
+	t.Run("PROJ-019 retention above the configured limit is refused and nothing is written", func(t *testing.T) {
 		t.Parallel()
-		var lifetimeWrites []int
+		var writes atomic.Int32
 		ms := withProjectOrgs(&APIStoreMock{
-			UpdateProjectMaxKeyLifetimeDaysFunc: func(_ context.Context, _ string, days int) error {
-				lifetimeWrites = append(lifetimeWrites, days)
+			UpdateProjectSettingsFunc: func(context.Context, store.ProjectScope, domain.ProjectSettingsPatch) error {
+				writes.Add(1)
 				return nil
 			},
-			GetProjectQuotaFunc: func(_ context.Context, id string) (*store.ProjectQuota, error) {
-				return &store.ProjectQuota{ProjectID: id, MaxKeyLifetimeDays: 30}, nil
+		}, map[string]string{"proj-1": "org-A"})
+		srv := NewServer(ServerDeps{
+			Config:         &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+			Store:          ms,
+			Queue:          &mockQueue{},
+			RetentionLimit: fixedRetention{runs: 30, record: 400},
+		})
+		t.Cleanup(srv.Close)
+
+		for _, body := range []string{
+			`{"retention_runs_days":31}`,
+			`{"retention_record_days":401}`,
+			`{"retention_record_forever":true}`,
+		} {
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, internalSecretRequestWithProject(http.MethodPut, "/v1/projects/proj-1/settings", body, "proj-1"))
+			assert.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", body, w.Body.String())
+		}
+		assert.Zero(t, writes.Load())
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, internalSecretRequestWithProject(http.MethodPut, "/v1/projects/proj-1/settings",
+			`{"retention_runs_days":30,"retention_record_days":400}`, "proj-1"))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.EqualValues(t, 1, writes.Load())
+	})
+
+	t.Run("PROJ-019 the settings route writes the key lifetime only and ignores limit fields", func(t *testing.T) {
+		t.Parallel()
+		var writes []domain.ProjectSettingsPatch
+		ms := withProjectOrgs(&APIStoreMock{
+			UpdateProjectSettingsFunc: func(_ context.Context, _ store.ProjectScope, patch domain.ProjectSettingsPatch) error {
+				writes = append(writes, patch)
+				return nil
+			},
+			GetProjectSettingsFunc: func(_ context.Context, _ store.ProjectScope) (domain.ProjectSettings, error) {
+				return domain.ProjectSettings{MaxKeyLifetimeDays: 30}, nil
 			},
 		}, map[string]string{"proj-1": "org-A"})
 		srv := newUsageTestServer(t, ms, &mockCostService{})
@@ -60,9 +99,19 @@ func TestProjectLimitsAreReadOnlyForProjectCallers(t *testing.T) {
 		srv.ServeHTTP(w, apiKeyRequest(http.MethodPut, "/v1/projects/proj-1/settings", body, "proj-1"))
 
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		assert.Equal(t, []int{30}, lifetimeWrites, "only the key lifetime is written")
+		lifetime := 30
+		assert.Equal(t, []domain.ProjectSettingsPatch{{MaxKeyLifetimeDays: &lifetime}}, writes, "only the key lifetime is written")
 		assert.NotContains(t, w.Body.String(), "999999")
 	})
+}
+
+type fixedRetention struct{ runs, record int }
+
+func (f fixedRetention) RetentionDays(_ string, kind usage.RetentionKind) (int, bool) {
+	if kind == usage.RetentionRecord {
+		return f.record, true
+	}
+	return f.runs, true
 }
 
 func TestEnvironmentSlugConflictP2(t *testing.T) {
@@ -186,7 +235,7 @@ func TestSecretDuplicateNameP2(t *testing.T) {
 			ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
 				return nil, nil
 			},
-			CreateJobSecretFunc: func(_ context.Context, _ *domain.JobSecret) error {
+			CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ *domain.JobSecret) error {
 				return store.ErrJobSecretExists
 			},
 		}

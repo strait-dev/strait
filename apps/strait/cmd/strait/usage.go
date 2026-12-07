@@ -108,6 +108,13 @@ func usageRunAdmission(rt *usageRuntime) queue.RunAdmission {
 	return queue.UsageRunAdmission(rt.svc)
 }
 
+func usageRetentionLimit(rt *usageRuntime) api.RetentionLimit {
+	if rt == nil {
+		return nil
+	}
+	return rt.svc
+}
+
 func usageResourceLimit(rt *usageRuntime) api.ResourceLimit {
 	if rt == nil {
 		return nil

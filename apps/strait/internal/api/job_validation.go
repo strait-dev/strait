@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -53,10 +54,33 @@ func validateOptionalCron(expr *string, invalidMessage string) error {
 	return nil
 }
 
-// checkScheduleInterval refuses a schedule that fires more often than
-// min_schedule_interval_secs.
+// checkScheduleInterval refuses a schedule that fires more often than any
+// project may.
 func checkScheduleInterval(expr string) error {
 	return domain.CheckScheduleInterval(expr, domain.DefaultMinScheduleIntervalSecs*time.Second)
+}
+
+// checkProjectScheduleInterval refuses a schedule that fires more often than
+// the project's min_schedule_interval_secs.
+func (s *Server) checkProjectScheduleInterval(ctx context.Context, projectID, expr string) error {
+	if expr == "" {
+		return nil
+	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return err
+	}
+	quota, err := s.store.GetProjectQuota(ctx, scope)
+	if err != nil {
+		return huma.Error500InternalServerError("failed to load project settings")
+	}
+	if quota == nil || quota.MinScheduleIntervalSecs <= domain.DefaultMinScheduleIntervalSecs {
+		return nil
+	}
+	if err := domain.CheckScheduleInterval(expr, time.Duration(quota.MinScheduleIntervalSecs)*time.Second); err != nil {
+		return huma.Error400BadRequest(err.Error())
+	}
+	return nil
 }
 
 // queueNameRe is the allowed pattern for queue names: alphanumerics, dashes,

@@ -144,17 +144,17 @@ func TestGetSecret_EmitsSecretReadAudit(t *testing.T) {
 		emitted []*domain.AuditEvent
 	)
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			assert.Equal(
 				t, secretID, id)
 
 			return &domain.JobSecret{
-				ID:             secretID,
-				ProjectID:      projectID,
-				SecretKey:      keyName,
-				EncryptedValue: "ENC:ciphertext-never-returned",
-				Environment:    "production",
-				KeyVersion:     1,
+				ID:          secretID,
+				ProjectID:   projectID,
+				SecretKey:   keyName,
+				Value:       domain.NewSecretValue([]byte("ENC:ciphertext-never-returned")),
+				Environment: "production",
+				KeyVersion:  "v1",
 			}, nil
 		},
 		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
@@ -223,13 +223,13 @@ func TestSecretReadAudit_NeverContainsKeyMaterial(t *testing.T) {
 		emitted []*domain.AuditEvent
 	)
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, _, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{
-				ID:             secretID,
-				ProjectID:      projectID,
-				SecretKey:      "AWS_SECRET_KEY",
-				EncryptedValue: "ENC:super-secret-value",
-				Environment:    "production",
+				ID:          secretID,
+				ProjectID:   projectID,
+				SecretKey:   "AWS_SECRET_KEY",
+				Value:       domain.NewSecretValue([]byte("ENC:super-secret-value")),
+				Environment: "production",
 			}, nil
 		},
 		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {

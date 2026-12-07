@@ -716,7 +716,7 @@ func TestCreateSecret_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, _ *domain.JobSecret) error {
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ *domain.JobSecret) error {
 			require.Fail(t,
 
 				"store.CreateJobSecret should not be called for cross-project request")
@@ -739,7 +739,7 @@ func TestCreateSecret_SameProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 			secret.ID = "sec-1"
 			return nil
 		},

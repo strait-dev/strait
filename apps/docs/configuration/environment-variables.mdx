@@ -187,10 +187,9 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `OIDC_AUDIENCE` | - | Expected OIDC audience. |
 | `OIDC_PUBLIC_KEY_PEM` | - | Public key used to verify OIDC tokens. |
 | `ENCRYPTION_KEY_OLD` | - | Comma-separated old encryption keys used during key rotation. |
-| `KEY_PROVIDER` | `local` | Key provider for envelope encryption: `local`, a key derived from the application key (at least 32 random bytes), or `aws-kms`. No stored data uses envelopes, so this does not change how existing secrets are encrypted. |
+| `KEY_PROVIDER` | `local` | Key provider for envelope encryption: `local`, a key derived from `SECRET_ENCRYPTION_KEY` (or `ENCRYPTION_KEY` when it is unset), or `aws-kms`. It wraps the data key of every stored secret, environment variable, and connection token. With `local`, the server does not start when that key is shorter than 32 bytes. |
 | `KMS_REQUIRED` | `false` | When `true`, the server does not start unless `KEY_PROVIDER` is `aws-kms`. |
-| `KMS_KEY_ID` | - | KMS key id or ARN. Required with `aws-kms`, and refused with `local`. Region and credentials come from the standard AWS variables, such as `AWS_REGION`. |
-| `KMS_ENVIRONMENT_KEY_IDS` | - | Comma-separated `environment_id=key_id` pairs that give an environment its own KMS key. Other environments use `KMS_KEY_ID`. |
+| `KMS_KEY_ID` | - | Default KMS key id or ARN; an environment may name its own key. Required with `aws-kms`, and refused with `local`. Region and credentials come from the standard AWS variables, such as `AWS_REGION`. |
 
 ## Object storage
 

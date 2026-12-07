@@ -474,7 +474,8 @@ func TestHandleApproveDeviceCode_EnvironmentScopedCallerCreatesEnvironmentScoped
 				ExpiresAt:  time.Now().Add(10 * time.Minute),
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			require.Equal(t, "proj-1", projectID)
 
 			return &store.ProjectQuota{ProjectID: projectID}, nil
@@ -520,7 +521,8 @@ func TestHandleApproveDeviceCode_AppliesProjectMaxKeyLifetime(t *testing.T) {
 				ExpiresAt:  time.Now().Add(10 * time.Minute),
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 7}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {

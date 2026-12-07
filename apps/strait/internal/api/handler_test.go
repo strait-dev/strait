@@ -1698,7 +1698,8 @@ func TestHandleTriggerJob_DryRunMode(t *testing.T) {
 				MaxAttempts: 3,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID}, nil
 		},
 		CountProjectQueuedRunsFunc: func(_ context.Context, projectID string) (int, error) {
@@ -2192,10 +2193,10 @@ func TestHandleGetEnvironment_Success(t *testing.T) {
 				Variables: map[string]string{"LOG_LEVEL": "debug"},
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, id string) (map[string]string, error) {
+		ListResolvedEnvironmentVariableNamesFunc: func(_ context.Context, _ store.TenantScope, id string) ([]string, error) {
 			require.Equal(t, "env-1", id)
 
-			return map[string]string{"LOG_LEVEL": "debug", "REGION": "us-east-1"}, nil
+			return []string{"LOG_LEVEL", "REGION"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -2251,10 +2252,10 @@ func TestHandleGetResolvedVariables_Success(t *testing.T) {
 		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "test", Slug: "test"}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, id string) (map[string]string, error) {
+		ListResolvedEnvironmentVariableNamesFunc: func(_ context.Context, _ store.TenantScope, id string) ([]string, error) {
 			require.Equal(t, "env-1", id)
 
-			return map[string]string{"API_URL": "https://api.example.com", "LOG_LEVEL": "debug"}, nil
+			return []string{"API_URL", "LOG_LEVEL"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -2268,7 +2269,7 @@ func TestHandleGetResolvedVariables_Success(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(), &resp,
 	))
-	require.Equal(t, "https://api.example.com",
+	require.Equal(t, maskedVariableValue,
 
 		resp["variables"]["API_URL"])
 }
@@ -2852,7 +2853,7 @@ func TestHandleTriggerJob_NullByteInPayload_DoesNotCrash(t *testing.T) {
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
 			return nil, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {

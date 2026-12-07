@@ -38,7 +38,7 @@ func (s *CostPGStore) Pool() *pgxpool.Pool { return s.pool }
 func (s *CostPGStore) GetProjectOrgID(ctx context.Context, projectID string) (string, error) {
 	var orgID *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT org_id FROM projects WHERE id = $1
+		SELECT org_ref_of(org_id) FROM projects WHERE id = $1
 	`, projectID).Scan(&orgID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A run can name a project that has no projects row (projects created
@@ -125,7 +125,7 @@ func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, fro
 	endExclusive := to.AddDate(0, 0, 1)
 	query := `
 		WITH run_counts AS (
-			SELECT p.org_id,
+			SELECT org_ref_of(p.org_id) AS org_id,
 				jr.project_id,
 				DATE(jr.created_at) AS period_date,
 				COUNT(*)::bigint AS runs_count,
@@ -136,12 +136,12 @@ func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, fro
 				MAX(jr.created_at) AS updated_at
 			FROM job_runs jr
 			JOIN projects p ON p.id = jr.project_id
-			WHERE p.org_id = $1
+			WHERE p.org_id = org_id_of($1)
 			  AND jr.created_at >= $2
 			  AND jr.created_at < $3
 			GROUP BY p.org_id, jr.project_id, DATE(jr.created_at)
 			), recorded_compute AS (
-				SELECT p.org_id,
+				SELECT org_ref_of(p.org_id) AS org_id,
 					ud.project_id,
 					ud.day AS period_date,
 					0::bigint AS runs_count,
@@ -152,7 +152,7 @@ func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, fro
 					MAX(ud.updated_at) AS updated_at
 				FROM usage_daily ud
 				JOIN projects p ON p.id = ud.project_id
-				WHERE p.org_id = $1
+				WHERE p.org_id = org_id_of($1)
 				  AND ud.meter IN ('compute_cost', 'token_cost')
 				  AND ud.day >= $2::date
 				  AND ud.day < $3::date
@@ -195,7 +195,7 @@ func (s *CostPGStore) GetProjectBudget(ctx context.Context, projectID string) (i
 	var action string
 	err := s.pool.QueryRow(ctx, `
 		SELECT COALESCE(monthly_budget_microusd, -1), COALESCE(budget_action, 'notify')
-		FROM project_quotas
+		FROM project_settings
 		WHERE project_id = $1
 	`, projectID).Scan(&budget, &action)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -209,7 +209,7 @@ func (s *CostPGStore) GetProjectBudget(ctx context.Context, projectID string) (i
 
 func (s *CostPGStore) SetProjectBudget(ctx context.Context, projectID string, budgetMicro int64, action string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO project_quotas (project_id, monthly_budget_microusd, budget_action)
+		INSERT INTO project_settings (project_id, monthly_budget_microusd, budget_action)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (project_id) DO UPDATE
 		SET monthly_budget_microusd = EXCLUDED.monthly_budget_microusd,

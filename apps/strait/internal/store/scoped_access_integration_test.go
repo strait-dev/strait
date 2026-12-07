@@ -345,12 +345,12 @@ func TestScopedChildrenAndJoins(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, map[string]string{"INHERITED": "from-a", "OWN": "child"}, resolved)
 
-		_, err = testDB.Pool.Exec(ctx, `UPDATE environments SET parent_id = $2 WHERE id = $1`, childA.ID, parentB.ID)
-		require.NoError(t, err)
+		_, err = testDB.Pool.Exec(ctx, `UPDATE environments SET parent_environment_id = $2 WHERE id = $1`, childA.ID, parentB.ID)
+		require.Error(t, err, "the foreign key holds a parent to its child's project")
 
 		resolved, err = q.GetResolvedEnvironmentVariables(ctx, a.project, childA.ID)
 		require.NoError(t, err)
-		assert.Equal(t, map[string]string{"OWN": "child"}, resolved)
+		assert.Equal(t, map[string]string{"INHERITED": "from-a", "OWN": "child"}, resolved)
 	})
 }
 

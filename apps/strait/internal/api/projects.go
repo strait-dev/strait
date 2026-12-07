@@ -4,20 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"log/slog"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
+	"strait/internal/projects"
 	"strait/internal/store"
 )
 
-// CreateProjectRequest is the request body for creating a project.
+// CreateProjectRequest is the request body for creating a project. Strait
+// generates the project id.
 type CreateProjectRequest struct {
-	ID    string `json:"id" validate:"required"`
 	OrgID string `json:"org_id" validate:"required"`
 	Name  string `json:"name" validate:"required,min=2"`
+	// Slug is unique among the organization's live projects. Left empty, it is
+	// derived from the name.
+	Slug string `json:"slug,omitempty" validate:"omitempty,max=63"`
 }
 
 // CreateProjectInput is the typed input for creating a project.
@@ -42,88 +45,60 @@ func (s *Server) handleCreateProject(ctx context.Context, input *CreateProjectIn
 		return nil, newValidationError(err)
 	}
 
+	if req.Slug != "" && req.Slug != store.ProjectSlug(req.Slug) {
+		return nil, huma.Error400BadRequest("slug must be lower-case letters, digits, and single hyphens")
+	}
 	project := &domain.Project{
-		ID:    req.ID,
 		OrgID: req.OrgID,
 		Name:  req.Name,
+		Slug:  req.Slug,
 	}
 
-	if err := s.createProjectWithLimit(ctx, project); err != nil {
-		return nil, err
+	var admit func(context.Context) error
+	if s.projectLimit != nil {
+		admit = func(ctx context.Context) error {
+			if err := s.projectLimit.CheckProjectCreate(ctx, project.OrgID); err != nil {
+				return limitSeamError("project_create", err)
+			}
+			return nil
+		}
+	}
+	revived, err := s.projectService().CreateProject(ctx, project, admit)
+	if err != nil {
+		return nil, projectAPIError(err, "create")
 	}
 
 	s.emitAuditEvent(auditContextWithProject(ctx, project.ID), domain.AuditActionProjectCreated, "project", project.ID, map[string]any{
-		"name":   project.Name,
-		"org_id": project.OrgID,
+		"name":    project.Name,
+		"org_id":  project.OrgID,
+		"slug":    project.Slug,
+		"revived": revived,
 	})
 
 	return &CreateProjectOutput{Body: project}, nil
 }
 
-func (s *Server) createProjectWithLimit(ctx context.Context, project *domain.Project) error {
-	if s.txPool != nil && s.projectLimit != nil {
-		return s.createProjectWithLimitInTx(ctx, project)
-	}
-	if s.projectLimit != nil {
-		if err := s.checkProjectCreateLimit(ctx, project.OrgID); err != nil {
-			return err
-		}
-	}
-	if err := s.store.CreateProject(ctx, project); err != nil {
-		return projectCreateAPIError(err)
-	}
-	s.seedProjectSystemRoles(ctx, project.ID)
-	return nil
-}
-
-// createProjectWithLimitInTx runs the limit check and the insert under one
-// per-organization advisory lock so two concurrent creates cannot both pass a
-// check made at limit minus one.
-func (s *Server) createProjectWithLimitInTx(ctx context.Context, project *domain.Project) error {
-	err := store.WithTx(ctx, s.txPool, func(q *store.Queries) error {
-		if err := q.AdvisoryXactLock(ctx, orgAdvisoryLockID(project.OrgID)); err != nil {
-			return fmt.Errorf("advisory lock: %w", err)
-		}
-		if err := s.checkProjectCreateLimit(ctx, project.OrgID); err != nil {
-			return err
-		}
-		if err := q.CreateProject(ctx, project); err != nil {
-			return fmt.Errorf("create project: %w", err)
-		}
-		if err := q.SeedProjectSystemRoles(ctx, project.ID); err != nil {
-			slog.Error("failed to seed system roles for project", "project_id", project.ID, "error", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return projectCreateAPIError(err)
-	}
-	return nil
-}
-
-func (s *Server) checkProjectCreateLimit(ctx context.Context, orgID string) error {
-	if err := s.projectLimit.CheckProjectCreate(ctx, orgID); err != nil {
-		return limitSeamError("project_create", err)
-	}
-	return nil
-}
-
-func (s *Server) seedProjectSystemRoles(ctx context.Context, projectID string) {
-	if err := s.store.SeedProjectSystemRoles(ctx, projectID); err != nil {
-		slog.Error("failed to seed system roles for project", "project_id", projectID, "error", err)
-	}
-}
-
-func projectCreateAPIError(err error) error {
+// projectAPIError maps a projects failure to its response. A limit seam's own
+// status is kept.
+func projectAPIError(err error, action string) error {
 	var statusErr huma.StatusError
 	if errors.As(err, &statusErr) {
-		return err
+		return statusErr
 	}
-	if errors.Is(err, store.ErrProjectOrgMismatch) {
-		return huma.Error409Conflict("project already exists in a different organization")
+	switch {
+	case errors.Is(err, projects.ErrProjectNotFound):
+		return huma.Error404NotFound("project not found")
+	case errors.Is(err, projects.ErrSlugTaken):
+		return huma.Error409Conflict("project slug already in use in this organization")
+	case errors.Is(err, projects.ErrActiveRuns):
+		return huma.Error409Conflict("project has active runs: cancel them first")
+	case errors.Is(err, projects.ErrProjectSuspended):
+		return huma.Error403Forbidden("project is suspended")
+	case errors.Is(err, projects.ErrInvalidSettings):
+		return huma.Error400BadRequest(err.Error())
 	}
-	slog.Error("failed to create project", "error", err)
-	return huma.Error500InternalServerError("failed to create project")
+	slog.Error("project operation failed", "action", action, "error", err)
+	return huma.Error500InternalServerError("failed to " + action + " project")
 }
 
 // ListProjectsInput is the typed input for listing projects.
@@ -150,17 +125,16 @@ func (s *Server) handleListProjects(ctx context.Context, input *ListProjectsInpu
 	if err != nil {
 		return nil, err
 	}
-	projects, err := s.store.ListProjectsByOrg(ctx, org)
+	list, err := s.projectService().ListProjects(ctx, org)
 	if err != nil {
-		slog.Error("failed to list projects", "error", err)
-		return nil, huma.Error500InternalServerError("failed to list projects")
+		return nil, projectAPIError(err, "list")
 	}
 
-	if projects == nil {
-		projects = []domain.Project{}
+	if list == nil {
+		list = []domain.Project{}
 	}
 
-	return &ListProjectsOutput{Body: projects}, nil
+	return &ListProjectsOutput{Body: list}, nil
 }
 
 // GetProjectInput is the typed input for getting a project.
@@ -242,25 +216,16 @@ func (s *Server) handleDeleteProject(ctx context.Context, input *DeleteProjectIn
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.DeleteProject(ctx, scope); err != nil {
-		if errors.Is(err, store.ErrProjectNotFound) {
-			return nil, huma.Error404NotFound("project not found")
-		}
-		slog.Error("failed to delete project", "error", err)
-		return nil, huma.Error500InternalServerError("failed to delete project")
+	if err := s.projectService().RequireWritable(ctx, scope); err != nil {
+		return nil, projectAPIError(err, "delete")
+	}
+	if err := s.projectService().DeleteProject(ctx, scope); err != nil {
+		return nil, projectAPIError(err, "delete")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionProjectDeleted, "project", input.ProjectID, nil)
 
 	return nil, nil
-}
-
-// orgAdvisoryLockID returns a deterministic int64 hash of the org ID for use
-// as a pg_advisory_xact_lock key, serializing per-org project creation.
-func orgAdvisoryLockID(orgID string) int64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(orgID))
-	return int64(h.Sum64()) //nolint:gosec // advisory lock IDs can wrap
 }
 
 // validateProjectBelongsToCallerOrg checks that the caller's project and the
@@ -298,4 +263,89 @@ func (s *Server) validateProjectBelongsToCallerOrg(ctx context.Context, targetPr
 		return errors.New("project does not belong to caller's organization")
 	}
 	return nil
+}
+
+// ProjectSuspensionInput names the project to suspend or resume.
+type ProjectSuspensionInput struct {
+	ProjectID string `path:"projectID"`
+}
+
+// ProjectSuspensionOutput is the project after the change.
+type ProjectSuspensionOutput struct {
+	Body *domain.Project
+}
+
+func (s *Server) handleSuspendProject(ctx context.Context, input *ProjectSuspensionInput) (*ProjectSuspensionOutput, error) {
+	return s.setProjectSuspended(ctx, input.ProjectID, true)
+}
+
+func (s *Server) handleResumeProject(ctx context.Context, input *ProjectSuspensionInput) (*ProjectSuspensionOutput, error) {
+	return s.setProjectSuspended(ctx, input.ProjectID, false)
+}
+
+func (s *Server) setProjectSuspended(ctx context.Context, projectID string, suspended bool) (*ProjectSuspensionOutput, error) {
+	if !isInternalCaller(ctx) {
+		return nil, huma.Error403Forbidden("suspension requires the internal secret")
+	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	project, err := s.projectService().SetSuspended(ctx, scope, suspended)
+	if err != nil {
+		return nil, projectAPIError(err, "suspend")
+	}
+	action := domain.AuditActionProjectResumed
+	if suspended {
+		action = domain.AuditActionProjectSuspended
+	}
+	s.emitAuditEvent(auditContextWithProject(ctx, project.ID), action, "project", project.ID, nil)
+	return &ProjectSuspensionOutput{Body: project}, nil
+}
+
+// OrgMemberInput names a user of an organization.
+type OrgMemberInput struct {
+	OrgID  string `path:"orgID"`
+	UserID string `path:"userID"`
+}
+
+func (s *Server) handleAddOrgMember(ctx context.Context, input *OrgMemberInput) (*struct{}, error) {
+	org, err := s.orgMemberScope(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.projectService().AddMember(ctx, org, input.UserID); err != nil {
+		return nil, projectAPIError(err, "add a member to")
+	}
+	return nil, nil
+}
+
+func (s *Server) handleRemoveOrgMember(ctx context.Context, input *OrgMemberInput) (*struct{}, error) {
+	org, err := s.orgMemberScope(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.projectService().RemoveMember(ctx, org, input.UserID); err != nil {
+		return nil, projectAPIError(err, "remove a member from")
+	}
+	for _, projectID := range org.ProjectIDs() {
+		s.invalidatePermissionCacheForUser(ctx, projectID, input.UserID)
+		s.emitAuditEvent(auditContextWithProject(ctx, projectID), domain.AuditActionPermissionRevoked, "role", "", map[string]any{
+			"user_id":    input.UserID,
+			"project_id": projectID,
+		})
+	}
+	return nil, nil
+}
+
+// orgMemberScope admits only the internal secret: membership is decided by the
+// sign-in service, never by a project's key.
+func (s *Server) orgMemberScope(ctx context.Context, input *OrgMemberInput) (store.OrgScope, error) {
+	if !isInternalCaller(ctx) {
+		return store.OrgScope{}, huma.Error403Forbidden("organization membership requires the internal secret")
+	}
+	if input.OrgID == "" || input.UserID == "" {
+		return store.OrgScope{}, huma.Error400BadRequest("org id and user id are required")
+	}
+	return s.requestOrgScope(ctx, input.OrgID)
 }

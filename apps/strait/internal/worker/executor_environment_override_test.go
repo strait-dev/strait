@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	orcstore "strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -125,7 +127,7 @@ func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint(t *testing
 				environment !=
 					"env-1")
 
-		return []domain.JobSecret{{SecretKey: "API_KEY", EncryptedValue: "super-secret"}}, nil
+		return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("super-secret"))}}, nil
 	}
 
 	exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, originalServer.Client())
@@ -183,6 +185,51 @@ func TestExecutor_EnvironmentOverride_ErrorFallsBackToOriginal(t *testing.T) {
 		domain.RunStateCompleted,
 
 		calls[1].to)
+}
+
+func TestExecutor_UnopenedValuesSendNothing(t *testing.T) {
+	t.Parallel()
+	notOpened := fmt.Errorf("%w: key store is unavailable", orcstore.ErrValueNotOpened)
+	cases := map[string]func(store *mockExecutorStore){
+		"PROJ-062 a variable that cannot be opened": func(store *mockExecutorStore) {
+			store.getResolvedEnvVarsFn = func(_ context.Context, _ string) (map[string]string, error) {
+				return nil, notOpened
+			}
+		},
+		"PROJ-062 a job secret that cannot be opened": func(store *mockExecutorStore) {
+			store.listSecretsFn = func(_ context.Context, _, _ string) ([]domain.JobSecret, error) {
+				return nil, notOpened
+			}
+		},
+	}
+	for name, arrange := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var requests atomic.Int32
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer endpoint.Close()
+
+			store := &mockExecutorStore{}
+			store.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
+				job := testJob(endpoint.URL, 1, 5)
+				job.EnvironmentID = "env-1"
+				return job, nil
+			}
+			arrange(store)
+
+			exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, endpoint.Client())
+
+			exec.execute(context.Background(), testRun(1))
+
+			require.Zero(t, requests.Load())
+			for _, call := range store.statusUpdates() {
+				require.NotEqual(t, domain.RunStateCompleted, call.to)
+			}
+		})
+	}
 }
 
 func TestExecutor_EnvironmentOverride_SSRFBlocked(t *testing.T) {

@@ -199,7 +199,7 @@ func TestQuotaCache_PropagatesError(t *testing.T) {
 func TestQuotaCache_NilQuotaIsCached(t *testing.T) {
 	t.Parallel()
 
-	// "No project_quotas row" is a legitimate result the trigger path treats
+	// "No project_settings row" is a legitimate result the trigger path treats
 	// as "no per-project cap"; we must cache it just as eagerly as a real row.
 	var calls atomic.Int64
 	c := newQuotaCacheWithLoader(5*time.Second, &calls, nil, nil)

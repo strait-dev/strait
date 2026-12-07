@@ -100,7 +100,7 @@ type QueueDepthMonitorStore interface {
 // AutoRotateAPIKeysStore is an optional interface for automatic API key rotation.
 type AutoRotateAPIKeysStore interface {
 	ListAPIKeysDueRotation(ctx context.Context) ([]domain.APIKey, error)
-	GetProjectQuota(ctx context.Context, projectID string) (*store.ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
 	CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
 	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
@@ -1693,7 +1693,11 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 }
 
 func autoRotatedAPIKeyExpiry(ctx context.Context, rotateStore AutoRotateAPIKeysStore, oldKey domain.APIKey) (*time.Time, error) {
-	quota, err := rotateStore.GetProjectQuota(ctx, oldKey.ProjectID)
+	scope, err := store.NewProjectScope(oldKey.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("scope project: %w", err)
+	}
+	quota, err := rotateStore.GetProjectQuota(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("load project quota: %w", err)
 	}

@@ -32,7 +32,8 @@ func TestHandleTriggerDryRunReturnsValidationResult(t *testing.T) {
 				MaxAttempts: 2,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			require.Equal(t, "project-1",
 				projectID)
 

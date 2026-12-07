@@ -74,6 +74,11 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	if !e.transitionRunToRunning(ctx, run) {
 		return
 	}
+	var overrideErr *dispatch.SetupError
+	if errors.As(readiness.setupErr, &overrideErr) {
+		e.handleDispatchSetupFailure(ctx, run, job, overrideErr)
+		return
+	}
 
 	e.heartbeat.Register(run.ID)
 	defer e.heartbeat.Deregister(run.ID)

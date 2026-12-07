@@ -282,6 +282,11 @@ func runServe(ctx context.Context, modeOverride string) error {
 	}
 	queries.SetSecretEncryptionKey(cfg.SecretEncryptionKey)
 	queries.SetOldSecretEncryptionKeys(cfg.EncryptionKeyOld)
+	sealer, err := newSealer(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	queries.SetSealer(sealer)
 	if cfg.RunRetentionShort > 0 {
 		queries.SetMaxSLOWindowHours(int(cfg.RunRetentionShort.Hours()))
 	}

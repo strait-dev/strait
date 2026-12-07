@@ -11,7 +11,10 @@ import (
 type httpDispatchReadiness struct {
 	prefetch        dispatchPrefetch
 	releaseBulkhead func()
-	ok              bool
+	// setupErr is why the call cannot be built. The run is started before it
+	// is ended, like any other setup failure.
+	setupErr error
+	ok       bool
 }
 
 func (e *Executor) prepareHTTPDispatch(
@@ -20,7 +23,7 @@ func (e *Executor) prepareHTTPDispatch(
 	job *domain.Job,
 	policy executionPolicy,
 ) httpDispatchReadiness {
-	e.applyEnvironmentEndpointOverride(ctx, run, job)
+	setupErr := e.applyEnvironmentEndpointOverride(ctx, run, job)
 	prefetch := e.prefetchDispatchGuards(ctx, job, policy)
 	if !e.checkEndpointGuards(ctx, run, job, prefetch) {
 		return httpDispatchReadiness{}
@@ -33,6 +36,7 @@ func (e *Executor) prepareHTTPDispatch(
 	return httpDispatchReadiness{
 		prefetch:        prefetch,
 		releaseBulkhead: releaseBulkhead,
+		setupErr:        setupErr,
 		ok:              true,
 	}
 }

@@ -385,7 +385,7 @@ func TestSealingLeaksNothing(t *testing.T) {
 	fake := kmsfake.New()
 	t.Cleanup(fake.Close)
 	arn := fake.CreateKey()
-	keys, err := crypto.NewKMSKeyProvider(fake.Client(), crypto.KMSKeys{Default: arn})
+	keys, err := crypto.NewKMSKeyProvider(fake.Client(), arn)
 	require.NoError(t, err)
 	var logged bytes.Buffer
 	sealer := projects.NewSealer(keys, fastRetry(), projects.WithSealLogger(slog.New(slog.NewJSONHandler(&logged, nil))))

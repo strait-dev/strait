@@ -175,6 +175,9 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 	if err := validateWorkflowConfig(wf.Cron, wf.CronTimezone, wf.MaxParallelSteps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
+	if err := s.checkProjectScheduleInterval(ctx, wf.ProjectID, wf.Cron); err != nil {
+		return nil, err
+	}
 
 	if wf.Cron != "" {
 		if err := s.admitCreate(ctx, wf.ProjectID, usage.LimitCronSchedules); err != nil {
@@ -480,6 +483,11 @@ func (s *Server) applyWorkflowUpdate(ctx context.Context, state *updateWorkflowS
 	}
 	if err := validateWorkflowConfig(wf.Cron, wf.CronTimezone, wf.MaxParallelSteps); err != nil {
 		return huma.Error400BadRequest(err.Error())
+	}
+	if req.Cron != nil {
+		if err := s.checkProjectScheduleInterval(ctx, wf.ProjectID, wf.Cron); err != nil {
+			return err
+		}
 	}
 	wf.UpdatedBy = actorFromContext(ctx)
 	return nil

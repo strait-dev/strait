@@ -882,7 +882,7 @@ func (q *Queries) deleteAuditEventsBefore(ctx context.Context, projectID string,
 // DeleteAuditEventsBeforeExcluding trims audit events across all projects
 // except those listed in excludeProjectIDs. Used by the retention reaper to
 // apply the server-wide default to every project that does not have a
-// per-project override in project_quotas.audit_retention_days.
+// per-project override in project_settings.audit_retention_days.
 //
 // Emits one tombstone anchor row per affected (project, shard) pair. Per
 // project the trim + tombstones run in their own transaction by calling

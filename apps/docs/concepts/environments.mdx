@@ -79,17 +79,29 @@ Production-EU (child, parent_id = Production)
   # API_KEY and TIMEOUT inherited from parent
 ```
 
-Strait resolves variables by walking up the parent chain and flattening the result. Child values win on conflicts.
+Strait resolves variables by walking up the parent chain and flattening the result. Child values win on conflicts. A parent must be an environment of the same project, a chain holds at most 10 environments, and a parent that has children cannot be deleted.
 
 ## Creating Environments
 
-Environments are created explicitly through the API or dashboard. New projects do not auto-provision development, staging, or production environments.
+Every new project has the `development`, `staging`, and `production` environments, which cannot be deleted. Create others through the API or dashboard.
+
+## Archiving
+
+`POST /v1/environments/{envID}/archive` stops new runs in an environment. Its jobs are paused, which also stops their schedules, and its variables and secrets are kept. Runs that already exist are not touched. `POST /v1/environments/{envID}/unarchive` resumes the jobs that archiving paused. A job paused for another reason stays paused.
+
+## Reading Variables
+
+Variable values are write-only. Environment responses list variable names, and `GET /v1/environments/{envID}/variables` returns every name, inherited ones included, with the value `[redacted]`. Writing `[redacted]` back as a value is refused with `400`.
+
+An update that includes `variables` replaces the whole set.
 
 ## URL Validation
 
 When an environment defines `ENDPOINT_URL`, Strait validates the URL to prevent requests to private networks. Private IP ranges (`10.0.0.0/8`, `192.168.0.0/16`) and loopback addresses (`127.0.0.1`) are blocked. Validation runs both when you update the environment and when the job dispatches.
 
-Environment variables are encrypted at rest when `SECRET_ENCRYPTION_KEY` is configured.
+Every variable value is sealed at rest with its own data key, wrapped by the configured [key provider](/configuration/environment-variables). If a value cannot be opened at dispatch, for example while the key store is unavailable, the run is not sent and is retried.
+
+With the `aws-kms` provider, an environment can use its own KMS key: set `kms_key_arn` when you update it. Only a request that carries the internal secret may set that field. Values written afterwards use the new key.
 
 ## Related
 

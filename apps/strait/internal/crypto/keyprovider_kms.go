@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -34,28 +33,12 @@ type KMSAPI interface {
 
 var _ KMSAPI = (*kms.Client)(nil)
 
-// KMSKeys says which KMS key wraps the data keys of an environment.
-type KMSKeys struct {
-	// Default wraps data keys for every environment that has no entry of its
-	// own, and for project-wide values.
-	Default string
-	// ByEnvironment maps an environment id to its KMS key id, ARN or alias.
-	ByEnvironment map[string]string
-}
-
-func (k KMSKeys) forScope(scope KeyScope) string {
-	if id, ok := k.ByEnvironment[scope.EnvironmentID]; ok && scope.EnvironmentID != "" {
-		return id
-	}
-	return k.Default
-}
-
 // KMSKeyProvider wraps data keys with AWS KMS. The encryption context carries
 // the project and environment ids, so KMS refuses to unwrap a data key under
 // another scope and records both ids in its audit log.
 type KMSKeyProvider struct {
-	client KMSAPI
-	keys   KMSKeys
+	client     KMSAPI
+	defaultKey string
 }
 
 var _ KeyProvider = (*KMSKeyProvider)(nil)
@@ -76,15 +59,13 @@ func NewKMSClient(ctx context.Context) (*kms.Client, error) {
 	return kms.NewFromConfig(cfg), nil
 }
 
-// NewKMSKeyProvider returns an adapter over client.
-func NewKMSKeyProvider(client KMSAPI, keys KMSKeys) (*KMSKeyProvider, error) {
-	if keys.Default == "" {
+// NewKMSKeyProvider returns an adapter over client. defaultKeyID wraps the data
+// keys of every scope that names no key of its own.
+func NewKMSKeyProvider(client KMSAPI, defaultKeyID string) (*KMSKeyProvider, error) {
+	if defaultKeyID == "" {
 		return nil, errKMSNoDefaultKey
 	}
-	return &KMSKeyProvider{
-		client: client,
-		keys:   KMSKeys{Default: keys.Default, ByEnvironment: maps.Clone(keys.ByEnvironment)},
-	}, nil
+	return &KMSKeyProvider{client: client, defaultKey: defaultKeyID}, nil
 }
 
 // Name returns "aws-kms".
@@ -97,8 +78,12 @@ func (p *KMSKeyProvider) NewDataKey(ctx context.Context, scope KeyScope) (DataKe
 	if err := scope.Validate(); err != nil {
 		return DataKey{}, err
 	}
+	keyID := scope.KeyID
+	if keyID == "" {
+		keyID = p.defaultKey
+	}
 	out, err := p.client.GenerateDataKey(ctx, &kms.GenerateDataKeyInput{
-		KeyId:             aws.String(p.keys.forScope(scope)),
+		KeyId:             aws.String(keyID),
 		KeySpec:           kmstypes.DataKeySpecAes256,
 		EncryptionContext: kmsEncryptionContext(scope),
 	})
@@ -107,7 +92,7 @@ func (p *KMSKeyProvider) NewDataKey(ctx context.Context, scope KeyScope) (DataKe
 	}
 	defer clear(out.Plaintext)
 
-	keyID := aws.ToString(out.KeyId)
+	keyID = aws.ToString(out.KeyId)
 	if len(out.Plaintext) != DataKeySize || len(out.CiphertextBlob) == 0 || keyID == "" {
 		return DataKey{}, fmt.Errorf("%w: kms returned an incomplete data key", ErrKeyStoreUnavailable)
 	}

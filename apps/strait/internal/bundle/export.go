@@ -158,12 +158,11 @@ func exportEnvironments(environments []domain.Environment) []EnvironmentSpec {
 			IsStandard: e.IsStandard,
 		}
 
-		// Redact sensitive variable values.
-		if len(e.Variables) > 0 {
-			redacted := make(map[string]string, len(e.Variables))
-			for k, v := range e.Variables {
-				_ = v
-				redacted[k] = RedactedPlaceholder
+		// Only the names travel: a read of an environment carries no values.
+		if len(e.VariableKeys) > 0 {
+			redacted := make(map[string]string, len(e.VariableKeys))
+			for _, name := range e.VariableKeys {
+				redacted[name] = RedactedPlaceholder
 			}
 			spec.Variables = redacted
 		}

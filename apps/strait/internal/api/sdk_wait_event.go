@@ -79,7 +79,11 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 		if err := txStore.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil); err != nil {
 			return fmt.Errorf("update run status: %w", err)
 		}
-		quota, qErr := txStore.GetProjectQuota(ctx, run.ProjectID)
+		var quota *store.ProjectQuota
+		scope, qErr := store.NewProjectScope(run.ProjectID)
+		if qErr == nil {
+			quota, qErr = txStore.GetProjectQuota(ctx, scope)
+		}
 		if qErr == nil && quota != nil && quota.MaxActiveEventTriggers > 0 {
 			active, cErr := txStore.CountActiveEventTriggersByProject(ctx, run.ProjectID)
 			if cErr != nil {

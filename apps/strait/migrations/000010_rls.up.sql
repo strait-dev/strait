@@ -11,7 +11,8 @@ ALTER TABLE event_triggers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_memory ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_runs ENABLE ROW LEVEL SECURITY;
-ALTER TABLE job_secrets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE secrets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_slo_evaluations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_slos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE jobs ENABLE ROW LEVEL SECURITY;
@@ -40,7 +41,8 @@ ALTER TABLE event_triggers FORCE ROW LEVEL SECURITY;
 ALTER TABLE job_groups FORCE ROW LEVEL SECURITY;
 ALTER TABLE job_memory FORCE ROW LEVEL SECURITY;
 ALTER TABLE job_runs FORCE ROW LEVEL SECURITY;
-ALTER TABLE job_secrets FORCE ROW LEVEL SECURITY;
+ALTER TABLE secrets FORCE ROW LEVEL SECURITY;
+ALTER TABLE connections FORCE ROW LEVEL SECURITY;
 ALTER TABLE job_slo_evaluations FORCE ROW LEVEL SECURITY;
 ALTER TABLE job_slos FORCE ROW LEVEL SECURITY;
 ALTER TABLE jobs FORCE ROW LEVEL SECURITY;
@@ -92,7 +94,9 @@ CREATE POLICY tenant_isolation ON job_memory USING (((project_id = rls_project_i
 
 CREATE POLICY tenant_isolation ON job_runs USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
-CREATE POLICY tenant_isolation ON job_secrets USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON secrets USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+
+CREATE POLICY tenant_isolation ON connections USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON job_slo_evaluations USING ((EXISTS ( SELECT 1
    FROM job_slos s

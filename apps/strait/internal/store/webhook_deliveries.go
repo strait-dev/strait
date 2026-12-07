@@ -253,7 +253,7 @@ func (q *Queries) ClaimPendingWebhookRetries(ctx context.Context, limit int, lea
 		SELECT claimed.id, claimed.run_id, claimed.job_id, claimed.webhook_url, claimed.webhook_retry_policy, claimed.status,
 		       claimed.attempts, claimed.max_attempts, claimed.last_status_code, claimed.last_error, claimed.next_retry_at,
 		       claimed.delivered_at, claimed.created_at, claimed.updated_at, claimed.event_trigger_id, claimed.subscription_id,
-		       claimed.payload, claimed.webhook_secret, claimed.project_id, claimed.project_id, COALESCE(p.org_id, ''), claimed.claim_token, claimed.lease_expires_at
+		       claimed.payload, claimed.webhook_secret, claimed.project_id, claimed.project_id, COALESCE(org_ref_of(p.org_id), ''), claimed.claim_token, claimed.lease_expires_at
 		FROM claimed
 		LEFT JOIN projects p ON p.id = claimed.project_id`
 
@@ -411,7 +411,7 @@ func (q *Queries) ListPendingWebhookRetries(ctx context.Context) ([]domain.Webho
 	query := `SELECT wd.id, wd.run_id, wd.job_id, wd.webhook_url, wd.webhook_retry_policy, wd.status, wd.attempts, wd.max_attempts,
 					 wd.last_status_code, wd.last_error, wd.next_retry_at, wd.delivered_at, wd.created_at, wd.updated_at,
 					 wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, wd.project_id,
-					 wd.project_id AS scope_project_id, COALESCE(p.org_id, '')
+					 wd.project_id AS scope_project_id, COALESCE(org_ref_of(p.org_id), '')
 			  FROM webhook_deliveries wd
 			  LEFT JOIN projects p ON p.id = wd.project_id
 			  WHERE wd.status = 'pending' AND wd.next_retry_at IS NOT NULL AND wd.next_retry_at <= NOW()

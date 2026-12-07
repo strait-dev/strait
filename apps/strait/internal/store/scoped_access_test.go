@@ -354,6 +354,7 @@ func TestScopedFilesHaveNoUnscopedStatement(t *testing.T) {
 
 	withoutScope := map[string]string{
 		"CreateProject":      "creates the tenant, so there is none yet",
+		"ProvisionProject":   "creates the tenant, so there is none yet",
 		"TryAcquireCronFire": "builds the project scope from the id it is given",
 	}
 	scopes := map[string]bool{"ProjectScope": true, "TenantScope": true, "OrgScope": true, "SystemScope": true}

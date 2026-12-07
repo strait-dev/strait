@@ -98,7 +98,7 @@ func TestBUN011_BundleCarriesEnvironmentsAndSubscriptions(t *testing.T) {
 	b, err := Export(ExportInput{
 		ProjectID: "proj-1",
 		Environments: []domain.Environment{
-			{Name: "Production", Slug: "production", Variables: map[string]string{"DB_URL": "postgres://u:p@h/db"}},
+			{Name: "Production", Slug: "production", VariableKeys: []string{"DB_URL"}},
 		},
 		Subscriptions: []domain.WebhookSubscription{
 			{WebhookURL: "https://hooks.example.com/a", EventTypes: []string{"run.completed", "run.failed"}, Secret: "whsec_live", Active: true},
@@ -125,7 +125,7 @@ func TestBUN013_VariableValuesNeverReachTheSerializedBundle(t *testing.T) {
 		ProjectID: "proj-1",
 		Jobs:      []domain.Job{{Slug: "j", Name: "J", WebhookSecret: "job-signing-secret"}},
 		Environments: []domain.Environment{
-			{Name: "Prod", Slug: "prod", Variables: map[string]string{"API_TOKEN": "tok-9f8e7d", "EMPTY": ""}},
+			{Name: "Prod", Slug: "prod", VariableKeys: []string{"API_TOKEN", "EMPTY"}},
 			{Name: "None", Slug: "none"},
 		},
 	})

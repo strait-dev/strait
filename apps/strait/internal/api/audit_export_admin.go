@@ -10,7 +10,7 @@ import (
 )
 
 // Admin-only endpoint for managing the per-project audit export row cap
-// stored in project_quotas.audit_export_row_cap. Access is restricted to
+// stored in project_settings.audit_export_row_cap. Access is restricted to
 // internal-secret callers (requireAdmin — mirrors the DLQ admin surface
 // in audit_deadletter_admin.go). Tenant isolation is structural: the
 // project_id always comes from the authenticated request context, so an
@@ -26,7 +26,7 @@ import (
 // and new caps — the audit surface audits its own admin changes.
 
 // UpdateAuditExportCapInput is the PUT body for the admin endpoint.
-// RowCap is an int64 because project_quotas.audit_export_row_cap is
+// RowCap is an int64 because project_settings.audit_export_row_cap is
 // BIGINT; a project legitimately exporting hundreds of millions of
 // rows is rare but representable.
 type UpdateAuditExportCapInput struct {

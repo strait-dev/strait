@@ -80,7 +80,6 @@ func TestIntegration_PROJ024_EnvironmentSlugIsUniquePerProject(t *testing.T) {
 func TestIntegration_PROJ047_DuplicateSecretNameInOneScope(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-047-" + newID())
@@ -90,20 +89,20 @@ func TestIntegration_PROJ047_DuplicateSecretNameInOneScope(t *testing.T) {
 	jobB := mustCreateJob(t, ctx, q, projectID)
 
 	mk := func(jobID, value string) *domain.JobSecret {
-		return &domain.JobSecret{ProjectID: projectID, JobID: jobID, Environment: env.ID, SecretKey: "API_TOKEN", EncryptedValue: value}
+		return &domain.JobSecret{ProjectID: projectID, JobID: jobID, Environment: env.ID, SecretKey: "API_TOKEN", Value: domain.NewSecretValue([]byte(value))}
 	}
 
-	require.NoError(t, q.CreateJobSecret(ctx, mk(jobA.ID, "v1")))
-	err := q.CreateJobSecret(ctx, mk(jobA.ID, "v2"))
+	require.NoError(t, q.CreateJobSecret(ctx, scopedProject(projectID), mk(jobA.ID, "v1")))
+	err := q.CreateJobSecret(ctx, scopedProject(projectID), mk(jobA.ID, "v2"))
 	assert.True(t, errors.Is(err, store.ErrJobSecretExists), "same job scope: %v", err)
-	assert.NoError(t, q.CreateJobSecret(ctx, mk(jobB.ID, "v3")), "the same name in another job scope is a different secret")
+	assert.NoError(t, q.CreateJobSecret(ctx, scopedProject(projectID), mk(jobB.ID, "v3")), "the same name in another job scope is a different secret")
 
-	require.NoError(t, q.CreateJobSecret(ctx, mk("", "env-wide")))
-	err = q.CreateJobSecret(ctx, mk("", "env-wide-2"))
+	require.NoError(t, q.CreateJobSecret(ctx, scopedProject(projectID), mk("", "env-wide")))
+	err = q.CreateJobSecret(ctx, scopedProject(projectID), mk("", "env-wide-2"))
 	assert.True(t, errors.Is(err, store.ErrJobSecretExists), "same environment scope: %v", err)
 
-	got, err := q.ListJobSecretsByJob(ctx, jobA.ID, env.ID)
+	got, err := q.ListJobSecretsByJob(ctx, scopedProject(projectID), jobA.ID, env.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	assert.Equal(t, "v1", got[0].Value, "the first value is kept")
+	assert.Equal(t, "v1", string(got[0].Value.Reveal()), "the first value is kept")
 }

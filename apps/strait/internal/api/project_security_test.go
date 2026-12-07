@@ -32,11 +32,11 @@ func TestProject_ConcurrentCreationSameOrg(t *testing.T) {
 
 	var createCount atomic.Int32
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+		ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
 			createCount.Add(1)
 			p.CreatedAt = time.Now()
 			p.UpdatedAt = time.Now()
-			return nil
+			return false, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -46,7 +46,7 @@ func TestProject_ConcurrentCreationSameOrg(t *testing.T) {
 	for i := range goroutines {
 		n := i
 		wg.Go(func() {
-			body := fmt.Sprintf(`{"id":"proj-%d","org_id":"org-race","name":"Project %d"}`, n, n)
+			body := fmt.Sprintf(`{"org_id":"org-race","name":"Project %d"}`, n)
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 			assert.False(
@@ -84,11 +84,11 @@ func TestProject_OrgLimitEnforcement(t *testing.T) {
 
 	createCalls := 0
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+		ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
 			createCalls++
 			p.CreatedAt = time.Now()
 			p.UpdatedAt = time.Now()
-			return nil
+			return false, nil
 		},
 	}
 	limit := &recordingProjectLimit{}
@@ -104,7 +104,7 @@ func TestProject_OrgLimitEnforcement(t *testing.T) {
 	})
 	t.Cleanup(srv.Close)
 
-	body := `{"id":"proj-new","org_id":"org-limited","name":"Second Project"}`
+	body := `{"org_id":"org-limited","name":"Second Project"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.Equal(t, http.StatusCreated, w.Code)
@@ -113,13 +113,13 @@ func TestProject_OrgLimitEnforcement(t *testing.T) {
 
 	limit.err = huma.Error402PaymentRequired("project limit reached")
 	w = httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"id":"proj-next","org_id":"org-limited","name":"Third"}`))
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"org_id":"org-limited","name":"Third"}`))
 	require.Equal(t, http.StatusPaymentRequired, w.Code)
 	require.Equal(t, 1, createCalls, "a rejected create must not reach the store")
 
 	limit.err = errors.New("limit store unavailable")
 	w = httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"id":"proj-last","org_id":"org-limited","name":"Fourth"}`))
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"org_id":"org-limited","name":"Fourth"}`))
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 	require.NotContains(t, w.Body.String(), "limit store unavailable", "seam internals must not reach the client")
 	require.Equal(t, 1, createCalls)
@@ -147,17 +147,16 @@ func TestProject_NameInjection(t *testing.T) {
 			t.Parallel()
 			var storedName string
 			ms := &APIStoreMock{
-				CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+				ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
 					storedName = p.Name
 					p.CreatedAt = time.Now()
 					p.UpdatedAt = time.Now()
-					return nil
+					return false, nil
 				},
 			}
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 			bodyBytes, _ := json.Marshal(map[string]string{
-				"id":     "proj-inj",
 				"org_id": "org-inj",
 				"name":   name,
 			})
@@ -183,13 +182,13 @@ func TestProject_SlugCollision(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, _ *domain.Project) error {
-			return fmt.Errorf("duplicate key value violates unique constraint")
+		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
+			return false, fmt.Errorf("duplicate key value violates unique constraint")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-dup","org_id":"org-1","name":"Duplicate"}`
+	body := `{"org_id":"org-1","name":"Duplicate"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.NotEqual(t, http.StatusCreated,
@@ -312,16 +311,15 @@ func FuzzProjectName(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, name string) {
 		ms := &APIStoreMock{
-			CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+			ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
 				p.CreatedAt = time.Now()
 				p.UpdatedAt = time.Now()
-				return nil
+				return false, nil
 			},
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 		bodyBytes, err := json.Marshal(map[string]string{
-			"id":     "proj-fuzz",
 			"org_id": "org-fuzz",
 			"name":   name,
 		})

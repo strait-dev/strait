@@ -26,8 +26,9 @@ type KeyProviderConfig struct {
 	// PreviousLocalKeys are the keys it replaced.
 	LocalKey          crypto.Secret
 	PreviousLocalKeys []crypto.Secret
-	// KMSKeys are the KMS keys of the aws-kms provider.
-	KMSKeys crypto.KMSKeys
+	// KMSKeyID is the default key of the aws-kms provider. An environment may
+	// name its own key.
+	KMSKeyID string
 }
 
 // NewKeyProvider builds the configured adapter. The aws-kms adapter takes its
@@ -48,7 +49,7 @@ func NewKeyProvider(ctx context.Context, cfg KeyProviderConfig) (crypto.KeyProvi
 		if err != nil {
 			return nil, fmt.Errorf("aws-kms key provider: %w", err)
 		}
-		provider, err := crypto.NewKMSKeyProvider(client, cfg.KMSKeys)
+		provider, err := crypto.NewKMSKeyProvider(client, cfg.KMSKeyID)
 		if err != nil {
 			return nil, fmt.Errorf("aws-kms key provider: %w", err)
 		}

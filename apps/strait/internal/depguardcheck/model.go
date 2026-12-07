@@ -206,7 +206,8 @@ func currentUnits() []Unit {
 	current := func(name, dir string, imports ...string) Unit {
 		return Unit{Name: name, Dir: dir, Kind: KindCurrent, Imports: imports}
 	}
-	api := current("api", "internal/api", "schemas")
+	// api becomes part of rest, which may import any module.
+	api := current("api", "internal/api", "schemas", "internal/projects")
 	api.Except = []string{workersCurrentDir}
 	grpc := current("api-grpc", workersCurrentDir)
 	grpc.Except = []string{protoDir}

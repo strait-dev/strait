@@ -1,4 +1,5 @@
--- Projects, environments, API keys, sign-in codes, roles, and project settings.
+-- Organizations, projects, environments, project settings, secrets, connections, API keys,
+-- sign-in codes, and roles.
 
 CREATE FUNCTION bump_cache_version() RETURNS trigger
     LANGUAGE plpgsql
@@ -48,17 +49,19 @@ CREATE TABLE cli_device_codes (
     CONSTRAINT cli_device_codes_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'used'::text, 'expired'::text])))
 );
 
+-- kms_key_arn names the KMS key that wraps the data keys of this environment's secrets.
+-- NULL means the key provider's default key.
 CREATE TABLE environments (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
     name text NOT NULL,
     slug text NOT NULL,
-    parent_id uuid,
-    variables jsonb DEFAULT '{}'::jsonb NOT NULL,
+    parent_environment_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    variables_encrypted bytea,
-    is_standard boolean DEFAULT false NOT NULL
+    is_standard boolean DEFAULT false NOT NULL,
+    archived_at timestamp with time zone,
+    kms_key_arn text
 );
 
 CREATE TABLE known_actors (
@@ -80,7 +83,9 @@ CREATE TABLE project_member_roles (
     CONSTRAINT project_member_roles_cache_version_nn CHECK ((cache_version IS NOT NULL))
 );
 
-CREATE TABLE project_quotas (
+-- retention_record_forever keeps Record entries with no time limit; retention_record_days is
+-- the limit otherwise. preferences holds the settings that are only read as a whole.
+CREATE TABLE project_settings (
     project_id uuid NOT NULL,
     max_queued_runs integer,
     max_executing_runs integer,
@@ -101,8 +106,16 @@ CREATE TABLE project_quotas (
     audit_retention_days integer DEFAULT 0 NOT NULL,
     audit_export_row_cap bigint DEFAULT 0 NOT NULL,
     audit_retention_override_set boolean DEFAULT false,
+    retention_runs_days integer DEFAULT 30 NOT NULL,
+    retention_record_days integer DEFAULT 365 NOT NULL,
+    retention_record_forever boolean DEFAULT false NOT NULL,
+    min_schedule_interval_secs integer DEFAULT 60 NOT NULL,
+    preferences jsonb DEFAULT '{}'::jsonb NOT NULL,
     cache_version bigint DEFAULT 1 NOT NULL,
-    CONSTRAINT project_quotas_cache_version_nn CHECK ((cache_version IS NOT NULL))
+    CONSTRAINT project_settings_cache_version_nn CHECK ((cache_version IS NOT NULL)),
+    CONSTRAINT project_settings_retention_runs_days_check CHECK ((retention_runs_days >= 1)),
+    CONSTRAINT project_settings_retention_record_days_check CHECK ((retention_record_days >= 365)),
+    CONSTRAINT project_settings_min_schedule_interval_check CHECK ((min_schedule_interval_secs >= 60))
 );
 
 CREATE TABLE project_rate_limits (
@@ -128,15 +141,82 @@ CREATE TABLE project_roles (
     CONSTRAINT project_roles_cache_version_nn CHECK ((cache_version IS NOT NULL))
 );
 
+-- org_id is organizations.id. Callers name an organization by its external reference.
 CREATE TABLE projects (
     id uuid DEFAULT uuidv7() NOT NULL,
-    org_id text,
+    org_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     name text DEFAULT ''::text NOT NULL,
+    slug text,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    suspended boolean DEFAULT false NOT NULL,
+    suspended_at timestamp with time zone,
     CONSTRAINT projects_id_not_nil CHECK ((id <> '00000000-0000-0000-0000-000000000000'::uuid))
+);
+
+-- external_ref is the organization id of the sign-in system, which is the id the API takes.
+CREATE TABLE organizations (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    external_ref text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT organizations_external_ref_check CHECK ((external_ref <> ''::text))
+);
+
+CREATE TABLE org_members (
+    org_id uuid NOT NULL,
+    user_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT org_members_user_id_check CHECK ((user_id <> ''::text))
+);
+
+-- The organization a caller names, and the name of an organization a row points at.
+CREATE FUNCTION org_id_of(ref text) RETURNS uuid
+    LANGUAGE sql STABLE
+    AS $$ SELECT o.id FROM organizations o WHERE o.external_ref = ref $$;
+
+CREATE FUNCTION org_ref_of(org uuid) RETURNS text
+    LANGUAGE sql STABLE
+    AS $$ SELECT o.external_ref FROM organizations o WHERE o.id = org $$;
+
+-- A secret value is one sealed envelope. An environment secret is also an environment variable.
+-- job_id mirrors scope_id for job secrets, so that deleting the job deletes them.
+CREATE TABLE secrets (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    environment_id uuid,
+    scope_kind text NOT NULL,
+    scope_id uuid,
+    name text NOT NULL,
+    value_sealed bytea NOT NULL,
+    key_version text NOT NULL,
+    rotated_at timestamp with time zone,
+    created_by text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    job_id uuid GENERATED ALWAYS AS (CASE WHEN scope_kind = 'job'::text THEN scope_id END) STORED,
+    CONSTRAINT secrets_scope_kind_check CHECK ((scope_kind = ANY (ARRAY['environment'::text, 'job'::text, 'tool'::text, 'workflow'::text]))),
+    CONSTRAINT secrets_scope_id_check CHECK (((scope_kind = 'environment'::text) = (scope_id IS NULL)))
+);
+
+-- A signed-in account of an outside app. Revoking drops the tokens and keeps the row.
+CREATE TABLE connections (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    provider text NOT NULL,
+    label text DEFAULT ''::text NOT NULL,
+    external_account_id text NOT NULL,
+    scopes text[] DEFAULT '{}'::text[] NOT NULL,
+    tokens_sealed bytea,
+    key_version text,
+    state text DEFAULT 'active'::text NOT NULL,
+    expires_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    created_by text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT connections_state_check CHECK ((state = ANY (ARRAY['active'::text, 'expired'::text, 'revoked'::text]))),
+    CONSTRAINT connections_revoked_check CHECK ((((state = 'revoked'::text) = (tokens_sealed IS NULL)) AND ((state = 'revoked'::text) = (revoked_at IS NOT NULL))))
 );
 
 CREATE TABLE resource_policies (
@@ -182,6 +262,10 @@ ALTER TABLE ONLY environments
 ALTER TABLE ONLY environments
     ADD CONSTRAINT environments_project_id_slug_key UNIQUE (project_id, slug);
 
+-- The target of the references that keep an environment inside its project.
+ALTER TABLE ONLY environments
+    ADD CONSTRAINT environments_project_id_id_key UNIQUE (project_id, id);
+
 ALTER TABLE ONLY known_actors
     ADD CONSTRAINT known_actors_pkey PRIMARY KEY (id);
 
@@ -191,8 +275,8 @@ ALTER TABLE ONLY project_member_roles
 ALTER TABLE ONLY project_member_roles
     ADD CONSTRAINT project_member_roles_project_id_user_id_key UNIQUE (project_id, user_id);
 
-ALTER TABLE ONLY project_quotas
-    ADD CONSTRAINT project_quotas_pkey PRIMARY KEY (project_id);
+ALTER TABLE ONLY project_settings
+    ADD CONSTRAINT project_settings_pkey PRIMARY KEY (project_id);
 
 ALTER TABLE ONLY project_rate_limits
     ADD CONSTRAINT project_rate_limits_pkey PRIMARY KEY (project_id);
@@ -205,6 +289,27 @@ ALTER TABLE ONLY project_roles
 
 ALTER TABLE ONLY projects
     ADD CONSTRAINT projects_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY organizations
+    ADD CONSTRAINT organizations_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY organizations
+    ADD CONSTRAINT organizations_external_ref_key UNIQUE (external_ref);
+
+ALTER TABLE ONLY org_members
+    ADD CONSTRAINT org_members_pkey PRIMARY KEY (org_id, user_id);
+
+ALTER TABLE ONLY secrets
+    ADD CONSTRAINT secrets_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY secrets
+    ADD CONSTRAINT secrets_scope_name_key UNIQUE NULLS NOT DISTINCT (project_id, environment_id, scope_kind, scope_id, name);
+
+ALTER TABLE ONLY connections
+    ADD CONSTRAINT connections_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY connections
+    ADD CONSTRAINT connections_account_key UNIQUE (project_id, environment_id, provider, external_account_id);
 
 ALTER TABLE ONLY resource_policies
     ADD CONSTRAINT resource_policies_pkey PRIMARY KEY (id);
@@ -234,7 +339,7 @@ CREATE INDEX idx_cli_device_codes_device_code ON cli_device_codes USING btree (d
 
 CREATE INDEX idx_cli_device_codes_expires_at ON cli_device_codes USING btree (expires_at);
 
-CREATE INDEX idx_environments_parent_id ON environments USING btree (parent_id) WHERE (parent_id IS NOT NULL);
+CREATE INDEX idx_environments_parent_id ON environments USING btree (parent_environment_id) WHERE (parent_environment_id IS NOT NULL);
 
 CREATE INDEX idx_member_roles_project ON project_member_roles USING btree (project_id);
 
@@ -250,6 +355,24 @@ CREATE INDEX idx_projects_org_id ON projects USING btree (org_id);
 
 CREATE INDEX idx_projects_org_id_active ON projects USING btree (org_id) WHERE (deleted_at IS NULL);
 
+-- A soft-deleted project does not hold its slug: it is revived by a create with that slug, or
+-- replaced once it can no longer be revived.
+CREATE UNIQUE INDEX idx_projects_org_slug_live ON projects USING btree (org_id, slug) WHERE (deleted_at IS NULL);
+
+CREATE INDEX idx_org_members_user ON org_members USING btree (user_id);
+
+-- tenant-index: foreign key cascade from jobs
+CREATE INDEX idx_secrets_job_id ON secrets USING btree (job_id) WHERE (job_id IS NOT NULL);
+
+-- tenant-index: foreign key cascade from environments
+CREATE INDEX idx_secrets_environment_id ON secrets USING btree (environment_id) WHERE (environment_id IS NOT NULL);
+
+-- tenant-index: foreign key cascade from environments
+CREATE INDEX idx_connections_environment_id ON connections USING btree (environment_id);
+
+-- tenant-index: purge scan across projects
+CREATE INDEX idx_connections_revoked ON connections USING btree (revoked_at) WHERE (state = 'revoked'::text);
+
 CREATE INDEX idx_resource_policies_resource ON resource_policies USING btree (resource_type, resource_id);
 
 CREATE INDEX idx_resource_policies_user ON resource_policies USING btree (user_id);
@@ -260,7 +383,7 @@ CREATE TRIGGER cache_version_bump BEFORE UPDATE ON api_keys FOR EACH ROW EXECUTE
 
 CREATE TRIGGER cache_version_bump BEFORE UPDATE ON project_member_roles FOR EACH ROW EXECUTE FUNCTION bump_cache_version();
 
-CREATE TRIGGER cache_version_bump BEFORE UPDATE ON project_quotas FOR EACH ROW EXECUTE FUNCTION bump_cache_version();
+CREATE TRIGGER cache_version_bump BEFORE UPDATE ON project_settings FOR EACH ROW EXECUTE FUNCTION bump_cache_version();
 
 CREATE TRIGGER cache_version_bump BEFORE UPDATE ON project_roles FOR EACH ROW EXECUTE FUNCTION bump_cache_version();
 
@@ -269,7 +392,16 @@ CREATE TRIGGER cache_version_bump BEFORE UPDATE ON resource_policies FOR EACH RO
 CREATE TRIGGER cache_version_bump BEFORE UPDATE ON tag_policies FOR EACH ROW EXECUTE FUNCTION bump_cache_version();
 
 ALTER TABLE ONLY environments
-    ADD CONSTRAINT environments_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES environments(id);
+    ADD CONSTRAINT environments_parent_environment_id_fkey FOREIGN KEY (project_id, parent_environment_id) REFERENCES environments(project_id, id);
+
+ALTER TABLE ONLY org_members
+    ADD CONSTRAINT org_members_org_id_fkey FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY secrets
+    ADD CONSTRAINT secrets_environment_id_fkey FOREIGN KEY (project_id, environment_id) REFERENCES environments(project_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY connections
+    ADD CONSTRAINT connections_environment_id_fkey FOREIGN KEY (project_id, environment_id) REFERENCES environments(project_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY project_member_roles
     ADD CONSTRAINT project_member_roles_role_id_fkey FOREIGN KEY (role_id) REFERENCES project_roles(id) ON DELETE CASCADE;

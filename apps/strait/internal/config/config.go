@@ -38,7 +38,6 @@ type Config struct {
 	KeyProvider               string        `env:"KEY_PROVIDER" default:"local" secret:"false"`
 	KMSRequired               bool          `env:"KMS_REQUIRED" default:"false"`
 	KMSKeyID                  string        `env:"KMS_KEY_ID" secret:"false"`
-	KMSEnvironmentKeyIDs      []string      `env:"KMS_ENVIRONMENT_KEY_IDS" secret:"false"`
 	OIDCEnabled               bool          `env:"OIDC_ENABLED" default:"false"`
 	OIDCIssuer                string        `env:"OIDC_ISSUER"`
 	OIDCAudience              string        `env:"OIDC_AUDIENCE"`
@@ -375,7 +374,6 @@ func Load() (*Config, error) {
 
 	// Post-load: parse comma-separated lists with whitespace trimming.
 	cfg.EncryptionKeyOld = parseCSVEnv("ENCRYPTION_KEY_OLD")
-	cfg.KMSEnvironmentKeyIDs = parseCSVEnv("KMS_ENVIRONMENT_KEY_IDS")
 
 	// Legacy: support EVENT_TRIGGER_RETENTION_DAYS as days -> duration.
 	if cfg.EventTriggerRetention == 0 && cfg.EventTriggerRetentionDays > 0 {

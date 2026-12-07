@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -55,6 +56,34 @@ func (s *Server) admitCreate(ctx context.Context, projectID string, key usage.Li
 	}
 	if err := s.resourceLimit.AdmitCreate(ctx, tx, projectID, key); err != nil {
 		return limitSeamError("create "+string(key), err)
+	}
+	return nil
+}
+
+// RetentionLimit reports the retention a deployment configures for a project;
+// false means none is configured. It is implemented by usage.Service.
+type RetentionLimit interface {
+	RetentionDays(projectID string, kind usage.RetentionKind) (int, bool)
+}
+
+// checkRetentionLimit refuses settings that would keep data longer than the
+// configured limit, which a project caller cannot raise.
+func (s *Server) checkRetentionLimit(projectID string, patch domain.ProjectSettingsPatch) error {
+	if s.retentionLimit == nil {
+		return nil
+	}
+	if limit, ok := s.retentionLimit.RetentionDays(projectID, usage.RetentionRuns); ok {
+		if patch.RetentionRunsDays != nil && *patch.RetentionRunsDays > limit {
+			return huma.Error400BadRequest(fmt.Sprintf("retention_runs_days is above the configured limit of %d", limit))
+		}
+	}
+	if limit, ok := s.retentionLimit.RetentionDays(projectID, usage.RetentionRecord); ok {
+		if patch.RetentionRecordDays != nil && *patch.RetentionRecordDays > limit {
+			return huma.Error400BadRequest(fmt.Sprintf("retention_record_days is above the configured limit of %d", limit))
+		}
+		if patch.RetentionRecordForever != nil && *patch.RetentionRecordForever {
+			return huma.Error400BadRequest(fmt.Sprintf("retention_record_forever is above the configured limit of %d days", limit))
+		}
 	}
 	return nil
 }

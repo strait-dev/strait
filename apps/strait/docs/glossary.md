@@ -42,7 +42,8 @@ _Avoid_: Driver, provider (for the type), plugin
 **Organization**:
 The company that owns projects and members.
 _Avoid_: Account, tenant, team
-_In code today_: an `org_id` column on projects; there is no organization table.
+_In code today_: table `organizations`, whose `external_ref` is the id the sign-in system
+gives and the API takes. `projects.org_id` points at the row.
 
 **Project**:
 The space inside an organization that owns agents, jobs, workflows, pipelines, runs, and keys.
@@ -241,7 +242,12 @@ A secret encrypted with its own data key, kept together with that key in wrapped
 one is sealing; a column that holds one ends in `_sealed`.
 _Avoid_: Sealed value (that is the printing wrapper), encrypted blob, ciphertext (one part
 of an envelope)
-_In code today_: `projects.Sealed`; no table stores one.
+_In code today_: `projects.Sealed`, in `secrets.value_sealed` and `connections.tokens_sealed`.
+
+**Connection**:
+An account at an outside provider that one environment may act as, with its sealed tokens.
+_Avoid_: Integration, credential
+_In code today_: `domain.Connection`, table `connections`.
 
 **Data key**:
 The key that encrypts exactly one value.

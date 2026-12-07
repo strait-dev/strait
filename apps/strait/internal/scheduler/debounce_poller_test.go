@@ -138,7 +138,7 @@ func (m *mockDebounceStore) GetRun(_ context.Context, id string) (*domain.JobRun
 	return nil, store.ErrRunNotFound
 }
 
-func (m *mockDebounceStore) GetProjectQuota(context.Context, string) (*store.ProjectQuota, error) {
+func (m *mockDebounceStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 	return m.quota, nil
 }
 

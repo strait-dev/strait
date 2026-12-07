@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestAPIKey_HashNeverReversible verifies that the SHA-256 hash of an API key
@@ -76,7 +77,7 @@ func TestAPIKey_RotationGracePeriod(t *testing.T) {
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
 			return nil, nil
 		},
 	}

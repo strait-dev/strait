@@ -21,12 +21,13 @@ import (
 var rlsSeeds = []struct{ table, insert string }{
 	{"api_keys", `INSERT INTO api_keys (project_id, name, key_hash, key_prefix) VALUES ('{p}', 'k', '{p}', 'pre')`},
 	{"audit_events", `INSERT INTO audit_events (project_id, action, resource_type) VALUES ('{p}', 'a', 'job')`},
-	{"environments", `INSERT INTO environments (project_id, name, slug) VALUES ('{p}', 'e', 'e')`},
+	{"environments", `INSERT INTO environments (id, project_id, name, slug) VALUES ('{env}', '{p}', 'e', 'e')`},
+	{"secrets", `INSERT INTO secrets (project_id, environment_id, scope_kind, name, value_sealed, key_version) VALUES ('{p}', '{env}', 'environment', 'k', '\x00', 'v')`},
+	{"connections", `INSERT INTO connections (project_id, environment_id, provider, external_account_id, tokens_sealed, key_version) VALUES ('{p}', '{env}', 'slack', 'a', '\x00', 'v')`},
 	{"job_groups", `INSERT INTO job_groups (project_id, name, slug) VALUES ('{p}', 'g', 'g')`},
 	{"jobs", `INSERT INTO jobs (id, project_id, name, slug, endpoint_url) VALUES ('{job}', '{p}', 'j', 'j', 'https://example.com')`},
 	{"job_runs", `INSERT INTO job_runs (job_id, project_id) VALUES ('{job}', '{p}')`},
 	{"job_memory", `INSERT INTO job_memory (job_id, project_id, memory_key, value) VALUES ('{job}', '{p}', 'k', '1')`},
-	{"job_secrets", `INSERT INTO job_secrets (project_id, secret_key, encrypted_value) VALUES ('{p}', 'k', 'v')`},
 	{"job_slos", `INSERT INTO job_slos (id, job_id, project_id, metric, target, window_hours) VALUES ('{slo}', '{job}', '{p}', 'success_rate', 0.9, 24)`},
 	{"job_slo_evaluations", `INSERT INTO job_slo_evaluations (slo_id, current_value, budget_remaining) VALUES ('{slo}', 1, 1)`},
 	{"batch_operations", `INSERT INTO batch_operations (project_id, job_id, item_count) VALUES ('{p}', '{job}', 1)`},
@@ -58,6 +59,7 @@ func seedRLSProject(t *testing.T, ctx context.Context, projectID string) {
 	t.Helper()
 	markers := strings.NewReplacer(
 		"{p}", projectID,
+		"{env}", testutil.ID("rls-env-"+projectID),
 		"{job}", testutil.ID("rls-job-"+projectID),
 		"{slo}", testutil.ID("rls-slo-"+projectID),
 		"{source}", testutil.ID("rls-source-"+projectID),

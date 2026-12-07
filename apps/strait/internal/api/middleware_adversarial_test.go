@@ -565,7 +565,7 @@ func TestValidateTriggerRequest_Valid(t *testing.T) {
 				TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 	}
@@ -681,7 +681,7 @@ func TestValidateTriggerRequest_QuotaExceeded(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{MaxQueuedRuns: 5}, nil
 		},
 		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
@@ -702,13 +702,13 @@ func TestValidateTriggerRequest_QuotaExceeded(t *testing.T) {
 func TestHandleCreateProject_StoreError_Adversarial(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, _ *domain.Project) error {
-			return errors.New("connection refused")
+		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
+			return false, errors.New("connection refused")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-1","org_id":"org-1","name":"Test Project"}`
+	body := `{"org_id":"org-1","name":"Test Project"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.Equal(t, http.StatusInternalServerError,
@@ -719,13 +719,13 @@ func TestHandleCreateProject_StoreError_Adversarial(t *testing.T) {
 func TestHandleCreateProject_DuplicateName_Adversarial(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, _ *domain.Project) error {
-			return errors.New("duplicate key value violates unique constraint")
+		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
+			return false, errors.New("duplicate key value violates unique constraint")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-dup","org_id":"org-1","name":"Duplicate"}`
+	body := `{"org_id":"org-1","name":"Duplicate"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.Equal(t, http.StatusInternalServerError,
@@ -746,11 +746,11 @@ func TestHandleCreateProject_ProjectLimitExceeded_Adversarial(t *testing.T) {
 
 	ms := &APIStoreMock{
 		// CreateProject should not be called when the limit check fails.
-		CreateProjectFunc: func(_ context.Context, _ *domain.Project) error {
+		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
 			require.Fail(t,
 
 				"CreateProject should not be called when limit is exceeded")
-			return nil
+			return false, nil
 		},
 	}
 
@@ -764,7 +764,7 @@ func TestHandleCreateProject_ProjectLimitExceeded_Adversarial(t *testing.T) {
 	})
 	t.Cleanup(srv.Close)
 
-	body := `{"id":"proj-new","org_id":"org-1","name":"Over Limit"}`
+	body := `{"org_id":"org-1","name":"Over Limit"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.Equal(t, http.StatusPaymentRequired, w.Code)
@@ -799,7 +799,7 @@ func TestHandleCreateProject_ForbiddenForAPIKeyAuth_Adversarial(t *testing.T) {
 	ms := &APIStoreMock{}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-1","org_id":"org-1","name":"My Project"}`
+	body := `{"org_id":"org-1","name":"My Project"}`
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/v1/projects/", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
@@ -819,10 +819,10 @@ func TestHandleCreateProject_ForbiddenForAPIKeyAuth_Adversarial(t *testing.T) {
 func TestHandleDeleteSecret_Success_Adversarial(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{ID: id, ProjectID: "test-project", SecretKey: "KEY"}, nil
 		},
-		DeleteJobSecretFunc: func(_ context.Context, id, _ string) error {
+		DeleteJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) error {
 			require.Equal(t, "sec-123", id)
 
 			return nil
@@ -840,10 +840,10 @@ func TestHandleDeleteSecret_Success_Adversarial(t *testing.T) {
 func TestHandleDeleteSecret_NotFound_Adversarial(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, _, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.JobSecret, error) {
 			return nil, store.ErrJobSecretNotFound
 		},
-		DeleteJobSecretFunc: func(_ context.Context, _, _ string) error {
+		DeleteJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return store.ErrJobSecretNotFound
 		},
 	}
@@ -859,10 +859,10 @@ func TestHandleDeleteSecret_NotFound_Adversarial(t *testing.T) {
 func TestHandleDeleteSecret_StoreError_Adversarial(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{ID: id, ProjectID: "test-project", SecretKey: "KEY"}, nil
 		},
-		DeleteJobSecretFunc: func(_ context.Context, _, _ string) error {
+		DeleteJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return errors.New("unexpected IO error")
 		},
 	}
@@ -1031,7 +1031,7 @@ func TestTriggerJob_ScheduledAtInThePast(t *testing.T) {
 				TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
@@ -1060,7 +1060,7 @@ func TestTriggerJob_ScheduledAtFarFuture(t *testing.T) {
 				TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {

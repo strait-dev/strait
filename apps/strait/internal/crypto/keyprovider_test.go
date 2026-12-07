@@ -45,14 +45,11 @@ func TestKMSKeyProviderKeySelection(t *testing.T) {
 	fake := kmsfake.New()
 	t.Cleanup(fake.Close)
 	shared, production := fake.CreateKey(), fake.CreateKey()
-	provider, err := crypto.NewKMSKeyProvider(fake.Client(), crypto.KMSKeys{
-		Default:       shared,
-		ByEnvironment: map[string]string{"env-prd": production},
-	})
+	provider, err := crypto.NewKMSKeyProvider(fake.Client(), shared)
 	require.NoError(t, err)
 
 	t.Run("PROJ-060 each environment's data keys are wrapped by its own KMS key", func(t *testing.T) {
-		prd, err := provider.NewDataKey(t.Context(), crypto.KeyScope{ProjectID: "p", EnvironmentID: "env-prd"})
+		prd, err := provider.NewDataKey(t.Context(), crypto.KeyScope{ProjectID: "p", EnvironmentID: "env-prd", KeyID: production})
 		require.NoError(t, err)
 		dev, err := provider.NewDataKey(t.Context(), crypto.KeyScope{ProjectID: "p", EnvironmentID: "env-dev"})
 		require.NoError(t, err)
@@ -84,7 +81,7 @@ func TestKMSKeyProviderKeySelection(t *testing.T) {
 	})
 
 	t.Run("PROJ-063 a KMS provider needs a default key", func(t *testing.T) {
-		_, err := crypto.NewKMSKeyProvider(fake.Client(), crypto.KMSKeys{})
+		_, err := crypto.NewKMSKeyProvider(fake.Client(), "")
 		require.Error(t, err)
 	})
 }
@@ -98,7 +95,7 @@ func TestKMSKeyProviderErrors(t *testing.T) {
 		fake := kmsfake.New()
 		t.Cleanup(fake.Close)
 		arn := fake.CreateKey()
-		provider, err := crypto.NewKMSKeyProvider(fake.Client(), crypto.KMSKeys{Default: arn})
+		provider, err := crypto.NewKMSKeyProvider(fake.Client(), arn)
 		require.NoError(t, err)
 		dataKey, err := provider.NewDataKey(t.Context(), scope)
 		require.NoError(t, err)
@@ -165,7 +162,7 @@ func TestKMSKeyProviderErrors(t *testing.T) {
 		client := fake.Client()
 		arn := fake.CreateKey()
 		fake.Close()
-		provider, err := crypto.NewKMSKeyProvider(client, crypto.KMSKeys{Default: arn})
+		provider, err := crypto.NewKMSKeyProvider(client, arn)
 		require.NoError(t, err)
 
 		_, err = provider.NewDataKey(t.Context(), scope)

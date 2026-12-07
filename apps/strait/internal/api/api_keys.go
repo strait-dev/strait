@@ -175,7 +175,11 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 }
 
 func (s *Server) apiKeyExpiryFromProjectPolicy(ctx context.Context, projectID string, requested *time.Time) (*time.Time, error) {
-	quota, err := s.store.GetProjectQuota(ctx, projectID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	quota, err := s.store.GetProjectQuota(ctx, scope)
 	if err != nil {
 		slog.Warn("failed to load project quota while creating api key",
 			"project_id", projectID, "error", err)

@@ -465,7 +465,7 @@ func TestTriggerJob_AllowedWhenNotPaused(t *testing.T) {
 				EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{MaxQueuedRuns: 1000}, nil
 		},
 		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
@@ -611,7 +611,7 @@ func TestTriggerJob_DryRunAllowedWhenNotPaused(t *testing.T) {
 				EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{MaxQueuedRuns: 1000}, nil
 		},
 		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {

@@ -55,7 +55,7 @@ func TestAppKeyAndEnvelopeSchemesStaySeparate(t *testing.T) {
 		require.NoError(t, err)
 		fake := kmsfake.New()
 		t.Cleanup(fake.Close)
-		kmsKeys, err := crypto.NewKMSKeyProvider(fake.Client(), crypto.KMSKeys{Default: fake.CreateKey()})
+		kmsKeys, err := crypto.NewKMSKeyProvider(fake.Client(), fake.CreateKey())
 		require.NoError(t, err)
 		local, cloud := projects.NewSealer(localKeys), projects.NewSealer(kmsKeys)
 

@@ -193,7 +193,11 @@ func (s *Server) requireSecretsWriteForSecretBearingEndpointChange(ctx context.C
 	if s.hasProjectPermission(ctx, domain.ScopeSecretsWrite) {
 		return nil
 	}
-	secrets, err := s.store.ListJobSecrets(ctx, job.ProjectID, job.ID, job.EnvironmentID, 1, nil)
+	scope, err := requestProjectScope(job.ProjectID)
+	if err != nil {
+		return err
+	}
+	secrets, err := s.store.ListJobSecrets(ctx, scope, job.ID, job.EnvironmentID, 1, nil)
 	if err != nil {
 		slog.Error("failed to check job secrets before endpoint change",
 			"job_id", job.ID,

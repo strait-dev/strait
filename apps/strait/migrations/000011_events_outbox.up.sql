@@ -463,15 +463,192 @@ CREATE TRIGGER event_capture_delete AFTER DELETE ON tag_policies
     REFERENCING OLD TABLE AS changed
     FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('member_permission');
 
-CREATE TRIGGER event_capture_insert AFTER INSERT ON project_quotas
+CREATE TRIGGER event_capture_insert AFTER INSERT ON project_settings
     REFERENCING NEW TABLE AS changed
     FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('project_quota');
-CREATE TRIGGER event_capture_update AFTER UPDATE ON project_quotas
+CREATE TRIGGER event_capture_update AFTER UPDATE ON project_settings
     REFERENCING NEW TABLE AS changed
     FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('project_quota');
-CREATE TRIGGER event_capture_delete AFTER DELETE ON project_quotas
+CREATE TRIGGER event_capture_delete AFTER DELETE ON project_settings
     REFERENCING OLD TABLE AS changed
     FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('project_quota');
+
+-- Project, environment, secret, connection, and member changes. The event commits with the
+-- change and carries ids, names, and states, never a value or an envelope. A secret event
+-- names its environment only through environment_id.
+
+CREATE FUNCTION capture_project_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+        SELECT n.id, 'project.created', 'project', n.id::text,
+               jsonb_strip_nulls(jsonb_build_object('id', n.id, 'org_id', org_ref_of(n.org_id), 'name', n.name, 'slug', n.slug))
+        FROM changed n;
+        RETURN NULL;
+    END IF;
+    INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT n.id,
+           CASE
+               WHEN o.deleted_at IS NULL AND n.deleted_at IS NOT NULL THEN 'project.deleted'
+               WHEN o.deleted_at IS NOT NULL AND n.deleted_at IS NULL THEN 'project.revived'
+               WHEN o.suspended_at IS NULL AND n.suspended_at IS NOT NULL THEN 'project.suspended'
+               WHEN o.suspended_at IS NOT NULL AND n.suspended_at IS NULL THEN 'project.resumed'
+               ELSE 'project.updated'
+           END,
+           'project', n.id::text,
+           jsonb_strip_nulls(jsonb_build_object('id', n.id, 'org_id', org_ref_of(n.org_id), 'name', n.name, 'slug', n.slug))
+    FROM changed n
+    JOIN previous o ON o.id = n.id
+    WHERE (o.name, o.slug, o.org_id, o.deleted_at, o.suspended_at)
+          IS DISTINCT FROM (n.name, n.slug, n.org_id, n.deleted_at, n.suspended_at);
+    RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION capture_environment_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+        SELECT n.project_id, n.id,
+               CASE
+                   WHEN o.archived_at IS NULL AND n.archived_at IS NOT NULL THEN 'environment.archived'
+                   WHEN o.archived_at IS NOT NULL AND n.archived_at IS NULL THEN 'environment.unarchived'
+                   ELSE 'environment.updated'
+               END,
+               'environment', n.id::text,
+               jsonb_build_object('id', n.id, 'project_id', n.project_id, 'name', n.name, 'slug', n.slug)
+        FROM changed n
+        JOIN previous o ON o.id = n.id;
+        RETURN NULL;
+    END IF;
+    INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT c.project_id, c.id,
+           CASE TG_OP WHEN 'INSERT' THEN 'environment.created' ELSE 'environment.deleted' END,
+           'environment', c.id::text,
+           jsonb_build_object('id', c.id, 'project_id', c.project_id, 'name', c.name, 'slug', c.slug)
+    FROM changed c;
+    RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION capture_secret_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT c.project_id, c.environment_id,
+           CASE TG_OP WHEN 'INSERT' THEN 'secret.created' WHEN 'UPDATE' THEN 'secret.updated' ELSE 'secret.deleted' END,
+           'secret', c.id::text,
+           jsonb_strip_nulls(jsonb_build_object(
+               'id', c.id, 'project_id', c.project_id, 'scope_kind', c.scope_kind, 'scope_id', c.scope_id, 'name', c.name))
+    FROM changed c;
+    RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION capture_connection_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT c.project_id, c.environment_id,
+           CASE
+               WHEN TG_OP = 'INSERT' THEN 'connection.created'
+               WHEN TG_OP = 'DELETE' THEN 'connection.deleted'
+               WHEN c.state = 'revoked' THEN 'connection.revoked'
+               WHEN c.state = 'expired' THEN 'connection.expired'
+               ELSE 'connection.updated'
+           END,
+           'connection', c.id::text,
+           jsonb_build_object('id', c.id, 'project_id', c.project_id, 'provider', c.provider, 'state', c.state)
+    FROM changed c;
+    RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION capture_member_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT c.project_id,
+           CASE TG_OP WHEN 'INSERT' THEN 'member.added' WHEN 'UPDATE' THEN 'member.updated' ELSE 'member.removed' END,
+           'member', c.id::text,
+           jsonb_build_object('user_id', c.user_id, 'project_id', c.project_id, 'role_id', c.role_id)
+    FROM changed c;
+    RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION capture_project_settings_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT c.project_id, 'project.settings_updated', 'project', c.project_id::text,
+           jsonb_build_object('id', c.project_id)
+    FROM changed c;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER domain_capture_insert AFTER INSERT ON projects
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_project_change();
+CREATE TRIGGER domain_capture_update AFTER UPDATE ON projects
+    REFERENCING OLD TABLE AS previous NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_project_change();
+
+CREATE TRIGGER domain_capture_insert AFTER INSERT ON environments
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_environment_change();
+CREATE TRIGGER domain_capture_update AFTER UPDATE ON environments
+    REFERENCING OLD TABLE AS previous NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_environment_change();
+CREATE TRIGGER domain_capture_delete AFTER DELETE ON environments
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_environment_change();
+
+CREATE TRIGGER domain_capture_insert AFTER INSERT ON secrets
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_secret_change();
+CREATE TRIGGER domain_capture_update AFTER UPDATE ON secrets
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_secret_change();
+CREATE TRIGGER domain_capture_delete AFTER DELETE ON secrets
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_secret_change();
+
+CREATE TRIGGER domain_capture_insert AFTER INSERT ON connections
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_connection_change();
+CREATE TRIGGER domain_capture_update AFTER UPDATE ON connections
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_connection_change();
+CREATE TRIGGER domain_capture_delete AFTER DELETE ON connections
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_connection_change();
+
+CREATE TRIGGER domain_capture_insert AFTER INSERT ON project_member_roles
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_member_change();
+CREATE TRIGGER domain_capture_update AFTER UPDATE ON project_member_roles
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_member_change();
+CREATE TRIGGER domain_capture_delete AFTER DELETE ON project_member_roles
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_member_change();
+
+CREATE TRIGGER domain_capture_insert AFTER INSERT ON project_settings
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_project_settings_change();
+CREATE TRIGGER domain_capture_update AFTER UPDATE ON project_settings
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_project_settings_change();
 
 CREATE TRIGGER event_capture_insert AFTER INSERT ON jobs
     REFERENCING NEW TABLE AS changed

@@ -184,18 +184,6 @@ CREATE TABLE job_memory (
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
-CREATE TABLE job_secrets (
-    id uuid DEFAULT uuidv7() NOT NULL,
-    project_id uuid NOT NULL,
-    job_id uuid,
-    environment text DEFAULT 'dev'::text NOT NULL,
-    secret_key text NOT NULL,
-    encrypted_value text NOT NULL,
-    key_version integer DEFAULT 1 NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
 CREATE TABLE job_versions (
     id uuid DEFAULT uuidv7() NOT NULL,
     job_id uuid NOT NULL,
@@ -350,12 +338,6 @@ ALTER TABLE ONLY job_memory
 ALTER TABLE ONLY job_memory
     ADD CONSTRAINT job_memory_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY job_secrets
-    ADD CONSTRAINT job_secrets_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY job_secrets
-    ADD CONSTRAINT job_secrets_project_id_job_id_environment_secret_key_key UNIQUE (project_id, job_id, environment, secret_key);
-
 ALTER TABLE ONLY job_versions
     ADD CONSTRAINT job_versions_job_id_version_key UNIQUE (job_id, version);
 
@@ -385,12 +367,6 @@ CREATE INDEX idx_job_dependencies_job_id ON job_dependencies USING btree (job_id
 CREATE INDEX idx_job_memory_job ON job_memory USING btree (job_id);
 
 CREATE INDEX idx_job_memory_ttl ON job_memory USING btree (ttl_expires_at) WHERE (ttl_expires_at IS NOT NULL);
-
-CREATE UNIQUE INDEX idx_job_secrets_global_unique ON job_secrets USING btree (project_id, environment, secret_key) WHERE (job_id IS NULL);
-
-CREATE INDEX idx_job_secrets_job_id ON job_secrets USING btree (job_id);
-
-CREATE INDEX idx_job_secrets_project_env ON job_secrets USING btree (project_id, environment);
 
 CREATE INDEX idx_job_versions_job_id ON job_versions USING btree (job_id);
 
@@ -423,8 +399,8 @@ ALTER TABLE ONLY job_dependencies
 ALTER TABLE ONLY job_dependencies
     ADD CONSTRAINT job_dependencies_job_id_fkey FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY job_secrets
-    ADD CONSTRAINT job_secrets_job_id_fkey FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE;
+ALTER TABLE ONLY secrets
+    ADD CONSTRAINT secrets_job_id_fkey FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY job_versions
     ADD CONSTRAINT job_versions_job_id_fkey FOREIGN KEY (job_id) REFERENCES jobs(id);
@@ -434,3 +410,21 @@ ALTER TABLE ONLY jobs
 
 ALTER TABLE ONLY jobs
     ADD CONSTRAINT jobs_group_id_fkey FOREIGN KEY (group_id) REFERENCES job_groups(id);
+
+-- A job in an archived environment stays paused, whatever writes it.
+CREATE FUNCTION keep_archived_environment_job_paused() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NOT NEW.paused AND NEW.environment_id IS NOT NULL
+       AND EXISTS (SELECT 1 FROM environments e WHERE e.id = NEW.environment_id AND e.archived_at IS NOT NULL) THEN
+        NEW.paused := TRUE;
+        NEW.paused_at := now();
+        NEW.pause_reason := 'environment archived';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER jobs_keep_archived_environment_paused BEFORE INSERT OR UPDATE OF paused, environment_id ON jobs
+    FOR EACH ROW EXECUTE FUNCTION keep_archived_environment_job_paused();

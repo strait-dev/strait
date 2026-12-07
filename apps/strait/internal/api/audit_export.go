@@ -29,7 +29,7 @@ import (
 const maxExportWindow = 90 * 24 * time.Hour
 
 // defaultMaxExportRows is the fallback row cap used when neither a
-// per-project override (project_quotas.audit_export_row_cap) nor a
+// per-project override (project_settings.audit_export_row_cap) nor a
 // server default (config.AuditExportRowCapDefault) is configured. If
 // the stream hits the effective cap, the JSON/CSV/NDJSON writer emits
 // a trailing {"_capped": true, "exported": N} marker and terminates

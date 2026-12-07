@@ -30,7 +30,7 @@ func TestCronScheduler_TriggerJob_ProjectQueuedQuotaPreventsInsert(t *testing.T)
 		CreateProject(ctx, project))
 
 	if _, err := tdb.Pool.Exec(ctx, `
-		INSERT INTO project_quotas (project_id, max_queued_runs)
+		INSERT INTO project_settings (project_id, max_queued_runs)
 		VALUES ($1, 1)
 	`, project.ID); err != nil {
 		require.Failf(t, "test failure",

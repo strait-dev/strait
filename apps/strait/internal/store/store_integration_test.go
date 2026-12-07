@@ -2507,7 +2507,9 @@ func mustStore(t *testing.T) *store.Queries {
 		testDB.Pool ==
 			nil)
 
-	return store.New(testDB.Pool)
+	q := store.New(testDB.Pool)
+	q.SetSealer(testSealer(t))
+	return q
 }
 
 func mustClean(t *testing.T, ctx context.Context) {
@@ -2756,347 +2758,6 @@ func TestAreAllDescendantsTerminal(t *testing.T) {
 	allTerminal, err = q.AreAllDescendantsTerminal(ctx, parent.ID)
 	require.NoError(t, err)
 	require.True(t, allTerminal)
-
-}
-
-func TestSecret_JobSecretCRUD(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-secret-crud")
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	globalSecret := &domain.JobSecret{
-		ProjectID:      projectID,
-		Environment:    "prod",
-		SecretKey:      "GLOBAL_TOKEN",
-		EncryptedValue: "global-value",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		globalSecret,
-	))
-	require.NotEqual(t, "",
-
-		globalSecret.
-			ID)
-	require.EqualValues(t, 1, globalSecret.
-		KeyVersion,
-	)
-	require.False(t, globalSecret.
-		CreatedAt.
-		IsZero() || globalSecret.
-		UpdatedAt.
-		IsZero())
-
-	jobSecret := &domain.JobSecret{
-		ProjectID:      projectID,
-		JobID:          job.ID,
-		Environment:    "prod",
-		SecretKey:      "API_TOKEN",
-		EncryptedValue: "job-value",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		jobSecret))
-
-	dupSecret := &domain.JobSecret{
-		ProjectID:      projectID,
-		JobID:          job.ID,
-		Environment:    "prod",
-		SecretKey:      "API_TOKEN",
-		EncryptedValue: "duplicate",
-	}
-	require.Error(t, q.CreateJobSecret(ctx, dupSecret))
-
-	gotJobSecret, err := q.GetJobSecret(ctx, jobSecret.ID, jobSecret.ProjectID)
-	require.NoError(t, err)
-	require.False(t, gotJobSecret.
-		ID !=
-		jobSecret.
-			ID || gotJobSecret.
-		ProjectID !=
-		projectID ||
-		gotJobSecret.
-			JobID != job.
-			ID || gotJobSecret.
-		SecretKey !=
-		"API_TOKEN",
-	)
-	require.Equal(t, "job-value",
-
-		gotJobSecret.
-			Value,
-	)
-
-	_, err = q.GetJobSecret(ctx, newID(), projectID)
-	require.True(t, errors.Is(err, store.
-		ErrJobSecretNotFound,
-	))
-
-	allProd, err := q.ListJobSecrets(ctx, projectID, "", "prod", 10000, nil)
-	require.NoError(t, err)
-	require.Len(t, allProd,
-
-		2)
-
-	jobOnly, err := q.ListJobSecrets(ctx, projectID, job.ID, "prod", 10000, nil)
-	require.NoError(t, err)
-	require.False(t, len(jobOnly) !=
-		1 || jobOnly[0].ID !=
-		jobSecret.ID)
-
-	noneForEnv, err := q.ListJobSecrets(ctx, projectID, "", "staging", 10000, nil)
-	require.NoError(t, err)
-	require.Len(t, noneForEnv,
-
-		0)
-
-	byJob, err := q.ListJobSecretsByJob(ctx, job.ID, "prod")
-	require.NoError(t, err)
-	require.Len(t, byJob, 1)
-	require.Equal(t, jobSecret.
-		ID, byJob[0].ID,
-	)
-
-	byJobNone, err := q.ListJobSecretsByJob(ctx, job.ID, "staging")
-	require.NoError(t, err)
-	require.Len(t, byJobNone,
-
-		0)
-	require.NoError(t, q.DeleteJobSecret(ctx,
-		jobSecret.ID,
-		jobSecret.ProjectID,
-	))
-
-	_, err = q.GetJobSecret(ctx, jobSecret.ID, jobSecret.ProjectID)
-	require.True(t, errors.Is(err, store.
-		ErrJobSecretNotFound,
-	))
-
-	if err := q.DeleteJobSecret(ctx, newID(), projectID); !errors.Is(err, store.ErrJobSecretNotFound) {
-		require.Failf(t, "test failure",
-
-			"DeleteJobSecret(not found) error = %v, want ErrJobSecretNotFound", err)
-	}
-}
-
-func TestSecret_JobSecretDecryptsWithOldEncryptionKey(t *testing.T) {
-	ctx := context.Background()
-	mustClean(t, ctx)
-
-	oldQ := mustStore(t)
-	oldQ.SetSecretEncryptionKey("old-secret-encryption-key")
-	projectID := testutil.ID("project-secret-old-key")
-	job := mustCreateJob(t, ctx, oldQ, projectID)
-
-	secret := &domain.JobSecret{
-		ProjectID:      projectID,
-		JobID:          job.ID,
-		Environment:    "prod",
-		SecretKey:      "API_TOKEN",
-		EncryptedValue: "legacy-value",
-	}
-	require.NoError(t, oldQ.
-		CreateJobSecret(ctx,
-			secret))
-
-	newQ := mustStore(t)
-	newQ.SetSecretEncryptionKey("new-secret-encryption-key")
-	newQ.SetOldSecretEncryptionKeys([]string{"old-secret-encryption-key"})
-
-	got, err := newQ.GetJobSecret(ctx, secret.ID, secret.ProjectID)
-	require.NoError(t, err)
-	require.Equal(t, "legacy-value",
-
-		got.Value,
-	)
-
-	withoutOld := mustStore(t)
-	withoutOld.SetSecretEncryptionKey("new-secret-encryption-key")
-	if _, err := withoutOld.GetJobSecret(ctx, secret.ID, secret.ProjectID); err == nil {
-		require.Fail(t,
-
-			"GetJobSecret(without old key) error = nil, want decrypt failure")
-	}
-}
-
-func TestSecret_GlobalSecretUniqueness(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-global-secret-" + newID())
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	globalSecret := &domain.JobSecret{
-		ProjectID:      projectID,
-		Environment:    "prod",
-		SecretKey:      "SHARED_TOKEN",
-		EncryptedValue: "first",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		globalSecret,
-	))
-
-	duplicateGlobal := &domain.JobSecret{
-		ProjectID:      projectID,
-		Environment:    "prod",
-		SecretKey:      "SHARED_TOKEN",
-		EncryptedValue: "duplicate",
-	}
-	require.Error(t, q.CreateJobSecret(ctx, duplicateGlobal))
-
-	var count int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_secrets
-		WHERE project_id = $1 AND job_id IS NULL AND environment = 'prod' AND secret_key = 'SHARED_TOKEN'
-	`,
-
-		projectID).Scan(&count))
-	require.EqualValues(t, 1, count)
-
-	sameKeyDifferentEnv := &domain.JobSecret{
-		ProjectID:      projectID,
-		Environment:    "staging",
-		SecretKey:      "SHARED_TOKEN",
-		EncryptedValue: "staging",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		sameKeyDifferentEnv,
-	))
-
-	otherProjectSecret := &domain.JobSecret{
-		ProjectID:      testutil.ID("other-project-" + newID()),
-		Environment:    "prod",
-		SecretKey:      "SHARED_TOKEN",
-		EncryptedValue: "other-project",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		otherProjectSecret,
-	))
-
-	jobScopedSecret := &domain.JobSecret{
-		ProjectID:      projectID,
-		JobID:          job.ID,
-		Environment:    "prod",
-		SecretKey:      "SHARED_TOKEN",
-		EncryptedValue: "job-scoped",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		jobScopedSecret,
-	))
-
-}
-
-func TestSecret_ListJobSecretsByJobUsesJobEnvironment(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-secret-env-" + newID())
-	prod := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		scopedProject(prod.ProjectID), prod))
-
-	staging := &domain.Environment{ProjectID: projectID, Name: "Staging", Slug: "staging"}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		scopedProject(staging.ProjectID), staging))
-
-	job := mustCreateJob(t, ctx, q, projectID)
-	job.EnvironmentID = staging.ID
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
-
-	prodSecret := &domain.JobSecret{ProjectID: projectID, JobID: job.ID, Environment: prod.ID, SecretKey: "TOKEN", EncryptedValue: "prod"}
-	require.Error(t, q.CreateJobSecret(ctx, prodSecret))
-
-	stagingGlobal := &domain.JobSecret{ProjectID: projectID, Environment: staging.ID, SecretKey: "GLOBAL_TOKEN", EncryptedValue: "staging-global"}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		stagingGlobal,
-	))
-
-	stagingSecret := &domain.JobSecret{ProjectID: projectID, JobID: job.ID, Environment: staging.ID, SecretKey: "JOB_TOKEN", EncryptedValue: "staging-job"}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		stagingSecret,
-	))
-
-	got, err := q.ListJobSecretsByJob(ctx, job.ID, prod.ID)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-
-	for _, secret := range got {
-		require.Equal(t, staging.
-			ID, secret.
-			Environment,
-		)
-		require.Equal(t, job.ID,
-
-			secret.JobID,
-		)
-
-	}
-}
-
-func TestSecret_ListJobSecretsByJobDefaultsEnvlessJobToProduction(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-secret-envless-" + newID())
-	prod := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		scopedProject(prod.ProjectID), prod))
-
-	job := mustCreateJob(t, ctx, q, projectID)
-	require.Equal(t, "", job.
-		EnvironmentID,
-	)
-
-	productionSecret := &domain.JobSecret{ProjectID: projectID, Environment: prod.ID, SecretKey: "TOKEN", EncryptedValue: "production"}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		productionSecret,
-	))
-
-	got, err := q.ListJobSecretsByJob(ctx, job.ID, "")
-	require.NoError(t, err)
-	require.Len(t, got, 0)
-
-}
-
-func TestSecret_ListJobSecretsByJobExcludesEnvironmentWideSecrets(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-secret-precedence-" + newID())
-	prod := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		scopedProject(prod.ProjectID), prod))
-
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	jobSecret := &domain.JobSecret{ProjectID: projectID, JobID: job.ID, Environment: prod.ID, SecretKey: "TOKEN", EncryptedValue: "job-specific"}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		jobSecret))
-
-	globalSecret := &domain.JobSecret{ProjectID: projectID, Environment: prod.ID, SecretKey: "TOKEN", EncryptedValue: "global"}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		globalSecret,
-	))
-
-	got, err := q.ListJobSecretsByJob(ctx, job.ID, prod.ID)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.Equal(t, jobSecret.
-		ID, got[0].ID)
 
 }
 
@@ -3942,17 +3603,11 @@ func TestEnvironment_CRUD(t *testing.T) {
 		gotEnv.Slug !=
 			env.Slug,
 	)
-	require.Len(t, gotEnv.Variables,
-
-		len(env.Variables))
-
-	for k, want := range env.Variables {
-		require.Equal(t, want,
-			gotEnv.
-				Variables[k],
-		)
-
-	}
+	require.ElementsMatch(t, []string{"DB_HOST", "REGION"}, gotEnv.VariableKeys)
+	require.Nil(t, gotEnv.Variables, "a default read carries no values")
+	opened, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(projectID), env.ID)
+	require.NoError(t, err)
+	require.Equal(t, env.Variables, opened)
 
 	envs, err := q.ListEnvironments(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
@@ -3976,18 +3631,10 @@ func TestEnvironment_CRUD(t *testing.T) {
 			ParentID !=
 			env.ParentID,
 	)
-	require.Len(t, updated.
-		Variables,
-
-		len(env.
-			Variables))
-
-	for k, want := range env.Variables {
-		require.Equal(t, want,
-			updated.
-				Variables[k])
-
-	}
+	require.ElementsMatch(t, []string{"DB_HOST", "NEW_KEY"}, updated.VariableKeys)
+	opened, err = q.GetResolvedEnvironmentVariables(ctx, scopedProject(projectID), env.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"DB_HOST": "db.updated", "NEW_KEY": "value", "GLOBAL": "1"}, opened)
 	require.NoError(t, q.DeleteEnvironment(ctx, scopedProject(projectID), env.ID))
 
 	if _, err := q.GetEnvironment(ctx, scopedProject(projectID), env.ID); !errors.Is(err, store.ErrEnvironmentNotFound) {
@@ -4100,25 +3747,20 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 			Name:      "DeepEnv" + strconv.Itoa(i),
 			Slug:      "deep-env-" + strconv.Itoa(i),
 			ParentID:  prevID,
-			Variables: map[string]string{"depth": strconv.Itoa(i)},
 		}
-		require.NoError(t, q.CreateEnvironment(ctx,
-			scopedProject(env.ProjectID), env))
-
+		err := q.CreateEnvironment(ctx, scopedProject(env.ProjectID), env)
+		if i == 10 {
+			require.ErrorIs(t, err, store.ErrEnvironmentParentDepth)
+			break
+		}
+		require.NoError(t, err)
 		prevID = env.ID
-	}
-
-	if _, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(deepProjectID), prevID); err == nil {
-		require.Fail(t,
-
-			"GetResolvedEnvironmentVariables() deep chain error = nil, want error")
 	}
 }
 
 func TestEnvironment_InheritanceResolutionDoesNotCrossProjects(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
-	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
 	parent := &domain.Environment{
@@ -4127,28 +3769,23 @@ func TestEnvironment_InheritanceResolutionDoesNotCrossProjects(t *testing.T) {
 		Slug:      "parent",
 		Variables: map[string]string{"PARENT_ONLY": "leak", "SHARED": "parent"},
 	}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		scopedProject(parent.ProjectID), parent))
+	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(parent.ProjectID), parent))
 
-	child := &domain.Environment{
-		ProjectID: testutil.ID("project-environment-child-tenant"),
-		Name:      "Child",
-		Slug:      "child",
-		ParentID:  parent.ID,
-		Variables: map[string]string{"CHILD_ONLY": "ok", "SHARED": "child"},
-	}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		scopedProject(child.ProjectID), child))
+	childProject := testutil.ID("project-environment-child-tenant")
+	child := &domain.Environment{ProjectID: childProject, Name: "Child", Slug: "child", ParentID: parent.ID}
+	require.ErrorIs(t, q.CreateEnvironment(ctx, scopedProject(childProject), child), store.ErrEnvironmentParentNotFound,
+		"DB-018 another project's environment is not a parent")
 
-	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(child.ProjectID), child.ID)
+	child.ParentID = ""
+	child.ID = ""
+	child.Variables = map[string]string{"CHILD_ONLY": "ok"}
+	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(childProject), child))
+	_, err := testDB.Pool.Exec(ctx, `UPDATE environments SET parent_environment_id = $2 WHERE id = $1`, child.ID, parent.ID)
+	require.Error(t, err, "DB-018 the foreign key holds the parent to the child's project")
+
+	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(childProject), child.ID)
 	require.NoError(t, err)
-	require.Equal(t, "", resolved["PARENT_ONLY"])
-	require.Equal(t, "ok",
-		resolved["CHILD_ONLY"])
-	require.Equal(t, "child",
-
-		resolved["SHARED"])
-
+	require.Equal(t, map[string]string{"CHILD_ONLY": "ok"}, resolved)
 }
 
 func TestGetJobHealthStats(t *testing.T) {
@@ -5594,15 +5231,15 @@ func TestQuota_GetProjectQuota(t *testing.T) {
 
 	projectID := testutil.ID("project-quota-get")
 	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO project_quotas (project_id, max_queued_runs, max_executing_runs, max_jobs, timezone)
+		INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs, max_jobs, timezone)
 		VALUES ($1, $2, $3, $4, $5)
 	`, projectID, 15, 7, 40, "America/New_York"); err != nil {
 		require.Failf(t, "test failure",
 
-			"insert project_quotas error = %v", err)
+			"insert project_settings error = %v", err)
 	}
 
-	quota, err := q.GetProjectQuota(ctx, projectID)
+	quota, err := q.GetProjectQuota(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.NotNil(t, quota)
 	require.False(t, quota.
@@ -5619,7 +5256,7 @@ func TestQuota_GetProjectQuota(t *testing.T) {
 		"America/New_York",
 	)
 
-	missing, err := q.GetProjectQuota(ctx, testutil.ID("project-quota-missing"))
+	missing, err := q.GetProjectQuota(ctx, scopedProject(testutil.ID("project-quota-missing")))
 	require.NoError(t, err)
 	require.Nil(t, missing)
 

@@ -5,10 +5,16 @@ DROP TABLE IF EXISTS
     projects,
     project_roles,
     project_rate_limits,
-    project_quotas,
+    project_settings,
     project_member_roles,
+    org_members,
+    organizations,
     known_actors,
+    secrets,
+    connections,
     environments,
     cli_device_codes,
     api_keys;
 DROP FUNCTION IF EXISTS bump_cache_version();
+DROP FUNCTION IF EXISTS org_id_of(text);
+DROP FUNCTION IF EXISTS org_ref_of(uuid);

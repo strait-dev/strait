@@ -377,7 +377,7 @@ func TestReapDeadletter_DisabledByZero(t *testing.T) {
 
 // fakeAuditRetentionStore captures DeleteAuditEventsBefore calls per project
 // so we can assert the reaper honors per-project overrides from
-// project_quotas.audit_retention_days.
+// project_settings.audit_retention_days.
 type fakeAuditRetentionStore struct {
 	mockReaperStore
 

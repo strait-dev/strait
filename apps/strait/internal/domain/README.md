@@ -9,7 +9,7 @@ size limits and errors. Almost every package under `internal/` imports it; it im
 Job runs use `RunStateName` and `FailureReason`; the
 [run lifecycle](../../docs/architecture/run-lifecycle.md) says who makes each move. Workflow
 versions use the `ver_` ids of `NewVersionID`. The public ids, step and action states, run kind,
-risk tier, limits and `SealedValue` have no caller yet.
+risk tier and limits have no caller yet.
 
 | Concern | Names |
 |---|---|
@@ -19,7 +19,8 @@ risk tier, limits and `SealedValue` have no caller yet.
 | Step and action states | `StepState`, `TransitionStep`, `ActionState`, `ActionMode`, `TransitionAction`, `CheckActionRunState` |
 | Run kind and risk tier | `RunKind`, `CheckRunDefinition`, `RiskTier` |
 | Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |
-| Secrets | `SealedValue` |
+| Secrets | `SealedValue` (an envelope or a value that never prints), `SecretValue` |
+| Project settings | `ProjectSettings`, `ProjectSettingsPatch`, `ProjectPreferences`, `ValidateTimezone`, `ErrInvalidProjectSettings`, `ProjectReviveWindow`, `Connection`, `ConnectionState` |
 | Schedules (used by `api` and `scheduler`) | `CheckScheduleInterval`, `DefaultMinScheduleIntervalSecs`, `ErrScheduleTooFrequent`, `ExecutionWindowOpensAt`, `ErrWindowNeverOpens` |
 
 Typed errors implement `TaggedError` (a unique tag, an `ErrorKind`, a JSON form that

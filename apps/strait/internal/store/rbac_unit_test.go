@@ -221,6 +221,9 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				switch {
+				case strings.Contains(sql, "FROM org_members"):
+					// The user is not an outsider of the project's organization.
+					return &mockRow{scanFn: func(...any) error { return nil }}
 				case strings.Contains(sql, "INSERT INTO project_member_roles"):
 					require.NotEmpty(t, args[0])
 					return &mockRow{scanFn: func(dest ...any) error {

@@ -49,11 +49,16 @@ const (
 	AuditActionProjectCreated         = "project.created"
 	AuditActionProjectDeleted         = "project.deleted"
 	AuditActionProjectSettingsUpdated = "project_settings.updated"
+	AuditActionProjectSuspended       = "project.suspended"
+	AuditActionProjectResumed         = "project.resumed"
 
 	// Environments.
 	AuditActionEnvironmentCreated = "environment.created"
 	AuditActionEnvironmentUpdated = "environment.updated"
 	AuditActionEnvironmentDeleted = "environment.deleted"
+
+	AuditActionEnvironmentArchived   = "environment.archived"
+	AuditActionEnvironmentUnarchived = "environment.unarchived"
 
 	// Jobs (lifecycle).
 	AuditActionJobCreated       = "job.created"
@@ -101,6 +106,7 @@ const (
 	AuditActionSecretDeleted  = "secret.deleted"
 	AuditActionSecretListRead = "secret.list_read"
 	AuditActionSecretRead     = "secret.read"
+	AuditActionSecretUpdated  = "secret.updated"
 
 	// SSE token.
 	AuditActionSSETokenCreated = "sse_token.created"
@@ -237,9 +243,13 @@ var allAuditActions = map[string]struct{}{
 	AuditActionProjectCreated:                  {},
 	AuditActionProjectDeleted:                  {},
 	AuditActionProjectSettingsUpdated:          {},
+	AuditActionProjectSuspended:                {},
+	AuditActionProjectResumed:                  {},
 	AuditActionEnvironmentCreated:              {},
 	AuditActionEnvironmentUpdated:              {},
 	AuditActionEnvironmentDeleted:              {},
+	AuditActionEnvironmentArchived:             {},
+	AuditActionEnvironmentUnarchived:           {},
 	AuditActionJobCreated:                      {},
 	AuditActionJobUpdated:                      {},
 	AuditActionJobCloned:                       {},
@@ -277,6 +287,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionSecretDeleted:                   {},
 	AuditActionSecretListRead:                  {},
 	AuditActionSecretRead:                      {},
+	AuditActionSecretUpdated:                   {},
 	AuditActionSSETokenCreated:                 {},
 	AuditActionRoleCreated:                     {},
 	AuditActionRoleUpdated:                     {},

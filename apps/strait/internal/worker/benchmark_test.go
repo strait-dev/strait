@@ -196,8 +196,8 @@ func BenchmarkBuildDispatchHeadersWithSecrets(b *testing.B) {
 	secrets := make([]domain.JobSecret, 16)
 	for i := range secrets {
 		secrets[i] = domain.JobSecret{
-			SecretKey:      "SECRET_" + string(rune('A'+i)),
-			EncryptedValue: "value",
+			SecretKey: "SECRET_" + string(rune('A'+i)),
+			Value:     domain.NewSecretValue([]byte("value")),
 		}
 	}
 

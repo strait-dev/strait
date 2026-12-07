@@ -4,78 +4,131 @@ import (
 	"context"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 )
 
-type ProjectSettingsResponse struct {
-	ProjectID          string `json:"project_id"`
-	MaxKeyLifetimeDays int    `json:"max_key_lifetime_days"`
-}
-type UpdateProjectSettingsRequest struct {
-	MaxKeyLifetimeDays *int `json:"max_key_lifetime_days,omitempty"`
+// ProjectPreferences is the free-form part of project settings.
+type ProjectPreferences struct {
+	Description string `json:"description,omitempty"`
 }
 
+// ProjectSettingsResponse is a project's settings.
+type ProjectSettingsResponse struct {
+	ProjectID               string             `json:"project_id"`
+	MaxKeyLifetimeDays      int                `json:"max_key_lifetime_days"`
+	Timezone                string             `json:"timezone"`
+	RetentionRunsDays       int                `json:"retention_runs_days"`
+	RetentionRecordDays     int                `json:"retention_record_days"`
+	RetentionRecordForever  bool               `json:"retention_record_forever"`
+	MinScheduleIntervalSecs int                `json:"min_schedule_interval_secs"`
+	Preferences             ProjectPreferences `json:"preferences"`
+}
+
+// UpdateProjectSettingsRequest changes the settings it names.
+type UpdateProjectSettingsRequest struct {
+	MaxKeyLifetimeDays      *int                `json:"max_key_lifetime_days,omitempty"`
+	Timezone                *string             `json:"timezone,omitempty"`
+	RetentionRunsDays       *int                `json:"retention_runs_days,omitempty"`
+	RetentionRecordDays     *int                `json:"retention_record_days,omitempty"`
+	RetentionRecordForever  *bool               `json:"retention_record_forever,omitempty"`
+	MinScheduleIntervalSecs *int                `json:"min_schedule_interval_secs,omitempty"`
+	Preferences             *ProjectPreferences `json:"preferences,omitempty"`
+}
+
+func (r UpdateProjectSettingsRequest) patch() domain.ProjectSettingsPatch {
+	patch := domain.ProjectSettingsPatch{
+		MaxKeyLifetimeDays:      r.MaxKeyLifetimeDays,
+		Timezone:                r.Timezone,
+		RetentionRunsDays:       r.RetentionRunsDays,
+		RetentionRecordDays:     r.RetentionRecordDays,
+		RetentionRecordForever:  r.RetentionRecordForever,
+		MinScheduleIntervalSecs: r.MinScheduleIntervalSecs,
+	}
+	if r.Preferences != nil {
+		patch.Preferences = &domain.ProjectPreferences{Description: r.Preferences.Description}
+	}
+	return patch
+}
+
+// GetProjectSettingsInput names the project whose settings are read.
 type GetProjectSettingsInput struct {
 	ProjectID string `path:"projectID"`
 }
+
+// GetProjectSettingsOutput is a project's settings.
 type GetProjectSettingsOutput struct{ Body ProjectSettingsResponse }
 
-func (s *Server) handleGetProjectSettings(ctx context.Context, input *GetProjectSettingsInput) (*GetProjectSettingsOutput, error) {
-	projectID := input.ProjectID
+func (s *Server) projectSettingsScope(ctx context.Context, projectID string) (store.ProjectScope, error) {
 	if projectID == "" {
-		return nil, huma.Error400BadRequest("project_id is required")
+		return store.ProjectScope{}, huma.Error400BadRequest("project_id is required")
 	}
 	if err := s.validateProjectBelongsToCallerOrg(ctx, projectID); err != nil {
-		return nil, huma.Error403Forbidden("access denied")
+		return store.ProjectScope{}, huma.Error403Forbidden("access denied")
 	}
-	quota, err := s.store.GetProjectQuota(ctx, projectID)
-	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get project settings")
-	}
-	resp := ProjectSettingsResponse{ProjectID: projectID}
-	if quota != nil {
-		resp.MaxKeyLifetimeDays = quota.MaxKeyLifetimeDays
-	}
-	return &GetProjectSettingsOutput{Body: resp}, nil
+	return requestProjectScope(projectID)
 }
 
+func (s *Server) handleGetProjectSettings(ctx context.Context, input *GetProjectSettingsInput) (*GetProjectSettingsOutput, error) {
+	scope, err := s.projectSettingsScope(ctx, input.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := s.projectService().Settings(ctx, scope)
+	if err != nil {
+		return nil, projectAPIError(err, "read the settings of")
+	}
+	return &GetProjectSettingsOutput{Body: ProjectSettingsResponse{
+		ProjectID:               input.ProjectID,
+		MaxKeyLifetimeDays:      settings.MaxKeyLifetimeDays,
+		Timezone:                settings.Timezone,
+		RetentionRunsDays:       settings.RetentionRunsDays,
+		RetentionRecordDays:     settings.RetentionRecordDays,
+		RetentionRecordForever:  settings.RetentionRecordForever,
+		MinScheduleIntervalSecs: settings.MinScheduleIntervalSecs,
+		Preferences:             ProjectPreferences{Description: settings.Preferences.Description},
+	}}, nil
+}
+
+// UpdateProjectSettingsInput is the typed input for changing settings.
 type UpdateProjectSettingsInput struct {
 	ProjectID string `path:"projectID"`
 	Body      UpdateProjectSettingsRequest
 }
+
+// UpdateProjectSettingsOutput is the settings after the change.
 type UpdateProjectSettingsOutput struct{ Body ProjectSettingsResponse }
 
 func (s *Server) handleUpdateProjectSettings(ctx context.Context, input *UpdateProjectSettingsInput) (*UpdateProjectSettingsOutput, error) {
-	projectID := input.ProjectID
-	if projectID == "" {
-		return nil, huma.Error400BadRequest("project_id is required")
+	scope, err := s.projectSettingsScope(ctx, input.ProjectID)
+	if err != nil {
+		return nil, err
 	}
-	if err := s.validateProjectBelongsToCallerOrg(ctx, projectID); err != nil {
-		return nil, huma.Error403Forbidden("access denied")
-	}
-	if input.Body.MaxKeyLifetimeDays != nil {
-		days := *input.Body.MaxKeyLifetimeDays
-		if days < 0 {
-			return nil, huma.Error400BadRequest("max_key_lifetime_days must be >= 0")
+	if patch := input.Body.patch(); !patch.Empty() {
+		if err := s.projectService().RequireWritable(ctx, scope); err != nil {
+			return nil, projectAPIError(err, "change the settings of")
 		}
-		if err := s.store.UpdateProjectMaxKeyLifetimeDays(ctx, projectID, days); err != nil {
-			return nil, huma.Error500InternalServerError("failed to update project settings")
+		if err := s.checkRetentionLimit(input.ProjectID, patch); err != nil {
+			return nil, err
+		}
+		if err := s.projectService().UpdateSettings(ctx, scope, patch); err != nil {
+			return nil, projectAPIError(err, "change the settings of")
 		}
 		if s.quotaCache != nil {
-			if quota, err := s.store.GetProjectQuota(ctx, projectID); err == nil && quota != nil {
-				s.quotaCache.InvalidateWithVersionContext(ctx, projectID, projectQuotaCacheVersion(quota))
+			if quota, err := s.store.GetProjectQuota(ctx, scope); err == nil && quota != nil {
+				s.quotaCache.InvalidateWithVersionContext(ctx, input.ProjectID, projectQuotaCacheVersion(quota))
 			} else {
-				s.quotaCache.InvalidateContext(ctx, projectID)
+				s.quotaCache.InvalidateContext(ctx, input.ProjectID)
 			}
 		}
 	}
-	out, err := s.handleGetProjectSettings(ctx, &GetProjectSettingsInput{ProjectID: projectID})
+	out, err := s.handleGetProjectSettings(ctx, &GetProjectSettingsInput{ProjectID: input.ProjectID})
 	if err != nil {
 		return nil, err
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionProjectSettingsUpdated, "project_settings", projectID, map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionProjectSettingsUpdated, "project_settings", input.ProjectID, map[string]any{
 		"changes": input.Body,
 	})
 

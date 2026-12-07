@@ -42,6 +42,18 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleListOrgJobs)
 
+	RegisterTypedOp(api, OpMeta{
+		ID: "add-org-member", Method: http.MethodPut, Path: "/v1/organizations/{orgID}/members/{userID}",
+		Summary: "Add an organization member", Description: "Records that a user belongs to the organization. Roles are assigned only to members. Requires the internal secret.",
+		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+	}, s.handleAddOrgMember)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "remove-org-member", Method: http.MethodDelete, Path: "/v1/organizations/{orgID}/members/{userID}",
+		Summary: "Remove an organization member", Description: "Removes the user from the organization and from every project role and policy in it. Requires the internal secret.",
+		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleRemoveOrgMember)
+
 	// -- Secrets --
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-secret", Method: http.MethodPost, Path: "/v1/secrets",
@@ -66,6 +78,12 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Summary: "Delete a secret", Description: "Permanently deletes a secret.",
 		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleDeleteSecret)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "update-secret", Method: http.MethodPatch, Path: "/v1/secrets/{secretID}",
+		Summary: "Replace a secret value", Description: "Seals a new value for an existing secret. The value is never returned.",
+		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500, 503},
+	}, s.handleUpdateSecret)
 
 	// -- Usage cost, budgets, and anomalies --
 	RegisterTypedOp(api, OpMeta{
@@ -143,9 +161,21 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-project", Method: http.MethodDelete, Path: "/v1/projects/{projectID}",
-		Summary: "Delete a project", Description: "Permanently deletes a project and all its associated resources.",
-		Tags: []string{"Projects"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+		Summary: "Delete a project", Description: "Deletes a project. It can be created again with the same slug for 30 days. A project with active runs or a suspended project is refused.",
+		Tags: []string{"Projects"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleDeleteProject)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "suspend-project", Method: http.MethodPut, Path: "/v1/projects/{projectID}/suspension",
+		Summary: "Suspend a project", Description: "Refuses changes and new work in the project until it is resumed. Requires the internal secret.",
+		Tags: []string{"Projects"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleSuspendProject)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "resume-project", Method: http.MethodDelete, Path: "/v1/projects/{projectID}/suspension",
+		Summary: "Resume a suspended project", Description: "Lifts a suspension. Requires the internal secret.",
+		Tags: []string{"Projects"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleResumeProject)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-project-settings", Method: http.MethodGet, Path: "/v1/projects/{projectID}/settings",
@@ -377,6 +407,18 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Summary: "Get resolved variables", Description: "Returns the resolved environment variables with inheritance applied.",
 		Tags: []string{"Environments"}, Security: bearerSecurity, Errors: []int{401, 404, 500},
 	}, s.handleGetResolvedVariables)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "archive-environment", Method: http.MethodPost, Path: "/v1/environments/{envID}/archive",
+		Summary: "Archive an environment", Description: "Pauses the jobs of the environment and keeps them paused. Runs that have started finish.",
+		Tags: []string{"Environments"}, Security: bearerSecurity, Errors: []int{401, 403, 404, 409, 500},
+	}, s.handleArchiveEnvironment)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "unarchive-environment", Method: http.MethodPost, Path: "/v1/environments/{envID}/unarchive",
+		Summary: "Unarchive an environment", Description: "Brings an archived environment back and resumes the jobs that archiving paused.",
+		Tags: []string{"Environments"}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
+	}, s.handleUnarchiveEnvironment)
 
 	// -- Admin DLQ --
 	RegisterTypedOp(api, OpMeta{

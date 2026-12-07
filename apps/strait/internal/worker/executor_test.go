@@ -115,7 +115,7 @@ func (m *mockExecutorStore) SnoozeRunWithLock(ctx context.Context, id string, fr
 	return m.updateRunStatusFn(ctx, id, from, to, fields)
 }
 
-func (m *mockExecutorStore) ListJobSecretsByJob(ctx context.Context, jobID, environment string) ([]domain.JobSecret, error) {
+func (m *mockExecutorStore) ListJobSecretsByJob(ctx context.Context, _ orcstore.ProjectScope, jobID, environment string) ([]domain.JobSecret, error) {
 	if m.listSecretsFn == nil {
 		return nil, nil
 	}
@@ -250,11 +250,11 @@ func (m *mockExecutorStore) GetRun(ctx context.Context, id string) (*domain.JobR
 	return m.getRunFn(ctx, id)
 }
 
-func (m *mockExecutorStore) GetProjectQuota(ctx context.Context, projectID string) (*orcstore.ProjectQuota, error) {
+func (m *mockExecutorStore) GetProjectQuota(ctx context.Context, scope orcstore.ProjectScope) (*orcstore.ProjectQuota, error) {
 	if m.getProjectQuotaFn == nil {
 		return nil, nil
 	}
-	return m.getProjectQuotaFn(ctx, projectID)
+	return m.getProjectQuotaFn(ctx, scope.ProjectID())
 }
 
 func (m *mockExecutorStore) InsertEvent(ctx context.Context, event *domain.RunEvent) error {

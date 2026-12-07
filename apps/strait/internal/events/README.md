@@ -74,6 +74,11 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
 | `run.created`, `run.state_changed`, `run.deleted` | triggers on the run tables | realtime, webhooks, notifications, audit, SLO wake, analytics |
 | `workflow_run.*`, `event_trigger.*` | triggers | realtime |
 | `workflow_step_run.*` | triggers | none |
+| `project.created`, `.updated`, `.deleted`, `.revived`, `.suspended`, `.resumed`, `.settings_updated` | triggers on `projects` and `project_settings` | none |
+| `environment.created`, `.updated`, `.archived`, `.unarchived`, `.deleted` | triggers on `environments` | none |
+| `secret.created`, `.updated`, `.deleted` | triggers on `secrets` (environment variables included) | none |
+| `connection.created`, `.updated`, `.expired`, `.revoked`, `.deleted` | triggers on `connections` | none |
+| `member.added`, `.updated`, `.removed` | triggers on `project_member_roles` | none |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
 
 ## How it works

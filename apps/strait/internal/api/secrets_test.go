@@ -11,6 +11,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -37,9 +38,9 @@ func newTestServerWithEncryption(t *testing.T, s APIStore, q *mockQueue) *Server
 func TestHandleCreateSecret_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 			secret.ID = "sec-123"
-			secret.KeyVersion = 1
+			secret.KeyVersion = "v1"
 			secret.CreatedAt = time.Now().UTC()
 			secret.UpdatedAt = secret.CreatedAt
 			return nil
@@ -90,10 +91,10 @@ func TestHandleCreateSecret_LeavesEncryptionToStore(t *testing.T) {
 	apiEncryptor := &countingSecretEncryptor{}
 	var storedValue string
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
-			storedValue = secret.EncryptedValue
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
+			storedValue = string(secret.Value.Reveal())
 			secret.ID = "sec-plain"
-			secret.KeyVersion = 1
+			secret.KeyVersion = "v1"
 			secret.CreatedAt = time.Now().UTC()
 			secret.UpdatedAt = secret.CreatedAt
 			return nil
@@ -140,14 +141,15 @@ func TestHandleCreateSecret_MissingFields(t *testing.T) {
 func TestHandleListSecrets_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobSecretsFunc: func(_ context.Context, projectID, jobID, environment string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, environment string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||
 				jobID != "job-1" || environment !=
 				"production",
 			)
 
-			return []domain.JobSecret{{ID: "sec-1", ProjectID: projectID, JobID: jobID, Environment: environment, SecretKey: "API_KEY", KeyVersion: 1}}, nil
+			return []domain.JobSecret{{ID: "sec-1", ProjectID: projectID, JobID: jobID, Environment: environment, SecretKey: "API_KEY", KeyVersion: "v1"}}, nil
 		},
 	}
 
@@ -162,10 +164,10 @@ func TestHandleListSecrets_Success(t *testing.T) {
 func TestHandleDeleteSecret_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{ID: id, ProjectID: "test-project", SecretKey: "KEY"}, nil
 		},
-		DeleteJobSecretFunc: func(_ context.Context, id, _ string) error {
+		DeleteJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) error {
 			require.Equal(t, "sec-1", id)
 
 			return nil
@@ -181,10 +183,14 @@ func TestHandleDeleteSecret_Success(t *testing.T) {
 	)
 }
 
-func TestHandleCreateSecret_NoEncryptionKey_Returns503(t *testing.T) {
+func TestHandleCreateSecret_SealingUnavailable_Returns503(t *testing.T) {
 	t.Parallel()
-	// Default test server has no SecretEncryptionKey set.
-	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+	ms := &APIStoreMock{
+		CreateJobSecretFunc: func(context.Context, store.TenantScope, *domain.JobSecret) error {
+			return store.ErrSealerNotConfigured
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	body := `{"project_id":"proj-1","job_id":"job-1","secret_key":"API_KEY","value":"super-secret"}`
 	w := httptest.NewRecorder()

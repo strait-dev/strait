@@ -70,7 +70,7 @@ func (r *Reaper) WithAuditDLQMaxReclaimAttempts(n int) *Reaper {
 }
 
 // reapAuditEvents deletes audit events older than the configured retention
-// window. Per-project overrides in project_quotas.audit_retention_days take
+// window. Per-project overrides in project_settings.audit_retention_days take
 // precedence over the server-wide default. A project-level override of 0
 // disables retention trimming for that project entirely.
 //

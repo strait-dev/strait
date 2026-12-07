@@ -5,17 +5,22 @@ signatures it computes. Words come from the [glossary](../glossary.md).
 
 ## Secrets at rest
 
-Stored secrets (job secrets, environment values, notification and log drain credentials,
-signing secrets) are encrypted with AES-256-GCM under the application key,
-`SECRET_ENCRYPTION_KEY`, which falls back to `ENCRYPTION_KEY`. `internal/store` and
-`internal/api` do this directly. Set an application key in every deployment: without one,
-some writes are refused and others, such as webhook signing secrets, are stored in
-plaintext.
+Job secrets, environment variables, and connection tokens are sealed: each is an envelope
+(below) in `secrets.value_sealed` or `connections.tokens_sealed`.
+
+Other stored secrets (notification and log drain credentials, signing secrets) are encrypted
+with AES-256-GCM directly under the application key, `SECRET_ENCRYPTION_KEY`, which falls
+back to `ENCRYPTION_KEY`. `internal/store` and `internal/api` do this themselves. The server
+does not start without an application key.
+
+No default read returns a sealed value. Lists and lookups select names and metadata, the API
+answers an environment variable as `[redacted]`, and a value in memory is a
+`domain.SecretValue` or `domain.SealedValue`, which print `[sealed]`. Values are opened only
+to dispatch a run. A run whose value cannot be opened is not sent without it.
 
 ## Sealing
 
-`internal/projects` seals a value with envelope encryption. No table stores envelopes:
-the columns above use the application key directly.
+`internal/projects` seals a value with envelope encryption.
 
 1. `Sealer.Seal(ctx, scope, plain)` asks the key provider for a new data key. Every value
    gets its own.
@@ -32,7 +37,7 @@ whole envelope header. A value sealed for one environment does not open for anot
 | Provider | Wrapping key | Key version | Rotation |
 |---|---|---|---|
 | `local` | Derived from the application key, one per project and environment | A 64-bit identifier derived from the application key | Put the new key in `SECRET_ENCRYPTION_KEY` and the old one in `ENCRYPTION_KEY_OLD` |
-| `aws-kms` | A KMS key per environment (`KMS_ENVIRONMENT_KEY_IDS`), else `KMS_KEY_ID` | The id of the KMS key material | KMS key rotation; old material stays usable |
+| `aws-kms` | The key in `environments.kms_key_arn`, else `KMS_KEY_ID` | The id of the KMS key material | KMS key rotation; old material stays usable |
 
 The KMS provider sends the project and environment ids as the encryption context, so KMS
 logs which scope each decrypt was for. `KMS_REQUIRED=true` refuses the local provider: the

@@ -8,7 +8,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/projects"
 	"strait/internal/store"
 )
 
@@ -40,10 +42,6 @@ func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInpu
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}
 
-	if s.config.SecretEncryptionKey == "" {
-		return nil, huma.Error503ServiceUnavailable("secret encryption is not configured -- set SECRET_ENCRYPTION_KEY")
-	}
-
 	if req.Environment == "" {
 		req.Environment = "production"
 	}
@@ -55,20 +53,25 @@ func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInpu
 		return nil, err
 	}
 
+	if req.JobID == "" {
+		if err := s.validateEnvironmentEndpointOverride(map[string]string{req.SecretKey: req.Value}); err != nil {
+			return nil, err
+		}
+	}
+	scope, err := requestScopeIn(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	secret := &domain.JobSecret{
-		ProjectID:      req.ProjectID,
-		JobID:          req.JobID,
-		Environment:    environmentID,
-		SecretKey:      req.SecretKey,
-		EncryptedValue: req.Value,
+		ProjectID:   req.ProjectID,
+		JobID:       req.JobID,
+		Environment: environmentID,
+		SecretKey:   req.SecretKey,
+		Value:       domain.NewSecretValue([]byte(req.Value)),
 	}
 
-	if err := s.store.CreateJobSecret(ctx, secret); err != nil {
-		if errors.Is(err, store.ErrJobSecretExists) {
-			return nil, huma.Error409Conflict("a secret with this key already exists in this scope")
-		}
-		slog.Error("failed to create secret", "error", err)
-		return nil, huma.Error500InternalServerError("failed to create secret")
+	if err := s.projectService().CreateSecret(ctx, scope, secret); err != nil {
+		return nil, secretAPIError(err, "create")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretCreated, "secret", secret.ID, map[string]any{
@@ -138,10 +141,13 @@ func (s *Server) handleListSecrets(ctx context.Context, input *ListSecretsInput)
 		}
 	}
 
-	secrets, err := s.store.ListJobSecrets(ctx, projectID, input.JobID, environment, limit+1, cursor)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		slog.Error("failed to list secrets", "error", err)
-		return nil, huma.Error500InternalServerError("failed to list secrets")
+		return nil, err
+	}
+	secrets, err := s.projectService().ListSecrets(ctx, scope, input.JobID, environment, limit+1, cursor)
+	if err != nil {
+		return nil, secretAPIError(err, "list")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretListRead, "secret", "", map[string]any{
@@ -170,20 +176,9 @@ type GetSecretOutput struct {
 // project. The secret value is never included in the response. The read is
 // audited as secret.read with secret_id + name (key) — no key material.
 func (s *Server) handleGetSecret(ctx context.Context, input *GetSecretInput) (*GetSecretOutput, error) {
-	projectID := projectIDFromContext(ctx)
-	secret, err := s.store.GetJobSecret(ctx, input.SecretID, projectID)
+	_, secret, err := s.loadSecret(ctx, input.SecretID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobSecretNotFound) {
-			return nil, huma.Error404NotFound("secret not found")
-		}
-		slog.Error("failed to get secret", "error", err)
-		return nil, huma.Error500InternalServerError("failed to get secret")
-	}
-	if err := requireProjectMatch(ctx, secret.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("secret not found")
-	}
-	if err := requireEnvironmentMatch(ctx, secret.Environment); err != nil {
-		return nil, huma.Error404NotFound("secret not found")
+		return nil, err
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretRead, "secret", secret.ID, map[string]any{
@@ -203,28 +198,13 @@ type DeleteSecretInput struct {
 }
 
 func (s *Server) handleDeleteSecret(ctx context.Context, input *DeleteSecretInput) (*struct{}, error) {
-	projectID := projectIDFromContext(ctx)
-	secret, err := s.store.GetJobSecret(ctx, input.SecretID, projectID)
+	scope, secret, err := s.loadSecret(ctx, input.SecretID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobSecretNotFound) {
-			return nil, huma.Error404NotFound("secret not found")
-		}
-		slog.Error("failed to get secret", "error", err)
-		return nil, huma.Error500InternalServerError("failed to get secret")
-	}
-	if err := requireProjectMatch(ctx, secret.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("secret not found")
-	}
-	if err := requireEnvironmentMatch(ctx, secret.Environment); err != nil {
-		return nil, huma.Error404NotFound("secret not found")
+		return nil, err
 	}
 
-	if err := s.store.DeleteJobSecret(ctx, input.SecretID, projectID); err != nil {
-		if errors.Is(err, store.ErrJobSecretNotFound) {
-			return nil, huma.Error404NotFound("secret not found")
-		}
-		slog.Error("failed to delete secret", "error", err)
-		return nil, huma.Error500InternalServerError("failed to delete secret")
+	if err := s.projectService().DeleteSecret(ctx, scope, input.SecretID); err != nil {
+		return nil, secretAPIError(err, "delete")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretDeleted, "secret", input.SecretID, map[string]any{
@@ -272,4 +252,83 @@ func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, reques
 		}
 	}
 	return "", huma.Error404NotFound("environment not found")
+}
+
+// UpdateSecretInput is the typed input for replacing a secret's value.
+type UpdateSecretInput struct {
+	SecretID string `path:"secretID"`
+	Body     updateSecretRequest
+}
+
+type updateSecretRequest struct {
+	Value string `json:"value" validate:"required"`
+}
+
+// UpdateSecretOutput is the typed output for replacing a secret's value.
+type UpdateSecretOutput struct {
+	Body *domain.JobSecret
+}
+
+func (s *Server) handleUpdateSecret(ctx context.Context, input *UpdateSecretInput) (*UpdateSecretOutput, error) {
+	if err := s.validate.Struct(&input.Body); err != nil {
+		return nil, newValidationError(err)
+	}
+	scope, current, err := s.loadSecret(ctx, input.SecretID)
+	if err != nil {
+		return nil, err
+	}
+	if current.JobID == "" {
+		if err := s.validateEnvironmentEndpointOverride(map[string]string{current.SecretKey: input.Body.Value}); err != nil {
+			return nil, err
+		}
+	}
+	secret, err := s.projectService().UpdateSecret(ctx, scope, input.SecretID, crypto.NewSecretString(input.Body.Value))
+	if err != nil {
+		return nil, secretAPIError(err, "update")
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionSecretUpdated, "secret", secret.ID, map[string]any{
+		"secret_key":  secret.SecretKey,
+		"job_id":      secret.JobID,
+		"environment": secret.Environment,
+	})
+	return &UpdateSecretOutput{Body: secret}, nil
+}
+
+// loadSecret reads a secret of the caller's project and environment.
+func (s *Server) loadSecret(ctx context.Context, id string) (store.TenantScope, *domain.JobSecret, error) {
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	secret, err := s.projectService().Secret(ctx, scope, id)
+	if err != nil {
+		return nil, nil, secretAPIError(err, "get")
+	}
+	if err := requireProjectMatch(ctx, secret.ProjectID); err != nil {
+		return nil, nil, huma.Error404NotFound("secret not found")
+	}
+	if err := requireEnvironmentMatch(ctx, secret.Environment); err != nil {
+		return nil, nil, huma.Error404NotFound("secret not found")
+	}
+	return scope, secret, nil
+}
+
+func secretAPIError(err error, action string) error {
+	switch {
+	case errors.Is(err, projects.ErrSecretExists):
+		return huma.Error409Conflict("a secret with this key already exists in this scope")
+	case errors.Is(err, projects.ErrSecretNotFound):
+		return huma.Error404NotFound("secret not found")
+	case errors.Is(err, projects.ErrEnvironmentNotFound):
+		return huma.Error404NotFound("environment not found")
+	case errors.Is(err, projects.ErrProjectNotFound):
+		return huma.Error404NotFound("project not found")
+	case errors.Is(err, store.ErrJobNotFound):
+		return huma.Error404NotFound("job not found")
+	case errors.Is(err, projects.ErrSealUnavailable):
+		slog.Error("sealing is unavailable", "action", action, "error", err)
+		return huma.Error503ServiceUnavailable("secrets cannot be sealed right now")
+	}
+	slog.Error("secret operation failed", "action", action, "error", err)
+	return huma.Error500InternalServerError("failed to " + action + " secret")
 }

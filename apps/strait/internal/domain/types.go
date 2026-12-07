@@ -90,11 +90,17 @@ const (
 
 // Project represents a project in the Go service database.
 type Project struct {
-	ID        string    `json:"id"`
-	OrgID     string    `json:"org_id"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID string `json:"id"`
+	// OrgID is the organization's external reference, the id the sign-in
+	// service gave it. It is empty for a project in no organization.
+	OrgID string `json:"org_id"`
+	Name  string `json:"name"`
+	// Slug is unique among an organization's live projects.
+	Slug string `json:"slug,omitempty"`
+	// SuspendedAt is set while the project refuses new runs and writes.
+	SuspendedAt *time.Time `json:"suspended_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // ProjectRole defines a named set of permissions within a project.
@@ -372,19 +378,29 @@ type JobGroup struct {
 }
 
 type Environment struct {
-	ID         string            `json:"id"`
-	ProjectID  string            `json:"project_id"`
-	Name       string            `json:"name"`
-	Slug       string            `json:"slug"`
-	ParentID   string            `json:"parent_id,omitempty"`
-	IsStandard bool              `json:"is_standard"`
-	Variables  map[string]string `json:"variables,omitempty"`
-	CreatedAt  time.Time         `json:"created_at"`
-	UpdatedAt  time.Time         `json:"updated_at"`
+	ID         string `json:"id"`
+	ProjectID  string `json:"project_id"`
+	Name       string `json:"name"`
+	Slug       string `json:"slug"`
+	ParentID   string `json:"parent_id,omitempty"`
+	IsStandard bool   `json:"is_standard"`
+	// Variables is write input only: nil leaves the stored variables as they
+	// are and a map replaces them. Reads leave it nil, so a value is opened
+	// only where it is asked for.
+	Variables map[string]string `json:"-"`
+	// VariableKeys names the environment's own variables.
+	VariableKeys []string `json:"variable_keys,omitempty"`
+	// ArchivedAt is set while the environment refuses new runs.
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	// KMSKeyARN is the key that wraps this environment's data keys. Empty
+	// means the deployment's default key.
+	KMSKeyARN string    `json:"kms_key_arn,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// StandardEnvironmentSlugs defines the legacy standard environment seed set.
-// Launch project creation does not auto-provision these environments.
+// StandardEnvironmentSlugs are the environments every new project gets. They
+// cannot be deleted.
 var StandardEnvironmentSlugs = []string{"development", "staging", "production"}
 
 // StandardEnvironmentNames maps slugs to display names.
@@ -403,17 +419,20 @@ type JobDependency struct {
 	CacheVersion   int64     `json:"-"`
 }
 
+// JobSecret is one sealed value a job's dispatch carries.
 type JobSecret struct {
-	ID             string    `json:"id"`
-	ProjectID      string    `json:"project_id"`
-	JobID          string    `json:"job_id,omitempty"`
-	Environment    string    `json:"environment"`
-	SecretKey      string    `json:"secret_key"`
-	EncryptedValue string    `json:"-"`
-	Value          string    `json:"-"`
-	KeyVersion     int       `json:"key_version"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID          string `json:"id"`
+	ProjectID   string `json:"project_id"`
+	JobID       string `json:"job_id,omitempty"`
+	Environment string `json:"environment"`
+	SecretKey   string `json:"secret_key"`
+	// Value is the plain value: the input of a write, and the result of a read
+	// that opens secrets. It is empty on every other read.
+	Value SecretValue `json:"-"`
+	// KeyVersion names the version of the wrapping key that sealed the value.
+	KeyVersion string    `json:"key_version"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 type JobRun struct {
