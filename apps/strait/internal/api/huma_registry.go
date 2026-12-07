@@ -63,8 +63,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Secrets --
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-secret", Method: http.MethodPost, Path: "/v1/secrets",
-		Summary: "Create a secret", Description: "Creates a new encrypted secret for use in job payloads.",
-		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500, 503},
+		Summary: "Create a secret", Description: "Creates a new encrypted secret for use in job payloads. Without a job_id it is an environment variable, which needs jobs:write as well as secrets:write.",
+		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500, 503},
 	}, s.handleCreateSecret)
 
 	RegisterTypedOp(api, OpMeta{
@@ -81,13 +81,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-secret", Method: http.MethodDelete, Path: "/v1/secrets/{secretID}",
-		Summary: "Delete a secret", Description: "Permanently deletes a secret.",
-		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Summary: "Delete a secret", Description: "Permanently deletes a secret. An environment variable needs jobs:write as well as secrets:write.",
+		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleDeleteSecret)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-secret", Method: http.MethodPatch, Path: "/v1/secrets/{secretID}",
-		Summary: "Replace a secret value", Description: "Seals a new value for an existing secret. The value is never returned.",
+		Summary: "Replace a secret value", Description: "Seals a new value for an existing secret. The value is never returned. An environment variable needs jobs:write as well as secrets:write.",
 		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500, 503},
 	}, s.handleUpdateSecret)
 

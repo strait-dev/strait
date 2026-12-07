@@ -17,7 +17,9 @@ You have an `order-processing` job that calls your API. In development, it shoul
 
 ## How It Works
 
-An environment is a named set of key-value variables attached to a project. When you set `environment_id` on a job, Strait injects that environment's variables at execution time. If the environment defines an `ENDPOINT_URL` variable, Strait routes the job to that URL instead of the job's default `endpoint_url`. The `ENDPOINT_URL` value follows the same rules as a job `endpoint_url`: Strait refuses a private, loopback, or malformed address with `400` when you create or update the environment, and checks it again at dispatch. Because it redirects jobs, writing it needs `jobs:write` as well as `secrets:write`, through the environment routes or `/v1/secrets`.
+An environment is a named set of key-value variables attached to a project. When you set `environment_id` on a job, Strait injects that environment's variables at execution time. If the environment defines an `ENDPOINT_URL` variable, Strait routes the job to that URL instead of the job's default `endpoint_url`. The `ENDPOINT_URL` value follows the same rules as a job `endpoint_url`: Strait refuses a private, loopback, or malformed address with `400` when you create or update the environment, and checks it again at dispatch.
+
+Writing any variable needs `jobs:write` as well as `secrets:write`, through the environment routes or `/v1/secrets` without a `job_id`, because every job of the environment receives it. A secret that belongs to one job needs `secrets:write` only.
 
 Slugs are unique within a project. Creating an environment, or renaming one, onto a slug that is already taken returns `409`.
 

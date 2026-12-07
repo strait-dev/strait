@@ -18,15 +18,16 @@ import (
 // place of a job's own endpoint.
 const endpointOverrideVariable = "ENDPOINT_URL"
 
-// requireEndpointOverrideWrite holds the environment's endpoint override to the
-// permission its environment route asks for: secrets:write alone must not
-// redirect where jobs are dispatched.
-func (s *Server) requireEndpointOverrideWrite(ctx context.Context, jobID, key string) error {
-	if jobID != "" || key != endpointOverrideVariable {
+// requireVariableWrite holds an environment variable, which is a secret with no
+// job, to the permission its environment route asks for: every job of the
+// environment receives it, and ENDPOINT_URL moves where they are dispatched, so
+// secrets:write alone is not enough.
+func (s *Server) requireVariableWrite(ctx context.Context, jobID string) error {
+	if jobID != "" {
 		return nil
 	}
 	if !s.hasProjectPermission(ctx, domain.ScopeJobsWrite) {
-		return huma.Error403Forbidden(endpointOverrideVariable + " requires jobs:write")
+		return huma.Error403Forbidden("environment variables require jobs:write")
 	}
 	return nil
 }
@@ -58,7 +59,7 @@ func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInpu
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}
-	if err := s.requireEndpointOverrideWrite(ctx, req.JobID, req.SecretKey); err != nil {
+	if err := s.requireVariableWrite(ctx, req.JobID); err != nil {
 		return nil, err
 	}
 
@@ -222,7 +223,7 @@ func (s *Server) handleDeleteSecret(ctx context.Context, input *DeleteSecretInpu
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireEndpointOverrideWrite(ctx, secret.JobID, secret.SecretKey); err != nil {
+	if err := s.requireVariableWrite(ctx, secret.JobID); err != nil {
 		return nil, err
 	}
 
@@ -300,7 +301,7 @@ func (s *Server) handleUpdateSecret(ctx context.Context, input *UpdateSecretInpu
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireEndpointOverrideWrite(ctx, current.JobID, current.SecretKey); err != nil {
+	if err := s.requireVariableWrite(ctx, current.JobID); err != nil {
 		return nil, err
 	}
 	if current.JobID == "" {

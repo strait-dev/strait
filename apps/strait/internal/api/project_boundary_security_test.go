@@ -54,7 +54,14 @@ func boundaryServer(t *testing.T, key domain.APIKey) (*Server, *boundaryWrites) 
 			return nil
 		},
 		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
-			return &domain.JobSecret{ID: id, ProjectID: key.ProjectID, Environment: "production", SecretKey: "ENDPOINT_URL"}, nil
+			secret := &domain.JobSecret{ID: id, ProjectID: key.ProjectID, Environment: "production", SecretKey: "ENDPOINT_URL"}
+			switch id {
+			case "sec-variable":
+				secret.SecretKey = "API_TOKEN"
+			case "sec-job":
+				secret.SecretKey, secret.JobID = "API_TOKEN", "job-1"
+			}
+			return secret, nil
 		},
 		UpdateJobSecretValueFunc: func(_ context.Context, _ store.TenantScope, id string, _ straitcrypto.Secret) (*domain.JobSecret, error) {
 			writes.secrets++
@@ -124,25 +131,57 @@ func TestProjectWideWrites_EnvironmentKeyRefused_ACC137(t *testing.T) {
 	assert.Zero(t, writes.deletes)
 }
 
-// The environment's ENDPOINT_URL variable redirects dispatch, so writing it
-// through the secret routes needs jobs:write as the environment route does.
-func TestSecretRoutes_EndpointOverrideNeedsJobsWrite_ACC108(t *testing.T) {
+// A secret with no job is an environment variable, so writing it through the
+// secret routes needs jobs:write as the environment route does.
+func TestSecretRoutes_EnvironmentVariableNeedsJobsWrite_ACC108(t *testing.T) {
 	t.Parallel()
 
-	srv, writes := boundaryServer(t, domain.APIKey{
-		ID: "key-1", ProjectID: "proj-a",
-		Scopes: []string{domain.ScopeSecretsWrite},
+	writesOf := []struct{ name, method, url, body string }{
+		{"create the endpoint override", http.MethodPost, "/v1/secrets", `{"project_id":"proj-a","secret_key":"ENDPOINT_URL","value":"https://example.com/hook"}`},
+		{"update the endpoint override", http.MethodPatch, "/v1/secrets/sec-1", `{"value":"https://example.com/other"}`},
+		{"delete the endpoint override", http.MethodDelete, "/v1/secrets/sec-1", ""},
+		{"create a variable", http.MethodPost, "/v1/secrets", `{"project_id":"proj-a","secret_key":"API_TOKEN","value":"one"}`},
+		{"update a variable", http.MethodPatch, "/v1/secrets/sec-variable", `{"value":"two"}`},
+		{"delete a variable", http.MethodDelete, "/v1/secrets/sec-variable", ""},
+	}
+
+	t.Run("secrets:write alone writes no variable", func(t *testing.T) {
+		t.Parallel()
+		srv, writes := boundaryServer(t, domain.APIKey{
+			ID: "key-1", ProjectID: "proj-a", Scopes: []string{domain.ScopeSecretsWrite},
+		})
+
+		for _, write := range writesOf {
+			got := serveWithAPIKey(srv, write.method, write.url, write.body)
+			assert.Equal(t, http.StatusForbidden, got.Code, "%s: %s", write.name, got.Body.String())
+		}
+		assert.Zero(t, writes.secrets)
 	})
 
-	created := serveWithAPIKey(srv, http.MethodPost, "/v1/secrets",
-		`{"project_id":"proj-a","secret_key":"ENDPOINT_URL","value":"https://example.com/hook"}`)
-	assert.Equal(t, http.StatusForbidden, created.Code, created.Body.String())
+	t.Run("jobs:write with secrets:write writes them", func(t *testing.T) {
+		t.Parallel()
+		srv, writes := boundaryServer(t, domain.APIKey{
+			ID: "key-1", ProjectID: "proj-a", Scopes: []string{domain.ScopeSecretsWrite, domain.ScopeJobsWrite},
+		})
 
-	updated := serveWithAPIKey(srv, http.MethodPatch, "/v1/secrets/sec-1", `{"value":"https://example.com/other"}`)
-	assert.Equal(t, http.StatusForbidden, updated.Code, updated.Body.String())
+		for _, write := range writesOf {
+			got := serveWithAPIKey(srv, write.method, write.url, write.body)
+			assert.Less(t, got.Code, http.StatusMultipleChoices, "%s: %s", write.name, got.Body.String())
+		}
+		assert.Equal(t, len(writesOf), writes.secrets)
+	})
 
-	removed := serveWithAPIKey(srv, http.MethodDelete, "/v1/secrets/sec-1", "")
-	assert.Equal(t, http.StatusForbidden, removed.Code, removed.Body.String())
+	t.Run("a job's secret still needs secrets:write only", func(t *testing.T) {
+		t.Parallel()
+		srv, writes := boundaryServer(t, domain.APIKey{
+			ID: "key-1", ProjectID: "proj-a", Scopes: []string{domain.ScopeSecretsWrite},
+		})
 
-	assert.Zero(t, writes.secrets)
+		created := serveWithAPIKey(srv, http.MethodPost, "/v1/secrets",
+			`{"project_id":"proj-a","job_id":"job-1","secret_key":"API_TOKEN","value":"one"}`)
+		assert.Less(t, created.Code, http.StatusMultipleChoices, created.Body.String())
+		removed := serveWithAPIKey(srv, http.MethodDelete, "/v1/secrets/sec-job", "")
+		assert.Less(t, removed.Code, http.StatusMultipleChoices, removed.Body.String())
+		assert.Equal(t, 2, writes.secrets)
+	})
 }
