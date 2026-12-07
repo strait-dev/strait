@@ -200,10 +200,7 @@ func validateWorkerAPIKey(apiKey *domain.APIKey) error {
 		return status.Error(codes.Unauthenticated, "invalid api key")
 	}
 
-	// Worker connection requires the workers:connect scope explicitly. An empty
-	// scope set must NOT pass here: domain.HasScope treats empty scopes as full
-	// access for backward compatibility, so a legacy or misconfigured key with no
-	// scopes would otherwise gain worker access it was never granted.
+	// Worker connection requires the workers:connect scope.
 	if !apiKeyAllowsWorkerConnections(apiKey) {
 		return status.Error(codes.PermissionDenied, "api key does not allow worker connections")
 	}
@@ -212,9 +209,6 @@ func validateWorkerAPIKey(apiKey *domain.APIKey) error {
 
 func apiKeyAllowsWorkerConnections(apiKey *domain.APIKey) bool {
 	if apiKey == nil {
-		return false
-	}
-	if len(apiKey.Scopes) == 0 {
 		return false
 	}
 	return domain.HasScope(apiKey.Scopes, domain.ScopeWorkersConnect)

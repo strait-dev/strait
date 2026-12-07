@@ -323,7 +323,7 @@ func BenchmarkAPIKeyAuth(b *testing.B) {
 			if gotHash != keyHash {
 				return nil, fmt.Errorf("unexpected hash")
 			}
-			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
@@ -736,7 +736,7 @@ func TestAPIKeyAuthConcurrent(t *testing.T) {
 			if keyHash != wantHash {
 				return nil, fmt.Errorf("unexpected hash")
 			}
-			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			touchCount.Add(1)

@@ -283,7 +283,7 @@ func TestHandleSDKSpawn_CrossProject_RevokedKey(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-target", RevokedAt: &revokedAt}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-target", RevokedAt: &revokedAt, Scopes: []string{domain.ScopeAll}}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -306,7 +306,7 @@ func TestHandleSDKSpawn_CrossProject_ExpiredKey(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-target", ExpiresAt: &expiredAt}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-target", ExpiresAt: &expiredAt, Scopes: []string{domain.ScopeAll}}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -329,7 +329,7 @@ func TestHandleSDKSpawn_CrossProject_WrongProject(t *testing.T) {
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			// Key belongs to a different project than specified.
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-other"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-other", Scopes: []string{domain.ScopeAll}}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -418,7 +418,7 @@ func TestHandleSDKSpawn_CrossProject_ValidKey(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-target"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-target", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
 			require.Equal(t, "proj-target",

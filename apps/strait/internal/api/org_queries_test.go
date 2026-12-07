@@ -65,7 +65,7 @@ func TestListOrgRuns_CrossOrg_Forbidden(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", OrgID: "org-1"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", OrgID: "org-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 	}

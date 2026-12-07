@@ -118,6 +118,7 @@ func TestOrgQuery_CrossOrgAccess(t *testing.T) {
 				ID:        "key-1",
 				ProjectID: "proj-1",
 				OrgID:     "org-attacker",
+				Scopes:    []string{domain.ScopeAll},
 			}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },

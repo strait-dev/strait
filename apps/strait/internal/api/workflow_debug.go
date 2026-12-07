@@ -106,7 +106,7 @@ func (s *Server) requireWorkflowRunReadAccess(ctx context.Context, workflowRunID
 		return huma.Error403Forbidden("missing project or actor context")
 	}
 	actions, err := s.store.GetResourcePolicies(ctx, projectID, "workflow_run", workflowRunID, actorID)
-	if err != nil || !domain.HasScopeStrict(actions, domain.ScopeRunsRead) {
+	if err != nil || !domain.HasScope(actions, domain.ScopeRunsRead) {
 		return huma.Error403Forbidden("insufficient permissions: requires " + domain.ScopeRunsRead)
 	}
 	return nil

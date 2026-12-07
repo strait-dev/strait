@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"time"
 
+	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/projects"
 	"strait/internal/record"
@@ -18,55 +18,25 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-// validateCallerCanGrantPermissions checks that the caller's effective
-// permissions are a superset of the requested permissions. This prevents
-// privilege escalation where a user with limited scopes creates a role
-// with broader permissions (e.g. wildcard). Internal secret auth (scopes
-// nil) bypasses this check since those requests are fully trusted.
+// validateCallerCanGrantPermissions checks that the caller holds every
+// permission it is about to give someone else; see access.CanGrant. A person's
+// own permissions are read from their role.
 func (s *Server) validateCallerCanGrantPermissions(ctx context.Context, requested []string) error {
-	callerScopes := scopesFromContext(ctx)
-	if callerScopes == nil {
-		// Internal secret auth -- fully trusted, no restriction.
-		return nil
-	}
-
-	// OIDC users carry no scopes on the token; load from the project's
-	// role assignments. Legacy API keys with no scopes predate the scope
-	// system and retain full access for backwards compatibility.
-	effectivePerms := callerScopes
-	actorType, _ := ctx.Value(ctxActorTypeKey).(string)
-
-	if len(callerScopes) == 0 && actorType == "user" {
-		projectID := projectIDFromContext(ctx)
-		actorID := actorFromContext(ctx)
-		if projectID != "" && actorID != "" {
-			perms, err := s.store.GetUserPermissions(ctx, projectID, actorID)
+	actor := accessActor(ctx)
+	held := actor.Scopes
+	if actor.Kind == access.KindUser {
+		held = nil
+		if actor.ProjectID != "" && actor.ID != "" {
+			perms, err := s.store.GetUserPermissions(ctx, actor.ProjectID, actor.ID)
 			if err != nil {
 				slog.Warn("failed to load caller permissions for escalation check", "error", err)
 				return huma.Error403Forbidden("unable to verify caller permissions")
 			}
-			effectivePerms = perms
+			held = perms
 		}
-	} else if len(callerScopes) == 0 {
-		return nil
 	}
-
-	if slices.Contains(effectivePerms, domain.ScopeAll) {
-		return nil
-	}
-
-	permSet := make(map[string]bool, len(effectivePerms))
-	for _, p := range effectivePerms {
-		permSet[p] = true
-	}
-
-	for _, req := range requested {
-		if req == domain.ScopeAll {
-			return huma.Error403Forbidden("cannot grant wildcard permission: caller does not have wildcard scope")
-		}
-		if !permSet[req] {
-			return huma.Error403Forbidden("cannot grant permission " + req + ": caller does not have it")
-		}
+	if err := access.CanGrant(actor, held, requested); err != nil {
+		return huma.Error403Forbidden(access.Reason(err, "cannot grant permission"))
 	}
 	return nil
 }

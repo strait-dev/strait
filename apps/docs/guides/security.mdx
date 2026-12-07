@@ -105,7 +105,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
 }
 ```
 
-Keys with empty scopes (`[]`) retain full access for backward compatibility.
+A key needs at least one scope. Creating a key with none is refused, and a key with none is refused on every route.
 
 ## Role-Based Access Control
 

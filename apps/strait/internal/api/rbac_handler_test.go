@@ -396,6 +396,7 @@ func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 	srv.permCache.Set(projectID, "user-other", []string{domain.ScopeJobsRead})
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, projectID)
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 	_, err := srv.handleUpdateRole(ctx, &UpdateRoleInput{
 		RoleID: roleID,
 		Body: updateRoleRequest{

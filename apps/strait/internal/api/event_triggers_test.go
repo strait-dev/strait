@@ -338,7 +338,7 @@ func TestHandleListEventTriggers_Success(t *testing.T) {
 			return nil, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -659,7 +659,7 @@ func TestHandleSendEvent_ProjectScoping_Forbidden(t *testing.T) {
 			}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -1009,7 +1009,7 @@ func TestHandleEventTriggerStream_ProjectMismatch(t *testing.T) {
 			}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -1049,7 +1049,7 @@ func TestHandleGetEventTriggerStats_Success(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-stats"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-stats", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -1123,7 +1123,7 @@ func TestHandleGetEventTrigger_ProjectMismatchWithAPIKey(t *testing.T) {
 			}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -1149,7 +1149,7 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 	var calledStatus, calledWfRunID, calledSourceType string
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-list"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-list", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -1778,7 +1778,7 @@ func TestHandleGetEventTriggerStats_StoreError(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-err"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-err", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 		GetEventTriggerStatsFunc: func(_ context.Context, _, _ string) (*store.EventTriggerStats, error) {
@@ -1834,7 +1834,7 @@ func TestHandleCancelEventTrigger_ProjectForbidden(t *testing.T) {
 			}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 	}
@@ -2110,7 +2110,7 @@ func TestHandleEventTriggerStream_RawQueryParamAuthRejected(t *testing.T) {
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			keyLookupCalled = true
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 	}

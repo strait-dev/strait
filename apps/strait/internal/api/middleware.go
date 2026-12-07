@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/access"
 	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/ratelimit"
@@ -487,67 +488,22 @@ func orgIDFromContext(ctx context.Context) string {
 
 func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		clientIP := clientIPFromRequest(r, s.trustedProxies)
-
-		// Check if this IP is locked out from too many failed attempts.
-		if blocked, retryAfter := s.authLimiter.IsBlockedScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey); blocked {
-			recordAuthDecision(r.Context(), "api_key", "throttled")
-			recordAuthRateLimitThrottled(r.Context(), "api_key")
-			w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
-			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(retryAfter))
-			return
+		authenticator := access.KeyAuthenticator{
+			Lookup:  s.lookupAPIKeyForAuth,
+			Lockout: s.authLimiter,
+			Now:     s.authNow,
 		}
-
-		authHeader := r.Header.Get("Authorization")
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer strait_") {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "invalid or missing api key")
-			return
-		}
-
-		rawKey := strings.TrimPrefix(authHeader, "Bearer ")
-		keyHash := hashAPIKey(rawKey)
-
-		apiKey, err := s.lookupAPIKeyForAuth(r.Context(), keyHash)
+		_, apiKey, err := authenticator.Authenticate(r.Context(), clientIPFromRequest(r, s.trustedProxies), r.Header.Get("Authorization"))
 		if err != nil {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "invalid api key")
+			if errors.Is(err, access.ErrLockedOut) {
+				recordAuthDecision(r.Context(), "api_key", "throttled")
+				recordAuthRateLimitThrottled(r.Context(), "api_key")
+			} else {
+				recordAuthDecision(r.Context(), "api_key", "failure")
+			}
+			respondAccessError(w, r, err)
 			return
 		}
-		if apiKey == nil {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "invalid api key")
-			return
-		}
-
-		if apiKey.RevokedAt != nil {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "api key has been revoked")
-			return
-		}
-
-		now := s.authNow()
-		if apiKey.ExpiredAt(now) {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "api key has expired")
-			return
-		}
-		if apiKey.GraceEndedAt(now) {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "api key rotation grace period has ended")
-			return
-		}
-
-		// Successful auth — clear the brute-force counter for this IP so
-		// a legitimate user who fat-fingered their key a few times before
-		// finding the right one isn't held up by the lockout window.
-		s.authLimiter.ResetScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
 		recordAuthDecision(r.Context(), "api_key", "success")
 		recordAuthTokenAge(r.Context(), "api_key", apiKey.CreatedAt)
 
@@ -953,109 +909,13 @@ type permissionDecision struct {
 	message string
 }
 
-func allowPermission() permissionDecision {
-	return permissionDecision{allowed: true}
-}
-
-func denyPermission(status int, message string) permissionDecision {
-	return permissionDecision{status: status, message: message}
-}
-
 func (s *Server) authorizePermissionRequest(r *http.Request, permission string) permissionDecision {
-	ctx := r.Context()
-	scopes := scopesFromContext(ctx)
-	if scopes == nil && isInternalCaller(ctx) {
-		return allowPermission()
-	}
-
-	actorType, _ := ctx.Value(ctxActorTypeKey).(string)
-	switch actorType {
-	case "api_key", "sse_token":
-		return authorizeAPIKeyPermission(actorType, scopes, permission)
-	case "user":
-		return s.authorizeUserPermission(r, scopes, permission)
-	default:
-		return denyPermission(http.StatusForbidden, "unknown actor type")
-	}
-}
-
-func authorizeAPIKeyPermission(actorType string, scopes []string, permission string) permissionDecision {
-	hasScope := domain.HasScope(scopes, permission)
-	if actorType == "sse_token" {
-		hasScope = domain.HasScopeStrict(scopes, permission)
-	}
-	if hasScope {
-		return allowPermission()
-	}
-	return denyPermission(http.StatusForbidden, "insufficient permissions: requires "+permission)
-}
-
-func (s *Server) authorizeUserPermission(r *http.Request, scopes []string, permission string) permissionDecision {
-	ctx := r.Context()
-	projectID := projectIDFromContext(ctx)
-	actorID := actorFromContext(ctx)
-	if projectID == "" || actorID == "" {
-		return denyPermission(http.StatusForbidden, "missing project or actor context")
-	}
-	if decision := authorizeOIDCScopedPermission(ctx, scopes, permission); !decision.allowed && decision.message != "" {
-		return decision
-	}
-
-	perms, decision := s.userProjectPermissions(ctx, projectID, actorID)
-	if !decision.allowed {
-		return decision
-	}
-	if domain.HasScopeStrict(perms, permission) || s.resourcePolicyAllows(r, projectID, actorID, permission) {
-		return allowPermission()
-	}
-	return denyPermission(http.StatusForbidden, "insufficient permissions: requires "+permission)
-}
-
-func authorizeOIDCScopedPermission(ctx context.Context, scopes []string, permission string) permissionDecision {
-	if ctx.Value(ctxOIDCScopeClaimPresentKey) == true && len(scopes) == 0 {
-		return denyPermission(http.StatusForbidden, "insufficient permissions: requires "+permission)
-	}
-	if len(scopes) > 0 && !domain.HasScope(scopes, permission) {
-		return denyPermission(http.StatusForbidden, "insufficient permissions: requires "+permission)
-	}
-	return allowPermission()
-}
-
-func (s *Server) userProjectPermissions(ctx context.Context, projectID, actorID string) ([]string, permissionDecision) {
-	perms, cached := s.permCache.GetContext(ctx, projectID, actorID)
-	if !cached {
-		var version int64
-		var err error
-		perms, version, err = s.loadUserPermissionsForCache(ctx, projectID, actorID)
-		if err != nil {
-			return nil, denyPermission(http.StatusInternalServerError, "failed to load permissions")
-		}
-		if perms != nil {
-			s.permCache.SetWithVersionContext(ctx, projectID, actorID, perms, version)
-		}
-	}
-	if perms == nil {
-		return nil, denyPermission(http.StatusForbidden, "no role assigned in this project")
-	}
-	return perms, allowPermission()
-}
-
-func (s *Server) resourcePolicyAllows(r *http.Request, projectID, actorID, permission string) bool {
 	resType, resID := resourceFromRequest(r)
-	if resType == "" || resID == "" {
-		return false
+	err := s.authorizeContext(r.Context(), requestPermissions{s: s}, permission, access.Resource{Type: resType, ID: resID})
+	if err != nil {
+		return permissionDecision{status: accessStatus(err), message: access.Reason(err, "access denied")}
 	}
-	ctx := r.Context()
-	actions, err := s.store.GetResourcePolicies(ctx, projectID, resType, resID, actorID)
-	if err == nil && domain.HasScopeStrict(actions, permission) {
-		return true
-	}
-	tags, ok := s.resourceTags(ctx, resType, resID)
-	if !ok {
-		return false
-	}
-	tagActions, err := s.store.GetTagPolicyActions(ctx, projectID, resType, actorID, tags)
-	return err == nil && domain.HasScopeStrict(tagActions, permission)
+	return permissionDecision{allowed: true}
 }
 
 func (s *Server) requireAnyPermission(permissions ...string) func(http.Handler) http.Handler {
@@ -1073,44 +933,7 @@ func (s *Server) requireAnyPermission(permissions ...string) func(http.Handler) 
 }
 
 func (s *Server) hasProjectPermission(ctx context.Context, permission string) bool {
-	if scopesFromContext(ctx) == nil && isInternalCaller(ctx) {
-		return true
-	}
-
-	scopes := scopesFromContext(ctx)
-	switch actorTypeFromContext(ctx) {
-	case "api_key":
-		return domain.HasScope(scopes, permission)
-	case "sse_token":
-		return domain.HasScopeStrict(scopes, permission)
-	case "user":
-		projectID := projectIDFromContext(ctx)
-		actorID := actorFromContext(ctx)
-		if projectID == "" || actorID == "" {
-			return false
-		}
-		if ctx.Value(ctxOIDCScopeClaimPresentKey) == true && len(scopes) == 0 {
-			return false
-		}
-		if len(scopes) > 0 && !domain.HasScope(scopes, permission) {
-			return false
-		}
-		perms, cached := s.permCache.GetContext(ctx, projectID, actorID)
-		if !cached {
-			var version int64
-			var err error
-			perms, version, err = s.loadUserPermissionsForCache(ctx, projectID, actorID)
-			if err != nil {
-				return false
-			}
-			if perms != nil {
-				s.permCache.SetWithVersionContext(ctx, projectID, actorID, perms, version)
-			}
-		}
-		return domain.HasScopeStrict(perms, permission)
-	default:
-		return false
-	}
+	return s.authorizeContext(ctx, requestPermissions{s: s}, permission, access.Resource{}) == nil
 }
 
 type versionedUserPermissionStore interface {

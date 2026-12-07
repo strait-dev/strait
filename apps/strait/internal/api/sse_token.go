@@ -114,10 +114,10 @@ func (s *Server) scopesForSSEToken(ctx context.Context) ([]string, error) {
 }
 
 func intersectScopes(perms, scopes []string) []string {
-	if domain.HasScopeStrict(perms, domain.ScopeAll) {
+	if domain.HasScope(perms, domain.ScopeAll) {
 		return dedupeScopes(scopes)
 	}
-	if domain.HasScopeStrict(scopes, domain.ScopeAll) {
+	if domain.HasScope(scopes, domain.ScopeAll) {
 		return dedupeScopes(perms)
 	}
 

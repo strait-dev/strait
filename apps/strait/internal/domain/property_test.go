@@ -133,9 +133,9 @@ func TestProperty_HealthScore_BoundaryConsistency(t *testing.T) {
 	}
 }
 
-// TestProperty_Scope_EmptyScopesGrantAll verifies that an empty scopes slice
-// always returns true for backwards compatibility.
-func TestProperty_Scope_EmptyScopesGrantAll(t *testing.T) {
+// TestProperty_Scope_EmptyScopesGrantNothing verifies that an empty scopes
+// slice grants no permission.
+func TestProperty_Scope_EmptyScopesGrantNothing(t *testing.T) {
 	t.Parallel()
 
 	charset := "abcdefghijklmnopqrstuvwxyz:_-."
@@ -146,7 +146,7 @@ func TestProperty_Scope_EmptyScopesGrantAll(t *testing.T) {
 			buf[j] = charset[rand.IntN(len(charset))]
 		}
 		required := string(buf)
-		require.True(t, HasScope([]string{}, required))
+		require.False(t, HasScope([]string{}, required))
 	}
 }
 

@@ -1,0 +1,65 @@
+# access
+
+The access module decides who a caller is and what they may do. The API calls it for every
+authentication and permission check; it reads credentials and grants through small interfaces
+the API wires to the store and its caches.
+
+## Interface
+
+- `KeyAuthenticator.Authenticate(ctx, clientIP, authorization)` verifies an API key and
+  returns the `Actor` and the key row. It counts failures against a `Lockout`.
+- `Authorize(ctx, Permissions, Actor, Request)` checks one permission in one project.
+- `CanGrant(actor, held, requested)` refuses a grant of anything the caller does not hold.
+- `Actor` is the verified caller: its `Kind`, id, project, and grant.
+- Errors, matched with `errors.Is`: `ErrUnauthenticated`, `ErrForbidden`, `ErrKeyExpired`,
+  `ErrKeyRevoked`, `ErrGraceExpired`, `ErrLockedOut`, `ErrTokenInvalid`, `ErrUnavailable`.
+  Each refusal is a `*DeniedError` whose `Reason` is safe to show the caller.
+
+What a caller must know:
+
+- An empty or nil scope list grants nothing. A key with no scopes does not authenticate.
+- An actor reaches only `Actor.ProjectID`. Only `KindInternal`, the management secret, is not
+  bound to a project, and only it is not limited by `CanGrant`.
+- `ErrUnavailable` means the check could not be made. Refuse the request.
+
+## Hides
+
+How a credential is hashed and looked up, the order of the lifetime checks, and how a
+person's token ceiling, role, and resource policies combine.
+
+## Seams
+
+- `KeyLookup`: the store behind the API key cache in production, a function in tests.
+- `Lockout`: `ratelimit.AuthLimiter` in production, a fake in tests.
+- `Permissions`: the API's cached and uncached role readers in production, a map in tests.
+
+## Edges
+
+Imports `domain`, `crypto`, and `ratelimit`. Imported by `api`.
+
+## Data
+
+Reads `api_keys`, `project_member_roles`, `project_roles`, `resource_policies`, and
+`tag_policies` through its seams.
+
+## How it works
+
+1. Authentication turns a credential into an `Actor`, or a typed refusal.
+2. `Authorize` compares the request's project with the actor's.
+3. A key, stream token, run token, or machine is checked against its own scopes. A person is
+   checked against the token ceiling, then the role, then a resource or tag policy.
+
+## Invariants and gotchas
+
+- The API key hash lookup is the one read made before a project is known. The project comes
+  from the row, never from the request.
+- The lockout counter is cleared by any correct key, before the scope check.
+
+## Testing
+
+Unit tests use fakes at each seam. Scenario ID prefix: `ACC`.
+
+## Changing it
+
+An interface change moves with `internal/api` (`access_bridge.go`, `middleware.go`), this
+README, `docs/architecture/security.md`, and the user docs under `apps/docs/guides/`.

@@ -20,7 +20,7 @@ strait api-keys create \
 |------|----------|-------------|
 | `--project` | Yes | Project ID the key belongs to. |
 | `--name` | Yes | Human-readable label (max 255 characters). |
-| `--scopes` | No | Comma-separated list of scopes. Omit for full access. |
+| `--scopes` | Yes | Comma-separated list of scopes. A key with no scopes is refused. |
 | `--expires-in-days` | No | Key lifetime in days. If the project has a `max_key_lifetime_days` quota, the expiry is capped automatically. |
 | `--environment` | No | Bind the key to a specific environment ID. |
 | `--rotation-interval-days` | No | Set an automatic rotation reminder interval. |

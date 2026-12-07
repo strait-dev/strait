@@ -62,7 +62,7 @@ func TestAPIKey_RotationGracePeriod(t *testing.T) {
 		Name:           "old-key",
 		KeyHash:        hashAPIKey("strait_old_key_value_for_testing_rotation"),
 		KeyPrefix:      "strait_old_",
-		Scopes:         []string{},
+		Scopes:         []string{domain.ScopeAll},
 		RevokedAt:      nil,
 		GraceExpiresAt: &graceExpiry,
 	}
@@ -107,7 +107,7 @@ func TestAPIKey_ConcurrentRotation(t *testing.T) {
 		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID: id, ProjectID: "proj-1", Name: "rotation-key",
-				KeyHash: "hash", KeyPrefix: "strait_rot_", Scopes: []string{},
+				KeyHash: "hash", KeyPrefix: "strait_rot_", Scopes: []string{domain.ScopeAll},
 			}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -580,7 +580,7 @@ func TestHandleRotateAPIKey_EnvironmentScopedCallerCannotRotateOtherEnvironment(
 		t, isHumaStatusError(err, http.StatusNotFound))
 }
 
-func TestHandleRotateAPIKey_LimitedCallerCannotRotateLegacyBroadKey(t *testing.T) {
+func TestHandleRotateAPIKey_ScopelessKeyIsNotRotated(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -588,14 +588,14 @@ func TestHandleRotateAPIKey_LimitedCallerCannotRotateLegacyBroadKey(t *testing.T
 			return &domain.APIKey{
 				ID:        id,
 				ProjectID: "proj-1",
-				Name:      "legacy-wide",
+				Name:      "scopeless",
 				Scopes:    []string{},
 			}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, _ *domain.APIKey) error {
 			require.Fail(t,
 
-				"CreateAPIKey must not be called when caller cannot receive wildcard-equivalent key")
+				"CreateAPIKey must not be called for a key with no scopes")
 			return nil
 		},
 	}
@@ -606,11 +606,11 @@ func TestHandleRotateAPIKey_LimitedCallerCannotRotateLegacyBroadKey(t *testing.T
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
 
 	_, err := srv.handleRotateAPIKey(ctx, &RotateAPIKeyInput{
-		KeyID: "key-legacy",
+		KeyID: "key-scopeless",
 		Body:  RotateAPIKeyRequest{GracePeriodMinutes: 30},
 	})
 	require.True(
-		t, isHumaStatusError(err, http.StatusForbidden))
+		t, isHumaStatusError(err, http.StatusBadRequest))
 }
 
 // FuzzAPIKeyAuth fuzzes Authorization headers to ensure the auth middleware

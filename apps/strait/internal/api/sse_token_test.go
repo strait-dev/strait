@@ -135,7 +135,7 @@ func TestHandleCreateSSEToken_UserRBACPermissionsMintUsableToken(t *testing.T) {
 	claims := srv.parseSSEToken(resp.Token)
 	require.NotNil(t, claims)
 	require.True(
-		t, domain.HasScopeStrict(claims.
+		t, domain.HasScope(claims.
 			Scopes, domain.ScopeRunsRead,
 		),
 	)

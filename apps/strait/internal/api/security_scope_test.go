@@ -32,7 +32,7 @@ func newSecScopeServer(t *testing.T) (*Server, *secSweepStore) {
 		if hash != keyHash {
 			return nil, nil
 		}
-		return &domain.APIKey{ID: "key-b", ProjectID: secSweepCaller, Name: "b", KeyHash: keyHash, KeyPrefix: "strait_0123", CreatedAt: time.Now()}, nil
+		return &domain.APIKey{ID: "key-b", ProjectID: secSweepCaller, Name: "b", KeyHash: keyHash, KeyPrefix: "strait_0123", CreatedAt: time.Now(), Scopes: []string{domain.ScopeAll}}, nil
 	}
 	st.TouchAPIKeyLastUsedFunc = func(context.Context, string) error { return nil }
 	return srv, st

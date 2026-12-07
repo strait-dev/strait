@@ -100,7 +100,7 @@ curl -H "Authorization: Bearer $STRAIT_API_KEY" \
 | Admin | `api-keys:manage`, `rbac:manage`, `stats:read` | Manage keys, roles, and view stats |
 | Wildcard | `*` | Full access |
 
-Keys with empty scopes (`[]`) retain full access for backwards compatibility with keys created before scope enforcement.
+A key needs at least one scope. Creating a key with none is refused, and a key with none is refused on every route.
 
 ### Revoking a Key
 

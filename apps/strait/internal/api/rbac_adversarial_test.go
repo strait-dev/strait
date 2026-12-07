@@ -37,18 +37,11 @@ func TestHasScope_WildcardBypass(t *testing.T) {
 	}
 }
 
-// TestHasScope_EmptyScopes verifies that empty scopes slice is treated as wildcard.
+// TestHasScope_EmptyScopes verifies that an empty or nil list grants nothing.
 func TestHasScope_EmptyScopes(t *testing.T) {
 	t.Parallel()
-	require.True(
-		t, domain.HasScope([]string{}, domain.
-			ScopeJobsRead))
-	require.True(
-		t, domain.HasScope(nil, domain.
-			ScopeJobsRead,
-		))
-
-	// Empty scopes slice should grant access for backwards compatibility.
+	require.False(t, domain.HasScope([]string{}, domain.ScopeJobsRead))
+	require.False(t, domain.HasScope(nil, domain.ScopeJobsRead))
 }
 
 // TestHasScope_NullByteScope verifies that null bytes in scope strings do not bypass matching.

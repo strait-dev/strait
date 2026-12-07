@@ -1,0 +1,95 @@
+package access
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
+	"strait/internal/ratelimit"
+)
+
+// KeyLookup finds an API key by the hash of its secret. It is the one lookup
+// made before a project is known; the project comes from the row it returns,
+// never from the request.
+type KeyLookup func(ctx context.Context, keyHash string) (*domain.APIKey, error)
+
+// Lockout counts failed attempts per client address.
+type Lockout interface {
+	IsBlockedScoped(ctx context.Context, ip, scope string) (bool, time.Duration)
+	RecordFailureScoped(ctx context.Context, ip, scope string)
+	ResetScoped(ctx context.Context, ip, scope string)
+}
+
+var _ Lockout = (*ratelimit.AuthLimiter)(nil)
+
+const keyBearerPrefix = "Bearer strait_"
+
+// KeyAuthenticator turns an Authorization header holding an API key into an
+// Actor.
+type KeyAuthenticator struct {
+	Lookup  KeyLookup
+	Lockout Lockout
+	// Now is the clock expiry and grace are read against; nil means time.Now.
+	Now func() time.Time
+}
+
+// Authenticate checks the key. It returns the key row beside the actor for the
+// caller's bookkeeping.
+func (a KeyAuthenticator) Authenticate(ctx context.Context, clientIP, authorization string) (Actor, *domain.APIKey, error) {
+	if blocked, retryAfter := a.Lockout.IsBlockedScoped(ctx, clientIP, ratelimit.AuthScopeAPIKey); blocked {
+		return Actor{}, nil, &DeniedError{Kind: ErrLockedOut, Reason: ratelimit.BlockedError(retryAfter), RetryAfter: retryAfter}
+	}
+	key, err := a.verify(ctx, authorization)
+	if err != nil {
+		a.Lockout.RecordFailureScoped(ctx, clientIP, ratelimit.AuthScopeAPIKey)
+		return Actor{}, nil, err
+	}
+	// A correct key clears the counter, so a few typos before it do not leave
+	// the caller locked out.
+	a.Lockout.ResetScoped(ctx, clientIP, ratelimit.AuthScopeAPIKey)
+	if len(key.Scopes) == 0 {
+		return Actor{}, nil, deny(ErrForbidden, "api key has no scopes")
+	}
+	return KeyActor(key), key, nil
+}
+
+func (a KeyAuthenticator) verify(ctx context.Context, authorization string) (*domain.APIKey, error) {
+	if !strings.HasPrefix(authorization, keyBearerPrefix) {
+		return nil, deny(ErrUnauthenticated, "invalid or missing api key")
+	}
+	raw := strings.TrimPrefix(authorization, "Bearer ")
+	key, err := a.Lookup(ctx, crypto.HashAPIKey(raw))
+	if err != nil {
+		return nil, denyCause(ErrUnauthenticated, "invalid api key", err)
+	}
+	if key == nil {
+		return nil, deny(ErrUnauthenticated, "invalid api key")
+	}
+	now := time.Now()
+	if a.Now != nil {
+		now = a.Now()
+	}
+	switch {
+	case key.RevokedAt != nil:
+		return nil, deny(ErrKeyRevoked, "api key has been revoked")
+	case key.ExpiredAt(now):
+		return nil, deny(ErrKeyExpired, "api key has expired")
+	case key.GraceEndedAt(now):
+		return nil, deny(ErrGraceExpired, "api key rotation grace period has ended")
+	}
+	return key, nil
+}
+
+// KeyActor is the actor a verified key stands for.
+func KeyActor(key *domain.APIKey) Actor {
+	return Actor{
+		Kind:          KindAPIKey,
+		ID:            "apikey:" + key.ID,
+		ProjectID:     key.ProjectID,
+		OrgID:         key.OrgID,
+		EnvironmentID: key.EnvironmentID,
+		Scopes:        append([]string(nil), key.Scopes...),
+	}
+}

@@ -398,7 +398,10 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	if err := requireEnvironmentMatch(ctx, oldKey.EnvironmentID); err != nil {
 		return nil, huma.Error404NotFound("api key not found")
 	}
-	if err := s.validateCallerCanGrantPermissions(ctx, apiKeyScopesForGrant(oldKey.Scopes)); err != nil {
+	if len(oldKey.Scopes) == 0 {
+		return nil, huma.Error400BadRequest("api key has no scopes; create a new key")
+	}
+	if err := s.validateCallerCanGrantPermissions(ctx, oldKey.Scopes); err != nil {
 		return nil, err
 	}
 	if oldKey.RevokedAt != nil {
@@ -553,11 +556,4 @@ func apiKeyCacheVersionAfterMutation(currentVersion int64, refreshed *domain.API
 		return fallbackVersion
 	}
 	return refreshed.CacheVersion
-}
-
-func apiKeyScopesForGrant(scopes []string) []string {
-	if len(scopes) == 0 {
-		return []string{domain.ScopeAll}
-	}
-	return scopes
 }

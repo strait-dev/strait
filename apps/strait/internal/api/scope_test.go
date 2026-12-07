@@ -72,7 +72,7 @@ func TestRequirePermission_APIKey_BlocksMissingScope(t *testing.T) {
 		w.Code)
 }
 
-func TestRequirePermission_APIKey_EmptyScopesAllowAll(t *testing.T) {
+func TestRequirePermission_APIKey_EmptyScopesDenied(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -87,11 +87,11 @@ func TestRequirePermission_APIKey_EmptyScopesAllowAll(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
-	require.Equal(t, http.StatusOK,
+	require.Equal(t, http.StatusForbidden,
 		w.Code)
 }
 
-func TestRequirePermission_APIKey_NilScopesAllowAll(t *testing.T) {
+func TestRequirePermission_APIKey_NilScopesDenied(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -100,13 +100,13 @@ func TestRequirePermission_APIKey_NilScopesAllowAll(t *testing.T) {
 	}))
 
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	// nil scopes = internal secret auth shortcut
+	// A key with no scope list is not the management secret.
 	ctx := context.WithValue(r.Context(), ctxActorTypeKey, "api_key")
 	r = r.WithContext(ctx)
 
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
-	require.Equal(t, http.StatusOK,
+	require.Equal(t, http.StatusForbidden,
 		w.Code)
 }
 

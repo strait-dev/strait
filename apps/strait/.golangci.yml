@@ -162,6 +162,7 @@ linters:
             - "!$test"
           allow:
             - "github.com/jackc/pgx/v5/pgconn$"
+            - "strait/internal/access$"
             - "strait/internal/api$"
             - "strait/internal/api/"
             - "strait/internal/api/grpc/proto/workerv1$"
@@ -195,7 +196,7 @@ linters:
             - "strait/schemas$"
           deny:
             - pkg: "strait/"
-              desc: "api may import projects, record, schemas and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
+              desc: "api may import access, projects, record, schemas and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         api-grpc:

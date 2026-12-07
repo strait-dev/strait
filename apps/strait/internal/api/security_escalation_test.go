@@ -163,6 +163,7 @@ func TestHandleCreateRole_InternalSecretBypassesEscalationCheck(t *testing.T) {
 
 	// Internal secret auth does not set scopes (nil).
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
 	input := &CreateRoleInput{
 		Body: createRoleRequest{
@@ -376,6 +377,7 @@ func TestHandleAssignMember_InternalSecretAllowsWildcardRole(t *testing.T) {
 
 	// Internal secret: no scopes in context.
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
 	input := &AssignMemberInput{
 		Body: assignMemberRequest{
@@ -593,8 +595,9 @@ func TestHandleCreateAPIKey_InternalSecretBypassesEscalationCheck(t *testing.T) 
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	// Internal secret: no scopes in context (nil).
+	// Internal secret: marked as an internal caller, no scopes.
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 	expiresIn := 30
 
 	input := &CreateAPIKeyInput{

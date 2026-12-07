@@ -581,9 +581,8 @@ func TestAPIKeyAllowsWorkerConnections(t *testing.T) {
 	}
 }
 
-// TestValidateWorkerAPIKey_EmptyScopesDenied is the regression guard for the
-// empty-scopes bypass: domain.HasScope treats empty scopes as full access, so the
-// worker gate must reject a key with no scopes explicitly.
+// TestValidateWorkerAPIKey_EmptyScopesDenied: a key with no scopes never
+// connects a worker.
 func TestValidateWorkerAPIKey_EmptyScopesDenied(t *testing.T) {
 	for _, scopes := range [][]string{nil, {}} {
 		err := validateWorkerAPIKey(&domain.APIKey{ID: "k", ProjectID: "p", Scopes: scopes})

@@ -1,0 +1,110 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"strait/internal/access"
+	"strait/internal/domain"
+)
+
+// accessActor is the caller of the request as the access module sees it.
+func accessActor(ctx context.Context) access.Actor {
+	scopes := scopesFromContext(ctx)
+	actor := access.Actor{
+		ID:            actorFromContext(ctx),
+		ProjectID:     projectIDFromContext(ctx),
+		OrgID:         orgIDFromContext(ctx),
+		EnvironmentID: environmentIDFromContext(ctx),
+	}
+	if scopes == nil && isInternalCaller(ctx) {
+		actor.Kind = access.KindInternal
+		return actor
+	}
+	actor.Kind = access.Kind(actorTypeFromContext(ctx))
+	if actor.Kind != access.KindUser {
+		actor.Scopes = scopes
+		return actor
+	}
+	switch {
+	case len(scopes) > 0:
+		actor.Ceiling = scopes
+	case ctx.Value(ctxOIDCScopeClaimPresentKey) == true:
+		actor.Ceiling = []string{}
+	}
+	return actor
+}
+
+// requestPermissions reads a person's grants for one check.
+type requestPermissions struct {
+	s *Server
+	// fresh reads the role past the permission cache.
+	fresh bool
+}
+
+var _ access.Permissions = requestPermissions{}
+
+func (p requestPermissions) RolePermissions(ctx context.Context, projectID, userID string) ([]string, error) {
+	if p.fresh {
+		return p.s.store.GetUserPermissions(ctx, projectID, userID)
+	}
+	if perms, cached := p.s.permCache.GetContext(ctx, projectID, userID); cached {
+		return perms, nil
+	}
+	perms, version, err := p.s.loadUserPermissionsForCache(ctx, projectID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if perms != nil {
+		p.s.permCache.SetWithVersionContext(ctx, projectID, userID, perms, version)
+	}
+	return perms, nil
+}
+
+func (p requestPermissions) PolicyAllows(ctx context.Context, projectID, userID, permission string, resource access.Resource) bool {
+	actions, err := p.s.store.GetResourcePolicies(ctx, projectID, resource.Type, resource.ID, userID)
+	if err == nil && domain.HasScope(actions, permission) {
+		return true
+	}
+	tags, ok := p.s.resourceTags(ctx, resource.Type, resource.ID)
+	if !ok {
+		return false
+	}
+	tagActions, err := p.s.store.GetTagPolicyActions(ctx, projectID, resource.Type, userID, tags)
+	return err == nil && domain.HasScope(tagActions, permission)
+}
+
+// authorizeContext checks one permission for the request's caller in the
+// request's project.
+func (s *Server) authorizeContext(ctx context.Context, perms access.Permissions, permission string, resource access.Resource) error {
+	return access.Authorize(ctx, perms, accessActor(ctx), access.Request{
+		Permission: permission,
+		ProjectID:  projectIDFromContext(ctx),
+		Resource:   resource,
+	})
+}
+
+// accessStatus is the HTTP status of an access refusal.
+func accessStatus(err error) int {
+	switch {
+	case errors.Is(err, access.ErrLockedOut):
+		return http.StatusTooManyRequests
+	case errors.Is(err, access.ErrUnauthenticated):
+		return http.StatusUnauthorized
+	case errors.Is(err, access.ErrUnavailable):
+		return http.StatusInternalServerError
+	default:
+		return http.StatusForbidden
+	}
+}
+
+// respondAccessError writes an authentication or authorization refusal.
+func respondAccessError(w http.ResponseWriter, r *http.Request, err error) {
+	var denial *access.DeniedError
+	if errors.As(err, &denial) && denial.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(denial.RetryAfter.Seconds())))
+	}
+	respondError(w, r, accessStatus(err), access.Reason(err, "access denied"))
+}

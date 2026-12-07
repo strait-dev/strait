@@ -341,6 +341,7 @@ func TestRotateAPIKey_PreservesRotationWebhookSecret(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
 	_, err := srv.handleRotateAPIKey(ctx, &RotateAPIKeyInput{KeyID: "key-old"})
 	require.NoError(t, err)

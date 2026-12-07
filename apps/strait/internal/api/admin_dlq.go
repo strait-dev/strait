@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/record"
 	"strait/internal/store"
@@ -23,53 +24,24 @@ import (
 // ListDeadLetterRuns and ReplayDeadLetter helpers; unmask and purge
 // use the new helpers in internal/store/dlq.go.
 
-// requireAdminScope enforces that the caller's API-key/user scopes
-// include the requested DLQ scope. Internal-secret callers — and only
-// internal-secret callers — bypass the check (fully trusted); those
-// requests are marked by a nil scopes slice on the context. An
-// explicitly empty slice (len == 0, non-nil) represents an API key that
-// was provisioned with no scopes and MUST NOT bypass: the wildcard
-// compatibility in domain.HasScope is not appropriate for admin
-// endpoints, so we reject such callers with 403.
+// requireAdminScope enforces that a key, person, or mapped machine holds the
+// admin scope. Roles are read past the permission cache.
 func (s *Server) requireAdminScope(ctx context.Context, scope string) error {
-	if isInternalCaller(ctx) {
-		return nil
+	actor := accessActor(ctx)
+	if actor.Kind == access.KindSSEToken {
+		return huma.Error403Forbidden("unknown actor type")
 	}
-
-	projectID := projectIDFromContext(ctx)
-	if projectID == "" {
+	if actor.Kind != access.KindInternal && actor.ProjectID == "" {
 		return huma.Error403Forbidden("admin scope requires project context")
 	}
-
-	actorType := actorTypeFromContext(ctx)
-	callerScopes := scopesFromContext(ctx)
-	switch actorType {
-	case "api_key":
-		if !domain.HasScopeStrict(callerScopes, scope) {
-			return huma.Error403Forbidden("missing required scope: " + scope)
-		}
+	err := s.authorizeContext(ctx, requestPermissions{s: s, fresh: true}, scope, access.Resource{})
+	switch {
+	case err == nil:
 		return nil
-	case "user":
-		actorID := actorFromContext(ctx)
-		if actorID == "" {
-			return huma.Error403Forbidden("admin scope requires actor context")
-		}
-		if ctx.Value(ctxOIDCScopeClaimPresentKey) == true && len(callerScopes) == 0 {
-			return huma.Error403Forbidden("missing required scope: " + scope)
-		}
-		if len(callerScopes) > 0 && !domain.HasScopeStrict(callerScopes, scope) {
-			return huma.Error403Forbidden("missing required scope: " + scope)
-		}
-		perms, err := s.store.GetUserPermissions(ctx, projectID, actorID)
-		if err != nil {
-			return huma.Error500InternalServerError("failed to load permissions")
-		}
-		if !domain.HasScopeStrict(perms, scope) {
-			return huma.Error403Forbidden("missing required scope: " + scope)
-		}
-		return nil
+	case errors.Is(err, access.ErrUnavailable):
+		return huma.Error500InternalServerError("failed to load permissions")
 	default:
-		return huma.Error403Forbidden("unknown actor type")
+		return huma.Error403Forbidden("missing required scope: " + scope)
 	}
 }
 

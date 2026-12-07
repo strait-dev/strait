@@ -8,6 +8,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/projects"
 	"strait/internal/store"
@@ -315,34 +316,14 @@ func (s *Server) requireEnvironmentVariableWrite(ctx context.Context) error {
 		return huma.Error403Forbidden("environment variables require project context")
 	}
 
-	scopes := scopesFromContext(ctx)
-	switch actorTypeFromContext(ctx) {
-	case "api_key":
-		if !domain.HasScopeStrict(scopes, domain.ScopeSecretsWrite) {
-			return huma.Error403Forbidden("environment variables require secrets:write")
-		}
+	err := s.authorizeContext(ctx, requestPermissions{s: s, fresh: true}, domain.ScopeSecretsWrite, access.Resource{})
+	switch {
+	case err == nil:
 		return nil
-	case "user":
-		actorID := actorFromContext(ctx)
-		if actorID == "" {
-			return huma.Error403Forbidden("environment variables require actor context")
-		}
-		if ctx.Value(ctxOIDCScopeClaimPresentKey) == true && len(scopes) == 0 {
-			return huma.Error403Forbidden("environment variables require secrets:write")
-		}
-		if len(scopes) > 0 && !domain.HasScopeStrict(scopes, domain.ScopeSecretsWrite) {
-			return huma.Error403Forbidden("environment variables require secrets:write")
-		}
-		perms, err := s.store.GetUserPermissions(ctx, projectID, actorID)
-		if err != nil {
-			return huma.Error500InternalServerError("failed to load permissions")
-		}
-		if !domain.HasScopeStrict(perms, domain.ScopeSecretsWrite) {
-			return huma.Error403Forbidden("environment variables require secrets:write")
-		}
-		return nil
+	case errors.Is(err, access.ErrUnavailable):
+		return huma.Error500InternalServerError("failed to load permissions")
 	default:
-		return huma.Error403Forbidden("environment variables require authenticated actor")
+		return huma.Error403Forbidden("environment variables require secrets:write")
 	}
 }
 

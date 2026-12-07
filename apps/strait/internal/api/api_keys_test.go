@@ -490,7 +490,7 @@ func TestAPIKeyAuth_ValidKey(t *testing.T) {
 		GetAPIKeyByHashFunc: func(_ context.Context, keyHash string) (*domain.APIKey, error) {
 			require.Equal(t, wantHash, keyHash)
 
-			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, id string) error {
 			touched <- id
@@ -539,7 +539,7 @@ func TestAPIKeyAuth_TouchUsesBoundedDetachedContext(t *testing.T) {
 		GetAPIKeyByHashFunc: func(_ context.Context, keyHash string) (*domain.APIKey, error) {
 			require.Equal(t, wantHash, keyHash)
 
-			return &domain.APIKey{ID: "key-touch", ProjectID: "proj-ctx"}, nil
+			return &domain.APIKey{ID: "key-touch", ProjectID: "proj-ctx", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(ctx context.Context, id string) error {
 			require.Equal(t, "key-touch",
@@ -593,7 +593,7 @@ func TestAPIKeyAuth_ExpiredKey(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", ExpiresAt: &expired}, nil
+			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", ExpiresAt: &expired, Scopes: []string{domain.ScopeAll}}, nil
 		},
 	}
 
@@ -622,7 +622,7 @@ func TestAPIKeyAuth_RevokedKey(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", RevokedAt: &revoked}, nil
+			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", RevokedAt: &revoked, Scopes: []string{domain.ScopeAll}}, nil
 		},
 	}
 
@@ -702,7 +702,7 @@ func TestDualAuth_APIKeyTakesPrecedence(t *testing.T) {
 			lookedUp.Store(true)
 			require.Equal(t, wantHash, keyHash)
 
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
 			return &store.QueueStats{Queued: 1, Running: 1, Scheduled: 1}, nil
@@ -780,7 +780,7 @@ func TestOrgScopedKey_CanAccessAllProjectsInOrg(t *testing.T) {
 		GetAPIKeyByHashFunc: func(_ context.Context, keyHash string) (*domain.APIKey, error) {
 			require.Equal(t, wantHash, keyHash)
 
-			return &domain.APIKey{ID: "key-org-1", ProjectID: "proj-1", OrgID: "org-1"}, nil
+			return &domain.APIKey{ID: "key-org-1", ProjectID: "proj-1", OrgID: "org-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 		ResolveOrgScopeFunc:     orgScopeStub,
@@ -816,7 +816,7 @@ func TestOrgScopedKey_CannotAccessOtherOrg(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-org-1", ProjectID: "proj-1", OrgID: "org-1"}, nil
+			return &domain.APIKey{ID: "key-org-1", ProjectID: "proj-1", OrgID: "org-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 	}
