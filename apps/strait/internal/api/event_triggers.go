@@ -469,7 +469,7 @@ func (s *Server) handleListEventTriggers(ctx context.Context, input *ListEventTr
 		return nil, huma.Error500InternalServerError("failed to list event triggers")
 	}
 	return &ListEventTriggersOutput{Body: paginatedResult(triggers, limit, func(t domain.EventTrigger) string {
-		return t.RequestedAt.Format(time.RFC3339Nano)
+		return rowCursor(t.RequestedAt, t.ID)
 	})}, nil
 }
 

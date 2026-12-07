@@ -27,7 +27,7 @@ func TestAuditList_CrossTenantIsolation(t *testing.T) {
 	var storeProjectID atomic.Value
 	storeProjectID.Store("")
 	ms := &APIStoreMock{
-		ListAuditEventsFunc: func(_ context.Context, projectID, _, _, _ string, _ int, _, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(_ context.Context, projectID, _, _, _ string, _ int, _ *domain.PageCursor, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
 			storeProjectID.Store(projectID)
 			return nil, nil
 		},
@@ -56,7 +56,7 @@ func TestAuditList_InjectsFiltersParameterized(t *testing.T) {
 	var storeResourceID atomic.Value
 	storeResourceID.Store("")
 	ms := &APIStoreMock{
-		ListAuditEventsFunc: func(_ context.Context, _, _, _, resourceID string, _ int, _, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(_ context.Context, _, _, _, resourceID string, _ int, _ *domain.PageCursor, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
 			storeResourceID.Store(resourceID)
 			return nil, nil
 		},

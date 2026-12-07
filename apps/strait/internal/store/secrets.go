@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"strait/internal/crypto"
 	"strait/internal/domain"
@@ -186,7 +185,7 @@ func (q *Queries) GetJobSecret(ctx context.Context, scope TenantScope, id string
 
 // ListJobSecrets lists names and metadata, never values. environment is an id
 // or a slug.
-func (q *Queries) ListJobSecrets(ctx context.Context, scope TenantScope, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error) {
+func (q *Queries) ListJobSecrets(ctx context.Context, scope TenantScope, jobID, environment string, limit int, cursor *domain.PageCursor) ([]domain.JobSecret, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobSecrets")
 	defer span.End()
 
@@ -195,7 +194,7 @@ func (q *Queries) ListJobSecrets(ctx context.Context, scope TenantScope, jobID, 
 		return nil, fmt.Errorf("list secrets: %w", err)
 	}
 	query := `SELECT ` + secretColumns + ` FROM secrets WHERE ` + secretInScope()
-	args := []any{projectID, environmentID}
+	args := sqlArgs{projectID, environmentID}
 
 	if jobID != "" {
 		args = append(args, jobID)
@@ -212,12 +211,8 @@ func (q *Queries) ListJobSecrets(ctx context.Context, scope TenantScope, jobID, 
 		args = append(args, target)
 		query += fmt.Sprintf(" AND environment_id IS NOT DISTINCT FROM NULLIF($%d, '')::uuid", len(args))
 	}
-	if cursor != nil {
-		args = append(args, *cursor)
-		query += fmt.Sprintf(" AND created_at < $%d", len(args))
-	}
-	args = append(args, limit)
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", len(args))
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

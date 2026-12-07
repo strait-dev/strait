@@ -162,7 +162,7 @@ func usersWithAffectedRoles(ctx context.Context, s *Server, projectID string, af
 func (s *Server) listAllProjectRolesForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectRole, error) {
 	var (
 		out    []domain.ProjectRole
-		cursor *time.Time
+		cursor *domain.PageCursor
 	)
 	for {
 		roles, err := s.store.ListProjectRoles(ctx, projectID, maxPageLimit+1, cursor)
@@ -184,14 +184,15 @@ func (s *Server) listAllProjectRolesForInvalidation(ctx context.Context, project
 		if !hasMore {
 			return out, nil
 		}
-		cursor = &page[len(page)-1].CreatedAt
+		last := page[len(page)-1]
+		cursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 	}
 }
 
 func (s *Server) listAllProjectMembersForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectMemberRole, error) {
 	var (
 		out    []domain.ProjectMemberRole
-		cursor *time.Time
+		cursor *domain.PageCursor
 	)
 	for {
 		members, err := s.store.ListProjectMembers(ctx, projectID, maxPageLimit+1, cursor)
@@ -213,7 +214,8 @@ func (s *Server) listAllProjectMembersForInvalidation(ctx context.Context, proje
 		if !hasMore {
 			return out, nil
 		}
-		cursor = &page[len(page)-1].CreatedAt
+		last := page[len(page)-1]
+		cursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 	}
 }
 
@@ -377,7 +379,7 @@ func (s *Server) handleListRoles(ctx context.Context, input *ListRolesInput) (*L
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list roles")
 	}
-	return &ListRolesOutput{Body: paginatedResult(roles, limit, func(role domain.ProjectRole) string { return role.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListRolesOutput{Body: paginatedResult(roles, limit, func(role domain.ProjectRole) string { return rowCursor(role.CreatedAt, role.ID) })}, nil
 }
 
 type GetRoleInput struct {
@@ -772,7 +774,7 @@ func (s *Server) handleListMembers(ctx context.Context, input *ListMembersInput)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list members")
 	}
-	return &ListMembersOutput{Body: paginatedResult(members, limit, func(m domain.ProjectMemberRole) string { return m.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListMembersOutput{Body: paginatedResult(members, limit, func(m domain.ProjectMemberRole) string { return rowCursor(m.CreatedAt, m.ID) })}, nil
 }
 
 type RemoveMemberInput struct {
@@ -890,7 +892,7 @@ func (s *Server) handleListResourcePolicies(ctx context.Context, input *ListReso
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list resource policies")
 	}
-	return &ListResourcePoliciesOutput{Body: paginatedResult(policies, limit, func(p domain.ResourcePolicy) string { return p.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListResourcePoliciesOutput{Body: paginatedResult(policies, limit, func(p domain.ResourcePolicy) string { return rowCursor(p.CreatedAt, p.ID) })}, nil
 }
 
 type DeleteResourcePolicyInput struct {
@@ -973,7 +975,7 @@ func (s *Server) handleListTagPolicies(ctx context.Context, input *ListTagPolici
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list tag policies")
 	}
-	return &ListTagPoliciesOutput{Body: paginatedResult(policies, limit, func(p domain.TagPolicy) string { return p.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListTagPoliciesOutput{Body: paginatedResult(policies, limit, func(p domain.TagPolicy) string { return rowCursor(p.CreatedAt, p.ID) })}, nil
 }
 
 type DeleteTagPolicyInput struct {
@@ -1064,7 +1066,7 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 		"filter_rtype": input.ResourceType,
 		"filter_rid":   input.ResourceID,
 	})
-	return &ListAuditEventsOutput{Body: paginatedResult(events, limit, func(ev domain.AuditEvent) string { return ev.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListAuditEventsOutput{Body: paginatedResult(events, limit, func(ev domain.AuditEvent) string { return rowCursor(ev.CreatedAt, ev.ID) })}, nil
 }
 
 func parseAuditEventOrder(order string) (bool, error) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"strait/internal/domain"
 
@@ -88,7 +87,7 @@ func (q *Queries) GetBatchOperation(ctx context.Context, scope TenantScope, batc
 }
 
 // ListBatchOperations lists the batch operations of the scope, newest first.
-func (q *Queries) ListBatchOperations(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.BatchOperation, error) {
+func (q *Queries) ListBatchOperations(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.BatchOperation, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListBatchOperations")
 	defer span.End()
 
@@ -99,17 +98,10 @@ func (q *Queries) ListBatchOperations(ctx context.Context, scope TenantScope, li
 
 	query := `SELECT id, project_id, job_id, item_count, created_count, created_by, created_at, finished_at
 		FROM batch_operations WHERE project_id = $1 AND ` + batchJobInScope("$1", "$2")
-	args := []any{projectID, environmentID}
-	param := 3
+	args := sqlArgs{projectID, environmentID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

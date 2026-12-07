@@ -141,7 +141,7 @@ func TestHandleCreateSecret_MissingFields(t *testing.T) {
 func TestHandleListSecrets_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, environment string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, environment string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||

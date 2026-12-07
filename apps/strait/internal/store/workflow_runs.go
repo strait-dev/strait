@@ -164,35 +164,21 @@ func (q *Queries) GetWorkflowRunWithCacheVersion(ctx context.Context, id string)
 	return run, run.CacheVersion, nil
 }
 
-func (q *Queries) ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+func (q *Queries) ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRuns")
 	defer span.End()
 
-	var rows pgx.Rows
-	var err error
+	args := sqlArgs{workflowID}
+	query := `
+		SELECT id, workflow_id, project_id, status, triggered_by, payload,
+		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
+		FROM workflow_runs
+		WHERE workflow_id = $1` +
+		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
+		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
-	if cursor != nil {
-		query := `
-			SELECT id, workflow_id, project_id, status, triggered_by, payload,
-			       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-			       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
-			FROM workflow_runs
-			WHERE workflow_id = $1 AND created_at < $3
-			ORDER BY created_at DESC
-			LIMIT $2`
-		rows, err = q.db.Query(ctx, query, workflowID, limit, *cursor)
-	} else {
-		query := `
-			SELECT id, workflow_id, project_id, status, triggered_by, payload,
-			       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-			       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
-			FROM workflow_runs
-			WHERE workflow_id = $1
-			ORDER BY created_at DESC
-			LIMIT $2`
-		rows, err = q.db.Query(ctx, query, workflowID, limit)
-	}
-
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs: %w", err)
 	}
@@ -214,7 +200,7 @@ func (q *Queries) ListWorkflowRuns(ctx context.Context, workflowID string, limit
 	return runs, nil
 }
 
-func (q *Queries) ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+func (q *Queries) ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByProject")
 	defer span.End()
 
@@ -225,23 +211,14 @@ func (q *Queries) ListWorkflowRunsByProject(ctx context.Context, projectID strin
 		FROM workflow_runs
 		WHERE project_id = $1`
 
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
 
 	if status != nil {
-		baseQuery += fmt.Sprintf(" AND status = $%d", param)
-		args = append(args, *status)
-		param++
+		baseQuery += " AND status = " + args.add(*status)
 	}
 
-	if cursor != nil {
-		baseQuery += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	baseQuery += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	baseQuery += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	baseQuery += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, baseQuery, args...)
 	if err != nil {
@@ -636,7 +613,7 @@ func (q *Queries) ListStalledWorkflowRuns(ctx context.Context, threshold time.Du
 	return runs, nil
 }
 
-func (q *Queries) ListWorkflowRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+func (q *Queries) ListWorkflowRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByTag")
 	defer span.End()
 
@@ -647,24 +624,15 @@ func (q *Queries) ListWorkflowRunsByTag(ctx context.Context, projectID, tagKey, 
 		FROM workflow_runs
 		WHERE project_id = $1`
 
-	args := []any{projectID, tagKey}
-	param := 3
+	args := sqlArgs{projectID, tagKey}
 	if tagValue == "" {
 		base += ` AND tags ? $2`
 	} else {
-		base += ` AND tags ->> $2 = $3`
-		args = append(args, tagValue)
-		param++
+		base += ` AND tags ->> $2 = ` + args.add(tagValue)
 	}
 
-	if cursor != nil {
-		base += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	base += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	base += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	base += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, base, args...)
 	if err != nil {

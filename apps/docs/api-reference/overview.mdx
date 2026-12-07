@@ -52,8 +52,10 @@ Ids are UUIDs. A request that carries an id that is not a UUID, in the path, the
 List endpoints use cursor-based pagination.
 - **Query Parameters**:
   - `limit`: Number of items to return (default: 50, max: 100).
-  - `cursor`: The cursor for the next page (usually a timestamp or ID).
+  - `cursor`: The `next_cursor` of the previous page. Treat it as opaque. An RFC 3339 timestamp is also accepted and returns the items strictly past that instant in the list's order.
 - **Response**: Includes a `next_cursor` field if more results are available.
+
+A list ordered by creation time breaks ties by ID, so items that share a timestamp are each returned once. Most lists return the newest items first. Run events, child runs and workflow step runs return the oldest first.
 
 ## Rate Limiting
 
@@ -124,7 +126,7 @@ For common task flows before the raw endpoint explorer, start here:
     { "id": "run_001", "status": "completed" },
     { "id": "run_002", "status": "failed" }
   ],
-  "next_cursor": "run_002",
+  "next_cursor": "2026-06-15T10:30:00.123456Z~0198f1a2-7c3e-7b10-9f21-4a6d2c1e8b55",
   "has_more": true
 }
 ```

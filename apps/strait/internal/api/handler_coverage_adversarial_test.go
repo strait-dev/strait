@@ -380,7 +380,7 @@ func TestHandlerGetJobVersion_StoreError(t *testing.T) {
 func TestHandlerListNotificationDeliveries_HappyPath(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListNotificationDeliveriesFunc: func(_ context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error) {
+		ListNotificationDeliveriesFunc: func(_ context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 			require.Equal(t, "proj-1", projectID)
 
 			return []domain.NotificationDelivery{
@@ -418,7 +418,7 @@ func TestHandlerListNotificationDeliveries_MissingProjectID(t *testing.T) {
 func TestHandlerListNotificationDeliveries_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListNotificationDeliveriesFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.NotificationDelivery, error) {
+		ListNotificationDeliveriesFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 			return nil, errors.New("store failure")
 		},
 	}
@@ -434,9 +434,9 @@ func TestHandlerListNotificationDeliveries_StoreError(t *testing.T) {
 func TestHandlerListNotificationDeliveries_WithLimitAndCursor(t *testing.T) {
 	t.Parallel()
 	var gotLimit int
-	var gotCursor *time.Time
+	var gotCursor *domain.PageCursor
 	ms := &APIStoreMock{
-		ListNotificationDeliveriesFunc: func(_ context.Context, _ string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error) {
+		ListNotificationDeliveriesFunc: func(_ context.Context, _ string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 			gotLimit = limit
 			gotCursor = cursor
 			return []domain.NotificationDelivery{}, nil

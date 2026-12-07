@@ -35,7 +35,7 @@ func (baseReaperStore) ListExpiredRuns(_ context.Context) ([]domain.JobRun, erro
 func (baseReaperStore) ListTimedOutWorkflowRuns(_ context.Context) ([]domain.WorkflowRun, error) {
 	return nil, nil
 }
-func (baseReaperStore) ListStepRunsByWorkflowRun(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+func (baseReaperStore) ListStepRunsByWorkflowRun(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	return nil, nil
 }
 func (baseReaperStore) UpdateWorkflowRunStatus(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {

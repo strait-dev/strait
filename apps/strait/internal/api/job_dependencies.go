@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"time"
 
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
@@ -115,7 +114,7 @@ func (s *Server) handleListJobDependencies(ctx context.Context, input *ListJobDe
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list job dependencies")
 	}
-	return &ListJobDependenciesOutput{Body: paginatedResult(deps, limit, func(d domain.JobDependency) string { return d.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListJobDependenciesOutput{Body: paginatedResult(deps, limit, func(d domain.JobDependency) string { return rowCursor(d.CreatedAt, d.ID) })}, nil
 }
 
 func (s *Server) listCachedJobDependencies(ctx context.Context, jobID string, limit int) ([]domain.JobDependency, error) {

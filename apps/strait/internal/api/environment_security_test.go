@@ -255,7 +255,7 @@ func TestEnvironment_ListDoesNotLeakVariableValues(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
 			projectID := tenant.ProjectID()
 			return []domain.Environment{{
 				ID:        "env-prod",
@@ -659,7 +659,7 @@ func TestSecret_DecryptionRoundTrip(t *testing.T) {
 			secret.UpdatedAt = createdSecret.UpdatedAt
 			return nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			return []domain.JobSecret{*createdSecret}, nil
 		},
 	}
@@ -687,7 +687,7 @@ func TestSecret_CrossEnvironmentIsolation(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, env string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, env string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			if env == "production" {
 				return []domain.JobSecret{
 					{ID: "sec-prod", ProjectID: "proj-1", SecretKey: "PROD_KEY", Environment: "production"},
@@ -712,7 +712,7 @@ func TestSecret_EnvironmentScopedCallerCannotCreateSecretInOtherEnvironment(t *t
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
 			projectID := tenant.ProjectID()
 			return []domain.Environment{
 				{ID: "env-staging", ProjectID: projectID, Slug: "staging", Name: "Staging"},
@@ -743,7 +743,7 @@ func TestSecret_JobSecretMustMatchJobEnvironment(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
 			projectID := tenant.ProjectID()
 			return []domain.Environment{
 				{ID: "env-staging", ProjectID: projectID, Slug: "staging", Name: "Staging"},
@@ -777,7 +777,7 @@ func TestSecret_EnvironmentScopedListDefaultsToCallerEnvironment(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, env string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, env string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||

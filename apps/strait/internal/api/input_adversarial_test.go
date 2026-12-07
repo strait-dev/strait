@@ -354,7 +354,7 @@ func TestPagination_UnixEpochCursor(t *testing.T) {
 	_, cursor, err := parsePaginationFromStrings("10", "1970-01-01T00:00:00Z")
 	require.NoError(t, err)
 	require.False(t, cursor == nil ||
-		!cursor.Equal(time.Date(1970, 1, 1, 0, 0,
+		!cursor.CreatedAt.Equal(time.Date(1970, 1, 1, 0, 0,
 			0, 0, time.
 				UTC)))
 }

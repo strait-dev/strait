@@ -440,7 +440,7 @@ func TestNotificationDeliveryCreateClaimAndListUnit(t *testing.T) {
 		require.Equal(t, []any{"project-1", now, 20}, args)
 		return &mockRows{scanFns: []func(dest ...any) error{notificationDeliveryScanFn(now, false)}}, nil
 	}
-	listed, err := q.ListNotificationDeliveries(context.Background(), "project-1", 20, &now)
+	listed, err := q.ListNotificationDeliveries(context.Background(), "project-1", 20, &domain.PageCursor{CreatedAt: now})
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	require.Equal(t, "temporary failure", listed[0].LastError)

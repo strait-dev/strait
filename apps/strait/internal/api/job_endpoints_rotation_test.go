@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
@@ -21,7 +20,7 @@ func newJobEndpointTestServer(t *testing.T, job *domain.Job, capture *atomic.Poi
 			snapshot := *job
 			return &snapshot, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			return nil, nil
 		},
 		UpdateJobEndpointFunc: func(_ context.Context, _ store.TenantScope, jobID, endpointURL, fallbackURL, signingSecret string) error {

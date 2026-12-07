@@ -99,7 +99,7 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 
 	return &ListRunsOutput{
 		Body: paginatedResult(runs, query.limit, func(run domain.JobRun) string {
-			return run.CreatedAt.Format(time.RFC3339Nano)
+			return rowCursor(run.CreatedAt, run.ID)
 		}),
 	}, nil
 }
@@ -355,7 +355,7 @@ func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLe
 	}
 
 	return &ListDeadLetterRunsOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(run.CreatedAt, run.ID)
 	})}, nil
 }
 
@@ -571,7 +571,7 @@ func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsIn
 	}
 
 	return &ListChildRunsOutput{Body: paginatedResult(children, limit, func(run domain.JobRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(run.CreatedAt, run.ID)
 	})}, nil
 }
 
@@ -669,7 +669,7 @@ func (s *Server) handleListRunLineage(ctx context.Context, input *ListRunLineage
 	}
 
 	return &ListRunLineageOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(run.CreatedAt, run.ID)
 	})}, nil
 }
 
@@ -983,10 +983,10 @@ func (s *Server) listRunsWithFilters(
 	executionMode *domain.ExecutionMode,
 	failureReason *domain.FailureReason,
 	limit int,
-	cursor *time.Time,
+	cursor *domain.PageCursor,
 ) ([]domain.JobRun, error) {
 	if lister, ok := s.store.(interface {
-		ListRunsByProjectFiltered(context.Context, string, *domain.RunStateName, []domain.RunStateName, string, string, *string, *string, *string, *string, *string, json.RawMessage, *domain.ExecutionMode, *domain.FailureReason, int, *time.Time) ([]domain.JobRun, error)
+		ListRunsByProjectFiltered(context.Context, string, *domain.RunStateName, []domain.RunStateName, string, string, *string, *string, *string, *string, *string, json.RawMessage, *domain.ExecutionMode, *domain.FailureReason, int, *domain.PageCursor) ([]domain.JobRun, error)
 	}); ok {
 		statusList := make([]domain.RunStateName, 0, len(statuses))
 		for status := range statuses {
@@ -1070,8 +1070,8 @@ func (s *Server) listRunsWithFilters(
 		if len(page) < fetchLimit {
 			return filtered, nil
 		}
-		lastCreatedAt := page[len(page)-1].CreatedAt
-		pageCursor = &lastCreatedAt
+		last := page[len(page)-1]
+		pageCursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 	}
 }
 

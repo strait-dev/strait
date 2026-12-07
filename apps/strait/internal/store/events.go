@@ -96,7 +96,7 @@ func (q *Queries) InsertEventForActiveRun(ctx context.Context, scope ProjectScop
 	return nil
 }
 
-func (q *Queries) ListEvents(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunEvent, error) {
+func (q *Queries) ListEvents(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEvents")
 	defer span.End()
 
@@ -105,17 +105,10 @@ func (q *Queries) ListEvents(ctx context.Context, runID string, limit int, curso
 		FROM run_events
 		WHERE run_id = $1`
 
-	args := []any{runID}
-	param := 2
+	args := sqlArgs{runID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at ASC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", oldestFirst)
+	query += keysetOrder("created_at", "id", oldestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -222,7 +215,7 @@ func (q *Queries) ListEventsAsc(ctx context.Context, runID string, limit int, af
 	return events, nil
 }
 
-func (q *Queries) ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *time.Time) ([]domain.RunEvent, error) {
+func (q *Queries) ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventsByRunFiltered")
 	defer span.End()
 
@@ -231,29 +224,18 @@ func (q *Queries) ListEventsByRunFiltered(ctx context.Context, runID string, lev
 		FROM run_events
 		WHERE run_id = $1`
 
-	args := []any{runID}
-	param := 2
+	args := sqlArgs{runID}
 
 	if level != "" {
-		baseQuery += fmt.Sprintf(" AND level = $%d", param)
-		args = append(args, level)
-		param++
+		baseQuery += " AND level = " + args.add(level)
 	}
 
 	if eventType != "" {
-		baseQuery += fmt.Sprintf(" AND type = $%d", param)
-		args = append(args, eventType)
-		param++
+		baseQuery += " AND type = " + args.add(eventType)
 	}
 
-	if cursor != nil {
-		baseQuery += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	baseQuery += fmt.Sprintf(" ORDER BY created_at ASC LIMIT $%d", param)
-	args = append(args, limit)
+	baseQuery += keysetAfter(&args, cursor, "created_at", "id", oldestFirst)
+	baseQuery += keysetOrder("created_at", "id", oldestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, baseQuery, args...)
 	if err != nil {

@@ -107,26 +107,26 @@ type JobStore interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetJobScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.Job, error)
 	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)
-	ListJobs(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListJobs(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 	UpdateJob(ctx context.Context, scope store.TenantScope, job *domain.Job) error
 	DeleteJob(ctx context.Context, scope store.TenantScope, id string) error
 	BatchUpdateJobsEnabled(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error)
-	ListJobsByTag(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error)
-	ListJobVersionsByJob(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
+	ListJobsByTag(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
+	ListJobVersionsByJob(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobVersion, error)
 	GetJobVersionByVersionID(ctx context.Context, scope store.TenantScope, jobID, versionID string) (*domain.JobVersion, error)
 	GetJobHealthStats(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
 	CreateJobGroup(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
 	GetJobGroup(ctx context.Context, scope store.ProjectScope, id string) (*domain.JobGroup, error)
-	ListJobGroups(ctx context.Context, scope store.ProjectScope, limit int, cursor *time.Time) ([]domain.JobGroup, error)
+	ListJobGroups(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobGroup, error)
 	UpdateJobGroup(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
 	DeleteJobGroup(ctx context.Context, scope store.ProjectScope, id string) error
-	ListJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 	PauseJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string) error
 	ResumeJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string) error
 	GetJobGroupStats(ctx context.Context, scope store.ProjectScope, groupID string) (*store.JobGroupStats, error)
 	CreateEnvironment(ctx context.Context, scope store.ProjectScope, env *domain.Environment) error
 	GetEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
-	ListEnvironments(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error)
+	ListEnvironments(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Environment, error)
 	UpdateEnvironment(ctx context.Context, scope store.TenantScope, env *domain.Environment) error
 	DeleteEnvironment(ctx context.Context, scope store.TenantScope, id string) error
 	GetResolvedEnvironmentVariables(ctx context.Context, scope store.TenantScope, id string) (map[string]string, error)
@@ -134,14 +134,14 @@ type JobStore interface {
 	ArchiveEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
 	UnarchiveEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
 	CreateJobSecret(ctx context.Context, scope store.TenantScope, secret *domain.JobSecret) error
-	ListJobSecrets(ctx context.Context, scope store.TenantScope, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
+	ListJobSecrets(ctx context.Context, scope store.TenantScope, jobID, environment string, limit int, cursor *domain.PageCursor) ([]domain.JobSecret, error)
 	GetJobSecret(ctx context.Context, scope store.TenantScope, id string) (*domain.JobSecret, error)
 	UpdateJobSecretValue(ctx context.Context, scope store.TenantScope, id string, value crypto.Secret) (*domain.JobSecret, error)
 	DeleteJobSecret(ctx context.Context, scope store.TenantScope, id string) error
 	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 	CreateJobDependency(ctx context.Context, dep *domain.JobDependency) error
 	GetJobDependency(ctx context.Context, scope store.TenantScope, id string) (*domain.JobDependency, error)
-	ListJobDependencies(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error)
+	ListJobDependencies(ctx context.Context, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error)
 	DeleteJobDependency(ctx context.Context, scope store.TenantScope, id string) error
 	AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error)
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
@@ -186,15 +186,15 @@ type RunLifecycleStore interface {
 		executionMode *domain.ExecutionMode,
 		failureReason *domain.FailureReason,
 		limit int,
-		cursor *time.Time,
+		cursor *domain.PageCursor,
 	) ([]domain.JobRun, error)
-	ListRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	CountChildRunsForUpdate(ctx context.Context, scope store.ProjectScope, parentRunID string, atMost int) (int, error)
 	GetRunEnvironmentID(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
-	ListRunLineage(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListRunLineage(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListDeadLetterRunIDs(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error)
 	ReplayDeadLetter(ctx context.Context, scope store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error
 	UpdateRunStatusScoped(ctx context.Context, scope store.TenantScope, id string, from, to domain.RunStateName, fields map[string]any) error
@@ -217,17 +217,17 @@ type RunLifecycleStore interface {
 // RunEventStore handles event, checkpoint, and output data.
 type RunEventStore interface {
 	CreateRunCheckpoint(ctx context.Context, checkpoint *domain.RunCheckpoint) error
-	ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunCheckpoint, error)
+	ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error)
 	UpsertRunOutput(ctx context.Context, output *domain.RunOutput) error
-	ListRunOutputs(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunOutput, error)
+	ListRunOutputs(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunOutput, error)
 	InsertEvent(ctx context.Context, event *domain.RunEvent) error
-	ListEvents(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunEvent, error)
-	ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *time.Time) ([]domain.RunEvent, error)
+	ListEvents(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
+	ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
 }
 
 // RunWebhookStore handles webhook subscriptions and delivery retries.
 type RunWebhookStore interface {
-	ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error)
+	ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
 	GetWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error)
 	RetryWebhookDelivery(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookDelivery, error)
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
@@ -272,7 +272,7 @@ type RunBatchStore interface {
 	CreateBatchOperation(ctx context.Context, op *domain.BatchOperation) error
 	FinalizeBatchOperation(ctx context.Context, scope store.ProjectScope, batchID string, createdCount int) error
 	GetBatchOperation(ctx context.Context, scope store.TenantScope, batchID string) (*domain.BatchOperation, error)
-	ListBatchOperations(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.BatchOperation, error)
+	ListBatchOperations(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.BatchOperation, error)
 	BulkCancelByFilter(ctx context.Context, projectID string, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
 	UpsertDebouncePending(ctx context.Context, d *domain.DebouncePending) error
 	InsertBatchBufferItem(ctx context.Context, item *domain.BatchBufferItem) error
@@ -336,8 +336,8 @@ type WorkflowStore interface {
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	GetWorkflowScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Workflow, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
-	ListWorkflows(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Workflow, error)
-	ListWorkflowsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Workflow, error)
+	ListWorkflows(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
+	ListWorkflowsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
 	UpdateWorkflow(ctx context.Context, w *domain.Workflow) error
 	DeleteWorkflow(ctx context.Context, id string) error
 	CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error
@@ -347,10 +347,10 @@ type WorkflowStore interface {
 	DeleteStepsByWorkflow(ctx context.Context, workflowID string) error
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
-	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error)
-	ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *time.Time) ([]domain.WorkflowRun, error)
-	ListWorkflowRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error)
-	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error)
+	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error
 	ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error)
 	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
@@ -360,7 +360,7 @@ type WorkflowStore interface {
 		ctx context.Context,
 		workflowRunID, stepRef, decisionType string,
 		limit int,
-		cursor *time.Time,
+		cursor *domain.PageCursor,
 	) ([]domain.WorkflowStepDecision, error)
 	GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
@@ -389,7 +389,7 @@ type WorkflowStore interface {
 type DeploymentStore interface {
 	CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error
 	GetDeploymentVersion(ctx context.Context, deploymentID, projectID string) (*domain.DeploymentVersion, error)
-	ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *time.Time) ([]domain.DeploymentVersion, error)
+	ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
 	FinalizeDeploymentVersion(ctx context.Context, deploymentID, projectID, updatedBy string) (*domain.DeploymentVersion, error)
 	PromoteDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 	RollbackDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
@@ -415,7 +415,7 @@ type EventTriggerStore interface {
 		ctx context.Context,
 		projectID, environmentID, status, workflowRunID, sourceType string,
 		limit int,
-		cursor *time.Time,
+		cursor *domain.PageCursor,
 	) ([]domain.EventTrigger, error)
 	ListEventTriggersByKeyPrefix(ctx context.Context, prefix string, projectID string) ([]domain.EventTrigger, error)
 	CancelEventTriggersByWorkflowRunScoped(ctx context.Context, scope store.TenantScope, workflowRunID string) (int64, error)
@@ -431,8 +431,8 @@ type EventTriggerStore interface {
 // AuthStore handles API keys and authentication.
 type AuthStore interface {
 	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
-	ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.APIKey, error)
-	ListAPIKeysByOrg(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.APIKey, error)
+	ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
+	ListAPIKeysByOrg(ctx context.Context, orgID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
 	RevokeAPIKey(ctx context.Context, scope store.ProjectScope, id string) error
 	GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
 	GetAPIKeyByID(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error)
@@ -446,8 +446,8 @@ type AuthStore interface {
 	GetOrgRole(ctx context.Context, org store.OrgScope, userID string) (domain.OrgRole, error)
 	IsSessionRevoked(ctx context.Context, sessionID string) (bool, error)
 	RevokeSessions(ctx context.Context, sessionIDs []string, until time.Time) error
-	ListRunsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListJobsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListRunsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListJobsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 	CountCronJobsByOrg(ctx context.Context, orgID string) (int, error)
 	CountEnvironmentsByProject(ctx context.Context, projectID string) (int, error)
 	CountEnvironmentsByOrg(ctx context.Context, orgID string) (int, error)
@@ -471,19 +471,19 @@ type RBACStore interface {
 	CreateProjectRole(ctx context.Context, role *domain.ProjectRole) error
 	GetProjectRole(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error)
 	UpdateProjectRole(ctx context.Context, scope store.ProjectScope, role *domain.ProjectRole) error
-	ListProjectRoles(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectRole, error)
+	ListProjectRoles(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error)
 	DeleteProjectRole(ctx context.Context, scope store.ProjectScope, id string) error
 	AssignMemberRole(ctx context.Context, m *domain.ProjectMemberRole) error
 	GetMemberRole(ctx context.Context, projectID, userID string) (*domain.ProjectMemberRole, error)
 	RemoveMemberRole(ctx context.Context, projectID, userID string) error
-	ListProjectMembers(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectMemberRole, error)
+	ListProjectMembers(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error)
 	SeedProjectSystemRoles(ctx context.Context, projectID string) error
 	CreateResourcePolicy(ctx context.Context, p *domain.ResourcePolicy) error
 	GetResourcePolicies(ctx context.Context, projectID, resourceType, resourceID, userID string) ([]string, error)
 	DeleteResourcePolicy(ctx context.Context, projectID, id string) (deletedProjectID, userID string, err error)
-	ListResourcePolicies(ctx context.Context, projectID, resourceType, resourceID string, limit int, cursor *time.Time) ([]domain.ResourcePolicy, error)
+	ListResourcePolicies(ctx context.Context, projectID, resourceType, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error)
 	CreateTagPolicy(ctx context.Context, p *domain.TagPolicy) error
-	ListTagPolicies(ctx context.Context, projectID, resourceType, userID string, limit int, cursor *time.Time) ([]domain.TagPolicy, error)
+	ListTagPolicies(ctx context.Context, projectID, resourceType, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error)
 	DeleteTagPolicy(ctx context.Context, projectID, id string) (deletedProjectID, userID string, err error)
 	GetTagPolicyActions(ctx context.Context, projectID, resourceType, userID string, tags map[string]string) ([]string, error)
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
@@ -497,7 +497,7 @@ type RBACStore interface {
 		ctx context.Context,
 		projectID, actorID, resourceType, resourceID string,
 		limit int,
-		cursor, from, to *time.Time,
+		cursor *domain.PageCursor, from, to *time.Time,
 		ascending bool,
 	) ([]domain.AuditEvent, error)
 	GetAuditEvent(ctx context.Context, projectID, id string) (*domain.AuditEvent, error)
@@ -523,7 +523,7 @@ type NotificationChannelStore interface {
 	UpdateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
 	DeleteNotificationChannel(ctx context.Context, id, projectID string) error
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
-	ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error)
+	ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
 }
 
 // ActorSyncer lazily persists actor profile information from request headers.

@@ -57,7 +57,7 @@ func (s *Server) handleListWorkflowRuns(ctx context.Context, input *ListWorkflow
 	}
 
 	return &ListWorkflowRunsOutput{Body: paginatedResult(runs, limit, func(run domain.WorkflowRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(run.CreatedAt, run.ID)
 	})}, nil
 }
 
@@ -109,7 +109,7 @@ func (s *Server) handleListWorkflowRunsByProject(ctx context.Context, input *Lis
 	}
 
 	return &ListWorkflowRunsByProjectOutput{Body: paginatedResult(runs, limit, func(run domain.WorkflowRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(run.CreatedAt, run.ID)
 	})}, nil
 }
 
@@ -342,7 +342,7 @@ func (s *Server) handleListWorkflowStepRuns(ctx context.Context, input *ListWork
 	}
 
 	return &ListWorkflowStepRunsOutput{Body: paginatedResult(stepRuns, limit, func(sr domain.WorkflowStepRun) string {
-		return sr.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(sr.CreatedAt, sr.ID)
 	})}, nil
 }
 
@@ -641,7 +641,7 @@ func (s *Server) handleGetWorkflowRunExplain(ctx context.Context, input *GetWork
 		return nil, huma.Error500InternalServerError("failed to list workflow decisions")
 	}
 	return &GetWorkflowRunExplainOutput{Body: paginatedResult(decisions, limit, func(d domain.WorkflowStepDecision) string {
-		return d.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(d.CreatedAt, d.ID)
 	})}, nil
 }
 

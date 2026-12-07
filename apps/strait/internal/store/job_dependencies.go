@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"strait/internal/dbscan"
 	"strait/internal/domain"
@@ -54,7 +53,7 @@ func (q *Queries) CreateJobDependency(ctx context.Context, dep *domain.JobDepend
 	return nil
 }
 
-func (q *Queries) ListJobDependencies(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error) {
+func (q *Queries) ListJobDependencies(ctx context.Context, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobDependencies")
 	defer span.End()
 
@@ -64,17 +63,10 @@ func (q *Queries) ListJobDependencies(ctx context.Context, jobID string, limit i
 		JOIN jobs j ON j.id = jd.job_id
 		WHERE jd.job_id = $1`
 
-	args := []any{jobID}
-	param := 2
+	args := sqlArgs{jobID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND jd.created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY jd.created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "jd.created_at", "jd.id", newestFirst)
+	query += keysetOrder("jd.created_at", "jd.id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

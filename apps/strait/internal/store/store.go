@@ -77,7 +77,7 @@ type JobStore interface {
 	CreateJob(ctx context.Context, job *domain.Job) error
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetJobBySlug(ctx context.Context, scope TenantScope, slug string) (*domain.Job, error)
-	ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 	UpdateJob(ctx context.Context, scope TenantScope, job *domain.Job) error
 	DeleteJob(ctx context.Context, scope TenantScope, id string) error
 	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
@@ -90,10 +90,10 @@ type JobStore interface {
 type JobGroupStore interface {
 	CreateJobGroup(ctx context.Context, scope ProjectScope, group *domain.JobGroup) error
 	GetJobGroup(ctx context.Context, scope ProjectScope, id string) (*domain.JobGroup, error)
-	ListJobGroups(ctx context.Context, scope ProjectScope, limit int, cursor *time.Time) ([]domain.JobGroup, error)
+	ListJobGroups(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobGroup, error)
 	UpdateJobGroup(ctx context.Context, scope ProjectScope, group *domain.JobGroup) error
 	DeleteJobGroup(ctx context.Context, scope ProjectScope, id string) error
-	ListJobsByGroup(ctx context.Context, scope ProjectScope, groupID string, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListJobsByGroup(ctx context.Context, scope ProjectScope, groupID string, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 	PauseJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error
 	ResumeJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error
 	GetJobGroupStats(ctx context.Context, scope ProjectScope, groupID string) (*JobGroupStats, error)
@@ -107,7 +107,7 @@ type JobGroupStats struct {
 type EnvironmentStore interface {
 	CreateEnvironment(ctx context.Context, scope ProjectScope, env *domain.Environment) error
 	GetEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error)
-	ListEnvironments(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error)
+	ListEnvironments(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Environment, error)
 	UpdateEnvironment(ctx context.Context, scope TenantScope, env *domain.Environment) error
 	DeleteEnvironment(ctx context.Context, scope TenantScope, id string) error
 	GetResolvedEnvironmentVariables(ctx context.Context, scope TenantScope, id string) (map[string]string, error)
@@ -120,7 +120,7 @@ type EnvironmentStore interface {
 type JobSecretStore interface {
 	CreateJobSecret(ctx context.Context, scope TenantScope, secret *domain.JobSecret) error
 	GetJobSecret(ctx context.Context, scope TenantScope, id string) (*domain.JobSecret, error)
-	ListJobSecrets(ctx context.Context, scope TenantScope, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
+	ListJobSecrets(ctx context.Context, scope TenantScope, jobID, environment string, limit int, cursor *domain.PageCursor) ([]domain.JobSecret, error)
 	UpdateJobSecretValue(ctx context.Context, scope TenantScope, id string, value crypto.Secret) (*domain.JobSecret, error)
 	DeleteJobSecret(ctx context.Context, scope TenantScope, id string) error
 	ListJobSecretsByJob(ctx context.Context, scope ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
@@ -131,11 +131,11 @@ type RunStore interface {
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
 	GetRunByIdempotencyKey(ctx context.Context, jobID, idempotencyKey string) (*domain.JobRun, error)
 	ListRunsByJob(ctx context.Context, jobID string, limit, offset int) ([]domain.JobRun, error)
-	ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListDeadLetterRunIDs(ctx context.Context, scope ProjectScope, limit int) ([]string, error)
 	ReplayDeadLetter(ctx context.Context, scope TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, DBTX) error) error
-	ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	UpdateRunStatusReturningOld(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) (domain.RunStateName, error)
 	UpdateRunMetadata(ctx context.Context, id string, annotations map[string]string) error
@@ -144,13 +144,13 @@ type RunStore interface {
 	ListStaleRuns(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	ListDueRuns(ctx context.Context) ([]domain.JobRun, error)
 	ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error)
-	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error)
 	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
 	CreateRunCheckpoint(ctx context.Context, checkpoint *domain.RunCheckpoint) error
-	ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunCheckpoint, error)
+	ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error)
 	UpsertRunOutput(ctx context.Context, output *domain.RunOutput) error
-	ListRunOutputs(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunOutput, error)
+	ListRunOutputs(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunOutput, error)
 	AreAllDescendantsTerminal(ctx context.Context, parentRunID string) (bool, error)
 	GetEndpointCircuitState(ctx context.Context, endpointURL string) (*domain.EndpointCircuitState, error)
 	CanDispatchEndpoint(ctx context.Context, endpointURL string, now time.Time) (bool, *time.Time, error)
@@ -160,7 +160,7 @@ type RunStore interface {
 	UpsertEndpointHealthScore(ctx context.Context, score *domain.EndpointHealthScore) error
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
 	UpdateRunDebugMode(ctx context.Context, scope TenantScope, runID string, debugMode bool) error
-	ListRunLineage(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListRunLineage(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	SumRunCostMicrousd(ctx context.Context, runID string) (int64, error)
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error)
 	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
@@ -231,9 +231,9 @@ type JobHealthStats struct {
 
 type EventStore interface {
 	InsertEvent(ctx context.Context, event *domain.RunEvent) error
-	ListEvents(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunEvent, error)
+	ListEvents(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
 	ListEventsAsc(ctx context.Context, runID string, limit int, afterTime *time.Time, afterID string) ([]domain.RunEvent, error)
-	ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *time.Time) ([]domain.RunEvent, error)
+	ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
 }
 
 type WebhookDeliveryStore interface {
@@ -242,7 +242,7 @@ type WebhookDeliveryStore interface {
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error)
 	UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries []*domain.WebhookDelivery) ([]string, error)
-	ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error)
+	ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
 	GetWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error)
 	RetryWebhookDelivery(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookDelivery, error)
 	ListPendingWebhookRetries(ctx context.Context) ([]domain.WebhookDelivery, error)
@@ -262,20 +262,20 @@ type WebhookSubscriptionStore interface {
 type APIKeyStore interface {
 	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
 	GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
-	ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.APIKey, error)
+	ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
 	RevokeAPIKey(ctx context.Context, scope ProjectScope, id string) error
 	TouchAPIKeyLastUsed(ctx context.Context, id string) error
 }
 
 type JobVersionStore interface {
-	ListJobVersionsByJob(ctx context.Context, scope TenantScope, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
+	ListJobVersionsByJob(ctx context.Context, scope TenantScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobVersion, error)
 }
 
 type WorkflowStore interface {
 	CreateWorkflow(ctx context.Context, w *domain.Workflow) error
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
-	ListWorkflows(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Workflow, error)
+	ListWorkflows(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
 	UpdateWorkflow(ctx context.Context, w *domain.Workflow) error
 	CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error
 	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
@@ -305,8 +305,8 @@ type StepDepResult struct {
 type WorkflowRunStore interface {
 	CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error)
-	ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *time.Time) ([]domain.WorkflowRun, error)
+	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 	CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error
 	ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error)
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
@@ -321,7 +321,7 @@ type WorkflowStepRunStore interface {
 	GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
 	GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.WorkflowStepRun, error)
-	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error)
+	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	ListRunnableStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
 	ListRunningStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
 	ListStepRunStatusesByWorkflowRun(ctx context.Context, workflowRunID string) (map[string]domain.StepRunStatus, error)
@@ -334,7 +334,7 @@ type WorkflowStepRunStore interface {
 	ListExpiredWorkflowStepApprovals(ctx context.Context) ([]domain.WorkflowStepApproval, error)
 	IncrementStepRunAttempt(ctx context.Context, id string, newAttempt int) error
 	CreateWorkflowStepDecision(ctx context.Context, d *domain.WorkflowStepDecision) error
-	ListWorkflowStepDecisions(ctx context.Context, workflowRunID, stepRef, decisionType string, limit int, cursor *time.Time) ([]domain.WorkflowStepDecision, error)
+	ListWorkflowStepDecisions(ctx context.Context, workflowRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error)
 }
 
 type EventTriggerStore interface {
@@ -346,7 +346,7 @@ type EventTriggerStore interface {
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	UpdateEventTriggerStatusFrom(ctx context.Context, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error)
-	ListEventTriggersByProject(ctx context.Context, projectID, environmentID, status, workflowRunID, sourceType string, limit int, cursor *time.Time) ([]domain.EventTrigger, error)
+	ListEventTriggersByProject(ctx context.Context, projectID, environmentID, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error)
 	CancelEventTriggersByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error)
 	CancelEventTriggerByJobRun(ctx context.Context, jobRunID string) error
 	ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error)
@@ -362,13 +362,13 @@ type BatchOperationStore interface {
 	CreateBatchOperation(ctx context.Context, op *domain.BatchOperation) error
 	FinalizeBatchOperation(ctx context.Context, scope ProjectScope, batchID string, createdCount int) error
 	GetBatchOperation(ctx context.Context, scope TenantScope, batchID string) (*domain.BatchOperation, error)
-	ListBatchOperations(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.BatchOperation, error)
+	ListBatchOperations(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.BatchOperation, error)
 }
 
 type DeploymentStore interface {
 	CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error
 	GetDeploymentVersion(ctx context.Context, deploymentID, projectID string) (*domain.DeploymentVersion, error)
-	ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *time.Time) ([]domain.DeploymentVersion, error)
+	ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
 	FinalizeDeploymentVersion(ctx context.Context, deploymentID, projectID, updatedBy string) (*domain.DeploymentVersion, error)
 	PromoteDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 	RollbackDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
@@ -417,7 +417,7 @@ type NotificationStore interface {
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 	ClaimPendingNotificationDeliveries(ctx context.Context, limit int, leaseDuration time.Duration) ([]domain.NotificationDelivery, error)
 	UpdateClaimedNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) (bool, error)
-	ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error)
+	ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
 }
 
 type Store interface {

@@ -545,7 +545,7 @@ func TestEventTriggerListUnit(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListEventTriggersByProject(context.Background(), "project-1", "env-prod", "waiting", "workflow-run-1", "workflow_step", 25, &cursor)
+		got, err := New(db).ListEventTriggersByProject(context.Background(), "project-1", "env-prod", "waiting", "workflow-run-1", "workflow_step", 25, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "env-prod", got[0].EnvironmentID)

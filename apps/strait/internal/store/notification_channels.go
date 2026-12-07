@@ -449,32 +449,18 @@ func (q *Queries) UpdateClaimedNotificationDelivery(ctx context.Context, d *doma
 	return tag.RowsAffected() > 0, nil
 }
 
-func (q *Queries) ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error) {
+func (q *Queries) ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListNotificationDeliveries")
 	defer span.End()
 
-	var query string
-	var args []any
-
-	if cursor != nil {
-		query = `
-			SELECT id, channel_id, project_id, event_type, payload, status, attempts, max_attempts,
-			       last_error, next_retry_at, delivered_at, created_at, updated_at
-			FROM notification_deliveries
-			WHERE project_id = $1 AND created_at < $2
-			ORDER BY created_at DESC
-			LIMIT $3`
-		args = []any{projectID, *cursor, limit}
-	} else {
-		query = `
-			SELECT id, channel_id, project_id, event_type, payload, status, attempts, max_attempts,
-			       last_error, next_retry_at, delivered_at, created_at, updated_at
-			FROM notification_deliveries
-			WHERE project_id = $1
-			ORDER BY created_at DESC
-			LIMIT $2`
-		args = []any{projectID, limit}
-	}
+	args := sqlArgs{projectID}
+	query := `
+		SELECT id, channel_id, project_id, event_type, payload, status, attempts, max_attempts,
+		       last_error, next_retry_at, delivered_at, created_at, updated_at
+		FROM notification_deliveries
+		WHERE project_id = $1` +
+		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
+		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -88,7 +87,7 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 		GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, runID, ref string) (*domain.WorkflowStepRun, error) {
 			return &domain.WorkflowStepRun{ID: "sr-" + runID, WorkflowRunID: runID, StepRef: ref, Status: domain.StepFailed}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, runID string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{{ID: "sr-" + runID, WorkflowRunID: runID, StepRef: "run", Status: domain.StepFailed}}, nil
 		},
 		UpdateWorkflowRunStatusFunc: func(_ context.Context, id string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {

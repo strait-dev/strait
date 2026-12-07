@@ -27,7 +27,7 @@ const (
 func newIsolationStore() *APIStoreMock {
 	now := time.Now()
 	return &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			projectID := scope.ProjectID()
 			if projectID == projectA {
 				return []domain.Job{{ID: "job-a", ProjectID: projectA, Name: "Job A", Slug: "job-a", CreatedAt: now}}, nil
@@ -37,7 +37,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			if projectID == projectA {
 				return []domain.JobRun{{ID: "run-a", ProjectID: projectA, JobID: "job-a", Status: domain.RunStateCompleted, CreatedAt: now}}, nil
 			}
@@ -46,7 +46,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			projectID := scope.ProjectID()
 			if projectID == projectA {
 				return []domain.JobSecret{{ID: "secret-a", ProjectID: projectA, SecretKey: "KEY_A", CreatedAt: now, UpdatedAt: now}}, nil
@@ -56,7 +56,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListWorkflowsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Workflow, error) {
+		ListWorkflowsFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.Workflow, error) {
 			if projectID == projectA {
 				return []domain.Workflow{{ID: "wf-a", ProjectID: projectA, Name: "Workflow A", Slug: "wf-a", CreatedAt: now, UpdatedAt: now}}, nil
 			}
@@ -74,7 +74,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, _, _, _, _ string, _ int, _ *time.Time) ([]domain.EventTrigger, error) {
+		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, _, _, _, _ string, _ int, _ *domain.PageCursor) ([]domain.EventTrigger, error) {
 			if projectID == projectA {
 				return []domain.EventTrigger{{ID: "et-a", ProjectID: projectA, EventKey: "event.a", Status: "waiting", RequestedAt: now}}, nil
 			}
@@ -83,7 +83,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
 			projectID := tenant.ProjectID()
 			if projectID == projectA {
 				return []domain.Environment{{ID: "env-a", ProjectID: projectA, Name: "production", Slug: "production", CreatedAt: now, UpdatedAt: now}}, nil
@@ -93,7 +93,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListAuditEventsFunc: func(_ context.Context, projectID, _, _, _ string, _ int, _ *time.Time, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(_ context.Context, projectID, _, _, _ string, _ int, _ *domain.PageCursor, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
 			if projectID == projectA {
 				return []domain.AuditEvent{{ID: "audit-a", ProjectID: projectA, Action: "job.created", CreatedAt: now}}, nil
 			}

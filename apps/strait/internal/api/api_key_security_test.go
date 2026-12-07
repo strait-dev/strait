@@ -77,7 +77,7 @@ func TestAPIKey_RotationGracePeriod(t *testing.T) {
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			return nil, nil
 		},
 	}
@@ -491,7 +491,7 @@ func TestHandleListAPIKeys_FiltersEnvironmentScopedCaller(t *testing.T) {
 
 	now := time.Now()
 	ms := &APIStoreMock{
-		ListAPIKeysByProjectFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByProjectFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			require.Equal(t, "proj-1", projectID)
 
 			return []domain.APIKey{

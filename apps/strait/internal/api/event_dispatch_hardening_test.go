@@ -574,7 +574,7 @@ func TestTRIG015_ScheduleReadsStayInTheOwnerTenant(t *testing.T) {
 	t.Run("TRIG-015 a list for one project never returns another project's schedule", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
+			ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 				projectID := scope.ProjectID()
 				if projectID == "proj-aaa" {
 					return []domain.Job{{ID: "job-a", ProjectID: "proj-aaa", Cron: "* * * * *"}}, nil

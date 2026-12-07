@@ -43,7 +43,7 @@ func (s *stubNotificationStore) ClaimPendingNotificationDeliveries(_ context.Con
 func (s *stubNotificationStore) UpdateClaimedNotificationDelivery(_ context.Context, _ *domain.NotificationDelivery) (bool, error) {
 	return false, nil
 }
-func (s *stubNotificationStore) ListNotificationDeliveries(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.NotificationDelivery, error) {
+func (s *stubNotificationStore) ListNotificationDeliveries(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 	return nil, nil
 }
 

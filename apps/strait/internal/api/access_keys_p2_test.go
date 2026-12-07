@@ -36,7 +36,7 @@ func accKeyServer(t *testing.T, key *domain.APIKey, ms *APIStoreMock) *Server {
 		ms.TouchAPIKeyLastUsedFunc = func(_ context.Context, _ string) error { return nil }
 	}
 	if ms.ListJobSecretsFunc == nil {
-		ms.ListJobSecretsFunc = func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ms.ListJobSecretsFunc = func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			return nil, nil
 		}
 	}
@@ -292,7 +292,7 @@ func TestAccessKeyGrantAndListP2(t *testing.T) {
 		t.Parallel()
 		now := time.Now()
 		ms := &APIStoreMock{
-			ListAPIKeysByProjectFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+			ListAPIKeysByProjectFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 				return []domain.APIKey{{
 					ID: "key-1", ProjectID: "proj-1", Name: "listed", KeyPrefix: "strait_abcde",
 					KeyHash: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
@@ -412,7 +412,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 				return nil
 			},
 			TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
-			ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+			ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 				return nil, nil
 			},
 			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),

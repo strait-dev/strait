@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"strait/internal/config"
 	"strait/internal/usage"
@@ -233,7 +232,7 @@ func TestSecretDuplicateNameP2(t *testing.T) {
 	t.Run("PROJ-047 a duplicate secret name in the same scope is SecretExists (409) and echoes no value", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+			ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
 				return nil, nil
 			},
 			CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ *domain.JobSecret) error {

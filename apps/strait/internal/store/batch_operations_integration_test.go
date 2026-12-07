@@ -130,7 +130,7 @@ func TestListBatchOperations(t *testing.T) {
 
 	// Second page: cursor = last item's CreatedAt
 	cursor := page1[1].CreatedAt
-	page2, err := q.ListBatchOperations(ctx, scopedProject(job.ProjectID), 2, &cursor)
+	page2, err := q.ListBatchOperations(ctx, scopedProject(job.ProjectID), 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 

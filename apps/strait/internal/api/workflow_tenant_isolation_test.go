@@ -45,7 +45,7 @@ func newWorkflowIsolationStore() *APIStoreMock {
 				{ID: "step-1", StepRef: "step-one", WorkflowID: "wf-a"},
 			}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{}, nil
 		},
 		CreateCanaryDeploymentFunc: func(_ context.Context, _ *domain.CanaryDeployment) error {
@@ -300,7 +300,7 @@ func TestTenantIsolation_CompareWorkflowRuns_ResourceScopedUserRequiresOtherRun(
 		}
 		return nil, nil
 	}
-	ms.ListStepRunsByWorkflowRunFunc = func(context.Context, string, int, *time.Time) ([]domain.WorkflowStepRun, error) {
+	ms.ListStepRunsByWorkflowRunFunc = func(context.Context, string, int, *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 		require.Fail(t,
 
 			"ListStepRunsByWorkflowRun must not run when otherRunID lacks resource access")

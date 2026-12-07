@@ -281,7 +281,7 @@ func (q *Queries) GetJobBySlug(ctx context.Context, scope TenantScope, slug stri
 }
 
 // ListJobs lists the jobs of the scope, newest first.
-func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Job, error) {
+func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobs")
 	defer span.End()
 
@@ -302,17 +302,10 @@ func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cu
 		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
 		  AND ` + liveProject("$1")
 
-	args := []any{projectID, environmentID}
-	param := 3
+	args := sqlArgs{projectID, environmentID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -1207,7 +1200,7 @@ func hasNonEmptyJSONObject(raw []byte) bool {
 
 // ListJobsByTag lists the jobs of the scope that carry the tag key, and the
 // value when one is given, newest first.
-func (q *Queries) ListJobsByTag(ctx context.Context, scope TenantScope, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error) {
+func (q *Queries) ListJobsByTag(ctx context.Context, scope TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobsByTag")
 	defer span.End()
 
@@ -1228,24 +1221,15 @@ func (q *Queries) ListJobsByTag(ctx context.Context, scope TenantScope, tagKey, 
 		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
 		  AND ` + liveProject("$1")
 
-	args := []any{projectID, environmentID, tagKey}
-	param := 4
+	args := sqlArgs{projectID, environmentID, tagKey}
 	if tagValue == "" {
 		base += ` AND tags ? $3`
 	} else {
-		base += ` AND tags ->> $3 = $4`
-		args = append(args, tagValue)
-		param++
+		base += ` AND tags ->> $3 = ` + args.add(tagValue)
 	}
 
-	if cursor != nil {
-		base += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	base += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	base += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	base += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, base, args...)
 	if err != nil {

@@ -371,7 +371,7 @@ func (q *Queries) ListExpiredEventTriggers(ctx context.Context) ([]domain.EventT
 
 // ListEventTriggersByProject returns event triggers for a project, optionally filtered by status,
 // workflow run ID, and/or source type.
-func (q *Queries) ListEventTriggersByProject(ctx context.Context, projectID, environmentID, status, workflowRunID, sourceType string, limit int, cursor *time.Time) ([]domain.EventTrigger, error) {
+func (q *Queries) ListEventTriggersByProject(ctx context.Context, projectID, environmentID, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByProject")
 	defer span.End()
 
@@ -384,42 +384,26 @@ func (q *Queries) ListEventTriggersByProject(ctx context.Context, projectID, env
 		FROM event_triggers
 		WHERE project_id = $1`
 
-	args := []any{projectID}
-	argIdx := 2
+	args := sqlArgs{projectID}
 
 	if environmentID != "" {
-		query += fmt.Sprintf(" AND environment_id = $%d", argIdx)
-		args = append(args, environmentID)
-		argIdx++
+		query += " AND environment_id = " + args.add(environmentID)
 	}
 
 	if status != "" {
-		query += fmt.Sprintf(" AND status = $%d", argIdx)
-		args = append(args, status)
-		argIdx++
+		query += " AND status = " + args.add(status)
 	}
 
 	if workflowRunID != "" {
-		query += fmt.Sprintf(" AND workflow_run_id = $%d", argIdx)
-		args = append(args, workflowRunID)
-		argIdx++
+		query += " AND workflow_run_id = " + args.add(workflowRunID)
 	}
 
 	if sourceType != "" {
-		query += fmt.Sprintf(" AND source_type = $%d", argIdx)
-		args = append(args, sourceType)
-		argIdx++
+		query += " AND source_type = " + args.add(sourceType)
 	}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND requested_at < $%d", argIdx)
-		args = append(args, *cursor)
-		argIdx++
-	}
-
-	query += " ORDER BY requested_at DESC"
-	query += fmt.Sprintf(" LIMIT $%d", argIdx)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "requested_at", "id", newestFirst)
+	query += keysetOrder("requested_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

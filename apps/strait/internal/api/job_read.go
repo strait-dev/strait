@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -80,7 +79,7 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 	if input.Slug != "" {
 		emptyPage := func() *ListJobsOutput {
 			return &ListJobsOutput{Body: paginatedResult([]domain.Job{}, limit, func(j domain.Job) string {
-				return j.CreatedAt.Format(time.RFC3339Nano)
+				return rowCursor(j.CreatedAt, j.ID)
 			})}
 		}
 		job, jobErr := s.store.GetJobBySlug(ctx, scope, input.Slug)
@@ -91,7 +90,7 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 			return nil, huma.Error500InternalServerError("failed to look up job by slug")
 		}
 		return &ListJobsOutput{Body: paginatedResult([]domain.Job{*job}, limit, func(j domain.Job) string {
-			return j.CreatedAt.Format(time.RFC3339Nano)
+			return rowCursor(j.CreatedAt, j.ID)
 		})}, nil
 	}
 
@@ -109,6 +108,6 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 	}
 
 	return &ListJobsOutput{Body: paginatedResult(jobs, limit, func(j domain.Job) string {
-		return j.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(j.CreatedAt, j.ID)
 	})}, nil
 }

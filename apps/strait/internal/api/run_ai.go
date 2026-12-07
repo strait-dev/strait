@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"time"
 
 	"strait/internal/domain"
 
@@ -36,7 +35,7 @@ func (s *Server) handleListRunCheckpoints(ctx context.Context, input *ListRunChe
 
 	return &ListRunCheckpointsOutput{
 		Body: paginatedResult(checkpoints, limit, func(cp domain.RunCheckpoint) string {
-			return cp.CreatedAt.Format(time.RFC3339Nano)
+			return rowCursor(cp.CreatedAt, cp.ID)
 		}),
 	}, nil
 }
@@ -68,7 +67,7 @@ func (s *Server) handleListRunOutputs(ctx context.Context, input *ListRunOutputs
 
 	return &ListRunOutputsOutput{
 		Body: paginatedResult(outputs, limit, func(o domain.RunOutput) string {
-			return o.CreatedAt.Format(time.RFC3339Nano)
+			return rowCursor(o.CreatedAt, o.ID)
 		}),
 	}, nil
 }

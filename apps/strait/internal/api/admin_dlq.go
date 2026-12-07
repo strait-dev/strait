@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"time"
 
 	"strait/internal/access"
 	"strait/internal/domain"
@@ -138,11 +137,11 @@ func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInpu
 	}
 
 	return &ListAdminDLQOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(run.CreatedAt, run.ID)
 	})}, nil
 }
 
-func (s *Server) listAdminDeadLetterRunsForEnvironment(ctx context.Context, projectID string, jobFilter *string, maskedFilter *bool, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (s *Server) listAdminDeadLetterRunsForEnvironment(ctx context.Context, projectID string, jobFilter *string, maskedFilter *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	jobEnvCache := make(map[string]bool)
 	filtered := make([]domain.JobRun, 0, limit)
 	pageCursor := cursor
@@ -182,8 +181,8 @@ func (s *Server) listAdminDeadLetterRunsForEnvironment(ctx context.Context, proj
 		if len(page) < fetchLimit {
 			return filtered, nil
 		}
-		lastCreatedAt := page[len(page)-1].CreatedAt
-		pageCursor = &lastCreatedAt
+		last := page[len(page)-1]
+		pageCursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 	}
 }
 

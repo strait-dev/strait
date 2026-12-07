@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"strait/internal/dbscan"
 	"strait/internal/domain"
@@ -43,7 +42,7 @@ func (q *Queries) CreateWorkflowStepDecision(ctx context.Context, d *domain.Work
 	return nil
 }
 
-func (q *Queries) ListWorkflowStepDecisions(ctx context.Context, workflowRunID, stepRef, decisionType string, limit int, cursor *time.Time) ([]domain.WorkflowStepDecision, error) {
+func (q *Queries) ListWorkflowStepDecisions(ctx context.Context, workflowRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowStepDecisions")
 	defer span.End()
 
@@ -55,27 +54,16 @@ func (q *Queries) ListWorkflowStepDecisions(ctx context.Context, workflowRunID, 
 		SELECT id, workflow_run_id, step_run_id, step_ref, decision_type, decision, explanation, details, created_at
 		FROM workflow_step_decisions
 		WHERE workflow_run_id = $1`
-	args := []any{workflowRunID}
-	idx := 2
+	args := sqlArgs{workflowRunID}
 
 	if stepRef != "" {
-		query += fmt.Sprintf(" AND step_ref = $%d", idx)
-		args = append(args, stepRef)
-		idx++
+		query += " AND step_ref = " + args.add(stepRef)
 	}
 	if decisionType != "" {
-		query += fmt.Sprintf(" AND decision_type = $%d", idx)
-		args = append(args, decisionType)
-		idx++
+		query += " AND decision_type = " + args.add(decisionType)
 	}
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", idx)
-		args = append(args, *cursor)
-		idx++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", idx)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

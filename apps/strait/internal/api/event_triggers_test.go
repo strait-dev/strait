@@ -328,7 +328,7 @@ func TestHandleListEventTriggers_Success(t *testing.T) {
 
 	now := time.Now()
 	ms := &APIStoreMock{
-		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, _, _, _, _ string, _ int, _ *time.Time) ([]domain.EventTrigger, error) {
+		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, _, _, _, _ string, _ int, _ *domain.PageCursor) ([]domain.EventTrigger, error) {
 			if projectID == "proj-1" {
 				return []domain.EventTrigger{
 					{ID: "evt-1", EventKey: "aml:app-1", ProjectID: "proj-1", Status: domain.EventTriggerStatusWaiting, RequestedAt: now},
@@ -361,7 +361,7 @@ func TestHandleListEventTriggers_EnvironmentScopedCallerPassesEnvironmentFilter(
 
 	var gotProjectID, gotEnvironmentID string
 	ms := &APIStoreMock{
-		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, environmentID, _, _, _ string, _ int, _ *time.Time) ([]domain.EventTrigger, error) {
+		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, environmentID, _, _, _ string, _ int, _ *domain.PageCursor) ([]domain.EventTrigger, error) {
 			gotProjectID = projectID
 			gotEnvironmentID = environmentID
 			return []domain.EventTrigger{}, nil
@@ -1150,7 +1150,7 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
 		},
-		ListEventTriggersByProjectFunc: func(_ context.Context, _, _, status, wfRunID, sourceType string, _ int, _ *time.Time) ([]domain.EventTrigger, error) {
+		ListEventTriggersByProjectFunc: func(_ context.Context, _, _, status, wfRunID, sourceType string, _ int, _ *domain.PageCursor) ([]domain.EventTrigger, error) {
 			calledStatus = status
 			calledWfRunID = wfRunID
 			calledSourceType = sourceType

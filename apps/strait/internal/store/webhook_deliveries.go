@@ -410,7 +410,7 @@ func (q *Queries) refusedDeliveryRetry(ctx context.Context, projectID, id string
 	return ErrWebhookDeliveryNotRetriable
 }
 
-func (q *Queries) ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error) {
+func (q *Queries) ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWebhookDeliveries")
 	defer span.End()
 
@@ -420,23 +420,14 @@ func (q *Queries) ListWebhookDeliveries(ctx context.Context, projectID, status s
 				  FROM webhook_deliveries wd
 				  LEFT JOIN jobs j ON wd.job_id = j.id
 				  WHERE (j.project_id = $1 OR wd.project_id = $1)`
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
 
 	if status != "" {
-		baseQuery += fmt.Sprintf(" AND wd.status = $%d", param)
-		args = append(args, status)
-		param++
+		baseQuery += " AND wd.status = " + args.add(status)
 	}
 
-	if cursor != nil {
-		baseQuery += fmt.Sprintf(" AND wd.created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	baseQuery += fmt.Sprintf(" ORDER BY wd.created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	baseQuery += keysetAfter(&args, cursor, "wd.created_at", "wd.id", newestFirst)
+	baseQuery += keysetOrder("wd.created_at", "wd.id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, baseQuery, args...)
 	if err != nil {

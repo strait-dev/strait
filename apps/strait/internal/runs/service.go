@@ -12,7 +12,7 @@ import (
 // RunStore reads and moves the runs of a tenant scope.
 type RunStore interface {
 	GetRunScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.JobRun, error)
-	ListRunsScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListRunsScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	BulkCancelRunsScoped(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
 }
 
@@ -46,7 +46,7 @@ func (s *Service) Get(ctx context.Context, scope store.TenantScope, runID string
 }
 
 // List returns the runs of the scope, newest first, starting before cursor.
-func (s *Service) List(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (s *Service) List(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	list, err := s.runs.ListRunsScoped(ctx, scope, limit, cursor)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)

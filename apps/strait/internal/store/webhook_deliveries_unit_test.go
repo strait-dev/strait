@@ -401,7 +401,7 @@ func TestWebhookDeliveryClaimAndListUnit(t *testing.T) {
 			},
 		}
 
-		list, err := New(db).ListWebhookDeliveries(context.Background(), "project-1", domain.WebhookStatusPending, 10, &cursor)
+		list, err := New(db).ListWebhookDeliveries(context.Background(), "project-1", domain.WebhookStatusPending, 10, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, list, 1)
 

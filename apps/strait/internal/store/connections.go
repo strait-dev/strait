@@ -132,7 +132,7 @@ func (q *Queries) GetConnection(ctx context.Context, scope TenantScope, id strin
 }
 
 // ListConnections lists connections, newest first, without their tokens.
-func (q *Queries) ListConnections(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Connection, error) {
+func (q *Queries) ListConnections(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Connection, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListConnections")
 	defer span.End()
 
@@ -140,14 +140,11 @@ func (q *Queries) ListConnections(ctx context.Context, scope TenantScope, limit 
 	if err != nil {
 		return nil, fmt.Errorf("list connections: %w", err)
 	}
-	rows, err := q.db.Query(ctx, `
-		SELECT `+connectionColumns+`
-		FROM connections
-		WHERE `+connectionInScope()+` AND ($3::timestamptz IS NULL OR created_at < $3)
-		ORDER BY created_at DESC
-		LIMIT $4`,
-		projectID, environmentID, cursor, limit,
-	)
+	args := sqlArgs{projectID, environmentID}
+	query := `SELECT ` + connectionColumns + ` FROM connections WHERE ` + connectionInScope() +
+		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
+		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list connections: %w", err)
 	}

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -295,7 +294,7 @@ func (s *Server) handleListWorkflows(ctx context.Context, input *ListWorkflowsIn
 	}
 
 	return &ListWorkflowsOutput{Body: paginatedResult(workflows, limit, func(wf domain.Workflow) string {
-		return wf.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(wf.CreatedAt, wf.ID)
 	})}, nil
 }
 

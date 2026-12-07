@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
@@ -32,7 +31,7 @@ func TestHandleFailedStep_Continue_CallsIncrementStepDepsIncludingFailed(t *test
 				{StepRef: "a", OnFailure: domain.Continue},
 			}, nil
 		},
-		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{
 				{ID: "sr-a", StepRef: "a", Status: domain.StepFailed},
 			}, nil
@@ -72,7 +71,7 @@ func TestHandleFailedStep_FailWorkflow_DoesNotCallIncrementStepDepsIncludingFail
 		updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 			return nil
 		},
-		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return nil, nil
 		},
 	}
@@ -112,7 +111,7 @@ func TestDependentStepReachableAfterContinuePolicy(t *testing.T) {
 				{StepRef: "b", DependsOn: []string{"a"}},
 			}, nil
 		},
-		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{
 				{ID: "sr-a", StepRef: "a", Status: domain.StepFailed},
 				{ID: "sr-b", StepRef: "b", Status: domain.StepWaiting, DepsCompleted: 0, DepsRequired: 1},

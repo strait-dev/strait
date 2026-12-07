@@ -103,7 +103,7 @@ func TestJobVersionQueriesUnit(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListJobVersionsByJob(context.Background(), scopedProject(unitScopeProjectID), "job-1", 10, &cursor)
+		got, err := New(db).ListJobVersionsByJob(context.Background(), scopedProject(unitScopeProjectID), "job-1", 10, &domain.PageCursor{CreatedAt: cursor})
 
 		require.NoError(t, err)
 		require.Equal(t, []domain.JobVersion{want}, got)

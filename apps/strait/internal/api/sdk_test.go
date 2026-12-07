@@ -1018,7 +1018,7 @@ func TestHandleListRuns_Success(t *testing.T) {
 	t.Parallel()
 	var listCalled atomic.Bool
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			listCalled.Store(true)
 			require.Equal(t, "proj-1", projectID)
 			require.False(t, metadataKey !=
@@ -1053,7 +1053,7 @@ func TestHandleListRuns_MetadataFilter(t *testing.T) {
 	t.Parallel()
 	var listCalled atomic.Bool
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			listCalled.Store(true)
 			require.Equal(t, "proj-1", projectID)
 			require.Nil(t, status)
@@ -1140,7 +1140,7 @@ func TestHandleListRuns_InvalidStatus(t *testing.T) {
 	t.Parallel()
 	called := false
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			called = true
 			return nil, nil
 		},
@@ -1160,7 +1160,7 @@ func TestHandleListRuns_InvalidStatus(t *testing.T) {
 func TestHandleListChildRuns_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListChildRunsFunc: func(_ context.Context, parentRunID string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, parentRunID string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			require.Equal(t, "run-parent",
 				parentRunID,
 			)

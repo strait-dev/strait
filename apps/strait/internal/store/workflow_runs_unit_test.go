@@ -290,8 +290,8 @@ func TestWorkflowRunListQueries(t *testing.T) {
 		createdAt := cursor.Add(-time.Minute)
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "created_at < $3")
-				require.Equal(t, []any{"workflow-1", 2, cursor}, args)
+				require.Contains(t, sql, "created_at < $2")
+				require.Equal(t, []any{"workflow-1", cursor, 2}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
 						fillWorkflowRunDest(dest, "run-1", createdAt)
@@ -301,7 +301,7 @@ func TestWorkflowRunListQueries(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListWorkflowRuns(context.Background(), "workflow-1", 2, &cursor)
+		got, err := New(db).ListWorkflowRuns(context.Background(), "workflow-1", 2, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "run-1", got[0].ID)
@@ -322,7 +322,7 @@ func TestWorkflowRunListQueries(t *testing.T) {
 			},
 		}
 
-		_, err := New(db).ListWorkflowRunsByProject(context.Background(), "project-1", &status, 5, &cursor)
+		_, err := New(db).ListWorkflowRunsByProject(context.Background(), "project-1", &status, 5, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 	})
 
@@ -415,7 +415,7 @@ func TestWorkflowRunListQueries(t *testing.T) {
 
 		_, err := q.ListWorkflowRunsByTag(context.Background(), "project-1", "release", "", 3, nil)
 		require.NoError(t, err)
-		_, err = q.ListWorkflowRunsByTag(context.Background(), "project-1", "release", "v2", 3, &cursor)
+		_, err = q.ListWorkflowRunsByTag(context.Background(), "project-1", "release", "v2", 3, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Equal(t, 2, calls)
 	})

@@ -33,13 +33,13 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "r.state = 'dead_letter'")
-				require.Contains(t, sql, "r.created_at < $2::timestamptz")
-				require.Equal(t, []any{"project-1", &cursor, 50}, args)
+				require.Contains(t, sql, "r.created_at < $2")
+				require.Equal(t, []any{"project-1", cursor, 50}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{dlqRunScanFn(now, true)}}, nil
 			},
 		}
 
-		got, err := New(db).ListDeadLetterRuns(context.Background(), "project-1", 0, &cursor)
+		got, err := New(db).ListDeadLetterRuns(context.Background(), "project-1", 0, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, domain.RunStateDeadLetter, got[0].Status)
@@ -60,21 +60,21 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 				calls++
 				require.Contains(t, sql, "$2::uuid IS NULL OR r.definition_id = $2::uuid")
 				require.Contains(t, sql, "$3::bool IS NULL")
-				require.Contains(t, sql, "$4::timestamptz IS NULL")
 				if calls == 1 {
-					require.Equal(t, []any{"project-1", "job-1", &masked, &cursor, 25}, args)
+					require.Contains(t, sql, "r.created_at < $4")
+					require.Equal(t, []any{"project-1", "job-1", &masked, cursor, 25}, args)
 				} else {
+					require.NotContains(t, sql, "r.created_at <")
 					require.Nil(t, args[1])
 					require.Nil(t, args[2])
-					require.Nil(t, args[3])
-					require.Equal(t, 50, args[4])
+					require.Equal(t, 50, args[3])
 				}
 				return &mockRows{scanFns: []func(dest ...any) error{dlqRunScanFn(now, false)}}, nil
 			},
 		}
 		q := New(db)
 
-		got, err := q.ListDeadLetterRunsFiltered(context.Background(), "project-1", &jobID, &masked, 25, &cursor)
+		got, err := q.ListDeadLetterRunsFiltered(context.Background(), "project-1", &jobID, &masked, 25, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 

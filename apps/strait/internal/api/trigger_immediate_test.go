@@ -225,7 +225,7 @@ func TestTriggerDependenciesSatisfiedSkipsSatisfactionCheckWhenNoDependencies(t 
 	require.NoError(t, err)
 
 	ms := &APIStoreMock{
-		ListJobDependenciesFunc: func(context.Context, string, int, *time.Time) ([]domain.JobDependency, error) {
+		ListJobDependenciesFunc: func(context.Context, string, int, *domain.PageCursor) ([]domain.JobDependency, error) {
 			listCalls++
 			return nil, nil
 		},

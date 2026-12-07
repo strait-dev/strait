@@ -236,7 +236,7 @@ func TestHandleListRunCheckpoints_Success(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	ms := &APIStoreMock{
-		ListRunCheckpointsFunc: func(_ context.Context, runID string, _ int, _ *time.Time) ([]domain.RunCheckpoint, error) {
+		ListRunCheckpointsFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			return []domain.RunCheckpoint{
 				{ID: "cp-1", RunID: runID, Sequence: 1, Source: "auto", State: json.RawMessage(`{"step":1}`), CreatedAt: now},
 				{ID: "cp-2", RunID: runID, Sequence: 2, Source: "manual", State: json.RawMessage(`{"step":2}`), CreatedAt: now.Add(time.Second)},
@@ -260,7 +260,7 @@ func TestHandleListRunCheckpoints_Success(t *testing.T) {
 func TestHandleListRunCheckpoints_Empty(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.RunCheckpoint, error) {
+		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			return []domain.RunCheckpoint{}, nil
 		},
 	}
@@ -280,7 +280,7 @@ func TestHandleListRunCheckpoints_Empty(t *testing.T) {
 func TestHandleListRunCheckpoints_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.RunCheckpoint, error) {
+		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			return nil, store.ErrRunNotFound
 		},
 	}
@@ -321,7 +321,7 @@ func TestHandleListRunOutputs_Success(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	ms := &APIStoreMock{
-		ListRunOutputsFunc: func(_ context.Context, runID string, _ int, _ *time.Time) ([]domain.RunOutput, error) {
+		ListRunOutputsFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.RunOutput, error) {
 			return []domain.RunOutput{
 				{ID: "out-1", RunID: runID, OutputKey: "result", Value: json.RawMessage(`"hello"`), CreatedAt: now},
 			}, nil
@@ -347,7 +347,7 @@ func TestHandleListRunOutputs_Success(t *testing.T) {
 func TestHandleListRunOutputs_Empty(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunOutputsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.RunOutput, error) {
+		ListRunOutputsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.RunOutput, error) {
 			return []domain.RunOutput{}, nil
 		},
 	}

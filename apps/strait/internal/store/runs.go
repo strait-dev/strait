@@ -306,7 +306,7 @@ type runListFilter struct {
 	executionMode   *domain.ExecutionMode
 	failureReason   *domain.FailureReason
 	limit           int
-	cursor          *time.Time
+	cursor          *domain.PageCursor
 }
 
 // conditions returns the join and the WHERE terms of the filter over runs r.
@@ -355,9 +355,6 @@ func (f runListFilter) conditions(args *sqlArgs) (join string, where []string) {
 	if f.failureReason != nil {
 		where = append(where, "r.failure_reason = "+args.add(*f.failureReason))
 	}
-	if f.cursor != nil {
-		where = append(where, "r.created_at < "+args.add(*f.cursor))
-	}
 	return join, where
 }
 
@@ -369,12 +366,13 @@ func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter run
 
 	query := `SELECT ` + runSelectColumns() + ` FROM runs r` + join +
 		` WHERE ` + strings.Join(where, " AND ") +
-		` ORDER BY r.created_at DESC LIMIT ` + args.add(filter.limit)
+		keysetAfter(&args, filter.cursor, "r.created_at", "r.id", newestFirst) +
+		keysetOrder("r.created_at", "r.id", newestFirst) + ` LIMIT ` + args.add(filter.limit)
 	return q.queryRuns(ctx, op, query, args...)
 }
 
 // ListRunsByProject lists the runs of a project, newest first.
-func (q *Queries) ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProject")
 	defer span.End()
 
@@ -393,7 +391,7 @@ func (q *Queries) ListRunsByProject(ctx context.Context, projectID string, statu
 }
 
 // ListRunsByProjectFiltered is ListRunsByProject with state set, tag and environment filters.
-func (q *Queries) ListRunsByProjectFiltered(ctx context.Context, projectID string, status *domain.RunStateName, statuses []domain.RunStateName, tagKey, tagValue string, environmentID *string, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsByProjectFiltered(ctx context.Context, projectID string, status *domain.RunStateName, statuses []domain.RunStateName, tagKey, tagValue string, environmentID *string, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectFiltered")
 	defer span.End()
 
@@ -416,7 +414,7 @@ func (q *Queries) ListRunsByProjectFiltered(ctx context.Context, projectID strin
 }
 
 // ListRunsByTag lists the project's runs that carry a tag, newest first.
-func (q *Queries) ListRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByTag")
 	defer span.End()
 
@@ -491,16 +489,14 @@ func (q *Queries) ListRunsPastDeadline(ctx context.Context) ([]domain.JobRun, er
 }
 
 // ListChildRuns lists the children of a run, oldest first.
-func (q *Queries) ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListChildRuns")
 	defer span.End()
 
 	args := sqlArgs{parentRunID}
 	query := `SELECT ` + runSelectColumns() + ` FROM runs r WHERE r.parent_run_id = $1`
-	if cursor != nil {
-		query += " AND r.created_at < " + args.add(*cursor)
-	}
-	query += " ORDER BY r.created_at LIMIT " + args.add(limit)
+	query += keysetAfter(&args, cursor, "r.created_at", "r.id", oldestFirst)
+	query += keysetOrder("r.created_at", "r.id", oldestFirst) + " LIMIT " + args.add(limit)
 	return q.queryRuns(ctx, "list child runs", query, args...)
 }
 
@@ -599,7 +595,7 @@ func (q *Queries) GetDebugBundle(ctx context.Context, runID string) (*domain.Deb
 }
 
 // ListRunLineage lists the continuation chain the run belongs to, root first.
-func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, _ *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunLineage")
 	defer span.End()
 
@@ -620,7 +616,12 @@ func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, _
 		rootID = *continuationOf
 	}
 
-	// Walk forward from root via recursive CTE.
+	// Walk forward from root via recursive CTE. The chain is ordered by depth, and the id
+	// orders the runs that continued from the same one.
+	args := sqlArgs{rootID}
+	pageStart := keysetAfterRank(&args, cursor, "(r.lineage_depth, r.id)", "r.created_at", oldestFirst, func(id string) string {
+		return "SELECT c.lineage_depth, c.id FROM runs c WHERE c.id = " + id
+	})
 	query := `
 		WITH RECURSIVE lineage AS (
 			SELECT id FROM runs WHERE id = $1
@@ -630,9 +631,10 @@ func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, _
 		SELECT ` + runSelectColumns() + `
 		FROM lineage l
 		JOIN runs r ON r.id = l.id
-		ORDER BY r.lineage_depth
-		LIMIT $2`
-	return q.queryRuns(ctx, "list run lineage", query, rootID, limit)
+		WHERE true` + pageStart + `
+		ORDER BY r.lineage_depth, r.id
+		LIMIT ` + args.add(limit)
+	return q.queryRuns(ctx, "list run lineage", query, args...)
 }
 
 // GetRunsByIDs returns the runs that exist among ids, by id.

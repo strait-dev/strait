@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -30,7 +29,7 @@ func (s *Server) runMatchesEnvironment(ctx context.Context, run domain.JobRun, j
 	return allowed, nil
 }
 
-func (s *Server) listDeadLetterRunsForEnvironment(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (s *Server) listDeadLetterRunsForEnvironment(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	jobEnvCache := make(map[string]bool)
 	filtered := make([]domain.JobRun, 0, limit)
 	pageCursor := cursor
@@ -62,13 +61,13 @@ func (s *Server) listDeadLetterRunsForEnvironment(ctx context.Context, projectID
 		if len(page) < fetchLimit {
 			return filtered, nil
 		}
-		lastCreatedAt := page[len(page)-1].CreatedAt
-		pageCursor = &lastCreatedAt
+		last := page[len(page)-1]
+		pageCursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 	}
 }
 
 func (s *Server) deadLetterRunIDsForEnvironment(ctx context.Context, projectID string, limit int) ([]string, error) {
-	cursor := (*time.Time)(nil)
+	var cursor *domain.PageCursor
 	jobEnvCache := make(map[string]bool)
 	runIDs := make([]string, 0, limit)
 
@@ -97,8 +96,8 @@ func (s *Server) deadLetterRunIDsForEnvironment(ctx context.Context, projectID s
 		if len(page) < limit+1 {
 			break
 		}
-		lastCreatedAt := page[len(page)-1].CreatedAt
-		cursor = &lastCreatedAt
+		last := page[len(page)-1]
+		cursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 	}
 
 	return runIDs, nil

@@ -229,7 +229,7 @@ func TestRunLifecycle_CancelChildRuns(t *testing.T) {
 			}
 			return 2, nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, nil
 		},
 	}
@@ -265,7 +265,7 @@ func TestRunLifecycle_CancelMaxDepthExceeded(t *testing.T) {
 			depth.Add(1)
 			return 1, nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if cursor != nil {
 				return nil, nil
 			}
@@ -439,7 +439,7 @@ func FuzzRunLifecycleTransitions(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, status string) {
 		ms := &APIStoreMock{
-			ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+			ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 				return nil, nil
 			},
 		}

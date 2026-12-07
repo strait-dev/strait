@@ -169,7 +169,7 @@ func (q *Queries) GetDeploymentVersion(ctx context.Context, deploymentID, projec
 	return deployment, nil
 }
 
-func (q *Queries) ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *time.Time) ([]domain.DeploymentVersion, error) {
+func (q *Queries) ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeploymentVersions")
 	defer span.End()
 
@@ -177,16 +177,16 @@ func (q *Queries) ListDeploymentVersions(ctx context.Context, projectID, environ
 		limit = 50
 	}
 
+	args := sqlArgs{projectID, environment}
 	query := `
 		SELECT ` + deploymentVersionColumns + `
 		FROM deployment_versions
 		WHERE project_id = $1
-			AND ($2 = '' OR environment = $2)
-			AND ($3::timestamptz IS NULL OR created_at < $3)
-		ORDER BY created_at DESC
-		LIMIT $4`
+			AND ($2 = '' OR environment = $2)` +
+		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
+		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
-	rows, err := q.db.Query(ctx, query, projectID, environment, cursor, limit)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list deployment versions: %w", err)
 	}

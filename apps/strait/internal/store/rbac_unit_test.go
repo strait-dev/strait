@@ -148,7 +148,7 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "role description", role.Description)
 
-		roles, err := New(db).ListProjectRoles(context.Background(), "project-1", 10, &now)
+		roles, err := New(db).ListProjectRoles(context.Background(), "project-1", 10, &domain.PageCursor{CreatedAt: now})
 		require.NoError(t, err)
 		require.Len(t, roles, 1)
 		require.Equal(t, "parent-role", roles[0].ParentRoleID)
@@ -291,7 +291,7 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "admin", got.GrantedBy)
 
-		members, err := New(db).ListProjectMembers(context.Background(), "project-1", 5, &now)
+		members, err := New(db).ListProjectMembers(context.Background(), "project-1", 5, &domain.PageCursor{CreatedAt: now})
 		require.NoError(t, err)
 		require.Len(t, members, 1)
 
@@ -416,7 +416,7 @@ func TestRBACPoliciesUnit(t *testing.T) {
 		require.Equal(t, "project-1", deletedProject)
 		require.Equal(t, "user-1", userID)
 
-		list, err := New(db).ListResourcePolicies(context.Background(), "project-1", "job", "job-1", 10, &now)
+		list, err := New(db).ListResourcePolicies(context.Background(), "project-1", "job", "job-1", 10, &domain.PageCursor{CreatedAt: now})
 		require.NoError(t, err)
 		require.Len(t, list, 1)
 
@@ -499,7 +499,7 @@ func TestRBACPoliciesUnit(t *testing.T) {
 		require.NoError(t, New(db).CreateTagPolicy(context.Background(), policy))
 		require.NotEmpty(t, policy.ID)
 
-		list, err := New(db).ListTagPolicies(context.Background(), "project-1", "job", "user-1", 10, &now)
+		list, err := New(db).ListTagPolicies(context.Background(), "project-1", "job", "user-1", 10, &domain.PageCursor{CreatedAt: now})
 		require.NoError(t, err)
 		require.Len(t, list, 1)
 		require.Equal(t, "payments", list[0].TagValue)

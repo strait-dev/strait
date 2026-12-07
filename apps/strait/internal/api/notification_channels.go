@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/mail"
 	"strconv"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/notification"
@@ -307,10 +306,10 @@ func (s *Server) handleListNotificationDeliveries(ctx context.Context, input *Li
 			limit = parsed
 		}
 	}
-	var cursor *time.Time
+	var cursor *domain.PageCursor
 	if input.Cursor != "" {
-		if t, err := time.Parse(time.RFC3339Nano, input.Cursor); err == nil {
-			cursor = &t
+		if parsed, err := domain.ParsePageCursor(input.Cursor); err == nil {
+			cursor = &parsed
 		}
 	}
 	deliveries, err := s.store.ListNotificationDeliveries(ctx, projectID, limit, cursor)

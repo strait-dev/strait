@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"strait/internal/config"
 	"strait/internal/domain"
@@ -547,8 +546,10 @@ func TestSecurityBackpressure(t *testing.T) {
 
 	t.Run("SEC-077 a pool with headroom admits requests", func(t *testing.T) {
 		srv := NewServer(ServerDeps{
-			Config:      &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey, MaxBulkTriggerItems: 500},
-			Store:       &APIStoreMock{ListJobsFunc: func(context.Context, store.TenantScope, int, *time.Time) ([]domain.Job, error) { return nil, nil }},
+			Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey, MaxBulkTriggerItems: 500},
+			Store: &APIStoreMock{ListJobsFunc: func(context.Context, store.TenantScope, int, *domain.PageCursor) ([]domain.Job, error) {
+				return nil, nil
+			}},
 			Queue:       &mockQueue{},
 			PoolStatter: newMockPoolStatter(2, 25),
 		})

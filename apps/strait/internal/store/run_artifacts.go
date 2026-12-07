@@ -109,7 +109,7 @@ func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *dom
 	).Scan(&checkpoint.Sequence, &checkpoint.CreatedAt)
 }
 
-func (q *Queries) ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunCheckpoint, error) {
+func (q *Queries) ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunCheckpoints")
 	defer span.End()
 
@@ -122,17 +122,11 @@ func (q *Queries) ListRunCheckpoints(ctx context.Context, runID string, limit in
 		FROM run_checkpoints
 		WHERE run_id = $1`
 
-	args := []any{runID}
-	param := 2
-
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY sequence DESC LIMIT $%d", param)
-	args = append(args, limit)
+	args := sqlArgs{runID}
+	query += keysetAfterRank(&args, cursor, "sequence", "created_at", newestFirst, func(id string) string {
+		return "SELECT sequence FROM run_checkpoints WHERE run_id = $1 AND id = " + id
+	})
+	query += " ORDER BY sequence DESC LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -319,7 +313,7 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, scope Project
 	return nil
 }
 
-func (q *Queries) ListRunOutputs(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunOutput, error) {
+func (q *Queries) ListRunOutputs(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunOutput, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunOutputs")
 	defer span.End()
 
@@ -328,17 +322,11 @@ func (q *Queries) ListRunOutputs(ctx context.Context, runID string, limit int, c
 		FROM run_outputs
 		WHERE run_id = $1`
 
-	args := []any{runID}
-	param := 2
-
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY output_key ASC LIMIT $%d", param)
-	args = append(args, limit)
+	args := sqlArgs{runID}
+	query += keysetAfterRank(&args, cursor, "output_key", "created_at", oldestFirst, func(id string) string {
+		return "SELECT output_key FROM run_outputs WHERE run_id = $1 AND id = " + id
+	})
+	query += " ORDER BY output_key ASC LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

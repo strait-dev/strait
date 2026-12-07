@@ -424,7 +424,7 @@ func TestJobListAndTagUnit(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListJobs(context.Background(), scopedProject(unitScopeProjectID), 20, &cursor)
+		got, err := New(db).ListJobs(context.Background(), scopedProject(unitScopeProjectID), 20, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "job-1", got[0].ID)
@@ -463,7 +463,7 @@ func TestJobListAndTagUnit(t *testing.T) {
 		tests := []struct {
 			name      string
 			tagValue  string
-			cursor    *time.Time
+			cursor    *domain.PageCursor
 			wantSQL   []string
 			wantArgs  []any
 			wantNoSQL string
@@ -477,7 +477,7 @@ func TestJobListAndTagUnit(t *testing.T) {
 			{
 				name:     "key value cursor",
 				tagValue: "gold",
-				cursor:   &cursor,
+				cursor:   &domain.PageCursor{CreatedAt: cursor},
 				wantSQL:  []string{"tags ->> $3 = $4", "created_at < $5", "LIMIT $6"},
 				wantArgs: []any{unitScopeProjectID, "", "tier", "gold", cursor, 10},
 			},
