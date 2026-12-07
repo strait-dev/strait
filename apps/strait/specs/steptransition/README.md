@@ -1,0 +1,56 @@
+# Step transitions and timers
+
+A model of one workflow run shaped as a diamond: a job step, then a sleep and an event wait with a
+timeout, then a job step that needs both. It covers finishing a step, starting its children,
+firing a timer, process kills between transactions, and the retry of a failing transition into
+the dead letter.
+
+## Promise
+
+Each child starts exactly once, a step never runs before its dependencies finished, a step's
+outcome and a timer's effect are applied exactly once, and a kill or a failure delays a workflow
+run but never leaves it stuck.
+
+## Run it
+
+From `apps/strait`:
+
+```sh
+npx everystate -workers auto specs/steptransition/StepTransition.tla                                                      # passes
+npx everystate -workers auto -config specs/steptransition/StepTransitionBroken.cfg specs/steptransition/StepTransition.tla # must fail
+```
+
+## What each action stands for
+
+| Action | Code |
+|---|---|
+| `FinishJob` | the terminal write of a job run (`internal/worker`, `internal/api`, `internal/scheduler`), committed before the workflow callback runs. |
+| `EventArrives` | `Server.receiveWorkflowStepEventTrigger` (`internal/api`): the trigger and the step in one transaction, then `StepCallback.OnEventReceived`. |
+| `Callback` | `StepCallback.OnJobRunTerminal` and `OnEventReceived` (`internal/workflow`): one transaction that locks the workflow run, writes the step's outcome, counts it on its dependents and starts the ready ones. |
+| `FailCallback` | that transaction rolls back and `StepCallback` records a `step_advance` timer for the step. |
+| `FireWake` | the timer driver (`internal/workflow`) fires a `sleep`, `event_timeout` or `approval_timeout` row: delete, outcome and transition in one transaction. |
+| `FireAdvance` | the timer driver fires a `step_advance` row: the transition again, from the rows as they are now. |
+| `FailTimer` | a timer's transaction rolls back: the row gets one more attempt and a later due time, or becomes a `workflow_dead_letters` row. |
+| `Sweep` | the reaper's repair pass: a step with an outcome no transition counted gets a `step_advance` timer. |
+| `Replay` | `POST /v1/workflow-dead-letters/{id}/replay`: the dead letter becomes a due timer again. |
+| `CrashAll` | the environment: a killed process forgets the callbacks it had not committed. |
+| `StartHalfway` | only the broken model: starting a child in a statement of its own. |
+
+## What the guards are for
+
+Each constant turns one guard off, and each configuration below must fail:
+
+| Configuration | Constant | Without the guard |
+|---|---|---|
+| `StepTransitionBroken.cfg` | `CountOnce` | the callback and the repair both count one parent, and the join starts before its other parent finished (`DependenciesFirst`). |
+| `StepTransitionBrokenSplit.cfg` | `AtomicTransition` | a kill between finishing a step and starting its child loses the child (`EventuallyDone`). |
+| `StepTransitionBrokenWake.cfg` | `GuardedWake` | a timeout overwrites the outcome of a wait that already ended (`OutcomeWrittenOnce`). |
+| `StepTransitionBrokenNoSweep.cfg` | `SweepRepairs` | a kill between a job run's end and its callback leaves the step running for good (`EventuallyDone`). |
+
+## Bounds and limits
+
+`StepTransition.cfg`: 2 retries before the dead letter (the code allows 10), 3 failing
+transactions, 2 kills (24,747 distinct states). The model has one workflow run, so it says
+nothing about lock order between runs. It does not model step conditions, parallelism limits,
+failure policies, sub-workflows, backoff delays or timer due times: a due timer may fire at any
+later point. An `advanced` flag on the step row is the only thing that keeps `CountOnce`.
