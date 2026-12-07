@@ -27,6 +27,9 @@ func BenchmarkRelayPass(b *testing.B) {
 		b.Run("events="+strconv.Itoa(size), func(b *testing.B) {
 			ctx := context.Background()
 			require.NoError(b, eventsDB.CleanTables(ctx))
+			// CleanTables leaves the channels, and a repeated run must not add one.
+			_, err := eventsDB.Pool.Exec(ctx, `TRUNCATE notification_channels CASCADE`)
+			require.NoError(b, err)
 			setup := benchQueries(b, store.New(eventsDB.Pool))
 			project := testutil.ID("relay-bench-project")
 			require.NoError(b, setup.CreateProject(ctx, &domain.Project{ID: project, OrgID: testutil.ID("relay-bench-org"), Name: "bench"}))
