@@ -274,6 +274,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("cost_budgets"),
 	purgeOwned("secrets"),
 	purgeOwned("connections"),
+	purgeOwned("schedules"),
 	purgeOwned("jobs"),
 	purgeOwned("job_groups"),
 	purgeOwned("deployment_versions"),

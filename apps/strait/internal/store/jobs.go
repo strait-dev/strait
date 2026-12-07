@@ -664,6 +664,16 @@ func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, scope TenantScope,
 	return tag.RowsAffected(), nil
 }
 
+// cronJobColumns are the columns of a job as the schedule leader reads it: a
+// job without a time zone of its own takes the project's.
+const cronJobColumns = `id, project_id, group_id, name, slug, description, cron, payload_schema,
+		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron,
+		       COALESCE(NULLIF(timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = jobs.project_id)),
+		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
+		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs`
+
 // ListCronJobs returns the job schedules that may fire. The timezone of a job
 // with none of its own is the project's.
 func (q *Queries) ListCronJobs(ctx context.Context, system SystemScope) ([]domain.Job, error) {
@@ -674,25 +684,26 @@ func (q *Queries) ListCronJobs(ctx context.Context, system SystemScope) ([]domai
 		return nil, fmt.Errorf("list cron jobs: %w", err)
 	}
 
-	query := `
-		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
-		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron,
-		       COALESCE(NULLIF(timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = jobs.project_id)),
-		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
-		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
+	jobs, err := q.queryCronJobs(ctx, "list cron jobs", `
+		SELECT `+cronJobColumns+`
 		FROM jobs
 		WHERE enabled = TRUE AND NOT paused AND cron IS NOT NULL AND cron <> ''
 		  AND NOT EXISTS (
 		    SELECT 1 FROM projects p
 		    WHERE p.id = jobs.project_id AND (p.deleted_at IS NOT NULL OR p.suspended_at IS NOT NULL)
 		  )
-		ORDER BY created_at DESC`
-
-	rows, err := q.db.Query(ctx, query)
+		ORDER BY created_at DESC`)
 	if err != nil {
-		return nil, fmt.Errorf("list cron jobs: %w", err)
+		return nil, err
+	}
+	return jobs, nil
+}
+
+// queryCronJobs runs a query of the schedule columns. op names the caller in errors.
+func (q *Queries) queryCronJobs(ctx context.Context, op, query string, args ...any) ([]domain.Job, error) {
+	rows, err := q.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	defer rows.Close()
 
@@ -700,15 +711,13 @@ func (q *Queries) ListCronJobs(ctx context.Context, system SystemScope) ([]domai
 	for rows.Next() {
 		job, err := scanJob(rows)
 		if err != nil {
-			return nil, fmt.Errorf("list cron jobs scan: %w", err)
+			return nil, fmt.Errorf("%s scan: %w", op, err)
 		}
 		jobs = append(jobs, *job)
 	}
-
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list cron jobs rows: %w", err)
+		return nil, fmt.Errorf("%s rows: %w", op, err)
 	}
-
 	return jobs, nil
 }
 

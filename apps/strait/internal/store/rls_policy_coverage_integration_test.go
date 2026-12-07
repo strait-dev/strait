@@ -59,6 +59,7 @@ var rlsSeeds = []struct{ table, insert string }{
 	{"workflow_versions", `INSERT INTO workflow_versions (id, workflow_id, version, project_id, name, slug, enabled, timeout_secs, max_concurrent_runs) VALUES ('{workflow}:v1', '{workflow}', 1, '{p}', 'w', 'w', true, 0, 0)`},
 	{"workflow_version_steps", `INSERT INTO workflow_version_steps (id, workflow_version_id, step_ref, job_id) VALUES ('{workflow}:v1:a', '{workflow}:v1', 'a', '{job}')`},
 	{"workflow_runs", `INSERT INTO workflow_runs (workflow_id, project_id) VALUES ('{workflow}', '{p}')`},
+	{"schedules", `INSERT INTO schedules (target_kind, target_id, project_id, next_fire_at) VALUES ('job', '{job}', '{p}', now())`},
 	{"event_export_dead", `INSERT INTO event_export_dead (event_id, project_id, topic, payload, error) VALUES (uuidv7(), '{p}', 'run.created', '{}', 'refused')`},
 	// Last: the seeds above publish events of their own, and each table is
 	// expected to hold one row per project.

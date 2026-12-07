@@ -158,3 +158,223 @@ func (q *Queries) cancelReplacedRuns(ctx context.Context, jobID, replacementRunI
 	}
 	return canceled, nil
 }
+
+// CronFireClaim is one fire key to claim.
+type CronFireClaim struct {
+	ProjectID string
+	Key       string
+	TTL       time.Duration
+}
+
+// ClaimCronFires is TryAcquireCronFire for many keys in one statement. It
+// returns the keys this call took. Each key may appear once.
+func (q *Queries) ClaimCronFires(ctx context.Context, claims []CronFireClaim) (map[string]bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimCronFires")
+	defer span.End()
+
+	projectIDs := make([]string, len(claims))
+	keys := make([]string, len(claims))
+	ttls := make([]float64, len(claims))
+	for i, claim := range claims {
+		projectID, err := bindCronFireScope(ctx, claim.ProjectID)
+		if err != nil {
+			return nil, fmt.Errorf("claim cron fires: %w", err)
+		}
+		projectIDs[i], keys[i], ttls[i] = projectID, claim.Key, claim.TTL.Seconds()
+	}
+
+	rows, err := q.cronFireQueries(ctx).db.Query(ctx, `
+		INSERT INTO idempotency_keys (project_id, key, status, expires_at)
+		SELECT c.project_id, c.key, 'completed', NOW() + c.ttl * INTERVAL '1 second'
+		FROM unnest($1::uuid[], $2::text[], $3::float8[]) AS c(project_id, key, ttl)
+		ORDER BY c.project_id, c.key
+		ON CONFLICT (project_id, key) DO UPDATE
+		SET status = EXCLUDED.status,
+		    expires_at = EXCLUDED.expires_at,
+		    created_at = NOW(),
+		    response_status = NULL,
+		    response_headers = NULL,
+		    response_body = NULL
+		WHERE idempotency_keys.expires_at <= NOW()
+		RETURNING key`,
+		projectIDs, keys, ttls,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("claim cron fires: %w", err)
+	}
+	taken, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("claim cron fires: %w", err)
+	}
+	return lo.SliceToMap(taken, func(key string) (string, bool) { return key, true }), nil
+}
+
+// CronFireKept reports whether a claim has more than lease left, which means a
+// fire was decided and its claim kept, not that one is under way.
+func (q *Queries) CronFireKept(ctx context.Context, projectID, key string, lease time.Duration) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CronFireKept")
+	defer span.End()
+
+	projectID, err := bindCronFireScope(ctx, projectID)
+	if err != nil {
+		return false, fmt.Errorf("look up cron fire claim: %w", err)
+	}
+	var kept bool
+	if err := q.cronFireQueries(ctx).db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM idempotency_keys
+			WHERE project_id = $1 AND key = $2 AND expires_at > NOW() + $3 * INTERVAL '1 second'
+		)`,
+		projectID, key, lease.Seconds(),
+	).Scan(&kept); err != nil {
+		return false, fmt.Errorf("look up cron fire claim: %w", err)
+	}
+	return kept, nil
+}
+
+// QueueJobTriggerKeyClaim queues on batch the claim ClaimTriggerKey makes first
+// for a job run's key. Its row is the key's id and the run that holds it; a
+// holder other than runID means the key is taken. It takes over no expired key:
+// a caller that finds one held claims it again with ClaimTriggerKey.
+func QueueJobTriggerKeyClaim(batch *pgx.Batch, projectID, jobID, key, runID string) {
+	batch.Queue(triggerKeyClaimSQL("jobs", "d.environment_id"),
+		projectID, string(TriggerKeyJob), jobID, key, runID, TriggerKeyTTL.Microseconds())
+}
+
+// ScheduleProjectLimits reads, for many projects at once, the settings a
+// schedule fire is checked against: the run quotas, the time zone and the
+// blocking daily cost budget. The other fields are zero. A project that changed
+// no setting is absent, as GetProjectQuota returns nil for it.
+func (q *Queries) ScheduleProjectLimits(ctx context.Context, system SystemScope, projectIDs []string) (map[string]*ProjectQuota, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ScheduleProjectLimits")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("read schedule project limits: %w", err)
+	}
+
+	rows, err := q.cronFireQueries(ctx).db.Query(ctx, `
+		SELECT s.project_id, COALESCE(s.max_queued_runs, 0), COALESCE(s.max_executing_runs, 0),
+		       COALESCE(s.timezone, ''),
+		       COALESCE((SELECT b.limit_microusd FROM cost_budgets b
+		        WHERE b.project_id = s.project_id AND b.scope_kind = 'project' AND b.period = 'day'
+		          AND b.on_breach = 'block'), 0)
+		FROM project_settings s
+		WHERE s.project_id = ANY($1::uuid[])`,
+		projectIDs,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("read schedule project limits: %w", err)
+	}
+	quotas, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ProjectQuota, error) {
+		quota := &ProjectQuota{}
+		err := row.Scan(&quota.ProjectID, &quota.MaxQueuedRuns, &quota.MaxExecutingRuns,
+			&quota.Timezone, &quota.MaxDailyCostMicrousd)
+		return quota, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read schedule project limits: %w", err)
+	}
+	return lo.SliceToMap(quotas, func(quota *ProjectQuota) (string, *ProjectQuota) { return quota.ProjectID, quota }), nil
+}
+
+// ProjectRunCounts are the counts the project run quotas are compared with.
+type ProjectRunCounts struct {
+	Queued    int
+	Executing int
+}
+
+// CountRunsByProjects is CountProjectQueuedRuns and CountProjectActiveRuns for
+// many projects in one statement.
+func (q *Queries) CountRunsByProjects(ctx context.Context, system SystemScope, projectIDs []string) (map[string]ProjectRunCounts, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountRunsByProjects")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("count runs by projects: %w", err)
+	}
+
+	rows, err := q.cronFireQueries(ctx).db.Query(ctx, `
+		SELECT project_id,
+		       count(*) FILTER (WHERE state IN ('queued', 'scheduled')),
+		       count(*) FILTER (WHERE state = 'running')
+		FROM runs
+		WHERE project_id = ANY($1::uuid[]) AND state IN ('queued', 'scheduled', 'running')
+		GROUP BY project_id`,
+		projectIDs,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("count runs by projects: %w", err)
+	}
+	counts := make(map[string]ProjectRunCounts, len(projectIDs))
+	var projectID string
+	var count ProjectRunCounts
+	if _, err := pgx.ForEachRow(rows, []any{&projectID, &count.Queued, &count.Executing}, func() error {
+		counts[projectID] = count
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("count runs by projects: %w", err)
+	}
+	return counts, nil
+}
+
+// JobWindow asks for the runs a job got in the last Window.
+type JobWindow struct {
+	JobID  string
+	Window time.Duration
+}
+
+// CountRunsForJobsSince is CountRunsForJobSince for many jobs in one statement.
+func (q *Queries) CountRunsForJobsSince(ctx context.Context, system SystemScope, windows []JobWindow) (map[string]int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountRunsForJobsSince")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("count runs for jobs: %w", err)
+	}
+
+	ids := lo.Map(windows, func(w JobWindow, _ int) string { return w.JobID })
+	seconds := lo.Map(windows, func(w JobWindow, _ int) float64 { return w.Window.Seconds() })
+	return q.countByJob(ctx, `
+		SELECT w.id, count(r.definition_id)
+		FROM unnest($1::uuid[], $2::float8[]) AS w(id, seconds)
+		LEFT JOIN runs r ON r.definition_id = w.id AND r.created_at >= NOW() - w.seconds * INTERVAL '1 second'
+		GROUP BY w.id`, ids, seconds)
+}
+
+// CountActiveRunsForJobs is CountActiveRunsForJob for many jobs in one
+// statement, leaving out the runs in excludeRunIDs.
+func (q *Queries) CountActiveRunsForJobs(ctx context.Context, system SystemScope, jobIDs, excludeRunIDs []string) (map[string]int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountActiveRunsForJobs")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("count active runs for jobs: %w", err)
+	}
+
+	if excludeRunIDs == nil {
+		excludeRunIDs = []string{}
+	}
+	return q.countByJob(ctx, `
+		SELECT definition_id, count(*)
+		FROM runs
+		WHERE definition_id = ANY($1::uuid[]) AND state IN `+runUnfinishedStates+` AND NOT (id = ANY($2::uuid[]))
+		GROUP BY definition_id`, jobIDs, excludeRunIDs)
+}
+
+func (q *Queries) countByJob(ctx context.Context, query string, args ...any) (map[string]int, error) {
+	rows, err := q.cronFireQueries(ctx).db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("count runs by job: %w", err)
+	}
+	counts := map[string]int{}
+	var jobID string
+	var count int
+	if _, err := pgx.ForEachRow(rows, []any{&jobID, &count}, func() error {
+		counts[jobID] = count
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("count runs by job: %w", err)
+	}
+	return counts, nil
+}

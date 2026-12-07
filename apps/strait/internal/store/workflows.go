@@ -404,15 +404,19 @@ func scanWorkflow(scanner scanTarget) (*domain.Workflow, error) {
 
 // ListCronWorkflows returns the workflow schedules that may fire. The timezone
 // of a workflow with none of its own is the project's.
+// cronWorkflowColumns are the columns of a workflow as the schedule leader reads
+// it: a workflow without a time zone of its own takes the project's.
+const cronWorkflowColumns = `w.id, w.project_id, w.name, w.slug, w.description, w.enabled, w.version, w.timeout_secs, w.max_concurrent_runs,
+		       w.max_parallel_steps, w.cron,
+		       COALESCE(NULLIF(w.cron_timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = w.project_id)),
+		       w.skip_if_running, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at`
+
 func (q *Queries) ListCronWorkflows(ctx context.Context) ([]domain.Workflow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCronWorkflows")
 	defer span.End()
 
-	query := `
-		SELECT w.id, w.project_id, w.name, w.slug, w.description, w.enabled, w.version, w.timeout_secs, w.max_concurrent_runs,
-		       w.max_parallel_steps, w.cron,
-		       COALESCE(NULLIF(w.cron_timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = w.project_id)),
-		       w.skip_if_running, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at
+	workflows, err := q.queryCronWorkflows(ctx, "list cron workflows", `
+		SELECT `+cronWorkflowColumns+`
 		FROM workflows w
 		JOIN projects p ON p.id = w.project_id
 		WHERE w.enabled = TRUE
@@ -420,11 +424,18 @@ func (q *Queries) ListCronWorkflows(ctx context.Context) ([]domain.Workflow, err
 		  AND w.cron <> ''
 		  AND p.deleted_at IS NULL
 		  AND p.suspended_at IS NULL
-		ORDER BY w.created_at DESC`
-
-	rows, err := q.db.Query(ctx, query)
+		ORDER BY w.created_at DESC`)
 	if err != nil {
-		return nil, fmt.Errorf("list cron workflows: %w", err)
+		return nil, err
+	}
+	return workflows, nil
+}
+
+// queryCronWorkflows runs a query of the schedule columns. op names the caller in errors.
+func (q *Queries) queryCronWorkflows(ctx context.Context, op, query string, args ...any) ([]domain.Workflow, error) {
+	rows, err := q.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	defer rows.Close()
 
@@ -432,15 +443,13 @@ func (q *Queries) ListCronWorkflows(ctx context.Context) ([]domain.Workflow, err
 	for rows.Next() {
 		workflow, scanErr := scanWorkflow(rows)
 		if scanErr != nil {
-			return nil, fmt.Errorf("list cron workflows scan: %w", scanErr)
+			return nil, fmt.Errorf("%s scan: %w", op, scanErr)
 		}
 		workflows = append(workflows, *workflow)
 	}
-
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list cron workflows rows: %w", err)
+		return nil, fmt.Errorf("%s rows: %w", op, err)
 	}
-
 	return workflows, nil
 }
 

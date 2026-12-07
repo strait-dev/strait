@@ -137,6 +137,10 @@ var isolationUnscoped = map[string]string{
 	// across projects. No query lists them for a caller.
 	"log_drain_feed":    "log drain worker",
 	"log_drain_cursors": "log drain worker",
+
+	// Written by the triggers on jobs and workflows and read by the schedule
+	// leader, which works across projects. No query lists them for a caller.
+	"schedules": "schedule leader",
 }
 
 func isolationProjectTables(t *testing.T, ctx context.Context) []string {
