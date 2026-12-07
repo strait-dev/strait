@@ -249,6 +249,9 @@ for the outbox.
   EVT-047 to EVT-049, EVT-051, EVT-056).
 - `workflow_status_test.go`: what follows a workflow run's status change when every process dies
   with the commit (PIPE-191).
+- `parked_test.go`: a worker killed between freeing a concurrency slot and sending the next parked
+  run, before and after the commit (DUR-062, RUNS-185). The test holds the job's park lock to stop
+  the transaction there.
 
 ## Changing it
 

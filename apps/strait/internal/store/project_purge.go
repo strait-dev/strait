@@ -186,7 +186,8 @@ func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (
 	if err := q.deleteRunSideRows(ctx, ids); err != nil {
 		return 0, false, fmt.Errorf("purge runs: %w", err)
 	}
-	for _, table := range []string{"strait_pgque_ready_events", "run_events", "run_attempts", "run_slots"} {
+	// run_parked goes before run_slots, so freeing the slots releases nothing.
+	for _, table := range []string{"strait_pgque_ready_events", "run_events", "run_attempts", "run_parked", "run_slots"} {
 		if _, err := q.db.Exec(ctx, `DELETE FROM `+table+` WHERE run_id = ANY($1::uuid[])`, ids); err != nil {
 			return 0, false, fmt.Errorf("purge %s: %w", table, err)
 		}

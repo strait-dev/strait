@@ -19,6 +19,15 @@ type fakeReadyRunRepairer struct {
 	err       error
 	calls     atomic.Int32
 	lastLimit atomic.Int64
+
+	released     int64
+	releaseErr   error
+	releaseCalls atomic.Int32
+}
+
+func (f *fakeReadyRunRepairer) ReleaseParkedRuns(context.Context, int) (int64, error) {
+	f.releaseCalls.Add(1)
+	return f.released, f.releaseErr
 }
 
 func (f *fakeReadyRunRepairer) ReconcileReadyRuns(_ context.Context, limit int) (int64, error) {
@@ -79,6 +88,22 @@ func TestReadyRunReconciler_ReconcileOnceSkipsZeroRepairLog(t *testing.T) {
 
 	require.NoError(t, r.reconcileOnce(context.Background()))
 	require.False(t, logs.Contains("ready run reconciler: re-emitted pgque ready runs"))
+}
+
+// TestReadyRunReconciler_ReleasesParkedRuns pins RUNS-290 for parked runs: the
+// release runs even when resending lost events fails, and both errors surface.
+func TestReadyRunReconciler_ReleasesParkedRuns(t *testing.T) {
+	var logs lockedTestBuffer
+	repairer := &fakeReadyRunRepairer{err: errors.New("repair failed"), releaseErr: errors.New("release failed"), released: 3}
+	r := NewReadyRunReconciler(repairer, time.Second, 25)
+	r.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	err := r.reconcileOnce(context.Background())
+
+	require.ErrorIs(t, err, repairer.err)
+	require.ErrorIs(t, err, repairer.releaseErr)
+	require.EqualValues(t, 1, repairer.releaseCalls.Load())
+	require.True(t, logs.Contains("released parked runs"))
 }
 
 func TestReadyRunReconciler_RunLogsRepairError(t *testing.T) {

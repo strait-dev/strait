@@ -233,3 +233,37 @@ func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {
 
 		"starved run did not get promoted above high-priority runs in time")
 }
+
+// TestPriorityPromoter_MovesParkedRuns pins that a parked run is released in the
+// order of its promoted priority.
+func TestPriorityPromoter_MovesParkedRuns(t *testing.T) {
+	tdb, st, q := setupForPromoter(t)
+	ctx := context.Background()
+	runs := createJobAndQueuedRuns(t, st, q, 1, 3, 0)
+	run := runs[0]
+	_, err := tdb.Pool.Exec(ctx, `UPDATE runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, run.ID)
+	require.NoError(t, err)
+	_, err = tdb.Pool.Exec(ctx, `
+		INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation,
+		                        priority, run_created_at, queue_name, payload)
+		SELECT id, project_id, definition_id, '', ready_generation, priority, created_at, 'q', '{}'
+		FROM runs WHERE id = $1`, run.ID)
+	require.NoError(t, err)
+	promoter := scheduler.NewPriorityPromoter(tdb.Pool, scheduler.PriorityPromoterConfig{
+		AgeThreshold: time.Minute, MaxPriority: 10, BatchLimit: 10, Interval: 10 * time.Millisecond,
+	})
+	runCtx, cancel := context.WithCancel(ctx)
+	var wg conc.WaitGroup
+	wg.Go(func() { promoter.Run(runCtx) })
+	defer wg.Wait()
+	defer cancel()
+
+	require.Eventually(t, func() bool { return promoter.RowsPromoted() >= 7 }, 5*time.Second, 10*time.Millisecond)
+
+	var stored, parked int
+	require.NoError(t, tdb.Pool.QueryRow(ctx, `
+		SELECT r.priority, p.priority FROM runs r JOIN run_parked p ON p.run_id = r.id WHERE r.id = $1`,
+		run.ID).Scan(&stored, &parked))
+	assert.Equal(t, 10, stored)
+	assert.Equal(t, 10, parked)
+}

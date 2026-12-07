@@ -37,11 +37,12 @@ Each of these must fail:
 | Action | Code |
 |---|---|
 | `Read` | `PgQueQueue.reserveFromActiveBatch` (`internal/queue/pgque_dequeue.go`): an unfinished batch is read again; events of runs that moved on are stale. |
-| `ClaimOne`, `ClaimNone` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): one transaction that claims, takes the park lock of the jobs that can block, and parks into `run_parked`. |
+| `ClaimOne`, `ClaimNone` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): the claim transaction. |
+| `Park`, `ParkFails` | `PgQueQueue.parkBlocked`: a second transaction, sent only when a run of a limited or stopped job stayed queued, that takes the job's claim lock and park lock and parks into `run_parked`; or that transaction failing, which is logged and counted. |
 | `Return`, `ReturnFails` | `PgQueQueue.nackReserved`: `pgque.nack_many` (migration `000001_extensions_pgque`), or that statement failing, which is logged. |
-| `Ack` | `PgQueQueue.finishBatchReservation`: `finish_batch`, after the claim committed and the return. |
+| `Ack` | `PgQueQueue.finishBatchReservation`: `finish_batch`, after the claim and the park committed and the return. |
 | `Redeliver` | `PgQueQueue.redeliverDelayedEvents` (`internal/queue/pgque_runtime.go`): `maint_retry_events`. |
-| `Finish` | any move out of `running`, with the trigger on `run_slots` calling `queue_release_parked` (migration `000004_runs`) in the same transaction. |
+| `Finish` | any move out of `running`, with the trigger on `run_slots` calling `queue_release_parked` (migration `000025_parked_runs`) in the same transaction. |
 | `RaiseLimit`, `Resume` | a job update that raises or removes a limit, resumes or enables: the trigger on `jobs` calling `queue_release_parked`. |
 | `Pause`, `Cancel` | pausing a job; canceling or expiring a queued run. Neither frees a slot. |
 | `SweepParked` | `PgQueQueue.ReleaseParkedRuns`, run by the ready-run reconciler. |
@@ -51,9 +52,9 @@ Each of these must fail:
 ## Bounds
 
 3 runs, one consumer, 1 redelivery before the dead letter table, 1 fault.
-`ReturnBatch.cfg`: limit 1, one pause (182,778 distinct states). `ReturnBatchKeys.cfg`: limit 2
-raised once to 3, two runs sharing a key limited to 1 (53,126). `ReturnBatchCancel.cfg`: limit 1,
-one pause, one cancel, with the reconciler's release (669,246).
+`ReturnBatch.cfg`: limit 1, one pause (272,637 distinct states). `ReturnBatchKeys.cfg`: limit 2
+raised once to 3, two runs sharing a key limited to 1 (78,462). `ReturnBatchCancel.cfg`: limit 1,
+one pause, one cancel, with the reconciler's release (934,566).
 
 ## What it leaves out
 

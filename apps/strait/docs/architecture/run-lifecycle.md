@@ -65,6 +65,7 @@ A run is one row in `runs`, and `runs.state` is its state.
 | `runs` | The run: state, failure reason, attempt number, retry time, and the current claim generation. |
 | `run_attempts` | One row per attempt: the claim generation that opened it, its heartbeat and lease, and its outcome. |
 | `run_slots` | One row per `running` run. Concurrency limits count these rows. |
+| `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
 | `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. |
 
 A move is one statement: it changes the run only if the run is still in the state the caller
@@ -110,6 +111,24 @@ and the generation, the API refuses a token the run has moved past with `409`, a
 that writes checks the generation again, so a reclaim between the two changes nothing. One case
 keeps a released claim: a handler that puts its own run into `waiting` may still add logs,
 checkpoints and state, because the run has no other holder until it is queued again.
+
+## Parked runs
+
+A run its job cannot take is parked: over `max_concurrency` or `max_concurrency_per_key`, or
+the job is paused or disabled. The consumer that finds it so records it in `run_parked`, in a
+transaction that follows the claim, and acks its ready event, so a backlog behind a limit is not
+redelivered while it waits.
+
+Whatever makes room sends the events again, in its own transaction (`queue_release_parked`,
+migration `000025_parked_runs`): any statement that deletes a slot, and a job update that
+resumes, enables, or raises or removes a limit. Releases go highest priority first, then oldest.
+A released run takes up room until it is claimed, for at most 20 seconds, so one slot is not
+filled twice. The claim still counts slots, so an extra release costs a re-park and never a run
+over the limit.
+
+The ready-run reconciler releases what that misses: a released run canceled before it was
+claimed, more than 1,000 runs freed at once, and a run parked while its job was being changed.
+`specs/returnbatch` models parking and releasing.
 
 ## Who makes each move
 

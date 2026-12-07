@@ -56,6 +56,7 @@ type RetentionStore interface {
 	AnalyticsExportLagging(ctx context.Context, system store.SystemScope, before time.Time) (bool, error)
 	SweepExpiredKeys(ctx context.Context, system store.SystemScope) (int64, error)
 	SweepReadyEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
+	SweepParkedRuns(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepStaleBuffers(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepRetainedEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	ListUnannouncedProjectDeletes(ctx context.Context, system store.SystemScope, limit int) ([]domain.ProjectDelete, error)
@@ -308,17 +309,24 @@ func (r *Retention) sweepKeys(ctx context.Context, _ time.Time) (int64, error) {
 func (r *Retention) sweepEngine(ctx context.Context, _ time.Time) (int64, error) {
 	system := store.NewSystemScope("engine_sweep")
 	var deleted int64
-	for within := r.deadline(ctx); within(); {
-		n, err := r.cfg.Store.SweepReadyEvents(ctx, system, retentionEngineBatch)
-		deleted += n
-		if err != nil {
-			return deleted, err
-		}
-		if n < retentionEngineBatch {
-			break
+	var errs []error
+	for _, sweep := range []func(context.Context, store.SystemScope, int) (int64, error){
+		r.cfg.Store.SweepReadyEvents,
+		r.cfg.Store.SweepParkedRuns,
+	} {
+		for within := r.deadline(ctx); within(); {
+			n, err := sweep(ctx, system, retentionEngineBatch)
+			deleted += n
+			if err != nil {
+				errs = append(errs, err)
+				break
+			}
+			if n < retentionEngineBatch {
+				break
+			}
 		}
 	}
-	return deleted, nil
+	return deleted, errors.Join(errs...)
 }
 
 // sweepBuffers drops buffered triggers their poller never fired. Each is a

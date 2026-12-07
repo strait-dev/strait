@@ -50,6 +50,9 @@ type QueueMetrics struct {
 	OutboxClaimTableLiveTuples    metric.Int64Gauge
 	PgQueBackgroundErrors         metric.Int64Counter
 	PgQueReturnedEvents           metric.Int64Counter
+	ParkedRunsTotal               metric.Int64Counter
+	ParkedRunsSweptTotal          metric.Int64Counter
+	ParkedRuns                    metric.Int64Gauge
 	PgQueConsumerLag              metric.Int64Gauge
 	ExecutorDrainWakeRequested    metric.Int64Counter
 	ExecutorDrainWakeDelivered    metric.Int64Counter
@@ -277,6 +280,30 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pgque returned events counter: %w", err)
 	}
+	parkedRunsTotal, err := meter.Int64Counter(
+		"strait_queue_runs_parked_total",
+		metric.WithDescription("Runs a claim parked because their job had no room for them"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("parked runs counter: %w", err)
+	}
+	parkedRunsSweptTotal, err := meter.Int64Counter(
+		"strait_queue_parked_swept_total",
+		metric.WithDescription("Parked runs the reconciler released; the transaction that made room releases the others"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("swept parked runs counter: %w", err)
+	}
+	parkedRuns, err := meter.Int64Gauge(
+		"strait_queue_parked_runs",
+		metric.WithDescription("Queued runs parked until their job has room"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("parked runs gauge: %w", err)
+	}
 	pgqueConsumerLag, err := meter.Int64Gauge(
 		"strait_queue_pgque_consumer_lag_ticks",
 		metric.WithDescription("PgQue tick lag between the latest queue tick and this consumer's last acknowledged tick"),
@@ -342,6 +369,9 @@ func newQueueMetrics() (*QueueMetrics, error) {
 		SchedulerShutdownTimeouts:   schedulerShutdownTimeouts,
 		PgQueBackgroundErrors:       pgqueBackgroundErrors,
 		PgQueReturnedEvents:         pgqueReturnedEvents,
+		ParkedRunsTotal:             parkedRunsTotal,
+		ParkedRunsSweptTotal:        parkedRunsSweptTotal,
+		ParkedRuns:                  parkedRuns,
 		PgQueConsumerLag:            pgqueConsumerLag,
 		ExecutorDrainWakeRequested:  executorDrainWakeRequested,
 		ExecutorDrainWakeDelivered:  executorDrainWakeDelivered,

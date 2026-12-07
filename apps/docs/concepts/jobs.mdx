@@ -153,6 +153,8 @@ This allows up to 10 concurrent runs and at most 100 starts per minute.
 
 For per-customer or per-resource limits, use `concurrency_key` when triggering a run.
 
+A run over a concurrency limit stays `queued`. It starts as soon as a run of the job finishes or you raise the limit, higher priority first and then oldest first. Runs of a paused or disabled job wait the same way until you resume or enable it.
+
 ## Avoid Duplicate Work
 
 Use idempotency keys when the caller may retry the same request.

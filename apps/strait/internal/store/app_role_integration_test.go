@@ -136,6 +136,7 @@ func TestGrantedAppRole(t *testing.T) {
 		require.NotEmpty(t, batches)
 		exec(t, `SELECT pgque.ack($1)`, batches[0])
 		exec(t, `SELECT queue_maint_retry_events()`)
+		exec(t, `SELECT queue_release_parked(uuidv7(), '{}', 10)`)
 
 		var before, after int
 		current := `SELECT queue_cur_table FROM pgque.queue WHERE queue_name = 'probe'`

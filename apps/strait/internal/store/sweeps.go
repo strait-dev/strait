@@ -280,6 +280,37 @@ func (q *Queries) SweepReadyEvents(ctx context.Context, system SystemScope, limi
 	return deleted, nil
 }
 
+// SweepParkedRuns deletes up to limit parked rows whose run is no longer queued
+// at the generation it was parked at. Such a row holds nothing back; it only
+// takes space.
+func (q *Queries) SweepParkedRuns(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepParkedRuns")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep parked runs: %w", err)
+	}
+	var deleted int64
+	// A session that cannot see a run must not take its row for a deleted run's.
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		tag, err := tq.db.Exec(ctx, `
+			DELETE FROM run_parked
+			WHERE ctid = ANY(ARRAY(
+				SELECT p.ctid FROM run_parked p
+				WHERE NOT EXISTS (
+					SELECT 1 FROM runs r
+					WHERE r.id = p.run_id AND r.state = 'queued' AND r.ready_generation = p.ready_generation)
+				LIMIT $1
+			))`, limit)
+		deleted = tag.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep parked runs: %w", err)
+	}
+	return deleted, nil
+}
+
 // SweepRetainedEvents deletes up to limit inbound events older than their
 // project's event retention, each project's oldest first. A soft-deleted project
 // keeps its events until the purge.

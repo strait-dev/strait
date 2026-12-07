@@ -15,10 +15,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// BenchmarkDequeueLimitBound dequeues one PgQue batch of ready events whose job
-// is at its concurrency limit, so the batch yields no claim and every event is
-// returned for later. Redelivery between iterations is not timed or counted.
-func BenchmarkDequeueLimitBound(b *testing.B) {
+// BenchmarkLimitBoundCycle is one turn of the only slot of a job with 1000 runs
+// waiting behind it: the ready events due by then are delivered and polled while
+// the slot is taken, the running run completes, and the next one is claimed. A
+// new run is enqueued after each turn, off the clock, so the backlog stays 1000.
+//
+// returned/op is the number of ready events handed back to PgQue for a later
+// delivery, which at steady state is the redelivery load of the backlog.
+func BenchmarkLimitBoundCycle(b *testing.B) {
 	const backlog = 1000
 	ctx := context.Background()
 	require.NoError(b, testDB.CleanTables(ctx))
@@ -41,21 +45,23 @@ func BenchmarkDequeueLimitBound(b *testing.B) {
 	}
 	producer := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), config)
 	consumer := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), config)
+	finisher := store.New(pool)
 
-	newRun := func() *domain.JobRun {
-		return &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID, Priority: 1}
+	enqueue := func() {
+		require.NoError(b, producer.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID, Priority: 1}))
 	}
 	// The first run takes the job's only slot.
 	_, err = consumer.DequeueN(ctx, 1)
 	require.NoError(b, err)
-	require.NoError(b, producer.Enqueue(ctx, newRun()))
+	enqueue()
 	require.NoError(b, producer.ForceTick(ctx, "http"))
 	claimed, err := consumer.DequeueN(ctx, 1)
 	require.NoError(b, err)
 	require.Len(b, claimed, 1)
+	running := claimed[0]
 
 	for range backlog {
-		require.NoError(b, producer.Enqueue(ctx, newRun()))
+		enqueue()
 	}
 	// An event that is returned often enough goes to the dead letter table,
 	// which would empty the backlog after a few iterations.
@@ -63,12 +69,12 @@ func BenchmarkDequeueLimitBound(b *testing.B) {
 		SELECT pgque.set_queue_config(queue_name, 'max_retries', '1000000') FROM pgque.queue`)
 	require.NoError(b, err)
 
-	returned := func() int {
-		var n int
+	var returned int64
+	deliver := func() {
+		b.StopTimer()
+		var n int64
 		require.NoError(b, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM pgque.retry_queue`).Scan(&n))
-		return n
-	}
-	redeliver := func() {
+		returned += n
 		for {
 			var moved int
 			require.NoError(b, testDB.Pool.QueryRow(ctx, `SELECT pgque.maint_retry_events()`).Scan(&moved))
@@ -77,26 +83,45 @@ func BenchmarkDequeueLimitBound(b *testing.B) {
 			}
 		}
 		require.NoError(b, producer.ForceTick(ctx, "http"))
+		b.StartTimer()
 	}
-	dequeue := func() {
+	poll := func() []domain.JobRun {
 		claimed, err := consumer.DequeueN(ctx, 10)
 		require.NoError(b, err)
-		require.Empty(b, claimed)
+		return claimed
+	}
+	turn := func() {
+		deliver()
+		require.Empty(b, poll())
+		require.NoError(b, finisher.UpdateRunStatus(ctx, running.ID, running.Status, domain.RunStateCompleted,
+			map[string]any{"finished_at": time.Now().UTC()}))
+		deliver()
+		// The claim is made from the batch that holds the freed run, which may
+		// not be the first one read.
+		var next []domain.JobRun
+		for range 5 {
+			if next = poll(); len(next) > 0 {
+				break
+			}
+		}
+		require.Len(b, next, 1)
+		running = next[0]
+		b.StopTimer()
+		enqueue()
+		b.StartTimer()
 	}
 
-	require.NoError(b, producer.ForceTick(ctx, "http"))
-	dequeue()
-	require.Equal(b, backlog, returned())
-
+	// The first turns settle the backlog into its steady state.
+	for range 3 {
+		turn()
+	}
 	counter.Reset()
+	returned = 0
 	b.ReportAllocs()
 	for b.Loop() {
-		b.StopTimer()
-		redeliver()
-		b.StartTimer()
-		dequeue()
+		turn()
 	}
 	b.StopTimer()
 	counter.Report(b, b.N)
-	require.Equal(b, backlog, returned(), "the last iteration returned the whole backlog")
+	b.ReportMetric(float64(returned)/float64(b.N), "returned/op")
 }

@@ -1006,7 +1006,12 @@ func TestPgQue_SlotsEnforceLimitedConcurrency(t *testing.T) {
 
 	require.Zero(t, pgQueSlots(t, ctx, job.ID))
 
-	next, err := q.DequeueN(ctx, 2)
+	// The finish releases the parked run, which the next tick makes readable.
+	var next []domain.JobRun
+	require.Eventually(t, func() bool {
+		next, err = q.DequeueN(ctx, 2)
+		return err != nil || len(next) > 0
+	}, 5*time.Second, 5*time.Millisecond)
 	require.NoError(t, err)
 	require.Len(t, next, 1)
 	require.NotEqual(t, claimed[0].ID,

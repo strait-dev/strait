@@ -1,9 +1,10 @@
 ---------------------------- MODULE ReturnBatch ----------------------------
 (* The ready events of one job with a concurrency limit. A consumer reads a    *)
-(* PgQue batch, claims what the limit admits, parks the runs the job cannot    *)
-(* take, returns what it merely did not pick, and then finishes the batch. A   *)
-(* freed slot, a raised limit or a resumed job releases parked runs by sending *)
-(* their events again, in the transaction that made the room.                  *)
+(* PgQue batch, claims what the limit admits, parks in a second transaction    *)
+(* the runs the job cannot take, returns what it merely did not pick, and then *)
+(* finishes the batch. A freed slot, a raised limit or a resumed job releases  *)
+(* parked runs by sending their events again, in the transaction that made the *)
+(* room.                                                                       *)
 
 EXTENDS Naturals, FiniteSets
 
@@ -31,8 +32,8 @@ VARIABLES
   batch,    \* runs with an event in the unfinished batch
   retry,    \* retry_queue rows of each run
   tries,    \* how often each run's event was redelivered
-  phase,    \* the consumer: idle, read, deciding, passed, or done
-  deciding, \* runs a claim without the park lock still has to park
+  phase,    \* the consumer: idle, read, took, tookNone, deciding, passed, or done
+  deciding, \* runs a park without the park lock still has to write
   limit,
   paused,
   raises, pauses, cancels, faults,
@@ -49,7 +50,7 @@ TypeOK ==
   /\ deciding \subseteq Runs
   /\ retry \in [Runs -> 0..2]
   /\ tries \in [Runs -> 0..MaxRetries]
-  /\ phase \in {"idle", "read", "deciding", "passed", "done"}
+  /\ phase \in {"idle", "read", "took", "tookNone", "deciding", "passed", "done"}
   /\ limit \in Limit..(Limit + MaxRaises)
   /\ paused \in BOOLEAN /\ failed \in BOOLEAN
 
@@ -115,30 +116,51 @@ Read ==
   /\ UNCHANGED <<status, park, retry, tries, deciding, limit, paused, raises,
                  pauses, cancels, faults, dropped>>
 
-(* The claim transaction: claim at most one run the job can take, then park    *)
-(* the runs of the batch it cannot take. A run it merely did not pick stays.   *)
+(* The claim transaction: claim at most one run the job can take. *)
 Transact(claim) ==
   /\ phase = "read"
   /\ claim # {} => \A r \in claim :
        status[r] = "queued" /\ ~Blocked(status, paused, limit, r)
-  /\ LET after == [r \in Runs |-> IF r \in claim THEN "running" ELSE status[r]]
-         blocked == {r \in batch : after[r] = "queued" /\ Blocked(after, paused, limit, r)}
-         left == {r \in batch : after[r] = "queued"} \ blocked
-         next == IF claim = {} THEN "passed" ELSE IF left = {} THEN "done" ELSE "idle"
-     IN /\ status' = after
-        /\ IF ParkUnderLock
-           THEN /\ park' = [r \in Runs |-> IF r \in claim THEN "none"
-                                           ELSE IF r \in blocked THEN "parked" ELSE park[r]]
-                /\ phase' = next
-                /\ deciding' = {}
-           ELSE /\ park' = [r \in Runs |-> IF r \in claim THEN "none" ELSE park[r]]
-                /\ deciding' = blocked
-                /\ phase' = "deciding"
-  /\ UNCHANGED <<queued, batch, retry, tries, limit, paused, raises, pauses,
+  /\ status' = [r \in Runs |-> IF r \in claim THEN "running" ELSE status[r]]
+  /\ park' = [r \in Runs |-> IF r \in claim THEN "none" ELSE park[r]]
+  /\ phase' = IF claim = {} THEN "tookNone" ELSE "took"
+  /\ UNCHANGED <<queued, batch, retry, tries, deciding, limit, paused, raises, pauses,
                  cancels, faults, failed, dropped>>
 
 ClaimOne(r) == r \in batch /\ Transact({r})
 ClaimNone == Transact({})
+
+Claimed == phase \in {"took", "tookNone"}
+
+StillQueued == {r \in batch : status[r] = "queued"}
+
+(* A claim that took nothing returns what is left of the batch. One that took  *)
+(* a run keeps the batch while it holds events to claim.                       *)
+After(left) ==
+  IF phase = "tookNone" THEN "passed" ELSE IF left = {} THEN "done" ELSE "idle"
+
+(* The park transaction: under the park lock it counts again and parks the     *)
+(* runs of the batch the job cannot take. A run merely not picked stays.       *)
+Park ==
+  /\ Claimed
+  /\ LET blocked == {r \in StillQueued : Blocked(status, paused, limit, r)}
+     IN IF ParkUnderLock
+        THEN /\ park' = [r \in Runs |-> IF r \in blocked THEN "parked" ELSE park[r]]
+             /\ phase' = After(StillQueued \ blocked)
+             /\ deciding' = {}
+        ELSE /\ deciding' = blocked
+             /\ phase' = "deciding"
+             /\ UNCHANGED park
+  /\ UNCHANGED <<status, queued, batch, retry, tries, limit, paused, raises, pauses,
+                 cancels, faults, failed, dropped>>
+
+(* The park transaction fails: the claim stands and nothing is parked. *)
+ParkFails ==
+  /\ Claimed /\ faults < MaxFaults /\ StillQueued # {}
+  /\ phase' = After(StillQueued)
+  /\ faults' = faults + 1
+  /\ UNCHANGED <<status, park, queued, batch, retry, tries, deciding, limit, paused,
+                 raises, pauses, cancels, failed, dropped>>
 
 (* Without the lock the park is written after the count was read. *)
 WritePark ==
@@ -262,14 +284,14 @@ Reconcile(r) ==
                  pauses, cancels, faults, failed, dropped>>
 
 Next ==
-  \/ Read \/ ClaimNone \/ WritePark \/ Return \/ ReturnFails \/ Ack \/ Crash
+  \/ Read \/ ClaimNone \/ Park \/ ParkFails \/ WritePark \/ Return \/ ReturnFails \/ Ack \/ Crash
   \/ RaiseLimit \/ Pause \/ Resume \/ SweepParked
   \/ \E r \in Runs :
        ClaimOne(r) \/ Redeliver(r) \/ Finish(r) \/ Cancel(r) \/ Reconcile(r)
 
 Fairness ==
   /\ WF_vars(Read) /\ WF_vars(ClaimNone \/ \E r \in Runs : ClaimOne(r))
-  /\ WF_vars(WritePark) /\ WF_vars(Return) /\ WF_vars(Ack)
+  /\ WF_vars(Park) /\ WF_vars(WritePark) /\ WF_vars(Return) /\ WF_vars(Ack)
   /\ WF_vars(Resume) /\ WF_vars(SweepParked)
   /\ \A r \in Runs :
        /\ SF_vars(ClaimOne(r)) /\ WF_vars(Redeliver(r))

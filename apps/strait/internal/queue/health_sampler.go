@@ -80,8 +80,18 @@ func (h *HealthSampler) SampleOnce(ctx context.Context) {
 	h.samplePartitions(ctx)
 	h.sampleOldestQueued(ctx)
 	h.sampleQueueDepthByStatus(ctx)
+	h.sampleParkedRuns(ctx)
 	h.sampleIndexHealth(ctx)
 	h.sampleOutboxClaimHealth(ctx)
+}
+
+func (h *HealthSampler) sampleParkedRuns(ctx context.Context) {
+	var parked int64
+	if err := h.db.QueryRow(ctx, `SELECT count(*) FROM run_parked WHERE released_at IS NULL`).Scan(&parked); err != nil {
+		h.logger.Debug("queue health sample: parked runs failed", "error", err)
+		return
+	}
+	h.metrics.ParkedRuns.Record(ctx, parked)
 }
 
 func (h *HealthSampler) samplePartitions(ctx context.Context) {
@@ -93,7 +103,7 @@ SELECT
   COALESCE(n_tup_upd, 0)           AS upd,
   COALESCE(n_tup_hot_upd, 0)       AS hot_upd
 FROM pg_stat_user_tables
-WHERE relname IN ('runs', 'run_attempts', 'run_slots', 'run_events')
+WHERE relname IN ('runs', 'run_attempts', 'run_slots', 'run_parked', 'run_events')
 `
 	rows, err := h.db.Query(ctx, q)
 	if err != nil {

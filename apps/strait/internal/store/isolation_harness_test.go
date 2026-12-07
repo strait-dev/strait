@@ -126,6 +126,7 @@ var isolationUnscoped = map[string]string{
 	// archiver, which works across projects. No query lists them for a caller.
 	"run_attempts":           "run moves",
 	"run_slots":              "run moves",
+	"run_parked":             "claims and releases",
 	"enqueue_outbox_history": "outbox archiver",
 
 	// Written for one project and read by the event relay, which works across

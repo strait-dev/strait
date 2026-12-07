@@ -41,6 +41,7 @@ var schemaNaturalKeys = map[string]string{
 	"record_heads":                         "project_id",
 	"project_rate_limits":                  "project_id",
 	"query_plan_baselines":                 "query_name",
+	"run_parked":                           "run_id",
 	"run_slots":                            "run_id",
 	"run_state":                            "run_id,state_key",
 	"strait_pgque_ready_events":            "run_id,ready_generation",

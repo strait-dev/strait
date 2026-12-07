@@ -221,6 +221,12 @@ _Avoid_: Queue message, job message
 _In code today_: sent by `internal/queue` (`pgque_ready.go`) with a marker row in
 `strait_pgque_ready_events`; the reconciler is `internal/scheduler/ready_run_reconciler.go`.
 
+**Parked run**:
+A queued run whose job had no room for it: over a concurrency limit, or paused or disabled.
+It has no ready event until something makes room.
+_Avoid_: Blocked run, delayed run, waiting run (`waiting` is a run state)
+_In code today_: a `run_parked` row; the run's state stays `queued`.
+
 **Drain**:
 What a process does on SIGTERM: it stops taking new work and waits for work in flight,
 up to a timeout, before it exits.

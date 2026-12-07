@@ -1048,6 +1048,7 @@ func TestPgQueBackgroundOperationLabelBoundsCardinality(t *testing.T) {
 		{name: "ticker", operation: "ticker", want: "ticker"},
 		{name: "maintenance", operation: "maintenance", want: "maintenance"},
 		{name: "nack", operation: "nack", want: "nack"},
+		{name: "park", operation: "park", want: "park"},
 		{name: "unknown", operation: "route:project-a:critical", want: "other"},
 		{name: "empty", operation: "", want: "other"},
 	}
@@ -3615,6 +3616,7 @@ func TestPgQueEnqueueExistingIgnoresNonQueuedRun(t *testing.T) {
 type pgQueGenerationRow struct {
 	runID      string
 	generation int64
+	canBlock   bool
 }
 
 type pgQueWorkerJobRouteRow struct {
@@ -3706,18 +3708,35 @@ func (r *claimScanErrorRows) RawValues() [][]byte { return nil }
 
 func (r *claimScanErrorRows) Conn() *pgx.Conn { return nil }
 
-// pgQueClaimDB answers the one batch a claim sends.
+// pgQueClaimDB answers the batch a claim sends and the batch that parks what
+// the claim left blocked.
 type pgQueClaimDB struct {
 	mockDBTX
 	claimFn  func() ([]domain.JobRun, []pgQueGenerationRow, error)
 	closeErr error
-	batches  int
+	// stillQueued is what the park batch leaves queued and not parked.
+	stillQueued  []pgQueGenerationRow
+	parkCloseErr error
+	batches      int
 }
 
 func (m *pgQueClaimDB) SendBatch(context.Context, *pgx.Batch) pgx.BatchResults {
 	m.batches++
+	if m.batches > 1 {
+		return &pgQueParkBatchResults{pgQueClaimBatchResults{queued: m.stillQueued, closeErr: m.parkCloseErr}}
+	}
 	claimed, queued, err := m.claimFn()
 	return &pgQueClaimBatchResults{claimed: claimed, queued: queued, err: err, closeErr: m.closeErr}
+}
+
+type pgQueParkBatchResults struct{ pgQueClaimBatchResults }
+
+func (r *pgQueParkBatchResults) Exec() (pgconn.CommandTag, error) {
+	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+func (r *pgQueParkBatchResults) Query() (pgx.Rows, error) {
+	return &pgQueGenerationRows{values: r.queued}, nil
 }
 
 type pgQueClaimBatchResults struct {
@@ -3782,7 +3801,7 @@ func TestPgQueClaimBatch(t *testing.T) {
 			}, nil
 		}}
 
-		result, err := newQueue(db).claimBatch(context.Background(), []pgQueCandidate{
+		result, err := newQueue(db).claimBatch(context.Background(), "ready", []pgQueCandidate{
 			candidate("run-claimed", 3),
 			candidate("run-waiting", 2),
 			candidate("run-waiting", 2),
@@ -3797,6 +3816,43 @@ func TestPgQueClaimBatch(t *testing.T) {
 		require.Equal(t, 1, db.batches)
 	})
 
+	blockedAndOpen := func() ([]domain.JobRun, []pgQueGenerationRow, error) {
+		return []domain.JobRun{{ID: "run-claimed", ClaimGeneration: 1}}, []pgQueGenerationRow{
+			{runID: "run-blocked", generation: 1, canBlock: true},
+			{runID: "run-open", generation: 1},
+		}, nil
+	}
+	batchOfThree := []pgQueCandidate{candidate("run-claimed", 1), candidate("run-blocked", 1), candidate("run-open", 1)}
+
+	t.Run("RUNS-185 parks the runs a job cannot take in a second batch", func(t *testing.T) {
+		t.Parallel()
+
+		db := &pgQueClaimDB{claimFn: blockedAndOpen}
+
+		result, err := newQueue(db).claimBatch(context.Background(), "ready", batchOfThree, 10, pgQueClaimFilter{})
+
+		require.NoError(t, err)
+		require.NoError(t, result.ParkErr)
+		require.EqualValues(t, 1, result.Parked)
+		require.Equal(t, []pgQueCandidate{candidate("run-open", 1)}, result.Waiting)
+		require.Equal(t, 2, db.batches)
+	})
+
+	t.Run("RUNS-188 a failed park keeps the claim and returns the blocked runs", func(t *testing.T) {
+		t.Parallel()
+
+		wantErr := errors.New("park failed")
+		db := &pgQueClaimDB{claimFn: blockedAndOpen, parkCloseErr: wantErr}
+
+		result, err := newQueue(db).claimBatch(context.Background(), "ready", batchOfThree, 10, pgQueClaimFilter{})
+
+		require.NoError(t, err)
+		require.ErrorIs(t, result.ParkErr, wantErr)
+		require.Len(t, result.Claimed, 1)
+		require.Zero(t, result.Parked)
+		require.Equal(t, []pgQueCandidate{candidate("run-blocked", 1), candidate("run-open", 1)}, result.Waiting)
+	})
+
 	t.Run("a failed commit claims nothing", func(t *testing.T) {
 		t.Parallel()
 
@@ -3805,7 +3861,7 @@ func TestPgQueClaimBatch(t *testing.T) {
 			return []domain.JobRun{{ID: "run-1"}}, nil, nil
 		}}
 
-		result, err := newQueue(db).claimBatch(context.Background(), []pgQueCandidate{candidate("run-1", 1)}, 1, pgQueClaimFilter{})
+		result, err := newQueue(db).claimBatch(context.Background(), "ready", []pgQueCandidate{candidate("run-1", 1)}, 1, pgQueClaimFilter{})
 
 		require.ErrorIs(t, err, wantErr)
 		require.Empty(t, result.Claimed)
@@ -3817,7 +3873,7 @@ func TestPgQueClaimBatch(t *testing.T) {
 		db := &pgQueClaimDB{}
 		candidates := []pgQueCandidate{candidate("run-1", 1)}
 
-		result, err := newQueue(db).claimBatch(context.Background(), candidates, 0, pgQueClaimFilter{})
+		result, err := newQueue(db).claimBatch(context.Background(), "ready", candidates, 0, pgQueClaimFilter{})
 
 		require.NoError(t, err)
 		require.Equal(t, candidates, result.Waiting)
@@ -3829,7 +3885,7 @@ func TestPgQueClaimBatch(t *testing.T) {
 
 		q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 
-		_, err := q.claimBatch(context.Background(), []pgQueCandidate{candidate("run-1", 1)}, 1, pgQueClaimFilter{})
+		_, err := q.claimBatch(context.Background(), "ready", []pgQueCandidate{candidate("run-1", 1)}, 1, pgQueClaimFilter{})
 
 		require.ErrorContains(t, err, "does not support batches")
 	})
@@ -4032,8 +4088,8 @@ func (r *pgQueGenerationRows) Next() bool {
 }
 
 func (r *pgQueGenerationRows) Scan(dest ...any) error {
-	if len(dest) != 2 {
-		return errors.New("pgQueGenerationRows: expected two destinations")
+	if len(dest) != 2 && len(dest) != 3 {
+		return errors.New("pgQueGenerationRows: expected two or three destinations")
 	}
 	runID, ok := dest[0].(*string)
 	if !ok {
@@ -4046,6 +4102,13 @@ func (r *pgQueGenerationRows) Scan(dest ...any) error {
 	row := r.values[r.idx-1]
 	*runID = row.runID
 	*generation = row.generation
+	if len(dest) == 3 {
+		canBlock, ok := dest[2].(*bool)
+		if !ok {
+			return errors.New("pgQueGenerationRows: can block destination is not *bool")
+		}
+		*canBlock = row.canBlock
+	}
 	return nil
 }
 

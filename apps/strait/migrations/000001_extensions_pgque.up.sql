@@ -7077,6 +7077,11 @@ CREATE FUNCTION queue_maint_rotate_step2() RETURNS integer
 REVOKE ALL ON FUNCTION queue_maint_retry_events(), queue_maint_rotate_step1(text),
     queue_maint_rotate_step2() FROM PUBLIC;
 
+-- Sends ready events from SQL, for the release of parked runs (000025_parked_runs).
+CREATE FUNCTION queue_send_ready(p_queue text, p_events text[]) RETURNS void
+    LANGUAGE sql
+    AS $$ SELECT pgque.send_batch(p_queue, 'run.ready', p_events) $$;
+
 -- Upstream PgQue lets every role of the database read its tables, ready events included. Only
 -- the owner and the members of PgQue's roles use the schema here.
 REVOKE USAGE ON SCHEMA pgque FROM PUBLIC;

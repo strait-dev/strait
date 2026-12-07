@@ -128,15 +128,23 @@ func (p *PriorityPromoter) runOnce(ctx context.Context) error {
 
 // promoteAgedRunsSQL bumps one step per tick. The advisory lock keeps one
 // promoter running; the repeated state and ceiling predicates make a run that
-// was claimed between the read and the write a no-op instead of a wait.
+// was claimed between the read and the write a no-op instead of a wait. A parked
+// run is released in the order of run_parked's copy of the priority, which
+// moves with it.
 const promoteAgedRunsSQL = `
-UPDATE runs r SET priority = LEAST(r.priority + 1, $1)
-FROM (
-	SELECT id FROM runs
+WITH aged AS (
+	SELECT id, priority FROM runs
 	WHERE state = 'queued' AND priority < $1 AND created_at < now() - make_interval(secs => $2)
 	ORDER BY created_at
 	LIMIT $3
-) aged
+),
+parked AS (
+	UPDATE run_parked p SET priority = LEAST(aged.priority + 1, $1)
+	FROM aged
+	WHERE p.run_id = aged.id AND p.released_at IS NULL
+)
+UPDATE runs r SET priority = LEAST(r.priority + 1, $1)
+FROM aged
 WHERE r.id = aged.id AND r.state = 'queued' AND r.priority < $1`
 
 func (p *PriorityPromoter) runLocked(ctx context.Context) error {

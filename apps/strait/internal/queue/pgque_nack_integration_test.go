@@ -112,62 +112,40 @@ func TestPgQueNackManyMatchesNack(t *testing.T) {
 	}, pgQueReturnedRows(t, ctx, deadRows, queueName))
 }
 
-// TestPgQueDequeueReturnsLimitBoundBatchTogether pins RUNS-185 and RUNS-187: a
-// batch held back by a concurrency limit is returned whole, in a number of round
-// trips that does not grow with the batch, and is claimed once a slot is free.
-func TestPgQueDequeueReturnsLimitBoundBatchTogether(t *testing.T) {
+// TestPgQueDequeueReturnsUnclaimableBatchTogether pins RUNS-185: a batch that
+// yields no claim, and whose runs are not parked, is returned whole in a number
+// of round trips that does not grow with the batch, and is claimed later.
+func TestPgQueDequeueReturnsUnclaimableBatchTogether(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
-	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, testutil.ID("limit-bound"))
-	_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET max_concurrency = 1 WHERE id = $1`, job.ID)
-	require.NoError(t, err)
+	job := mustCreateJob(t, ctx, mustStore(t), testutil.ID("returned-batch"))
 
 	counter := &testutil.RoundTrips{}
 	pool, err := testDB.TracedPool(ctx, counter)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	config := queue.PgQueConfig{ConsumerName: "limit-bound-" + newID(), TickInterval: time.Hour, NackDelay: time.Millisecond}
+	config := queue.PgQueConfig{ConsumerName: "returned-batch-" + newID(), TickInterval: time.Hour, NackDelay: time.Millisecond}
 	producer := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), config)
 	consumer := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), config)
-	enqueue := func() {
-		t.Helper()
-		require.NoError(t, producer.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Priority: 1}))
-	}
-	returned := func() (n int) {
-		t.Helper()
-		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM pgque.retry_queue`).Scan(&n))
-		return n
-	}
-	dequeue := func() []domain.JobRun {
-		t.Helper()
-		require.NoError(t, producer.ForceTick(ctx, "http"))
-		claimed, err := consumer.DequeueN(ctx, 10)
-		require.NoError(t, err)
-		return claimed
-	}
+	otherProject := testutil.ID("returned-batch-other")
 
 	// The first dequeue creates the queue and registers the consumer.
 	first, err := consumer.DequeueN(ctx, 10)
 	require.NoError(t, err)
 	require.Empty(t, first)
-	enqueue()
-	running := dequeue()
-	require.Len(t, running, 1)
-
-	before := returned()
 	for range 40 {
-		enqueue()
+		require.NoError(t, producer.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Priority: 1}))
 	}
+	require.NoError(t, producer.ForceTick(ctx, "http"))
+
+	// A claim for another project can take none of them.
 	counter.Reset()
-	require.Empty(t, dequeue())
-	assert.Equal(t, before+40, returned())
+	claimed, err := consumer.DequeueNByProject(ctx, 10, otherProject)
+	require.NoError(t, err)
+	require.Empty(t, claimed)
+	assert.Equal(t, 40, returnedEvents(t, ctx))
 	assert.Less(t, counter.Count(), int64(12), "returning 40 events is one statement, not 40")
 
-	_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'completed', finished_at = now() WHERE id = $1`, running[0].ID)
-	require.NoError(t, err)
-	_, err = testDB.Pool.Exec(ctx, `DELETE FROM run_slots WHERE run_id = $1`, running[0].ID)
-	require.NoError(t, err)
 	for {
 		var moved int
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT pgque.maint_retry_events()`).Scan(&moved))
@@ -175,5 +153,8 @@ func TestPgQueDequeueReturnsLimitBoundBatchTogether(t *testing.T) {
 			break
 		}
 	}
-	assert.Len(t, dequeue(), 1, "the returned events come back and the freed slot is filled")
+	require.NoError(t, producer.ForceTick(ctx, "http"))
+	claimed, err = consumer.DequeueN(ctx, 10)
+	require.NoError(t, err)
+	assert.Len(t, claimed, 10, "the returned events come back")
 }

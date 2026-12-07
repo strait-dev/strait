@@ -204,7 +204,7 @@ lists what is due before it takes one project at a time.
 | `retention_runs` | 5 minutes | Deletes finished runs past their project's retention, with their child rows, 500 runs in a transaction |
 | `retention_events` | 10 minutes | Deletes inbound events past their project's `retention_events_days` (7 to 30, 30 by default), 2,000 in a transaction |
 | `sweep_keys` | 5 minutes | Deletes expired idempotency keys, job memory, and CLI device codes |
-| `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago |
+| `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago and parked rows of runs that left the queue |
 | `sweep_buffers` | 15 minutes | Deletes debounce rows and batch items more than 24 hours past their fire time |
 | `announce_project_deletes` | 1 minute | Tells the operator of new project deletes |
 | `purge_project` | 1 hour | Deletes projects deleted more than 30 days ago, then their Records, 1000 rows in a transaction |
@@ -239,7 +239,7 @@ announce it once and a delete after a revive is announced again. The warning log
 without them. `specs/delete-alert` models the sweep.
 
 A run deleted by retention, by a job delete or by a dead-letter purge takes every row that hangs off
-it (`runDeleteSQL`). Its ready-event rows stay for `sweep_engine`.
+it (`runDeleteSQL`). Its ready-event and parked rows stay for `sweep_engine`.
 
 The purge deletes children before parents and the project row last. Its first transaction sets
 `projects.purge_started_at`, and a project that has it is not revived. It takes the project's cost

@@ -70,7 +70,7 @@ and queue samplers.
 
 The scheduler loops recover what the path above can drop: the reaper retries or fails runs
 whose executor went stale and expires old ones (`reaper.go`), the ready-run reconciler re-emits
-missing or stale PgQue ready events every 10 seconds, and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
+missing or stale PgQue ready events every 10 seconds and releases parked runs left behind, and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
 The cron scheduler runs in every worker: a job fire commits its claim and its run in one
 transaction, and each schedule load replays the latest due time that has no claim
 (`internal/scheduler/cron_fire.go`).

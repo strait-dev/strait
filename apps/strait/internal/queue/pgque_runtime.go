@@ -278,7 +278,7 @@ func recordPgQueConsumerLag(ctx context.Context, lag int64) {
 
 func pgQueBackgroundOperationLabel(operation string) string {
 	switch operation {
-	case "ticker", "maintenance", "nack":
+	case "ticker", "maintenance", "nack", "park":
 		return operation
 	default:
 		return "other"

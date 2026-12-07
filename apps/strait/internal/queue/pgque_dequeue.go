@@ -140,7 +140,7 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 			continue
 		}
 
-		result, claimErr := q.claimBatch(ctx, reservation.Candidates, remaining, filter)
+		result, claimErr := q.claimBatch(ctx, queueName, reservation.Candidates, remaining, filter)
 		returned := result.Waiting
 		switch {
 		case claimErr != nil:
@@ -155,6 +155,10 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 			q.runWriter.recordClaimMetrics(ctx, &result.Claimed[i])
 		}
 		claimed = append(claimed, result.Claimed...)
+		recordParkedRuns(ctx, result.Parked)
+		// A run that could not be parked is returned like any other, so it is
+		// redelivered and parked then.
+		q.logBackgroundError(ctx, "park", "pgque park failed", result.ParkErr)
 
 		err = q.finishBatchReservation(ctx, state, reservation.Batch, returned)
 		if claimErr != nil {
@@ -201,6 +205,15 @@ func (q *PgQueQueue) nackReserved(ctx context.Context, batchID int64, msgIDs []i
 	}
 	if qm, err := Metrics(); err == nil {
 		qm.PgQueReturnedEvents.Add(ctx, int64(len(msgIDs)), metric.WithAttributes(attribute.String("reason", why.label)))
+	}
+}
+
+func recordParkedRuns(ctx context.Context, parked int64) {
+	if parked == 0 {
+		return
+	}
+	if qm, err := Metrics(); err == nil {
+		qm.ParkedRunsTotal.Add(ctx, parked)
 	}
 }
 

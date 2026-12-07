@@ -9,6 +9,7 @@ import (
 	"strait/internal/store"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 )
 
 type pgQueCandidate struct {
@@ -24,13 +25,27 @@ type pgQueClaimFilter struct {
 }
 
 // pgQueClaimResult is what one claim did with the ready events it was given.
-// Events in neither list are stale: their run left the generation they name.
+// Events in neither list are done with: their run left the generation they name,
+// or the claim parked it.
 type pgQueClaimResult struct {
 	// Claimed are the runs this claim moved to running, highest priority first.
 	Claimed []domain.JobRun
-	// Waiting are the events whose run is still queued: over the limit asked
-	// for, over a concurrency limit, not due, or outside the caller's filter.
+	// Waiting are the events whose run is still queued and can be claimed later:
+	// over the limit asked for, not due, or outside the caller's filter.
 	Waiting []pgQueCandidate
+	// Parked counts the runs their job had no room for.
+	Parked int64
+	// ParkErr is why blocked runs could not be parked. The claim is committed
+	// either way, and the runs stay in Waiting.
+	ParkErr error
+}
+
+// queuedRun is a candidate's run that the claim left queued.
+type queuedRun struct {
+	Generation int64
+	// CanBlock says its job has a concurrency limit or takes no runs, so the
+	// run may have to be parked.
+	CanBlock bool
 }
 
 // batchSender is implemented by pgxpool.Pool and pgx.Tx. The statements of one
@@ -134,19 +149,89 @@ moved AS (
 	FROM locked l
 	WHERE r.id = l.id AND r.state = 'queued'
 	RETURNING old.state AS from_state, r.*
-)` + store.RunMoveEffects("$9::interval") + `
+)` + store.RunMoveEffects("$9::interval") + `,
+run_unparked AS (DELETE FROM run_parked p USING moved m WHERE p.run_id = m.id)
 SELECT ` + store.RunColumns("m", "now()") + `, m.ready_generation
 FROM moved m
 ORDER BY m.priority DESC, m.created_at, m.id`
 
-const pgQueStillQueuedSQL = `
-	SELECT r.id, r.ready_generation
-	FROM runs r
-	WHERE r.id = ANY($1::uuid[]) AND r.state = 'queued'`
+// Runs left queued by a job that has no room for them, or takes no runs, are
+// parked: their events are acked, and the transaction that makes room sends them
+// again (queue_release_parked). Parking and releasing take the job's park lock,
+// and the lock is taken in its own statement so the park reads the slots and the
+// job as the last release left them. A job paused after the lock statement ran
+// is parked without the lock, which the reconciler's release makes good.
+const pgQueLockParkingJobsSQL = `
+	SELECT pg_advisory_xact_lock(queue_park_lock_key(blocking.definition_id))
+	FROM (
+		SELECT DISTINCT r.definition_id
+		FROM runs r
+		JOIN jobs j ON j.id = r.definition_id
+		WHERE r.id = ANY($1::uuid[]) AND r.state = 'queued'
+		  AND (NOT j.enabled OR j.paused
+		       OR COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0)
+		ORDER BY r.definition_id
+	) blocking`
 
-// claimBatch claims up to limit of the runs the candidates name, in one round
-// trip.
-func (q *PgQueQueue) claimBatch(ctx context.Context, candidates []pgQueCandidate, limit int, filter pgQueClaimFilter) (pgQueClaimResult, error) {
+const pgQueParkSQL = `
+	WITH queued AS (
+		SELECT DISTINCT ON (r.id)
+		       r.id, r.project_id, r.definition_id, COALESCE(r.concurrency_key, '') AS concurrency_key,
+		       r.ready_generation, r.priority, r.created_at, i.payload,
+		       NOT j.enabled OR j.paused AS stopped,
+		       COALESCE(j.max_concurrency, 0) AS job_limit,
+		       COALESCE(j.max_concurrency_per_key, 0) AS key_limit
+		FROM unnest($1::uuid[], $2::bigint[], $3::text[]) AS i(id, generation, payload)
+		JOIN runs r ON r.id = i.id AND r.ready_generation = i.generation AND r.state = 'queued'
+		JOIN jobs j ON j.id = r.definition_id
+		WHERE r.next_retry_at IS NULL OR r.next_retry_at <= now()
+		ORDER BY r.id
+	),
+	key_slots AS (
+		SELECT s.definition_id, COALESCE(s.concurrency_key, '') AS concurrency_key, count(*) AS active
+		FROM run_slots s
+		WHERE s.definition_id IN (SELECT definition_id FROM queued WHERE job_limit > 0 OR key_limit > 0)
+		GROUP BY 1, 2
+	),
+	job_slots AS (SELECT definition_id, sum(active) AS active FROM key_slots GROUP BY 1)
+	INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation,
+	                        priority, run_created_at, queue_name, payload)
+	SELECT q.id, q.project_id, q.definition_id, q.concurrency_key, q.ready_generation,
+	       q.priority, q.created_at, $4, q.payload
+	FROM queued q
+	LEFT JOIN job_slots js ON js.definition_id = q.definition_id
+	LEFT JOIN key_slots ks ON ks.definition_id = q.definition_id AND ks.concurrency_key = q.concurrency_key
+	WHERE q.stopped
+	   OR (q.job_limit > 0 AND COALESCE(js.active, 0) >= q.job_limit)
+	   OR (q.key_limit > 0 AND q.concurrency_key <> '' AND COALESCE(ks.active, 0) >= q.key_limit)
+	ORDER BY q.id
+	ON CONFLICT (run_id) DO UPDATE SET
+		ready_generation = EXCLUDED.ready_generation, priority = EXCLUDED.priority,
+		queue_name = EXCLUDED.queue_name, payload = EXCLUDED.payload,
+		parked_at = now(), released_at = NULL`
+
+const pgQueStillQueuedSQL = `
+	SELECT r.id, r.ready_generation,
+	       NOT j.enabled OR j.paused
+	       OR COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0
+	FROM runs r
+	JOIN jobs j ON j.id = r.definition_id
+	WHERE r.id = ANY($1::uuid[]) AND r.state = 'queued'
+	  AND NOT EXISTS (
+	      SELECT 1 FROM run_parked p
+	      WHERE p.run_id = r.id AND p.ready_generation = r.ready_generation AND p.released_at IS NULL
+	  )`
+
+// claimBatch claims up to limit of the runs the candidates name, and parks those
+// whose job has no room, in one round trip. queueName is the PgQue queue the
+// candidates were read from.
+func (q *PgQueQueue) claimBatch(
+	ctx context.Context,
+	queueName string,
+	candidates []pgQueCandidate,
+	limit int,
+	filter pgQueClaimFilter,
+) (pgQueClaimResult, error) {
 	if len(candidates) == 0 || limit <= 0 {
 		return pgQueClaimResult{Waiting: candidates}, nil
 	}
@@ -189,55 +274,157 @@ func (q *PgQueQueue) claimBatch(ctx context.Context, candidates []pgQueCandidate
 		return pgQueClaimResult{}, fmt.Errorf("pgque claim runs: %w", err)
 	}
 
-	return pgQueClaimResult{Claimed: claimed, Waiting: waitingCandidates(candidates, claimed, queued)}, nil
+	result := pgQueClaimResult{Claimed: claimed, Waiting: waitingCandidates(candidates, claimed, queued)}
+	return q.parkLeftovers(ctx, sender, queueName, queued, result), nil
 }
 
-func readClaimResults(results pgx.BatchResults, limit int) ([]domain.JobRun, map[string]int64, error) {
+// parkLeftovers parks what a committed claim left blocked and drops those runs
+// from Waiting. It cannot fail the claim: a park error is reported in ParkErr.
+func (q *PgQueQueue) parkLeftovers(
+	ctx context.Context,
+	sender batchSender,
+	queueName string,
+	queued map[string]queuedRun,
+	result pgQueClaimResult,
+) pgQueClaimResult {
+	blockable := lo.Filter(result.Waiting, func(candidate pgQueCandidate, _ int) bool {
+		return queued[candidate.Event.RunID].CanBlock
+	})
+	if len(blockable) == 0 {
+		return result
+	}
+	parked, stillQueued, err := q.parkBlocked(ctx, sender, queueName, blockable)
+	if err != nil {
+		result.ParkErr = err
+		return result
+	}
+	result.Parked = parked
+	result.Waiting = lo.Filter(result.Waiting, func(candidate pgQueCandidate, _ int) bool {
+		if !queued[candidate.Event.RunID].CanBlock {
+			return true
+		}
+		_, ok := stillQueued[candidate.Event.RunID]
+		return ok
+	})
+	return result
+}
+
+// parkBlocked parks the runs their job cannot take and reports how many, with
+// the runs that are still queued and not parked. It is its own transaction so a
+// claim that leaves nothing blocked pays nothing for parking. It takes the same
+// job locks as a claim, then the park lock, and counts the slots again.
+func (q *PgQueQueue) parkBlocked(
+	ctx context.Context,
+	sender batchSender,
+	queueName string,
+	candidates []pgQueCandidate,
+) (int64, map[string]queuedRun, error) {
+	runIDs := make([]string, len(candidates))
+	generations := make([]int64, len(candidates))
+	payloads := make([]string, len(candidates))
+	for i, candidate := range candidates {
+		runIDs[i] = candidate.Event.RunID
+		generations[i] = candidate.Event.Generation
+		payloads[i] = candidate.Message.Payload
+	}
+
+	var batch pgx.Batch
+	batch.Queue(pgQueLockLimitedJobsSQL, runIDs)
+	batch.Queue(pgQueLockParkingJobsSQL, runIDs)
+	batch.Queue(pgQueParkSQL, runIDs, generations, payloads, queueName)
+	batch.Queue(pgQueStillQueuedSQL, runIDs)
+
+	results := sender.SendBatch(ctx, &batch)
+	parked, stillQueued, err := readParkResults(results)
+	if closeErr := results.Close(); err == nil && closeErr != nil {
+		err = fmt.Errorf("commit: %w", closeErr)
+	}
+	if err != nil {
+		return 0, nil, fmt.Errorf("pgque park runs: %w", err)
+	}
+	return parked, stillQueued, nil
+}
+
+func readClaimResults(results pgx.BatchResults, limit int) ([]domain.JobRun, map[string]queuedRun, error) {
 	if _, err := results.Exec(); err != nil {
 		return nil, nil, fmt.Errorf("lock limited jobs: %w", err)
 	}
 
-	rows, err := results.Query()
+	claimed, err := readClaimedRuns(results, limit)
 	if err != nil {
-		return nil, nil, fmt.Errorf("claim: %w", err)
-	}
-	claimed := make([]domain.JobRun, 0, limit)
-	for rows.Next() {
-		run, err := dbscan.ScanClaimedRun(rows)
-		if err != nil {
-			rows.Close()
-			return nil, nil, fmt.Errorf("claim scan: %w", err)
-		}
-		claimed = append(claimed, *run)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("claim rows: %w", err)
+		return nil, nil, err
 	}
 
-	rows, err = results.Query()
+	queued, err := readQueuedRuns(results)
 	if err != nil {
-		return nil, nil, fmt.Errorf("queued runs: %w", err)
-	}
-	defer rows.Close()
-	queued := map[string]int64{}
-	for rows.Next() {
-		var runID string
-		var generation int64
-		if err := rows.Scan(&runID, &generation); err != nil {
-			return nil, nil, fmt.Errorf("queued runs scan: %w", err)
-		}
-		queued[runID] = generation
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("queued runs rows: %w", err)
+		return nil, nil, err
 	}
 	return claimed, queued, nil
 }
 
+func readParkResults(results pgx.BatchResults) (int64, map[string]queuedRun, error) {
+	if _, err := results.Exec(); err != nil {
+		return 0, nil, fmt.Errorf("lock limited jobs: %w", err)
+	}
+	if _, err := results.Exec(); err != nil {
+		return 0, nil, fmt.Errorf("lock parking jobs: %w", err)
+	}
+	parked, err := results.Exec()
+	if err != nil {
+		return 0, nil, fmt.Errorf("park: %w", err)
+	}
+
+	queued, err := readQueuedRuns(results)
+	if err != nil {
+		return 0, nil, err
+	}
+	return parked.RowsAffected(), queued, nil
+}
+
+func readClaimedRuns(results pgx.BatchResults, limit int) ([]domain.JobRun, error) {
+	rows, err := results.Query()
+	if err != nil {
+		return nil, fmt.Errorf("claim: %w", err)
+	}
+	defer rows.Close()
+	claimed := make([]domain.JobRun, 0, limit)
+	for rows.Next() {
+		run, err := dbscan.ScanClaimedRun(rows)
+		if err != nil {
+			return nil, fmt.Errorf("claim scan: %w", err)
+		}
+		claimed = append(claimed, *run)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("claim rows: %w", err)
+	}
+	return claimed, nil
+}
+
+func readQueuedRuns(results pgx.BatchResults) (map[string]queuedRun, error) {
+	rows, err := results.Query()
+	if err != nil {
+		return nil, fmt.Errorf("queued runs: %w", err)
+	}
+	defer rows.Close()
+	queued := map[string]queuedRun{}
+	for rows.Next() {
+		var runID string
+		var run queuedRun
+		if err := rows.Scan(&runID, &run.Generation, &run.CanBlock); err != nil {
+			return nil, fmt.Errorf("queued runs scan: %w", err)
+		}
+		queued[runID] = run
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("queued runs rows: %w", err)
+	}
+	return queued, nil
+}
+
 // waitingCandidates keeps the events of runs that are still queued at the
 // generation the event names, one per run.
-func waitingCandidates(candidates []pgQueCandidate, claimed []domain.JobRun, queued map[string]int64) []pgQueCandidate {
+func waitingCandidates(candidates []pgQueCandidate, claimed []domain.JobRun, queued map[string]queuedRun) []pgQueCandidate {
 	taken := make(map[string]struct{}, len(claimed))
 	for _, run := range claimed {
 		taken[run.ID] = struct{}{}
@@ -248,7 +435,7 @@ func waitingCandidates(candidates []pgQueCandidate, claimed []domain.JobRun, que
 		if _, ok := taken[runID]; ok {
 			continue
 		}
-		if generation, ok := queued[runID]; !ok || generation != candidate.Event.Generation {
+		if run, ok := queued[runID]; !ok || run.Generation != candidate.Event.Generation {
 			continue
 		}
 		taken[runID] = struct{}{}

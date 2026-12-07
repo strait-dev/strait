@@ -15,7 +15,8 @@ The API, the worker, the scheduler, the workflow engine, and `cmd/strait` call i
   is `running`, with an open attempt and a slot.
 - Loops the caller runs: `RunTicker` (ticks, redelivery of returned events, table rotation),
   `ActivateDueRuns` (due delayed runs, retries, snoozes), `ReconcileReadyRuns` (queued runs
-  whose ready event is gone), `RequeuePausedJobRuns`.
+  whose ready event is gone), `ReleaseParkedRuns` (parked runs that have room),
+  `RequeuePausedJobRuns`.
 - Errors: `ErrEnqueueThrottled` (`AsThrottled`), `ErrEnqueueTerminal` (`AsTerminalEnqueue`),
   `ErrCircuitOpen`, `ErrOutboxJobNotFound`.
 
@@ -39,7 +40,7 @@ Imports `store`, `domain`, `dbscan`, `usage`, `crashpoint`. Imported by `api`, `
 
 ## Data
 
-Writes `runs`, `run_attempts`, `run_slots`, `strait_pgque_ready_events`,
+Writes `runs`, `run_attempts`, `run_slots`, `run_parked`, `strait_pgque_ready_events`,
 `strait_pgque_routes`, and `enqueue_outbox`, and reads `jobs`. The `pgque` schema is the
 vendored SQL installed by migration `000001_extensions_pgque`. Strait's own functions over the
 snapshot, `pgque.nack_many` among them, are at the end of that file.
@@ -51,10 +52,27 @@ snapshot, `pgque.nack_many` among them, are at the end of that file.
 2. A tick turns the events committed since the last tick into one batch.
 3. A consumer reads the whole batch and claims from it with one round trip: the claim moves a
    run to `running` only while it is queued at the generation its event names.
-4. When a batch yields at least one claim, the events of runs still queued stay in the batch
-   for the next call. When it yields none, they are all returned for redelivery after
+4. When a run of a limited, paused or disabled job stays queued, a second round trip parks the
+   ones the job has no room for. Their events are done with. A claim that leaves no such run
+   skips it.
+5. When a batch yields at least one claim, the events of the other runs still queued stay in
+   the batch for the next call. When it yields none, they are all returned for redelivery after
    `NackDelay`.
-5. A batch with nothing left is acknowledged, after the claim committed.
+6. A batch with nothing left is acknowledged, after the claim and any parking committed.
+
+### Parked runs
+
+Migration `000025_parked_runs` holds `run_parked` and the release. `queue_release_parked` is
+called by a trigger on `run_slots` (a slot was freed) and one on `jobs` (resumed, enabled, or a
+limit raised or removed), so it runs in the transaction that made the room, and by
+`ReleaseParkedRuns` as the safety net. It sends the stored ready event to the queue it came
+from. `specs/returnbatch` models it, and `docs/architecture/run-lifecycle.md` states the rules.
+
+| Metric | Means |
+|---|---|
+| `strait_queue_runs_parked_total` | Runs claims parked. |
+| `strait_queue_parked_runs` | Runs waiting for room now. |
+| `strait_queue_parked_swept_total` | Releases made by the safety net. A steady rate means releases are being missed. |
 
 ### Costs
 
@@ -62,19 +80,27 @@ snapshot, `pgque.nack_many` among them, are at the end of that file.
 |---|---|
 | Claim from one batch | 1 for the claim, plus reading and acknowledging the batch |
 | Return a batch that yields no claim | 1, however many events it holds |
+| Park what a claim left blocked | 1, only when there is something to park |
+| Release parked runs | none: it runs inside the statement that makes the room |
 | Redeliver returned events | 1 for every 10 events |
 
 `strait_queue_pgque_returned_events_total` counts returned events by `reason`
-(`not_claimable`, `invalid`). A steady `not_claimable` rate is a backlog behind a limit;
-any `invalid` is a payload this binary cannot read. A return that fails counts in
-`strait_queue_pgque_background_errors_total{operation="nack"}` instead.
+(`not_claimable`, `invalid`). Runs behind a limit are parked, not returned, so
+`not_claimable` is runs not due or not for the caller; any `invalid` is a payload this binary
+cannot read. A return that fails counts in
+`strait_queue_pgque_background_errors_total{operation="nack"}` instead, and a park that fails
+in `{operation="park"}`: the claim stands and the runs are returned like any other.
 
 ## Invariants and gotchas
 
 - An event whose run left the generation it names is stale and is dropped with the batch.
 - A returned event that has been delivered more often than the queue allows (5 retries) goes
   to `pgque.dead_letter`; `ReconcileReadyRuns` sends a new event once the run's ready marker
-  is stale (`ReadyEmitStaleAfter`). A run held behind a limit goes through this repeatedly.
+  is stale (`ReadyEmitStaleAfter`). It leaves parked runs alone.
+- Two locks per job: the claim's job lock serializes counting slots, and the park lock
+  (`queue_park_lock_key`) orders parking against releasing. A release takes only the park lock,
+  because the transaction it runs in may already hold run rows a claim is waiting for.
+- `queue_release_parked` repeats the claim's rules for whether a run can start. Change both.
 - `pgque.nack` reads its whole batch twice per event, so return events with
   `pgque.nack_many`, never one at a time.
 - The ready-event payload is written and read by hand (`marshalPgQueReadyEventText`,
@@ -83,17 +109,20 @@ any `invalid` is a payload this binary cannot read. A return that fails counts i
 - Advisory locks of limited jobs are taken in a statement before the claim statement, so the
   claim counts slots committed by whoever held the lock.
 - `specs/claim` models the claim, the acknowledgement, and the retry release.
-  `specs/returnbatch` models returning the rest of a batch, with a lost return and a crash.
+  `specs/returnbatch` models parking, release and returning the rest of a batch, with a lost
+  return and a crash.
 
 ## Testing
 
 Unit tests drive the dequeue through a mock `store.DBTX`; `-tags integration` runs against
 Postgres, and `internal/crash` kills real processes around claims. Benchmarks:
-`BenchmarkDecodePgQueReadyEvent` and `BenchmarkDequeueLimitBound` (`rt/op` is round trips).
+`BenchmarkDecodePgQueReadyEvent` and `BenchmarkLimitBoundCycle` (`rt/op` is round trips,
+`returned/op` events handed back).
 Scenario prefix: RUNS.
 
 ## Changing it
 
-A change to the claim or the acknowledgement changes `specs/claim`. A change to the payload
+A change to the claim or the acknowledgement changes `specs/claim`, and one to parking or
+releasing changes `specs/returnbatch`. A change to the payload
 keeps the old form readable while events written by the previous release can still be
 delivered.

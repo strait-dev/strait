@@ -143,6 +143,31 @@ func TestSweepWindows(t *testing.T) {
 		}
 	})
 
+	t.Run("RUNS-262 a parked row is deleted once its run is no longer queued at that generation", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-sweep-parked"))
+		queued := baseRun(job, newID())
+		queued.Status = domain.RunStateQueued
+		require.NoError(t, q.CreateRun(ctx, queued))
+		requeued := baseRun(job, newID())
+		requeued.Status = domain.RunStateQueued
+		require.NoError(t, q.CreateRun(ctx, requeued))
+		sweepExec(t, ctx, `UPDATE runs SET ready_generation = 2 WHERE id = $1`, requeued.ID)
+		finished := finishedKeyedRun(t, ctx, q, job, "done", time.Minute)
+		gone := newID()
+		for _, id := range []string{queued.ID, requeued.ID, finished.ID, gone} {
+			sweepExec(t, ctx, `INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key,
+				ready_generation, priority, run_created_at, queue_name, payload)
+				VALUES ($1, $2, $3, '', 1, 0, now(), 'q', '{}')`, id, job.ProjectID, job.ID)
+		}
+
+		deleted, err := q.SweepParkedRuns(ctx, system, 100)
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 3, deleted)
+		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM run_parked WHERE run_id = $1`, queued.ID))
+	})
+
 	t.Run("a run of an unfinished pipeline run is kept", func(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("project-sweep-pipeline"))
@@ -227,6 +252,8 @@ func TestSweepWindows(t *testing.T) {
 
 	t.Run("a sweep needs a system scope", func(t *testing.T) {
 		_, err := q.SweepReadyEvents(ctx, store.SystemScope{}, 1)
+		assert.ErrorIs(t, err, store.ErrMissingScope)
+		_, err = q.SweepParkedRuns(ctx, store.SystemScope{}, 1)
 		assert.ErrorIs(t, err, store.ErrMissingScope)
 		_, err = q.ListRetentionProjects(ctx, store.SystemScope{})
 		assert.ErrorIs(t, err, store.ErrMissingScope)

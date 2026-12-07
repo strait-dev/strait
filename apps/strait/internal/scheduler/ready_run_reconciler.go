@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -11,6 +12,9 @@ import (
 // claimability is represented by an external ready-event log.
 type ReadyRunRepairer interface {
 	ReconcileReadyRuns(ctx context.Context, limit int) (int64, error)
+	// ReleaseParkedRuns sends the events of parked runs that have room and
+	// were not released by whatever made it.
+	ReleaseParkedRuns(ctx context.Context, perJob int) (int64, error)
 }
 
 // DefaultReadyRunReconcileInterval is how often the reconciler looks for runs
@@ -23,7 +27,8 @@ type ReadyRunRepairer interface {
 // bound can still expire first.
 const DefaultReadyRunReconcileInterval = 10 * time.Second
 
-// ReadyRunReconciler periodically re-emits missing ready events for PgQue.
+// ReadyRunReconciler periodically re-emits missing ready events for PgQue and
+// releases parked runs left behind.
 type ReadyRunReconciler struct {
 	interval  time.Duration
 	logger    *slog.Logger
@@ -61,12 +66,19 @@ func (r *ReadyRunReconciler) reconcileOnce(ctx context.Context) error {
 	if r.repairer == nil {
 		return nil
 	}
-	repaired, err := r.repairer.ReconcileReadyRuns(ctx, r.repairMax)
-	if err != nil {
-		return fmt.Errorf("reconcile pgque ready runs: %w", err)
+	repaired, repairErr := r.repairer.ReconcileReadyRuns(ctx, r.repairMax)
+	if repairErr != nil {
+		repairErr = fmt.Errorf("reconcile pgque ready runs: %w", repairErr)
 	}
 	if repaired > 0 {
 		r.logger.Warn("ready run reconciler: re-emitted pgque ready runs", "count", repaired)
 	}
-	return nil
+	released, releaseErr := r.repairer.ReleaseParkedRuns(ctx, r.repairMax)
+	if releaseErr != nil {
+		releaseErr = fmt.Errorf("release parked runs: %w", releaseErr)
+	}
+	if released > 0 {
+		r.logger.Info("ready run reconciler: released parked runs", "count", released)
+	}
+	return errors.Join(repairErr, releaseErr)
 }

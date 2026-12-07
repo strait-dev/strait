@@ -392,8 +392,9 @@ const ReadyEmitStaleAfter = 20 * time.Second
 // ReconcileReadyRuns re-emits PgQue ready events for currently claimable runs
 // whose ready generation is missing a PgQue emit marker, or whose marker is
 // older than ReadyEmitStaleAfter. A re-emit refreshes the marker, so a run
-// that is only waiting its turn is re-sent at most once per stale period. The
-// claim is a compare-and-set, so a re-emitted event cannot run a run twice.
+// that is only waiting its turn is re-sent at most once per stale period. A
+// parked run has no event on purpose and is left alone. The claim is a
+// compare-and-set, so a re-emitted event cannot run a run twice.
 func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
@@ -419,6 +420,10 @@ func strandedReadyRuns(ctx context.Context, db store.DBTX, limit int) ([]*domain
 		  AND (emit.run_id IS NULL OR emit.emitted_at < NOW() - make_interval(secs => $2::double precision))
 		  AND j.enabled AND NOT j.paused
 		  AND (r.next_retry_at IS NULL OR r.next_retry_at <= NOW())
+		  AND NOT EXISTS (
+		      SELECT 1 FROM run_parked p
+		      WHERE p.run_id = r.id AND p.ready_generation = r.ready_generation AND p.released_at IS NULL
+		  )
 		ORDER BY r.priority DESC, r.queued_at, r.id
 		LIMIT $1`, limit, ReadyEmitStaleAfter.Seconds())
 	if err != nil {
@@ -447,6 +452,56 @@ func strandedReadyRuns(ctx context.Context, db store.DBTX, limit int) ([]*domain
 		return nil, fmt.Errorf("rows: %w", err)
 	}
 	return runs, nil
+}
+
+// releaseParkedRunsSQL walks the jobs that have parked runs, one index probe
+// each, and releases from those that may have room, in the job id order every
+// other holder of park locks uses.
+const releaseParkedRunsSQL = `
+	WITH RECURSIVE waiting AS (
+		(SELECT definition_id FROM run_parked WHERE released_at IS NULL ORDER BY definition_id LIMIT 1)
+		UNION ALL
+		SELECT (SELECT p.definition_id FROM run_parked p
+		        WHERE p.released_at IS NULL AND p.definition_id > w.definition_id
+		        ORDER BY p.definition_id LIMIT 1)
+		FROM waiting w
+		WHERE w.definition_id IS NOT NULL
+	)
+	SELECT COALESCE(sum(queue_release_parked(open.id, '{}', $1)), 0)::int
+	FROM (
+		SELECT j.id
+		FROM waiting w
+		JOIN jobs j ON j.id = w.definition_id
+		WHERE j.enabled AND NOT j.paused
+		  AND (COALESCE(j.max_concurrency, 0) = 0
+		       OR j.max_concurrency > (SELECT count(*) FROM run_slots s WHERE s.definition_id = j.id))
+		ORDER BY j.id
+	) open`
+
+// ReleaseParkedRuns releases parked runs that have room, at most perJob of one
+// job. Whatever makes room releases them itself; this covers what that misses: a
+// released run canceled before it was claimed, a release that was capped, and a
+// run parked as its job was being changed.
+func (q *PgQueQueue) ReleaseParkedRuns(ctx context.Context, perJob int) (int64, error) {
+	if perJob <= 0 {
+		return 0, nil
+	}
+	released, err := q.releaseAsLeader(ctx, "strait:parked-run-release", "release parked runs", func(tx store.DBTX) (int, error) {
+		var released int
+		if err := tx.QueryRow(ctx, releaseParkedRunsSQL, perJob).Scan(&released); err != nil {
+			return 0, fmt.Errorf("release: %w", err)
+		}
+		return released, nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	if released > 0 {
+		if qm, err := Metrics(); err == nil {
+			qm.ParkedRunsSweptTotal.Add(ctx, released)
+		}
+	}
+	return released, nil
 }
 
 // ActivateDueRuns queues due delayed runs and releases due retries. The state
