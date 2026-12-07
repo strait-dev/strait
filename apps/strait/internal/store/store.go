@@ -435,7 +435,6 @@ type Queries struct {
 	sealer                  ValueSealer
 	auditSigningKey         []byte
 	auditSigningKeyCache    *auditSigningKeyCache
-	maxSLOWindowHours       int
 
 	// chDB is an optional *sql.DB connected to ClickHouse. When non-nil,
 	// GetJobCostEstimate queries run_analytics for a rolling average instead
@@ -465,7 +464,6 @@ func (q *Queries) withDB(db DBTX) *Queries {
 		sealer:                   q.sealer,
 		auditSigningKey:          q.auditSigningKey,
 		auditSigningKeyCache:     q.auditSigningKeyCache,
-		maxSLOWindowHours:        q.maxSLOWindowHours,
 		chDB:                     q.chDB,
 		auditEventPostInsertHook: q.auditEventPostInsertHook,
 		recordClock:              q.recordClock,
@@ -485,10 +483,6 @@ func (q *Queries) SetOldSecretEncryptionKeys(oldSecretEncryptionKeys []string) {
 func (q *Queries) SetAuditSigningKey(key []byte) {
 	q.auditSigningKey = key
 	q.auditSigningKeyCache.Clear()
-}
-
-func (q *Queries) SetMaxSLOWindowHours(hours int) {
-	q.maxSLOWindowHours = hours
 }
 
 // SetClickHouseDB wires an optional ClickHouse *sql.DB into the store so that

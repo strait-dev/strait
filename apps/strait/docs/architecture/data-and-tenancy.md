@@ -175,6 +175,10 @@ The deployment's `run_retention_days` limit caps both. Whatever those say, a run
 - its job's `dedup_window_secs` or rate limit window still counts it,
 - the pipeline run it belongs to is unfinished.
 
+A job objective (`job_slos`) is read from the runs table, so its window is capped by
+`retention_runs_days`: a longer window is refused when the objective is created, and shortening
+retention afterwards shortens what each evaluation reads.
+
 A debounce or batch window is at most 24 hours, so a buffered trigger is due within a day of
 arriving. One still buffered a day after that was never going to start (its job is disabled, its
 project is over a limit, or its poller keeps failing); the sweep drops it and logs a warning.

@@ -238,6 +238,50 @@ func TestSLO_ListAllJobSLOs_Empty(t *testing.T) {
 
 }
 
+// An objective never looks back further than its project keeps finished runs:
+// a longer window is refused, and shortening retention afterwards shortens what
+// the evaluator reads without changing the objective.
+func TestSLO_WindowIsCappedByRunRetention(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	projectID := testutil.ID("project-slo-retention")
+	job := mustCreateJob(t, ctx, q, projectID)
+	objective := func(windowHours int) *domain.JobSLO {
+		return &domain.JobSLO{
+			ID: newID(), JobID: job.ID, ProjectID: projectID,
+			Metric: domain.SLOMetricSuccessRate, Target: 99, WindowHours: windowHours,
+		}
+	}
+	setRunDays := func(days int) {
+		require.NoError(t, q.UpdateProjectSettings(ctx, scopedProject(projectID),
+			domain.ProjectSettingsPatch{RetentionRunsDays: &days}))
+	}
+
+	// With no settings the default of 30 days applies.
+	require.NoError(t, q.CreateJobSLO(ctx, objective(720)))
+
+	setRunDays(7)
+	require.NoError(t, q.CreateJobSLO(ctx, objective(168)))
+	longer := objective(720)
+	longer.Metric = domain.SLOMetricP95LatencySecs
+	require.ErrorIs(t, q.CreateJobSLO(ctx, longer), store.ErrSLOWindowTooLong)
+
+	setRunDays(1)
+	all, err := q.ListAllJobSLOs(ctx)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	for _, slo := range all {
+		require.Equal(t, 24*time.Hour, slo.Window(), "window_hours %d", slo.WindowHours)
+	}
+	listed, err := q.ListJobSLOs(ctx, job.ID)
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
+	require.Equal(t, []int{168, 720}, []int{listed[0].WindowHours, listed[1].WindowHours})
+	require.Equal(t, 24*time.Hour, listed[1].Window())
+}
+
 // GetEndpointHealthScore.
 
 func TestHealth_GetEndpointHealthScore_HappyPath(t *testing.T) {

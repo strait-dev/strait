@@ -979,6 +979,18 @@ type JobSLO struct {
 	Target      float64   `json:"target"`
 	WindowHours int       `json:"window_hours"`
 	CreatedAt   time.Time `json:"created_at"`
+	// EvaluationHours is the window capped by how long the project keeps
+	// finished runs. The listings the evaluator reads set it.
+	EvaluationHours int `json:"-"`
+}
+
+// Window is the span of runs an evaluation looks back over.
+func (s JobSLO) Window() time.Duration {
+	hours := s.WindowHours
+	if s.EvaluationHours > 0 {
+		hours = min(hours, s.EvaluationHours)
+	}
+	return time.Duration(hours) * time.Hour
 }
 
 // JobSLOEvaluation records a point-in-time evaluation of an SLO.

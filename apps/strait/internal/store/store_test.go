@@ -205,7 +205,6 @@ func TestQueriesWithTx_InheritsConfiguration(t *testing.T) {
 	q.secretEncryptionKey = "primary-secret-key"
 	q.oldSecretEncryptionKeys = []string{"old-secret-key"}
 	q.auditSigningKey = []byte("audit-signing-key")
-	q.maxSLOWindowHours = 72
 	q.auditEventPostInsertHook = func(context.Context) error { return nil }
 
 	err := q.withTx(context.Background(), func(txQ *Queries) error {
@@ -231,11 +230,6 @@ func TestQueriesWithTx_InheritsConfiguration(t *testing.T) {
 			string(q.
 				auditSigningKey,
 			), string(txQ.auditSigningKey),
-		)
-		require.Equal(t,
-			q.maxSLOWindowHours,
-
-			txQ.maxSLOWindowHours,
 		)
 		require.NotNil(t, txQ.auditEventPostInsertHook)
 

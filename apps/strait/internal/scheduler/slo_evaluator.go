@@ -164,11 +164,12 @@ func (e *SLOEvaluator) evaluateWithOptionalLeader(ctx context.Context) (bool, er
 	return runWithOptionalAdvisoryLock(ctx, e.advisoryLocker, sloEvaluatorLockID, e.Evaluate)
 }
 
-// evaluateSLO queries the runs table only. WindowHours exceeding
-// hot retention is rejected at the store write boundary (CreateJobSLO).
+// evaluateSLO queries the runs table only, so it looks back no further than the
+// project keeps finished runs: runs of some states are kept longer than others,
+// and counting past that point would skew the result.
 // notify sends the budget warning webhook when the budget is below the threshold.
 func (e *SLOEvaluator) evaluateSLO(ctx context.Context, slo domain.JobSLO, now time.Time, notify bool) error {
-	since := now.Add(-time.Duration(slo.WindowHours) * time.Hour)
+	since := now.Add(-slo.Window())
 
 	stats, err := e.getStatsForSLOMetric(ctx, slo.Metric, slo.JobID, since)
 	if err != nil {

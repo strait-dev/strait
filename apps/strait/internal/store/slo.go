@@ -12,40 +12,52 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-func validateSLOWindow(windowHours, maxHours int) error {
-	if maxHours > 0 && windowHours > maxHours {
-		return fmt.Errorf("window_hours (%d) exceeds hot retention (%d hours)", windowHours, maxHours)
-	}
-	return nil
+// ErrSLOWindowTooLong marks an objective whose window is longer than its
+// project keeps finished runs.
+var ErrSLOWindowTooLong = errors.New("slo window is longer than the project's run retention")
+
+// sloRetentionHours is how long the project of objective s keeps finished runs,
+// in hours. It expects project_settings joined as ps and the default number of
+// days as the parameter named by the argument.
+func sloRetentionHours(defaultDaysParam string) string {
+	return "24 * COALESCE(ps.retention_runs_days, " + defaultDaysParam + "::int)"
 }
 
 func (q *Queries) CreateJobSLO(ctx context.Context, slo *domain.JobSLO) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJobSLO")
 	defer span.End()
 
-	if err := validateSLOWindow(slo.WindowHours, q.maxSLOWindowHours); err != nil {
-		return err
-	}
-
-	const sql = `
+	sql := `
 		INSERT INTO job_slos (id, job_id, project_id, metric, target, window_hours)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		SELECT $1, $2, $3, $4, $5, $6::int
+		FROM (SELECT 1) one
+		LEFT JOIN project_settings ps ON ps.project_id = $3
+		WHERE $6::int <= ` + sloRetentionHours("$7") + `
 		RETURNING created_at
 	`
 
-	return q.db.QueryRow(ctx, sql,
-		slo.ID, slo.JobID, slo.ProjectID, slo.Metric, slo.Target, slo.WindowHours,
+	err := q.db.QueryRow(ctx, sql,
+		slo.ID, slo.JobID, slo.ProjectID, slo.Metric, slo.Target, slo.WindowHours, domain.DefaultRunRetentionDays,
 	).Scan(&slo.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("create job slo with window_hours %d: %w", slo.WindowHours, ErrSLOWindowTooLong)
+	}
+	if err != nil {
+		return fmt.Errorf("create job slo: %w", err)
+	}
+	return nil
 }
 
 func (q *Queries) ListJobSLOs(ctx context.Context, jobID string) ([]domain.JobSLOStatus, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobSLOs")
 	defer span.End()
 
-	const sql = `
+	sql := `
 		SELECT s.id, s.job_id, s.project_id, s.metric, s.target, s.window_hours, s.created_at,
+		       LEAST(s.window_hours, ` + sloRetentionHours("$2") + `),
 		       e.current_value, e.budget_remaining, e.evaluated_at
 		FROM job_slos s
+		LEFT JOIN project_settings ps ON ps.project_id = s.project_id
 		LEFT JOIN LATERAL (
 			SELECT current_value, budget_remaining, evaluated_at
 			FROM job_slo_evaluations
@@ -57,7 +69,7 @@ func (q *Queries) ListJobSLOs(ctx context.Context, jobID string) ([]domain.JobSL
 		ORDER BY s.metric, s.window_hours
 	`
 
-	rows, err := q.db.Query(ctx, sql, jobID)
+	rows, err := q.db.Query(ctx, sql, jobID, domain.DefaultRunRetentionDays)
 	if err != nil {
 		return nil, fmt.Errorf("list job slos: %w", err)
 	}
@@ -68,7 +80,7 @@ func (q *Queries) ListJobSLOs(ctx context.Context, jobID string) ([]domain.JobSL
 		var s domain.JobSLOStatus
 		if err := rows.Scan(
 			&s.ID, &s.JobID, &s.ProjectID, &s.Metric, &s.Target, &s.WindowHours, &s.CreatedAt,
-			&s.CurrentValue, &s.BudgetRemaining, &s.EvaluatedAt,
+			&s.EvaluationHours, &s.CurrentValue, &s.BudgetRemaining, &s.EvaluatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan job slo: %w", err)
 		}
@@ -118,7 +130,11 @@ func (q *Queries) ListAllJobSLOs(ctx context.Context) ([]domain.JobSLO, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAllJobSLOs")
 	defer span.End()
 
-	rows, err := q.db.Query(ctx, `SELECT id, job_id, project_id, metric, target, window_hours, created_at FROM job_slos`)
+	rows, err := q.db.Query(ctx, `
+		SELECT s.id, s.job_id, s.project_id, s.metric, s.target, s.window_hours, s.created_at,
+		       LEAST(s.window_hours, `+sloRetentionHours("$1")+`)
+		FROM job_slos s
+		LEFT JOIN project_settings ps ON ps.project_id = s.project_id`, domain.DefaultRunRetentionDays)
 	if err != nil {
 		return nil, fmt.Errorf("list all job slos: %w", err)
 	}
@@ -127,7 +143,8 @@ func (q *Queries) ListAllJobSLOs(ctx context.Context) ([]domain.JobSLO, error) {
 	var results []domain.JobSLO
 	for rows.Next() {
 		var s domain.JobSLO
-		if err := rows.Scan(&s.ID, &s.JobID, &s.ProjectID, &s.Metric, &s.Target, &s.WindowHours, &s.CreatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.JobID, &s.ProjectID, &s.Metric, &s.Target, &s.WindowHours, &s.CreatedAt,
+			&s.EvaluationHours); err != nil {
 			return nil, fmt.Errorf("scan job slo: %w", err)
 		}
 		results = append(results, s)
