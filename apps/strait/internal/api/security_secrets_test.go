@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -54,11 +55,15 @@ func secSecretsCaptureLogs(t *testing.T) *secSecretsSyncBuffer {
 }
 
 // secSecretsNotSecret lists fields the name match picks up that hold no
-// secret: the audit chain link is a digest of the previous entry, and a
-// secret key is the name of a secret, not its value.
+// secret, by field name or by Type.Field: the record chain digests are
+// published for verification and cover only redacted data
+// (record/hidden_test.go), and a secret key is the name of a secret, not its
+// value.
 var secSecretsNotSecret = map[string]string{
-	"PreviousHash": "digest linking audit entries",
-	"SecretKey":    "name of a stored secret",
+	"PreviousHash":         "digest linking audit entries",
+	"AuditEvent.DataHash":  "digest of the stored, redacted entry data",
+	"AuditEvent.EntryHash": "digest over the stored entry",
+	"SecretKey":            "name of a stored secret",
 }
 
 // secSecretsStoredFields returns the names of every secret-bearing field on
@@ -82,7 +87,9 @@ func secSecretsStoredFields(t *testing.T) []string {
 			hidden := f.Tag.Get("json") == "-"
 			bytesOrString := f.Type.Kind() == reflect.String || f.Type == reflect.TypeFor[[]byte]() || f.Type == reflect.TypeFor[map[string]string]() ||
 				f.Type == reflect.TypeFor[domain.SecretValue]()
-			if _, benign := secSecretsNotSecret[f.Name]; bytesOrString && !benign && (hidden || secSecretsFieldName.MatchString(f.Name)) {
+			_, benignName := secSecretsNotSecret[f.Name]
+			_, benignField := secSecretsNotSecret[rt.Name()+"."+f.Name]
+			if bytesOrString && !benignName && !benignField && (hidden || secSecretsFieldName.MatchString(f.Name)) {
 				found[rt.Name()+"."+f.Name] = true
 			}
 			walk(f.Type)
@@ -366,6 +373,13 @@ func secFillDeep(v reflect.Value, depth int) {
 			switch {
 			case f.Kind() == reflect.String:
 				f.SetString(canary)
+				// A closed set such as a run state refuses to print any other
+				// text, so it can carry no secret and stays empty.
+				if m, ok := f.Interface().(encoding.TextMarshaler); ok {
+					if _, err := m.MarshalText(); err != nil {
+						f.SetZero()
+					}
+				}
 			case f.Type() == reflect.TypeFor[json.RawMessage]():
 				f.Set(reflect.ValueOf(json.RawMessage(`"` + canary + `"`)))
 			case f.Type() == reflect.TypeFor[[]byte]():

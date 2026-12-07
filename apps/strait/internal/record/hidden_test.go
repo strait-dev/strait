@@ -90,3 +90,23 @@ func TestDeclaredHiddenFields(t *testing.T) {
 		assert.JSONEq(t, `{"card":"[hidden]"}`, string(data.Stored))
 	})
 }
+
+// The full-data digest is returned to readers as data_hash and is unkeyed, so
+// it must cover only the data after hiding and redaction. A digest of the
+// original data would let a reader guess a hidden value.
+func TestSEC031_RecordDigestCoversOnlyRedactedData(t *testing.T) {
+	t.Parallel()
+
+	padding := strings.Repeat("x", store.RecordDataCapBytes)
+	prepare := func(t *testing.T, card string) string {
+		t.Helper()
+		details, err := json.Marshal(map[string]any{"card": card, "padding": padding})
+		require.NoError(t, err)
+		data, err := store.PrepareRecordData("job.created", details, []string{"card"}, nil)
+		require.NoError(t, err)
+		require.NotEmpty(t, data.FullHash, "the data must be over the cap")
+		return data.FullHash
+	}
+
+	assert.Equal(t, prepare(t, "4111"), prepare(t, "4222"))
+}
