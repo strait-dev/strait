@@ -9,7 +9,7 @@ cd apps/strait
 everystate -workers auto -config specs/runs/Runs.cfg specs/runs/Runs.tla
 ```
 
-Model last confirmed against the code at `eba9196a2`.
+Model last confirmed against the code at `1367e999f`.
 
 ## Promises
 

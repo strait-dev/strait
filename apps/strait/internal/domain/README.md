@@ -8,7 +8,7 @@ size limits and errors. Almost every package under `internal/` imports it; it im
 
 Job runs use `RunStateName` and `FailureReason`; the
 [run lifecycle](../../docs/architecture/run-lifecycle.md) says who makes each move. Workflow
-versions use the `ver_` ids of `NewVersionID`. The public ids, step and action states, run kind,
+versions use the `ver_` ids of `NewVersionID`; job versions use UUIDs. The public ids, step and action states, run kind,
 risk tier and limits have no caller yet.
 
 | Concern | Names |
@@ -16,6 +16,9 @@ risk tier and limits have no caller yet.
 | Public ids | `IDPrefix`, `EncodeID`, `ParseID`, `DecodeID`, `NewID`, `IDGenerator`, `IDTime`, `RetentionCutoffID` |
 | Run states | `RunStateName`, `TransitionRun`, `CheckRunMove`, `NextRunStates` and the state predicates |
 | Failure reasons | `FailureReason`, `CheckRunFailureReason`, `CheckStepFailureReason`, `NeverRetry` |
+| Retries (used by `api`, `worker` and `scheduler`) | `RetryPolicy`, `RetryBackoffPolicy`, `MaxRetryDelaySecs`, `Job.RetryRules` |
+| Canceled calls | `ErrRunCanceled`, the cause of a call context ended by a cancel |
+| Job canaries | `CanaryBucket` |
 | Step and action states | `StepState`, `TransitionStep`, `ActionState`, `ActionMode`, `TransitionAction`, `CheckActionRunState` |
 | Run kind and risk tier | `RunKind`, `CheckRunDefinition`, `RiskTier` |
 | Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |
@@ -65,6 +68,8 @@ None. It owns no table. Types with `Scan` and `Value` are written and read by `i
 - `RetentionCutoffID` rounds down to the millisecond, so `id < cutoff` never removes a row that
   is newer than the instant given.
 - `waiting` to `queued` exists so a snoozed run passes the concurrency limiter again.
+- `CanaryBucket` must keep returning the same number for a key: a change moves the keys of a
+  running canary to the other version.
 - A run is `waiting` while a live action is held. A held draft action does not hold its run,
   and no draft move leads to `running`.
 - The zero `RiskTier` is unclassified, never `read`.
