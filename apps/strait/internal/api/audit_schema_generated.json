@@ -3485,43 +3485,6 @@
         "bearer"
       ]
     },
-    "worker.task_routed": {
-      "type": "object",
-      "description": "Worker-mode run routed to a connected gRPC worker.",
-      "properties": {
-        "project_id": {
-          "type": "string",
-          "description": "required"
-        },
-        "queue": {
-          "type": "string",
-          "description": "required"
-        },
-        "run_id": {
-          "type": "string",
-          "description": "required"
-        },
-        "worker_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["run_id", "worker_id", "queue", "project_id"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
     "workflow.cloned": {
       "type": "object",
       "description": "Workflow cloned from an existing definition.",

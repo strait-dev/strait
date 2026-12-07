@@ -36,12 +36,10 @@ type workerTaskStatusUpdate struct {
 type fakeWorkerDispatchQueries struct {
 	mu                    sync.Mutex
 	createErr             error
-	auditErr              error
 	markResultReceived    bool
 	markResultReceivedErr error
 	updateErr             error
 	tasks                 []*domain.WorkerTask
-	auditEvents           []*domain.AuditEvent
 	statusUpdates         []workerTaskStatusUpdate
 }
 
@@ -57,19 +55,6 @@ func (f *fakeWorkerDispatchQueries) CreateWorkerTask(_ context.Context, task *do
 	}
 	copied := *task
 	f.tasks = append(f.tasks, &copied)
-	return nil
-}
-
-func (f *fakeWorkerDispatchQueries) AppendAuditEvents(_ context.Context, events ...*domain.AuditEvent) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.auditErr != nil {
-		return f.auditErr
-	}
-	for _, ev := range events {
-		copied := *ev
-		f.auditEvents = append(f.auditEvents, &copied)
-	}
 	return nil
 }
 
@@ -98,17 +83,6 @@ func (f *fakeWorkerDispatchQueries) snapshotTasks() []*domain.WorkerTask {
 	out := make([]*domain.WorkerTask, 0, len(f.tasks))
 	for _, task := range f.tasks {
 		copied := *task
-		out = append(out, &copied)
-	}
-	return out
-}
-
-func (f *fakeWorkerDispatchQueries) snapshotAuditEvents() []*domain.AuditEvent {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]*domain.AuditEvent, 0, len(f.auditEvents))
-	for _, ev := range f.auditEvents {
-		copied := *ev
 		out = append(out, &copied)
 	}
 	return out
@@ -884,7 +858,6 @@ func TestWorkerDispatch_AssignsTaskAndReceivesResult(t *testing.T) {
 	require.Equal(t, assignment.AssignmentId, tasks[0].ID)
 	require.Equal(t, 1, tasks[0].Attempt)
 	require.Equal(t, domain.WorkerTaskStatusAssigned, tasks[0].Status)
-	require.Len(t, queries.snapshotAuditEvents(), 1)
 	require.EqualValues(t, 4, registry.Snapshot()[0].SlotsAvailable)
 }
 
@@ -1159,18 +1132,6 @@ func TestWorkerDispatch_MarkTaskHelpers_EmptyTaskIDSafe(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, marked)
 	d.markWorkerTaskFailedAfterAbort(ctx, "", "run-1")
-}
-
-func TestWorkerDispatch_EmitTaskRoutedAudit_NilInputsSafe(t *testing.T) {
-	t.Parallel()
-
-	d := &WorkerDispatcher{queries: &store.Queries{}}
-	job := &domain.Job{ID: "job-1", Queue: "q"}
-	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1"}
-
-	d.emitTaskRoutedAudit(context.Background(), nil, job, "worker-1")
-	d.emitTaskRoutedAudit(context.Background(), run, nil, "worker-1")
-	(&WorkerDispatcher{}).emitTaskRoutedAudit(context.Background(), run, job, "worker-1")
 }
 
 func TestWorkerDispatcher_CompleteWorkerTask_NilSafeInputs(t *testing.T) {

@@ -219,7 +219,6 @@ const (
 	AuditActionWorkerConnected         = "worker.connected"
 	AuditActionWorkerDisconnected      = "worker.disconnected"
 	AuditActionWorkerForceDisconnected = "worker.force_disconnected"
-	AuditActionWorkerTaskRouted        = "worker.task_routed"
 	AuditActionWorkerDeleteAcked       = "worker.delete.acked"
 	AuditActionWorkerDeleteTimeout     = "worker.delete.timeout"
 
@@ -385,7 +384,6 @@ var allAuditActions = map[string]struct{}{
 	AuditActionWorkerConnected:                 {},
 	AuditActionWorkerDisconnected:              {},
 	AuditActionWorkerForceDisconnected:         {},
-	AuditActionWorkerTaskRouted:                {},
 	AuditActionWorkerDeleteAcked:               {},
 	AuditActionWorkerDeleteTimeout:             {},
 	AuditActionInternalSecretBypass:            {},

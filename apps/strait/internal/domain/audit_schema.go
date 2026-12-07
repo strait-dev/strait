@@ -680,10 +680,6 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"worker_id", "reason"},
 		Description: "Worker force-disconnected by operator or revocation broadcast.",
 	},
-	AuditActionWorkerTaskRouted: {
-		Required:    []string{"run_id", "worker_id", "queue", "project_id"},
-		Description: "Worker-mode run routed to a connected gRPC worker.",
-	},
 	AuditActionWorkerDeleteAcked: {
 		Required:    []string{"worker_id"},
 		Description: "Worker force-disconnect request was acknowledged by the worker-plane replica.",
