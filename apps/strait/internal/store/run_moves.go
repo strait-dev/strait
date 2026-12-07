@@ -112,6 +112,11 @@ func marshalRunField(key string, value any) (any, error) {
 // the run no more.
 const runReleaseClaimSet = "ready_generation = r.ready_generation + 1"
 
+// releasesRunClaim reports whether a move into to ends the claim of the run's holder.
+func releasesRunClaim(to domain.RunStateName) bool {
+	return to == domain.RunStateQueued || to == domain.RunStateWaiting || to == domain.RunStatePaused
+}
+
 // runStatusSets returns the SET list of a move of runs r into state to.
 func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any) ([]string, error) {
 	sets := []string{"state = " + args.add(to), RunTimelineSet}
@@ -208,16 +213,14 @@ func (q *Queries) currentRunMutableState(ctx context.Context, id string) (state 
 // holder only repeats its own move: its generation is current, or its move released the claim,
 // which leaves the next generation and the attempt it wrote. A run taken from the holder by a
 // pause, a wait or a resume is two generations ahead, or carries another attempt.
-func runAlreadyMoved(ctx context.Context, id string, current, to domain.RunStateName, fields map[string]any, attempt int, generation int64) bool {
+func runAlreadyMoved(held int64, current, to domain.RunStateName, fields map[string]any, attempt int, generation int64) bool {
 	if current != to {
 		return false
 	}
-	held, ok := runClaimGeneration(ctx, id)
-	if !ok || generation == held {
+	if held == 0 || generation == held {
 		return true
 	}
-	releases := to == domain.RunStateQueued || to == domain.RunStateWaiting || to == domain.RunStatePaused
-	if !releases || generation != held+1 {
+	if !releasesRunClaim(to) || generation != held+1 {
 		return false
 	}
 	written, wrote := fields["attempt"].(int)
@@ -244,7 +247,7 @@ func (q *Queries) updateRunStatus(ctx context.Context, id string, from, to domai
 	if err != nil {
 		return fmt.Errorf("checking current status: %w", err)
 	}
-	if runAlreadyMoved(ctx, id, current, to, fields, attempt, generation) {
+	if runAlreadyMoved(RunClaim(ctx, id), current, to, fields, attempt, generation) {
 		return nil
 	}
 	return fmt.Errorf("%w: id %s from %s", ErrRunConflict, id, from)
@@ -301,7 +304,7 @@ func (q *Queries) UpdateRunStatusForActiveRun(ctx context.Context, id string, fr
 	if currentAttempt != attempt {
 		return fmt.Errorf("%w: run %s active attempt %d, requested %d", ErrRunConflict, id, currentAttempt, attempt)
 	}
-	if runAlreadyMoved(ctx, id, current, to, fields, currentAttempt, generation) {
+	if runAlreadyMoved(RunClaim(ctx, id), current, to, fields, currentAttempt, generation) {
 		return nil
 	}
 	return fmt.Errorf("%w: id %s from %s", ErrRunConflict, id, from)
@@ -345,9 +348,14 @@ func (q *Queries) SnoozeRunWithLock(ctx context.Context, id string, from, to dom
 const pgLockNotAvailable = "55P03"
 
 // moveRunsSQL builds a statement that moves every run candidates selects. candidates locks the
-// rows in id order so concurrent bulk moves cannot deadlock, and result selects from moved.
-func moveRunsSQL(candidates, set, result string) string {
-	return "WITH candidates AS (\n\t" + candidates + "\n),\nmoved AS (\n\tUPDATE runs r SET " + set +
+// rows in id order so concurrent bulk moves cannot deadlock, and result selects from moved. before
+// holds the CTEs that candidates reads.
+func moveRunsSQL(candidates, set, result string, before ...string) string {
+	var leading strings.Builder
+	for _, cte := range before {
+		leading.WriteString(cte + ",\n")
+	}
+	return "WITH " + leading.String() + "candidates AS (\n\t" + candidates + "\n),\nmoved AS (\n\tUPDATE runs r SET " + set +
 		", " + RunTimelineSet +
 		"\n\tFROM candidates c\n\tWHERE r.id = c.id\n\tRETURNING old.state AS from_state, r.*\n)" +
 		RunMoveEffects(RunNoLease) + "\n" + result

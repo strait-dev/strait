@@ -38,7 +38,7 @@ func TestRunAlreadyMovedByClaimHolder(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tt.want,
-				runAlreadyMoved(tt.ctx, runID, tt.current, tt.to, tt.fields, tt.attempt, tt.generation))
+				runAlreadyMoved(RunClaim(tt.ctx, runID), tt.current, tt.to, tt.fields, tt.attempt, tt.generation))
 		})
 	}
 }
