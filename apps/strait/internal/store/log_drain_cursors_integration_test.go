@@ -272,3 +272,49 @@ func TestLogDrainCursor(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrMissingScope)
 	})
 }
+
+// The claim reads the head of each drain's feed, not the whole feed once per
+// drain, while the statistics still say that the feed is empty.
+func TestClaimLogDrains_ReadsHeadsWithStaleStatistics(t *testing.T) {
+	const drains, perDrain = 100, 100
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := testDB.Pool.Exec(ctx, sql, args...)
+		require.NoError(t, err)
+	}
+	exec(`ALTER TABLE log_drain_feed SET (autovacuum_enabled = false)`)
+	t.Cleanup(func() { exec(`ALTER TABLE log_drain_feed RESET (autovacuum_enabled)`) })
+	exec(`ANALYZE log_drain_feed`)
+	for range drains {
+		projectID := newID()
+		mustCreateJob(t, ctx, q, projectID)
+		mustCreateEnabledDrain(t, ctx, q, projectID)
+	}
+	exec(`INSERT INTO log_drain_feed (project_id, run_id)
+		SELECT d.project_id, uuidv7() FROM generate_series(1, $1::int), log_drains d`, perDrain)
+	// Nine drains in ten have caught up.
+	exec(`INSERT INTO log_drain_cursors (project_id, drain_id, last_seq)
+		SELECT d.project_id, d.id, (SELECT max(seq) FROM log_drain_feed f WHERE f.project_id = d.project_id)
+		FROM (SELECT project_id, id, row_number() OVER (ORDER BY id) AS n FROM log_drains) d
+		WHERE d.n % 10 <> 0`)
+
+	tx, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	rowsRead := func() (n int) {
+		t.Helper()
+		require.NoError(t, tx.QueryRow(ctx, `SELECT seq_tup_read + COALESCE(idx_tup_fetch, 0)
+			FROM pg_stat_xact_user_tables WHERE relname = 'log_drain_feed'`).Scan(&n))
+		return n
+	}
+
+	before := rowsRead()
+	claims, err := store.New(tx).ClaimLogDrains(ctx, logDrainTestScope, 10, 20, time.Minute)
+	require.NoError(t, err)
+
+	assert.Len(t, claims, 10, "EVT-195")
+	assert.Less(t, rowsRead()-before, drains*perDrain, "EVT-195 feed rows read by one claim")
+}
