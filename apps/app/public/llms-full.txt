@@ -130,7 +130,7 @@ Learn more: https://docs.strait.dev/concepts/projects
 - Incident Response: https://docs.strait.dev/operations/incident-response
 - Queue Backlog: https://docs.strait.dev/operations/queue-backlog
 - Database Saturation: https://docs.strait.dev/operations/database-saturation
-- Redis and Sequin Outage: https://docs.strait.dev/operations/redis-sequin-outage
+- Live Updates Outage: https://docs.strait.dev/operations/live-updates-outage
 - Webhook Delivery Backlog: https://docs.strait.dev/operations/webhook-delivery-backlog
 - Worker Fleet Scaling: https://docs.strait.dev/operations/worker-fleet-scaling
 
