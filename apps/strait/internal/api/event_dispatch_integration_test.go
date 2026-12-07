@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -23,7 +24,7 @@ import (
 
 // eventDispatchRequestTx runs handleDispatchEvent inside the request transaction
 // the router opens for a project-scoped API key.
-func eventDispatchRequestTx(t *testing.T, srv *Server, body DispatchEventRequest) (map[string]any, error) {
+func eventDispatchRequestTx(t *testing.T, srv *Server, body DispatchEventRequest) (DispatchEventResponse, error) {
 	t.Helper()
 	var out *DispatchEventOutput
 	var handlerErr error
@@ -46,8 +47,14 @@ func eventDispatchRequestTx(t *testing.T, srv *Server, body DispatchEventRequest
 	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:event-dispatch-test")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeJobsTrigger, domain.ScopeWorkflowsTrigger})
 	handler.ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
+	var failed *rawStatusError
+	if errors.As(handlerErr, &failed) {
+		response, ok := failed.body.(DispatchEventResponse)
+		require.True(t, ok)
+		return response, handlerErr
+	}
 	if handlerErr != nil {
-		return nil, handlerErr
+		return DispatchEventResponse{}, handlerErr
 	}
 	return out.Body, nil
 }
@@ -110,7 +117,7 @@ func TestEventDispatchStored(t *testing.T) {
 		}
 		body, err := eventDispatchRequestTx(t, srv, request("concurrent"))
 		require.NoError(t, err)
-		assert.Equal(t, true, body["duplicate"])
+		assert.True(t, body.Duplicate)
 
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM events WHERE project_id = $1 AND dedupe_key = 'concurrent'`, projectID))
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, ready.ID))
@@ -121,8 +128,7 @@ func TestEventDispatchStored(t *testing.T) {
 
 		body, err := eventDispatchRequestTx(t, srv, request("paused-target"))
 		require.NoError(t, err)
-		eventID, ok := body["event_id"].(string)
-		require.True(t, ok)
+		eventID := body.EventID
 		_, err = eventDispatchRequestTx(t, srv, request("paused-target"))
 		require.NoError(t, err)
 
@@ -138,5 +144,48 @@ func TestEventDispatchStored(t *testing.T) {
 		assert.Equal(t, before+1,
 			count(t, `SELECT count(*) FROM event_outbox WHERE project_id = $1 AND topic = 'trigger.rejected'`, projectID))
 		assert.Zero(t, count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, paused.ID))
+	})
+
+	t.Run("TRIG-085 a 503 for a failed target keeps the run another target started", func(t *testing.T) {
+		healthy := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
+		broken := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
+		releases := &domain.EventSource{ProjectID: projectID, Name: "releases", Enabled: true}
+		require.NoError(t, st.CreateEventSource(ctx, releases))
+		for _, jobID := range []string{healthy.ID, broken.ID} {
+			require.NoError(t, st.CreateEventSubscription(ctx, &domain.EventSubscription{
+				SourceID: releases.ID, TargetType: "job", TargetID: jobID, Enabled: true,
+			}))
+		}
+		// The second target's run cannot be inserted until the trigger is dropped.
+		_, err := db.Pool.Exec(ctx, fmt.Sprintf(`
+			CREATE FUNCTION event_dispatch_refuse_run() RETURNS trigger LANGUAGE plpgsql
+			AS 'BEGIN RAISE EXCEPTION ''no room''; END';
+			CREATE TRIGGER event_dispatch_refuse_run BEFORE INSERT ON runs FOR EACH ROW
+			WHEN (NEW.definition_id = '%s'::uuid) EXECUTE FUNCTION event_dispatch_refuse_run()`, broken.ID))
+		require.NoError(t, err)
+		drop := func() {
+			_, dropErr := db.Pool.Exec(ctx, `DROP FUNCTION IF EXISTS event_dispatch_refuse_run() CASCADE`)
+			require.NoError(t, dropErr)
+		}
+		t.Cleanup(drop)
+		delivery := DispatchEventRequest{Source: "releases", ProjectID: projectID, Payload: []byte(`{"v":1}`), DedupeKey: "release-1"}
+
+		first, err := eventDispatchRequestTx(t, srv, delivery)
+
+		var statusErr huma.StatusError
+		require.ErrorAs(t, err, &statusErr)
+		require.Equal(t, http.StatusServiceUnavailable, statusErr.GetStatus())
+		assert.Equal(t, 1, first.Dispatched)
+		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, healthy.ID))
+		assert.Equal(t, 1, count(t, `SELECT count(*) FROM events WHERE id = $1`, first.EventID))
+
+		drop()
+		second, err := eventDispatchRequestTx(t, srv, delivery)
+
+		require.NoError(t, err)
+		assert.Equal(t, first.EventID, second.EventID)
+		assert.Equal(t, 1, second.Dispatched, "only the failed target starts")
+		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, healthy.ID))
+		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, broken.ID))
 	})
 }

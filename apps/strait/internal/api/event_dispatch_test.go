@@ -44,7 +44,7 @@ func eventDispatchSend(t *testing.T, srv *Server, extra string, headers map[stri
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	var resp eventDispatchResponse
-	if w.Code == http.StatusOK {
+	if w.Code == http.StatusOK || w.Code == http.StatusServiceUnavailable {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	}
 	return w.Code, resp
@@ -167,7 +167,7 @@ func TestEventDispatch_PartialFailureAndRedelivery(t *testing.T) {
 		srv, rec := newServer(t)
 
 		status, first := eventDispatchSend(t, srv, `,"dedupe_key":"deploy-1"`, nil)
-		require.Equal(t, http.StatusOK, status)
+		require.Equal(t, http.StatusServiceUnavailable, status)
 		assert.Equal(t, 1, first.Dispatched)
 		assert.Equal(t, domain.InboundEventStarted, first.of(t, "sub-a").Result)
 		assert.Equal(t, domain.InboundEventFailed, first.of(t, "sub-b").Result)
@@ -179,6 +179,31 @@ func TestEventDispatch_PartialFailureAndRedelivery(t *testing.T) {
 		assert.Equal(t, 1, second.Dispatched)
 		assert.Equal(t, domain.InboundEventStarted, second.of(t, "sub-b").Result)
 		assert.Equal(t, []string{"job-a", "job-b"}, rec.jobIDs())
+	})
+
+	t.Run("TRIG-085 an event whose every target failed is stored and answers 503 with the results", func(t *testing.T) {
+		t.Parallel()
+		es := newTrigEventStore("job-a")
+		es.setSubs(trigJobSub("sub-a", "job-a", true, ""))
+		var failures atomic.Int32
+		rec := &trigRunRecorder{fail: func(*domain.JobRun) error {
+			if failures.Add(1) == 1 {
+				return errors.New("queue unavailable")
+			}
+			return nil
+		}}
+		srv := newTestServer(t, es.mock(), rec.queue(), nil)
+
+		status, first := eventDispatchSend(t, srv, `,"dedupe_key":"deploy-2"`, nil)
+		require.Equal(t, http.StatusServiceUnavailable, status)
+		assert.Zero(t, first.Dispatched)
+		assert.Equal(t, domain.InboundEventFailed, first.of(t, "sub-a").Result)
+
+		status, second := eventDispatchSend(t, srv, `,"dedupe_key":"deploy-2"`, nil)
+		require.Equal(t, http.StatusOK, status)
+		assert.Equal(t, first.EventID, second.EventID)
+		assert.Equal(t, 1, second.Dispatched)
+		assert.Equal(t, []string{"job-a"}, rec.jobIDs())
 	})
 
 	t.Run("TRIG-086 a redelivery with the same Idempotency-Key header starts nothing twice", func(t *testing.T) {
@@ -240,10 +265,11 @@ func TestEventDispatch_WakesAWaitAndStartsARun(t *testing.T) {
 		enqueueErr error
 		wantRuns   int
 		wantWoken  int32
+		wantStatus int
 	}{
-		{name: "TRIG-088 one event wakes the wait and starts the run", wantRuns: 1, wantWoken: 1},
-		{name: "TRIG-088 a wait that cannot be woken does not block the run", wakeErr: errors.New("down"), wantRuns: 1},
-		{name: "TRIG-088 a run that cannot be started does not block the wake", enqueueErr: errors.New("down"), wantWoken: 1},
+		{name: "TRIG-088 one event wakes the wait and starts the run", wantRuns: 1, wantWoken: 1, wantStatus: http.StatusOK},
+		{name: "TRIG-088 a wait that cannot be woken does not block the run", wakeErr: errors.New("down"), wantRuns: 1, wantStatus: http.StatusServiceUnavailable},
+		{name: "TRIG-088 a run that cannot be started does not block the wake", enqueueErr: errors.New("down"), wantWoken: 1, wantStatus: http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -251,7 +277,7 @@ func TestEventDispatch_WakesAWaitAndStartsARun(t *testing.T) {
 
 			status, resp := eventDispatchSend(t, srv, `,"event_key":"approval:1"`, nil)
 
-			require.Equal(t, http.StatusOK, status)
+			require.Equal(t, tc.wantStatus, status)
 			assert.Len(t, rec.jobIDs(), tc.wantRuns)
 			assert.Equal(t, tc.wantWoken, woken.Load())
 			assert.Len(t, resp.Results, 2)

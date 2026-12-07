@@ -34,10 +34,6 @@ const (
 	eventDispatchEnvironmentDenied = "environment_denied"
 )
 
-// errEventDispatchRetry rolls the dispatch back: a target hit an error the
-// sender can recover from and no run was started, so there is nothing to keep.
-var errEventDispatchRetry = errors.New("event dispatch: no target succeeded")
-
 // DispatchEventRequest is one event sent to an event source.
 type DispatchEventRequest struct {
 	Source    string          `json:"source" validate:"required"`
@@ -55,8 +51,18 @@ type DispatchEventInput struct {
 	Body DispatchEventRequest
 }
 
+// DispatchEventResponse says what one delivery of an event did. It is the body of
+// a 200, and of the 503 that asks for a redelivery because a target failed.
+type DispatchEventResponse struct {
+	Dispatched int                          `json:"dispatched" doc:"Runs this delivery started"`
+	Source     string                       `json:"source"`
+	EventID    string                       `json:"event_id"`
+	Duplicate  bool                         `json:"duplicate" doc:"An earlier delivery stored the event"`
+	Results    []domain.InboundEventOutcome `json:"results" doc:"What each target did"`
+}
+
 type DispatchEventOutput struct {
-	Body map[string]any
+	Body DispatchEventResponse
 }
 
 // eventDispatch is the state of one delivery inside its transaction.
@@ -73,10 +79,9 @@ type eventDispatch struct {
 	// They go on the audit event only: nothing about them is stored or answered.
 	refused []map[string]string
 
-	outcomes  []domain.InboundEventOutcome
-	started   int
-	succeeded int
-	failed    int
+	outcomes []domain.InboundEventOutcome
+	started  int
+	failed   int
 }
 
 func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventInput) (*DispatchEventOutput, error) {
@@ -162,13 +167,21 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 	}
 	s.emitAuditEventAsync(ctx, domain.AuditActionEventSourceDispatched, "event_source", source.ID, details)
 
-	return &DispatchEventOutput{Body: map[string]any{
-		"dispatched": d.started,
-		"source":     req.Source,
-		"event_id":   d.event.ID,
-		"duplicate":  d.duplicate,
-		"results":    s.eventDispatchVisibleOutcomes(ctx, d),
-	}}, nil
+	response := DispatchEventResponse{
+		Dispatched: d.started,
+		Source:     req.Source,
+		EventID:    d.event.ID,
+		Duplicate:  d.duplicate,
+		Results:    s.eventDispatchVisibleOutcomes(ctx, d),
+	}
+	if d.failed > 0 {
+		slog.Warn("event dispatch: a target failed, asking for a redelivery",
+			"source_id", source.ID, "project_id", source.ProjectID, "event_id", d.event.ID, "failed", d.failed)
+		// The event and the targets that succeeded must outlive the 503.
+		commitRequestTxOnServerError(ctx)
+		return nil, &rawStatusError{status: http.StatusServiceUnavailable, body: response}
+	}
+	return &DispatchEventOutput{Body: response}, nil
 }
 
 // fanOutEvent stores the event and hands it to every target. Each target writes
@@ -190,7 +203,6 @@ func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatc
 	record := func(outcome domain.InboundEventOutcome) {
 		switch outcome.Result {
 		case domain.InboundEventStarted, domain.InboundEventWoke:
-			d.succeeded++
 		case domain.InboundEventFailed:
 			d.failed++
 		case domain.InboundEventRejected:
@@ -230,9 +242,6 @@ func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatc
 		record(s.dispatchEventToWait(ctx, d))
 	}
 
-	if d.failed > 0 && d.succeeded == 0 {
-		return errEventDispatchRetry
-	}
 	if err := publishEventDispatchRejections(ctx, tx, d, rejected); err != nil {
 		return err
 	}
