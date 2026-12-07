@@ -515,6 +515,9 @@ func (s *Server) handleRetryWorkflowRun(ctx context.Context, input *RetryWorkflo
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
+	if err := s.requireRetryEnvironment(ctx, run); err != nil {
+		return nil, err
+	}
 
 	if !run.Status.IsTerminal() {
 		return nil, huma.Error400BadRequest("can only retry a workflow run in terminal state")
@@ -675,6 +678,9 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
+	if err := s.requireRetryEnvironment(ctx, run); err != nil {
+		return nil, err
+	}
 
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
 	if err != nil {
@@ -734,6 +740,9 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	}
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
+	}
+	if err := s.requireRetryEnvironment(ctx, run); err != nil {
+		return nil, err
 	}
 	steps, err := s.store.ListStepsByWorkflowVersion(ctx, run.WorkflowID, run.WorkflowVersion)
 	if err != nil {
@@ -899,6 +908,10 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 		}
 		if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: "workflow run not found"})
+			continue
+		}
+		if err := s.requireRetryEnvironment(ctx, run); err != nil {
+			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: err.Error()})
 			continue
 		}
 		newRun, err := s.workflowEngine.RetryWorkflowRun(ctx, wrID)

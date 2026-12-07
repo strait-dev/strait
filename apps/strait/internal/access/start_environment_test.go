@@ -115,6 +115,27 @@ func TestStartEnvironment(t *testing.T) {
 		})
 	}
 
+	t.Run("a rerun is checked against the version it runs", func(t *testing.T) {
+		t.Parallel()
+		reruns := StartTargets{Store: startTargetsFake{
+			jobs:      map[string]string{"here": "env-a", "there": "env-b"},
+			workflows: map[string]int{"left": 2, "arrived": 2, "recurses": 2},
+			steps: map[string]map[int][]domain.WorkflowStep{
+				"left":     {1: {job("there")}, 2: {job("here")}},
+				"arrived":  {1: {job("here")}, 2: {job("there")}},
+				"recurses": {1: {job("here"), sub("recurses")}, 2: {job("there")}},
+			},
+		}}
+		ctx := context.Background()
+
+		require.ErrorIs(t, reruns.CheckRunEnvironment(ctx, bound, "left", 1), ErrForbidden)
+		require.NoError(t, reruns.CheckRunEnvironment(ctx, bound, "arrived", 1))
+		// The sub-workflow starts as it is now, even when it is the same workflow.
+		require.ErrorIs(t, reruns.CheckRunEnvironment(ctx, bound, "recurses", 1), ErrForbidden)
+		require.ErrorIs(t, reruns.CheckRunEnvironment(ctx, bound, "left", 3), ErrForbidden, "a version with no job")
+		assert.NoError(t, reruns.CheckRunEnvironment(ctx, Actor{Kind: KindAPIKey}, "left", 1))
+	})
+
 	t.Run("an actor bound to no environment is not checked", func(t *testing.T) {
 		t.Parallel()
 		unread := StartTargets{Store: startTargetsFake{err: errors.New("must not be read")}}

@@ -22,6 +22,8 @@ import (
 // each of two environments.
 type eventEnvFixture struct {
 	store *APIStoreMock
+	// failJob makes the queue refuse this job's run.
+	failJob string
 
 	mu        sync.Mutex
 	jobs      []string
@@ -84,6 +86,9 @@ func (f *eventEnvFixture) dispatch(t *testing.T, rawKey string) *httptest.Respon
 	queue := &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if run.JobID == f.failJob {
+			return errors.New("queue unavailable")
+		}
 		f.jobs = append(f.jobs, run.JobID)
 		return nil
 	}}
@@ -167,6 +172,26 @@ func TestEventDispatchEnvironment(t *testing.T) {
 		assert.ElementsMatch(t, []string{"job-staging", "job-prod"}, f.jobs)
 		assert.ElementsMatch(t, []string{"wf-staging", "wf-prod"}, f.workflows)
 		assert.Empty(t, f.refusedTargets(t))
+	})
+
+	t.Run("a refused redelivery leaves a failed target to a key that may start it", func(t *testing.T) {
+		t.Parallel()
+		project := eventEnvKey(rawKey, "")
+		staging := eventEnvKey(rawKey, "env-staging")
+		f := newEventEnvFixture(project)
+		deliverAs := func(key *domain.APIKey) int {
+			f.store.GetAPIKeyByHashFunc = func(context.Context, string) (*domain.APIKey, error) { return key, nil }
+			return f.dispatch(t, rawKey).Code
+		}
+		f.failJob = "job-prod"
+		require.Equal(t, http.StatusServiceUnavailable, deliverAs(project))
+		f.failJob, f.jobs = "", nil
+
+		require.Equal(t, http.StatusOK, deliverAs(staging))
+		assert.NotContains(t, f.jobs, "job-prod")
+
+		require.Equal(t, http.StatusOK, deliverAs(project))
+		assert.Contains(t, f.jobs, "job-prod")
 	})
 
 	t.Run("a target that cannot be checked starts nothing and the sender retries", func(t *testing.T) {

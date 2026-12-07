@@ -647,6 +647,9 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
 	}
+	if err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), "workflow", workflowID); err != nil {
+		return nil, startEnvironmentError(err, "workflow not found")
+	}
 
 	if !wf.Enabled {
 		return nil, huma.Error409Conflict("workflow is disabled")

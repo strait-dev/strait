@@ -305,6 +305,9 @@ func (s *Server) validateEventSubscriptionTarget(ctx context.Context, targetType
 	default:
 		return huma.Error400BadRequest("invalid event subscription target type")
 	}
+	if err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), targetType, targetID); err != nil {
+		return startEnvironmentError(err, "event subscription target not found")
+	}
 	return nil
 }
 
@@ -628,8 +631,7 @@ func (s *Server) dispatchEventSubscription(
 	if !match {
 		return eventDispatchSkipped
 	}
-	targets := access.StartTargets{Store: s.store}
-	if err := targets.CheckEnvironment(ctx, accessActor(ctx), sub.TargetType, sub.TargetID); err != nil {
+	if err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), sub.TargetType, sub.TargetID); err != nil {
 		slog.Warn("event dispatch: target not started for this caller",
 			"subscription_id", sub.ID, "target_id", sub.TargetID, "project_id", source.ProjectID, "error", err)
 		if errors.Is(err, access.ErrForbidden) {

@@ -1353,7 +1353,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "trigger-workflow", Method: http.MethodPost, Path: "/v1/workflows/{workflowID}/trigger",
-		Summary: "Trigger a workflow", Description: "Triggers a new execution of the workflow.",
+		Summary: "Trigger a workflow", Description: "Triggers a new execution of the workflow. An API key scoped to one environment gets 404 unless every job the workflow can run is in that environment.",
 		Tags: []string{"Workflows"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
 	}, s.handleTriggerWorkflow)
 
@@ -1475,8 +1475,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "subscribe-to-event-source", Method: http.MethodPost, Path: "/v1/event-sources/{sourceID}/subscribe",
-		Summary: "Subscribe to an event source", Description: "Creates a subscription linking a job or workflow to an event source.",
-		Tags: []string{"Event Sources"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Summary: "Subscribe to an event source", Description: "Creates a subscription linking a job or workflow to an event source. An API key scoped to one environment gets 404 for a target that is not in that environment.",
+		Tags: []string{"Event Sources"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleSubscribeToEventSource)
 
 	// Registered manually (not via RegisterTypedOp) because RegisterTypedOp
@@ -1561,7 +1561,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-replay-workflow-runs", Method: http.MethodPost, Path: "/v1/workflow-runs/bulk-replay",
-		Summary: "Bulk replay workflow runs", Description: "Replays multiple workflow runs matching the provided filters.",
+		Summary: "Bulk replay workflow runs", Description: "Replays multiple workflow runs matching the provided filters. An API key scoped to one environment gets a failed result for each run whose workflow version can run a job outside that environment.",
 		Tags: []string{"Workflow Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
 	}, s.handleBulkReplayWorkflowRuns)
 
@@ -1640,19 +1640,19 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "retry-workflow-step", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/steps/{stepRef}/retry",
-		Summary: "Retry a workflow step", Description: "Retries a failed workflow step.",
+		Summary: "Retry a workflow step", Description: "Retries a failed workflow step. An API key scoped to one environment gets 404 unless every job the run's workflow version can run is in that environment.",
 		Tags: []string{"Workflow Steps"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
 	}, s.handleRetryWorkflowStep)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "replay-workflow-subtree", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/steps/{stepRef}/replay-subtree",
-		Summary: "Replay a workflow subtree", Description: "Replays a workflow step and all of its downstream dependent steps.",
+		Summary: "Replay a workflow subtree", Description: "Replays a workflow step and all of its downstream dependent steps. An API key scoped to one environment gets 404 unless every job the run's workflow version can run is in that environment.",
 		Tags: []string{"Workflow Steps"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
 	}, s.handleReplayWorkflowSubtree)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "retry-workflow-run", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/retry",
-		Summary: "Retry a workflow run", Description: "Retries a failed workflow run from the beginning.",
+		Summary: "Retry a workflow run", Description: "Retries a failed workflow run from the beginning. An API key scoped to one environment gets 404 unless every job the run's workflow version can run is in that environment.",
 		Tags: []string{"Workflow Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
 	}, s.handleRetryWorkflowRun)
 

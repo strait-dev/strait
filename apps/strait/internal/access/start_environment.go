@@ -35,20 +35,36 @@ func (t StartTargets) CheckEnvironment(ctx context.Context, actor Actor, targetT
 	if actor.EnvironmentID == "" {
 		return nil
 	}
-	walk := startWalk{store: t.Store, environmentID: actor.EnvironmentID, seen: map[string]bool{}}
-	var err error
+	walk := t.walk(actor)
 	switch targetType {
 	case "job":
-		err = walk.job(ctx, targetID)
+		return walk.job(ctx, targetID)
 	case "workflow":
-		err = walk.workflow(ctx, targetID)
-		if err == nil && walk.jobs == 0 {
-			err = startOutsideEnvironment()
+		if err := walk.workflow(ctx, targetID); err != nil {
+			return err
 		}
+		return walk.requireJob()
 	default:
-		err = startOutsideEnvironment()
+		return startOutsideEnvironment()
 	}
-	return err
+}
+
+// CheckRunEnvironment is CheckEnvironment for running a workflow run again. A
+// retry runs the version the run started with, not the current one; its
+// sub-workflows start as they are now.
+func (t StartTargets) CheckRunEnvironment(ctx context.Context, actor Actor, workflowID string, version int) error {
+	if actor.EnvironmentID == "" {
+		return nil
+	}
+	walk := t.walk(actor)
+	if err := walk.versions(ctx, workflowID, version); err != nil {
+		return err
+	}
+	return walk.requireJob()
+}
+
+func (t StartTargets) walk(actor Actor) *startWalk {
+	return &startWalk{store: t.Store, environmentID: actor.EnvironmentID, seen: map[string]bool{}}
 }
 
 type startWalk struct {
@@ -57,6 +73,15 @@ type startWalk struct {
 	// seen holds the workflows already walked, so a cycle ends.
 	seen map[string]bool
 	jobs int
+}
+
+// requireJob refuses a workflow that runs no job: nothing places it in an
+// environment, so it takes a key of the whole project.
+func (w *startWalk) requireJob() error {
+	if w.jobs == 0 {
+		return startOutsideEnvironment()
+	}
+	return nil
 }
 
 func (w *startWalk) job(ctx context.Context, id string) error {
@@ -103,6 +128,11 @@ func (w *startWalk) workflow(ctx context.Context, id string) error {
 		}
 	}
 
+	return w.versions(ctx, id, versions...)
+}
+
+// versions walks the steps of these versions of one workflow.
+func (w *startWalk) versions(ctx context.Context, id string, versions ...int) error {
 	for _, version := range versions {
 		steps, err := w.store.ListStepsByWorkflowVersion(ctx, id, version)
 		if err != nil {

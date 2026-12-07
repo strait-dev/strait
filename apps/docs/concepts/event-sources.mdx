@@ -93,6 +93,8 @@ An API key scoped to one environment starts only the targets in that environment
 
 Strait does not start the other targets. The dispatch still answers `200` and counts only what started, and the `event_source.dispatched` audit event lists each refused subscription under `refused_targets` with the reason `environment_denied`. A key that is not scoped to an environment starts every matching target.
 
+Subscribing follows the same rule: an environment-scoped key gets `404` when it subscribes a job or workflow that it could not start. A workflow that runs no job needs a project-wide key. See [Environments](/concepts/environments#environment-scoped-api-keys).
+
 ### When a dispatch is not accepted
 
 An event is accepted when every matching subscription was written. If Strait cannot look up the source or cannot write a run for a matching subscription because of a database or queue fault, the dispatch answers `503` and releases the signature replay claim, so the sender can send the same signed event again. Send it again after a short wait.

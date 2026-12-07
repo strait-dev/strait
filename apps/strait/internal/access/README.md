@@ -29,7 +29,10 @@ the API wires to the store and its caches.
   or admin).
 - `StartTargets.CheckEnvironment(ctx, actor, targetType, targetID)` refuses an
   environment-scoped key a `job` or `workflow` that would run anything outside its
-  environment. Inbound event dispatch calls it for every matching subscription.
+  environment. Event dispatch, event source subscribe, and workflow trigger call it.
+  `CheckRunEnvironment(ctx, actor, workflowID, version)` is the same check for running a
+  workflow run again, against the version the run started with; run, step, subtree, and bulk
+  replay call it.
 - `CanReadOrg(actor, orgID)` admits a read across an organization's projects: a key of that
   organization, or the management secret.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.
@@ -46,7 +49,7 @@ What a caller must know:
 - An organization role opens no project. `Authorize` reads project roles only.
 - A workflow has no environment of its own. It is in one when it runs at least one job and
   every job it can run is there: step and compensation jobs of every version a start can
-  pick, and of its sub-workflows.
+  pick, and of its sub-workflows. A workflow that runs no job needs a project-wide key.
 
 ## Hides
 

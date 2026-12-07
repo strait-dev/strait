@@ -115,3 +115,27 @@ func respondAccessError(w http.ResponseWriter, r *http.Request, err error) {
 func accessError(err error) error {
 	return huma.NewError(accessStatus(err), access.Reason(err, "access denied"))
 }
+
+func (s *Server) startTargets() access.StartTargets {
+	return access.StartTargets{Store: s.store}
+}
+
+// startEnvironmentError answers a key whose environment does not cover what it
+// asked to start as if that did not exist, as every environment mismatch is
+// answered.
+func startEnvironmentError(err error, notFound string) error {
+	if errors.Is(err, access.ErrForbidden) {
+		return huma.Error404NotFound(notFound)
+	}
+	return accessError(err)
+}
+
+// requireRetryEnvironment refuses an environment-scoped key that would run again
+// a workflow run reaching outside its environment.
+func (s *Server) requireRetryEnvironment(ctx context.Context, run *domain.WorkflowRun) error {
+	err := s.startTargets().CheckRunEnvironment(ctx, accessActor(ctx), run.WorkflowID, run.WorkflowVersion)
+	if err != nil {
+		return startEnvironmentError(err, "workflow run not found")
+	}
+	return nil
+}
