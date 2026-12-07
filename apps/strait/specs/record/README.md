@@ -20,11 +20,12 @@ the verifier never reports an untouched chain as broken.
 ## Run
 
 ```sh
+# npm install -g everystate (run from this directory; npx resolves -config elsewhere)
 cd apps/strait/specs/record
-npx everystate Record.tla                                  # exit 0
-npx everystate -config RecordBroken.cfg Record.tla         # exit 12, NoFork
-npx everystate -config RecordBrokenCommit.cfg Record.tla   # exit 12, ChainValid
-npx everystate -config RecordBrokenVerify.cfg Record.tla   # exit 12, NoFalseAlarm
+everystate Record.tla                                  # exit 0
+everystate -config RecordBroken.cfg Record.tla         # exit 12, NoFork
+everystate -config RecordBrokenCommit.cfg Record.tla   # exit 12, ChainValid
+everystate -config RecordBrokenVerify.cfg Record.tla   # exit 12, NoFalseAlarm
 ```
 
 The broken configurations remove one guard each:
