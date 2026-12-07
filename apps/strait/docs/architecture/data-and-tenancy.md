@@ -241,7 +241,8 @@ A run deleted by retention, by a job delete or by a dead-letter purge takes ever
 it (`runDeleteSQL`). Its ready-event rows stay for `sweep_engine`.
 
 The purge deletes children before parents and the project row last. Its first transaction sets
-`projects.purge_started_at`, and a project that has it is not revived.
+`projects.purge_started_at`, and a project that has it is not revived. It takes the project's cost
+budgets, holds, reservations and recorded costs; the organization's own budgets stay.
 
 The Record goes after the project row, whatever the project's record retention says. Only the
 `strait_purge` database role may call `record_purge_project`, the one way a chain is removed; the

@@ -493,6 +493,21 @@ func (f serviceFixture) projectWithContent(t *testing.T, orgID, name string, run
 	exec(`INSERT INTO run_events (run_id, type) SELECT id, 'log' FROM runs WHERE project_id = $1`, project.ID)
 	exec(`INSERT INTO run_outputs (run_id, output_key, value) SELECT id, 'k', '1' FROM runs WHERE project_id = $1`, project.ID)
 
+	// A budget of the project and of a job, one of them breached, a reservation
+	// and a hold, beside the organization's own budget.
+	exec(`INSERT INTO cost_budgets (org_id, scope_kind, period, limit_microusd, on_breach)
+		SELECT org_id, 'organization', 'month', 1, 'warn' FROM projects WHERE id = $1 ON CONFLICT DO NOTHING`, project.ID)
+	exec(`WITH budget AS (
+			INSERT INTO cost_budgets (project_id, scope_kind, period, limit_microusd, on_breach)
+			VALUES ($1, 'project', 'day', 1, 'block') RETURNING id)
+		INSERT INTO cost_budget_breaches (budget_id, period_key) SELECT id, 'today' FROM budget`, project.ID)
+	exec(`INSERT INTO cost_budgets (project_id, scope_kind, scope_id, period, limit_microusd, on_breach)
+		VALUES ($1, 'job', $2, 'run', 1, 'hold')`, project.ID, job.ID)
+	exec(`INSERT INTO cost_reservations (run_id, project_id, job_id, claim_generation, amount_microusd)
+		SELECT id, project_id, definition_id, 1, 1 FROM runs WHERE project_id = $1 LIMIT 1`, project.ID)
+	exec(`INSERT INTO cost_holds (run_id, project_id, job_id, budget_ids, reason)
+		SELECT id, project_id, definition_id, '{}', 'test' FROM runs WHERE project_id = $1 LIMIT 1`, project.ID)
+
 	workflow, step, parentRun, parentStep, childRun := newID(), newID(), newID(), newID(), newID()
 	exec(`INSERT INTO workflows (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, workflow, project.ID, workflow)
 	exec(`INSERT INTO workflow_steps (id, workflow_id, step_ref) VALUES ($1, $2, 'a')`, step, workflow)
@@ -592,6 +607,9 @@ func TestPurgeProject(t *testing.T) {
 		assert.Zero(t, f.count(t, `SELECT count(*) FROM workflow_step_runs s
 			WHERE NOT EXISTS (SELECT 1 FROM workflow_runs w WHERE w.id = s.workflow_run_id)`))
 		assert.Equal(t, otherBefore, f.rowsByTable(t, otherScope.ProjectID()), "DB-079 another project is untouched")
+		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM cost_budgets WHERE scope_kind = 'organization'`),
+			"the organization keeps its budget")
+		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM cost_budget_breaches`), "only the neighbour's breach is left")
 	})
 
 	t.Run("DB-079 a large project is purged in bounded batches and cannot be revived once started", func(t *testing.T) {

@@ -224,6 +224,8 @@ var purgeSteps = []purgeStep{
 	purgeRows("event_subscriptions", purgeOfSources),
 	purgeOwned("event_sources"),
 
+	purgeOwned("cost_holds"),
+	purgeOwned("cost_reservations"),
 	purgeRuns,
 
 	purgeRows("workflow_progression_events", purgeOfWorkflowRun),
@@ -261,6 +263,9 @@ var purgeSteps = []purgeStep{
 	purgeOwned("job_memory"),
 	purgeRows("job_dependencies", purgeOfJob),
 	purgeOwned("job_versions"),
+	// Budgets of an organization name no project and stay.
+	purgeRows("cost_budget_breaches", `t.budget_id IN (SELECT id FROM cost_budgets WHERE project_id = $1)`),
+	purgeOwned("cost_budgets"),
 	purgeOwned("secrets"),
 	purgeOwned("connections"),
 	purgeOwned("jobs"),
