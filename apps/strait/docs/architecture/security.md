@@ -26,10 +26,23 @@ trigger and retry, run progression (approve, skip, force-complete, resume, pause
 compensate), workflow and canary changes (before the change and after it), and a job saved
 with chaining targets (`on_complete_trigger_*`, `on_failure_trigger_*`). Dispatch wakes only
 the waits registered there, and its `results` leave out everything outside the environment,
-including what an earlier delivery of the same event did. A workflow counts as in the environment when it runs at least one
-job and every job it can run is in it; one that runs no job needs a project-wide key. The
-limit is on the caller: a chain saved by a project-wide key still runs, and an
-`event_emit_key` step resolves a matching wait anywhere in the project.
+including what an earlier delivery of the same event did. A workflow counts as in the
+environment when it runs at least one job and every job it can run is in it; one that runs no
+job needs a project-wide key.
+
+The limit is on what the caller asks for, not on what saved work does later. Two results of
+that are accepted:
+
+- A chain saved by a project-wide key runs when an environment key triggers its source job,
+  and its target may be in another environment.
+- An environment key with `projects:read` reads the usage meters of its whole project.
+
+An `event_emit_key` step resolves a matching wait anywhere in the project.
+
+`/v1/deployments` is not limited by environment: an environment key creates, lists,
+finalizes, promotes, and rolls back the versions of any environment of its project. Nothing
+reads a deployment version when a run starts. These routes must be limited by environment
+before deployments drive execution.
 
 A request that names a project (get, delete, suspension, settings, usage meters, project
 budgets) passes `access.ProjectPaths`, which returns the store scope or refuses. The

@@ -61,6 +61,8 @@ curl -sS "$STRAIT_BASE_URL/v1/usage/meters?project_id=$STRAIT_PROJECT_ID&from=20
 }
 ```
 
+Meters belong to the project, so an [environment-scoped key](/concepts/environments#what-the-limit-does-not-cover) with `projects:read` reads the whole project's usage.
+
 `meters` has one entry per meter, with `0` when nothing was recorded. `limits` is empty when the project has no meter limit. `used` and `remaining` are for the current period, not the window you asked for. If the usage store cannot answer, the call returns `503` with code `service_degraded`.
 
 ## Usage headers

@@ -40,6 +40,8 @@ A job can define both success and failure triggers.
 
 An [environment-scoped API key](/concepts/environments#environment-scoped-api-keys) can save a job only when every chain target is in its environment. This covers the whole job, not only the fields in the request, so editing a job that already chains to another environment needs a project-wide key, or a request that removes the chain.
 
+Triggering is not limited the same way. A chain belongs to the job, so one that a project-wide key saved runs even when an environment-scoped key triggered the source job, and it may start work in another environment. Keep a chain inside one environment if the keys that trigger it must not reach others.
+
 ## Payload Mapping
 
 By default, the next job receives the completed job's result.

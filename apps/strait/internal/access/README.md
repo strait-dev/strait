@@ -66,6 +66,8 @@ What a caller must know:
 - A workflow has no environment of its own. It is in one when it runs at least one job and
   every job it can run is there: step and compensation jobs of every version a start can
   pick, and of its sub-workflows. A workflow that runs no job needs a project-wide key.
+- `/v1/deployments` is not limited by environment. Nothing reads a deployment version when a
+  run starts. Limit those routes by environment before deployments drive execution.
 
 ## Hides
 

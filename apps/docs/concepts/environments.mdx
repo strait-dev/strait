@@ -124,9 +124,15 @@ A workflow that runs no job, such as one made only of approvals, waits, or sleep
 
 A key outside the environment gets `404`, the same answer as for something that does not exist. A bulk request leaves such runs out.
 
-<Warning>
-The environment limit applies to the key that makes the request. A chain or a workflow step that a project-wide key saved still runs when an environment-scoped key triggers the job it starts from, and an `event_emit_key` step wakes a matching wait anywhere in the project.
-</Warning>
+### What the limit does not cover
+
+The limit applies to what the key asks for, not to what saved work does later.
+
+| Behavior | What it means |
+| :--- | :--- |
+| A [chain](/concepts/job-chaining) saved by a project-wide key | It runs when an environment-scoped key triggers its source job, and its target may be in another environment. |
+| [Usage meters](/api-reference/usage) | A key with `projects:read` reads the meters of its whole project, not only of its environment. |
+| An `event_emit_key` step | It wakes a matching wait anywhere in the project. |
 
 ## Related
 
