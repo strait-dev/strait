@@ -261,8 +261,8 @@ func TestBudgetHolds(t *testing.T) {
 		assert.Zero(t, released)
 
 		assert.Equal(t, domain.RunStateQueued, data.state("run-1"))
-		assert.EqualValues(t, 2, data.runs["run-1"].generation)
-		assert.EqualValues(t, 2, data.reservations["run-1"].ClaimGeneration, "the next claim's cost is reserved")
+		assert.EqualValues(t, 3, data.runs["run-1"].generation, "paused once and queued once")
+		assert.EqualValues(t, 3, data.reservations["run-1"].ClaimGeneration, "the next claim's cost is reserved")
 	})
 
 	t.Run("USE-059 a new period releases a held run", func(t *testing.T) {
@@ -393,10 +393,11 @@ func TestBudgetPerRun(t *testing.T) {
 	ctx := context.Background()
 	scope, err := store.NewProjectScope("proj-1")
 	require.NoError(t, err)
-	// report sends what the first attempt of run-1 has cost so far.
-	report := func(budgets *Budgets, total int64) (CostReportResult, error) {
-		return budgets.ReportRunCost(ctx, scope, CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: total})
+	// reportAs sends what the holder of one claim of run-1's first attempt has spent.
+	reportAs := func(budgets *Budgets, claim, total int64) (CostReportResult, error) {
+		return budgets.ReportRunCost(ctx, scope, CostReport{RunID: "run-1", Attempt: 1, Claim: claim, TotalMicroUSD: total})
 	}
+	report := func(budgets *Budgets, total int64) (CostReportResult, error) { return reportAs(budgets, 1, total) }
 	setup := func(budgetList ...domain.CostBudget) (*fakeBudgetData, *Budgets) {
 		data := newFakeBudgetData(budgetList...)
 		data.claim("run-1")
@@ -454,7 +455,7 @@ func TestBudgetPerRun(t *testing.T) {
 
 		require.NoError(t, budgets.Approve(ctx, scope, "run-1", "person", false))
 		data.runs["run-1"].state = domain.RunStateRunning
-		_, err = report(budgets, 40)
+		_, err = reportAs(budgets, data.runs["run-1"].generation, 40)
 		require.NoError(t, err)
 		assert.Equal(t, domain.RunStateRunning, data.state("run-1"))
 	})
@@ -485,7 +486,7 @@ func TestBudgetPerRun(t *testing.T) {
 		require.NoError(t, err)
 		data.runs["run-1"].generation = 2
 
-		result, err := report(budgets, 60)
+		result, err := reportAs(budgets, 2, 60)
 
 		require.ErrorIs(t, err, ErrBudgetExhausted)
 		assert.Equal(t, int64(120), result.RunMicroUSD)
@@ -494,7 +495,7 @@ func TestBudgetPerRun(t *testing.T) {
 	t.Run("USE-061 a waiting run records the cost and is stopped at its next claim, not now", func(t *testing.T) {
 		t.Parallel()
 		data, budgets := setup(perRun(domain.CostBudgetBlock))
-		data.runs["run-1"].state = domain.RunStateWaiting
+		data.runs["run-1"].state, data.runs["run-1"].generation = domain.RunStateWaiting, 2
 
 		result, err := report(budgets, 101)
 
@@ -528,14 +529,14 @@ func TestBudgetPerRun(t *testing.T) {
 		require.NoError(t, err)
 		data.runs["run-1"].generation = 2
 
-		_, err = report(budgets, 51)
+		_, err = reportAs(budgets, 2, 51)
 
 		var capErr *RunCostCapError
 		require.ErrorAs(t, err, &capErr)
 		assert.Equal(t, RunCostCapError{CapMicroUSD: 200, EarlierMicroUSD: 150}, *capErr)
 		assert.Len(t, data.charges, 1, "a rejected report records nothing")
 		assert.Equal(t, domain.RunStateRunning, data.state("run-1"))
-		result, err := report(budgets, 50)
+		result, err := reportAs(budgets, 2, 50)
 		require.NoError(t, err, "the cap itself may be reported")
 		assert.Equal(t, int64(200), result.RunMicroUSD)
 	})
@@ -554,18 +555,26 @@ func TestBudgetPerRun(t *testing.T) {
 		report  CostReport
 		wantErr error
 	}{
-		"USE-060 USE-061 a negative cost is rejected": {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: -1}, wantErr: ErrBudgetInvalid},
+		"USE-060 USE-061 a negative cost is rejected": {report: CostReport{RunID: "run-1", Attempt: 1, Claim: 1, TotalMicroUSD: -1}, wantErr: ErrBudgetInvalid},
 		"USE-060 USE-061 a mistaken unit is rejected": {
-			report:  CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: domain.DefaultMaxReportedCostPerRunMicroUSD + 1},
+			report:  CostReport{RunID: "run-1", Attempt: 1, Claim: 1, TotalMicroUSD: domain.DefaultMaxReportedCostPerRunMicroUSD + 1},
 			wantErr: ErrRunCostCapExceeded,
 		},
 		"USE-061 a value that would overflow a sum is rejected": {
-			report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: math.MaxInt64}, wantErr: ErrRunCostCapExceeded,
+			report: CostReport{RunID: "run-1", Attempt: 1, Claim: 1, TotalMicroUSD: math.MaxInt64}, wantErr: ErrRunCostCapExceeded,
 		},
-		"USE-061 another attempt cannot report":         {report: CostReport{RunID: "run-1", Attempt: 2, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict},
-		"USE-061 a run that is queued again cannot":     {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict, change: func(r *fakeBudgetRun) { r.state = domain.RunStateQueued }},
-		"USE-061 an unknown run is not found":           {report: CostReport{RunID: "run-2", Attempt: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunNotFound},
-		"USE-061 an ended run cannot report more spend": {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict, change: func(r *fakeBudgetRun) { r.state = domain.RunStateCompleted }},
+		"ACC-089 a claim the run has moved past cannot report": {
+			report: CostReport{RunID: "run-1", Attempt: 1, Claim: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict,
+			change: func(r *fakeBudgetRun) { r.generation = 2 },
+		},
+		"ACC-089 a report with no claim cannot": {
+			report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict,
+			change: func(r *fakeBudgetRun) { r.state, r.generation = domain.RunStateWaiting, 1 },
+		},
+		"USE-061 another attempt cannot report":         {report: CostReport{RunID: "run-1", Attempt: 2, Claim: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict},
+		"USE-061 a run that is queued again cannot":     {report: CostReport{RunID: "run-1", Attempt: 1, Claim: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict, change: func(r *fakeBudgetRun) { r.state = domain.RunStateQueued }},
+		"USE-061 an unknown run is not found":           {report: CostReport{RunID: "run-2", Attempt: 1, Claim: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunNotFound},
+		"USE-061 an ended run cannot report more spend": {report: CostReport{RunID: "run-1", Attempt: 1, Claim: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict, change: func(r *fakeBudgetRun) { r.state = domain.RunStateCompleted }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -77,7 +77,7 @@ func reportCost(ctx context.Context, t *testing.T, budgets *usage.Budgets, claim
 	require.NoError(t, err)
 	var attempt int
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT attempt FROM runs WHERE id = $1`, claim.RunID).Scan(&attempt))
-	return budgets.ReportRunCost(ctx, scope, usage.CostReport{RunID: claim.RunID, Attempt: attempt, TotalMicroUSD: total})
+	return budgets.ReportRunCost(ctx, scope, usage.CostReport{RunID: claim.RunID, Attempt: attempt, Claim: claim.Generation, TotalMicroUSD: total})
 }
 
 // TestBudgetsPostgres proves what the in-memory store cannot: decisions of concurrent
@@ -162,7 +162,7 @@ func TestBudgetsPostgres(t *testing.T) {
 		assert.Equal(t, "queued", runState(t, claim.RunID))
 		var generation int64
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT ready_generation FROM runs WHERE id = $1`, claim.RunID).Scan(&generation))
-		assert.Equal(t, claim.Generation+1, generation, "queued exactly once")
+		assert.Equal(t, claim.Generation+2, generation, "the hold released the claim and the run was queued exactly once")
 		require.ErrorIs(t, budgets.Approve(ctx, f.scope, claim.RunID, "late", false), store.ErrCostHoldNotFound)
 	})
 
@@ -253,6 +253,38 @@ func TestBudgetsPostgres(t *testing.T) {
 		assert.Equal(t, "queued", runState(t, claim.RunID))
 		_, err = reportCost(ctx, t, budgets, claim, 60)
 		require.ErrorIs(t, err, store.ErrRunConflict, "the held execution is over once the run is queued again")
+	})
+
+	t.Run("USE-061 a holder paused by a hold keeps reporting one total", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		_, err := store.New(testDB.Pool).UpsertCostBudget(ctx, f.scope, domain.CostBudget{
+			Scope: domain.CostBudgetJob, ScopeID: f.job.ID, Period: domain.CostPeriodRun,
+			LimitMicroUSD: 50, OnBreach: domain.CostBudgetHold,
+		})
+		require.NoError(t, err)
+		claim := f.claim(t)
+		budgets := newPGBudgets()
+		_, err = reportCost(ctx, t, budgets, claim, 51)
+		require.ErrorIs(t, err, usage.ErrBudgetHeld)
+
+		result, err := reportCost(ctx, t, budgets, claim, 60)
+		require.ErrorIs(t, err, usage.ErrBudgetHeld)
+
+		assert.EqualValues(t, 60, result.RunMicroUSD, "a total, not an increment")
+		assert.EqualValues(t, 60, usedTotal(t, testDB.Pool, f.project, usage.MeterReportedCost))
+	})
+
+	t.Run("ACC-089 a claim the run has moved past records nothing", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		claim := f.claim(t)
+		q := store.New(testDB.Pool)
+		require.NoError(t, q.UpdateRunStatus(ctx, claim.RunID, domain.RunStateRunning, domain.RunStateQueued, nil))
+		require.NoError(t, q.UpdateRunStatus(ctx, claim.RunID, domain.RunStateQueued, domain.RunStateRunning, nil))
+
+		_, err := reportCost(ctx, t, newPGBudgets(), claim, 10)
+
+		require.ErrorIs(t, err, store.ErrRunConflict)
+		assert.Zero(t, usedTotal(t, testDB.Pool, f.project, usage.MeterReportedCost))
 	})
 
 	t.Run("USE-061 the hourly cost stats keep reported cost apart from the run price", func(t *testing.T) {

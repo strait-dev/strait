@@ -14,7 +14,7 @@ risk tier and limits have no caller yet.
 | Concern | Names |
 |---|---|
 | Public ids | `IDPrefix`, `EncodeID`, `ParseID`, `DecodeID`, `NewID`, `IDGenerator`, `IDTime`, `RetentionCutoffID` |
-| Run states | `RunStateName`, `TransitionRun`, `CheckRunMove`, `NextRunStates` and the state predicates |
+| Run states | `RunStateName`, `TransitionRun`, `CheckRunMove`, `NextRunStates`, `RunClaimHeld` and the state predicates |
 | Failure reasons | `FailureReason`, `CheckRunFailureReason`, `CheckStepFailureReason`, `NeverRetry` |
 | Retries (used by `api`, `worker` and `scheduler`) | `RetryPolicy`, `RetryBackoffPolicy`, `MaxRetryDelaySecs`, `Job.RetryRules` |
 | Canceled calls | `ErrRunCanceled`, the cause of a call context ended by a cancel |

@@ -94,7 +94,7 @@ func TestSDKCost(t *testing.T) {
 		w, callbacks := send(t, service, 1, report(`{"cost_microusd":40}`))
 
 		assert.Equal(t, SDKCostResponse{RunCostMicroUSD: 40, Status: domain.RunStateRunning}, decode(t, w))
-		assert.Equal(t, []usage.CostReport{{RunID: "run-1", Attempt: 1, TotalMicroUSD: 40}}, service.reports)
+		assert.Equal(t, []usage.CostReport{{RunID: "run-1", Attempt: 1, Claim: testTokenClaim, TotalMicroUSD: 40}}, service.reports)
 		assert.Equal(t, []string{"proj-1"}, service.scopes)
 		assert.Empty(t, callbacks.ended)
 	})
@@ -145,7 +145,7 @@ func TestSDKCost(t *testing.T) {
 		"USE-061 a refused value is a bad request":        {body: `{"cost_microusd":-1}`, err: usage.NewBudgetInvalid("negative"), tokenAttempt: 1, want: http.StatusBadRequest, reaches: true},
 		"USE-061 a run that moved on is a conflict":       {body: `{"cost_microusd":1}`, err: store.ErrRunConflict, tokenAttempt: 1, want: http.StatusConflict, reaches: true},
 		"USE-061 a failed write is a server error":        {body: `{"cost_microusd":1}`, err: errors.New("connection refused"), tokenAttempt: 1, want: http.StatusInternalServerError, reaches: true},
-		"USE-061 a token of an earlier attempt is denied": {body: `{"cost_microusd":1}`, tokenAttempt: 2, want: http.StatusUnauthorized},
+		"USE-061 a token of an earlier attempt is denied": {body: `{"cost_microusd":1}`, tokenAttempt: 2, want: http.StatusConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

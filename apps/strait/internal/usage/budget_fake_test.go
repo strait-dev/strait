@@ -261,7 +261,9 @@ func (f *fakeBudgetData) UpdateRunStatus(_ context.Context, id string, from, to 
 		return store.ErrRunConflict
 	}
 	run.state, run.failure = to, fields
-	if to == domain.RunStateQueued {
+	// The store raises the generation whenever a run leaves its claim.
+	switch to {
+	case domain.RunStateQueued, domain.RunStateWaiting, domain.RunStatePaused:
 		run.generation++
 	}
 	return nil

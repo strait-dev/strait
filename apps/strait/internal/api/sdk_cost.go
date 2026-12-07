@@ -46,7 +46,8 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 		return nil, err
 	}
 	result, err := s.budgetService.ReportRunCost(ctx, scope, usage.CostReport{
-		RunID: input.RunID, Attempt: runTokenAttemptFromContext(ctx), TotalMicroUSD: *input.Body.CostMicroUSD,
+		RunID: input.RunID, Attempt: runTokenAttemptFromContext(ctx), Claim: runTokenClaimFromContext(ctx),
+		TotalMicroUSD: *input.Body.CostMicroUSD,
 	})
 	body := SDKCostResponse{RunCostMicroUSD: result.RunMicroUSD, Status: result.State}
 	var (

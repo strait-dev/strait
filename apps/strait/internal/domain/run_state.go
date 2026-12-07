@@ -173,3 +173,17 @@ func scanText(src any) (string, bool) {
 		return "", false
 	}
 }
+
+// RunClaimHeld reports whether claim still speaks for a run in state whose claim
+// generation is current. A holder that put its own run into waiting or paused
+// released the claim by doing so, which raised the generation by one, and stays
+// the last holder until the run is queued again.
+func RunClaimHeld(state RunStateName, current, claim int64) bool {
+	if claim <= 0 {
+		return false
+	}
+	if state == RunStateWaiting || state == RunStatePaused {
+		claim++
+	}
+	return current == claim
+}

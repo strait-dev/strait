@@ -15,6 +15,8 @@ type CostReport struct {
 	RunID string
 	// Attempt is the attempt the reporter was started for.
 	Attempt int
+	// Claim is the claim generation the reporter was handed.
+	Claim int64
 	// TotalMicroUSD is what this execution has cost so far. It is a total and not an
 	// increment, so sending a report again, or late, records nothing twice.
 	TotalMicroUSD int64
@@ -46,8 +48,8 @@ func reportKeyPrefix(runID string, generation int64) string {
 // already did stays recorded.
 //
 // A run that is not running is not moved: its next claim is decided on what it has spent.
-// A report for another attempt, or for a run that is neither running, waiting, nor paused,
-// returns store.ErrRunConflict and records nothing. A report that would take the run's
+// A report for another attempt, for a claim the run has moved past, or for a run that is
+// neither running, waiting, nor paused, returns store.ErrRunConflict and records nothing. A report that would take the run's
 // reported cost past the project's max_reported_cost_per_run_microusd returns a
 // *RunCostCapError, records nothing, and moves nothing.
 func (b *Budgets) ReportRunCost(ctx context.Context, scope store.ProjectScope, report CostReport) (CostReportResult, error) {
@@ -77,13 +79,15 @@ func (b *Budgets) ReportRunCost(ctx context.Context, scope store.ProjectScope, r
 		if err != nil {
 			return err
 		}
-		if run.Attempt != report.Attempt || !reportsCost(run.State) {
-			return fmt.Errorf("%w: run %s is not executing attempt %d", store.ErrRunConflict, report.RunID, report.Attempt)
+		if run.Attempt != report.Attempt || !reportsCost(run.State) ||
+			!domain.RunClaimHeld(run.State, run.Generation, report.Claim) {
+			return fmt.Errorf("%w: run %s is not executing attempt %d under claim %d",
+				store.ErrRunConflict, report.RunID, report.Attempt, report.Claim)
 		}
 		result.PreviousState, result.State = run.State, run.State
 		claim := RunClaim{
 			ProjectID: scope.ProjectID(), JobID: run.JobID, RunID: report.RunID,
-			Generation: run.Generation, State: run.State,
+			Generation: report.Claim, State: run.State,
 		}
 		if err := b.recordReport(ctx, tx, scope, claim, report.TotalMicroUSD); err != nil {
 			return err

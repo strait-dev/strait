@@ -39,17 +39,10 @@ type runTokenStateGetter interface {
 	GetRunTokenState(context.Context, string) (store.RunTokenState, error)
 }
 
-// runClaimSuperseded reports whether the run has moved past the claim a token was
-// minted for. A holder that put its own run into waiting or paused released the
-// claim by doing so and stays the last holder until the run is queued again.
+// runClaimSuperseded reports whether the run has moved past the attempt or the
+// claim a token was minted for.
 func runClaimSuperseded(run store.RunTokenState, attempt int, claim int64) bool {
-	if run.Attempt != attempt {
-		return true
-	}
-	if run.State == domain.RunStateWaiting || run.State == domain.RunStatePaused {
-		claim++
-	}
-	return run.ClaimGeneration != claim
+	return run.Attempt != attempt || !domain.RunClaimHeld(run.State, run.ClaimGeneration, claim)
 }
 
 const staleRunClaimMessage = "run token claim is stale: the run has moved on"
@@ -82,6 +75,11 @@ type activeRunMutationStore interface {
 func runTokenAttemptFromContext(ctx context.Context) int {
 	attempt, _ := ctx.Value(ctxRunAttemptKey).(int)
 	return attempt
+}
+
+func runTokenClaimFromContext(ctx context.Context) int64 {
+	claim, _ := ctx.Value(ctxRunClaimKey).(int64)
+	return claim
 }
 
 func (s *Server) guardedSDKMutationError(ctx context.Context, err error) error {
@@ -331,7 +329,7 @@ func (s *Server) revalidateRunTokenState(ctx context.Context) error {
 	if current.State.IsFinal() {
 		return huma.Error410Gone("run has reached a terminal state")
 	}
-	claim, _ := ctx.Value(ctxRunClaimKey).(int64)
+	claim := runTokenClaimFromContext(ctx)
 	if claim > 0 && runClaimSuperseded(current, runTokenAttemptFromContext(ctx), claim) {
 		return huma.Error409Conflict(staleRunClaimMessage)
 	}
