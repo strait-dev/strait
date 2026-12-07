@@ -21,6 +21,8 @@ const (
 // Sealed is one encrypted value: the data key that encrypted it, wrapped by a
 // key store, and the ciphertext. It holds nothing that opens it, so it is safe
 // to store. Its encoded form is what a "_sealed" column holds.
+//
+//nolint:recvcheck // Unmarshal needs a pointer receiver; the rest take values.
 type Sealed struct {
 	// Provider names the key provider that wrapped the data key.
 	Provider string
