@@ -572,8 +572,9 @@ var gridCrossing = map[string]map[string]gridReach{
 				"PUT /v1/projects/{projectID}/suspension",
 			},
 		},
-		// The secret belongs to the platform, not to a tenant: a route that
-		// takes an organization id serves the one it is given.
+		// The secret belongs to the platform, not to a tenant: a read that takes
+		// an organization id serves the one it is given. It writes nothing
+		// there while it names a project of another organization.
 		"another organization": {
 			reads: []string{
 				"GET /v1/anomaly-config",
@@ -586,7 +587,6 @@ var gridCrossing = map[string]map[string]gridReach{
 				"GET /v1/usage/history",
 				"GET /v1/usage/projects",
 			},
-			writes: []string{"PUT /v1/anomaly-config"},
 		},
 	},
 }

@@ -144,8 +144,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-anomaly-config", Method: http.MethodPut, Path: "/v1/anomaly-config",
-		Summary: "Update anomaly detection config", Description: "Sets the cost spike thresholds of an organization and, optionally, the smallest daily amount that can raise an alert. It needs an organization key that is not bound to an environment, or the management secret.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
+		Summary: "Update anomaly detection config", Description: "Sets the cost spike thresholds of an organization and, optionally, the smallest daily amount that can raise an alert. It needs an organization key that is not bound to an environment, or the management secret. An X-Project-Id sent with the management secret must name a project of the organization.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 501},
 	}, s.handleUpdateAnomalyConfig)
 
 	// -- Projects --

@@ -305,6 +305,19 @@ func (s *Server) handleUpdateAnomalyConfig(ctx context.Context, input *UpdateAno
 	if err := requireOrgScopedWrite(ctx, orgID); err != nil {
 		return nil, err
 	}
+	// The change is recorded in the project the caller acts in. A key's project
+	// is its own; the management secret's must be one of the organization's.
+	auditCtx := ctx
+	if isInternalCaller(ctx) {
+		org, err := s.requestOrgScope(ctx, orgID)
+		if err != nil {
+			return nil, err
+		}
+		if err := requireCallerProjectInOrg(ctx, org); err != nil {
+			return nil, err
+		}
+		auditCtx = auditContextInOrg(ctx, org)
+	}
 	if err := s.anomalyService.SetAnomalyConfig(ctx, orgID, input.Body.Warning, input.Body.Critical, input.Body.MinAmount); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
@@ -315,6 +328,6 @@ func (s *Server) handleUpdateAnomalyConfig(ctx context.Context, input *UpdateAno
 	if input.Body.MinAmount != nil {
 		details["min_amount_microusd"] = *input.Body.MinAmount
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionAnomalyConfigUpdated, "org", orgID, details)
+	s.emitAuditEvent(auditCtx, domain.AuditActionAnomalyConfigUpdated, "org", orgID, details)
 	return &UpdateAnomalyConfigOutput{Body: map[string]string{"status": "updated"}}, nil
 }
