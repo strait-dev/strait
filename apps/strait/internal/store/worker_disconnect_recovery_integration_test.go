@@ -11,6 +11,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -596,4 +597,51 @@ func TestIntegration_DeepSecDeleteStaleOfflineWorkers_DoesNotReserveIDsForever(t
 	))
 	require.EqualValues(t, 2, remaining)
 
+}
+
+// A workflow step's retry override is stored on the run, so a lost worker spends
+// that budget and not the job's.
+func TestRecoverStaleWorkerTasksSpendsTheRunsAttemptBudget(t *testing.T) {
+	ctx := context.Background()
+	env := mustEnv(t, ctx)
+	q := store.New(env.DB.Pool)
+
+	for name, tc := range map[string]struct {
+		jobAttempts, runAttempts int
+		want                     domain.RunStateName
+	}{
+		"the run allows more than its job":  {jobAttempts: 1, runAttempts: 3, want: domain.RunStateQueued},
+		"the run allows fewer than its job": {jobAttempts: 3, runAttempts: 1, want: domain.RunStateRunning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			projectID := testutil.ID("proj-" + name)
+			workerID := "worker-" + name
+			require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-budget", Name: name}))
+			job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
+			_, err := env.DB.Pool.Exec(ctx, `UPDATE jobs SET max_attempts = $2 WHERE id = $1`, job.ID, tc.jobAttempts)
+			require.NoError(t, err)
+			require.NoError(t, q.RegisterWorker(ctx, &domain.Worker{
+				ID: workerID, ProjectID: projectID, QueueName: "default", Hostname: "host", Version: "1.0",
+				Status: domain.WorkerStatusActive,
+			}))
+			_, err = env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = now() - interval '1 hour' WHERE id = $1`, workerID)
+			require.NoError(t, err)
+			running := domain.RunStateRunning
+			run := testutil.BuildRun(job, &testutil.RunOpts{Status: &running})
+			run.ExecutionMode = domain.ExecutionModeWorker
+			run.MaxAttemptsOverride = tc.runAttempts
+			require.NoError(t, q.CreateRun(ctx, run))
+			require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+				ID: testutil.ID("task-" + name), WorkerID: workerID, RunID: run.ID, ProjectID: projectID,
+				Status: domain.WorkerTaskStatusAssigned,
+			}))
+
+			_, err = q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
+			require.NoError(t, err)
+
+			got, err := q.GetRun(ctx, run.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Status)
+		})
+	}
 }
