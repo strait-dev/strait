@@ -30,7 +30,7 @@ docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-com
 Common causes:
 
 - **PostgreSQL is not reachable yet.** Strait retries the database for a few seconds on boot. If Postgres is still starting, give it a moment. If it never connects, verify `DATABASE_URL` and that the database accepts connections from the API host.
-- **A required secret is missing or too short.** `INTERNAL_SECRET` and `JWT_SIGNING_KEY` must be set, and `INTERNAL_SECRET` needs at least 16 characters. See [Environment Variables](/configuration/environment-variables).
+- **A required secret is missing or too short.** `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, and `ENCRYPTION_KEY` must be set, and `INTERNAL_SECRET` needs at least 16 characters. See [Environment Variables](/configuration/environment-variables).
 - **A migration is dirty** (see below).
 
 ## The dashboard cannot reach the API
@@ -59,10 +59,11 @@ Resolve the underlying SQL error, then restart. Do not edit historical migration
 
 ## Live updates and SSE stopped working
 
-Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on Redis and Sequin. If `/health/ready` shows `redis` as `down`, readiness fails. If it shows `sequin_cdc` as `down`, readiness reports `degraded` and Strait keeps serving runs, but dashboard updates driven by change data capture pause until Sequin connects again.
+Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on Redis. If `/health/ready` shows `redis` as `down`, readiness fails.
 
 - Verify `REDIS_URL` and that Redis is reachable.
-- Verify `SEQUIN_BASE_URL`, `SEQUIN_CONSUMER_NAME`, `SEQUIN_API_TOKEN`, and that the configured Sequin sink is active and connected to PostgreSQL with logical replication enabled. See [Real-time updates](/concepts/real-time).
+- Verify at least one `worker` or `all` mode process is running: it runs the event relay that publishes updates. See [Real-time updates](/concepts/real-time).
+- If `DB_PGBOUNCER_MODE=true`, verify `DATABASE_DIRECT_URL` connects to PostgreSQL directly.
 
 ## Runs are stuck or not progressing
 

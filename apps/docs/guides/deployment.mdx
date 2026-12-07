@@ -12,9 +12,8 @@ Strait runs as a single Go binary. You can run everything in one process or spli
 |---|---|
 | PostgreSQL | Stores projects, jobs, runs, workflows, and queued work. |
 | Redis | Powers the worker transport plane, rate limiting, and pub/sub notifications. |
-| Sequin | Streams PostgreSQL changes through CDC for real-time state propagation without database polling. |
 
-Use managed PostgreSQL and Redis if you want the lowest operational overhead. Sequin must run alongside the database, and PostgreSQL must enable logical replication (`wal_level=logical`). Strait fails fast when PostgreSQL, Redis, or Sequin is missing or unreachable.
+Use managed PostgreSQL and Redis if you want the lowest operational overhead. Strait fails fast when PostgreSQL or Redis is missing or unreachable. If `DB_PGBOUNCER_MODE=true`, also set `DATABASE_DIRECT_URL` to a direct PostgreSQL connection for the event relay.
 
 ## Required Secrets
 
@@ -24,8 +23,6 @@ Set these through your platform's secret manager.
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string. |
 | `REDIS_URL` | Redis connection string. |
-| `SEQUIN_BASE_URL` | Sequin API base URL. |
-| `SEQUIN_CONSUMER_NAME` | Sequin HTTP pull consumer name. |
 | `INTERNAL_SECRET` | Trusted service-to-service secret. |
 | `JWT_SIGNING_KEY` | Signs SDK run tokens. |
 | `ENCRYPTION_KEY` | Encrypts data at rest. |
@@ -67,8 +64,6 @@ Run a single-process deployment:
 docker run \
   -e DATABASE_URL=postgres://... \
   -e REDIS_URL=redis://... \
-  -e SEQUIN_BASE_URL=http://sequin:7376 \
-  -e SEQUIN_CONSUMER_NAME=strait-cdc \
   -e INTERNAL_SECRET=... \
   -e JWT_SIGNING_KEY=... \
   -e ENCRYPTION_KEY=... \
@@ -136,34 +131,10 @@ Run Strait as one or more long-lived processes. For small deployments, run a
 single `--mode all` process. For higher throughput, split API and worker
 capacity into separate processes by passing `--mode api` or `--mode worker`.
 
-## Sequin Deployment
-
-Sequin watches your database for changes (new runs, status updates, workflow progress) and streams them through Redis so Strait can deliver real-time updates, SSE events, and webhooks. It runs as a separate container included in Docker Compose, pinned to `sequin/sequin:v0.14.6`. No build step needed.
-
-```bash
-# From repo root
-bun run deploy:sequin
-```
-
-Sequin requires the following secrets configured in your deployment platform:
-
-| Secret | Description |
-| :--- | :--- |
-| `PG_HOSTNAME` | PostgreSQL host |
-| `PG_PORT` | PostgreSQL port |
-| `PG_USERNAME` | PostgreSQL user |
-| `PG_PASSWORD` | PostgreSQL password |
-| `PG_DATABASE` | Database name |
-| `PG_SSL` | Enable SSL (`true`) |
-| `REDIS_URL` | Redis connection string |
-| `SECRET_KEY_BASE` | Sequin internal encryption key |
-| `VAULT_KEY` | Sequin vault encryption key |
-
-### Region Strategy
+## Region Strategy
 
 - **Primary region**: Co-locate Strait with your database for lowest latency.
 - **Edge regions**: Deploy additional instances in other regions for faster API responses globally.
-- **Sequin**: Single instance, co-located with the database. Sequin maintains a persistent connection to the database to detect changes, so it must run in the same region. Multiple instances would cause duplicate event processing.
 
 For self-hosting, see the [Self-Hosting](/guides/self-hosting) guide.
 
@@ -185,17 +156,17 @@ Workers
     +-- strait --mode worker
 ```
 
-All instances share the same PostgreSQL, Redis, and Sequin runtime contract.
+All instances share the same PostgreSQL and Redis. Worker instances also run the event relay; one of them leads at a time.
 
 ## Baseline sizing
 
 | Deployment | Starting point | Notes |
 |---|---|---|
-| Development | 2 CPU, 2-4 GB RAM | Use `make dev`; the Compose stack exposes Postgres on `15432`, Redis on `16379`, Sequin on `7376`, and Strait on `8080`. |
+| Development | 2 CPU, 2-4 GB RAM | Use `make dev`; the Compose stack exposes Postgres on `15432`, Redis on `16379`, and Strait on `8080`. |
 | Small self-host | 2 CPU, 4 GB RAM | Keep `WORKER_CONCURRENCY=25` and `DB_MAX_CONNS=50` until load data says otherwise. |
 | Production single node | 4 CPU, 8 GB RAM | Start with `WORKER_CONCURRENCY=50` and `DB_MAX_CONNS=100`, then tune from queue depth, DB pool, and Redis latency metrics. |
 
-The Docker Compose defaults are intentionally conservative. Raise worker concurrency and Redis/Postgres connection pools together, and keep Sequin in the same region as PostgreSQL.
+The Docker Compose defaults are intentionally conservative. Raise worker concurrency and Redis/Postgres connection pools together.
 
 ## Placement
 

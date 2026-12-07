@@ -35,7 +35,7 @@ curl -sS "$STRAIT_BASE_URL/health/ready" \
   -H "X-Internal-Secret: $INTERNAL_SECRET" | jq
 ```
 
-Expected result: readiness identifies unhealthy subsystems such as PostgreSQL, Redis, Sequin, migrations, queue depth, or worker pool.
+Expected result: readiness identifies unhealthy subsystems such as PostgreSQL, Redis, migrations, queue depth, or worker pool.
 
 ## 3. Stop the Bleed
 

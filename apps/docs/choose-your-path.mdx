@@ -6,7 +6,7 @@ icon: "route"
 
 Start with Strait Cloud unless you have a specific reason to run the control plane yourself. Cloud gives you the shortest path to a production job: Strait runs the API, scheduler, worker plane, storage, and upgrades. Your job code still runs in your infrastructure.
 
-Run Strait yourself when you need local evaluation, air-gapped deployment, strict data residency, or direct operational control over PostgreSQL, Redis, Sequin, and the Strait process.
+Run Strait yourself when you need local evaluation, air-gapped deployment, strict data residency, or direct operational control over PostgreSQL, Redis, and the Strait process.
 
 | Question | Cloud | Self-host |
 |---|---|---|
@@ -70,4 +70,4 @@ Export the returned `id` as `STRAIT_PROJECT_ID`, then use the same API commands 
 
 ## Production Self-Hosting
 
-For a production self-hosted deployment, read [Self-Hosting](/guides/self-hosting) before exposing the API. Configure PostgreSQL backups, Redis persistence, Sequin, TLS, `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, `SECRET_ENCRYPTION_KEY`, retention, monitoring, and upgrade procedures before processing customer workloads.
+For a production self-hosted deployment, read [Self-Hosting](/guides/self-hosting) before exposing the API. Configure PostgreSQL backups, Redis persistence, TLS, `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, `ENCRYPTION_KEY`, `SECRET_ENCRYPTION_KEY`, retention, monitoring, and upgrade procedures before processing customer workloads.

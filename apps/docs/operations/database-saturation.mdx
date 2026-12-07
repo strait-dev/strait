@@ -43,7 +43,7 @@ Expected result: database latency starts decreasing.
 
 ## 3. Check Connection Budget
 
-For self-hosted stacks, `DB_MAX_CONNS` must account for API requests, workers, migrations, Sequin, and dashboard traffic.
+For self-hosted stacks, `DB_MAX_CONNS` must account for API requests, workers, migrations, the event relay, and dashboard traffic.
 
 If you scale horizontally, multiply per-process connection limits by process count.
 

@@ -17,12 +17,9 @@ random secrets.
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string. |
 | `REDIS_URL` | Redis connection string. Required unless `REDIS_SENTINEL_MASTER` and `REDIS_SENTINEL_ADDRS` are configured. |
-| `SEQUIN_BASE_URL` | Sequin API base URL. |
-| `SEQUIN_CONSUMER_NAME` | Sequin HTTP pull consumer name. |
-| `SEQUIN_API_TOKEN` | Sequin API token provisioned in the Sequin config. |
 | `INTERNAL_SECRET` | Secret for trusted service-to-service access. Minimum 16 characters; 32 or more recommended. |
 | `JWT_SIGNING_KEY` | Secret used to sign run tokens for SDK calls. 32 or more characters recommended. |
-| `ENCRYPTION_KEY` | Key used for encrypted data at rest. |
+| `ENCRYPTION_KEY` | Key used for encrypted data at rest. Startup fails without it. Generate one with `openssl rand -base64 32`. |
 | `SECRET_ENCRYPTION_KEY` | Key used to encrypt stored secrets. |
 | `STRAIT_ENV` | Deployment environment for runtime safety checks. Use `development` or `test` only outside production-like deployments. |
 
@@ -34,10 +31,6 @@ Example:
 ```bash
 export DATABASE_URL="postgres://strait:strait@localhost:15432/strait?sslmode=disable"
 export REDIS_URL="redis://localhost:16379"
-export SEQUIN_BASE_URL="http://localhost:7376"
-export SEQUIN_CONSUMER_NAME="strait-cdc"
-export SEQUIN_API_TOKEN="$(openssl rand -hex 32)"
-export SEQUIN_WEBHOOK_SECRET="$(openssl rand -hex 32)"
 export INTERNAL_SECRET="$(openssl rand -base64 32)"
 export JWT_SIGNING_KEY="$(openssl rand -base64 32)"
 export ENCRYPTION_KEY="$(openssl rand -base64 32)"
@@ -115,8 +108,7 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 | `ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint health writes per worker and endpoint. Failures always write immediately. |
 | `ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint circuit writes per worker and endpoint. Failures always write immediately. |
 | `JOB_DEPS_CACHE_TTL` | `5m` | Job dependency list cache TTL. Dependency create and delete invalidate affected entries. |
-| `CACHE_STATUS_READMODEL_TTL` | `5m` | Redis status read-model TTL for job runs and workflow runs. CDC updates use version compare-and-set so status does not move backward. |
-| `CACHE_SHARED_DEDUPE_TTL` | `10m` | Redis duplicate suppression TTL for CDC side effects and Sequin push webhooks. |
+| `CACHE_STATUS_READMODEL_TTL` | `5m` | Redis status read-model TTL for job runs and workflow runs. Updates use version compare-and-set so status does not move backward. |
 | `PERMISSION_CACHE_TTL` | `5m` | RBAC permission cache TTL. |
 | `PROJECT_QUOTA_CACHE_TTL` | `60s` | Project quota cache TTL. |
 
@@ -299,19 +291,11 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `CLICKHOUSE_FLUSH_INTERVAL` | `5s` | Max wait before flushing buffered ClickHouse events. |
 | `CLICKHOUSE_EXPORT_ENABLED` | `false` | Enable asynchronous export of run and workflow events to ClickHouse. |
 
-## CDC / Sequin
+## Event relay
 
 | Variable | Default | Description |
 |---|---|---|
-| `SEQUIN_BASE_URL` | - | Required Sequin API base URL. Strait starts the CDC pull consumer and exposes the push receiver during startup. |
-| `SEQUIN_CONSUMER_NAME` | - | Required Sequin HTTP pull consumer name. |
-| `SEQUIN_DATABASE_NAME` | `strait-db` | Sequin database name from the mounted Sequin config. |
-| `SEQUIN_API_TOKEN` | - | Bearer token used for Sequin API calls. |
-| `SEQUIN_WEBHOOK_SECRET` | - | HMAC-SHA256 secret used to verify Sequin push webhook request bodies. Required outside development and test environments. |
-| `SEQUIN_BATCH_SIZE` | `200` | Deprecated name of `CDC_BATCH_SIZE`. Used, with a startup warning, when only this one is set. Setting both to different values fails start. |
-| `SEQUIN_WAIT_TIME_MS` | `5000` | Deprecated name of `CDC_WAIT_TIME_MS`. Same rules as `SEQUIN_BATCH_SIZE`. |
-| `CDC_BATCH_SIZE` | `200` | Max CDC messages fetched per pull request. |
-| `CDC_WAIT_TIME_MS` | `5000` | Sequin long-poll wait time in milliseconds. |
+| `DATABASE_DIRECT_URL` | `DATABASE_URL` | Direct PostgreSQL connection for the event relay, which holds a session lock and listens for notifications. Required when `DB_PGBOUNCER_MODE=true`, because a transaction-mode pooler keeps neither. |
 
 ## Retention
 

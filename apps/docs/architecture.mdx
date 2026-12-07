@@ -45,9 +45,8 @@ You can start with `all` and split API and worker processes later as traffic gro
 |---|---|
 | PostgreSQL | Stores projects, jobs, runs, workflows, and queued work. |
 | Redis | Powers the worker transport plane, rate limiting, and pub/sub notifications. |
-| Sequin | Streams PostgreSQL changes through CDC so Strait components do not poll the database for real-time state. |
 
-Strait refuses to boot when any required service is missing or unreachable. Self-hosted Docker Compose includes the full stack Strait needs. For setup instructions, see [Quick Start](/quickstart) and [Deployment](/guides/deployment).
+Strait refuses to boot when either service is missing or unreachable. Live updates, webhooks, and notifications are driven by an event outbox in PostgreSQL, so no change data capture service is needed. Self-hosted Docker Compose includes the full stack Strait needs. For setup instructions, see [Quick Start](/quickstart) and [Deployment](/guides/deployment).
 
 ## Execution Modes
 

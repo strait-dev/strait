@@ -75,7 +75,7 @@
                   "operations/incident-response",
                   "operations/queue-backlog",
                   "operations/database-saturation",
-                  "operations/redis-sequin-outage",
+                  "operations/live-updates-outage",
                   "operations/webhook-delivery-backlog",
                   "operations/worker-fleet-scaling",
                   "concepts/debug-bundles"
