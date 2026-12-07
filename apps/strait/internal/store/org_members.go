@@ -198,6 +198,29 @@ func (q *Queries) HasOrgMembershipRecord(ctx context.Context, scope ProjectScope
 	return recorded, nil
 }
 
+// GetOrgRole returns a user's role in an organization, and an empty role when
+// they are not a member of it.
+func (q *Queries) GetOrgRole(ctx context.Context, org OrgScope, userID string) (domain.OrgRole, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetOrgRole")
+	defer span.End()
+
+	if _, err := bindOrgScope(org); err != nil {
+		return "", fmt.Errorf("get organization role: %w", err)
+	}
+	var role string
+	err := q.db.QueryRow(ctx,
+		`SELECT role FROM org_members WHERE org_id = org_id_of($1) AND user_id = $2`,
+		org.OrgID(), userID,
+	).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get organization role: %w", err)
+	}
+	return domain.OrgRole(role), nil
+}
+
 // requireOrgMember refuses a user outside the organization of a project. A
 // project in no organization has no membership to check.
 func (q *Queries) requireOrgMember(ctx context.Context, projectID, userID string) error {

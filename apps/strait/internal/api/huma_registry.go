@@ -836,8 +836,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-api-keys", Method: http.MethodGet, Path: "/v1/api-keys",
-		Summary: "List API keys", Description: "Returns all API keys for the current project.",
-		Tags: []string{"API Keys"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Summary: "List API keys", Description: "Returns the API keys of the current project, or with org_id the keys of an organization. An organization's keys are listed by one of its keys, by the internal secret, or by a signed-in owner or admin, with or without a role in the project.",
+		Tags: []string{"API Keys"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleListAPIKeys)
 
 	RegisterTypedOp(api, OpMeta{

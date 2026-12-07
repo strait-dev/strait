@@ -12,6 +12,7 @@ import (
 type OrgStore interface {
 	ResolveOrgScope(ctx context.Context, orgID string) (store.OrgScope, error)
 	GetOrgMembership(ctx context.Context, scope store.ProjectScope, userID string) (domain.OrgMembership, error)
+	GetOrgRole(ctx context.Context, org store.OrgScope, userID string) (domain.OrgRole, error)
 }
 
 var _ OrgStore = (*store.Queries)(nil)
@@ -44,6 +45,42 @@ func CanReadOrg(actor Actor, orgID string) error {
 		return deny(ErrForbidden, "org-scoped api key required for cross-project queries")
 	case actor.OrgID != orgID:
 		return deny(ErrForbidden, "api key does not belong to this organization")
+	}
+	return nil
+}
+
+// CanManage admits an action on what belongs to an organization as a whole,
+// such as its keys: the management secret acting for itself, a key of the
+// organization that is bound to no environment, or a person who is an owner or
+// admin of it. permission is what the action needs. A key holds it, and a token
+// limited by scopes names it.
+func (o Organizations) CanManage(ctx context.Context, actor Actor, orgID, permission string) error {
+	const reason = "only an owner or admin of the organization may do this"
+	switch {
+	case orgID == "":
+		return deny(ErrForbidden, reason)
+	case actor.Kind == KindInternal && actor.ID == "":
+		return nil
+	case actor.Kind == KindAPIKey:
+		if actor.OrgID != orgID || actor.EnvironmentID != "" || !domain.HasScope(actor.Scopes, permission) {
+			return deny(ErrForbidden, reason)
+		}
+		return nil
+	case !isPerson(actor):
+		return deny(ErrForbidden, reason)
+	case actor.Ceiling != nil && !domain.HasScope(actor.Ceiling, permission):
+		return deny(ErrForbidden, "token scopes do not include "+permission)
+	}
+	scope, err := o.Scope(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	role, err := o.Store.GetOrgRole(ctx, scope, actor.ID)
+	if err != nil {
+		return denyCause(ErrUnavailable, "failed to check organization membership", err)
+	}
+	if !role.ManagesOrg() {
+		return deny(ErrForbidden, reason)
 	}
 	return nil
 }

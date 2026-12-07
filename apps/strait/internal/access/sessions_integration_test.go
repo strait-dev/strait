@@ -122,3 +122,26 @@ func TestSessions(t *testing.T) {
 		require.ErrorIs(t, err, access.ErrForbidden)
 	})
 }
+
+func TestOrganizationManagement(t *testing.T) {
+	f := newAccessFixture(t)
+	ctx := t.Context()
+	f.project(t, "org-managed")
+	f.project(t, "org-neighbor")
+	org, err := f.q.ResolveOrgScope(ctx, "org-managed")
+	require.NoError(t, err)
+	require.NoError(t, f.q.AddOrgMember(ctx, org, "user-admin", domain.OrgRoleAdmin))
+	require.NoError(t, f.q.AddOrgMember(ctx, org, "user-plain", domain.OrgRoleMember))
+	organizations := access.Organizations{Store: f.q}
+	canManage := func(userID, orgID string) error {
+		return organizations.CanManage(ctx, access.Actor{Kind: access.KindUser, ID: userID}, orgID, domain.ScopeAPIKeysManage)
+	}
+
+	require.NoError(t, canManage("user-admin", "org-managed"))
+	require.ErrorIs(t, canManage("user-plain", "org-managed"), access.ErrForbidden)
+	require.ErrorIs(t, canManage("user-admin", "org-neighbor"), access.ErrForbidden)
+	require.ErrorIs(t, canManage("user-admin", "org-unknown"), access.ErrForbidden)
+
+	require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-admin"))
+	require.ErrorIs(t, canManage("user-admin", "org-managed"), access.ErrForbidden)
+}

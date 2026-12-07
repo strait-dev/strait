@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"time"
 
+	"strait/internal/access"
 	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
@@ -233,7 +235,7 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 	}
 	var keys []domain.APIKey
 	if input.OrgID != "" {
-		if err := requireOrgAPIKeyListAccess(ctx, input.OrgID); err != nil {
+		if err := s.requireOrgAPIKeyListAccess(ctx, input.OrgID); err != nil {
 			return nil, err
 		}
 		restoreRLS, rlsErr := s.useOrgWideAPIKeyListContext(ctx)
@@ -505,17 +507,44 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	return &RotateAPIKeyOutput{Body: body}, nil
 }
 
-func requireOrgAPIKeyListAccess(ctx context.Context, orgID string) error {
+// requireOrgAPIKeyListAccess admits the listing of an organization's keys: the
+// management secret, a key of the organization, or one of its owners or admins.
+func (s *Server) requireOrgAPIKeyListAccess(ctx context.Context, orgID string) error {
 	if orgID == "" {
 		return nil
 	}
 	if isInternalCaller(ctx) {
 		return nil
 	}
+	if actor := accessActor(ctx); actor.Kind == access.KindUser {
+		if err := s.organizations().CanManage(ctx, actor, orgID, domain.ScopeAPIKeysManage); err != nil {
+			return accessError(err)
+		}
+		return nil
+	}
 	if callerOrg := orgIDFromContext(ctx); callerOrg == "" || callerOrg != orgID {
 		return huma.Error403Forbidden("org_id does not match authenticated organization")
 	}
 	return nil
+}
+
+// requireAPIKeyList guards GET /v1/api-keys. A person listing an
+// organization's keys is admitted by their organization role, with or without a
+// role in the project; every other listing needs api-keys:manage there.
+func (s *Server) requireAPIKeyList(next http.Handler) http.Handler {
+	withPermission := s.requirePermission(domain.ScopeAPIKeysManage)(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		orgID := r.URL.Query().Get("org_id")
+		if orgID == "" || accessActor(r.Context()).Kind != access.KindUser {
+			withPermission.ServeHTTP(w, r)
+			return
+		}
+		if err := s.organizations().CanManage(r.Context(), accessActor(r.Context()), orgID, domain.ScopeAPIKeysManage); err != nil {
+			respondAccessError(w, r, err)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) useOrgWideAPIKeyListContext(ctx context.Context) (func(), error) {

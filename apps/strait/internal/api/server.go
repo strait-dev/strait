@@ -427,6 +427,7 @@ type AuthStore interface {
 	ListOIDCClaimMappings(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error)
 	DeleteOIDCClaimMapping(ctx context.Context, scope store.ProjectScope, id string) error
 	HasOrgMembershipRecord(ctx context.Context, scope store.ProjectScope, userID string) (bool, error)
+	GetOrgRole(ctx context.Context, org store.OrgScope, userID string) (domain.OrgRole, error)
 	IsSessionRevoked(ctx context.Context, sessionID string) (bool, error)
 	RevokeSessions(ctx context.Context, sessionIDs []string, until time.Time) error
 	ListRunsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error)

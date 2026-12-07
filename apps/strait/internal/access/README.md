@@ -9,8 +9,9 @@ the API wires to the store and its caches.
 - `KeyAuthenticator.Authenticate(ctx, clientIP, authorization)` verifies an API key and
   returns the `Actor` and the key row. It counts failures against a `Lockout`.
 - `SessionAuthenticator.Authenticate(ctx, clientIP, token, projectID)` verifies a dashboard
-  session token, refuses ended sessions, and admits the user to the project. An `Actor` with
-  no `RoleID` may only grant themselves a role; the caller enforces that.
+  session token, refuses ended sessions, and admits the user to the project: `projectID`, or
+  the one the token names when that is empty. An `Actor` with no `RoleID` may only use the
+  routes that check an organization role; the caller enforces that.
 - `AuthenticateMachine(ctx, mappings, token, projectID)` admits a verified OIDC token that
   holds no project role, with the scopes its claim mappings give. It refuses a subject that is
   or was a member of the project's organization. `MappingScopes`, `MachineClaimAllowed`, and
@@ -22,8 +23,10 @@ the API wires to the store and its caches.
 - `Roles` assigns and removes project roles and edits custom ones. It refuses with
   `ErrLastAdmin` a change that would leave a project with no admin.
 - `Organizations` builds the store scope of an organization (`Scope`), admits the creation
-  and rotation of organization-wide keys (`CanCreateKey`), and admits an organization owner
-  who grants themselves a project role (`CanSelfGrant`).
+  and rotation of organization-wide keys (`CanCreateKey`), admits an organization owner who
+  grants themselves a project role (`CanSelfGrant`), and admits an action on what belongs to
+  the whole organization (`CanManage`: the management secret, an organization key, or an owner
+  or admin).
 - `CanReadOrg(actor, orgID)` admits a read across an organization's projects: a key of that
   organization, or the management secret.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.

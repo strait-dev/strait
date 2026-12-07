@@ -36,6 +36,13 @@ func (m orgMembers) GetOrgMembership(_ context.Context, _ store.ProjectScope, us
 	return domain.OrgMembership{OrgID: m.org, Role: m.roles[userID]}, nil
 }
 
+func (m orgMembers) GetOrgRole(_ context.Context, org store.OrgScope, userID string) (domain.OrgRole, error) {
+	if m.err != nil || org.OrgID() != m.org {
+		return "", m.err
+	}
+	return m.roles[userID], nil
+}
+
 func testOrganizations() access.Organizations {
 	return access.Organizations{Store: orgMembers{org: testOrg, roles: map[string]domain.OrgRole{
 		"owner":  domain.OrgRoleOwner,
@@ -166,4 +173,60 @@ func TestParseOrganizationRole(t *testing.T) {
 	}
 	_, err := domain.ParseOrgRole("superuser")
 	assert.Error(t, err)
+}
+
+func TestWhoMayManageAnOrganization(t *testing.T) {
+	t.Parallel()
+	orgKey := access.Actor{Kind: access.KindAPIKey, ID: "apikey:k1", ProjectID: testProject, OrgID: testOrg, Scopes: []string{domain.ScopeProjectsManage}}
+	envKey := orgKey
+	envKey.EnvironmentID = "env-1"
+	weakKey := orgKey
+	weakKey.Scopes = []string{domain.ScopeProjectsRead}
+	projectKey := orgKey
+	projectKey.OrgID = ""
+	narrowOwner := person("owner")
+	narrowOwner.Ceiling = []string{domain.ScopeProjectsRead}
+
+	for name, tc := range map[string]struct {
+		actor   access.Actor
+		org     string
+		allowed bool
+	}{
+		"an owner":                               {actor: person("owner"), org: testOrg, allowed: true},
+		"an admin":                               {actor: person("admin"), org: testOrg, allowed: true},
+		"a plain member":                         {actor: person("member"), org: testOrg},
+		"a stranger":                             {actor: person("stranger"), org: testOrg},
+		"an owner of another organization":       {actor: person("owner"), org: "org-2"},
+		"an owner whose token lacks the scope":   {actor: narrowOwner, org: testOrg},
+		"an organization key":                    {actor: orgKey, org: testOrg, allowed: true},
+		"an organization key elsewhere":          {actor: orgKey, org: "org-2"},
+		"an organization key without the scope":  {actor: weakKey, org: testOrg},
+		"an environment-bound organization key":  {actor: envKey, org: testOrg},
+		"a project key":                          {actor: projectKey, org: testOrg},
+		"a machine":                              {actor: access.Actor{Kind: access.KindMachine, ID: "oidc:ci", Scopes: []string{domain.ScopeAll}}, org: testOrg},
+		"the management secret itself":           {actor: access.Actor{Kind: access.KindInternal}, org: testOrg, allowed: true},
+		"the management secret for the owner":    {actor: access.Actor{Kind: access.KindInternal, ID: "owner"}, org: testOrg, allowed: true},
+		"the management secret for a plain user": {actor: access.Actor{Kind: access.KindInternal, ID: "member"}, org: testOrg},
+		"no organization":                        {actor: access.Actor{Kind: access.KindInternal}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := testOrganizations().CanManage(t.Context(), tc.actor, tc.org, domain.ScopeProjectsManage)
+
+			if tc.allowed {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, access.ErrForbidden)
+		})
+	}
+
+	t.Run("a membership that cannot be read refuses", func(t *testing.T) {
+		t.Parallel()
+		organizations := access.Organizations{Store: orgMembers{org: testOrg, err: errors.New("down")}}
+
+		err := organizations.CanManage(t.Context(), person("owner"), testOrg, domain.ScopeProjectsManage)
+
+		require.ErrorIs(t, err, access.ErrUnavailable)
+	})
 }

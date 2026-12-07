@@ -159,7 +159,11 @@ describe("session token", () => {
 
     const token = await issueSessionToken({
       session: { id: "session-1" },
-      user: { id: "user-1", email: "person@example.com" },
+      user: {
+        id: "user-1",
+        email: "person@example.com",
+        activeProjectId: "project-1",
+      },
     });
 
     const { payload, protectedHeader } = await jwtVerify(
@@ -172,6 +176,7 @@ describe("session token", () => {
       sub: "user-1",
       sid: "session-1",
       token_use: "session",
+      project_id: "project-1",
     });
     expect((payload.exp as number) - (payload.iat as number)).toBe(300);
   });

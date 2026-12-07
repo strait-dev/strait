@@ -140,7 +140,12 @@ export const revokeSessions = async (sessionIds: string[]): Promise<void> => {
  */
 export const issueSessionToken = async (current: {
   session: { id: string };
-  user: { id: string; email?: string; name?: string };
+  user: {
+    id: string;
+    email?: string;
+    name?: string;
+    activeProjectId?: string | null;
+  };
 }): Promise<string | null> => {
   const issuer = process.env.SESSION_ISSUER;
   const audience = process.env.SESSION_AUDIENCE;
@@ -153,6 +158,9 @@ export const issueSessionToken = async (current: {
     token_use: "session",
     email: current.user.email,
     name: current.user.name,
+    // The API acts in this project when a request names none, after checking
+    // that the person belongs to it.
+    project_id: current.user.activeProjectId || undefined,
   })
     .setProtectedHeader({ alg: OIDC_ALGORITHM, typ: "JWT", kid: OIDC_KEY_ID })
     .setIssuer(issuer)

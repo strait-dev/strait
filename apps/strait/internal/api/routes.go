@@ -138,7 +138,7 @@ func (s *Server) routes() chi.Router {
 			"bearerAuth": {
 				Type:         "http",
 				Scheme:       "bearer",
-				Description:  "API key passed as Bearer token",
+				Description:  "API key passed as Bearer token. A dashboard session token is also accepted; it acts in the project it names unless X-Project-Id names another the person belongs to.",
 				BearerFormat: "strait_...",
 			},
 			"internalSecret": {
@@ -437,7 +437,7 @@ func (s *Server) routes() chi.Router {
 
 		r.Route("/api-keys", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateAPIKey))
-			r.With(s.requirePermission(domain.ScopeAPIKeysManage)).Get("/", TypedHandler(s, http.StatusOK, s.handleListAPIKeys))
+			r.With(s.requireAPIKeyList).Get("/", TypedHandler(s, http.StatusOK, s.handleListAPIKeys))
 			r.With(s.requirePermission(domain.ScopeAPIKeysManage)).Get("/expiring-soon", TypedHandler(s, http.StatusOK, s.handleListExpiringKeys))
 			r.With(s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Post("/{keyID}/rotate", TypedHandler(s, http.StatusCreated, s.handleRotateAPIKey))
 			r.With(s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Delete("/{keyID}", TypedHandler(s, http.StatusOK, s.handleRevokeAPIKey))

@@ -278,7 +278,8 @@ bun scripts/sync-organization-members.ts
 ```
 
 Server functions still call the Go API with `INTERNAL_SECRET`; `issueSessionToken` signs the
-token that replaces it.
+token that replaces it. The token names the user's active project, which the API uses when a
+request sends no `X-Project-Id`.
 
 ### Data Fetching
 

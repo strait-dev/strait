@@ -36,6 +36,8 @@ type Session struct {
 	UserID string
 	Email  string
 	Name   string
+	// ProjectID is the project the person has open, and may be empty.
+	ProjectID string
 }
 
 type sessionClaims struct {
@@ -43,6 +45,7 @@ type sessionClaims struct {
 	TokenUse  string `json:"token_use"`
 	Email     string `json:"email,omitempty"`
 	Name      string `json:"name,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -102,7 +105,10 @@ func (v SessionVerifier) Verify(ctx context.Context, token string) (Session, err
 	if claims.IssuedAt == nil || claims.ExpiresAt.Sub(claims.IssuedAt.Time) > SessionTokenMaxLifetime {
 		return Session{}, deny(ErrTokenInvalid, "session token lives too long")
 	}
-	return Session{ID: claims.SessionID, UserID: claims.Subject, Email: claims.Email, Name: claims.Name}, nil
+	return Session{
+		ID: claims.SessionID, UserID: claims.Subject, Email: claims.Email, Name: claims.Name,
+		ProjectID: claims.ProjectID,
+	}, nil
 }
 
 // SessionStore reads what decides whether a verified session may act in a
@@ -123,7 +129,8 @@ type SessionAuthenticator struct {
 }
 
 // Authenticate verifies the token, checks that the session has not ended, and
-// admits its user to the project: a member of the project's organization, or,
+// admits its user to the project: projectID, or the one the session names when
+// the request names none. Either way the user must belong to it: a member of the project's organization, or,
 // for a project in no organization, a holder of a role in it. The Actor has no
 // RoleID when the user holds no role there; such a user may do nothing but
 // grant themselves one.
@@ -147,6 +154,9 @@ func (a SessionAuthenticator) Authenticate(ctx context.Context, clientIP, token,
 	}
 	a.Lockout.ResetScoped(ctx, clientIP, ratelimit.AuthScopeSession)
 
+	if projectID == "" {
+		projectID = session.ProjectID
+	}
 	actor, err := a.admit(ctx, session, projectID)
 	if err != nil {
 		return Actor{}, Session{}, err
@@ -158,7 +168,7 @@ const noProjectAccess = "no access to project"
 
 func (a SessionAuthenticator) admit(ctx context.Context, session Session, projectID string) (Actor, error) {
 	if projectID == "" {
-		return Actor{}, deny(ErrForbidden, "X-Project-Id is required")
+		return Actor{}, deny(ErrForbidden, "the session names no project: send X-Project-Id")
 	}
 	if _, err := uuid.Parse(projectID); err != nil {
 		return Actor{}, denyCause(ErrForbidden, noProjectAccess, err)

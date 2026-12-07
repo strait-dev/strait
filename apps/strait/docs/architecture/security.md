@@ -11,7 +11,7 @@ which keys, and which hashes and signatures it computes. Words come from the
 | Credential | Actor | Grant | Project |
 |---|---|---|---|
 | API key | the key | its scopes | the key row |
-| Session token | a person | their project role and resource policies | `X-Project-Id`, checked against their organization |
+| Session token | a person | their project role and resource policies | `X-Project-Id`, or the token's `project_id`; checked against their organization |
 | OIDC token of a user with a role | a person | their project role, capped by the token's scopes | `X-Project-Id`, checked against their role |
 | OIDC token matching a claim mapping | a machine, `oidc:<subject>` | the mapping's role and scopes, capped by the token's scopes; never `*`, `api-keys:manage`, or `rbac:manage` | `X-Project-Id`, checked against `oidc_claim_mappings`; refused when the subject is or was a member of the project's organization |
 | Run token | one run | the run | the run |
@@ -44,9 +44,12 @@ request.
 3. The session id is looked up in `revoked_sessions`. The dashboard pushes ended sessions
    with `POST /v1/sessions/revocations`, which only the management secret may call. A row is
    kept 10 minutes, longer than any token issued before the session ended.
-4. The user must belong to the organization of the project in `X-Project-Id`, so removing a
-   member ends their access on the next request. A member with no project role may only call
-   `POST /v1/members/self-grant`, which admits organization owners.
+4. The project is `X-Project-Id`, or the token's `project_id` when the request names none.
+   The user must belong to its organization either way, so removing a member ends their access
+   on the next request.
+5. A member with no project role may only call `POST /v1/members/self-grant`, which admits
+   organization owners, and `GET /v1/api-keys?org_id=`, which admits owners and admins of
+   that organization.
 
 The server sets no session cookie. Cookie flags belong to the dashboard.
 

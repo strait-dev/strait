@@ -212,7 +212,9 @@ curl -X POST "$STRAIT_BASE_URL/v1/oidc-mappings" \
 
 A person signed in to the dashboard calls the API with a session token: a JWT that lives at most 5 minutes, signed by the dashboard and verified against the dashboard's key set. Configure it with `SESSION_JWKS_URL`, `SESSION_ISSUER`, and `SESSION_AUDIENCE`.
 
-- The request names its project with `X-Project-Id`. The user must belong to the project's organization.
+- The request acts in the project the session token names in `project_id`, which the dashboard sets to the project the user has open. Send `X-Project-Id` to act in another. Either way the user must belong to that project's organization, and a request with neither is refused.
+- Organization owners and admins can list the organization's API keys with `GET /v1/api-keys?org_id=...`, with or without a role in the project.
+- An owner with no role in a project can grant themselves one with `POST /v1/members/self-grant`. Owners who sign in to the dashboard through your identity provider do this from their session: an OIDC token sent straight to the API for a user with no role in the project is refused, and a machine token can never grant itself a role.
 - The user's project role decides what they may do. An organization member with no role can do nothing there; an organization owner can [grant themselves one](/guides/rbac#organization-owners).
 - Signing out, or an administrator ending the session, stops its tokens at once. Removing the user from the organization does the same.
 - `X-Actor-*` headers are ignored: the token is the identity. Strait sets no cookie.

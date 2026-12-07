@@ -202,6 +202,40 @@ func TestSessionAdmission(t *testing.T) {
 		})
 	}
 
+	named := sessionClaims("user-1", "session-1", time.Now())
+	named["project_id"] = testProject
+	namedToken := issuer.sign(t, "key-1", named)
+	admit := func(state sessionStore, token, projectID string) (access.Actor, error) {
+		authenticator := access.SessionAuthenticator{Verifier: issuer.verifier(), Store: state, Lockout: &openLockout{}}
+		actor, _, err := authenticator.Authenticate(context.Background(), "10.0.0.1", token, projectID)
+		return actor, err
+	}
+
+	t.Run("a request that names no project acts in the session's", func(t *testing.T) {
+		t.Parallel()
+		actor, err := admit(memberOfTestOrg(), namedToken, "")
+
+		require.NoError(t, err)
+		assert.Equal(t, testProject, actor.ProjectID)
+	})
+
+	t.Run("a request that names a project overrides the session's", func(t *testing.T) {
+		t.Parallel()
+		const other = "33333333-3333-3333-3333-333333333333"
+
+		actor, err := admit(memberOfTestOrg(), namedToken, other)
+
+		require.NoError(t, err)
+		assert.Equal(t, other, actor.ProjectID)
+	})
+
+	t.Run("the session's project is checked like any other", func(t *testing.T) {
+		t.Parallel()
+		_, err := admit(sessionStore{membership: domain.OrgMembership{OrgID: testOrg}}, namedToken, "")
+
+		require.ErrorIs(t, err, access.ErrForbidden)
+	})
+
 	t.Run("a refused token counts toward the lockout", func(t *testing.T) {
 		t.Parallel()
 		lockout := &openLockout{}

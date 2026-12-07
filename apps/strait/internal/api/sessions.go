@@ -15,12 +15,20 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// selfGrantPath is the one route a signed-in organization member without a
-// project role may call.
 const selfGrantPath = "/v1/members/self-grant"
 
-func isSelfGrant(r *http.Request) bool {
-	return r.Method == http.MethodPost && strings.TrimSuffix(r.URL.Path, "/") == selfGrantPath
+// isOrganizationRoute reports the routes a signed-in member without a role in
+// the project may reach. Each checks the person's organization role itself:
+// granting themselves a role, and listing the organization's keys.
+func isOrganizationRoute(r *http.Request) bool {
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	switch r.Method {
+	case http.MethodPost:
+		return path == selfGrantPath
+	case http.MethodGet:
+		return path == "/v1/api-keys" && r.URL.Query().Get("org_id") != ""
+	}
+	return false
 }
 
 // newKeySetClient fetches signing keys. The URL is operator configuration, so
@@ -47,7 +55,8 @@ func newSessionVerifier(cfg *config.Config) *access.SessionVerifier {
 }
 
 // sessionAuth authenticates a signed-in person by their session token. The
-// X-Actor headers are never read here: the token is the identity.
+// X-Actor headers are never read here: the token is the identity. X-Project-Id
+// is optional: without it the session's own project is used.
 func (s *Server) sessionAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
@@ -58,7 +67,7 @@ func (s *Server) sessionAuth(next http.Handler) http.Handler {
 			s.refuseSession(w, r, err)
 			return
 		}
-		if actor.RoleID == "" && !isSelfGrant(r) {
+		if actor.RoleID == "" && !isOrganizationRoute(r) {
 			recordAuthDecision(r.Context(), "session", "failure")
 			respondError(w, r, http.StatusForbidden, "no access to project")
 			return
