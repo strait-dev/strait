@@ -7,7 +7,9 @@ worker plane, the store, the scheduler, webhooks, notifications, and `projects` 
 ## Interface
 
 - **Key provider**: `KeyProvider` (`Name`, `NewDataKey`, `UnwrapDataKey`) with `KeyScope`,
-  `WrappedKey`, and `DataKey`. `NewLocalKeyProvider(current, previous...)` and
+  `WrappedKey`, and `DataKey`. `BatchKeyProvider` adds `UnwrapDataKeys`, which unwraps keys
+  of one scope together and returns all or none, naming the failed one with `*BatchError`.
+  `NewLocalKeyProvider(current, previous...)` and
   `NewKMSKeyProvider(client, defaultKeyID)` with `NewKMSClient`. `KeyScope.KeyID` names the
   KMS key of one environment; empty uses the default key. A call makes one attempt; the
   caller sets deadlines and retries. Errors: `ErrKeyStoreUnavailable`,
@@ -40,6 +42,8 @@ errors.
 ## Seams
 
 - **Key store** (`KeyProvider`): local key and AWS KMS. Real.
+- **Batch unwrap** (`BatchKeyProvider`): the local key only; KMS decrypts one key per call.
+  Hypothetical.
 - **KMS API** (`KMSAPI`): the AWS client. Tests point the real client at `kmsfake`.
 
 ## Edges

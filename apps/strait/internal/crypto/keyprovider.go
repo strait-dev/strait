@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"strconv"
 )
 
 // DataKeySize is the length of a data key: one AES-256 key per sealed value.
@@ -83,6 +84,31 @@ type KeyProvider interface {
 	// is the scope the key was wrapped for.
 	UnwrapDataKey(ctx context.Context, scope KeyScope, wrapped WrappedKey) (Secret, error)
 }
+
+// BatchKeyProvider is a KeyProvider that unwraps several data keys of one scope
+// in one operation, doing the work they share once. It adds no reuse of data
+// keys: every wrapped key is unwrapped by itself, and nothing is kept after the
+// call.
+type BatchKeyProvider interface {
+	KeyProvider
+	// UnwrapDataKeys returns the data keys inside wrapped, in order, under the
+	// rules of UnwrapDataKey. It returns every key or none. A failure of one
+	// wrapped key is a *BatchError naming it.
+	UnwrapDataKeys(ctx context.Context, scope KeyScope, wrapped []WrappedKey) ([]Secret, error)
+}
+
+// BatchError says which item of a batch failed. It matches what Err matches.
+type BatchError struct {
+	Index int
+	Err   error
+}
+
+func (e *BatchError) Error() string {
+	return "batch item " + strconv.Itoa(e.Index) + ": " + e.Err.Error()
+}
+
+// Unwrap returns the failure of the item.
+func (e *BatchError) Unwrap() error { return e.Err }
 
 // Typed failures of a KeyProvider. An error can match more than one: a deleted
 // key found while unwrapping is both ErrKeyDeleted and

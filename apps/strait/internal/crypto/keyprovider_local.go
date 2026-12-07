@@ -36,7 +36,7 @@ type LocalKeyProvider struct {
 	versions map[string]Secret
 }
 
-var _ KeyProvider = (*LocalKeyProvider)(nil)
+var _ BatchKeyProvider = (*LocalKeyProvider)(nil)
 
 // NewLocalKeyProvider returns a provider that wraps new data keys with current
 // and still unwraps keys wrapped with any of previous. Removing a key from
@@ -109,6 +109,35 @@ func (p *LocalKeyProvider) UnwrapDataKey(ctx context.Context, scope KeyScope, wr
 	if err := checkLocalCall(ctx, scope); err != nil {
 		return Secret{}, err
 	}
+	return p.unwrap(scope, wrapped, nil)
+}
+
+// UnwrapDataKeys returns the data keys inside wrapped, deriving the scope's
+// wrapping key once per key version rather than once per data key. The derived
+// keys live only for this call.
+func (p *LocalKeyProvider) UnwrapDataKeys(ctx context.Context, scope KeyScope, wrapped []WrappedKey) ([]Secret, error) {
+	if err := checkLocalCall(ctx, scope); err != nil {
+		return nil, err
+	}
+	ciphers := make(map[string]cipher.AEAD, 1)
+	keys := make([]Secret, 0, len(wrapped))
+	for i := range wrapped {
+		key, err := p.unwrap(scope, wrapped[i], ciphers)
+		if err != nil {
+			for _, unwrapped := range keys {
+				unwrapped.Destroy()
+			}
+			return nil, &BatchError{Index: i, Err: err}
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
+}
+
+// unwrap opens one wrapped key. ciphers, when not nil, keeps the wrapping
+// cipher of each key version for the rest of the caller's batch, which must all
+// be of the same scope.
+func (p *LocalKeyProvider) unwrap(scope KeyScope, wrapped WrappedKey, ciphers map[string]cipher.AEAD) (Secret, error) {
 	if wrapped.Provider != LocalKeyProviderName {
 		return Secret{}, ErrForeignWrappedKey
 	}
@@ -118,9 +147,15 @@ func (p *LocalKeyProvider) UnwrapDataKey(ctx context.Context, scope KeyScope, wr
 	if _, ok := p.versions[wrapped.KeyVersion]; !ok {
 		return Secret{}, ErrKeyVersionUnavailable
 	}
-	aead, err := p.wrappingCipher(wrapped.KeyVersion, scope)
-	if err != nil {
-		return Secret{}, err
+	aead, ok := ciphers[wrapped.KeyVersion]
+	if !ok {
+		var err error
+		if aead, err = p.wrappingCipher(wrapped.KeyVersion, scope); err != nil {
+			return Secret{}, err
+		}
+		if ciphers != nil {
+			ciphers[wrapped.KeyVersion] = aead
+		}
 	}
 	if len(wrapped.Blob) < aead.NonceSize() {
 		return Secret{}, ErrWrappedKeyInvalid

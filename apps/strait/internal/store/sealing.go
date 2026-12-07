@@ -18,6 +18,10 @@ import (
 type ValueSealer interface {
 	SealValue(ctx context.Context, scope crypto.KeyScope, plain []byte) (envelope []byte, keyVersion string, err error)
 	OpenValue(ctx context.Context, scope crypto.KeyScope, envelope []byte) ([]byte, error)
+	// OpenValues opens envelopes of one scope, in order, with as few key store
+	// calls as it can. It returns every value or none, and a failure of one
+	// envelope is a *crypto.BatchError naming it.
+	OpenValues(ctx context.Context, scope crypto.KeyScope, envelopes [][]byte) ([][]byte, error)
 }
 
 // ErrSealerNotConfigured means a sealed value was written or read with no key
@@ -84,6 +88,59 @@ func (q *Queries) openValue(ctx context.Context, projectID, environmentID string
 	}
 	defer clear(plain)
 	return crypto.NewSecret(plain), nil
+}
+
+// openEnvironmentValues opens values of one project, each owned by the
+// environment at the same position, in one batch per environment. The values
+// come back in order. On failure none do, and failed is the position of the
+// value at fault, or -1 when no single value is.
+func (q *Queries) openEnvironmentValues(
+	ctx context.Context, projectID string, environmentIDs []string, sealed []domain.SealedValue,
+) (values []crypto.Secret, failed int, err error) {
+	if len(sealed) == 0 {
+		return nil, -1, nil
+	}
+	if q.sealer == nil {
+		return nil, 0, fmt.Errorf("%w: %w", ErrValueNotOpened, ErrSealerNotConfigured)
+	}
+
+	var order []string
+	positions := make(map[string][]int, 1)
+	for i, environmentID := range environmentIDs {
+		if _, seen := positions[environmentID]; !seen {
+			order = append(order, environmentID)
+		}
+		positions[environmentID] = append(positions[environmentID], i)
+	}
+
+	values = make([]crypto.Secret, len(sealed))
+	for _, environmentID := range order {
+		at := positions[environmentID]
+		envelopes := make([][]byte, len(at))
+		for i, position := range at {
+			envelopes[i] = sealed[position].Reveal()
+		}
+		plains, openErr := q.sealer.OpenValues(ctx, crypto.KeyScope{ProjectID: projectID, EnvironmentID: environmentID}, envelopes)
+		if openErr == nil && len(plains) != len(envelopes) {
+			openErr = fmt.Errorf("sealer returned %d values for %d envelopes", len(plains), len(envelopes))
+		}
+		if openErr != nil {
+			failed = -1
+			var batchErr *crypto.BatchError
+			if errors.As(openErr, &batchErr) && batchErr.Index >= 0 && batchErr.Index < len(at) {
+				failed, openErr = at[batchErr.Index], batchErr.Err
+			}
+			for _, value := range values {
+				value.Destroy()
+			}
+			return nil, failed, fmt.Errorf("%w: %w", ErrValueNotOpened, openErr)
+		}
+		for i, position := range at {
+			values[position] = crypto.NewSecret(plains[i])
+			clear(plains[i])
+		}
+	}
+	return values, -1, nil
 }
 
 // ErrProjectDeleted means a write named a project that is soft-deleted.

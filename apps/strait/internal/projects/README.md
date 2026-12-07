@@ -48,8 +48,10 @@ Sealing:
   `ErrUnknownKeyProvider` for any other kind than `local` and `aws-kms`.
 - `NewSealer(keys, opts...)` with `WithKeyCallTimeout`, `WithKeyRetry`, `WithSealLogger`.
 - `Sealer.Seal(ctx, Scope, plain) (Sealed, error)` and
-  `Sealer.Open(ctx, Scope, Sealed) ([]byte, error)`. `NewStoreSealer(sealer)` adapts the two
-  to `store.ValueSealer`.
+  `Sealer.Open(ctx, Scope, Sealed) ([]byte, error)`.
+- `Sealer.OpenAll(ctx, Scope, []Sealed) ([][]byte, error)` opens values of one scope in order.
+  It returns all of them or none, and a `*crypto.BatchError` names the value at fault.
+- `NewStoreSealer(sealer)` adapts the three to `store.ValueSealer`.
 - `Sealed.MarshalBinary` and `ParseSealed`: the bytes a `_sealed` column holds. Store them
   whole; `Sealed.KeyVersion` may be copied to its own column.
 - Sealing errors also include `ErrSealedInvalid`, `ErrSealedByOtherProvider`, and
@@ -66,7 +68,8 @@ store errors behind each typed error.
 
 ## Seams
 
-- **Key store** (`crypto.KeyProvider`): the local key and AWS KMS. Real.
+- **Key store** (`crypto.KeyProvider`): the local key and AWS KMS. Real. Only the local key
+  also offers `crypto.BatchKeyProvider`.
 - **Database** (`Store`, `ConnectionStore`, `PurgeStore`, `RecordPurgeStore`): `store.Queries`,
   and fakes in unit tests. Hypothetical.
 
@@ -97,6 +100,20 @@ role connection, its Record
 4. Seal gets a new data key and its wrapped form from the key provider, encrypts the value
    with the data key binding the envelope header and the scope, then zeroes the data key.
 5. Open unwraps the data key under the same scope and authenticates before returning bytes.
+6. OpenAll unwraps the data keys of all values before it decrypts any: in one operation when
+   the key provider offers a batch form, otherwise one call per value, eight at a time, with
+   the first failure canceling the rest.
+
+### Costs
+
+| Operation | Key store calls |
+|---|---|
+| Seal one value | 1 |
+| `OpenAll` of n values, local key | 1; the wrapping key is derived once per key version |
+| `OpenAll` of n values, AWS KMS | n, in rounds of 8 |
+
+Reducing the KMS calls would need values to share data keys, which the first rule below
+forbids.
 
 ## Invariants and gotchas
 

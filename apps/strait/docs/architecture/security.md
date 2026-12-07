@@ -152,6 +152,9 @@ The scope is a project and an environment. It is bound twice: the key provider r
 unwrap the data key under another scope, and the ciphertext authenticates the scope and the
 whole envelope header. A value sealed for one environment does not open for another.
 
+`Sealer.OpenAll` opens several values of one scope. Each still has its own data key: the local
+provider unwraps them in one operation, and KMS gets one decrypt per value, a few at a time.
+
 ### Key providers
 
 | Provider | Wrapping key | Key version | Rotation |

@@ -18,6 +18,7 @@ import (
 
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
+	"github.com/sourcegraph/conc/pool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -55,6 +56,9 @@ const (
 	defaultKeyBackoffMax  = time.Second
 	keyBackoffJitter      = 0.2
 )
+
+// maxConcurrentUnwraps bounds the key store calls one OpenAll has in flight.
+const maxConcurrentUnwraps = 8
 
 // instrumentationName labels the package's spans and metrics.
 const instrumentationName = "strait/projects"
@@ -135,6 +139,26 @@ func (s *Sealer) Open(ctx context.Context, scope Scope, sealed Sealed) ([]byte, 
 	return plain, nil
 }
 
+// OpenAll decrypts values of one scope and returns them in order. It returns all
+// of them or none; a failure of one value is a *crypto.BatchError naming it.
+//
+// Every value has its own data key. A provider that unwraps in batches is asked
+// once; any other gets one call per value, a few at a time.
+func (s *Sealer) OpenAll(ctx context.Context, scope Scope, sealed []Sealed) ([][]byte, error) {
+	if len(sealed) == 0 {
+		return nil, nil
+	}
+	ctx, span := otel.Tracer(instrumentationName).Start(ctx, "projects.OpenAll", s.spanAttributes())
+	defer span.End()
+
+	plains, err := s.openAll(ctx, scope, sealed)
+	if err != nil {
+		recordSealError(span, err)
+		return nil, err
+	}
+	return plains, nil
+}
+
 func (s *Sealer) seal(ctx context.Context, scope Scope, plain []byte) (Sealed, error) {
 	if err := scope.Validate(); err != nil {
 		return Sealed{}, fmt.Errorf("seal: %w", err)
@@ -173,32 +197,130 @@ func (s *Sealer) open(ctx context.Context, scope Scope, sealed Sealed) ([]byte, 
 	if err := scope.Validate(); err != nil {
 		return nil, fmt.Errorf("open: %w", err)
 	}
-	if err := sealed.validate(); err != nil {
+	wrapped, err := s.wrappedKey(sealed)
+	if err != nil {
 		return nil, err
 	}
-	if sealed.Provider != s.keys.Name() {
-		return nil, ErrSealedByOtherProvider
-	}
 	dataKey, err := callKeyStore(ctx, s, func(ctx context.Context) (crypto.Secret, error) {
-		return s.keys.UnwrapDataKey(ctx, scope, crypto.WrappedKey{
-			Provider:   sealed.Provider,
-			KeyID:      sealed.KeyID,
-			KeyVersion: sealed.KeyVersion,
-			Blob:       sealed.WrappedKey,
-		})
+		return s.keys.UnwrapDataKey(ctx, scope, wrapped)
 	})
-	switch {
-	case err == nil:
-	case errors.Is(err, crypto.ErrWrappedKeyInvalid):
-		return nil, fmt.Errorf("%w: %w", ErrSealedInvalid, err)
-	case errors.Is(err, crypto.ErrKeyVersionUnavailable):
-		s.alertKeyVersionUnavailable(ctx, scope, sealed)
-		return nil, fmt.Errorf("%w: %w", ErrOpenUnavailable, err)
-	default:
-		return nil, fmt.Errorf("%w: %w", ErrOpenUnavailable, err)
+	if err != nil {
+		return nil, s.unwrapError(ctx, scope, sealed, err)
 	}
 	defer dataKey.Destroy()
+	return decrypt(scope, sealed, dataKey)
+}
 
+func (s *Sealer) openAll(ctx context.Context, scope Scope, sealed []Sealed) ([][]byte, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, fmt.Errorf("open: %w", err)
+	}
+	wrapped := make([]crypto.WrappedKey, len(sealed))
+	for i := range sealed {
+		key, err := s.wrappedKey(sealed[i])
+		if err != nil {
+			return nil, &crypto.BatchError{Index: i, Err: err}
+		}
+		wrapped[i] = key
+	}
+	dataKeys, err := s.unwrapAll(ctx, scope, wrapped)
+	if err != nil {
+		var failed *crypto.BatchError
+		if errors.As(err, &failed) {
+			return nil, &crypto.BatchError{
+				Index: failed.Index,
+				Err:   s.unwrapError(ctx, scope, sealed[failed.Index], failed.Err),
+			}
+		}
+		return nil, fmt.Errorf("%w: %w", ErrOpenUnavailable, err)
+	}
+	defer destroyKeys(dataKeys)
+
+	plains := make([][]byte, len(sealed))
+	for i := range sealed {
+		plain, err := decrypt(scope, sealed[i], dataKeys[i])
+		if err != nil {
+			for _, opened := range plains[:i] {
+				clear(opened)
+			}
+			return nil, &crypto.BatchError{Index: i, Err: err}
+		}
+		plains[i] = plain
+	}
+	return plains, nil
+}
+
+// unwrapAll returns the data key of every wrapped key of one scope, or none. A
+// failure of one key is a *crypto.BatchError naming it; the first failure
+// cancels the calls still in flight.
+func (s *Sealer) unwrapAll(ctx context.Context, scope Scope, wrapped []crypto.WrappedKey) ([]crypto.Secret, error) {
+	if batch, ok := s.keys.(crypto.BatchKeyProvider); ok {
+		keys, err := callKeyStore(ctx, s, func(ctx context.Context) ([]crypto.Secret, error) {
+			return batch.UnwrapDataKeys(ctx, scope, wrapped)
+		})
+		if err == nil && len(keys) != len(wrapped) {
+			destroyKeys(keys)
+			return nil, fmt.Errorf("%w: %d data keys for %d wrapped keys",
+				crypto.ErrKeyStoreUnavailable, len(keys), len(wrapped))
+		}
+		return keys, err
+	}
+
+	keys := make([]crypto.Secret, len(wrapped))
+	calls := pool.New().
+		WithContext(ctx).
+		WithMaxGoroutines(maxConcurrentUnwraps).
+		WithCancelOnError().
+		WithFirstError()
+	for i := range wrapped {
+		calls.Go(func(ctx context.Context) error {
+			key, err := callKeyStore(ctx, s, func(ctx context.Context) (crypto.Secret, error) {
+				return s.keys.UnwrapDataKey(ctx, scope, wrapped[i])
+			})
+			if err != nil {
+				return &crypto.BatchError{Index: i, Err: err}
+			}
+			keys[i] = key
+			return nil
+		})
+	}
+	if err := calls.Wait(); err != nil {
+		destroyKeys(keys)
+		return nil, err
+	}
+	return keys, nil
+}
+
+// wrappedKey checks that sealed can be opened here and returns its wrapped data
+// key.
+func (s *Sealer) wrappedKey(sealed Sealed) (crypto.WrappedKey, error) {
+	if err := sealed.validate(); err != nil {
+		return crypto.WrappedKey{}, err
+	}
+	if sealed.Provider != s.keys.Name() {
+		return crypto.WrappedKey{}, ErrSealedByOtherProvider
+	}
+	return crypto.WrappedKey{
+		Provider:   sealed.Provider,
+		KeyID:      sealed.KeyID,
+		KeyVersion: sealed.KeyVersion,
+		Blob:       sealed.WrappedKey,
+	}, nil
+}
+
+// unwrapError turns a key store failure into the outcome of opening sealed, and
+// raises the alert for a key version that is gone.
+func (s *Sealer) unwrapError(ctx context.Context, scope Scope, sealed Sealed, err error) error {
+	switch {
+	case errors.Is(err, crypto.ErrWrappedKeyInvalid):
+		return fmt.Errorf("%w: %w", ErrSealedInvalid, err)
+	case errors.Is(err, crypto.ErrKeyVersionUnavailable):
+		s.alertKeyVersionUnavailable(ctx, scope, sealed)
+	}
+	return fmt.Errorf("%w: %w", ErrOpenUnavailable, err)
+}
+
+func decrypt(scope Scope, sealed Sealed, dataKey crypto.Secret) ([]byte, error) {
 	aead, err := dataCipher(dataKey)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrOpenUnavailable, err)
@@ -208,6 +330,12 @@ func (s *Sealer) open(ctx context.Context, scope Scope, sealed Sealed) ([]byte, 
 		return nil, fmt.Errorf("%w: ciphertext does not authenticate", ErrSealedInvalid)
 	}
 	return plain, nil
+}
+
+func destroyKeys(keys []crypto.Secret) {
+	for _, key := range keys {
+		key.Destroy()
+	}
 }
 
 // alertKeyVersionUnavailable raises the operator alert: values sealed with that

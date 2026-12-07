@@ -658,14 +658,23 @@ func (q *Queries) GetResolvedEnvironmentVariables(ctx context.Context, scope Ten
 	for _, v := range variables {
 		winners[v.name] = v
 	}
-	resolved := make(map[string]string, len(winners))
-	for name, v := range winners {
-		value, err := q.openValue(ctx, projectID, v.environmentID, v.envelope)
-		if err != nil {
-			return nil, fmt.Errorf("resolve environment variables: variable %s: %w", name, err)
+	names := slices.Sorted(maps.Keys(winners))
+	environmentIDs := make([]string, len(names))
+	envelopes := make([]domain.SealedValue, len(names))
+	for i, name := range names {
+		environmentIDs[i], envelopes[i] = winners[name].environmentID, winners[name].envelope
+	}
+	values, failed, err := q.openEnvironmentValues(ctx, projectID, environmentIDs, envelopes)
+	if err != nil {
+		if failed >= 0 {
+			return nil, fmt.Errorf("resolve environment variables: variable %s: %w", names[failed], err)
 		}
-		resolved[name] = string(value.Reveal())
-		value.Destroy()
+		return nil, fmt.Errorf("resolve environment variables: %w", err)
+	}
+	resolved := make(map[string]string, len(names))
+	for i, name := range names {
+		resolved[name] = string(values[i].Reveal())
+		values[i].Destroy()
 	}
 	return resolved, nil
 }

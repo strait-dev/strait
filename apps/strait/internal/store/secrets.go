@@ -331,6 +331,7 @@ func (q *Queries) ListJobSecretsByJob(ctx context.Context, scope ProjectScope, j
 	defer rows.Close()
 
 	var secrets []domain.JobSecret
+	var environmentIDs []string
 	var envelopes []domain.SealedValue
 	for rows.Next() {
 		secret := domain.JobSecret{ProjectID: projectID, JobID: jobID}
@@ -339,6 +340,7 @@ func (q *Queries) ListJobSecretsByJob(ctx context.Context, scope ProjectScope, j
 			return nil, fmt.Errorf("list secrets by job scan: %w", err)
 		}
 		secrets = append(secrets, secret)
+		environmentIDs = append(environmentIDs, secret.Environment)
 		envelopes = append(envelopes, domain.NewSealedValue(envelope))
 	}
 	if err := rows.Err(); err != nil {
@@ -346,12 +348,16 @@ func (q *Queries) ListJobSecretsByJob(ctx context.Context, scope ProjectScope, j
 	}
 	rows.Close()
 
-	for i := range secrets {
-		value, err := q.openValue(ctx, projectID, secrets[i].Environment, envelopes[i])
-		if err != nil {
-			return nil, fmt.Errorf("list secrets by job: secret %s: %w", secrets[i].SecretKey, err)
+	values, failed, err := q.openEnvironmentValues(ctx, projectID, environmentIDs, envelopes)
+	if err != nil {
+		if failed >= 0 {
+			return nil, fmt.Errorf("list secrets by job: secret %s: %w", secrets[failed].SecretKey, err)
 		}
-		secrets[i].Value = domain.NewSecretValue(value.Reveal())
+		return nil, fmt.Errorf("list secrets by job: %w", err)
+	}
+	for i := range secrets {
+		secrets[i].Value = domain.NewSecretValue(values[i].Reveal())
+		values[i].Destroy()
 	}
 	return secrets, nil
 }
