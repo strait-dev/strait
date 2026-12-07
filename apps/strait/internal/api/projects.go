@@ -357,14 +357,92 @@ func (s *Server) handleRemoveOrgMember(ctx context.Context, input *OrgMemberInpu
 	if err := s.projectService().RemoveMember(ctx, org, input.UserID); err != nil {
 		return nil, projectAPIError(err, "remove a member from")
 	}
+	s.recordOrgRemoval(ctx, org, input.UserID)
+	return nil, nil
+}
+
+// recordOrgRemoval drops the cached permissions of a removed member and records
+// the loss in each project of the organization.
+func (s *Server) recordOrgRemoval(ctx context.Context, org store.OrgScope, userID string) {
 	for _, projectID := range org.ProjectIDs() {
-		s.invalidatePermissionCacheForUser(ctx, projectID, input.UserID)
+		s.invalidatePermissionCacheForUser(ctx, projectID, userID)
 		s.emitAuditEvent(auditContextWithProject(ctx, projectID), domain.AuditActionPermissionRevoked, "role", "", map[string]any{
-			"user_id":    input.UserID,
+			"user_id":    userID,
 			"project_id": projectID,
 		})
 	}
-	return nil, nil
+}
+
+// SyncOrgMembersInput is the full member list of one organization.
+type SyncOrgMembersInput struct {
+	OrgID string `path:"orgID"`
+	Body  syncOrgMembersRequest
+}
+
+type syncOrgMembersRequest struct {
+	Members []orgMemberEntry `json:"members" validate:"required,min=1,max=10000,dive"`
+}
+
+type orgMemberEntry struct {
+	UserID string `json:"user_id" validate:"required,max=255"`
+	Role   string `json:"role,omitempty" doc:"owner, admin, or member (the default)."`
+}
+
+type SyncOrgMembersOutput struct {
+	Body orgMemberSyncResult
+}
+
+type orgMemberSyncResult struct {
+	Members int `json:"members"`
+	Removed int `json:"removed"`
+}
+
+func (s *Server) handleSyncOrgMembers(ctx context.Context, input *SyncOrgMembersInput) (*SyncOrgMembersOutput, error) {
+	if !isInternalCaller(ctx) {
+		return nil, huma.Error403Forbidden("organization membership requires the internal secret")
+	}
+	members, err := orgMemberList(input.Body.Members)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	org, err := s.requestOrgScope(ctx, input.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	removed, err := s.projectService().SyncMembers(ctx, org, members)
+	if err != nil {
+		return nil, projectAPIError(err, "sync the members of")
+	}
+	for _, userID := range removed {
+		s.recordOrgRemoval(ctx, org, userID)
+	}
+	return &SyncOrgMembersOutput{Body: orgMemberSyncResult{Members: len(members), Removed: len(removed)}}, nil
+}
+
+// orgMemberList reads a full member list. An organization always has an owner,
+// so a list without one is a mistake that would remove the others.
+func orgMemberList(entries []orgMemberEntry) ([]domain.OrgMember, error) {
+	members := make([]domain.OrgMember, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	owners := 0
+	for _, entry := range entries {
+		if entry.UserID == "" || seen[entry.UserID] {
+			return nil, fmt.Errorf("user_id %q is empty or listed twice", entry.UserID)
+		}
+		seen[entry.UserID] = true
+		role, err := domain.ParseOrgRole(entry.Role)
+		if err != nil {
+			return nil, err
+		}
+		if role == domain.OrgRoleOwner {
+			owners++
+		}
+		members = append(members, domain.OrgMember{UserID: entry.UserID, Role: role})
+	}
+	if owners == 0 {
+		return nil, errors.New("the list must name at least one owner")
+	}
+	return members, nil
 }
 
 // orgMemberScope admits only the internal secret: membership is decided by the

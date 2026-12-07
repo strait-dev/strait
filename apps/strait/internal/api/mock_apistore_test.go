@@ -804,6 +804,9 @@ var _ APIStore = &APIStoreMock{}
 //			SumRunCostMicrousdFunc: func(ctx context.Context, runID string) (int64, error) {
 //				panic("mock out the SumRunCostMicrousd method")
 //			},
+//			SyncOrgMembersFunc: func(ctx context.Context, org store.OrgScope, members []domain.OrgMember) ([]string, error) {
+//				panic("mock out the SyncOrgMembers method")
+//			},
 //			TouchAPIKeyLastUsedFunc: func(ctx context.Context, id string) error {
 //				panic("mock out the TouchAPIKeyLastUsed method")
 //			},
@@ -1698,6 +1701,9 @@ type APIStoreMock struct {
 
 	// SumRunCostMicrousdFunc mocks the SumRunCostMicrousd method.
 	SumRunCostMicrousdFunc func(ctx context.Context, runID string) (int64, error)
+
+	// SyncOrgMembersFunc mocks the SyncOrgMembers method.
+	SyncOrgMembersFunc func(ctx context.Context, org store.OrgScope, members []domain.OrgMember) ([]string, error)
 
 	// TouchAPIKeyLastUsedFunc mocks the TouchAPIKeyLastUsed method.
 	TouchAPIKeyLastUsedFunc func(ctx context.Context, id string) error
@@ -4227,6 +4233,15 @@ type APIStoreMock struct {
 			// RunID is the runID argument value.
 			RunID string
 		}
+		// SyncOrgMembers holds details about calls to the SyncOrgMembers method.
+		SyncOrgMembers []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Org is the org argument value.
+			Org store.OrgScope
+			// Members is the members argument value.
+			Members []domain.OrgMember
+		}
 		// TouchAPIKeyLastUsed holds details about calls to the TouchAPIKeyLastUsed method.
 		TouchAPIKeyLastUsed []struct {
 			// Ctx is the ctx argument value.
@@ -4830,6 +4845,7 @@ type APIStoreMock struct {
 	lockSumJobMemorySizeBytes                       sync.RWMutex
 	lockSumProjectDailyCostMicrousd                 sync.RWMutex
 	lockSumRunCostMicrousd                          sync.RWMutex
+	lockSyncOrgMembers                              sync.RWMutex
 	lockTouchAPIKeyLastUsed                         sync.RWMutex
 	lockTryAcquireIdempotencyKey                    sync.RWMutex
 	lockUnarchiveEnvironment                        sync.RWMutex
@@ -16386,6 +16402,50 @@ func (mock *APIStoreMock) SumRunCostMicrousdCalls() []struct {
 	mock.lockSumRunCostMicrousd.RLock()
 	calls = mock.calls.SumRunCostMicrousd
 	mock.lockSumRunCostMicrousd.RUnlock()
+	return calls
+}
+
+// SyncOrgMembers calls SyncOrgMembersFunc.
+func (mock *APIStoreMock) SyncOrgMembers(ctx context.Context, org store.OrgScope, members []domain.OrgMember) ([]string, error) {
+	callInfo := struct {
+		Ctx     context.Context
+		Org     store.OrgScope
+		Members []domain.OrgMember
+	}{
+		Ctx:     ctx,
+		Org:     org,
+		Members: members,
+	}
+	mock.lockSyncOrgMembers.Lock()
+	mock.calls.SyncOrgMembers = append(mock.calls.SyncOrgMembers, callInfo)
+	mock.lockSyncOrgMembers.Unlock()
+	if mock.SyncOrgMembersFunc == nil {
+		var (
+			stringsOut []string
+			errOut     error
+		)
+		return stringsOut, errOut
+	}
+	return mock.SyncOrgMembersFunc(ctx, org, members)
+}
+
+// SyncOrgMembersCalls gets all the calls that were made to SyncOrgMembers.
+// Check the length with:
+//
+//	len(mockedAPIStore.SyncOrgMembersCalls())
+func (mock *APIStoreMock) SyncOrgMembersCalls() []struct {
+	Ctx     context.Context
+	Org     store.OrgScope
+	Members []domain.OrgMember
+} {
+	var calls []struct {
+		Ctx     context.Context
+		Org     store.OrgScope
+		Members []domain.OrgMember
+	}
+	mock.lockSyncOrgMembers.RLock()
+	calls = mock.calls.SyncOrgMembers
+	mock.lockSyncOrgMembers.RUnlock()
 	return calls
 }
 

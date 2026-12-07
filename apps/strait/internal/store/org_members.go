@@ -49,26 +49,92 @@ func (q *Queries) RemoveOrgMember(ctx context.Context, org OrgScope, userID stri
 	if _, err := bindOrgScope(org); err != nil {
 		return fmt.Errorf("remove organization member: %w", err)
 	}
-	statements := []string{
-		`DELETE FROM project_member_roles WHERE user_id = $2 AND project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))`,
-		`DELETE FROM resource_policies WHERE user_id = $2 AND project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))`,
-		`DELETE FROM tag_policies WHERE user_id = $2 AND project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))`,
-		`DELETE FROM org_members WHERE org_id = org_id_of($1) AND user_id = $2`,
-	}
 	err := q.atomically(ctx, func(ctx context.Context, q *Queries) error {
 		// The rows span the organization's projects, so no single project
 		// context applies.
 		return q.inProjectContext(ctx, "", func() error {
-			for _, statement := range statements {
-				if _, err := q.db.Exec(ctx, statement, org.OrgID(), userID); err != nil {
-					return err
-				}
+			return q.removeOrgMembers(ctx, org.OrgID(), []string{userID})
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("remove organization member: %w", err)
+	}
+	return nil
+}
+
+// SyncOrgMembers makes the organization's members exactly the given list, in
+// one transaction: it adds, changes roles, and removes everyone else as
+// RemoveOrgMember does. It returns the users it removed. Applying the same list
+// again changes nothing.
+func (q *Queries) SyncOrgMembers(ctx context.Context, org OrgScope, members []domain.OrgMember) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SyncOrgMembers")
+	defer span.End()
+
+	if _, err := bindOrgScope(org); err != nil {
+		return nil, fmt.Errorf("sync organization members: %w", err)
+	}
+	userIDs := make([]string, len(members))
+	roles := make([]string, len(members))
+	for i, member := range members {
+		userIDs[i], roles[i] = member.UserID, string(member.Role)
+	}
+
+	var removed []string
+	err := q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+		return q.inProjectContext(ctx, "", func() error {
+			orgID, err := q.ensureOrganization(ctx, org.OrgID())
+			if err != nil {
+				return err
+			}
+			// Two syncs of one organization apply one after the other.
+			if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('org_members:' || $1))`, org.OrgID()); err != nil {
+				return fmt.Errorf("lock organization: %w", err)
+			}
+			rows, err := q.db.Query(ctx,
+				`SELECT user_id FROM org_members WHERE org_id = $1 AND user_id <> ALL($2::text[]) ORDER BY user_id`,
+				orgID, userIDs)
+			if err != nil {
+				return fmt.Errorf("list departed members: %w", err)
+			}
+			removed, err = pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return fmt.Errorf("read departed members: %w", err)
+			}
+			if err := q.removeOrgMembers(ctx, org.OrgID(), removed); err != nil {
+				return err
+			}
+			if _, err := q.db.Exec(ctx, `
+				INSERT INTO org_members (org_id, user_id, role)
+				SELECT $1, m.user_id, m.role FROM unnest($2::text[], $3::text[]) AS m(user_id, role)
+				ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+				orgID, userIDs, roles,
+			); err != nil {
+				return fmt.Errorf("write members: %w", err)
 			}
 			return nil
 		})
 	})
 	if err != nil {
-		return fmt.Errorf("remove organization member: %w", err)
+		return nil, fmt.Errorf("sync organization members: %w", err)
+	}
+	return removed, nil
+}
+
+// removeOrgMembers deletes users from one organization and everything they hold
+// in its projects. The caller runs it in a transaction with no project set.
+func (q *Queries) removeOrgMembers(ctx context.Context, orgRef string, userIDs []string) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
+	for _, statement := range []string{
+		`DELETE FROM project_member_roles WHERE user_id = ANY($2::text[]) AND project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))`,
+		`DELETE FROM resource_policies WHERE user_id = ANY($2::text[]) AND project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))`,
+		`DELETE FROM tag_policies WHERE user_id = ANY($2::text[]) AND project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))`,
+		`DELETE FROM org_members WHERE org_id = org_id_of($1) AND user_id = ANY($2::text[])`,
+	} {
+		if _, err := q.db.Exec(ctx, statement, orgRef, userIDs); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -46,6 +46,7 @@ Expected result: the project's current settings object.
 | Update project settings | `PUT /v1/projects/{projectID}/settings` |
 | Suspend or resume a project | `PUT` or `DELETE /v1/projects/{projectID}/suspension` |
 | Add or remove an organization member | `PUT` or `DELETE /v1/organizations/{orgID}/members/{userID}` |
+| Sync all members of an organization | `PUT /v1/organizations/{orgID}/members` |
 | Stream project activity | `GET /v1/projects/{projectID}/activity/stream` |
 | Update audit export row cap | `PUT /v1/projects/{id}/quotas/audit-export-cap` |
 | Get audit retention | `GET /v1/projects/{id}/audit/retention` |

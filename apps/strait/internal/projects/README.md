@@ -18,7 +18,7 @@ connections, and members, and the sealing of every secret value. The API calls i
   `OpenVariables`.
 - Secrets: `CreateSecret`, `Secret`, `ListSecrets`, `UpdateSecret`, `DeleteSecret`,
   `OpenJobSecrets`.
-- Members: `AddMember`, `RemoveMember`, `AssignRole`.
+- Members: `AddMember`, `RemoveMember`, `SyncMembers`, `AssignRole`.
 - Connections: `Connect`, `Get`, `List`, `Tokens`, `Refresh`, `Expire`, `Revoke`,
   `PurgeRevoked` (rows revoked longer than `RevokedConnectionTTL`).
 - Purge: `Due(ctx, now)` lists projects deleted longer than `domain.ProjectReviveWindow`,
@@ -112,6 +112,8 @@ role connection, its Record
   notes each soft delete and purge in `project_tombstones`, which lets the Record go afterwards.
 - A `project.Slug` given by the caller is refused when taken; a slug derived from the name
   takes a number instead.
+- `org_members` is a copy of what the sign-in service holds. `SyncMembers` trusts its list
+  completely, so the caller must pass every member of the organization.
 - Organizations have no events of their own: an event belongs to a project, so removing a
   member publishes one event for each role it ends.
 - `ErrKeyVersionUnavailable` increments `strait_seal_key_version_unavailable_total`, which the

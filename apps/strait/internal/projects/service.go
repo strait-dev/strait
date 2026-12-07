@@ -41,6 +41,7 @@ type Store interface {
 
 	AddOrgMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error
 	RemoveOrgMember(ctx context.Context, org store.OrgScope, userID string) error
+	SyncOrgMembers(ctx context.Context, org store.OrgScope, members []domain.OrgMember) ([]string, error)
 	AssignMemberRole(ctx context.Context, member *domain.ProjectMemberRole) error
 }
 
@@ -228,6 +229,13 @@ func (s Service) AddMember(ctx context.Context, org store.OrgScope, userID strin
 // organization's projects.
 func (s Service) RemoveMember(ctx context.Context, org store.OrgScope, userID string) error {
 	return typed(s.store.RemoveOrgMember(ctx, org, userID))
+}
+
+// SyncMembers makes the organization's members exactly the given list and
+// returns the users it removed.
+func (s Service) SyncMembers(ctx context.Context, org store.OrgScope, members []domain.OrgMember) ([]string, error) {
+	removed, err := s.store.SyncOrgMembers(ctx, org, members)
+	return removed, typed(err)
 }
 
 // AssignRole gives a user a role in a project. A user outside the project's

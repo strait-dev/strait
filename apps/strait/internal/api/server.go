@@ -91,6 +91,7 @@ type ProjectStore interface {
 	AddOrgMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error
 	GetOrgMembership(ctx context.Context, scope store.ProjectScope, userID string) (domain.OrgMembership, error)
 	RemoveOrgMember(ctx context.Context, org store.OrgScope, userID string) error
+	SyncOrgMembers(ctx context.Context, org store.OrgScope, members []domain.OrgMember) ([]string, error)
 	GetProject(ctx context.Context, scope store.ProjectScope) (*domain.Project, error)
 	ListProjectsByOrg(ctx context.Context, org store.OrgScope) ([]domain.Project, error)
 	ResolveOrgScope(ctx context.Context, orgID string) (store.OrgScope, error)

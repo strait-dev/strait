@@ -40,6 +40,25 @@ request.
 
 The server sets no session cookie. Cookie flags belong to the dashboard.
 
+## Organization membership
+
+The dashboard owns who belongs to an organization. Strait keeps a copy in `org_members`, which
+admits session users, limits who gets a project role, and names who may create organization
+keys. A missing row denies access, so a copy that lags fails closed for new members and open
+for departed ones until their removal arrives.
+
+All three routes require the internal secret, and replaying any of them is harmless:
+
+- `PUT /v1/organizations/{orgID}/members/{userID}` adds a member or changes their role.
+- `DELETE /v1/organizations/{orgID}/members/{userID}` removes one, with every project role and
+  resource policy they hold in the organization.
+- `PUT /v1/organizations/{orgID}/members` replaces the whole list. Use it to backfill an
+  existing organization and to repair drift. It needs at least one owner, so an empty or
+  truncated read of the dashboard's database does not remove everyone.
+
+Calls are applied in the order they arrive. A per-member add that is retried after that member
+was removed would add them again, so a caller that retries sends the full list instead.
+
 ## Signing keys of issuers
 
 Fetched key sets are cached for 5 minutes, so a key the issuer removes stops working within

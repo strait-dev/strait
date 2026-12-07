@@ -43,6 +43,12 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleListOrgJobs)
 
 	RegisterTypedOp(api, OpMeta{
+		ID: "sync-org-members", Method: http.MethodPut, Path: "/v1/organizations/{orgID}/members",
+		Summary: "Sync organization members", Description: "Makes the organization's members exactly the given list: adds, changes roles, and removes everyone else with their project roles and policies. Used to backfill and to repair drift. Requires the internal secret.",
+		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 422, 500},
+	}, s.handleSyncOrgMembers)
+
+	RegisterTypedOp(api, OpMeta{
 		ID: "add-org-member", Method: http.MethodPut, Path: "/v1/organizations/{orgID}/members/{userID}",
 		Summary: "Add an organization member", Description: "Records that a user belongs to the organization with an organization role, or changes the role of a member. Project roles are assigned only to members. Requires the internal secret.",
 		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},

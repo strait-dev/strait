@@ -236,6 +236,7 @@ func (s *Server) routes() chi.Router {
 		r.Use(requestTimeoutMiddleware(requestTimeout))
 		r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/runs", TypedHandler(s, http.StatusOK, s.handleListOrgRuns))
 		r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/jobs", TypedHandler(s, http.StatusOK, s.handleListOrgJobs))
+		r.With(s.requireInternalSecretMiddleware).Put("/members", TypedHandler(s, http.StatusOK, s.handleSyncOrgMembers))
 		r.With(s.requireInternalSecretMiddleware).Put("/members/{userID}", TypedHandler(s, http.StatusNoContent, s.handleAddOrgMember))
 		r.With(s.requireInternalSecretMiddleware).Delete("/members/{userID}", TypedHandler(s, http.StatusNoContent, s.handleRemoveOrgMember))
 		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/cost-budgets", TypedHandler(s, http.StatusOK, s.handleListOrgCostBudgets))

@@ -70,3 +70,84 @@ func TestProjectMembers(t *testing.T) {
 		assert.Contains(t, f.topics(t, first.ID), "member.removed")
 	})
 }
+
+// The member list the sign-in service sends replaces what Strait holds for that
+// organization and for no other.
+func TestSyncMembers(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := t.Context()
+	project, _ := f.createProject(t, "org-sync", "Synced")
+	elsewhere, _ := f.createProject(t, "org-apart", "Apart")
+	scope := func(t *testing.T, orgID string) store.OrgScope {
+		t.Helper()
+		resolved, err := f.q.ResolveOrgScope(ctx, orgID)
+		require.NoError(t, err)
+		return resolved
+	}
+	members := func(t *testing.T, orgID string) map[string]string {
+		t.Helper()
+		rows, err := f.db.Pool.Query(ctx, `SELECT user_id, role FROM org_members WHERE org_id = org_id_of($1)`, orgID)
+		require.NoError(t, err)
+		defer rows.Close()
+		got := map[string]string{}
+		for rows.Next() {
+			var userID, role string
+			require.NoError(t, rows.Scan(&userID, &role))
+			got[userID] = role
+		}
+		require.NoError(t, rows.Err())
+		return got
+	}
+	roles := func(projectID, userID string) int {
+		return f.count(t, `SELECT COUNT(*) FROM project_member_roles WHERE project_id = $1 AND user_id = $2`, projectID, userID)
+	}
+	assign := func(t *testing.T, projectID, userID string) {
+		t.Helper()
+		require.NoError(t, f.svc.AssignRole(ctx, &domain.ProjectMemberRole{
+			ProjectID: projectID, UserID: userID, RoleID: f.adminRoleID(t, projectID),
+		}))
+	}
+
+	list := []domain.OrgMember{
+		{UserID: "user-owner", Role: domain.OrgRoleOwner},
+		{UserID: "user-leaving", Role: domain.OrgRoleMember},
+	}
+	apart := []domain.OrgMember{
+		{UserID: "user-owner", Role: domain.OrgRoleMember},
+		{UserID: "user-leaving", Role: domain.OrgRoleOwner},
+	}
+	removed, err := f.svc.SyncMembers(ctx, scope(t, "org-sync"), list)
+	require.NoError(t, err)
+	require.Empty(t, removed)
+	_, err = f.svc.SyncMembers(ctx, scope(t, "org-apart"), apart)
+	require.NoError(t, err)
+	assign(t, project.ID, "user-leaving")
+	assign(t, elsewhere.ID, "user-leaving")
+
+	next := []domain.OrgMember{
+		{UserID: "user-owner", Role: domain.OrgRoleAdmin},
+		{UserID: "user-new", Role: domain.OrgRoleOwner},
+	}
+	removed, err = f.svc.SyncMembers(ctx, scope(t, "org-sync"), next)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"user-leaving"}, removed)
+	assert.Equal(t, map[string]string{"user-owner": "admin", "user-new": "owner"}, members(t, "org-sync"))
+	assert.Zero(t, roles(project.ID, "user-leaving"))
+	assert.Equal(t, 1, roles(elsewhere.ID, "user-leaving"))
+	assert.Equal(t, map[string]string{"user-owner": "member", "user-leaving": "owner"}, members(t, "org-apart"))
+
+	events := len(f.topics(t, project.ID))
+	removed, err = f.svc.SyncMembers(ctx, scope(t, "org-sync"), next)
+	require.NoError(t, err)
+	assert.Empty(t, removed)
+	assert.Equal(t, map[string]string{"user-owner": "admin", "user-new": "owner"}, members(t, "org-sync"))
+	assert.Len(t, f.topics(t, project.ID), events, "a replay publishes nothing")
+
+	t.Run("an organization with no project can be backfilled", func(t *testing.T) {
+		_, err := f.svc.SyncMembers(ctx, scope(t, "org-without-projects"), list)
+
+		require.NoError(t, err)
+		assert.Len(t, members(t, "org-without-projects"), 2)
+	})
+}

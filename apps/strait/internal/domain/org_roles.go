@@ -24,6 +24,12 @@ type OrgMembership struct {
 	Role OrgRole
 }
 
+// OrgMember is one person of an organization.
+type OrgMember struct {
+	UserID string
+	Role   OrgRole
+}
+
 // ManagesOrg reports whether the role administers the organization.
 func (r OrgRole) ManagesOrg() bool {
 	return r == OrgRoleOwner || r == OrgRoleAdmin
