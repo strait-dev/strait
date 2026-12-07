@@ -16,7 +16,7 @@ import (
 )
 
 // CreateAuditEventDeadletter writes an audit event that failed to persist
-// to the primary audit_events table into the deadletter table. Never
+// to the Record into the deadletter table. Never
 // participates in the HMAC chain — these events are recovery material for
 // a future reclaimer, not part of the signed log.
 //
@@ -327,7 +327,7 @@ func (q *Queries) replayAuditEventDeadletterTx(ctx context.Context, tx pgx.Tx, i
 }
 
 // DeleteAuditEventDeadletter removes a single row from the deadletter
-// after successful reclamation into the primary audit_events table.
+// after successful reclamation into the Record.
 // projectID is required for tenant isolation: the DELETE is scoped to
 // both id and project_id so a caller with a cross-tenant id cannot
 // accidentally (or maliciously) remove another project's DLQ row.

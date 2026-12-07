@@ -196,7 +196,7 @@ func auditRetentionCutoff(now time.Time, days int) (time.Time, bool) {
 }
 
 // reclaimAuditDeadletter replays deadlettered audit events back into the
-// primary audit_events table. The batch is bounded by auditDLQReclaimBatch
+// Record. The batch is bounded by auditDLQReclaimBatch
 // so a large backlog is drained across multiple ticks. Three policy gates
 // shape the per-row decision:
 //

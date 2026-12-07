@@ -17,7 +17,7 @@ import (
 
 // Admin DLQ endpoints expose audited, RBAC-gated replacements for the
 // manual SQL previously required to recover dead-lettered runs. All
-// mutations write an audit_events row with the actor, run id, action,
+// mutations write an audit entry with the actor, run id, action,
 // and before/after state. Listing and replay reuse the existing
 // ListDeadLetterRuns / ReplayDeadLetterRun helpers; unmask and purge
 // use the new helpers in internal/store/dlq.go.

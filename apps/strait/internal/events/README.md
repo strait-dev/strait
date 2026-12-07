@@ -125,8 +125,8 @@ entries that `record.appended` events name.
 - Order per aggregate also needs its producers to serialize. `seq` is taken at insert, not at
   commit, so every producer of one aggregate takes a common lock before it publishes and holds it
   until it commits (run producers lock the `job_run_state` row, and Record appends the chain's
-  `record_heads` row). Otherwise a lower `seq` can
-  commit after a higher one was delivered, and consumers ignore it.
+  `record_heads` row). Otherwise a lower `seq` can commit after a higher one was delivered, and
+  consumers ignore it.
 - The scan is by `published_at IS NULL`, not a high-water mark, so a lower `seq` that commits
   late is still published. The scan does not use `SKIP LOCKED`; one relay reads at a time.
 - The log drain gets an entry only after the pass commits, and only when the entry belongs to the

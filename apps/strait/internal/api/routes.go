@@ -655,7 +655,7 @@ func (s *Server) routes() chi.Router {
 
 		// Admin DLQ recovery endpoints. RBAC is enforced in-handler via
 		// the dlq:read / dlq:replay / dlq:purge scopes; each mutation
-		// writes an audit_events row with actor and before/after state.
+		// writes an audit entry with actor and before/after state.
 		r.Route("/admin/dlq", func(r chi.Router) {
 			r.Get("/", TypedHandler(s, http.StatusOK, s.handleAdminListDLQ))
 			r.Post("/{run_id}/replay", TypedHandler(s, http.StatusOK, s.handleAdminReplayDLQ))

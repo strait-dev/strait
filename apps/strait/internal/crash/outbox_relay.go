@@ -591,7 +591,8 @@ func (p *RelayProject) Publish(ctx context.Context, runIDs ...string) ([]string,
 
 // RelaySinks is what the relay has committed for a project.
 type RelaySinks struct {
-	// Pending counts events not marked published.
+	// Pending counts events not marked published. The audit entries a pass writes
+	// announce themselves with events of their own, which are left out.
 	Pending int
 	// Audits holds the audit entry ids, which are event ids.
 	Audits []string
@@ -606,8 +607,9 @@ func (p *RelayProject) Sinks(ctx context.Context) (RelaySinks, error) {
 		var out RelaySinks
 		err := p.s.DB.QueryRow(ctx, `
 			SELECT
-				(SELECT count(*) FROM event_outbox WHERE project_id = $1 AND published_at IS NULL),
-				ARRAY(SELECT id::text FROM audit_events WHERE project_id = $1),
+				(SELECT count(*) FROM event_outbox
+				 WHERE project_id = $1 AND published_at IS NULL AND topic <> 'record.appended'),
+				ARRAY(SELECT id::text FROM record_entries WHERE project_id = $1),
 				ARRAY(SELECT COALESCE(dedupe_key, '') FROM webhook_deliveries WHERE project_id = $1),
 				ARRAY(SELECT COALESCE(dedupe_key, '') FROM notification_deliveries WHERE project_id = $1)`,
 			p.ID).Scan(&out.Pending, &out.Audits, &out.Webhooks, &out.Notifications)
@@ -635,7 +637,9 @@ func (p *RelayProject) WaitPublished(ctx context.Context, within time.Duration) 
 	_, took, err := relayWait(ctx, within, "every event of the project to be published",
 		func(ctx context.Context) (int, error) {
 			var pending int
-			err := p.s.DB.QueryRow(ctx, `SELECT count(*) FROM event_outbox WHERE project_id = $1 AND published_at IS NULL`, p.ID).Scan(&pending)
+			err := p.s.DB.QueryRow(ctx, `
+				SELECT count(*) FROM event_outbox
+				WHERE project_id = $1 AND published_at IS NULL AND topic <> 'record.appended'`, p.ID).Scan(&pending)
 			return pending, err
 		},
 		func(pending int) bool { return pending == 0 })

@@ -77,6 +77,33 @@ func (b *auditDeadletterBeginner) Begin(context.Context) (pgx.Tx, error) {
 	return b.tx, nil
 }
 
+const auditDeadletterNewEventID = "0190c8f4-0000-7000-8000-000000000001"
+
+// recordAppendRow answers the head lock of a Record append for an empty chain.
+func recordAppendRow(sql string, args []any) (pgx.Row, bool) {
+	if !strings.Contains(sql, "FOR UPDATE OF h") {
+		return nil, false
+	}
+	return &mockRow{scanFn: func(dest ...any) error {
+		*(dest[0].(*int64)) = 0
+		*(dest[1].(*string)) = ZeroHash
+		*(dest[2].(*int)) = 0
+		*(dest[3].(*bool)) = false
+		*(dest[4].(*string)) = args[1].(string)
+		return nil
+	}}, true
+}
+
+// recordAppendExec reports whether sql is one of the writes of a Record append.
+func recordAppendExec(sql string) bool {
+	for _, part := range []string{"set_config('lock_timeout'", "INSERT INTO record_entries", "UPDATE record_heads", "INSERT INTO event_outbox"} {
+		if strings.Contains(sql, part) {
+			return true
+		}
+	}
+	return false
+}
+
 func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag) *auditDeadletterTx {
 	t.Helper()
 
@@ -89,26 +116,13 @@ func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag)
 		},
 		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 			queryRowCalls++
+			if row, ok := recordAppendRow(sql, args); ok {
+				return row
+			}
 			switch {
 			case strings.Contains(sql, "FROM audit_events_deadletter") && strings.Contains(sql, "FOR UPDATE"):
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
 				return &mockRow{scanFn: auditDeadletterScanFn("dlq-1", time.Now().UTC())}
-			case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
-					return nil
-				}}
-			case strings.Contains(sql, "MAX(rotation_epoch)"):
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 0
-					*(dest[1].(*string)) = ZeroHash
-					return nil
-				}}
-			case strings.Contains(sql, "INSERT INTO audit_events"):
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*json.RawMessage)) = json.RawMessage(`{"ok":true}`)
-					return nil
-				}}
 			default:
 				require.Failf(t, "unexpected query row", "call=%d sql=%s args=%v", queryRowCalls, sql, args)
 				return &mockRow{}
@@ -117,8 +131,10 @@ func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag)
 		execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			execCalls++
 			switch {
+			case recordAppendExec(sql):
+				return pgconn.NewCommandTag("INSERT 1"), nil
 			case strings.Contains(sql, "SET reclaimed_event_id"):
-				require.Equal(t, []any{"dlq-1", "project-1", "audit-new"}, args)
+				require.Equal(t, []any{"dlq-1", "project-1", auditDeadletterNewEventID}, args)
 				return markTag, nil
 			case strings.Contains(sql, "DELETE FROM audit_events_deadletter"):
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
@@ -388,10 +404,10 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 		t.Parallel()
 
 		tx := auditDeadletterReplayTx(t, pgconn.NewCommandTag("UPDATE 1"), pgconn.NewCommandTag("DELETE 1"))
-		got, replayed, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", "audit-new")
+		got, replayed, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
 		require.NoError(t, err)
 		require.True(t, replayed)
-		require.Equal(t, "audit-new", got.ID)
+		require.Equal(t, auditDeadletterNewEventID, got.ID)
 		require.Equal(t, 2, tx.commits)
 		require.Equal(t, 1, tx.rollbacks)
 	})
@@ -399,11 +415,11 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 	t.Run("replay validates transaction and row states", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := New(&mockDBTX{}).ReplayAuditEventDeadletter(context.Background(), "", "project-1", "audit-new")
+		_, _, err := New(&mockDBTX{}).ReplayAuditEventDeadletter(context.Background(), "", "project-1", auditDeadletterNewEventID)
 		require.ErrorContains(t, err, "new_event_id are required")
-		_, _, err = New(&mockDBTX{}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", "audit-new")
+		_, _, err = New(&mockDBTX{}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
 		require.ErrorContains(t, err, "db does not support transactions")
-		_, _, err = New(&auditDeadletterBeginner{beginErr: errors.New("begin failed")}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", "audit-new")
+		_, _, err = New(&auditDeadletterBeginner{beginErr: errors.New("begin failed")}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
 		require.ErrorContains(t, err, "begin tx")
 
 		tests := []struct {
@@ -423,7 +439,7 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 
 				tx := auditDeadletterReplayTx(t, tt.markTag, tt.deleteTag)
 				tx.commitErr = tt.commitErr
-				_, _, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", "audit-new")
+				_, _, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
 				require.ErrorContains(t, err, tt.wantString)
 			})
 		}
@@ -461,27 +477,14 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 				return tx, nil
 			},
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+				if row, ok := recordAppendRow(sql, args); ok {
+					return row
+				}
 				switch {
 				case strings.Contains(sql, "SELECT id") && strings.Contains(sql, "audit_events_deadletter"):
 					require.Equal(t, []any{"dlq-1", "project-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
 						*(dest[0].(*string)) = "dlq-1"
-						return nil
-					}}
-				case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*bool)) = true
-						return nil
-					}}
-				case strings.Contains(sql, "MAX(rotation_epoch)"):
-					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*int)) = 0
-						*(dest[1].(*string)) = ZeroHash
-						return nil
-					}}
-				case strings.Contains(sql, "INSERT INTO audit_events"):
-					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*json.RawMessage)) = json.RawMessage(`{"drop":true}`)
 						return nil
 					}}
 				default:
@@ -490,6 +493,9 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 				}
 			},
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				if recordAppendExec(sql) {
+					return pgconn.NewCommandTag("INSERT 1"), nil
+				}
 				require.Contains(t, sql, "DELETE FROM audit_events_deadletter")
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
 				deleteCalls++

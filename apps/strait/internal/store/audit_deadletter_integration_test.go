@@ -227,7 +227,7 @@ func TestReplayAuditEventDeadletter_ConcurrentReplayInsertsOnce(t *testing.T) {
 		Pool.QueryRow(ctx,
 		`
 		SELECT
-			(SELECT COUNT(*) FROM audit_events WHERE project_id = $1 AND action = $2),
+			(SELECT COUNT(*) FROM record_entries WHERE project_id = $1 AND action = $2),
 			(SELECT COUNT(*) FROM audit_events_deadletter WHERE project_id = $1)
 	`,
 
@@ -286,7 +286,7 @@ func TestReplayAuditEventDeadletter_ContextRoutedStoreUsesAmbientTx(t *testing.T
 		Pool.QueryRow(ctx,
 		`
 		SELECT
-			(SELECT COUNT(*) FROM audit_events WHERE id = $1 AND project_id = $2),
+			(SELECT COUNT(*) FROM record_entries WHERE id = $1 AND project_id = $2),
 			(SELECT COUNT(*) FROM audit_events_deadletter WHERE id = $3 AND project_id = $2)
 	`,
 
@@ -393,7 +393,7 @@ func TestDropAuditEventDeadletterWithAudit_InsertsAuditAndDeletesRow(t *testing.
 		`
 		SELECT
 			(SELECT COUNT(*) FROM audit_events_deadletter WHERE id = $1 AND project_id = $2),
-			(SELECT COUNT(*) FROM audit_events WHERE id = $3 AND project_id = $2 AND action = $4 AND resource_id = $1::text)
+			(SELECT COUNT(*) FROM record_entries WHERE id = $3 AND project_id = $2 AND action = $4 AND subject_id = $1::text)
 	`,
 
 		dlqID, projectID,
@@ -510,11 +510,11 @@ func TestAuditDeadletter_DeleteOlderThanWithAudit_WritesMarkersBeforeDeleting(t 
 	require.EqualValues(t, 1, count)
 
 	rows, err := testDB.Pool.Query(ctx, `
-		SELECT project_id, details
-		FROM audit_events
+		SELECT project_id, data
+		FROM record_entries
 		WHERE action = $1
-		  AND resource_type = 'audit_events_deadletter'
-		  AND resource_id = 'retention'
+		  AND subject_type = 'audit_events_deadletter'
+		  AND subject_id = 'retention'
 		ORDER BY project_id
 	`, domain.AuditActionDeadletterAged)
 	require.NoError(t, err)
@@ -617,7 +617,7 @@ func TestAuditDeadletter_DeleteOlderThanWithAudit_RollsBackWhenMarkerFails(t *te
 		`
 		SELECT
 			(SELECT COUNT(*) FROM audit_events_deadletter WHERE id = $1),
-			(SELECT COUNT(*) FROM audit_events WHERE project_id = $2 AND action = $3)
+			(SELECT COUNT(*) FROM record_entries WHERE project_id = $2 AND action = $3)
 	`,
 
 		ev.ID, ev.ProjectID, domain.AuditActionDeadletterAged,
