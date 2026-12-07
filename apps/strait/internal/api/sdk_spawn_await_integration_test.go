@@ -413,3 +413,62 @@ func TestIntegration_SDKChildResume(t *testing.T) {
 		}
 	})
 }
+
+// TestIntegration_SDKWaitRepair pins what the reaper's repair of a received wait may resume: the
+// attempt that opened it, never a later one that happens to be waiting.
+func TestIntegration_SDKWaitRepair(t *testing.T) {
+	ctx := context.Background()
+	f := newSpawnFixture(t, "")
+	// start stamps a start on the run the way a claim does, with the database's clock.
+	start := func(t *testing.T, runID string) {
+		t.Helper()
+		_, err := f.db.Pool.Exec(ctx, `UPDATE runs SET started_at = now() WHERE id = $1`, runID)
+		require.NoError(t, err)
+	}
+	// receivedLongAgo opens a wait and marks it received a minute ago, as the repair requires.
+	receivedLongAgo := func(t *testing.T) string {
+		t.Helper()
+		parent := f.newParent(t)
+		start(t, parent.ID)
+		f.mustWaitForEvent(t, parent.ID)
+		trigger, err := f.q.GetEventTriggerByEventKeyForProject(ctx, "order:"+parent.ID, f.job.ProjectID)
+		require.NoError(t, err)
+		receivedAt := time.Now().Add(-time.Minute)
+		require.NoError(t, f.q.UpdateEventTriggerStatusFrom(ctx, trigger.ID, domain.EventTriggerStatusWaiting,
+			domain.EventTriggerStatusReceived, nil, &receivedAt, ""))
+		return parent.ID
+	}
+
+	t.Run("SDK-092 a received wait whose run never resumed is repaired", func(t *testing.T) {
+		parentID := receivedLongAgo(t)
+
+		reapOnce(f.q)
+
+		assert.Equal(t, domain.RunStateQueued, f.read(t, parentID).Parent)
+	})
+
+	t.Run("SDK-092 a wait an earlier attempt received does not resume a later one", func(t *testing.T) {
+		parentID := receivedLongAgo(t)
+		require.NoError(t, f.q.UpdateRunStatus(ctx, parentID, domain.RunStateWaiting, domain.RunStateQueued, nil))
+		require.NoError(t, f.q.UpdateRunStatus(ctx, parentID, domain.RunStateQueued, domain.RunStateRunning, nil))
+		start(t, parentID)
+		require.NoError(t, f.q.UpdateRunStatus(ctx, parentID, domain.RunStateRunning, domain.RunStateWaiting, nil))
+
+		reapOnce(f.q)
+
+		assert.Equal(t, domain.RunStateWaiting, f.read(t, parentID).Parent)
+	})
+
+	// A snoozed run is waiting with no start and a wake time of its own.
+	t.Run("SDK-092 a received wait does not cut a later snooze short", func(t *testing.T) {
+		parentID := receivedLongAgo(t)
+		require.NoError(t, f.q.UpdateRunStatus(ctx, parentID, domain.RunStateWaiting, domain.RunStateQueued, nil))
+		require.NoError(t, f.q.UpdateRunStatus(ctx, parentID, domain.RunStateQueued, domain.RunStateRunning, nil))
+		require.NoError(t, f.q.UpdateRunStatus(ctx, parentID, domain.RunStateRunning, domain.RunStateWaiting,
+			map[string]any{"started_at": nil, "next_retry_at": time.Now().Add(time.Hour)}))
+
+		reapOnce(f.q)
+
+		assert.Equal(t, domain.RunStateWaiting, f.read(t, parentID).Parent)
+	})
+}
