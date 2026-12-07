@@ -76,8 +76,8 @@ was removed would add them again, so a caller that retries sends the full list i
 Fetched key sets are cached for 5 minutes, so a key the issuer removes stops working within
 that time. A token naming an unknown key triggers one fetch, at most once every 10 seconds.
 While an issuer cannot be reached, its last keys keep working for up to an hour; after that,
-requests are refused. A key set URL is `https`, or `http` to a loopback address or a host
-name without a dot: whoever can rewrite the answer can sign anyone in.
+requests are refused. A key set URL is `https`, or `http` to a loopback address: whoever can
+rewrite the answer can sign anyone in.
 
 ## Secrets at rest
 

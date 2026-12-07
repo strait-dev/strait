@@ -187,8 +187,8 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `OIDC_ISSUER` | - | Expected OIDC issuer. |
 | `OIDC_AUDIENCE` | - | Expected OIDC audience. |
 | `OIDC_PUBLIC_KEY_PEM` | - | Static public key used to verify OIDC tokens. Set this or `OIDC_JWKS_URL`. |
-| `OIDC_JWKS_URL` | - | Key set of the OIDC issuer. Keys are fetched again every 5 minutes, and when a token names an unknown one, so the issuer can rotate them. |
-| `SESSION_JWKS_URL` | - | Key set of the dashboard, for the session tokens of signed-in users. Set with `SESSION_ISSUER` and `SESSION_AUDIENCE`, or leave all three empty. |
+| `OIDC_JWKS_URL` | - | Key set of the OIDC issuer. Keys are fetched again every 5 minutes, and when a token names an unknown one, so the issuer can rotate them. Must be `https`, or `http` to a loopback address. |
+| `SESSION_JWKS_URL` | - | Key set of the dashboard, for the session tokens of signed-in users. Set with `SESSION_ISSUER` and `SESSION_AUDIENCE`, or leave all three empty. Must be `https`, or `http` to a loopback address. |
 | `SESSION_ISSUER` | - | Expected issuer of session tokens. |
 | `SESSION_AUDIENCE` | - | Expected audience of session tokens. Must differ from `OIDC_AUDIENCE`. |
 | `ENCRYPTION_KEY_OLD` | - | Comma-separated old encryption keys used during key rotation. |

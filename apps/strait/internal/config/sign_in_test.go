@@ -22,13 +22,14 @@ func TestValidateSignInConfig(t *testing.T) {
 		cfg      Config
 		accepted bool
 	}{
-		"nothing configured":          {Config{}, true},
-		"sessions over https":         {sessions("https://dashboard.test/jwks", "i", "a"), true},
-		"sessions inside the cluster": {sessions("http://app:3000/jwks", "i", "a"), true},
-		"sessions on loopback":        {sessions("http://127.0.0.1:3000/jwks", "i", "a"), true},
-		"oidc with a key set":         {oidc("https://issuer/jwks", ""), true},
-		"oidc with a static key":      {oidc("", "pem"), true},
+		"nothing configured":     {Config{}, true},
+		"sessions over https":    {sessions("https://dashboard.test/jwks", "i", "a"), true},
+		"sessions on localhost":  {sessions("http://localhost:3000/jwks", "i", "a"), true},
+		"sessions on loopback":   {sessions("http://127.0.0.1:3000/jwks", "i", "a"), true},
+		"oidc with a key set":    {oidc("https://issuer/jwks", ""), true},
+		"oidc with a static key": {oidc("", "pem"), true},
 
+		"plain http inside a cluster":        {sessions("http://app:3000/jwks", "i", "a"), false},
 		"plain http to a public host":        {sessions("http://dashboard.test/jwks", "i", "a"), false},
 		"plain http to a public address":     {sessions("http://203.0.113.9/jwks", "i", "a"), false},
 		"credentials in the URL":             {sessions("https://u:p@dashboard.test/jwks", "i", "a"), false},

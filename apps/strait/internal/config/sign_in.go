@@ -3,7 +3,6 @@ package config
 import (
 	"net"
 	"net/url"
-	"strings"
 
 	"strait/internal/domain"
 )
@@ -47,11 +46,10 @@ func validateSignInConfig(cfg *Config) error {
 	return nil
 }
 
-const keySetURLRule = "must be an https URL, or http to a loopback address or a host name without a dot"
+const keySetURLRule = "must be an https URL, or http to a loopback address"
 
-// trustedKeySetURL accepts a key set whose answer cannot be rewritten on the
-// public network: whoever controls the answer can sign anyone in. A host name
-// without a dot resolves only on a private network.
+// trustedKeySetURL accepts a key set whose answer cannot be rewritten on a
+// network: whoever controls the answer can sign anyone in.
 func trustedKeySetURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil {
@@ -65,7 +63,7 @@ func trustedKeySetURL(raw string) bool {
 		if ip := net.ParseIP(host); ip != nil {
 			return ip.IsLoopback()
 		}
-		return host == "localhost" || !strings.Contains(host, ".")
+		return host == "localhost"
 	default:
 		return false
 	}
