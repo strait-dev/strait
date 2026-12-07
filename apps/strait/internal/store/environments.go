@@ -408,10 +408,11 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env 
 		if env.Variables == nil {
 			return nil
 		}
+		// An empty set arrives as a NULL array, which would match no row.
 		if _, err := q.db.Exec(ctx, `
 			DELETE FROM secrets
 			WHERE project_id = $1 AND environment_id = $2 AND scope_kind = 'environment'
-			  AND NOT (name = ANY($3::text[]))`,
+			  AND NOT (name = ANY(COALESCE($3::text[], '{}')))`,
 			projectID, env.ID, sortedKeys(env.Variables),
 		); err != nil {
 			return fmt.Errorf("remove variables: %w", err)
