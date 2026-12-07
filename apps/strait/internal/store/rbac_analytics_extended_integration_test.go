@@ -278,7 +278,7 @@ func TestStore_SetAuditSigningKey_HappyPath(t *testing.T) {
 		ResourceID:   newID(),
 		Details:      json.RawMessage(`{}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev))
+	require.NoError(t, q.AppendAuditEvents(ctx, ev))
 	require.NotEqual(t, "",
 
 		ev.Signature,
@@ -313,7 +313,7 @@ func TestAudit_VerifyAuditChain_ValidChain(t *testing.T) {
 			ResourceID:   newID(),
 			Details:      json.RawMessage(`{}`),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
 	}
 

@@ -579,7 +579,7 @@ func TestStreamAuditEvents(t *testing.T) {
 		ResourceID:   covID(),
 		Details:      json.RawMessage(`{}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev1))
+	require.NoError(t, q.AppendAuditEvents(ctx, ev1))
 
 	ev2 := &domain.AuditEvent{
 		ProjectID:    projectID,
@@ -590,7 +590,7 @@ func TestStreamAuditEvents(t *testing.T) {
 		ResourceID:   covID(),
 		Details:      json.RawMessage(`{}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev2))
+	require.NoError(t, q.AppendAuditEvents(ctx, ev2))
 
 	// Stream all events.
 	from := now.Add(-1 * time.Minute)
@@ -643,7 +643,7 @@ func TestGetAuditEvent(t *testing.T) {
 		ResourceID:   covID(),
 		Details:      json.RawMessage(`{}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev))
+	require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
 	got, err := q.GetAuditEvent(ctx, projectA, ev.ID)
 	require.NoError(t, err)

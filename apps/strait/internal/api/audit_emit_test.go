@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,13 +31,13 @@ func TestEmitAuditEventAsync_OrderingAndContextSnapshot(t *testing.T) {
 		events []*domain.AuditEvent
 	)
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			events = append(events, &clone)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -105,10 +106,10 @@ func TestEmitAuditEventAsync_ShutdownFlush(t *testing.T) {
 
 	var written atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			written.Add(1)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -137,7 +138,7 @@ func TestEmitAuditEventAsync_BufferFullDropsEvents(t *testing.T) {
 	release := make(chan struct{})
 	var written atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			// Non-blocking: if release is already closed proceed, otherwise
 			// return immediately so neither the drainer nor the sync-fallback
 			// path can stall the caller goroutine.
@@ -147,7 +148,7 @@ func TestEmitAuditEventAsync_BufferFullDropsEvents(t *testing.T) {
 			}
 			written.Add(1)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -180,11 +181,12 @@ func TestEmitAuditEventAsync_DrainerErrorContinues(t *testing.T) {
 
 	var written atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
-			if ev.ResourceID == "fail" {
+		// All or nothing, as the store is.
+		AppendAuditEventsFunc: func(_ context.Context, events ...*domain.AuditEvent) error {
+			if slices.ContainsFunc(events, func(ev *domain.AuditEvent) bool { return ev.ResourceID == "fail" }) {
 				return errFakeAuditStore
 			}
-			written.Add(1)
+			written.Add(int32(len(events)))
 			return nil
 		},
 	}
@@ -209,9 +211,9 @@ func TestEmitAuditEventAsync_StopsAcceptingAfterClose(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -238,11 +240,11 @@ func TestShutdown_CancelsInFlightDBWrites(t *testing.T) {
 	storeReady := make(chan struct{})
 	var firstCallOnce sync.Once
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(ctx context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(ctx context.Context, _ *domain.AuditEvent) error {
 			firstCallOnce.Do(func() { close(storeReady) })
 			<-ctx.Done()
 			return ctx.Err()
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -278,7 +280,7 @@ func TestShutdown_CancelsInFlightDBWrites(t *testing.T) {
 func TestStartAuditAsyncDrain_PopulatesDrainCtx(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 	require.NotNil(t, srv.drainContext())
@@ -291,7 +293,7 @@ func TestStartAuditAsyncDrain_PopulatesDrainCtx(t *testing.T) {
 func TestAuditDrainer_FieldAssignmentNoDataRace(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 	var wg conc.WaitGroup
@@ -318,14 +320,14 @@ func TestEmitAuditEventAsync_BackpressureFallsBackToSync(t *testing.T) {
 	release := make(chan struct{})
 	var syncWrites atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			select {
 			case <-release:
 			default:
 			}
 			syncWrites.Add(1)
 			return nil
-		},
+		}),
 	}
 
 	srv := NewServer(ServerDeps{

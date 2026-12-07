@@ -40,8 +40,8 @@ func accKeyServer(t *testing.T, key *domain.APIKey, ms *APIStoreMock) *Server {
 			return nil, nil
 		}
 	}
-	if ms.CreateAuditEventFunc == nil {
-		ms.CreateAuditEventFunc = func(_ context.Context, _ *domain.AuditEvent) error { return nil }
+	if ms.AppendAuditEventsFunc == nil {
+		ms.AppendAuditEventsFunc = perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil })
 	}
 	return newTestServer(t, ms, &mockQueue{}, nil)
 }
@@ -266,9 +266,9 @@ func TestAccessKeyGrantAndListP2(t *testing.T) {
 		ms := &APIStoreMock{
 			GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) { return nil, nil },
 			CreateAPIKeyFunc:    func(_ context.Context, k *domain.APIKey) error { created.Add(1); k.ID = "new"; return nil },
-			CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 				return nil
-			},
+			}),
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		exp := 30
@@ -300,7 +300,7 @@ func TestAccessKeyGrantAndListP2(t *testing.T) {
 					RotationWebhookURL: "https://example.com/hook", RotationWebhookSecret: []byte("sealed-webhook-secret-bytes"),
 				}}, nil
 			},
-			CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -346,7 +346,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 				graceMinutes.Store(int64(time.Until(grace).Round(time.Minute) / time.Minute))
 				return nil
 			},
-			CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 		}
 		srv := newTestServer(t, ms, nil, nil)
 		rotate := func(minutes int) error {
@@ -413,7 +413,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 			ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
 				return nil, nil
 			},
-			CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -445,7 +445,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 				created.Add(1)
 				return nil
 			},
-			CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 		}
 		srv := newTestServer(t, ms, nil, nil)
 

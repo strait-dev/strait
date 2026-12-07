@@ -32,10 +32,10 @@ func TestHandleCreateAPIKey_Success(t *testing.T) {
 			key.CreatedAt = time.Now().UTC()
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			capturedAudit = ev
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

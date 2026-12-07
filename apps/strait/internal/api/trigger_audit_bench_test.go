@@ -22,9 +22,9 @@ func BenchmarkHandleTriggerJob_AsyncAudit(b *testing.B) {
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
 			return true, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	mq := &mockQueue{
 		enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil },
@@ -61,7 +61,7 @@ func BenchmarkHandleTriggerJob_AsyncAudit(b *testing.B) {
 // the cost of actor extraction + marshal + channel send.
 func BenchmarkEmitAuditEventAsync_EmptyDetails(b *testing.B) {
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := NewServer(ServerDeps{
 		Config: benchmarkConfig(),
@@ -84,7 +84,7 @@ func BenchmarkEmitAuditEventAsync_EmptyDetails(b *testing.B) {
 // production-size details payload (~256 bytes after marshal).
 func BenchmarkEmitAuditEventAsync_SmallDetails(b *testing.B) {
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := NewServer(ServerDeps{
 		Config: benchmarkConfig(),
@@ -116,7 +116,7 @@ func BenchmarkEmitAuditEventAsync_SmallDetails(b *testing.B) {
 // trigger fast path for known-safe audit details.
 func BenchmarkEmitAuditEventRawAsync_ImmediateDetails(b *testing.B) {
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := NewServer(ServerDeps{
 		Config: benchmarkConfig(),
@@ -146,7 +146,7 @@ func BenchmarkEmitAuditEventRawAsync_ImmediateDetails(b *testing.B) {
 // pay this cost per request.
 func BenchmarkEmitAuditEvent_Sync(b *testing.B) {
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := NewServer(ServerDeps{
 		Config: benchmarkConfig(),

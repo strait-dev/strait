@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,13 +25,13 @@ func TestEmitAuditEvent_PassesOversizedDetailsWhole(t *testing.T) {
 	var captured *domain.AuditEvent
 	var mu sync.Mutex
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured = &clone
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -66,10 +67,10 @@ func TestEmitAuditEvent_RejectsMissingActorOnUserRequest(t *testing.T) {
 		t.Run(actorType, func(t *testing.T) {
 			var called atomic.Int32
 			ms := &APIStoreMock{
-				CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 					called.Add(1)
 					return nil
-				},
+				}),
 			}
 			srv := newTestServer(t, ms, nil, nil)
 
@@ -92,10 +93,10 @@ func TestEmitAuditEvent_AllowsEmptyActorForInternal(t *testing.T) {
 
 	var called atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			called.Add(1)
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -115,10 +116,10 @@ func TestEmitAuditEvent_AllowsInternalActor(t *testing.T) {
 
 	var called atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			called.Add(1)
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -137,11 +138,12 @@ func TestEmitAuditEventAsync_DrainerPanicIsContained(t *testing.T) {
 
 	var goodWrites atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
-			if ev.ResourceID == "boom" {
+		// All or nothing, as the store is.
+		AppendAuditEventsFunc: func(_ context.Context, events ...*domain.AuditEvent) error {
+			if slices.ContainsFunc(events, func(ev *domain.AuditEvent) bool { return ev.ResourceID == "boom" }) {
 				panic("simulated drainer panic")
 			}
-			goodWrites.Add(1)
+			goodWrites.Add(int32(len(events)))
 			return nil
 		},
 	}
@@ -169,13 +171,13 @@ func TestEmitAuditEventAsync_DetailsImmutableAfterSend(t *testing.T) {
 	var captured *domain.AuditEvent
 	var mu sync.Mutex
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured = &clone
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -217,10 +219,10 @@ func TestEmitAuditEvent_RejectsUnknownAction(t *testing.T) {
 
 	var called atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			called.Add(1)
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 

@@ -215,7 +215,7 @@ func TestRLS_AuditEvents_CrossTenantIsolation(t *testing.T) {
 			ResourceType: "job",
 			ResourceID:   newID(),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
 	})
 	runAsProject(t, ctx, projB, true, func(q *store.Queries) {
@@ -227,7 +227,7 @@ func TestRLS_AuditEvents_CrossTenantIsolation(t *testing.T) {
 			ResourceType: "job",
 			ResourceID:   newID(),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
 	})
 

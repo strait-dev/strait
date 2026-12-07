@@ -26,13 +26,13 @@ func TestRBACMutations_CreateRole_EmitsAuditEvent(t *testing.T) {
 		mu       sync.Mutex
 		captured *domain.AuditEvent
 	)
-	ms.CreateAuditEventFunc = func(_ context.Context, ev *domain.AuditEvent) error {
+	ms.AppendAuditEventsFunc = perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 		mu.Lock()
 		defer mu.Unlock()
 		clone := *ev
 		captured = &clone
 		return nil
-	}
+	})
 
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -78,11 +78,11 @@ func TestRBACMutations_AssignMember_EmitsPermissionGrantedAuditEvent(t *testing.
 	}
 
 	var captured *domain.AuditEvent
-	ms.CreateAuditEventFunc = func(_ context.Context, ev *domain.AuditEvent) error {
+	ms.AppendAuditEventsFunc = perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 		clone := *ev
 		captured = &clone
 		return nil
-	}
+	})
 
 	srv := newTestServer(t, ms, nil, nil)
 

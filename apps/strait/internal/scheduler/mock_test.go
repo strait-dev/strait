@@ -374,7 +374,7 @@ func (m *mockReaperStore) DeleteAuditEventsBeforeExcluding(_ context.Context, _ 
 func (m *mockReaperStore) ListAuditEventsDeadletter(_ context.Context, _ int) ([]domain.AuditEvent, []string, error) {
 	return nil, nil, nil
 }
-func (m *mockReaperStore) CreateAuditEvent(_ context.Context, _ *domain.AuditEvent) error {
+func (m *mockReaperStore) AppendAuditEvents(context.Context, ...*domain.AuditEvent) error {
 	return nil
 }
 func (m *mockReaperStore) DeleteAuditEventDeadletter(_ context.Context, _, _ string) error {

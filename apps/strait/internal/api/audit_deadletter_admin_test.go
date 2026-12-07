@@ -68,7 +68,7 @@ func TestListDeadletter_ReturnsEntriesForOwnProject(t *testing.T) {
 				{ID: "dlq-2", ProjectID: projectID, Action: domain.AuditActionJobTriggered, CreatedAt: time.Now().UTC(), Details: json.RawMessage(`{"run_id":"r-2"}`)},
 			}, []string{"dlq-1", "dlq-2"}, []string{"2026-04-01T00:00:00Z", "2026-04-01T00:00:01Z"}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -123,7 +123,7 @@ func TestReplayDeadletter_MovesEventToChain(t *testing.T) {
 			}
 			return nil, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			createdEvents = append(createdEvents, *ev)
@@ -139,7 +139,7 @@ func TestReplayDeadletter_MovesEventToChain(t *testing.T) {
 				}
 			}
 			return nil
-		},
+		}),
 		DeleteAuditEventDeadletterFunc: func(_ context.Context, id, _ string) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -285,7 +285,7 @@ func TestReplayDeadletter_ChainInsertFailure_LeavesInDLQ(t *testing.T) {
 			}
 			return nil, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if ev.Action == domain.AuditActionDeadletterReplayed {
@@ -294,7 +294,7 @@ func TestReplayDeadletter_ChainInsertFailure_LeavesInDLQ(t *testing.T) {
 			}
 			// Simulate a broken chain insert for the replayed event.
 			return errors.New("chain down")
-		},
+		}),
 		DeleteAuditEventDeadletterFunc: func(_ context.Context, _, _ string) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -329,12 +329,12 @@ func TestReplayDeadletter_MarkFailureFailsClosed(t *testing.T) {
 			}
 			return nil, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			if ev.Action == domain.AuditActionDeadletterReplayed {
 				selfAuditHit = true
 			}
 			return nil
-		},
+		}),
 		MarkAuditDeadletterReclaimedFunc: func(_ context.Context, _, _ string) error {
 			return errors.New("mark failed")
 		},
@@ -364,12 +364,12 @@ func TestReplayDeadletter_DeleteFailureFailsClosed(t *testing.T) {
 			}
 			return nil, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			if ev.Action == domain.AuditActionDeadletterReplayed {
 				selfAuditHit = true
 			}
 			return nil
-		},
+		}),
 		MarkAuditDeadletterReclaimedFunc: func(_ context.Context, _, _ string) error {
 			return nil
 		},

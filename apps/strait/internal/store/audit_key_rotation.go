@@ -193,7 +193,7 @@ func (q *Queries) RotateAuditSigningKey(ctx context.Context, projectID, actorID 
 
 	var newEpoch int
 	err := q.withTxInheritKeys(ctx, func(tx *Queries) error {
-		head, _, err := tx.lockRecordHead(ctx, projectID, `{}`)
+		head, err := tx.lockRecordHead(ctx, projectID)
 		if err != nil {
 			return err
 		}
@@ -220,7 +220,7 @@ func (q *Queries) RotateAuditSigningKey(ctx context.Context, projectID, actorID 
 		if err != nil {
 			return fmt.Errorf("marshal details: %w", err)
 		}
-		return tx.appendRecordEntry(ctx, &domain.AuditEvent{
+		return tx.AppendAuditEvents(ctx, &domain.AuditEvent{
 			ProjectID:    projectID,
 			ActorID:      actorID,
 			ActorType:    "user",

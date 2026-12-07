@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/record"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -328,7 +329,7 @@ func (s *Server) handleAdminUnmaskDLQ(ctx context.Context, input *AdminDLQRunInp
 		if err := txStore.UnmaskDLQRun(ctx, input.RunID); err != nil {
 			return err
 		}
-		return txStore.CreateAuditEvent(ctx, audit)
+		return record.Append(ctx, txStore, audit)
 	}); err != nil {
 		switch {
 		case errors.Is(err, store.ErrRunNotFound):
@@ -395,7 +396,7 @@ func (s *Server) handleAdminPurgeDLQ(ctx context.Context, input *AdminDLQRunInpu
 		if err := txStore.PurgeDLQRun(ctx, input.RunID); err != nil {
 			return err
 		}
-		return txStore.CreateAuditEvent(ctx, audit)
+		return record.Append(ctx, txStore, audit)
 	}); err != nil {
 		switch {
 		case errors.Is(err, store.ErrRunNotFound):

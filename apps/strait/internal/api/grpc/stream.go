@@ -1963,7 +1963,7 @@ func (s *workerService) emitWorkerAudit(ctx context.Context, action, projectID, 
 		Details:      json.RawMessage(raw),
 		CreatedAt:    time.Now(),
 	}
-	if err := s.queries.CreateAuditEvent(ctx, ev); err != nil {
+	if err := s.queries.AppendAuditEvents(ctx, ev); err != nil {
 		slog.Warn("grpc audit: create event failed",
 			"action", action,
 			"worker_id", workerID,

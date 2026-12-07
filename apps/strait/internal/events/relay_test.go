@@ -2,6 +2,7 @@ package events
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,10 @@ type relayMemory struct {
 
 	// batches is the size of every batch a pass read.
 	batches []int
+	// appends is the size of every append tried, rolled back or not.
+	appends []int
+	// refused is the subject of an entry the Record will not take.
+	refused string
 }
 
 var _ Store = (*relayMemory)(nil)
@@ -209,24 +214,35 @@ func (m *relayMemory) CreateNotificationDelivery(_ context.Context, d *domain.No
 	return nil
 }
 
-func (m *relayMemory) ListRecordEntriesByID(_ context.Context, _ store.SystemScope, ids []string) ([]domain.AuditEvent, error) {
+func (m *relayMemory) ListRecordRanges(_ context.Context, _ store.SystemScope, ranges []store.RecordRange) ([]domain.AuditEvent, error) {
 	if err := m.fail["entries"]; err != nil {
 		return nil, err
 	}
 	var found []domain.AuditEvent
 	for _, entry := range m.entries {
-		if slices.Contains(ids, entry.ID) {
+		chain := cmp.Or(entry.ProjectID, uuid.Nil.String())
+		if slices.ContainsFunc(ranges, func(r store.RecordRange) bool {
+			return r.ProjectID == chain && entry.Seq >= r.FirstSeq && entry.Seq <= r.LastSeq
+		}) {
 			found = append(found, entry)
 		}
 	}
 	return found, nil
 }
 
-func (m *relayMemory) CreateAuditEvent(_ context.Context, ev *domain.AuditEvent) error {
+func (m *relayMemory) AppendAuditEvents(_ context.Context, events ...*domain.AuditEvent) error {
+	m.appends = append(m.appends, len(events))
 	if err := m.fail["audit"]; err != nil {
 		return err
 	}
-	m.audits = append(m.audits, *ev)
+	for _, ev := range events {
+		if m.refused != "" && ev.ResourceID == m.refused {
+			return errors.New("the record refused the entry")
+		}
+	}
+	for _, ev := range events {
+		m.audits = append(m.audits, *ev)
+	}
 	return nil
 }
 

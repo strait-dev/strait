@@ -213,15 +213,15 @@ func holdFence(ctx context.Context, tx Store, fence int64) error {
 	return nil
 }
 
-// drain runs passes while they come back full. between, when set, runs before
+// drain runs passes while they leave events due. between, when set, runs before
 // each further pass, so a long backlog does not leave the leader's session quiet.
 func (r *Relay) drain(ctx context.Context, fence int64, between func(context.Context) error) error {
 	for ctx.Err() == nil {
-		scanned, err := r.pass(ctx, fence)
+		more, err := r.pass(ctx, fence)
 		if err != nil {
 			return err
 		}
-		if scanned < r.cfg.BatchSize {
+		if !more {
 			return nil
 		}
 		if between != nil {
@@ -235,14 +235,27 @@ func (r *Relay) drain(ctx context.Context, fence int64, between func(context.Con
 
 type aggregateKey struct{ projectID, kind, id string }
 
-// pass publishes one batch in one transaction. Each event's rows are written
-// under a savepoint, so an event that fails leaves nothing of itself behind and
-// does not hold up the others.
-func (r *Relay) pass(ctx context.Context, fence int64) (int, error) {
+// handled is what one go over a batch did.
+type handled struct {
+	delivered []store.OutboxEvent
+	failed    []failedDelivery
+	// forward are the Record entries the delivered events announce.
+	forward []domain.AuditEvent
+	// deferred is set when events were left for the next pass.
+	deferred bool
+}
+
+type failedDelivery struct {
+	event store.OutboxEvent
+	cause error
+}
+
+// pass publishes one batch in one transaction and reports whether events are
+// still due.
+func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 	var (
-		scanned   int
-		delivered []store.OutboxEvent
-		entries   []domain.AuditEvent
+		scanned int
+		done    handled
 	)
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
 		if err := tx.ClearProjectContext(ctx); err != nil {
@@ -261,50 +274,97 @@ func (r *Relay) pass(ctx context.Context, fence int64) (int, error) {
 		if err != nil {
 			return err
 		}
-		outcomes := make([]store.OutboxOutcome, 0, len(batch))
-		delivered = make([]store.OutboxEvent, 0, len(batch))
-		blocked := make(map[aggregateKey]bool)
-		for _, event := range batch {
-			key := aggregateKey{projectID: event.ProjectID, kind: event.AggregateType, id: event.AggregateID}
-			if blocked[key] {
-				continue
-			}
-			if err := r.deliver(ctx, tx, fan, event); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				blocked[key] = true
-				outcomes = append(outcomes, r.failure(ctx, event, err))
-				continue
-			}
-			outcomes = append(outcomes, store.OutboxOutcome{ID: event.ID, Attempts: event.Attempts})
-			delivered = append(delivered, event)
-		}
-		r.broadcast(ctx, delivered)
-		entries, err = r.announcedEntries(ctx, tx, delivered)
-		if err != nil {
+		if done, err = r.handle(ctx, tx, fan, batch); err != nil {
 			return err
 		}
+		outcomes := make([]store.OutboxOutcome, 0, len(done.delivered)+len(done.failed))
+		for _, event := range done.delivered {
+			outcomes = append(outcomes, store.OutboxOutcome{ID: event.ID, Attempts: event.Attempts})
+		}
+		for _, failed := range done.failed {
+			outcomes = append(outcomes, r.failure(ctx, failed.event, failed.cause))
+		}
+		r.broadcast(ctx, done.delivered)
 		return tx.MarkOutboxEvents(ctx, relayScope, outcomes, r.cfg.Analytics == nil)
 	})
 	if err != nil {
-		return 0, fmt.Errorf("publish outbox batch: %w", err)
+		return false, fmt.Errorf("publish outbox batch: %w", err)
 	}
-	if len(delivered) > 0 {
-		outboxMetrics().published.Add(ctx, int64(len(delivered)))
-		r.wakeSLOs(delivered)
+	if len(done.delivered) > 0 {
+		outboxMetrics().published.Add(ctx, int64(len(done.delivered)))
+		r.wakeSLOs(done.delivered)
 	}
-	for _, entry := range entries {
+	for _, entry := range done.forward {
 		r.cfg.Drain.Enqueue(entry)
 	}
-	return scanned, nil
+	return scanned >= r.cfg.BatchSize || done.deferred, nil
+}
+
+// handle writes the rows the batch's events call for.
+func (r *Relay) handle(ctx context.Context, tx Store, fan *fanout, batch []store.OutboxEvent) (handled, error) {
+	done, _, err := r.deliverBatch(ctx, tx, fan, batch, true)
+	return done, err
+}
+
+// deliverBatch delivers the batch in order. Each event's rows are written under a
+// savepoint, so an event that fails leaves nothing of itself behind and holds back
+// only the later events of its aggregate. With appendEach unset the audit entries
+// of the delivered events are returned for the caller to append.
+func (r *Relay) deliverBatch(ctx context.Context, tx Store, fan *fanout, batch []store.OutboxEvent, appendEach bool) (handled, []*domain.AuditEvent, error) {
+	done := handled{delivered: make([]store.OutboxEvent, 0, len(batch))}
+	var (
+		entries   []*domain.AuditEvent
+		announced []store.RecordRange
+		forwarded int64
+	)
+	blocked := make(map[aggregateKey]bool)
+	for _, event := range batch {
+		key := aggregateKey{projectID: event.ProjectID, kind: event.AggregateType, id: event.AggregateID}
+		if blocked[key] {
+			continue
+		}
+		// One event can announce a whole batch of entries, so what a pass hands
+		// the log drain is bounded by entries and not by events.
+		appended, announces := r.announces(event)
+		if announces {
+			size := appended.LastSeq - appended.FirstSeq + 1
+			if forwarded > 0 && forwarded+size > int64(r.cfg.BatchSize) {
+				blocked[key], done.deferred = true, true
+				continue
+			}
+			forwarded += size
+		}
+		entry, err := r.deliver(ctx, tx, fan, event, appendEach)
+		if err != nil {
+			if ctx.Err() != nil {
+				return handled{}, nil, ctx.Err()
+			}
+			blocked[key] = true
+			done.failed = append(done.failed, failedDelivery{event: event, cause: err})
+			continue
+		}
+		if entry != nil {
+			entries = append(entries, entry)
+		}
+		if announces {
+			announced = append(announced, appended)
+		}
+		done.delivered = append(done.delivered, event)
+	}
+	forward, err := announcedEntries(ctx, tx, announced)
+	if err != nil {
+		return handled{}, nil, err
+	}
+	done.forward = forward
+	return done, entries, nil
 }
 
 // deliver writes the rows an event calls for, in a span that joins the trace of
-// whoever published it.
-func (r *Relay) deliver(ctx context.Context, tx Store, fan *fanout, event store.OutboxEvent) error {
+// whoever published it. With appendNow it also appends the event's audit entry;
+// otherwise it returns the entry, if the event has one.
+func (r *Relay) deliver(ctx context.Context, tx Store, fan *fanout, event store.OutboxEvent, appendNow bool) (*domain.AuditEvent, error) {
 	if !fan.writes(event) {
-		return nil
+		return nil, nil
 	}
 	if event.TraceContext != "" {
 		ctx = propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{"traceparent": event.TraceContext})
@@ -312,9 +372,23 @@ func (r *Relay) deliver(ctx context.Context, tx Store, fan *fanout, event store.
 	ctx, span := otel.Tracer("strait").Start(ctx, "events.Deliver", trace.WithSpanKind(trace.SpanKindConsumer))
 	defer span.End()
 
-	return tx.InTx(ctx, func(savepoint Store) error {
-		return fan.write(ctx, savepoint, event)
+	var entry *domain.AuditEvent
+	err := tx.InTx(ctx, func(savepoint Store) error {
+		var err error
+		entry, err = fan.write(ctx, savepoint, event)
+		if err != nil || entry == nil || !appendNow {
+			return err
+		}
+		if err := savepoint.AppendAuditEvents(ctx, entry); err != nil {
+			return &sinkError{sink: sinkAudit, err: err}
+		}
+		entry = nil
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return entry, nil
 }
 
 // failure decides what happens to an event whose delivery failed.

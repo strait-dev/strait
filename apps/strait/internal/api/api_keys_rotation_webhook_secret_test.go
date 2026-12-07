@@ -135,12 +135,12 @@ func TestCreateAPIKey_RotationWebhookURL_RedactedInAudit(t *testing.T) {
 			key.CreatedAt = time.Now()
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			if ev.Action == domain.AuditActionAPIKeyCreated {
 				auditCh <- ev
 			}
 			return nil
-		},
+		}),
 	}
 
 	cfg := &config.Config{

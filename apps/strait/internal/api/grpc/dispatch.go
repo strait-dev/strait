@@ -49,7 +49,7 @@ type SecretDecryptor interface {
 
 type workerDispatchQueries interface {
 	CreateWorkerTask(context.Context, *domain.WorkerTask) error
-	CreateAuditEvent(context.Context, *domain.AuditEvent) error
+	AppendAuditEvents(context.Context, ...*domain.AuditEvent) error
 	MarkWorkerTaskResultReceived(context.Context, string) (bool, error)
 	UpdateWorkerTaskStatus(context.Context, string, domain.WorkerTaskStatus) error
 }
@@ -545,7 +545,7 @@ func (d *WorkerDispatcher) emitTaskRoutedAudit(ctx context.Context, run *domain.
 		Details:       json.RawMessage(raw),
 		SchemaVersion: domain.AuditEventSchemaVersionCurrent,
 	}
-	if err := d.queries.CreateAuditEvent(auditCtx, ev); err != nil {
+	if err := d.queries.AppendAuditEvents(auditCtx, ev); err != nil {
 		slog.Warn("worker dispatch: create task route audit failed",
 			"run_id", run.ID,
 			"worker_id", workerID,

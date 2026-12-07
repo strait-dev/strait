@@ -11,9 +11,31 @@ import (
 	"strait/internal/store"
 )
 
+// Appender is a store that appends audit events. *store.Queries implements it,
+// bound to the pool or to a transaction.
+type Appender interface {
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
+}
+
+// Append adds the entries to the Record in tx's transaction, or in one of its own
+// when tx is not bound to one. It is the one way in: a single entry is a batch of
+// one. Entries of one project take consecutive places at the end of its chain in
+// the order given. Each chain's head is locked once and stays locked until the
+// transaction ends, so append after the other writes of the transaction. The
+// entries are filled with what was stored; a failure appends none of them.
+//
+// Append trusts each entry's ProjectID. A caller that has a scope uses
+// Log.Append, which refuses another project's entry.
+func Append(ctx context.Context, tx Appender, entries ...*domain.AuditEvent) error {
+	if err := tx.AppendAuditEvents(ctx, entries...); err != nil {
+		return fmt.Errorf("record append: %w", err)
+	}
+	return nil
+}
+
 // Store is the storage the Record needs. *store.Queries implements it.
 type Store interface {
-	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
+	Appender
 	VerifyAuditChain(ctx context.Context, projectID string) (*domain.AuditChainVerification, error)
 	VerifyAuditChainIncremental(ctx context.Context, projectID string) (*domain.AuditChainVerification, error)
 	GetRecordHead(ctx context.Context, scope store.ProjectScope) (store.RecordHead, error)
@@ -34,20 +56,18 @@ func New(s Store) *Log {
 	return &Log{store: s}
 }
 
-// Append adds ev to the end of the scope's chain and fills it with the stored
-// entry. It locks the chain's head until the transaction ends, so append after
-// the other writes of the transaction.
-func (l *Log) Append(ctx context.Context, scope store.ProjectScope, ev *domain.AuditEvent) error {
-	if ev == nil {
-		return fmt.Errorf("record append: entry is nil")
+// Append adds the entries to the end of the scope's chain, as the package
+// function Append does, after stamping each with the scope's project.
+func (l *Log) Append(ctx context.Context, scope store.ProjectScope, entries ...*domain.AuditEvent) error {
+	for _, ev := range entries {
+		if ev == nil {
+			return fmt.Errorf("record append: entry is nil")
+		}
+		if err := scope.Stamp(&ev.ProjectID); err != nil {
+			return fmt.Errorf("record append: %w", err)
+		}
 	}
-	if err := scope.Stamp(&ev.ProjectID); err != nil {
-		return fmt.Errorf("record append: %w", err)
-	}
-	if err := l.store.CreateAuditEvent(ctx, ev); err != nil {
-		return fmt.Errorf("record append: %w", err)
-	}
-	return nil
+	return Append(ctx, l.store, entries...)
 }
 
 // Verify checks the scope's chain. With checkpoint set it also records how far

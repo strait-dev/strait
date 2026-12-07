@@ -130,33 +130,35 @@ func (f *fanout) writes(event store.OutboxEvent) bool {
 	return ok && event.ProjectID != uuid.Nil.String()
 }
 
-// write creates the audit entry, webhook deliveries and notification deliveries
-// of a run event. The project is the event's, never one read from its payload.
-func (f *fanout) write(ctx context.Context, tx Store, event store.OutboxEvent) error {
+// write creates the webhook and notification deliveries of a run event and
+// returns its audit entry, if it has one. The project is the event's, never one
+// read from its payload.
+func (f *fanout) write(ctx context.Context, tx Store, event store.OutboxEvent) (*domain.AuditEvent, error) {
 	run, ok := decodeRun(event)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	run.ProjectID = event.ProjectID
-	if err := f.audit(ctx, tx, event, run); err != nil {
-		return &sinkError{sink: sinkAudit, err: err}
+	entry, err := auditEntry(event, run)
+	if err != nil {
+		return nil, &sinkError{sink: sinkAudit, err: err}
 	}
 	if event.Topic == topicRunDeleted {
-		return nil
+		return entry, nil
 	}
 	if err := f.webhooks(ctx, tx, event, run); err != nil {
-		return &sinkError{sink: sinkWebhook, err: err}
+		return nil, &sinkError{sink: sinkWebhook, err: err}
 	}
 	if err := f.notifications(ctx, tx, event, run); err != nil {
-		return &sinkError{sink: sinkNotification, err: err}
+		return nil, &sinkError{sink: sinkNotification, err: err}
 	}
-	return nil
+	return entry, nil
 }
 
-// audit records a run's creation, final state and deletion. The entry's id is the
-// event's, and it commits with the event's publication mark, so an event leaves
-// exactly one entry.
-func (f *fanout) audit(ctx context.Context, tx Store, event store.OutboxEvent, run runPayload) error {
+// auditEntry records a run's creation, final state and deletion, and is nil for
+// any other event. The entry's id is the event's, and it commits with the event's
+// publication mark, so an event leaves exactly one entry.
+func auditEntry(event store.OutboxEvent, run runPayload) (*domain.AuditEvent, error) {
 	var action, change string
 	switch {
 	case event.Topic == topicRunCreated:
@@ -166,7 +168,7 @@ func (f *fanout) audit(ctx context.Context, tx Store, event store.OutboxEvent, r
 	case finished(event, run):
 		action, change = "run."+run.State, "state_changed"
 	default:
-		return nil
+		return nil, nil
 	}
 	details, err := json.Marshal(map[string]any{
 		"schema_version": runAuditSchema,
@@ -180,9 +182,9 @@ func (f *fanout) audit(ctx context.Context, tx Store, event store.OutboxEvent, r
 		"changed_at":     event.CreatedAt.UTC(),
 	})
 	if err != nil {
-		return fmt.Errorf("marshal audit details: %w", err)
+		return nil, fmt.Errorf("marshal audit details: %w", err)
 	}
-	return tx.CreateAuditEvent(ctx, &domain.AuditEvent{
+	return &domain.AuditEvent{
 		ID:           event.ID,
 		ProjectID:    run.ProjectID,
 		ActorID:      runAuditActor,
@@ -191,7 +193,7 @@ func (f *fanout) audit(ctx context.Context, tx Store, event store.OutboxEvent, r
 		ResourceType: "run",
 		ResourceID:   run.RunID,
 		Details:      details,
-	})
+	}, nil
 }
 
 // webhooks queues one delivery per active subscription that asks for the run's

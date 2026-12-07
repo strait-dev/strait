@@ -102,9 +102,9 @@ func FuzzUpdateWorkflowRequest(f *testing.F) {
 		CountActiveWorkflowRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 3, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 
 	f.Fuzz(func(t *testing.T, body string) {
@@ -201,10 +201,10 @@ func FuzzBreakingChangeDetectionLogic(f *testing.F) {
 			CountActiveWorkflowRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 				return activeCount, nil
 			},
-			CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 				capturedAction = ev.Action
 				return nil
-			},
+			}),
 		}
 
 		body := `{"name":"updated"}`

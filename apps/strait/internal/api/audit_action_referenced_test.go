@@ -137,7 +137,7 @@ func TestEveryAuditActionConstHasCallSite(t *testing.T) {
 		b.WriteString(name)
 		b.WriteString("\n")
 	}
-	b.WriteString("\neither add an emitAuditEventAsync/CreateAuditEvent call using the const, ")
+	b.WriteString("\neither add an emitAuditEventAsync/record.Append call using the const, ")
 	b.WriteString("or (if the action is emitted from a file outside the scanned set) add it ")
 	b.WriteString("to auditActionReferenceAllowlist with a documented reason.\n")
 	require.Fail(t,

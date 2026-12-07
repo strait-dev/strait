@@ -1677,9 +1677,14 @@ func (m *mockCallbackStore) UpdateWorkflowStepApproval(ctx context.Context, id s
 	return nil
 }
 
-func (m *mockCallbackStore) CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error {
-	if m.createAuditEventFn != nil {
-		return m.createAuditEventFn(ctx, ev)
+func (m *mockCallbackStore) AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error {
+	for _, ev := range events {
+		if m.createAuditEventFn == nil {
+			continue
+		}
+		if err := m.createAuditEventFn(ctx, ev); err != nil {
+			return err
+		}
 	}
 	return nil
 }

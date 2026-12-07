@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/record"
 	"strait/internal/store"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -28,7 +29,7 @@ const auditAsyncBufferSize = 16384
 const auditAsyncShutdownTimeout = 5 * time.Second
 
 // auditRetryDelays is the in-memory retry schedule for transient
-// CreateAuditEvent failures. The total budget is ~1.25 seconds per event,
+// append failures. The total budget is ~1.25 seconds per event,
 // which blocks the drainer long enough to absorb a brief DB blip without
 // indefinitely stalling the channel. After all retries fail the event is
 // spilled to the audit_events_deadletter table via the store.
@@ -42,9 +43,9 @@ var auditRetryDelays = []time.Duration{
 }
 
 // startAuditAsyncDrain initializes the async audit-emit infrastructure:
-// a buffered channel and a single background goroutine that writes events
-// sequentially via store.CreateAuditEvent. Sequential drain preserves the
-// HMAC chain ordering even though requests are processed concurrently.
+// a buffered channel and a single background goroutine that appends events to
+// the Record. One drainer preserves the order of the HMAC chain even though
+// requests are processed concurrently.
 //
 // drainCtx is a fresh cancellable context derived from Background. Per-event
 // DB timeouts are derived from drainCtx so stopAuditAsyncDrain can cancel any
@@ -76,8 +77,8 @@ func (s *Server) startAuditAsyncDrain() {
 }
 
 // drainAuditAsync runs in a dedicated goroutine. It reads from auditAsyncCh
-// and calls store.CreateAuditEvent for each event. It exits once the channel
-// is closed and fully drained.
+// and appends each event to the Record. It exits once the channel is closed and
+// fully drained.
 //
 // Every event is processed inside a deferred recover so a panic in one
 // event cannot kill the drainer and silently stop the audit log. Panics
@@ -132,7 +133,7 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 			}
 		}
 		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-		err := s.store.CreateAuditEvent(ctx, ev)
+		err := record.Append(ctx, s.store, ev)
 		cancel()
 		if err == nil {
 			if attempt > 0 && s.metrics != nil && s.metrics.AuditRetryAttempts != nil {
@@ -410,7 +411,7 @@ func (s *Server) enqueueAuditEventAsync(
 				metric.WithAttributes(attribute.String("reason", "backpressure_degraded")))
 		}
 		syncCtx, syncCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		syncErr := s.store.CreateAuditEvent(syncCtx, ev)
+		syncErr := record.Append(syncCtx, s.store, ev)
 		syncCancel()
 		outcome := "success"
 		if syncErr != nil {

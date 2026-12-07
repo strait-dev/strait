@@ -235,7 +235,7 @@ func TestSecuritySecretsSweep(t *testing.T) {
 		audits := 0
 		for _, o := range all {
 			for _, w := range o.writes {
-				if w.Method != "CreateAuditEvent" {
+				if w.Method != "AppendAuditEvents" {
 					continue
 				}
 				audits++
@@ -259,7 +259,7 @@ func TestSecuritySecretsSweep(t *testing.T) {
 
 		for _, o := range all {
 			for _, w := range o.writes {
-				if w.Method == "CreateAuditEvent" && strings.Contains(o.name, "/v1/environments") {
+				if w.Method == "AppendAuditEvents" && strings.Contains(o.name, "/v1/environments") {
 					assert.NotContains(t, w.Dump, secSweepCanary+"-Environment.Variables", "%s audited a variable value", o.name)
 					assert.NotContains(t, w.Dump, secSweepRequestSecret, "%s audited a submitted variable value", o.name)
 				}

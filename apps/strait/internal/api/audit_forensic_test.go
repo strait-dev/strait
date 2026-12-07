@@ -21,13 +21,13 @@ func TestAuditEvent_PopulatesForensicFields(t *testing.T) {
 	var captured *domain.AuditEvent
 	var mu sync.Mutex
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured = &clone
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -82,13 +82,13 @@ func TestAuditEvent_EmptyForensicFieldsAreTolerated(t *testing.T) {
 	var captured *domain.AuditEvent
 	var mu sync.Mutex
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured = &clone
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 

@@ -70,7 +70,7 @@ Owns `event_outbox` (partitioned by day on the time inside the UUIDv7 id), `even
 
 Reads runs, webhook subscriptions, and notification channels. Writes `webhook_deliveries`,
 `notification_deliveries`, and run entries in the Record (`record_entries`). Reads the Record
-entries that `record.appended` events name.
+entries in the `seq` ranges that `record.appended` events name.
 
 ### Topics
 
@@ -85,7 +85,7 @@ entries that `record.appended` events name.
 | `connection.created`, `.updated`, `.expired`, `.revoked`, `.deleted` | triggers on `connections` | none |
 | `member.added`, `.updated`, `.removed` | triggers on `project_member_roles` | none |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
-| `record.appended` | every Record append | log drain |
+| `record.appended` | every Record append, one event per chain (`first_seq`, `last_seq`) | log drain |
 | `usage.recorded` | the statement that adds to `usage_daily` (`internal/store`) | none |
 | `usage.limit_reached` | the admission that uses up a usage limit (`internal/store`) | none |
 | `budget.breached` | the first decision or cost write that finds a cost budget breached in a period (`internal/store`) | none |
@@ -99,7 +99,8 @@ entries that `record.appended` events name.
    database ends a listener session that sends nothing for 30 s; a running relay sends at least
    every 5 s, between batches too.
 3. A pass is one transaction: hold the fence, read up to 500 due events in `seq` order, write
-   each event's rows under a savepoint, publish live updates and invalidations, mark the events.
+   each event's rows under a savepoint, read the announced Record entries, publish live updates
+   and invalidations, mark the events.
 4. An event that fails keeps `attempts`, `last_error`, and `next_attempt_at` (backoff from 1 s,
    doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
 5. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record
@@ -127,6 +128,9 @@ entries that `record.appended` events name.
 - The ClickHouse insert is outside any transaction. A relay replaced while it inserts leaves its
   rows there, and the successor inserts the batch again.
 - The relay writes rows and publishes to Redis and ClickHouse. It never calls a customer URL.
+- With a log drain, one pass forwards at most a batch's worth of entries (500). A further
+  `record.appended` event waits for the next pass, which follows at once. An event that names more
+  than that on its own is forwarded whole.
 - Order holds per aggregate only: an event in backoff holds back later events of its aggregate.
 - Order per aggregate also needs its producers to serialize. `seq` is taken at insert, not at
   commit, so every producer of one aggregate takes a common lock before it publishes and holds it
@@ -135,8 +139,8 @@ entries that `record.appended` events name.
   commit after a higher one was delivered, and consumers ignore it.
 - The scan is by `published_at IS NULL`, not a high-water mark, so a lower `seq` that commits
   late is still published. The scan does not use `SKIP LOCKED`; one relay reads at a time.
-- The log drain gets an entry only after the pass commits, and only when the entry belongs to the
-  event's project. The drain buffers in memory, so a process that dies can lose what it queued.
+- The log drain gets an entry only after the pass commits, and only from the chain of the event's
+  project. The drain buffers in memory, so a process that dies can lose what it queued.
 - Redis publishes are best effort. A Redis outage must not hold back delivery rows, a client
   reads current state when it reconnects, and cached values expire.
 - Sinks take the project from the event row, never from its payload. A run id does come out of

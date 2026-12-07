@@ -490,10 +490,10 @@ func TestHandleUpdateWorkflow_ActiveRunsReportedWithoutBreakingFlag(t *testing.T
 
 			return 5, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			auditCalled = true
 			return nil
-		},
+		}),
 	}
 
 	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
@@ -540,11 +540,11 @@ func TestHandleUpdateWorkflow_BreakingChangeEmitsAudit(t *testing.T) {
 		CountActiveWorkflowRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 5, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			auditCalled = true
 			capturedAction = ev.Action
 			return nil
-		},
+		}),
 	}
 
 	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
@@ -584,10 +584,10 @@ func TestHandleUpdateWorkflow_BreakingChangeFalseEmitsGenericAudit(t *testing.T)
 		CountActiveWorkflowRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 5, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			capturedAction = ev.Action
 			return nil
-		},
+		}),
 	}
 
 	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
@@ -628,10 +628,10 @@ func TestHandleUpdateWorkflow_NoActiveRunsEmitsGenericAudit(t *testing.T) {
 		CountActiveWorkflowRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 0, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			capturedAction = ev.Action
 			return nil
-		},
+		}),
 	}
 
 	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)

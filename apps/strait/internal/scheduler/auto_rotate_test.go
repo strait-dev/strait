@@ -81,9 +81,14 @@ func (m *mockAutoRotateStore) DisableAPIKeyAutoRotation(ctx context.Context, id 
 	return nil
 }
 
-func (m *mockAutoRotateStore) CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error {
-	if m.createAuditEventFn != nil {
-		return m.createAuditEventFn(ctx, ev)
+func (m *mockAutoRotateStore) AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error {
+	for _, ev := range events {
+		if m.createAuditEventFn == nil {
+			continue
+		}
+		if err := m.createAuditEventFn(ctx, ev); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -62,7 +62,7 @@ func TestAccessAuditActorP2(t *testing.T) {
 		t.Parallel()
 		rec := &accAuditRecorder{}
 		ms := &APIStoreMock{
-			CreateAuditEventFunc: rec.create,
+			AppendAuditEventsFunc: perAuditEvent(rec.create),
 			CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
 				key.ID = "key-new"
 				key.CreatedAt = time.Now()
@@ -116,8 +116,8 @@ func TestAccessAuditActorP2(t *testing.T) {
 		rec := &accAuditRecorder{}
 		boom := errors.New("write failed")
 		ms := &APIStoreMock{
-			CreateAuditEventFunc: rec.create,
-			CreateAPIKeyFunc:     func(_ context.Context, _ *domain.APIKey) error { return boom },
+			AppendAuditEventsFunc: perAuditEvent(rec.create),
+			CreateAPIKeyFunc:      func(_ context.Context, _ *domain.APIKey) error { return boom },
 			CreateProjectRoleFunc: func(_ context.Context, _ *domain.ProjectRole) error {
 				return boom
 			},

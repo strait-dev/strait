@@ -105,14 +105,14 @@ func TestDrainer_RetriesTransientErrors(t *testing.T) {
 
 	var attempts, writes, dlqCalls atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			n := attempts.Add(1)
 			if n <= 2 {
 				return errors.New("transient")
 			}
 			writes.Add(1)
 			return nil
-		},
+		}),
 		CreateAuditEventDeadletterFunc: func(_ context.Context, _ *domain.AuditEvent, _ string, _ int) error {
 			dlqCalls.Add(1)
 			return nil
@@ -145,9 +145,9 @@ func TestDrainer_DeadlettersAfterExhaustingRetries(t *testing.T) {
 		retryCount int
 	}
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return errors.New("db down")
-		},
+		}),
 		CreateAuditEventDeadletterFunc: func(_ context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -177,11 +177,7 @@ func TestDrainer_DeadlettersAfterExhaustingRetries(t *testing.T) {
 
 		captured.
 			ev.Action)
-	assert.Equal(
-		t, "db down",
-		captured.
-			lastErr,
-	)
+	assert.Equal(t, "record append: db down", captured.lastErr)
 	assert.Equal(
 		t, len(auditRetryDelays), captured.
 			retryCount,
@@ -195,9 +191,9 @@ func TestDrainer_LogsIfDeadletterAlsoFails(t *testing.T) {
 
 	var dlqCalls atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return errors.New("db down")
-		},
+		}),
 		CreateAuditEventDeadletterFunc: func(_ context.Context, _ *domain.AuditEvent, _ string, _ int) error {
 			dlqCalls.Add(1)
 			return errors.New("dlq also down")
@@ -226,7 +222,7 @@ func TestDrainer_RetriesDoNotReorderEvents(t *testing.T) {
 	var writeOrder []string
 	var firstAttempt atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			if ev.ResourceID == "evt-1" {
 				n := firstAttempt.Add(1)
 				if n <= 2 {
@@ -237,7 +233,7 @@ func TestDrainer_RetriesDoNotReorderEvents(t *testing.T) {
 			defer mu.Unlock()
 			writeOrder = append(writeOrder, ev.ResourceID)
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -278,7 +274,7 @@ func TestDrainer_RetriesDoNotReorderEvents(t *testing.T) {
 func TestBackpressure_MetricSplit_SuccessOutcome(t *testing.T) {
 	withShortRetries(t)
 
-	// blockDrainer holds the drainer in CreateAuditEvent until released
+	// blockDrainer holds the drainer in the append until released
 	// so the buffered channel fills above the 75% threshold and emits
 	// take the sync-fallback branch. The sync fallback path uses a
 	// SEPARATE store call (ev arg flows through), and that path runs
@@ -289,12 +285,12 @@ func TestBackpressure_MetricSplit_SuccessOutcome(t *testing.T) {
 	var firstCall atomic.Bool
 	release := make(chan struct{})
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			if firstCall.CompareAndSwap(false, true) {
 				<-release
 			}
 			return nil
-		},
+		}),
 	}
 	h := newBackpressureMetricsHarness(t)
 	srv := NewServer(ServerDeps{
@@ -364,13 +360,13 @@ func TestBackpressure_MetricSplit_FailureOutcome(t *testing.T) {
 	var firstCall atomic.Bool
 	release := make(chan struct{})
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			if firstCall.CompareAndSwap(false, true) {
 				<-release
 				return nil
 			}
 			return errors.New("store down")
-		},
+		}),
 	}
 	h := newBackpressureMetricsHarness(t)
 	srv := NewServer(ServerDeps{
@@ -428,13 +424,13 @@ func TestDrainer_RetryMetricIncremented(t *testing.T) {
 
 	var attempts atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			n := attempts.Add(1)
 			if n <= 2 {
 				return errors.New("transient")
 			}
 			return nil
-		},
+		}),
 	}
 	srv := NewServer(ServerDeps{
 		Config:  &config.Config{InternalSecret: "test", JWTSigningKey: testJWTSigningKey},

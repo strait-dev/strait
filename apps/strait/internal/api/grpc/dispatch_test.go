@@ -60,14 +60,16 @@ func (f *fakeWorkerDispatchQueries) CreateWorkerTask(_ context.Context, task *do
 	return nil
 }
 
-func (f *fakeWorkerDispatchQueries) CreateAuditEvent(_ context.Context, ev *domain.AuditEvent) error {
+func (f *fakeWorkerDispatchQueries) AppendAuditEvents(_ context.Context, events ...*domain.AuditEvent) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.auditErr != nil {
 		return f.auditErr
 	}
-	copied := *ev
-	f.auditEvents = append(f.auditEvents, &copied)
+	for _, ev := range events {
+		copied := *ev
+		f.auditEvents = append(f.auditEvents, &copied)
+	}
 	return nil
 }
 

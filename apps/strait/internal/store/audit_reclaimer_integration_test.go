@@ -50,7 +50,7 @@ func TestAuditReclaimer_ListAndDeleteDeadletter(t *testing.T) {
 	// Reclaim: write to primary table, delete from DLQ.
 	for i, ev := range events {
 		evCopy := ev
-		require.NoError(t, q.CreateAuditEvent(ctx, &evCopy))
+		require.NoError(t, q.AppendAuditEvents(ctx, &evCopy))
 		require.NoError(t, q.DeleteAuditEventDeadletter(ctx, ids[i],
 			ev.ProjectID,
 		))

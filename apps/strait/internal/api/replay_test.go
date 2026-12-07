@@ -198,7 +198,7 @@ func TestDeadLetterReplayRefusals(t *testing.T) {
 			assert.Equal(t, http.StatusConflict, fixture.post(path, "").Code, path)
 		}
 		assert.Empty(t, fixture.enqueued)
-		assert.Empty(t, fixture.store.CreateAuditEventCalls())
+		assert.Empty(t, fixture.store.AppendAuditEventsCalls())
 	})
 }
 
@@ -237,10 +237,10 @@ func TestAdminDeadLetterReplayAudit(t *testing.T) {
 
 	fixture := newReplayFixture(t, deadLetterOriginal())
 	var audit *domain.AuditEvent
-	fixture.store.CreateAuditEventFunc = func(_ context.Context, event *domain.AuditEvent) error {
+	fixture.store.AppendAuditEventsFunc = perAuditEvent(func(_ context.Context, event *domain.AuditEvent) error {
 		audit = event
 		return nil
-	}
+	})
 
 	w := fixture.post("/v1/admin/dlq/run-1/replay", "")
 

@@ -18,7 +18,7 @@ import (
 
 // TestEmitAuditEvent_SyncWriteFailure_IncrementsDroppedMetric verifies that
 // the synchronous emitAuditEvent path records a dropped-event metric when
-// CreateAuditEvent returns an error. Before the fix, the sync path only logged
+// the append returns an error. Before the fix, the sync path only logged
 // a warning — the failure was invisible to metrics-based alerting.
 func TestEmitAuditEvent_SyncWriteFailure_IncrementsDroppedMetric(t *testing.T) {
 	t.Parallel()
@@ -32,10 +32,10 @@ func TestEmitAuditEvent_SyncWriteFailure_IncrementsDroppedMetric(t *testing.T) {
 
 	var calls atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			calls.Add(1)
 			return errors.New("db down")
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -90,9 +90,9 @@ func TestEmitAuditEvent_SyncWriteSuccess_NoDroppedMetric(t *testing.T) {
 	require.NoError(t, err)
 
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 	srv.metrics = &telemetry.Metrics{AuditEventsDropped: dropped}

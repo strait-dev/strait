@@ -81,12 +81,12 @@ func TestDBG008_DebugModeChangeIsAudited(t *testing.T) {
 			)
 			ms := &APIStoreMock{
 				UpdateRunDebugModeFunc: func(context.Context, string, bool) error { return nil },
-				CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 					mu.Lock()
 					defer mu.Unlock()
 					events = append(events, ev)
 					return nil
-				},
+				}),
 			}
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -117,10 +117,10 @@ func TestDBG008_DebugModeChangeIsAudited(t *testing.T) {
 		audited := false
 		ms := &APIStoreMock{
 			UpdateRunDebugModeFunc: func(context.Context, string, bool) error { return store.ErrRunNotFound },
-			CreateAuditEventFunc: func(context.Context, *domain.AuditEvent) error {
+			AppendAuditEventsFunc: perAuditEvent(func(context.Context, *domain.AuditEvent) error {
 				audited = true
 				return nil
-			},
+			}),
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()

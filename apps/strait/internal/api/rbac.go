@@ -309,7 +309,7 @@ var errAuditDetailsMarshal = errors.New("audit event details marshal failed")
 //
 // This is split out so callers that need atomic-with-transaction audit
 // inserts can construct the event up front, pass it into the tx via
-// txStore.CreateAuditEvent, and have the whole unit roll back together.
+// record.Append, and have the whole unit roll back together.
 func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) (*domain.AuditEvent, error) {
 	if s.config == nil {
 		return nil, nil
@@ -359,7 +359,7 @@ func (s *Server) emitAuditEvent(ctx context.Context, action, resourceType, resou
 	if ev == nil {
 		return
 	}
-	if err := s.store.CreateAuditEvent(ctx, ev); err != nil {
+	if err := record.Append(ctx, s.store, ev); err != nil {
 		slog.Warn("failed to create audit event", "action", action, "resource_type", resourceType, "resource_id", resourceID, "error", err)
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
@@ -381,7 +381,7 @@ func (s *Server) createRequiredAuditEvent(ctx context.Context, action, resourceT
 	}
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return s.store.CreateAuditEvent(auditCtx, ev)
+	return record.Append(auditCtx, s.store, ev)
 }
 
 type CreateRoleInput struct{ Body createRoleRequest }

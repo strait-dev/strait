@@ -229,7 +229,7 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 		firstDone := make(chan error, 1)
 		go func() {
 			firstDone <- q.WithTxQueries(ctx, func(txQ *store.Queries) error {
-				if err := txQ.CreateAuditEvent(ctx, first); err != nil {
+				if err := txQ.AppendAuditEvents(ctx, first); err != nil {
 					return err
 				}
 				close(holding)
@@ -240,7 +240,7 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 		<-holding
 
 		secondDone := make(chan error, 1)
-		go func() { secondDone <- q.CreateAuditEvent(ctx, second) }()
+		go func() { secondDone <- q.AppendAuditEvents(ctx, second) }()
 
 		select {
 		case err := <-secondDone:
@@ -274,7 +274,7 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				errs <- q.CreateAuditEvent(ctx, newEvent(project, i))
+				errs <- q.AppendAuditEvents(ctx, newEvent(project, i))
 			}()
 		}
 		wg.Wait()
@@ -306,7 +306,7 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 		holderDone := make(chan error, 1)
 		go func() {
 			holderDone <- q.WithTxQueries(ctx, func(txQ *store.Queries) error {
-				if err := txQ.CreateAuditEvent(ctx, newEvent(project, 1)); err != nil {
+				if err := txQ.AppendAuditEvents(ctx, newEvent(project, 1)); err != nil {
 					close(holding)
 					return err
 				}
@@ -320,7 +320,7 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 		// This pool sets no lock_timeout, so the append bounds its own wait and
 		// gives up with a typed error.
 		started := time.Now()
-		appendErr := q.CreateAuditEvent(ctx, newEvent(project, 2))
+		appendErr := q.AppendAuditEvents(ctx, newEvent(project, 2))
 		elapsed := time.Since(started)
 
 		require.Error(t, appendErr)

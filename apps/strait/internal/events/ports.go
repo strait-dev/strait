@@ -34,8 +34,8 @@ type Store interface {
 	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
-	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
-	ListRecordEntriesByID(ctx context.Context, system store.SystemScope, ids []string) ([]domain.AuditEvent, error)
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
+	ListRecordRanges(ctx context.Context, system store.SystemScope, ranges []store.RecordRange) ([]domain.AuditEvent, error)
 }
 
 // NewStore adapts the store queries. They must carry the audit signing key: the

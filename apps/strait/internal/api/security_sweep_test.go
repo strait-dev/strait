@@ -896,7 +896,7 @@ func secSweepForeignParent(t *testing.T) {
 		checked++
 		assert.NotContains(t, w.Body.String(), secSweepCanary, "%s echoed the foreign parent", secSweepName(rt))
 		for _, c := range st.mutationsSince(start) {
-			if c.Method == "CreateAuditEvent" {
+			if c.Method == "AppendAuditEvents" {
 				continue
 			}
 			assert.Failf(t, "foreign parent accepted", "%s stored %s with tenant A's parent (status %d)", secSweepName(rt), c.Method, w.Code)

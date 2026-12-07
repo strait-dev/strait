@@ -69,10 +69,10 @@ func TestEmitAuditEventDropsOnMarshalFailure(t *testing.T) {
 
 	var writes int
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			writes++
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")

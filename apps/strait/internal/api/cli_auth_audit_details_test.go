@@ -53,10 +53,10 @@ func TestApproveDeviceCodeAuditCarriesAPIKeyID(t *testing.T) {
 		ApproveDeviceCodeByUserCodeFunc: func(_ context.Context, _, _, _, _ string, _ []string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			auditEvents = append(auditEvents, ev)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -127,7 +127,7 @@ func TestApproveDeviceCodeAuditAPIKeyIDIsValidUUIDv7(t *testing.T) {
 		ApproveDeviceCodeByUserCodeFunc: func(_ context.Context, _, _, _, _ string, _ []string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/crypto/hkdf"
 )
 
@@ -33,18 +35,19 @@ func DeriveAuditSigningKey(secret string) ([]byte, error) {
 	return key, nil
 }
 
-// CreateAuditEvent appends an audit event to its project's Record chain. Inside
-// a transaction the entry commits or rolls back with the rest of it. ev is
-// filled with the stored entry on success and left alone on failure.
-func (q *Queries) CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateAuditEvent")
+// AppendAuditEvents appends audit events to the Record, in the caller's
+// transaction or in one of its own. Events of one project take consecutive places
+// at the end of its chain in the order given. Each chain's head is locked once and
+// stays locked until the transaction ends, so append after the other writes. The
+// events are filled with the stored entries on success; a failure appends none of
+// them and leaves them alone. internal/record documents what the data becomes.
+func (q *Queries) AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.AppendAuditEvents",
+		trace.WithAttributes(attribute.Int("record.entries", len(events))))
 	defer span.End()
 
-	if ev == nil {
-		return fmt.Errorf("create audit event: event is nil")
-	}
-	if err := q.appendRecordEntry(ctx, ev); err != nil {
-		return fmt.Errorf("create audit event: %w", err)
+	if err := q.appendRecordEntries(ctx, events); err != nil {
+		return fmt.Errorf("append audit events: %w", err)
 	}
 	return nil
 }
@@ -58,7 +61,7 @@ func (q *Queries) CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) e
 // q.auditSigningKey is used directly — matching the legacy behavior.
 //
 // NOTE: This method MUST be called from within a transaction (via
-// withTxInheritKeys in CreateAuditEvent) so the bootstrap INSERT and
+// withTxInheritKeys in appendRecordEntries) so the bootstrap INSERT and
 // subsequent re-read are atomic with the chain insert. q.db is the tx
 // handle in that context.
 func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID string, epoch int) ([]byte, error) {

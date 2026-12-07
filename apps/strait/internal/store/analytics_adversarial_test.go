@@ -251,7 +251,7 @@ func checkPerKeyQuota(sizeBytes, maxPerKey int) error {
 	return nil
 }
 
-// TestAuditEvent_EmptyDetails verifies CreateAuditEvent handles empty details by
+// TestAuditEvent_EmptyDetails verifies the append handles empty details by
 // defaulting to "{}". This is a DB-dependent test; we verify the panic path.
 func TestAuditEvent_EmptyDetails(t *testing.T) {
 	t.Parallel()
@@ -262,7 +262,7 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 	}()
 
 	//nolint:staticcheck // intentionally calling with nil receiver.
-	_ = q.CreateAuditEvent(nil, nil)
+	_ = q.AppendAuditEvents(nil, nil)
 }
 
 // TestAuditEvent_HugePayload verifies that a 10MB payload does not crash query building.
@@ -275,7 +275,7 @@ func TestAuditEvent_HugePayload(t *testing.T) {
 	}()
 
 	//nolint:staticcheck // intentionally calling with nil receiver.
-	_ = q.CreateAuditEvent(nil, nil)
+	_ = q.AppendAuditEvents(nil, nil)
 }
 
 // TestAuditEvent_NullBytesInActor verifies null bytes in actor string do not crash.
@@ -288,5 +288,5 @@ func TestAuditEvent_NullBytesInActor(t *testing.T) {
 	}()
 
 	//nolint:staticcheck // intentionally calling with nil receiver.
-	_ = q.CreateAuditEvent(nil, nil)
+	_ = q.AppendAuditEvents(nil, nil)
 }

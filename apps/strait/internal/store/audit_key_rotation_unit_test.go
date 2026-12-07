@@ -75,25 +75,19 @@ func (db *auditKeyRotationFakeDB) Exec(_ context.Context, sql string, args ...an
 	return pgconn.NewCommandTag("INSERT 1"), nil
 }
 
-func (db *auditKeyRotationFakeDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	return nil, errors.New("fake audit key db: unexpected query")
+func (db *auditKeyRotationFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if !strings.Contains(sql, "FOR UPDATE OF h") {
+		return nil, errors.New("fake audit key db: unexpected query")
+	}
+	if db.lockErr != nil {
+		return nil, db.lockErr
+	}
+	_, stored := db.keys[db.headEpoch]
+	return recordHeadRows(args, int64(len(db.entries)), db.headEpoch, stored), nil
 }
 
 func (db *auditKeyRotationFakeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	switch {
-	case strings.Contains(sql, "FOR UPDATE OF h"):
-		return &mockRow{scanFn: func(dest ...any) error {
-			if db.lockErr != nil {
-				return db.lockErr
-			}
-			_, stored := db.keys[db.headEpoch]
-			*(dest[0].(*int64)) = int64(len(db.entries))
-			*(dest[1].(*string)) = ZeroHash
-			*(dest[2].(*int)) = db.headEpoch
-			*(dest[3].(*bool)) = stored
-			*(dest[4].(*string)) = args[1].(string)
-			return nil
-		}}
 	case strings.Contains(sql, "SELECT key_material") && strings.Contains(sql, "FROM audit_signing_keys"):
 		return &mockRow{scanFn: func(dest ...any) error {
 			epoch, _ := args[1].(int)
@@ -326,7 +320,7 @@ func TestRotateAuditSigningKeyUnit(t *testing.T) {
 			{name: "lock", db: &auditKeyRotationFakeDB{lockErr: errors.New("lock failed")}, wantString: "lock record head"},
 			{name: "store key", db: &auditKeyRotationFakeDB{insertKeyErr: errors.New("insert key failed")}, wantString: "store audit signing key: insert"},
 			{name: "move head", db: &auditKeyRotationFakeDB{moveHeadErr: errors.New("update failed")}, wantString: "move record head to the new epoch"},
-			{name: "insert entry", db: &auditKeyRotationFakeDB{insertEventErr: errors.New("insert event failed")}, wantString: "insert record entry"},
+			{name: "insert entry", db: &auditKeyRotationFakeDB{insertEventErr: errors.New("insert event failed")}, wantString: "insert record entries"},
 		}
 
 		for _, tt := range tests {

@@ -22,10 +22,10 @@ func TestStopAuditAsyncDrain_ConcurrentAccess(t *testing.T) {
 
 	var written atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			written.Add(1)
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -64,10 +64,10 @@ func TestEmitAuditEventAsync_NilChannelFallsBackSync(t *testing.T) {
 
 	var syncWrites atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			syncWrites.Add(1)
 			return nil
-		},
+		}),
 	}
 
 	// newTestServer calls NewServer which starts the drainer. Stop it and
@@ -116,14 +116,14 @@ func TestRetryInterruptedByShutdown(t *testing.T) {
 	storeReady := make(chan struct{})
 	var firstCallOnce sync.Once
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			n := attempt.Add(1)
 			firstCallOnce.Do(func() { close(storeReady) })
 			if n == 1 {
 				return context.DeadlineExceeded
 			}
 			return nil
-		},
+		}),
 		CreateAuditEventDeadletterFunc: func(_ context.Context, _ *domain.AuditEvent, _ string, _ int) error {
 			return nil
 		},

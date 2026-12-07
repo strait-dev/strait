@@ -15,7 +15,7 @@ import (
 // TestAuditFullCoverage_EveryActionReachable exercises a representative set of
 // state-mutating handlers through a single server instance and asserts that
 // every one of them produces a non-empty audit action. It does not rely on a
-// real database — the store is a mock that captures CreateAuditEvent calls.
+// real database — the store is a mock that captures appends.
 //
 // The goal is not to spy on the HMAC chain (that is covered by
 // audit_integrity_test.go and audit_adversarial_test.go against a real
@@ -31,7 +31,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			actions[ev.Action]++
@@ -39,7 +39,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 			assert.NotEmpty(t, ev.ActorID)
 
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)

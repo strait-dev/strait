@@ -51,13 +51,13 @@ func TestGetAuditEvent_EmitsSingleReadAudit(t *testing.T) {
 				CreatedAt: time.Now().UTC(),
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			emitted = append(emitted, &clone)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -157,13 +157,13 @@ func TestGetSecret_EmitsSecretReadAudit(t *testing.T) {
 				KeyVersion:  "v1",
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			emitted = append(emitted, &clone)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -232,13 +232,13 @@ func TestSecretReadAudit_NeverContainsKeyMaterial(t *testing.T) {
 				Environment: "production",
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			emitted = append(emitted, &clone)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

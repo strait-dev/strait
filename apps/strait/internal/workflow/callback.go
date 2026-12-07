@@ -54,7 +54,7 @@ type CallbackStore interface {
 	CreateWorkflowStepApproval(ctx context.Context, approval *domain.WorkflowStepApproval) error
 	GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
-	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	ListDependentsByDependencyJob(ctx context.Context, dependsOnJobID string) ([]domain.JobDependency, error)
 	ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, limit int) ([]domain.JobRun, error)
@@ -266,7 +266,7 @@ func (s *StepCallback) emitApprovalAuditEvent(
 	}
 
 	actorID, actorType := approvalAuditActor(actor)
-	if err := s.store.CreateAuditEvent(ctx, &domain.AuditEvent{
+	if err := s.store.AppendAuditEvents(ctx, &domain.AuditEvent{
 		ProjectID:    wfRun.ProjectID,
 		ActorID:      actorID,
 		ActorType:    actorType,

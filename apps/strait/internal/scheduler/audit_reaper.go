@@ -23,7 +23,7 @@ const defaultAuditDLQReclaimBatch = 200
 const defaultAuditDLQMaxReclaimAttempts = 10
 
 // auditDLQPerEventReclaimTimeout bounds a single reclaim attempt so a
-// wedged CreateAuditEvent (pgx connection hang, contended advisory
+// wedged AppendAuditEvents (pgx connection hang, contended advisory
 // lock, etc.) cannot stall the entire tick. The deadline is derived
 // from the tick context so a shutdown cancellation still propagates
 // through each per-event child context.

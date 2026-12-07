@@ -438,7 +438,7 @@ func isolationRecordHead(t *testing.T, ctx context.Context, _ *store.Queries, ow
 			return head.Seq > 0, err
 		},
 		update: func(ctx context.Context, scope store.ProjectScope) error {
-			return q.CreateAuditEvent(ctx, &domain.AuditEvent{
+			return q.AppendAuditEvents(ctx, &domain.AuditEvent{
 				ProjectID: scope.ProjectID(), Action: domain.AuditActionJobCreated, ResourceType: "job",
 			})
 		},

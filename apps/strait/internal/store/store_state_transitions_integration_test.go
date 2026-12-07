@@ -909,7 +909,7 @@ func TestAuditEvent_CreateAndList(t *testing.T) {
 		ResourceID:   stID(),
 		Details:      json.RawMessage(`{"name":"test-job"}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev))
+	require.NoError(t, q.AppendAuditEvents(ctx, ev))
 	require.NotEqual(t, "",
 
 		ev.ID)
@@ -947,7 +947,7 @@ func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
 		{ProjectID: projectID, ActorID: "system", ActorType: "system", Action: "run.complete", ResourceType: "run", ResourceID: stID()},
 	}
 	for i := range events {
-		require.NoError(t, q.CreateAuditEvent(ctx, &events[i]))
+		require.NoError(t, q.AppendAuditEvents(ctx, &events[i]))
 
 	}
 
@@ -995,7 +995,7 @@ func TestAuditEvent_StreamAuditEvents(t *testing.T) {
 			ResourceID:   stID(),
 			Details:      json.RawMessage(fmt.Sprintf(`{"index":%d}`, i)),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
 	}
 
@@ -1036,7 +1036,7 @@ func TestAuditEvent_StreamFiltersByActor(t *testing.T) {
 		Action: "job.delete", ResourceType: "job", ResourceID: stID(),
 	}
 	for _, ev := range []*domain.AuditEvent{ev1, ev2} {
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
 	}
 
@@ -1080,7 +1080,7 @@ func TestAuditEvent_LargePayload(t *testing.T) {
 		ResourceID:   stID(),
 		Details:      details,
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev))
+	require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
 	events, err := q.ListAuditEvents(ctx, projectID, "", "", "", 1, nil, nil, nil, false)
 	require.NoError(t, err)
@@ -1115,7 +1115,7 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 		ResourceType: "job",
 		ResourceID:   stID(),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev))
+	require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
 	events, err := q.ListAuditEvents(ctx, projectID, "", "", "", 1, nil, nil, nil, false)
 	require.NoError(t, err)

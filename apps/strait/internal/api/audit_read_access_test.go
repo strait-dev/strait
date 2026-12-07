@@ -28,12 +28,12 @@ func TestAuditReadAccess_ListAuditEvents(t *testing.T) {
 				{ID: "ev-1", Action: domain.AuditActionJobCreated, CreatedAt: time.Now()},
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -65,12 +65,12 @@ func TestAuditReadAccess_GetAuditEvent(t *testing.T) {
 		GetAuditEventFunc: func(_ context.Context, projectID, id string) (*domain.AuditEvent, error) {
 			return &domain.AuditEvent{ID: id, ProjectID: projectID, Action: domain.AuditActionJobCreated}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -100,12 +100,12 @@ func TestAuditReadAccess_VerifyChain(t *testing.T) {
 		VerifyAuditChainFunc: func(_ context.Context, projectID string) (*domain.AuditChainVerification, error) {
 			return &domain.AuditChainVerification{ProjectID: projectID, Valid: true, EventsChecked: 42}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -206,12 +206,12 @@ func TestAuditReadAccess_ListSecrets(t *testing.T) {
 				{ID: "sec-1", ProjectID: "proj-1", SecretKey: "DB_PASS", CreatedAt: time.Now()},
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -246,12 +246,12 @@ func TestAuditReadAccess_GetSecret(t *testing.T) {
 				SecretKey: "DB_PASS",
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -285,12 +285,12 @@ func TestAuditReadAccess_ListAPIKeys(t *testing.T) {
 				{ID: "key-1", CreatedAt: time.Now()},
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)

@@ -108,7 +108,7 @@ func TestSecurityRunToken(t *testing.T) {
 				w := call(srv, rt, token)
 				assert.Equal(t, http.StatusGone, w.Code, "%s %s after %s: %s", rt.Method, rt.Route, status, w.Body.String())
 				for _, c := range st.mutationsSince(start) {
-					assert.Equal(t, "CreateAuditEvent", c.Method, "%s %s wrote %s after the run ended", rt.Method, rt.Route, c.Method)
+					assert.Equal(t, "AppendAuditEvents", c.Method, "%s %s wrote %s after the run ended", rt.Method, rt.Route, c.Method)
 				}
 			}
 		}

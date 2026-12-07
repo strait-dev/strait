@@ -8509,7 +8509,7 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 	base := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Microsecond)
 
 	ev1 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-a", ActorType: "user", Action: "job.create", ResourceType: "job", ResourceID: testutil.ID("job-1")}
-	require.NoError(t, q.CreateAuditEvent(ctx,
+	require.NoError(t, q.AppendAuditEvents(ctx,
 		ev1))
 	require.Equal(t, "{}",
 		string(ev1.
@@ -8517,15 +8517,15 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 	)
 
 	ev2 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-a", ActorType: "user", Action: "job.update", ResourceType: "job", ResourceID: testutil.ID("job-2"), Details: json.RawMessage(`{"changed":true}`)}
-	require.NoError(t, q.CreateAuditEvent(ctx,
+	require.NoError(t, q.AppendAuditEvents(ctx,
 		ev2))
 
 	ev3 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-b", ActorType: "api_key", Action: "workflow.update", ResourceType: "workflow", ResourceID: testutil.ID("wf-1")}
-	require.NoError(t, q.CreateAuditEvent(ctx,
+	require.NoError(t, q.AppendAuditEvents(ctx,
 		ev3))
 
 	evOther := &domain.AuditEvent{ProjectID: testutil.ID("project-other-audit-" + newID()), ActorID: "actor-a", ActorType: "user", Action: "job.create", ResourceType: "job", ResourceID: testutil.ID("job-x")}
-	require.NoError(t, q.CreateAuditEvent(ctx,
+	require.NoError(t, q.AppendAuditEvents(ctx,
 		evOther))
 
 	if _, err := testDB.Pool.Exec(ctx, `UPDATE record_entries SET created_at = $2 WHERE id = $1`, ev1.ID, base.Add(1*time.Minute)); err != nil {
@@ -8600,7 +8600,7 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 			ResourceType: "job",
 			ResourceID:   testutil.ID("job-page"),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx,
+		require.NoError(t, q.AppendAuditEvents(ctx,
 			ev))
 
 		ids = append(ids, ev.ID)

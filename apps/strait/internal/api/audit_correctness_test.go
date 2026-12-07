@@ -41,7 +41,7 @@ func TestExportRateLimit_FailsClosed_OnRedisError(t *testing.T) {
 		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) {
 			return 100, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -79,7 +79,7 @@ func TestListAuditEvents_TimeWindowCap_Rejects91Days(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -113,7 +113,7 @@ func TestListAuditEvents_TimeWindowCap_Accepts89Days(t *testing.T) {
 		ListAuditEventsFunc: func(_ context.Context, _ string, _, _, _ string, _ int, _ *time.Time, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
 			return []domain.AuditEvent{}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)

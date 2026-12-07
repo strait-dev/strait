@@ -30,6 +30,9 @@ var _ APIStore = &APIStoreMock{}
 //			AggregateCostStatsHourlyFunc: func(ctx context.Context, hour time.Time) error {
 //				panic("mock out the AggregateCostStatsHourly method")
 //			},
+//			AppendAuditEventsFunc: func(ctx context.Context, events ...*domain.AuditEvent) error {
+//				panic("mock out the AppendAuditEvents method")
+//			},
 //			ApproveDeviceCodeFunc: func(ctx context.Context, deviceCode string, apiKeyID string, rawAPIKey string, projectID string, scopes []string) error {
 //				panic("mock out the ApproveDeviceCode method")
 //			},
@@ -140,9 +143,6 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			CreateAPIKeyFunc: func(ctx context.Context, key *domain.APIKey) error {
 //				panic("mock out the CreateAPIKey method")
-//			},
-//			CreateAuditEventFunc: func(ctx context.Context, ev *domain.AuditEvent) error {
-//				panic("mock out the CreateAuditEvent method")
 //			},
 //			CreateAuditEventDeadletterFunc: func(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error {
 //				panic("mock out the CreateAuditEventDeadletter method")
@@ -916,6 +916,9 @@ type APIStoreMock struct {
 	// AggregateCostStatsHourlyFunc mocks the AggregateCostStatsHourly method.
 	AggregateCostStatsHourlyFunc func(ctx context.Context, hour time.Time) error
 
+	// AppendAuditEventsFunc mocks the AppendAuditEvents method.
+	AppendAuditEventsFunc func(ctx context.Context, events ...*domain.AuditEvent) error
+
 	// ApproveDeviceCodeFunc mocks the ApproveDeviceCode method.
 	ApproveDeviceCodeFunc func(ctx context.Context, deviceCode string, apiKeyID string, rawAPIKey string, projectID string, scopes []string) error
 
@@ -1026,9 +1029,6 @@ type APIStoreMock struct {
 
 	// CreateAPIKeyFunc mocks the CreateAPIKey method.
 	CreateAPIKeyFunc func(ctx context.Context, key *domain.APIKey) error
-
-	// CreateAuditEventFunc mocks the CreateAuditEvent method.
-	CreateAuditEventFunc func(ctx context.Context, ev *domain.AuditEvent) error
 
 	// CreateAuditEventDeadletterFunc mocks the CreateAuditEventDeadletter method.
 	CreateAuditEventDeadletterFunc func(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error
@@ -1807,6 +1807,13 @@ type APIStoreMock struct {
 			// Hour is the hour argument value.
 			Hour time.Time
 		}
+		// AppendAuditEvents holds details about calls to the AppendAuditEvents method.
+		AppendAuditEvents []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Events is the events argument value.
+			Events []*domain.AuditEvent
+		}
 		// ApproveDeviceCode holds details about calls to the ApproveDeviceCode method.
 		ApproveDeviceCode []struct {
 			// Ctx is the ctx argument value.
@@ -2139,13 +2146,6 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// Key is the key argument value.
 			Key *domain.APIKey
-		}
-		// CreateAuditEvent holds details about calls to the CreateAuditEvent method.
-		CreateAuditEvent []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Ev is the ev argument value.
-			Ev *domain.AuditEvent
 		}
 		// CreateAuditEventDeadletter holds details about calls to the CreateAuditEventDeadletter method.
 		CreateAuditEventDeadletter []struct {
@@ -4517,6 +4517,7 @@ type APIStoreMock struct {
 	}
 	lockAddOrgMember                                sync.RWMutex
 	lockAggregateCostStatsHourly                    sync.RWMutex
+	lockAppendAuditEvents                           sync.RWMutex
 	lockApproveDeviceCode                           sync.RWMutex
 	lockApproveDeviceCodeByUserCode                 sync.RWMutex
 	lockArchiveEnvironment                          sync.RWMutex
@@ -4554,7 +4555,6 @@ type APIStoreMock struct {
 	lockCountWebhookSubscriptionsByOrg              sync.RWMutex
 	lockCountWebhookSubscriptionsByProject          sync.RWMutex
 	lockCreateAPIKey                                sync.RWMutex
-	lockCreateAuditEvent                            sync.RWMutex
 	lockCreateAuditEventDeadletter                  sync.RWMutex
 	lockCreateBatchOperation                        sync.RWMutex
 	lockCreateCanaryDeployment                      sync.RWMutex
@@ -4889,6 +4889,45 @@ func (mock *APIStoreMock) AggregateCostStatsHourlyCalls() []struct {
 	mock.lockAggregateCostStatsHourly.RLock()
 	calls = mock.calls.AggregateCostStatsHourly
 	mock.lockAggregateCostStatsHourly.RUnlock()
+	return calls
+}
+
+// AppendAuditEvents calls AppendAuditEventsFunc.
+func (mock *APIStoreMock) AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error {
+	callInfo := struct {
+		Ctx    context.Context
+		Events []*domain.AuditEvent
+	}{
+		Ctx:    ctx,
+		Events: events,
+	}
+	mock.lockAppendAuditEvents.Lock()
+	mock.calls.AppendAuditEvents = append(mock.calls.AppendAuditEvents, callInfo)
+	mock.lockAppendAuditEvents.Unlock()
+	if mock.AppendAuditEventsFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.AppendAuditEventsFunc(ctx, events...)
+}
+
+// AppendAuditEventsCalls gets all the calls that were made to AppendAuditEvents.
+// Check the length with:
+//
+//	len(mockedAPIStore.AppendAuditEventsCalls())
+func (mock *APIStoreMock) AppendAuditEventsCalls() []struct {
+	Ctx    context.Context
+	Events []*domain.AuditEvent
+} {
+	var calls []struct {
+		Ctx    context.Context
+		Events []*domain.AuditEvent
+	}
+	mock.lockAppendAuditEvents.RLock()
+	calls = mock.calls.AppendAuditEvents
+	mock.lockAppendAuditEvents.RUnlock()
 	return calls
 }
 
@@ -6511,45 +6550,6 @@ func (mock *APIStoreMock) CreateAPIKeyCalls() []struct {
 	mock.lockCreateAPIKey.RLock()
 	calls = mock.calls.CreateAPIKey
 	mock.lockCreateAPIKey.RUnlock()
-	return calls
-}
-
-// CreateAuditEvent calls CreateAuditEventFunc.
-func (mock *APIStoreMock) CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error {
-	callInfo := struct {
-		Ctx context.Context
-		Ev  *domain.AuditEvent
-	}{
-		Ctx: ctx,
-		Ev:  ev,
-	}
-	mock.lockCreateAuditEvent.Lock()
-	mock.calls.CreateAuditEvent = append(mock.calls.CreateAuditEvent, callInfo)
-	mock.lockCreateAuditEvent.Unlock()
-	if mock.CreateAuditEventFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.CreateAuditEventFunc(ctx, ev)
-}
-
-// CreateAuditEventCalls gets all the calls that were made to CreateAuditEvent.
-// Check the length with:
-//
-//	len(mockedAPIStore.CreateAuditEventCalls())
-func (mock *APIStoreMock) CreateAuditEventCalls() []struct {
-	Ctx context.Context
-	Ev  *domain.AuditEvent
-} {
-	var calls []struct {
-		Ctx context.Context
-		Ev  *domain.AuditEvent
-	}
-	mock.lockCreateAuditEvent.RLock()
-	calls = mock.calls.CreateAuditEvent
-	mock.lockCreateAuditEvent.RUnlock()
 	return calls
 }
 

@@ -63,13 +63,13 @@ func TestAuditDetails_NoSecretLeakage(t *testing.T) {
 		captured []*domain.AuditEvent
 	)
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured = append(captured, &clone)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)

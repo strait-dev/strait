@@ -174,10 +174,10 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 
 			var auditCalls atomic.Int32
 			ms := &APIStoreMock{
-				CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 					auditCalls.Add(1)
 					return nil
-				},
+				}),
 			}
 			if tc.setup != nil {
 				tc.setup(ms)

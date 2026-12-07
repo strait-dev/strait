@@ -62,7 +62,7 @@ type ReaperStore interface {
 	MarkAuditDeadletterReclaimed(ctx context.Context, dlqID, newEventID string) error
 	ReplayAuditEventDeadletter(ctx context.Context, id, projectID, newEventID string) (*domain.AuditEvent, bool, error)
 	DeleteAuditDeadletterOlderThan(ctx context.Context, cutoff time.Time) (map[string]int64, error)
-	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	DeleteAuditEventDeadletter(ctx context.Context, id, projectID string) error
 	ArchiveConsumedOutboxBatch(ctx context.Context, olderThan time.Duration, batchSize int) (int64, error)
 	DeleteOutboxHistoryPastRetention(ctx context.Context, cutoff time.Time, limit int) (int64, error)
@@ -105,7 +105,7 @@ type AutoRotateAPIKeysStore interface {
 	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
 	RevokeAPIKey(ctx context.Context, id string) error
 	DisableAPIKeyAutoRotation(ctx context.Context, id string) error
-	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 }
 
 // DLQJobDepth represents the dead-letter queue depth for a single job.
@@ -1569,7 +1569,7 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 			"new_key_id":       newKey.ID,
 			"grace_expires_at": graceExpiresAt,
 		})
-		_ = rotateStore.CreateAuditEvent(ctx, &domain.AuditEvent{
+		_ = rotateStore.AppendAuditEvents(ctx, &domain.AuditEvent{
 			ProjectID:    oldKey.ProjectID,
 			ActorID:      "system",
 			ActorType:    "system",

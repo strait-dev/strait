@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/record"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -221,7 +222,7 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 			return fmt.Errorf("approve device code: %w", err)
 		}
 		if auditEvent != nil {
-			if err := txStore.CreateAuditEvent(ctx, auditEvent); err != nil {
+			if err := record.Append(ctx, txStore, auditEvent); err != nil {
 				return fmt.Errorf("audit device code approval: %w", err)
 			}
 		}

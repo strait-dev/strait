@@ -27,12 +27,12 @@ import (
 // store implementation. It mirrors the two methods processAuditAsyncEvent
 // calls against api.APIStore.
 type AuditEmitStore interface {
-	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	CreateAuditEventDeadletter(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error
 }
 
 // AuditEmitSink is an optional post-persist hook invoked once per
-// successful CreateAuditEvent. Mirrors the siemDrain.Enqueue call on the
+// successful append. Mirrors the siemDrain.Enqueue call on the
 // happy path. May be nil.
 type AuditEmitSink interface {
 	Enqueue(ev domain.AuditEvent)
@@ -270,7 +270,7 @@ func (h *AuditEmitHarness) processOne(ev *domain.AuditEvent) {
 			time.Sleep(h.cfg.RetryDelays[attempt-1])
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := h.store.CreateAuditEvent(ctx, ev)
+		err := h.store.AppendAuditEvents(ctx, ev)
 		cancel()
 		if err == nil {
 			h.persisted.Add(1)
@@ -334,7 +334,7 @@ func NewMemoryAuditStore() *MemoryAuditStore {
 	return &MemoryAuditStore{}
 }
 
-// SetFail toggles failure mode. While true, CreateAuditEvent returns an
+// SetFail toggles failure mode. While true, AppendAuditEvents returns an
 // error; CreateAuditEventDeadletter continues to succeed so events can
 // still land in the DLQ.
 func (m *MemoryAuditStore) SetFail(v bool) { m.fail.Store(v) }
@@ -342,16 +342,18 @@ func (m *MemoryAuditStore) SetFail(v bool) { m.fail.Store(v) }
 // ErrMemoryStoreDown is returned when fail mode is active.
 var ErrMemoryStoreDown = errors.New("memory audit store: simulated outage")
 
-// CreateAuditEvent appends the event to the in-memory chain unless
+// AppendAuditEvents appends the events to the in-memory chain unless
 // fail mode is active.
-func (m *MemoryAuditStore) CreateAuditEvent(_ context.Context, ev *domain.AuditEvent) error {
+func (m *MemoryAuditStore) AppendAuditEvents(_ context.Context, events ...*domain.AuditEvent) error {
 	if m.fail.Load() {
 		return ErrMemoryStoreDown
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	clone := *ev
-	m.events = append(m.events, &clone)
+	for _, ev := range events {
+		clone := *ev
+		m.events = append(m.events, &clone)
+	}
 	return nil
 }
 

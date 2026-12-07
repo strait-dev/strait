@@ -147,7 +147,7 @@ loop:
 		}
 		for _, ev := range batch {
 			require.NoError(t, store.
-				CreateAuditEvent(
+				AppendAuditEvents(
 					context.Background(),
 					ev))
 

@@ -246,7 +246,7 @@ func isMutationHandler(name string) bool {
 // handlers stay small while preserving the guard's invariant that every
 // mutating handler reaches an audit event on its success path.
 //   - s.emitAuditEvent / s.emitAuditEventAsync (fire-and-forget)
-//   - s.buildAuditEvent (paired with txStore.CreateAuditEvent inside
+//   - s.buildAuditEvent (paired with record.Append inside
 //     a runInTx closure for atomic-with-mutation audit inserts)
 //
 // Returns true on the first hit.

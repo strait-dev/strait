@@ -233,7 +233,7 @@ func (m *mockSchedulerStore) ListStalledWorkflowRuns(_ context.Context, _ time.D
 func (m *mockSchedulerStore) ListAuditEventsDeadletter(_ context.Context, _ int) ([]domain.AuditEvent, []string, error) {
 	return nil, nil, nil
 }
-func (m *mockSchedulerStore) CreateAuditEvent(_ context.Context, _ *domain.AuditEvent) error {
+func (m *mockSchedulerStore) AppendAuditEvents(context.Context, ...*domain.AuditEvent) error {
 	return nil
 }
 func (m *mockSchedulerStore) DeleteAuditEventDeadletter(_ context.Context, _, _ string) error {

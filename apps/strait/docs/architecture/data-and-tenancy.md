@@ -262,6 +262,23 @@ released, and record retention leaves a purged chain alone.
 A new table with a `project_id` joins the purge in `internal/store/project_purge.go`;
 `TestPurgeCoversEveryProjectTable` fails until it does.
 
+## The Record
+
+Each project has one hash chain of audit events in `record_entries`, with its tail in
+`record_heads`. Every entry is written by one batch append, `record.Append`
+(`store.Queries.AppendAuditEvents` for modules that do not import `internal/record`); one entry is
+a batch of one.
+
+- A batch locks the head of each of its chains once, in project order, builds the entries in
+  memory, inserts them in one statement, and moves the heads. The number of statements does not
+  grow with the batch.
+- It writes one `record.appended` outbox event per chain. The payload is the inclusive range
+  `first_seq` to `last_seq`, and the event relay reads that range to forward the entries to the log
+  drain.
+- A head stays locked until the transaction ends, so an append is the last write of a transaction.
+
+[`internal/record`](../../internal/record/README.md) has the rest.
+
 ## Big values
 
 A payload or result lives in its row up to `domain.InlineValueLimit` (256 KB). Above that it

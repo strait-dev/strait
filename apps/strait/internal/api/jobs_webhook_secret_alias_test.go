@@ -249,11 +249,11 @@ func TestHandleUpdateJob_AuditDetailsDoNotLeakSigningSecrets(t *testing.T) {
 		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			clone := *ev
 			capturedAudit = &clone
 			return nil
-		},
+		}),
 	}
 
 	enc := &mockEncryptor{}

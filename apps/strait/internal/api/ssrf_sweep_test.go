@@ -65,7 +65,7 @@ func ssrfSweepRefused(t *testing.T, what string, st *secSweepStore, start int, w
 	t.Helper()
 	assert.Contains(t, []int{http.StatusBadRequest, http.StatusUnprocessableEntity}, w.Code, "%s: %s", what, w.Body.String())
 	for _, c := range st.mutationsSince(start) {
-		if c.Method == "CreateAuditEvent" {
+		if c.Method == "AppendAuditEvents" {
 			continue
 		}
 		assert.Failf(t, "unsafe URL stored", "%s: %s ran for an unsafe URL", what, c.Method)

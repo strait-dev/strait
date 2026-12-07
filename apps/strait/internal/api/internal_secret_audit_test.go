@@ -106,7 +106,7 @@ func TestBatchEnableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, _ bool, _ string) (int64, error) {
 			return int64(len(ids)), nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -142,7 +142,7 @@ func TestBatchDisableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, _ bool, _ string) (int64, error) {
 			return int64(len(ids)), nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -172,7 +172,7 @@ func TestBatchEnableJobs_ProjectScopedCaller_NoBypassAudit(t *testing.T) {
 		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, _ bool, _ string) (int64, error) {
 			return int64(len(ids)), nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -200,7 +200,7 @@ func TestCreateJob_InternalSecretAudit_UsesRequestProject(t *testing.T) {
 			job.UpdatedAt = time.Now()
 			return nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -240,7 +240,7 @@ func TestSendEvent_InternalSecretBypass_EmitsAudit(t *testing.T) {
 			return nil
 		},
 		SetEventTriggerSentByFunc: func(_ context.Context, _, _ string) error { return nil },
-		CreateAuditEventFunc:      cap.record,
+		AppendAuditEventsFunc:     perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -277,7 +277,7 @@ func TestGetEventTrigger_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
 			return trigger, nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -313,7 +313,7 @@ func TestCancelEventTrigger_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		UpdateEventTriggerStatusFunc: func(_ context.Context, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -339,7 +339,7 @@ func TestTriggerJob_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -377,7 +377,7 @@ func TestSetJobEndpoint_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		UpdateJobEndpointFunc: func(context.Context, string, string, string, string, string) error {
 			return nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -400,7 +400,7 @@ func TestVerifyJobEndpoint_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -428,7 +428,7 @@ func TestEventTriggerStream_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
 			return trigger, nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -455,7 +455,7 @@ func TestStreamSSE_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return run, nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -482,7 +482,7 @@ func TestCreateWebhookSubscription_InternalSecretBypass_EmitsAudit(t *testing.T)
 			sub.ID = "sub-create"
 			return nil
 		},
-		CreateAuditEventFunc: cap.record,
+		AppendAuditEventsFunc: perAuditEvent(cap.record),
 	}
 	srv := newTestServerWithEncryptor(t, ms, &mockQueue{}, &mockEncryptor{})
 
@@ -511,7 +511,7 @@ func TestDeleteWebhookSubscription_InternalSecretBypass_EmitsAudit(t *testing.T)
 			}, nil
 		},
 		DeleteWebhookSubscriptionFunc: func(context.Context, string) error { return nil },
-		CreateAuditEventFunc:          cap.record,
+		AppendAuditEventsFunc:         perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -533,7 +533,7 @@ func TestRotateWebhookSecret_InternalSecretBypass_EmitsAudit(t *testing.T) {
 			return &domain.WebhookSubscription{ID: "sub-rotate", ProjectID: "proj-1"}, nil
 		},
 		RotateWebhookSecretFunc: func(context.Context, string, string, time.Time) error { return nil },
-		CreateAuditEventFunc:    cap.record,
+		AppendAuditEventsFunc:   perAuditEvent(cap.record),
 	}
 	srv := newTestServerWithEncryptor(t, ms, &mockQueue{}, &mockEncryptor{})
 
@@ -588,7 +588,7 @@ func TestEmitInternalSecretBypassAudit_LeakedSecret_NoPrincipal(t *testing.T) {
 	t.Parallel()
 
 	cap := &auditCapture{}
-	ms := &APIStoreMock{CreateAuditEventFunc: cap.record}
+	ms := &APIStoreMock{AppendAuditEventsFunc: perAuditEvent(cap.record)}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	// Bare context — simulate the worst case: no actor, no project, not
@@ -623,7 +623,7 @@ func TestEmitInternalSecretBypassAudit_DetailKeysMatchSchema(t *testing.T) {
 	t.Parallel()
 
 	cap := &auditCapture{}
-	ms := &APIStoreMock{CreateAuditEventFunc: cap.record}
+	ms := &APIStoreMock{AppendAuditEventsFunc: perAuditEvent(cap.record)}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	ctx := context.WithValue(context.Background(), ctxInternalCallerKey, true)

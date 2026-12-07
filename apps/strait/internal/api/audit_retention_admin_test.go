@@ -117,7 +117,7 @@ func TestPutAuditRetention_PersistsAndEmitsAudit(t *testing.T) {
 			stored = patch
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if ev.Action == domain.AuditActionRetentionUpdated {
@@ -132,7 +132,7 @@ func TestPutAuditRetention_PersistsAndEmitsAudit(t *testing.T) {
 				}
 			}
 			return nil
-		},
+		}),
 	}
 	srv := newTestServerWithRetentionConfig(t, ms, 365)
 
@@ -219,14 +219,14 @@ func TestPutAuditRetention_AuditFailureFailsRequest(t *testing.T) {
 			setCalls.Add(1)
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			require.Equal(t, domain.AuditActionRetentionUpdated,
 
 				ev.Action,
 			)
 
 			return errors.New("audit unavailable")
-		},
+		}),
 	}
 	srv := newTestServerWithRetentionConfig(t, ms, 365)
 
@@ -247,7 +247,7 @@ func TestPutAuditRetention_ZeroKeepsEveryEntry(t *testing.T) {
 			stored = patch
 			return nil
 		},
-		CreateAuditEventFunc: func(context.Context, *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(context.Context, *domain.AuditEvent) error { return nil }),
 	}
 	srv := newTestServerWithRetentionConfig(t, ms, 365)
 

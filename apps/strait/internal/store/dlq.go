@@ -118,7 +118,7 @@ func (q *Queries) ReplayDeadLetter(ctx context.Context, scope TenantScope, runID
 		if audit == nil {
 			return nil
 		}
-		if err := txQ.CreateAuditEvent(txCtx, audit); err != nil {
+		if err := txQ.AppendAuditEvents(txCtx, audit); err != nil {
 			return fmt.Errorf("replay dead letter run: %w", err)
 		}
 		return nil

@@ -37,7 +37,7 @@ func TestAuditRLS_CrossTenantBlocked(t *testing.T) {
 		ResourceID:   testutil.ID("job-a"),
 		Details:      json.RawMessage(`{"project":"a"}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, evA))
+	require.NoError(t, q.AppendAuditEvents(ctx, evA))
 
 	evB := &domain.AuditEvent{
 		ProjectID:    projB,
@@ -48,7 +48,7 @@ func TestAuditRLS_CrossTenantBlocked(t *testing.T) {
 		ResourceID:   testutil.ID("job-b"),
 		Details:      json.RawMessage(`{"project":"b"}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, evB))
+	require.NoError(t, q.AppendAuditEvents(ctx, evB))
 
 	count := countAsProject(t, ctx, testDB.Pool, projA,
 		"SELECT COUNT(*) FROM record_entries WHERE project_id = $1", projB)
@@ -82,7 +82,7 @@ func TestAuditRLS_SameProjectAllowed(t *testing.T) {
 			ResourceID:   testutil.ID("job-" + newID()),
 			Details:      json.RawMessage(`{"i":` + strconv.Itoa(i) + `}`),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
 	}
 

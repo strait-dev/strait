@@ -26,7 +26,7 @@ func newBlockingAuditStore() *blockingAuditStore {
 	}
 }
 
-func (s *blockingAuditStore) CreateAuditEvent(context.Context, *domain.AuditEvent) error {
+func (s *blockingAuditStore) AppendAuditEvents(context.Context, ...*domain.AuditEvent) error {
 	s.once.Do(func() { close(s.started) })
 	<-s.release
 	return nil

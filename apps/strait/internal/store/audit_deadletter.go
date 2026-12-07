@@ -303,8 +303,8 @@ func (q *Queries) replayAuditEventDeadletterTx(ctx context.Context, tx pgx.Tx, i
 	}
 
 	ev.ID = newEventID
-	if err := txq.CreateAuditEvent(ctx, &ev); err != nil {
-		return nil, false, fmt.Errorf("replay audit deadletter: create audit event: %w", err)
+	if err := txq.AppendAuditEvents(ctx, &ev); err != nil {
+		return nil, false, fmt.Errorf("replay audit deadletter: append audit event: %w", err)
 	}
 
 	if tag, err := tx.Exec(ctx, `
@@ -415,8 +415,8 @@ func (q *Queries) dropAuditEventDeadletterWithAuditTx(ctx context.Context, tx pg
 		return false, fmt.Errorf("drop audit deadletter with audit: lock row: %w", err)
 	}
 
-	if err := q.withDB(tx).CreateAuditEvent(ctx, auditEvent); err != nil {
-		return false, fmt.Errorf("drop audit deadletter with audit: create audit event: %w", err)
+	if err := q.withDB(tx).AppendAuditEvents(ctx, auditEvent); err != nil {
+		return false, fmt.Errorf("drop audit deadletter with audit: append audit event: %w", err)
 	}
 	if tag, err := tx.Exec(ctx, `
 		DELETE FROM audit_events_deadletter
@@ -657,8 +657,8 @@ func (q *Queries) deleteAuditDeadletterOlderThanWithAuditTx(ctx context.Context,
 			ResourceID:   "retention",
 			Details:      json.RawMessage(details),
 		}
-		if err := txQ.CreateAuditEvent(ctx, ev); err != nil {
-			return nil, fmt.Errorf("delete audit deadletter older than with audit: create audit event: %w", err)
+		if err := txQ.AppendAuditEvents(ctx, ev); err != nil {
+			return nil, fmt.Errorf("delete audit deadletter older than with audit: append audit event: %w", err)
 		}
 		tag, err := tx.Exec(ctx, `
 			DELETE FROM audit_events_deadletter

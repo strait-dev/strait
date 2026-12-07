@@ -203,13 +203,13 @@ func TestAuditDetailSchema_RequiredKeysPresent(t *testing.T) {
 		captured = map[string]*domain.AuditEvent{}
 	)
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured[ev.Action] = &clone
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)

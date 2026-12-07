@@ -64,11 +64,5 @@ func appendBatch(ctx context.Context, queries *store.Queries, project string, en
 	if err != nil {
 		return err
 	}
-	log := record.New(queries)
-	for _, entry := range entries {
-		if err := log.Append(ctx, scope, entry); err != nil {
-			return err
-		}
-	}
-	return nil
+	return record.New(queries).Append(ctx, scope, entries...)
 }

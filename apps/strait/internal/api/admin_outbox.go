@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/record"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -190,7 +191,7 @@ func (s *Server) handleAdminRetryOutbox(ctx context.Context, input *AdminOutboxM
 		if err != nil {
 			return err
 		}
-		return txStore.CreateAuditEvent(ctx, audit)
+		return record.Append(ctx, txStore, audit)
 	}); err != nil {
 		switch {
 		case errors.Is(err, store.ErrOutboxRowNotFound):
@@ -245,7 +246,7 @@ func (s *Server) handleAdminPurgeOutbox(ctx context.Context, input *AdminOutboxM
 		if err != nil {
 			return err
 		}
-		return txStore.CreateAuditEvent(ctx, audit)
+		return record.Append(ctx, txStore, audit)
 	}); err != nil {
 		switch {
 		case errors.Is(err, store.ErrOutboxRowNotFound):

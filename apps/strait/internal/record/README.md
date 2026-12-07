@@ -6,12 +6,16 @@ verifying, exporting, and trimming the chain. `internal/api` verifies and export
 
 ## Interface
 
+`Append(ctx, tx, entries...)` is the one way in; one entry is a batch of one. It appends in `tx`'s
+transaction when `tx` is bound to one, and in its own otherwise. Entries of one project take
+consecutive places at the end of its chain in the order given. It locks each chain's head until the
+transaction ends, so append after the other writes of the transaction. The entries are filled with
+the stored rows; a failure appends none of them and leaves them as they were.
+
 `New(store)` returns a `Log`:
 
-- `Append(ctx, scope, entry)` adds the entry to the end of the scope's chain and fills it with the
-  stored row. It joins the caller's transaction when the store is bound to one, and opens its own
-  otherwise. It locks the chain's head until the transaction ends, so append after the other
-  writes of the transaction.
+- `Append(ctx, scope, entries...)` is `Append` for one project: it stamps the entries with the
+  scope's project and refuses an entry of another.
 - `Verify(ctx, scope, checkpoint)` checks the whole chain. With `checkpoint` it also records how
   far the chain verified. An error means the check could not run; a broken chain is a result with
   `Valid` false and `BrokenAtID`.
@@ -46,6 +50,7 @@ and anchor rows, how a trim picks its boundary, and the nil project that holds p
 
 ## Seams
 
+- `Appender`: `store.Queries`, bound to the pool or a transaction, and test fakes. Real.
 - `Store`: `store.Queries` and the fakes in this package's unit tests and `internal/api`. Real.
 - `RetentionStore` and `RetentionSettings`: `store.Queries` and the retention fake. Real.
 
@@ -55,7 +60,7 @@ Imports `store` and `domain`. Imported by `api` and `cmd/strait`. `events` forwa
 the log drain without importing this package: it reads them through `store`.
 
 The SQL lives in `internal/store` (`audit_record*.go`). Code that cannot import this module appends
-with `store.Queries.CreateAuditEvent`, which is the same append.
+with `store.Queries.AppendAuditEvents`, which is the same append.
 
 ## Data
 
@@ -67,22 +72,29 @@ with `store.Queries.CreateAuditEvent`, which is the same append.
 | `record_legal_holds` | ranges that retention must keep |
 
 Reads `audit_signing_keys` and, through `GetRecordRetention`, `retention_record_days` and
-`retention_record_forever` of `project_settings`. Writes one
-`record.appended` event to `event_outbox` per entry.
+`retention_record_forever` of `project_settings`. Writes one `record.appended` event to
+`event_outbox` per chain of an append, with the payload `{"first_seq": n, "last_seq": m}`, both
+inclusive. `store.RecordAppended.Range` also reads the `{"seq": n}` of an event written before the
+range.
 
 ## How it works
 
-1. An append prepares the data, locks the head, and takes `seq = head + 1`.
+1. An append prepares every entry's data, then locks the heads of the batch's chains with one
+   statement, in project order. Each entry takes the next `seq` after the one before it.
 2. `entry_hash` is SHA-256 over every field of the entry, each length-delimited, including the
-   previous entry's hash. `signature` is an HMAC of `entry_hash` under the chain's current key.
-3. The entry, the new head, and the outbox event commit with the change they record.
+   previous entry's hash. `signature` is an HMAC of `entry_hash` under the chain's current key,
+   which is read once per chain and cached.
+3. One statement inserts the entries, one moves the heads, and one writes the outbox events. They
+   commit with the change they record. A batch on existing chains costs the same statements
+   whatever its size.
 4. Verification reads anchor, head, and entries in one statement and walks them in `seq` order. It
    reports the first fork, gap, wrong `prev_hash`, wrong hash, or wrong signature, then checks that
    the chain ends where the head and the last `verified` checkpoint say.
 5. A trim locks the head, picks the longest run from the start that is older than the cutoff and
    not held, writes a `retention_anchor` with the last removed hash, calls `record_trim`, and
    appends `audit.retention_trimmed`, all in one transaction.
-6. The outbox relay reads announced entries and hands them to the log drain after it commits.
+6. The outbox relay reads the announced ranges and hands the entries to the log drain after it
+   commits.
 
 ## Invariants and gotchas
 
@@ -98,7 +110,10 @@ Reads `audit_signing_keys` and, through `GetRecordRetention`, `retention_record_
   scoped to another project.
 - An append waits at most 20 seconds for the head when the session sets no `lock_timeout`.
 - `created_at` is stamped under the head lock, so time order follows chain order. Trimming relies
-  on that to remove only a prefix.
+  on that to remove only a prefix. Entries of one batch are at least a microsecond apart, because
+  readers page by `created_at`.
+- Two batches that share chains lock them in the same order. A chain created while a batch is
+  locking can be taken out of order, and PostgreSQL then aborts one of the two.
 - The hash covers `data` as `jsonb` returns it, not as it was sent.
 - The log drain is best effort. It buffers in memory, so an entry can be lost between the relay's
   commit and delivery. The chain is the durable copy; export it to fill a gap.
@@ -106,7 +121,8 @@ Reads `audit_signing_keys` and, through `GetRecordRetention`, `retention_record_
 - No API creates or releases a legal hold. A hold is a row in `record_legal_holds`.
 - Changing `INTERNAL_SECRET` changes the hidden-value hashes of new entries, so they no longer
   match older ones for the same value.
-- The chain model in `specs/record` covers concurrent appends, crashes, trims, and verification.
+- The chain model in `specs/record` covers concurrent batch appends, the ranges they announce,
+  crashes, trims, and verification.
 
 ## Testing
 

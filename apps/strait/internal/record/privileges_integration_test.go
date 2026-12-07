@@ -69,7 +69,7 @@ func TestAppRolePrivileges(t *testing.T) {
 			require.NoError(t, err)
 			queries.SetAuditSigningKey(key)
 
-			require.NoError(t, queries.CreateAuditEvent(f.ctx, &domain.AuditEvent{
+			require.NoError(t, queries.AppendAuditEvents(f.ctx, &domain.AuditEvent{
 				ProjectID: project, Action: domain.AuditActionJobCreated, ResourceType: "job",
 			}))
 			result, err := queries.VerifyAuditChain(f.ctx, project)

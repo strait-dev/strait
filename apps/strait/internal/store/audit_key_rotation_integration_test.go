@@ -100,7 +100,7 @@ func TestVerifyAuditChain_AcceptsAnchorBoundary(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, newEpoch)
 
-	// Epoch 1: 5 more events. CreateAuditEvent must assign the current
+	// Epoch 1: 5 more events. The append must assign the current
 	// rotation epoch automatically; callers should not need to know the
 	// current per-project signing epoch.
 	for range 5 {
@@ -113,7 +113,7 @@ func TestVerifyAuditChain_AcceptsAnchorBoundary(t *testing.T) {
 			ResourceID:   testutil.ID("post-rotation"),
 			Details:      json.RawMessage(`{"post":true}`),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 		require.EqualValues(t, 1, ev.
 			RotationEpoch,
 		)
@@ -465,7 +465,7 @@ func TestRotateAuditSigningKey_StoresDistinctKeyPerEpoch(t *testing.T) {
 	assert.False(t, same)
 
 	// Expected rows: 3.
-	//   - epoch 0: bootstrapped by the first insertTestChain CreateAuditEvent
+	//   - epoch 0: bootstrapped by the first insertTestChain append
 	//     call via resolveSigningKeyForEpoch (caveat-1 fix — signer and
 	//     verifier must agree on a stable per-epoch key even before any
 	//     rotation has occurred).

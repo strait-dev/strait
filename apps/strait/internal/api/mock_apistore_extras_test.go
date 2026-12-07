@@ -73,7 +73,7 @@ func (mock *APIStoreMock) ReplayAuditEventDeadletter(ctx context.Context, id, pr
 	}
 	newEvent := *ev
 	newEvent.ID = newEventID
-	if err := mock.CreateAuditEvent(ctx, &newEvent); err != nil {
+	if err := mock.AppendAuditEvents(ctx, &newEvent); err != nil {
 		return nil, false, err
 	}
 	if err := mock.MarkAuditDeadletterReclaimed(ctx, id, newEvent.ID); err != nil {
@@ -97,6 +97,18 @@ func (mock *APIStoreMock) CreateRotatedAPIKey(ctx context.Context, oldKeyID stri
 		return err
 	}
 	return mock.MarkAPIKeyRotated(ctx, oldKeyID, newKey.ID, graceExpiresAt)
+}
+
+// perAuditEvent adapts a stub that takes one audit event to the batch append.
+func perAuditEvent(fn func(context.Context, *domain.AuditEvent) error) func(context.Context, ...*domain.AuditEvent) error {
+	return func(ctx context.Context, events ...*domain.AuditEvent) error {
+		for _, ev := range events {
+			if err := fn(ctx, ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 var (
@@ -129,7 +141,7 @@ func (mock *APIStoreMock) ReplayDeadLetter(ctx context.Context, _ store.TenantSc
 	if audit == nil {
 		return nil
 	}
-	return mock.CreateAuditEvent(ctx, audit)
+	return mock.AppendAuditEvents(ctx, audit)
 }
 
 // ListDeadLetterRunIDs reads the ids of what ListDeadLetterRuns returns.

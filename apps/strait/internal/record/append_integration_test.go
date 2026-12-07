@@ -52,7 +52,7 @@ func TestAppend(t *testing.T) {
 		abort := errors.New("the change failed")
 
 		err := f.queries.WithTxQueries(f.ctx, func(tx *store.Queries) error {
-			if err := tx.CreateAuditEvent(f.ctx, &domain.AuditEvent{ProjectID: project, Action: domain.AuditActionJobCreated, ResourceType: "job"}); err != nil {
+			if err := tx.AppendAuditEvents(f.ctx, &domain.AuditEvent{ProjectID: project, Action: domain.AuditActionJobCreated, ResourceType: "job"}); err != nil {
 				return err
 			}
 			return abort

@@ -92,10 +92,15 @@ func (f *fakeAuditReclaimerStore) DeleteAuditDeadletterOlderThanWithAudit(ctx co
 	return nil, nil
 }
 
-func (f *fakeAuditReclaimerStore) CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error {
-	f.createCalls.Add(1)
-	if f.createFn != nil {
-		return f.createFn(ctx, ev)
+func (f *fakeAuditReclaimerStore) AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error {
+	for _, ev := range events {
+		f.createCalls.Add(1)
+		if f.createFn == nil {
+			continue
+		}
+		if err := f.createFn(ctx, ev); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -415,7 +420,7 @@ func TestRecordAuditRetentionDeleted_GuardsMetricInputs(t *testing.T) {
 }
 
 // TestReclaimAuditDeadletter_PerEventTimeout asserts that a single wedged
-// CreateAuditEvent that ignores its parent context does not stall the
+// append that ignores its parent context does not stall the
 // remaining rows in the batch. Each per-row insert ctx is derived from
 // auditDLQPerEventReclaimTimeout so a misbehaving store wakes up after
 // ~10s (shortened to 100ms for the test) and the tick converges.
@@ -434,7 +439,7 @@ func TestReclaimAuditDeadletter_PerEventTimeout(t *testing.T) {
 		}
 		return events, ids, emptyAttempts(len(events)), nil
 	}
-	// CreateAuditEvent blocks on its context deadline — the test asserts
+	// The append blocks on its context deadline — the test asserts
 	// the per-event child ctx fires well before any sane tick timeout.
 	fake.createFn = func(ctx context.Context, _ *domain.AuditEvent) error {
 		<-ctx.Done()

@@ -90,13 +90,13 @@ func TestHandleAdminUnmaskDLQ_AuditFailureFailsRequest(t *testing.T) {
 			unmaskCalls++
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			require.Equal(t, "dlq.unmask",
 				ev.
 					Action)
 
 			return errors.New("audit unavailable")
-		},
+		}),
 	}
 	srv := newTestServer(t, mock, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -119,13 +119,13 @@ func TestHandleAdminPurgeDLQ_OK(t *testing.T) {
 			purgeCalls++
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			assert.Equal(t, "dlq.purge",
 				ev.
 					Action)
 
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, mock, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -147,13 +147,13 @@ func TestHandleAdminPurgeDLQ_AuditFailureFailsRequest(t *testing.T) {
 			purgeCalls++
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			require.Equal(t, "dlq.purge",
 				ev.
 					Action)
 
 			return errors.New("audit unavailable")
-		},
+		}),
 	}
 	srv := newTestServer(t, mock, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -306,9 +306,9 @@ func TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed(t *testing.T) {
 		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return errors.New("db dead")
-		},
+		}),
 	}
 	srv := newTestServer(t, mock, &mockQueue{}, nil)
 	w := httptest.NewRecorder()

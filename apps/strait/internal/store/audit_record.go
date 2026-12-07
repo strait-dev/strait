@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"golang.org/x/crypto/hkdf"
@@ -51,10 +54,31 @@ const (
 	recordCheckpointPrefix = "record-checkpoint:v1"
 )
 
-// RecordAppended is the payload of a RecordAppendedTopic event.
+// RecordAppended is the payload of a RecordAppendedTopic event: the entries one
+// append added to the event's chain, as an inclusive range of seq.
 type RecordAppended struct {
-	EntryID string `json:"entry_id"`
-	Seq     int64  `json:"seq"`
+	FirstSeq int64 `json:"first_seq,omitempty"`
+	LastSeq  int64 `json:"last_seq,omitempty"`
+	// Seq is the single entry named by an event written before events carried a
+	// range. It is only read.
+	Seq int64 `json:"seq,omitempty"`
+}
+
+// Range returns the entries the payload names, and false when it names none.
+func (a RecordAppended) Range() (first, last int64, ok bool) {
+	first, last = a.FirstSeq, a.LastSeq
+	if first == 0 && last == 0 {
+		first, last = a.Seq, a.Seq
+	}
+	return first, last, first > 0 && last >= first
+}
+
+// RecordRange names the entries of one chain from FirstSeq through LastSeq.
+// ProjectID is the chain as outbox events name it: the nil uuid for the platform.
+type RecordRange struct {
+	ProjectID string
+	FirstSeq  int64
+	LastSeq   int64
 }
 
 // RecordHead is the tail of one chain. The zero value is an empty chain.
@@ -221,48 +245,108 @@ type lockedHead struct {
 	keyEpoch int
 	// keyStored reports whether audit_signing_keys holds the epoch's key.
 	keyStored bool
+	// data is the data asked about for this chain, as jsonb stores it.
+	data []string
 }
 
-// lockRecordHead locks the chain's head row until the transaction ends,
-// creating it for the first entry. data is returned as jsonb stores it, which is
-// the form the hash covers.
-func (q *Queries) lockRecordHead(ctx context.Context, projectKey, data string) (lockedHead, string, error) {
-	const query = `
-		SELECT h.last_seq, h.last_hash, h.key_epoch,
-		       EXISTS (SELECT 1 FROM audit_signing_keys k WHERE k.project_id = h.project_id AND k.rotation_epoch = h.key_epoch),
-		       $2::jsonb::text
-		FROM record_heads h
-		WHERE h.project_id = $1::uuid
-		FOR UPDATE OF h`
-
-	var (
-		head   lockedHead
-		stored string
-	)
-	scan := func() error {
-		return q.db.QueryRow(ctx, query, projectKey, data).Scan(&head.Seq, &head.Hash, &head.keyEpoch, &head.keyStored, &stored)
-	}
-	// A pool with no lock_timeout would let an append wait for the head for as
-	// long as another transaction holds it.
+// lockRecordHeads locks the head of each project's chain until the transaction
+// ends, creating the heads of chains that have no entry, and returns them by
+// project. data[i] belongs to a new entry of dataProjects[i]; each head returns
+// its data in that order, normalized by jsonb, which is the form the hash covers.
+//
+// Heads are locked in project order, so that two batches which share chains wait
+// for each other instead of deadlocking. A chain created while a batch is locking
+// can still be taken out of order; PostgreSQL then aborts one of the two, and the
+// writers of multi-project batches fall back to one entry at a time.
+func (q *Queries) lockRecordHeads(ctx context.Context, projects, dataProjects, data []string) (map[string]lockedHead, error) {
+	// A pool with no lock_timeout would let an append wait for a head for as long
+	// as another transaction holds it.
 	if _, err := q.db.Exec(ctx, `
 		SELECT set_config('lock_timeout', $1, true) WHERE current_setting('lock_timeout') = '0'`, recordHeadLockTimeout); err != nil {
-		return lockedHead{}, "", fmt.Errorf("bound record head lock: %w", err)
+		return nil, fmt.Errorf("bound record head lock: %w", err)
 	}
-	err := scan()
-	if errors.Is(err, pgx.ErrNoRows) {
-		// A concurrent first append makes this wait for its commit and then do
-		// nothing, so the second read locks the row either of them created.
-		if _, err = q.db.Exec(ctx, `
-			INSERT INTO record_heads (project_id, last_seq, last_hash) VALUES ($1::uuid, 0, $2)
-			ON CONFLICT (project_id) DO NOTHING`, projectKey, ZeroHash); err != nil {
-			return lockedHead{}, "", fmt.Errorf("create record head: %w", err)
-		}
-		err = scan()
+	heads, err := q.selectRecordHeadsForUpdate(ctx, projects, dataProjects, data)
+	if err != nil || len(heads) == len(projects) {
+		return heads, err
 	}
+	missing := lo.Reject(projects, func(project string, _ int) bool { return lo.HasKey(heads, project) })
+	// A concurrent first append makes this wait for its commit and then do
+	// nothing, so the second read locks the row either of them created.
+	if _, err := q.db.Exec(ctx, `
+		INSERT INTO record_heads (project_id, last_seq, last_hash)
+		SELECT p, 0, $2 FROM unnest($1::uuid[]) AS p
+		ORDER BY p
+		ON CONFLICT (project_id) DO NOTHING`, missing, ZeroHash); err != nil {
+		return nil, fmt.Errorf("create record heads: %w", err)
+	}
+	heads, err = q.selectRecordHeadsForUpdate(ctx, projects, dataProjects, data)
 	if err != nil {
-		return lockedHead{}, "", fmt.Errorf("lock record head: %w", err)
+		return nil, err
 	}
-	return head, stored, nil
+	if len(heads) != len(projects) {
+		return nil, fmt.Errorf("lock record heads: %d of %d chains have no head this transaction can see", len(projects)-len(heads), len(projects))
+	}
+	return heads, nil
+}
+
+// An array parameter makes PostgreSQL plan a statement anew on every execution,
+// because it assumes more elements than a small batch has. That costs more than
+// the statement itself for one row, so the append has a scalar form of its
+// statements for one chain and one entry, which is what every caller that records
+// its own change appends.
+const (
+	recordHeadsSelect = `
+		SELECT h.project_id::text, h.last_seq, h.last_hash, h.key_epoch,
+		       EXISTS (SELECT 1 FROM audit_signing_keys k WHERE k.project_id = h.project_id AND k.rotation_epoch = h.key_epoch),
+		       ARRAY(
+		           SELECT d.data::jsonb::text
+		           FROM unnest($2::uuid[], $3::text[]) WITH ORDINALITY AS d(project_id, data, position)
+		           WHERE d.project_id = h.project_id
+		           ORDER BY d.position)
+		FROM record_heads h`
+	recordHeadForUpdate  = recordHeadsSelect + ` WHERE h.project_id = $1::uuid FOR UPDATE OF h`
+	recordHeadsForUpdate = recordHeadsSelect + ` WHERE h.project_id = ANY($1::uuid[]) ORDER BY h.project_id FOR UPDATE OF h`
+)
+
+func (q *Queries) selectRecordHeadsForUpdate(ctx context.Context, projects, dataProjects, data []string) (map[string]lockedHead, error) {
+	query, chains := recordHeadsForUpdate, any(projects)
+	if len(projects) == 1 {
+		query, chains = recordHeadForUpdate, projects[0]
+	}
+	rows, err := q.db.Query(ctx, query, chains, dataProjects, data)
+	if err != nil {
+		return nil, fmt.Errorf("lock record heads: %w", err)
+	}
+	defer rows.Close()
+
+	heads := make(map[string]lockedHead, len(projects))
+	for rows.Next() {
+		var (
+			project string
+			head    lockedHead
+		)
+		if err := rows.Scan(&project, &head.Seq, &head.Hash, &head.keyEpoch, &head.keyStored, &head.data); err != nil {
+			return nil, fmt.Errorf("scan record head: %w", err)
+		}
+		heads[project] = head
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("lock record heads: %w", err)
+	}
+	return heads, nil
+}
+
+// lockRecordHead locks one chain's head, for the work that changes a chain
+// without appending to it.
+func (q *Queries) lockRecordHead(ctx context.Context, projectKey string) (lockedHead, error) {
+	heads, err := q.lockRecordHeads(ctx, []string{projectKey}, nil, nil)
+	if err != nil {
+		return lockedHead{}, err
+	}
+	for _, head := range heads {
+		return head, nil
+	}
+	return lockedHead{}, fmt.Errorf("lock record head: %s has none", projectKey)
 }
 
 // signingKeyForHead returns the key that signs entries and checkpoints under the
@@ -279,31 +363,35 @@ func (q *Queries) signingKeyForHead(ctx context.Context, projectID string, head 
 	return q.resolveSigningKeyForEpoch(ctx, projectID, head.keyEpoch)
 }
 
-// appendRecordEntry adds ev to the end of its project's chain, in the caller's
-// transaction or in one of its own. The head lock is taken here, after the data
-// is prepared, and callers append after the change the entry records so the lock
-// is held briefly. ev is filled in only on success.
-func (q *Queries) appendRecordEntry(ctx context.Context, ev *domain.AuditEvent) error {
+// prepareRecordEntry does what an append can do before it locks anything: it
+// checks the ids and makes the data safe to store. DataHash is set here only when
+// the data was truncated.
+func (q *Queries) prepareRecordEntry(ev *domain.AuditEvent) (recordEntry, error) {
+	if ev == nil {
+		return recordEntry{}, errors.New("event is nil")
+	}
 	id := ev.ID
 	if id == "" {
 		generated, err := uuid.NewV7()
 		if err != nil {
-			return fmt.Errorf("record entry id: %w", err)
+			return recordEntry{}, fmt.Errorf("record entry id: %w", err)
 		}
 		id = generated.String()
 	}
 	parsedID, err := uuid.Parse(id)
 	if err != nil {
-		return fmt.Errorf("record entry id: %w", err)
+		return recordEntry{}, fmt.Errorf("record entry id: %w", err)
 	}
 	environmentID := ""
 	if ev.EnvironmentID != "" {
 		parsed, err := uuid.Parse(ev.EnvironmentID)
 		if err != nil {
-			return fmt.Errorf("record entry environment id: %w", err)
+			return recordEntry{}, fmt.Errorf("record entry environment id: %w", err)
 		}
 		environmentID = parsed.String()
 	}
+	// The canonical form is the one the head rows come back under. An id that is
+	// not a uuid is left for the database to refuse.
 	projectKey := auditProjectKey(ev.ProjectID)
 	if parsed, err := uuid.Parse(projectKey); err == nil {
 		projectKey = parsed.String()
@@ -312,12 +400,12 @@ func (q *Queries) appendRecordEntry(ctx context.Context, ev *domain.AuditEvent) 
 	var hasher func([]byte) string
 	if len(ev.HiddenFields) > 0 {
 		if hasher, err = q.hiddenValueHasher(auditProjectID(projectKey)); err != nil {
-			return err
+			return recordEntry{}, err
 		}
 	}
 	data, err := PrepareRecordData(ev.Action, ev.Details, ev.HiddenFields, hasher)
 	if err != nil {
-		return err
+		return recordEntry{}, err
 	}
 
 	entry := recordEntry{
@@ -330,6 +418,8 @@ func (q *Queries) appendRecordEntry(ctx context.Context, ev *domain.AuditEvent) 
 		SubjectID:     ev.ResourceID,
 		ActorType:     ev.ActorType,
 		ActorID:       ev.ActorID,
+		Data:          string(data.Stored),
+		DataHash:      data.FullHash,
 		SchemaVersion: int(domain.AuditEventSchemaVersionCurrent),
 		RemoteIP:      ev.RemoteIP,
 		UserAgent:     ev.UserAgent,
@@ -341,42 +431,88 @@ func (q *Queries) appendRecordEntry(ctx context.Context, ev *domain.AuditEvent) 
 			entry.RunID = parsed.String()
 		}
 	}
+	return entry, nil
+}
 
-	err = q.withTxInheritKeys(ctx, func(tx *Queries) error {
-		head, stored, err := tx.lockRecordHead(ctx, projectKey, string(data.Stored))
+// appendRecordEntries adds the events to the ends of their projects' chains, in
+// the caller's transaction or in one of its own. The head locks are taken here,
+// after the data is prepared, and the events are filled in only on success.
+func (q *Queries) appendRecordEntries(ctx context.Context, events []*domain.AuditEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	entries := make([]recordEntry, len(events))
+	for i, ev := range events {
+		entry, err := q.prepareRecordEntry(ev)
 		if err != nil {
 			return err
 		}
-		entry.Seq = head.Seq + 1
-		entry.PrevHash = head.Hash
-		entry.KeyEpoch = head.keyEpoch
-		entry.Data = stored
-		entry.DataHash = data.FullHash
-		if entry.DataHash == "" {
-			sum := sha256.Sum256([]byte(stored))
-			entry.DataHash = hex.EncodeToString(sum[:])
-		}
-		// Stamped under the lock, so time order follows chain order.
-		entry.CreatedAt = tx.recordNow()
-		entry.EntryHash = entry.hash()
+		entries[i] = entry
+	}
 
-		key, err := tx.signingKeyForHead(ctx, auditProjectID(projectKey), head)
+	// chains holds the positions of each project's entries, in the order given.
+	chains := make(map[string][]int)
+	dataProjects := make([]string, len(entries))
+	data := make([]string, len(entries))
+	for i := range entries {
+		chains[entries[i].ProjectID] = append(chains[entries[i].ProjectID], i)
+		dataProjects[i] = entries[i].ProjectID
+		data[i] = entries[i].Data
+	}
+	projects := slices.Sorted(maps.Keys(chains))
+
+	err := q.withTxInheritKeys(ctx, func(tx *Queries) error {
+		heads, err := tx.lockRecordHeads(ctx, projects, dataProjects, data)
 		if err != nil {
 			return err
 		}
-		if key != nil {
-			entry.Signature = recordSignature(key, entry.EntryHash)
+		tails := make([]RecordHead, len(projects))
+		ordered := make([]*recordEntry, 0, len(entries))
+		var stamped time.Time
+		for p, project := range projects {
+			head, ok := heads[project]
+			if !ok || len(head.data) != len(chains[project]) {
+				return fmt.Errorf("lock record heads: chain %s did not come back with its entries", project)
+			}
+			key, err := tx.signingKeyForHead(ctx, auditProjectID(project), head)
+			if err != nil {
+				return err
+			}
+			tail := head.RecordHead
+			for n, i := range chains[project] {
+				entry := &entries[i]
+				entry.Seq = tail.Seq + 1
+				entry.PrevHash = tail.Hash
+				entry.KeyEpoch = head.keyEpoch
+				entry.Data = head.data[n]
+				if entry.DataHash == "" {
+					sum := sha256.Sum256([]byte(entry.Data))
+					entry.DataHash = hex.EncodeToString(sum[:])
+				}
+				// Stamped under the lock, so time order follows chain order, and
+				// distinct within a batch, because readers page by created_at.
+				entry.CreatedAt = tx.recordNow()
+				if !entry.CreatedAt.After(stamped) {
+					entry.CreatedAt = stamped.Add(time.Microsecond)
+				}
+				stamped = entry.CreatedAt
+				entry.EntryHash = entry.hash()
+				if key != nil {
+					entry.Signature = recordSignature(key, entry.EntryHash)
+				}
+				tail = RecordHead{Seq: entry.Seq, Hash: entry.EntryHash}
+				ordered = append(ordered, entry)
+			}
+			tails[p] = tail
 		}
 
-		if err := tx.insertRecordEntry(ctx, &entry); err != nil {
+		if err := tx.insertRecordEntries(ctx, ordered); err != nil {
 			return err
 		}
-		if _, err := tx.db.Exec(ctx, `
-			UPDATE record_heads SET last_seq = $2, last_hash = $3, updated_at = now()
-			WHERE project_id = $1::uuid`, projectKey, entry.Seq, entry.EntryHash); err != nil {
-			return fmt.Errorf("move record head: %w", err)
+		if err := tx.moveRecordHeads(ctx, projects, tails); err != nil {
+			return err
 		}
-		if err := tx.publishRecordEntry(ctx, &entry); err != nil {
+		if err := tx.publishRecordAppends(ctx, ordered); err != nil {
 			return err
 		}
 		if hook := tx.auditEventPostInsertHook; hook != nil {
@@ -389,18 +525,22 @@ func (q *Queries) appendRecordEntry(ctx context.Context, ev *domain.AuditEvent) 
 	if err != nil {
 		return err
 	}
-	*ev = entry.event()
+	for i, ev := range events {
+		*ev = entries[i].event()
+	}
 	return nil
 }
 
+const recordInsertColumns = `
+	id, project_id, environment_id, seq, kind, action, run_id, action_id,
+	subject_type, subject_id, actor_type, actor_id, reason_code, data, data_hash,
+	prev_hash, entry_hash, signature, key_epoch, schema_version,
+	remote_ip, user_agent, request_id, trace_id, created_at`
+
+// insertRecordEntry writes one entry with no array parameters.
 func (q *Queries) insertRecordEntry(ctx context.Context, e *recordEntry) error {
 	if _, err := q.db.Exec(ctx, `
-		INSERT INTO record_entries (
-			id, project_id, environment_id, seq, kind, action, run_id, action_id,
-			subject_type, subject_id, actor_type, actor_id, reason_code, data, data_hash,
-			prev_hash, entry_hash, signature, key_epoch, schema_version,
-			remote_ip, user_agent, request_id, trace_id, created_at
-		) VALUES (
+		INSERT INTO record_entries (`+recordInsertColumns+`) VALUES (
 			$1::uuid, $2::uuid, NULLIF($3, '')::uuid, $4, $5, $6, NULLIF($7, '')::uuid, NULLIF($8, '')::uuid,
 			$9, $10, $11, $12, $13, $14::jsonb, $15,
 			$16, $17, $18, $19, $20,
@@ -411,34 +551,129 @@ func (q *Queries) insertRecordEntry(ctx context.Context, e *recordEntry) error {
 		e.PrevHash, e.EntryHash, e.Signature, e.KeyEpoch, e.SchemaVersion,
 		e.RemoteIP, e.UserAgent, e.RequestID, e.TraceID, e.CreatedAt,
 	); err != nil {
-		return fmt.Errorf("insert record entry: %w", err)
+		return fmt.Errorf("insert record entries: %w", err)
 	}
 	return nil
 }
 
-// publishRecordEntry writes the outbox event that carries the entry to the log
-// drain, in the transaction that appended it.
-func (q *Queries) publishRecordEntry(ctx context.Context, e *recordEntry) error {
-	id, err := uuid.NewV7()
-	if err != nil {
-		return fmt.Errorf("record event id: %w", err)
+// insertRecordEntries writes the entries in one statement.
+func (q *Queries) insertRecordEntries(ctx context.Context, entries []*recordEntry) error {
+	if len(entries) == 1 {
+		return q.insertRecordEntry(ctx, entries[0])
 	}
-	payload, err := json.Marshal(RecordAppended{EntryID: e.ID, Seq: e.Seq})
-	if err != nil {
-		return fmt.Errorf("record event payload: %w", err)
+	n := len(entries)
+	var (
+		ids, projects, environments     = make([]string, n), make([]string, n), make([]string, n)
+		kinds, actions, runs, actionIDs = make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+		subjectTypes, subjectIDs        = make([]string, n), make([]string, n)
+		actorTypes, actorIDs, reasons   = make([]string, n), make([]string, n), make([]string, n)
+		data, dataHashes                = make([]string, n), make([]string, n)
+		prevHashes, hashes, signatures  = make([]string, n), make([]string, n), make([]string, n)
+		remoteIPs, userAgents           = make([]string, n), make([]string, n)
+		requestIDs, traceIDs            = make([]string, n), make([]string, n)
+		seqs                            = make([]int64, n)
+		keyEpochs, schemaVersions       = make([]int, n), make([]int, n)
+		createdAts                      = make([]time.Time, n)
+	)
+	for i, e := range entries {
+		ids[i], projects[i], environments[i] = e.ID, e.ProjectID, e.EnvironmentID
+		seqs[i], kinds[i], actions[i], runs[i], actionIDs[i] = e.Seq, e.Kind, e.Action, e.RunID, e.ActionID
+		subjectTypes[i], subjectIDs[i] = e.SubjectType, e.SubjectID
+		actorTypes[i], actorIDs[i], reasons[i] = e.ActorType, e.ActorID, e.ReasonCode
+		data[i], dataHashes[i] = e.Data, e.DataHash
+		prevHashes[i], hashes[i], signatures[i] = e.PrevHash, e.EntryHash, e.Signature
+		keyEpochs[i], schemaVersions[i] = e.KeyEpoch, e.SchemaVersion
+		remoteIPs[i], userAgents[i] = e.RemoteIP, e.UserAgent
+		requestIDs[i], traceIDs[i] = e.RequestID, e.TraceID
+		createdAts[i] = e.CreatedAt
 	}
+
+	const query = `
+		INSERT INTO record_entries (` + recordInsertColumns + `)
+		SELECT e.id, e.project_id, NULLIF(e.environment_id, '')::uuid, e.seq, e.kind, e.action,
+		       NULLIF(e.run_id, '')::uuid, NULLIF(e.action_id, '')::uuid,
+		       e.subject_type, e.subject_id, e.actor_type, e.actor_id, e.reason_code, e.data::jsonb, e.data_hash,
+		       e.prev_hash, e.entry_hash, e.signature, e.key_epoch, e.schema_version,
+		       e.remote_ip, e.user_agent, e.request_id, e.trace_id, e.created_at
+		FROM unnest(
+			$1::uuid[], $2::uuid[], $3::text[], $4::bigint[], $5::text[], $6::text[], $7::text[], $8::text[],
+			$9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[], $15::text[],
+			$16::text[], $17::text[], $18::text[], $19::int[], $20::int[],
+			$21::text[], $22::text[], $23::text[], $24::text[], $25::timestamptz[]
+		) AS e(` + recordInsertColumns + `)`
+	if _, err := q.db.Exec(ctx, query,
+		ids, projects, environments, seqs, kinds, actions, runs, actionIDs,
+		subjectTypes, subjectIDs, actorTypes, actorIDs, reasons, data, dataHashes,
+		prevHashes, hashes, signatures, keyEpochs, schemaVersions,
+		remoteIPs, userAgents, requestIDs, traceIDs, createdAts,
+	); err != nil {
+		return fmt.Errorf("insert record entries: %w", err)
+	}
+	return nil
+}
+
+// moveRecordHeads sets each locked head to the new tail of its chain.
+func (q *Queries) moveRecordHeads(ctx context.Context, projects []string, tails []RecordHead) error {
+	if len(projects) == 1 {
+		if _, err := q.db.Exec(ctx, `
+			UPDATE record_heads SET last_seq = $2, last_hash = $3, updated_at = now()
+			WHERE project_id = $1::uuid`, projects[0], tails[0].Seq, tails[0].Hash); err != nil {
+			return fmt.Errorf("move record heads: %w", err)
+		}
+		return nil
+	}
+	seqs := make([]int64, len(tails))
+	hashes := make([]string, len(tails))
+	for i, tail := range tails {
+		seqs[i], hashes[i] = tail.Seq, tail.Hash
+	}
+	if _, err := q.db.Exec(ctx, `
+		UPDATE record_heads h SET last_seq = t.last_seq, last_hash = t.last_hash, updated_at = now()
+		FROM unnest($1::uuid[], $2::bigint[], $3::text[]) AS t(project_id, last_seq, last_hash)
+		WHERE h.project_id = t.project_id`, projects, seqs, hashes); err != nil {
+		return fmt.Errorf("move record heads: %w", err)
+	}
+	return nil
+}
+
+// publishRecordAppends writes, in the appending transaction, one outbox event per
+// chain that names the new entries, which carries them to the log drain. entries
+// are grouped by chain and in seq order.
+func (q *Queries) publishRecordAppends(ctx context.Context, entries []*recordEntry) error {
 	carrier := propagation.MapCarrier{}
 	propagation.TraceContext{}.Inject(ctx, carrier)
-	return insertOutboxEvents(ctx, q.db, []OutboxEvent{{
-		ID:            id.String(),
-		ProjectID:     e.ProjectID,
-		EnvironmentID: e.EnvironmentID,
-		Topic:         RecordAppendedTopic,
-		AggregateType: recordAggregate,
-		AggregateID:   e.ProjectID,
-		Payload:       payload,
-		TraceContext:  carrier.Get("traceparent"),
-	}})
+
+	var events []OutboxEvent
+	for start := 0; start < len(entries); {
+		first := entries[start]
+		environment := first.EnvironmentID
+		end := start + 1
+		for ; end < len(entries) && entries[end].ProjectID == first.ProjectID; end++ {
+			if entries[end].EnvironmentID != environment {
+				environment = ""
+			}
+		}
+		id, err := uuid.NewV7()
+		if err != nil {
+			return fmt.Errorf("record event id: %w", err)
+		}
+		payload, err := json.Marshal(RecordAppended{FirstSeq: first.Seq, LastSeq: entries[end-1].Seq})
+		if err != nil {
+			return fmt.Errorf("record event payload: %w", err)
+		}
+		events = append(events, OutboxEvent{
+			ID:            id.String(),
+			ProjectID:     first.ProjectID,
+			EnvironmentID: environment,
+			Topic:         RecordAppendedTopic,
+			AggregateType: recordAggregate,
+			AggregateID:   first.ProjectID,
+			Payload:       payload,
+			TraceContext:  carrier.Get("traceparent"),
+		})
+		start = end
+	}
+	return insertOutboxEvents(ctx, q.db, events)
 }
 
 // GetRecordHead returns the tail of the project's chain.
@@ -459,24 +694,29 @@ func (q *Queries) GetRecordHead(ctx context.Context, scope ProjectScope) (Record
 	return head, nil
 }
 
-// ListRecordEntriesByID returns the entries with the given ids, in chain order
-// within each project. The event relay uses it to forward new entries.
-func (q *Queries) ListRecordEntriesByID(ctx context.Context, system SystemScope, ids []string) ([]domain.AuditEvent, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRecordEntriesByID")
+// ListRecordRanges returns the entries the ranges name, in chain order within
+// each project. The event relay uses it to forward new entries.
+func (q *Queries) ListRecordRanges(ctx context.Context, system SystemScope, ranges []RecordRange) ([]domain.AuditEvent, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRecordRanges")
 	defer span.End()
 
 	if err := bindSystemScope(system); err != nil {
 		return nil, fmt.Errorf("list record entries: %w", err)
 	}
-	ids = outboxRunIDs(ids)
-	if len(ids) == 0 {
+	if len(ranges) == 0 {
 		return nil, nil
+	}
+	projects := make([]string, len(ranges))
+	firsts := make([]int64, len(ranges))
+	lasts := make([]int64, len(ranges))
+	for i, r := range ranges {
+		projects[i], firsts[i], lasts[i] = r.ProjectID, r.FirstSeq, r.LastSeq
 	}
 	return q.queryRecordEntries(ctx, `
 		SELECT `+recordEntryColumns+`
-		FROM record_entries e
-		WHERE e.id = ANY($1::uuid[])
-		ORDER BY e.project_id, e.seq`, ids)
+		FROM unnest($1::uuid[], $2::bigint[], $3::bigint[]) AS r(project_id, first_seq, last_seq)
+		JOIN record_entries e ON e.project_id = r.project_id AND e.seq BETWEEN r.first_seq AND r.last_seq
+		ORDER BY e.project_id, e.seq`, projects, firsts, lasts)
 }
 
 func (q *Queries) queryRecordEntries(ctx context.Context, query string, args ...any) ([]domain.AuditEvent, error) {

@@ -101,7 +101,7 @@ func (baseReaperStore) ReplayAuditEventDeadletter(_ context.Context, _, _, _ str
 func (baseReaperStore) DeleteAuditDeadletterOlderThan(_ context.Context, _ time.Time) (map[string]int64, error) {
 	return nil, nil
 }
-func (baseReaperStore) CreateAuditEvent(_ context.Context, _ *domain.AuditEvent) error {
+func (baseReaperStore) AppendAuditEvents(context.Context, ...*domain.AuditEvent) error {
 	return nil
 }
 func (baseReaperStore) DeleteAuditEventDeadletter(_ context.Context, _, _ string) error {

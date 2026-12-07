@@ -245,10 +245,10 @@ func TestHandleAdminRetryOutbox_OK_WritesAudit(t *testing.T) {
 	var gotAudit *domain.AuditEvent
 	mock := &adminOutboxStoreMock{
 		APIStoreMock: &APIStoreMock{
-			CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 				gotAudit = ev
 				return nil
-			},
+			}),
 		},
 		getFn: func(_ context.Context, projectID, id string) (*store.QuarantinedOutboxRow, error) {
 			return &store.QuarantinedOutboxRow{
@@ -350,13 +350,13 @@ func TestHandleAdminRetryOutbox_AuditFailureFailsRequest(t *testing.T) {
 	retryCalls := 0
 	mock := &adminOutboxStoreMock{
 		APIStoreMock: &APIStoreMock{
-			CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 				require.Equal(t, "outbox.retry",
 					ev.Action,
 				)
 
 				return errors.New("audit unavailable")
-			},
+			}),
 		},
 		getFn: func(_ context.Context, projectID, id string) (*store.QuarantinedOutboxRow, error) {
 			return &store.QuarantinedOutboxRow{
@@ -399,10 +399,10 @@ func TestHandleAdminPurgeOutbox_OK_WritesAudit(t *testing.T) {
 	var gotAudit *domain.AuditEvent
 	mock := &adminOutboxStoreMock{
 		APIStoreMock: &APIStoreMock{
-			CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 				gotAudit = ev
 				return nil
-			},
+			}),
 		},
 		purgeFn: func(_ context.Context, projectID, id string) (*store.QuarantinedOutboxRow, error) {
 			return &store.QuarantinedOutboxRow{
@@ -478,13 +478,13 @@ func TestHandleAdminPurgeOutbox_AuditFailureFailsRequest(t *testing.T) {
 	purgeCalls := 0
 	mock := &adminOutboxStoreMock{
 		APIStoreMock: &APIStoreMock{
-			CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 				require.Equal(t, "outbox.purge",
 					ev.Action,
 				)
 
 				return errors.New("audit unavailable")
-			},
+			}),
 		},
 		purgeFn: func(_ context.Context, projectID, id string) (*store.QuarantinedOutboxRow, error) {
 			purgeCalls++

@@ -400,10 +400,10 @@ func TestRunTokenAuth_BadIssuerDoesNotWriteAudit(t *testing.T) {
 
 	var captured *domain.AuditEvent
 	store := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			captured = ev
 			return nil
-		},
+		}),
 	}
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{

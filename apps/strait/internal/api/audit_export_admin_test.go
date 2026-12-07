@@ -107,7 +107,7 @@ func TestUpdateAuditExportCap_PersistsAndEmitsAudit(t *testing.T) {
 			storedCap = cap
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if ev.Action == domain.AuditActionExportCapUpdated {
@@ -122,7 +122,7 @@ func TestUpdateAuditExportCap_PersistsAndEmitsAudit(t *testing.T) {
 				}
 			}
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -169,7 +169,7 @@ func TestUpdateAuditExportCap_ZeroReinheritsDefault(t *testing.T) {
 			storedCap.Store(cap)
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	// Default-aware server so the fallback can be asserted.
@@ -218,7 +218,7 @@ func TestExportAuditEvents_PerProjectCap(t *testing.T) {
 			}
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	srv := newTestServerWithCapConfig(t, ms, 1_000_000)

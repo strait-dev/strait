@@ -79,19 +79,42 @@ func (b *auditDeadletterBeginner) Begin(context.Context) (pgx.Tx, error) {
 
 const auditDeadletterNewEventID = "0190c8f4-0000-7000-8000-000000000001"
 
-// recordAppendRow answers the head lock of a Record append for an empty chain.
-func recordAppendRow(sql string, args []any) (pgx.Row, bool) {
+// recordAppendQuery answers the head lock of a Record append, for empty chains.
+func recordAppendQuery(sql string, args []any) (pgx.Rows, bool) {
 	if !strings.Contains(sql, "FOR UPDATE OF h") {
 		return nil, false
 	}
-	return &mockRow{scanFn: func(dest ...any) error {
-		*(dest[0].(*int64)) = 0
-		*(dest[1].(*string)) = ZeroHash
-		*(dest[2].(*int)) = 0
-		*(dest[3].(*bool)) = false
-		*(dest[4].(*string)) = args[1].(string)
-		return nil
-	}}, true
+	return recordHeadRows(args, 0, 0, false), true
+}
+
+// recordHeadRows is what the head lock returns: one row per chain asked for, with
+// the data of its entries.
+func recordHeadRows(args []any, lastSeq int64, epoch int, keyStored bool) *mockRows {
+	projects, ok := args[0].([]string)
+	if !ok {
+		projects = []string{args[0].(string)}
+	}
+	owners, _ := args[1].([]string)
+	data, _ := args[2].([]string)
+	rows := &mockRows{}
+	for _, project := range projects {
+		var own []string
+		for i, owner := range owners {
+			if owner == project {
+				own = append(own, data[i])
+			}
+		}
+		rows.scanFns = append(rows.scanFns, func(dest ...any) error {
+			*(dest[0].(*string)) = project
+			*(dest[1].(*int64)) = lastSeq
+			*(dest[2].(*string)) = ZeroHash
+			*(dest[3].(*int)) = epoch
+			*(dest[4].(*bool)) = keyStored
+			*(dest[5].(*[]string)) = own
+			return nil
+		})
+	}
+	return rows
 }
 
 // recordAppendExec reports whether sql is one of the writes of a Record append.
@@ -114,11 +137,14 @@ func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag)
 		beginFn: func(context.Context) (pgx.Tx, error) {
 			return tx, nil
 		},
+		queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+			if rows, ok := recordAppendQuery(sql, args); ok {
+				return rows, nil
+			}
+			return nil, errors.New("unexpected query: " + sql)
+		},
 		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 			queryRowCalls++
-			if row, ok := recordAppendRow(sql, args); ok {
-				return row
-			}
 			switch {
 			case strings.Contains(sql, "FROM audit_events_deadletter") && strings.Contains(sql, "FOR UPDATE"):
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
@@ -476,10 +502,13 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 			beginFn: func(context.Context) (pgx.Tx, error) {
 				return tx, nil
 			},
-			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				if row, ok := recordAppendRow(sql, args); ok {
-					return row
+			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+				if rows, ok := recordAppendQuery(sql, args); ok {
+					return rows, nil
 				}
+				return nil, errors.New("unexpected query: " + sql)
+			},
+			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				switch {
 				case strings.Contains(sql, "SELECT id") && strings.Contains(sql, "audit_events_deadletter"):
 					require.Equal(t, []any{"dlq-1", "project-1"}, args)

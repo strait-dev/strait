@@ -91,7 +91,7 @@ func (q *Queries) TrimRecordChain(ctx context.Context, chain RecordChain, cutoff
 	err := q.withTxInheritKeys(ctx, func(tx *Queries) error {
 		// The head lock keeps appends, rotations and other trims out until the
 		// anchor, the delete and the marker entry commit together.
-		head, _, err := tx.lockRecordHead(ctx, chain.key, `{}`)
+		head, err := tx.lockRecordHead(ctx, chain.key)
 		if err != nil {
 			return err
 		}
@@ -140,7 +140,7 @@ func (q *Queries) TrimRecordChain(ctx context.Context, chain RecordChain, cutoff
 		if err != nil {
 			return fmt.Errorf("encode trim details: %w", err)
 		}
-		if err := tx.appendRecordEntry(ctx, &domain.AuditEvent{
+		if err := tx.AppendAuditEvents(ctx, &domain.AuditEvent{
 			ProjectID:    chain.ProjectID(),
 			ActorID:      "system",
 			ActorType:    "system",

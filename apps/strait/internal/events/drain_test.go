@@ -3,6 +3,7 @@ package events
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"strait/internal/domain"
@@ -18,10 +19,11 @@ type relayDrain struct{ entries []domain.AuditEvent }
 
 func (d *relayDrain) Enqueue(entry domain.AuditEvent) { d.entries = append(d.entries, entry) }
 
-// relayRecordEvent is the row an append publishes.
-func relayRecordEvent(t *testing.T, seq int, projectID, entryID string) store.OutboxEvent {
+// relayRecordEvent is the row an append of the entries first through last
+// publishes.
+func relayRecordEvent(t *testing.T, seq int, projectID string, first, last int) store.OutboxEvent {
 	t.Helper()
-	payload, err := json.Marshal(store.RecordAppended{EntryID: entryID, Seq: int64(seq)})
+	payload, err := json.Marshal(store.RecordAppended{FirstSeq: int64(first), LastSeq: int64(last)})
 	require.NoError(t, err)
 	return store.OutboxEvent{
 		Seq:           int64(seq),
@@ -34,11 +36,20 @@ func relayRecordEvent(t *testing.T, seq int, projectID, entryID string) store.Ou
 	}
 }
 
+func forwardedIDs(drain *relayDrain) []string {
+	ids := make([]string, 0, len(drain.entries))
+	for _, entry := range drain.entries {
+		ids = append(ids, entry.ID)
+	}
+	return ids
+}
+
 func TestRelayForwardsRecordEntries(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-drain-project")
 	other := testutil.ID("relay-drain-other")
-	own := testutil.ID("relay-drain-entry")
+	first := testutil.ID("relay-drain-first")
+	second := testutil.ID("relay-drain-second")
 	foreign := testutil.ID("relay-drain-foreign")
 	platform := testutil.ID("relay-drain-platform")
 
@@ -46,56 +57,102 @@ func TestRelayForwardsRecordEntries(t *testing.T) {
 		t.Helper()
 		memory := newRelayMemory()
 		memory.entries = []domain.AuditEvent{
-			{ID: own, ProjectID: project, Seq: 1},
+			{ID: first, ProjectID: project, Seq: 1},
+			{ID: second, ProjectID: project, Seq: 2},
 			{ID: foreign, ProjectID: other, Seq: 1},
 			{ID: platform, Seq: 1},
 		}
 		memory.events = []store.OutboxEvent{
-			relayRecordEvent(t, 1, project, own),
-			relayRecordEvent(t, 2, project, foreign),
-			relayRecordEvent(t, 3, uuid.Nil.String(), platform),
+			relayRecordEvent(t, 1, project, 1, 2),
+			relayRecordEvent(t, 2, uuid.Nil.String(), 1, 1),
 		}
 		return memory
 	}
+	run := func(t *testing.T, memory *relayMemory, configure ...func(*Config)) (*Relay, *relayDrain) {
+		t.Helper()
+		drain := &relayDrain{}
+		relay, _ := newTestRelay(t, memory, append(configure, func(cfg *Config) { cfg.Drain = drain })...)
+		return relay, drain
+	}
 
-	t.Run("REC-106 a published entry reaches the log drain", func(t *testing.T) {
+	t.Run("REC-106 the entries an event names reach the log drain", func(t *testing.T) {
 		t.Parallel()
 		memory := newMemory(t)
-		drain := &relayDrain{}
-		relay, _ := newTestRelay(t, memory, func(cfg *Config) { cfg.Drain = drain })
+		relay, drain := run(t, memory)
 
 		require.NoError(t, relay.Drain(t.Context()))
 
-		forwarded := make([]string, 0, len(drain.entries))
-		for _, entry := range drain.entries {
-			forwarded = append(forwarded, entry.ID)
+		assert.Equal(t, []string{first, second, platform}, forwardedIDs(drain),
+			"an event forwards entries of its own chain only")
+		assert.Len(t, memory.published, 2)
+	})
+
+	t.Run("REC-106 an event that names one seq is still read", func(t *testing.T) {
+		t.Parallel()
+		memory := newMemory(t)
+		single := relayRecordEvent(t, 1, project, 1, 1)
+		single.Payload = []byte(`{"entry_id":"` + second + `","seq":2}`)
+		memory.events = []store.OutboxEvent{single}
+		relay, drain := run(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, []string{second}, forwardedIDs(drain))
+	})
+
+	t.Run("REC-106 a pass hands the drain no more entries than a batch", func(t *testing.T) {
+		t.Parallel()
+		memory := newRelayMemory()
+		var want []string
+		for seq := 1; seq <= 6; seq++ {
+			id := testutil.ID(fmt.Sprintf("relay-drain-bounded-%d", seq))
+			memory.entries = append(memory.entries, domain.AuditEvent{ID: id, ProjectID: project, Seq: int64(seq)})
+			want = append(want, id)
 		}
-		assert.Equal(t, []string{own, platform}, forwarded,
-			"an event must not forward another project's entry")
+		memory.events = []store.OutboxEvent{
+			relayRecordEvent(t, 1, project, 1, 2),
+			relayRecordEvent(t, 2, project, 3, 4),
+			relayRecordEvent(t, 3, project, 5, 6),
+		}
+		relay, drain := run(t, memory, func(cfg *Config) { cfg.BatchSize = 3 })
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, want, forwardedIDs(drain))
+		assert.Equal(t, []int{3, 2, 1}, memory.batches, "an event over the bound waits for the next pass")
 		assert.Len(t, memory.published, 3)
+	})
+
+	t.Run("REC-106 an event that names more than a batch is forwarded whole", func(t *testing.T) {
+		t.Parallel()
+		memory := newMemory(t)
+		memory.events = []store.OutboxEvent{relayRecordEvent(t, 1, project, 1, 2)}
+		relay, drain := run(t, memory, func(cfg *Config) { cfg.BatchSize = 1 })
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, []string{first, second}, forwardedIDs(drain))
 	})
 
 	t.Run("REC-106 a pass that rolls back sends nothing", func(t *testing.T) {
 		t.Parallel()
 		memory := newMemory(t)
 		memory.fail["mark"] = errors.New("commit failed")
-		drain := &relayDrain{}
-		relay, _ := newTestRelay(t, memory, func(cfg *Config) { cfg.Drain = drain })
+		relay, drain := run(t, memory)
 
 		require.Error(t, relay.Drain(t.Context()))
 		assert.Empty(t, drain.entries)
 
 		delete(memory.fail, "mark")
 		require.NoError(t, relay.Drain(t.Context()))
-		assert.Len(t, drain.entries, 2, "each entry is sent once")
+		assert.Len(t, drain.entries, 3, "each entry is sent once")
 	})
 
 	t.Run("REC-106 entries stay queued while they cannot be read", func(t *testing.T) {
 		t.Parallel()
 		memory := newMemory(t)
 		memory.fail["entries"] = errors.New("database down")
-		drain := &relayDrain{}
-		relay, _ := newTestRelay(t, memory, func(cfg *Config) { cfg.Drain = drain })
+		relay, drain := run(t, memory)
 
 		require.Error(t, relay.Drain(t.Context()))
 		assert.Empty(t, drain.entries)

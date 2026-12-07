@@ -30,7 +30,7 @@ func insertTestChain(ctx context.Context, t *testing.T, q *store.Queries, projec
 			ResourceID:   testutil.ID("job-" + projectID),
 			Details:      json.RawMessage(`{"i":` + strconv.Itoa(i) + `}`),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 		ids[i] = ev.ID
 	}
 	return ids

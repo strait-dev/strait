@@ -121,10 +121,10 @@ func TestTriggerJob_DebounceSuccessEmitsAuditEvent(t *testing.T) {
 		UpsertDebouncePendingFunc: func(context.Context, *domain.DebouncePending) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			auditCh <- ev
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, job.ProjectID)
@@ -161,10 +161,10 @@ func TestTriggerJob_BatchBufferSuccessEmitsAuditEvent(t *testing.T) {
 		InsertBatchBufferItemFunc: func(context.Context, *domain.BatchBufferItem) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			auditCh <- ev
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, job.ProjectID)
@@ -198,10 +198,10 @@ func TestTriggerJob_WaitingDependencySuccessEmitsAuditEvent(t *testing.T) {
 		CreateRunFunc: func(context.Context, *domain.JobRun) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			auditCh <- ev
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, job.ProjectID)

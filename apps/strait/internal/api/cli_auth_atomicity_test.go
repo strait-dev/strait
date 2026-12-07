@@ -54,10 +54,10 @@ func TestApproveDeviceCodeRollsBackOnApproveFailure(t *testing.T) {
 			approveHits++
 			return store.ErrDeviceCodeNotFound
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			auditHits++
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -139,10 +139,10 @@ func TestApproveDeviceCodeCommitsOnSuccess(t *testing.T) {
 			approveHits++
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			auditEvents = append(auditEvents, ev)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

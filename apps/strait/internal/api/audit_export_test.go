@@ -61,7 +61,7 @@ func TestAuditExport_NoSigningKey_SkipsSignature(t *testing.T) {
 		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{ID: "ev-1", ProjectID: "proj-1", CreatedAt: time.Now()})
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	// Build a server with an empty InternalSecret so signing is disabled.
@@ -134,7 +134,7 @@ func TestAuditExport_CreatesDurableAuditEventBeforeStreaming(t *testing.T) {
 
 	var auditCreated atomic.Bool
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			require.Equal(t, domain.AuditActionAuditExported,
 
 				ev.Action)
@@ -143,7 +143,7 @@ func TestAuditExport_CreatesDurableAuditEventBeforeStreaming(t *testing.T) {
 
 			auditCreated.Store(true)
 			return nil
-		},
+		}),
 		GetRecordHeadFunc: auditTestRecordHead,
 		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			require.True(
@@ -170,9 +170,9 @@ func TestAuditExport_AuditWriteFailurePreventsStreaming(t *testing.T) {
 
 	var streamCalled atomic.Bool
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return errors.New("audit store unavailable")
-		},
+		}),
 		GetRecordHeadFunc: auditTestRecordHead,
 		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, _ func(*domain.AuditEvent) error) error {
 			streamCalled.Store(true)

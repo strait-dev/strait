@@ -37,7 +37,7 @@ func TestAuditExportRateLimit_BlocksAfterThreshold(t *testing.T) {
 		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) {
 			return 100, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -97,7 +97,7 @@ func TestAuditExportRateLimit_DifferentProjectsIndependent(t *testing.T) {
 		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) {
 			return 100, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)

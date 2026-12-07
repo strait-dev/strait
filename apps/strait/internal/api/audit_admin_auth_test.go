@@ -87,7 +87,7 @@ func TestDLQAdminRoutes_WithInternalSecret_Passes(t *testing.T) {
 		ListAuditEventsDeadletterByProjectFunc: func(_ context.Context, _ string, _ int, _ string) ([]domain.AuditEvent, []string, []string, error) {
 			return nil, nil, nil, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 

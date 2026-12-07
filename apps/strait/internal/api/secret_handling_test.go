@@ -83,9 +83,9 @@ func TestSecrets_APIKeyHashNeverInLog(t *testing.T) {
 		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServerWithEncryptor(t, mockStore, &mockQueue{}, &mockEncryptor{})
@@ -192,9 +192,9 @@ func TestSecrets_APIKeyPrefixOnlyInLog(t *testing.T) {
 		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, mockStore, &mockQueue{}, nil)

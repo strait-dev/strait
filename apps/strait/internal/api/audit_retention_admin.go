@@ -158,7 +158,7 @@ func (s *Server) handleSetAuditRetention(ctx context.Context, input *UpdateAudit
 		if err := txStore.UpdateProjectSettings(ctx, scope, patch); err != nil {
 			return err
 		}
-		return txStore.CreateAuditEvent(ctx, audit)
+		return record.Append(ctx, txStore, audit)
 	}); err != nil {
 		slog.Error("failed to persist audited audit retention setting", "project_id", projectID, "error", err)
 		return nil, huma.Error500InternalServerError("failed to update retention")

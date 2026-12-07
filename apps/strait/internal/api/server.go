@@ -460,7 +460,7 @@ type RBACStore interface {
 	ListTagPolicies(ctx context.Context, projectID, resourceType, userID string, limit int, cursor *time.Time) ([]domain.TagPolicy, error)
 	DeleteTagPolicy(ctx context.Context, projectID, id string) (deletedProjectID, userID string, err error)
 	GetTagPolicyActions(ctx context.Context, projectID, resourceType, userID string, tags map[string]string) ([]string, error)
-	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	CreateAuditEventDeadletter(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error
 	CountAuditEventsDeadletter(ctx context.Context) (int64, error)
 	ListAuditEventsDeadletterByProject(ctx context.Context, projectID string, limit int, cursor string) ([]domain.AuditEvent, []string, []string, error)
@@ -702,7 +702,7 @@ type Server struct {
 
 	// Async audit event drain for hot-path handlers (job trigger, bulk trigger).
 	// A single goroutine reads from auditAsyncCh and writes events sequentially
-	// via store.CreateAuditEvent, preserving HMAC chain ordering.
+	// through the Record, preserving HMAC chain ordering.
 	//
 	// drainCtx is a long-lived context that scopes every per-event DB call the
 	// drainer issues. stopAuditAsyncDrain closes the channel, waits for the
