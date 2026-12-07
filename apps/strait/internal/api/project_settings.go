@@ -24,6 +24,8 @@ type ProjectSettingsResponse struct {
 	RetentionRecordForever  bool               `json:"retention_record_forever"`
 	MinScheduleIntervalSecs int                `json:"min_schedule_interval_secs"`
 	Preferences             ProjectPreferences `json:"preferences"`
+
+	MaxReportedCostPerRunMicroUSD int64 `json:"max_reported_cost_per_run_microusd" doc:"The most one run may report to have spent, in millionths of a US dollar."`
 }
 
 // UpdateProjectSettingsRequest changes the settings it names.
@@ -35,6 +37,8 @@ type UpdateProjectSettingsRequest struct {
 	RetentionRecordForever  *bool               `json:"retention_record_forever,omitempty"`
 	MinScheduleIntervalSecs *int                `json:"min_schedule_interval_secs,omitempty"`
 	Preferences             *ProjectPreferences `json:"preferences,omitempty"`
+
+	MaxReportedCostPerRunMicroUSD *int64 `json:"max_reported_cost_per_run_microusd,omitempty" doc:"The most one run may report to have spent, in millionths of a US dollar, from 1 to 1000000000000. Defaults to 10000000000 (10,000 US dollars)."`
 }
 
 func (r UpdateProjectSettingsRequest) patch() domain.ProjectSettingsPatch {
@@ -45,6 +49,8 @@ func (r UpdateProjectSettingsRequest) patch() domain.ProjectSettingsPatch {
 		RetentionRecordDays:     r.RetentionRecordDays,
 		RetentionRecordForever:  r.RetentionRecordForever,
 		MinScheduleIntervalSecs: r.MinScheduleIntervalSecs,
+
+		MaxReportedCostPerRunMicroUSD: r.MaxReportedCostPerRunMicroUSD,
 	}
 	if r.Preferences != nil {
 		patch.Preferences = &domain.ProjectPreferences{Description: r.Preferences.Description}
@@ -88,6 +94,8 @@ func (s *Server) handleGetProjectSettings(ctx context.Context, input *GetProject
 		RetentionRecordForever:  settings.RetentionRecordForever,
 		MinScheduleIntervalSecs: settings.MinScheduleIntervalSecs,
 		Preferences:             ProjectPreferences{Description: settings.Preferences.Description},
+
+		MaxReportedCostPerRunMicroUSD: settings.MaxReportedCostPerRunMicroUSD,
 	}}, nil
 }
 

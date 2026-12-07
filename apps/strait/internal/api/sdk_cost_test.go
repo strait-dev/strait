@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -156,6 +157,17 @@ func TestSDKCost(t *testing.T) {
 			assert.Equal(t, tc.reaches, len(service.reports) == 1)
 		})
 	}
+
+	t.Run("USE-061 a report past the project's cap is a typed bad request", func(t *testing.T) {
+		t.Parallel()
+		service := &costReportService{err: fmt.Errorf("report cost: %w", &usage.RunCostCapError{CapMicroUSD: 100})}
+
+		w, _ := send(t, service, 1, report(`{"cost_microusd":101}`))
+
+		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), `"code":"run_cost_cap_exceeded"`)
+		assert.Contains(t, w.Body.String(), "at most 100 microusd")
+	})
 
 	t.Run("USE-061 a token of another run cannot report", func(t *testing.T) {
 		t.Parallel()

@@ -10,11 +10,6 @@ import (
 	"strait/internal/store"
 )
 
-// MaxReportedRunCostMicroUSD is the largest cost one execution of a run may report, one
-// million US dollars. A larger value is a mistake of unit, and enough of them would
-// overflow the sums over many runs.
-const MaxReportedRunCostMicroUSD int64 = 1_000_000_000_000
-
 // CostReport is what a running run says it has cost.
 type CostReport struct {
 	RunID string
@@ -34,10 +29,13 @@ type CostReportResult struct {
 	State         domain.RunStateName
 }
 
+// runReportKeyPrefix groups the ledger rows of every report of a run.
+func runReportKeyPrefix(runID string) string { return "run_report:" + runID + ":" }
+
 // reportKeyPrefix groups the ledger rows of the reports of one claim of a run. A later
 // claim runs the work again and reports from zero.
 func reportKeyPrefix(runID string, generation int64) string {
-	return "run_report:" + runID + ":" + strconv.FormatInt(generation, 10) + ":"
+	return runReportKeyPrefix(runID) + strconv.FormatInt(generation, 10) + ":"
 }
 
 // ReportRunCost records the cost a run has reached and applies its per-run budgets to
@@ -49,11 +47,12 @@ func reportKeyPrefix(runID string, generation int64) string {
 //
 // A run that is not running is not moved: its next claim is decided on what it has spent.
 // A report for another attempt, or for a run that is neither running, waiting, nor paused,
-// returns store.ErrRunConflict and records nothing.
+// returns store.ErrRunConflict and records nothing. A report that would take the run's
+// reported cost past the project's max_reported_cost_per_run_microusd returns a
+// *RunCostCapError, records nothing, and moves nothing.
 func (b *Budgets) ReportRunCost(ctx context.Context, scope store.ProjectScope, report CostReport) (CostReportResult, error) {
-	if report.TotalMicroUSD < 0 || report.TotalMicroUSD > MaxReportedRunCostMicroUSD {
-		return CostReportResult{}, NewBudgetInvalid("a run cost must be between 0 and " +
-			strconv.FormatInt(MaxReportedRunCostMicroUSD, 10) + " microusd")
+	if report.TotalMicroUSD < 0 {
+		return CostReportResult{}, NewBudgetInvalid("a run cost must not be negative")
 	}
 	var (
 		decision budgetDecision
@@ -134,11 +133,29 @@ func reportsCost(state domain.RunStateName) bool {
 	}
 }
 
+// recordReport records the difference between total and what the claim has reported, once
+// the run stays within the project's cap with it.
 func (b *Budgets) recordReport(ctx context.Context, tx BudgetTx, scope store.ProjectScope, claim RunClaim, total int64) error {
+	settings, err := tx.GetProjectSettings(ctx, scope)
+	if err != nil {
+		return err
+	}
 	prefix := reportKeyPrefix(claim.RunID, claim.Generation)
 	recorded, err := tx.SumReportedRunCost(ctx, scope, claim.RunID, prefix)
-	if err != nil || total <= recorded {
+	if err != nil {
 		return err
+	}
+	ofRun, err := tx.SumReportedRunCost(ctx, scope, claim.RunID, runReportKeyPrefix(claim.RunID))
+	if err != nil {
+		return err
+	}
+	limit, earlier := settings.MaxReportedCostPerRunMicroUSD, ofRun-recorded
+	// Compared by subtraction: total comes from the caller and could overflow a sum.
+	if total > limit-earlier {
+		return &RunCostCapError{CapMicroUSD: limit, EarlierMicroUSD: earlier}
+	}
+	if total <= recorded {
+		return nil
 	}
 	_, err = tx.SettleCost(ctx, scope, domain.CostCharge{
 		Key: prefix + strconv.FormatInt(total, 10), RunID: claim.RunID,

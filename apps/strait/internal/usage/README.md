@@ -221,6 +221,9 @@ budget uses the project's `timezone` setting.
 - A cost report is a total per claim of the run, keyed by the run and its claim generation, and
   records only the difference. A later claim runs the work again and reports from zero, and the
   per-run budget counts every claim.
+- The project setting `max_reported_cost_per_run_microusd` caps what one run reports over all
+  its claims. A report past it returns `*RunCostCapError` and writes nothing, so it also stops
+  no budget from being passed: it is a guard against mistakes of unit, not a budget.
 - A report adds cost that no reservation covered, so a day or month budget can be passed by what
   running runs report. Only a per-run budget stops a run that is working.
 - The run token is bound to the attempt, not yet to the claim: a report from an execution that a

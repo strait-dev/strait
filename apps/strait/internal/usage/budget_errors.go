@@ -12,6 +12,9 @@ var (
 	ErrBudgetExhausted = errors.New("budget exhausted")
 	ErrBudgetHeld      = errors.New("budget held")
 	ErrBudgetInvalid   = errors.New("budget invalid")
+	// ErrRunCostCapExceeded means a report would take a run past the cap its project sets
+	// on reported cost. It is a rejected report, not a budget decision.
+	ErrRunCostCapExceeded = errors.New("run cost cap exceeded")
 )
 
 // Budget error codes for the REST body.
@@ -19,7 +22,29 @@ const (
 	CodeBudgetExhausted = "budget_exhausted"
 	CodeBudgetHeld      = "budget_held"
 	CodeBudgetInvalid   = "budget_invalid"
+
+	CodeRunCostCapExceeded = "run_cost_cap_exceeded"
 )
+
+// RunCostCapError carries what a rejected report ran into.
+type RunCostCapError struct {
+	CapMicroUSD int64
+	// EarlierMicroUSD is what earlier executions of the run reported, which counts
+	// toward the cap.
+	EarlierMicroUSD int64
+}
+
+// Error implements error.
+func (e *RunCostCapError) Error() string {
+	msg := fmt.Sprintf("%v: a run may report at most %d microusd in this project", ErrRunCostCapExceeded, e.CapMicroUSD)
+	if e.EarlierMicroUSD > 0 {
+		msg += fmt.Sprintf(", of which earlier executions reported %d", e.EarlierMicroUSD)
+	}
+	return msg
+}
+
+// Is matches ErrRunCostCapExceeded.
+func (e *RunCostCapError) Is(target error) bool { return target == ErrRunCostCapExceeded }
 
 // BudgetError is the shared shape of the budget errors.
 type BudgetError struct {

@@ -512,6 +512,34 @@ func TestBudgetPerRun(t *testing.T) {
 		assert.Len(t, data.breaches, 1)
 	})
 
+	t.Run("USE-061 a project that set no cap lets one run report 10,000 US dollars", func(t *testing.T) {
+		t.Parallel()
+		_, budgets := setup()
+		result, err := report(budgets, 10_000_000_000)
+		require.NoError(t, err)
+		assert.Equal(t, int64(10_000_000_000), result.RunMicroUSD)
+	})
+
+	t.Run("USE-061 the project's cap covers what every claim of the run reports", func(t *testing.T) {
+		t.Parallel()
+		data, budgets := setup(perRun(domain.CostBudgetWarn))
+		data.reportCap = 200
+		_, err := report(budgets, 150)
+		require.NoError(t, err)
+		data.runs["run-1"].generation = 2
+
+		_, err = report(budgets, 51)
+
+		var capErr *RunCostCapError
+		require.ErrorAs(t, err, &capErr)
+		assert.Equal(t, RunCostCapError{CapMicroUSD: 200, EarlierMicroUSD: 150}, *capErr)
+		assert.Len(t, data.charges, 1, "a rejected report records nothing")
+		assert.Equal(t, domain.RunStateRunning, data.state("run-1"))
+		result, err := report(budgets, 50)
+		require.NoError(t, err, "the cap itself may be reported")
+		assert.Equal(t, int64(200), result.RunMicroUSD)
+	})
+
 	t.Run("USE-061 a report with no budget is still recorded", func(t *testing.T) {
 		t.Parallel()
 		data, budgets := setup()
@@ -526,8 +554,14 @@ func TestBudgetPerRun(t *testing.T) {
 		report  CostReport
 		wantErr error
 	}{
-		"USE-060 USE-061 a negative cost is rejected":   {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: -1}, wantErr: ErrBudgetInvalid},
-		"USE-060 USE-061 a mistaken unit is rejected":   {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: MaxReportedRunCostMicroUSD + 1}, wantErr: ErrBudgetInvalid},
+		"USE-060 USE-061 a negative cost is rejected": {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: -1}, wantErr: ErrBudgetInvalid},
+		"USE-060 USE-061 a mistaken unit is rejected": {
+			report:  CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: domain.DefaultMaxReportedCostPerRunMicroUSD + 1},
+			wantErr: ErrRunCostCapExceeded,
+		},
+		"USE-061 a value that would overflow a sum is rejected": {
+			report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: math.MaxInt64}, wantErr: ErrRunCostCapExceeded,
+		},
 		"USE-061 another attempt cannot report":         {report: CostReport{RunID: "run-1", Attempt: 2, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict},
 		"USE-061 a run that is queued again cannot":     {report: CostReport{RunID: "run-1", Attempt: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunConflict, change: func(r *fakeBudgetRun) { r.state = domain.RunStateQueued }},
 		"USE-061 an unknown run is not found":           {report: CostReport{RunID: "run-2", Attempt: 1, TotalMicroUSD: 1}, wantErr: store.ErrRunNotFound},
