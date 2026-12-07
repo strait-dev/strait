@@ -290,3 +290,21 @@ func TestUpdateProjectSettings_FromSiblingProjectContext_PROJ016(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, zone, settings.Timezone)
 }
+
+// The unfinished runs that block a delete are the target's, so the check has
+// to see them from a sibling project's request transaction too.
+func TestDeleteProject_ActiveRunsSeenFromSiblingContext_PROJ013(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+
+	caller := &domain.Project{ID: newID(), OrgID: "org-sibling", Name: "caller", Slug: "caller"}
+	target := &domain.Project{ID: newID(), OrgID: "org-sibling", Name: "target", Slug: "target"}
+	require.NoError(t, q.CreateProject(ctx, caller))
+	require.NoError(t, q.CreateProject(ctx, target))
+	mustCreateRun(t, ctx, q, mustCreateJob(t, ctx, q, target.ID))
+
+	runAsProject(t, ctx, caller.ID, false, func(tq *store.Queries) {
+		require.ErrorIs(t, tq.DeleteProject(ctx, scopedProject(target.ID)), store.ErrProjectActiveRuns)
+	})
+}
