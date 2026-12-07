@@ -91,6 +91,7 @@ entries in the `seq` ranges that `record.appended` events name.
 | `usage.recorded` | the statement that adds to `usage_daily` (`internal/store`) | none |
 | `usage.limit_reached` | the admission that uses up a usage limit (`internal/store`) | none |
 | `budget.breached` | the first decision or cost write that finds a cost budget breached in a period (`internal/store`) | none |
+| `trigger.rejected` | event dispatch, for each matching subscription that started no run (aggregate: the stored event) | none |
 
 ## How it works
 

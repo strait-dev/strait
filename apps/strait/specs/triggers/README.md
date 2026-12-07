@@ -45,7 +45,7 @@ modelled: the quiet period, the 24 hour key window and the dedupe window each en
 | `FinishRun` | any move into a final state |
 | `SweepKey` | `store.DeleteExpiredIdempotencyEntries` |
 | `Upsert` | `store.UpsertDebouncePending` |
-| `ClaimSlot`, `FireAtomically`, `CrashPoller` | `scheduler.DebouncePoller`: `store.ClaimDueDebouncePending`, the run insert and `store.CompleteDebouncePending` in one transaction |
+| `ClaimSlot`, `FireAtomically`, `CrashPoller` | `scheduler.DebouncePoller`: `store.ClaimDueDebouncePending`, the run insert and `store.CompleteDebouncePendingInTx` in one transaction |
 | `AcceptEvent` | `store.AcceptEvent` |
 | `StartRun` | one subscription of `api.handleDispatchEvent`, in its own savepoint |
 | `CommitDelivery`, `AbortDelivery` | the request transaction of `POST /v1/events/dispatch` |

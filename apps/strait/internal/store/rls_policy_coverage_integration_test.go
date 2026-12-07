@@ -38,6 +38,7 @@ var rlsSeeds = []struct{ table, insert string }{
 	{"batch_operations", `INSERT INTO batch_operations (project_id, job_id, item_count) VALUES ('{p}', '{job}', 1)`},
 	{"cost_stats_hourly", `INSERT INTO cost_stats_hourly (project_id, hour) VALUES ('{p}', date_trunc('hour', now()))`},
 	{"event_sources", `INSERT INTO event_sources (id, project_id, name) VALUES ('{source}', '{p}', 's')`},
+	{"events", `INSERT INTO events (project_id, source_id) VALUES ('{p}', '{source}')`},
 	{"event_subscriptions", `INSERT INTO event_subscriptions (source_id, target_type, target_id) VALUES ('{source}', 'job', '{job}')`},
 	{"event_triggers", `INSERT INTO event_triggers (id, event_key, project_id, source_type, expires_at) VALUES ('evt:{p}', '{p}', '{p}', 'job_run', now() + interval '1 hour')`},
 	{"log_drains", `INSERT INTO log_drains (project_id, name, endpoint_url) VALUES ('{p}', 'd', 'https://example.com')`},

@@ -21,7 +21,20 @@ CREATE TABLE event_subscriptions (
     target_id uuid NOT NULL,
     filter_expr jsonb,
     enabled boolean DEFAULT true NOT NULL,
+    created_by text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+-- Every event a source accepted, stored once. outcomes records what each
+-- subscription did with it.
+CREATE TABLE events (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    source_id uuid NOT NULL,
+    dedupe_key text,
+    payload jsonb,
+    outcomes jsonb DEFAULT '[]'::jsonb NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE event_triggers (
@@ -172,6 +185,13 @@ ALTER TABLE ONLY webhook_subscriptions
     ADD CONSTRAINT webhook_subscriptions_pkey PRIMARY KEY (id);
 
 CREATE INDEX idx_event_sources_project ON event_sources USING btree (project_id, enabled);
+
+ALTER TABLE ONLY events
+    ADD CONSTRAINT events_pkey PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX idx_events_dedupe ON events USING btree (project_id, source_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+
+CREATE INDEX idx_events_source ON events USING btree (project_id, source_id, id DESC);
 
 CREATE INDEX idx_event_subscriptions_source ON event_subscriptions USING btree (source_id, enabled);
 

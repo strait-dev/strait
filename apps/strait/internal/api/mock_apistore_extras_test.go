@@ -156,3 +156,71 @@ func (mock *APIStoreMock) ListDeadLetterRunIDs(ctx context.Context, scope store.
 	}
 	return ids, nil
 }
+
+// eventDispatchMockTable stands in for the events table of one mock. A mock has
+// no transaction, so a row appears only when SetEventOutcomes runs, which is the
+// last write of a dispatch that commits.
+type eventDispatchMockTable struct {
+	accepted  map[string]domain.InboundEvent // by id, not yet committed
+	committed map[string]domain.InboundEvent // by source and dedupe key, or id
+}
+
+var (
+	eventDispatchMockMu     sync.Mutex
+	eventDispatchMockTables = make(map[*APIStoreMock]*eventDispatchMockTable)
+)
+
+func eventDispatchMockTableOf(mock *APIStoreMock) *eventDispatchMockTable {
+	table := eventDispatchMockTables[mock]
+	if table == nil {
+		table = &eventDispatchMockTable{
+			accepted:  map[string]domain.InboundEvent{},
+			committed: map[string]domain.InboundEvent{},
+		}
+		eventDispatchMockTables[mock] = table
+	}
+	return table
+}
+
+func eventDispatchMockKey(event *domain.InboundEvent) string {
+	if event.DedupeKey == "" {
+		return event.ID
+	}
+	return event.SourceID + "\x00" + event.DedupeKey
+}
+
+// AcceptEvent mirrors the dedupe of the production store, without the window.
+func (mock *APIStoreMock) AcceptEvent(_ context.Context, scope store.ProjectScope, event *domain.InboundEvent, _ time.Duration) (bool, error) {
+	if err := scope.Stamp(&event.ProjectID); err != nil {
+		return false, err
+	}
+	eventDispatchMockMu.Lock()
+	defer eventDispatchMockMu.Unlock()
+	table := eventDispatchMockTableOf(mock)
+	if stored, ok := table.committed[eventDispatchMockKey(event)]; ok {
+		*event = stored
+		return true, nil
+	}
+	table.accepted[event.ID] = *event
+	return false, nil
+}
+
+func (mock *APIStoreMock) SetEventOutcomes(_ context.Context, _ store.ProjectScope, eventID string, outcomes []domain.InboundEventOutcome) error {
+	eventDispatchMockMu.Lock()
+	defer eventDispatchMockMu.Unlock()
+	table := eventDispatchMockTableOf(mock)
+	event, ok := table.accepted[eventID]
+	if !ok {
+		for _, stored := range table.committed {
+			if stored.ID == eventID {
+				event, ok = stored, true
+			}
+		}
+	}
+	if !ok {
+		return store.ErrInboundEventNotFound
+	}
+	event.Outcomes = append([]domain.InboundEventOutcome(nil), outcomes...)
+	table.committed[eventDispatchMockKey(&event)] = event
+	return nil
+}

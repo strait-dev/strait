@@ -188,10 +188,10 @@ func (q *Queries) CreateEventSubscription(ctx context.Context, sub *domain.Event
 	}
 
 	err := q.db.QueryRow(ctx, `
-		INSERT INTO event_subscriptions (id, source_id, target_type, target_id, filter_expr, enabled)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO event_subscriptions (id, source_id, target_type, target_id, filter_expr, enabled, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING created_at
-	`, sub.ID, sub.SourceID, sub.TargetType, sub.TargetID, sub.FilterExpr, sub.Enabled,
+	`, sub.ID, sub.SourceID, sub.TargetType, sub.TargetID, sub.FilterExpr, sub.Enabled, sub.CreatedBy,
 	).Scan(&sub.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create event subscription: %w", err)
@@ -204,7 +204,7 @@ func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, sourceID s
 	defer span.End()
 
 	rows, err := q.db.Query(ctx, `
-		SELECT id, source_id, target_type, target_id, filter_expr, enabled, created_at
+		SELECT id, source_id, target_type, target_id, filter_expr, enabled, created_by, created_at
 		FROM event_subscriptions WHERE source_id = $1 ORDER BY created_at DESC
 	`, sourceID)
 	if err != nil {
@@ -216,7 +216,7 @@ func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, sourceID s
 	for rows.Next() {
 		var sub domain.EventSubscription
 		if err := rows.Scan(&sub.ID, &sub.SourceID, &sub.TargetType, &sub.TargetID,
-			&sub.FilterExpr, &sub.Enabled, &sub.CreatedAt); err != nil {
+			&sub.FilterExpr, &sub.Enabled, &sub.CreatedBy, &sub.CreatedAt); err != nil {
 			return nil, fmt.Errorf("list event subscriptions scan: %w", err)
 		}
 		subs = append(subs, sub)
@@ -230,10 +230,10 @@ func (q *Queries) GetEventSubscription(ctx context.Context, subID string) (*doma
 
 	var sub domain.EventSubscription
 	err := q.db.QueryRow(ctx, `
-		SELECT id, source_id, target_type, target_id, filter_expr, enabled, created_at
+		SELECT id, source_id, target_type, target_id, filter_expr, enabled, created_by, created_at
 		FROM event_subscriptions WHERE id = $1
 	`, subID).Scan(&sub.ID, &sub.SourceID, &sub.TargetType, &sub.TargetID,
-		&sub.FilterExpr, &sub.Enabled, &sub.CreatedAt)
+		&sub.FilterExpr, &sub.Enabled, &sub.CreatedBy, &sub.CreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrEventSubscriptionNotFound

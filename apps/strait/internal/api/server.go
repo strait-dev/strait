@@ -316,6 +316,8 @@ type EventSourceStore interface {
 	GetEventSubscription(ctx context.Context, subID string) (*domain.EventSubscription, error)
 	ListEventSubscriptionsBySource(ctx context.Context, sourceID string) ([]domain.EventSubscription, error)
 	DeleteEventSubscription(ctx context.Context, subID string) error
+	AcceptEvent(ctx context.Context, scope store.ProjectScope, event *domain.InboundEvent, window time.Duration) (bool, error)
+	SetEventOutcomes(ctx context.Context, scope store.ProjectScope, eventID string, outcomes []domain.InboundEventOutcome) error
 }
 
 // WorkflowStore handles workflows, steps, runs, and approvals.

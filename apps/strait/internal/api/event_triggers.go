@@ -126,9 +126,18 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 		return nil, huma.Error409Conflict("event trigger is not in waiting state")
 	}
 
-	now := time.Now()
-	if err := s.receiveEventTrigger(ctx, trigger, req.Payload, now, eventKey); err != nil {
+	if err := s.deliverEventToWait(ctx, trigger, req.Payload, eventKey); err != nil {
 		return nil, err
+	}
+	return &SendEventOutput{Body: trigger}, nil
+}
+
+// deliverEventToWait hands the payload to a waiting event trigger and records the
+// delivery.
+func (s *Server) deliverEventToWait(ctx context.Context, trigger *domain.EventTrigger, payload json.RawMessage, eventKey string) error {
+	now := time.Now()
+	if err := s.receiveEventTrigger(ctx, trigger, payload, now, eventKey); err != nil {
+		return err
 	}
 
 	sentBy := senderIdentity(ctx)
@@ -146,9 +155,9 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 	s.emitAuditEvent(ctx, domain.AuditActionEventSent, "event_trigger", trigger.ID, map[string]any{
 		"event_key":    eventKey,
 		"source_type":  trigger.SourceType,
-		"payload_size": len(req.Payload),
+		"payload_size": len(payload),
 	})
-	return &SendEventOutput{Body: trigger}, nil
+	return nil
 }
 
 func (s *Server) receiveEventTrigger(

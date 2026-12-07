@@ -41,7 +41,7 @@ and queue samplers.
 
 1. **Trigger.** A run starts from the REST API (`internal/api/trigger*.go`), a schedule
    (`internal/scheduler/cron.go`), an event dispatched to a source
-   (`internal/api/event_sources.go` with `internal/eventfilter`), a debounce or batch flush
+   (`internal/api/event_dispatch.go` with `internal/eventfilter`), a debounce or batch flush
    (`internal/scheduler`), a replay, or a pipeline step. The API handler loads the job and checks
    idempotency, dedup, rate limits, and project quotas (`trigger_idempotency.go`,
    `trigger_dedup.go`, `trigger_admission.go`). The API, schedules, events, debounce and batch

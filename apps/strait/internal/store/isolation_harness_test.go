@@ -63,6 +63,8 @@ var isolationScoped = map[string]isolationCase{
 	"cost_stats_hourly":   isolationCostStats,
 	"usage_daily":         isolationUsageDaily,
 	"trigger_keys":        isolationTriggerKey,
+	"event_sources":       isolationEventSource,
+	"events":              isolationInboundEvent,
 
 	"api_keys":             isolationAPIKey,
 	"oidc_claim_mappings":  isolationOIDCClaimMapping,
@@ -86,10 +88,11 @@ var isolationUnscoped = map[string]string{
 	"canary_deployments": "P3-17",
 	"batch_operations":   "P3-17",
 
-	"batch_buffer":     "P3-18",
-	"debounce_pending": "P3-18",
-	"event_sources":    "P3-18",
-	"event_triggers":   "P3-18",
+	// Written for the project of the job that was triggered and drained by a
+	// system loop. No caller reads them by tenant.
+	"batch_buffer":     "system queue",
+	"debounce_pending": "system queue",
+	"event_triggers":   "P5",
 
 	// A device code is looked up by the secret codes of one sign-in, before the
 	// caller has a project.
@@ -685,5 +688,49 @@ func isolationEnqueueOutbox(t *testing.T, ctx context.Context, q *store.Queries,
 		},
 		where: `id = $1`,
 		args:  []any{id},
+	}
+}
+
+func isolationEventSource(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	source := &domain.EventSource{ProjectID: owner.ProjectID(), Name: "isolated-" + newID(), Enabled: true}
+	require.NoError(t, q.CreateEventSource(ctx, source))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetEventSource(ctx, source.ID, scope.ProjectID())
+			return isolationSeen(err, store.ErrEventSourceNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListEventSources(ctx, scope.ProjectID())
+			return slices.ContainsFunc(listed, func(s domain.EventSource) bool { return s.ID == source.ID }), err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			err := q.UpdateEventSource(ctx, source.ID, scope.ProjectID(), map[string]any{"description": "taken"})
+			return isolationRefused(err, store.ErrEventSourceNotFound)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.DeleteEventSource(ctx, source.ID, scope.ProjectID()), store.ErrEventSourceNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{source.ID},
+	}
+}
+
+func isolationInboundEvent(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	event := &domain.InboundEvent{SourceID: newID(), DedupeKey: "isolated-" + newID()}
+	_, err := q.AcceptEvent(ctx, owner, event, time.Hour)
+	require.NoError(t, err)
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetInboundEvent(ctx, scope, event.ID)
+			return isolationSeen(err, store.ErrInboundEventNotFound)
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			err := q.SetEventOutcomes(ctx, scope, event.ID, []domain.InboundEventOutcome{{TargetType: "job", Result: domain.InboundEventFailed}})
+			return isolationRefused(err, store.ErrInboundEventNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{event.ID},
 	}
 }

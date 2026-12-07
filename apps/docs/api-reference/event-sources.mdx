@@ -35,6 +35,8 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/events/dispatch" \
   --data @apps/docs/examples/requests/dispatch-event.json | jq
 ```
 
+Expected result: `200` with the stored `event_id` and one entry in `results` per target that matched. See [Event Dispatch](/concepts/event-sources#event-dispatch) for `dedupe_key`, `event_key` and the result values.
+
 ## Common Operations
 
 | Operation | Method and path |
@@ -65,6 +67,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/events/dispatch" \
 | `401` | API key missing or invalid. |
 | `404` | Source, subscription, or trigger does not exist. |
 | `409` | Duplicate source or subscription conflict. |
+| `503` | The event was not accepted. Send it again. |
 
 ## Next
 

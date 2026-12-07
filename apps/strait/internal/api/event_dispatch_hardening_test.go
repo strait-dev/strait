@@ -493,7 +493,8 @@ func TestTRIG084_OneEventManySubscriptions(t *testing.T) {
 
 		w := trigDispatch(t, srv, `{"type":"deploy"}`, nil)
 
-		require.Equal(t, http.StatusServiceUnavailable, w.Code, "the sender is told to retry")
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, 2, trigDispatched(t, w))
 		assert.ElementsMatch(t, []string{"job-a", "job-c"}, rec.jobIDs())
 	})
 }

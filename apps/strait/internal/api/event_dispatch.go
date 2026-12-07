@@ -1,0 +1,561 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"time"
+
+	"strait/internal/access"
+	"strait/internal/domain"
+	"strait/internal/eventfilter"
+	"strait/internal/events"
+	"strait/internal/runs"
+	"strait/internal/store"
+	"strait/internal/usage"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+)
+
+const (
+	// eventDispatchDedupeWindow is how long a sender's dedupe key names one event.
+	eventDispatchDedupeWindow     = 24 * time.Hour
+	eventDispatchMaxDedupeKeyLen  = 256
+	eventDispatchRejectedTopic    = "trigger.rejected"
+	eventDispatchAggregateType    = "event"
+	eventDispatchWaitTargetType   = "wait"
+	eventDispatchSignatureKeyName = "signature:"
+
+	eventDispatchEnvironmentDenied = "environment_denied"
+)
+
+// errEventDispatchRetry rolls the dispatch back: a target hit an error the
+// sender can recover from and no run was started, so there is nothing to keep.
+var errEventDispatchRetry = errors.New("event dispatch: no target succeeded")
+
+// DispatchEventRequest is one event sent to an event source.
+type DispatchEventRequest struct {
+	Source    string          `json:"source" validate:"required"`
+	ProjectID string          `json:"project_id" validate:"required"`
+	Payload   json.RawMessage `json:"payload"`
+	// DedupeKey names the event. A second delivery with the same key within the
+	// window starts nothing that already started. The Idempotency-Key header is
+	// used when it is empty.
+	DedupeKey string `json:"dedupe_key,omitempty" validate:"max=256"`
+	// EventKey also delivers the payload to the wait registered under this key.
+	EventKey string `json:"event_key,omitempty" validate:"max=512"`
+}
+
+type DispatchEventInput struct {
+	Body DispatchEventRequest
+}
+
+type DispatchEventOutput struct {
+	Body map[string]any
+}
+
+// eventDispatch is the state of one delivery inside its transaction.
+type eventDispatch struct {
+	source   *domain.EventSource
+	scope    store.ProjectScope
+	event    *domain.InboundEvent
+	eventKey string
+	// duplicate means an earlier delivery stored the event, so only the targets
+	// that failed then are tried again.
+	duplicate bool
+
+	// refused lists the matching subscriptions outside the caller's environment.
+	// They go on the audit event only: nothing about them is stored or answered.
+	refused []map[string]string
+
+	outcomes  []domain.InboundEventOutcome
+	started   int
+	succeeded int
+	failed    int
+}
+
+func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventInput) (*DispatchEventOutput, error) {
+	req := input.Body
+	if err := s.validate.Struct(&req); err != nil {
+		return nil, newValidationError(err)
+	}
+	if err := validatePayloadSize(req.Payload); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	if req.EventKey != "" {
+		if msg := validateEventKey(req.EventKey); msg != "" {
+			return nil, huma.Error400BadRequest(msg)
+		}
+	}
+	if req.DedupeKey == "" {
+		if r := requestFromContext(ctx); r != nil {
+			req.DedupeKey = r.Header.Get("Idempotency-Key")
+		}
+		if len(req.DedupeKey) > eventDispatchMaxDedupeKeyLen {
+			return nil, huma.Error400BadRequest(fmt.Sprintf("Idempotency-Key must be at most %d characters", eventDispatchMaxDedupeKeyLen))
+		}
+	}
+
+	source, err := s.loadDispatchEventSource(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := store.NewProjectScope(source.ProjectID)
+	if err != nil {
+		return nil, huma.Error404NotFound("event source not found")
+	}
+	replayKey, err := s.verifyEventSourceSignature(ctx, source, req.Payload)
+	if err != nil {
+		return nil, err
+	}
+
+	// A signed delivery without a key of its own is named by its signature, so a
+	// redelivery after a failure resumes the same event.
+	window := eventDispatchDedupeWindow
+	dedupeKey := req.DedupeKey
+	if dedupeKey == "" && replayKey != "" {
+		dedupeKey, window = eventDispatchSignatureKeyName+replayKey, eventSourceSignatureReplayTTL
+	}
+
+	d := &eventDispatch{
+		source:   source,
+		scope:    scope,
+		eventKey: req.EventKey,
+		event: &domain.InboundEvent{
+			ID:        uuid.Must(uuid.NewV7()).String(),
+			ProjectID: source.ProjectID,
+			SourceID:  source.ID,
+			DedupeKey: dedupeKey,
+			Payload:   req.Payload,
+		},
+	}
+	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
+		return s.fanOutEvent(txCtx, tx, d, window)
+	})
+	// The replay claim was committed on its own. Release it when the sender has a
+	// reason to send the same delivery again, or the retry would be refused.
+	if err != nil || d.failed > 0 {
+		s.releaseEventSourceSignatureReplay(ctx, source.ProjectID, replayKey)
+	}
+	if err != nil {
+		slog.Error("event dispatch failed, event not accepted",
+			"source_id", source.ID, "project_id", source.ProjectID, "failed", d.failed, "error", err)
+		return nil, huma.Error503ServiceUnavailable("failed to dispatch the event; retry")
+	}
+
+	details := map[string]any{
+		"source_name":  req.Source,
+		"dispatched":   d.started,
+		"payload_size": len(req.Payload),
+	}
+	if len(d.refused) > 0 {
+		details["refused_targets"] = d.refused
+	}
+	s.emitAuditEventAsync(ctx, domain.AuditActionEventSourceDispatched, "event_source", source.ID, details)
+
+	return &DispatchEventOutput{Body: map[string]any{
+		"dispatched": d.started,
+		"source":     req.Source,
+		"event_id":   d.event.ID,
+		"duplicate":  d.duplicate,
+		"results":    s.eventDispatchVisibleOutcomes(ctx, d),
+	}}, nil
+}
+
+// fanOutEvent stores the event and hands it to every target. Each target writes
+// in a savepoint of its own, so one that fails leaves the others in place.
+func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatch, window time.Duration) error {
+	duplicate, err := s.store.AcceptEvent(ctx, d.scope, d.event, window)
+	if err != nil {
+		return err
+	}
+	d.duplicate = duplicate
+	d.outcomes = append([]domain.InboundEventOutcome{}, d.event.Outcomes...)
+
+	subs, err := s.store.ListEventSubscriptionsBySource(ctx, d.source.ID)
+	if err != nil {
+		return fmt.Errorf("list subscriptions: %w", err)
+	}
+
+	var rejected []domain.InboundEventOutcome
+	record := func(outcome domain.InboundEventOutcome) {
+		switch outcome.Result {
+		case domain.InboundEventStarted, domain.InboundEventWoke:
+			d.succeeded++
+		case domain.InboundEventFailed:
+			d.failed++
+		case domain.InboundEventRejected:
+			if outcome.TargetType != eventDispatchWaitTargetType {
+				rejected = append(rejected, outcome)
+			}
+		}
+		i := slices.IndexFunc(d.outcomes, func(o domain.InboundEventOutcome) bool {
+			return o.SubscriptionID == outcome.SubscriptionID
+		})
+		if i < 0 {
+			d.outcomes = append(d.outcomes, outcome)
+			return
+		}
+		d.outcomes[i] = outcome
+	}
+	// due reports whether the target has yet to see the event.
+	due := func(subscriptionID string) bool {
+		if !d.duplicate {
+			return true
+		}
+		return slices.ContainsFunc(d.event.Outcomes, func(o domain.InboundEventOutcome) bool {
+			return o.SubscriptionID == subscriptionID && o.Result == domain.InboundEventFailed
+		})
+	}
+
+	for i := range subs {
+		if !subs[i].Enabled || !due(subs[i].ID) {
+			continue
+		}
+		if outcome, matched := s.dispatchEventSubscription(ctx, d, &subs[i]); matched {
+			record(outcome)
+		}
+	}
+	// The wait has no subscription, so it is recorded under the empty id.
+	if d.eventKey != "" && due("") {
+		record(s.dispatchEventToWait(ctx, d))
+	}
+
+	if d.failed > 0 && d.succeeded == 0 {
+		return errEventDispatchRetry
+	}
+	if err := publishEventDispatchRejections(ctx, tx, d, rejected); err != nil {
+		return err
+	}
+	return s.store.SetEventOutcomes(ctx, d.scope, d.event.ID, d.outcomes)
+}
+
+// publishEventDispatchRejections announces every run the event did not start. The
+// event row stays locked until commit, which orders the events of one aggregate.
+func publishEventDispatchRejections(ctx context.Context, tx store.DBTX, d *eventDispatch, rejected []domain.InboundEventOutcome) error {
+	// A store without transactions has no outbox to write to.
+	if tx == nil || len(rejected) == 0 {
+		return nil
+	}
+	outbox, ok := tx.(store.OutboxTx)
+	if !ok {
+		return fmt.Errorf("publish rejected triggers: %w", events.ErrNoTransaction)
+	}
+	published := make([]events.Event, 0, len(rejected))
+	for _, outcome := range rejected {
+		published = append(published, events.Event{
+			ProjectID:     d.source.ProjectID,
+			Topic:         eventDispatchRejectedTopic,
+			AggregateType: eventDispatchAggregateType,
+			AggregateID:   d.event.ID,
+			Payload: map[string]string{
+				"event_id":        d.event.ID,
+				"source_id":       d.source.ID,
+				"subscription_id": outcome.SubscriptionID,
+				"target_type":     outcome.TargetType,
+				"target_id":       outcome.TargetID,
+				"reason":          outcome.Reason,
+			},
+		})
+	}
+	if err := events.Publish(ctx, outbox, published...); err != nil {
+		return fmt.Errorf("publish rejected triggers: %w", err)
+	}
+	return nil
+}
+
+// eventDispatchVisibleOutcomes is what the caller may be told. A caller bound to
+// an environment sees nothing outside it, including what an earlier delivery by
+// another caller did.
+func (s *Server) eventDispatchVisibleOutcomes(ctx context.Context, d *eventDispatch) []domain.InboundEventOutcome {
+	actor := accessActor(ctx)
+	if actor.EnvironmentID == "" {
+		return d.outcomes
+	}
+	visible := make([]domain.InboundEventOutcome, 0, len(d.outcomes))
+	for _, outcome := range d.outcomes {
+		if outcome.TargetType == eventDispatchWaitTargetType {
+			// An earlier delivery's wait may be anywhere; this one's was checked.
+			if !d.duplicate {
+				visible = append(visible, outcome)
+			}
+			continue
+		}
+		if s.startTargets().CheckEnvironment(ctx, actor, outcome.TargetType, outcome.TargetID) == nil {
+			visible = append(visible, outcome)
+		}
+	}
+	return visible
+}
+
+// dispatchEventSubscription hands the event to one subscription. matched is false
+// when the filter does not select the event or the caller's environment does not
+// cover the target, neither of which records anything.
+func (s *Server) dispatchEventSubscription(
+	ctx context.Context,
+	d *eventDispatch,
+	sub *domain.EventSubscription,
+) (outcome domain.InboundEventOutcome, matched bool) {
+	outcome = domain.InboundEventOutcome{SubscriptionID: sub.ID, TargetType: sub.TargetType, TargetID: sub.TargetID}
+
+	match, err := eventfilter.Eval(sub.FilterExpr, d.event.Payload)
+	if err != nil {
+		slog.Warn("event dispatch: filter evaluation failed",
+			"subscription_id", sub.ID, "source_id", d.source.ID, "project_id", d.source.ProjectID, "error", err)
+		return eventDispatchRejected(outcome, "filter_error"), true
+	}
+	if !match {
+		return outcome, false
+	}
+	if err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), sub.TargetType, sub.TargetID); err != nil {
+		if !errors.Is(err, access.ErrForbidden) {
+			return eventDispatchError(d, outcome, "lookup_failed", err), true
+		}
+		slog.Warn("event dispatch: target not started for this caller",
+			"subscription_id", sub.ID, "target_id", sub.TargetID, "project_id", d.source.ProjectID, "error", err)
+		d.refused = append(d.refused, map[string]string{
+			"subscription_id": sub.ID, "target_type": sub.TargetType, "target_id": sub.TargetID,
+			"reason": eventDispatchEnvironmentDenied,
+		})
+		return outcome, false
+	}
+
+	switch sub.TargetType {
+	case "job":
+		return s.dispatchEventToJob(ctx, d, outcome), true
+	case "workflow":
+		return s.dispatchEventToWorkflow(ctx, d, outcome), true
+	default:
+		return eventDispatchRejected(outcome, "unknown_target_type"), true
+	}
+}
+
+// eventDispatchKey is the idempotency key of the run one subscription starts for
+// one event.
+func eventDispatchKey(eventID, subscriptionID string) string {
+	return "event:" + eventID + ":" + subscriptionID
+}
+
+func eventDispatchRejected(outcome domain.InboundEventOutcome, reason string) domain.InboundEventOutcome {
+	outcome.Result, outcome.Reason = domain.InboundEventRejected, reason
+	return outcome
+}
+
+// eventDispatchError records a target that did not take the event. Admission
+// outcomes and caller errors are final for this event; anything else is an
+// infrastructure error a redelivery can recover from.
+func eventDispatchError(d *eventDispatch, outcome domain.InboundEventOutcome, step string, err error) domain.InboundEventOutcome {
+	if reason, final := eventDispatchRejectReason(err); final {
+		slog.Info("event dispatch: target rejected the event",
+			"subscription_id", outcome.SubscriptionID, "target_id", outcome.TargetID,
+			"project_id", d.source.ProjectID, "reason", reason, "error", err)
+		return eventDispatchRejected(outcome, reason)
+	}
+	slog.Error("event dispatch: target failed",
+		"subscription_id", outcome.SubscriptionID, "target_id", outcome.TargetID,
+		"project_id", d.source.ProjectID, "step", step, "error", err)
+	outcome.Result, outcome.Reason = domain.InboundEventFailed, step
+	return outcome
+}
+
+func eventDispatchRejectReason(err error) (reason string, final bool) {
+	var invalid *runs.InvalidTriggerError
+	switch {
+	case errors.As(err, &invalid):
+		return string(invalid.Reason), true
+	case errors.Is(err, runs.ErrDeadLetterFull):
+		return "dead_letter_full", true
+	case errors.Is(err, errTriggerProjectQueuedQuotaExceeded),
+		errors.Is(err, errTriggerProjectExecutingQuotaExceeded):
+		return "project_quota", true
+	case errors.Is(err, errTriggerJobRateLimitExceeded):
+		return "rate_limit", true
+	case errors.Is(err, usage.ErrOverLimit):
+		return "usage_limit", true
+	case errors.Is(err, domain.ErrWorkflowRunLimit):
+		return "run_limit", true
+	case errors.Is(err, runs.ErrLimitReached):
+		return "limit_reached", true
+	case errors.Is(err, domain.ErrIdempotencyConflict):
+		return "idempotency_conflict", true
+	}
+	var statusErr huma.StatusError
+	if errors.As(err, &statusErr) && statusErr.GetStatus() < http.StatusInternalServerError {
+		return "refused", true
+	}
+	return "", false
+}
+
+// dispatchEventToJob starts a run of the subscribed job. The run acts as the
+// project through the subscription, whose creator is recorded on it.
+func (s *Server) dispatchEventToJob(ctx context.Context, d *eventDispatch, outcome domain.InboundEventOutcome) domain.InboundEventOutcome {
+	if !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
+		return eventDispatchRejected(outcome, "permission_denied")
+	}
+
+	job, err := s.store.GetJob(ctx, outcome.TargetID)
+	switch {
+	case errors.Is(err, store.ErrJobNotFound):
+		return eventDispatchRejected(outcome, "target_not_found")
+	case err != nil:
+		return eventDispatchError(d, outcome, "lookup_failed", err)
+	case job == nil || job.ProjectID != d.source.ProjectID:
+		return eventDispatchRejected(outcome, "target_not_found")
+	}
+	if err := runs.CheckJob(job); err != nil {
+		return eventDispatchError(d, outcome, "lookup_failed", err)
+	}
+	if err := s.requireNewRunAllowed(ctx, job.ProjectID, job); err != nil {
+		if _, final := eventDispatchRejectReason(err); final {
+			return eventDispatchRejected(outcome, "project_not_accepting_runs")
+		}
+		return eventDispatchError(d, outcome, "lookup_failed", err)
+	}
+	projectQuota, err := s.quotaCache.Get(ctx, job.ProjectID)
+	if err != nil {
+		return eventDispatchError(d, outcome, "lookup_failed", err)
+	}
+	if err := s.checkTriggerDispatchPriority(ctx, job.ProjectID, 0); err != nil {
+		return eventDispatchError(d, outcome, "lookup_failed", err)
+	}
+	if err := s.checkTriggerDailyCostBudget(ctx, job.ProjectID, projectQuota); err != nil {
+		return eventDispatchError(d, outcome, "lookup_failed", err)
+	}
+
+	run := &domain.JobRun{
+		JobID:          job.ID,
+		ProjectID:      d.source.ProjectID,
+		Attempt:        1,
+		Payload:        d.event.Payload,
+		TriggeredBy:    "event",
+		CreatedBy:      "event_subscription:" + outcome.SubscriptionID,
+		JobVersion:     job.Version,
+		JobVersionID:   job.VersionID,
+		IdempotencyKey: eventDispatchKey(d.event.ID, outcome.SubscriptionID),
+	}
+	var result runs.TriggerResult
+	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
+		return s.withTriggerLimitGuard(txCtx, job, projectQuota, func(guardCtx context.Context, guardTx store.DBTX) error {
+			// The run must commit or roll back with the event, never on its own.
+			if guardTx == nil {
+				guardTx = tx
+			}
+			var err error
+			result, err = s.runTriggerer().Trigger(guardCtx, runs.TriggerRequest{Run: run, Tx: guardTx})
+			return err
+		})
+	})
+	if err != nil {
+		return eventDispatchError(d, outcome, "enqueue_failed", err)
+	}
+	outcome.Result = domain.InboundEventStarted
+	if result.Run != nil {
+		outcome.RunID = result.Run.ID
+	}
+	if !result.Existing {
+		d.started++
+	}
+	return outcome
+}
+
+func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, outcome domain.InboundEventOutcome) domain.InboundEventOutcome {
+	if !s.hasProjectPermission(ctx, domain.ScopeWorkflowsTrigger) {
+		return eventDispatchRejected(outcome, "permission_denied")
+	}
+
+	wf, err := s.store.GetWorkflow(ctx, outcome.TargetID)
+	switch {
+	case errors.Is(err, store.ErrWorkflowNotFound):
+		return eventDispatchRejected(outcome, "target_not_found")
+	case err != nil:
+		return eventDispatchError(d, outcome, "lookup_failed", err)
+	case wf == nil || wf.ProjectID != d.source.ProjectID:
+		return eventDispatchRejected(outcome, "target_not_found")
+	case s.workflowEngine == nil:
+		return eventDispatchRejected(outcome, "workflows_unavailable")
+	case !wf.Enabled:
+		return eventDispatchRejected(outcome, "workflow_disabled")
+	}
+
+	key := store.TriggerKey{
+		ProjectID:    d.source.ProjectID,
+		Kind:         store.TriggerKeyWorkflow,
+		DefinitionID: outcome.TargetID,
+		Key:          eventDispatchKey(d.event.ID, outcome.SubscriptionID),
+	}
+	var runID string
+	var existing bool
+	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
+		claim := uuid.Must(uuid.NewV7()).String()
+		if tx != nil {
+			heldBy, err := store.ClaimTriggerKey(txCtx, tx, key, claim)
+			if err != nil {
+				return err
+			}
+			if heldBy != "" {
+				runID, existing = heldBy, true
+				return nil
+			}
+		}
+		run, err := s.workflowEngine.TriggerWorkflow(txCtx, outcome.TargetID, d.source.ProjectID, d.event.Payload, "event", nil, nil)
+		if err != nil {
+			return err
+		}
+		if run == nil {
+			return nil
+		}
+		runID = run.ID
+		if tx == nil {
+			return nil
+		}
+		return store.SetTriggerKeyRun(txCtx, tx, key, claim, run.ID)
+	})
+	if err != nil {
+		return eventDispatchError(d, outcome, "trigger_failed", err)
+	}
+	outcome.Result, outcome.RunID = domain.InboundEventStarted, runID
+	if !existing {
+		d.started++
+	}
+	return outcome
+}
+
+// dispatchEventToWait wakes the wait registered under the event key, under the
+// same checks as sending to it directly.
+func (s *Server) dispatchEventToWait(ctx context.Context, d *eventDispatch) domain.InboundEventOutcome {
+	outcome := domain.InboundEventOutcome{TargetType: eventDispatchWaitTargetType}
+
+	trigger, err := s.resolveEventTriggerByKey(ctx, d.eventKey, d.source.ProjectID)
+	switch {
+	case err != nil:
+		return eventDispatchError(d, outcome, "lookup_failed", err)
+	case trigger == nil || trigger.ProjectID != d.source.ProjectID,
+		requireEnvironmentMatch(ctx, trigger.EnvironmentID) != nil:
+		return eventDispatchRejected(outcome, "wait_not_found")
+	}
+	outcome.TargetID = trigger.ID
+	if s.requireEventTriggerMutationPermission(ctx, trigger, eventTriggerMutationSend) != nil {
+		return eventDispatchRejected(outcome, "permission_denied")
+	}
+	if trigger.Status != domain.EventTriggerStatusWaiting {
+		return eventDispatchRejected(outcome, "not_waiting")
+	}
+
+	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, _ store.DBTX) error {
+		return s.deliverEventToWait(txCtx, trigger, d.event.Payload, d.eventKey)
+	})
+	if err != nil {
+		return eventDispatchError(d, outcome, "wake_failed", err)
+	}
+	outcome.Result = domain.InboundEventWoke
+	outcome.RunID = trigger.JobRunID
+	if outcome.RunID == "" {
+		outcome.RunID = trigger.WorkflowRunID
+	}
+	return outcome
+}

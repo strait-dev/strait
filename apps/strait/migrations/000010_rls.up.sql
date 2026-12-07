@@ -5,6 +5,7 @@ ALTER TABLE batch_operations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cost_stats_hourly ENABLE ROW LEVEL SECURITY;
 ALTER TABLE environments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE event_sources ENABLE ROW LEVEL SECURITY;
+ALTER TABLE events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE event_subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE event_triggers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_groups ENABLE ROW LEVEL SECURITY;
@@ -41,6 +42,7 @@ ALTER TABLE batch_operations FORCE ROW LEVEL SECURITY;
 ALTER TABLE cost_stats_hourly FORCE ROW LEVEL SECURITY;
 ALTER TABLE environments FORCE ROW LEVEL SECURITY;
 ALTER TABLE event_sources FORCE ROW LEVEL SECURITY;
+ALTER TABLE events FORCE ROW LEVEL SECURITY;
 ALTER TABLE event_subscriptions FORCE ROW LEVEL SECURITY;
 ALTER TABLE event_triggers FORCE ROW LEVEL SECURITY;
 ALTER TABLE job_groups FORCE ROW LEVEL SECURITY;
@@ -91,6 +93,7 @@ CREATE POLICY tenant_isolation ON cost_stats_hourly USING (((project_id = rls_pr
 CREATE POLICY tenant_isolation ON environments USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON event_sources USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON events USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON event_subscriptions USING ((EXISTS ( SELECT 1
    FROM event_sources es

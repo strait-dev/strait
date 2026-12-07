@@ -559,7 +559,50 @@ type EventSubscription struct {
 	TargetID   string          `json:"target_id"`
 	FilterExpr json.RawMessage `json:"filter_expr,omitempty"`
 	Enabled    bool            `json:"enabled"`
-	CreatedAt  time.Time       `json:"created_at"`
+	// CreatedBy is who subscribed, for audit. The runs a subscription starts act
+	// as the project through the subscription itself.
+	CreatedBy string    `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// InboundEvent is an event a source accepted.
+type InboundEvent struct {
+	ID        string
+	ProjectID string
+	SourceID  string
+	// DedupeKey names the event to its sender. A second delivery with the same
+	// key is the same event.
+	DedupeKey  string
+	Payload    json.RawMessage
+	Outcomes   []InboundEventOutcome
+	ReceivedAt time.Time
+}
+
+// InboundEventResult is what one target did with an event.
+type InboundEventResult string
+
+const (
+	// InboundEventStarted means a run was created.
+	InboundEventStarted InboundEventResult = "started"
+	// InboundEventWoke means a waiting run or step received the event.
+	InboundEventWoke InboundEventResult = "woke"
+	// InboundEventRejected means the event was dropped for this target and a
+	// redelivery does not try it again.
+	InboundEventRejected InboundEventResult = "rejected"
+	// InboundEventFailed means an error kept the target from taking the event. A
+	// redelivery tries it again.
+	InboundEventFailed InboundEventResult = "failed"
+)
+
+// InboundEventOutcome is the result of an event for one subscription, or for the
+// wait it was addressed to.
+type InboundEventOutcome struct {
+	SubscriptionID string             `json:"subscription_id,omitempty"`
+	TargetType     string             `json:"target_type"`
+	TargetID       string             `json:"target_id,omitempty"`
+	Result         InboundEventResult `json:"result" enum:"started,woke,rejected,failed"`
+	Reason         string             `json:"reason,omitempty"`
+	RunID          string             `json:"run_id,omitempty"`
 }
 
 type RunEvent struct {
