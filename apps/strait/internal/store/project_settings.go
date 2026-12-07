@@ -22,7 +22,7 @@ type SettingsDecodeError struct {
 
 // Error implements error.
 func (e *SettingsDecodeError) Error() string {
-	return fmt.Sprintf("decode project_settings.%s: %v", e.Column, e.Cause)
+	return "decode project_settings." + e.Column + ": " + fmt.Sprint(e.Cause)
 }
 
 // Unwrap returns the decoding failure.

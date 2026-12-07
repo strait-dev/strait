@@ -950,19 +950,18 @@ func TestRuns_BatchUpdateHeartbeat_HappyPath(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-heartbeat"))
 	r1 := mustCreateRun(t, ctx, q, job)
 	r2 := mustCreateRun(t, ctx, q, job)
+	mustStartStaleRun(t, ctx, q, r1.ID)
+	mustStartStaleRun(t, ctx, q, r2.ID)
 	require.NoError(t, q.BatchUpdateHeartbeat(ctx,
 		[]string{r1.ID,
 			r2.ID}))
 
-	got1, _ := q.GetRun(ctx, r1.ID)
-	got2, _ := q.GetRun(ctx, r2.ID)
-	require.NotNil(t, got1.
-		HeartbeatAt,
-	)
-	require.NotNil(t, got2.
-		HeartbeatAt,
-	)
-
+	for _, id := range []string{r1.ID, r2.ID} {
+		got, err := q.GetRun(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, got.HeartbeatAt)
+		require.WithinDuration(t, time.Now(), *got.HeartbeatAt, time.Minute)
+	}
 }
 
 func TestRuns_BatchUpdateHeartbeat_EmptyIDs(t *testing.T) {

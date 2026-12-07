@@ -189,13 +189,38 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 		require.Equal(t, int64(3), got)
 	})
 
-	t.Run("requires transactions for stale recovery and disconnected requeue", func(t *testing.T) {
+	t.Run("stale recovery and disconnected requeue are one statement each", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := New(&mockDBTX{}).RecoverStaleWorkerTasks(context.Background(), time.Now(), "stale")
-		require.ErrorContains(t, err, "requires transaction support")
-		_, err = New(&mockDBTX{}).RequeueOpenWorkerTasks(context.Background(), "worker-1", "project-1", "disconnected")
-		require.ErrorContains(t, err, "requires transaction support")
+		// The run move and the task failure must commit together; with no
+		// explicit transaction that holds only while they are one statement.
+		var statements []string
+		db := &mockDBTX{
+			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+				statements = append(statements, sql)
+				return &mockRow{scanFn: func(dest ...any) error {
+					*(dest[0].(*int64)) = 2
+					return nil
+				}}
+			},
+			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+				t.Errorf("unexpected second statement: %s", sql)
+				return pgconn.CommandTag{}, nil
+			},
+		}
+
+		got, err := New(db).RecoverStaleWorkerTasks(context.Background(), time.Now(), "stale")
+		require.NoError(t, err)
+		require.Equal(t, int64(2), got)
+		got, err = New(db).RequeueOpenWorkerTasks(context.Background(), "worker-1", "project-1", "disconnected")
+		require.NoError(t, err)
+		require.Equal(t, int64(2), got)
+
+		require.Len(t, statements, 2)
+		for _, sql := range statements {
+			require.Contains(t, sql, "UPDATE runs r SET")
+			require.Contains(t, sql, "UPDATE worker_tasks SET status = 'failed'")
+		}
 	})
 
 	t.Run("lists recoverable stale worker task run ids", func(t *testing.T) {

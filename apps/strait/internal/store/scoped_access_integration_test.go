@@ -320,9 +320,15 @@ func TestScopedChildrenAndJoins(t *testing.T) {
 	t.Run("DB-016 a stray job or run of another project is left out of the group", func(t *testing.T) {
 		strayJob := newGroupedJob(t, ctx, q, b, groupA.ID)
 		mustCreateRun(t, ctx, q, strayJob)
-		strayRun := baseRun(jobA, newID())
-		strayRun.ProjectID = b.id
-		require.NoError(t, q.CreateRun(ctx, strayRun))
+		crossRun := baseRun(jobA, newID())
+		crossRun.ProjectID = b.id
+		require.ErrorIs(t, q.CreateRun(ctx, crossRun), store.ErrJobNotFound)
+
+		// runs has no foreign keys, so the row the store refuses to write is
+		// forged to prove the group queries also leave it out.
+		strayRun := mustCreateRun(t, ctx, q, strayJob)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET definition_id = $1 WHERE id = $2`, jobA.ID, strayRun.ID)
+		require.NoError(t, err)
 
 		listed, err := q.ListJobsByGroup(ctx, a.project, groupA.ID, 10, nil)
 		require.NoError(t, err)
@@ -407,7 +413,9 @@ func TestScopedSoftDeletedProject(t *testing.T) {
 	env := newScopedEnvironment(t, ctx, q, a, nil)
 	group := newScopedGroup(t, ctx, q, a)
 	job := newGroupedJob(t, ctx, q, a, group.ID)
-	mustCreateRun(t, ctx, q, job)
+	run := mustCreateRun(t, ctx, q, job)
+	require.ErrorIs(t, q.DeleteProject(ctx, a.project), store.ErrProjectActiveRuns)
+	require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateCanceled, nil))
 	require.NoError(t, q.DeleteProject(ctx, a.project))
 
 	t.Run("DB-021 scoped reads of a deleted project find nothing", func(t *testing.T) {

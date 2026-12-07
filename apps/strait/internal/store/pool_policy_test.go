@@ -117,15 +117,16 @@ func TestDB086DefaultPoolCarriesTimeouts(t *testing.T) {
 // database connection or pool configuration without NewPoolConfig. A pool built
 // from any other configuration would run without the default timeouts.
 var databaseOpenerAllowed = map[string]string{
-	"internal/store/pool.go":    "the one place a pool configuration is built",
-	"cmd/strait/migrate.go":     "migration connection: DDL and index builds must not meet a statement timeout; it sets lock_timeout itself",
-	"internal/store/migrate.go": "startup migration connection, same policy as cmd/strait/migrate.go",
-	"internal/queue/notify.go":  "dedicated LISTEN connection: no transactions and no long statements",
-	"internal/crash/":           "crash harness",
-	"internal/loadtest/":        "load test harness",
-	"internal/testutil/":        "test database setup",
-	"internal/clickhouse/":      "ClickHouse, not Postgres",
-	"test/":                     "load test harness",
+	"internal/store/pool.go":                  "the one place a pool configuration is built",
+	"cmd/strait/migrate.go":                   "migration connection: DDL and index builds must not meet a statement timeout; it sets lock_timeout itself",
+	"internal/store/migrate.go":               "startup migration connection, same policy as cmd/strait/migrate.go",
+	"internal/queue/notify.go":                "dedicated LISTEN connection: no transactions and no long statements",
+	"internal/store/event_outbox_listener.go": "dedicated LISTEN and leader-lock session: one-row statements, and its fence wait ends with the relay pass, which runs under the pool timeouts",
+	"internal/crash/":                         "crash harness",
+	"internal/loadtest/":                      "load test harness",
+	"internal/testutil/":                      "test database setup",
+	"internal/clickhouse/":                    "ClickHouse, not Postgres",
+	"test/":                                   "load test harness",
 }
 
 func TestDB087EveryPoolGoesThroughNewPoolConfig(t *testing.T) {

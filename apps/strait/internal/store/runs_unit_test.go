@@ -559,7 +559,7 @@ func TestRunAggregateHelpersUnit(t *testing.T) {
 		var args []any
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-				require.Contains(t, sql, "SELECT COUNT(*)")
+				require.Contains(t, sql, "SELECT count(*) FROM runs WHERE definition_id = $1")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*int)) = 12

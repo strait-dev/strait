@@ -4,6 +4,8 @@ package store_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -767,14 +770,22 @@ func TestDequeue_ConcurrentDequeuesNoDuplicates(t *testing.T) {
 
 	}
 
-	for _, count := range seen {
-		require.LessOrEqual(t,
-			count,
-			1)
+	// One caller reserves a whole batch, so the others may come back empty and
+	// the rest is claimed by later polls.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		runs, err := q.DequeueN(ctx, 10)
+		if !assert.NoError(c, err) {
+			return
+		}
+		for i := range runs {
+			seen[runs[i].ID]++
+		}
+		assert.Len(c, seen, 20)
+	}, 5*time.Second, 10*time.Millisecond)
 
+	for id, count := range seen {
+		require.Equal(t, 1, count, "run %s claimed more than once", id)
 	}
-	require.Len(t, seen, 20)
-
 }
 
 func TestDequeue_ByProjectRespectsIsolation(t *testing.T) {
@@ -1055,7 +1066,8 @@ func TestAuditEvent_LargePayload(t *testing.T) {
 
 	projectID := testutil.ID("proj-audit-large-" + stID())
 
-	// Build a large JSON payload (~100KB).
+	// Entry data over the cap is stored as a marker that names the size and the
+	// hash of the full data.
 	largeValue := strings.Repeat("x", 100_000)
 	details := json.RawMessage(`{"data":"` + largeValue + `"}`)
 
@@ -1075,10 +1087,17 @@ func TestAuditEvent_LargePayload(t *testing.T) {
 	require.Len(t, events,
 		1,
 	)
-	require.GreaterOrEqual(
-		t,
-		len(events[0].Details), 100_000)
-
+	var marker struct {
+		Truncated     bool   `json:"_truncated"`
+		OriginalBytes int    `json:"original_bytes"`
+		FullSHA256    string `json:"full_sha256"`
+	}
+	require.NoError(t, json.Unmarshal(events[0].Details, &marker))
+	sum := sha256.Sum256(details)
+	assert.True(t, marker.Truncated)
+	assert.Equal(t, len(details), marker.OriginalBytes)
+	assert.Equal(t, hex.EncodeToString(sum[:]), marker.FullSHA256)
+	assert.NotContains(t, string(events[0].Details), largeValue)
 }
 
 func TestAuditEvent_EmptyDetails(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 )
 
@@ -238,6 +239,14 @@ func TestCrossTenant_DeleteEnvironment_OnlyAcceptsByID(t *testing.T) {
 
 // Empty-string / SQL meta hardening on project filters
 
+// requireNotAUUID asserts that the database refused a bound id value.
+func requireNotAUUID(t *testing.T, err error) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "22P02", pgErr.Code)
+}
+
 func TestCrossTenant_EmptyProjectID_ReturnsEmpty(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -247,8 +256,8 @@ func TestCrossTenant_EmptyProjectID_ReturnsEmpty(t *testing.T) {
 	mustCreateJob(t, ctx, q, projA)
 
 	jobs, err := q.ListJobs(ctx, "", 100, nil)
-	require.NoError(t, err)
-	require.Len(t, jobs, 0)
+	requireNotAUUID(t, err)
+	require.Empty(t, jobs)
 
 }
 
@@ -260,13 +269,12 @@ func TestCrossTenant_SQLMetaInProjectID_ReturnsEmpty(t *testing.T) {
 	projA := testutil.ID("proj-xt-meta-" + newID())
 	mustCreateJob(t, ctx, q, projA)
 
-	// A classic SQL injection attempt via the project filter must be
-	// safely parameterized and return zero rows. Any leak would mean
-	// the query string is being built via concatenation instead of
-	// parameter binding.
+	// A classic SQL injection attempt via the project filter must reach the
+	// database as one bound value, which is then refused as not a uuid. Rows or
+	// a syntax error would mean the query string is built by concatenation.
 	const attack = "' OR '1'='1"
 	jobs, err := q.ListJobs(ctx, attack, 100, nil)
-	require.NoError(t, err)
-	require.Len(t, jobs, 0)
+	requireNotAUUID(t, err)
+	require.Empty(t, jobs)
 
 }

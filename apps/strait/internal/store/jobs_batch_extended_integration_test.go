@@ -962,7 +962,8 @@ func TestJobs_ListRunsByOrg_ExcludesDeletedProjects(t *testing.T) {
 	require.NoError(t, q.CreateProject(ctx, project))
 
 	job := mustCreateJob(t, ctx, q, projectID)
-	_ = mustCreateRun(t, ctx, q, job)
+	run := mustCreateRun(t, ctx, q, job)
+	require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateCanceled, nil))
 	require.NoError(t, q.DeleteProject(ctx, scopedProject(projectID)))
 
 	runs, err := q.ListRunsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, nil)

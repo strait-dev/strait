@@ -721,6 +721,9 @@ func TestCreateRun(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 
+	// A heartbeat belongs to a claimed attempt, so a new run has none.
+	require.Nil(t, got.HeartbeatAt)
+	run.HeartbeatAt = nil
 	assertRunEqual(t, run, got)
 }
 
@@ -865,10 +868,10 @@ func TestGetRunByIdempotencyKey_AllowsTerminalReplayAndReturnsLatest(t *testing.
 
 }
 
-// TestIdempotencyIndex_ConsolidatedShape verifies migration 000255 dropped the
-// partial-on-terminal-status index and replaced it with a non-partial-on-status
-// index keyed only on (job_id, idempotency_key). The shape prevents write
-// amplification on terminal status flips.
+// TestIdempotencyIndex_ConsolidatedShape verifies that no partial index on
+// terminal states exists and that idempotency lookups use one index keyed only on
+// (definition_id, idempotency_key). The shape prevents write amplification on
+// terminal state changes.
 func TestIdempotencyIndex_ConsolidatedShape(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -893,7 +896,7 @@ func TestIdempotencyIndex_ConsolidatedShape(t *testing.T) {
 	require.True(t, newExists)
 	assert.True(t, strings.Contains(indexDef,
 
-		"(job_id, idempotency_key)",
+		"(definition_id, idempotency_key)",
 	),
 	)
 	assert.True(t, strings.Contains(indexDef,
@@ -1461,16 +1464,25 @@ func TestUpdateHeartbeat(t *testing.T) {
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run))
+	mustStartStaleRun(t, ctx, q, run.ID)
 	require.NoError(t, q.UpdateHeartbeat(ctx,
 		run.ID))
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.False(t, got.HeartbeatAt ==
-		nil ||
-		got.HeartbeatAt.
-			IsZero())
+	require.NotNil(t, got.HeartbeatAt)
+	require.WithinDuration(t, time.Now(), *got.HeartbeatAt, time.Minute)
+}
 
+// mustStartStaleRun claims a queued run and ages its heartbeat by an hour.
+func mustStartStaleRun(t *testing.T, ctx context.Context, q *store.Queries, runID string) {
+	t.Helper()
+	require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, nil))
+	tag, err := testDB.Pool.Exec(ctx, `
+		UPDATE run_attempts SET heartbeat_at = now() - interval '1 hour', lease_expires_at = now() - interval '59 minutes'
+		WHERE run_id = $1`, runID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, tag.RowsAffected())
 }
 
 func TestUpdateHeartbeat_NotFound(t *testing.T) {
