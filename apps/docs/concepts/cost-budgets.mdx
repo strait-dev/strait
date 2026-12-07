@@ -99,6 +99,15 @@ curl -X PUT https://api.strait.dev/v1/project-budget \
 
 `action` is `reject` (the same as `block`), `notify` (the same as `warn`), or `hold`. A `budget_microusd` of `-1` removes the budget.
 
+<Warning>
+This route keeps its field names, but these behaviors changed:
+
+- Only `-1` removes the budget. Any other negative value is rejected with `400`; before, it removed the budget.
+- A budget of `0` allows nothing, so with `reject` it refuses every run. Before, runs were let through until the month had some spend.
+- A budget set with `block` reads back as `reject`.
+- The month begins in the project's timezone, not in UTC.
+</Warning>
+
 ```json
 {
   "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
