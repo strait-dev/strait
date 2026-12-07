@@ -193,7 +193,7 @@ func TestEventSource_SignatureVerificationEmpty(t *testing.T) {
 				SignatureSecretEnc: []byte("encrypted-secret"),
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
 			subscriptionsCalled = true
 			return nil, nil
 		},
@@ -306,7 +306,7 @@ func TestEventSource_SignatureReplayReleasedOnDispatchFailure(t *testing.T) {
 			acquiredKey = key
 			return store.IdempotencyAcquired, 0, nil, nil, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
 			return nil, errors.New("db down")
 		},
 		DeleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string) (int64, error) {
@@ -339,7 +339,7 @@ func TestEventSource_DispatchWithNullPayload(t *testing.T) {
 				ID: "src-null", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{ID: "sub-1", SourceID: "src-null", TargetType: "job", TargetID: "job-1", Enabled: true},
 			}, nil
@@ -399,7 +399,7 @@ func TestEventSource_SubscriptionFilterBypass(t *testing.T) {
 				ID: "src-filter", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{
 					ID: "sub-block", SourceID: "src-filter", TargetType: "job", TargetID: "job-1",
@@ -447,7 +447,7 @@ func TestEventSource_ConcurrentDispatch(t *testing.T) {
 				ID: "src-conc", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{ID: "sub-conc", SourceID: "src-conc", TargetType: "job", TargetID: "job-1", Enabled: true},
 			}, nil

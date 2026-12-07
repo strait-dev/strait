@@ -185,7 +185,11 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
 	}
-	dep, err := s.store.GetJobDependency(ctx, input.DepID)
+	scope, err := requestScopeIn(ctx, job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	dep, err := s.store.GetJobDependency(ctx, scope, input.DepID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobDependencyNotFound) {
 			return nil, huma.Error404NotFound("job dependency not found")
@@ -194,10 +198,6 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 	}
 	if dep.JobID != input.JobID {
 		return nil, huma.Error404NotFound("job dependency not found")
-	}
-	scope, err := requestScopeIn(ctx, job.ProjectID)
-	if err != nil {
-		return nil, err
 	}
 	if err := s.store.DeleteJobDependency(ctx, scope, input.DepID); err != nil {
 		return nil, huma.Error500InternalServerError("failed to delete job dependency")

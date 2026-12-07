@@ -320,7 +320,11 @@ func (s *Server) handleListEventSourceSubscriptions(ctx context.Context, input *
 		}
 		return nil, huma.Error500InternalServerError("failed to get event source")
 	}
-	subs, err := s.store.ListEventSubscriptionsBySource(ctx, input.SourceID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	subs, err := s.store.ListEventSubscriptionsBySource(ctx, scope, input.SourceID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list subscriptions")
 	}
@@ -343,7 +347,11 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 		}
 		return nil, huma.Error500InternalServerError("failed to get event source")
 	}
-	sub, err := s.store.GetEventSubscription(ctx, input.SubID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	sub, err := s.store.GetEventSubscription(ctx, scope, input.SubID)
 	if err != nil {
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("event subscription not found")
@@ -352,10 +360,6 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 	}
 	if sub.SourceID != input.SourceID {
 		return nil, huma.Error404NotFound("event subscription not found")
-	}
-	scope, err := requestProjectScope(projectID)
-	if err != nil {
-		return nil, err
 	}
 	if err := s.store.DeleteEventSubscription(ctx, scope, input.SubID); err != nil {
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {

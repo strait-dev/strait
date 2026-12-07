@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -42,7 +43,7 @@ func TestEventSource_DispatchFailsClosedWithoutAlgorithm(t *testing.T) {
 				// SignatureAlgorithm intentionally empty.
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
 			subsCalled = true
 			return nil, nil
 		},

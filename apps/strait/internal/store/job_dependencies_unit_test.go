@@ -199,13 +199,13 @@ func TestGetAndDeleteJobDependencyUnit(t *testing.T) {
 
 				db := &mockDBTX{
 					queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-						require.Contains(t, sql, "FROM job_dependencies WHERE id = $1")
-						require.Equal(t, []any{"dep-1"}, gotArgs)
+						require.Contains(t, sql, "WHERE d.id = $1 AND owner.project_id = $2")
+						require.Equal(t, []any{"dep-1", unitScopeProjectID, ""}, gotArgs)
 						return &mockRow{scanFn: func(...any) error { return tt.scanErr }}
 					},
 				}
 
-				dep, err := New(db).GetJobDependency(context.Background(), "dep-1")
+				dep, err := New(db).GetJobDependency(context.Background(), scopedProject(unitScopeProjectID), "dep-1")
 
 				require.Nil(t, dep)
 				if tt.wantErr != nil {

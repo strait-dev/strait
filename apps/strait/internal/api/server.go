@@ -136,7 +136,7 @@ type JobStore interface {
 	DeleteJobSecret(ctx context.Context, scope store.TenantScope, id string) error
 	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 	CreateJobDependency(ctx context.Context, dep *domain.JobDependency) error
-	GetJobDependency(ctx context.Context, id string) (*domain.JobDependency, error)
+	GetJobDependency(ctx context.Context, scope store.TenantScope, id string) (*domain.JobDependency, error)
 	ListJobDependencies(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error)
 	DeleteJobDependency(ctx context.Context, scope store.TenantScope, id string) error
 	AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error)
@@ -316,8 +316,8 @@ type EventSourceStore interface {
 	UpdateEventSource(ctx context.Context, sourceID, projectID string, patch map[string]any) error
 	DeleteEventSource(ctx context.Context, sourceID, projectID string) error
 	CreateEventSubscription(ctx context.Context, sub *domain.EventSubscription) error
-	GetEventSubscription(ctx context.Context, subID string) (*domain.EventSubscription, error)
-	ListEventSubscriptionsBySource(ctx context.Context, sourceID string) ([]domain.EventSubscription, error)
+	GetEventSubscription(ctx context.Context, scope store.ProjectScope, subID string) (*domain.EventSubscription, error)
+	ListEventSubscriptionsBySource(ctx context.Context, scope store.ProjectScope, sourceID string) ([]domain.EventSubscription, error)
 	DeleteEventSubscription(ctx context.Context, scope store.ProjectScope, subID string) error
 	AcceptEvent(ctx context.Context, scope store.ProjectScope, event *domain.InboundEvent, window time.Duration) (bool, error)
 	SetEventOutcomes(ctx context.Context, scope store.ProjectScope, eventID string, outcomes []domain.InboundEventOutcome) error

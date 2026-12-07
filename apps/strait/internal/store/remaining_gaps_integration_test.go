@@ -49,7 +49,7 @@ func TestGetEventSubscription_FoundAndNotFound(t *testing.T) {
 	require.NoError(t, q.CreateEventSubscription(ctx, sub))
 
 	// Found path.
-	got, err := q.GetEventSubscription(ctx, sub.ID)
+	got, err := q.GetEventSubscription(ctx, scopedProject(src.ProjectID), sub.ID)
 	require.NoError(t, err)
 	require.Equal(t, sub.ID,
 
@@ -69,7 +69,7 @@ func TestGetEventSubscription_FoundAndNotFound(t *testing.T) {
 	require.True(t, got.Enabled)
 
 	// Not-found path.
-	if _, err := q.GetEventSubscription(ctx, testutil.ID("sub-does-not-exist-"+newID())); !errors.Is(err, store.ErrEventSubscriptionNotFound) {
+	if _, err := q.GetEventSubscription(ctx, scopedProject(src.ProjectID), testutil.ID("sub-does-not-exist-"+newID())); !errors.Is(err, store.ErrEventSubscriptionNotFound) {
 		require.Failf(t, "test failure",
 
 			"not-found err = %v, want ErrEventSubscriptionNotFound", err)
@@ -95,7 +95,7 @@ func TestGetJobDependency_FoundAndNotFound(t *testing.T) {
 		dep))
 
 	// Found path.
-	got, err := q.GetJobDependency(ctx, dep.ID)
+	got, err := q.GetJobDependency(ctx, scopedProject(projectID), dep.ID)
 	require.NoError(t, err)
 	require.Equal(t, dep.ID,
 
@@ -109,7 +109,7 @@ func TestGetJobDependency_FoundAndNotFound(t *testing.T) {
 	)
 
 	// Not-found path.
-	if _, err := q.GetJobDependency(ctx, testutil.ID("dep-does-not-exist-"+newID())); !errors.Is(err, store.ErrJobDependencyNotFound) {
+	if _, err := q.GetJobDependency(ctx, scopedProject(projectID), testutil.ID("dep-does-not-exist-"+newID())); !errors.Is(err, store.ErrJobDependencyNotFound) {
 		require.Failf(t, "test failure",
 
 			"not-found err = %v, want ErrJobDependencyNotFound", err)

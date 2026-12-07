@@ -74,7 +74,7 @@ func TestTenantIso_JobDeps_Delete_RejectsCrossProject(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-bbb"}, nil
 		},
-		GetJobDependencyFunc: func(_ context.Context, id string) (*domain.JobDependency, error) {
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobDependency, error) {
 			return &domain.JobDependency{ID: id, JobID: "job-foreign"}, nil
 		},
 		DeleteJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) error {

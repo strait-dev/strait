@@ -731,7 +731,7 @@ func TestHandleDeleteJobDependency_Success(t *testing.T) {
 	ms.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) {
 		return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true}, nil
 	}
-	ms.GetJobDependencyFunc = func(_ context.Context, id string) (*domain.JobDependency, error) {
+	ms.GetJobDependencyFunc = func(_ context.Context, _ store.TenantScope, id string) (*domain.JobDependency, error) {
 		return &domain.JobDependency{ID: id, JobID: "job-1", DependsOnJobID: "job-other", Condition: "completed"}, nil
 	}
 	deletedID := ""

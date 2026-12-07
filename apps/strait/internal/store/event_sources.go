@@ -199,14 +199,20 @@ func (q *Queries) CreateEventSubscription(ctx context.Context, sub *domain.Event
 	return nil
 }
 
-func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, sourceID string) ([]domain.EventSubscription, error) {
+func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, scope ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventSubscriptionsBySource")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list event subscriptions: %w", err)
+	}
+
 	rows, err := q.db.Query(ctx, `
-		SELECT id, source_id, target_type, target_id, filter_expr, enabled, created_by, created_at
-		FROM event_subscriptions WHERE source_id = $1 ORDER BY created_at DESC
-	`, sourceID)
+		SELECT sub.id, sub.source_id, sub.target_type, sub.target_id, sub.filter_expr, sub.enabled, sub.created_by, sub.created_at
+		FROM event_subscriptions sub JOIN event_sources src ON src.id = sub.source_id
+		WHERE sub.source_id = $1 AND src.project_id = $2 AND `+liveProject("$2")+`
+		ORDER BY sub.created_at DESC`, sourceID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list event subscriptions: %w", err)
 	}
@@ -224,15 +230,20 @@ func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, sourceID s
 	return subs, rows.Err()
 }
 
-func (q *Queries) GetEventSubscription(ctx context.Context, subID string) (*domain.EventSubscription, error) {
+func (q *Queries) GetEventSubscription(ctx context.Context, scope ProjectScope, subID string) (*domain.EventSubscription, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventSubscription")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get event subscription: %w", err)
+	}
+
 	var sub domain.EventSubscription
-	err := q.db.QueryRow(ctx, `
-		SELECT id, source_id, target_type, target_id, filter_expr, enabled, created_by, created_at
-		FROM event_subscriptions WHERE id = $1
-	`, subID).Scan(&sub.ID, &sub.SourceID, &sub.TargetType, &sub.TargetID,
+	err = q.db.QueryRow(ctx, `
+		SELECT sub.id, sub.source_id, sub.target_type, sub.target_id, sub.filter_expr, sub.enabled, sub.created_by, sub.created_at
+		FROM event_subscriptions sub JOIN event_sources src ON src.id = sub.source_id
+		WHERE sub.id = $1 AND src.project_id = $2 AND `+liveProject("$2"), subID, projectID).Scan(&sub.ID, &sub.SourceID, &sub.TargetType, &sub.TargetID,
 		&sub.FilterExpr, &sub.Enabled, &sub.CreatedBy, &sub.CreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

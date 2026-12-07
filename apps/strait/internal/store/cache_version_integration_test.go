@@ -259,7 +259,7 @@ func TestCacheVersion_JobDependencyRoundTripAndBump(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, listVersion)
 
-	got, err := q.GetJobDependency(ctx, dep.ID)
+	got, err := q.GetJobDependency(ctx, scopedProject(job.ProjectID), dep.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, got.
 		CacheVersion,
@@ -273,7 +273,7 @@ func TestCacheVersion_JobDependencyRoundTripAndBump(t *testing.T) {
 			"update job dependency: %v", err)
 	}
 
-	got, err = q.GetJobDependency(ctx, dep.ID)
+	got, err = q.GetJobDependency(ctx, scopedProject(job.ProjectID), dep.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, got.
 		CacheVersion,

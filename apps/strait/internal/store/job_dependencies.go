@@ -100,14 +100,22 @@ func (q *Queries) ListJobDependencies(ctx context.Context, jobID string, limit i
 
 var ErrJobDependencyNotFound = errors.New("job dependency not found")
 
-func (q *Queries) GetJobDependency(ctx context.Context, id string) (*domain.JobDependency, error) {
+func (q *Queries) GetJobDependency(ctx context.Context, scope TenantScope, id string) (*domain.JobDependency, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobDependency")
 	defer span.End()
 
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get job dependency: %w", err)
+	}
+
 	var dep domain.JobDependency
-	err := q.db.QueryRow(ctx, `
-		SELECT id, job_id, depends_on_job_id, condition, created_at, cache_version
-		FROM job_dependencies WHERE id = $1`, id).Scan(
+	err = q.db.QueryRow(ctx, `
+		SELECT d.id, d.job_id, d.depends_on_job_id, d.condition, d.created_at, d.cache_version
+		FROM job_dependencies d JOIN jobs owner ON owner.id = d.job_id
+		WHERE d.id = $1 AND owner.project_id = $2
+		  AND ($3::text = '' OR owner.environment_id = NULLIF($3::text, '')::uuid)
+		  AND `+liveProject("$2"), id, projectID, environmentID).Scan(
 		&dep.ID, &dep.JobID, &dep.DependsOnJobID, &dep.Condition, &dep.CreatedAt, &dep.CacheVersion)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

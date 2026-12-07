@@ -54,6 +54,18 @@ func TestScopedWritesByIDHoldTheProject(t *testing.T) {
 		sub := &domain.EventSubscription{SourceID: source.ID, TargetType: "job", TargetID: job.ID, Enabled: true}
 		require.NoError(t, q.CreateEventSubscription(ctx, sub))
 
+		_, err := q.GetEventSubscription(ctx, other, sub.ID)
+		require.ErrorIs(t, err, store.ErrEventSubscriptionNotFound, "DB-002 get from another project")
+		listed, err := q.ListEventSubscriptionsBySource(ctx, other, source.ID)
+		require.NoError(t, err)
+		assert.Empty(t, listed, "DB-002 list from another project")
+		got, err := q.GetEventSubscription(ctx, owner, sub.ID)
+		require.NoError(t, err)
+		assert.Equal(t, sub.ID, got.ID)
+		listed, err = q.ListEventSubscriptionsBySource(ctx, owner, source.ID)
+		require.NoError(t, err)
+		assert.Len(t, listed, 1)
+
 		refused(t, "event_subscriptions", sub.ID, store.ErrEventSubscriptionNotFound, func(s store.ProjectScope) error {
 			return q.DeleteEventSubscription(ctx, s, sub.ID)
 		})
@@ -65,6 +77,12 @@ func TestScopedWritesByIDHoldTheProject(t *testing.T) {
 		upstream := mustCreateJob(t, ctx, q, owner.ProjectID())
 		dep := &domain.JobDependency{JobID: job.ID, DependsOnJobID: upstream.ID, Condition: "completed"}
 		require.NoError(t, q.CreateJobDependency(ctx, dep))
+
+		_, err := q.GetJobDependency(ctx, other, dep.ID)
+		require.ErrorIs(t, err, store.ErrJobDependencyNotFound, "DB-002 get from another project")
+		got, err := q.GetJobDependency(ctx, owner, dep.ID)
+		require.NoError(t, err)
+		assert.Equal(t, dep.ID, got.ID)
 
 		refused(t, "job_dependencies", dep.ID, nil, func(s store.ProjectScope) error {
 			return q.DeleteJobDependency(ctx, s, dep.ID)

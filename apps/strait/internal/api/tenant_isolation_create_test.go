@@ -229,7 +229,7 @@ func TestDeleteEventSubscription_WrongSourceBlocked(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, subID string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, subID string) (*domain.EventSubscription, error) {
 			return &domain.EventSubscription{
 				ID:       subID,
 				SourceID: "source-REAL",
@@ -260,7 +260,7 @@ func TestDeleteEventSubscription_CorrectSourceAllowed(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, subID string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, subID string) (*domain.EventSubscription, error) {
 			return &domain.EventSubscription{
 				ID:       subID,
 				SourceID: "source-1",
@@ -288,7 +288,7 @@ func TestDeleteEventSubscription_NotFoundReturns404(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, _ string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.EventSubscription, error) {
 			return nil, store.ErrEventSubscriptionNotFound
 		},
 	}
@@ -434,7 +434,7 @@ func TestDeleteJobDependency_WrongJobBlocked(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-A", Enabled: true}, nil
 		},
-		GetJobDependencyFunc: func(_ context.Context, id string) (*domain.JobDependency, error) {
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobDependency, error) {
 			return &domain.JobDependency{
 				ID:             id,
 				JobID:          "job-REAL",
@@ -468,7 +468,7 @@ func TestDeleteJobDependency_CorrectJobAllowed(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-A", Enabled: true}, nil
 		},
-		GetJobDependencyFunc: func(_ context.Context, id string) (*domain.JobDependency, error) {
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobDependency, error) {
 			return &domain.JobDependency{
 				ID:             id,
 				JobID:          "job-1",
@@ -791,7 +791,7 @@ func TestDeleteJobDependency_NotFoundReturns404(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-A", Enabled: true}, nil
 		},
-		GetJobDependencyFunc: func(_ context.Context, _ string) (*domain.JobDependency, error) {
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.JobDependency, error) {
 			return nil, store.ErrJobDependencyNotFound
 		},
 	}

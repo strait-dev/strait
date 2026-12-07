@@ -859,7 +859,7 @@ func TestTenantIsolation_ListEventSourceSubscriptions_CrossProject(t *testing.T)
 		}
 		return nil, store.ErrEventSourceNotFound
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
 		return []domain.EventSubscription{}, nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -900,7 +900,7 @@ func TestTenantIsolation_DeleteEventSubscription_CrossProject(t *testing.T) {
 		}
 		return nil, store.ErrEventSourceNotFound
 	}
-	ms.GetEventSubscriptionFunc = func(_ context.Context, subID string) (*domain.EventSubscription, error) {
+	ms.GetEventSubscriptionFunc = func(_ context.Context, _ store.ProjectScope, subID string) (*domain.EventSubscription, error) {
 		// sub-1 belongs to src-a, sub-2 belongs to src-b.
 		if subID == "sub-1" {
 			return &domain.EventSubscription{ID: "sub-1", SourceID: "src-a"}, nil
@@ -950,7 +950,7 @@ func TestTenantIsolation_DispatchEvent_CrossProject(t *testing.T) {
 			"GetEventSourceByName must not be called for mismatched project_id")
 		return nil, nil
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
 		require.Fail(t,
 
 			"ListEventSubscriptionsBySource must not be called for mismatched project_id")
@@ -983,7 +983,7 @@ func TestTenantIsolation_DispatchEvent_OwnProjectAllowed(t *testing.T) {
 
 		return &domain.EventSource{ID: "src-b", ProjectID: projectB, Name: "source-b", Enabled: true}, nil
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
 		require.Equal(t, "src-b", sourceID)
 
 		return []domain.EventSubscription{
@@ -1021,7 +1021,7 @@ func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectJobSubscription(t *
 	ms.GetEventSourceByNameFunc = func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 		return &domain.EventSource{ID: "src-a", ProjectID: projectID, Name: name, Enabled: true}, nil
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
 		return []domain.EventSubscription{
 			{ID: "sub-cross-job", SourceID: sourceID, TargetType: "job", TargetID: "job-b", FilterExpr: json.RawMessage(`{"eq":[["type","deploy"]]}`), Enabled: true},
 		}, nil
@@ -1061,7 +1061,7 @@ func TestTenantIsolation_DispatchEvent_SkipsNilJobSubscription(t *testing.T) {
 	ms.GetEventSourceByNameFunc = func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 		return &domain.EventSource{ID: "src-a", ProjectID: projectID, Name: name, Enabled: true}, nil
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
 		return []domain.EventSubscription{
 			{ID: "sub-missing-job", SourceID: sourceID, TargetType: "job", TargetID: "job-missing", FilterExpr: json.RawMessage(`{"eq":[["type","deploy"]]}`), Enabled: true},
 		}, nil
@@ -1102,7 +1102,7 @@ func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectWorkflowSubscriptio
 	ms.GetEventSourceByNameFunc = func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 		return &domain.EventSource{ID: "src-a", ProjectID: projectID, Name: name, Enabled: true}, nil
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
 		return []domain.EventSubscription{
 			{ID: "sub-cross-wf", SourceID: sourceID, TargetType: "workflow", TargetID: "wf-b", FilterExpr: json.RawMessage(`{"eq":[["type","deploy"]]}`), Enabled: true},
 		}, nil

@@ -64,7 +64,7 @@ func TestEventDispatch_JobsWriteDoesNotTriggerJobSubscription(t *testing.T) {
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: "src-1", ProjectID: projectID, Name: name, Enabled: true}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(context.Context, string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(context.Context, store.ProjectScope, string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{{
 				ID:         "sub-1",
 				SourceID:   "src-1",
@@ -110,7 +110,7 @@ func TestEventDispatch_EnforcesJobRateLimitGuardrail(t *testing.T) {
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: "src-1", ProjectID: projectID, Name: name, Enabled: true}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(context.Context, string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(context.Context, store.ProjectScope, string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{{
 				ID:         "sub-1",
 				SourceID:   "src-1",

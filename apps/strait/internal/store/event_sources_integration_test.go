@@ -224,7 +224,7 @@ func TestCreateEventSubscription(t *testing.T) {
 	require.False(t, sub.CreatedAt.
 		IsZero())
 
-	subs, err := q.ListEventSubscriptionsBySource(ctx, src.ID)
+	subs, err := q.ListEventSubscriptionsBySource(ctx, scopedProject(src.ProjectID), src.ID)
 	require.NoError(t, err)
 	require.Len(t, subs, 1)
 	require.Equal(t, sub.ID,
@@ -271,7 +271,7 @@ func TestDeleteEventSubscription(t *testing.T) {
 	require.NoError(t, q.CreateEventSubscription(ctx, sub))
 	require.NoError(t, q.DeleteEventSubscription(ctx, scopedProject(src.ProjectID), sub.ID))
 
-	subs, err := q.ListEventSubscriptionsBySource(ctx, src.ID)
+	subs, err := q.ListEventSubscriptionsBySource(ctx, scopedProject(src.ProjectID), src.ID)
 	require.NoError(t, err)
 	require.Len(t, subs, 0)
 

@@ -241,7 +241,7 @@ func TestSecurityEventSourcePayloads(t *testing.T) {
 			GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 				return &domain.EventSource{ID: "src-1", ProjectID: projectID, Name: name, Enabled: true}, nil
 			},
-			ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+			ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
 				return []domain.EventSubscription{{ID: "sub-1", SourceID: "src-1", TargetType: "job", TargetID: "job-1", Enabled: true}}, nil
 			},
 			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {

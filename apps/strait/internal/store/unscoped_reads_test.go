@@ -17,6 +17,8 @@ import (
 // under how its tenant is bound. A new read takes a scope or is listed here, and
 // a read that gains one leaves the list.
 var unscopedReads = map[string][]string{
+	// To convert. The statement filters on the id, and nothing makes the caller
+	// show where the id came from.
 	"takes the project or organization id as a string and binds it": {
 		"CountActiveEventTriggersByProject", "CountCronJobsByOrg", "CountEnvironmentsByOrg",
 		"CountEnvironmentsByProject", "CountEventTriggersFinishedBeforeForProject",
@@ -43,13 +45,17 @@ var unscopedReads = map[string][]string{
 		"ListWorkflowRunsByProject", "ListWorkflowRunsByTag", "ListWorkflowSnapshotsByWorkflow",
 		"ListWorkflows", "ListWorkflowsByTag",
 	},
+	// To convert. The caller checks the tenant of the row it gets or of the parent
+	// it names. A caller on the internal secret with no project learns the project
+	// from GetJob, GetRun, GetWorkflow and their like, so those need that call to
+	// name its project first.
 	"keyed by the id of a row or of its parent, with no tenant filter of its own": {
 		"CountActiveRunsForJob", "CountActiveWorkflowRunsByVersion", "CountBatchBufferItems",
 		"CountIncompleteCompensationRuns", "CountNonTerminalStepRuns", "CountRunIterations",
 		"CountRunningWorkflowRuns", "CountRunsForJobSince", "GetCostGateDefaultAction",
-		"GetDebugBundle", "GetEventSubscription", "GetEventTriggerByEventKey",
+		"GetDebugBundle", "GetEventTriggerByEventKey",
 		"GetEventTriggerByJobRunID", "GetEventTriggerByStepRunID", "GetJob", "GetJobAtVersion",
-		"GetJobCostEstimate", "GetJobDependency", "GetJobDependencyListVersion",
+		"GetJobCostEstimate", "GetJobDependencyListVersion",
 		"GetJobHealthStats", "GetJobHealthStatsForWindows", "GetJobMemory", "GetJobMemoryForActiveRun", "GetJobSLO",
 		"GetLatestCheckpoint", "GetOrCreateWorkflowSnapshot", "GetRun", "GetRunByIdempotencyKey",
 		"GetRunState", "GetRunStateForActiveRun", "GetRunStatus", "GetRunTokenState",
@@ -59,8 +65,7 @@ var unscopedReads = map[string][]string{
 		"GetWorkflowRunWithCacheVersion", "GetWorkflowRunsByParent", "GetWorkflowStep",
 		"GetWorkflowStepApprovalByStepRunID", "GetWorkflowStepCompletionSummary", "GetWorkflowStepRun",
 		"GetWorkflowVersion", "GetWorkflowVersionByVersionID", "ListActiveWorkflowVersions",
-		"ListBatchBufferItems", "ListChildRuns", "ListDependentsByDependencyJob",
-		"ListEventSubscriptionsBySource", "ListEvents", "ListEventsAsc", "ListEventsByRunFiltered",
+		"ListBatchBufferItems", "ListChildRuns", "ListDependentsByDependencyJob", "ListEvents", "ListEventsAsc", "ListEventsByRunFiltered",
 		"ListFailedStepRunRefs", "ListJobDependencies", "ListJobMemory", "ListJobMemoryForActiveRun",
 		"ListJobSLOs", "ListRunCheckpoints", "ListRunLineage", "ListRunOutputs",
 		"ListRunResourceSnapshots", "ListRunState", "ListRunStateForActiveRun",
@@ -70,6 +75,7 @@ var unscopedReads = map[string][]string{
 		"ListWorkflowRuns", "ListWorkflowStepDecisions", "ListWorkflowStepRunsByIDs",
 		"ListWorkflowVersions",
 	},
+	// Platform paths: no request reaches these.
 	"reads across projects for a background loop and takes no SystemScope": {
 		"CountAuditEventsDeadletter", "CountClaimableOutbox", "CountEventTriggersFinishedBefore",
 		"CountPendingRetries", "CountPendingWebhookDeliveries", "CountUnconsumedOutbox",
@@ -83,6 +89,7 @@ var unscopedReads = map[string][]string{
 		"ListRunsPastDeadline", "ListStaleRuns", "ListStalledWorkflowRuns",
 		"ListStepRunsMissingProgression", "ListTimedOutWorkflowRuns", "ListWaitingStepRunsWithoutWait",
 	},
+	// Platform paths: the secret is what finds the tenant.
 	"looked up by a secret before the caller has a project": {
 		"GetAPIKeyByHash", "GetDeviceCodeByDeviceCode", "GetDeviceCodeByUserCode",
 	},

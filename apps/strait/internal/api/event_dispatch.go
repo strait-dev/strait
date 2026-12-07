@@ -202,7 +202,7 @@ func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatc
 	d.duplicate = duplicate
 	d.outcomes = append([]domain.InboundEventOutcome{}, d.event.Outcomes...)
 
-	subs, err := s.store.ListEventSubscriptionsBySource(ctx, d.source.ID)
+	subs, err := s.store.ListEventSubscriptionsBySource(ctx, d.scope, d.source.ID)
 	if err != nil {
 		return fmt.Errorf("list subscriptions: %w", err)
 	}

@@ -49,7 +49,7 @@ func (e *trigEventStore) mock() *APIStoreMock {
 			src.Name = name
 			return &src, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
 			e.listHits.Add(1)
 			e.mu.Lock()
 			defer e.mu.Unlock()
