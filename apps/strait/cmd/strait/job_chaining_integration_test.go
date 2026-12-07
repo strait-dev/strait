@@ -73,6 +73,7 @@ func newChainingEnv(t *testing.T) chainingEnv {
 	}
 	require.NoError(t, env.queries.CreateProject(ctx, &domain.Project{ID: env.project, OrgID: "org-chaining", Name: "chaining"}))
 	engine := workflow.NewWorkflowEngine(env.queries, env.queue, slog.Default())
+	steps := workflow.NewStepCallback(env.queries, engine, slog.Default())
 	env.deps = workerRuntimeDeps{
 		config: &config.Config{
 			PollerInterval:        25 * time.Millisecond,
@@ -87,8 +88,13 @@ func newChainingEnv(t *testing.T) chainingEnv {
 		txPool:         chainingDB.Pool,
 		dbPool:         chainingDB.Pool,
 		queue:          env.queue,
-		stepCallback:   workflow.NewStepCallback(env.queries, engine, slog.Default()),
+		stepCallback:   steps,
 		workflowEngine: engine,
+		dispatch: dispatchRuntime{
+			dataPath:     dataPath{pool: chainingDB.Pool, queries: env.queries, queue: env.queue},
+			engine:       engine,
+			stepCallback: steps,
+		},
 	}
 	env.startExecutor(t)
 	return env

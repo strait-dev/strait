@@ -96,9 +96,16 @@ type Config struct {
 	AuditDLQMaxReclaimAttempts int   `env:"AUDIT_DLQ_MAX_RECLAIM_ATTEMPTS" default:"10"`
 	AuditExportRowCapDefault   int64 `env:"AUDIT_EXPORT_ROW_CAP_DEFAULT" default:"1000000"`
 
-	// Database connection pool tuning
-	DBMaxConns          int32         `env:"DB_MAX_CONNS" default:"50"`
-	DBMinConns          int32         `env:"DB_MIN_CONNS" default:"10"`
+	// Database connection pool tuning. DBMaxConns is the budget of one process,
+	// split into one pool per path; a per-path size of 0 takes that path's share.
+	DBMaxConns           int32 `env:"DB_MAX_CONNS" default:"50"`
+	DBMinConns           int32 `env:"DB_MIN_CONNS" default:"10"`
+	DBAPIMaxConns        int32 `env:"DB_API_MAX_CONNS" default:"0"`
+	DBDispatchMaxConns   int32 `env:"DB_DISPATCH_MAX_CONNS" default:"0"`
+	DBBackgroundMaxConns int32 `env:"DB_BACKGROUND_MAX_CONNS" default:"0"`
+	DBAnalyticsMaxConns  int32 `env:"DB_ANALYTICS_MAX_CONNS" default:"0"`
+	DBLockMaxConns       int32 `env:"DB_LOCK_MAX_CONNS" default:"0"`
+
 	DBMaxConnLifetime   time.Duration `env:"DB_MAX_CONN_LIFETIME" default:"30m"`
 	DBMaxConnIdleTime   time.Duration `env:"DB_MAX_CONN_IDLE_TIME" default:"5m"`
 	DBHealthCheckPeriod time.Duration `env:"DB_HEALTH_CHECK_PERIOD" default:"30s"`

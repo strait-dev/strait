@@ -1,0 +1,148 @@
+package store
+
+import (
+	"fmt"
+
+	"strait/internal/config"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// PoolClass names the path a connection pool serves. Each path has a pool of its
+// own so that one that holds every connection cannot stall the others.
+type PoolClass string
+
+const (
+	// PoolShared serves every path when there are too few connections to split.
+	PoolShared PoolClass = "shared"
+	// PoolAPI serves HTTP requests, triggers included.
+	PoolAPI PoolClass = "api"
+	// PoolDispatch serves claims, heartbeats and completions.
+	PoolDispatch PoolClass = "dispatch"
+	// PoolBackground serves the scheduler, the outbox relay and the delivery
+	// workers.
+	PoolBackground PoolClass = "background"
+	// PoolAnalytics serves analytics reads.
+	PoolAnalytics PoolClass = "analytics"
+	// PoolLocks holds the sessions of the scheduler's leader locks. A pass keeps
+	// its lock session while it takes background connections, so the two cannot
+	// come out of one pool: see specs/lock-sessions.
+	PoolLocks PoolClass = "locks"
+)
+
+// Bounds of the lock session pool. A loop that finds it full waits for another
+// loop's pass to end.
+const (
+	minLockConns int32 = 4
+	maxLockConns int32 = 8
+)
+
+// PoolSpec is one pool a process opens.
+type PoolSpec struct {
+	Class    PoolClass
+	MaxConns int32
+	MinConns int32
+}
+
+// PoolPlan is the pools a process opens and which of them serves each path.
+type PoolPlan struct {
+	Pools      []PoolSpec
+	API        PoolClass
+	Dispatch   PoolClass
+	Background PoolClass
+	Analytics  PoolClass
+	// Locks is empty when leader locks are taken on the background pool's own
+	// connections: a process with no scheduler, or one with a shared pool.
+	Locks PoolClass
+}
+
+type poolShare struct {
+	class      PoolClass
+	percent    int32
+	configured int32
+}
+
+// PlanPools splits DB_MAX_CONNS between the paths the mode of cfg runs.
+func PlanPools(cfg *config.Config) PoolPlan {
+	if cfg.DBMaxConns < config.DBMinConnsForPoolSplit {
+		return PoolPlan{
+			Pools: []PoolSpec{{Class: PoolShared, MaxConns: cfg.DBMaxConns, MinConns: cfg.DBMinConns}},
+			API:   PoolShared, Dispatch: PoolShared, Background: PoolShared, Analytics: PoolShared,
+		}
+	}
+
+	plan := PoolPlan{API: PoolAPI, Dispatch: PoolDispatch, Background: PoolBackground, Analytics: PoolAnalytics}
+	api := poolShare{class: PoolAPI, percent: 40, configured: cfg.DBAPIMaxConns}
+	dispatch := poolShare{class: PoolDispatch, percent: 30, configured: cfg.DBDispatchMaxConns}
+	background := poolShare{class: PoolBackground, percent: 20, configured: cfg.DBBackgroundMaxConns}
+	analytics := poolShare{class: PoolAnalytics, percent: 10, configured: cfg.DBAnalyticsMaxConns}
+
+	shares := []poolShare{api, dispatch, background, analytics}
+	if cfg.Mode == "worker" {
+		shares = []poolShare{dispatch, background}
+		plan.API, plan.Analytics = PoolBackground, PoolBackground
+	}
+
+	remaining := cfg.DBMaxConns
+	var locks int32
+	if cfg.Mode != "api" {
+		plan.Locks = PoolLocks
+		locks = min(max(cfg.DBMaxConns/8, minLockConns), maxLockConns)
+		remaining -= locks
+		if cfg.DBLockMaxConns > 0 {
+			locks = cfg.DBLockMaxConns
+		}
+	}
+
+	for i, size := range splitConns(remaining, shares) {
+		if shares[i].configured > 0 {
+			size = shares[i].configured
+		}
+		plan.Pools = append(plan.Pools, PoolSpec{
+			Class:    shares[i].class,
+			MaxConns: size,
+			MinConns: min(int32(int64(cfg.DBMinConns)*int64(size)/int64(cfg.DBMaxConns)), size),
+		})
+	}
+	if plan.Locks != "" {
+		// No minimum: a lock session is only needed while a pass runs.
+		plan.Pools = append(plan.Pools, PoolSpec{Class: PoolLocks, MaxConns: locks})
+	}
+	return plan
+}
+
+// splitConns divides total in proportion to the shares. What rounding down
+// leaves over goes one connection at a time to the first shares.
+func splitConns(total int32, shares []poolShare) []int32 {
+	var percents int32
+	for _, share := range shares {
+		percents += share.percent
+	}
+	sizes := make([]int32, len(shares))
+	left := total
+	for i, share := range shares {
+		sizes[i] = int32(int64(total) * int64(share.percent) / int64(percents))
+		left -= sizes[i]
+	}
+	for i := range left {
+		sizes[int(i)%len(sizes)]++
+	}
+	return sizes
+}
+
+// NewClassPoolConfig returns the configuration of one pool of a plan: that of
+// NewPoolConfig with the pool's size, and an application name that tells the
+// pools apart in pg_stat_activity.
+func NewClassPoolConfig(cfg *config.Config, spec PoolSpec) (*pgxpool.Config, error) {
+	sized := *cfg
+	sized.DBMaxConns, sized.DBMinConns = spec.MaxConns, spec.MinConns
+	poolConfig, err := NewPoolConfig(&sized)
+	if err != nil {
+		return nil, fmt.Errorf("%s pool: %w", spec.Class, err)
+	}
+	params := poolConfig.ConnConfig.RuntimeParams
+	if !cfg.DBPgBouncerMode && params["application_name"] == "" {
+		params["application_name"] = "strait-" + string(spec.Class)
+	}
+	return poolConfig, nil
+}

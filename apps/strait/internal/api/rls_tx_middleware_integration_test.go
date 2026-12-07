@@ -57,11 +57,18 @@ func TestProjectReadsWithoutATransaction(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 
+	analyticsCfg := cfg.Copy()
+	analyticsCfg.ConnConfig.Tracer = nil
+	analytics, err := pgxpool.NewWithConfig(ctx, analyticsCfg)
+	require.NoError(t, err)
+	t.Cleanup(analytics.Close)
+
 	srv := NewServer(ServerDeps{
-		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
-		Store:  store.NewWithContextRouting(pool),
-		Queue:  newTriggerLimitPgQueQueue(t, db),
-		TxPool: pool,
+		Config:      &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+		Store:       store.NewWithContextRouting(pool),
+		Queue:       newTriggerLimitPgQueQueue(t, db),
+		TxPool:      pool,
+		AnalyticsDB: analytics,
 	})
 	t.Cleanup(srv.Close)
 
@@ -96,6 +103,25 @@ func TestProjectReadsWithoutATransaction(t *testing.T) {
 		own := get("/v1/api-keys", projectA)
 		require.Equal(t, http.StatusOK, own.Code, own.Body.String())
 		assert.NotContains(t, own.Body.String(), "key of "+projectB)
+	})
+
+	t.Run("DB-098 analytics reads take no connection of the API pool", func(t *testing.T) {
+		held, err := pool.Acquire(ctx)
+		require.NoError(t, err)
+		defer held.Release()
+
+		rec := get("/v1/analytics/performance", projectA)
+		assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	})
+
+	t.Run("DB-098 a full analytics pool leaves other reads their connections", func(t *testing.T) {
+		held, err := analytics.Acquire(ctx)
+		require.NoError(t, err)
+		defer held.Release()
+
+		rec := get("/v1/analytics/performance", projectA)
+		assert.Equal(t, http.StatusTooManyRequests, rec.Code, rec.Body.String())
+		assert.Equal(t, http.StatusOK, get("/v1/jobs/"+jobA.ID, projectA).Code)
 	})
 
 	t.Run("REST-115 a read that gets no connection is told to retry", func(t *testing.T) {

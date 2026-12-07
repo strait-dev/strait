@@ -182,6 +182,9 @@ func (q *PgQueQueue) ensureRoute(ctx context.Context, db store.DBTX, routeKey, q
 		return fmt.Errorf("pgque route upsert: %w", err)
 	}
 	q.invalidateWorkerRouteCache(routeKey)
+	if q.cfg.OnNewRoute != nil {
+		q.cfg.OnNewRoute(routeKey)
+	}
 	client := q.pgque(db)
 	if err := client.createQueue(ctx, queueName); err != nil {
 		return err

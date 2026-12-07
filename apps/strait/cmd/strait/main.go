@@ -197,18 +197,20 @@ func runServe(ctx context.Context, modeOverride string) error {
 		slog.Info("clickhouse enabled", "database", cfg.ClickHouseDatabase)
 	}
 
-	// DB pool must be deferred before the exporter so LIFO order ensures:
-	// exporter.Stop() (flush + goroutine drain) runs before dbPool.Close().
+	// The DB pools must be deferred before the exporter so LIFO order ensures:
+	// exporter.Stop() (flush + goroutine drain) runs before pools.Close().
 	waker := wake.New(slog.Default())
-	dbPool, err := connectDatabase(ctx, cfg, waker.Instrument)
+	pools, err := connectDatabasePools(ctx, cfg, waker.Instrument)
 	if err != nil {
 		if chClient != nil {
 			_ = chClient.Close()
 		}
 		return err
 	}
-	defer dbPool.Close()
-	defer startWaker(ctx, waker, dbPool)()
+	defer pools.Close()
+	// A wake is what lets an idle executor claim at once, so it is sent on the
+	// dispatch pool.
+	defer startWaker(ctx, waker, pools.dispatch)()
 	if chClient != nil {
 		defer chClient.Close()
 	}
@@ -233,9 +235,9 @@ func runServe(ctx context.Context, modeOverride string) error {
 		)
 	}
 
-	poolTuner, err := store.NewPoolTuner(dbPool, slog.Default(), cfg.DBMaxConns, cfg.DBMinConns)
+	poolTuners, err := newPoolTuners(pools)
 	if err != nil {
-		return fmt.Errorf("init pool tuner: %w", err)
+		return err
 	}
 
 	// Run migrations
@@ -243,7 +245,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return fmt.Errorf("run migrations: %w", err)
 	}
 
-	cacheWarmer, err := store.NewCacheWarmer(dbPool, slog.Default())
+	cacheWarmer, err := store.NewCacheWarmer(pools.api, slog.Default())
 	if err != nil {
 		return fmt.Errorf("init cache warmer: %w", err)
 	}
@@ -253,36 +255,19 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	// Create dependencies.
 	//
-	// NewWithContextRouting wraps the pool in a DBTX that transparently
-	// routes through a per-request transaction when one is bound to the
-	// request context (see store.ContextWithTx and the rlsTxMiddleware
-	// in internal/api). Worker-mode code paths never bind a tx so the
-	// wrapper falls through to the pool — zero behavior change there.
-	// The API path gets real RLS enforcement because the middleware
-	// begins a tx, runs SELECT set_config('app.current_project_id', ...)
-	// on it, and every subsequent store call inside the request runs on
-	// the same tx.
-	queries := store.NewWithContextRouting(dbPool)
-	if chClient != nil {
-		queries.SetClickHouseDB(chClient.DB())
-	}
-	if err := setQueryKeys(queries, cfg); err != nil {
-		return err
-	}
+	// Each path gets a store and a queue on its own pool. The stores route
+	// through the request transaction or read scope on the context (see
+	// store.NewWithContextRouting), which is how row level security applies to
+	// API requests; work with neither goes straight to the pool.
 	sealer, err := newSealer(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	queries.SetSealer(sealer)
-	bp := queue.NewBackpressure(dbPool, queue.BackpressureConfig{
+	bp := queue.NewBackpressure(pools.api, queue.BackpressureConfig{
 		DefaultMaxTokens:    cfg.BackpressureDefaultMaxTokens,
 		DefaultRefillPerSec: cfg.BackpressureDefaultRefillPerSec,
 		LocalLeaseSize:      cfg.BackpressureLocalLeaseSize,
 	}, cfg.BackpressureEnabled)
-	runWriter := queue.NewPostgresRunWriter(
-		dbPool,
-		queue.WithBackpressureController(bp),
-	)
 	pub, rdb, err := connectRedis(ctx, cfg)
 	if err != nil {
 		return err
@@ -291,24 +276,33 @@ func runServe(ctx context.Context, modeOverride string) error {
 	// Runs first: the publisher's subscriptions must stop before their client.
 	defer func() { _ = pub.Close() }()
 
-	usageRT, err := newUsageRuntime(cfg, dbPool, rdb)
+	usageRT, err := newUsageRuntime(cfg, pools.api, rdb)
 	if err != nil {
 		return err
 	}
-	q := queue.NewPgQueQueue(dbPool, runWriter, queue.PgQueConfig{
+	paths, err := newDataPaths(pools, queue.PgQueConfig{
 		MaintenanceInterval: cfg.QueuePgQueMaintenanceInterval,
 		RotationPeriod:      cfg.QueuePgQueRotationPeriod,
 		Lease:               cfg.StaleThreshold,
 		RunAdmission:        queue.UsageRunAdmission(usageRT.svc),
+	}, bp, func(queries *store.Queries) error {
+		if chClient != nil {
+			queries.SetClickHouseDB(chClient.DB())
+		}
+		queries.SetSealer(sealer)
+		return setQueryKeys(queries, cfg)
 	})
+	if err != nil {
+		return err
+	}
 
 	g := concpool.New().WithContext(ctx).WithFailFast()
-	g.Go(func(ctx context.Context) error {
-		return poolTuner.Run(ctx)
-	})
+	for _, tuner := range poolTuners {
+		g.Go(tuner.Run)
+	}
 	cacheRegistry, cacheBus := startCacheBus(g, pub)
 	g.Go(func(ctx context.Context) error {
-		q.RunTicker(ctx)
+		paths.dispatch.queue.RunTicker(ctx)
 		return nil
 	})
 	startUsageReconcile(g, usageRT)
@@ -336,16 +330,24 @@ func runServe(ctx context.Context, modeOverride string) error {
 	} else if cfg.EncryptionKey != "" && encErr != nil {
 		slog.Warn("failed to create encryptor for webhook secrets; webhook signature decryption disabled", "error", encErr)
 	}
-	eventNotifier := webhook.NewEventNotifier(queries, slog.Default(), webhookOptions...)
+	eventNotifier := webhook.NewEventNotifier(paths.background.queries, slog.Default(), webhookOptions...)
 
-	workflowEngine := workflow.NewWorkflowEngine(queries, q, slog.Default()).
-		WithMaxNestingDepth(cfg.MaxWorkflowNestingDepth).
-		WithMetrics(metrics).
-		WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
-	stepCallback := workflow.NewStepCallback(queries, workflowEngine, slog.Default()).
-		WithMetrics(metrics).
-		WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
-	processor := workflow.NewProgressionProcessor(queries, stepCallback, workflow.ProgressionProcessorConfig{
+	// Workflow progression runs on the path of whoever drives it.
+	newWorkflows := func(path dataPath) workflowRuntime {
+		engine := workflow.NewWorkflowEngine(path.queries, path.queue, slog.Default()).
+			WithMaxNestingDepth(cfg.MaxWorkflowNestingDepth).
+			WithMetrics(metrics).
+			WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
+		callback := workflow.NewStepCallback(path.queries, engine, slog.Default()).
+			WithMetrics(metrics).
+			WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
+		return workflowRuntime{engine: engine, callback: callback}
+	}
+	apiWorkflows := newWorkflows(paths.api)
+	dispatchWorkflows := newWorkflows(paths.dispatch)
+	backgroundWorkflows := newWorkflows(paths.background)
+
+	processor := workflow.NewProgressionProcessor(paths.dispatch.queries, dispatchWorkflows.callback, workflow.ProgressionProcessorConfig{
 		Interval: 100 * time.Millisecond,
 		Limit:    100,
 		Logger:   slog.Default(),
@@ -364,9 +366,9 @@ func runServe(ctx context.Context, modeOverride string) error {
 	healthReg := health.NewRegistry()
 	healthReg.Register(health.NewChecker("database", store.New(probePool).Ping))
 	healthReg.Register(health.NewRedisChecker(redisPingerAdapter{rdb}))
-	healthReg.Register(health.NewAuditProbe(queries))
-	healthReg.Register(health.NewAuditDMLGuardProbe(queries))
-	logAuditDMLGuardStartup(ctx, queries, metrics)
+	healthReg.Register(health.NewAuditProbe(paths.api.queries))
+	healthReg.Register(health.NewAuditDMLGuardProbe(paths.api.queries))
+	logAuditDMLGuardStartup(ctx, paths.api.queries, metrics)
 
 	var apiEncryptor api.Encryptor
 	apiEncryptor, err = crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...)
@@ -376,25 +378,25 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	// Startup safety checks prevent silent corruption when required queue
 	// triggers or migrations are missing.
-	if err := scheduler.EnsureQueueTriggersPresent(ctx, dbPool); err != nil {
+	if err := scheduler.EnsureQueueTriggersPresent(ctx, pools.api); err != nil {
 		return fmt.Errorf("queue trigger check: %w", err)
 	}
-	if err := queries.CheckMigrationState(ctx, nil); err != nil {
+	if err := paths.api.queries.CheckMigrationState(ctx, nil); err != nil {
 		return fmt.Errorf("migration state: %w", err)
 	}
 
 	startWebhookWorker(g, cfg, eventNotifier)
-	startNotificationWorker(g, cfg, queries, metrics)
-	startBudgetRelease(g, cfg.Mode, usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default()).WithEstimator(queries))
-	startLogDrainWorker(g, cfg, queries, metrics)
-	startDBWatchdog(g, cfg, dbPool)
-	startQueueHealthSampler(g, dbPool)
-	startDBPoolSampler(g, dbPool)
+	startNotificationWorker(g, cfg, paths.background.queries, metrics)
+	startBudgetRelease(g, cfg.Mode, usage.NewBudgets(usage.NewPGBudgetStore(paths.background.queries), slog.Default()).WithEstimator(paths.background.queries))
+	startLogDrainWorker(g, cfg, paths.background.queries, metrics)
+	startDBWatchdog(g, cfg, pools.background)
+	startQueueHealthSampler(g, pools.background)
+	startDBPoolSamplers(g, pools)
 	var chAnalytics api.AnalyticsStore
 	if chClient != nil {
-		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(dbPool))
+		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analytics))
 	}
-	workerPlane, err := startGRPCServer(g, cfg, queries, pub, rdb, q, version, apiEncryptor,
+	workerPlane, err := startGRPCServer(g, cfg, paths.dispatch.queries, pub, rdb, paths.dispatch.queue, version, apiEncryptor,
 		grpcserver.WithConnectionLimit(usage.NewConnectionLimiter(usageRT.svc, rdb)))
 	if err != nil {
 		return fmt.Errorf("starting grpc server: %w", err)
@@ -402,17 +404,18 @@ func runServe(ctx context.Context, modeOverride string) error {
 	startAPIServer(apiServerDeps{
 		group:              g,
 		config:             cfg,
-		queries:            queries,
-		txPool:             dbPool,
-		dbPool:             dbPool,
-		queue:              q,
+		queries:            paths.api.queries,
+		txPool:             paths.api.pool,
+		dbPool:             paths.api.pool,
+		analyticsPool:      pools.analytics,
+		queue:              paths.api.queue,
 		publisher:          pub,
 		cacheRegistry:      cacheRegistry,
 		cacheBus:           cacheBus,
 		metricsHandler:     metricsHandler,
 		metrics:            metrics,
-		stepCallback:       stepCallback,
-		workflowEngine:     workflowEngine,
+		stepCallback:       apiWorkflows.callback,
+		workflowEngine:     apiWorkflows.engine,
 		healthRegistry:     healthReg,
 		redisClient:        rdb,
 		encryptor:          apiEncryptor,
@@ -421,20 +424,24 @@ func runServe(ctx context.Context, modeOverride string) error {
 		usage:              usageRT,
 	})
 	startWorker(workerRuntimeDeps{
-		group:              g,
-		config:             cfg,
-		queries:            queries,
-		txPool:             dbPool,
-		dbPool:             dbPool,
-		queue:              q,
+		group:         g,
+		config:        cfg,
+		queries:       paths.background.queries,
+		txPool:        paths.background.pool,
+		dbPool:        paths.background.pool,
+		analyticsPool: pools.analytics,
+		dispatch: dispatchRuntime{
+			dataPath: paths.dispatch, engine: dispatchWorkflows.engine, stepCallback: dispatchWorkflows.callback,
+		},
+		queue:              paths.background.queue,
 		backpressure:       bp,
 		publisher:          pub,
 		cacheRegistry:      cacheRegistry,
 		cacheBus:           cacheBus,
 		redisClient:        rdb,
 		metrics:            metrics,
-		stepCallback:       stepCallback,
-		workflowEngine:     workflowEngine,
+		stepCallback:       backgroundWorkflows.callback,
+		workflowEngine:     backgroundWorkflows.engine,
 		healthRegistry:     healthReg,
 		clickHouseExporter: chExporter,
 		workerPlane:        workerPlane,

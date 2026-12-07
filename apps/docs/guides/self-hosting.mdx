@@ -92,7 +92,7 @@ Both are required. Strait fails fast when PostgreSQL or Redis is missing or unre
 | Small self-host | 2 CPU, 4 GB RAM | `WORKER_CONCURRENCY=25`, `DB_MAX_CONNS=50` |
 | Production single node | 4 CPU, 8 GB RAM | `WORKER_CONCURRENCY=50`, `DB_MAX_CONNS=100` |
 
-Keep `DB_MAX_CONNS` greater than or equal to `WORKER_CONCURRENCY`, then add headroom for API requests, migrations, the event relay, and the dashboard. If you scale Strait horizontally, multiply `DB_MAX_CONNS` by the number of Strait containers and make sure PostgreSQL `max_connections` can handle the total.
+`DB_MAX_CONNS` is split into [one pool per path](/configuration/environment-variables#connection-pools): API requests, run dispatch, background work, and analytics. A worker holds a database connection only while it runs a statement, not while it waits for your endpoint, so raise `DB_DISPATCH_MAX_CONNS` or `DB_MAX_CONNS` when `strait_db_pool_*` shows the dispatch pool full. Add headroom for migrations and the dashboard. If you scale Strait horizontally, multiply `DB_MAX_CONNS` by the number of Strait containers and make sure PostgreSQL `max_connections` can handle the total.
 
 ## Configuration
 

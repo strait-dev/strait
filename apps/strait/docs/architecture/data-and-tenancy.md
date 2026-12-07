@@ -107,7 +107,7 @@ such a session sees no rows, and triggering a run fails.
 
 These run under it:
 
-- Background work on the shared pool: the executor, queue routing and claim, the scheduler's loops
+- Work with no request scope: the executor, queue routing and claim, the scheduler's loops
   and sweeps, workflow progression, webhook, notification and log drain delivery, and the worker
   gRPC stream.
 - Enqueue. The run writer uses the pool, not the request's transaction.
@@ -189,6 +189,34 @@ with a jittered delay. If the last attempt fails too, the error is a `TxConflict
 matches `ErrTxConflict`. Any other error is returned after one attempt. A `RunInTx` inside an
 open transaction joins it and does not retry, because the outer transaction owns the retry. The
 function may run more than once, so it must have no effect outside the database.
+
+## Connection pools
+
+A process has one pool per path, so that a path that holds every connection cannot stall the
+others. `store.PlanPools` splits `DB_MAX_CONNS` between them, and `cmd/strait/pools.go` gives each
+path its own `store.Queries`, queue and workflow engine.
+
+| Pool | What runs on it |
+|---|---|
+| `api` | HTTP requests, triggers included, and the usage meter |
+| `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, workflow progression, the queue ticker |
+| `background` | the scheduler's loops, the event relay, webhook, notification and log drain delivery, samplers |
+| `analytics` | `/v1/analytics`, cost and anomaly queries |
+| `locks` | the sessions of the scheduler's leader locks, and nothing else |
+
+A worker has no `api` or `analytics` pool, and a budget under 16 connections is one pool. The
+database health check runs on one further connection, outside the budget (`connectProbeDatabase`).
+
+- Leader locks have a pool of their own because a pass keeps its lock session while it takes other
+  connections. Out of one pool, loops can each hold the first and wait for the second forever
+  ([specs/lock-sessions](../../specs/lock-sessions/README.md)). A pass must not take a second
+  leader lock.
+- Moving a read to the analytics pool (`store.ContextReadingFrom`) keeps its read scope, so row
+  level security applies there as it does on the `api` pool.
+- Only the dispatch queue claims. The other queues of the process tell it about a new route
+  (`PgQueConfig.OnNewRoute`), so a run does not wait for its list of routes to expire.
+- New code takes the store of the path it runs on. A request handler that must not wait behind
+  other requests is not a reason to use the `dispatch` or `background` pool.
 
 ## The event outbox
 

@@ -450,6 +450,7 @@ func (s *Server) routes() chi.Router {
 
 		r.Route("/analytics", func(r chi.Router) {
 			r.Use(s.requireProjectWideAnalytics)
+			r.Use(s.readFromAnalyticsPool)
 			// Community analytics (Postgres-backed, always available)
 			r.With(s.requirePermission(domain.ScopeStatsRead)).Get("/performance", TypedHandler(s, http.StatusOK, s.handleGetPerformanceAnalytics))
 			r.With(s.requirePermission(domain.ScopeStatsRead)).Get("/costs", TypedHandler(s, http.StatusOK, s.handleGetCostAnalytics))

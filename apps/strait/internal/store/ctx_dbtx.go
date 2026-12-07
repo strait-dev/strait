@@ -77,7 +77,7 @@ func (c *ctxAwareDBTX) Exec(ctx context.Context, sql string, arguments ...any) (
 		return tx.Exec(ctx, sql, arguments...)
 	}
 	if scope, ok := readScopeFromContext(ctx); ok {
-		return scope.exec(ctx, c.pool, sql, arguments)
+		return scope.exec(ctx, scope.on(c.pool), sql, arguments)
 	}
 	return c.pool.Exec(ctx, sql, arguments...)
 }
@@ -87,7 +87,7 @@ func (c *ctxAwareDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.
 		return tx.Query(ctx, sql, args...)
 	}
 	if scope, ok := readScopeFromContext(ctx); ok {
-		return scope.query(ctx, c.pool, sql, args)
+		return scope.query(ctx, scope.on(c.pool), sql, args)
 	}
 	return c.pool.Query(ctx, sql, args...)
 }
@@ -97,7 +97,7 @@ func (c *ctxAwareDBTX) QueryRow(ctx context.Context, sql string, args ...any) pg
 		return tx.QueryRow(ctx, sql, args...)
 	}
 	if scope, ok := readScopeFromContext(ctx); ok {
-		return scope.queryRow(ctx, c.pool, sql, args)
+		return scope.queryRow(ctx, scope.on(c.pool), sql, args)
 	}
 	return c.pool.QueryRow(ctx, sql, args...)
 }
@@ -106,11 +106,16 @@ func (c *ctxAwareDBTX) Begin(ctx context.Context) (pgx.Tx, error) {
 	if tx, ok := TxFromContext(ctx); ok {
 		return tx.Begin(ctx)
 	}
-	beginner, ok := c.pool.(TxBeginner)
+	pool := c.pool
+	scope, scoped := readScopeFromContext(ctx)
+	if scoped {
+		pool = scope.on(pool)
+	}
+	beginner, ok := pool.(TxBeginner)
 	if !ok {
 		return nil, noTxSupportError("begin")
 	}
-	if scope, ok := readScopeFromContext(ctx); ok {
+	if scoped {
 		return scope.begin(ctx, beginner.Begin)
 	}
 	return beginner.Begin(ctx)
@@ -123,11 +128,16 @@ func (c *ctxAwareDBTX) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx,
 		}
 		return tx.Begin(ctx)
 	}
-	beginner, ok := c.pool.(TxBeginnerOptions)
+	pool := c.pool
+	scope, scoped := readScopeFromContext(ctx)
+	if scoped {
+		pool = scope.on(pool)
+	}
+	beginner, ok := pool.(TxBeginnerOptions)
 	if !ok {
 		return nil, noTxSupportError("begin with options")
 	}
-	if scope, ok := readScopeFromContext(ctx); ok {
+	if scoped {
 		return scope.begin(ctx, func(ctx context.Context) (pgx.Tx, error) { return beginner.BeginTx(ctx, opts) })
 	}
 	return beginner.BeginTx(ctx, opts)

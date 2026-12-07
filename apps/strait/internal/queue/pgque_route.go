@@ -511,6 +511,11 @@ func (q *PgQueQueue) cacheWorkerRoutesForRef(ref domain.WorkerQueueRef, routes [
 	}
 }
 
+// ForgetWorkerRoutes drops the cached list of routes that routeKey belongs to.
+func (q *PgQueQueue) ForgetWorkerRoutes(routeKey string) {
+	q.invalidateWorkerRouteCache(routeKey)
+}
+
 func (q *PgQueQueue) invalidateWorkerRouteCache(routeKey string) {
 	prefix := pgQueWorkerRoutePrefix(routeKey)
 	if prefix == "" {

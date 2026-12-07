@@ -263,6 +263,7 @@ func WiringFiles() []string {
 	return []string{
 		"cmd/strait/main.go",
 		"cmd/strait/migrate.go",
+		"cmd/strait/pools.go",
 		"cmd/strait/services.go",
 	}
 }

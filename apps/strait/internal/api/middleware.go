@@ -1233,6 +1233,18 @@ func isReadMethod(method string) bool {
 	}
 }
 
+// readFromAnalyticsPool moves the reads of the request to the analytics pool, so
+// a slow report holds no connection that triggers and other reads need. The
+// reads stay held to the request's project.
+func (s *Server) readFromAnalyticsPool(next http.Handler) http.Handler {
+	if s.analyticsDB == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(store.ContextReadingFrom(r.Context(), s.analyticsDB)))
+	})
+}
+
 // serveProjectRead runs a request that only reads. It opens no transaction: the
 // store sends each statement with the project in one round trip, so row level
 // security applies and no connection is held between statements. A statement

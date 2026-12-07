@@ -1453,6 +1453,7 @@ linters:
             - "**/cmd/**"
             - "!**/cmd/strait/main.go"
             - "!**/cmd/strait/migrate.go"
+            - "!**/cmd/strait/pools.go"
             - "!**/cmd/strait/services.go"
             - "!$test"
           deny:
