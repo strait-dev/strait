@@ -73,6 +73,14 @@ func (q *Queries) CreateEnvironmentWithOrgLimit(ctx context.Context, scope Proje
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEnvironmentWithOrgLimit")
 	defer span.End()
 
+	// Refused before the quota lock and count, so a bad scope sends nothing.
+	if _, _, err := bindScope(ctx, scope); err != nil {
+		return fmt.Errorf("create environment: %w", err)
+	}
+	if err := checkStamp("project_id", env.ProjectID, scope.ProjectID()); err != nil {
+		return fmt.Errorf("create environment: %w", err)
+	}
+
 	if maxEnvironments < 0 || orgID == "" {
 		return q.CreateEnvironment(ctx, scope, env)
 	}
