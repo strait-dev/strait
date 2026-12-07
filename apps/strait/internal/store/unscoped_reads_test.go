@@ -61,7 +61,7 @@ var unscopedReads = map[string][]string{
 		"ListRunResourceSnapshots", "ListRunState",
 		"ListRunnableStepRunsByWorkflowRun", "ListRunningStepRunsByWorkflowRun", "ListRunsByJob",
 		"ListStepRunStatusesByWorkflowRun", "ListStepRunsByWorkflowRun", "ListStepsByWorkflow",
-		"ListStepsByWorkflowVersion", "ListWaitingRunsByJobIDs", "ListWorkflowRunLabels",
+		"ListStepsByWorkflowVersion", "ListUncountedStepRuns", "ListWaitingRunsByJobIDs", "ListWorkflowRunLabels",
 		"ListWorkflowRuns", "ListWorkflowStepDecisions", "ListWorkflowStepRunsByIDs",
 		"ListWorkflowVersions",
 	},
@@ -72,12 +72,12 @@ var unscopedReads = map[string][]string{
 		"ListAPIKeysDueRotation", "ListAllJobSLOs", "ListApprovalsPastReminderPoint",
 		"ListAuditEventsDeadletter", "ListAuditEventsDeadletterWithAttempts", "ListCronWorkflows",
 		"ListDLQDepthByJob", "ListDueDebouncePending", "ListDueRuns",
-		"ListExpiredEventTriggers", "ListExpiredRuns", "ListExpiredWorkflowStepApprovals",
+		"ListExpiredRuns",
 		"ListFlushableBatches", "ListOrgsWithExecutingRuns", "ListOrphanedStepRuns",
 		"ListPendingRunWebhookDeliveries", "ListPendingWebhookRetries", "ListQueueDepthByJob",
 		"ListReceivedEventTriggersWithStaleSteps", "ListRecoverableStaleWorkerTaskRunIDs",
 		"ListRunsPastDeadline", "ListStaleRuns", "ListStalledWorkflowRuns",
-		"ListStepRunsMissingProgression", "ListTimedOutWorkflowRuns", "ListWaitingStepRunsWithoutWait",
+		"ListWaitingStepRunsWithoutWait",
 	},
 	// Platform paths: the secret is what finds the tenant.
 	"looked up by a secret before the caller has a project": {
