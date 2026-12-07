@@ -2,7 +2,6 @@ package queue
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -23,7 +22,8 @@ type pgQueActiveBatch struct {
 type pgQueBatchReservation struct {
 	Batch      *pgQueActiveBatch
 	Candidates []pgQueCandidate
-	Invalid    []pgQueMessage
+	// Invalid are the ids of the events whose payload names no run.
+	Invalid []int64
 }
 
 type pgQueWorkerRouteScanner func(routeKey string, remaining int) ([]domain.JobRun, error)
@@ -125,9 +125,7 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 			return claimed, nil
 		}
 
-		for _, msg := range reservation.Invalid {
-			q.nackReservedMessage(ctx, msg, "invalid ready event")
-		}
+		q.nackReserved(ctx, reservation.Batch.BatchID, reservation.Invalid, "invalid ready event")
 		if len(reservation.Candidates) == 0 {
 			if err := q.finishBatchReservation(ctx, state, reservation.Batch, nil); err != nil {
 				if len(claimed) > 0 {
@@ -148,9 +146,7 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 		case len(result.Claimed) == 0:
 			// Nothing in the batch can run now: delay its queued runs so the
 			// batch can be acked and later events read.
-			for _, candidate := range result.Waiting {
-				q.nackReservedMessage(ctx, candidate.Message, "not claimable")
-			}
+			q.nackReserved(ctx, reservation.Batch.BatchID, messageIDs(result.Waiting), "not claimable")
 			returned = nil
 		}
 		for i := range result.Claimed {
@@ -181,10 +177,24 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 	return claimed, nil
 }
 
-func (q *PgQueQueue) nackReservedMessage(ctx context.Context, msg pgQueMessage, reason string) {
-	if err := q.pgque(q.db).nack(ctx, msg, q.cfg.NackDelay, reason); err != nil {
-		q.logBackgroundError(ctx, "nack", "pgque nack failed", fmt.Errorf("%s: %w", reason, err))
+// nackReserved returns events of a reserved batch for redelivery, all in one
+// statement: a batch that a concurrency limit holds back returns every event it
+// has. A failure is logged and the ready-run reconciler sends the runs again.
+func (q *PgQueQueue) nackReserved(ctx context.Context, batchID int64, msgIDs []int64, reason string) {
+	if len(msgIDs) == 0 {
+		return
 	}
+	if err := q.pgque(q.db).nackMany(ctx, batchID, msgIDs, q.cfg.NackDelay, reason); err != nil {
+		q.logBackgroundError(ctx, "nack", "pgque nack failed", fmt.Errorf("%s (%d events): %w", reason, len(msgIDs), err))
+	}
+}
+
+func messageIDs(candidates []pgQueCandidate) []int64 {
+	ids := make([]int64, len(candidates))
+	for i := range candidates {
+		ids[i] = candidates[i].Message.ID
+	}
+	return ids
 }
 
 // reserveFromActiveBatch hands the caller every event left in the route's batch,
@@ -216,11 +226,11 @@ func (q *PgQueQueue) reserveFromActiveBatch(ctx context.Context, state *pgQueRou
 	}
 
 	candidates := make([]pgQueCandidate, 0, len(batch.Messages))
-	var invalid []pgQueMessage
+	var invalid []int64
 	for _, msg := range batch.Messages {
-		var event pgQueReadyEvent
-		if err := json.Unmarshal([]byte(msg.Payload), &event); err != nil || event.RunID == "" {
-			invalid = append(invalid, msg)
+		event, err := decodePgQueReadyEvent(msg.Payload)
+		if err != nil || event.RunID == "" {
+			invalid = append(invalid, msg.ID)
 			continue
 		}
 		candidates = append(candidates, pgQueCandidate{Message: msg, Event: event})

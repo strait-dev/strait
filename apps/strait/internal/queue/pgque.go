@@ -113,16 +113,9 @@ type pgQueReadyEvent struct {
 }
 
 type pgQueMessage struct {
-	ID         int64
-	BatchID    int64
-	Type       string
-	Payload    string
-	RetryCount *int32
-	CreatedAt  time.Time
-	Extra1     *string
-	Extra2     *string
-	Extra3     *string
-	Extra4     *string
+	ID      int64
+	BatchID int64
+	Payload string
 }
 
 func NewPgQueQueue(db store.DBTX, runWriter *PostgresRunWriter, cfg PgQueConfig) *PgQueQueue {

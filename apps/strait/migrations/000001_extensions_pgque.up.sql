@@ -4,6 +4,9 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- Vendored PgQue SQL snapshot from https://github.com/NikolayS/PgQue main, sql/pgque.sql.
 -- Upstream header and license notices are preserved below.
+--
+-- Strait's own functions follow the snapshot at the end of this file; keep them when updating
+-- it. One of them, pgque.nack_many(), returns many events of one batch at once.
 
 -- pgque.sql -- PgQ Universal Edition
 -- Version: 0.2.0
@@ -7094,3 +7097,73 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION queue_grant_app_role(name) FROM PUBLIC;
+
+-- pgque.nack_many() is nack() for many events of one batch.
+--
+-- nack() reads the whole batch twice for each event (once itself, once in
+-- event_retry()), so returning N events of a batch one at a time reads about
+-- 2*N*N events. This reads the batch once. Each event is treated as nack()
+-- treats it: into retry_queue until it has used the queue's retries, then into
+-- the dead letter table. Both inserts skip an event that is already there, so a
+-- repeated call changes nothing. Returns how many of the named events the batch
+-- holds.
+create or replace function pgque.nack_many(
+    i_batch_id bigint,
+    i_msg_ids bigint[],
+    i_retry_after interval default '60 seconds',
+    i_reason text default null)
+returns integer as $$
+declare
+    v_sub         record;
+    v_max_retries int4;
+    v_retry_at    timestamptz;
+    v_found       integer;
+    v_dead        integer;
+begin
+    select s.sub_id, s.sub_queue, coalesce(q.queue_max_retries, 5) as max_retries
+    into v_sub
+    from pgque.subscription s
+    join pgque.queue q on q.queue_id = s.sub_queue
+    where s.sub_batch = i_batch_id;
+
+    if not found then
+        raise exception 'batch not found: %', i_batch_id;
+    end if;
+    v_max_retries := v_sub.max_retries;
+    -- Whole seconds, as nack() passes them to event_retry().
+    v_retry_at := current_timestamp
+        + make_interval(secs => extract(epoch from i_retry_after)::integer);
+
+    with ev as materialized (
+        select e.*
+        from pgque.get_batch_events(i_batch_id) e
+        join (select distinct unnest(i_msg_ids) as msg_id) m on m.msg_id = e.ev_id
+    ), retried as (
+        insert into pgque.retry_queue (ev_retry_after, ev_queue,
+            ev_id, ev_time, ev_txid, ev_owner, ev_retry, ev_type, ev_data,
+            ev_extra1, ev_extra2, ev_extra3, ev_extra4)
+        select v_retry_at, v_sub.sub_queue,
+               ev.ev_id, ev.ev_time, null, v_sub.sub_id, coalesce(ev.ev_retry, 0) + 1,
+               ev.ev_type, ev.ev_data,
+               ev.ev_extra1, ev.ev_extra2, ev.ev_extra3, ev.ev_extra4
+        from ev
+        where coalesce(ev.ev_retry, 0) < v_max_retries
+        on conflict (ev_owner, ev_id) do nothing
+    )
+    -- The second count is there for the event_dead() calls it makes.
+    select count(*),
+           count(case when coalesce(ev.ev_retry, 0) >= v_max_retries then
+               pgque.event_dead(i_batch_id, ev.ev_id,
+                   coalesce(i_reason, 'max retries exceeded'),
+                   ev.ev_time, ev.ev_txid::text::xid8, ev.ev_retry,
+                   ev.ev_type, ev.ev_data,
+                   ev.ev_extra1, ev.ev_extra2, ev.ev_extra3, ev.ev_extra4)
+           end)
+    into v_found, v_dead
+    from ev;
+
+    return v_found;
+end;
+$$ language plpgsql security definer set search_path = pgque, pg_catalog, pg_temp;
+revoke execute on function pgque.nack_many(bigint, bigint[], interval, text) from public;
+grant execute on function pgque.nack_many(bigint, bigint[], interval, text) to pgque_reader;
