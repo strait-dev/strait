@@ -21,7 +21,7 @@ type UsageReader interface {
 
 // UsageMeterTotal is one meter's total over the window.
 type UsageMeterTotal struct {
-	Meter  string `json:"meter" doc:"Meter name: runs, turns, actions, compute_cost, or token_cost."`
+	Meter  string `json:"meter" doc:"Meter name: runs, turns, actions, compute_cost, token_cost, or reported_cost. reported_cost is what runs reported about their own spend and is never charged for."`
 	Unit   string `json:"unit" doc:"Unit of amount. Cost meters are in microusd."`
 	Amount int64  `json:"amount"`
 }

@@ -15,6 +15,7 @@ Strait counts usage per project in five meters and refuses work past the limits 
 | `actions` | Actions. | actions |
 | `compute_cost` | Run compute cost. | microusd |
 | `token_cost` | Token cost. | microusd |
+| `reported_cost` | What runs reported they spent themselves, through [cost reports](/concepts/cost-budgets#reporting-what-a-run-costs). Cost budgets count it. It is never charged for. | microusd |
 
 Days and months are UTC.
 
@@ -40,7 +41,8 @@ curl -sS "$STRAIT_BASE_URL/v1/usage/meters?project_id=$STRAIT_PROJECT_ID&from=20
     { "meter": "turns", "unit": "turns", "amount": 0 },
     { "meter": "actions", "unit": "actions", "amount": 0 },
     { "meter": "compute_cost", "unit": "microusd", "amount": 24800 },
-    { "meter": "token_cost", "unit": "microusd", "amount": 0 }
+    { "meter": "token_cost", "unit": "microusd", "amount": 0 },
+    { "meter": "reported_cost", "unit": "microusd", "amount": 0 }
   ],
   "daily": [
     { "day": "2026-03-14", "meter": "runs", "amount": 90 }

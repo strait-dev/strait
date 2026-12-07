@@ -248,20 +248,22 @@ func (q *Queries) AggregateCostStatsHourly(ctx context.Context, hour time.Time) 
 	nextHour := hour.Add(time.Hour)
 
 	query := `
-		INSERT INTO cost_stats_hourly (project_id, hour, usage_cost_microusd, compute_cost_microusd, run_count)
+		INSERT INTO cost_stats_hourly (project_id, hour, usage_cost_microusd, compute_cost_microusd, run_count, reported_cost_microusd)
 		SELECT
 			b.project_id,
 			$1 AS hour,
-			COALESCE(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode = $3), 0) AS usage_cost_microusd,
+			0 AS usage_cost_microusd,
 			COALESCE(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode <> $3), 0) AS compute_cost_microusd,
-			COUNT(*) FILTER (WHERE b.execution_mode <> $3) AS run_count
+			COUNT(*) FILTER (WHERE b.execution_mode <> $3) AS run_count,
+			COALESCE(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode = $3), 0) AS reported_cost_microusd
 		FROM billing_cost_events b
 		WHERE b.created_at >= $1 AND b.created_at < $2
 		GROUP BY b.project_id
 		ON CONFLICT (project_id, hour) DO UPDATE SET
 			usage_cost_microusd = EXCLUDED.usage_cost_microusd,
 			compute_cost_microusd = EXCLUDED.compute_cost_microusd,
-			run_count = EXCLUDED.run_count`
+			run_count = EXCLUDED.run_count,
+			reported_cost_microusd = EXCLUDED.reported_cost_microusd`
 
 	_, err := q.db.Exec(ctx, query, hour, nextHour, domain.CostExecutionModeReported)
 	if err != nil {

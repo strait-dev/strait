@@ -182,7 +182,8 @@ func TestBudgetsPostgres(t *testing.T) {
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT state, failure_reason FROM runs WHERE id = $1`, claim.RunID).Scan(&state, &reason))
 		assert.Equal(t, "dead_letter", state)
 		assert.Equal(t, "non_retryable", reason)
-		assert.EqualValues(t, 51, usedTotal(t, testDB.Pool, f.project, usage.MeterTokenCost))
+		assert.EqualValues(t, 51, usedTotal(t, testDB.Pool, f.project, usage.MeterReportedCost))
+		assert.Zero(t, usedTotal(t, testDB.Pool, f.project, usage.MeterTokenCost), "a priced meter never holds reported cost")
 		assert.Zero(t, usedTotal(t, testDB.Pool, f.project, usage.MeterComputeCost))
 	})
 
@@ -200,7 +201,7 @@ func TestBudgetsPostgres(t *testing.T) {
 		}
 		wg.Wait()
 
-		assert.EqualValues(t, 40, usedTotal(t, testDB.Pool, f.project, usage.MeterTokenCost))
+		assert.EqualValues(t, 40, usedTotal(t, testDB.Pool, f.project, usage.MeterReportedCost))
 	})
 
 	t.Run("USE-061 a run held mid-run is paused with a hold and released when the limit is raised", func(t *testing.T) {
@@ -242,11 +243,12 @@ func TestBudgetsPostgres(t *testing.T) {
 		hour := time.Now().UTC().Truncate(time.Hour)
 		require.NoError(t, store.New(testDB.Pool).AggregateCostStatsHourly(ctx, hour))
 
-		var reported, compute, runs int64
+		var tokens, compute, runs, reported int64
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `
-			SELECT usage_cost_microusd, compute_cost_microusd, run_count
-			FROM cost_stats_hourly WHERE project_id = $1 AND hour = $2`, f.project, hour).Scan(&reported, &compute, &runs))
+			SELECT usage_cost_microusd, compute_cost_microusd, run_count, reported_cost_microusd
+			FROM cost_stats_hourly WHERE project_id = $1 AND hour = $2`, f.project, hour).Scan(&tokens, &compute, &runs, &reported))
 		assert.EqualValues(t, 300, reported)
+		assert.Zero(t, tokens)
 		assert.Equal(t, usage.HTTPCostPerRunMicrousd, compute)
 		assert.EqualValues(t, 1, runs)
 	})

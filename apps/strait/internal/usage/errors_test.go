@@ -66,7 +66,7 @@ func TestMeters(t *testing.T) {
 
 	t.Run("USE-001 the five meters have units and parse back", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []Meter{MeterRuns, MeterTurns, MeterActions, MeterComputeCost, MeterTokenCost}, Meters())
+		assert.Equal(t, []Meter{MeterRuns, MeterTurns, MeterActions, MeterComputeCost, MeterTokenCost, MeterReportedCost}, Meters())
 		for _, m := range Meters() {
 			parsed, err := ParseMeter(string(m))
 			require.NoError(t, err)

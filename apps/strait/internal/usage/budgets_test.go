@@ -471,7 +471,7 @@ func TestBudgetPerRun(t *testing.T) {
 		var recorded int64
 		for _, charge := range data.charges {
 			recorded += charge.AmountMicroUSD
-			assert.Equal(t, domain.UsageMeterTokenCost, charge.Meter, "compute_cost is Strait's price, not the run's")
+			assert.Equal(t, domain.UsageMeterReportedCost, charge.Meter, "reported cost is never priced")
 			assert.Equal(t, domain.CostExecutionModeReported, charge.ExecutionMode)
 			assert.True(t, charge.KeepReservation, "the run's own price is still to come")
 		}

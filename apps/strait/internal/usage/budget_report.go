@@ -142,7 +142,7 @@ func (b *Budgets) recordReport(ctx context.Context, tx BudgetTx, scope store.Pro
 	}
 	_, err = tx.SettleCost(ctx, scope, domain.CostCharge{
 		Key: prefix + strconv.FormatInt(total, 10), RunID: claim.RunID,
-		ExecutionMode: domain.CostExecutionModeReported, Meter: domain.UsageMeterTokenCost,
+		ExecutionMode: domain.CostExecutionModeReported, Meter: domain.UsageMeterReportedCost,
 		AmountMicroUSD: total - recorded, At: b.now(), KeepReservation: true,
 	})
 	return err

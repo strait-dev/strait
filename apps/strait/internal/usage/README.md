@@ -1,7 +1,7 @@
 # usage
 
 The Usage module. It records usage meters per project (runs, turns, actions, compute cost,
-token cost) in one Postgres table, `usage_daily`, and decides whether a per-project limit from
+token cost, reported cost) in one Postgres table, `usage_daily`, and decides whether a per-project limit from
 config lets an operation through. It also records the cost of each completed run, enforces cost
 budgets and releases the runs they hold, and serves the cost reads (history, per-project costs,
 CSV export). Runs, workers, projects, pipelines, and the REST layer call it; pricing happens
@@ -138,7 +138,7 @@ Migration `000008_usage`. The queries live in `store/cost_*.go` and take a scope
 
 | Table | Holds |
 |---|---|
-| `usage_daily` | one total per `project_id, day, meter`; Strait's run price is `compute_cost`, cost a run reports is `token_cost`, in microusd |
+| `usage_daily` | one total per `project_id, day, meter`; Strait's run price is `compute_cost`, cost a run reports about itself is `reported_cost` (never priced), in microusd |
 | `billing_cost_events` | the cost ledger: one row per charge key, which makes a repeat do nothing; budgets sum it. Its `compute_cost_microusd` column is the amount of any row; `execution_mode` `reported` marks a run's own report |
 | `cost_budgets` | one budget per owner, scope, and period |
 | `cost_reservations` | what each claimed run is expected to cost until its cost is recorded |
