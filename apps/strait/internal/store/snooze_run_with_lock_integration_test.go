@@ -46,7 +46,8 @@ func TestSnoozeRunWithLock_HappyPath(t *testing.T) {
 }
 
 // Snoozing a claimed run ends its claim: the next ready generation, no slot and
-// no open attempt.
+// no open attempt. USE-066 backoff relies on the generation rising by one and on
+// the metadata of the move staying on the run.
 func TestSnoozeRunWithLock_RequeuesClaimedRun(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -70,6 +71,7 @@ func TestSnoozeRunWithLock_RequeuesClaimedRun(t *testing.T) {
 		"started_at":   nil,
 		"finished_at":  nil,
 		"heartbeat_at": nil,
+		"metadata":     map[string]string{"admission_failures": "1"},
 	}))
 
 	var afterGeneration int64
@@ -82,6 +84,7 @@ func TestSnoozeRunWithLock_RequeuesClaimedRun(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.RunStateQueued, got.Status)
+	require.Equal(t, "1", got.Metadata["admission_failures"])
 }
 
 // TestSnoozeRunWithLock_RunNotFound verifies a missing row surfaces
