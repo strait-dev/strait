@@ -1,8 +1,8 @@
 # crashpoint
 
-Named kill points on the run, trigger, and requeue paths. The worker, the queue, and the API
-call `Hit(point)` at each point; the crash harness in `internal/crash` arms points to kill a
-process there.
+Named kill points on the run, trigger, requeue, and recovery paths. The worker, the queue, the
+API, and the scheduler call `Hit(point)` at each point; the crash harness in `internal/crash` arms
+points to kill a process there.
 
 ## Interface
 
@@ -29,6 +29,10 @@ process there.
 | `APIAfterIdempotencyCommit` | `api.after_idempotency_commit` | request succeeded under a pending idempotency key in a request transaction; the transaction committed the work and the key's result; response not written |
 | `APIBeforeIdempotencyComplete` | `api.before_idempotency_complete` | request succeeded under a pending idempotency key without a request transaction; result not saved on the key |
 | `QueueBeforeEnqueueExisting` | `queue.before_enqueue_existing` | a run already moved back to `queued` (worker requeue, worker disconnect recovery, replay), ready event not sent |
+| `WorkerBeforeCompletionBatch` | `worker.before_completion_batch` | two or more finished runs gathered into one batch, statement not sent |
+| `WorkerAfterCompletionBatch` | `worker.after_completion_batch` | that batch committed, no caller answered |
+| `SchedulerBeforeStaleMoves` | `scheduler.before_stale_moves` | the reaper decided where its stale runs go, statement not sent |
+| `SchedulerAfterStaleMoves` | `scheduler.after_stale_moves` | stale runs moved; dead-letter trim and workflow callbacks not done |
 
 - `Parse(spec) (map[Point]float64, error)` (crash build): reads the spec. Entries are comma separated `name=probability`
   with probability in [0, 1]; a bare name means 1; `*` sets every point; a later entry
@@ -45,8 +49,8 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 
 ## Edges
 
-Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event), and
-`internal/api` (idempotency middleware). Read by `internal/crash` for the names and the hit marker.
+Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event),
+`internal/api` (idempotency middleware), and `internal/scheduler` (the stale-run pass). Read by `internal/crash` for the names and the hit marker.
 Imports only the standard library.
 
 ## Data

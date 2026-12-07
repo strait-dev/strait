@@ -46,6 +46,22 @@ const (
 	WorkerAfterRetrySchedule Point = "worker.after_retry_schedule"
 )
 
+// Kill points around the statements that move many runs.
+const (
+	// WorkerBeforeCompletionBatch fires when two or more finished runs were
+	// gathered into one batch and its statement has not been sent.
+	WorkerBeforeCompletionBatch Point = "worker.before_completion_batch"
+	// WorkerAfterCompletionBatch fires after such a batch committed and before
+	// any of the callers waiting on it is answered.
+	WorkerAfterCompletionBatch Point = "worker.after_completion_batch"
+	// SchedulerBeforeStaleMoves fires after the reaper decided where its stale
+	// runs go and before the statement that moves them.
+	SchedulerBeforeStaleMoves Point = "scheduler.before_stale_moves"
+	// SchedulerAfterStaleMoves fires after the stale runs moved and before the
+	// dead-letter trim and the workflow callbacks of the pass.
+	SchedulerAfterStaleMoves Point = "scheduler.after_stale_moves"
+)
+
 // Kill points on the trigger and requeue paths, outside the worker.
 const (
 	// QueueBeforeReadyEvent fires inside the enqueue transaction, after the
@@ -79,5 +95,9 @@ func Names() []Point {
 		APIAfterIdempotencyCommit,
 		APIBeforeIdempotencyComplete,
 		QueueBeforeEnqueueExisting,
+		WorkerBeforeCompletionBatch,
+		WorkerAfterCompletionBatch,
+		SchedulerBeforeStaleMoves,
+		SchedulerAfterStaleMoves,
 	}
 }

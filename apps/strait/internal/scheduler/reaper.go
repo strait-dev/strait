@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"strait/internal/clickhouse"
+	"strait/internal/crashpoint"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
@@ -1089,7 +1090,9 @@ func (r *Reaper) reapStale(ctx context.Context) {
 	moves = append(moves, r.crashStaleMoves(ctx, exhausted)...)
 	moving = append(moving, exhausted...)
 
+	crashpoint.Hit(crashpoint.SchedulerBeforeStaleMoves)
 	results := r.moveRuns(ctx, operation, moves)
+	crashpoint.Hit(crashpoint.SchedulerAfterStaleMoves)
 
 	var ended []*domain.JobRun
 	var entered []store.DLQScope

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 )
@@ -135,7 +136,13 @@ func (c *completionCoalescer) lead(ctx context.Context, batch *completionBatch) 
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), completionFlushTimeout)
 	defer cancel()
 	started := time.Now()
+	if len(moves) > 1 {
+		crashpoint.Hit(crashpoint.WorkerBeforeCompletionBatch)
+	}
 	c.apply(writeCtx, moves, batch.results)
+	if len(moves) > 1 {
+		crashpoint.Hit(crashpoint.WorkerAfterCompletionBatch)
+	}
 	if c.metrics != nil {
 		c.metrics.CompletionBatchItems.Record(writeCtx, int64(len(moves)))
 		c.metrics.CompletionFlushDuration.Record(writeCtx, time.Since(started).Seconds())
