@@ -22,6 +22,8 @@ import (
 // accumulate and surface in one batch, which is much less frustrating
 // than fix-one-then-try-again loops on a cold start.
 
+const maxWorkerCompletionWindow = 5 * time.Millisecond
+
 // Validate returns nil if the config is internally consistent and
 // compatible with the queue reliability contract. On failure it returns
 // an errors.Join wrapping every individual invariant violation.
@@ -86,6 +88,11 @@ func (c Config) Validate() error {
 		if d > maxReasonable {
 			errs = append(errs, fmt.Errorf("%s %v exceeds reasonable max %v", name, d, maxReasonable))
 		}
+	}
+
+	// The window is added to the time a finished run stays unwritten.
+	if c.WorkerCompletionWindow < 0 || c.WorkerCompletionWindow > maxWorkerCompletionWindow {
+		errs = append(errs, fmt.Errorf("WORKER_COMPLETION_WINDOW must be between 0 and %v, got %v", maxWorkerCompletionWindow, c.WorkerCompletionWindow))
 	}
 
 	// Cross-field invariants.

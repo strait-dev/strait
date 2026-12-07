@@ -96,6 +96,9 @@ type ExecutorConfig struct {
 	// run-lifecycle event channel. Zero/negative values fall back to the
 	// default. Values below 16 are clamped to 16.
 	EventChannelSize int
+	// CompletionWindow is how long a finished run waits for others to be written with it.
+	// Zero writes every completion on its own.
+	CompletionWindow time.Duration
 }
 
 const (
@@ -158,13 +161,12 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 	jobHealthCache := newTierJobHealthCache(cfg.JobHealthCacheTTL)
 	terminalRetryInitial, terminalRetryMax := resolveTerminalRetryBackoff(cfg.TerminalRetryInitial, cfg.TerminalRetryMax)
 
-	return &Executor{
+	e := &Executor{
 		pool:                     cfg.Pool,
 		concurrencyLimit:         cfg.ConcurrencyLimit,
 		queue:                    cfg.Queue,
 		wake:                     cfg.Wake,
 		store:                    cfg.Store,
-		txPool:                   cfg.TxPool,
 		httpClient:               httpClient,
 		pollInterval:             cfg.PollInterval,
 		heartbeat:                NewHeartbeatSender(cfg.Store, cfg.HeartbeatInterval),
@@ -236,6 +238,14 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		workerDispatcher:     cfg.WorkerDispatcher,
 		queueMetrics:         queueMetrics,
 	}
+	// Completions are written in batches, which needs a handle that runs a statement as well
+	// as opens a transaction; every pool does.
+	if db, ok := cfg.TxPool.(store.DBTX); ok {
+		queries := store.New(db)
+		e.completionStore = queries
+		e.completions = newCompletionCoalescer(queries, cfg.CompletionWindow, cfg.Metrics)
+	}
+	return e
 }
 
 // resolveQueueMetrics fetches the singleton queue metrics handle once at

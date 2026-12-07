@@ -25,7 +25,7 @@ npx everystate -workers auto -config specs/moves/MovesBroken.cfg specs/moves/Mov
 | Action | Code |
 |---|---|
 | `Submit` | `completionCoalescer.submit` (`internal/worker/completion_coalescer.go`): joins the open batch under the mutex; the first one in leads it. |
-| `Take` | the leader of `completionCoalescer.lead` closes the batch when its window ends, it is full, or shutdown cut the window. |
+| `Take` | the leader of `completionCoalescer.lead` closes the batch: at once when no other write is under way, else when its window ends, it is full, or shutdown cut the window. |
 | `Flush` | `Queries.MoveRuns` (`internal/store/run_move_batch.go`): one statement whose rows each check state and claim generation, with the delivery rows of the rows that moved. |
 | `FlushPoisoned` | the same statement failing on a value Postgres refuses; `completionCoalescer.apply` then applies the rows one at a time. |
 | `LoseAck` | the statement commits and the connection breaks before the answer; `Executor.retryTerminalCompletion` reports again. |

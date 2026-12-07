@@ -46,6 +46,11 @@ type Metrics struct {
 	LatencyAnomalies         metric.Int64Counter
 	SnoozeTotal              metric.Int64Counter
 
+	// Completion coalescer metrics.
+	CompletionBatchItems    metric.Int64Histogram
+	CompletionFlushDuration metric.Float64Histogram
+	CompletionBatchSplits   metric.Int64Counter
+
 	// Event trigger metrics.
 	EventTriggersCreated     metric.Int64Counter
 	EventTriggersReceived    metric.Int64Counter
@@ -504,6 +509,35 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create snooze total counter: %w", err)
 	}
 
+	completionBatchItems, err := meter.Int64Histogram(
+		"strait_worker_completion_batch_items",
+		metric.WithDescription("Run completions written by one statement"),
+		metric.WithUnit("1"),
+		metric.WithExplicitBucketBoundaries(1, 2, 4, 8, 16, 32, 64, 128),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create completion batch size histogram: %w", err)
+	}
+
+	completionFlushDuration, err := meter.Float64Histogram(
+		"strait_worker_completion_flush_seconds",
+		metric.WithDescription("Time to write one batch of run completions"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.001, 0.002, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 5, 30),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create completion flush histogram: %w", err)
+	}
+
+	completionBatchSplits, err := meter.Int64Counter(
+		"strait_worker_completion_batch_splits_total",
+		metric.WithDescription("Completion batches written one run at a time after the batch statement failed"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create completion batch splits counter: %w", err)
+	}
+
 	workflowDependencyWaits, err := meter.Int64Counter(
 		"strait_workflow_dependency_waits_total",
 		metric.WithDescription("Total runs created in waiting state due to unsatisfied dependencies"),
@@ -891,6 +925,9 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		ChildCancellationsTotal:      childCancellationsTotal,
 		LatencyAnomalies:             latencyAnomalies,
 		SnoozeTotal:                  snoozeTotal,
+		CompletionBatchItems:         completionBatchItems,
+		CompletionFlushDuration:      completionFlushDuration,
+		CompletionBatchSplits:        completionBatchSplits,
 		TriggerAdmissionGuard:        triggerAdmissionGuard,
 		TriggerDependencyGate:        triggerDependencyGate,
 		WorkflowDependencyWaits:      workflowDependencyWaits,

@@ -95,6 +95,7 @@ func TestLoad_Defaults(t *testing.T) {
 		{"MaxWorkflowNestingDepth", cfg.MaxWorkflowNestingDepth, 10},
 		{"SSEKeepaliveInterval", cfg.SSEKeepaliveInterval, 15 * time.Second},
 		{"WorkerDrainTimeout", cfg.WorkerDrainTimeout, 30 * time.Second},
+		{"WorkerCompletionWindow", cfg.WorkerCompletionWindow, time.Millisecond},
 		{"PermissionCacheTTL", cfg.PermissionCacheTTL, 5 * time.Minute},
 		{"LogDrainWorkerInterval", cfg.LogDrainWorkerInterval, time.Minute},
 		{"JobCacheTTL", cfg.JobCacheTTL, 5 * time.Minute},

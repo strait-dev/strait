@@ -1204,6 +1204,7 @@ func buildExecutorConfig(
 		ConcurrencyLimit:        adaptive,
 		Store:                   deps.queries,
 		TxPool:                  deps.txPool,
+		CompletionWindow:        cfg.WorkerCompletionWindow,
 		PollInterval:            cfg.PollerInterval,
 		HeartbeatInterval:       cfg.HeartbeatInterval,
 		Publisher:               deps.publisher,

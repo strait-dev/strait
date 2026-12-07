@@ -3,8 +3,10 @@
 package worker_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"os"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -46,6 +48,7 @@ func benchmarkComplete(b *testing.B, concurrency int) {
 		Queue:              newWorkerQueue(b, env),
 		Store:              store.New(pool),
 		TxPool:             pool,
+		CompletionWindow:   benchWindow(b),
 		PollInterval:       time.Hour,
 		HeartbeatInterval:  time.Hour,
 		WebhookMaxAttempts: 3,
@@ -95,4 +98,12 @@ func benchmarkComplete(b *testing.B, concurrency int) {
 	slices.Sort(latencies)
 	b.ReportMetric(float64(latencies[len(latencies)/2].Microseconds())/1000, "p50-ms")
 	b.ReportMetric(float64(latencies[len(latencies)*99/100].Microseconds())/1000, "p99-ms")
+}
+
+// benchWindow is the default of WORKER_COMPLETION_WINDOW, or the one named in the environment
+// to compare windows.
+func benchWindow(b *testing.B) time.Duration {
+	window, err := time.ParseDuration(cmp.Or(os.Getenv("WORKER_COMPLETION_WINDOW"), "1ms"))
+	require.NoError(b, err)
+	return window
 }

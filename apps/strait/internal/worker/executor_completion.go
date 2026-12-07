@@ -14,10 +14,17 @@ import (
 	"strait/internal/store"
 )
 
-// completeRunWithWebhook atomically updates run status and enqueues a webhook
-// delivery within a single database transaction. If the job has no webhook URL
-// or no txPool is configured, it falls back to a plain status update.
-// The run must be running when this is called.
+// completionStore is what writing a finished run needs from the database.
+type completionStore interface {
+	runMover
+	ListWebhookSubscriptions(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
+}
+
+var _ completionStore = (*store.Queries)(nil)
+
+// completeRunWithWebhook finishes a running run. The move, its webhook deliveries and the
+// endpoint circuit it closes commit together, in a batch with the runs that finish at about the
+// same time. Without a database pool it falls back to a plain status update with no deliveries.
 func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRun, job *domain.Job, to domain.RunStateName, fields map[string]any) error {
 	completion := newTerminalRunCompletion(run, job, to, fields)
 	crashpoint.Hit(crashpoint.WorkerBeforeComplete)
@@ -31,52 +38,57 @@ func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRu
 }
 
 func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.JobRun, job *domain.Job, completion terminalRunCompletion) error {
-	if e.txPool != nil {
-		endpointKey := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
-		recordEndpointSuccess := completion.recordEndpointSuccess &&
-			e.shouldRecordCircuitSuccess(endpointKey, time.Now())
-		err := store.WithTx(ctx, e.txPool, func(q *store.Queries) error {
-			if err := q.UpdateRunStatus(ctx, run.ID, completion.from, completion.to, completion.fields); err != nil {
-				return err
-			}
-			if recordEndpointSuccess {
-				if err := q.RecordEndpointCircuitSuccess(ctx, endpointKey); err != nil {
-					return err
-				}
-			}
-			if !completion.enqueueWebhook {
-				return e.enqueueRunSubscriptionWebhooks(ctx, q, completion)
-			}
-			if _, err := q.EnqueueRunWebhook(ctx, job, completion.webhookRun, e.webhookMaxRetry); err != nil {
-				return err
-			}
-			return e.enqueueRunSubscriptionWebhooks(ctx, q, completion)
-		})
-		if err != nil && recordEndpointSuccess {
-			e.clearCircuitSuccessSample(endpointKey)
+	if e.completions == nil {
+		if completion.enqueueWebhook {
+			e.logger.Warn("txPool not configured, webhook delivery skipped for completed run",
+				"run_id", run.ID, "job_id", job.ID, "webhook_url", httputil.RedactURLForLog(job.WebhookURL))
 		}
+		return e.store.UpdateRunStatus(ctx, run.ID, completion.from, completion.to, completion.fields)
+	}
+
+	deliveries, err := e.terminalDeliveries(ctx, job, completion)
+	if err != nil {
 		return err
 	}
-	if completion.enqueueWebhook {
-		e.logger.Warn("txPool not configured, webhook delivery skipped for completed run",
-			"run_id", run.ID, "job_id", job.ID, "webhook_url", httputil.RedactURLForLog(job.WebhookURL))
+	move := store.RunMove{
+		RunID:      run.ID,
+		From:       completion.from,
+		To:         completion.to,
+		Fields:     completion.fields,
+		Claim:      store.RunClaim(ctx, run.ID),
+		Deliveries: deliveries,
 	}
-	return e.store.UpdateRunStatus(ctx, run.ID, completion.from, completion.to, completion.fields)
+	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+	if completion.recordEndpointSuccess && e.shouldRecordCircuitSuccess(endpointKey, time.Now()) {
+		move.ClosedCircuit = endpointKey
+	}
+	err = e.completions.submit(ctx, move)
+	if err != nil && move.ClosedCircuit != "" {
+		e.clearCircuitSuccessSample(endpointKey)
+	}
+	return err
 }
 
-func (e *Executor) enqueueRunSubscriptionWebhooks(ctx context.Context, q *store.Queries, completion terminalRunCompletion) error {
+// terminalDeliveries returns the webhook deliveries the finished run owes: the job's own webhook
+// and one per subscription of its project that asks for the event.
+func (e *Executor) terminalDeliveries(ctx context.Context, job *domain.Job, completion terminalRunCompletion) ([]store.RunDelivery, error) {
+	var deliveries []store.RunDelivery
+	if completion.enqueueWebhook {
+		delivery, err := store.NewRunWebhookDelivery(job, completion.webhookRun, e.webhookMaxRetry)
+		if err != nil {
+			return nil, fmt.Errorf("build run webhook delivery: %w", err)
+		}
+		deliveries = append(deliveries, delivery)
+	}
 	eventType, ok := runWebhookEventType(completion.to)
-	if !ok {
-		return nil
+	if !ok || completion.webhookRun.ProjectID == "" {
+		return deliveries, nil
 	}
-	if completion.webhookRun.ProjectID == "" {
-		return nil
-	}
-	subs, err := e.listRunWebhookSubscriptions(ctx, q, completion.webhookRun.ProjectID)
+	subs, err := e.listRunWebhookSubscriptions(ctx, completion.webhookRun.ProjectID)
 	if err != nil {
-		return fmt.Errorf("list run webhook subscriptions: %w", err)
+		return nil, fmt.Errorf("list run webhook subscriptions: %w", err)
 	}
-	deliveries, err := buildRunSubscriptionWebhookDeliveries(
+	subscribed, err := buildRunSubscriptionWebhookDeliveries(
 		completion.webhookRun,
 		eventType,
 		subs,
@@ -84,14 +96,12 @@ func (e *Executor) enqueueRunSubscriptionWebhooks(ctx context.Context, q *store.
 		time.Now(),
 	)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, delivery := range deliveries {
-		if err := q.CreateWebhookDelivery(ctx, delivery); err != nil {
-			return fmt.Errorf("create run subscription webhook delivery: %w", err)
-		}
+	for _, delivery := range subscribed {
+		deliveries = append(deliveries, store.RunDelivery{Delivery: *delivery})
 	}
-	return nil
+	return deliveries, nil
 }
 
 func buildRunSubscriptionWebhookDeliveries(
@@ -134,10 +144,10 @@ func runSubscriptionWebhookNextRetryAt(now time.Time) time.Time {
 	return now.Add(-time.Second)
 }
 
-func (e *Executor) listRunWebhookSubscriptions(ctx context.Context, q *store.Queries, projectID string) ([]domain.WebhookSubscription, error) {
+func (e *Executor) listRunWebhookSubscriptions(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error) {
 	cacheKey := runWebhookSubscriptionsCacheKey(projectID)
 	return e.webhookSubscriptionsCache.Load(ctx, cacheKey, func(loadCtx context.Context) ([]domain.WebhookSubscription, error) {
-		return q.ListWebhookSubscriptions(loadCtx, projectID)
+		return e.completionStore.ListWebhookSubscriptions(loadCtx, projectID)
 	})
 }
 

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/sourcegraph/conc"
@@ -120,6 +121,14 @@ func (e *Executor) Shutdown(ctx context.Context) error {
 	e.stopOnce.Do(func() {
 		close(e.stop)
 	})
+
+	// Completions held for their window are written now, while the database pool is open and
+	// before this waits for the work that submits them.
+	if e.completions != nil {
+		if err := e.completions.drain(ctx); err != nil {
+			return fmt.Errorf("drain run completions: %w", err)
+		}
+	}
 
 	if !e.runStarted.Load() {
 		return nil
