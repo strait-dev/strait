@@ -11,7 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/domain"
 	"strait/internal/insights"
+	straitstore "strait/internal/store"
 	"strait/internal/usage"
 )
 
@@ -36,6 +38,29 @@ func TestCostStoreUsageDaily(t *testing.T) {
 		orgID, err := store.GetProjectOrgID(ctx, newProject())
 		require.NoError(t, err)
 		assert.Empty(t, orgID)
+	})
+
+	t.Run("USE-014 a project with no organization records its run cost and fills its budget", func(t *testing.T) {
+		projectID := newProject()
+		_, err := testDB.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, 'no organization')`, projectID)
+		require.NoError(t, err)
+		scope, err := straitstore.NewProjectScope(projectID)
+		require.NoError(t, err)
+		queries := straitstore.New(testDB.Pool)
+		budgets := usage.NewBudgets(usage.NewPGBudgetStore(queries), nil)
+		_, err = budgets.SetProjectBudget(ctx, scope, domain.CostBudget{
+			Scope: domain.CostBudgetProject, Period: domain.CostPeriodMonth,
+			LimitMicroUSD: 1000, OnBreach: domain.CostBudgetBlock,
+		})
+		require.NoError(t, err)
+
+		recorder := usage.NewRunCostRecorder(store, nil, nil)
+		require.NoError(t, recorder.RecordRunCost(ctx, projectID, uuid.NewString(), false))
+
+		assert.Equal(t, usage.HTTPCostPerRunMicrousd, usedTotal(t, testDB.Pool, projectID, usage.MeterComputeCost))
+		_, spent, err := budgets.ProjectMonth(ctx, scope)
+		require.NoError(t, err)
+		assert.Equal(t, usage.HTTPCostPerRunMicrousd, spent)
 	})
 
 	t.Run("USE-052 a recorded run cost lands in usage_daily as compute_cost", func(t *testing.T) {

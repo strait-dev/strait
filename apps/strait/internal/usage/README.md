@@ -236,8 +236,8 @@ budget uses the project's `timezone` setting.
   budget that applies to it only warns.
 - Organization budget amounts are left out of errors and events, because they cover projects the
   caller may not read.
-- A cost is recorded only for a project that belongs to an organization, so the budgets of a
-  project without one never accumulate.
+- A cost is recorded for every project, with or without an organization, so project and job
+  budgets fill. The ledger row of a project without one has an empty `org_id`.
 - `MemoryStore` ignores transactions and locks. Rollback and concurrency are proved against
   Postgres.
 - The limit config is read once at start. Counts live in Postgres, so a config reload never

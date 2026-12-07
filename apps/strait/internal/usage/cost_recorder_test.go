@@ -210,13 +210,16 @@ func TestRunCostRecorder_ModesAndAttribution(t *testing.T) {
 		assert.Equal(t, []string{"worker", "http"}, store.modes)
 	})
 
-	t.Run("USE-014 a project with no org records nothing", func(t *testing.T) {
+	t.Run("USE-014 a project with no org records its run cost", func(t *testing.T) {
 		store := newDurableFakeStore()
 		r := newTestRecorder(t, store, nil)
 
 		require.NoError(t, r.RecordRunCost(ctx, "proj-unknown", "run-1", false))
 
-		assert.Empty(t, store.records)
+		require.Len(t, store.records, 1)
+		assert.Empty(t, store.records[0].OrgID)
+		assert.Equal(t, "proj-unknown", store.records[0].ProjectID)
+		assert.Equal(t, HTTPCostPerRunMicrousd, store.records[0].ComputeCostMicro)
 	})
 
 	t.Run("USE-014 an org lookup failure is returned wrapped", func(t *testing.T) {
@@ -229,14 +232,13 @@ func TestRunCostRecorder_ModesAndAttribution(t *testing.T) {
 		assert.Empty(t, store.records)
 	})
 
-	t.Run("a nil recorder, an empty project, or an empty org records nothing", func(t *testing.T) {
+	t.Run("a nil recorder or an empty project records nothing", func(t *testing.T) {
 		store := newDurableFakeStore()
 		r := newTestRecorder(t, store, nil)
 
 		var nilRecorder *RunCostRecorder
 		require.NoError(t, nilRecorder.RecordRunCost(ctx, "proj-1", "run-1", false))
 		require.NoError(t, r.RecordRunCost(ctx, "", "run-1", false))
-		require.NoError(t, r.RecordHTTPRunCost(ctx, "", "proj-1", "run-1"))
 		require.NoError(t, r.RecordHTTPRunCost(ctx, "org-1", "", "run-1"))
 
 		assert.Empty(t, store.records)
