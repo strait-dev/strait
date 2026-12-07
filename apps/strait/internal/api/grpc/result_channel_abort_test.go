@@ -30,6 +30,23 @@ func TestResultChannelRegistryAbortWorker(t *testing.T) {
 		assert.False(t, ok, "another worker's waiter is left alone")
 	})
 
+	t.Run("DUR-045 an abort aborts every run of the worker and none that already ended", func(t *testing.T) {
+		t.Parallel()
+		r := NewResultChannelRegistry()
+		for _, run := range []string{"run-1", "run-2", "run-3", "run-4"} {
+			_, ok := r.TryRegister(run, "proj-1", "worker-1", "assign-"+run, 1)
+			require.True(t, ok)
+		}
+		_, ok := r.TryRegister("run-other", "proj-2", "worker-1", "assign-other", 1)
+		require.True(t, ok)
+		r.Deregister("run-1")
+		r.DeregisterAssignment("run-2", "assign-run-2")
+
+		assert.ElementsMatch(t, []string{"run-3", "run-4"}, r.AbortWorker("proj-1", "worker-1"))
+		assert.Empty(t, r.AbortWorker("proj-1", "worker-1"))
+		assert.Equal(t, []string{"run-other"}, r.AbortWorker("proj-2", "worker-1"))
+	})
+
 	t.Run("DUR-045 a result already delivered is read before the close", func(t *testing.T) {
 		t.Parallel()
 		r := NewResultChannelRegistry()

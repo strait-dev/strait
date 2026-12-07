@@ -71,6 +71,9 @@ type WorkerTaskResult struct {
 type ResultChannelRegistry struct {
 	mu       sync.Mutex
 	channels map[string]resultChannelEntry
+	// byWorker indexes the waiting runs by project and worker, so a disconnect
+	// does not scan every run in flight.
+	byWorker map[string]map[string]struct{}
 	runLocks [256]sync.Mutex
 }
 
@@ -93,6 +96,7 @@ var ErrWorkerTaskRequeued = errors.New("worker disconnected and its task was req
 func NewResultChannelRegistry() *ResultChannelRegistry {
 	return &ResultChannelRegistry{
 		channels: make(map[string]resultChannelEntry),
+		byWorker: make(map[string]map[string]struct{}),
 	}
 }
 
@@ -131,7 +135,26 @@ func (r *ResultChannelRegistry) TryRegister(runID, projectID, workerID, assignme
 		assignmentID: assignmentID,
 		attempt:      attempt,
 	}
+	key := workerRegistryKey(projectID, workerID)
+	if r.byWorker[key] == nil {
+		r.byWorker[key] = make(map[string]struct{})
+	}
+	r.byWorker[key][runID] = struct{}{}
 	return ch, true
+}
+
+// removeLocked drops the run's channel and its index entry. Caller holds r.mu.
+func (r *ResultChannelRegistry) removeLocked(runID string) {
+	entry, ok := r.channels[runID]
+	if !ok {
+		return
+	}
+	delete(r.channels, runID)
+	key := workerRegistryKey(entry.projectID, entry.workerID)
+	delete(r.byWorker[key], runID)
+	if len(r.byWorker[key]) == 0 {
+		delete(r.byWorker, key)
+	}
 }
 
 // Deregister removes the channel for the given run ID. Must be called by
@@ -142,7 +165,7 @@ func (r *ResultChannelRegistry) Deregister(runID string) {
 	defer lock.Unlock()
 
 	r.mu.Lock()
-	delete(r.channels, runID)
+	r.removeLocked(runID)
 	r.mu.Unlock()
 }
 
@@ -157,7 +180,7 @@ func (r *ResultChannelRegistry) DeregisterAssignment(runID, assignmentID string)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if entry, ok := r.channels[runID]; ok && entry.assignmentID == assignmentID {
-		delete(r.channels, runID)
+		r.removeLocked(runID)
 	}
 }
 
@@ -167,11 +190,10 @@ func (r *ResultChannelRegistry) DeregisterAssignment(runID, assignmentID string)
 // delivered before the close is seen. It returns the aborted run IDs.
 func (r *ResultChannelRegistry) AbortWorker(projectID, workerID string) []string {
 	r.mu.Lock()
-	var runIDs []string
-	for runID, entry := range r.channels {
-		if entry.workerID == workerID && entry.projectID == projectID {
-			runIDs = append(runIDs, runID)
-		}
+	waiting := r.byWorker[workerRegistryKey(projectID, workerID)]
+	runIDs := make([]string, 0, len(waiting))
+	for runID := range waiting {
+		runIDs = append(runIDs, runID)
 	}
 	r.mu.Unlock()
 
@@ -180,7 +202,7 @@ func (r *ResultChannelRegistry) AbortWorker(projectID, workerID string) []string
 		lock.Lock()
 		r.mu.Lock()
 		if entry, ok := r.channels[runID]; ok && entry.workerID == workerID && entry.projectID == projectID {
-			delete(r.channels, runID)
+			r.removeLocked(runID)
 			close(entry.ch)
 		}
 		r.mu.Unlock()
@@ -321,7 +343,8 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	// Atomic pick + slot reservation under the registry write lock. Without
 	// this, N concurrent dispatchers can all see SlotsAvailable=1 on the
 	// same worker, all decrement, and oversubscribe a single-slot worker.
-	workerID, sendCh, handoff, ok := d.registry.reserveStreamForQueue(run.ProjectID, job.Queue, job.EnvironmentID)
+	reserved, ok := d.registry.reserveStreamForQueue(run.ProjectID, job.Queue, job.EnvironmentID)
+	workerID, sendCh, handoff := reserved.workerID, reserved.sendCh, reserved.handoff
 	trace.WorkerID = workerID
 	if !ok {
 		trace.Decision = "no_worker"
@@ -370,6 +393,10 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		return nil, ErrResultChannelAlreadyRegistered
 	}
 	defer d.resultChannels.DeregisterAssignment(run.ID, task.ID)
+	// From here until the dispatch ends, the stream's log lines for the run need
+	// no ownership query.
+	reserved.runs.add(run.ID, task.ID)
+	defer reserved.runs.remove(run.ID, task.ID)
 
 	// Build and send the TaskAssignment.
 	assignment, err := d.buildAssignment(run, job, task.ID)
