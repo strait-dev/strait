@@ -1199,7 +1199,10 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		admissionCtx, admissionCancel = context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
 		err = tx.Commit(admissionCtx)
 		admissionCancel()
-		if err != nil && !errors.Is(err, context.Canceled) {
+		// Every commit error is a failure, a canceled one included: the work did
+		// not commit or its outcome is unknown, so the buffered success response
+		// is dropped.
+		if err != nil {
 			hooks.runRollback(context.Background())
 			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
 				slog.Info("retryable RLS tx commit failure", "project_id", projectID, "error", err)
