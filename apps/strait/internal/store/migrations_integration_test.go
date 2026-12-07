@@ -17,6 +17,7 @@ import (
 	"strait/internal/store"
 	"strait/migrations"
 
+	"github.com/golang-migrate/migrate/v4/database"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -317,6 +318,60 @@ func TestDB065ConcurrentMigrators(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestDB065RunnerWaitsForAVersionBeingApplied(t *testing.T) {
+	ctx := context.Background()
+	pool, connStr := blankDatabase(t)
+	opts := migrationOptions(connStr, store.MigrationModeAuto, migrationSource(map[string]string{
+		"000001_create_t1": `CREATE TABLE t1 (id int PRIMARY KEY);`,
+	}))
+	require.NoError(t, store.RunMigrations(ctx, opts))
+
+	other, err := pool.Acquire(ctx)
+	require.NoError(t, err)
+	t.Cleanup(other.Release)
+	var dbName string
+	require.NoError(t, other.QueryRow(ctx, `SELECT current_database()`).Scan(&dbName))
+	lockID, err := database.GenerateAdvisoryLockId(dbName, "public", store.MigrationsTable)
+	require.NoError(t, err)
+	waiting := func(lockType string) bool {
+		var blocked bool
+		err := pool.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+			               WHERE d.datname = current_database() AND l.locktype = $1 AND NOT l.granted)`, lockType).Scan(&blocked)
+		return err == nil && blocked
+	}
+
+	// Stop the runner inside its first read of the version, then act as another
+	// instance that starts applying: it holds the runners' lock and its version
+	// is marked dirty.
+	tx, err := other.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `LOCK TABLE strait_migrations IN ACCESS EXCLUSIVE MODE`)
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		done <- store.RunMigrations(ctx, opts)
+	}()
+	require.Eventually(t, func() bool { return waiting("relation") }, 10*time.Second, 10*time.Millisecond)
+	_, err = tx.Exec(ctx, `SELECT pg_advisory_lock($1)`, lockID)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `UPDATE strait_migrations SET dirty = true`)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit(ctx))
+
+	require.Eventually(t, func() bool { return len(done) > 0 || waiting("advisory") }, 10*time.Second, 10*time.Millisecond)
+	_, err = other.Exec(ctx, `UPDATE strait_migrations SET dirty = false`)
+	require.NoError(t, err)
+	_, err = other.Exec(ctx, `SELECT pg_advisory_unlock($1)`, lockID)
+	require.NoError(t, err)
+
+	require.NoError(t, <-done)
 }
 
 func TestDB069ConcurrentIndexMigration(t *testing.T) {

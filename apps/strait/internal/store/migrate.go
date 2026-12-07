@@ -15,6 +15,7 @@ import (
 	"strait/migrations"
 
 	"github.com/golang-migrate/migrate/v4"
+	"github.com/golang-migrate/migrate/v4/database"
 	pgmigrate "github.com/golang-migrate/migrate/v4/database/postgres"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5"
@@ -169,6 +170,11 @@ func RunMigrations(ctx context.Context, opts MigrationOptions) error {
 	}
 
 	version, dirty, err := m.Version()
+	if dirty {
+		// A runner marks a version dirty while it applies it. Reading again under
+		// the lock tells another instance's work in progress from a failure.
+		version, dirty, err = versionUnderLock(m, driver)
+	}
 	if err != nil && !errors.Is(err, migrate.ErrNilVersion) {
 		return fmt.Errorf("check migration version: %w", err)
 	}
@@ -193,6 +199,19 @@ func RunMigrations(ctx context.Context, opts MigrationOptions) error {
 	}
 	slog.Info("migrations applied")
 	return nil
+}
+
+// versionUnderLock reads the recorded version while no other runner is applying
+// one.
+func versionUnderLock(m *migrate.Migrate, driver database.Driver) (uint, bool, error) {
+	if err := driver.Lock(); err != nil {
+		return 0, false, fmt.Errorf("lock migrations: %w", err)
+	}
+	version, dirty, err := m.Version()
+	if unlockErr := driver.Unlock(); unlockErr != nil {
+		return 0, false, errors.Join(err, fmt.Errorf("unlock migrations: %w", unlockErr))
+	}
+	return version, dirty, err
 }
 
 // failedMigrationError names the migration that failed. When the file ran as one
