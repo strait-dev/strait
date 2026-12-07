@@ -96,24 +96,19 @@ func webhookDeliveryPayload(d *domain.WebhookDelivery) json.RawMessage {
 	return nil
 }
 
-func (q *Queries) EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *domain.JobRun, maxAttempts int) (*domain.WebhookDelivery, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.EnqueueRunWebhook")
-	defer span.End()
-
-	if job == nil {
-		return nil, fmt.Errorf("enqueue run webhook: nil job")
-	}
-	if run == nil {
-		return nil, fmt.Errorf("enqueue run webhook: nil run")
-	}
-	if run.ID == "" {
-		return nil, fmt.Errorf("enqueue run webhook: missing run id")
-	}
-	if run.JobID == "" {
-		return nil, fmt.Errorf("enqueue run webhook: missing job id")
-	}
-	if job.WebhookURL == "" {
-		return nil, fmt.Errorf("enqueue run webhook: missing webhook url")
+// NewRunWebhookDelivery is the delivery of a job's own webhook for the state run is in.
+func NewRunWebhookDelivery(job *domain.Job, run *domain.JobRun, maxAttempts int) (RunDelivery, error) {
+	switch {
+	case job == nil:
+		return RunDelivery{}, errors.New("nil job")
+	case run == nil:
+		return RunDelivery{}, errors.New("nil run")
+	case run.ID == "":
+		return RunDelivery{}, errors.New("missing run id")
+	case run.JobID == "":
+		return RunDelivery{}, errors.New("missing job id")
+	case job.WebhookURL == "":
+		return RunDelivery{}, errors.New("missing webhook url")
 	}
 	if maxAttempts <= 0 {
 		maxAttempts = 3
@@ -130,20 +125,35 @@ func (q *Queries) EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *d
 		Timestamp: time.Now().UTC(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("enqueue run webhook: marshal payload: %w", err)
+		return RunDelivery{}, fmt.Errorf("marshal payload: %w", err)
 	}
 
-	d := &domain.WebhookDelivery{
-		ID:            uuid.Must(uuid.NewV7()).String(),
-		RunID:         run.ID,
-		JobID:         run.JobID,
-		WebhookURL:    job.WebhookURL,
-		WebhookSecret: job.WebhookSecret,
-		RetryPolicy:   domain.WebhookRetryPolicyExponential,
-		Status:        domain.WebhookStatusPending,
-		Attempts:      0,
-		MaxAttempts:   maxAttempts,
+	return RunDelivery{
+		EventType: "run." + string(run.Status),
+		Delivery: domain.WebhookDelivery{
+			ID:            uuid.Must(uuid.NewV7()).String(),
+			RunID:         run.ID,
+			JobID:         run.JobID,
+			ProjectID:     run.ProjectID,
+			WebhookURL:    job.WebhookURL,
+			WebhookSecret: job.WebhookSecret,
+			RetryPolicy:   domain.WebhookRetryPolicyExponential,
+			Status:        domain.WebhookStatusPending,
+			MaxAttempts:   maxAttempts,
+			Payload:       payload,
+		},
+	}, nil
+}
+
+func (q *Queries) EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *domain.JobRun, maxAttempts int) (*domain.WebhookDelivery, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.EnqueueRunWebhook")
+	defer span.End()
+
+	built, err := NewRunWebhookDelivery(job, run, maxAttempts)
+	if err != nil {
+		return nil, fmt.Errorf("enqueue run webhook: %w", err)
 	}
+	d := &built.Delivery
 
 	// EnqueueRunWebhook has the run in scope so project_id is known
 	// upfront — pass it as an explicit parameter rather than using the
@@ -167,10 +177,10 @@ func (q *Queries) EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *d
 		d.Status,
 		d.Attempts,
 		d.MaxAttempts,
-		dbscan.NilIfEmptyString(job.WebhookSecret),
-		payload,
-		fmt.Sprintf("run.%s", run.Status),
-		run.ProjectID,
+		dbscan.NilIfEmptyString(d.WebhookSecret),
+		[]byte(d.Payload),
+		built.EventType,
+		d.ProjectID,
 	).Scan(&d.NextRetryAt, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("enqueue run webhook: %w", err)
