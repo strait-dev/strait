@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -20,6 +21,59 @@ func projectStateStore(state store.ProjectState, err error) *APIStoreMock {
 			return state, err
 		},
 	}
+}
+
+func TestNewRunsRefused(t *testing.T) {
+	t.Parallel()
+
+	failedRun := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateFailed}
+	newStore := func(job domain.Job, state store.ProjectState) *APIStoreMock {
+		ms := projectStateStore(state, nil)
+		ms.GetRunFunc = func(context.Context, string) (*domain.JobRun, error) { return failedRun, nil }
+		ms.GetJobFunc = func(context.Context, string) (*domain.Job, error) { return &job, nil }
+		return ms
+	}
+	serve := func(t *testing.T, ms *APIStoreMock, r *http.Request) (*httptest.ResponseRecorder, int) {
+		t.Helper()
+		enqueued := 0
+		q := &mockQueue{enqueueFn: func(context.Context, *domain.JobRun) error { enqueued++; return nil }}
+		w := httptest.NewRecorder()
+		newTestServer(t, ms, q, nil).ServeHTTP(w, r)
+		return w, enqueued
+	}
+	archived := domain.Job{
+		ID: "job-1", ProjectID: "proj-1", Enabled: true,
+		Paused: true, PauseReason: domain.PauseReasonEnvironmentArchived,
+	}
+
+	t.Run("PROJ-037 a run of an archived environment is not replayed", func(t *testing.T) {
+		t.Parallel()
+		w, enqueued := serve(t, newStore(archived, store.ProjectState{}),
+			authedProjectRequest(http.MethodPost, "/v1/runs/run-1/replay", "", "proj-1"))
+
+		assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		assert.Zero(t, enqueued)
+
+		w, enqueued = serve(t, newStore(archived, store.ProjectState{}),
+			authedProjectRequest(http.MethodPost, "/v1/runs/bulk-replay", `{"run_ids":["run-1"]}`, "proj-1"))
+
+		assert.Contains(t, w.Body.String(), "environment is archived")
+		assert.Zero(t, enqueued)
+	})
+
+	t.Run("PROJ-014 a caller bound to no project starts nothing in a suspended one", func(t *testing.T) {
+		t.Parallel()
+		job := domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true}
+		for _, r := range []*http.Request{
+			authedRequest(http.MethodPost, "/v1/runs/run-1/replay", ""),
+			authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger/bulk", `{"items":[{"payload":{}}]}`),
+		} {
+			w, enqueued := serve(t, newStore(job, store.ProjectState{Suspended: true}), r)
+
+			assert.Contains(t, w.Body.String(), "project is suspended", "%s: %d", r.URL.Path, w.Code)
+			assert.Zero(t, enqueued, r.URL.Path)
+		}
+	})
 }
 
 func TestUnwritableProjectGate(t *testing.T) {

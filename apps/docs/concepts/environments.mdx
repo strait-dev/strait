@@ -87,7 +87,7 @@ Every new project has the `development`, `staging`, and `production` environment
 
 ## Archiving
 
-`POST /v1/environments/{envID}/archive` stops new runs in an environment. Its jobs are paused, which also stops their schedules, and its variables and secrets are kept. Runs that already exist are not touched. `POST /v1/environments/{envID}/unarchive` resumes the jobs that archiving paused. A job paused for another reason stays paused.
+`POST /v1/environments/{envID}/archive` pauses an environment's jobs. Triggers, schedules, replays, inbound events, and runs started by another run are refused for them, and the environment's variables and secrets are kept. Runs that already exist are not touched. A workflow step that names one of these jobs still starts a run, as it does for any paused job. `POST /v1/environments/{envID}/unarchive` resumes the jobs that archiving paused. A job paused for another reason stays paused.
 
 ## Reading Variables
 

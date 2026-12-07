@@ -261,6 +261,9 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 	if !job.Enabled {
 		return nil, huma.Error400BadRequest("job is disabled")
 	}
+	if err := s.requireRunTargetAllowed(ctx, originalRun.ProjectID, job); err != nil {
+		return nil, err
+	}
 
 	payload := originalRun.Payload
 	debugMode := false
@@ -816,6 +819,10 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 		}
 		if !job.Enabled {
 			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayJobUnavailable})
+			continue
+		}
+		if err := s.requireRunTargetAllowed(ctx, original.ProjectID, job); err != nil {
+			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: err.Error()})
 			continue
 		}
 
