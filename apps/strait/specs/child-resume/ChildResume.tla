@@ -1,28 +1,41 @@
 ----------------------------- MODULE ChildResume -----------------------------
 (* A parent that waits on children it spawned, and possibly on an external event:
-   which finished child may queue it again, and when. *)
+   which finished child may queue it again, and when. Also the reaper's repair of a
+   received event that never queued the parent. *)
+EXTENDS Naturals
 
 CONSTANTS
     Children,     \* every child of the parent that finishes
     Awaited,      \* the children the parent spawned with await_completion
     External,     \* the parent also waits on an event from wait-for-event
     OwnWaitOnly,  \* a child closes only its own wait and queues the parent when none is open
-    Locked        \* that transaction holds the parent's row
+    Locked,       \* that transaction holds the parent's row
+    Sweepers,     \* repair passes that may run over the same received event
+    MaxStarts,    \* how many times the parent may be started
+    AtomicResume, \* a sent event marks its wait and queues the parent in one transaction
+    LostResume,   \* some writer marks the wait received and never queues the parent
+    SweepLocks,   \* the repair re-reads the wait and the parent under the parent's row lock
+    SameStart     \* the repair acts only on the start that opened the wait
 
 Ext == "ext"                       \* the wait opened by wait-for-event
 Waits == IF External THEN Awaited \cup {Ext} ELSE Awaited
 Free == "free"
 
 VARIABLES
-    parent,   \* "waiting" or "queued"
-    wait,     \* per wait: "open" or "closed"
+    parent,   \* "waiting", "queued" or "running"
+    wait,     \* per wait: "open", "received" or "closed"
     child,    \* per child: "running" or "done"
     tx,       \* per child, what follows its end: "idle", "begun", "checked" or "done"
     others,   \* per child: another wait was open when its transaction looked
     lock,     \* Free, or the child whose transaction holds the parent's row
-    early     \* a child queued the parent while it waited on something else
+    early,    \* the parent was queued while it waited on something else
+    start,    \* the start the parent is on; the waits above were opened by start 1
+    later,    \* a later start waits on an event of its own
+    sent,     \* the send of the external event: "no", "marked" or "done"
+    swept     \* per repair pass: "idle", "listed" or "done"
 
-vars == <<parent, wait, child, tx, others, lock, early>>
+vars == <<parent, wait, child, tx, others, lock, early, start, later, sent, swept>>
+repair == <<start, later, sent, swept>>
 
 Open == {w \in Waits : wait[w] = "open"}
 
@@ -34,12 +47,16 @@ Init ==
     /\ others = [c \in Children |-> TRUE]
     /\ lock = Free
     /\ early = FALSE
+    /\ start = 1
+    /\ later = FALSE
+    /\ sent = "no"
+    /\ swept = [s \in Sweepers |-> "idle"]
 
 \* The child's own move into a final state commits first.
 Finish(c) ==
     /\ child[c] = "running"
     /\ child' = [child EXCEPT ![c] = "done"]
-    /\ UNCHANGED <<parent, wait, tx, others, lock, early>>
+    /\ UNCHANGED <<parent, wait, tx, others, lock, early, repair>>
 
 \* store.ReceiveSpawnWait: lock the parent's row. A child with no open wait of its
 \* own changes nothing.
@@ -50,7 +67,7 @@ Begin(c) ==
     /\ IF OwnWaitOnly /\ (c \notin Awaited \/ wait[c] # "open")
        THEN tx' = [tx EXCEPT ![c] = "done"] /\ UNCHANGED lock
        ELSE tx' = [tx EXCEPT ![c] = "begun"] /\ lock' = IF Locked THEN c ELSE lock
-    /\ UNCHANGED <<parent, wait, child, others, early>>
+    /\ UNCHANGED <<parent, wait, child, others, early, repair>>
 
 \* Whether the parent still waits on anything else, read from committed rows. The
 \* broken rule asks only whether every child has finished.
@@ -60,7 +77,7 @@ Check(c) ==
            IF OwnWaitOnly THEN Open \ {c} # {}
            ELSE \E d \in Children : child[d] # "done"]
     /\ tx' = [tx EXCEPT ![c] = "checked"]
-    /\ UNCHANGED <<parent, wait, child, lock, early>>
+    /\ UNCHANGED <<parent, wait, child, lock, early, repair>>
 
 \* The commit closes the child's own wait. A move to queued closes every wait left
 \* (the run_wait_close effect of the move).
@@ -74,33 +91,107 @@ Commit(c) ==
             /\ UNCHANGED <<parent, early>>
     /\ lock' = IF lock = c THEN Free ELSE lock
     /\ tx' = [tx EXCEPT ![c] = "done"]
-    /\ UNCHANGED <<child, others>>
+    /\ UNCHANGED <<child, others, repair>>
 
-\* The external event arrives and queues the parent. Its move waits for the row.
-Event ==
+Resumed == [w \in Waits |-> IF w = Ext THEN "received" ELSE "closed"]
+
+\* The external event is sent (store.ReceiveEventAndRequeueRun). Its move waits for
+\* the row. Without AtomicResume the mark commits alone and SendQueue follows.
+Send ==
     /\ External
     /\ wait[Ext] = "open"
+    /\ sent = "no"
     /\ parent = "waiting"
     /\ Locked => lock = Free
-    /\ parent' = "queued"
-    /\ wait' = [w \in Waits |-> "closed"]
-    /\ UNCHANGED <<child, tx, others, lock, early>>
+    /\ IF AtomicResume
+       THEN /\ parent' = "queued"
+            /\ wait' = Resumed
+            /\ sent' = "done"
+       ELSE /\ wait' = [wait EXCEPT ![Ext] = "received"]
+            /\ sent' = "marked"
+            /\ UNCHANGED parent
+    /\ UNCHANGED <<child, tx, others, lock, early, start, later, swept>>
+
+\* The second transaction of a send in two steps: it queues whatever waits now. It
+\* may also never happen.
+SendQueue ==
+    /\ sent = "marked"
+    /\ sent' = "done"
+    /\ \/ /\ parent = "waiting"
+          /\ parent' = "queued"
+          /\ early' = (early \/ later)
+       \/ UNCHANGED <<parent, early>>
+    /\ UNCHANGED <<wait, child, tx, others, lock, start, later, swept>>
+
+\* A received wait that queued nobody, which is what the repair is for.
+Lose ==
+    /\ LostResume
+    /\ External
+    /\ wait[Ext] = "open"
+    /\ sent = "no"
+    /\ wait' = [wait EXCEPT ![Ext] = "received"]
+    /\ sent' = "done"
+    /\ UNCHANGED <<parent, child, tx, others, lock, early, start, later, swept>>
+
+\* A worker claims the queued parent again.
+Claim ==
+    /\ parent = "queued"
+    /\ start < MaxStarts
+    /\ parent' = "running"
+    /\ start' = start + 1
+    /\ UNCHANGED <<wait, child, tx, others, lock, early, later, sent, swept>>
+
+\* The later start waits on something of its own: another event, or a snooze.
+WaitAgain ==
+    /\ parent = "running"
+    /\ parent' = "waiting"
+    /\ later' = TRUE
+    /\ UNCHANGED <<wait, child, tx, others, lock, early, start, sent, swept>>
+
+Stale ==
+    /\ External
+    /\ wait[Ext] = "received"
+    /\ parent = "waiting"
+    /\ SameStart => start = 1
+
+\* store.ListReceivedEventTriggersWithStaleSteps.
+SweepList(s) ==
+    /\ swept[s] = "idle"
+    /\ Stale
+    /\ swept' = [swept EXCEPT ![s] = "listed"]
+    /\ UNCHANGED <<parent, wait, child, tx, others, lock, early, start, later, sent>>
+
+\* store.ResumeFromReceivedWait: one transaction under the parent's row lock. The
+\* broken rule moves on what the list saw, checking only that the parent waits.
+SweepQueue(s) ==
+    /\ swept[s] = "listed"
+    /\ swept' = [swept EXCEPT ![s] = "done"]
+    /\ IF (SweepLocks => Stale) /\ parent = "waiting"
+       THEN /\ parent' = "queued"
+            /\ early' = (early \/ later)
+       ELSE UNCHANGED <<parent, early>>
+    /\ UNCHANGED <<wait, child, tx, others, lock, start, later, sent>>
 
 Next ==
-    \/ Event
+    \/ Send \/ SendQueue \/ Lose \/ Claim \/ WaitAgain
+    \/ \E s \in Sweepers : SweepList(s) \/ SweepQueue(s)
     \/ \E c \in Children : Finish(c) \/ Begin(c) \/ Check(c) \/ Commit(c)
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-    /\ parent \in {"waiting", "queued"}
-    /\ wait \in [Waits -> {"open", "closed"}]
+    /\ parent \in {"waiting", "queued", "running"}
+    /\ wait \in [Waits -> {"open", "received", "closed"}]
     /\ child \in [Children -> {"running", "done"}]
     /\ tx \in [Children -> {"idle", "begun", "checked", "done"}]
     /\ lock \in {Free} \cup Children
+    /\ start \in 1..MaxStarts
+    /\ sent \in {"no", "marked", "done"}
+    /\ swept \in [Sweepers -> {"idle", "listed", "done"}]
 
-\* A child never queues a parent that waits on something else.
-OnlyItsOwnWait == ~early
+\* Nothing queues a parent that waits on something else: not another child, not a
+\* late send, not a repair pass.
+NoEarlyResume == ~early
 
 \* When every child is dealt with and nothing is open, the parent is queued: two
 \* children finishing at once cannot each leave the resume to the other.
