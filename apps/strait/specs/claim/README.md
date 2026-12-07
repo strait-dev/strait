@@ -1,21 +1,32 @@
 # Run claim
 
-A model of one run: its ready events, the engine processes that claim it, their heartbeats,
-the lost-worker reapers, and the retry release.
+A model of the runs of one job: their ready events, the engine processes that claim them, their
+heartbeats, the lost-worker reapers, and the retry release.
 
 ## Promise
 
 A queued run is held by at most one claim at a time, a superseded claim can write nothing, a
-slot exists exactly while the run runs, an attempt is spent once, and every run ends even when
-processes are killed.
+slot exists exactly while the run runs, the job's concurrency limit holds even when a holder
+stalls, an attempt is spent once and only when its heartbeat stopped, and every run ends even
+when processes are killed.
+
+## Leases
+
+No lease expiry is stored. A heartbeat writes `run_attempts.heartbeat_at` and nothing else, which
+keeps it a HOT update. A claim writes `run_attempts.lease_duration` once, and the lease is over
+when `heartbeat_at + lease_duration` has passed. A slot row has no lease: the limit counts every
+slot, and only a move of the run out of `running` removes one.
 
 ## Run it
 
 From `apps/strait`:
 
 ```sh
-npx everystate -workers auto specs/claim/Claim.tla                                              # passes
-npx everystate -workers auto -config specs/claim/ClaimBroken.cfg specs/claim/Claim.tla          # must fail on OneHolder
+everystate -workers auto specs/claim/Claim.tla                                                  # passes
+everystate -workers auto -config specs/claim/ClaimSlots.cfg specs/claim/Claim.tla               # passes
+everystate -workers auto -config specs/claim/ClaimBroken.cfg specs/claim/Claim.tla              # fails on OneHolder
+everystate -workers auto -config specs/claim/ClaimBrokenLeaseFromClaim.cfg specs/claim/Claim.tla # fails on AttemptCountedOnce
+everystate -workers auto -config specs/claim/ClaimBrokenSlotLease.cfg specs/claim/Claim.tla     # fails on LimitHeld
 ```
 
 ## What each action stands for
@@ -23,18 +34,19 @@ npx everystate -workers auto -config specs/claim/ClaimBroken.cfg specs/claim/Cla
 | Action | Code |
 |---|---|
 | `Receive` | `PgQueQueue.reserveFromActiveBatch` (`internal/queue/pgque_dequeue.go`): a PgQue batch is redelivered until it is finished. |
-| `ClaimRun` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): one `UPDATE runs ... WHERE state = 'queued' AND ready_generation = ...` that also writes the attempt and the slot. |
+| `ClaimRun` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): the advisory lock of a limited job, then one `UPDATE runs ... WHERE state = 'queued' AND ready_generation = ...` that counts `run_slots` and also writes the attempt and the slot. A run over the limit is nacked. |
 | `Ack` | `PgQueQueue.finishBatchReservation` (`internal/queue/pgque_dequeue.go`): `finish_batch` in its own transaction, after the claim committed. |
-| `Heartbeat` | `Queries.UpdateHeartbeat` (`internal/store`): extends the lease of the open attempt. |
-| `Complete`, `Fail` | the holder's completion writes (`internal/worker`, `Queries.UpdateRunStatus`): `WHERE state = 'running' AND ready_generation = <claim generation>`. |
+| `Heartbeat` | `Queries.UpdateHeartbeat` and `BatchUpdateHeartbeat` (`internal/store/run_moves.go`): `SET heartbeat_at = now()` on the open attempt of the caller's claim. |
+| `Complete`, `Fail` | the holder's completion writes (`internal/worker`, `Queries.UpdateRunStatus`): `WHERE state = 'running' AND ready_generation = <claim generation>`. The same statement deletes the slot. |
 | `PauseResume` | workflow pause and resume: running to paused to queued with a new generation. |
-| `ReapScan`, `ReapWrite` | the lost-worker reaper (`internal/scheduler/reaper.go`): scan for lapsed leases and old heartbeats, then one write that checks the generation again and that no heartbeat arrived since the scan. |
+| `ReapScan` | `Queries.ListStaleRuns` (`internal/store/runs.go`): open attempts of running runs whose `heartbeat_at` is older than the reaper's threshold or than the attempt's `lease_duration`. |
+| `ReapWrite` | the lost-worker reaper's move (`internal/scheduler/reaper.go`): checks the claim generation again, and that `heartbeat_at` is the one the scan read (`store.WithRunSilentSince`). |
 | `ReleaseRetry` | `PgQueQueue.ActivateDueRuns` (`internal/queue/pgque_ready.go`): clears `next_retry_at` and sends the ready event in one transaction. |
-| `Crash`, `Stall`, `LapseDead` | the environment: a killed process, a paused or partitioned one, and a lease running out. |
+| `Tick`, `Stall`, `Crash` | the environment: time passing, a paused or partitioned process, and a killed one. |
 
 ## What the guards are for
 
-Each constant turns one guard off. All four fail the check when set to `FALSE`:
+Each constant turns one guard off. Every one fails the check when set to `FALSE`:
 
 | Constant | Without the guard |
 |---|---|
@@ -42,9 +54,22 @@ Each constant turns one guard off. All four fail the check when set to `FALSE`:
 | `FenceByGeneration` | fencing on the attempt number lets a paused and resumed run be written by its old holder, whose attempt number is unchanged (`OneHolder`). |
 | `AckAfterClaim` | a crash between read and claim loses the ready event (`EventuallyFinal`). |
 | `ReaperRechecks` | two reapers spend the same attempt twice (`AttemptCountedOnce`). |
+| `LeaseFromHeartbeat` | a lease measured from the claim takes the attempt of a worker that is still beating (`AttemptCountedOnce`). |
+| `CountEverySlot` | a limit that skips the slot of a lapsed lease admits a second run while the first still runs (`LimitHeld`). |
 
 ## Bounds
 
-`Claim.cfg`: 2 workers, 2 reapers, 2 attempts, 1 pause, 2 crashes, 1 stall (209,488 distinct
-states). The model has one run, so it says nothing about per-job concurrency limits, which are
-serialized by an advisory lock on the job.
+`Claim.cfg`: 1 run, 2 workers, 2 reapers, 2 attempts, 1 pause, 2 crashes, 1 stall, no binding
+limit (333,774 distinct states).
+
+`ClaimSlots.cfg`: 2 runs under a limit of 1, 2 workers, 1 reaper, 2 attempts, no pause, 1 crash,
+1 stall (389,591 distinct states).
+
+## Left out
+
+- A limit-bound run is nacked and redelivered without writing anything, so the model only lets a
+  consumer read an event it can act on. The limit can still be taken between its read and its
+  claim.
+- Per-key concurrency limits count the same slot rows with one more column.
+- The reaper's age threshold and the attempt's `lease_duration` are one `Lease`: both come from
+  `STALE_THRESHOLD`.
