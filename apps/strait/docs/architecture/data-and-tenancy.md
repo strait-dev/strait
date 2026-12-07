@@ -195,13 +195,14 @@ write the others. The relay in
 
 ## Retention and purge
 
-The scheduler runs six background deletes and the project delete alert
+The scheduler runs seven background deletes and the project delete alert
 (`internal/scheduler/retention.go`). Each holds an advisory lock, works in short transactions, and
 lists what is due before it takes one project at a time.
 
 | Job | Every | Does |
 |---|---|---|
 | `retention_runs` | 5 minutes | Deletes finished runs past their project's retention, with their child rows, 500 runs in a transaction |
+| `retention_events` | 10 minutes | Deletes inbound events past their project's `retention_events_days` (7 to 30, 30 by default), 2,000 in a transaction |
 | `sweep_keys` | 5 minutes | Deletes expired idempotency keys, job memory, and CLI device codes |
 | `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago |
 | `sweep_buffers` | 15 minutes | Deletes debounce rows and batch items more than 24 hours past their fire time |

@@ -135,6 +135,7 @@ A key or user reaches only the settings of the project it is acting in. An organ
 | `max_lineage_depth` | How far below the first run of its chain a run can be created. 1 to 50, default 10. |
 | `retention_runs_days` | Days a finished run is kept, counted from when it finished. `30` by default. A run is kept longer while it still answers its idempotency key or its job's dedup or rate limit window counts it. |
 | `retention_dead_letter_days` | Days a dead-letter run is kept, when it should differ. `0`, the default, uses `retention_runs_days`. |
+| `retention_events_days` | Days an inbound [event](/concepts/event-sources#event-dispatch) is kept, counted from when it arrived. 7 to 30, default 30. |
 | `retention_record_days` | How long Record entries are kept. |
 | `retention_record_forever` | Keeps Record entries with no end date. |
 | `preferences.description` | A free-text description of the project. |

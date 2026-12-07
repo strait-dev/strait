@@ -104,6 +104,8 @@ A dedupe key names one event of one source for 24 hours. A second delivery with 
 
 Without a dedupe key or a signature, every delivery is a new event.
 
+A stored event, with its payload and per-target results, is deleted after the project's [`retention_events_days`](/concepts/projects), 30 days by default.
+
 A delivery that arrives while another with the same key is still being dispatched is answered `409 Conflict`; wait and send it again.
 
 ### Environment-scoped API keys

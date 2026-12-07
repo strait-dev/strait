@@ -328,7 +328,8 @@ longer than the tag value by the longest time a record can wait before its reten
 How long finished runs are kept is a project setting, `retention_runs_days` (30 by default), with
 an optional `retention_dead_letter_days` for dead-letter runs. The `run_retention_days` limit caps
 both. A run is never deleted while it still answers its idempotency key (24 hours) or while its
-job's dedup or rate limit window counts it. A deleted project is purged 30 days after the delete.
+job's dedup or rate limit window counts it. Inbound events are kept for `retention_events_days`, 7 to
+30 and 30 by default. A deleted project is purged 30 days after the delete.
 
 | Variable | Default | Description |
 |---|---|---|

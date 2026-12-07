@@ -222,6 +222,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("log_drains"),
 	purgeOwned("event_triggers"),
 	purgeRows("event_subscriptions", purgeOfSources),
+	purgeOwned("events"),
 	purgeOwned("event_sources"),
 
 	purgeOwned("cost_holds"),

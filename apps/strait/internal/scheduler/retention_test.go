@@ -58,6 +58,10 @@ func (f *fakeRetentionStore) SweepStaleBuffers(context.Context, store.SystemScop
 	return 0, nil
 }
 
+func (f *fakeRetentionStore) SweepRetainedEvents(context.Context, store.SystemScope, int) (int64, error) {
+	return 0, nil
+}
+
 func (f *fakeRetentionStore) SweepReadyEvents(context.Context, store.SystemScope, int) (int64, error) {
 	return 0, nil
 }
@@ -319,7 +323,7 @@ func TestRetention_Components(t *testing.T) {
 		names = append(names, job.name)
 		locks[job.lockID] = true
 	}
-	assert.Equal(t, []string{"retention_runs", "sweep_keys", "sweep_engine", "sweep_buffers", "announce_project_deletes", "purge_project", "purge_connections"}, names)
+	assert.Equal(t, []string{"retention_runs", "retention_events", "sweep_keys", "sweep_engine", "sweep_buffers", "announce_project_deletes", "purge_project", "purge_connections"}, names)
 	assert.Len(t, locks, len(names), "every job has a lock of its own")
 	assert.Len(t, r.components(), len(names))
 }

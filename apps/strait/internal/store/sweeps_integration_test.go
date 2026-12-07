@@ -402,3 +402,61 @@ func TestRunDeletesLeaveNoRows(t *testing.T) {
 		})
 	}
 }
+
+func TestSweepInboundEvents(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	system := store.NewSystemScope("sweep_test")
+
+	addEvent := func(t *testing.T, project string, ago time.Duration) string {
+		t.Helper()
+		id := newID()
+		sweepExec(t, ctx, `INSERT INTO events (id, project_id, source_id, received_at) VALUES ($1, $2, $3, $4)`,
+			id, project, newID(), time.Now().Add(-ago))
+		return id
+	}
+	exists := func(t *testing.T, id string) bool {
+		t.Helper()
+		return sweepCount(t, ctx, `SELECT count(*) FROM events WHERE id = $1`, id) == 1
+	}
+
+	t.Run("DB-078 an inbound event is kept for its project's event retention", func(t *testing.T) {
+		mustClean(t, ctx)
+		sweepExec(t, ctx, `DELETE FROM events`)
+		byDefault := mustCreateJob(t, ctx, q, testutil.ID("project-events-default")).ProjectID
+		week := mustCreateJob(t, ctx, q, testutil.ID("project-events-week")).ProjectID
+		scope, err := store.NewProjectScope(week)
+		require.NoError(t, err)
+		days := 7
+		require.NoError(t, q.UpdateProjectSettings(ctx, scope, domain.ProjectSettingsPatch{RetentionEventsDays: &days}))
+		day := 24 * time.Hour
+		kept := []string{addEvent(t, byDefault, 29*day), addEvent(t, week, 6*day)}
+		gone := []string{addEvent(t, byDefault, 31*day), addEvent(t, week, 8*day)}
+
+		deleted, err := q.SweepRetainedEvents(ctx, system, 100)
+
+		require.NoError(t, err)
+		assert.EqualValues(t, len(gone), deleted)
+		for _, id := range kept {
+			assert.True(t, exists(t, id))
+		}
+		for _, id := range gone {
+			assert.False(t, exists(t, id))
+		}
+	})
+
+	t.Run("DB-078 one sweep deletes no more than its limit", func(t *testing.T) {
+		mustClean(t, ctx)
+		sweepExec(t, ctx, `DELETE FROM events`)
+		project := mustCreateJob(t, ctx, q, testutil.ID("project-events-limit")).ProjectID
+		for range 3 {
+			addEvent(t, project, 40*24*time.Hour)
+		}
+
+		deleted, err := q.SweepRetainedEvents(ctx, system, 2)
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, deleted)
+		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM events`))
+	})
+}

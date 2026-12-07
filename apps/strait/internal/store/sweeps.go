@@ -280,6 +280,51 @@ func (q *Queries) SweepReadyEvents(ctx context.Context, system SystemScope, limi
 	return deleted, nil
 }
 
+// SweepRetainedEvents deletes up to limit inbound events older than their
+// project's event retention, each project's oldest first. A soft-deleted project
+// keeps its events until the purge.
+func (q *Queries) SweepRetainedEvents(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepRetainedEvents")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep inbound events: %w", err)
+	}
+	var deleted int64
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		// held walks the index from one project to the next, so a pass costs one
+		// probe per project with events instead of a read of every kept event.
+		tag, err := tq.db.Exec(ctx, `
+			WITH RECURSIVE held(project_id) AS (
+				(SELECT project_id FROM events ORDER BY project_id LIMIT 1)
+				UNION ALL
+				SELECT (SELECT e.project_id FROM events e
+				        WHERE e.project_id > held.project_id
+				        ORDER BY e.project_id LIMIT 1)
+				FROM held
+				WHERE held.project_id IS NOT NULL
+			)
+			DELETE FROM events
+			WHERE id IN (
+				SELECT due.id FROM held h
+				LEFT JOIN project_settings s ON s.project_id = h.project_id
+				CROSS JOIN LATERAL (
+					SELECT e.id FROM events e
+					WHERE e.project_id = h.project_id
+					  AND e.received_at < now() - make_interval(days => COALESCE(s.retention_events_days, $1))
+					ORDER BY e.received_at
+					LIMIT $2) due
+				WHERE h.project_id IS NOT NULL AND `+liveProject("h.project_id")+`
+				LIMIT $2)`, domain.DefaultEventRetentionDays, limit)
+		deleted = tag.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep inbound events: %w", err)
+	}
+	return deleted, nil
+}
+
 // SweepStaleBuffers deletes up to limit debounce rows, and up to limit batch
 // items, whose fire time is more than SweepBufferGrace past. Their triggers never
 // start. It returns how many rows it dropped.

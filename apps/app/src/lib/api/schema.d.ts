@@ -6758,10 +6758,22 @@ export type components = {
        * @description How far below the first run of its chain a run may be created
        */
       max_lineage_depth: number;
+      /**
+       * Format: int64
+       * @description The most one run may report to have spent, in millionths of a US dollar.
+       */
+      max_reported_cost_per_run_microusd: number;
       /** Format: int64 */
       min_schedule_interval_secs: number;
       preferences: components["schemas"]["ProjectPreferences"];
       project_id: string;
+      /** Format: int64 */
+      retention_dead_letter_days: number;
+      /**
+       * Format: int64
+       * @description Days an inbound event is kept
+       */
+      retention_events_days: number;
       /** Format: int64 */
       retention_record_days: number;
       retention_record_forever: boolean;
@@ -7557,9 +7569,21 @@ export type components = {
        * @description 1 to 50. Defaults to 10
        */
       max_lineage_depth?: number;
+      /**
+       * Format: int64
+       * @description The most one run may report to have spent, in millionths of a US dollar, from 1 to 1000000000000. Defaults to 10000000000 (10,000 US dollars).
+       */
+      max_reported_cost_per_run_microusd?: number;
       /** Format: int64 */
       min_schedule_interval_secs?: number;
       preferences?: components["schemas"]["ProjectPreferences"];
+      /** Format: int64 */
+      retention_dead_letter_days?: number;
+      /**
+       * Format: int64
+       * @description 7 to 30. Defaults to 30
+       */
+      retention_events_days?: number;
       /** Format: int64 */
       retention_record_days?: number;
       retention_record_forever?: boolean;
