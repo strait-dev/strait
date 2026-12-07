@@ -234,7 +234,7 @@ func TestCostService_GetCostHistory(t *testing.T) {
 			{ProjectID: "proj-a", PeriodDate: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), RunsCount: 2, ComputeCostMicro: 40},
 			{ProjectID: "proj-b", PeriodDate: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), RunsCount: 1, ComputeCostMicro: 20},
 		}
-		svc := NewCostService(store, store)
+		svc := NewCostService(store)
 
 		got, err := svc.GetCostHistory(ctx, "org-1", from, to)
 
@@ -251,7 +251,7 @@ func TestCostService_GetCostHistory(t *testing.T) {
 		boom := errors.New("boom")
 		store := newFakeCostStore()
 		store.orgCostErr = boom
-		svc := NewCostService(store, store)
+		svc := NewCostService(store)
 
 		_, err := svc.GetCostHistory(ctx, "org-1", from, to)
 

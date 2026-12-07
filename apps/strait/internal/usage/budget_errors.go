@@ -21,8 +21,7 @@ const (
 	CodeBudgetInvalid   = "budget_invalid"
 )
 
-// BudgetError is the shared shape of the budget errors. Budgets are built after P1; the
-// types exist now so callers and REST can match them.
+// BudgetError is the shared shape of the budget errors.
 type BudgetError struct {
 	kind error
 	code string
@@ -30,8 +29,9 @@ type BudgetError struct {
 	BudgetIDs []string
 	// Reason is a short reason code for the receipt.
 	Reason string
-	// LimitMicro and SpendMicro are the budget and the spend when a project
-	// budget refused the call. Both are zero for errors that carry no amounts.
+	// LimitMicro and SpendMicro are the budget and what it has used when a project or job
+	// budget refused the call. Both are zero for an organization budget, whose amounts
+	// cover projects the caller may not read.
 	LimitMicro int64
 	SpendMicro int64
 }
@@ -60,13 +60,15 @@ func NewBudgetInvalid(reason string) *BudgetError {
 
 // Error implements error.
 func (e *BudgetError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%v: %s", e.kind, e.Reason)
+	if len(e.BudgetIDs) > 0 {
+		fmt.Fprintf(&b, " (budgets %s)", strings.Join(e.BudgetIDs, ", "))
+	}
 	if e.LimitMicro != 0 || e.SpendMicro != 0 {
-		return fmt.Sprintf("%v: %s (spent %d of %d microusd)", e.kind, e.Reason, e.SpendMicro, e.LimitMicro)
+		fmt.Fprintf(&b, " (used %d of %d microusd)", e.SpendMicro, e.LimitMicro)
 	}
-	if len(e.BudgetIDs) == 0 {
-		return fmt.Sprintf("%v: %s", e.kind, e.Reason)
-	}
-	return fmt.Sprintf("%v: %s (budgets %s)", e.kind, e.Reason, strings.Join(e.BudgetIDs, ", "))
+	return b.String()
 }
 
 // Is matches the sentinel for this kind of budget error.

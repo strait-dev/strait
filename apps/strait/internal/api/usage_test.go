@@ -57,13 +57,6 @@ type mockCostService struct {
 	projectCosts []usage.ProjectCostEntry
 	exportData   []byte
 	exportErr    error
-	budgetSets   []mockBudgetSet
-}
-
-type mockBudgetSet struct {
-	projectID   string
-	budgetMicro int64
-	action      string
 }
 
 func (m *mockCostService) GetCostHistory(_ context.Context, _ string, _, _ time.Time) ([]usage.CostHistoryEntry, error) {
@@ -90,13 +83,69 @@ func (m *mockCostService) ExportCostCSV(_ context.Context, _ string, _, _ time.T
 	return []byte("date,project,runs\n"), nil
 }
 
-func (m *mockCostService) GetProjectBudget(_ context.Context, projectID string) (*usage.ProjectBudgetResponse, error) {
-	return &usage.ProjectBudgetResponse{ProjectID: projectID, MonthlyBudgetMicro: -1, BudgetAction: usage.BudgetActionNotify}, nil
+// mockBudgetService is an in-memory BudgetService that records what reached it.
+type mockBudgetService struct {
+	BudgetService
+
+	month      *domain.CostBudget
+	spent      int64
+	err        error
+	projectSet []domain.CostBudget
+	orgSet     []domain.CostBudget
+	deleted    []string
+	timezones  []string
+	approvals  []bool
 }
 
-func (m *mockCostService) SetProjectBudget(_ context.Context, projectID string, budgetMicro int64, action string) error {
-	m.budgetSets = append(m.budgetSets, mockBudgetSet{projectID: projectID, budgetMicro: budgetMicro, action: action})
-	return nil
+func (m *mockBudgetService) SetProjectBudget(_ context.Context, scope store.ProjectScope, budget domain.CostBudget) (domain.CostBudget, error) {
+	if m.err != nil {
+		return domain.CostBudget{}, m.err
+	}
+	budget.ProjectID, budget.ID = scope.ProjectID(), "budget-1"
+	m.projectSet = append(m.projectSet, budget)
+	return budget, nil
+}
+
+func (m *mockBudgetService) ListProjectBudgets(context.Context, store.ProjectScope) ([]usage.BudgetStatus, error) {
+	return nil, m.err
+}
+
+func (m *mockBudgetService) ProjectMonth(context.Context, store.ProjectScope) (*domain.CostBudget, int64, error) {
+	return m.month, m.spent, m.err
+}
+
+func (m *mockBudgetService) DeleteProjectBudget(_ context.Context, _ store.ProjectScope, id string) error {
+	m.deleted = append(m.deleted, id)
+	return m.err
+}
+
+func (m *mockBudgetService) SetOrgBudget(_ context.Context, scope store.OrgScope, budget domain.CostBudget) (domain.CostBudget, error) {
+	budget.OrganizationID, budget.ID = scope.OrgID(), "budget-1"
+	m.orgSet = append(m.orgSet, budget)
+	return budget, m.err
+}
+
+func (m *mockBudgetService) ListOrgBudgets(context.Context, store.OrgScope) ([]domain.CostBudget, error) {
+	return m.orgSet, m.err
+}
+
+func (m *mockBudgetService) DeleteOrgBudget(_ context.Context, _ store.OrgScope, id string) error {
+	m.deleted = append(m.deleted, id)
+	return m.err
+}
+
+func (m *mockBudgetService) OrgTimezone(context.Context, store.OrgScope) (string, error) {
+	return "UTC", m.err
+}
+
+func (m *mockBudgetService) SetOrgTimezone(_ context.Context, _ store.OrgScope, timezone string) error {
+	m.timezones = append(m.timezones, timezone)
+	return m.err
+}
+
+func (m *mockBudgetService) Approve(_ context.Context, _ store.ProjectScope, _, _ string, mayApproveOrganization bool) error {
+	m.approvals = append(m.approvals, mayApproveOrganization)
+	return m.err
 }
 
 // mockAnomalyService is an in-memory AnomalyService.
@@ -126,8 +175,14 @@ type usageTestServerOpts struct {
 	costSvc    CostService
 	anomalySvc AnomalyService
 	usageSvc   UsageReader
+	budgetSvc  BudgetService
 	store      *APIStoreMock
 	config     *config.Config
+}
+
+func newBudgetTestServer(t *testing.T, ms *APIStoreMock, budgets *mockBudgetService) *Server {
+	t.Helper()
+	return newUsageTestServerFull(t, usageTestServerOpts{store: ms, budgetSvc: budgets})
 }
 
 // newUsageTestServer builds a server with the given store and cost service.
@@ -176,6 +231,9 @@ func newUsageTestServerFull(t *testing.T, opts usageTestServerOpts) *Server {
 	}
 	if opts.usageSvc != nil {
 		deps.UsageReader = opts.usageSvc
+	}
+	if opts.budgetSvc != nil {
+		deps.BudgetService = opts.budgetSvc
 	}
 	srv := NewServer(deps)
 	t.Cleanup(srv.Close)
@@ -588,7 +646,7 @@ func TestUsageEndpoint_APIKey_ReadScopeAllowed(t *testing.T) {
 func TestGetProjectBudget_InternalSecret_CrossOrgForbidden(t *testing.T) {
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
-		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), &mockCostService{})
+		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), &mockBudgetService{})
 		req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-B", "", "proj-A")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -599,7 +657,7 @@ func TestGetProjectBudget_InternalSecret_CrossOrgForbidden(t *testing.T) {
 func TestGetProjectBudget_InternalSecret_SameOrgAllowed(t *testing.T) {
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
-		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-A2": "org-A"}), &mockCostService{})
+		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-A2": "org-A"}), &mockBudgetService{})
 		req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-A2", "", "proj-A")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -610,7 +668,7 @@ func TestGetProjectBudget_InternalSecret_SameOrgAllowed(t *testing.T) {
 func TestGetProjectBudget_APIKey_CrossOrgForbidden(t *testing.T) {
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
-		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), &mockCostService{})
+		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), &mockBudgetService{})
 		// Use X-Project-Id header to ensure the caller's project context is proj-A,
 		// not overwritten by the project_id query param in the auth middleware.
 		req := apiKeyRequest(http.MethodGet, "/v1/project-budget?project_id=proj-B", "", "proj-A")
@@ -624,7 +682,7 @@ func TestGetProjectBudget_APIKey_CrossOrgForbidden(t *testing.T) {
 func TestGetProjectBudget_APIKey_SameOrgAllowed(t *testing.T) {
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
-		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockCostService{})
+		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockBudgetService{})
 		req := apiKeyRequest(http.MethodGet, "/v1/project-budget?project_id=proj-A", "", "proj-A")
 		req.Header.Set("X-Project-Id", "proj-A")
 		w := httptest.NewRecorder()
@@ -636,28 +694,31 @@ func TestGetProjectBudget_APIKey_SameOrgAllowed(t *testing.T) {
 func TestUpdateProjectBudget_InternalSecret_CrossOrgForbidden(t *testing.T) {
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
-		svc := &mockCostService{}
-		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), svc)
+		svc := &mockBudgetService{}
+		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), svc)
 		body := `{"project_id":"proj-B","budget_microusd":1000000,"action":"notify"}`
 		req := internalSecretRequestWithProject(http.MethodPut, "/v1/project-budget", body, "proj-A")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
 		require.Equal(t, http.StatusForbidden, w.Code)
-		require.Empty(t, svc.budgetSets, "a cross-org write must not reach the service")
+		require.Empty(t, svc.projectSet, "a cross-org write must not reach the service")
 	})
 }
 
 func TestUpdateProjectBudget_InternalSecret_SameOrgAllowed(t *testing.T) {
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
-		svc := &mockCostService{}
-		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), svc)
+		svc := &mockBudgetService{}
+		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), svc)
 		body := `{"project_id":"proj-A","budget_microusd":1000000,"action":"notify"}`
 		req := internalSecretRequestWithProject(http.MethodPut, "/v1/project-budget", body, "proj-A")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
 		require.Equal(t, http.StatusOK, w.Code)
-		require.Equal(t, []mockBudgetSet{{projectID: "proj-A", budgetMicro: 1000000, action: "notify"}}, svc.budgetSets)
+		require.Equal(t, []domain.CostBudget{{
+			ID: "budget-1", ProjectID: "proj-A", Scope: domain.CostBudgetProject, Period: domain.CostPeriodMonth,
+			LimitMicroUSD: 1000000, OnBreach: domain.CostBudgetWarn,
+		}}, svc.projectSet)
 	})
 }
 
@@ -665,7 +726,7 @@ func TestUpdateProjectBudget_InternalSecret_SameOrgAllowed(t *testing.T) {
 
 func TestGetProjectBudget_NoProjectContext_BadRequest(t *testing.T) {
 	t.Parallel()
-	srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockCostService{})
+	srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockBudgetService{})
 	// Internal secret with no project_id at all: should get 400 (missing param).
 	req := authedRequest(http.MethodGet, "/v1/project-budget", "")
 	w := httptest.NewRecorder()
@@ -676,7 +737,7 @@ func TestGetProjectBudget_NoProjectContext_BadRequest(t *testing.T) {
 func TestGetProjectBudget_NonexistentProject_Forbidden(t *testing.T) {
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
-		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockCostService{})
+		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockBudgetService{})
 		req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-nonexistent", "", "proj-A")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -687,7 +748,7 @@ func TestGetProjectBudget_NonexistentProject_Forbidden(t *testing.T) {
 func TestUpdateProjectBudget_EmptyProjectID_BadRequest(t *testing.T) {
 	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
 		t.Parallel()
-		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		srv := newBudgetTestServer(t, &APIStoreMock{}, &mockBudgetService{})
 		body := `{"project_id":"","budget_microusd":1000000,"action":"notify"}`
 		req := authedRequest(http.MethodPut, "/v1/project-budget", body)
 		w := httptest.NewRecorder()
@@ -699,7 +760,7 @@ func TestUpdateProjectBudget_EmptyProjectID_BadRequest(t *testing.T) {
 func TestUpdateProjectBudget_MissingBody_BadRequest(t *testing.T) {
 	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
 		t.Parallel()
-		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		srv := newBudgetTestServer(t, &APIStoreMock{}, &mockBudgetService{})
 		req := authedRequest(http.MethodPut, "/v1/project-budget", "")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -712,7 +773,7 @@ func TestUpdateProjectBudget_MissingBody_BadRequest(t *testing.T) {
 func TestProjectBudget_UnresolvableCallerProject_Forbidden(t *testing.T) {
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
-		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+		srv := newBudgetTestServer(t, &APIStoreMock{}, &mockBudgetService{})
 		req := internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-A", "", "proj-caller")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -728,7 +789,7 @@ func TestProjectBudget_StoreErrorFailsClosed(t *testing.T) {
 				return nil, errors.New("store down")
 			},
 		}
-		srv := newUsageTestServer(t, ms, &mockCostService{})
+		srv := newBudgetTestServer(t, ms, &mockBudgetService{})
 		req := authedRequest(http.MethodGet, "/v1/project-budget?project_id=proj-A", "")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -846,5 +907,191 @@ func TestExportUsage_InvalidDateRange(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
 		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+}
+
+func TestProjectBudget_LegacyNames(t *testing.T) {
+	t.Parallel()
+	put := func(t *testing.T, svc *mockBudgetService, body string) int {
+		t.Helper()
+		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), svc)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, internalSecretRequestWithProject(http.MethodPut, "/v1/project-budget", body, "proj-A"))
+		return w.Code
+	}
+
+	t.Run("USE-060 reject and notify are saved as block and warn, and hold is accepted", func(t *testing.T) {
+		t.Parallel()
+		for sent, saved := range map[string]domain.CostBudgetAction{
+			"reject": domain.CostBudgetBlock, "notify": domain.CostBudgetWarn, "hold": domain.CostBudgetHold,
+			"block": domain.CostBudgetBlock, "warn": domain.CostBudgetWarn,
+		} {
+			svc := &mockBudgetService{}
+			require.Equal(t, http.StatusOK, put(t, svc, `{"project_id":"proj-A","budget_microusd":10,"action":"`+sent+`"}`), sent)
+			require.Len(t, svc.projectSet, 1)
+			require.Equal(t, saved, svc.projectSet[0].OnBreach, sent)
+		}
+	})
+
+	t.Run("USE-060 an unknown action is refused and nothing is saved", func(t *testing.T) {
+		t.Parallel()
+		svc := &mockBudgetService{}
+		require.Equal(t, http.StatusBadRequest, put(t, svc, `{"project_id":"proj-A","budget_microusd":10,"action":"ignore"}`))
+		require.Empty(t, svc.projectSet)
+		require.Empty(t, svc.deleted)
+	})
+
+	t.Run("USE-060 a limit of -1 removes the monthly budget", func(t *testing.T) {
+		t.Parallel()
+		svc := &mockBudgetService{month: &domain.CostBudget{ID: "budget-9"}}
+		require.Equal(t, http.StatusOK, put(t, svc, `{"project_id":"proj-A","budget_microusd":-1,"action":"notify"}`))
+		require.Equal(t, []string{"budget-9"}, svc.deleted)
+		require.Empty(t, svc.projectSet)
+	})
+
+	t.Run("USE-060 a rejected budget is a 400", func(t *testing.T) {
+		t.Parallel()
+		svc := &mockBudgetService{err: usage.NewBudgetInvalid("limit_microusd must not be negative")}
+		require.Equal(t, http.StatusBadRequest, put(t, svc, `{"project_id":"proj-A","budget_microusd":-5,"action":"reject"}`))
+	})
+
+	t.Run("USE-072 the monthly budget reads back under the same names", func(t *testing.T) {
+		t.Parallel()
+		svc := &mockBudgetService{month: &domain.CostBudget{LimitMicroUSD: 200, OnBreach: domain.CostBudgetBlock}, spent: 50}
+		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), svc)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, internalSecretRequestWithProject(http.MethodGet, "/v1/project-budget?project_id=proj-A", "", "proj-A"))
+		require.Equal(t, http.StatusOK, w.Code)
+		require.JSONEq(t, `{"project_id":"proj-A","monthly_budget_microusd":200,"budget_action":"reject","current_spend_microusd":50,"percent_used":25}`, w.Body.String())
+	})
+}
+
+// budgetCaller is the context an authenticated caller reaches a budget handler with.
+func budgetCaller(projectID, orgID string) context.Context {
+	ctx := context.WithValue(context.Background(), ctxScopesKey, []string{domain.ScopeAll})
+	ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
+	if orgID != "" {
+		ctx = context.WithValue(ctx, ctxOrgIDKey, orgID)
+	}
+	return ctx
+}
+
+func TestOrgCostBudgets_Access(t *testing.T) {
+	t.Parallel()
+	calls := map[string]func(*Server, context.Context) error{
+		"list": func(s *Server, ctx context.Context) error {
+			_, err := s.handleListOrgCostBudgets(ctx, &ListOrgCostBudgetsInput{OrgID: "org-A"})
+			return err
+		},
+		"put": func(s *Server, ctx context.Context) error {
+			_, err := s.handlePutOrgCostBudget(ctx, &PutOrgCostBudgetInput{OrgID: "org-A", Body: putOrgCostBudgetRequest{Period: "day", LimitMicroUSD: 5, OnBreach: "block"}})
+			return err
+		},
+		"delete": func(s *Server, ctx context.Context) error {
+			_, err := s.handleDeleteOrgCostBudget(ctx, &DeleteOrgCostBudgetInput{OrgID: "org-A", BudgetID: "budget-1"})
+			return err
+		},
+		"timezone": func(s *Server, ctx context.Context) error {
+			_, err := s.handlePutOrgCostTimezone(ctx, &PutOrgCostTimezoneInput{OrgID: "org-A", Body: orgCostTimezone{Timezone: "Asia/Tokyo"}})
+			return err
+		},
+	}
+
+	for name, call := range calls {
+		t.Run("USE-130 "+name+" is allowed to a key of the organization", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, call(newBudgetTestServer(t, &APIStoreMock{}, &mockBudgetService{}), budgetCaller("proj-A", "org-A")))
+		})
+		for caller, want := range map[string]struct {
+			ctx    context.Context
+			status int
+		}{
+			"a project key or member": {ctx: budgetCaller("proj-A", ""), status: http.StatusForbidden},
+			"an organization key bound to an environment": {
+				ctx:    context.WithValue(budgetCaller("proj-A", "org-A"), ctxEnvironmentIDKey, "env-1"),
+				status: http.StatusForbidden,
+			},
+			"another organization's key": {ctx: budgetCaller("proj-B", "org-B"), status: http.StatusNotFound},
+		} {
+			t.Run("USE-130 "+name+" is refused to "+caller, func(t *testing.T) {
+				t.Parallel()
+				svc := &mockBudgetService{}
+				err := call(newBudgetTestServer(t, &APIStoreMock{}, svc), want.ctx)
+				require.True(t, isHumaStatusError(err, want.status), "got %v", err)
+				require.Empty(t, svc.orgSet)
+				require.Empty(t, svc.deleted)
+				require.Empty(t, svc.timezones)
+			})
+		}
+	}
+
+	t.Run("USE-130 another organization's budget id reads as not found", func(t *testing.T) {
+		t.Parallel()
+		srv := newBudgetTestServer(t, &APIStoreMock{}, &mockBudgetService{err: store.ErrCostBudgetNotFound})
+		_, err := srv.handleDeleteOrgCostBudget(budgetCaller("proj-A", "org-A"), &DeleteOrgCostBudgetInput{OrgID: "org-A", BudgetID: "theirs"})
+		require.True(t, isHumaStatusError(err, http.StatusNotFound), "got %v", err)
+	})
+
+	t.Run("USE-130 the internal caller reaches the organization routes", func(t *testing.T) {
+		t.Parallel()
+		svc := &mockBudgetService{}
+		srv := newBudgetTestServer(t, &APIStoreMock{}, svc)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPut, "/v1/organizations/org-A/cost-budgets", `{"period":"day","limit_microusd":5,"on_breach":"hold"}`))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Len(t, svc.orgSet, 1)
+		require.Equal(t, "org-A", svc.orgSet[0].OrganizationID)
+	})
+}
+
+func TestCostBudgetsAndHolds_ProjectAccess(t *testing.T) {
+	t.Parallel()
+	projects := func() *APIStoreMock {
+		return withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-A2": "org-A", "proj-B": "org-B"})
+	}
+
+	t.Run("USE-072 a project key cannot change another project's budgets", func(t *testing.T) {
+		t.Parallel()
+		for _, target := range []string{"proj-A2", "proj-B"} {
+			svc := &mockBudgetService{}
+			_, err := newBudgetTestServer(t, projects(), svc).handlePutCostBudget(budgetCaller("proj-A", ""),
+				&PutCostBudgetInput{Body: putCostBudgetRequest{ProjectID: target, Period: "day", LimitMicroUSD: 1, OnBreach: "block"}})
+			require.True(t, isHumaStatusError(err, http.StatusForbidden), "%s: got %v", target, err)
+			require.Empty(t, svc.projectSet)
+		}
+	})
+
+	t.Run("USE-072 an organization key changes any project of its organization", func(t *testing.T) {
+		t.Parallel()
+		svc := &mockBudgetService{}
+		_, err := newBudgetTestServer(t, projects(), svc).handlePutCostBudget(budgetCaller("proj-A", "org-A"),
+			&PutCostBudgetInput{Body: putCostBudgetRequest{ProjectID: "proj-A2", Period: "run", LimitMicroUSD: 1, OnBreach: "warn"}})
+		require.NoError(t, err)
+		require.Len(t, svc.projectSet, 1)
+	})
+
+	t.Run("USE-130 only an organization key may approve past an organization budget", func(t *testing.T) {
+		t.Parallel()
+		for orgID, want := range map[string]bool{"": false, "org-A": true} {
+			svc := &mockBudgetService{}
+			_, err := newBudgetTestServer(t, projects(), svc).handleApproveCostHold(budgetCaller("proj-A", orgID),
+				&ApproveCostHoldInput{RunID: "run-1", ProjectID: "proj-A"})
+			require.NoError(t, err)
+			require.Equal(t, []bool{want}, svc.approvals, "org %q", orgID)
+		}
+	})
+
+	t.Run("USE-059 approval errors map to statuses", func(t *testing.T) {
+		t.Parallel()
+		for status, failure := range map[int]error{
+			http.StatusNotFound:  store.ErrCostHoldNotFound,
+			http.StatusConflict:  usage.ErrBudgetHoldNotPaused,
+			http.StatusForbidden: usage.ErrBudgetApprovalForbidden,
+		} {
+			svc := &mockBudgetService{err: failure}
+			_, err := newBudgetTestServer(t, projects(), svc).handleApproveCostHold(budgetCaller("proj-A", ""),
+				&ApproveCostHoldInput{RunID: "run-1", ProjectID: "proj-A"})
+			require.True(t, isHumaStatusError(err, status), "%v: got %v", failure, err)
+		}
 	})
 }

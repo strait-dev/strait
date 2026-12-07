@@ -150,36 +150,6 @@ func TestThresholdNotifier_Emit(t *testing.T) {
 	})
 }
 
-func TestBudgetChecker_ReportsThresholds(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("USE-058 a notify budget reports crossings through the sink and still allows the run", func(t *testing.T) {
-		_, rdb := newMiniredisClient(t)
-		sink := &thresholdSink{}
-		store := newFakeCostStore()
-		store.budget, store.action, store.spend = 1000, BudgetActionNotify, 1200
-		b := newTestBudgetChecker(t, store).WithThresholds(NewThresholdNotifier(rdb, sink.record, nil))
-
-		require.NoError(t, b.CheckProjectBudgetLimit(ctx, "proj-1"))
-		require.NoError(t, b.CheckProjectBudgetLimit(ctx, "proj-1"))
-
-		assert.Equal(t, []int{100}, sink.percents(), "one warning per period however many checks run")
-		assert.Equal(t, "2026-12", sink.events[0].Period)
-	})
-
-	t.Run("USE-069 a blocking budget reports the crossing and refuses the run", func(t *testing.T) {
-		_, rdb := newMiniredisClient(t)
-		sink := &thresholdSink{}
-		store := newFakeCostStore()
-		store.budget, store.action, store.spend = 1000, BudgetActionBlock, 1000
-		b := newTestBudgetChecker(t, store).WithThresholds(NewThresholdNotifier(rdb, sink.record, nil))
-
-		require.ErrorIs(t, b.CheckProjectBudgetLimit(ctx, "proj-1"), ErrBudgetExhausted)
-
-		assert.Equal(t, []int{100}, sink.percents())
-	})
-}
-
 func TestPercentReached(t *testing.T) {
 	t.Run("USE-015 the percent check saturates instead of wrapping on huge counters", func(t *testing.T) {
 		assert.True(t, percentReached(math.MaxInt64, 100, 100))

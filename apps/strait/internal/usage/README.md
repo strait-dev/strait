@@ -2,8 +2,8 @@
 
 The Usage module. It records usage meters per project (runs, turns, actions, compute cost,
 token cost) in one Postgres table, `usage_daily`, and decides whether a per-project limit from
-config lets an operation through. It also records the cost of each completed run, holds the
-per-project monthly cost budget check, and serves the cost reads (history, per-project costs,
+config lets an operation through. It also records the cost of each completed run, enforces cost
+budgets and releases the runs they hold, and serves the cost reads (history, per-project costs,
 CSV export). Runs, workers, projects, pipelines, and the REST layer call it; pricing happens
 outside Strait, which only exposes the meters and the costs.
 
@@ -19,7 +19,9 @@ outside Strait, which only exposes the meters and the costs.
   and `Repeat` (an idempotency key matched an existing run) count nothing and are never refused.
 - `AdmitResource(ctx, tx, project, key, count) error`: before inserting a counted resource
   (jobs, environments, members, log drains, channels, cron schedules, workers, projects).
-  `count` must count rows with the same transaction.
+  `count` must count rows with the same transaction. `Admit` and `AdmitResource` publish
+  `usage.limit_reached` from the call that uses up a limit; `AdmitResource` only when the caller
+  passes a transaction.
 - `AdmitCreate(ctx, tx, scope, key) error` (`resource_counts.go`): `AdmitResource` with the
   module's own row count (`CountResource`). `scope` is a project ID, or an organization ID for
   `projects`. With a nil `tx` it uses the service's own connection and the check is not atomic
@@ -52,27 +54,35 @@ Existing connections are never evicted.
 |---|---|---|---|
 | `*OverLimitError` | `ErrOverLimit` | a limit refused the call; carries `Kind`, `Meter`, `Limit`, `Used`, `ResetAt` | 429, `limit_exceeded` |
 | `*DegradedError` | `ErrServiceDegraded` | the usage store could not answer; unwraps to the cause | 503, `service_degraded` |
-| `*BudgetError` (`budget_errors.go`) | `ErrBudgetExhausted`, `ErrBudgetHeld`, `ErrBudgetInvalid` | a project cost budget refused the run; `WithAmounts` adds the budget and the spend | the executor fails the run as a system failure at dispatch |
+| `*BudgetError` (`budget_errors.go`) | `ErrBudgetExhausted`, `ErrBudgetHeld`, `ErrBudgetInvalid` | a cost budget stopped or held a run, or a definition is invalid; lists every breached budget | invalid is 400; exhausted ends the run `non_retryable`; held pauses it |
 | `*ConfigError` | none | a limit value in config is invalid; start fails | start error |
 
-**Cost budgets** (`budget.go`, `budget_threshold.go`):
+**Cost budgets** (`budgets.go`, `budget_admission.go`, `budget_holds.go`), built with
+`NewBudgets(NewPGBudgetStore(queries), logger)`; a nil `*Budgets` admits every run.
 
-- `BudgetChecker.CheckProjectBudgetLimit(ctx, projectID) error`: refuses when the project's
-  budget for the current UTC month is reached and its action is `block` or `reject`. A project
-  with no budget (stored as `-1`), a `notify` action, or an empty project ID is allowed. A
-  blocking budget fails closed: a store failure returns `*DegradedError`.
-- `BudgetChecker.CheckRunBudget(ctx, projectID, jobID) error`: the spend check plus, for a
-  blocking budget, an estimate gate. When the job has run history (`WithEstimator`) and spend
-  plus the job's average cost is over the budget, the run is refused with
-  `ReasonRunEstimateExceedsBudget`. A job with no history, a `notify` budget, or an estimate
-  that cannot be read adds no gate.
+- `Admit(ctx, RunClaim) error`: decide a claimed run before it is called. Nil reserves the run's
+  expected cost; `ErrBudgetExhausted` means a `block` budget is breached; `ErrBudgetHeld` means
+  the run was moved to `paused` for a person.
+- `ChargeRun(ctx, RunClaim, RunCharge) error`: record a cost a running run reports and apply its
+  per-run budgets: `block` ends the run in `dead_letter` as `non_retryable`, `hold` pauses it,
+  `warn` only announces. No production caller reports mid-run cost.
+- `SetProjectBudget`, `ListProjectBudgets`, `DeleteProjectBudget`, `ProjectMonth`: project and
+  job budgets. `SetOrgBudget`, `ListOrgBudgets`, `DeleteOrgBudget`, `OrgTimezone`,
+  `SetOrgTimezone`: organization budgets. The API checks who may call which.
+- `ListHolds`, `Approve(ctx, scope, runID, approver, mayApproveOrganization)`: the held runs.
+- `ReleaseHeld(ctx)`: queue held runs whose budgets have room again. `cmd/strait` runs it every
+  15 s in `worker` and `all` modes; several nodes may run it at once.
+- `WithEstimator`: also stop a run whose job's average cost no longer fits in what a budget has
+  left. A job with no history, or an estimate that cannot be read, adds nothing.
+- `WithThresholds`: report 80, 90, and 100 percent of project and job day and month budgets.
+
 - `ThresholdNotifier`: emits one event per project, period, and percentage crossed (once each,
   deduplicated in Redis) to a `ThresholdSink`. The server's sink (`NewThresholdDeliverySink`)
   queues one pending `budget.threshold_reached` notification delivery per enabled channel, and
   the notification worker sends it with its own retry. When the sink fails the Redis claim is
   released, so the next check delivers the crossing again.
-- `CostService` (`cost_service.go`): `GetCostHistory`, `GetProjectCosts`, `ExportCostCSV`,
-  `GetProjectBudget`, and `SetProjectBudget`. `ExportCSV` neutralises spreadsheet formulas.
+- `CostService` (`cost_service.go`): `GetCostHistory`, `GetProjectCosts`, and
+  `ExportCostCSV`. `ExportCSV` neutralises spreadsheet formulas.
 - `RunCostRecorder` (`cost_recorder.go`): `RecordHTTPRunCost`, `RecordWorkerRunCost`, and
   `RecordRunCost`. Each completed run adds a flat 20 microusd to the `compute_cost` meter in
   `usage_daily` (token cost goes to `token_cost`). The run count is not written here: runs are
@@ -80,7 +90,7 @@ Existing connections are never evicted.
   run ID in Redis and in the durable `billing_cost_events` table, so a retry never double
   counts.
 
-**Limits config** (`limits.go`): `ParseLimits(json)`. Keys: `<meter>_per_day` and
+**Limits config** (`limits.go`, with the types in `domain/usage_limits.go`): `ParseLimits(json)`. Keys: `<meter>_per_day` and
 `<meter>_per_month` for each meter, the counted resources (`jobs`, `environments`, `members`,
 `log_drains`, `channels`, `cron_schedules`, `workers`), `concurrency`, `run_retention_days`,
 `record_retention_days`, `rest_requests_per_minute`, `projects` (live projects per organization),
@@ -94,41 +104,50 @@ most steps one pipeline may have). A value is a positive integer or
 
 ## Hides
 
-How limits are checked (advisory locks, windows, which limit is reported), the shape of
-`usage_daily`, the count cache and its barrier, and how config is parsed.
+How limits and budgets are checked (advisory locks, windows, reservations, which limit is
+reported), the shape of the tables, the count cache and its barrier, and how config is parsed.
 
 ## Seams
 
 - **Meter sink** (`Store`): `PGStore` (Postgres, the source of truth) and `MemoryStore` (the
   fake). Real: two adapters.
 - **Count cache** (`CacheBackend`): `MemoryCache` and `RedisCache`. Real: two adapters.
-- **Cost store** (`CostStore`, `BudgetStore`): `CostPGStore` over Postgres; fakes in tests.
-  Hypothetical: one real adapter.
+- **Cost store** (`CostStore`): `CostPGStore` over Postgres; a fake in tests. Hypothetical: one
+  real adapter.
+- **Budget store** (`BudgetData`, `BudgetTx`): `NewPGBudgetStore` over `store.Queries`; a fake
+  in tests. Hypothetical: one real adapter.
 
 ## Edges
 
-Imports `pgx`, `go-redis`, and OpenTelemetry; no other `internal` package. `internal/config`
-imports it to validate the limits config at start. `internal/queue` calls it through
+Imports `store`, `domain`, `pgx`, `go-redis`, and OpenTelemetry. `internal/queue` calls it through
 `UsageRunAdmission`; `internal/api` calls it through its `UsageReader`, `ResourceLimit`,
 `ProjectCreateLimit`, `MemberAssignLimit`, and `DispatchPriorityLimit` seams and serves the cost
-routes through `CostService`; `internal/api/grpc` calls the `ConnectionLimiter`;
+routes through `CostService` and the budget routes through its `BudgetService` seam;
+`internal/api/grpc` calls the `ConnectionLimiter`;
 `internal/scheduler` matches `ErrOverLimit` and `ErrServiceDegraded` from the queue;
-`internal/worker` calls the run cost recorder and the budget check through its
-`RunCostRecorder` and `RunAdmission` seams; `internal/insights` reads cost rows through
-`CostPGStore`. `cmd/strait` builds the service (`newUsageRuntime`) and plugs it in. None of its
-types leak a store.
+`internal/worker` calls the run cost recorder through its `RunCostRecorder` seam, and `cmd/strait`
+adapts `Budgets.Admit` to its `RunAdmission` seam; `internal/insights` reads cost rows through
+`CostPGStore`. `cmd/strait` builds the service (`newUsageRuntime`) and the budgets, and plugs
+them in.
 
 ## Data
 
-Owns `usage_daily` (`project_id`, `day`, `meter`, `amount`; PK `project_id, day, meter`;
-migration `000008_usage`). Writes are upserts in the caller's transaction. It reads no other table:
-callers pass a `count` function for counted resources.
+Migration `000008_usage`. The queries live in `store/cost_*.go` and take a scope.
 
-Run cost lives in `usage_daily` too (`compute_cost`, `token_cost`, in microusd). The cost reads
-join it to `projects` for the organization, and take the per-day run count from `runs`.
-`billing_cost_events` stays: it is the durable dedup for the cost recorder and `store/runs.go`
-and `store/cost_analytics.go` still read it. The budget columns of `project_quotas` are separate
-from the meters.
+| Table | Holds |
+|---|---|
+| `usage_daily` | one total per `project_id, day, meter`; run cost is `compute_cost` and `token_cost`, in microusd |
+| `billing_cost_events` | the cost ledger: one row per charge key, which makes a repeat do nothing; budgets sum it |
+| `cost_budgets` | one budget per owner, scope, and period |
+| `cost_reservations` | what each claimed run is expected to cost until its cost is recorded |
+| `cost_holds` | why a run is paused, and which budgets a person approved it to pass |
+| `cost_budget_breaches` | which budget was announced for which period and limit |
+
+Meter writes are upserts in the caller's transaction and publish `usage.recorded` in the same
+statement. The cost reads join `usage_daily` to `projects` for the organization, and take the
+per-day run count from `runs`. Counted resources are counted through a function the caller passes.
+`organizations.timezone` says where an organization budget's days and months begin; a project
+budget uses the project's `timezone` setting.
 
 ## Where it is plugged in
 
@@ -202,8 +221,23 @@ from the meters.
   negative total or fail a read.
 - A cost record needs a run ID: `RunCostRecorder` refuses an empty one with `ErrRunIDRequired`,
   because the idempotency key is built from it.
-- The budget period is the UTC calendar month, summed from `usage_daily` days. A month's last
-  day is not part of the next month's spend. A project's own timezone is not used.
+- Usage limit periods are UTC. Budget days and months begin at midnight in the project's
+  timezone, or the organization's for an organization budget. A timezone that cannot be loaded
+  fails the check rather than falling back to UTC.
+- A budget is breached once what it has used reaches the limit, so a limit of zero blocks every
+  run. A per-run budget reported against mid-run is breached once the run's spend passes it.
+- Decisions against one budget take turns on an advisory lock (organization first, then
+  project), and what claimed runs have reserved counts. Spend passes a limit by less than one
+  run's cost, except when a person approves a held run or a claim holder that lost its run still
+  records the cost of its call. The model is in `specs/budgets`.
+- A reservation counts while the claim it was taken for is current and the run is working, and
+  for one minute (`BudgetCostGrace`) after it ends, so a cost still on its way is not forgotten.
+- A `warn` budget never stops a run, and a failed check lets a run through only when every
+  budget that applies to it only warns.
+- Organization budget amounts are left out of errors and events, because they cover projects the
+  caller may not read.
+- A cost is recorded only for a project that belongs to an organization, so the budgets of a
+  project without one never accumulate.
 - `MemoryStore` ignores transactions and locks. Rollback and concurrency are proved against
   Postgres.
 - The limit config is read once at start. Counts live in Postgres, so a config reload never
@@ -213,13 +247,14 @@ from the meters.
 
 Unit tests use `MemoryStore`, `MemoryCache`, and miniredis, with a fake clock (`Options.Now`).
 Integration tests (`-tags integration`) run `PGStore` against Postgres: rollback, concurrent
-admission at limit minus one, and counted-resource races. The cost side uses an in-memory
-`CostStore` and `BudgetStore` fake and miniredis. Scenario ID prefix: `USE`
+admission at limit minus one, counted-resource races, concurrent budget claims, hold release,
+and the events. The cost side uses in-memory `CostStore` and `BudgetData` fakes and miniredis. Scenario ID prefix: `USE`
 (also `CFG`, `REST`, and `RUNS` rows where the test names them).
 
 ## Changing it
 
-A new meter needs a constant in `meter.go`, the `usage_daily_meter_check` constraint in a new
-migration, a unit, the limits keys (they derive from `allMeters`), and this README. A new
-limit key goes in `limits.go`, the env var docs, and `.env.example`. A change to a typed
-error changes the REST mapping, OpenAPI, and the glossary.
+A new meter needs a constant in `domain/usage_meter.go` (aliased in `meter.go`), the `usage_daily_meter_check` constraint in a new
+migration, a unit, the limits keys (they derive from the meter list), and this README. A new
+limit key goes in `domain/usage_limits.go`, the env var docs, and `.env.example`. A change to a typed
+error changes the REST mapping, OpenAPI, and the glossary. A change to how a budget is decided
+or a hold released changes `specs/budgets` first (`make specs`).

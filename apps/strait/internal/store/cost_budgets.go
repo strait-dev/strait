@@ -234,8 +234,7 @@ func (q *Queries) GetOrgCostTimezone(ctx context.Context, scope OrgScope) (strin
 }
 
 // CostBudgetsForJob returns every budget that applies to a run of the job: the project's,
-// the job's, and the organization's, with the timezones their periods follow. A job with no
-// budget returns an empty set after one read.
+// the job's, and the organization's, with the timezones their periods follow.
 func (q *Queries) CostBudgetsForJob(ctx context.Context, scope ProjectScope, jobID string) (domain.CostBudgetSet, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CostBudgetsForJob")
 	defer span.End()
@@ -255,9 +254,6 @@ func (q *Queries) CostBudgetsForJob(ctx context.Context, scope ProjectScope, job
 		return domain.CostBudgetSet{}, fmt.Errorf("cost budgets for job: %w", err)
 	}
 	set := domain.CostBudgetSet{Budgets: budgets}
-	if len(budgets) == 0 {
-		return set, nil
-	}
 	err = q.db.QueryRow(ctx, `
 		SELECT COALESCE(p.org_id::text, ''), COALESCE(s.timezone, ''), COALESCE(o.timezone, '')
 		FROM (SELECT $1::uuid AS id) me

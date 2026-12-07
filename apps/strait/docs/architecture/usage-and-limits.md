@@ -1,6 +1,6 @@
 # Usage and limits
 
-How a run, a create, and a REST request meet a per-project limit. Words come from the
+How a run, a create, and a REST request meet a per-project limit or a cost budget. Words come from the
 [glossary](../glossary.md). The module itself is documented in
 [`internal/usage/README.md`](../../internal/usage/README.md); this file covers what crosses
 modules.
@@ -16,6 +16,9 @@ modules.
   through the API.
 - A project with no limit in config, and no instance default, has no limit. The meter is still
   recorded.
+- **Cost budgets** are set through the API and stored in `cost_budgets`. A budget caps what an
+  organization, a project, or a job spends per run, per day, or per month, and says what happens
+  once it is used up: `block`, `hold`, or `warn`.
 
 ## How callers use it
 
@@ -35,14 +38,30 @@ value means no throttling.
 **Cost is recorded.** `usage.Record` adds cost after the fact in the caller's transaction, with
 no refusal.
 
-**A run is dispatched.** The executor's `RunAdmission` seam calls
-`usage.BudgetChecker.CheckProjectBudgetLimit` before the run executes. A project whose monthly
-cost budget is reached, with action `block` or `reject`, has the run failed as a system failure
-with a budget error class. A `notify` budget never blocks. After a completed run the executor's
-`RunCostRecorder` seam adds the flat cost to the `compute_cost` meter in `usage_daily`
-(`usage.RunCostRecorder`). Budgets and the cost reads (`/v1/analytics/costs`, project costs,
-CSV export) sum `usage_daily` cost meters; the durable dedup for the recorder is
-`billing_cost_events`, and budgets live on `project_quotas`. `usage_records` no longer exists.
+**A run is dispatched.** The executor's `RunAdmission` seam calls `usage.Budgets.Admit` with
+the claimed run before the call. A run with no budget passes without a transaction. Otherwise one
+transaction takes the budget locks, sums what each budget has used (recorded cost plus what other
+claimed runs have reserved), and decides:
+
+| Result | Effect on the run | Executor |
+|---|---|---|
+| no breached budget, or only `warn` | its expected cost is reserved in `cost_reservations` | calls the endpoint |
+| a `hold` budget is breached | moved to `paused`, with a row in `cost_holds` | stops without touching it (`worker.ErrRunHeld`) |
+| a `block` budget is breached | none yet | ends it in `dead_letter` with `failure_reason` `non_retryable` (`worker.ErrRunRefused`) |
+| budgets cannot be read or written | none | fails it as a system failure, unless every budget only warns |
+
+**Cost is recorded.** After a completed run the executor's `RunCostRecorder` seam writes the flat
+cost (`usage.RunCostRecorder`). One transaction adds the ledger row in `billing_cost_events`, adds
+to the `compute_cost` meter in `usage_daily`, drops the run's reservation, and announces each
+budget that the cost used up. Budgets sum the ledger by the time of each row. The cost reads
+(`/v1/analytics/costs`, project costs, CSV export) sum the `usage_daily` cost meters.
+`usage.Record` adds usage that already happened in the caller's transaction, with no refusal.
+
+**A held run is released.** `POST /v1/cost-holds/{runID}/approve` lets the run pass the budgets
+that held it; a budget that blocks still applies at its next claim. A sweep in `worker` and `all`
+modes (`usage.Budgets.ReleaseHeld`, every 15 s) queues held runs whose budgets have room again,
+because a limit was raised, a budget removed, or a new period began. Either way the run is queued
+once.
 
 **A project is read.** `GET /v1/usage/meters?project_id=...&from=...&to=...` returns the
 per-meter totals, the daily rows, and the standing against each configured limit (`usage.Report`
@@ -60,11 +79,24 @@ usage module README for how each caller treats a refusal.
 cron schedule create handlers call `usage.AdmitCreate` with the request's own transaction. A
 worker stream registers through `usage.ConnectionLimiter`.
 
+## Events
+
+Each is written to the outbox in the transaction that makes the change, so a rollback publishes
+nothing. None carries a payload, an output, or a secret.
+
+| Topic | When | Payload |
+|---|---|---|
+| `usage.recorded` | an amount is added to a meter | `project_id`, `meter`, `amount`, `unit`, `day` |
+| `usage.limit_reached` | an admission uses up a usage limit | `project_id`, `limit_key`, `limit`, `window` |
+| `budget.breached` | a budget is first found breached for its period and limit | `budget_id`, `scope`, `period`, `on_breach`, `project_id`, `run_id`, and, except for organization budgets, `limit_microusd` and `spent_microusd` |
+
 ## Failure rules
 
-Hard limits fail closed, and so does a blocking cost budget. If the usage store cannot answer, `Admit` and `AdmitResource` return
-`*DegradedError` (REST 503 `service_degraded`) and the caller writes nothing. `warn` mode lets
-the call through and reports the breach; `disabled` mode skips the check but still records.
+Hard limits fail closed, and so do cost budgets that block or hold. If the usage store cannot
+answer, `Admit` and `AdmitResource` return `*DegradedError` (REST 503 `service_degraded`) and the
+caller writes nothing. `warn` mode lets the call through and reports the breach; `disabled` mode
+skips the check but still records. The mode applies to usage limits, not to cost budgets, which
+each carry their own `on_breach`.
 
 ## Errors to HTTP
 

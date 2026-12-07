@@ -26,7 +26,7 @@ func newOrgProject(t *testing.T) (orgID, projectID string) {
 }
 
 // TestCostStoreUsageDaily pins that run cost lives in usage_daily: the recorder writes
-// compute_cost there, budgets and the cost reads sum it, and nothing reads usage_records.
+// compute_cost there, the cost reads sum it, and nothing reads usage_records.
 func TestCostStoreUsageDaily(t *testing.T) {
 	ctx := context.Background()
 	store := usage.NewCostPGStore(testDB.Pool)
@@ -67,19 +67,6 @@ func TestCostStoreUsageDaily(t *testing.T) {
 		assert.True(t, first)
 		assert.False(t, second)
 		assert.Equal(t, int64(20), usedTotal(t, testDB.Pool, projectID, usage.MeterComputeCost))
-	})
-
-	t.Run("a budget sums compute_cost from the period start", func(t *testing.T) {
-		orgID, projectID := newOrgProject(t)
-		for _, day := range []time.Time{today.AddDate(0, 0, -40), today} {
-			require.NoError(t, store.UpsertCostRecord(ctx, &usage.CostRecord{
-				ID: uuid.NewString(), OrgID: orgID, ProjectID: projectID, PeriodDate: day,
-				ComputeCostMicro: 100, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-			}))
-		}
-		spend, err := store.GetProjectPeriodSpend(ctx, projectID, today.AddDate(0, 0, -1))
-		require.NoError(t, err)
-		assert.Equal(t, int64(100), spend)
 	})
 
 	t.Run("the org cost read returns compute and token cost per project and day", func(t *testing.T) {

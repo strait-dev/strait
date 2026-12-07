@@ -28,9 +28,9 @@ everystate -workers auto -config specs/budgets/BudgetsBroken.cfg specs/budgets/B
 |---|---|
 | `Claim` | the queue claim (`internal/queue/pgque_claim.go`). |
 | `AdmitLock` | `store.Queries.LockCostBudgets`: `pg_advisory_xact_lock` on the organization and the project. |
-| `AdmitRead` | `store.Queries.SumCostBudgetUse`: one statement sums the ledger and the counted reservations. |
+| `AdmitRead` | `store.Queries.SumCostUse`: one statement sums the ledger and the counted reservations. |
 | `AdmitWrite` | `usage.Budgets.Admit` (`internal/usage/budget_admission.go`): `store.Queries.ReserveRunCost`, or the move to `paused` with `store.Queries.OpenCostHold`, in the transaction that holds the lock. |
-| `Settle` | `store.Queries.SettleRunCost`: the ledger row (one per run), the meter, and the reservation delete in one transaction. |
+| `Settle` | `store.Queries.SettleCost`, called by `usage.CostPGStore.RecordCostEvent` with the budget lock held: the ledger row (one per run), the meter, and the reservation delete in one transaction. |
 | `Finish`, `Cancel` | the run's final move (`internal/worker`, `internal/api`). |
 | `Lose`, `StraySettle` | the reaper requeueing a run whose holder died or went silent, and the silent holder recording the cost later. |
 | `SweepList` | `store.Queries.ListOpenCostHolds`. |

@@ -689,13 +689,12 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "FROM project_settings")
-				require.Equal(t, []any{"project-1"}, args)
+				require.Equal(t, []any{unitScopeProjectID}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					maxQueued := 10
 					maxExecuting := 5
 					maxJobs := 100
 					timezone := "UTC"
-					maxCost := int64(1000)
 					maxDaily := int64(5000)
 					requests := 50
 					window := 60
@@ -708,32 +707,32 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 					*(dest[2].(**int)) = &maxExecuting
 					*(dest[3].(**int)) = &maxJobs
 					*(dest[4].(**string)) = &timezone
-					*(dest[5].(**int64)) = &maxCost
-					*(dest[6].(**int64)) = &maxDaily
-					*(dest[7].(**int)) = &requests
-					*(dest[8].(**int)) = &window
-					*(dest[9].(**string)) = &region
-					*(dest[10].(**int)) = &memoryPerKey
-					*(dest[11].(**int)) = &memoryPerJob
-					*(dest[12].(**int)) = &lifetimeDays
-					*(dest[13].(*int)) = 120
-					*(dest[14].(*int64)) = 7
+					*(dest[5].(**int64)) = &maxDaily
+					*(dest[6].(**int)) = &requests
+					*(dest[7].(**int)) = &window
+					*(dest[8].(**string)) = &region
+					*(dest[9].(**int)) = &memoryPerKey
+					*(dest[10].(**int)) = &memoryPerJob
+					*(dest[11].(**int)) = &lifetimeDays
+					*(dest[12].(*int)) = 120
+					*(dest[13].(*int64)) = 7
 					return nil
 				}}
 			},
 		}
 
-		got, err := New(db).GetProjectQuota(context.Background(), scopedProject("project-1"))
+		got, err := New(db).GetProjectQuota(context.Background(), scopedProject(unitScopeProjectID))
 		require.NoError(t, err)
 		require.Equal(t, 10, got.MaxQueuedRuns)
 		require.Equal(t, "UTC", got.Timezone)
+		require.Equal(t, int64(5000), got.MaxDailyCostMicrousd)
 		require.Equal(t, "iad", got.DefaultRegion)
 		require.Equal(t, int64(7), got.CacheVersion)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		got, err = New(db).GetProjectQuota(context.Background(), scopedProject("missing"))
+		got, err = New(db).GetProjectQuota(context.Background(), scopedProject(unitScopeProjectID))
 		require.NoError(t, err)
 		require.Nil(t, got)
 
@@ -741,7 +740,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return scanErr }}
 		}
-		_, err = New(db).GetProjectQuota(context.Background(), scopedProject("project-1"))
+		_, err = New(db).GetProjectQuota(context.Background(), scopedProject(unitScopeProjectID))
 		require.ErrorContains(t, err, "get project quota")
 		require.ErrorIs(t, err, scanErr)
 	})

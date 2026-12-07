@@ -27,7 +27,7 @@ func isolationCostRun(t *testing.T, ctx context.Context, q *store.Queries, owner
 
 func isolationCostCharge(run *domain.JobRun) domain.CostCharge {
 	return domain.CostCharge{
-		Key: "isolation:" + run.ID, OrganizationID: "org-isolation", RunID: run.ID, JobID: run.JobID,
+		Key: "isolation:" + run.ID, OrganizationID: "org-isolation", RunID: run.ID,
 		ExecutionMode: "http", AmountMicroUSD: 20, At: time.Now(),
 	}
 }

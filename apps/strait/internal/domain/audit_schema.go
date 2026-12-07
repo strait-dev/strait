@@ -614,6 +614,18 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"budget_microusd", "action"},
 		Description: "Project budget updated.",
 	},
+	AuditActionCostBudgetUpdated: {
+		Required:    []string{"period", "limit_microusd", "on_breach"},
+		Description: "Cost budget created or changed.",
+	},
+	AuditActionCostBudgetDeleted: {
+		Required:    []string{"scope"},
+		Description: "Cost budget deleted.",
+	},
+	AuditActionCostHoldApproved: {
+		Required:    []string{"project_id"},
+		Description: "Run held by a cost budget approved.",
+	},
 	AuditActionAnomalyConfigUpdated: {
 		Required:    []string{"warning_threshold", "critical_threshold"},
 		Description: "Anomaly detection thresholds updated.",

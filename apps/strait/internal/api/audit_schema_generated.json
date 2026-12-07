@@ -642,6 +642,89 @@
         "bearer"
       ]
     },
+    "cost_budget.deleted": {
+      "type": "object",
+      "description": "Cost budget deleted.",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["scope"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "cost_budget.updated": {
+      "type": "object",
+      "description": "Cost budget created or changed.",
+      "properties": {
+        "limit_microusd": {
+          "type": "string",
+          "description": "required"
+        },
+        "on_breach": {
+          "type": "string",
+          "description": "required"
+        },
+        "period": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["period", "limit_microusd", "on_breach"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "cost_hold.approved": {
+      "type": "object",
+      "description": "Run held by a cost budget approved.",
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["project_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "deployment_version.created": {
       "type": "object",
       "description": "Artifact deployment version created.",

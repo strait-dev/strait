@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// fakeCostStore is an in-memory CostStore and BudgetStore. It counts calls so
-// tests can assert how many writes a recorder made.
+// fakeCostStore is an in-memory CostStore. It counts calls so tests can assert
+// how many writes a recorder made.
 type fakeCostStore struct {
 	mu sync.Mutex
 
@@ -21,26 +21,12 @@ type fakeCostStore struct {
 
 	orgCost    map[string][]CostRecord
 	orgCostErr error
-
-	budget      int64
-	action      string
-	budgetErr   error
-	spend       int64
-	spendErr    error
-	spendCalls  int
-	spendFrom   time.Time
-	setBudget   int64
-	setAction   string
-	setBudgetOK bool
 }
 
-var _ interface {
-	CostStore
-	BudgetStore
-} = (*fakeCostStore)(nil)
+var _ CostStore = (*fakeCostStore)(nil)
 
 func newFakeCostStore() *fakeCostStore {
-	return &fakeCostStore{orgByProject: map[string]string{}, orgCost: map[string][]CostRecord{}, budget: -1}
+	return &fakeCostStore{orgByProject: map[string]string{}, orgCost: map[string][]CostRecord{}}
 }
 
 func (f *fakeCostStore) GetProjectOrgID(_ context.Context, projectID string) (string, error) {
@@ -76,27 +62,6 @@ func (f *fakeCostStore) GetOrgCostForPeriod(_ context.Context, orgID string, fro
 		}
 	}
 	return out, nil
-}
-
-func (f *fakeCostStore) GetProjectBudget(context.Context, string) (int64, string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.budget, f.action, f.budgetErr
-}
-
-func (f *fakeCostStore) SetProjectBudget(_ context.Context, _ string, budgetMicro int64, action string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.setBudget, f.setAction, f.setBudgetOK = budgetMicro, action, true
-	return nil
-}
-
-func (f *fakeCostStore) GetProjectPeriodSpend(_ context.Context, _ string, from time.Time) (int64, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.spendCalls++
-	f.spendFrom = from
-	return f.spend, f.spendErr
 }
 
 // durableFakeStore adds the durable dedup write the recorder prefers when a run

@@ -1,6 +1,6 @@
 ---
 title: "Cost Budgets"
-description: "Cap how much a project spends per month and choose what happens when the limit is reached."
+description: "Cap what an organization, a project, or a job spends per run, per day, or per month, and choose what happens when the cap is reached."
 ---
 
 ## Common Tasks
@@ -8,29 +8,86 @@ description: "Cap how much a project spends per month and choose what happens wh
 - [Inspect runs and logs](/guides/inspect-runs)
 - [Review audit events](/guides/audit-events)
 
-Cost budgets cap how much a project spends on orchestration runs over a calendar month. Strait totals run cost per project and, when the budget is reached, either stops new runs or records that the limit was crossed.
+A cost budget caps what runs cost. Strait checks the budgets that apply to a run before it calls your endpoint or hands the run to a worker. All amounts are whole **micro-USD** (1/1,000,000 of a dollar): $0.01 is `10000`.
 
-## When to Use It
+## What a budget has
 
-You run a document processing job that calls a paid extraction API on user-uploaded documents. Spend is hard to predict: most months are quiet, but a burst of large documents runs up the bill fast. A monthly budget caps the project's total spend and lets you decide whether to block new runs or just be notified when it is reached.
+| Field | Values |
+| :--- | :--- |
+| Scope | An organization, a project, or one job of a project. |
+| `period` | `run` (each run on its own), `day`, or `month`. |
+| `limit_microusd` | The cap. Zero or more; zero allows nothing. |
+| `on_breach` | `block`, `hold`, or `warn`. |
 
-## How It Works
+| `on_breach` | What happens to a run once the budget is used up |
+| :--- | :--- |
+| `block` | The run ends as `dead_letter` with `failure_reason` `non_retryable`. It is not retried. |
+| `hold` | The run is `paused` until a person approves it or the budget has room again. |
+| `warn` | The run goes ahead. |
 
-1. **Strait records orchestration runs.** Each dispatched run is recorded against the project.
+Days and months begin at midnight in the project's timezone. For an organization budget they begin at midnight in the organization's timezone, which is UTC until you set it.
 
-2. **Strait totals project spend.** Run cost is summed per project over the current calendar month.
+## Setting a budget
 
-3. **The budget action decides what happens.** When month-to-date spend reaches the budget, the project's `action` determines the outcome: `reject` and `block` stop new runs from being enqueued; `notify` leaves the budget informational and never blocks.
+A project or job budget is identified by its scope and period: sending it again changes it.
 
-All costs use **micro-USD** (1/1,000,000 of a dollar) as integers, so there is no floating-point rounding: $0.01 is `10000` micro-USD.
+```bash
+curl -X PUT https://api.strait.dev/v1/cost-budgets \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
+    "scope": "job",
+    "scope_id": "019b2f6e-9d2b-7a4f-8e51-6b7c8d9e0f1a",
+    "period": "day",
+    "limit_microusd": 5000000,
+    "on_breach": "hold"
+  }'
+```
 
-## Setting a Budget
+`GET /v1/cost-budgets?project_id=...` lists the project's budgets with what each has spent in its current period. `DELETE /v1/cost-budgets/{budgetID}?project_id=...` removes one.
 
-Set the budget and action for a project:
+A project key manages its own project's budgets. A key bound to one environment cannot, because budgets cover the whole project.
+
+## Organization budgets
+
+An organization budget counts the spend of every project in the organization. It needs an organization key.
+
+| Request | Does |
+| :--- | :--- |
+| `GET /v1/organizations/{orgID}/cost-budgets` | Lists the budgets and the timezone. |
+| `PUT /v1/organizations/{orgID}/cost-budgets` | Sets the budget of a `period`. |
+| `DELETE /v1/organizations/{orgID}/cost-budgets/{budgetID}` | Removes a budget. |
+| `PUT /v1/organizations/{orgID}/cost-budget-timezone` | Sets the timezone, as an IANA name such as `Europe/Berlin`. |
+
+## When several budgets apply
+
+Every budget that applies is checked. The strictest action among the breached ones wins (`block`, then `hold`, then `warn`), and the run's error lists every breached budget. Amounts of an organization budget are not shown to a project.
+
+Concurrent runs against one budget are decided one at a time, and each running run's expected cost counts against it, so spend passes a limit by less than the cost of one run. A run you approve past a `hold` budget spends on top of it.
+
+## Held runs
+
+```bash
+curl "https://api.strait.dev/v1/cost-holds?project_id=$PROJECT_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+
+curl -X POST "https://api.strait.dev/v1/cost-holds/$RUN_ID/approve?project_id=$PROJECT_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+```
+
+Approving lets the run pass the budgets that held it and queues it. A budget that blocks still applies. A run held by an organization budget needs an organization key to approve it.
+
+You do not have to approve: when you raise or remove the budget, or its next day or month begins, Strait queues the held runs again within about 15 seconds.
+
+## Monthly project budget
+
+`/v1/project-budget` reads and writes one budget, the project's `month` budget.
 
 ```bash
 curl -X PUT https://api.strait.dev/v1/project-budget \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "budget_microusd": 100000000,
@@ -38,20 +95,7 @@ curl -X PUT https://api.strait.dev/v1/project-budget \
   }'
 ```
 
-This sets a $100/month budget that rejects new runs once it is reached. A negative `budget_microusd` clears the budget (no limit).
-
-| Field | Description |
-| :--- | :--- |
-| `project_id` | The project the budget applies to. |
-| `budget_microusd` | Monthly limit in micro-USD. Negative means no budget. |
-| `action` | `reject` or `block` to stop new runs at the limit; `notify` to track spend without blocking. |
-
-## Checking a Budget
-
-```bash
-curl "https://api.strait.dev/v1/project-budget?project_id=019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" \
-  -H "Authorization: Bearer $STRAIT_API_KEY"
-```
+`action` is `reject` (the same as `block`), `notify` (the same as `warn`), or `hold`. A `budget_microusd` of `-1` removes the budget.
 
 ```json
 {
@@ -63,29 +107,9 @@ curl "https://api.strait.dev/v1/project-budget?project_id=019b2f6e-8c1a-7d3e-9f4
 }
 ```
 
-Poll `percent_used` to track spend and warn before runs start being rejected.
+## Alerts
 
-## When the Budget Is Reached
-
-With a `reject` or `block` action, once month-to-date spend reaches the budget, new runs are rejected at enqueue with `402 Payment Required`:
-
-```json
-{
-  "code": "quota_exceeded",
-  "kind": "project_budget_reached",
-  "message": "This project has reached its monthly budget of $100.00.",
-  "limit": 100000000,
-  "current": 100000000
-}
-```
-
-The top-level `code` is always `quota_exceeded`, so clients can branch on a single string; `kind` carries the specific reason (`project_budget_reached`). Other limits use the same envelope with a different `kind`. A `notify` budget never returns this error: it only records that the limit was crossed.
-
-## Internal Cost Ceilings
-
-Strait also has internal fields for a per-run cost ceiling (`max_cost_per_run_microusd`) and a per-day cost ceiling (`max_daily_cost_microusd`). These are not configurable.
-
-The monthly project budget above is the configurable control today.
+Strait sends a `budget.threshold_reached` notification to the project's channels when a project or job day or month budget crosses 80, 90, or 100 percent, once per period.
 
 ## Related
 

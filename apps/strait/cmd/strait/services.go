@@ -471,7 +471,7 @@ func startAPIServer(deps apiServerDeps) {
 		return
 	}
 
-	costService := usage.NewCostService(usage.NewCostPGStore(deps.dbPool), usage.NewCostPGStore(deps.dbPool))
+	costService := usage.NewCostService(usage.NewCostPGStore(deps.dbPool))
 	anomalyService := insights.NewService(insights.NewPgStore(deps.dbPool))
 
 	srv := api.NewServer(api.ServerDeps{
@@ -499,6 +499,7 @@ func startAPIServer(deps apiServerDeps) {
 		ProjectLimit:         usageProjectLimit(deps.usage),
 		PriorityLimit:        usagePriorityLimit(deps.usage),
 		CostService:          nilSafeCostService(costService),
+		BudgetService:        budgetServiceFor(queries),
 		AnomalyService:       nilSafeAnomalyService(anomalyService),
 		CHExporter:           deps.clickHouseExporter,
 		Version:              version,
@@ -1372,31 +1373,49 @@ func nilSafeAnomalyService(a *insights.Service) api.AnomalyService {
 	return a
 }
 
-// budgetAdmission adapts the project budget check to the executor's
-// RunAdmission seam. It holds nothing, so release is nil.
-type budgetAdmission struct {
-	checker *usage.BudgetChecker
+// budgetServiceFor returns the cost budgets the API manages, or a nil interface.
+func budgetServiceFor(queries *store.Queries) api.BudgetService {
+	if queries == nil {
+		return nil
+	}
+	return usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default()).WithEstimator(queries)
 }
 
-func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, _ *domain.JobRun) (func(), error) {
-	if job == nil {
+// budgetAdmission adapts the cost budgets to the executor's RunAdmission seam.
+// A reservation is settled with the run's cost, so release is nil.
+type budgetAdmission struct {
+	budgets *usage.Budgets
+}
+
+func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, run *domain.JobRun) (func(), error) {
+	if job == nil || run == nil {
 		return nil, nil
 	}
-	return nil, b.checker.CheckRunBudget(ctx, job.ProjectID, job.ID)
+	err := b.budgets.Admit(ctx, usage.RunClaim{
+		ProjectID: job.ProjectID, JobID: job.ID, RunID: run.ID,
+		Generation: run.ClaimGeneration, State: run.Status,
+	})
+	switch {
+	case errors.Is(err, usage.ErrBudgetHeld):
+		return nil, fmt.Errorf("%w: %w", worker.ErrRunHeld, err)
+	case errors.Is(err, usage.ErrBudgetExhausted):
+		return nil, fmt.Errorf("%w: %w", worker.ErrRunRefused, err)
+	default:
+		return nil, err
+	}
 }
 
-// applyUsageToExecutorConfig wires run cost recording and project budget
-// admission into the executor.
+// applyUsageToExecutorConfig wires run cost recording and cost budget admission
+// into the executor.
 func applyUsageToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRuntimeDeps) {
 	if deps.dbPool == nil {
 		return
 	}
-	costStore := usage.NewCostPGStore(deps.dbPool)
 	var rdb redis.Cmdable
 	if deps.redisClient != nil {
 		rdb = deps.redisClient
 	}
-	execCfg.RunCostRecorder = usage.NewRunCostRecorder(costStore, rdb, slog.Default())
+	execCfg.RunCostRecorder = usage.NewRunCostRecorder(usage.NewCostPGStore(deps.dbPool), rdb, slog.Default())
 	var sink usage.ThresholdSink = func(_ context.Context, ev usage.ThresholdEvent) error {
 		slog.Info("usage threshold reached",
 			"project_id", ev.ProjectID,
@@ -1405,11 +1424,14 @@ func applyUsageToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRunti
 		)
 		return nil
 	}
-	checker := usage.NewBudgetChecker(costStore, slog.Default())
-	if deps.queries != nil {
-		sink = usage.NewThresholdDeliverySink(deps.queries, slog.Default())
-		checker = checker.WithEstimator(deps.queries)
+	queries := deps.queries
+	if queries == nil {
+		queries = store.New(deps.dbPool)
+	} else {
+		sink = usage.NewThresholdDeliverySink(queries, slog.Default())
 	}
-	thresholds := usage.NewThresholdNotifier(rdb, sink, slog.Default())
-	execCfg.RunAdmission = budgetAdmission{checker: checker.WithThresholds(thresholds)}
+	budgets := usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default()).
+		WithEstimator(queries).
+		WithThresholds(usage.NewThresholdNotifier(rdb, sink, slog.Default()))
+	execCfg.RunAdmission = budgetAdmission{budgets: budgets}
 }

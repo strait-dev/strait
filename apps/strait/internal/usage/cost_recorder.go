@@ -41,7 +41,7 @@ type durableCostStore interface {
 }
 
 // RunCostRecorder writes the flat per-run cost to usage_daily as compute_cost.
-// Project budgets and the usage reads sum these rows.
+// The usage reads sum these rows; cost budgets sum the cost ledger written with them.
 //
 // All execution modes (HTTP and Worker) record the flat rate of
 // HTTPCostPerRunMicrousd / WorkerCostPerRunMicrousd (currently both 20 micro-USD).
@@ -149,6 +149,7 @@ func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID st
 		ID:               uuid.NewString(),
 		OrgID:            orgID,
 		ProjectID:        projectID,
+		RunID:            runID,
 		PeriodDate:       today,
 		RunsCount:        1,
 		ComputeCostMicro: costMicroUSD,

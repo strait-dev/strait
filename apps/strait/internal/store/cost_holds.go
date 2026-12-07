@@ -15,13 +15,14 @@ import (
 var ErrCostHoldNotFound = errors.New("cost hold not found")
 
 const costHoldColumns = `h.run_id::text, h.project_id::text, h.job_id::text, h.budget_ids::text[], h.reason, h.held_at,
-	h.approved_budget_ids::text[], COALESCE(u.state, '')`
+	h.approved_budget_ids::text[], COALESCE(u.state, ''), COALESCE(u.ready_generation, 0)`
 
 const costHoldFrom = ` FROM cost_holds h LEFT JOIN runs u ON u.id = h.run_id `
 
 func scanCostHold(row pgx.Row) (domain.CostHold, error) {
 	var h domain.CostHold
-	err := row.Scan(&h.RunID, &h.ProjectID, &h.JobID, &h.BudgetIDs, &h.Reason, &h.HeldAt, &h.ApprovedBudgetIDs, &h.RunState)
+	err := row.Scan(&h.RunID, &h.ProjectID, &h.JobID, &h.BudgetIDs, &h.Reason, &h.HeldAt, &h.ApprovedBudgetIDs,
+		&h.RunState, &h.RunGeneration)
 	return h, err
 }
 

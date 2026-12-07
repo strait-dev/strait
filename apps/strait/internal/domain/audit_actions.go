@@ -199,6 +199,9 @@ const (
 	// Usage exports, project budgets, and anomaly thresholds.
 	AuditActionUsageExported        = "usage.exported"
 	AuditActionProjectBudgetUpdated = "project_budget.updated"
+	AuditActionCostBudgetUpdated    = "cost_budget.updated"
+	AuditActionCostBudgetDeleted    = "cost_budget.deleted"
+	AuditActionCostHoldApproved     = "cost_hold.approved"
 	AuditActionAnomalyConfigUpdated = "anomaly_config.updated"
 
 	// Worker connections (gRPC streaming).
@@ -354,6 +357,9 @@ var allAuditActions = map[string]struct{}{
 	AuditActionEndpointVerified:                {},
 	AuditActionUsageExported:                   {},
 	AuditActionProjectBudgetUpdated:            {},
+	AuditActionCostBudgetUpdated:               {},
+	AuditActionCostBudgetDeleted:               {},
+	AuditActionCostHoldApproved:                {},
 	AuditActionAnomalyConfigUpdated:            {},
 	AuditActionWorkerConnected:                 {},
 	AuditActionWorkerDisconnected:              {},

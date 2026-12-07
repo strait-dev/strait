@@ -139,6 +139,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 		"jobs.exported", "runs.exported", "workflows.exported", "usage.exported",
 		// usage and insights
 		"project_budget.updated", "anomaly_config.updated",
+		"cost_budget.updated", "cost_budget.deleted", "cost_hold.approved",
 	}
 
 	// Emit each expected action once via the shared helper. This isolates

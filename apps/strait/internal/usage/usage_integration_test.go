@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/usage"
 
@@ -361,11 +363,9 @@ func TestUSE015_SaturationIntegration(t *testing.T) {
 		for _, d := range []time.Time{day, day.AddDate(0, 0, 1)} {
 			svc := newService(t, "", func() time.Time { return d })
 			require.NoError(t, svc.Record(ctx, testDB.Pool, project, usage.MeterComputeCost, math.MaxInt64-1))
+			settle(t, project, d, math.MaxInt64-1)
 		}
-		store := usage.NewCostPGStore(testDB.Pool)
-		spend, err := store.GetProjectPeriodSpend(ctx, project, day)
-		require.NoError(t, err)
-		assert.EqualValues(t, math.MaxInt64, spend)
+		assert.EqualValues(t, math.MaxInt64, spentBetween(t, project, day, day.AddDate(0, 0, 3)))
 
 		used, err := usage.PGStore{}.Used(ctx, testDB.Pool, project, usage.MeterComputeCost, day.AddDate(0, 0, -1), day.AddDate(0, 0, 3))
 		require.NoError(t, err)
@@ -382,48 +382,51 @@ func usedTotalSaturated(t *testing.T, project string, meter usage.Meter) int64 {
 	return used
 }
 
+func settle(t *testing.T, project string, at time.Time, amount int64) {
+	t.Helper()
+	scope, err := store.NewProjectScope(project)
+	require.NoError(t, err)
+	recorded, err := store.New(testDB.Pool).SettleCost(t.Context(), scope, domain.CostCharge{
+		Key: uuid.NewString(), ExecutionMode: "http", AmountMicroUSD: amount, At: at,
+	})
+	require.NoError(t, err)
+	require.True(t, recorded)
+}
+
+func spentBetween(t *testing.T, project string, from, to time.Time) int64 {
+	t.Helper()
+	scope, err := store.NewProjectScope(project)
+	require.NoError(t, err)
+	use, err := store.New(testDB.Pool).SumCostUse(t.Context(), scope, domain.CostUseQuery{From: from, To: to}, usage.BudgetCostGrace)
+	require.NoError(t, err)
+	return use.SpentMicroUSD
+}
+
 func TestUSE063_MonthBoundaryIntegration(t *testing.T) {
-	ctx := t.Context()
-	store := usage.NewCostPGStore(testDB.Pool)
-	record := func(project string, at time.Time, amount int64) {
-		t.Helper()
-		svc := newService(t, "", func() time.Time { return at })
-		require.NoError(t, svc.Record(ctx, testDB.Pool, project, usage.MeterComputeCost, amount))
+	month := func(year int, m time.Month, zone *time.Location) (time.Time, time.Time) {
+		from := time.Date(year, m, 1, 0, 0, 0, 0, zone)
+		return from, from.AddDate(0, 1, 0)
 	}
 
-	t.Run("USE-063 the last day of a month is not part of the next month's spend", func(t *testing.T) {
+	t.Run("USE-063 the last second of a month is not part of the next month's spend", func(t *testing.T) {
 		project := newProject()
-		record(project, time.Date(2027, time.January, 31, 23, 59, 59, 0, time.UTC), 700)
-		record(project, time.Date(2027, time.February, 1, 0, 0, 0, 0, time.UTC), 50)
+		settle(t, project, time.Date(2027, time.January, 31, 23, 59, 59, 0, time.UTC), 700)
+		settle(t, project, time.Date(2027, time.February, 1, 0, 0, 0, 0, time.UTC), 50)
 
-		jan, err := store.GetProjectPeriodSpend(ctx, project, time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC))
-		require.NoError(t, err)
-		assert.EqualValues(t, 750, jan, "January's window starts on the first and runs to now")
-
-		feb, err := store.GetProjectPeriodSpend(ctx, project, time.Date(2027, time.February, 1, 0, 0, 0, 0, time.UTC))
-		require.NoError(t, err)
-		assert.EqualValues(t, 50, feb, "February sees only its own first day")
+		from, to := month(2027, time.January, time.UTC)
+		assert.EqualValues(t, 700, spentBetween(t, project, from, to))
+		from, to = month(2027, time.February, time.UTC)
+		assert.EqualValues(t, 50, spentBetween(t, project, from, to))
 	})
 
-	t.Run("USE-063 a leap day lands in February and a window that starts after it excludes it", func(t *testing.T) {
+	t.Run("USE-063 a month in another zone starts at that zone's midnight", func(t *testing.T) {
 		project := newProject()
-		record(project, time.Date(2028, time.February, 29, 23, 0, 0, 0, time.UTC), 40)
-		record(project, time.Date(2028, time.March, 1, 0, 0, 0, 0, time.UTC), 5)
+		settle(t, project, time.Date(2027, time.July, 1, 0, 30, 0, 0, time.UTC), 9)
+		west := time.FixedZone("west", -5*3600)
 
-		feb, err := store.GetProjectPeriodSpend(ctx, project, time.Date(2028, time.February, 1, 0, 0, 0, 0, time.UTC))
-		require.NoError(t, err)
-		assert.EqualValues(t, 45, feb)
-		mar, err := store.GetProjectPeriodSpend(ctx, project, time.Date(2028, time.March, 1, 0, 0, 0, 0, time.UTC))
-		require.NoError(t, err)
-		assert.EqualValues(t, 5, mar)
-	})
-
-	t.Run("USE-063 a window start in another zone is read as its UTC day", func(t *testing.T) {
-		project := newProject()
-		record(project, time.Date(2027, time.July, 1, 0, 30, 0, 0, time.UTC), 9)
-		from := time.Date(2027, time.June, 30, 20, 0, 0, 0, time.FixedZone("west", -5*3600)) // 2027-07-01T01:00Z
-		got, err := store.GetProjectPeriodSpend(ctx, project, from)
-		require.NoError(t, err)
-		assert.EqualValues(t, 9, got)
+		from, to := month(2027, time.June, west)
+		assert.EqualValues(t, 9, spentBetween(t, project, from, to), "still June there")
+		from, to = month(2027, time.July, west)
+		assert.Zero(t, spentBetween(t, project, from, to))
 	})
 }

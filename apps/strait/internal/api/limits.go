@@ -103,14 +103,11 @@ func limitSeamError(check string, err error) error {
 }
 
 // CostService reads run cost history, per-project cost allocation, and the CSV
-// export, and reads and writes project budgets. It is implemented by
-// usage.CostService.
+// export. It is implemented by usage.CostService.
 type CostService interface {
 	GetCostHistory(ctx context.Context, orgID string, from, to time.Time) ([]usage.CostHistoryEntry, error)
 	GetProjectCosts(ctx context.Context, orgID string, from, to time.Time) ([]usage.ProjectCostEntry, error)
 	ExportCostCSV(ctx context.Context, orgID string, from, to time.Time) ([]byte, error)
-	GetProjectBudget(ctx context.Context, projectID string) (*usage.ProjectBudgetResponse, error)
-	SetProjectBudget(ctx context.Context, projectID string, budgetMicro int64, action string) error
 }
 
 // AnomalyService detects cost spikes and reads and writes an organization's
