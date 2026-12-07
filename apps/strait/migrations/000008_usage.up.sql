@@ -1,12 +1,14 @@
--- Usage meters, cost events, cost budgets, cost estimates, and anomaly thresholds.
+-- Usage meters, cost events, cost budgets, cost estimates, and anomaly settings.
 
 CREATE TABLE anomaly_settings (
     org_id text NOT NULL,
     warning_threshold double precision DEFAULT 3.0 NOT NULL,
     critical_threshold double precision DEFAULT 10.0 NOT NULL,
+    min_amount_microusd bigint DEFAULT 1000000 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT anomaly_settings_thresholds_check CHECK (((warning_threshold > (0)::double precision) AND (critical_threshold >= warning_threshold)))
+    CONSTRAINT anomaly_settings_thresholds_check CHECK (((warning_threshold > (0)::double precision) AND (critical_threshold >= warning_threshold))),
+    CONSTRAINT anomaly_settings_min_amount_check CHECK (((min_amount_microusd >= 0) AND (min_amount_microusd <= '1000000000000'::bigint)))
 );
 
 -- One row per recorded cost. run_id and job_id say which run spent it, for the budgets of a

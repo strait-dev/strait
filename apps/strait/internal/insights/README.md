@@ -1,33 +1,36 @@
 # insights
 
 The Insights module. It detects cost-spike anomalies for an organization by comparing today's
-run cost with the organization's recent baseline, and it keeps the per-organization warning
-and critical thresholds the detector uses. The scheduler's anomaly monitor calls it on a
-timer; the API calls it to read and change thresholds and to list current alerts.
+run cost with the organization's recent baseline, and it keeps the per-organization config the
+detector uses: the warning and critical thresholds and the floor. The scheduler's anomaly
+monitor calls it on a timer; the API calls it to read and change the config and to list current
+alerts.
 
 ## Interface
 
 **Service** (`service.go`), built with `NewService(store)` (nil store returns a nil service):
 
-- `ConfigFor(ctx, orgID) (AnomalyConfig, error)`: the defaults, with the org's stored
-  thresholds replacing the warning and critical multiples when the org has a row.
+- `ConfigFor(ctx, orgID) (AnomalyConfig, error)`: the defaults, with what the org set
+  replacing them. The monitor and the API both get their config here.
 - `DetectAnomalies(ctx, orgID) ([]AnomalyAlert, error)`: runs detection for one org with its
-  thresholds.
-- `GetAnomalyConfig(ctx, orgID)` and `SetAnomalyConfig(ctx, orgID, warning, critical)`: read
-  and write the thresholds the API exposes.
+  config.
+- `GetAnomalyConfig(ctx, orgID)` and
+  `SetAnomalyConfig(ctx, orgID, warning, critical, minAmountMicroUSD)`: read and write the
+  config the API exposes. A nil floor keeps the current one.
 
 **Detector** (`anomaly.go`): `NewAnomalyDetector(CostReader)` and
 `NewAnomalyDetectorWithConfig(CostReader, AnomalyConfig)`. `DetectAnomalies(ctx, orgIDs)`
-returns one `AnomalyAlert` per org whose spend ratio (today over the baseline daily average)
-reaches a threshold. Severities are `warning`, `high`, and `critical`; `high` is the midpoint
-of the other two unless the config sets it.
+returns one `AnomalyAlert` per org and kind whose ratio (today over the baseline daily
+average) reaches the warning threshold and whose amount today reaches the floor.
+`AnomalyConfig.Severity` is the only severity rule: `warning`, `high`, or `critical`, where
+`high` starts at 5x with the default thresholds and at the midpoint of the two otherwise.
 
-**Seams**: `CostReader` (an org's cost rows over a period), `SettingsStore` (thresholds and
+**Seams**: `CostReader` (an org's cost rows over a period), `SettingsStore` (the config and
 the list of orgs with recent cost), and `Store` (both).
 
 ## Hides
 
-How thresholds are stored, how the baseline is computed, and how an org is discovered. Callers
+How the config is stored, how the baseline is computed, and how an org is discovered. Callers
 see alerts and a config, not rows.
 
 ## Seams
@@ -45,24 +48,26 @@ anomaly monitor, the API's analytics routes, and `cmd/strait` wiring import it.
 ## Data
 
 Owns `anomaly_settings` (`org_id` primary key, `warning_threshold`, `critical_threshold`,
-timestamps; migration `000008_usage`). It reads `usage_daily` and `projects` through the usage cost store.
+`min_amount_microusd`, timestamps; migration `000008_usage`). It reads `usage_daily` and `projects` through the usage cost store.
 
 ## How it works
 
 1. The monitor lists orgs with cost in the baseline window (`ListOrgIDsWithCost`).
-2. For each org, `ConfigFor` loads thresholds; with no row the defaults apply.
+2. For each org, `ConfigFor` loads its config; with no row the defaults apply.
 3. The detector reads the org's cost rows for the baseline window and today.
-4. With at least seven days of history it divides today's cost by the baseline daily average
-   and classifies the ratio against the thresholds.
+4. With at least seven days of history, and today's amount at the floor or above, it divides
+   today's amount by the baseline daily average and grades the ratio.
 5. The monitor turns each alert into a notification on the org's projects' channels.
 
 ## Invariants and gotchas
 
 - Detection stays off until seven days of history exist, so a new org never alerts.
-- A stored row replaces only the warning and critical multiples; `high` is recomputed as their
-  midpoint.
+- The floor is $1 in a day (1000000 micro-dollars) unless the org set another. It applies to
+  spend and to reported cost, each on its own amount. Zero turns it off.
+- A row that holds the default thresholds grades like no row, so setting only the floor does not
+  move `high`.
 - A threshold of zero or below in a stored row is ignored and the default applies.
-- Thresholds are per organization, not per project. The organization is the `org_id` on the
+- The config is per organization, not per project. The organization is the `org_id` on the
   project.
 - Cost comes from the `compute_cost`, `token_cost`, and `reported_cost` meters in `usage_daily`;
   the run count in the cost reads comes from `runs`.
@@ -75,7 +80,8 @@ timestamps; migration `000008_usage`). It reads `usage_daily` and `projects` thr
 
 ## Testing
 
-Unit tests use a fake `Store`. Scenario ID prefix: `INS` (cost anomaly rows INS-070 to
+Unit tests use a fake `Store`; `settings_integration_test.go` runs `PgStore` against
+PostgreSQL. Scenario ID prefix: `INS` (cost anomaly rows INS-070 to
 INS-083).
 
 ## Changing it

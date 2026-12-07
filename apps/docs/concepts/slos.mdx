@@ -39,8 +39,8 @@ This keeps SLO ownership where the rest of your alerting already lives, rather t
 |---|---|
 | `GET /v1/analytics/performance` | Review run duration, throughput, and success trends (`period_hours` 1-720). |
 | `GET /v1/usage/anomalies` | List detected usage and spend anomalies. |
-| `GET /v1/anomaly-config` | Read anomaly detection thresholds. |
-| `PUT /v1/anomaly-config` | Update anomaly detection thresholds. |
+| `GET /v1/anomaly-config` | Read the anomaly detection thresholds and minimum amount. |
+| `PUT /v1/anomaly-config` | Update the anomaly detection thresholds and minimum amount. |
 | `GET /metrics` | Export Prometheus metrics for external alerting. |
 
 ## Anomaly Detection
@@ -52,7 +52,9 @@ Strait compares an organization's cost today with its daily average over the 7 d
 | `spend` | The run cost. |
 | `reported_cost` | What runs [reported they spent themselves](/concepts/cost-budgets#reporting-what-a-run-costs). |
 
-Both use the same thresholds and can be raised on the same day. Three severity levels:
+Both use the same thresholds and minimum amount, and can be raised on the same day. A day whose
+amount is below the minimum raises no alert, however large the multiple is. The alert list and
+the notifications apply the same rules. Three severity levels:
 
 - **Warning**: the amount reached the warning threshold compared to the recent baseline.
 - **High**: it reached 5x with the default thresholds, or the midpoint of your own warning and critical thresholds.
@@ -62,16 +64,27 @@ Notifications (`cost.anomaly_detected`) carry the `kind`, the severity, the proj
 
 ## Configuring anomaly detection
 
-Set your thresholds with a multiplier. A `warning_threshold` of `1.5` means spending 1.5x above the baseline triggers a warning.
+The settings belong to the organization:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `warning_threshold` | `3.0` | The multiple of the baseline that raises a warning. Must be greater than 1. |
+| `critical_threshold` | `10.0` | The multiple that is critical. Must be greater than the warning threshold. |
+| `min_amount_microusd` | `1000000` ($1) | What a day's amount must reach to raise an alert, from `0` (no minimum) to `1000000000000`. |
+
+Both thresholds are required on every update. Leave `min_amount_microusd` out to keep its current value.
 
 ```bash
 curl -X PUT https://api.strait.dev/v1/anomaly-config \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -d '{
     "warning_threshold": 1.5,
-    "critical_threshold": 3.0
+    "critical_threshold": 3.0,
+    "min_amount_microusd": 5000000
   }'
 ```
+
+With these settings a day raises a warning once it is 1.5x the baseline and at least $5.
 
 Retrieve current configuration:
 

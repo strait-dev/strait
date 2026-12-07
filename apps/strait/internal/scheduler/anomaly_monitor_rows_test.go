@@ -29,7 +29,7 @@ func anomalyRowStore(orgIDs []string, ratio int64, channels []domain.Notificatio
 			return defaultOrgSub(orgID), nil
 		},
 		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
-			return buildSpikeUsage(orgID, "proj-"+orgID, 1000, 1000*ratio), nil
+			return buildSpikeUsage(orgID, "proj-"+orgID, 1_000_000, 1_000_000*ratio), nil
 		},
 		listProjectsByOrgFn: func(_ context.Context, orgID string) ([]string, error) {
 			return []string{"proj-" + orgID}, nil

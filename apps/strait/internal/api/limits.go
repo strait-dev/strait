@@ -111,11 +111,11 @@ type CostService interface {
 }
 
 // AnomalyService detects cost spikes and reads and writes an organization's
-// thresholds. It is implemented by insights.Service.
+// anomaly config. It is implemented by insights.Service.
 type AnomalyService interface {
 	DetectAnomalies(ctx context.Context, orgID string) ([]insights.AnomalyAlert, error)
 	GetAnomalyConfig(ctx context.Context, orgID string) (*insights.AnomalyConfigResponse, error)
-	SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64) error
+	SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64, minAmountMicroUSD *int64) error
 }
 
 // checkPipelineStepLimit refuses a pipeline with more steps than the project's pipeline_steps

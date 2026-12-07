@@ -12,13 +12,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// SettingsStore holds the per-org anomaly thresholds and lists the orgs the
+// SettingsStore holds the per-org anomaly config and lists the orgs the
 // monitor checks.
 type SettingsStore interface {
-	// GetAnomalyThresholds returns the org's warning and critical multiples.
-	// ok is false when the org has no custom thresholds.
-	GetAnomalyThresholds(ctx context.Context, orgID string) (warning, critical float64, ok bool, err error)
-	SetAnomalyThresholds(ctx context.Context, orgID string, warning, critical float64) error
+	// GetAnomalySettings returns what the org set. ok is false when it set nothing.
+	GetAnomalySettings(ctx context.Context, orgID string) (cfg AnomalyConfig, ok bool, err error)
+	// SetAnomalySettings stores the org's config. A nil floor keeps the stored one, or
+	// takes the default for an org that has none.
+	SetAnomalySettings(ctx context.Context, orgID string, warning, critical float64, minAmountMicroUSD *int64) error
 	// ListOrgIDsWithCost returns the orgs that recorded run or reported cost on or after since.
 	ListOrgIDsWithCost(ctx context.Context, since time.Time) ([]string, error)
 }
@@ -30,7 +31,7 @@ type Store interface {
 }
 
 // PgStore implements Store on PostgreSQL. Cost reads go through the usage
-// module's cost store; thresholds live in anomaly_settings.
+// module's cost store; the anomaly config lives in anomaly_settings.
 type PgStore struct {
 	*usage.CostPGStore
 	pool *pgxpool.Pool
@@ -46,35 +47,36 @@ func NewPgStore(pool *pgxpool.Pool) *PgStore {
 	return &PgStore{CostPGStore: usage.NewCostPGStore(pool), pool: pool}
 }
 
-// GetAnomalyThresholds implements SettingsStore.
-func (s *PgStore) GetAnomalyThresholds(ctx context.Context, orgID string) (float64, float64, bool, error) {
-	var warning, critical float64
+// GetAnomalySettings implements SettingsStore.
+func (s *PgStore) GetAnomalySettings(ctx context.Context, orgID string) (AnomalyConfig, bool, error) {
+	var cfg AnomalyConfig
 	err := s.pool.QueryRow(ctx, `
-		SELECT warning_threshold, critical_threshold
+		SELECT warning_threshold, critical_threshold, min_amount_microusd
 		FROM anomaly_settings
 		WHERE org_id = $1
-	`, orgID).Scan(&warning, &critical)
+	`, orgID).Scan(&cfg.WarningThreshold, &cfg.CriticalThreshold, &cfg.MinAmountMicroUSD)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, 0, false, nil
+		return AnomalyConfig{}, false, nil
 	}
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("getting anomaly thresholds: %w", err)
+		return AnomalyConfig{}, false, fmt.Errorf("getting anomaly settings: %w", err)
 	}
-	return warning, critical, true, nil
+	return cfg, true, nil
 }
 
-// SetAnomalyThresholds implements SettingsStore.
-func (s *PgStore) SetAnomalyThresholds(ctx context.Context, orgID string, warning, critical float64) error {
+// SetAnomalySettings implements SettingsStore.
+func (s *PgStore) SetAnomalySettings(ctx context.Context, orgID string, warning, critical float64, minAmountMicroUSD *int64) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO anomaly_settings (org_id, warning_threshold, critical_threshold)
-		VALUES ($1, $2, $3)
+		INSERT INTO anomaly_settings (org_id, warning_threshold, critical_threshold, min_amount_microusd)
+		VALUES ($1, $2, $3, COALESCE($4::bigint, $5::bigint))
 		ON CONFLICT (org_id) DO UPDATE
 		SET warning_threshold = EXCLUDED.warning_threshold,
 		    critical_threshold = EXCLUDED.critical_threshold,
+		    min_amount_microusd = COALESCE($4::bigint, anomaly_settings.min_amount_microusd),
 		    updated_at = NOW()
-	`, orgID, warning, critical)
+	`, orgID, warning, critical, minAmountMicroUSD, DefaultAnomalyMinAmountMicroUSD)
 	if err != nil {
-		return fmt.Errorf("setting anomaly thresholds: %w", err)
+		return fmt.Errorf("setting anomaly settings: %w", err)
 	}
 	return nil
 }

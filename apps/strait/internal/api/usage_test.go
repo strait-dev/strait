@@ -153,6 +153,7 @@ type mockAnomalyService struct {
 	alerts   []insights.AnomalyAlert
 	setErr   error
 	setCalls int
+	setFloor *int64
 }
 
 func (m *mockAnomalyService) DetectAnomalies(_ context.Context, _ string) ([]insights.AnomalyAlert, error) {
@@ -163,11 +164,12 @@ func (m *mockAnomalyService) DetectAnomalies(_ context.Context, _ string) ([]ins
 }
 
 func (m *mockAnomalyService) GetAnomalyConfig(_ context.Context, _ string) (*insights.AnomalyConfigResponse, error) {
-	return &insights.AnomalyConfigResponse{WarningThreshold: 3.0, CriticalThreshold: 10.0}, nil
+	return &insights.AnomalyConfigResponse{WarningThreshold: 3.0, CriticalThreshold: 10.0, MinAmountMicroUSD: 1_000_000}, nil
 }
 
-func (m *mockAnomalyService) SetAnomalyConfig(_ context.Context, _ string, _, _ float64) error {
+func (m *mockAnomalyService) SetAnomalyConfig(_ context.Context, _ string, _, _ float64, floor *int64) error {
 	m.setCalls++
+	m.setFloor = floor
 	return m.setErr
 }
 
@@ -1093,5 +1095,39 @@ func TestCostBudgetsAndHolds_ProjectAccess(t *testing.T) {
 				&ApproveCostHoldInput{RunID: "run-1", ProjectID: "proj-A"})
 			require.True(t, isHumaStatusError(err, status), "%v: got %v", failure, err)
 		}
+	})
+}
+
+func TestAnomalyConfig_Floor(t *testing.T) {
+	t.Parallel()
+
+	put := func(t *testing.T, body string) (*mockAnomalyService, int) {
+		t.Helper()
+		anomalySvc := &mockAnomalyService{}
+		srv := newUsageTestServerFull(t, usageTestServerOpts{anomalySvc: anomalySvc})
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPut, "/v1/anomaly-config?org_id=org-1", body))
+		return anomalySvc, w.Code
+	}
+
+	t.Run("INS-074 a floor reaches the service, and an omitted one stays unset", func(t *testing.T) {
+		t.Parallel()
+		svc, status := put(t, `{"warning_threshold":3,"critical_threshold":10,"min_amount_microusd":0}`)
+		require.Equal(t, http.StatusOK, status)
+		require.NotNil(t, svc.setFloor)
+		assert.Zero(t, *svc.setFloor)
+
+		svc, status = put(t, `{"warning_threshold":3,"critical_threshold":10}`)
+		require.Equal(t, http.StatusOK, status)
+		assert.Nil(t, svc.setFloor)
+	})
+
+	t.Run("INS-074 the config read shows the floor", func(t *testing.T) {
+		t.Parallel()
+		srv := newUsageTestServerFull(t, usageTestServerOpts{anomalySvc: &mockAnomalyService{}})
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/anomaly-config?org_id=org-1", ""))
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.JSONEq(t, `{"warning_threshold":3,"critical_threshold":10,"min_amount_microusd":1000000}`, w.Body.String())
 	})
 }
