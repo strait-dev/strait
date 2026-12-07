@@ -436,18 +436,7 @@ func (s *Server) handleSDKLog(ctx context.Context, input *SDKLogInput) (*SDKLogO
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-	eventType := domain.EventType(req.Type)
-	if eventType == "" {
-		eventType = domain.EventLog
-	}
-	if req.Level == "" {
-		req.Level = "info"
-	}
-	data := req.Data
-	if len(data) == 0 {
-		data = json.RawMessage(`{}`)
-	}
-	event := &domain.RunEvent{RunID: runID, Type: eventType, Level: req.Level, Message: req.Message, Data: data}
+	event := sdkLogEvent(runID, req)
 	var err error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
 		err = guardedStore.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
@@ -461,16 +450,7 @@ func (s *Server) handleSDKLog(ctx context.Context, input *SDKLogInput) (*SDKLogO
 		slog.Error("failed to insert event", "run_id", runID, "error", err)
 		return nil, huma.Error500InternalServerError("failed to insert event")
 	}
-	if s.pubsub != nil {
-		payload, err := marshalSDKRunEventPayload(eventType, runID, req.Level, req.Message, data, time.Now().UTC())
-		if err != nil {
-			slog.Warn("failed to marshal event payload", "run_id", runID, "error", err)
-		} else {
-			if err := s.pubsub.Publish(ctx, apiRunPubSubChannel(runID), payload); err != nil {
-				slog.Warn("failed to publish event", "run_id", runID, "error", err)
-			}
-		}
-	}
+	s.publishSDKLogEvents(ctx, runID, []*domain.RunEvent{event})
 	return &SDKLogOutput{Body: event}, nil
 }
 

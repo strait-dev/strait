@@ -373,7 +373,7 @@ func TestSweepBuffers(t *testing.T) {
 // runRowTables are the tables that hold rows of one run.
 var runRowTables = []string{
 	"run_attempts", "run_slots", "run_events", "run_checkpoints", "run_iterations", "run_outputs",
-	"run_resource_snapshots", "run_state", "worker_tasks", "cost_reservations", "cost_holds",
+	"run_resource_snapshots", "run_state", "run_timeline_counts", "worker_tasks", "cost_reservations", "cost_holds",
 }
 
 // finishedRunWithRows stores a dead-letter run with one row in each of

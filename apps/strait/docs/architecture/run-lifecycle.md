@@ -67,6 +67,7 @@ A run is one row in `runs`, and `runs.state` is its state.
 | `run_slots` | One row per `running` run. Concurrency limits count these rows. |
 | `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
 | `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. |
+| `run_timeline_counts` | How many events the timeline has been given and how many it dropped. |
 
 A move is one statement: it changes the run only if the run is still in the state the caller
 saw, and in the same statement opens or closes the attempt, takes or frees the slot, adds the
@@ -96,6 +97,10 @@ A statement that holds several runs locks `runs` rows in id order, then their op
 takes its rows in the same order, and the heartbeat batch locks its attempts in run id order
 before it updates them. Anything else that locks several of these rows follows the order, or the
 two can deadlock (`specs/lockorder`).
+
+Moves and logged events count against that cap through the same `run_timeline_counts` row, so it
+holds between them. Logging an event locks the run to check the attempt and the claim, and does
+not write it.
 
 A run starts only in a live project. The statement that creates a run, and the transaction that
 replays a dead letter, hold the project row (`FOR KEY SHARE`) until they commit, and deleting a project

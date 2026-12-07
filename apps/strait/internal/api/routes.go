@@ -711,6 +711,7 @@ func (s *Server) routes() chi.Router {
 			r.Use(s.sdkResponseHeaders)
 			r.Get("/payload", TypedHandler(s, http.StatusOK, s.handleSDKGetPayload))
 			r.Post("/log", TypedHandler(s, http.StatusCreated, s.handleSDKLog))
+			r.Post("/events", TypedHandler(s, http.StatusCreated, s.handleSDKEvents))
 			r.Post("/progress", TypedHandler(s, http.StatusCreated, s.handleSDKProgress))
 			r.Post("/annotate", TypedHandler(s, http.StatusOK, s.handleSDKAnnotate))
 			r.Post("/heartbeat", TypedHandler(s, http.StatusOK, s.handleSDKHeartbeat))

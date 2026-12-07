@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,6 +14,8 @@ import (
 	"strait/internal/testutil"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,8 +38,7 @@ func TestRunTimelineCap(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-095"))
 		run := mustCreateRun(t, ctx, q, job)
-		_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET timeline_events = 9999 WHERE id = $1`, run.ID)
-		require.NoError(t, err)
+		seedTimelineCount(t, ctx, run.ID, 9999)
 
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
 		require.Equal(t, []string{"state_changed"}, runTimelineTypes(t, ctx, run.ID), "the 10,000th is kept")
@@ -51,11 +53,142 @@ func TestRunTimelineCap(t *testing.T) {
 		got, err := q.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.RunStateQueued, got.Status)
-		var dropped int
-		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT timeline_dropped FROM runs WHERE id = $1`, run.ID).Scan(&dropped))
-		assert.Equal(t, 3, dropped, "the truncation row stands for the first of them")
+		assert.Equal(t, 3, timelineDropped(t, ctx, run.ID), "the truncation row stands for the first of them")
 	})
+
+	running := func(t *testing.T, name string) *domain.JobRun {
+		t.Helper()
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID(name))
+		run := mustCreateRun(t, ctx, q, job)
+		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+		return run
+	}
+
+	t.Run("RUNS-095 a batch that crosses 10,000 keeps what fits and writes one truncation row", func(t *testing.T) {
+		run := running(t, "project-runs-095-batch")
+		seedTimelineCount(t, ctx, run.ID, 9998)
+
+		accepted, err := q.InsertEventsForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, logEvents(run.ID, 5), 1)
+		require.NoError(t, err)
+		assert.Equal(t, 2, accepted)
+		assert.Equal(t, []string{"state_changed", "log", "log", "timeline_truncated"}, runTimelineTypes(t, ctx, run.ID))
+		assert.Equal(t, []string{"run moved to running", "0", "1", "timeline is full; later events are dropped"},
+			runTimelineMessages(t, ctx, run.ID))
+		assert.Equal(t, 3, timelineDropped(t, ctx, run.ID))
+
+		accepted, err = q.InsertEventsForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, logEvents(run.ID, 4), 1)
+		require.NoError(t, err)
+		assert.Zero(t, accepted)
+		assert.Len(t, runTimelineTypes(t, ctx, run.ID), 4)
+		assert.Equal(t, 7, timelineDropped(t, ctx, run.ID))
+	})
+
+	t.Run("RUNS-095 moves and batches of one run share one cap of 10,000", func(t *testing.T) {
+		run := running(t, "project-runs-095-full")
+		total := 0
+		for range 11 {
+			accepted, err := q.InsertEventsForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, logEvents(run.ID, 1000), 1)
+			require.NoError(t, err)
+			total += accepted
+		}
+
+		assert.Equal(t, 9999, total, "the move into running took the first place")
+		assert.Len(t, runTimelineTypes(t, ctx, run.ID), 10001)
+	})
+
+	t.Run("RUNS-095 concurrent batches and moves never pass the cap", func(t *testing.T) {
+		run := running(t, "project-runs-095-race")
+		seedTimelineCount(t, ctx, run.ID, 9900)
+
+		var wg conc.WaitGroup
+		for range 6 {
+			wg.Go(func() {
+				for range 10 {
+					_, err := q.InsertEventsForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, logEvents(run.ID, 7), 1)
+					assert.NoError(t, err)
+				}
+			})
+		}
+		wg.Go(func() {
+			for range 20 {
+				assert.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil))
+				assert.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateWaiting, domain.RunStateRunning, nil))
+			}
+		})
+		wg.Wait()
+
+		types := runTimelineTypes(t, ctx, run.ID)
+		// The row of the first move, the 100 places left, and the truncation row.
+		assert.Len(t, types, 102)
+		assert.Equal(t, 1, lo.Count(types, "timeline_truncated"))
+	})
+
+	t.Run("RUNS-095 an event is counted without rewriting the run", func(t *testing.T) {
+		run := running(t, "project-runs-095-row")
+		before := runRowVersion(t, ctx, run.ID)
+
+		require.NoError(t, q.InsertEventForActiveRun(ctx, scopedProject(run.ProjectID), logEvents(run.ID, 1)[0], 1))
+		require.NoError(t, q.InsertEvent(ctx, logEvents(run.ID, 1)[0]))
+		_, err := q.InsertEventsForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, logEvents(run.ID, 3), 1)
+		require.NoError(t, err)
+
+		assert.Equal(t, before, runRowVersion(t, ctx, run.ID))
+		assert.Len(t, runTimelineTypes(t, ctx, run.ID), 6)
+	})
+
+	t.Run("RUNS-095 a batch of a superseded attempt writes nothing", func(t *testing.T) {
+		run := running(t, "project-runs-095-stale")
+
+		_, err := q.InsertEventsForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, logEvents(run.ID, 2), 2)
+
+		require.ErrorIs(t, err, store.ErrRunConflict)
+		assert.Equal(t, []string{"state_changed"}, runTimelineTypes(t, ctx, run.ID))
+	})
+}
+
+func seedTimelineCount(t *testing.T, ctx context.Context, runID string, events int) {
+	t.Helper()
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO run_timeline_counts (run_id, events) VALUES ($1, $2)
+		ON CONFLICT (run_id) DO UPDATE SET events = excluded.events`, runID, events)
+	require.NoError(t, err)
+}
+
+func timelineDropped(t *testing.T, ctx context.Context, runID string) int {
+	t.Helper()
+	var dropped int
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT dropped FROM run_timeline_counts WHERE run_id = $1`, runID).Scan(&dropped))
+	return dropped
+}
+
+func runTimelineMessages(t *testing.T, ctx context.Context, runID string) []string {
+	t.Helper()
+	rows, err := testDB.Pool.Query(ctx,
+		`SELECT message FROM run_events WHERE run_id = $1 ORDER BY created_at, id`, runID)
+	require.NoError(t, err)
+	messages, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return messages
+}
+
+// runRowVersion names the stored version of a run row: an update makes a new one.
+func runRowVersion(t *testing.T, ctx context.Context, runID string) string {
+	t.Helper()
+	var version string
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT ctid::text || ' ' || xmin::text FROM runs WHERE id = $1`, runID).Scan(&version))
+	return version
+}
+
+// logEvents returns n log events whose messages are their positions.
+func logEvents(runID string, n int) []*domain.RunEvent {
+	events := make([]*domain.RunEvent, n)
+	for i := range events {
+		events[i] = &domain.RunEvent{RunID: runID, Type: domain.EventLog, Level: "info", Message: strconv.Itoa(i)}
+	}
+	return events
 }
 
 // runRows is everything a move writes for one run.

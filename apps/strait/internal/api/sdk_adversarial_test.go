@@ -241,6 +241,10 @@ func (m *racingTerminalSDKStore) InsertEventForActiveRun(context.Context, store.
 	return store.ErrRunConflict
 }
 
+func (m *racingTerminalSDKStore) InsertEventsForActiveRun(context.Context, store.ProjectScope, string, []*domain.RunEvent, int) (int, error) {
+	return 0, store.ErrRunConflict
+}
+
 func (m *racingTerminalSDKStore) UpdateRunMetadataForActiveRun(context.Context, store.ProjectScope, string, map[string]string, int) error {
 	return store.ErrRunConflict
 }
@@ -1064,6 +1068,7 @@ func TestSDKMutations_RevalidateAfterAtomicGuardConflict(t *testing.T) {
 		body   string
 	}{
 		{name: "log", method: http.MethodPost, path: "/sdk/v1/runs/run-1/log", body: `{"message":"late"}`},
+		{name: "events", method: http.MethodPost, path: "/sdk/v1/runs/run-1/events", body: `{"events":[{"message":"late"}]}`},
 		{name: "progress", method: http.MethodPost, path: "/sdk/v1/runs/run-1/progress", body: `{"percent":50,"message":"late"}`},
 		{name: "annotate", method: http.MethodPost, path: "/sdk/v1/runs/run-1/annotate", body: `{"annotations":{"late":"true"}}`},
 		{name: "heartbeat", method: http.MethodPost, path: "/sdk/v1/runs/run-1/heartbeat", body: ""},
