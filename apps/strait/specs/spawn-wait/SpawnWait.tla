@@ -74,7 +74,7 @@ Expire(p) ==
     /\ expired' = [expired EXCEPT ![p] = TRUE]
     /\ UNCHANGED <<run, trig, reaper, spawn, lock, resumed, reopened>>
 
-\* Server.resumeWaitingParentIfReady, and every other move from waiting to queued.
+\* The resumed CTE of store.RunMoveEffects, and every other move from waiting to queued.
 \* The close is the run_wait_close effect of the same statement.
 Resume(p) ==
     /\ run[p] = "waiting"

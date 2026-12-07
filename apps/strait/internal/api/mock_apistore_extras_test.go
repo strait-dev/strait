@@ -247,19 +247,6 @@ func (mock *APIStoreMock) GetLatestWorkflowCanary(ctx context.Context, scope sto
 	return mock.GetActiveCanaryDeploymentFunc(ctx, scope, workflowID)
 }
 
-// ReceiveSpawnWait reports the finished child to the function a test gives the mock.
-func (mock *APIStoreMock) ReceiveSpawnWait(_ context.Context, parentRunID, childRunID string) error {
-	if receive, ok := spawnWaitReceivers.Load(mock); ok {
-		if fn, ok := receive.(func(parentRunID, childRunID string)); ok {
-			fn(parentRunID, childRunID)
-		}
-	}
-	return nil
-}
-
-// spawnWaitReceivers holds the function a test gives a mock store.
-var spawnWaitReceivers sync.Map
-
 // GetRunEnvironmentID reports a run in no environment: the environment rule for
 // child runs is proven against Postgres.
 func (mock *APIStoreMock) GetRunEnvironmentID(context.Context, store.ProjectScope, string) (string, error) {

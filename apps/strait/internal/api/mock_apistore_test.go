@@ -43,8 +43,8 @@ var _ APIStore = &APIStoreMock{}
 //			ArchiveEnvironmentFunc: func(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error) {
 //				panic("mock out the ArchiveEnvironment method")
 //			},
-//			AreAllDescendantsTerminalFunc: func(ctx context.Context, parentRunID string) (bool, error) {
-//				panic("mock out the AreAllDescendantsTerminal method")
+//			AwaitRunChildFunc: func(ctx context.Context, runID string) error {
+//				panic("mock out the AwaitRunChild method")
 //			},
 //			AreJobDependenciesSatisfiedFunc: func(ctx context.Context, run *domain.JobRun) (bool, error) {
 //				panic("mock out the AreJobDependenciesSatisfied method")
@@ -956,8 +956,8 @@ type APIStoreMock struct {
 	// ArchiveEnvironmentFunc mocks the ArchiveEnvironment method.
 	ArchiveEnvironmentFunc func(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
 
-	// AreAllDescendantsTerminalFunc mocks the AreAllDescendantsTerminal method.
-	AreAllDescendantsTerminalFunc func(ctx context.Context, parentRunID string) (bool, error)
+	// AwaitRunChildFunc mocks the AwaitRunChild method.
+	AwaitRunChildFunc func(ctx context.Context, runID string) error
 
 	// AreJobDependenciesSatisfiedFunc mocks the AreJobDependenciesSatisfied method.
 	AreJobDependenciesSatisfiedFunc func(ctx context.Context, run *domain.JobRun) (bool, error)
@@ -1922,12 +1922,12 @@ type APIStoreMock struct {
 			// ID is the id argument value.
 			ID string
 		}
-		// AreAllDescendantsTerminal holds details about calls to the AreAllDescendantsTerminal method.
-		AreAllDescendantsTerminal []struct {
+		// AwaitRunChild holds details about calls to the AwaitRunChild method.
+		AwaitRunChild []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// ParentRunID is the parentRunID argument value.
-			ParentRunID string
+			// RunID is the runID argument value.
+			RunID string
 		}
 		// AreJobDependenciesSatisfied holds details about calls to the AreJobDependenciesSatisfied method.
 		AreJobDependenciesSatisfied []struct {
@@ -4737,7 +4737,7 @@ type APIStoreMock struct {
 	lockApproveDeviceCode                           sync.RWMutex
 	lockApproveDeviceCodeByUserCode                 sync.RWMutex
 	lockArchiveEnvironment                          sync.RWMutex
-	lockAreAllDescendantsTerminal                   sync.RWMutex
+	lockAwaitRunChild                               sync.RWMutex
 	lockAreJobDependenciesSatisfied                 sync.RWMutex
 	lockAssignMemberRole                            sync.RWMutex
 	lockBatchReceiveEventTriggers                   sync.RWMutex
@@ -5315,43 +5315,42 @@ func (mock *APIStoreMock) ArchiveEnvironmentCalls() []struct {
 	return calls
 }
 
-// AreAllDescendantsTerminal calls AreAllDescendantsTerminalFunc.
-func (mock *APIStoreMock) AreAllDescendantsTerminal(ctx context.Context, parentRunID string) (bool, error) {
+// AwaitRunChild calls AwaitRunChildFunc.
+func (mock *APIStoreMock) AwaitRunChild(ctx context.Context, runID string) error {
 	callInfo := struct {
-		Ctx         context.Context
-		ParentRunID string
+		Ctx   context.Context
+		RunID string
 	}{
-		Ctx:         ctx,
-		ParentRunID: parentRunID,
+		Ctx:   ctx,
+		RunID: runID,
 	}
-	mock.lockAreAllDescendantsTerminal.Lock()
-	mock.calls.AreAllDescendantsTerminal = append(mock.calls.AreAllDescendantsTerminal, callInfo)
-	mock.lockAreAllDescendantsTerminal.Unlock()
-	if mock.AreAllDescendantsTerminalFunc == nil {
+	mock.lockAwaitRunChild.Lock()
+	mock.calls.AwaitRunChild = append(mock.calls.AwaitRunChild, callInfo)
+	mock.lockAwaitRunChild.Unlock()
+	if mock.AwaitRunChildFunc == nil {
 		var (
-			bOut   bool
 			errOut error
 		)
-		return bOut, errOut
+		return errOut
 	}
-	return mock.AreAllDescendantsTerminalFunc(ctx, parentRunID)
+	return mock.AwaitRunChildFunc(ctx, runID)
 }
 
-// AreAllDescendantsTerminalCalls gets all the calls that were made to AreAllDescendantsTerminal.
+// AwaitRunChildCalls gets all the calls that were made to AwaitRunChild.
 // Check the length with:
 //
-//	len(mockedAPIStore.AreAllDescendantsTerminalCalls())
-func (mock *APIStoreMock) AreAllDescendantsTerminalCalls() []struct {
-	Ctx         context.Context
-	ParentRunID string
+//	len(mockedAPIStore.AwaitRunChildCalls())
+func (mock *APIStoreMock) AwaitRunChildCalls() []struct {
+	Ctx   context.Context
+	RunID string
 } {
 	var calls []struct {
-		Ctx         context.Context
-		ParentRunID string
+		Ctx   context.Context
+		RunID string
 	}
-	mock.lockAreAllDescendantsTerminal.RLock()
-	calls = mock.calls.AreAllDescendantsTerminal
-	mock.lockAreAllDescendantsTerminal.RUnlock()
+	mock.lockAwaitRunChild.RLock()
+	calls = mock.calls.AwaitRunChild
+	mock.lockAwaitRunChild.RUnlock()
 	return calls
 }
 

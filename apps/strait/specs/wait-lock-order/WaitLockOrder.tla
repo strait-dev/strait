@@ -6,7 +6,7 @@ EXTENDS Naturals, Sequences
 CONSTANTS
     RunFirst  \* a sent event locks the run before its wait, as every other writer does
 
-\* send: store.ReceiveEventAndRequeueRun. report: store.ReceiveSpawnWait.
+\* send: store.ReceiveEventAndRequeueRun. report: end_awaited_child.
 \* timeout: store.TimeOutEventWait.
 Txs == {"send", "report", "timeout"}
 Rows == {"run", "wait"}

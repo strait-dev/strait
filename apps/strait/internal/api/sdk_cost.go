@@ -78,9 +78,9 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 	return &SDKCostOutput{Body: body}, nil
 }
 
-// afterBudgetStop settles the workflow step and the waiting parent of a run a budget
-// ended, as a failure reported by the SDK does. The move is committed, so a failure here
-// is logged and not returned.
+// afterBudgetStop settles the workflow step of a run a budget ended, as a failure reported by
+// the SDK does. The move that ended it also queued a waiting parent. The move is committed, so a
+// failure here is logged and not returned.
 func (s *Server) afterBudgetStop(ctx context.Context, runID string, result usage.CostReportResult) {
 	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
@@ -92,9 +92,6 @@ func (s *Server) afterBudgetStop(ctx context.Context, runID string, result usage
 			if err := s.workflowCallback.OnJobRunTerminal(ctx, run); err != nil {
 				slog.Error("workflow callback failed", "run_id", runID, "error", err)
 			}
-		}
-		if err := s.tellParent(ctx, run); err != nil {
-			slog.Error("failed to report a finished child to its parent", "run_id", runID, "error", err)
 		}
 	}
 }

@@ -17,6 +17,7 @@ which function or statement each action stands for.
 | [lockorder](lockorder/README.md) | the row lock order of set moves, the reaper batch, the heartbeat batch and single moves |
 | [deadletter-trim](deadletter-trim/README.md) | the dead-letter cap trimmed in the transaction of the move, with concurrent movers and kills |
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
+| [child-counter](child-counter/README.md) | the counter of a parent's open child waits: concurrent ends, event waits, lock order, crashes |
 | [workerliveness](workerliveness/README.md) | the batched write of a worker stream lease against disconnect cleanup and the lost-worker sweep |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
 | [wake](wake/README.md) | the wake a node sends after its commits: coalescing, lost notifications and the poll |
@@ -126,18 +127,20 @@ Each model was read against the code at `89b4f1ee7`. Drift that changed a model:
 | runs | no start in `waiting` (job dependencies), no snooze, no wake by wake time, no ending without attempts spent, no dead-letter cap, no bulk cancel, no retention | actions, `RunsFull.cfg`, `RunsLive.cfg`, three mutations |
 | retention | the dead-letter replay requeued the run in place; the code creates a new run without the key | `InPlaceReplay` mutation only; the main model has no replay of the first run |
 | claim, gatepark, moves, returnbatch, budgets, spawn-wait, child-resume | a private idea of which run moves are legal | `RunMovesLegal` from `RunFSM` |
-| child-resume | the child's tell to its parent was assumed to happen | `Forget` action, `ChildResumeFindingNoTell.cfg` |
+| child-resume | the child's tell to its parent was assumed to happen | `Forget` action, `ChildResumeBrokenNoTell.cfg`; the code now ends the child and resumes its parent in one statement |
 | depwait (new) | nothing modelled the release of runs held on dependencies | three findings, below |
 
-Findings in the code, each with a `Finding` configuration that fails today:
+Findings in the code, each with a `Finding` configuration that fails today, except the one marked fixed:
 
 1. `DepWaitFindingCrash.cfg`, `DepWaitFindingTriggerRace.cfg`, `DepWaitFindingListLimit.cfg`: a run
    held on dependencies can wait for ever. The release is one post-commit call
    (`tryReleaseDependencyRuns`, `internal/workflow/callback.go`) with a list of 1000, and no loop
    repairs it. Not fixed here: the file belongs to the workflow step work.
-2. `ChildResumeFindingNoTell.cfg`: a child that ends through the executor, the worker plane or the
-   reaper does not resume a parent that awaits it; only the SDK handlers call `tellParent`
-   (`internal/api/sdk_terminal.go`). Known; the worker work is to land it.
+2. `ChildResumeFindingNoTell.cfg`: a child that ended through the executor, the worker plane or the
+   reaper did not resume a parent that awaited it; only the SDK handlers called `tellParent`.
+   Fixed: the statement that moves a child into a final state resumes its parent
+   (`end_awaited_child`), so `ChildResume.cfg` has no step that loses the tell and
+   `ChildResumeBrokenNoTell.cfg` keeps the old behaviour as a mutation.
 3. Not modelled, from reading the code: job chaining (`OnCompleteTrigger`, `internal/worker`) starts
    the next job from the process that ended the run, after the commit, with no outbox row and no
    repair loop, so a crash there loses the chained run. The pipeline work replaces chaining.

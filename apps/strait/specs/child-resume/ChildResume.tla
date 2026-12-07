@@ -60,17 +60,18 @@ Finish(c) ==
     /\ child' = [child EXCEPT ![c] = "done"]
     /\ UNCHANGED <<parent, wait, tx, others, lock, early, repair>>
 
-\* The call to store.ReceiveSpawnWait never happens. In the code only the SDK
-\* handlers call it (tellParent, internal/api/sdk_terminal.go): a child that the
-\* executor, the worker plane or the reaper ends tells nobody, and so does one whose
-\* process dies between its final commit and the call.
+\* The tell never happens: the child's end commits and nothing resumes the parent. The
+\* code before the end and the resume became one statement called store.ReceiveSpawnWait only
+\* from the SDK handlers, so a child that the executor, the worker plane or the reaper ended
+\* told nobody, and neither did one whose process died between its final commit and the call.
+\* The statement that ends a child now carries the resume, so no path has this step.
 Forget(c) ==
     /\ LoseTell
     /\ child[c] = "done" /\ tx[c] = "idle"
     /\ tx' = [tx EXCEPT ![c] = "done"]
     /\ UNCHANGED <<parent, wait, child, others, lock, early, repair>>
 
-\* store.ReceiveSpawnWait: lock the parent's row. A child with no open wait of its
+\* The statement that ends the child: lock the parent's row. A child with no open wait of its
 \* own changes nothing.
 Begin(c) ==
     /\ child[c] = "done"

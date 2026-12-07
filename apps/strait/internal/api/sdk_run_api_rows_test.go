@@ -253,32 +253,6 @@ func TestSDKCompleteAndFail(t *testing.T) {
 			assert.Equal(t, http.StatusNotFound, rec.Code, path)
 		}
 	})
-
-	t.Run("SDK-088 a finished child is reported to its parent", func(t *testing.T) {
-		t.Parallel()
-		for route, body := range map[string]string{"complete": `{}`, "fail": `{"error":"boom"}`} {
-			var reported [][2]string
-			ms := newStatefulRunStore()
-			inner := ms.GetRunFunc
-			ms.GetRunFunc = func(ctx context.Context, id string) (*domain.JobRun, error) {
-				run, err := inner(ctx, id)
-				if run != nil {
-					run.ParentRunID = "run-parent"
-				}
-				return run, err
-			}
-			spawnWaitReceivers.Store(ms.APIStoreMock, func(parentRunID, childRunID string) {
-				reported = append(reported, [2]string{parentRunID, childRunID})
-			})
-			srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
-
-			rec := httptest.NewRecorder()
-			srv.ServeHTTP(rec, sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-child/"+route, "run-child", body))
-
-			require.Equal(t, http.StatusOK, rec.Code, route)
-			assert.Equal(t, [][2]string{{"run-parent", "run-child"}}, reported, route)
-		}
-	})
 }
 
 func TestSDKLogAndProgress(t *testing.T) {

@@ -11,9 +11,8 @@ else.
 
 | Action | Code |
 |---|---|
-| `Finish` | the child's move into a final state |
-| `Begin`, `Check`, `Commit` | `store.ReceiveSpawnWait`: lock the parent's row, close the child's own wait, queue the parent when no wait is open |
-| `Forget` | the call to `store.ReceiveSpawnWait` that never happens: `tellParent`, `internal/api/sdk_terminal.go`, is the only caller, so a child that the executor, the worker plane or the reaper ends tells nobody, and a process that dies after the child's final commit does not tell either |
+| `Finish`, `Begin`, `Check`, `Commit` | the statement that ends the child (`RunMoveEffects`), through `end_awaited_child`: lock the parent's row, close the child's own wait, queue the parent when no wait is open |
+| `Forget` | the resume that never happens, which the code had while only the SDK handlers told the parent: a child that the executor, the worker plane or the reaper ended told nobody, and a process that died after the child's final commit did not tell either. No code has it now, because the statement that ends a child resumes its parent |
 | `Send` | the event of a `wait-for-event` call arriving (`store.ReceiveEventAndRequeueRun`), from `POST /v1/events/{key}/send` and from the send by prefix |
 | `SendQueue` | the second transaction of a send in two steps, which no code does any more |
 | `Lose` | a received wait that queued nobody: what the repair is a backstop for |
@@ -29,18 +28,13 @@ cd apps/strait/specs/child-resume
 everystate ChildResume.tla                                          # exit 0
 everystate -config ChildResumeExternal.cfg ChildResume.tla          # exit 0
 everystate -config ChildResumeSweep.cfg ChildResume.tla             # exit 0
-everystate -config ChildResumeFindingNoTell.cfg ChildResume.tla     # exit 12, AwaitedEndResumes
 everystate -config ChildResumeBroken.cfg ChildResume.tla            # exit 12, NoEarlyResume
 everystate -config ChildResumeBrokenNoLock.cfg ChildResume.tla      # exit 12, NotStuck
 everystate -config ChildResumeBrokenSweepList.cfg ChildResume.tla   # exit 12, NoEarlyResume
 everystate -config ChildResumeBrokenSplitSend.cfg ChildResume.tla   # exit 12, NoEarlyResume
 everystate -config ChildResumeBrokenAnyStart.cfg ChildResume.tla    # exit 12, NoEarlyResume
+everystate -config ChildResumeBrokenNoTell.cfg ChildResume.tla      # exit 12, AwaitedEndResumes
 ```
-
-`ChildResumeFindingNoTell.cfg` is the code as it is: a parent that awaits a child is queued only when
-the child ends through the SDK handlers. The docs promise that for a child that "reports `complete` or
-`fail`"; a child that ends any other way leaves the parent waiting until its wait times out. Known
-and open for the worker work (decisions log, P3-17 round 6).
 
 The broken configurations remove one guard each:
 
@@ -52,13 +46,19 @@ The broken configurations remove one guard each:
 - `ChildResumeBrokenSplitSend.cfg` marks the wait and queues the run in two transactions. The
   repair queues it in between, and the send queues the next wait away.
 - `ChildResumeBrokenAnyStart.cfg` repairs a received wait on a run a later start left waiting.
+- `ChildResumeBrokenNoTell.cfg` lets a finished child never tell its parent, as when only the SDK
+  handlers did. The parent of an awaited child that ended another way stays waiting until its wait
+  times out. `ChildResume.cfg`, the code, has no such step: the child's end and the resume are one
+  statement, so every path that ends a run resumes its parent.
 
 ## Bounds and limits
 
 Three children, two of them awaited, with and without one external wait. The repair
-configurations have no children, two repair passes and two starts. The child's end and the
-transaction that follows it are separate steps, and a crash between them is not repaired by this
-path. Wait expiry is in [spawn-wait](../spawn-wait/README.md), and the order of the row locks in
+configurations have no children, two repair passes and two starts. The code does the steps of a
+child's end in the one statement that ends the child, so the crash between that end and the resume
+that this model allows cannot happen. How the statement counts the open waits without reading
+them is in [child-counter](../child-counter/README.md). Wait expiry is in
+[spawn-wait](../spawn-wait/README.md), and the order of the row locks in
 [wait-lock-order](../wait-lock-order/README.md).
 
 ## Run moves

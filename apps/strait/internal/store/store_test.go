@@ -458,33 +458,6 @@ func TestReceiveEventAndRequeueRun_NoTxSupport(t *testing.T) {
 		err.Error(), want)
 }
 
-// Issue 17: AreAllDescendantsTerminal CTE includes depth limiter.
-func TestAreAllDescendantsTerminal_DepthLimiter(t *testing.T) {
-	t.Parallel()
-
-	var capturedSQL string
-	db := &mockDBTX{
-		queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			capturedSQL = sql
-			return &mockRow{
-				scanFn: func(dest ...any) error {
-					*dest[0].(*int) = 0
-					return nil
-				},
-			}
-		},
-	}
-
-	q := New(db)
-	allTerminal, err := q.AreAllDescendantsTerminal(context.Background(), "parent-1")
-	require.NoError(t, err)
-	require.True(t,
-		allTerminal,
-	)
-	require.Contains(t,
-		capturedSQL, "d.depth < 100")
-}
-
 // Issue 20: BulkCancelByFilter SQL contains LIMIT 10000.
 func TestBulkCancelByFilter_HasLimit(t *testing.T) {
 	t.Parallel()

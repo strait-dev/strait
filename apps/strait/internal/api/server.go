@@ -194,6 +194,7 @@ type RunLifecycleStore interface {
 	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	CountChildRunsForUpdate(ctx context.Context, scope store.ProjectScope, parentRunID string, atMost int) (int, error)
 	GetRunEnvironmentID(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
+	AwaitRunChild(ctx context.Context, runID string) error
 	ListRunLineage(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListDeadLetterRunIDs(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error)
 	ReplayDeadLetter(ctx context.Context, scope store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error
@@ -202,8 +203,6 @@ type RunLifecycleStore interface {
 	UpdateRunDebugMode(ctx context.Context, scope store.TenantScope, runID string, debugMode bool) error
 	UnmaskDLQRun(ctx context.Context, scope store.TenantScope, runID string) error
 	PurgeDLQRun(ctx context.Context, scope store.TenantScope, runID string) error
-	AreAllDescendantsTerminal(ctx context.Context, parentRunID string) (bool, error)
-	ReceiveSpawnWait(ctx context.Context, parentRunID, childRunID string) error
 	UpdateHeartbeat(ctx context.Context, id string) error
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
 	RescheduleRun(ctx context.Context, scope store.TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error

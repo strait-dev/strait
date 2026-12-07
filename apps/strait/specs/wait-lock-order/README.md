@@ -9,11 +9,14 @@ The transactions that close an event wait of a job run never deadlock each other
 | Transaction | Code |
 |---|---|
 | `send` | `store.ReceiveEventAndRequeueRun` |
-| `report` | `store.ReceiveSpawnWait` |
+| `report` | `end_awaited_child`, called by the statement that ends an awaited child |
 | `timeout` | `store.TimeOutEventWait` |
 
-All three take the run's row with `store.lockRun` before they write the wait. A run's own move
-locks its row and then closes its waits in the same statement, which is the same order.
+All three take the run's row before they write the wait: `send` and `timeout` with `store.lockRun`,
+`report` in the function. A run's own move locks its row and then closes its waits in the same
+statement, which is the same order. `report` takes the parent's counter row before the parent's row;
+no other transaction here takes the counter, and [child-counter](../child-counter/README.md) models
+the writers that do.
 
 ## Run
 

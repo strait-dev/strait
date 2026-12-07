@@ -57,6 +57,10 @@ creates the next run of a chain.
 
 - A run that belongs to an [environment](/concepts/environments#runs-and-their-run-tokens) starts runs
   only of jobs in that environment. Any other job in the project answers `404`.
+- `spawn` with `await_completion` moves the calling run to `waiting`. It is queued again when the
+  last child it awaits ends, however it ends: completed, failed, canceled, timed out, or dead
+  lettered. A child spawned without `await_completion` does not hold the run back, and neither do
+  the runs a child spawns. A run that also waits for an event stays `waiting`.
 - A run starts at most `max_child_runs` runs (default 1000), spawned and continued together. The
   next call answers `409` with the reason `child_limit`.
 - A chain goes at most `max_lineage_depth` runs (default 10) below its first run. A run at that depth

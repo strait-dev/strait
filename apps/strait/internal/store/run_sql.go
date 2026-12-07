@@ -22,7 +22,9 @@ import (
 // cost one round trip. The statements are shared with internal/queue, which claims runs.
 //
 // The pieces are written around a CTE named moved whose rows are the runs rows after the change,
-// plus from_state, the state before it (NULL for a new run).
+// plus from_state, the state before it (NULL for a new run). A move can queue the parent of a run
+// it ends, so the effects a queued run needs read changed: moved and that parent. Callers still
+// select from moved, which holds the runs they asked to move.
 
 // RunNoLease is the lease of a move into running that no claim made. Such a run is stale by the
 // age of its heartbeat alone.
@@ -35,7 +37,7 @@ const RunNoLease = "NULL::interval"
 const runTimelineEffect = `
 run_counted AS (
 	INSERT INTO run_timeline_counts AS c (run_id, events)
-	SELECT m.id, 1 FROM moved m WHERE m.from_state IS DISTINCT FROM m.state
+	SELECT m.id, 1 FROM changed m WHERE m.from_state IS DISTINCT FROM m.state
 	ON CONFLICT (run_id) DO UPDATE SET
 		events = LEAST(c.events + 1, 10001),
 		dropped = c.dropped + (c.events >= 10000)::int
@@ -55,7 +57,7 @@ run_timeline AS (
 	                          'failure_reason', m.failure_reason)
 	       || CASE WHEN m.next_retry_at IS NULL THEN '{}'::jsonb
 	               ELSE jsonb_build_object('next_retry_at', m.next_retry_at) END
-	FROM moved m
+	FROM changed m
 	JOIN run_counted n ON n.run_id = m.id
 	WHERE n.events <= 10000 OR n.dropped = 1
 )`
@@ -72,7 +74,7 @@ run_outbox AS (
 	           'state', m.state, 'from_state', m.from_state, 'attempt', m.attempt, 'execution_mode', m.execution_mode,
 	           'created_at', m.created_at, 'scheduled_at', m.scheduled_at, 'started_at', m.started_at,
 	           'finished_at', m.finished_at, 'failure_reason', m.failure_reason)
-	FROM moved m
+	FROM changed m
 	WHERE m.from_state IS DISTINCT FROM m.state
 )`
 
@@ -90,7 +92,7 @@ run_outbox AS (
 
 const runSlotReleaseEffect = `
 run_slot_release AS (
-	DELETE FROM run_slots s USING moved m
+	DELETE FROM run_slots s USING changed m
 	WHERE s.run_id = m.id AND m.state <> 'running'
 )`
 
@@ -117,7 +119,7 @@ run_attempt_close AS (
 		           WHEN m.state = 'queued' AND m.from_state = 'running' THEN 'failed'
 		           WHEN m.state = 'waiting' AND m.from_state = 'running' AND m.next_retry_at IS NOT NULL THEN 'canceled'
 		       END AS outcome
-		FROM moved m
+		FROM changed m
 		WHERE m.state <> 'running'
 	) o
 	WHERE a.run_id = o.id AND a.outcome IS NULL
@@ -153,7 +155,9 @@ run_attempt_open AS (
 
 // runWaitCloseEffect closes the event waits a move ends, so a later event finds no one waiting
 // and the reaper cannot time out a run that moved on. A finished run waits for nothing. A run
-// that is queued again has stopped waiting for the children it spawned.
+// that is queued again has stopped waiting for the children it spawned. It reads moved, not
+// changed: end_awaited_child closes the waits of a parent it queues, and a statement cannot update
+// a row that a function it called has already updated.
 const runWaitCloseEffect = `
 run_wait_close AS (
 	UPDATE event_triggers t
@@ -165,10 +169,41 @@ run_wait_close AS (
 	       OR (m.state = 'queued' AND starts_with(t.event_key, '` + domain.SpawnAwaitEventKeyPrefix + `')))
 )`
 
+// The end of a child closes the wait its parent opened for it, and the end that closes the last
+// one queues the parent, unless the parent also waits for an event. A child nobody awaits has no
+// wait. The writes are in end_awaited_child: as CTEs they cost every run move the setup of an
+// update on runs and on event_triggers, whether or not it ends a child.
+//
+// The function is called in parent id order, so that two statements that end children of the same
+// parents lock them in the same order. A parent this statement moves is left to its own move.
+const runChildEndEffect = `
+child_ended AS (
+	SELECT m.parent_run_id AS run_id, '` + domain.SpawnAwaitEventKeyPrefix + `' || m.id::text AS event_key
+	FROM moved m
+	WHERE m.parent_run_id IS NOT NULL
+	  AND m.from_state IN ` + runUnfinishedStates + ` AND m.state NOT IN ` + runUnfinishedStates + `
+	  AND m.parent_run_id NOT IN (SELECT id FROM moved)
+	  AND EXISTS (
+		SELECT 1 FROM event_triggers t
+		WHERE t.job_run_id IS NOT DISTINCT FROM m.parent_run_id AND t.status = 'waiting'
+		  AND t.event_key = '` + domain.SpawnAwaitEventKeyPrefix + `' || m.id::text)
+),
+resumed AS MATERIALIZED (
+	SELECT 'waiting'::text AS from_state, p.*
+	FROM (SELECT run_id, event_key FROM child_ended ORDER BY run_id) e
+	CROSS JOIN LATERAL end_awaited_child(e.run_id, e.event_key) p
+),
+changed AS NOT MATERIALIZED (
+	SELECT * FROM moved
+	UNION ALL
+	SELECT * FROM resumed
+)`
+
 // RunMoveEffects returns the CTEs that follow moved when moved holds state changes. lease is a
 // SQL interval expression for the lease of a run that moves into running, or RunNoLease.
 func RunMoveEffects(lease string) string {
 	return "," + strings.Join([]string{
+		runChildEndEffect,
 		runTimelineEffect,
 		runMovedOutboxEffect,
 		runSlotReleaseEffect,
