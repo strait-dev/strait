@@ -25,7 +25,8 @@ environment on job triggers, `POST /v1/events/dispatch`, event source subscripti
 trigger and retry, run progression (approve, skip, force-complete, resume, pause, cancel,
 compensate), workflow and canary changes (before the change and after it), and a job saved
 with chaining targets (`on_complete_trigger_*`, `on_failure_trigger_*`). Dispatch wakes only
-the waits registered there. A workflow counts as in the environment when it runs at least one
+the waits registered there, and its `results` leave out everything outside the environment,
+including what an earlier delivery of the same event did. A workflow counts as in the environment when it runs at least one
 job and every job it can run is in it; one that runs no job needs a project-wide key. The
 limit is on the caller: a chain saved by a project-wide key still runs, and an
 `event_emit_key` step resolves a matching wait anywhere in the project.
