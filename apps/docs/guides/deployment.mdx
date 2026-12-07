@@ -45,6 +45,7 @@ DATABASE_PURGE_URL="postgres://strait_purge:<password>@db.example.com:5432/strai
 ```
 
 - If the database server has no `strait_purge` role, because the migration user may not create roles or because you restored a backup onto a new server, run `CREATE ROLE strait_purge NOLOGIN;` and then, as the migration user, `SELECT record_grant_purge_role('strait_purge');`.
+- An `api` instance does not use the variable. Run `api` and `worker` apart and leave it unset on the API, so the process that serves requests never holds the credential.
 - Do not grant `strait_purge` to the role in `DATABASE_URL`. The separation holds only when that role is neither a superuser nor the owner of the tables, either of which can delete anything.
 - With `DB_PGBOUNCER_MODE=true`, set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role with `ALTER ROLE strait_purge SET`.
 
