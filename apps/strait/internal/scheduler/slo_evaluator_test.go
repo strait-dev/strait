@@ -483,29 +483,42 @@ func TestSLOEvaluator_EvaluateSuccessRateRecordsAndNotifiesLowBudget(t *testing.
 func TestSLOEvaluator_EvaluateLatencyUsesHealthStatsWithoutNotification(t *testing.T) {
 	t.Parallel()
 
-	store := &mockSLOEvaluationStore{
-		slos: []domain.JobSLO{{
-			ID:          "slo-1",
-			JobID:       "job-1",
-			ProjectID:   "proj-1",
-			Metric:      domain.SLOMetricP99LatencySecs,
-			Target:      2,
-			WindowHours: 6,
-		}},
-		stats: &store.JobHealthStats{
-			TotalRuns:       4,
-			P99DurationSecs: 0.5,
+	for _, tc := range []struct {
+		name   string
+		metric string
+		stats  store.JobHealthStats
+	}{
+		{
+			name:   "INS-063 a p95 objective with a spent budget raises no warning",
+			metric: domain.SLOMetricP95LatencySecs,
+			stats:  store.JobHealthStats{TotalRuns: 4, P95DurationSecs: 3},
 		},
-	}
-	notifier := &mockSLOWebhookNotifier{}
-	evaluator := NewSLOEvaluator(store, nil, WithSLOWebhookNotifier(notifier))
+		{
+			name:   "INS-063 a p99 objective with a low budget raises no warning",
+			metric: domain.SLOMetricP99LatencySecs,
+			stats:  store.JobHealthStats{TotalRuns: 4, P99DurationSecs: 1.9},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := &mockSLOEvaluationStore{
+				slos: []domain.JobSLO{{
+					ID: "slo-1", JobID: "job-1", ProjectID: "proj-1",
+					Metric: tc.metric, Target: 2, WindowHours: 6,
+				}},
+				stats: &tc.stats,
+			}
+			notifier := &mockSLOWebhookNotifier{}
+			evaluator := NewSLOEvaluator(st, nil, WithSLOWebhookNotifier(notifier))
 
-	require.NoError(t, evaluator.Evaluate(context.Background()))
-	require.Equal(t, 1, store.statsReads)
-	require.Len(t, store.inserted, 1)
-	require.InDelta(t, 0.5, store.inserted[0].CurrentValue, 1e-9)
-	require.InDelta(t, 0.75, store.inserted[0].BudgetRemaining, 1e-9)
-	require.Empty(t, notifier.calls)
+			require.NoError(t, evaluator.Evaluate(context.Background()))
+
+			require.Equal(t, 1, st.statsReads)
+			require.Len(t, st.inserted, 1)
+			require.Less(t, st.inserted[0].BudgetRemaining, 0.2)
+			require.Empty(t, notifier.calls)
+		})
+	}
 }
 
 func TestSLOEvaluator_EvaluateContinuesAfterEvaluationErrors(t *testing.T) {

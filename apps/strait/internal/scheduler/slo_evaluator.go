@@ -220,7 +220,9 @@ func (e *SLOEvaluator) evaluateSLO(
 			"budget_remaining", budget,
 		)
 
-		if notify && e.notifier != nil {
+		// Only a success rate objective warns subscribers. A latency objective
+		// records its budget and is logged above.
+		if notify && e.notifier != nil && slo.Metric == domain.SLOMetricSuccessRate {
 			alertPayload, marshalErr := json.Marshal(map[string]any{
 				"event":            domain.WebhookEventSLOBudgetWarning,
 				"slo_id":           slo.ID,

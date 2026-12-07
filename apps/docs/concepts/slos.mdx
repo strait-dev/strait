@@ -47,7 +47,7 @@ Each evaluation records the current value and the share of the error budget that
 | `success_rate` | `1 - (1 - current) / (1 - target)` |
 | Latency | `1 - current / target` |
 
-A budget under 0.2 raises `slo.budget_warning` to the [webhook subscriptions](/concepts/webhook-subscriptions) of the project that ask for it. For a latency objective, that is a percentile above 80% of the target. The warning repeats at each 5 minute evaluation while the budget stays low. Its body has `event`, `slo_id`, `job_id`, `metric`, `target`, `current_value`, and `budget_remaining`.
+A success rate objective with a budget under 0.2 raises `slo.budget_warning` to the [webhook subscriptions](/concepts/webhook-subscriptions) of the project that ask for it. A latency objective raises no warning: its budget is recorded with each evaluation. The warning repeats at each 5 minute evaluation while the budget stays low. Its body has `event`, `slo_id`, `job_id`, `metric`, `target`, `current_value`, and `budget_remaining`.
 
 ## Alerting in your own monitoring
 
