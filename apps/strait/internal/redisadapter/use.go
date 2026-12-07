@@ -22,12 +22,17 @@ type class int
 const (
 	classFast class = iota
 	classGuarded
+	classPatient
 	classCount
 )
 
 func (c class) String() string {
-	if c == classFast {
+	switch c {
+	case classFast:
 		return "fast"
+	case classPatient:
+		return "patient"
+	case classGuarded, classCount:
 	}
 	return "guarded"
 }
@@ -51,8 +56,9 @@ var (
 	RateLimit = Use{name: "rate_limit", policy: LocalFallback, class: classFast}
 	// SensitiveRateLimit guards audit export, audit verify and profiling.
 	SensitiveRateLimit = Use{name: "sensitive_rate_limit", policy: FailClosed, class: classGuarded}
-	// AuthLockout counts failed authentications.
-	AuthLockout = Use{name: "auth_lockout", policy: FailOpen, class: classGuarded}
+	// AuthLockout counts failed authentications. It fails open, so a shorter
+	// deadline would stop enforcing it on a Redis that is only slow.
+	AuthLockout = Use{name: "auth_lockout", policy: FailOpen, class: classPatient}
 	// ConcurrencyLimit holds advisory concurrency slots.
 	ConcurrencyLimit = Use{name: "concurrency_limit", policy: FailOpen, class: classFast}
 	// ConnectionLimit leases worker and stream connections.
@@ -61,14 +67,15 @@ var (
 	Cache = Use{name: "cache", policy: FailOpen, class: classFast}
 	// CacheInvalidate removes or bars a cached value. Skipping one would keep
 	// serving a revoked key or a removed permission, so no breaker stops it.
-	CacheInvalidate = Use{name: "cache_invalidate", policy: FailOpen, class: classGuarded, ungated: true}
+	CacheInvalidate = Use{name: "cache_invalidate", policy: FailOpen, class: classPatient, ungated: true}
 	// CacheIndex records which cached values an invalidation must remove. It
 	// is sent even with the breaker open, with the short deadline.
 	CacheIndex = Use{name: "cache_index", policy: FailOpen, class: classFast, ungated: true}
 	// Publish sends realtime events.
 	Publish = Use{name: "publish", policy: FailOpen, class: classFast}
-	// ControlPublish sends revocation and disconnect signals.
-	ControlPublish = Use{name: "control_publish", policy: FailOpen, class: classGuarded}
+	// ControlPublish sends revocation, disconnect and invalidation signals.
+	// Nothing resends a lost one, so no breaker stops it.
+	ControlPublish = Use{name: "control_publish", policy: FailOpen, class: classPatient, ungated: true}
 	// WebhookBreaker holds the per-endpoint webhook circuit state.
 	WebhookBreaker = Use{name: "webhook_breaker", policy: FailOpen, class: classFast}
 	// Subscribe opens a subscription. Its own supervisor backs off, so the

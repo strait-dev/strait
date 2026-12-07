@@ -17,6 +17,7 @@ import (
 const (
 	callTimeout    = 40 * time.Millisecond
 	guardedTimeout = 400 * time.Millisecond
+	patientTimeout = 900 * time.Millisecond
 	failures       = 3
 )
 
@@ -40,6 +41,7 @@ func newFixture(t *testing.T, cooldown time.Duration) *fixture {
 	adapter := redisadapter.New(redisadapter.Config{
 		CallTimeout:        callTimeout,
 		GuardedCallTimeout: guardedTimeout,
+		PatientCallTimeout: patientTimeout,
 		Failures:           failures,
 		Cooldown:           cooldown,
 	})
@@ -233,4 +235,53 @@ func TestREST164_AnOpenBreakerNeverSkipsACacheInvalidation(t *testing.T) {
 		assert.EqualValues(c, 1, deleted)
 	}, 2*time.Second, 20*time.Millisecond)
 	assert.Equal(t, redisadapter.StateOpen, f.adapter.State(redisadapter.SensitiveRateLimit))
+}
+
+// TestREST173_SecurityCallsKeepTheReadTimeout covers a Redis that is slow but
+// alive: the login lockout must still be enforced and a revocation or
+// invalidation must still arrive, so their bound is the one they always had.
+func TestREST173_SecurityCallsKeepTheReadTimeout(t *testing.T) {
+	t.Parallel()
+
+	for name, use := range map[string]redisadapter.Use{
+		"login lockout":      redisadapter.AuthLockout,
+		"cache invalidation": redisadapter.CacheInvalidate,
+		"revocation publish": redisadapter.ControlPublish,
+	} {
+		t.Run("REST-173 "+name+" waits for a slow redis", func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, time.Hour)
+			f.proxy.Blackhole()
+
+			took, err := f.get(t.Context(), use)
+
+			require.Error(t, err)
+			assert.GreaterOrEqual(t, took, patientTimeout)
+		})
+	}
+
+	t.Run("REST-173 a revocation publish is sent with every breaker open", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, time.Hour)
+		f.proxy.Refuse()
+		f.open(t, redisadapter.RateLimit)
+		f.open(t, redisadapter.SensitiveRateLimit)
+		f.open(t, redisadapter.AuthLockout)
+		f.proxy.Heal()
+		ctx := redisadapter.With(t.Context(), redisadapter.ControlPublish)
+
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			assert.NoError(c, f.client.Publish(ctx, "apikey:revoked:k", "1").Err())
+		}, 2*time.Second, 20*time.Millisecond)
+		assert.Equal(t, redisadapter.StateOpen, f.adapter.State(redisadapter.AuthLockout))
+	})
+
+	t.Run("REST-173 the lockout breaker is its own", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, time.Hour)
+		f.proxy.Refuse()
+		f.open(t, redisadapter.SensitiveRateLimit)
+
+		assert.Equal(t, redisadapter.StateClosed, f.adapter.State(redisadapter.AuthLockout))
+	})
 }

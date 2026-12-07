@@ -403,11 +403,11 @@ Use these when running connected workers.
 | `DB_PGBOUNCER_PREPARED_STATEMENTS` | `false` | Keep pgx prepared statement caching on when PgBouncer 1.21 or newer has `max_prepared_statements` configured. Use this with `DB_PGBOUNCER_MODE=true`. |
 | `REDIS_POOL_SIZE` | `30` | Maximum Redis connections per Strait process. |
 | `REDIS_MIN_IDLE_CONNS` | `5` | Minimum warm Redis connections per Strait process. |
-| `REDIS_READ_TIMEOUT` | `3s` | Redis read timeout. |
+| `REDIS_READ_TIMEOUT` | `3s` | Redis read timeout. Also the deadline of the failed-authentication lockout, cache invalidation, and revocation signals. |
 | `REDIS_WRITE_TIMEOUT` | `3s` | Redis write timeout. |
 | `REDIS_CONN_MAX_LIFETIME` | `30m` | Maximum lifetime for one Redis connection. |
 | `REDIS_CALL_TIMEOUT` | `50ms` | Deadline of a Redis command a request can do without: the general rate limit, cache reads and fills, realtime publishes, concurrency slots, and the webhook endpoint breaker. |
-| `REDIS_GUARDED_CALL_TIMEOUT` | `500ms` | Deadline of every other Redis command, including the sensitive rate limits, failed-authentication lockout, connection limits, cache invalidation, and revocation signals. |
+| `REDIS_GUARDED_CALL_TIMEOUT` | `500ms` | Deadline of every other Redis command, including the sensitive rate limits and connection limits. |
 | `REDIS_BREAKER_FAILURES` | `5` | Consecutive Redis commands without an answer that open the breaker. |
 | `REDIS_BREAKER_COOLDOWN` | `1s` | How long an open breaker waits before it probes Redis again. |
 | `REDIS_SENTINEL_MASTER` | - | Redis Sentinel master name. |

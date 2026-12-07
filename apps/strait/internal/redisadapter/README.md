@@ -8,7 +8,8 @@ why they call Redis, and that name carries what they do when it does not answer.
 
 - `New(Config) *Adapter`, added with `client.AddHook`. Zero config fields take the `Default*`
   constants; the server sets them from `REDIS_CALL_TIMEOUT`, `REDIS_GUARDED_CALL_TIMEOUT`,
-  `REDIS_BREAKER_FAILURES` and `REDIS_BREAKER_COOLDOWN`.
+  `REDIS_BREAKER_FAILURES` and `REDIS_BREAKER_COOLDOWN`. The patient deadline is
+  `REDIS_READ_TIMEOUT`.
 - `With(ctx, use)` names the use of the commands sent with that context. Put it on the context
   handed to the Redis call, never on a request context that travels further.
 - `ErrUnavailable` is the error of a command the open breaker did not send.
@@ -21,14 +22,14 @@ bound the socket and a hung Redis holds the command for the read timeout.
 |---|---|---|---|
 | `RateLimit` | local fallback | call | gated |
 | `SensitiveRateLimit` | fail closed | guarded | gated |
-| `AuthLockout` | fail open | guarded | gated |
+| `AuthLockout` | fail open | patient | gated |
 | `ConcurrencyLimit` | fail open | call | gated |
 | `ConnectionLimit` | fail closed | guarded | gated |
 | `Cache` | fail open | call | gated |
-| `CacheInvalidate` | fail open | guarded | never skipped |
+| `CacheInvalidate` | fail open | patient | never skipped |
 | `CacheIndex` | fail open | call | never skipped |
 | `Publish` | fail open | call | gated |
-| `ControlPublish` | fail open | guarded | gated |
+| `ControlPublish` | fail open | patient | never skipped |
 | `WebhookBreaker` | fail open | call | gated |
 | `Subscribe` | caller | guarded | never skipped |
 | none named | caller | guarded | gated |
@@ -64,8 +65,11 @@ None.
 
 - The adapter does not carry out a policy. A caller that ignores the error of a fail-closed use
   fails open.
-- The two deadline classes have separate breakers, so a Redis that is slower than the call deadline
-  but alive keeps serving the guarded calls.
+- Each deadline class has its own breaker, so a Redis that is slower than the call deadline but
+  alive keeps serving the slower calls.
+- A security control that fails open, an invalidation and a control signal keep the read timeout.
+  A shorter one would drop them on a Redis that is only slow. A hung Redis therefore holds the
+  requests already waiting on the lockout for that long, until its breaker opens.
 - The half-open probe is detached from its caller's cancellation. Its result is the only thing that
   moves a half-open breaker, and `specs/redisadapter` shows the breaker staying shut without this.
 - go-redis sends the handshake of a new connection through the hooks with the command's context.
@@ -78,7 +82,7 @@ None.
 ## Testing
 
 `adapter_test.go` runs a real client against `miniredis` behind `testutil/netfault`, which refuses
-or blackholes the connection. Scenario IDs are `REST-160` to `REST-164`.
+or blackholes the connection. Scenario IDs are `REST-160` to `REST-164` and `REST-173`.
 
 ## Changing it
 

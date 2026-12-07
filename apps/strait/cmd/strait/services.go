@@ -286,6 +286,7 @@ func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *r
 		rdb.AddHook(redisadapter.New(redisadapter.Config{
 			CallTimeout:        cfg.RedisCallTimeout,
 			GuardedCallTimeout: cfg.RedisGuardedCallTimeout,
+			PatientCallTimeout: cfg.RedisReadTimeout,
 			Failures:           cfg.RedisBreakerFailures,
 			Cooldown:           cfg.RedisBreakerCooldown,
 		}))
