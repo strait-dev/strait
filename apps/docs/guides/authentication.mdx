@@ -228,7 +228,7 @@ Each time Strait hands a run to your code, it issues a short-lived JWT for that 
 - **Algorithm:** HS256, signed with `JWT_SIGNING_KEY`
 - **Subject:** The run ID
 - **Claims:** The attempt, and the claim generation of the run at the time it was handed out. A worker's token also names its assignment.
-- **Expiry:** The attempt timeout plus 60 seconds, or the run's start deadline when that is later than now.
+- **Expiry:** 60 seconds after the run timeout. A run without a run timeout gets the job timeout plus 60 seconds, counted from when the token is issued, or the workflow step's timeout plus 60 seconds when the step sets a longer one.
 
 A token speaks for one claim of one run. When Strait hands the run out again (a retry, a requeue after a lost worker, or a resume after a pause or a wait), the earlier token stops working: every `/sdk/v1` call made with it is answered `409 conflict` and changes nothing. The handler that receives a `409` should stop; the run is no longer its to report.
 

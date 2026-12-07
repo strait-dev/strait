@@ -197,8 +197,9 @@ A run token is an HS256 JWT signed with `JWT_SIGNING_KEY`, minted and parsed by
 generation, and for a worker task one assignment. It has no table: the API accepts it while the
 run is unfinished and still on that claim, answers `410` for a finished run and `409` for a run
 that has moved past the claim, and rejects a token with no expiry, claim or attempt. It
-expires 60 seconds after the run timeout, or 60 seconds after the job timeout from its minting
-for a run without one (`domain.RunTokenExpiry`). Every `/sdk/v1` route sits behind the same
+expires 60 seconds after the run timeout. For a run without one it expires the job timeout plus
+60 seconds after its minting, or the step timeout plus 60 seconds when the run's workflow step
+sets a longer one (`domain.RunTokenExpiry`). Every `/sdk/v1` route sits behind the same
 middleware, which also puts the claim on the request context, so each store write checks it
 again in its own statement or transaction. A spawn with `await_completion` writes the parent's
 move to `waiting`, the child and the event the parent waits on in one transaction. Only a stream
