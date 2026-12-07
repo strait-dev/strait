@@ -8,8 +8,8 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -18,7 +18,7 @@ func TestAcceptEvent_DedupesPerSourceInsideTheWindow(t *testing.T) {
 	ctx := t.Context()
 	queries := mustStore(t)
 	mustClean(t, ctx)
-	projectID := "proj-events-" + uuid.Must(uuid.NewV7()).String()
+	projectID := testutil.ID("proj-events")
 	require.NoError(t, queries.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-events", Name: "events"}))
 	scope, err := store.NewProjectScope(projectID)
 	require.NoError(t, err)
@@ -75,7 +75,7 @@ func TestAcceptEvent_DedupesPerSourceInsideTheWindow(t *testing.T) {
 	})
 
 	t.Run("TRIG-067 another project cannot read the event", func(t *testing.T) {
-		foreign, err := store.NewProjectScope("proj-events-foreign")
+		foreign, err := store.NewProjectScope(testutil.ID("proj-events-foreign"))
 		require.NoError(t, err)
 		_, err = queries.GetInboundEvent(ctx, foreign, original.ID)
 		assert.ErrorIs(t, err, store.ErrInboundEventNotFound)

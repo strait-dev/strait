@@ -46,6 +46,7 @@ var rlsSeeds = []struct{ table, insert string }{
 	{"notification_deliveries", `INSERT INTO notification_deliveries (channel_id, project_id, event_type) VALUES ('{channel}', '{p}', 'run.completed')`},
 	{"resource_policies", `INSERT INTO resource_policies (project_id, resource_type, resource_id, user_id) VALUES ('{p}', 'job', '{job}', 'u')`},
 	{"tag_policies", `INSERT INTO tag_policies (project_id, resource_type, user_id, tag_key) VALUES ('{p}', 'job', 'u', 'k')`},
+	{"trigger_keys", `INSERT INTO trigger_keys (project_id, scope_kind, scope_id, key, run_id, expires_at) VALUES ('{p}', 'job', '{job}', 'k', uuidv7(), now() + interval '1 hour')`},
 	{"webhook_deliveries", `INSERT INTO webhook_deliveries (webhook_url, project_id) VALUES ('https://example.com', '{p}')`},
 	{"webhook_subscriptions", `INSERT INTO webhook_subscriptions (project_id, webhook_url, secret) VALUES ('{p}', 'https://example.com', 's')`},
 	{"workflow_policies", `INSERT INTO workflow_policies (project_id) VALUES ('{p}')`},

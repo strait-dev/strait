@@ -14,6 +14,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 )
 
@@ -579,7 +580,9 @@ func TestBatch_DrainBatchBuffer_LimitRespected(t *testing.T) {
 
 }
 
-func TestBatch_DrainBatchBuffer_SkipsRowsLockedByConcurrentDrain(t *testing.T) {
+// A drain never steps over rows another drain holds: it waits, so a batch is
+// taken oldest first and every item exactly once.
+func TestBatch_DrainBatchBuffer_WaitsForRowsAConcurrentDrainHolds(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -611,29 +614,35 @@ func TestBatch_DrainBatchBuffer_SkipsRowsLockedByConcurrentDrain(t *testing.T) {
 
 		2)
 
+	blocked, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = blocked.Rollback(ctx) }()
+	_, err = blocked.Exec(ctx, `SET LOCAL lock_timeout = '200ms'`)
+	require.NoError(t, err)
+	_, err = q.DrainBatchBufferInTx(ctx, blocked, job.ID, "locked-key", 4)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "55P03", pgErr.Code, "the second drain must wait for the held rows")
+	require.NoError(t, blocked.Rollback(ctx))
+	require.NoError(t, tx.Commit(ctx))
+
 	secondDrain, err := q.DrainBatchBuffer(ctx, job.ID, "locked-key", 4)
 	require.NoError(t, err)
-	require.Len(t, secondDrain,
-
-		2)
+	require.Len(t, secondDrain, 2)
 
 	seen := make(map[string]bool, 4)
 	for _, item := range firstDrain {
 		seen[item.ID] = true
 	}
 	for _, item := range secondDrain {
-		require.False(t, seen[item.
-			ID])
-
+		require.False(t, seen[item.ID])
 		seen[item.ID] = true
 	}
 	require.Len(t, seen, 4)
-	require.NoError(t, tx.Commit(ctx))
 
 	remaining, err := q.CountBatchBufferItems(ctx, job.ID, "locked-key")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, remaining)
-
 }
 
 func TestBatch_DrainBatchBuffer_EmptyBuffer(t *testing.T) {
