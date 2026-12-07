@@ -173,7 +173,7 @@ func TestHandleListRuns_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
 func TestHandleBulkReplayDeadLetterRuns_ProjectModeFiltersEnvironment(t *testing.T) {
 	t.Parallel()
 
-	var replayedRunIDs []string
+	var replayed []string
 	ms := &APIStoreMock{
 		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			return []domain.JobRun{
@@ -184,27 +184,28 @@ func TestHandleBulkReplayDeadLetterRuns_ProjectModeFiltersEnvironment(t *testing
 		GetJobFunc: func(_ context.Context, jobID string) (*domain.Job, error) {
 			switch jobID {
 			case "job-prod":
-				return &domain.Job{ID: jobID, ProjectID: "proj-1", EnvironmentID: "env-prod"}, nil
+				return &domain.Job{ID: jobID, ProjectID: "proj-1", EnvironmentID: "env-prod", Enabled: true}, nil
 			case "job-staging":
 				return &domain.Job{ID: jobID, ProjectID: "proj-1", EnvironmentID: "env-staging"}, nil
 			default:
 				return nil, nil
 			}
 		},
-		BulkReplayDeadLetterRunsFunc: func(_ context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error) {
-			replayedRunIDs = append([]string(nil), runIDs...)
-			return []domain.JobRun{{ID: "replayed-1", ProjectID: "proj-1"}}, nil
+		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+			return &domain.JobRun{ID: id, JobID: "job-prod", ProjectID: "proj-1", Status: domain.RunStateDeadLetter}, nil
 		},
 	}
 
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	srv := newTestServer(t, ms, &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
+		replayed = append(replayed, run.ReplayOfRunID)
+		return nil
+	}}, nil)
 	out, err := srv.handleBulkReplayDeadLetterRuns(envScopedRunCtx(), &BulkReplayDeadLetterRunsInput{
 		Body: BulkReplayDeadLetterRunsRequest{ProjectID: "proj-1", Limit: 10},
 	})
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	require.False(t, len(replayedRunIDs) != 1 ||
-		replayedRunIDs[0] != "run-prod")
+	require.Equal(t, []string{"run-prod"}, replayed)
 }
 
 func TestHandleListDeadLetterRuns_EnvironmentScopeFiltersForeignRuns(t *testing.T) {

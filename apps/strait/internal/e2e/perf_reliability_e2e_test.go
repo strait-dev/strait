@@ -4,6 +4,7 @@ package e2e_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -122,7 +123,7 @@ func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {
 
 }
 
-func TestE2E_BulkDLQReplay_RequeuesRuns(t *testing.T) {
+func TestE2E_BulkDLQReplay_MakesLinkedRuns(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-bulk-dlq-" + newID())
@@ -157,17 +158,22 @@ func TestE2E_BulkDLQReplay_RequeuesRuns(t *testing.T) {
 		StatusOK,
 		w.Code)
 
-	for _, runID := range runIDs {
-		run, err := testStore.GetRun(context.Background(), runID)
-		require.NoError(t, err)
-		require.Equal(t, domain.
-			RunStateQueued,
-			run.
-				Status)
-		require.EqualValues(t, 1, run.
-			Attempt,
-		)
+	var response struct {
+		Replayed []domain.JobRun `json:"replayed"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	require.Len(t, response.Replayed, len(runIDs))
 
+	for i, runID := range runIDs {
+		original, err := testStore.GetRun(context.Background(), runID)
+		require.NoError(t, err)
+		require.Equal(t, domain.RunStateDeadLetter, original.Status)
+
+		replay, err := testStore.GetRun(context.Background(), response.Replayed[i].ID)
+		require.NoError(t, err)
+		require.Equal(t, domain.RunStateQueued, replay.Status)
+		require.Equal(t, runID, replay.ReplayOfRunID)
+		require.EqualValues(t, 1, replay.Attempt)
 	}
 }
 

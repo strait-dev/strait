@@ -67,7 +67,9 @@ curl -X POST https://api.strait.dev/v1/runs/run_abc123/replay \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
-For `dead_letter` runs, replay after the underlying issue is fixed:
+The answer is a new run. It runs the job version the original ran. If the fix is in the job's configuration, name the newer version with `?version=N`.
+
+For `dead_letter` runs, replay after the underlying issue is fixed. This takes the run out of the dead letter queue:
 
 ```bash
 curl -X POST https://api.strait.dev/v1/runs/run_abc123/dlq-replay \

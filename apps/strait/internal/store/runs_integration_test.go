@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -185,9 +186,9 @@ func TestRunTenantScope(t *testing.T) {
 		for name, scope := range fx.outside {
 			err := q.UpdateRunStatusScoped(ctx, scope, fx.run.ID, domain.RunStateQueued, domain.RunStateCanceled, nil)
 			require.ErrorIs(t, err, store.ErrRunNotFound, name)
-			_, err = q.ReplayDeadLetterRunScoped(ctx, scope, fx.run.ID)
-			require.ErrorIs(t, err, store.ErrRunNotFound, name)
-			err = q.MarkRunReplayedScoped(ctx, scope, fx.run.ID, newID())
+			err = q.ReplayDeadLetter(ctx, scope, fx.run.ID, nil, func(context.Context, store.DBTX) error {
+				return errors.New("a run outside the scope must not be replayed")
+			})
 			require.ErrorIs(t, err, store.ErrRunNotFound, name)
 			_, err = q.BulkCancelRunsScoped(ctx, scope, []string{fx.run.ID}, time.Now(), "outside")
 			require.ErrorIs(t, err, store.ErrRunNotFound, name)
@@ -267,9 +268,9 @@ func TestRunStartsOnlyInALiveProject(t *testing.T) {
 		require.NoError(t, q.CreateRun(ctx, run))
 		require.NoError(t, q.DeleteProject(ctx, scope))
 
-		_, err := q.ReplayDeadLetterRun(ctx, run.ID)
+		_, err := replayInStore(ctx, q, job, run.ID)
 
-		require.ErrorIs(t, err, store.ErrProjectNotFound)
+		require.ErrorIs(t, err, store.ErrRunNotFound)
 		got, err := q.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.RunStateDeadLetter, got.Status)

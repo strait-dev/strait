@@ -168,11 +168,6 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 		where = append(where, "r.ready_generation = "+args.add(generation))
 	}
 	var with []string
-	// A replay is the one move that gives a finished run work again.
-	if from == domain.RunStateDeadLetter {
-		with = append(with, runProjectLock("(SELECT project_id FROM runs WHERE id = "+args.add(id)+")"))
-		where = append(where, runProjectLive)
-	}
 	// Locking the open attempt orders this move after a heartbeat in flight, which then no
 	// longer matches the one the caller saw.
 	if lastBeat, ok := runSilentSince(ctx, id); ok {

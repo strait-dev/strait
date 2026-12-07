@@ -67,7 +67,7 @@ func (s *Server) listDeadLetterRunsForEnvironment(ctx context.Context, projectID
 	}
 }
 
-func (s *Server) bulkReplayDeadLetterRunsForEnvironment(ctx context.Context, projectID string, limit int) ([]domain.JobRun, error) {
+func (s *Server) deadLetterRunIDsForEnvironment(ctx context.Context, projectID string, limit int) ([]string, error) {
 	cursor := (*time.Time)(nil)
 	jobEnvCache := make(map[string]bool)
 	runIDs := make([]string, 0, limit)
@@ -101,8 +101,5 @@ func (s *Server) bulkReplayDeadLetterRunsForEnvironment(ctx context.Context, pro
 		cursor = &lastCreatedAt
 	}
 
-	if len(runIDs) == 0 {
-		return []domain.JobRun{}, nil
-	}
-	return s.store.BulkReplayDeadLetterRuns(ctx, runIDs, "", 0)
+	return runIDs, nil
 }

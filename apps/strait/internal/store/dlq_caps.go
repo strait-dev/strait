@@ -20,8 +20,9 @@ func (q *Queries) DLQDepth(ctx context.Context, projectID, jobID string) (int, e
 
 	var count int
 	err := q.db.QueryRow(ctx, `
-		SELECT count(*) FROM runs
-		WHERE project_id = $1 AND definition_id = $2 AND state = 'dead_letter' AND visible_until IS NULL`,
+		SELECT count(*) FROM runs r
+		WHERE r.project_id = $1 AND r.definition_id = $2 AND r.state = 'dead_letter' AND r.visible_until IS NULL
+		  AND `+dlqNotReplayed,
 		projectID, jobID,
 	).Scan(&count)
 	if err != nil {
@@ -37,8 +38,9 @@ func (q *Queries) DLQDepthByProject(ctx context.Context, projectID string) (int,
 
 	var count int
 	err := q.db.QueryRow(ctx, `
-		SELECT count(*) FROM runs
-		WHERE project_id = $1 AND state = 'dead_letter' AND visible_until IS NULL`,
+		SELECT count(*) FROM runs r
+		WHERE r.project_id = $1 AND r.state = 'dead_letter' AND r.visible_until IS NULL
+		  AND `+dlqNotReplayed,
 		projectID,
 	).Scan(&count)
 	if err != nil {
@@ -81,8 +83,8 @@ func (q *Queries) OldestUnmaskedDLQAge(ctx context.Context) (float64, error) {
 	var age float64
 	err := q.db.QueryRow(ctx, `
 		SELECT COALESCE(extract(epoch FROM now() - min(finished_at)), 0)
-		FROM runs
-		WHERE state = 'dead_letter' AND visible_until IS NULL`).Scan(&age)
+		FROM runs r
+		WHERE r.state = 'dead_letter' AND r.visible_until IS NULL AND `+dlqNotReplayed).Scan(&age)
 	if err != nil {
 		return 0, fmt.Errorf("oldest unmasked dlq age: %w", err)
 	}
@@ -101,9 +103,10 @@ func (q *Queries) MaskOldestDLQRow(ctx context.Context, projectID, jobID string)
 	err := q.db.QueryRow(ctx, `
 		UPDATE runs SET visible_until = now()
 		WHERE id = (
-			SELECT id FROM runs
-			WHERE project_id = $1 AND definition_id = $2 AND state = 'dead_letter' AND visible_until IS NULL
-			ORDER BY finished_at
+			SELECT r.id FROM runs r
+			WHERE r.project_id = $1 AND r.definition_id = $2 AND r.state = 'dead_letter' AND r.visible_until IS NULL
+			  AND `+dlqNotReplayed+`
+			ORDER BY r.finished_at
 			LIMIT 1
 			FOR UPDATE
 		)

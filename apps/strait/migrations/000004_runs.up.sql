@@ -476,7 +476,7 @@ CREATE TABLE runs (
     parent_run_id uuid,
     root_run_id uuid,
     workflow_step_run_id uuid,
-    replayed_run_id uuid,
+    replay_of_run_id uuid,
     continued_from_run_id uuid,
     lineage_depth integer DEFAULT 0 NOT NULL,
     triggered_by text DEFAULT 'manual'::text NOT NULL,
@@ -558,7 +558,7 @@ CREATE INDEX idx_runs_parent ON runs (parent_run_id, created_at) WHERE parent_ru
 CREATE INDEX idx_runs_root ON runs (root_run_id) WHERE root_run_id IS NOT NULL;
 
 -- tenant-index: parent-lookup
-CREATE INDEX idx_runs_replayed ON runs (replayed_run_id) WHERE replayed_run_id IS NOT NULL;
+CREATE INDEX idx_runs_replay_of ON runs (replay_of_run_id) WHERE replay_of_run_id IS NOT NULL;
 
 -- tenant-index: parent-lookup
 CREATE INDEX idx_runs_continued_from ON runs (continued_from_run_id)

@@ -405,7 +405,7 @@ func TestRunLookupUnit(t *testing.T) {
 		require.Equal(t, domain.ExecutionModeWorker, run.ExecutionMode)
 		require.True(t, run.DebugMode)
 		require.True(t, run.IsRollback)
-		require.Equal(t, "replay-1", run.ReplayedRunID)
+		require.Equal(t, "replay-1", run.ReplayOfRunID)
 	})
 
 	t.Run("get run maps missing and wraps errors", func(t *testing.T) {

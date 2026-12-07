@@ -221,7 +221,7 @@ func TestRunsReplayCopiesPriorityTagsAndConcurrencyKey(t *testing.T) {
 			return &copied, nil
 		},
 		GetJobFunc: func(context.Context, string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
+			return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, Version: 3}, nil
 		},
 	}
 	mq := &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
@@ -245,6 +245,8 @@ func TestRunsReplayCopiesPriorityTagsAndConcurrencyKey(t *testing.T) {
 		assert.Equal(t, "tenant-9", replay.ConcurrencyKey, "RUNS-180")
 		assert.Empty(t, replay.IdempotencyKey, "RUNS-180 the idempotency key is not copied")
 		assert.Equal(t, "job-1", replay.JobID)
+		assert.Equal(t, "run-orig", replay.ReplayOfRunID, "RUNS-179 the link is correct")
+		assert.Equal(t, domain.TriggerReplay, replay.TriggeredBy, "RUNS-180")
 		assert.JSONEq(t, `{"a":1}`, string(replay.Payload))
 	}
 	assert.Equal(t, domain.RunStateFailed, original.Status, "RUNS-179 the original is unchanged")

@@ -448,36 +448,6 @@ func TestQueueStats_DBError(t *testing.T) {
 	assert.Nil(t, stats)
 }
 
-// Issue 10: ReplayDeadLetterRun does a single CAS UPDATE ... RETURNING and
-// disambiguates ErrRunConflict vs ErrRunNotFound with a follow-up SELECT on
-// empty RETURNING.
-func TestReplayDeadLetterRun_CASConflict(t *testing.T) {
-	t.Parallel()
-
-	calls := 0
-	db := &mockDBTX{
-		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
-			calls++
-			return &mockRow{
-				scanFn: func(dest ...any) error {
-					if p, ok := dest[0].(*domain.RunStateName); ok {
-						*p = domain.RunStateCompleted
-					}
-					return nil
-				},
-			}
-		},
-	}
-
-	q := New(db)
-	_, err := q.ReplayDeadLetterRun(context.Background(), "run-1")
-	require.Error(t,
-		err)
-	require.ErrorIs(t,
-		err, ErrRunConflict)
-	require.Equal(t, 1, calls)
-}
-
 // Issue 11: ReceiveEventAndRequeueRun returns error when tx not supported.
 func TestReceiveEventAndRequeueRun_NoTxSupport(t *testing.T) {
 	t.Parallel()

@@ -234,6 +234,7 @@ func (s *Server) handleGetRunDependencyStatus(ctx context.Context, input *GetRun
 type ReplayRunInput struct {
 	RunID          string `path:"runID"`
 	FromCheckpoint string `query:"from_checkpoint"`
+	Version        string `query:"version"`
 }
 
 // ReplayRunOutput is the typed output for replaying a run.
@@ -246,27 +247,18 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 	if err != nil {
 		return nil, err
 	}
-
-	if !isReplayableRunStatus(originalRun.Status) {
+	if !originalRun.Status.IsTerminal() {
 		return nil, huma.Error400BadRequest("run is not replayable")
 	}
 
-	job, err := s.store.GetJob(ctx, originalRun.JobID)
+	version, err := parseReplayVersion(input.Version)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error400BadRequest("job not found for run")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
-	}
-	if !job.Enabled {
-		return nil, huma.Error400BadRequest("job is disabled")
-	}
-	if err := s.requireRunTargetAllowed(ctx, originalRun.ProjectID, job); err != nil {
 		return nil, err
 	}
-
-	payload := originalRun.Payload
-	debugMode := false
+	replayRun, err := s.newReplayRun(ctx, originalRun, replayRequest{version: version, route: "POST /v1/runs/{runID}/replay"})
+	if err != nil {
+		return nil, err
+	}
 
 	// Checkpoint-based replay: restore from a specific checkpoint sequence
 	if input.FromCheckpoint != "" {
@@ -281,7 +273,7 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 		var found bool
 		for _, cp := range checkpoints {
 			if cp.Sequence == seq {
-				payload = cp.State
+				replayRun.Payload = cp.State
 				found = true
 				break
 			}
@@ -289,57 +281,18 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 		if !found {
 			return nil, huma.Error404NotFound("checkpoint not found")
 		}
-		debugMode = true
-	}
-
-	now := time.Now()
-	var expiresAt time.Time
-	if job.RunTTLSecs > 0 {
-		expiresAt = now.Add(time.Duration(job.RunTTLSecs) * time.Second)
-	} else {
-		expiresAt = now.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-	}
-
-	replayRun := &domain.JobRun{
-		JobID:       originalRun.JobID,
-		ProjectID:   originalRun.ProjectID,
-		Attempt:     1,
-		Payload:     payload,
-		TriggeredBy: domain.TriggerManual,
-		Priority:    originalRun.Priority,
-		// The concurrency key stays so the replay counts against the same per-key limit.
-		ConcurrencyKey: originalRun.ConcurrencyKey,
-		// Deliberately do NOT copy IdempotencyKey: replays are independent
-		// operations. Copying the key would conflict with any active run
-		// that shares the same key (the DB unique partial index only covers
-		// non-terminal statuses).
-		JobVersion:   originalRun.JobVersion,
-		JobVersionID: job.VersionID,
-		Tags:         originalRun.Tags,
-		CreatedBy:    actorFromContext(ctx),
-		ExpiresAt:    &expiresAt,
-		DebugMode:    debugMode,
-		Metadata:     sentryRunMetadata(ctx, "POST /v1/runs/{runID}/replay", nil),
+		replayRun.DebugMode = true
 	}
 
 	if err := s.queue.Enqueue(ctx, replayRun); err != nil {
-		if errors.Is(err, domain.ErrIdempotencyConflict) {
-			slog.Warn("replay idempotency conflict",
-				"original_run_id", input.RunID,
-				"replay_run_id", replayRun.ID)
-			return nil, huma.Error409Conflict("idempotency key conflict: a run with this key is already active")
-		}
-		if apiErr := enqueueAPIError(err); apiErr != nil {
-			return nil, apiErr
-		}
-		return nil, huma.Error500InternalServerError("failed to enqueue replay run")
+		return nil, replayError(err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunReplayed, "run", replayRun.ID, map[string]any{
 		"original_run_id": input.RunID,
 		"job_id":          originalRun.JobID,
 		"from_checkpoint": input.FromCheckpoint,
-		"debug_mode":      debugMode,
+		"debug_mode":      replayRun.DebugMode,
 	})
 
 	return &ReplayRunOutput{Body: replayRun}, nil
@@ -384,7 +337,8 @@ func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLe
 
 // ReplayDeadLetterRunInput is the typed input for replaying a dead letter run.
 type ReplayDeadLetterRunInput struct {
-	RunID string `path:"runID"`
+	RunID   string `path:"runID"`
+	Version string `query:"version"`
 }
 
 // ReplayDeadLetterRunOutput is the typed output for replaying a dead letter run.
@@ -392,50 +346,32 @@ type ReplayDeadLetterRunOutput struct {
 	Body *domain.JobRun
 }
 
-type existingRunEnqueuer interface {
-	EnqueueExisting(context.Context, *domain.JobRun) error
-}
-
-func (s *Server) enqueueExistingRunIfSupported(ctx context.Context, run *domain.JobRun) error {
-	if run == nil || run.Status != domain.RunStateQueued {
-		return nil
-	}
-	enqueuer, ok := s.queue.(existingRunEnqueuer)
-	if !ok {
-		return nil
-	}
-	return enqueuer.EnqueueExisting(ctx, run)
-}
-
 func (s *Server) handleReplayDeadLetterRun(ctx context.Context, input *ReplayDeadLetterRunInput) (*ReplayDeadLetterRunOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	original, err := s.getRunForAccess(ctx, input.RunID)
+	if err != nil {
 		return nil, err
 	}
-
-	run, err := s.store.ReplayDeadLetterRun(ctx, input.RunID)
+	if !original.Status.IsDeadLetter() {
+		return nil, huma.Error409Conflict("run is not in dead_letter status")
+	}
+	version, err := parseReplayVersion(input.Version)
 	if err != nil {
-		switch {
-		case errors.Is(err, store.ErrRunNotFound):
-			return nil, huma.Error404NotFound("run not found")
-		case errors.Is(err, store.ErrRunConflict):
-			return nil, huma.Error409Conflict("run is not in dead_letter status")
-		default:
-			return nil, huma.Error500InternalServerError("failed to replay dead letter run")
-		}
+		return nil, err
 	}
-	if err := s.enqueueExistingRunIfSupported(ctx, run); err != nil {
-		if apiErr := enqueueAPIError(err); apiErr != nil {
-			return nil, apiErr
-		}
-		return nil, huma.Error500InternalServerError("failed to enqueue replayed run")
+	replayRun, err := s.newReplayRun(ctx, original, replayRequest{version: version, route: "POST /v1/runs/{runID}/dlq-replay"})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.replayDeadLetter(ctx, original, replayRun, nil); err != nil {
+		return nil, replayError(err)
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionRunReplayedDeadletter, "run", run.ID, map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionRunReplayedDeadletter, "run", replayRun.ID, map[string]any{
 		"original_run_id": input.RunID,
-		"job_id":          run.JobID,
+		"job_id":          original.JobID,
 	})
 
-	return &ReplayDeadLetterRunOutput{Body: run}, nil
+	return &ReplayDeadLetterRunOutput{Body: replayRun}, nil
 }
 
 // BulkReplayDeadLetterRunsRequest is the request body for bulk replaying dead letter runs.
@@ -508,41 +444,38 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 		}
 	}
 
-	var (
-		runs []domain.JobRun
-		err  error
-	)
-	if !hasRunIDs && environmentIDFromContext(ctx) != "" {
-		runs, err = s.bulkReplayDeadLetterRunsForEnvironment(ctx, projectIDFromContext(ctx), req.Limit)
-	} else if hasRunIDs {
-		runs, err = s.store.BulkReplayDeadLetterRuns(ctx, req.RunIDs, "", 0)
-	} else {
-		// Scope bulk replay to the caller's project when using project_id mode.
-		runs, err = s.store.BulkReplayDeadLetterRuns(ctx, nil, req.ProjectID, req.Limit)
-	}
-	if err != nil {
-		errMsg := err.Error()
-		switch {
-		case strings.Contains(errMsg, "at least one") || strings.Contains(errMsg, "provide either"):
-			return nil, &typedAPIError{
-				status:   http.StatusUnprocessableEntity,
-				apiError: APIError{Code: ErrorCodeValidationFailed, Message: errMsg},
-			}
-		case strings.Contains(errMsg, "no dead_letter"):
-			return nil, &typedAPIError{
-				status:   http.StatusConflict,
-				apiError: APIError{Code: ErrorCodeConflict, Message: errMsg},
-			}
-		default:
+	runIDs := req.RunIDs
+	if !hasRunIDs {
+		var err error
+		runIDs, err = s.deadLetterRunIDs(ctx, req.ProjectID, req.Limit)
+		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to bulk replay dead letter runs")
 		}
 	}
-	for i := range runs {
-		if err := s.enqueueExistingRunIfSupported(ctx, &runs[i]); err != nil {
-			if apiErr := enqueueAPIError(err); apiErr != nil {
-				return nil, apiErr
+
+	// Each dead letter is replayed in its own transaction, so one that cannot be
+	// does not undo the others.
+	runs := make([]domain.JobRun, 0, len(runIDs))
+	skipped := make([]string, 0)
+	var firstErr error
+	for _, runID := range runIDs {
+		replayRun, err := s.bulkReplayDeadLetterRun(ctx, runID)
+		if err != nil {
+			skipped = append(skipped, runID)
+			if firstErr == nil && !errors.Is(err, store.ErrRunConflict) {
+				firstErr = err
 			}
-			return nil, huma.Error500InternalServerError("failed to enqueue replayed run")
+			continue
+		}
+		runs = append(runs, *replayRun)
+	}
+	if len(runs) == 0 {
+		if firstErr != nil {
+			return nil, replayError(firstErr)
+		}
+		return nil, &typedAPIError{
+			status:   http.StatusConflict,
+			apiError: APIError{Code: ErrorCodeConflict, Message: "no dead_letter runs available for replay"},
 		}
 	}
 
@@ -552,11 +485,38 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 		"run_ids":    req.RunIDs,
 	})
 
-	return &BulkReplayDeadLetterRunsOutput{Body: map[string]any{"replayed": runs, "count": len(runs)}}, nil
+	return &BulkReplayDeadLetterRunsOutput{Body: map[string]any{"replayed": runs, "count": len(runs), "skipped": skipped}}, nil
 }
 
-func isReplayableRunStatus(status domain.RunStateName) bool {
-	return status.IsFailure()
+// deadLetterRunIDs picks up to limit runs of the project's dead letter queue,
+// among those an environment-bound key may touch.
+func (s *Server) deadLetterRunIDs(ctx context.Context, projectID string, limit int) ([]string, error) {
+	if environmentIDFromContext(ctx) != "" {
+		return s.deadLetterRunIDsForEnvironment(ctx, projectIDFromContext(ctx), limit)
+	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.ListDeadLetterRunIDs(ctx, scope, limit)
+}
+
+func (s *Server) bulkReplayDeadLetterRun(ctx context.Context, runID string) (*domain.JobRun, error) {
+	original, err := s.getRunForAccess(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if !original.Status.IsDeadLetter() {
+		return nil, store.ErrRunConflict
+	}
+	replayRun, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-dlq-replay"})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.replayDeadLetter(ctx, original, replayRun, nil); err != nil {
+		return nil, err
+	}
+	return replayRun, nil
 }
 
 // ListChildRunsInput is the typed input for listing child runs.
@@ -791,8 +751,6 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 		Error         string `json:"error,omitempty"`
 	}
 
-	const replayJobUnavailable = "job not found or disabled"
-
 	results := make([]replayResult, 0, len(req.RunIDs))
 	replayed := 0
 
@@ -802,52 +760,16 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: "run not found"})
 			continue
 		}
-		if !isReplayableRunStatus(original.Status) {
+		if !original.Status.IsTerminal() {
 			results = append(results, replayResult{OriginalRunID: runID, Status: "skipped", Error: "run is not replayable"})
 			continue
 		}
 
-		job, err := s.store.GetJob(ctx, original.JobID)
+		replayRun, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-replay"})
 		if err != nil {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayJobUnavailable})
+			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayItemError(err)})
 			continue
 		}
-		if job == nil {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayJobUnavailable})
-			continue
-		}
-		if !job.Enabled {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayJobUnavailable})
-			continue
-		}
-		if err := s.requireRunTargetAllowed(ctx, original.ProjectID, job); err != nil {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: err.Error()})
-			continue
-		}
-
-		now := time.Now()
-		var expiresAt time.Time
-		if job.RunTTLSecs > 0 {
-			expiresAt = now.Add(time.Duration(job.RunTTLSecs) * time.Second)
-		} else {
-			expiresAt = now.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-		}
-
-		replayRun := &domain.JobRun{
-			JobID:        original.JobID,
-			ProjectID:    original.ProjectID,
-			Attempt:      1,
-			Payload:      original.Payload,
-			TriggeredBy:  domain.TriggerManual,
-			Priority:     original.Priority,
-			JobVersion:   original.JobVersion,
-			JobVersionID: job.VersionID,
-			Tags:         original.Tags,
-			CreatedBy:    actorFromContext(ctx),
-			ExpiresAt:    &expiresAt,
-			Metadata:     sentryRunMetadata(ctx, "POST /v1/runs/bulk-replay", nil),
-		}
-
 		if err := s.queue.Enqueue(ctx, replayRun); err != nil {
 			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: "enqueue failed"})
 			continue

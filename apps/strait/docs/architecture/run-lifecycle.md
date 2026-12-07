@@ -31,10 +31,21 @@ this file covers who makes each move.
 | `waiting` | `running`, `queued`, `timed_out`, `canceled` |
 | `paused` | `queued`, `canceled`, `timed_out` |
 
-A final state has no move. Replaying a dead letter (`store.ReplayDeadLetterRun` and the bulk
-form) is the one exception: it puts the same run back to `queued` at attempt 1 and clears its
-error and failure reason. `POST /v1/runs/{runID}/replay` does not move the old run; it creates a
-new one, from a run that is `failed`, `timed_out`, or `dead_letter`.
+A final state has no move. A finished run is never written again, so its record stays as it was.
+
+## Replay
+
+Replaying a run creates a new one linked to it by `replay_of_run_id`, from a run in any final
+state. The new run starts at attempt 1 with the same payload, priority, tags, concurrency key and
+root run, on the same job version or a chosen newer one. It takes no idempotency key, and its
+`triggered_by` is `replay`. `POST /v1/runs/{runID}/replay` can be called again and makes another
+run each time.
+
+The dead letter queue is the `dead_letter` runs that no run was replayed from. The dead-letter
+replay routes (`/dlq-replay`, the bulk form, and the admin route) take a run out of it once:
+`store.ReplayDeadLetter` locks the original and creates the new run in one transaction, and a
+second replay of the same dead letter is refused with 409. Queue depth, caps, alerts, and the
+dead letter lists count only what is still in the queue.
 
 ## Rows a run owns
 
@@ -54,8 +65,8 @@ timeline event, and publishes `run.state_changed` to the
 conflict. A run keeps its first 10,000 timeline events; one `timeline_truncated` event follows
 them and later ones are only counted.
 
-A run starts only in a live project. The statement that creates a run, and the one that replays a
-dead letter, hold the project row (`FOR KEY SHARE`) until they commit, and deleting a project
+A run starts only in a live project. The statement that creates a run, and the transaction that
+replays a dead letter, hold the project row (`FOR KEY SHARE`) until they commit, and deleting a project
 takes that row `FOR UPDATE` before it looks for unfinished runs. So a delete either finds the run
 and is refused, or the run is refused.
 

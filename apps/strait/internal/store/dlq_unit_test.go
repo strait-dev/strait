@@ -43,7 +43,7 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, domain.RunStateDeadLetter, got[0].Status)
-		require.Equal(t, "replay-1", got[0].ReplayedRunID)
+		require.Equal(t, "replay-1", got[0].ReplayOfRunID)
 	})
 
 	t.Run("filtered list normalizes optional filters", func(t *testing.T) {
@@ -158,7 +158,7 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 	})
 }
 
-func TestDLQUnmaskPurgeAndMarkUnit(t *testing.T) {
+func TestDLQUnmaskAndPurgeUnit(t *testing.T) {
 	t.Parallel()
 
 	t.Run("unmasks and purges guarded dead-letter rows", func(t *testing.T) {
@@ -235,111 +235,6 @@ func TestDLQUnmaskPurgeAndMarkUnit(t *testing.T) {
 				if tt.wantString != "" {
 					require.ErrorContains(t, err, tt.wantString)
 				}
-			})
-		}
-	})
-
-	t.Run("marks run replayed with stamp-once guard", func(t *testing.T) {
-		t.Parallel()
-
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Contains(t, sql, "UPDATE runs SET replayed_run_id")
-				require.Equal(t, []any{"replay-1", "run-1"}, args)
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = "run-1"
-					return nil
-				}}
-			},
-		}
-		require.NoError(t, New(db).MarkRunReplayed(context.Background(), "run-1", "replay-1"))
-
-		calls := 0
-		db.queryRowFn = func(_ context.Context, _ string, _ ...any) pgx.Row {
-			calls++
-			if calls == 1 {
-				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-			}
-			return &mockRow{scanFn: func(dest ...any) error {
-				existing := "replay-1"
-				*(dest[0].(**string)) = &existing
-				return nil
-			}}
-		}
-		err := New(db).MarkRunReplayed(context.Background(), "run-1", "replay-2")
-		require.ErrorIs(t, err, ErrRunConflict)
-		require.ErrorContains(t, err, "already has replayed_run_id")
-
-		calls = 0
-		db.queryRowFn = func(_ context.Context, _ string, _ ...any) pgx.Row {
-			calls++
-			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-		}
-		err = New(db).MarkRunReplayed(context.Background(), "missing", "replay-1")
-		require.ErrorIs(t, err, ErrRunNotFound)
-	})
-}
-
-func TestDLQBulkReplayUnit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("validates selector arguments", func(t *testing.T) {
-		t.Parallel()
-
-		q := New(&mockDBTX{})
-		_, err := q.BulkReplayDeadLetterRuns(context.Background(), nil, "", 0)
-		require.ErrorContains(t, err, "at least one run id or project_id")
-		_, err = q.BulkReplayDeadLetterRuns(context.Background(), []string{"run-1"}, "project-1", 0)
-		require.ErrorContains(t, err, "provide either run_ids or project_id")
-	})
-
-	t.Run("selects project runs with default limit and reports none available", func(t *testing.T) {
-		t.Parallel()
-
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "ORDER BY created_at")
-				require.Equal(t, []any{"project-1", 100}, args)
-				return &mockRows{}, nil
-			},
-		}
-
-		_, err := New(db).BulkReplayDeadLetterRuns(context.Background(), nil, "project-1", 0)
-		require.ErrorContains(t, err, "no dead_letter runs available for replay")
-	})
-
-	t.Run("project selection maps query scan and row errors", func(t *testing.T) {
-		t.Parallel()
-
-		tests := []struct {
-			name       string
-			queryErr   error
-			scanErr    error
-			rowsErr    error
-			wantString string
-		}{
-			{name: "query", queryErr: errors.New("query failed"), wantString: "select dead letter runs for bulk replay"},
-			{name: "scan", scanErr: errors.New("scan failed"), wantString: "scan dead letter run id for bulk replay"},
-			{name: "rows", rowsErr: errors.New("rows failed"), wantString: "iterate dead letter run ids for bulk replay"},
-		}
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-						if tt.queryErr != nil {
-							return nil, tt.queryErr
-						}
-						rows := &mockRows{err: tt.rowsErr}
-						if tt.scanErr != nil {
-							rows.scanFns = []func(dest ...any) error{func(...any) error { return tt.scanErr }}
-						}
-						return rows, nil
-					},
-				}
-				_, err := New(db).BulkReplayDeadLetterRuns(context.Background(), nil, "project-1", 10)
-				require.ErrorContains(t, err, tt.wantString)
 			})
 		}
 	})

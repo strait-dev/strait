@@ -43,7 +43,7 @@ func TestHandleAdminListDLQ_OK(t *testing.T) {
 func TestHandleAdminReplayDLQ_NotFound(t *testing.T) {
 	t.Parallel()
 	mock := &APIStoreMock{
-		ReplayDeadLetterRunWithAuditFunc: func(_ context.Context, _ string, _ *domain.AuditEvent) (*domain.JobRun, error) {
+		GetRunFunc: func(context.Context, string) (*domain.JobRun, error) {
 			return nil, store.ErrRunNotFound
 		},
 	}
@@ -53,67 +53,6 @@ func TestHandleAdminReplayDLQ_NotFound(t *testing.T) {
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code,
-	)
-}
-
-func TestHandleAdminReplayDLQ_Conflict(t *testing.T) {
-	t.Parallel()
-	mock := &APIStoreMock{
-		ReplayDeadLetterRunWithAuditFunc: func(_ context.Context, _ string, _ *domain.AuditEvent) (*domain.JobRun, error) {
-			return nil, store.ErrRunConflict
-		},
-	}
-	srv := newTestServer(t, mock, &mockQueue{}, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/admin/dlq/run-conflict/replay", ""))
-	require.Equal(t, http.
-		StatusConflict,
-		w.Code,
-	)
-}
-
-func TestHandleAdminReplayDLQ_OK_WritesAudit(t *testing.T) {
-	t.Parallel()
-	// The admin replay handler delegates the CAS + lineage + audit write
-	// to a single store call in one transaction; verify the audit
-	// envelope it hands in carries the expected action/resource and that
-	// the resolved run is returned to the caller.
-	var seenAudit *domain.AuditEvent
-	mock := &APIStoreMock{
-		ReplayDeadLetterRunWithAuditFunc: func(_ context.Context, id string, audit *domain.AuditEvent) (*domain.JobRun, error) {
-			seenAudit = audit
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateQueued}, nil
-		},
-	}
-	var enqueuedExisting string
-	srv := newTestServer(t, mock, &mockQueue{
-		enqueueExistingFn: func(_ context.Context, run *domain.JobRun) error {
-			enqueuedExisting = run.ID
-			return nil
-		},
-	}, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/admin/dlq/run-1/replay", ""))
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-	require.Len(t, mock.ReplayDeadLetterRunWithAuditCalls(),
-		1)
-	require.NotNil(t, seenAudit)
-	assert.Equal(t, "dlq.replay",
-		seenAudit.
-			Action,
-	)
-	assert.Equal(t, "job_run",
-		seenAudit.
-			ResourceType,
-	)
-	assert.Equal(t, "run-1",
-		seenAudit.
-			ResourceID,
-	)
-	assert.Equal(t, "run-1",
-		enqueuedExisting,
 	)
 }
 

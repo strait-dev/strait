@@ -165,7 +165,7 @@ func TestScanRun_AllFields(t *testing.T) {
 	batchID := "batch-001"
 	concurrencyKey := "key-001"
 	executionMode := "http"
-	replayedRunID := "run-orig-001"
+	replayOfRunID := "run-orig-001"
 	metadata := []byte(`{"env":"prod","region":"eu"}`)
 
 	s := &mockScanner{
@@ -204,7 +204,7 @@ func TestScanRun_AllFields(t *testing.T) {
 			&concurrencyKey,          // ConcurrencyKey
 			&executionMode,           // ExecutionMode
 			true,                     // IsRollback
-			&replayedRunID,           // ReplayedRunID
+			&replayOfRunID,           // ReplayOfRunID
 			4,                        // MaxAttempts
 			&now,                     // DeadlineAt
 		},
@@ -245,7 +245,7 @@ func TestScanRun_AllFields(t *testing.T) {
 	assert.True(t, now.Equal(*run.DeadlineAt))
 	assert.Equal(t, domain.ExecutionModeHTTP, run.ExecutionMode)
 	assert.True(t, run.IsRollback)
-	assert.Equal(t, "run-orig-001", run.ReplayedRunID)
+	assert.Equal(t, "run-orig-001", run.ReplayOfRunID)
 	assert.NotNil(t, run.ExecutionTrace)
 }
 
@@ -289,7 +289,7 @@ func TestScanRun_NilOptionals(t *testing.T) {
 			(*string)(nil),           // ConcurrencyKey
 			(*string)(nil),           // ExecutionMode
 			false,                    // IsRollback
-			(*string)(nil),           // ReplayedRunID
+			(*string)(nil),           // ReplayOfRunID
 		},
 	}
 
@@ -316,7 +316,7 @@ func TestScanRun_NilOptionals(t *testing.T) {
 	assert.Empty(t, run.ConcurrencyKey)
 	assert.Empty(t, run.ExecutionMode)
 	assert.False(t, run.IsRollback)
-	assert.Empty(t, run.ReplayedRunID)
+	assert.Empty(t, run.ReplayOfRunID)
 	assert.Nil(t, run.ExecutionTrace)
 }
 
@@ -433,6 +433,6 @@ func scanRunBaseValues(now time.Time, mutate func(*scanRunValues)) []any {
 		(*string)(nil),                // ConcurrencyKey
 		(*string)(nil),                // ExecutionMode
 		false,                         // IsRollback
-		(*string)(nil),                // ReplayedRunID
+		(*string)(nil),                // ReplayOfRunID
 	}
 }

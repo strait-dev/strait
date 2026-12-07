@@ -47,7 +47,7 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 	var concurrencyKey *string
 	var executionMode *string
 	var isRollback bool
-	var replayedRunID *string
+	var replayOfRunID *string
 	dest := []any{
 		&run.ID,
 		&run.JobID,
@@ -83,7 +83,7 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 		&concurrencyKey,
 		&executionMode,
 		&isRollback,
-		&replayedRunID,
+		&replayOfRunID,
 		&run.MaxAttempts,
 		&run.DeadlineAt,
 	}
@@ -150,8 +150,8 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 		run.ExecutionMode = domain.ExecutionMode(*executionMode)
 	}
 	run.IsRollback = isRollback
-	if replayedRunID != nil {
-		run.ReplayedRunID = *replayedRunID
+	if replayOfRunID != nil {
+		run.ReplayOfRunID = *replayOfRunID
 	}
 
 	return &run, nil

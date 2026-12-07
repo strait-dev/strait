@@ -125,12 +125,16 @@ See [Handle Failed Runs](/guides/handle-failed-runs) for a practical recovery fl
 
 ## Replay
 
-Replay creates another attempt at the same work.
+Replay creates a new run from a finished one. The original is never changed, so its record stays as it was. The new run starts at attempt 1 with the same payload, priority, tags and concurrency key, and carries the original's ID in `replay_of_run_id`.
 
 ```bash
 curl -X POST https://api.strait.dev/v1/runs/run_abc123/replay \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
+
+A run in any finished state can be replayed. By default the new run uses the job version the original ran. Add `?version=N` to run it on a newer version of the job.
+
+A `dead_letter` run replayed with `/dlq-replay` leaves the dead letter queue. A second dead-letter replay of it answers `409`.
 
 Use replay after you have fixed the endpoint, restored a dependency, or corrected bad configuration.
 

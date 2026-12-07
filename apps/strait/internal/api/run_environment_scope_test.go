@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -81,10 +80,9 @@ func TestListDeadLetterRunsForEnvironment_PaginatesUntilLimit(t *testing.T) {
 	require.Equal(t, map[string]int{"job-prod": 1, "job-staging": 1}, jobLookups)
 }
 
-func TestBulkReplayDeadLetterRunsForEnvironment_ReplaysAllowedRunIDs(t *testing.T) {
+func TestDeadLetterRunIDsForEnvironment_ReplaysAllowedRunIDs(t *testing.T) {
 	t.Parallel()
 
-	var replayedRunIDs []string
 	jobLookups := make(map[string]int)
 	ms := &APIStoreMock{
 		ListDeadLetterRunsFunc: func(_ context.Context, _ string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
@@ -111,24 +109,16 @@ func TestBulkReplayDeadLetterRunsForEnvironment_ReplaysAllowedRunIDs(t *testing.
 				return nil, nil
 			}
 		},
-		BulkReplayDeadLetterRunsFunc: func(_ context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error) {
-			require.Empty(t, projectID)
-			require.Zero(t, limit)
-
-			replayedRunIDs = slices.Clone(runIDs)
-			return []domain.JobRun{{ID: "replayed-1"}, {ID: "replayed-2"}}, nil
-		},
 	}
 	srv := &Server{store: ms}
 
-	runs, err := srv.bulkReplayDeadLetterRunsForEnvironment(envScopedRunCtx(), "proj-1", 3)
+	runIDs, err := srv.deadLetterRunIDsForEnvironment(envScopedRunCtx(), "proj-1", 3)
 	require.NoError(t, err)
-	require.Len(t, runs, 2)
-	require.Equal(t, []string{"run-prod-1", "run-prod-2"}, replayedRunIDs)
+	require.Equal(t, []string{"run-prod-1", "run-prod-2"}, runIDs)
 	require.Equal(t, map[string]int{"job-prod": 1, "job-staging": 1}, jobLookups)
 }
 
-func TestBulkReplayDeadLetterRunsForEnvironment_NoMatchesSkipsReplay(t *testing.T) {
+func TestDeadLetterRunIDsForEnvironment_NoMatches(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -140,18 +130,12 @@ func TestBulkReplayDeadLetterRunsForEnvironment_NoMatchesSkipsReplay(t *testing.
 
 			return &domain.Job{ID: jobID, ProjectID: "proj-1", EnvironmentID: "env-staging"}, nil
 		},
-		BulkReplayDeadLetterRunsFunc: func(context.Context, []string, string, int) ([]domain.JobRun, error) {
-			require.Fail(t,
-
-				"BulkReplayDeadLetterRuns must not be called when no runs match the environment")
-			return nil, nil
-		},
 	}
 	srv := &Server{store: ms}
 
-	runs, err := srv.bulkReplayDeadLetterRunsForEnvironment(envScopedRunCtx(), "proj-1", 10)
+	runIDs, err := srv.deadLetterRunIDsForEnvironment(envScopedRunCtx(), "proj-1", 10)
 	require.NoError(t, err)
-	require.Empty(t, runs)
+	require.Empty(t, runIDs)
 }
 
 func TestRunMatchesEnvironment_UnscopedContextSkipsJobLookup(t *testing.T) {

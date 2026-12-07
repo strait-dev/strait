@@ -185,15 +185,13 @@ type RunLifecycleStore interface {
 	ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	ListRunLineage(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	BulkReplayDeadLetterRuns(ctx context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error)
+	ListDeadLetterRunIDs(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error)
+	ReplayDeadLetter(ctx context.Context, scope store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	UpdateRunMetadata(ctx context.Context, id string, annotations map[string]string) error
 	UpdateRunDebugMode(ctx context.Context, runID string, debugMode bool) error
-	ReplayDeadLetterRun(ctx context.Context, runID string) (*domain.JobRun, error)
-	ReplayDeadLetterRunWithAudit(ctx context.Context, runID string, audit *domain.AuditEvent) (*domain.JobRun, error)
 	UnmaskDLQRun(ctx context.Context, runID string) error
 	PurgeDLQRun(ctx context.Context, runID string) error
-	MarkRunReplayed(ctx context.Context, originalRunID, replayedByRunID string) error
 	AreAllDescendantsTerminal(ctx context.Context, parentRunID string) (bool, error)
 	UpdateHeartbeat(ctx context.Context, id string) error
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)

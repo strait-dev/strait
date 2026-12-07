@@ -15,6 +15,7 @@ const (
 	TriggerJobCompletion = "job_completion"
 	TriggerJobFailure    = "job_failure"
 	TriggerJobChain      = "job_chain"
+	TriggerReplay        = "replay"
 )
 
 // MaxJobChainDepth is the maximum allowed lineage depth for job chaining
@@ -474,10 +475,8 @@ type JobRun struct {
 	QueueName              string          `json:"queue_name,omitempty"`
 	// IsRollback is retained for historical run records; always false for new runs.
 	IsRollback bool `json:"is_rollback,omitempty"`
-	// ReplayedRunID is set on a dead-letter run after it has been successfully
-	// replayed via the admin DLQ endpoint; points to the new run that superseded
-	// it. NULL for runs that have not been replayed.
-	ReplayedRunID string    `json:"replayed_run_id,omitempty"`
+	// ReplayOfRunID is set on a replay and names the run it was made from.
+	ReplayOfRunID string    `json:"replay_of_run_id,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	CacheVersion  int64     `json:"-"`
 	// ClaimGeneration names the claim that handed this run to an executor. It

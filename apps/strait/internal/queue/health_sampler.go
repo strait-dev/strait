@@ -121,10 +121,11 @@ WHERE relname IN ('runs', 'run_attempts', 'run_slots', 'run_events')
 
 func (h *HealthSampler) sampleQueueDepthByStatus(ctx context.Context) {
 	const q = `
-SELECT state, COUNT(*) FROM runs
-WHERE state IN ('queued', 'scheduled', 'running', 'waiting')
-   OR (state = 'dead_letter' AND visible_until IS NULL)
-GROUP BY state
+SELECT r.state, COUNT(*) FROM runs r
+WHERE r.state IN ('queued', 'scheduled', 'running', 'waiting')
+   OR (r.state = 'dead_letter' AND r.visible_until IS NULL
+       AND NOT EXISTS (SELECT 1 FROM runs replay WHERE replay.replay_of_run_id = r.id))
+GROUP BY r.state
 `
 	rows, err := h.db.Query(ctx, q)
 	if err != nil {

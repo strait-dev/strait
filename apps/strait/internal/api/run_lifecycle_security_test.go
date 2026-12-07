@@ -129,31 +129,6 @@ func TestRunLifecycle_ReplayNonTerminalRun(t *testing.T) {
 	}
 }
 
-// TestRunLifecycle_ReplayDeadLetterRun verifies that replaying a dead letter run
-// succeeds when the store allows it.
-func TestRunLifecycle_ReplayDeadLetterRun(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.RunStateDeadLetter, ProjectID: "proj-1", JobID: "job-1"}, nil
-		},
-		ReplayDeadLetterRunFunc: func(_ context.Context, runID string) (*domain.JobRun, error) {
-			return &domain.JobRun{
-				ID:     "run-replayed",
-				Status: domain.RunStateQueued,
-				JobID:  "job-1",
-			}, nil
-		},
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-dead/dlq-replay", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code,
-	)
-}
-
 // TestRunLifecycle_RestartMaxDepth verifies that restart works for a run
 // that is in an executing or paused state.
 func TestRunLifecycle_RestartMaxDepth(t *testing.T) {

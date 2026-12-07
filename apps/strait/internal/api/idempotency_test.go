@@ -971,7 +971,7 @@ func TestIdempotency_ReplayDoesNotCopyIdempotencyKey(t *testing.T) {
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 60}, nil
+			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 60, Version: 1}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1527,7 +1527,7 @@ func TestIdempotency_ReplayGeneratesNewRunID(t *testing.T) {
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 60}, nil
+			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 60, Version: 1}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }

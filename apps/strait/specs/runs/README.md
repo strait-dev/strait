@@ -15,20 +15,21 @@ Model last confirmed against the code at `eba9196a2`.
 
 Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the code:
 
-1. Only the 22 moves of `runMoves` happen, and a final state is left only by dead-letter replay.
+1. Only the 22 moves of `runMoves` happen, and a final state is never left.
 2. A run whose executor dies is eventually requeued or ended.
 3. Concurrent complete, fail, cancel, expiry and reaper writes on one run produce one final write.
 4. An executor, the reaper, or the code holding a run token writes only under the current claim,
    so one executor is told it ended the run and every retry spends one attempt.
 5. The reaper spares an executor that is heartbeating.
-6. A replayed dead letter starts at attempt 1.
+6. A replay does not write the run it is made from. The new run starts as any run does, at
+   attempt 1, which the other promises cover.
 
 ## Configurations
 
 | File | Model | Checks | Result |
 |---|---|---|---|
-| `Runs.cfg` | the code, HTTP mode | every property | holds, 66,209 distinct states |
-| `RunsWorkerMode.cfg` | the code, worker mode | every property | holds, 123,251 distinct states |
+| `Runs.cfg` | the code, HTTP mode | every property | holds, 82,742 distinct states |
+| `RunsWorkerMode.cfg` | the code, worker mode | every property | holds, 154,922 distinct states |
 | `RunsAttempts.cfg` | the code, 3 attempts and 2 faults | the attempt properties | holds, 942 distinct states |
 | `RunsBroken*.cfg` | one guard removed | the property that guard keeps | must fail |
 
@@ -42,6 +43,7 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 | `RunsBrokenUnfenced.cfg` | `claim`: executor and reaper writes require the claim's `ready_generation` | a stalled attempt 1 returns and ends or requeues attempt 2's claim |
 | `RunsBrokenSdkUnfenced.cfg` | `sdkClaim`: SDK writes require the generation in the run token | a run is paused, resumed and claimed again on the same attempt, and the paused execution completes it |
 | `RunsBrokenResume.cfg` | `release`: pause and resume raise `ready_generation` | the resumed claim has the generation of the paused one, so both executions can end it |
+| `RunsBrokenReplay.cfg` | `newRun`: a replay creates a new run | a dead letter requeued in place leaves a final state |
 | `RunsBrokenSilence.cfg` | `silence`: the reaper's write requires no heartbeat since its scan | the holder heartbeats after the scan and the run is taken from it |
 | `RunsBrokenSharedHeartbeat.cfg` | `attemptHeartbeat`: each attempt has its own heartbeat | a fresh claim looks stale because of the previous attempt's heartbeat |
 | `RunsBrokenWorkerOrphan.cfg` | `reapOrphan`: the reaper takes worker-mode runs with no open task | an engine that dies between claim and task leaves the run `running` forever |
@@ -49,7 +51,7 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 ## Bounds
 
 One run; `max_attempts` 2 (3 in `RunsAttempts.cfg`); 3 claims; 1 executor that goes silent or dies
-(2 in `RunsAttempts.cfg`); 1 dead-letter replay; 1 pause or wait; 1 cancel request. Time is not numeric: a
+(2 in `RunsAttempts.cfg`); 1 replay; 1 pause or wait; 1 cancel request. Time is not numeric: a
 retry is "due or not", a heartbeat is "fresh or older than `STALE_THRESHOLD`".
 
 ## What each action stands for
@@ -74,7 +76,7 @@ retry is "due or not", a heartbeat is "fresh or older than `STALE_THRESHOLD`".
 | `ReaperDecide`, `ReaperRequeue`, `ReaperCrash` | `retryStaleRun`, `crashStaleRun`, `internal/scheduler/reaper.go`; `store.WithRunClaim`, `store.WithRunSilentSince` |
 | `ExpireList`, `ExpireWrite` | `reapExpired`, `internal/scheduler/reaper.go`; `Queries.ListExpiredRuns` |
 | `CancelRead`, `CancelWrite` | `handleCancelRun`, `internal/api/runs.go` |
-| `Replay` | `Queries.ReplayDeadLetterRun`, `reopenDeadLetterRun`, `internal/store/dlq.go` |
+| `Replay` | `newReplayRun`, `internal/api/replay.go`; `Queries.ReplayDeadLetter`, `internal/store/dlq.go` |
 | `Pause` | `handlePauseRun`, `internal/api/runs.go`; `MarkJobRunsPausedByWorkflowRun`, `internal/store/run_moves.go` |
 | `Resume` | `handleResumeRun`, `internal/api/runs.go`; `store.RequeuePausedRuns`, `internal/store/run_promotion.go` |
 | `AssignTask` | `CreateWorkerTask`, `internal/api/grpc/dispatch.go` |

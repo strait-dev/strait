@@ -84,12 +84,8 @@ func TestDLQDepth_FollowsStateMoves(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, depth)
 
-	replayed, err := q.ReplayDeadLetterRun(ctx, run.ID)
+	_, err = replayInStore(ctx, q, job, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, domain.
-		RunStateQueued,
-		replayed.
-			Status)
 
 	depth, err = q.DLQDepth(ctx, job.ProjectID, job.ID)
 	require.NoError(t, err)

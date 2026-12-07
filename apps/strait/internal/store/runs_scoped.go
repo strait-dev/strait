@@ -113,28 +113,6 @@ func (q *Queries) BulkCancelRunsScoped(ctx context.Context, scope TenantScope, i
 	return q.BulkCancelRuns(ctx, ids, finishedAt, reason)
 }
 
-// ReplayDeadLetterRunScoped is ReplayDeadLetterRun for a run of the scope.
-func (q *Queries) ReplayDeadLetterRunScoped(ctx context.Context, scope TenantScope, id string) (*domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayDeadLetterRunScoped")
-	defer span.End()
-
-	if err := q.requireRunsInScope(ctx, scope, id); err != nil {
-		return nil, fmt.Errorf("replay dead letter run: %w", err)
-	}
-	return q.ReplayDeadLetterRun(ctx, id)
-}
-
-// MarkRunReplayedScoped records a replay link between two runs of the scope.
-func (q *Queries) MarkRunReplayedScoped(ctx context.Context, scope TenantScope, originalRunID, replayedByRunID string) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkRunReplayedScoped")
-	defer span.End()
-
-	if err := q.requireRunsInScope(ctx, scope, originalRunID, replayedByRunID); err != nil {
-		return fmt.Errorf("mark run replayed: %w", err)
-	}
-	return q.MarkRunReplayed(ctx, originalRunID, replayedByRunID)
-}
-
 // GetDebugBundleScoped is GetDebugBundle for a run of the scope.
 func (q *Queries) GetDebugBundleScoped(ctx context.Context, scope TenantScope, id string) (*domain.DebugBundle, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetDebugBundleScoped")

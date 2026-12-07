@@ -5761,50 +5761,6 @@ func TestListDeadLetterRuns(t *testing.T) {
 
 }
 
-func TestReplayDeadLetterRun(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-replay-dead-letter")
-	job := mustCreateJob(t, ctx, q, projectID)
-	run := mustCreateRun(t, ctx, q, job)
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			RunStateQueued,
-		domain.RunStateRunning,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			RunStateRunning,
-		domain.
-			RunStateDeadLetter,
-
-		map[string]any{"failure_reason": domain.FailureReasonJobError}),
-	)
-
-	// Transition to dead_letter
-
-	// Replay
-	replayed, err := q.ReplayDeadLetterRun(ctx, run.ID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		RunStateQueued,
-		replayed.
-			Status,
-	)
-	require.EqualValues(t, 1, replayed.
-		Attempt,
-	)
-
-	// Replay non-dead-letter run should fail
-	run2 := mustCreateRun(t, ctx, q, job)
-	_, err = q.ReplayDeadLetterRun(ctx, run2.ID)
-	require.Error(t, err)
-
-}
-
 func TestSumRunCostMicrousd(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)

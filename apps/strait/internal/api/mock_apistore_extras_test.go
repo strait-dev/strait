@@ -98,3 +98,49 @@ func (mock *APIStoreMock) CreateRotatedAPIKey(ctx context.Context, oldKeyID stri
 	}
 	return mock.MarkAPIKeyRotated(ctx, oldKeyID, newKey.ID, graceExpiresAt)
 }
+
+var (
+	deadLetterRefusalMu sync.Mutex
+	deadLetterRefusals  = make(map[*APIStoreMock]func(string) error)
+)
+
+// SetDeadLetterRefusal makes ReplayDeadLetter refuse the runs fn returns an
+// error for, as the store does for one that is not a dead letter any more.
+func (mock *APIStoreMock) SetDeadLetterRefusal(fn func(runID string) error) {
+	deadLetterRefusalMu.Lock()
+	defer deadLetterRefusalMu.Unlock()
+	deadLetterRefusals[mock] = fn
+}
+
+// ReplayDeadLetter runs enqueue and then the audit write, as the store does in
+// one transaction.
+func (mock *APIStoreMock) ReplayDeadLetter(ctx context.Context, _ store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error {
+	deadLetterRefusalMu.Lock()
+	refusal := deadLetterRefusals[mock]
+	deadLetterRefusalMu.Unlock()
+	if refusal != nil {
+		if err := refusal(runID); err != nil {
+			return err
+		}
+	}
+	if err := enqueue(ctx, nil); err != nil {
+		return err
+	}
+	if audit == nil {
+		return nil
+	}
+	return mock.CreateAuditEvent(ctx, audit)
+}
+
+// ListDeadLetterRunIDs reads the ids of what ListDeadLetterRuns returns.
+func (mock *APIStoreMock) ListDeadLetterRunIDs(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error) {
+	runs, err := mock.ListDeadLetterRuns(ctx, scope.ProjectID(), limit, nil)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(runs))
+	for _, run := range runs {
+		ids = append(ids, run.ID)
+	}
+	return ids, nil
+}

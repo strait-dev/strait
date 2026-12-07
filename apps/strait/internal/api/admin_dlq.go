@@ -19,7 +19,7 @@ import (
 // manual SQL previously required to recover dead-lettered runs. All
 // mutations write an audit entry with the actor, run id, action,
 // and before/after state. Listing and replay reuse the existing
-// ListDeadLetterRuns / ReplayDeadLetterRun helpers; unmask and purge
+// ListDeadLetterRuns and ReplayDeadLetter helpers; unmask and purge
 // use the new helpers in internal/store/dlq.go.
 
 // requireAdminScope enforces that the caller's API-key/user scopes
@@ -238,19 +238,24 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 	if err := s.requireAdminScope(ctx, domain.ScopeDLQReplay); err != nil {
 		return nil, err
 	}
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	original, err := s.getRunForAccess(ctx, input.RunID)
+	if err != nil {
+		return nil, err
+	}
+	span.SetAttributes(attribute.String("project.id", original.ProjectID))
+	if !original.Status.IsDeadLetter() {
+		return nil, huma.Error409Conflict("run is not in dead_letter status")
+	}
+	run, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/admin/dlq/{runID}/replay"})
+	if err != nil {
 		return nil, err
 	}
 
-	// Single-transaction replay: CAS the row back to queued, stamp
-	// replayed_run_id, and write the audit event in one round-trip tx.
-	// The project id on the audit row is derived from the CAS result, so
-	// we pre-build the audit envelope with the actor/action and let the
-	// store fill in details + project id after the update returns.
 	actorType, _ := ctx.Value(ctxActorTypeKey).(string)
 	if actorType == "" {
 		actorType = "api_key"
 	}
+	// The audit row commits with the replay, or neither does.
 	audit := &domain.AuditEvent{
 		ActorID:      actorID,
 		ActorType:    actorType,
@@ -258,31 +263,16 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 		ResourceType: "job_run",
 		ResourceID:   input.RunID,
 	}
-
-	run, err := s.store.ReplayDeadLetterRunWithAudit(ctx, input.RunID, audit)
-	if err != nil {
-		switch {
-		case errors.Is(err, store.ErrRunNotFound):
-			return nil, huma.Error404NotFound("run not found")
-		case errors.Is(err, store.ErrRunConflict):
-			return nil, huma.Error409Conflict("run is not in dead_letter status")
-		default:
+	if err := s.replayDeadLetter(ctx, original, run, audit); err != nil {
+		if !errors.Is(err, store.ErrRunConflict) {
 			slog.Error("dlq replay failed",
 				"action", "dlq.replay",
 				"run_id", input.RunID,
 				"actor_id", actorID,
 				"err", err,
 			)
-			return nil, huma.Error500InternalServerError("failed to replay dead letter run")
 		}
-	}
-	span.SetAttributes(attribute.String("project.id", run.ProjectID))
-
-	if err := s.enqueueExistingRunIfSupported(ctx, run); err != nil {
-		if apiErr := enqueueAPIError(err); apiErr != nil {
-			return nil, apiErr
-		}
-		return nil, huma.Error500InternalServerError("failed to enqueue replayed run")
+		return nil, replayError(err)
 	}
 
 	slog.Info("dlq replay",

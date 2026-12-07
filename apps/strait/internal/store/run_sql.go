@@ -182,7 +182,7 @@ func RunColumns(r, heartbeat string) string {
 		"", "next_retry_at", "expires_at", "parent_run_id", "priority", "idempotency_key",
 		"job_version", "created_at", "workflow_step_run_id", "execution_trace", "debug_mode",
 		"continued_from_run_id", "lineage_depth", "tags", "version_id", "created_by", "batch_id",
-		"concurrency_key", "execution_mode", "is_rollback", "replayed_run_id", "max_attempts",
+		"concurrency_key", "execution_mode", "is_rollback", "replay_of_run_id", "max_attempts",
 		"deadline_at",
 	}
 	for i, column := range columns {
@@ -257,7 +257,7 @@ func runClaimGeneration(ctx context.Context, runID string) (int64, bool) {
 const runInsertColumns = `id, project_id, environment_id, definition_id, version_id, job_version,
 	state, failure_reason, attempt, max_attempts, queue_name, priority, concurrency_key,
 	execution_mode, payload, result, error, metadata, tags, debug_mode, execution_trace,
-	parent_run_id, root_run_id, workflow_step_run_id, replayed_run_id, continued_from_run_id,
+	parent_run_id, root_run_id, workflow_step_run_id, replay_of_run_id, continued_from_run_id,
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
 	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at`
 
@@ -270,7 +270,8 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESC
 	COALESCE(NULLIF($9::int, 0), CASE WHEN v.version = j.version THEN j.max_attempts ELSE v.max_attempts END, 1), $10::text,
 	$11::int, $12::text, $13::text, $14::jsonb, $15::jsonb, $16::text, $17::jsonb, $18::jsonb,
 	$19::boolean, $20::jsonb, $21::uuid,
-	COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $21::uuid), $21::uuid),
+	COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $21::uuid), $21::uuid,
+		(SELECT o.root_run_id FROM runs o WHERE o.id = $23::uuid AND o.project_id = $2::uuid)),
 	$22::uuid, $23::uuid, $24::uuid, $25::int, $26::text, $27::text, $28::uuid, $29::boolean,
 	$30::text, $31::timestamptz,
 	CASE WHEN $6::text = 'queued' THEN now() END,
@@ -397,7 +398,7 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 			trace,
 			dbscan.NilIfEmptyString(run.ParentRunID),
 			dbscan.NilIfEmptyString(run.WorkflowStepRunID),
-			dbscan.NilIfEmptyString(run.ReplayedRunID),
+			dbscan.NilIfEmptyString(run.ReplayOfRunID),
 			dbscan.NilIfEmptyString(run.ContinuationOf),
 			run.LineageDepth,
 			run.TriggeredBy,

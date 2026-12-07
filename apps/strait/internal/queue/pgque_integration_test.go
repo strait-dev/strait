@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/store"
 	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
@@ -430,9 +431,15 @@ func TestPgQue_ReplayedDeadLetterRunBecomesClaimable(t *testing.T) {
 			RunStateDeadLetter, map[string]any{"error": "manual replay regression",
 			"failure_reason": domain.FailureReasonJobError}))
 
-	replayed, err := st.ReplayDeadLetterRun(ctx, run.ID)
+	replayed := &domain.JobRun{
+		ID: newID(), JobID: run.JobID, ProjectID: run.ProjectID,
+		ReplayOfRunID: run.ID, TriggeredBy: domain.TriggerReplay,
+	}
+	scope, err := store.NewProjectScope(run.ProjectID)
 	require.NoError(t, err)
-	require.NoError(t, q.EnqueueExisting(ctx, replayed))
+	require.NoError(t, st.ReplayDeadLetter(ctx, scope, run.ID, nil, func(txCtx context.Context, tx store.DBTX) error {
+		return q.EnqueueInTx(txCtx, tx, replayed)
+	}))
 	require.NoError(t, q.ForceTick(ctx,
 		"http"))
 
@@ -449,9 +456,9 @@ func TestPgQue_ReplayedDeadLetterRunBecomesClaimable(t *testing.T) {
 	}
 	require.False(t, len(reclaimed) !=
 		1 || reclaimed[0].ID !=
-		run.ID)
+		replayed.ID)
 
-	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
+	assertCurrentGenerationActiveClaim(t, ctx, replayed.ID)
 
 	duplicate, err := q.DequeueN(ctx, 1)
 	require.NoError(t, err)

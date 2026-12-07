@@ -184,6 +184,21 @@ func (s *Server) receiveJobRunEventTrigger(
 	return nil
 }
 
+type existingRunEnqueuer interface {
+	EnqueueExisting(context.Context, *domain.JobRun) error
+}
+
+func (s *Server) enqueueExistingRunIfSupported(ctx context.Context, run *domain.JobRun) error {
+	if run == nil || run.Status != domain.RunStateQueued {
+		return nil
+	}
+	enqueuer, ok := s.queue.(existingRunEnqueuer)
+	if !ok {
+		return nil
+	}
+	return enqueuer.EnqueueExisting(ctx, run)
+}
+
 func (s *Server) enqueueExistingReadyRun(ctx context.Context, runID string) error {
 	if runID == "" || s.queue == nil {
 		return nil

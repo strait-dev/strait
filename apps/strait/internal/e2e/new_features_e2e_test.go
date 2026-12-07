@@ -86,10 +86,13 @@ func TestE2E_DLQ_ReplayDeadLetterRun(t *testing.T) {
 		w.Code)
 
 	replayed := mustDecodeObject(t, w)
-	require.Equal(t, "queued",
+	require.Equal(t, "queued", asString(t, replayed, "status"))
+	require.NotEqual(t, runID, asString(t, replayed, "id"))
+	require.Equal(t, runID, asString(t, replayed, "replay_of_run_id"))
 
-		asString(t, replayed,
-			"status"))
+	original, err := testStore.GetRun(context.Background(), runID)
+	require.NoError(t, err)
+	require.Equal(t, domain.RunStateDeadLetter, original.Status)
 
 }
 
