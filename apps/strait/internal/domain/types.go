@@ -725,6 +725,10 @@ type WebhookSubscription struct {
 // silently produce inconsistent prefixes that fail UI lookups.
 const APIKeyPrefixLen = 12
 
+// APIKeyRetention is how long a revoked or expired key is kept, for the audit
+// of what it was, before it is deleted.
+const APIKeyRetention = 90 * 24 * time.Hour
+
 // APIKey represents a per-project or org-scoped API key for authentication.
 type APIKey struct {
 	ID                    string     `json:"id"`

@@ -73,6 +73,10 @@ seams.
 
 ## Invariants and gotchas
 
+- A key that stopped working is deleted by the scheduler `domain.APIKeyRetention` later.
+  Key and role changes publish their events from database triggers, in the change's
+  transaction.
+
 - The API key hash lookup is the one read made before a project is known. The project comes
   from the row, never from the request.
 - The lockout counter is cleared by any correct key, before the scope check.

@@ -476,6 +476,55 @@ BEGIN
 END;
 $$;
 
+-- A key is created, replaced by rotation, or revoked. The payload never carries its hash.
+CREATE FUNCTION capture_api_key_domain_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+        SELECT n.project_id, n.environment_id, 'api_key.created', 'api_key', n.id::text,
+               jsonb_strip_nulls(jsonb_build_object(
+                   'id', n.id, 'project_id', n.project_id, 'org_id', n.org_id, 'name', n.name, 'key_prefix', n.key_prefix))
+        FROM changed n;
+        RETURN NULL;
+    END IF;
+    INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT n.project_id, n.environment_id,
+           CASE WHEN o.revoked_at IS NULL AND n.revoked_at IS NOT NULL THEN 'api_key.revoked' ELSE 'api_key.rotated' END,
+           'api_key', n.id::text,
+           jsonb_strip_nulls(jsonb_build_object(
+               'id', n.id, 'project_id', n.project_id, 'org_id', n.org_id, 'name', n.name, 'key_prefix', n.key_prefix,
+               'replaced_by_key_id', n.replaced_by_key_id))
+    FROM changed n
+    JOIN previous o ON o.id = n.id
+    WHERE (o.revoked_at IS NULL AND n.revoked_at IS NOT NULL)
+          OR (o.replaced_by_key_id IS NULL AND n.replaced_by_key_id IS NOT NULL);
+    RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION capture_role_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+        SELECT n.project_id, 'role.updated', 'role', n.id::text,
+               jsonb_build_object('id', n.id, 'project_id', n.project_id, 'name', n.name)
+        FROM changed n
+        JOIN previous o ON o.id = n.id
+        WHERE (o.name, o.permissions, o.parent_role_id) IS DISTINCT FROM (n.name, n.permissions, n.parent_role_id);
+        RETURN NULL;
+    END IF;
+    INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT c.project_id, CASE TG_OP WHEN 'INSERT' THEN 'role.created' ELSE 'role.deleted' END,
+           'role', c.id::text, jsonb_build_object('id', c.id, 'project_id', c.project_id, 'name', c.name)
+    FROM changed c;
+    RETURN NULL;
+END;
+$$;
+
 CREATE FUNCTION capture_project_settings_change() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -534,6 +583,23 @@ CREATE TRIGGER domain_capture_update AFTER UPDATE ON project_member_roles
 CREATE TRIGGER domain_capture_delete AFTER DELETE ON project_member_roles
     REFERENCING OLD TABLE AS changed
     FOR EACH STATEMENT EXECUTE FUNCTION capture_member_change();
+
+CREATE TRIGGER domain_capture_insert AFTER INSERT ON api_keys
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_api_key_domain_change();
+CREATE TRIGGER domain_capture_update AFTER UPDATE ON api_keys
+    REFERENCING OLD TABLE AS previous NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_api_key_domain_change();
+
+CREATE TRIGGER domain_capture_insert AFTER INSERT ON project_roles
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_role_change();
+CREATE TRIGGER domain_capture_update AFTER UPDATE ON project_roles
+    REFERENCING OLD TABLE AS previous NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_role_change();
+CREATE TRIGGER domain_capture_delete AFTER DELETE ON project_roles
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_role_change();
 
 CREATE TRIGGER domain_capture_insert AFTER INSERT ON project_settings
     REFERENCING NEW TABLE AS changed

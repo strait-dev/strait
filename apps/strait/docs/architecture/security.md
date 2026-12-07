@@ -20,6 +20,10 @@ which keys, and which hashes and signatures it computes. Words come from the
 A credential with no scopes grants nothing, and a check that cannot be made refuses the
 request.
 
+A revoked or expired API key is kept 90 days, then deleted. Creating, rotating, and revoking a
+key, and every change to a role or a membership, writes an event into the outbox in the same
+transaction. A key event names the key and its prefix, never its hash.
+
 ## Sessions
 
 The dashboard owns sign-in. For its signed-in users it issues session tokens, JWTs that

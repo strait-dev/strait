@@ -425,6 +425,7 @@ func (r *Reaper) runMaintenanceCycle(ctx context.Context) {
 	r.reapStuckWebhookDeliveries(ctx)
 	r.monitorQueueDepth(ctx)
 	r.autoRotateAPIKeys(ctx)
+	r.purgeDeadAPIKeys(ctx)
 	r.reapAuditEvents(ctx)
 	r.reclaimAuditDeadletter(ctx)
 	r.reapDeadletter(ctx)

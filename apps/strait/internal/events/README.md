@@ -84,6 +84,8 @@ entries in the `seq` ranges that `record.appended` events name.
 | `secret.created`, `.updated`, `.deleted` | triggers on `secrets` (environment variables included) | none |
 | `connection.created`, `.updated`, `.expired`, `.revoked`, `.deleted` | triggers on `connections` | none |
 | `member.added`, `.updated`, `.removed` | triggers on `project_member_roles` | none |
+| `api_key.created`, `.rotated`, `.revoked` | triggers on `api_keys` | none |
+| `role.created`, `.updated`, `.deleted` | triggers on `project_roles` | none |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
 | `record.appended` | every Record append, one event per chain (`first_seq`, `last_seq`) | log drain |
 | `usage.recorded` | the statement that adds to `usage_daily` (`internal/store`) | none |

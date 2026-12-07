@@ -40,6 +40,11 @@ DROP TRIGGER IF EXISTS domain_capture_delete ON connections;
 DROP TRIGGER IF EXISTS domain_capture_insert ON project_member_roles;
 DROP TRIGGER IF EXISTS domain_capture_update ON project_member_roles;
 DROP TRIGGER IF EXISTS domain_capture_delete ON project_member_roles;
+DROP TRIGGER IF EXISTS domain_capture_insert ON api_keys;
+DROP TRIGGER IF EXISTS domain_capture_update ON api_keys;
+DROP TRIGGER IF EXISTS domain_capture_insert ON project_roles;
+DROP TRIGGER IF EXISTS domain_capture_update ON project_roles;
+DROP TRIGGER IF EXISTS domain_capture_delete ON project_roles;
 DROP TRIGGER IF EXISTS domain_capture_insert ON project_settings;
 DROP TRIGGER IF EXISTS domain_capture_update ON project_settings;
 DROP TRIGGER IF EXISTS event_capture_insert ON jobs;
@@ -67,6 +72,8 @@ DROP FUNCTION IF EXISTS
     capture_secret_change(),
     capture_connection_change(),
     capture_member_change(),
+    capture_api_key_domain_change(),
+    capture_role_change(),
     capture_project_settings_change(),
     notify_event_outbox(),
     capture_workflow_run(),

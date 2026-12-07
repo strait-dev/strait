@@ -109,7 +109,7 @@ curl -X DELETE "$STRAIT_BASE_URL/v1/api-keys/key_abc123" \
   -H "Authorization: Bearer $INTERNAL_SECRET"
 ```
 
-Revoked keys immediately return 401 on subsequent requests.
+Revoked keys immediately return 401 on subsequent requests. A revoked or expired key, or one past its rotation grace period, stays listed for 90 days and is then deleted.
 
 ---
 
