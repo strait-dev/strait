@@ -304,23 +304,6 @@ type runWebhookPayload struct {
 	Timestamp time.Time       `json:"timestamp"`
 }
 
-func marshalEventTriggerNotifyPayload(trigger *domain.EventTrigger) (json.RawMessage, error) {
-	callbackURL := "/v1/events/" + trigger.EventKey + "/send"
-	out := make([]byte, 0, 120+len(trigger.EventKey)*2+len(trigger.ID)+len(trigger.ProjectID))
-	out = append(out, `{"event_key":`...)
-	out = strconv.AppendQuote(out, trigger.EventKey)
-	out = append(out, `,"trigger_id":`...)
-	out = strconv.AppendQuote(out, trigger.ID)
-	out = append(out, `,"project_id":`...)
-	out = strconv.AppendQuote(out, trigger.ProjectID)
-	out = append(out, `,"expires_at":`...)
-	out = appendWebhookJSONTime(out, trigger.ExpiresAt)
-	out = append(out, `,"callback_url":`...)
-	out = strconv.AppendQuote(out, callbackURL)
-	out = append(out, '}')
-	return json.RawMessage(out), nil
-}
-
 func marshalRunWebhookPayload(run *domain.JobRun, timestamp time.Time) (json.RawMessage, error) {
 	payload := runWebhookPayload{
 		RunID:     run.ID,
@@ -376,47 +359,6 @@ func appendWebhookJSONTime(out []byte, timestamp time.Time) []byte {
 	out = timestamp.AppendFormat(out, time.RFC3339Nano)
 	out = append(out, '"')
 	return out
-}
-
-// NotifyAsync persists a webhook delivery for the given trigger.
-// This is the synchronous entry point called during trigger creation
-// via the onTriggerCreate callback. The actual HTTP delivery happens
-// asynchronously via RunWorker.
-func (n *DeliveryWorker) NotifyAsync(trigger *domain.EventTrigger) {
-	n.NotifyAsyncWithContext(context.Background(), trigger)
-}
-
-func (n *DeliveryWorker) NotifyAsyncWithContext(ctx context.Context, trigger *domain.EventTrigger) {
-	if trigger.NotifyURL == "" {
-		return
-	}
-
-	payload, err := marshalEventTriggerNotifyPayload(trigger)
-	if err != nil {
-		n.logger.Error("failed to marshal notify payload", "trigger_id", trigger.ID, "error", err)
-		return
-	}
-
-	now := time.Now()
-	d := &domain.WebhookDelivery{
-		EventTriggerID: trigger.ID,
-		WebhookURL:     trigger.NotifyURL,
-		RetryPolicy:    n.defaultRetryPolicy,
-		Status:         domain.WebhookStatusPending,
-		Attempts:       0,
-		MaxAttempts:    5,
-		NextRetryAt:    &now,
-		Payload:        payload,
-	}
-
-	createCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := n.store.CreateWebhookDelivery(createCtx, d); err != nil {
-		n.logger.Error("failed to enqueue webhook delivery", "trigger_id", trigger.ID, "error", err)
-		return
-	}
-
-	n.logger.Info("webhook delivery enqueued", "delivery_id", d.ID, "trigger_id", trigger.ID, "url_host", extractDomain(trigger.NotifyURL))
 }
 
 func (n *DeliveryWorker) EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *domain.JobRun) error {

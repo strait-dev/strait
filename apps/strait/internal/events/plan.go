@@ -13,9 +13,9 @@ import (
 	"github.com/samber/lo"
 )
 
-// A pass first builds, in memory, every row its events call for, from two reads
-// that cover all of them: where they may deliver to, and the parts of their runs
-// the events do not carry. Only then does it write.
+// A pass first builds, in memory, every row its events call for, from reads that
+// each cover all of them: where they may deliver to, and the parts of their runs
+// and event waits the events do not carry. Only then does it write.
 
 // batchEvent is one event of a pass: decoded once for every sink, then given the
 // rows it calls for.
@@ -26,6 +26,8 @@ type batchEvent struct {
 	run *runPayload
 	// workflow is set for a workflow run entering a state.
 	workflow *workflowRunPayload
+	// waitID is set for an event wait being created.
+	waitID string
 
 	// hooks and channels are the targets the event is to be delivered to.
 	hooks    []hookMatch
@@ -54,6 +56,9 @@ func decodeEvent(event store.OutboxEvent) *batchEvent {
 	}
 	if run, ok := decodeWorkflowRun(event); ok {
 		e.workflow = &run
+	}
+	if id, ok := decodeNewWait(event); ok {
+		e.waitID = id
 	}
 	return e
 }
@@ -128,6 +133,10 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 	if err != nil {
 		return nil, err
 	}
+	waits, err := listWaits(ctx, tx, events)
+	if err != nil {
+		return nil, err
+	}
 	due := time.Now()
 	held := make(map[aggregateKey]bool)
 	return slices.DeleteFunc(events, func(e *batchEvent) bool {
@@ -139,6 +148,8 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 			e.err = r.build(e, runDetail(details, e.event.ProjectID, e.run.RunID), due)
 		case e.workflow != nil:
 			e.err = r.buildWorkflow(e, due)
+		case e.waitID != "":
+			e.err = r.buildWait(e, waits[e.waitID], due)
 		}
 		if e.err != nil {
 			held[e.aggregate()] = true
@@ -214,6 +225,25 @@ func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[st
 		return nil, fmt.Errorf("load run details: %w", err)
 	}
 	return details, nil
+}
+
+// listWaits reads the event waits the events say were created.
+func listWaits(ctx context.Context, tx Store, events []*batchEvent) (map[string]store.OutboxEventWait, error) {
+	var ids []string
+	for _, e := range events {
+		if e.waitID != "" {
+			ids = append(ids, e.waitID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	slices.Sort(ids)
+	waits, err := tx.ListOutboxEventWaits(ctx, relayScope, slices.Compact(ids))
+	if err != nil {
+		return nil, fmt.Errorf("load event waits: %w", err)
+	}
+	return waits, nil
 }
 
 // build turns a run event and its matches into rows. The event gets all of them

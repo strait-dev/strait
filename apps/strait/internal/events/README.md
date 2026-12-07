@@ -68,7 +68,7 @@ Imported by `cmd/strait`.
 Owns `event_outbox` (partitioned by day on the time inside the UUIDv7 id), `event_outbox_relay`
 (the fence), and `event_export_dead` (events whose analytics row ClickHouse refused).
 
-Reads runs, the errors of workflow step runs, webhook subscriptions, and notification channels. Writes `webhook_deliveries`,
+Reads runs, the errors of workflow step runs, new event waits (`event_triggers`), webhook subscriptions, and notification channels. Writes `webhook_deliveries`,
 `notification_deliveries`, `job_run_stats` (finished runs per job, which health scores, adaptive
 timeouts and SLOs read instead of `runs`), and run entries in the Record (`record_entries`). Reads the Record
 entries in the `seq` ranges that `record.appended` events name.
@@ -80,7 +80,8 @@ entries in the `seq` ranges that `record.appended` events name.
 | `run.created`, `run.state_changed`, `run.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, audit, job stats, SLO wake, analytics |
 | `workflow_run.created`, `.state_changed`, `.deleted` | triggers on `workflow_runs` | realtime, webhooks, analytics |
 | `workflow_step_run.created`, `.state_changed`, `.deleted` | triggers on `workflow_step_runs` | analytics |
-| `event_trigger.*` | triggers | realtime |
+| `event_trigger.created`, `.state_changed`, `.deleted` | triggers on `event_triggers` | realtime; on `.created` also the wait's notify URL (webhooks) and analytics |
+| `workflow_step_approval.created`, `.state_changed` | triggers on `workflow_step_approvals` | analytics |
 | `project.created`, `.updated`, `.deleted`, `.revived`, `.suspended`, `.resumed`, `.settings_updated` | triggers on `projects` and `project_settings` | none |
 | `environment.created`, `.updated`, `.archived`, `.unarchived`, `.deleted` | triggers on `environments` | none |
 | `secret.created`, `.updated`, `.deleted` | triggers on `secrets` (environment variables included) | none |
@@ -107,8 +108,9 @@ entries in the `seq` ranges that `record.appended` events name.
    session that sends nothing for 30 s; a running relay sends at least every 5 s, between batches
    too.
 3. A pass is one transaction: hold the fence and read up to 500 due events in `seq` order. It
-   then plans every row in memory, from one read of the delivery targets of the batch's projects
-   and one read of the runs something is to be sent about, and reads the announced Record entries.
+   then plans every row in memory, from one read of the delivery targets of the batch's projects,
+   one of the runs something is to be sent about, and one of the new event waits, and reads the
+   announced Record entries.
    Under one savepoint it inserts the webhook deliveries in one statement, the notification
    deliveries in one, adds the finished runs to `job_run_stats` in one, and appends the audit
    entries in one batch, last, so that a chain's head is
@@ -119,8 +121,8 @@ entries in the `seq` ranges that `record.appended` events name.
    doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
 5. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record
    entries the pass announced are queued on the log drain.
-6. A separate loop on the leader exports finished runs, workflow runs, and workflow steps to
-   ClickHouse every 2 s. It holds the fence while it reads a batch and again while it marks it, so
+6. A separate loop on the leader exports finished runs, workflow runs, workflow steps, new
+   event waits, and approval requests and decisions to ClickHouse every 2 s. It holds the fence while it reads a batch and again while it marks it, so
    a replaced relay marks nothing.
 7. Hourly, the leader creates partitions 7 days ahead and drops those whose events were published
    more than 24 hours ago. A partition with a failed event is kept 14 days. Both go through
@@ -192,6 +194,10 @@ entries in the `seq` ranges that `record.appended` events name.
   final state it reaches (`from` is not `compensating`).
 - A step has an analytics row only if it started. Its error is read when the row is exported, so a
   step that has run again since may report none.
+- A wait's `notify_url` is read from `event_triggers` and is not in the event: live subscribers
+  receive the payload. A wait with a notify URL gets one delivery, whoever created it. The relay
+  skips a wait that already has one, which an instance of the release before this one writes.
+- An approval or an event wait that a project purge removed before the export has no row.
 - The executor writes some webhook deliveries in the transaction that moves the run. The relay's
   insert skips a subscription that already has a delivery of the same type from that transaction.
 - Run statements and capture triggers also write for sessions with no project context, so the
@@ -204,7 +210,9 @@ entries in the `seq` ranges that `record.appended` events name.
 
 Unit tests use an in-memory `Store` and recording sinks. `*_integration_test.go` runs the real
 store against PostgreSQL and Redis, and `internal/crash/outbox_relay_test.go` (`-tags crash`)
-kills, pauses, and cuts off relays of the real binary. `cmd/strait` checks that every strong cache policy has a
+kills, pauses, and cuts off relays of the real binary. `workflow_status_test.go` and
+`outbox_waits_test.go` there kill every process as a workflow change, an approval decision, or a
+new event wait commits. `cmd/strait` checks that every strong cache policy has a
 capture trigger and an invalidation topic. Scenario ID prefix: `EVT`.
 
 ## Changing it

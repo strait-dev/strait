@@ -443,52 +443,20 @@ func (m *mockDeliveryStore) getDeliveries() []*domain.WebhookDelivery {
 	return cp
 }
 
-func TestNotifyAsync_EnqueuesDelivery(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	notifier := NewEventNotifier(ms, slog.Default())
-
-	trigger := &domain.EventTrigger{
-		ID:        "evt-1",
-		EventKey:  "test-key",
-		ProjectID: "proj-1",
-		NotifyURL: "http://example.com/hook",
-		ExpiresAt: time.Now().Add(time.Hour),
-	}
-
-	notifier.NotifyAsync(trigger)
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-
-	d := deliveries[0]
-	require.Equal(t,
-		"evt-1",
-		d.EventTriggerID,
-	)
-	require.Equal(t,
-		"http://example.com/hook",
-
-		d.WebhookURL)
-	require.Equal(t,
-		domain.WebhookStatusPending,
-
-		d.Status)
-	require.Equal(t, 5, d.MaxAttempts)
-}
-
-func TestNotifyAsync_NoURL_Skips(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	notifier := NewEventNotifier(ms, slog.Default())
-
-	notifier.NotifyAsync(&domain.EventTrigger{ID: "evt-2", EventKey: "no-url"})
-	require.Empty(t,
-		ms.getDeliveries())
+// seedWaitDelivery puts the notification of an event wait in the store, as the
+// outbox relay writes it.
+func seedWaitDelivery(t *testing.T, ms *mockDeliveryStore, triggerID, eventKey, url string) {
+	t.Helper()
+	now := time.Now()
+	require.NoError(t, ms.CreateWebhookDelivery(context.Background(), &domain.WebhookDelivery{
+		EventTriggerID: triggerID,
+		WebhookURL:     url,
+		RetryPolicy:    domain.WebhookRetryPolicyExponential,
+		Status:         domain.WebhookStatusPending,
+		MaxAttempts:    5,
+		NextRetryAt:    &now,
+		Payload:        json.RawMessage(`{"event_key":"` + eventKey + `"}`),
+	}))
 }
 
 func TestWorker_DeliversSuccessfully(t *testing.T) {
@@ -512,14 +480,7 @@ func TestWorker_DeliversSuccessfully(t *testing.T) {
 	ms := &mockDeliveryStore{}
 	notifier := NewEventNotifier(ms, slog.Default())
 
-	trigger := &domain.EventTrigger{
-		ID:        "evt-3",
-		EventKey:  "deliver-key",
-		ProjectID: "proj-1",
-		NotifyURL: ts.URL,
-		ExpiresAt: time.Now().Add(time.Hour),
-	}
-	notifier.NotifyAsync(trigger)
+	seedWaitDelivery(t, ms, "evt-3", "deliver-key", ts.URL)
 
 	// Run worker once.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -580,14 +541,7 @@ func TestWorker_ServerError_RetriesWithBackoff(t *testing.T) {
 	ms := &mockDeliveryStore{}
 	notifier := NewEventNotifier(ms, slog.Default())
 
-	trigger := &domain.EventTrigger{
-		ID:        "evt-4",
-		EventKey:  "fail-key",
-		ProjectID: "proj-1",
-		NotifyURL: ts.URL,
-		ExpiresAt: time.Now().Add(time.Hour),
-	}
-	notifier.NotifyAsync(trigger)
+	seedWaitDelivery(t, ms, "evt-4", "fail-key", ts.URL)
 
 	// Run worker — first attempt should fail and schedule next_retry_at in the future.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -651,14 +605,7 @@ func TestWorker_ClientError_DeadLetters(t *testing.T) {
 	ms := &mockDeliveryStore{}
 	notifier := NewEventNotifier(ms, slog.Default())
 
-	trigger := &domain.EventTrigger{
-		ID:        "evt-5",
-		EventKey:  "client-err",
-		ProjectID: "proj-1",
-		NotifyURL: ts.URL,
-		ExpiresAt: time.Now().Add(time.Hour),
-	}
-	notifier.NotifyAsync(trigger)
+	seedWaitDelivery(t, ms, "evt-5", "client-err", ts.URL)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -1076,15 +1023,6 @@ func TestWebhookDeliveryPayloadMarshalers(t *testing.T) {
 	t.Parallel()
 
 	ts := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-	triggerPayload, err := marshalEventTriggerNotifyPayload(&domain.EventTrigger{
-		ID:        "trigger-1",
-		EventKey:  "evt-1",
-		ProjectID: "project-1",
-		ExpiresAt: ts,
-	})
-	require.NoError(t, err)
-	require.JSONEq(t, `{"event_key":"evt-1","trigger_id":"trigger-1","project_id":"project-1","expires_at":"2026-06-07T12:00:00Z","callback_url":"/v1/events/evt-1/send"}`, string(triggerPayload))
-
 	runPayload, err := marshalRunWebhookPayload(&domain.JobRun{
 		ID:        "run-1",
 		JobID:     "job-1",
@@ -1107,15 +1045,6 @@ func TestWebhookDeliveryPayloadMarshalersEscapeFields(t *testing.T) {
 	t.Parallel()
 
 	ts := time.Date(2026, 6, 7, 12, 0, 0, 123456789, time.FixedZone("offset", -3*60*60))
-	triggerPayload, err := marshalEventTriggerNotifyPayload(&domain.EventTrigger{
-		ID:        "trigger-\"1",
-		EventKey:  "evt-\\\n<&>",
-		ProjectID: "project-<&>",
-		ExpiresAt: ts,
-	})
-	require.NoError(t, err)
-	require.JSONEq(t, `{"event_key":"evt-\\\n<&>","trigger_id":"trigger-\"1","project_id":"project-<&>","expires_at":"2026-06-07T12:00:00.123456789-03:00","callback_url":"/v1/events/evt-\\\n<&>/send"}`, string(triggerPayload))
-
 	runPayload, err := marshalRunWebhookPayload(&domain.JobRun{
 		ID:        "run-\"1",
 		JobID:     "job-\\1",
@@ -1163,25 +1092,6 @@ func TestMarshalRunWebhookPayloadHandlesResultEdges(t *testing.T) {
 
 func BenchmarkWebhookDeliveryPayloadMarshalers(b *testing.B) {
 	ts := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-
-	b.Run("event_trigger_notify", func(b *testing.B) {
-		trigger := &domain.EventTrigger{
-			ID:        "trigger-1",
-			EventKey:  "evt-1",
-			ProjectID: "project-1",
-			ExpiresAt: ts,
-		}
-		b.ReportAllocs()
-		for range b.N {
-			payload, err := marshalEventTriggerNotifyPayload(trigger)
-			if err != nil {
-				b.Fatalf("marshalEventTriggerNotifyPayload() error = %v", err)
-			}
-			if len(payload) == 0 {
-				b.Fatal("marshalEventTriggerNotifyPayload() returned empty payload")
-			}
-		}
-	})
 
 	b.Run("run_webhook", func(b *testing.B) {
 		run := &domain.JobRun{
@@ -4237,91 +4147,6 @@ func TestEnqueueRunWebhook_UsesDefaultRetryPolicy(t *testing.T) {
 		deliveries[0].RetryPolicy)
 }
 
-// NotifyAsyncWithContext error paths.
-
-func TestNotifyAsyncWithContext_EmptyNotifyURL(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	notifier := NewEventNotifier(ms, slog.Default())
-
-	notifier.NotifyAsyncWithContext(context.Background(), &domain.EventTrigger{
-		ID:       "evt-empty",
-		EventKey: "test",
-	})
-	require.Empty(t,
-		ms.getDeliveries())
-}
-
-func TestNotifyAsyncWithContext_StoreError(t *testing.T) {
-	t.Parallel()
-
-	ms := &errorDeliveryStore{createErr: fmt.Errorf("database down")}
-	notifier := NewEventNotifier(ms, slog.Default())
-
-	// Should not panic, just log the error.
-	notifier.NotifyAsyncWithContext(context.Background(), &domain.EventTrigger{
-		ID:        "evt-err",
-		EventKey:  "test",
-		ProjectID: "proj-1",
-		NotifyURL: "http://example.com/hook",
-	})
-	require.Empty(t,
-		ms.getDeliveries())
-
-	// Delivery should not have been stored.
-}
-
-func TestNotifyAsyncWithContext_SetsRetryPolicy(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	notifier := NewEventNotifier(ms, slog.Default(), WithRetryPolicy(domain.WebhookRetryPolicyLinear))
-
-	notifier.NotifyAsyncWithContext(context.Background(), &domain.EventTrigger{
-		ID:        "evt-policy",
-		EventKey:  "test",
-		ProjectID: "proj-1",
-		NotifyURL: "http://example.com/hook",
-	})
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-	require.Equal(t,
-		domain.WebhookRetryPolicyLinear,
-
-		deliveries[0].RetryPolicy)
-}
-
-func TestNotifyAsyncWithContext_PayloadContainsCallbackURL(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	notifier := NewEventNotifier(ms, slog.Default())
-
-	notifier.NotifyAsyncWithContext(context.Background(), &domain.EventTrigger{
-		ID:        "evt-callback",
-		EventKey:  "my-event",
-		ProjectID: "proj-1",
-		NotifyURL: "http://example.com/hook",
-	})
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(deliveries[0].Payload, &payload))
-
-	expected := "/v1/events/my-event/send"
-	require.Equal(t,
-		expected,
-		payload["callback_url"])
-}
-
 func TestNewDeliveryWorker_NilLogger(t *testing.T) {
 	t.Parallel()
 
@@ -4339,41 +4164,6 @@ func TestNewEventNotifier_IsAlias(t *testing.T) {
 	require.NotNil(
 		t, notifier,
 	)
-}
-
-// errorDeliveryStore returns errors from CreateWebhookDelivery for testing error paths.
-type errorDeliveryStore struct {
-	mu         sync.Mutex
-	deliveries []*domain.WebhookDelivery
-	createErr  error
-}
-
-func (m *errorDeliveryStore) CreateWebhookDelivery(_ context.Context, _ *domain.WebhookDelivery) error {
-	return m.createErr
-}
-
-func (m *errorDeliveryStore) UpdateWebhookDelivery(_ context.Context, _ *domain.WebhookDelivery) error {
-	return nil
-}
-
-func (m *errorDeliveryStore) ListPendingWebhookRetries(_ context.Context) ([]domain.WebhookDelivery, error) {
-	return nil, nil
-}
-
-func (m *errorDeliveryStore) UpdateEventTriggerNotifyStatus(_ context.Context, _ string, _ string) error {
-	return nil
-}
-
-func (m *errorDeliveryStore) GetWebhookSubscriptionSecrets(_ context.Context, _ string) (string, string, *time.Time, error) {
-	return "", "", nil, nil
-}
-
-func (m *errorDeliveryStore) getDeliveries() []*domain.WebhookDelivery {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	cp := make([]*domain.WebhookDelivery, len(m.deliveries))
-	copy(cp, m.deliveries)
-	return cp
 }
 
 func TestAttemptDelivery_WithSubscriptionID_SignsHMAC(t *testing.T) {

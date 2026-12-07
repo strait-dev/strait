@@ -14,7 +14,6 @@ import (
 	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/crypto"
-	"strait/internal/domain"
 	"strait/internal/health"
 	"strait/internal/queue"
 	"strait/internal/scheduler"
@@ -232,21 +231,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 			"batch_size", cfg.ClickHouseBatchSize,
 			"flush_interval", cfg.ClickHouseFlushInterval,
 		)
-
-		// Wire approval change hook so workflow approvals flow to ClickHouse.
-		store.OnApprovalChanged = func(_ context.Context, approval *domain.WorkflowStepApproval) {
-			if approval == nil {
-				return
-			}
-			chExporter.Enqueue(clickhouse.WorkflowApprovalEventRecord{
-				ApprovalID:    approval.ID,
-				WorkflowRunID: approval.WorkflowRunID,
-				StepRunID:     approval.WorkflowStepRunID,
-				Status:        approval.Status,
-				RequestedAt:   approval.RequestedAt,
-				ApprovedAt:    approval.ApprovedAt,
-			})
-		}
 	}
 
 	poolTuner, err := store.NewPoolTuner(dbPool, slog.Default(), cfg.DBMaxConns, cfg.DBMinConns)
@@ -350,34 +334,10 @@ func runServe(ctx context.Context, modeOverride string) error {
 	}
 	eventNotifier := webhook.NewEventNotifier(queries, slog.Default(), webhookOptions...)
 
-	onTriggerCreate := func(trigger *domain.EventTrigger) {
-		if metrics != nil {
-			attrs := otelmetric.WithAttributes(
-				otelattr.String("source_type", trigger.SourceType),
-				otelattr.String("project_id", trigger.ProjectID),
-				otelattr.String("trigger_type", trigger.TriggerType),
-			)
-			metrics.EventTriggersCreated.Add(context.Background(), 1, attrs)
-		}
-		if chExporter != nil {
-			chExporter.Enqueue(clickhouse.EventTriggerEventRecord{
-				TriggerID:   trigger.ID,
-				EventKey:    trigger.EventKey,
-				ProjectID:   trigger.ProjectID,
-				SourceType:  trigger.SourceType,
-				Status:      domain.EventTriggerStatusWaiting,
-				TimeoutSecs: uint32(max(trigger.TimeoutSecs, 0)), //nolint:gosec // timeout is always non-negative
-				CreatedAt:   trigger.RequestedAt,
-			})
-		}
-		eventNotifier.NotifyAsyncWithContext(ctx, trigger)
-	}
-
 	workflowEngine := workflow.NewWorkflowEngine(queries, q, slog.Default()).
 		WithMaxNestingDepth(cfg.MaxWorkflowNestingDepth).
 		WithMetrics(metrics).
-		WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL}).
-		WithOnTriggerCreate(onTriggerCreate)
+		WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
 	stepCallback := workflow.NewStepCallback(queries, workflowEngine, slog.Default()).
 		WithMetrics(metrics).
 		WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})

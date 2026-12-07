@@ -470,9 +470,7 @@ func (e *WorkflowEngine) startWaitForEventStep(
 	}
 	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
 
-	if e.onTriggerCreate != nil {
-		e.onTriggerCreate(trigger)
-	}
+	e.recordEventTriggerCreated(ctx, trigger)
 
 	stepRun.Status = domain.StepWaiting
 	stepRun.StartedAt = &now
@@ -540,9 +538,7 @@ func (e *WorkflowEngine) startSleepStep(
 	}
 	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
 
-	if e.onTriggerCreate != nil {
-		e.onTriggerCreate(trigger)
-	}
+	e.recordEventTriggerCreated(ctx, trigger)
 
 	stepRun.Status = domain.StepWaiting
 	stepRun.StartedAt = &now

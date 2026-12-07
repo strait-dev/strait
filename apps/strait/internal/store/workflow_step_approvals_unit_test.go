@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -39,18 +38,7 @@ func fillWorkflowStepApprovalDest(dest []any, id string, requestedAt time.Time) 
 }
 
 func TestCreateWorkflowStepApprovalStore(t *testing.T) {
-	origHook := OnApprovalChanged
-	t.Cleanup(func() { OnApprovalChanged = origHook })
-
-	t.Run("stores nullable fields and calls hook", func(t *testing.T) {
-		var captured *domain.WorkflowStepApproval
-		var mu sync.Mutex
-		OnApprovalChanged = func(_ context.Context, approval *domain.WorkflowStepApproval) {
-			mu.Lock()
-			defer mu.Unlock()
-			captured = approval
-		}
-
+	t.Run("stores nullable fields", func(t *testing.T) {
 		requestedAt := time.Now().UTC()
 		expiresAt := requestedAt.Add(time.Hour)
 		var execArgs []any
@@ -84,14 +72,9 @@ func TestCreateWorkflowStepApprovalStore(t *testing.T) {
 			&expiresAt,
 			nil,
 		}, execArgs)
-
-		mu.Lock()
-		defer mu.Unlock()
-		require.Same(t, approval, captured)
 	})
 
 	t.Run("wraps insert errors", func(t *testing.T) {
-		OnApprovalChanged = nil
 		insertErr := errors.New("insert failed")
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -153,18 +136,7 @@ func TestGetWorkflowStepApprovalByStepRunIDStore(t *testing.T) {
 }
 
 func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
-	origHook := OnApprovalChanged
-	t.Cleanup(func() { OnApprovalChanged = origHook })
-
-	t.Run("updates pending approval and calls hook", func(t *testing.T) {
-		var captured *domain.WorkflowStepApproval
-		var mu sync.Mutex
-		OnApprovalChanged = func(_ context.Context, approval *domain.WorkflowStepApproval) {
-			mu.Lock()
-			defer mu.Unlock()
-			captured = approval
-		}
-
+	t.Run("updates pending approval", func(t *testing.T) {
 		approvedAt := time.Now().UTC()
 		var execArgs []any
 		db := &mockDBTX{
@@ -178,19 +150,9 @@ func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
 		err := New(db).UpdateWorkflowStepApproval(context.Background(), "approval-1", domain.ApprovalStatusApproved, "user-1", &approvedAt, "")
 		require.NoError(t, err)
 		require.Equal(t, []any{domain.ApprovalStatusApproved, "user-1", &approvedAt, nil, "approval-1"}, execArgs)
-
-		mu.Lock()
-		defer mu.Unlock()
-		require.NotNil(t, captured)
-		require.Equal(t, "approval-1", captured.ID)
-		require.Equal(t, domain.ApprovalStatusApproved, captured.Status)
-		require.Equal(t, "user-1", captured.ApprovedBy)
-		require.Same(t, &approvedAt, captured.ApprovedAt)
-		require.Empty(t, captured.Error)
 	})
 
 	t.Run("wraps update errors", func(t *testing.T) {
-		OnApprovalChanged = nil
 		updateErr := errors.New("update failed")
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -236,7 +198,6 @@ func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
 
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
-				OnApprovalChanged = nil
 				db := &mockDBTX{
 					execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 						return pgconn.NewCommandTag("UPDATE 0"), nil

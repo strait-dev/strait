@@ -203,6 +203,10 @@ func (s *Stack) WaitBackendGone(ctx context.Context, pid int32) error {
 // RelayPoint is a point of a relay pass a RelayGate can hold at.
 type RelayPoint struct {
 	table, timing, level, when string
+	// atCommit holds the transaction at its commit instead of at the statement,
+	// so a write inside a longer transaction commits although the process that
+	// made it is already gone.
+	atCommit bool
 }
 
 // RelayAfterDeliveryRows holds a pass once it wrote the delivery rows of the
@@ -252,6 +256,16 @@ const relayGateFunction = `
 		RETURN NULL;
 	END $$`
 
+// trigger is the statement that puts the gate at the point.
+func (p RelayPoint) trigger(g *RelayGate) string {
+	kind, deferral := "TRIGGER", ""
+	if p.atCommit {
+		kind, deferral = "CONSTRAINT TRIGGER", "DEFERRABLE INITIALLY DEFERRED "
+	}
+	return fmt.Sprintf(`CREATE %s %s %s ON %s %sFOR EACH %s %s EXECUTE FUNCTION crash_relay_gate('%s', '%d')`,
+		kind, g.name, p.timing, p.table, deferral, p.level, p.when, g.name, g.key)
+}
+
 // HoldRelayAt installs a closed gate at point.
 func (s *Stack) HoldRelayAt(ctx context.Context, point RelayPoint) (*RelayGate, error) {
 	key := relayGateKeyBase + relayGateKeys.Add(1)
@@ -260,8 +274,7 @@ func (s *Stack) HoldRelayAt(ctx context.Context, point RelayPoint) (*RelayGate, 
 		`CREATE TABLE IF NOT EXISTS crash_relay_gates (name text PRIMARY KEY, held boolean NOT NULL)`,
 		relayGateFunction,
 		fmt.Sprintf(`INSERT INTO crash_relay_gates (name, held) VALUES ('%s', true)`, g.name),
-		fmt.Sprintf(`CREATE TRIGGER %s %s ON %s FOR EACH %s %s EXECUTE FUNCTION crash_relay_gate('%s', '%d')`,
-			g.name, point.timing, point.table, point.level, point.when, g.name, g.key),
+		point.trigger(g),
 	} {
 		if err := s.relayExec(ctx, statement); err != nil {
 			return nil, fmt.Errorf("install relay gate: %w", err)

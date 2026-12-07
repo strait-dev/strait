@@ -24,16 +24,11 @@ import (
 // DefaultMaxNestingDepth is the nesting limit when none is specified on the step.
 const DefaultMaxNestingDepth = 10
 
-// EventTriggerNotifyFunc is called after an event trigger is created, for
-// metrics and webhook notification. Must be safe to call concurrently.
-type EventTriggerNotifyFunc func(trigger *domain.EventTrigger)
-
 type WorkflowEngine struct {
 	store           EngineStore
 	queue           EngineQueue
 	logger          *slog.Logger
 	maxNestingDepth int
-	onTriggerCreate EventTriggerNotifyFunc
 	metrics         *telemetry.Metrics
 	runInTx         func(ctx context.Context, fn func(s EngineStore) error) error
 	stepsCache      *workflowStepsVersionCache
@@ -107,12 +102,6 @@ func NewWorkflowEngine(store EngineStore, queue EngineQueue, logger *slog.Logger
 	return e
 }
 
-// WithOnTriggerCreate sets a callback invoked after each event trigger is created.
-func (e *WorkflowEngine) WithOnTriggerCreate(fn EventTriggerNotifyFunc) *WorkflowEngine {
-	e.onTriggerCreate = fn
-	return e
-}
-
 func (e *WorkflowEngine) WithMetrics(m *telemetry.Metrics) *WorkflowEngine {
 	e.metrics = m
 	return e
@@ -128,6 +117,17 @@ func (e *WorkflowEngine) recordTrigger(ctx context.Context, status string) {
 		return
 	}
 	e.metrics.WorkflowTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", status)))
+}
+
+func (e *WorkflowEngine) recordEventTriggerCreated(ctx context.Context, trigger *domain.EventTrigger) {
+	if e.metrics == nil {
+		return
+	}
+	e.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("source_type", trigger.SourceType),
+		attribute.String("project_id", trigger.ProjectID),
+		attribute.String("trigger_type", trigger.TriggerType),
+	))
 }
 
 // WithRunInTx overrides the default pass-through transaction runner.

@@ -36,13 +36,65 @@ type OutboxSinkTargets struct {
 	Channels []OutboxChannelTarget
 }
 
-// OutboxWebhookDelivery is a webhook delivery a run event calls for.
+// OutboxWebhookDelivery is a webhook delivery an event calls for.
 type OutboxWebhookDelivery struct {
 	Delivery domain.WebhookDelivery
 	// EventType and ChangedAt find the same delivery written by the transaction
-	// that changed the run, which began when its event says it was created.
+	// that changed the run, which began when its event says it was created. For
+	// an event wait, ChangedAt bounds the search for a delivery written after the
+	// wait's commit.
 	EventType string
 	ChangedAt time.Time
+}
+
+// OutboxEventWait is what the relay reads about a new event wait. The capture
+// trigger leaves these out of the event: live subscribers receive its payload,
+// and a notify URL can carry a token.
+type OutboxEventWait struct {
+	ProjectID   string
+	EventKey    string
+	SourceType  string
+	TimeoutSecs int
+	RequestedAt time.Time
+	ExpiresAt   time.Time
+	NotifyURL   string
+}
+
+// ListOutboxEventWaits returns the event waits that still exist, by id.
+func (q *Queries) ListOutboxEventWaits(ctx context.Context, system SystemScope, triggerIDs []string) (map[string]OutboxEventWait, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxEventWaits")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list outbox event waits: %w", err)
+	}
+	const query = `
+		SELECT id, project_id::text, event_key, source_type, timeout_secs, requested_at, expires_at,
+		       COALESCE(notify_url, '')
+		FROM event_triggers
+		WHERE id = ANY($1::text[])`
+	rows, err := q.db.Query(ctx, query, triggerIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list outbox event waits: %w", err)
+	}
+	defer rows.Close()
+
+	waits := make(map[string]OutboxEventWait, len(triggerIDs))
+	for rows.Next() {
+		var (
+			id   string
+			wait OutboxEventWait
+		)
+		if err := rows.Scan(&id, &wait.ProjectID, &wait.EventKey, &wait.SourceType, &wait.TimeoutSecs,
+			&wait.RequestedAt, &wait.ExpiresAt, &wait.NotifyURL); err != nil {
+			return nil, fmt.Errorf("scan outbox event wait: %w", err)
+		}
+		waits[id] = wait
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate outbox event waits: %w", err)
+	}
+	return waits, nil
 }
 
 // ListOutboxSinkTargets returns the active webhook subscriptions and the enabled
@@ -113,9 +165,10 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 	}
 	var (
 		ids, urls, retryPolicies, statuses = make([]string, n), make([]string, n), make([]string, n), make([]string, n)
-		subscriptions, projects, payloads  = make([]string, n), make([]string, n), make([]string, n)
+		projects, payloads                 = make([]string, n), make([]string, n)
 		dedupeKeys, eventTypes             = make([]string, n), make([]string, n)
 		runs, jobs                         = make([]*string, n), make([]*string, n)
+		subscriptions, triggers            = make([]*string, n), make([]*string, n)
 		maxAttempts                        = make([]int, n)
 		nextRetries                        = make([]*time.Time, n)
 		changedAts                         = make([]time.Time, n)
@@ -129,7 +182,8 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		ids[i], runs[i], jobs[i] = id, outboxNullable(d.RunID), outboxNullable(d.JobID)
 		urls[i], retryPolicies[i], statuses[i] = d.WebhookURL, d.RetryPolicy, d.Status
 		maxAttempts[i], nextRetries[i] = d.MaxAttempts, d.NextRetryAt
-		subscriptions[i], projects[i], payloads[i] = d.SubscriptionID, d.ProjectID, string(d.Payload)
+		subscriptions[i], triggers[i] = outboxNullable(d.SubscriptionID), outboxNullable(d.EventTriggerID)
+		projects[i], payloads[i] = d.ProjectID, string(d.Payload)
 		dedupeKeys[i] = d.DedupeKey
 		eventTypes[i], changedAts[i] = deliveries[i].EventType, deliveries[i].ChangedAt
 	}
@@ -137,27 +191,35 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 	const query = `
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, next_retry_at,
-			subscription_id, payload, payload_size_bytes, dedupe_key, project_id)
+			subscription_id, payload, payload_size_bytes, dedupe_key, event_trigger_id, project_id)
 		SELECT d.id, d.run_id, d.job_id, d.url, NULLIF(d.retry_policy, ''), d.status, 0, d.max_attempts, d.next_retry_at,
 		       d.subscription_id, d.payload::jsonb, octet_length(d.payload::jsonb::text), NULLIF(d.dedupe_key, ''),
+		       d.event_trigger_id,
 		       COALESCE(
 		           (SELECT r.project_id FROM runs r WHERE r.id = d.run_id),
+		           (SELECT t.project_id FROM event_triggers t WHERE t.id = d.event_trigger_id),
 		           (SELECT j.project_id FROM jobs j WHERE j.id = d.job_id),
 		           (SELECT s.project_id FROM webhook_subscriptions s WHERE s.id = d.subscription_id),
 		           '00000000-0000-0000-0000-000000000000'::uuid)
 		FROM unnest(
 			$1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::int[], $8::timestamptz[],
-			$9::uuid[], $10::text[], $11::text[], $12::uuid[], $13::text[], $14::timestamptz[]
+			$9::uuid[], $10::text[], $11::text[], $12::uuid[], $13::text[], $14::timestamptz[], $15::text[]
 		) AS d(id, run_id, job_id, url, retry_policy, status, max_attempts, next_retry_at,
-		       subscription_id, payload, dedupe_key, project_id, event_type, changed_at)
+		       subscription_id, payload, dedupe_key, project_id, event_type, changed_at, event_trigger_id)
 		WHERE NOT EXISTS (
 			SELECT 1 FROM webhook_deliveries w
 			WHERE w.project_id = d.project_id AND w.run_id = d.run_id AND w.subscription_id = d.subscription_id
 			  AND w.created_at = d.changed_at AND w.payload->>'type' = d.event_type)
+		  AND NOT EXISTS (
+			-- An instance of the release before this one writes a wait's delivery
+			-- itself, after it commits the wait.
+			SELECT 1 FROM webhook_deliveries w
+			WHERE d.event_trigger_id IS NOT NULL AND w.project_id = d.project_id
+			  AND w.created_at >= d.changed_at AND w.event_trigger_id = d.event_trigger_id)
 		ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND dedupe_key <> '' DO NOTHING`
 	if _, err := q.db.Exec(ctx, query,
 		ids, runs, jobs, urls, retryPolicies, statuses, maxAttempts, nextRetries,
-		subscriptions, payloads, dedupeKeys, projects, eventTypes, changedAts,
+		subscriptions, payloads, dedupeKeys, projects, eventTypes, changedAts, triggers,
 	); err != nil {
 		return fmt.Errorf("create webhook deliveries: %w", err)
 	}

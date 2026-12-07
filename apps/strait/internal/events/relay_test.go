@@ -30,6 +30,7 @@ import (
 // relayMemory is an in-memory Store. A transaction that returns an error
 // restores the rows it wrote, which is what a savepoint does.
 type relayMemory struct {
+	waits         map[string]store.OutboxEventWait
 	events        []store.OutboxEvent
 	published     map[string]bool
 	exported      map[string]bool
@@ -218,6 +219,16 @@ func (m *relayMemory) ListOutboxRunDetails(_ context.Context, _ store.SystemScop
 func (m *relayMemory) ListOutboxStepErrors(_ context.Context, _ store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepError, error) {
 	m.stepErrorReads = append(m.stepErrorReads, slices.Clone(stepRunIDs))
 	return maps.Clone(m.stepErrors), nil
+}
+
+func (m *relayMemory) ListOutboxEventWaits(_ context.Context, _ store.SystemScope, triggerIDs []string) (map[string]store.OutboxEventWait, error) {
+	found := map[string]store.OutboxEventWait{}
+	for _, id := range triggerIDs {
+		if wait, ok := m.waits[id]; ok {
+			found[id] = wait
+		}
+	}
+	return found, nil
 }
 
 func (m *relayMemory) ListOutboxSinkTargets(_ context.Context, _ store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error) {

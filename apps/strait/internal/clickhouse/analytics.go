@@ -426,13 +426,16 @@ func (a *PgHealthAdapter) QueueDepth(ctx context.Context, projectID string) (int
 
 // GetApprovalStats returns aggregate approval statistics from ClickHouse.
 func (s *AnalyticsStore) GetApprovalStats(ctx context.Context, projectID string, from, to time.Time) (*store.ApprovalStats, error) {
+	// The table has a row for each state an approval reached, and the relay can
+	// write one again, so approvals are counted by id. An average of no rows is
+	// not a number, which no response can carry.
 	query := `
 		SELECT
-			count() AS total_requested,
-			countIf(status = 'approved') AS total_approved,
-			countIf(status = 'timed_out') AS total_timed_out,
-			countIf(status = 'pending') AS total_pending,
-			coalesce(
+			uniqExact(approval_id) AS total_requested,
+			uniqExactIf(approval_id, status = 'approved') AS total_approved,
+			uniqExactIf(approval_id, status = 'timed_out') AS total_timed_out,
+			uniqExact(approval_id) - uniqExactIf(approval_id, status != 'pending') AS total_pending,
+			ifNotFinite(
 				avgIf(
 					dateDiff('second', requested_at, approved_at),
 					status = 'approved' AND approved_at IS NOT NULL
@@ -1247,9 +1250,9 @@ func (s *AnalyticsStore) GetEventVolume(ctx context.Context, projectID string, f
 
 	query := fmt.Sprintf(`
 		SELECT %s(created_at) AS period,
-			countIf(status = 'created') AS created,
-			countIf(status = 'received') AS received,
-			countIf(status = 'timed_out') AS timed_out
+			uniqExactIf(trigger_id, status = 'waiting') AS created,
+			uniqExactIf(trigger_id, status = 'received') AS received,
+			uniqExactIf(trigger_id, status = 'timed_out') AS timed_out
 		FROM event_trigger_events
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY period

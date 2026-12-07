@@ -126,17 +126,21 @@ func (r *Relay) exportPass(ctx context.Context, fence int64) (int, error) {
 }
 
 // exportRows builds the analytics row of every event that has one, with one read
-// each of what the run and step events do not carry.
+// each of what the run, step and event wait events do not carry.
 func exportRows(ctx context.Context, tx Store, batch []store.OutboxEvent) ([]pendingExport, error) {
 	var (
 		decoded           = make([]*batchEvent, len(batch))
 		steps             = map[string]workflowStepPayload{}
+		approvals         = map[string]approvalPayload{}
 		runIDs, unsettled []string
 	)
 	for i, event := range batch {
 		decoded[i] = decodeEvent(event)
 		if decoded[i].finished() {
 			runIDs = append(runIDs, decoded[i].run.RunID)
+		}
+		if approval, ok := decodeApproval(event); ok {
+			approvals[event.ID] = approval
 		}
 		if step, ok := decodeRanStep(event); ok {
 			steps[event.ID] = step
@@ -147,6 +151,10 @@ func exportRows(ctx context.Context, tx Store, batch []store.OutboxEvent) ([]pen
 	}
 	slices.Sort(runIDs)
 	details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), nil)
+	if err != nil {
+		return nil, err
+	}
+	waits, err := listWaits(ctx, tx, decoded)
 	if err != nil {
 		return nil, err
 	}
@@ -166,12 +174,20 @@ func exportRows(ctx context.Context, tx Store, batch []store.OutboxEvent) ([]pen
 			record = analyticsRecord(e.event, *e.run, runDetail(details, e.event.ProjectID, e.run.RunID))
 		case e.workflow != nil && e.workflow.firstOutcome():
 			record = workflowRunRecord(e.event, *e.workflow)
-		default:
-			step, ok := steps[e.event.ID]
-			if !ok {
+		case e.waitID != "":
+			wait, ok := waits[e.waitID]
+			if !ok || wait.ProjectID != e.event.ProjectID {
 				continue
 			}
-			record = stepRecord(e.event, step, stepErrors[step.StepRunID])
+			record = waitRecord(e.waitID, wait)
+		default:
+			if approval, ok := approvals[e.event.ID]; ok {
+				record = approvalRecord(e.event, approval)
+			} else if step, ok := steps[e.event.ID]; ok {
+				record = stepRecord(e.event, step, stepErrors[step.StepRunID])
+			} else {
+				continue
+			}
 		}
 		pending = append(pending, pendingExport{event: e.event, record: record})
 	}

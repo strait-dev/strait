@@ -1,0 +1,136 @@
+//go:build integration
+
+package events_test
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"strait/internal/clickhouse"
+	"strait/internal/domain"
+	"strait/internal/events"
+	"strait/internal/testutil"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The writes below are the ones the engine, the API and the reaper make. Nothing
+// but the relay turns them into a notification and analytics rows.
+func TestRelayApprovalAndEventWaitSinksOnPostgres(t *testing.T) {
+	f := newOutboxFixture(t)
+	workflow := testutil.MustCreateWorkflow(t, f.ctx, f.queries, &testutil.WorkflowOpts{ProjectID: &f.project})
+	step := testutil.MustCreateWorkflowStep(t, f.ctx, f.queries, workflow.ID, &testutil.WorkflowStepOpts{JobID: &f.job.ID})
+	run := testutil.MustCreateWorkflowRun(t, f.ctx, f.queries, workflow.ID, &testutil.WorkflowRunOpts{ProjectID: &f.project})
+	stepRun := testutil.MustCreateWorkflowStepRun(t, f.ctx, f.queries, run.ID, step.ID, nil)
+
+	requested := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
+	decided := requested.Add(30 * time.Second)
+	approval := &domain.WorkflowStepApproval{
+		ID: uuid.Must(uuid.NewV7()).String(), WorkflowRunID: run.ID, WorkflowStepRunID: stepRun.ID,
+		Approvers: []string{"dana"}, Status: domain.ApprovalStatusPending, RequestedAt: requested,
+	}
+	require.NoError(t, f.queries.CreateWorkflowStepApproval(f.ctx, approval))
+	require.NoError(t, f.queries.UpdateWorkflowStepApproval(f.ctx, approval.ID, domain.ApprovalStatusApproved, "dana", &decided, ""))
+
+	expires := requested.Add(time.Hour)
+	wait := func(key, notifyURL string) *domain.EventTrigger {
+		trigger := &domain.EventTrigger{
+			ID: "evt:" + uuid.Must(uuid.NewV7()).String(), EventKey: key, ProjectID: f.project,
+			SourceType: domain.EventSourceWorkflowStep, WorkflowRunID: run.ID, WorkflowStepRunID: stepRun.ID,
+			Status: domain.EventTriggerStatusWaiting, TimeoutSecs: 3600,
+			RequestedAt: requested, ExpiresAt: expires, NotifyURL: notifyURL,
+		}
+		require.NoError(t, f.queries.CreateEventTrigger(f.ctx, trigger))
+		return trigger
+	}
+	announced := wait("announced", "https://example.com/waits")
+	silent := wait("silent", "")
+	// An instance of the release before this one writes the delivery itself, after
+	// the commit.
+	hooked := wait("hooked", "https://example.com/waits")
+	require.NoError(t, f.queries.CreateWebhookDelivery(f.ctx, &domain.WebhookDelivery{
+		EventTriggerID: hooked.ID, WebhookURL: hooked.NotifyURL, Status: domain.WebhookStatusPending,
+		MaxAttempts: 5, Payload: json.RawMessage(`{}`),
+	}))
+
+	analytics := &collectedRecords{}
+	relay, _ := f.relay(t, func(c *events.Config) { c.Analytics = analytics })
+	require.NoError(t, relay.Drain(f.ctx))
+	require.NoError(t, relay.Drain(f.ctx))
+
+	deliveries := func(triggerID string) int {
+		return f.count(t, `SELECT count(*) FROM webhook_deliveries WHERE event_trigger_id = $1`, triggerID)
+	}
+
+	t.Run("PIPE-102 a wait with a notify URL is announced once", func(t *testing.T) {
+		require.Equal(t, 1, deliveries(announced.ID))
+		var url, status, retryPolicy, projectID, payload string
+		var maxAttempts int
+		require.NoError(t, eventsDB.Pool.QueryRow(f.ctx, `
+			SELECT webhook_url, status, webhook_retry_policy, max_attempts, project_id::text, payload::text
+			FROM webhook_deliveries WHERE event_trigger_id = $1`, announced.ID,
+		).Scan(&url, &status, &retryPolicy, &maxAttempts, &projectID, &payload))
+		assert.Equal(t, announced.NotifyURL, url)
+		assert.Equal(t, domain.WebhookStatusPending, status)
+		assert.Equal(t, domain.WebhookRetryPolicyExponential, retryPolicy)
+		assert.Equal(t, 5, maxAttempts)
+		assert.Equal(t, f.project, projectID)
+		var body map[string]string
+		require.NoError(t, json.Unmarshal([]byte(payload), &body))
+		sentExpiry, err := time.Parse(time.RFC3339Nano, body["expires_at"])
+		require.NoError(t, err)
+		assert.True(t, expires.Equal(sentExpiry), "expires_at %s", body["expires_at"])
+		delete(body, "expires_at")
+		assert.Equal(t, map[string]string{
+			"event_key": "announced", "trigger_id": announced.ID, "project_id": f.project,
+			"callback_url": "/v1/events/announced/send",
+		}, body)
+	})
+
+	t.Run("PIPE-102 a wait with no notify URL is not announced", func(t *testing.T) {
+		assert.Zero(t, deliveries(silent.ID))
+	})
+
+	t.Run("PIPE-102 a wait an older instance already announced is not announced again", func(t *testing.T) {
+		assert.Equal(t, 1, deliveries(hooked.ID))
+	})
+
+	t.Run("PIPE-112 EVT-220 the request, the decision and the waits are exported", func(t *testing.T) {
+		require.NoError(t, relay.ExportPending(f.ctx))
+		var approvals []clickhouse.WorkflowApprovalEventRecord
+		waits := map[string]clickhouse.EventTriggerEventRecord{}
+		for _, record := range analytics.records {
+			switch r := record.(type) {
+			case clickhouse.WorkflowApprovalEventRecord:
+				approvals = append(approvals, r)
+			case clickhouse.EventTriggerEventRecord:
+				waits[r.TriggerID] = r
+			}
+		}
+
+		require.Len(t, approvals, 2)
+		for i, status := range []string{domain.ApprovalStatusPending, domain.ApprovalStatusApproved} {
+			assert.Equal(t, status, approvals[i].Status)
+			assert.Equal(t, approval.ID, approvals[i].ApprovalID)
+			assert.Equal(t, run.ID, approvals[i].WorkflowRunID)
+			assert.Equal(t, stepRun.ID, approvals[i].StepRunID)
+			assert.Equal(t, f.project, approvals[i].ProjectID)
+			assert.True(t, requested.Equal(approvals[i].RequestedAt), "requested at %s", approvals[i].RequestedAt)
+		}
+		assert.Nil(t, approvals[0].ApprovedAt)
+		require.NotNil(t, approvals[1].ApprovedAt)
+		assert.True(t, decided.Equal(*approvals[1].ApprovedAt))
+
+		require.Len(t, waits, 3)
+		row := waits[silent.ID]
+		assert.True(t, requested.Equal(row.CreatedAt))
+		row.CreatedAt = time.Time{}
+		assert.Equal(t, clickhouse.EventTriggerEventRecord{
+			TriggerID: silent.ID, EventKey: "silent", ProjectID: f.project,
+			SourceType: domain.EventSourceWorkflowStep, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: 3600,
+		}, row)
+	})
+}

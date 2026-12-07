@@ -17,7 +17,7 @@ Strait has two webhook models with different delivery guarantees:
 
 **Job webhooks** are configured on the job itself (`webhook_url`). When a run reaches a terminal state (`completed`, `failed`, `dead_letter`), Strait sends a signed POST to that URL. Delivery is retried in-memory up to 3 times.
 
-**Event trigger webhooks** are configured on wait-for-event steps (`notify_url`). These use durable delivery: Strait persists the delivery to the database before dispatch, so notifications survive process restarts.
+**Event trigger webhooks** announce a wait for an event. Set `event_notify_url` on a wait-for-event step, or `notify_url` when a running job waits for an event. These use durable delivery: the announcement is recorded in the transaction that creates the wait, so a process that stops cannot lose it, and Strait persists the delivery to the database before dispatch. The body names the `event_key`, the `trigger_id`, the `expires_at` time and the `callback_url` to send the event to.
 
 ## Setting Up a Job Webhook
 
