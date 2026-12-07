@@ -30,6 +30,31 @@ func (q trigDiesBeforeCommit) EnqueueInTx(ctx context.Context, tx store.DBTX, ru
 	return errors.New("worker died before commit")
 }
 
+// trigPausesBeforeCommit writes the run in the fire transaction and runs pause
+// while that transaction is still open.
+type trigPausesBeforeCommit struct {
+	queue.Queue
+	pause func()
+}
+
+func (q trigPausesBeforeCommit) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
+	if err := q.Queue.EnqueueInTx(ctx, tx, run); err != nil {
+		return err
+	}
+	q.pause()
+	return nil
+}
+
+// waitingForAdvisoryLock reports whether a session of this database is blocked
+// on an advisory lock.
+func (f trigCronFixture) waitingForAdvisoryLock(t *testing.T, ctx context.Context) bool {
+	t.Helper()
+	return f.count(t, ctx, `
+		SELECT count(*) FROM pg_locks
+		WHERE locktype = 'advisory' AND NOT granted
+		  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) > 0
+}
+
 // trigStoreWorkflowTrigger writes the run a workflow engine would. before runs
 // between the fire's checks and that write.
 type trigStoreWorkflowTrigger struct {
@@ -113,12 +138,6 @@ func TestTRIG042_WorkflowRunLimitHoldsAcrossCreations(t *testing.T) {
 			Status: domain.WfStatusPending, TriggeredBy: domain.TriggerManual,
 		}, nil, time.Now(), 1)
 	}
-	waiting := func() bool {
-		return f.count(t, ctx, `
-			SELECT count(*) FROM pg_locks
-			WHERE locktype = 'advisory' AND NOT granted
-			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) > 0
-	}
 
 	t.Run("S3 TRIG-042 two creations cannot both take the last place", func(t *testing.T) {
 		var wg conc.WaitGroup
@@ -131,12 +150,36 @@ func TestTRIG042_WorkflowRunLimitHoldsAcrossCreations(t *testing.T) {
 			}
 			wg.Go(func() { second <- create(f.st) })
 			// The second creation waits for the first to commit, then counts.
-			require.Eventually(t, waiting, 10*time.Second, 10*time.Millisecond)
+			require.Eventually(t, func() bool { return f.waitingForAdvisoryLock(t, ctx) }, 10*time.Second, 10*time.Millisecond)
 			return nil
 		}))
 
 		assert.ErrorIs(t, <-second, domain.ErrWorkflowRunLimit)
 		assert.Equal(t, 1, f.workflowRuns(t, ctx, wf.ID))
+	})
+}
+
+func TestTRIG038_SkipHoldsAcrossFires(t *testing.T) {
+	ctx := context.Background()
+	f := newTrigCronFixture(t, ctx)
+	_, err := f.pool.Exec(ctx, `UPDATE jobs SET cron_overlap_policy = 'skip' WHERE id = $1`, f.job.ID)
+	require.NoError(t, err)
+	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
+	next := at.Add(time.Minute)
+
+	t.Run("S4 TRIG-038 a fire waits for another fire's run before it counts", func(t *testing.T) {
+		var wg conc.WaitGroup
+		defer wg.Wait()
+
+		f.scheduler(ctx, trigPausesBeforeCommit{Queue: f.pq, pause: func() {
+			wg.Go(func() { f.scheduler(ctx, f.pq, next).triggerJob(ctx, *f.job) })
+			require.Eventually(t, func() bool { return f.waitingForAdvisoryLock(t, ctx) }, 10*time.Second, 10*time.Millisecond)
+		}}, at).triggerJob(ctx, *f.job)
+		wg.Wait()
+
+		assert.Equal(t, 1, f.runsFor(t, ctx, at))
+		assert.Zero(t, f.runsFor(t, ctx, next))
+		assert.Equal(t, 1, f.claims(t, ctx, next))
 	})
 }
 

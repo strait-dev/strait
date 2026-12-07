@@ -368,6 +368,13 @@ func (cs *CronScheduler) fireJobInTx(
 	if !claimed {
 		return cronJobDecision{status: cronStatusDuplicate}, nil
 	}
+	// Held to the end of the fire transaction and taken before anything is
+	// counted, so two fires cannot both see no active run or the same free quota.
+	if tx != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", cronAdmissionLockID(job.ProjectID)); err != nil {
+			return cronJobDecision{}, fmt.Errorf("acquire cron admission lock: %w", err)
+		}
+	}
 
 	switch job.CronOverlapPolicy {
 	case "", domain.OverlapPolicyAllow, domain.OverlapPolicyCancelRunning:
@@ -383,7 +390,7 @@ func (cs *CronScheduler) fireJobInTx(
 		return cronJobDecision{status: cronStatusError, reason: "unknown overlap policy " + string(job.CronOverlapPolicy)}, nil
 	}
 
-	if err := cs.checkCronAdmission(ctx, tx, job); err != nil {
+	if err := cs.checkCronAdmission(ctx, job); err != nil {
 		if isCronAdmissionLimitError(err) {
 			return cronJobDecision{status: cronStatusSkipped, reason: err.Error()}, nil
 		}
@@ -507,18 +514,12 @@ func (cs *CronScheduler) withCronFireTx(ctx context.Context, fn func(context.Con
 	return fn(ctx, nil)
 }
 
-// checkCronAdmission applies project quotas and the job rate limit. The advisory
-// lock is held to the end of the fire transaction, so two fires cannot take the
-// same quota slot.
-func (cs *CronScheduler) checkCronAdmission(ctx context.Context, tx store.DBTX, job *domain.Job) error {
+// checkCronAdmission applies project quotas and the job rate limit. The caller
+// holds the project's admission lock.
+func (cs *CronScheduler) checkCronAdmission(ctx context.Context, job *domain.Job) error {
 	limits, ok := cs.store.(CronAdmissionStore)
 	if !ok {
 		return nil
-	}
-	if tx != nil {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", cronAdmissionLockID(job.ProjectID)); err != nil {
-			return fmt.Errorf("acquire cron admission lock: %w", err)
-		}
 	}
 	return checkCronAdmissionLimits(ctx, limits, job)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -753,6 +754,25 @@ func TestCronScheduler_TriggerJob_AdmissionGuardUsesTransactionLock(t *testing.T
 
 	require.True(t, enqueued)
 	require.Equal(t, []int64{cronAdmissionLockID("proj-tx")}, s.tx.lockIDs)
+}
+
+func TestCronScheduler_TriggerJob_OverlapCountRunsUnderTheAdmissionLock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("S4 TRIG-038 the lock is held when active runs are counted", func(t *testing.T) {
+		t.Parallel()
+		s := &transactionalCronStore{mockCronStore: &mockCronStore{}}
+		var heldAtCount []int64
+		s.countActiveRunsForJobFn = func(context.Context, string) (int, error) {
+			heldAtCount = slices.Clone(s.tx.lockIDs)
+			return 0, nil
+		}
+
+		cs := NewCronScheduler(context.Background(), s, &mockQueue{}, nil)
+		cs.triggerJob(context.Background(), domain.Job{ID: "job-tx", ProjectID: "proj-tx", CronOverlapPolicy: domain.OverlapPolicySkip})
+
+		require.Equal(t, []int64{cronAdmissionLockID("proj-tx")}, heldAtCount)
+	})
 }
 
 func TestCronScheduler_CronFireDedupeTTLCoversDailyScheduleSkew(t *testing.T) {

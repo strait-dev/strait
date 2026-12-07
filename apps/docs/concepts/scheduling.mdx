@@ -118,6 +118,8 @@ Use `cron_overlap_policy` to choose what happens when a scheduled job fires whil
 | `skip` | Skip this tick if another run is still active. |
 | `cancel_running` | Cancel active runs, then create the new one. |
 
+Strait decides one scheduled run of a project at a time, so two scheduled times that fire together cannot both pass `skip`.
+
 ```json
 {
   "cron": "*/5 * * * *",
