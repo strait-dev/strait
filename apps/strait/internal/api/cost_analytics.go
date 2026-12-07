@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"strait/internal/store"
+
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -15,7 +17,7 @@ type CostTimeRangeInput struct {
 }
 
 type CostAnalyticsOutput struct {
-	Body any
+	Body *store.CostAnalytics
 }
 
 func (s *Server) handleGetCostAnalytics(ctx context.Context, input *CostTimeRangeInput) (*CostAnalyticsOutput, error) {

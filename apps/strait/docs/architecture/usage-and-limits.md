@@ -55,8 +55,10 @@ claimed runs have reserved), and decides:
 **Cost is recorded.** After a completed run the executor's `RunCostRecorder` seam writes the flat
 cost (`usage.RunCostRecorder`). One transaction adds the ledger row in `billing_cost_events`, adds
 to the `compute_cost` meter in `usage_daily`, drops the run's reservation, and announces each
-budget that the cost used up. Budgets sum the ledger by the time of each row. The cost reads
-(`/v1/analytics/costs`, project costs, CSV export) sum the `usage_daily` cost meters.
+budget that the cost used up. Budgets sum the ledger by the time of each row. The organization
+cost reads (history, project costs, CSV export, anomalies) sum the `usage_daily` cost meters;
+`/v1/analytics/costs` sums `cost_stats_hourly`. Reported cost is a separate field in project
+costs, the CSV export, anomaly alerts, and `/v1/analytics/costs`, never part of a priced total.
 `usage.Record` adds usage that already happened in the caller's transaction, with no refusal.
 
 **A running run reports cost.** `POST /sdk/v1/runs/{runID}/cost`, authenticated by the run

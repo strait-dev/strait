@@ -67,6 +67,8 @@ type AnomalyAlert struct {
 	SpikeRatio     float64         `json:"spike_ratio"`
 	TopContributor string          `json:"top_contributor"`
 	Severity       AnomalySeverity `json:"severity"`
+
+	ReportedCostMicro int64 `json:"reported_cost_microusd" doc:"What the organization's runs reported they spent today. It is never charged for, is not part of today_spend, and does not raise an alert by itself."`
 }
 
 // AnomalyDetector checks for spending spikes across organizations.
@@ -125,6 +127,7 @@ func (d *AnomalyDetector) detectForOrg(ctx context.Context, orgID string, today 
 	// Split records into today vs historical and find top contributor.
 	var todaySpend int64
 	var historicalSpend int64
+	var todayReported int64
 	historicalDays := make(map[string]bool)
 	topContributor := ""
 	var topContributorSpend int64
@@ -136,11 +139,12 @@ func (d *AnomalyDetector) detectForOrg(ctx context.Context, orgID string, today 
 
 		if dateStr == todayStr {
 			todaySpend += spend
+			todayReported += r.ReportedCostMicro
 			if spend > topContributorSpend {
 				topContributorSpend = spend
 				topContributor = r.ProjectID
 			}
-		} else {
+		} else if !reportedOnly(r) {
 			historicalSpend += spend
 			historicalDays[dateStr] = true
 		}
@@ -170,7 +174,15 @@ func (d *AnomalyDetector) detectForOrg(ctx context.Context, orgID string, today 
 		SpikeRatio:     spikeRatio,
 		TopContributor: topContributor,
 		Severity:       severity,
+
+		ReportedCostMicro: todayReported,
 	}, true, nil
+}
+
+// reportedOnly reports whether a row exists only because runs reported cost. Such a day
+// says nothing about priced spend, so it does not count toward the baseline.
+func reportedOnly(r usage.CostRecord) bool {
+	return r.ReportedCostMicro > 0 && r.RunsCount == 0 && r.ComputeCostMicro == 0 && r.UsageCostMicro == 0
 }
 
 func (d *AnomalyDetector) classifySeverity(ratio float64) AnomalySeverity {

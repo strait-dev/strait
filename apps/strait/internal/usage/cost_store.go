@@ -19,8 +19,11 @@ type CostRecord struct {
 	ComputeCostMicro int64
 	UsageTokensTotal int64
 	UsageCostMicro   int64
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// ReportedCostMicro is what runs reported they spent themselves. The cost reads fill
+	// it, it is never written from a record, and it is never part of a priced total.
+	ReportedCostMicro int64
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 // CostStore is the data access for run cost records and the cost reads.

@@ -13,16 +13,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// PgHealthQuerier provides live Postgres data that cannot be served from ClickHouse
-// (current job counts, queue depth).
+// PgHealthQuerier provides Postgres data that cannot be served from ClickHouse
+// (current job counts, queue depth, and the cost runs reported).
 type PgHealthQuerier interface {
 	CountJobs(ctx context.Context, projectID string) (total, active int, err error)
 	QueueDepth(ctx context.Context, projectID string) (int, error)
+	ReportedCost(ctx context.Context, projectID string, from, to time.Time) (int64, error)
 }
 
 // AnalyticsStore implements analytics queries against ClickHouse tables.
-// It falls back to a PgHealthQuerier for live operational data that only
-// exists in Postgres (job counts, queue depth).
+// It falls back to a PgHealthQuerier for data that only exists in Postgres
+// (job counts, queue depth, reported cost).
 type AnalyticsStore struct {
 	client     *Client
 	pgFallback PgHealthQuerier
@@ -194,6 +195,15 @@ func (s *AnalyticsStore) GetCostAnalytics(ctx context.Context, projectID string,
 		return nil, fmt.Errorf("clickhouse cost analytics by job rows: %w", err)
 	}
 
+	// Cost reports are not exported to ClickHouse.
+	if s.pgFallback != nil {
+		reported, err := s.pgFallback.ReportedCost(ctx, projectID, from, to)
+		if err != nil {
+			return nil, fmt.Errorf("clickhouse cost analytics reported cost: %w", err)
+		}
+		result.ReportedCostMicrousd = reported
+	}
+
 	return result, nil
 }
 
@@ -351,6 +361,15 @@ func (a *PgHealthAdapter) CountJobs(ctx context.Context, projectID string) (tota
 		return 0, 0, fmt.Errorf("count jobs: %w", err)
 	}
 	return total, active, nil
+}
+
+// ReportedCost implements PgHealthQuerier.
+func (a *PgHealthAdapter) ReportedCost(ctx context.Context, projectID string, from, to time.Time) (int64, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return 0, fmt.Errorf("reported cost: %w", err)
+	}
+	return store.New(a.pool).GetReportedCost(ctx, scope, from, to)
 }
 
 func (a *PgHealthAdapter) QueueDepth(ctx context.Context, projectID string) (int, error) {

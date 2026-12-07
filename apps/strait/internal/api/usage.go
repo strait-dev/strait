@@ -145,7 +145,7 @@ type GetProjectCostsInput struct {
 	From  string `query:"from"`
 	To    string `query:"to"`
 }
-type GetProjectCostsOutput struct{ Body any }
+type GetProjectCostsOutput struct{ Body []usage.ProjectCostEntry }
 
 func (s *Server) handleGetProjectCosts(ctx context.Context, input *GetProjectCostsInput) (*GetProjectCostsOutput, error) {
 	if s.costService == nil {

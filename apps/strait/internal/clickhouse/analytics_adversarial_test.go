@@ -264,6 +264,10 @@ func (f *failingPgHealthQuerier) QueueDepth(_ context.Context, _ string) (int, e
 	return 0, f.depthErr
 }
 
+func (*failingPgHealthQuerier) ReportedCost(context.Context, string, time.Time, time.Time) (int64, error) {
+	return 0, nil
+}
+
 func TestAnalyticsStore_PgFallback_CountJobsError(t *testing.T) {
 	t.Parallel()
 

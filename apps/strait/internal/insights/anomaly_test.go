@@ -143,6 +143,51 @@ func TestAnomalyDetector_DetectAnomalies_IgnoresUsageCost(t *testing.T) {
 	})
 }
 
+func TestAnomalyDetector_ReportedCost(t *testing.T) {
+	now := time.Now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	// history has days of priced spend, each day before today.
+	history := func(days int) []usage.CostRecord {
+		var records []usage.CostRecord
+		for i := 1; i <= days; i++ {
+			records = append(records, usage.CostRecord{ProjectID: "proj-a", PeriodDate: today.AddDate(0, 0, -i), ComputeCostMicro: 1000})
+		}
+		return records
+	}
+	detect := func(t *testing.T, records []usage.CostRecord) []AnomalyAlert {
+		t.Helper()
+		alerts, err := NewAnomalyDetector(&mockAnomalyStore{usageRecords: records}).DetectAnomalies(context.Background(), []string{"org-1"})
+		require.NoError(t, err)
+		return alerts
+	}
+
+	t.Run("INS-075 USE-061 an alert shows reported cost apart from the spend and the ratio", func(t *testing.T) {
+		alerts := detect(t, append(history(7),
+			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 5000, ReportedCostMicro: 70_000},
+			usage.CostRecord{ProjectID: "proj-b", PeriodDate: today, ReportedCostMicro: 1},
+		))
+
+		require.Len(t, alerts, 1)
+		assert.Equal(t, int64(5000), alerts[0].TodaySpend)
+		assert.Equal(t, int64(70_001), alerts[0].ReportedCostMicro)
+		assert.InDelta(t, 5.0, alerts[0].SpikeRatio, 1e-9)
+		assert.Equal(t, "proj-a", alerts[0].TopContributor)
+	})
+
+	t.Run("INS-075 USE-061 reported cost alone raises no alert", func(t *testing.T) {
+		assert.Empty(t, detect(t, append(history(7),
+			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 1000, ReportedCostMicro: 90_000},
+		)))
+	})
+
+	t.Run("INS-073 USE-061 a day with only reported cost is not a day of history", func(t *testing.T) {
+		assert.Empty(t, detect(t, append(history(6),
+			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today.AddDate(0, 0, -7), ReportedCostMicro: 400},
+			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 50_000},
+		)))
+	})
+}
+
 func TestClassifySeverity(t *testing.T) {
 	t.Run("INS-071 a ratio maps to warning, high, or critical", func(t *testing.T) {
 		tests := []struct {

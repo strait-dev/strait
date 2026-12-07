@@ -15,6 +15,8 @@ type CostAnalytics struct {
 	TotalSpendMicrousd int64       `json:"total_spend_microusd"`
 	RunCount           int         `json:"run_count"`
 	ByJob              []CostByJob `json:"by_job"`
+
+	ReportedCostMicrousd int64 `json:"reported_cost_microusd" doc:"What runs reported they spent themselves. It is never charged for and is not part of total_spend_microusd."`
 }
 
 // CostByJob breaks down cost by job.
@@ -65,11 +67,12 @@ func (q *Queries) GetCostAnalytics(ctx context.Context, projectID string, from, 
 func (q *Queries) getCostAnalyticsLive(ctx context.Context, projectID string, from, to time.Time, result *CostAnalytics) (*CostAnalytics, error) {
 	totalsQuery := `
 		SELECT COALESCE(SUM(compute_cost_microusd), 0),
-		       COALESCE(SUM(run_count), 0)
+		       COALESCE(SUM(run_count), 0),
+		       COALESCE(SUM(reported_cost_microusd), 0)
 		FROM cost_stats_hourly
 		WHERE project_id = $1 AND hour >= $2 AND hour < $3`
 	if err := q.db.QueryRow(ctx, totalsQuery, projectID, from, to).Scan(
-		&result.TotalSpendMicrousd, &result.RunCount,
+		&result.TotalSpendMicrousd, &result.RunCount, &result.ReportedCostMicrousd,
 	); err != nil {
 		return nil, fmt.Errorf("cost analytics launch totals: %w", err)
 	}
@@ -118,11 +121,12 @@ func (q *Queries) getCostAnalyticsLive(ctx context.Context, projectID string, fr
 func (q *Queries) getCostAnalyticsMaterialized(ctx context.Context, projectID string, from, to time.Time, result *CostAnalytics) (*CostAnalytics, error) {
 	totalsQuery := `
 		SELECT COALESCE(SUM(compute_cost_microusd), 0),
-		       COALESCE(SUM(run_count), 0)
+		       COALESCE(SUM(run_count), 0),
+		       COALESCE(SUM(reported_cost_microusd), 0)
 		FROM cost_stats_hourly
 		WHERE project_id = $1 AND hour >= $2 AND hour < $3`
 	if err := q.db.QueryRow(ctx, totalsQuery, projectID, from, to).Scan(
-		&result.TotalSpendMicrousd, &result.RunCount,
+		&result.TotalSpendMicrousd, &result.RunCount, &result.ReportedCostMicrousd,
 	); err != nil {
 		return nil, fmt.Errorf("materialized cost analytics totals: %w", err)
 	}
@@ -154,6 +158,26 @@ func (q *Queries) getCostAnalyticsMaterialized(ctx context.Context, projectID st
 	}
 
 	return result, nil
+}
+
+// GetReportedCost returns what the project's runs reported they spent between from and to.
+// It serves analytics backends that hold no reported cost of their own.
+func (q *Queries) GetReportedCost(ctx context.Context, scope ProjectScope, from, to time.Time) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetReportedCost")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("get reported cost: %w", err)
+	}
+	var reported int64
+	if err := q.db.QueryRow(ctx, `
+		SELECT COALESCE(SUM(reported_cost_microusd), 0)
+		FROM cost_stats_hourly
+		WHERE project_id = $1 AND hour >= $2 AND hour < $3`, projectID, from, to).Scan(&reported); err != nil {
+		return 0, fmt.Errorf("get reported cost: %w", err)
+	}
+	return reported, nil
 }
 
 // GetCostTrends returns a time-series of cost data points.

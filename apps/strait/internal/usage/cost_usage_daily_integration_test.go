@@ -111,6 +111,20 @@ func TestCostStoreUsageDaily(t *testing.T) {
 		assert.Equal(t, int64(7), records[0].UsageCostMicro)
 	})
 
+	t.Run("USE-061 the org cost read returns reported cost apart from the priced meters", func(t *testing.T) {
+		orgID, projectID := newOrgProject(t)
+		require.NoError(t, usage.PGStore{}.Add(ctx, testDB.Pool, projectID, usage.MeterComputeCost, today, 60))
+		require.NoError(t, usage.PGStore{}.Add(ctx, testDB.Pool, projectID, usage.MeterReportedCost, today, 900))
+
+		records, err := store.GetOrgCostForPeriod(ctx, orgID, today.AddDate(0, 0, -1), today)
+
+		require.NoError(t, err)
+		require.Len(t, records, 1)
+		assert.Equal(t, int64(60), records[0].ComputeCostMicro)
+		assert.Zero(t, records[0].UsageCostMicro)
+		assert.Equal(t, int64(900), records[0].ReportedCostMicro)
+	})
+
 	t.Run("the insights org list reads usage_daily", func(t *testing.T) {
 		orgID, projectID := newOrgProject(t)
 		require.NoError(t, usage.PGStore{}.Add(ctx, testDB.Pool, projectID, usage.MeterComputeCost, today, 5))

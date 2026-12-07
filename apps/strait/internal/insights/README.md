@@ -65,6 +65,9 @@ timestamps; migration `000008_usage`). It reads `usage_daily` and `projects` thr
 - Thresholds are per organization, not per project. The organization is the `org_id` on the
   project.
 - Cost comes from the `compute_cost` and `token_cost` meters in `usage_daily`; the run count in the cost reads comes from `runs`.
+- An alert carries today's `reported_cost` meter as `reported_cost_microusd`. It is not part of
+  the spend or the ratio, and a day with only reported cost is not a day of history. The
+  notification sent to project channels holds no organization amounts, this one included.
 
 ## Testing
 
