@@ -170,7 +170,7 @@ func TestListWorkflowStepDecisions(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListWorkflowStepDecisions(context.Background(), "workflow-run-1", "review", "approval", 25, &cursor)
+		got, err := New(db).ListWorkflowStepDecisions(context.Background(), "workflow-run-1", "review", "approval", 25, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.JSONEq(t, `{"reason":"risk"}`, string(got[0].Details))

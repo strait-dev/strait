@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"strait/internal/dbscan"
 	"strait/internal/domain"
@@ -77,7 +76,7 @@ func (q *Queries) GetJobGroup(ctx context.Context, scope ProjectScope, id string
 	return group, nil
 }
 
-func (q *Queries) ListJobGroups(ctx context.Context, scope ProjectScope, limit int, cursor *time.Time) ([]domain.JobGroup, error) {
+func (q *Queries) ListJobGroups(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobGroup, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobGroups")
 	defer span.End()
 
@@ -91,17 +90,10 @@ func (q *Queries) ListJobGroups(ctx context.Context, scope ProjectScope, limit i
 		FROM job_groups
 		WHERE project_id = $1 AND ` + liveProject("$1")
 
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -195,7 +187,7 @@ func (q *Queries) DeleteJobGroup(ctx context.Context, scope ProjectScope, id str
 
 // ListJobsByGroup returns the scope's jobs in one of the scope's groups. A
 // group of another project has none.
-func (q *Queries) ListJobsByGroup(ctx context.Context, scope ProjectScope, groupID string, limit int, cursor *time.Time) ([]domain.Job, error) {
+func (q *Queries) ListJobsByGroup(ctx context.Context, scope ProjectScope, groupID string, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobsByGroup")
 	defer span.End()
 
@@ -219,17 +211,10 @@ func (q *Queries) ListJobsByGroup(ctx context.Context, scope ProjectScope, group
 		  AND EXISTS (SELECT 1 FROM job_groups g WHERE g.id = jobs.group_id AND g.project_id = $2)
 		  AND ` + liveProject("$2")
 
-	args := []any{groupID, projectID}
-	param := 3
+	args := sqlArgs{groupID, projectID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"time"
 
 	"strait/internal/domain"
 
@@ -28,7 +27,7 @@ func (s *Server) handleListBatchOperations(ctx context.Context, input *ListBatch
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list batch operations")
 	}
-	return &ListBatchOperationsOutput{Body: paginatedResult(ops, limit, func(op domain.BatchOperation) string { return op.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListBatchOperationsOutput{Body: paginatedResult(ops, limit, func(op domain.BatchOperation) string { return rowCursor(op.CreatedAt, op.ID) })}, nil
 }
 
 type GetBatchOperationInput struct {

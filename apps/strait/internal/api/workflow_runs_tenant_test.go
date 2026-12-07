@@ -48,13 +48,13 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 			}
 			return nil, fmt.Errorf("workflow run not found")
 		},
-		ListWorkflowRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+		ListWorkflowRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 			return []domain.WorkflowRun{}, nil
 		},
 		ListWorkflowRunLabelsFunc: func(_ context.Context, _ string) (map[string]string, error) {
 			return map[string]string{"env": "prod"}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{}, nil
 		},
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
@@ -62,7 +62,7 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 				{ID: "step-1", StepRef: "step-one", WorkflowID: "wf-a"},
 			}, nil
 		},
-		ListWorkflowStepDecisionsFunc: func(_ context.Context, _ string, _ string, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepDecision, error) {
+		ListWorkflowStepDecisionsFunc: func(_ context.Context, _ string, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepDecision, error) {
 			return []domain.WorkflowStepDecision{}, nil
 		},
 		UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {

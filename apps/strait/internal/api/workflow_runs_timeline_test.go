@@ -34,7 +34,7 @@ func TestHandleGetWorkflowRunTimeline_Success(t *testing.T) {
 				FinishedAt: &end,
 			}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{
 				{
 					ID:         "sr-1",
@@ -96,7 +96,7 @@ func TestHandleGetWorkflowRunTimeline_ParallelDetection(t *testing.T) {
 				FinishedAt: &end,
 			}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			// Two overlapping steps (parallel).
 			return []domain.WorkflowStepRun{
 				{
@@ -170,7 +170,7 @@ func TestHandleGetWorkflowRunTimeline_EmptySteps(t *testing.T) {
 				StartedAt: &now,
 			}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{}, nil
 		},
 	}

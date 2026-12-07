@@ -53,7 +53,7 @@ func TestNewListRunsQuery_BuildsFilters(t *testing.T) {
 		query.limit,
 	)
 	require.NotNil(t, query.cursor)
-	require.True(t, query.cursor.Equal(cursor))
+	require.True(t, query.cursor.CreatedAt.Equal(cursor))
 }
 
 func TestNewListRunsQuery_MetadataFilters(t *testing.T) {
@@ -100,7 +100,7 @@ func TestNewListRunsQuery_InvalidFilters(t *testing.T) {
 		{name: "invalid payload", input: ListRunsInput{PayloadContains: "{"}, want: "payload_contains must be valid JSON"},
 		{name: "invalid execution mode", input: ListRunsInput{ExecutionMode: "invalid"}, want: "execution_mode is invalid"},
 		{name: "invalid failure reason", input: ListRunsInput{FailureReason: "invalid"}, want: "failure_reason is invalid"},
-		{name: "invalid cursor", input: ListRunsInput{Cursor: "not-time"}, want: "cursor must be a valid RFC3339 timestamp"},
+		{name: "invalid cursor", input: ListRunsInput{Cursor: "not-time"}, want: "cursor must be a next_cursor value or an RFC3339 timestamp"},
 	}
 
 	for _, tt := range tests {

@@ -288,9 +288,10 @@ func TestListNotificationDeliveries_Cursor(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
-	// Use the created_at of the last item as cursor.
-	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := st.ListNotificationDeliveries(ctx, projectID, 2, &cursor)
+	// Use the creation time and id of the last item as cursor.
+	last := page1[len(page1)-1]
+	cursor := &domain.PageCursor{CreatedAt: last.CreatedAt, ID: last.ID}
+	page2, err := st.ListNotificationDeliveries(ctx, projectID, 2, cursor)
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 

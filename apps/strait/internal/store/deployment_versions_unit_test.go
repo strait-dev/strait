@@ -231,8 +231,8 @@ func TestListDeploymentVersionsUnit(t *testing.T) {
 		now := time.Now().UTC()
 		cursor := now.Add(time.Minute)
 		db := &mockDBTX{queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-			require.Contains(t, sql, "ORDER BY created_at DESC")
-			require.Equal(t, []any{"project-1", "production", &cursor, 50}, args)
+			require.Contains(t, sql, "ORDER BY created_at DESC, id DESC")
+			require.Equal(t, []any{"project-1", "production", cursor, 50}, args)
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
 					fillDeploymentVersionDest(dest, "deployment-1", domain.DeploymentVersionStatusDraft, now, false)
@@ -241,7 +241,7 @@ func TestListDeploymentVersionsUnit(t *testing.T) {
 			}}, nil
 		}}
 
-		got, err := New(db).ListDeploymentVersions(context.Background(), "project-1", "production", 0, &cursor)
+		got, err := New(db).ListDeploymentVersions(context.Background(), "project-1", "production", 0, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "deployment-1", got[0].ID)

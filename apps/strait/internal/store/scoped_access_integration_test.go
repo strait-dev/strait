@@ -154,11 +154,11 @@ func TestScopedListCursor(t *testing.T) {
 	newestGroupB := newScopedGroup(t, ctx, q, b)
 
 	t.Run("DB-006 a cursor taken from another project is only a position", func(t *testing.T) {
-		listedEnvs, err := q.ListEnvironments(ctx, a.project, 10, &newestEnvB.CreatedAt)
+		listedEnvs, err := q.ListEnvironments(ctx, a.project, 10, new(domain.NewPageCursor(newestEnvB.CreatedAt, newestEnvB.ID)))
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []string{envs[0].ID, envs[1].ID, envs[2].ID}, environmentIDs(listedEnvs))
 
-		listedGroups, err := q.ListJobGroups(ctx, a.project, 10, &newestGroupB.CreatedAt)
+		listedGroups, err := q.ListJobGroups(ctx, a.project, 10, new(domain.NewPageCursor(newestGroupB.CreatedAt, newestGroupB.ID)))
 		require.NoError(t, err)
 		require.Len(t, listedGroups, len(groups))
 		for _, group := range listedGroups {

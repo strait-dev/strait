@@ -153,7 +153,7 @@ func TestRunsCancelReachesEveryDescendant(t *testing.T) {
 				return 0, nil
 			}
 		},
-		ListChildRunsFunc: func(_ context.Context, parentID string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, parentID string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if cursor != nil {
 				return nil, nil
 			}

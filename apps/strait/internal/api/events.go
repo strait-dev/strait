@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"time"
 
 	"strait/internal/domain"
 
@@ -35,6 +34,6 @@ func (s *Server) handleListRunEvents(ctx context.Context, input *ListRunEventsIn
 		return nil, huma.Error500InternalServerError("failed to list events")
 	}
 	return &ListRunEventsOutput{Body: paginatedResult(events, limit, func(e domain.RunEvent) string {
-		return e.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(e.CreatedAt, e.ID)
 	})}, nil
 }

@@ -123,7 +123,7 @@ func (s *Server) handleListDeploymentVersions(ctx context.Context, input *ListDe
 		return nil, huma.Error500InternalServerError("failed to list deployment versions")
 	}
 	return &ListDeploymentVersionsOutput{Body: paginatedResult(versions, limit, func(v domain.DeploymentVersion) string {
-		return v.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(v.CreatedAt, v.ID)
 	})}, nil
 }
 

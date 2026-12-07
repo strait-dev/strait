@@ -121,7 +121,7 @@ func TestListJobDependenciesUnit(t *testing.T) {
 			},
 		}
 
-		deps, err := New(db).ListJobDependencies(context.Background(), "job-1", 25, &cursor)
+		deps, err := New(db).ListJobDependencies(context.Background(), "job-1", 25, &domain.PageCursor{CreatedAt: cursor})
 
 		require.NoError(t, err)
 		require.Equal(t, []domain.JobDependency{dep}, deps)

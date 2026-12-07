@@ -161,11 +161,11 @@ func TestDeepSec_ListJobsFiltersEnvironmentScopedResults(t *testing.T) {
 
 	var scopes []store.TenantScope
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			scopes = append(scopes, scope)
 			return nil, nil
 		},
-		ListJobsByTagFunc: func(_ context.Context, scope store.TenantScope, _, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByTagFunc: func(_ context.Context, scope store.TenantScope, _, _ string, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			scopes = append(scopes, scope)
 			return nil, nil
 		},
@@ -173,7 +173,7 @@ func TestDeepSec_ListJobsFiltersEnvironmentScopedResults(t *testing.T) {
 			scopes = append(scopes, scope)
 			return nil, store.ErrJobNotFound
 		},
-		ListBatchOperationsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *time.Time) ([]domain.BatchOperation, error) {
+		ListBatchOperationsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.BatchOperation, error) {
 			scopes = append(scopes, scope)
 			return nil, nil
 		},

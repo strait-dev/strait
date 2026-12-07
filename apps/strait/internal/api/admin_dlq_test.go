@@ -20,7 +20,7 @@ import (
 func TestHandleAdminListDLQ_OK(t *testing.T) {
 	t.Parallel()
 	mock := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			require.NotEmpty(t, projectID)
 
 			return []domain.JobRun{{
@@ -219,7 +219,7 @@ func TestHandleAdminListDLQ_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{
 				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", Status: domain.RunStateDeadLetter, CreatedAt: time.Now().Add(-time.Minute)},
 				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", Status: domain.RunStateDeadLetter, CreatedAt: time.Now().Add(-2 * time.Minute)},
@@ -256,11 +256,11 @@ func TestHandleAdminListDLQ_FilteredEnvironmentScopeFiltersForeignRuns(t *testin
 	filteredCalls := 0
 	unfilteredCalls := 0
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			unfilteredCalls++
 			return nil, nil
 		},
-		ListDeadLetterRunsFilteredFunc: func(_ context.Context, _ string, _ *string, masked *bool, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFilteredFunc: func(_ context.Context, _ string, _ *string, masked *bool, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			filteredCalls++
 			require.False(t, masked ==
 				nil ||
@@ -342,11 +342,11 @@ func TestHandleAdminListDLQ_MaskedFilter(t *testing.T) {
 	filteredCalls := 0
 	unfilteredCalls := 0
 	mock := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			unfilteredCalls++
 			return nil, nil
 		},
-		ListDeadLetterRunsFilteredFunc: func(_ context.Context, projectID string, jobID *string, masked *bool, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFilteredFunc: func(_ context.Context, projectID string, jobID *string, masked *bool, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			filteredCalls++
 			require.NotEmpty(t, projectID)
 			require.False(t, masked ==

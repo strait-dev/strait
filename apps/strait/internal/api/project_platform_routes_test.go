@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -56,11 +55,11 @@ func TestSecurityPlatformRoutesStayInCallerOrganization(t *testing.T) {
 				*reached++
 				return nil, nil
 			},
-			ListRunsByOrgFunc: func(context.Context, store.OrgScope, int, *time.Time) ([]domain.JobRun, error) {
+			ListRunsByOrgFunc: func(context.Context, store.OrgScope, int, *domain.PageCursor) ([]domain.JobRun, error) {
 				*reached++
 				return nil, nil
 			},
-			ListJobsByOrgFunc: func(context.Context, store.OrgScope, int, *time.Time) ([]domain.Job, error) {
+			ListJobsByOrgFunc: func(context.Context, store.OrgScope, int, *domain.PageCursor) ([]domain.Job, error) {
 				*reached++
 				return nil, nil
 			},
@@ -142,7 +141,7 @@ func TestSecurityOrgQueryReadsStayInCallerOrganization(t *testing.T) {
 				}
 				return store.NewOrgScope(orgID, projB)
 			},
-			ListAPIKeysByOrgFunc: func(context.Context, string, int, *time.Time) ([]domain.APIKey, error) {
+			ListAPIKeysByOrgFunc: func(context.Context, string, int, *domain.PageCursor) ([]domain.APIKey, error) {
 				return nil, nil
 			},
 		}

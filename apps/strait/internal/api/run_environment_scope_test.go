@@ -29,12 +29,13 @@ func TestListDeadLetterRunsForEnvironment_PaginatesUntilLimit(t *testing.T) {
 		ProjectID: "proj-1",
 		CreatedAt: base.Add(-24 * time.Second),
 	})
-	secondPageCursor := firstPage[len(firstPage)-1].CreatedAt
+	lastOfFirstPage := firstPage[len(firstPage)-1]
+	secondPageCursor := domain.NewPageCursor(lastOfFirstPage.CreatedAt, lastOfFirstPage.ID)
 
 	listCalls := 0
 	jobLookups := make(map[string]int)
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			require.Equal(t, "proj-1", projectID)
 			require.Equal(t, 25, limit)
 
@@ -85,7 +86,7 @@ func TestDeadLetterRunIDsForEnvironment_ReplaysAllowedRunIDs(t *testing.T) {
 
 	jobLookups := make(map[string]int)
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, _ string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, _ string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			require.Equal(t, 4, limit)
 
 			if cursor != nil {
@@ -122,7 +123,7 @@ func TestDeadLetterRunIDsForEnvironment_NoMatches(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", CreatedAt: time.Now()}}, nil
 		},
 		GetJobFunc: func(_ context.Context, jobID string) (*domain.Job, error) {

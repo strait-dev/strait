@@ -397,7 +397,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "project",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByProject(context.Background(), "project-1", 25, &cursor)
+					return q.ListAPIKeysByProject(context.Background(), "project-1", 25, &domain.PageCursor{CreatedAt: cursor})
 				},
 				wantSQL:  "WHERE project_id = $1",
 				wantArgs: []any{"project-1", cursor, 25},
@@ -405,7 +405,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "org",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByOrg(context.Background(), "org-1", 25, &cursor)
+					return q.ListAPIKeysByOrg(context.Background(), "org-1", 25, &domain.PageCursor{CreatedAt: cursor})
 				},
 				wantSQL:  "WHERE org_id = $1",
 				wantArgs: []any{"org-1", cursor, 25},
@@ -815,7 +815,7 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 			},
 		}
 
-		runs, err := New(db).ListRunsByOrg(context.Background(), unitOrgScope(), 25, &cursor)
+		runs, err := New(db).ListRunsByOrg(context.Background(), unitOrgScope(), 25, &domain.PageCursor{CreatedAt: cursor})
 
 		require.NoError(t, err)
 		require.Len(t, runs, 1)
@@ -836,7 +836,7 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 			},
 		}
 
-		jobs, err := New(db).ListJobsByOrg(context.Background(), unitOrgScope(), 25, &cursor)
+		jobs, err := New(db).ListJobsByOrg(context.Background(), unitOrgScope(), 25, &domain.PageCursor{CreatedAt: cursor})
 
 		require.NoError(t, err)
 		require.Len(t, jobs, 1)

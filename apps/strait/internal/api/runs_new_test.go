@@ -168,7 +168,7 @@ func TestHandleListRuns_TriggeredByFilter(t *testing.T) {
 
 	var capturedTriggeredBy *string
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, triggeredBy, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, triggeredBy, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			capturedTriggeredBy = triggeredBy
 			return []domain.JobRun{}, nil
 		},
@@ -187,7 +187,7 @@ func TestHandleListRuns_ExecutionModeFilter_HTTP(t *testing.T) {
 
 	var capturedMode *domain.ExecutionMode
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, em *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, em *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			capturedMode = em
 			return []domain.JobRun{}, nil
 		},
@@ -221,7 +221,7 @@ func TestHandleListRuns_ExecutionModeFilter_NoFilter(t *testing.T) {
 
 	var capturedMode *domain.ExecutionMode
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, em *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, em *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			capturedMode = em
 			return []domain.JobRun{}, nil
 		},
@@ -239,7 +239,7 @@ func TestHandleListRuns_StatusesMultiValueFiltersResults_Unit(t *testing.T) {
 
 	var capturedStatus *domain.RunStateName
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, status *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, status *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			capturedStatus = status
 			return []domain.JobRun{
 				{ID: "run-failed", Status: domain.RunStateFailed, CreatedAt: time.Now().Add(-time.Minute)},
@@ -275,7 +275,7 @@ func TestHandleListRuns_TagFilterComposesWithExecutionMode(t *testing.T) {
 
 	var capturedMode *domain.ExecutionMode
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, executionMode *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, executionMode *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			capturedMode = executionMode
 			return []domain.JobRun{
 				{ID: "run-infra", Status: domain.RunStateFailed, Tags: map[string]string{"team": "infra"}, CreatedAt: time.Now().Add(-time.Minute)},
@@ -672,7 +672,7 @@ func TestHandleListRuns_FailureReasonFilter(t *testing.T) {
 	t.Parallel()
 	var captured *domain.FailureReason
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, failureReason *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, failureReason *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			captured = failureReason
 			return []domain.JobRun{}, nil
 		},
@@ -690,7 +690,7 @@ func TestHandleListRuns_FailureReasonFilterEmpty(t *testing.T) {
 	t.Parallel()
 	var captured *domain.FailureReason
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, failureReason *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, failureReason *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			captured = failureReason
 			return []domain.JobRun{}, nil
 		},

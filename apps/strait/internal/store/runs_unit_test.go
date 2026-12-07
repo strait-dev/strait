@@ -795,7 +795,7 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 			&executionMode,
 			&reason,
 			25,
-			&cursor,
+			&domain.PageCursor{CreatedAt: cursor},
 		)
 
 		require.NoError(t, err)
@@ -923,7 +923,7 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 			&executionMode,
 			&reason,
 			25,
-			&cursor,
+			&domain.PageCursor{CreatedAt: cursor},
 		)
 
 		require.NoError(t, err)

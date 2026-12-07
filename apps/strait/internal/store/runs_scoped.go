@@ -137,7 +137,7 @@ func (q *Queries) GetRunsByIDsScoped(ctx context.Context, scope TenantScope, ids
 }
 
 // ListRunsScoped lists the runs of the scope, newest first.
-func (q *Queries) ListRunsScoped(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsScoped")
 	defer span.End()
 
@@ -145,13 +145,15 @@ func (q *Queries) ListRunsScoped(ctx context.Context, scope TenantScope, limit i
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
 	}
-	return q.queryRuns(ctx, "list runs", `
-		SELECT `+runSelectColumns()+` FROM runs r
+	args := sqlArgs{projectID, environmentID}
+	query := `
+		SELECT ` + runSelectColumns() + ` FROM runs r
 		WHERE r.project_id = $1
 		  AND ($2::text = '' OR r.environment_id = NULLIF($2::text, '')::uuid)
-		  AND ($3::timestamptz IS NULL OR r.created_at < $3::timestamptz)
-		  AND `+liveProject("$1")+`
-		ORDER BY r.created_at DESC LIMIT $4`, projectID, environmentID, cursor, limit)
+		  AND ` + liveProject("$1") +
+		keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst) +
+		keysetOrder("r.created_at", "r.id", newestFirst) + " LIMIT " + args.add(limit)
+	return q.queryRuns(ctx, "list runs", query, args...)
 }
 
 // UpdateRunStatusScoped is UpdateRunStatus for a run of the scope; a cancel is a move to canceled.

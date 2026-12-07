@@ -220,10 +220,10 @@ func BenchmarkUsersAffectedByRoleMutation(b *testing.B) {
 
 func rbacInvalidationTestServer(roles []domain.ProjectRole, members []domain.ProjectMemberRole) *Server {
 	ms := &APIStoreMock{}
-	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
+	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
 		return roles, nil
 	}
-	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
+	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 		return members, nil
 	}
 	return &Server{store: ms}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -20,7 +19,7 @@ func TestTenantIso_JobDeps_List_RejectsCrossProject(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-bbb"}, nil
 		},
-		ListJobDependenciesFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobDependency, error) {
+		ListJobDependenciesFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobDependency, error) {
 			require.Fail(t,
 
 				"ListJobDependencies must not be called for cross-project access")
@@ -46,7 +45,7 @@ func TestTenantIso_JobDeps_List_RejectsCrossEnv(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-aaa", EnvironmentID: "env-staging"}, nil
 		},
-		ListJobDependenciesFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobDependency, error) {
+		ListJobDependenciesFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobDependency, error) {
 			require.Fail(t,
 
 				"ListJobDependencies must not be called for cross-env access")

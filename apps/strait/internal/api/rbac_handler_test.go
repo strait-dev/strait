@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -82,7 +81,7 @@ func TestHandleListRoles(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
+	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
 		return []domain.ProjectRole{{ID: "role_1", Name: "admin"}}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
@@ -293,7 +292,7 @@ func TestHandleListMembers(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
+	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 		return []domain.ProjectMemberRole{
 			{ID: "m1", UserID: "user-1", RoleID: "role-1"},
 			{ID: "m2", UserID: "user-2", RoleID: "role-2"},
@@ -388,7 +387,7 @@ func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 		}
 		return &domain.ProjectRole{ID: roleID, ProjectID: projectID, Name: "operator", Permissions: []string{domain.ScopeJobsWrite}}, nil
 	}
-	ms.ListProjectRolesFunc = func(_ context.Context, gotProjectID string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
+	ms.ListProjectRolesFunc = func(_ context.Context, gotProjectID string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
 		require.Equal(t, projectID, gotProjectID)
 
 		return []domain.ProjectRole{
@@ -397,7 +396,7 @@ func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 			{ID: otherRoleID, ProjectID: projectID},
 		}, nil
 	}
-	ms.ListProjectMembersFunc = func(_ context.Context, gotProjectID string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
+	ms.ListProjectMembersFunc = func(_ context.Context, gotProjectID string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 		require.Equal(t, projectID, gotProjectID)
 
 		return []domain.ProjectMemberRole{
@@ -458,7 +457,7 @@ func TestHandleDeleteRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 		}
 		return &domain.ProjectRole{ID: roleID, ProjectID: projectID, Name: "operator", Permissions: []string{domain.ScopeJobsRead}}, nil
 	}
-	ms.ListProjectRolesFunc = func(_ context.Context, gotProjectID string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
+	ms.ListProjectRolesFunc = func(_ context.Context, gotProjectID string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
 		require.Equal(t, projectID, gotProjectID)
 
 		return []domain.ProjectRole{
@@ -467,7 +466,7 @@ func TestHandleDeleteRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 			{ID: otherRoleID, ProjectID: projectID},
 		}, nil
 	}
-	ms.ListProjectMembersFunc = func(_ context.Context, gotProjectID string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
+	ms.ListProjectMembersFunc = func(_ context.Context, gotProjectID string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 		require.Equal(t, projectID, gotProjectID)
 
 		return []domain.ProjectMemberRole{
@@ -678,7 +677,7 @@ func TestHandleListRoles_Empty(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
+	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
 		return []domain.ProjectRole{}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
@@ -700,7 +699,7 @@ func TestHandleListRoles_StoreError(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
+	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
 		return nil, fmt.Errorf("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
@@ -863,7 +862,7 @@ func TestHandleListMembers_Empty(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
+	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 		return []domain.ProjectMemberRole{}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
@@ -885,7 +884,7 @@ func TestHandleListMembers_StoreError(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
+	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 		return nil, fmt.Errorf("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)

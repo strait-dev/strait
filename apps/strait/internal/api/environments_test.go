@@ -123,7 +123,7 @@ func TestHandleGetEnvironment_EnvironmentScopedCallerCannotReadOtherEnvironment(
 func TestHandleListEnvironments_EmptyList(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
 			return []domain.Environment{}, nil
 		},
 	}
@@ -145,7 +145,7 @@ func TestHandleListEnvironments_Pagination(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, limit int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, limit int, _ *domain.PageCursor) ([]domain.Environment, error) {
 			// Handler requests limit+1 to detect has_more. Return limit items to trigger it.
 			envs := make([]domain.Environment, 0, limit)
 			for i := range limit {
@@ -187,7 +187,7 @@ func TestHandleListEnvironments_EnvironmentScopedCallerOnlySeesOwnEnvironment(t 
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
 			projectID := tenant.ProjectID()
 			require.Equal(t, "proj-1", projectID)
 

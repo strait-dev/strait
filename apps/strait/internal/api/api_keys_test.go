@@ -169,7 +169,7 @@ func TestHandleCreateAPIKey_StoreError(t *testing.T) {
 func TestHandleListAPIKeys_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListAPIKeysByProjectFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByProjectFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			require.Equal(t, "proj-1", projectID)
 
 			now := time.Now().UTC()
@@ -207,7 +207,7 @@ func TestHandleListAPIKeys_MissingProjectID(t *testing.T) {
 func TestHandleListAPIKeys_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListAPIKeysByProjectFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByProjectFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			return nil, errors.New("boom")
 		},
 	}
@@ -785,7 +785,7 @@ func TestOrgScopedKey_CanAccessAllProjectsInOrg(t *testing.T) {
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 		ResolveOrgScopeFunc:     orgScopeStub,
-		ListRunsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			orgID := org.OrgID()
 			require.Equal(t, "org-1", orgID)
 
@@ -850,7 +850,7 @@ func TestOrgScopedKey_ListReturnsOrgKeys(t *testing.T) {
 			}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(context.Context, string) error { return nil },
-		ListAPIKeysByOrgFunc: func(_ context.Context, orgID string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByOrgFunc: func(_ context.Context, orgID string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			require.Equal(t, "org-1", orgID)
 
 			return []domain.APIKey{
@@ -888,7 +888,7 @@ func TestOrgScopedKey_ListRejectsProjectScopedCaller(t *testing.T) {
 			}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(context.Context, string) error { return nil },
-		ListAPIKeysByOrgFunc: func(context.Context, string, int, *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByOrgFunc: func(context.Context, string, int, *domain.PageCursor) ([]domain.APIKey, error) {
 			require.Fail(t,
 
 				"project-scoped caller must not reach org-wide key list")
@@ -934,7 +934,7 @@ func TestOrgScopedKey_ListClearsAndRestoresProjectRLSContext(t *testing.T) {
 			}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(context.Context, string) error { return nil },
-		ListAPIKeysByOrgFunc: func(context.Context, string, int, *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByOrgFunc: func(context.Context, string, int, *domain.PageCursor) ([]domain.APIKey, error) {
 			return []domain.APIKey{{ID: "key-1", ProjectID: "proj-other", OrgID: "org-1", CreatedAt: time.Now().UTC()}}, nil
 		},
 	}

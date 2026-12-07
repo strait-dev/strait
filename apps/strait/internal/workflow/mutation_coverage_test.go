@@ -410,7 +410,7 @@ func TestMutationCoverage_WorkflowCompletionParentListErrors(t *testing.T) {
 					assert.Equal(t, tt.wantStatus, to)
 					return nil
 				},
-				listStepRunsByWorkflowRun: func(context.Context, string, int, *time.Time) ([]domain.WorkflowStepRun, error) {
+				listStepRunsByWorkflowRun: func(context.Context, string, int, *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 					return nil, listErr
 				},
 			}

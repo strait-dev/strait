@@ -110,7 +110,7 @@ func TestListAuditEvents_TimeWindowCap_Accepts89Days(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListAuditEventsFunc: func(_ context.Context, _ string, _, _, _ string, _ int, _ *time.Time, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(_ context.Context, _ string, _, _, _ string, _ int, _ *domain.PageCursor, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
 			return []domain.AuditEvent{}, nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),

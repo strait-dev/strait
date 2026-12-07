@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"log/slog"
-	"time"
 
 	"strait/internal/access"
 	"strait/internal/domain"
@@ -80,7 +79,7 @@ func (s *Server) handleListOrgRuns(ctx context.Context, input *ListOrgRunsInput)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list runs")
 	}
-	return &ListOrgRunsOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string { return run.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListOrgRunsOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string { return rowCursor(run.CreatedAt, run.ID) })}, nil
 }
 
 type ListOrgJobsInput struct {
@@ -113,5 +112,5 @@ func (s *Server) handleListOrgJobs(ctx context.Context, input *ListOrgJobsInput)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list jobs")
 	}
-	return &ListOrgJobsOutput{Body: paginatedResult(jobs, limit, func(job domain.Job) string { return job.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListOrgJobsOutput{Body: paginatedResult(jobs, limit, func(job domain.Job) string { return rowCursor(job.CreatedAt, job.ID) })}, nil
 }

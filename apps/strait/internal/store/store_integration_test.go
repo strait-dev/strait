@@ -1175,7 +1175,7 @@ func TestListRunsByProject(t *testing.T) {
 	assertTimesDesc(t, extractRunCreatedAt(firstPage))
 
 	cursor := firstPage[len(firstPage)-1].CreatedAt
-	secondPage, err := q.ListRunsByProject(ctx, projectID, nil, nil, nil, nil, nil, nil, nil, nil, 2, &cursor)
+	secondPage, err := q.ListRunsByProject(ctx, projectID, nil, nil, nil, nil, nil, nil, nil, nil, 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, secondPage,
 
@@ -3934,7 +3934,7 @@ func TestWorkflowRun_CRUD(t *testing.T) {
 
 	// Cursor-based pagination: use created_at of the first result as cursor to get the next page
 	cursor := listed[0].CreatedAt
-	paged, err := q.ListWorkflowRuns(ctx, workflow.ID, 1, &cursor)
+	paged, err := q.ListWorkflowRuns(ctx, workflow.ID, 1, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, paged, 1)
 	require.Equal(t, run2.ID,
@@ -6392,7 +6392,7 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 
 	// Page 2: use cursor
 	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, &cursor)
+	page2, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 2)
 
@@ -6408,7 +6408,7 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 
 	// Page 3: last item
 	cursor2 := page2[len(page2)-1].CreatedAt
-	page3, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, &cursor2)
+	page3, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, &domain.PageCursor{CreatedAt: cursor2})
 	require.NoError(t, err)
 	require.Len(t, page3, 1)
 
@@ -6548,7 +6548,7 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 	require.Len(t, page1, 2)
 
 	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := q.ListWorkflowRunsByProject(ctx, projectID, nil, 2, &cursor)
+	page2, err := q.ListWorkflowRunsByProject(ctx, projectID, nil, 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 
@@ -8550,7 +8550,7 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 	require.Len(t, page1, 2)
 
 	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := q.ListAuditEvents(ctx, projectID, "", "", "", 2, &cursor, nil, nil, false)
+	page2, err := q.ListAuditEvents(ctx, projectID, "", "", "", 2, &domain.PageCursor{CreatedAt: cursor}, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, page2, 2)
 
@@ -8603,7 +8603,7 @@ func TestTagPolicy_CreateListDelete(t *testing.T) {
 	require.Len(t, list, 2)
 
 	cursor := list[len(list)-1].CreatedAt
-	next, err := q.ListTagPolicies(ctx, projectID, "job", userID, 10, &cursor)
+	next, err := q.ListTagPolicies(ctx, projectID, "job", userID, 10, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, next, 0)
 
@@ -10082,7 +10082,7 @@ func TestListEventTriggersByProject_Cursor(t *testing.T) {
 	middle := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-cursor-middle-"+newID(), now.Add(-2*time.Minute), nil, nil)
 	old := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-cursor-old-"+newID(), now.Add(-3*time.Minute), nil, nil)
 
-	list, err := q.ListEventTriggersByProject(ctx, projectID, "", "", "", "", 10, new(middle.RequestedAt))
+	list, err := q.ListEventTriggersByProject(ctx, projectID, "", "", "", "", 10, new(domain.NewPageCursor(middle.RequestedAt, middle.ID)))
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.Equal(t, old.ID,

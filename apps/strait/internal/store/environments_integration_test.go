@@ -145,7 +145,7 @@ func TestListEnvironments(t *testing.T) {
 	require.Len(t, page1, 2)
 
 	cursor := page1[1].CreatedAt
-	page2, err := q.ListEnvironments(ctx, scopedProject(projectID), 2, &cursor)
+	page2, err := q.ListEnvironments(ctx, scopedProject(projectID), 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 

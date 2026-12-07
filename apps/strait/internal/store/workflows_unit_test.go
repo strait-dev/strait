@@ -251,7 +251,7 @@ func TestWorkflowListQueries(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListWorkflows(context.Background(), "project-1", 2, &cursor)
+		got, err := New(db).ListWorkflows(context.Background(), "project-1", 2, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "workflow-1", got[0].ID)
@@ -338,7 +338,7 @@ func TestWorkflowListQueries(t *testing.T) {
 
 		_, err := q.ListWorkflowsByTag(context.Background(), "project-1", "team", "", 5, nil)
 		require.NoError(t, err)
-		_, err = q.ListWorkflowsByTag(context.Background(), "project-1", "team", "platform", 5, &cursor)
+		_, err = q.ListWorkflowsByTag(context.Background(), "project-1", "team", "platform", 5, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Equal(t, 2, calls)
 	})

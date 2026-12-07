@@ -23,7 +23,7 @@ func TestAuditReadAccess_ListAuditEvents(t *testing.T) {
 	var captured []domain.AuditEvent
 
 	ms := &APIStoreMock{
-		ListAuditEventsFunc: func(_ context.Context, _ string, _, _, _ string, _ int, _ *time.Time, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(_ context.Context, _ string, _, _, _ string, _ int, _ *domain.PageCursor, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
 			return []domain.AuditEvent{
 				{ID: "ev-1", Action: domain.AuditActionJobCreated, CreatedAt: time.Now()},
 			}, nil
@@ -133,7 +133,7 @@ func TestAuditReadAccess_EnvironmentScopedKeyRejected(t *testing.T) {
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-staging")
 
 	srv := newTestServer(t, &APIStoreMock{
-		ListAuditEventsFunc: func(context.Context, string, string, string, string, int, *time.Time, *time.Time, *time.Time, bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(context.Context, string, string, string, string, int, *domain.PageCursor, *time.Time, *time.Time, bool) ([]domain.AuditEvent, error) {
 			require.Fail(t,
 
 				"ListAuditEvents must not be called for environment-scoped audit access")
@@ -201,7 +201,7 @@ func TestAuditReadAccess_ListSecrets(t *testing.T) {
 	var captured []domain.AuditEvent
 
 	ms := &APIStoreMock{
-		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			return []domain.JobSecret{
 				{ID: "sec-1", ProjectID: "proj-1", SecretKey: "DB_PASS", CreatedAt: time.Now()},
 			}, nil
@@ -280,7 +280,7 @@ func TestAuditReadAccess_ListAPIKeys(t *testing.T) {
 	var captured []domain.AuditEvent
 
 	ms := &APIStoreMock{
-		ListAPIKeysByProjectFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByProjectFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			return []domain.APIKey{
 				{ID: "key-1", CreatedAt: time.Now()},
 			}, nil

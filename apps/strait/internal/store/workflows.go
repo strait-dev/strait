@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"strait/internal/dbscan"
 	"strait/internal/domain"
@@ -143,7 +142,7 @@ func (q *Queries) GetWorkflowBySlug(ctx context.Context, projectID, slug string)
 	return w, nil
 }
 
-func (q *Queries) ListWorkflows(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Workflow, error) {
+func (q *Queries) ListWorkflows(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflows")
 	defer span.End()
 
@@ -153,17 +152,10 @@ func (q *Queries) ListWorkflows(ctx context.Context, projectID string, limit int
 		FROM workflows
 		WHERE project_id = $1`
 
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -467,7 +459,7 @@ func (q *Queries) queryCronWorkflows(ctx context.Context, op, query string, args
 	return workflows, nil
 }
 
-func (q *Queries) ListWorkflowsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Workflow, error) {
+func (q *Queries) ListWorkflowsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsByTag")
 	defer span.End()
 
@@ -477,24 +469,15 @@ func (q *Queries) ListWorkflowsByTag(ctx context.Context, projectID, tagKey, tag
 		FROM workflows
 		WHERE project_id = $1`
 
-	args := []any{projectID, tagKey}
-	param := 3
+	args := sqlArgs{projectID, tagKey}
 	if tagValue == "" {
 		base += ` AND tags ? $2`
 	} else {
-		base += ` AND tags ->> $2 = $3`
-		args = append(args, tagValue)
-		param++
+		base += ` AND tags ->> $2 = ` + args.add(tagValue)
 	}
 
-	if cursor != nil {
-		base += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	base += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	base += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	base += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, base, args...)
 	if err != nil {

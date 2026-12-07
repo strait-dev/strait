@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"strait/internal/crypto"
 	"strait/internal/dbscan"
@@ -297,7 +296,7 @@ func (q *Queries) GetEnvironment(ctx context.Context, scope TenantScope, id stri
 }
 
 // ListEnvironments lists a project's environments, newest first.
-func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error) {
+func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Environment, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEnvironments")
 	defer span.End()
 
@@ -313,17 +312,10 @@ func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit
 		  AND ($2::text = '' OR id = NULLIF($2::text, '')::uuid)
 		  AND ` + liveProject("$1")
 
-	args := []any{projectID, environmentID}
-	param := 3
+	args := sqlArgs{projectID, environmentID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

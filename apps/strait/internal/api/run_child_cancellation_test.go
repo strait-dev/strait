@@ -25,7 +25,7 @@ func TestCancelChildRunsRecursive_PaginatesChildrenForNextDepth(t *testing.T) {
 			}
 			return 0, nil
 		},
-		ListChildRunsFunc: func(_ context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if parentRunID != "run-parent" {
 				return nil, nil
 			}
@@ -47,10 +47,10 @@ func TestCancelChildRunsRecursive_PaginatesChildrenForNextDepth(t *testing.T) {
 					{ID: "child-2", CreatedAt: time.Date(2026, 6, 3, 12, 0, 1, 0, time.UTC)},
 				}, nil
 			case 2:
-				if cursor == nil || !cursor.Equal(time.Date(2026, 6, 3, 12, 0, 1, 0, time.UTC)) {
+				if cursor == nil || cursor.ID != "child-2" || !cursor.CreatedAt.Equal(time.Date(2026, 6, 3, 12, 0, 1, 0, time.UTC)) {
 					require.Failf(t, "test failure",
 
-						"second cursor = %v, want last first-page created_at", cursor)
+						"second cursor = %v, want the last row of the first page", cursor)
 				}
 				return []domain.JobRun{
 					{ID: "child-3", CreatedAt: time.Date(2026, 6, 3, 12, 0, 2, 0, time.UTC)},
@@ -87,7 +87,7 @@ func TestCancelChildRunsRecursive_StopsOnCancelError(t *testing.T) {
 			}
 			return 0, errors.New("cancel failed")
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if cursor != nil {
 				return nil, nil
 			}
@@ -110,7 +110,7 @@ func TestCancelChildRunsRecursive_StopsAtDepthLimit(t *testing.T) {
 			cancelCalls++
 			return 1, nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if cursor != nil {
 				return nil, nil
 			}
@@ -135,7 +135,7 @@ func TestNextChildCancellationParents_StopsParentOnListError(t *testing.T) {
 
 	var listedParents []string
 	ms := &APIStoreMock{
-		ListChildRunsFunc: func(_ context.Context, parentRunID string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, parentRunID string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			listedParents = append(listedParents, parentRunID)
 			if parentRunID == "parent-a" {
 				return nil, errors.New("list failed")

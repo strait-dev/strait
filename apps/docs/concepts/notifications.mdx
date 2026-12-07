@@ -109,6 +109,8 @@ curl https://your-strait-instance/v1/notification-deliveries \
 
 Each delivery record includes the channel, event type, HTTP status code, and number of attempts.
 
+The list returns the newest deliveries first and takes `limit` and `cursor`. It answers with a plain array, so build the cursor of the next page from the last item as `<created_at>~<id>`.
+
 ## Retry Behavior
 
 Failed deliveries are retried up to 5 times with exponential backoff:

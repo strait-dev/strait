@@ -37,7 +37,7 @@ func newJobGroupMock(ownerProject string) *APIStoreMock {
 		DeleteJobGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
-		ListJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return []domain.Job{}, nil
 		},
 		PauseJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {

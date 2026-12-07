@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -22,7 +21,7 @@ type listRunsQuery struct {
 	executionMode   *domain.ExecutionMode
 	failureReason   *domain.FailureReason
 	limit           int
-	cursor          *time.Time
+	cursor          *domain.PageCursor
 }
 
 func newListRunsQuery(input *ListRunsInput) (listRunsQuery, error) {

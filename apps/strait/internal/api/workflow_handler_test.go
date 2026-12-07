@@ -1012,7 +1012,7 @@ func TestHandleListWorkflowRuns(t *testing.T) {
 			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
 				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
 			},
-			ListWorkflowRunsFunc: func(_ context.Context, workflowID string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+			ListWorkflowRunsFunc: func(_ context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 				require.False(t, workflowID !=
 					"wf-1" ||
 					limit !=
@@ -1051,7 +1051,7 @@ func TestHandleListWorkflowRunsByProject(t *testing.T) {
 	t.Run("success with status filter", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			ListWorkflowRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, _ *time.Time) ([]domain.WorkflowRun, error) {
+			ListWorkflowRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 				require.False(t, projectID !=
 					"proj-1" ||
 					limit !=
@@ -1089,7 +1089,7 @@ func TestHandleListWorkflowRunsByProject(t *testing.T) {
 		t.Parallel()
 		called := false
 		ms := &APIStoreMock{
-			ListWorkflowRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.WorkflowRunStatus, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+			ListWorkflowRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.WorkflowRunStatus, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 				called = true
 				return nil, nil
 			},
@@ -1750,7 +1750,7 @@ func TestHandleListWorkflowStepRuns(t *testing.T) {
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				return &domain.WorkflowRun{ID: id, ProjectID: "proj-1", WorkflowID: "wf-1", Status: domain.WfStatusCompleted}, nil
 			},
-			ListStepRunsByWorkflowRunFunc: func(_ context.Context, workflowRunID string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+			ListStepRunsByWorkflowRunFunc: func(_ context.Context, workflowRunID string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 				require.Equal(t, "wr-1", workflowRunID)
 
 				return []domain.WorkflowStepRun{{ID: "sr-1", StepRef: "s1"}}, nil
@@ -1770,7 +1770,7 @@ func TestHandleListWorkflowStepRuns(t *testing.T) {
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				return &domain.WorkflowRun{ID: id, ProjectID: "proj-1", WorkflowID: "wf-1", Status: domain.WfStatusCompleted}, nil
 			},
-			ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+			ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 				return nil, errors.New("db down")
 			},
 		}
@@ -1797,7 +1797,7 @@ func TestHandleGetWorkflowRunGraph(t *testing.T) {
 
 			return []domain.WorkflowStep{{StepRef: "a", StepType: domain.WorkflowStepTypeJob}, {StepRef: "b", StepType: domain.WorkflowStepTypeJob, DependsOn: []string{"a"}}}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{{ID: "sr-a", StepRef: "a", Status: domain.StepCompleted, DepsRequired: 0, DepsCompleted: 0}, {ID: "sr-b", StepRef: "b", Status: domain.StepWaiting, DepsRequired: 1, DepsCompleted: 1}}, nil
 		},
 	}
@@ -1827,7 +1827,7 @@ func TestHandleGetWorkflowRunGraph_CriticalPathEstimate(t *testing.T) {
 				{StepRef: "d", StepType: domain.WorkflowStepTypeJob, DependsOn: []string{"c"}, TimeoutSecsOverride: 20},
 			}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{
 				{ID: "sr-a", StepRef: "a", Status: domain.StepCompleted, StartedAt: &startedAt, FinishedAt: &finishedAt, DepsRequired: 0, DepsCompleted: 0},
 				{ID: "sr-b", StepRef: "b", Status: domain.StepPending, DepsRequired: 1, DepsCompleted: 1},
@@ -1871,7 +1871,7 @@ func TestHandleGetWorkflowRunExplain(t *testing.T) {
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{ID: id, ProjectID: "proj-1", WorkflowID: "wf-1", Status: domain.WfStatusCompleted}, nil
 		},
-		ListWorkflowStepDecisionsFunc: func(_ context.Context, workflowRunID, stepRef, decisionType string, _ int, _ *time.Time) ([]domain.WorkflowStepDecision, error) {
+		ListWorkflowStepDecisionsFunc: func(_ context.Context, workflowRunID, stepRef, decisionType string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepDecision, error) {
 			require.False(t, workflowRunID !=
 				"wr-1" ||
 				stepRef !=
@@ -1934,7 +1934,7 @@ func TestHandleReplayWorkflowSubtree(t *testing.T) {
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "a"}, {StepRef: "b", DependsOn: []string{"a"}}, {StepRef: "c", DependsOn: []string{"b"}}}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{{ID: "sr-a", StepRef: "a", Status: domain.StepCompleted}, {ID: "sr-b", StepRef: "b", Status: domain.StepFailed}, {ID: "sr-c", StepRef: "c", Status: domain.StepPending}}, nil
 		},
 		UpdateStepRunStatusFunc: func(_ context.Context, _ string, status domain.StepRunStatus, _ map[string]any) error {
@@ -2358,7 +2358,7 @@ func TestHandleListWorkflowRunsByProject_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		called := false
 		ms := &APIStoreMock{
-			ListWorkflowRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.WorkflowRunStatus, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+			ListWorkflowRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.WorkflowRunStatus, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 				called = true
 				return nil, nil
 			},
@@ -2376,7 +2376,7 @@ func TestHandleListWorkflowRunsByProject_ErrorPaths(t *testing.T) {
 	t.Run("limit_clamped_to_100", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			ListWorkflowRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.WorkflowRunStatus, limit int, _ *time.Time) ([]domain.WorkflowRun, error) {
+			ListWorkflowRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.WorkflowRunStatus, limit int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 				require.False(t, projectID !=
 					"proj-1" ||
 					limit !=
@@ -2398,7 +2398,7 @@ func TestHandleListWorkflowRunsByProject_ErrorPaths(t *testing.T) {
 	t.Run("store_error", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			ListWorkflowRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.WorkflowRunStatus, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+			ListWorkflowRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.WorkflowRunStatus, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 				return nil, errors.New("db down")
 			},
 		}
@@ -2430,7 +2430,7 @@ func TestHandleWorkflowVersionDiffAndImpact(t *testing.T) {
 			}
 			return []domain.WorkflowStep{{StepRef: "a"}, {StepRef: "b"}}, nil
 		},
-		ListWorkflowRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+		ListWorkflowRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 			return []domain.WorkflowRun{{WorkflowVersion: 2}, {WorkflowVersion: 1}}, nil
 		},
 	}
@@ -3592,7 +3592,7 @@ func TestHandleListWorkflows_TagFilter(t *testing.T) {
 	t.Parallel()
 	called := false
 	ms := &APIStoreMock{
-		ListWorkflowsByTagFunc: func(_ context.Context, projectID, tagKey, tagValue string, _ int, _ *time.Time) ([]domain.Workflow, error) {
+		ListWorkflowsByTagFunc: func(_ context.Context, projectID, tagKey, tagValue string, _ int, _ *domain.PageCursor) ([]domain.Workflow, error) {
 			called = true
 			require.False(t, projectID !=
 				"proj-1" ||
@@ -3617,7 +3617,7 @@ func TestHandleListWorkflowRunsByProject_TagFilter(t *testing.T) {
 	t.Parallel()
 	called := false
 	ms := &APIStoreMock{
-		ListWorkflowRunsByTagFunc: func(_ context.Context, projectID, tagKey, tagValue string, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+		ListWorkflowRunsByTagFunc: func(_ context.Context, projectID, tagKey, tagValue string, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 			called = true
 			require.False(t, projectID !=
 				"proj-1" ||
@@ -3644,11 +3644,11 @@ func TestListWorkflowRunsByProject_TagKeyAndStatusReturns400(t *testing.T) {
 	tagCalled := false
 	projectCalled := false
 	ms := &APIStoreMock{
-		ListWorkflowRunsByTagFunc: func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+		ListWorkflowRunsByTagFunc: func(_ context.Context, _, _, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 			tagCalled = true
 			return nil, nil
 		},
-		ListWorkflowRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.WorkflowRunStatus, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+		ListWorkflowRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.WorkflowRunStatus, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 			projectCalled = true
 			return nil, nil
 		},
@@ -3672,7 +3672,7 @@ func TestListWorkflowRunsByProject_TagKeyWithoutStatusSucceeds(t *testing.T) {
 	t.Parallel()
 	called := false
 	ms := &APIStoreMock{
-		ListWorkflowRunsByTagFunc: func(_ context.Context, projectID, tagKey, tagValue string, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+		ListWorkflowRunsByTagFunc: func(_ context.Context, projectID, tagKey, tagValue string, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 			called = true
 			require.Equal(t, "proj-1", projectID)
 			require.Equal(t, "env", tagKey)
@@ -3692,7 +3692,7 @@ func TestListWorkflowRunsByProject_StatusWithoutTagKeySucceeds(t *testing.T) {
 	t.Parallel()
 	called := false
 	ms := &APIStoreMock{
-		ListWorkflowRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.WorkflowRunStatus, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+		ListWorkflowRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.WorkflowRunStatus, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 			called = true
 			require.Equal(t, "proj-1", projectID)
 			require.NotNil(t, status)
@@ -3814,7 +3814,7 @@ func TestHandleListWorkflows_MissingProjectID(t *testing.T) {
 func TestHandleListWorkflows_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListWorkflowsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Workflow, error) {
+		ListWorkflowsFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.Workflow, error) {
 			return []domain.Workflow{{ID: "wf-1", ProjectID: projectID}, {ID: "wf-2", ProjectID: projectID}}, nil
 		},
 	}

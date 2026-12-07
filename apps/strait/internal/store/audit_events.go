@@ -131,14 +131,13 @@ func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID strin
 }
 
 // ListAuditEvents returns the project's entries that match the filters, newest
-// first unless ascending is set. cursor is the created_at of the last entry of
-// the page before.
-func (q *Queries) ListAuditEvents(ctx context.Context, projectID, actorID, resourceType, resourceID string, limit int, cursor, from, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
+// first unless ascending is set. cursor names the last entry of the page before.
+func (q *Queries) ListAuditEvents(ctx context.Context, projectID, actorID, resourceType, resourceID string, limit int, cursor *domain.PageCursor, from, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAuditEvents")
 	defer span.End()
 
 	query := `SELECT ` + recordEntryColumns + ` FROM record_entries e WHERE e.project_id = $1::uuid`
-	args := []any{auditProjectKey(projectID)}
+	args := sqlArgs{auditProjectKey(projectID)}
 	filter := func(clause string, value any) {
 		args = append(args, value)
 		query += fmt.Sprintf(" AND "+clause, len(args))
@@ -152,8 +151,18 @@ func (q *Queries) ListAuditEvents(ctx context.Context, projectID, actorID, resou
 	if resourceID != "" {
 		filter("e.subject_id = $%d", resourceID)
 	}
+	// Two appends in the same microsecond give their entries one created_at, so the sequence
+	// of the cursor's entry breaks the tie. A trimmed entry has no sequence left, and the
+	// cursor then selects from its instant.
 	if cursor != nil {
-		filter("e.created_at "+lo.Ternary(ascending, ">", "<")+" $%d", *cursor)
+		past := lo.Ternary(ascending, ">", "<")
+		if cursor.ID == "" {
+			filter("e.created_at "+past+" $%d", cursor.CreatedAt)
+		} else {
+			createdAt, id := args.add(cursor.CreatedAt), args.add(cursor.ID)
+			query += " AND (e.created_at, e.seq) " + past + " (" + createdAt +
+				", COALESCE((SELECT c.seq FROM record_entries c WHERE c.project_id = $1::uuid AND c.id = " + id + "), 0))"
+		}
 	}
 	if from != nil {
 		filter("e.created_at >= $%d", *from)

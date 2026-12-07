@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -25,11 +24,11 @@ func TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID(t *testing.T) {
 	called := false
 	ms := &APIStoreMock{
 		ResolveOrgScopeFunc: orgScopeStub,
-		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			called = true
 			return nil, nil
 		},
-		ListJobsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			called = true
 			return nil, nil
 		},
@@ -67,10 +66,10 @@ func TestTenantIso_OrgQueries_InternalSecret_AuditEmitted(t *testing.T) {
 
 	ms := &APIStoreMock{
 		ResolveOrgScopeFunc: orgScopeStub,
-		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{}, nil
 		},
-		ListJobsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return []domain.Job{}, nil
 		},
 	}

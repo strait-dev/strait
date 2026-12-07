@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -34,7 +33,7 @@ func TestJobGroups_EnvironmentScopedCallersRejectedBeforeStore(t *testing.T) {
 				"GetJobGroup must not be called for an environment-scoped caller")
 			return nil, store.ErrJobGroupNotFound
 		},
-		ListJobGroupsFunc: func(context.Context, store.ProjectScope, int, *time.Time) ([]domain.JobGroup, error) {
+		ListJobGroupsFunc: func(context.Context, store.ProjectScope, int, *domain.PageCursor) ([]domain.JobGroup, error) {
 			require.Fail(t,
 
 				"ListJobGroups must not be called for an environment-scoped caller")

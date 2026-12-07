@@ -16,7 +16,7 @@ const RevokedConnectionTTL = 30 * 24 * time.Hour
 type ConnectionStore interface {
 	CreateConnection(ctx context.Context, scope store.Scope, c *domain.Connection, tokens crypto.Secret) error
 	GetConnection(ctx context.Context, scope store.TenantScope, id string) (*domain.Connection, error)
-	ListConnections(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Connection, error)
+	ListConnections(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Connection, error)
 	OpenConnectionTokens(ctx context.Context, scope store.TenantScope, id string) (crypto.Secret, error)
 	UpdateConnectionTokens(ctx context.Context, scope store.TenantScope, id string, tokens crypto.Secret, expiresAt *time.Time) error
 	ExpireConnection(ctx context.Context, scope store.TenantScope, id string) error
@@ -50,7 +50,7 @@ func (c Connections) Get(ctx context.Context, scope store.TenantScope, id string
 }
 
 // List returns connections without their tokens.
-func (c Connections) List(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Connection, error) {
+func (c Connections) List(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Connection, error) {
 	list, err := c.store.ListConnections(ctx, scope, limit, cursor)
 	return list, typed(err)
 }

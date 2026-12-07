@@ -112,7 +112,7 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.
 	return key, nil
 }
 
-func (q *Queries) ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.APIKey, error) {
+func (q *Queries) ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAPIKeysByProject")
 	defer span.End()
 
@@ -121,17 +121,10 @@ func (q *Queries) ListAPIKeysByProject(ctx context.Context, projectID string, li
 	                 environment_id, rotation_interval_days, next_rotation_at, rotation_webhook_url, rotation_webhook_secret, cache_version
 			  FROM api_keys WHERE project_id = $1 AND revoked_at IS NULL`
 
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -151,7 +144,7 @@ func (q *Queries) ListAPIKeysByProject(ctx context.Context, projectID string, li
 	return keys, rows.Err()
 }
 
-func (q *Queries) ListAPIKeysByOrg(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.APIKey, error) {
+func (q *Queries) ListAPIKeysByOrg(ctx context.Context, orgID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAPIKeysByOrg")
 	defer span.End()
 
@@ -160,17 +153,10 @@ func (q *Queries) ListAPIKeysByOrg(ctx context.Context, orgID string, limit int,
 	                 environment_id, rotation_interval_days, next_rotation_at, rotation_webhook_url, rotation_webhook_secret, cache_version
 			  FROM api_keys WHERE org_id = $1 AND revoked_at IS NULL`
 
-	args := []any{orgID}
-	param := 2
+	args := sqlArgs{orgID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -442,7 +428,7 @@ func (q *Queries) ListAPIKeysExpiringSoon(ctx context.Context, projectID string,
 	return keys, rows.Err()
 }
 
-func (q *Queries) ListRunsByOrg(ctx context.Context, org OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsByOrg(ctx context.Context, org OrgScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByOrg")
 	defer span.End()
 
@@ -456,17 +442,10 @@ func (q *Queries) ListRunsByOrg(ctx context.Context, org OrgScope, limit int, cu
 		WHERE r.project_id = ANY($1::uuid[])
 		  AND (r.visible_until IS NULL OR r.visible_until > now())`
 
-	args := []any{projectIDs}
-	param := 2
+	args := sqlArgs{projectIDs}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND r.created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY r.created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst)
+	query += keysetOrder("r.created_at", "r.id", newestFirst) + " LIMIT " + args.add(limit)
 
 	runs := make([]domain.JobRun, 0, 8)
 	err = q.acrossOrganization(ctx, func(ctx context.Context, q *Queries) error {
@@ -490,7 +469,7 @@ func (q *Queries) ListRunsByOrg(ctx context.Context, org OrgScope, limit int, cu
 	return runs, nil
 }
 
-func (q *Queries) ListJobsByOrg(ctx context.Context, org OrgScope, limit int, cursor *time.Time) ([]domain.Job, error) {
+func (q *Queries) ListJobsByOrg(ctx context.Context, org OrgScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobsByOrg")
 	defer span.End()
 
@@ -509,17 +488,10 @@ func (q *Queries) ListJobsByOrg(ctx context.Context, org OrgScope, limit int, cu
 		FROM jobs
 		WHERE project_id = ANY($1::uuid[])`
 
-	args := []any{projectIDs}
-	param := 2
+	args := sqlArgs{projectIDs}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	jobs := make([]domain.Job, 0, 8)
 	err = q.acrossOrganization(ctx, func(ctx context.Context, q *Queries) error {

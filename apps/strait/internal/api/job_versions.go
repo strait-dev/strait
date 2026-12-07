@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -44,7 +43,7 @@ func (s *Server) handleListJobVersions(ctx context.Context, input *ListJobVersio
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list job versions")
 	}
-	return &ListJobVersionsOutput{Body: paginatedResult(versions, limit, func(v domain.JobVersion) string { return v.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListJobVersionsOutput{Body: paginatedResult(versions, limit, func(v domain.JobVersion) string { return rowCursor(v.CreatedAt, v.ID) })}, nil
 }
 
 type GetJobVersionInput struct {

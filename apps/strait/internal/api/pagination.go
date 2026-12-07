@@ -3,6 +3,8 @@ package api
 import (
 	"strconv"
 	"time"
+
+	"strait/internal/domain"
 )
 
 // PaginatedResponse wraps a list response with cursor-based pagination metadata.
@@ -39,18 +41,23 @@ func (e *paginationError) Error() string {
 	return e.msg
 }
 
+// rowCursor is the next_cursor that starts a page after the row with this time and id.
+func rowCursor(createdAt time.Time, id string) string {
+	return domain.NewPageCursor(createdAt, id).String()
+}
+
 // parsePaginationFromStrings parses limit and cursor from string query params.
-func parsePaginationFromStrings(limitStr, cursorStr string) (int, *time.Time, error) {
+func parsePaginationFromStrings(limitStr, cursorStr string) (int, *domain.PageCursor, error) {
 	return parsePaginationParams(limitStr, cursorStr, "invalid cursor format")
 }
 
 // parsePaginationParamsTyped is a typed-handler variant that preserves typed
 // endpoint validation messages for cursor parse failures.
-func parsePaginationParamsTyped(limitStr, cursorStr string) (int, *time.Time, error) {
-	return parsePaginationParams(limitStr, cursorStr, "cursor must be a valid RFC3339 timestamp")
+func parsePaginationParamsTyped(limitStr, cursorStr string) (int, *domain.PageCursor, error) {
+	return parsePaginationParams(limitStr, cursorStr, "cursor must be a next_cursor value or an RFC3339 timestamp")
 }
 
-func parsePaginationParams(limitStr, cursorStr, cursorErrMsg string) (int, *time.Time, error) {
+func parsePaginationParams(limitStr, cursorStr, cursorErrMsg string) (int, *domain.PageCursor, error) {
 	limit := defaultPageLimit
 	if limitStr != "" {
 		parsed, err := strconv.Atoi(limitStr)
@@ -63,9 +70,9 @@ func parsePaginationParams(limitStr, cursorStr, cursorErrMsg string) (int, *time
 		limit = parsed
 	}
 
-	var cursor *time.Time
+	var cursor *domain.PageCursor
 	if cursorStr != "" {
-		parsed, err := time.Parse(time.RFC3339Nano, cursorStr)
+		parsed, err := domain.ParsePageCursor(cursorStr)
 		if err != nil {
 			return 0, nil, &paginationError{msg: cursorErrMsg}
 		}

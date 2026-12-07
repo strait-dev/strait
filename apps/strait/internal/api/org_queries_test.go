@@ -23,7 +23,7 @@ func TestListOrgRuns_ReturnsRunsFromAllProjects(t *testing.T) {
 
 	ms := &APIStoreMock{
 		ResolveOrgScopeFunc: orgScopeStub,
-		ListRunsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			orgID := org.OrgID()
 			require.Equal(t, orgUUID,
 				orgID,
@@ -109,7 +109,7 @@ func TestListOrgJobs_ReturnsJobsFromAllProjects(t *testing.T) {
 
 	ms := &APIStoreMock{
 		ResolveOrgScopeFunc: orgScopeStub,
-		ListJobsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			orgID := org.OrgID()
 			require.Equal(t, orgUUID,
 				orgID,
@@ -148,7 +148,7 @@ func TestListOrgRuns_Pagination_Works(t *testing.T) {
 
 	ms := &APIStoreMock{
 		ResolveOrgScopeFunc: orgScopeStub,
-		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			callCount++
 			// First call: return limit+1 items to indicate has_more.
 			if cursor == nil {
@@ -195,7 +195,7 @@ func TestListOrgRuns_EmptyOrg_ReturnsEmpty(t *testing.T) {
 
 	ms := &APIStoreMock{
 		ResolveOrgScopeFunc: orgScopeStub,
-		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{}, nil
 		},
 	}

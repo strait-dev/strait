@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"strait/internal/domain"
 
@@ -26,7 +25,7 @@ func jobOfVersionInScope(job, project, environment string) string {
 
 // ListJobVersionsByJob lists the superseded versions of a job of the scope,
 // newest first. A job outside the scope has none.
-func (q *Queries) ListJobVersionsByJob(ctx context.Context, scope TenantScope, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error) {
+func (q *Queries) ListJobVersionsByJob(ctx context.Context, scope TenantScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobVersion, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobVersionsByJob")
 	defer span.End()
 
@@ -42,17 +41,11 @@ func (q *Queries) ListJobVersionsByJob(ctx context.Context, scope TenantScope, j
 		FROM job_versions
 		WHERE job_id = $1 AND ` + jobOfVersionInScope("$1", "$2", "$3")
 
-	args := []any{jobID, projectID, environmentID}
-	param := 4
-
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY version DESC LIMIT $%d", param)
-	args = append(args, limit)
+	args := sqlArgs{jobID, projectID, environmentID}
+	query += keysetAfterRank(&args, cursor, "version", "created_at", newestFirst, func(id string) string {
+		return "SELECT version FROM job_versions WHERE job_id = $1 AND id = " + id
+	})
+	query += " ORDER BY version DESC LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

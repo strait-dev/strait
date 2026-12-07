@@ -336,7 +336,7 @@ func TestSessionOrganizationKeyList(t *testing.T) {
 			}
 			return role, nil
 		}
-		ms.ListAPIKeysByOrgFunc = func(_ context.Context, orgID string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ms.ListAPIKeysByOrgFunc = func(_ context.Context, orgID string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			return []domain.APIKey{{ID: "key-1", OrgID: orgID, KeyHash: "never-shown"}}, nil
 		}
 		return issuer.serve(t, ms, sessRequest(issuer.token(t, time.Now()), http.MethodGet, path, "")), ms

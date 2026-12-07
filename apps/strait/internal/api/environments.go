@@ -193,7 +193,7 @@ func (s *Server) handleListEnvironments(ctx context.Context, input *ListEnvironm
 	}
 
 	return &ListEnvironmentsOutput{Body: paginatedResult(responses, limit, func(e EnvironmentResponse) string {
-		return e.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(e.CreatedAt, e.ID)
 	})}, nil
 }
 

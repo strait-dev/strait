@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"strait/internal/domain"
 
@@ -25,23 +24,22 @@ const DeadLetterQueuedSQL = "r.state = 'dead_letter' AND r.visible_until IS NULL
 var ErrRunAlreadyReplayed = fmt.Errorf("%w: run was already replayed", ErrRunConflict)
 
 // ListDeadLetterRuns lists the project's dead letter queue, newest first.
-func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRuns")
 	defer span.End()
 
 	if limit <= 0 {
 		limit = 50
 	}
-	// Nullable cursor predicate: one cached plan with or without a cursor.
+	args := sqlArgs{projectID}
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r
 		WHERE r.project_id = $1
 		  AND r.state = 'dead_letter'
-		  AND ` + dlqNotReplayed + `
-		  AND ($2::timestamptz IS NULL OR r.created_at < $2::timestamptz)
-		ORDER BY r.created_at DESC
-		LIMIT $3`
-	return q.queryRuns(ctx, "list dead letter runs", query, projectID, cursor, limit)
+		  AND ` + dlqNotReplayed +
+		keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst) +
+		keysetOrder("r.created_at", "r.id", newestFirst) + " LIMIT " + args.add(limit)
+	return q.queryRuns(ctx, "list dead letter runs", query, args...)
 }
 
 // ListDeadLetterRunsFiltered is the filtered counterpart to
@@ -50,7 +48,7 @@ func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limi
 // visible_until IS NOT NULL). Pushing the filter into SQL keeps pagination
 // honest: client-side filtering of a single page would under-report results
 // that live on earlier pages.
-func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsFiltered")
 	defer span.End()
 
@@ -64,17 +62,17 @@ func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID stri
 		jobArg = *jobID
 	}
 
+	args := sqlArgs{projectID, jobArg, masked}
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r
 		WHERE r.project_id = $1
 		  AND r.state = 'dead_letter'
 		  AND ` + dlqNotReplayed + `
 		  AND ($2::uuid IS NULL OR r.definition_id = $2::uuid)
-		  AND ($3::bool IS NULL OR (r.visible_until IS NOT NULL) = $3::bool)
-		  AND ($4::timestamptz IS NULL OR r.created_at < $4::timestamptz)
-		ORDER BY r.created_at DESC
-		LIMIT $5`
-	return q.queryRuns(ctx, "list dead letter runs filtered", query, projectID, jobArg, masked, cursor, limit)
+		  AND ($3::bool IS NULL OR (r.visible_until IS NOT NULL) = $3::bool)` +
+		keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst) +
+		keysetOrder("r.created_at", "r.id", newestFirst) + " LIMIT " + args.add(limit)
+	return q.queryRuns(ctx, "list dead letter runs filtered", query, args...)
 }
 
 // ListDeadLetterRunIDs returns up to limit runs of the project's dead letter

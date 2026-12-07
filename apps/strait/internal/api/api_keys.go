@@ -262,7 +262,7 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 		"count":  len(keys),
 		"org_id": input.OrgID,
 	})
-	return &ListAPIKeysOutput{Body: paginatedResult(keys, limit, func(k domain.APIKey) string { return k.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListAPIKeysOutput{Body: paginatedResult(keys, limit, func(k domain.APIKey) string { return rowCursor(k.CreatedAt, k.ID) })}, nil
 }
 
 type ExpiringKeyInfo struct {

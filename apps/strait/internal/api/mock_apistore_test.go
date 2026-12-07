@@ -7,11 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sync"
+	"time"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
-	"sync"
-	"time"
 )
 
 // Ensure, that APIStoreMock does implement APIStore.
@@ -519,10 +520,10 @@ var _ APIStore = &APIStoreMock{}
 //			IsSessionRevokedFunc: func(ctx context.Context, sessionID string) (bool, error) {
 //				panic("mock out the IsSessionRevoked method")
 //			},
-//			ListAPIKeysByOrgFunc: func(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.APIKey, error) {
+//			ListAPIKeysByOrgFunc: func(ctx context.Context, orgID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
 //				panic("mock out the ListAPIKeysByOrg method")
 //			},
-//			ListAPIKeysByProjectFunc: func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.APIKey, error) {
+//			ListAPIKeysByProjectFunc: func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
 //				panic("mock out the ListAPIKeysByProject method")
 //			},
 //			ListAPIKeysExpiringSoonFunc: func(ctx context.Context, projectID string, withinDays int) ([]domain.APIKey, error) {
@@ -531,28 +532,28 @@ var _ APIStore = &APIStoreMock{}
 //			ListActiveWorkflowVersionsFunc: func(ctx context.Context, workflowID string) ([]store.ActiveVersion, error) {
 //				panic("mock out the ListActiveWorkflowVersions method")
 //			},
-//			ListAuditEventsFunc: func(ctx context.Context, projectID string, actorID string, resourceType string, resourceID string, limit int, cursor *time.Time, from *time.Time, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
+//			ListAuditEventsFunc: func(ctx context.Context, projectID string, actorID string, resourceType string, resourceID string, limit int, cursor *domain.PageCursor, from *time.Time, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
 //				panic("mock out the ListAuditEvents method")
 //			},
 //			ListAuditEventsDeadletterByProjectFunc: func(ctx context.Context, projectID string, limit int, cursor string) ([]domain.AuditEvent, []string, []string, error) {
 //				panic("mock out the ListAuditEventsDeadletterByProject method")
 //			},
-//			ListBatchOperationsFunc: func(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.BatchOperation, error) {
+//			ListBatchOperationsFunc: func(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.BatchOperation, error) {
 //				panic("mock out the ListBatchOperations method")
 //			},
-//			ListChildRunsFunc: func(ctx context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+//			ListChildRunsFunc: func(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 //				panic("mock out the ListChildRuns method")
 //			},
-//			ListDeadLetterRunsFunc: func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+//			ListDeadLetterRunsFunc: func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 //				panic("mock out the ListDeadLetterRuns method")
 //			},
-//			ListDeadLetterRunsFilteredFunc: func(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+//			ListDeadLetterRunsFilteredFunc: func(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 //				panic("mock out the ListDeadLetterRunsFiltered method")
 //			},
-//			ListDeploymentVersionsFunc: func(ctx context.Context, projectID string, environment string, limit int, cursor *time.Time) ([]domain.DeploymentVersion, error) {
+//			ListDeploymentVersionsFunc: func(ctx context.Context, projectID string, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error) {
 //				panic("mock out the ListDeploymentVersions method")
 //			},
-//			ListEnvironmentsFunc: func(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error) {
+//			ListEnvironmentsFunc: func(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Environment, error) {
 //				panic("mock out the ListEnvironments method")
 //			},
 //			ListEventSourcesFunc: func(ctx context.Context, projectID string) ([]domain.EventSource, error) {
@@ -564,43 +565,43 @@ var _ APIStore = &APIStoreMock{}
 //			ListEventTriggersByKeyPrefixFunc: func(ctx context.Context, prefix string, projectID string) ([]domain.EventTrigger, error) {
 //				panic("mock out the ListEventTriggersByKeyPrefix method")
 //			},
-//			ListEventTriggersByProjectFunc: func(ctx context.Context, projectID string, environmentID string, status string, workflowRunID string, sourceType string, limit int, cursor *time.Time) ([]domain.EventTrigger, error) {
+//			ListEventTriggersByProjectFunc: func(ctx context.Context, projectID string, environmentID string, status string, workflowRunID string, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
 //				panic("mock out the ListEventTriggersByProject method")
 //			},
-//			ListEventsFunc: func(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunEvent, error) {
+//			ListEventsFunc: func(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
 //				panic("mock out the ListEvents method")
 //			},
-//			ListEventsByRunFilteredFunc: func(ctx context.Context, runID string, level string, eventType string, limit int, cursor *time.Time) ([]domain.RunEvent, error) {
+//			ListEventsByRunFilteredFunc: func(ctx context.Context, runID string, level string, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
 //				panic("mock out the ListEventsByRunFiltered method")
 //			},
-//			ListJobDependenciesFunc: func(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error) {
+//			ListJobDependenciesFunc: func(ctx context.Context, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
 //				panic("mock out the ListJobDependencies method")
 //			},
-//			ListJobGroupsFunc: func(ctx context.Context, scope store.ProjectScope, limit int, cursor *time.Time) ([]domain.JobGroup, error) {
+//			ListJobGroupsFunc: func(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobGroup, error) {
 //				panic("mock out the ListJobGroups method")
 //			},
 //			ListJobMemoryFunc: func(ctx context.Context, jobID string) ([]domain.JobMemory, error) {
 //				panic("mock out the ListJobMemory method")
 //			},
-//			ListJobSecretsFunc: func(ctx context.Context, scope store.TenantScope, jobID string, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error) {
+//			ListJobSecretsFunc: func(ctx context.Context, scope store.TenantScope, jobID string, environment string, limit int, cursor *domain.PageCursor) ([]domain.JobSecret, error) {
 //				panic("mock out the ListJobSecrets method")
 //			},
 //			ListJobSecretsByJobFunc: func(ctx context.Context, scope store.ProjectScope, jobID string, environment string) ([]domain.JobSecret, error) {
 //				panic("mock out the ListJobSecretsByJob method")
 //			},
-//			ListJobVersionsByJobFunc: func(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error) {
+//			ListJobVersionsByJobFunc: func(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobVersion, error) {
 //				panic("mock out the ListJobVersionsByJob method")
 //			},
-//			ListJobsFunc: func(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Job, error) {
+//			ListJobsFunc: func(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 //				panic("mock out the ListJobs method")
 //			},
-//			ListJobsByGroupFunc: func(ctx context.Context, scope store.ProjectScope, groupID string, limit int, cursor *time.Time) ([]domain.Job, error) {
+//			ListJobsByGroupFunc: func(ctx context.Context, scope store.ProjectScope, groupID string, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 //				panic("mock out the ListJobsByGroup method")
 //			},
-//			ListJobsByOrgFunc: func(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.Job, error) {
+//			ListJobsByOrgFunc: func(ctx context.Context, org store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 //				panic("mock out the ListJobsByOrg method")
 //			},
-//			ListJobsByTagFunc: func(ctx context.Context, scope store.TenantScope, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error) {
+//			ListJobsByTagFunc: func(ctx context.Context, scope store.TenantScope, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 //				panic("mock out the ListJobsByTag method")
 //			},
 //			ListLogDrainsFunc: func(ctx context.Context, projectID string) ([]domain.LogDrain, error) {
@@ -609,16 +610,16 @@ var _ APIStore = &APIStoreMock{}
 //			ListNotificationChannelsFunc: func(ctx context.Context, projectID string) ([]domain.NotificationChannel, error) {
 //				panic("mock out the ListNotificationChannels method")
 //			},
-//			ListNotificationDeliveriesFunc: func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error) {
+//			ListNotificationDeliveriesFunc: func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 //				panic("mock out the ListNotificationDeliveries method")
 //			},
 //			ListOIDCClaimMappingsFunc: func(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error) {
 //				panic("mock out the ListOIDCClaimMappings method")
 //			},
-//			ListProjectMembersFunc: func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectMemberRole, error) {
+//			ListProjectMembersFunc: func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 //				panic("mock out the ListProjectMembers method")
 //			},
-//			ListProjectRolesFunc: func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectRole, error) {
+//			ListProjectRolesFunc: func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error) {
 //				panic("mock out the ListProjectRoles method")
 //			},
 //			ListProjectsByOrgFunc: func(ctx context.Context, org store.OrgScope) ([]domain.Project, error) {
@@ -627,16 +628,16 @@ var _ APIStore = &APIStoreMock{}
 //			ListResolvedEnvironmentVariableNamesFunc: func(ctx context.Context, scope store.TenantScope, id string) ([]string, error) {
 //				panic("mock out the ListResolvedEnvironmentVariableNames method")
 //			},
-//			ListResourcePoliciesFunc: func(ctx context.Context, projectID string, resourceType string, resourceID string, limit int, cursor *time.Time) ([]domain.ResourcePolicy, error) {
+//			ListResourcePoliciesFunc: func(ctx context.Context, projectID string, resourceType string, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error) {
 //				panic("mock out the ListResourcePolicies method")
 //			},
-//			ListRunCheckpointsFunc: func(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunCheckpoint, error) {
+//			ListRunCheckpointsFunc: func(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 //				panic("mock out the ListRunCheckpoints method")
 //			},
-//			ListRunLineageFunc: func(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+//			ListRunLineageFunc: func(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 //				panic("mock out the ListRunLineage method")
 //			},
-//			ListRunOutputsFunc: func(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunOutput, error) {
+//			ListRunOutputsFunc: func(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunOutput, error) {
 //				panic("mock out the ListRunOutputs method")
 //			},
 //			ListRunResourceSnapshotsFunc: func(ctx context.Context, runID string, from *time.Time, to *time.Time, limit int) ([]domain.RunResourceSnapshot, error) {
@@ -645,16 +646,16 @@ var _ APIStore = &APIStoreMock{}
 //			ListRunStateFunc: func(ctx context.Context, runID string) ([]domain.RunState, error) {
 //				panic("mock out the ListRunState method")
 //			},
-//			ListRunsByOrgFunc: func(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+//			ListRunsByOrgFunc: func(ctx context.Context, org store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 //				panic("mock out the ListRunsByOrg method")
 //			},
-//			ListRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+//			ListRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 //				panic("mock out the ListRunsByProject method")
 //			},
-//			ListRunsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+//			ListRunsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 //				panic("mock out the ListRunsByTag method")
 //			},
-//			ListStepRunsByWorkflowRunFunc: func(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error) {
+//			ListStepRunsByWorkflowRunFunc: func(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 //				panic("mock out the ListStepRunsByWorkflowRun method")
 //			},
 //			ListStepsByWorkflowFunc: func(ctx context.Context, workflowID string) ([]domain.WorkflowStep, error) {
@@ -663,10 +664,10 @@ var _ APIStore = &APIStoreMock{}
 //			ListStepsByWorkflowVersionFunc: func(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
 //				panic("mock out the ListStepsByWorkflowVersion method")
 //			},
-//			ListTagPoliciesFunc: func(ctx context.Context, projectID string, resourceType string, userID string, limit int, cursor *time.Time) ([]domain.TagPolicy, error) {
+//			ListTagPoliciesFunc: func(ctx context.Context, projectID string, resourceType string, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error) {
 //				panic("mock out the ListTagPolicies method")
 //			},
-//			ListWebhookDeliveriesFunc: func(ctx context.Context, projectID string, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error) {
+//			ListWebhookDeliveriesFunc: func(ctx context.Context, projectID string, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 //				panic("mock out the ListWebhookDeliveries method")
 //			},
 //			ListWebhookSubscriptionsFunc: func(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error) {
@@ -681,25 +682,25 @@ var _ APIStore = &APIStoreMock{}
 //			ListWorkflowRunLabelsFunc: func(ctx context.Context, workflowRunID string) (map[string]string, error) {
 //				panic("mock out the ListWorkflowRunLabels method")
 //			},
-//			ListWorkflowRunsFunc: func(ctx context.Context, workflowID string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+//			ListWorkflowRunsFunc: func(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 //				panic("mock out the ListWorkflowRuns method")
 //			},
-//			ListWorkflowRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+//			ListWorkflowRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 //				panic("mock out the ListWorkflowRunsByProject method")
 //			},
-//			ListWorkflowRunsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+//			ListWorkflowRunsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 //				panic("mock out the ListWorkflowRunsByTag method")
 //			},
-//			ListWorkflowStepDecisionsFunc: func(ctx context.Context, workflowRunID string, stepRef string, decisionType string, limit int, cursor *time.Time) ([]domain.WorkflowStepDecision, error) {
+//			ListWorkflowStepDecisionsFunc: func(ctx context.Context, workflowRunID string, stepRef string, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error) {
 //				panic("mock out the ListWorkflowStepDecisions method")
 //			},
 //			ListWorkflowVersionsFunc: func(ctx context.Context, workflowID string, limit int) ([]domain.WorkflowVersion, error) {
 //				panic("mock out the ListWorkflowVersions method")
 //			},
-//			ListWorkflowsFunc: func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Workflow, error) {
+//			ListWorkflowsFunc: func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
 //				panic("mock out the ListWorkflows method")
 //			},
-//			ListWorkflowsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.Workflow, error) {
+//			ListWorkflowsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
 //				panic("mock out the ListWorkflowsByTag method")
 //			},
 //			MarkAPIKeyRotatedFunc: func(ctx context.Context, oldKeyID string, newKeyID string, graceExpiresAt time.Time) error {
@@ -1433,10 +1434,10 @@ type APIStoreMock struct {
 	IsSessionRevokedFunc func(ctx context.Context, sessionID string) (bool, error)
 
 	// ListAPIKeysByOrgFunc mocks the ListAPIKeysByOrg method.
-	ListAPIKeysByOrgFunc func(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.APIKey, error)
+	ListAPIKeysByOrgFunc func(ctx context.Context, orgID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
 
 	// ListAPIKeysByProjectFunc mocks the ListAPIKeysByProject method.
-	ListAPIKeysByProjectFunc func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.APIKey, error)
+	ListAPIKeysByProjectFunc func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
 
 	// ListAPIKeysExpiringSoonFunc mocks the ListAPIKeysExpiringSoon method.
 	ListAPIKeysExpiringSoonFunc func(ctx context.Context, projectID string, withinDays int) ([]domain.APIKey, error)
@@ -1445,28 +1446,28 @@ type APIStoreMock struct {
 	ListActiveWorkflowVersionsFunc func(ctx context.Context, workflowID string) ([]store.ActiveVersion, error)
 
 	// ListAuditEventsFunc mocks the ListAuditEvents method.
-	ListAuditEventsFunc func(ctx context.Context, projectID string, actorID string, resourceType string, resourceID string, limit int, cursor *time.Time, from *time.Time, to *time.Time, ascending bool) ([]domain.AuditEvent, error)
+	ListAuditEventsFunc func(ctx context.Context, projectID string, actorID string, resourceType string, resourceID string, limit int, cursor *domain.PageCursor, from *time.Time, to *time.Time, ascending bool) ([]domain.AuditEvent, error)
 
 	// ListAuditEventsDeadletterByProjectFunc mocks the ListAuditEventsDeadletterByProject method.
 	ListAuditEventsDeadletterByProjectFunc func(ctx context.Context, projectID string, limit int, cursor string) ([]domain.AuditEvent, []string, []string, error)
 
 	// ListBatchOperationsFunc mocks the ListBatchOperations method.
-	ListBatchOperationsFunc func(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.BatchOperation, error)
+	ListBatchOperationsFunc func(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.BatchOperation, error)
 
 	// ListChildRunsFunc mocks the ListChildRuns method.
-	ListChildRunsFunc func(ctx context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListChildRunsFunc func(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 
 	// ListDeadLetterRunsFunc mocks the ListDeadLetterRuns method.
-	ListDeadLetterRunsFunc func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListDeadLetterRunsFunc func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 
 	// ListDeadLetterRunsFilteredFunc mocks the ListDeadLetterRunsFiltered method.
-	ListDeadLetterRunsFilteredFunc func(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListDeadLetterRunsFilteredFunc func(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 
 	// ListDeploymentVersionsFunc mocks the ListDeploymentVersions method.
-	ListDeploymentVersionsFunc func(ctx context.Context, projectID string, environment string, limit int, cursor *time.Time) ([]domain.DeploymentVersion, error)
+	ListDeploymentVersionsFunc func(ctx context.Context, projectID string, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
 
 	// ListEnvironmentsFunc mocks the ListEnvironments method.
-	ListEnvironmentsFunc func(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error)
+	ListEnvironmentsFunc func(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Environment, error)
 
 	// ListEventSourcesFunc mocks the ListEventSources method.
 	ListEventSourcesFunc func(ctx context.Context, projectID string) ([]domain.EventSource, error)
@@ -1478,43 +1479,43 @@ type APIStoreMock struct {
 	ListEventTriggersByKeyPrefixFunc func(ctx context.Context, prefix string, projectID string) ([]domain.EventTrigger, error)
 
 	// ListEventTriggersByProjectFunc mocks the ListEventTriggersByProject method.
-	ListEventTriggersByProjectFunc func(ctx context.Context, projectID string, environmentID string, status string, workflowRunID string, sourceType string, limit int, cursor *time.Time) ([]domain.EventTrigger, error)
+	ListEventTriggersByProjectFunc func(ctx context.Context, projectID string, environmentID string, status string, workflowRunID string, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error)
 
 	// ListEventsFunc mocks the ListEvents method.
-	ListEventsFunc func(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunEvent, error)
+	ListEventsFunc func(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
 
 	// ListEventsByRunFilteredFunc mocks the ListEventsByRunFiltered method.
-	ListEventsByRunFilteredFunc func(ctx context.Context, runID string, level string, eventType string, limit int, cursor *time.Time) ([]domain.RunEvent, error)
+	ListEventsByRunFilteredFunc func(ctx context.Context, runID string, level string, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
 
 	// ListJobDependenciesFunc mocks the ListJobDependencies method.
-	ListJobDependenciesFunc func(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error)
+	ListJobDependenciesFunc func(ctx context.Context, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error)
 
 	// ListJobGroupsFunc mocks the ListJobGroups method.
-	ListJobGroupsFunc func(ctx context.Context, scope store.ProjectScope, limit int, cursor *time.Time) ([]domain.JobGroup, error)
+	ListJobGroupsFunc func(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobGroup, error)
 
 	// ListJobMemoryFunc mocks the ListJobMemory method.
 	ListJobMemoryFunc func(ctx context.Context, jobID string) ([]domain.JobMemory, error)
 
 	// ListJobSecretsFunc mocks the ListJobSecrets method.
-	ListJobSecretsFunc func(ctx context.Context, scope store.TenantScope, jobID string, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
+	ListJobSecretsFunc func(ctx context.Context, scope store.TenantScope, jobID string, environment string, limit int, cursor *domain.PageCursor) ([]domain.JobSecret, error)
 
 	// ListJobSecretsByJobFunc mocks the ListJobSecretsByJob method.
 	ListJobSecretsByJobFunc func(ctx context.Context, scope store.ProjectScope, jobID string, environment string) ([]domain.JobSecret, error)
 
 	// ListJobVersionsByJobFunc mocks the ListJobVersionsByJob method.
-	ListJobVersionsByJobFunc func(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
+	ListJobVersionsByJobFunc func(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobVersion, error)
 
 	// ListJobsFunc mocks the ListJobs method.
-	ListJobsFunc func(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListJobsFunc func(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 
 	// ListJobsByGroupFunc mocks the ListJobsByGroup method.
-	ListJobsByGroupFunc func(ctx context.Context, scope store.ProjectScope, groupID string, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListJobsByGroupFunc func(ctx context.Context, scope store.ProjectScope, groupID string, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 
 	// ListJobsByOrgFunc mocks the ListJobsByOrg method.
-	ListJobsByOrgFunc func(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListJobsByOrgFunc func(ctx context.Context, org store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 
 	// ListJobsByTagFunc mocks the ListJobsByTag method.
-	ListJobsByTagFunc func(ctx context.Context, scope store.TenantScope, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListJobsByTagFunc func(ctx context.Context, scope store.TenantScope, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 
 	// ListLogDrainsFunc mocks the ListLogDrains method.
 	ListLogDrainsFunc func(ctx context.Context, projectID string) ([]domain.LogDrain, error)
@@ -1523,16 +1524,16 @@ type APIStoreMock struct {
 	ListNotificationChannelsFunc func(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 
 	// ListNotificationDeliveriesFunc mocks the ListNotificationDeliveries method.
-	ListNotificationDeliveriesFunc func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error)
+	ListNotificationDeliveriesFunc func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
 
 	// ListOIDCClaimMappingsFunc mocks the ListOIDCClaimMappings method.
 	ListOIDCClaimMappingsFunc func(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error)
 
 	// ListProjectMembersFunc mocks the ListProjectMembers method.
-	ListProjectMembersFunc func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectMemberRole, error)
+	ListProjectMembersFunc func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error)
 
 	// ListProjectRolesFunc mocks the ListProjectRoles method.
-	ListProjectRolesFunc func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectRole, error)
+	ListProjectRolesFunc func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error)
 
 	// ListProjectsByOrgFunc mocks the ListProjectsByOrg method.
 	ListProjectsByOrgFunc func(ctx context.Context, org store.OrgScope) ([]domain.Project, error)
@@ -1541,16 +1542,16 @@ type APIStoreMock struct {
 	ListResolvedEnvironmentVariableNamesFunc func(ctx context.Context, scope store.TenantScope, id string) ([]string, error)
 
 	// ListResourcePoliciesFunc mocks the ListResourcePolicies method.
-	ListResourcePoliciesFunc func(ctx context.Context, projectID string, resourceType string, resourceID string, limit int, cursor *time.Time) ([]domain.ResourcePolicy, error)
+	ListResourcePoliciesFunc func(ctx context.Context, projectID string, resourceType string, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error)
 
 	// ListRunCheckpointsFunc mocks the ListRunCheckpoints method.
-	ListRunCheckpointsFunc func(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunCheckpoint, error)
+	ListRunCheckpointsFunc func(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error)
 
 	// ListRunLineageFunc mocks the ListRunLineage method.
-	ListRunLineageFunc func(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListRunLineageFunc func(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 
 	// ListRunOutputsFunc mocks the ListRunOutputs method.
-	ListRunOutputsFunc func(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunOutput, error)
+	ListRunOutputsFunc func(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunOutput, error)
 
 	// ListRunResourceSnapshotsFunc mocks the ListRunResourceSnapshots method.
 	ListRunResourceSnapshotsFunc func(ctx context.Context, runID string, from *time.Time, to *time.Time, limit int) ([]domain.RunResourceSnapshot, error)
@@ -1559,16 +1560,16 @@ type APIStoreMock struct {
 	ListRunStateFunc func(ctx context.Context, runID string) ([]domain.RunState, error)
 
 	// ListRunsByOrgFunc mocks the ListRunsByOrg method.
-	ListRunsByOrgFunc func(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListRunsByOrgFunc func(ctx context.Context, org store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 
 	// ListRunsByProjectFunc mocks the ListRunsByProject method.
-	ListRunsByProjectFunc func(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListRunsByProjectFunc func(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 
 	// ListRunsByTagFunc mocks the ListRunsByTag method.
-	ListRunsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListRunsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 
 	// ListStepRunsByWorkflowRunFunc mocks the ListStepRunsByWorkflowRun method.
-	ListStepRunsByWorkflowRunFunc func(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error)
+	ListStepRunsByWorkflowRunFunc func(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 
 	// ListStepsByWorkflowFunc mocks the ListStepsByWorkflow method.
 	ListStepsByWorkflowFunc func(ctx context.Context, workflowID string) ([]domain.WorkflowStep, error)
@@ -1577,10 +1578,10 @@ type APIStoreMock struct {
 	ListStepsByWorkflowVersionFunc func(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
 
 	// ListTagPoliciesFunc mocks the ListTagPolicies method.
-	ListTagPoliciesFunc func(ctx context.Context, projectID string, resourceType string, userID string, limit int, cursor *time.Time) ([]domain.TagPolicy, error)
+	ListTagPoliciesFunc func(ctx context.Context, projectID string, resourceType string, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error)
 
 	// ListWebhookDeliveriesFunc mocks the ListWebhookDeliveries method.
-	ListWebhookDeliveriesFunc func(ctx context.Context, projectID string, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error)
+	ListWebhookDeliveriesFunc func(ctx context.Context, projectID string, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
 
 	// ListWebhookSubscriptionsFunc mocks the ListWebhookSubscriptions method.
 	ListWebhookSubscriptionsFunc func(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
@@ -1595,25 +1596,25 @@ type APIStoreMock struct {
 	ListWorkflowRunLabelsFunc func(ctx context.Context, workflowRunID string) (map[string]string, error)
 
 	// ListWorkflowRunsFunc mocks the ListWorkflowRuns method.
-	ListWorkflowRunsFunc func(ctx context.Context, workflowID string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsFunc func(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 
 	// ListWorkflowRunsByProjectFunc mocks the ListWorkflowRunsByProject method.
-	ListWorkflowRunsByProjectFunc func(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *time.Time) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByProjectFunc func(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 
 	// ListWorkflowRunsByTagFunc mocks the ListWorkflowRunsByTag method.
-	ListWorkflowRunsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 
 	// ListWorkflowStepDecisionsFunc mocks the ListWorkflowStepDecisions method.
-	ListWorkflowStepDecisionsFunc func(ctx context.Context, workflowRunID string, stepRef string, decisionType string, limit int, cursor *time.Time) ([]domain.WorkflowStepDecision, error)
+	ListWorkflowStepDecisionsFunc func(ctx context.Context, workflowRunID string, stepRef string, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error)
 
 	// ListWorkflowVersionsFunc mocks the ListWorkflowVersions method.
 	ListWorkflowVersionsFunc func(ctx context.Context, workflowID string, limit int) ([]domain.WorkflowVersion, error)
 
 	// ListWorkflowsFunc mocks the ListWorkflows method.
-	ListWorkflowsFunc func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Workflow, error)
+	ListWorkflowsFunc func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
 
 	// ListWorkflowsByTagFunc mocks the ListWorkflowsByTag method.
-	ListWorkflowsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.Workflow, error)
+	ListWorkflowsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
 
 	// MarkAPIKeyRotatedFunc mocks the MarkAPIKeyRotated method.
 	MarkAPIKeyRotatedFunc func(ctx context.Context, oldKeyID string, newKeyID string, graceExpiresAt time.Time) error
@@ -3297,7 +3298,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListAPIKeysByProject holds details about calls to the ListAPIKeysByProject method.
 		ListAPIKeysByProject []struct {
@@ -3308,7 +3309,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListAPIKeysExpiringSoon holds details about calls to the ListAPIKeysExpiringSoon method.
 		ListAPIKeysExpiringSoon []struct {
@@ -3341,7 +3342,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 			// From is the from argument value.
 			From *time.Time
 			// To is the to argument value.
@@ -3369,7 +3370,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListChildRuns holds details about calls to the ListChildRuns method.
 		ListChildRuns []struct {
@@ -3380,7 +3381,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListDeadLetterRuns holds details about calls to the ListDeadLetterRuns method.
 		ListDeadLetterRuns []struct {
@@ -3391,7 +3392,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListDeadLetterRunsFiltered holds details about calls to the ListDeadLetterRunsFiltered method.
 		ListDeadLetterRunsFiltered []struct {
@@ -3406,7 +3407,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListDeploymentVersions holds details about calls to the ListDeploymentVersions method.
 		ListDeploymentVersions []struct {
@@ -3419,7 +3420,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListEnvironments holds details about calls to the ListEnvironments method.
 		ListEnvironments []struct {
@@ -3430,7 +3431,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListEventSources holds details about calls to the ListEventSources method.
 		ListEventSources []struct {
@@ -3474,7 +3475,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListEvents holds details about calls to the ListEvents method.
 		ListEvents []struct {
@@ -3485,7 +3486,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListEventsByRunFiltered holds details about calls to the ListEventsByRunFiltered method.
 		ListEventsByRunFiltered []struct {
@@ -3500,7 +3501,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListJobDependencies holds details about calls to the ListJobDependencies method.
 		ListJobDependencies []struct {
@@ -3511,7 +3512,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListJobGroups holds details about calls to the ListJobGroups method.
 		ListJobGroups []struct {
@@ -3522,7 +3523,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListJobMemory holds details about calls to the ListJobMemory method.
 		ListJobMemory []struct {
@@ -3544,7 +3545,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListJobSecretsByJob holds details about calls to the ListJobSecretsByJob method.
 		ListJobSecretsByJob []struct {
@@ -3568,7 +3569,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListJobs holds details about calls to the ListJobs method.
 		ListJobs []struct {
@@ -3579,7 +3580,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListJobsByGroup holds details about calls to the ListJobsByGroup method.
 		ListJobsByGroup []struct {
@@ -3592,7 +3593,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListJobsByOrg holds details about calls to the ListJobsByOrg method.
 		ListJobsByOrg []struct {
@@ -3603,7 +3604,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListJobsByTag holds details about calls to the ListJobsByTag method.
 		ListJobsByTag []struct {
@@ -3618,7 +3619,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListLogDrains holds details about calls to the ListLogDrains method.
 		ListLogDrains []struct {
@@ -3643,7 +3644,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListOIDCClaimMappings holds details about calls to the ListOIDCClaimMappings method.
 		ListOIDCClaimMappings []struct {
@@ -3661,7 +3662,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListProjectRoles holds details about calls to the ListProjectRoles method.
 		ListProjectRoles []struct {
@@ -3672,7 +3673,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListProjectsByOrg holds details about calls to the ListProjectsByOrg method.
 		ListProjectsByOrg []struct {
@@ -3703,7 +3704,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListRunCheckpoints holds details about calls to the ListRunCheckpoints method.
 		ListRunCheckpoints []struct {
@@ -3714,7 +3715,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListRunLineage holds details about calls to the ListRunLineage method.
 		ListRunLineage []struct {
@@ -3725,7 +3726,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListRunOutputs holds details about calls to the ListRunOutputs method.
 		ListRunOutputs []struct {
@@ -3736,7 +3737,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListRunResourceSnapshots holds details about calls to the ListRunResourceSnapshots method.
 		ListRunResourceSnapshots []struct {
@@ -3767,7 +3768,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListRunsByProject holds details about calls to the ListRunsByProject method.
 		ListRunsByProject []struct {
@@ -3794,7 +3795,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListRunsByTag holds details about calls to the ListRunsByTag method.
 		ListRunsByTag []struct {
@@ -3809,7 +3810,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListStepRunsByWorkflowRun holds details about calls to the ListStepRunsByWorkflowRun method.
 		ListStepRunsByWorkflowRun []struct {
@@ -3820,7 +3821,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListStepsByWorkflow holds details about calls to the ListStepsByWorkflow method.
 		ListStepsByWorkflow []struct {
@@ -3851,7 +3852,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListWebhookDeliveries holds details about calls to the ListWebhookDeliveries method.
 		ListWebhookDeliveries []struct {
@@ -3864,7 +3865,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListWebhookSubscriptions holds details about calls to the ListWebhookSubscriptions method.
 		ListWebhookSubscriptions []struct {
@@ -3917,7 +3918,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListWorkflowRunsByProject holds details about calls to the ListWorkflowRunsByProject method.
 		ListWorkflowRunsByProject []struct {
@@ -3930,7 +3931,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListWorkflowRunsByTag holds details about calls to the ListWorkflowRunsByTag method.
 		ListWorkflowRunsByTag []struct {
@@ -3945,7 +3946,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListWorkflowStepDecisions holds details about calls to the ListWorkflowStepDecisions method.
 		ListWorkflowStepDecisions []struct {
@@ -3960,7 +3961,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListWorkflowVersions holds details about calls to the ListWorkflowVersions method.
 		ListWorkflowVersions []struct {
@@ -3980,7 +3981,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// ListWorkflowsByTag holds details about calls to the ListWorkflowsByTag method.
 		ListWorkflowsByTag []struct {
@@ -3995,7 +3996,7 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
-			Cursor *time.Time
+			Cursor *domain.PageCursor
 		}
 		// MarkAPIKeyRotated holds details about calls to the MarkAPIKeyRotated method.
 		MarkAPIKeyRotated []struct {
@@ -12132,12 +12133,12 @@ func (mock *APIStoreMock) IsSessionRevokedCalls() []struct {
 }
 
 // ListAPIKeysByOrg calls ListAPIKeysByOrgFunc.
-func (mock *APIStoreMock) ListAPIKeysByOrg(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.APIKey, error) {
+func (mock *APIStoreMock) ListAPIKeysByOrg(ctx context.Context, orgID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		OrgID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		OrgID:  orgID,
@@ -12165,13 +12166,13 @@ func (mock *APIStoreMock) ListAPIKeysByOrgCalls() []struct {
 	Ctx    context.Context
 	OrgID  string
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		OrgID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListAPIKeysByOrg.RLock()
 	calls = mock.calls.ListAPIKeysByOrg
@@ -12180,12 +12181,12 @@ func (mock *APIStoreMock) ListAPIKeysByOrgCalls() []struct {
 }
 
 // ListAPIKeysByProject calls ListAPIKeysByProjectFunc.
-func (mock *APIStoreMock) ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.APIKey, error) {
+func (mock *APIStoreMock) ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -12213,13 +12214,13 @@ func (mock *APIStoreMock) ListAPIKeysByProjectCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListAPIKeysByProject.RLock()
 	calls = mock.calls.ListAPIKeysByProject
@@ -12312,7 +12313,7 @@ func (mock *APIStoreMock) ListActiveWorkflowVersionsCalls() []struct {
 }
 
 // ListAuditEvents calls ListAuditEventsFunc.
-func (mock *APIStoreMock) ListAuditEvents(ctx context.Context, projectID string, actorID string, resourceType string, resourceID string, limit int, cursor *time.Time, from *time.Time, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
+func (mock *APIStoreMock) ListAuditEvents(ctx context.Context, projectID string, actorID string, resourceType string, resourceID string, limit int, cursor *domain.PageCursor, from *time.Time, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
 	callInfo := struct {
 		Ctx          context.Context
 		ProjectID    string
@@ -12320,7 +12321,7 @@ func (mock *APIStoreMock) ListAuditEvents(ctx context.Context, projectID string,
 		ResourceType string
 		ResourceID   string
 		Limit        int
-		Cursor       *time.Time
+		Cursor       *domain.PageCursor
 		From         *time.Time
 		To           *time.Time
 		Ascending    bool
@@ -12360,7 +12361,7 @@ func (mock *APIStoreMock) ListAuditEventsCalls() []struct {
 	ResourceType string
 	ResourceID   string
 	Limit        int
-	Cursor       *time.Time
+	Cursor       *domain.PageCursor
 	From         *time.Time
 	To           *time.Time
 	Ascending    bool
@@ -12372,7 +12373,7 @@ func (mock *APIStoreMock) ListAuditEventsCalls() []struct {
 		ResourceType string
 		ResourceID   string
 		Limit        int
-		Cursor       *time.Time
+		Cursor       *domain.PageCursor
 		From         *time.Time
 		To           *time.Time
 		Ascending    bool
@@ -12434,12 +12435,12 @@ func (mock *APIStoreMock) ListAuditEventsDeadletterByProjectCalls() []struct {
 }
 
 // ListBatchOperations calls ListBatchOperationsFunc.
-func (mock *APIStoreMock) ListBatchOperations(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.BatchOperation, error) {
+func (mock *APIStoreMock) ListBatchOperations(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.BatchOperation, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		Scope  store.TenantScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		Scope:  scope,
@@ -12467,13 +12468,13 @@ func (mock *APIStoreMock) ListBatchOperationsCalls() []struct {
 	Ctx    context.Context
 	Scope  store.TenantScope
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		Scope  store.TenantScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListBatchOperations.RLock()
 	calls = mock.calls.ListBatchOperations
@@ -12482,12 +12483,12 @@ func (mock *APIStoreMock) ListBatchOperationsCalls() []struct {
 }
 
 // ListChildRuns calls ListChildRunsFunc.
-func (mock *APIStoreMock) ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (mock *APIStoreMock) ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	callInfo := struct {
 		Ctx         context.Context
 		ParentRunID string
 		Limit       int
-		Cursor      *time.Time
+		Cursor      *domain.PageCursor
 	}{
 		Ctx:         ctx,
 		ParentRunID: parentRunID,
@@ -12515,13 +12516,13 @@ func (mock *APIStoreMock) ListChildRunsCalls() []struct {
 	Ctx         context.Context
 	ParentRunID string
 	Limit       int
-	Cursor      *time.Time
+	Cursor      *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx         context.Context
 		ParentRunID string
 		Limit       int
-		Cursor      *time.Time
+		Cursor      *domain.PageCursor
 	}
 	mock.lockListChildRuns.RLock()
 	calls = mock.calls.ListChildRuns
@@ -12530,12 +12531,12 @@ func (mock *APIStoreMock) ListChildRunsCalls() []struct {
 }
 
 // ListDeadLetterRuns calls ListDeadLetterRunsFunc.
-func (mock *APIStoreMock) ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (mock *APIStoreMock) ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -12563,13 +12564,13 @@ func (mock *APIStoreMock) ListDeadLetterRunsCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListDeadLetterRuns.RLock()
 	calls = mock.calls.ListDeadLetterRuns
@@ -12578,14 +12579,14 @@ func (mock *APIStoreMock) ListDeadLetterRunsCalls() []struct {
 }
 
 // ListDeadLetterRunsFiltered calls ListDeadLetterRunsFilteredFunc.
-func (mock *APIStoreMock) ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (mock *APIStoreMock) ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		JobID     *string
 		Masked    *bool
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -12617,7 +12618,7 @@ func (mock *APIStoreMock) ListDeadLetterRunsFilteredCalls() []struct {
 	JobID     *string
 	Masked    *bool
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
@@ -12625,7 +12626,7 @@ func (mock *APIStoreMock) ListDeadLetterRunsFilteredCalls() []struct {
 		JobID     *string
 		Masked    *bool
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListDeadLetterRunsFiltered.RLock()
 	calls = mock.calls.ListDeadLetterRunsFiltered
@@ -12634,13 +12635,13 @@ func (mock *APIStoreMock) ListDeadLetterRunsFilteredCalls() []struct {
 }
 
 // ListDeploymentVersions calls ListDeploymentVersionsFunc.
-func (mock *APIStoreMock) ListDeploymentVersions(ctx context.Context, projectID string, environment string, limit int, cursor *time.Time) ([]domain.DeploymentVersion, error) {
+func (mock *APIStoreMock) ListDeploymentVersions(ctx context.Context, projectID string, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error) {
 	callInfo := struct {
 		Ctx         context.Context
 		ProjectID   string
 		Environment string
 		Limit       int
-		Cursor      *time.Time
+		Cursor      *domain.PageCursor
 	}{
 		Ctx:         ctx,
 		ProjectID:   projectID,
@@ -12670,14 +12671,14 @@ func (mock *APIStoreMock) ListDeploymentVersionsCalls() []struct {
 	ProjectID   string
 	Environment string
 	Limit       int
-	Cursor      *time.Time
+	Cursor      *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx         context.Context
 		ProjectID   string
 		Environment string
 		Limit       int
-		Cursor      *time.Time
+		Cursor      *domain.PageCursor
 	}
 	mock.lockListDeploymentVersions.RLock()
 	calls = mock.calls.ListDeploymentVersions
@@ -12686,12 +12687,12 @@ func (mock *APIStoreMock) ListDeploymentVersionsCalls() []struct {
 }
 
 // ListEnvironments calls ListEnvironmentsFunc.
-func (mock *APIStoreMock) ListEnvironments(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error) {
+func (mock *APIStoreMock) ListEnvironments(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Environment, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		Scope  store.TenantScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		Scope:  scope,
@@ -12719,13 +12720,13 @@ func (mock *APIStoreMock) ListEnvironmentsCalls() []struct {
 	Ctx    context.Context
 	Scope  store.TenantScope
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		Scope  store.TenantScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListEnvironments.RLock()
 	calls = mock.calls.ListEnvironments
@@ -12862,7 +12863,7 @@ func (mock *APIStoreMock) ListEventTriggersByKeyPrefixCalls() []struct {
 }
 
 // ListEventTriggersByProject calls ListEventTriggersByProjectFunc.
-func (mock *APIStoreMock) ListEventTriggersByProject(ctx context.Context, projectID string, environmentID string, status string, workflowRunID string, sourceType string, limit int, cursor *time.Time) ([]domain.EventTrigger, error) {
+func (mock *APIStoreMock) ListEventTriggersByProject(ctx context.Context, projectID string, environmentID string, status string, workflowRunID string, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
 	callInfo := struct {
 		Ctx           context.Context
 		ProjectID     string
@@ -12871,7 +12872,7 @@ func (mock *APIStoreMock) ListEventTriggersByProject(ctx context.Context, projec
 		WorkflowRunID string
 		SourceType    string
 		Limit         int
-		Cursor        *time.Time
+		Cursor        *domain.PageCursor
 	}{
 		Ctx:           ctx,
 		ProjectID:     projectID,
@@ -12907,7 +12908,7 @@ func (mock *APIStoreMock) ListEventTriggersByProjectCalls() []struct {
 	WorkflowRunID string
 	SourceType    string
 	Limit         int
-	Cursor        *time.Time
+	Cursor        *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx           context.Context
@@ -12917,7 +12918,7 @@ func (mock *APIStoreMock) ListEventTriggersByProjectCalls() []struct {
 		WorkflowRunID string
 		SourceType    string
 		Limit         int
-		Cursor        *time.Time
+		Cursor        *domain.PageCursor
 	}
 	mock.lockListEventTriggersByProject.RLock()
 	calls = mock.calls.ListEventTriggersByProject
@@ -12926,12 +12927,12 @@ func (mock *APIStoreMock) ListEventTriggersByProjectCalls() []struct {
 }
 
 // ListEvents calls ListEventsFunc.
-func (mock *APIStoreMock) ListEvents(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunEvent, error) {
+func (mock *APIStoreMock) ListEvents(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		RunID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		RunID:  runID,
@@ -12959,13 +12960,13 @@ func (mock *APIStoreMock) ListEventsCalls() []struct {
 	Ctx    context.Context
 	RunID  string
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		RunID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListEvents.RLock()
 	calls = mock.calls.ListEvents
@@ -12974,14 +12975,14 @@ func (mock *APIStoreMock) ListEventsCalls() []struct {
 }
 
 // ListEventsByRunFiltered calls ListEventsByRunFilteredFunc.
-func (mock *APIStoreMock) ListEventsByRunFiltered(ctx context.Context, runID string, level string, eventType string, limit int, cursor *time.Time) ([]domain.RunEvent, error) {
+func (mock *APIStoreMock) ListEventsByRunFiltered(ctx context.Context, runID string, level string, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		RunID     string
 		Level     string
 		EventType string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		RunID:     runID,
@@ -13013,7 +13014,7 @@ func (mock *APIStoreMock) ListEventsByRunFilteredCalls() []struct {
 	Level     string
 	EventType string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
@@ -13021,7 +13022,7 @@ func (mock *APIStoreMock) ListEventsByRunFilteredCalls() []struct {
 		Level     string
 		EventType string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListEventsByRunFiltered.RLock()
 	calls = mock.calls.ListEventsByRunFiltered
@@ -13030,12 +13031,12 @@ func (mock *APIStoreMock) ListEventsByRunFilteredCalls() []struct {
 }
 
 // ListJobDependencies calls ListJobDependenciesFunc.
-func (mock *APIStoreMock) ListJobDependencies(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error) {
+func (mock *APIStoreMock) ListJobDependencies(ctx context.Context, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		JobID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		JobID:  jobID,
@@ -13063,13 +13064,13 @@ func (mock *APIStoreMock) ListJobDependenciesCalls() []struct {
 	Ctx    context.Context
 	JobID  string
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		JobID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListJobDependencies.RLock()
 	calls = mock.calls.ListJobDependencies
@@ -13078,12 +13079,12 @@ func (mock *APIStoreMock) ListJobDependenciesCalls() []struct {
 }
 
 // ListJobGroups calls ListJobGroupsFunc.
-func (mock *APIStoreMock) ListJobGroups(ctx context.Context, scope store.ProjectScope, limit int, cursor *time.Time) ([]domain.JobGroup, error) {
+func (mock *APIStoreMock) ListJobGroups(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobGroup, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		Scope  store.ProjectScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		Scope:  scope,
@@ -13111,13 +13112,13 @@ func (mock *APIStoreMock) ListJobGroupsCalls() []struct {
 	Ctx    context.Context
 	Scope  store.ProjectScope
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		Scope  store.ProjectScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListJobGroups.RLock()
 	calls = mock.calls.ListJobGroups
@@ -13166,14 +13167,14 @@ func (mock *APIStoreMock) ListJobMemoryCalls() []struct {
 }
 
 // ListJobSecrets calls ListJobSecretsFunc.
-func (mock *APIStoreMock) ListJobSecrets(ctx context.Context, scope store.TenantScope, jobID string, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error) {
+func (mock *APIStoreMock) ListJobSecrets(ctx context.Context, scope store.TenantScope, jobID string, environment string, limit int, cursor *domain.PageCursor) ([]domain.JobSecret, error) {
 	callInfo := struct {
 		Ctx         context.Context
 		Scope       store.TenantScope
 		JobID       string
 		Environment string
 		Limit       int
-		Cursor      *time.Time
+		Cursor      *domain.PageCursor
 	}{
 		Ctx:         ctx,
 		Scope:       scope,
@@ -13205,7 +13206,7 @@ func (mock *APIStoreMock) ListJobSecretsCalls() []struct {
 	JobID       string
 	Environment string
 	Limit       int
-	Cursor      *time.Time
+	Cursor      *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx         context.Context
@@ -13213,7 +13214,7 @@ func (mock *APIStoreMock) ListJobSecretsCalls() []struct {
 		JobID       string
 		Environment string
 		Limit       int
-		Cursor      *time.Time
+		Cursor      *domain.PageCursor
 	}
 	mock.lockListJobSecrets.RLock()
 	calls = mock.calls.ListJobSecrets
@@ -13270,13 +13271,13 @@ func (mock *APIStoreMock) ListJobSecretsByJobCalls() []struct {
 }
 
 // ListJobVersionsByJob calls ListJobVersionsByJobFunc.
-func (mock *APIStoreMock) ListJobVersionsByJob(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error) {
+func (mock *APIStoreMock) ListJobVersionsByJob(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobVersion, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		Scope  store.TenantScope
 		JobID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		Scope:  scope,
@@ -13306,14 +13307,14 @@ func (mock *APIStoreMock) ListJobVersionsByJobCalls() []struct {
 	Scope  store.TenantScope
 	JobID  string
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		Scope  store.TenantScope
 		JobID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListJobVersionsByJob.RLock()
 	calls = mock.calls.ListJobVersionsByJob
@@ -13322,12 +13323,12 @@ func (mock *APIStoreMock) ListJobVersionsByJobCalls() []struct {
 }
 
 // ListJobs calls ListJobsFunc.
-func (mock *APIStoreMock) ListJobs(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Job, error) {
+func (mock *APIStoreMock) ListJobs(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		Scope  store.TenantScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		Scope:  scope,
@@ -13355,13 +13356,13 @@ func (mock *APIStoreMock) ListJobsCalls() []struct {
 	Ctx    context.Context
 	Scope  store.TenantScope
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		Scope  store.TenantScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListJobs.RLock()
 	calls = mock.calls.ListJobs
@@ -13370,13 +13371,13 @@ func (mock *APIStoreMock) ListJobsCalls() []struct {
 }
 
 // ListJobsByGroup calls ListJobsByGroupFunc.
-func (mock *APIStoreMock) ListJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string, limit int, cursor *time.Time) ([]domain.Job, error) {
+func (mock *APIStoreMock) ListJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	callInfo := struct {
 		Ctx     context.Context
 		Scope   store.ProjectScope
 		GroupID string
 		Limit   int
-		Cursor  *time.Time
+		Cursor  *domain.PageCursor
 	}{
 		Ctx:     ctx,
 		Scope:   scope,
@@ -13406,14 +13407,14 @@ func (mock *APIStoreMock) ListJobsByGroupCalls() []struct {
 	Scope   store.ProjectScope
 	GroupID string
 	Limit   int
-	Cursor  *time.Time
+	Cursor  *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx     context.Context
 		Scope   store.ProjectScope
 		GroupID string
 		Limit   int
-		Cursor  *time.Time
+		Cursor  *domain.PageCursor
 	}
 	mock.lockListJobsByGroup.RLock()
 	calls = mock.calls.ListJobsByGroup
@@ -13422,12 +13423,12 @@ func (mock *APIStoreMock) ListJobsByGroupCalls() []struct {
 }
 
 // ListJobsByOrg calls ListJobsByOrgFunc.
-func (mock *APIStoreMock) ListJobsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.Job, error) {
+func (mock *APIStoreMock) ListJobsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		Org    store.OrgScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		Org:    org,
@@ -13455,13 +13456,13 @@ func (mock *APIStoreMock) ListJobsByOrgCalls() []struct {
 	Ctx    context.Context
 	Org    store.OrgScope
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		Org    store.OrgScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListJobsByOrg.RLock()
 	calls = mock.calls.ListJobsByOrg
@@ -13470,14 +13471,14 @@ func (mock *APIStoreMock) ListJobsByOrgCalls() []struct {
 }
 
 // ListJobsByTag calls ListJobsByTagFunc.
-func (mock *APIStoreMock) ListJobsByTag(ctx context.Context, scope store.TenantScope, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error) {
+func (mock *APIStoreMock) ListJobsByTag(ctx context.Context, scope store.TenantScope, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	callInfo := struct {
 		Ctx      context.Context
 		Scope    store.TenantScope
 		TagKey   string
 		TagValue string
 		Limit    int
-		Cursor   *time.Time
+		Cursor   *domain.PageCursor
 	}{
 		Ctx:      ctx,
 		Scope:    scope,
@@ -13509,7 +13510,7 @@ func (mock *APIStoreMock) ListJobsByTagCalls() []struct {
 	TagKey   string
 	TagValue string
 	Limit    int
-	Cursor   *time.Time
+	Cursor   *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx      context.Context
@@ -13517,7 +13518,7 @@ func (mock *APIStoreMock) ListJobsByTagCalls() []struct {
 		TagKey   string
 		TagValue string
 		Limit    int
-		Cursor   *time.Time
+		Cursor   *domain.PageCursor
 	}
 	mock.lockListJobsByTag.RLock()
 	calls = mock.calls.ListJobsByTag
@@ -13606,12 +13607,12 @@ func (mock *APIStoreMock) ListNotificationChannelsCalls() []struct {
 }
 
 // ListNotificationDeliveries calls ListNotificationDeliveriesFunc.
-func (mock *APIStoreMock) ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error) {
+func (mock *APIStoreMock) ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -13639,13 +13640,13 @@ func (mock *APIStoreMock) ListNotificationDeliveriesCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListNotificationDeliveries.RLock()
 	calls = mock.calls.ListNotificationDeliveries
@@ -13694,12 +13695,12 @@ func (mock *APIStoreMock) ListOIDCClaimMappingsCalls() []struct {
 }
 
 // ListProjectMembers calls ListProjectMembersFunc.
-func (mock *APIStoreMock) ListProjectMembers(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectMemberRole, error) {
+func (mock *APIStoreMock) ListProjectMembers(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -13727,13 +13728,13 @@ func (mock *APIStoreMock) ListProjectMembersCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListProjectMembers.RLock()
 	calls = mock.calls.ListProjectMembers
@@ -13742,12 +13743,12 @@ func (mock *APIStoreMock) ListProjectMembersCalls() []struct {
 }
 
 // ListProjectRoles calls ListProjectRolesFunc.
-func (mock *APIStoreMock) ListProjectRoles(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectRole, error) {
+func (mock *APIStoreMock) ListProjectRoles(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -13775,13 +13776,13 @@ func (mock *APIStoreMock) ListProjectRolesCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListProjectRoles.RLock()
 	calls = mock.calls.ListProjectRoles
@@ -13874,14 +13875,14 @@ func (mock *APIStoreMock) ListResolvedEnvironmentVariableNamesCalls() []struct {
 }
 
 // ListResourcePolicies calls ListResourcePoliciesFunc.
-func (mock *APIStoreMock) ListResourcePolicies(ctx context.Context, projectID string, resourceType string, resourceID string, limit int, cursor *time.Time) ([]domain.ResourcePolicy, error) {
+func (mock *APIStoreMock) ListResourcePolicies(ctx context.Context, projectID string, resourceType string, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error) {
 	callInfo := struct {
 		Ctx          context.Context
 		ProjectID    string
 		ResourceType string
 		ResourceID   string
 		Limit        int
-		Cursor       *time.Time
+		Cursor       *domain.PageCursor
 	}{
 		Ctx:          ctx,
 		ProjectID:    projectID,
@@ -13913,7 +13914,7 @@ func (mock *APIStoreMock) ListResourcePoliciesCalls() []struct {
 	ResourceType string
 	ResourceID   string
 	Limit        int
-	Cursor       *time.Time
+	Cursor       *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx          context.Context
@@ -13921,7 +13922,7 @@ func (mock *APIStoreMock) ListResourcePoliciesCalls() []struct {
 		ResourceType string
 		ResourceID   string
 		Limit        int
-		Cursor       *time.Time
+		Cursor       *domain.PageCursor
 	}
 	mock.lockListResourcePolicies.RLock()
 	calls = mock.calls.ListResourcePolicies
@@ -13930,12 +13931,12 @@ func (mock *APIStoreMock) ListResourcePoliciesCalls() []struct {
 }
 
 // ListRunCheckpoints calls ListRunCheckpointsFunc.
-func (mock *APIStoreMock) ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunCheckpoint, error) {
+func (mock *APIStoreMock) ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		RunID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		RunID:  runID,
@@ -13963,13 +13964,13 @@ func (mock *APIStoreMock) ListRunCheckpointsCalls() []struct {
 	Ctx    context.Context
 	RunID  string
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		RunID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListRunCheckpoints.RLock()
 	calls = mock.calls.ListRunCheckpoints
@@ -13978,12 +13979,12 @@ func (mock *APIStoreMock) ListRunCheckpointsCalls() []struct {
 }
 
 // ListRunLineage calls ListRunLineageFunc.
-func (mock *APIStoreMock) ListRunLineage(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (mock *APIStoreMock) ListRunLineage(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		RunID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		RunID:  runID,
@@ -14011,13 +14012,13 @@ func (mock *APIStoreMock) ListRunLineageCalls() []struct {
 	Ctx    context.Context
 	RunID  string
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		RunID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListRunLineage.RLock()
 	calls = mock.calls.ListRunLineage
@@ -14026,12 +14027,12 @@ func (mock *APIStoreMock) ListRunLineageCalls() []struct {
 }
 
 // ListRunOutputs calls ListRunOutputsFunc.
-func (mock *APIStoreMock) ListRunOutputs(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunOutput, error) {
+func (mock *APIStoreMock) ListRunOutputs(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunOutput, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		RunID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		RunID:  runID,
@@ -14059,13 +14060,13 @@ func (mock *APIStoreMock) ListRunOutputsCalls() []struct {
 	Ctx    context.Context
 	RunID  string
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		RunID  string
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListRunOutputs.RLock()
 	calls = mock.calls.ListRunOutputs
@@ -14166,12 +14167,12 @@ func (mock *APIStoreMock) ListRunStateCalls() []struct {
 }
 
 // ListRunsByOrg calls ListRunsByOrgFunc.
-func (mock *APIStoreMock) ListRunsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (mock *APIStoreMock) ListRunsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		Org    store.OrgScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}{
 		Ctx:    ctx,
 		Org:    org,
@@ -14199,13 +14200,13 @@ func (mock *APIStoreMock) ListRunsByOrgCalls() []struct {
 	Ctx    context.Context
 	Org    store.OrgScope
 	Limit  int
-	Cursor *time.Time
+	Cursor *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx    context.Context
 		Org    store.OrgScope
 		Limit  int
-		Cursor *time.Time
+		Cursor *domain.PageCursor
 	}
 	mock.lockListRunsByOrg.RLock()
 	calls = mock.calls.ListRunsByOrg
@@ -14214,7 +14215,7 @@ func (mock *APIStoreMock) ListRunsByOrgCalls() []struct {
 }
 
 // ListRunsByProject calls ListRunsByProjectFunc.
-func (mock *APIStoreMock) ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (mock *APIStoreMock) ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	callInfo := struct {
 		Ctx             context.Context
 		ProjectID       string
@@ -14227,7 +14228,7 @@ func (mock *APIStoreMock) ListRunsByProject(ctx context.Context, projectID strin
 		ExecutionMode   *domain.ExecutionMode
 		FailureReason   *domain.FailureReason
 		Limit           int
-		Cursor          *time.Time
+		Cursor          *domain.PageCursor
 	}{
 		Ctx:             ctx,
 		ProjectID:       projectID,
@@ -14271,7 +14272,7 @@ func (mock *APIStoreMock) ListRunsByProjectCalls() []struct {
 	ExecutionMode   *domain.ExecutionMode
 	FailureReason   *domain.FailureReason
 	Limit           int
-	Cursor          *time.Time
+	Cursor          *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx             context.Context
@@ -14285,7 +14286,7 @@ func (mock *APIStoreMock) ListRunsByProjectCalls() []struct {
 		ExecutionMode   *domain.ExecutionMode
 		FailureReason   *domain.FailureReason
 		Limit           int
-		Cursor          *time.Time
+		Cursor          *domain.PageCursor
 	}
 	mock.lockListRunsByProject.RLock()
 	calls = mock.calls.ListRunsByProject
@@ -14294,14 +14295,14 @@ func (mock *APIStoreMock) ListRunsByProjectCalls() []struct {
 }
 
 // ListRunsByTag calls ListRunsByTagFunc.
-func (mock *APIStoreMock) ListRunsByTag(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (mock *APIStoreMock) ListRunsByTag(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		TagKey    string
 		TagValue  string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -14333,7 +14334,7 @@ func (mock *APIStoreMock) ListRunsByTagCalls() []struct {
 	TagKey    string
 	TagValue  string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
@@ -14341,7 +14342,7 @@ func (mock *APIStoreMock) ListRunsByTagCalls() []struct {
 		TagKey    string
 		TagValue  string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListRunsByTag.RLock()
 	calls = mock.calls.ListRunsByTag
@@ -14350,12 +14351,12 @@ func (mock *APIStoreMock) ListRunsByTagCalls() []struct {
 }
 
 // ListStepRunsByWorkflowRun calls ListStepRunsByWorkflowRunFunc.
-func (mock *APIStoreMock) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error) {
+func (mock *APIStoreMock) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	callInfo := struct {
 		Ctx           context.Context
 		WorkflowRunID string
 		Limit         int
-		Cursor        *time.Time
+		Cursor        *domain.PageCursor
 	}{
 		Ctx:           ctx,
 		WorkflowRunID: workflowRunID,
@@ -14383,13 +14384,13 @@ func (mock *APIStoreMock) ListStepRunsByWorkflowRunCalls() []struct {
 	Ctx           context.Context
 	WorkflowRunID string
 	Limit         int
-	Cursor        *time.Time
+	Cursor        *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx           context.Context
 		WorkflowRunID string
 		Limit         int
-		Cursor        *time.Time
+		Cursor        *domain.PageCursor
 	}
 	mock.lockListStepRunsByWorkflowRun.RLock()
 	calls = mock.calls.ListStepRunsByWorkflowRun
@@ -14482,14 +14483,14 @@ func (mock *APIStoreMock) ListStepsByWorkflowVersionCalls() []struct {
 }
 
 // ListTagPolicies calls ListTagPoliciesFunc.
-func (mock *APIStoreMock) ListTagPolicies(ctx context.Context, projectID string, resourceType string, userID string, limit int, cursor *time.Time) ([]domain.TagPolicy, error) {
+func (mock *APIStoreMock) ListTagPolicies(ctx context.Context, projectID string, resourceType string, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error) {
 	callInfo := struct {
 		Ctx          context.Context
 		ProjectID    string
 		ResourceType string
 		UserID       string
 		Limit        int
-		Cursor       *time.Time
+		Cursor       *domain.PageCursor
 	}{
 		Ctx:          ctx,
 		ProjectID:    projectID,
@@ -14521,7 +14522,7 @@ func (mock *APIStoreMock) ListTagPoliciesCalls() []struct {
 	ResourceType string
 	UserID       string
 	Limit        int
-	Cursor       *time.Time
+	Cursor       *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx          context.Context
@@ -14529,7 +14530,7 @@ func (mock *APIStoreMock) ListTagPoliciesCalls() []struct {
 		ResourceType string
 		UserID       string
 		Limit        int
-		Cursor       *time.Time
+		Cursor       *domain.PageCursor
 	}
 	mock.lockListTagPolicies.RLock()
 	calls = mock.calls.ListTagPolicies
@@ -14538,13 +14539,13 @@ func (mock *APIStoreMock) ListTagPoliciesCalls() []struct {
 }
 
 // ListWebhookDeliveries calls ListWebhookDeliveriesFunc.
-func (mock *APIStoreMock) ListWebhookDeliveries(ctx context.Context, projectID string, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error) {
+func (mock *APIStoreMock) ListWebhookDeliveries(ctx context.Context, projectID string, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		Status    string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -14574,14 +14575,14 @@ func (mock *APIStoreMock) ListWebhookDeliveriesCalls() []struct {
 	ProjectID string
 	Status    string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
 		ProjectID string
 		Status    string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListWebhookDeliveries.RLock()
 	calls = mock.calls.ListWebhookDeliveries
@@ -14778,12 +14779,12 @@ func (mock *APIStoreMock) ListWorkflowRunLabelsCalls() []struct {
 }
 
 // ListWorkflowRuns calls ListWorkflowRunsFunc.
-func (mock *APIStoreMock) ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+func (mock *APIStoreMock) ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 	callInfo := struct {
 		Ctx        context.Context
 		WorkflowID string
 		Limit      int
-		Cursor     *time.Time
+		Cursor     *domain.PageCursor
 	}{
 		Ctx:        ctx,
 		WorkflowID: workflowID,
@@ -14811,13 +14812,13 @@ func (mock *APIStoreMock) ListWorkflowRunsCalls() []struct {
 	Ctx        context.Context
 	WorkflowID string
 	Limit      int
-	Cursor     *time.Time
+	Cursor     *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx        context.Context
 		WorkflowID string
 		Limit      int
-		Cursor     *time.Time
+		Cursor     *domain.PageCursor
 	}
 	mock.lockListWorkflowRuns.RLock()
 	calls = mock.calls.ListWorkflowRuns
@@ -14826,13 +14827,13 @@ func (mock *APIStoreMock) ListWorkflowRunsCalls() []struct {
 }
 
 // ListWorkflowRunsByProject calls ListWorkflowRunsByProjectFunc.
-func (mock *APIStoreMock) ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+func (mock *APIStoreMock) ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		Status    *domain.WorkflowRunStatus
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -14862,14 +14863,14 @@ func (mock *APIStoreMock) ListWorkflowRunsByProjectCalls() []struct {
 	ProjectID string
 	Status    *domain.WorkflowRunStatus
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
 		ProjectID string
 		Status    *domain.WorkflowRunStatus
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListWorkflowRunsByProject.RLock()
 	calls = mock.calls.ListWorkflowRunsByProject
@@ -14878,14 +14879,14 @@ func (mock *APIStoreMock) ListWorkflowRunsByProjectCalls() []struct {
 }
 
 // ListWorkflowRunsByTag calls ListWorkflowRunsByTagFunc.
-func (mock *APIStoreMock) ListWorkflowRunsByTag(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+func (mock *APIStoreMock) ListWorkflowRunsByTag(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		TagKey    string
 		TagValue  string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -14917,7 +14918,7 @@ func (mock *APIStoreMock) ListWorkflowRunsByTagCalls() []struct {
 	TagKey    string
 	TagValue  string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
@@ -14925,7 +14926,7 @@ func (mock *APIStoreMock) ListWorkflowRunsByTagCalls() []struct {
 		TagKey    string
 		TagValue  string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListWorkflowRunsByTag.RLock()
 	calls = mock.calls.ListWorkflowRunsByTag
@@ -14934,14 +14935,14 @@ func (mock *APIStoreMock) ListWorkflowRunsByTagCalls() []struct {
 }
 
 // ListWorkflowStepDecisions calls ListWorkflowStepDecisionsFunc.
-func (mock *APIStoreMock) ListWorkflowStepDecisions(ctx context.Context, workflowRunID string, stepRef string, decisionType string, limit int, cursor *time.Time) ([]domain.WorkflowStepDecision, error) {
+func (mock *APIStoreMock) ListWorkflowStepDecisions(ctx context.Context, workflowRunID string, stepRef string, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error) {
 	callInfo := struct {
 		Ctx           context.Context
 		WorkflowRunID string
 		StepRef       string
 		DecisionType  string
 		Limit         int
-		Cursor        *time.Time
+		Cursor        *domain.PageCursor
 	}{
 		Ctx:           ctx,
 		WorkflowRunID: workflowRunID,
@@ -14973,7 +14974,7 @@ func (mock *APIStoreMock) ListWorkflowStepDecisionsCalls() []struct {
 	StepRef       string
 	DecisionType  string
 	Limit         int
-	Cursor        *time.Time
+	Cursor        *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx           context.Context
@@ -14981,7 +14982,7 @@ func (mock *APIStoreMock) ListWorkflowStepDecisionsCalls() []struct {
 		StepRef       string
 		DecisionType  string
 		Limit         int
-		Cursor        *time.Time
+		Cursor        *domain.PageCursor
 	}
 	mock.lockListWorkflowStepDecisions.RLock()
 	calls = mock.calls.ListWorkflowStepDecisions
@@ -15034,12 +15035,12 @@ func (mock *APIStoreMock) ListWorkflowVersionsCalls() []struct {
 }
 
 // ListWorkflows calls ListWorkflowsFunc.
-func (mock *APIStoreMock) ListWorkflows(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Workflow, error) {
+func (mock *APIStoreMock) ListWorkflows(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -15067,13 +15068,13 @@ func (mock *APIStoreMock) ListWorkflowsCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
 		ProjectID string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListWorkflows.RLock()
 	calls = mock.calls.ListWorkflows
@@ -15082,14 +15083,14 @@ func (mock *APIStoreMock) ListWorkflowsCalls() []struct {
 }
 
 // ListWorkflowsByTag calls ListWorkflowsByTagFunc.
-func (mock *APIStoreMock) ListWorkflowsByTag(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.Workflow, error) {
+func (mock *APIStoreMock) ListWorkflowsByTag(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
 		TagKey    string
 		TagValue  string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
@@ -15121,7 +15122,7 @@ func (mock *APIStoreMock) ListWorkflowsByTagCalls() []struct {
 	TagKey    string
 	TagValue  string
 	Limit     int
-	Cursor    *time.Time
+	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
@@ -15129,7 +15130,7 @@ func (mock *APIStoreMock) ListWorkflowsByTagCalls() []struct {
 		TagKey    string
 		TagValue  string
 		Limit     int
-		Cursor    *time.Time
+		Cursor    *domain.PageCursor
 	}
 	mock.lockListWorkflowsByTag.RLock()
 	calls = mock.calls.ListWorkflowsByTag

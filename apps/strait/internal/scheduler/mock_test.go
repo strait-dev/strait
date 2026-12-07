@@ -31,7 +31,7 @@ type mockReaperStore struct {
 	listExpiredRunsFn                         func(ctx context.Context) ([]domain.JobRun, error)
 	listTimedOutWfRunsFn                      func(ctx context.Context) ([]domain.WorkflowRun, error)
 	listStalledWorkflowRunsFn                 func(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error)
-	listStepRunsByWfRunFn                     func(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error)
+	listStepRunsByWfRunFn                     func(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	updateWorkflowRunStatusFn                 func(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	updateStepRunStatusFn                     func(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
 	getRunFn                                  func(ctx context.Context, id string) (*domain.JobRun, error)
@@ -305,7 +305,7 @@ func (m *mockReaperStore) ListStalledWorkflowRuns(ctx context.Context, threshold
 	return nil, nil
 }
 
-func (m *mockReaperStore) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error) {
+func (m *mockReaperStore) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	if m.listStepRunsByWfRunFn != nil {
 		return m.listStepRunsByWfRunFn(ctx, workflowRunID, limit, cursor)
 	}

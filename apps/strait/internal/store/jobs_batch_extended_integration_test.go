@@ -917,7 +917,7 @@ func TestJobs_ListJobsByOrg_WithCursor(t *testing.T) {
 		len(allJobs), 2)
 
 	cursor := allJobs[0].CreatedAt
-	paged, err := q.ListJobsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, &cursor)
+	paged, err := q.ListJobsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, paged, len(allJobs)-1)
 

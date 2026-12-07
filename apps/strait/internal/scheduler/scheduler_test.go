@@ -96,7 +96,7 @@ func (m *mockSchedulerStore) ListTimedOutWorkflowRuns(ctx context.Context) ([]do
 	return m.reaper.ListTimedOutWorkflowRuns(ctx)
 }
 
-func (m *mockSchedulerStore) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error) {
+func (m *mockSchedulerStore) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	return m.reaper.ListStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor)
 }
 

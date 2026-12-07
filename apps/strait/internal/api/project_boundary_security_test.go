@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,7 +45,7 @@ func boundaryServer(t *testing.T, key domain.APIKey) (*Server, *boundaryWrites) 
 			writes.deletes++
 			return nil
 		},
-		ListEnvironmentsFunc: func(context.Context, store.TenantScope, int, *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(context.Context, store.TenantScope, int, *domain.PageCursor) ([]domain.Environment, error) {
 			return nil, nil
 		},
 		CreateJobSecretFunc: func(context.Context, store.TenantScope, *domain.JobSecret) error {

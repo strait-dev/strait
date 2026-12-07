@@ -245,7 +245,7 @@ func TestWorkflowStepRunLists(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListStepRunsByWorkflowRun(context.Background(), "workflow-run-1", 25, &cursor)
+		got, err := New(db).ListStepRunsByWorkflowRun(context.Background(), "workflow-run-1", 25, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Empty(t, got)
 	})

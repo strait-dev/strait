@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"time"
 
 	"strait/internal/dbscan"
 	"strait/internal/domain"
@@ -87,7 +86,7 @@ func (q *Queries) GetProjectRole(ctx context.Context, scope ProjectScope, id str
 	return role, nil
 }
 
-func (q *Queries) ListProjectRoles(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectRole, error) {
+func (q *Queries) ListProjectRoles(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListProjectRoles")
 	defer span.End()
 
@@ -96,17 +95,10 @@ func (q *Queries) ListProjectRoles(ctx context.Context, projectID string, limit 
 		FROM project_roles
 		WHERE project_id = $1`
 
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -284,7 +276,7 @@ func (q *Queries) RemoveMemberRole(ctx context.Context, projectID, userID string
 	})
 }
 
-func (q *Queries) ListProjectMembers(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectMemberRole, error) {
+func (q *Queries) ListProjectMembers(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListProjectMembers")
 	defer span.End()
 
@@ -293,17 +285,10 @@ func (q *Queries) ListProjectMembers(ctx context.Context, projectID string, limi
 		FROM project_member_roles
 		WHERE project_id = $1`
 
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -486,7 +471,7 @@ func (q *Queries) DeleteResourcePolicy(ctx context.Context, projectID, id string
 	return deletedProjectID, userID, nil
 }
 
-func (q *Queries) ListResourcePolicies(ctx context.Context, projectID, resourceType, resourceID string, limit int, cursor *time.Time) ([]domain.ResourcePolicy, error) {
+func (q *Queries) ListResourcePolicies(ctx context.Context, projectID, resourceType, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListResourcePolicies")
 	defer span.End()
 
@@ -494,17 +479,10 @@ func (q *Queries) ListResourcePolicies(ctx context.Context, projectID, resourceT
 		SELECT id, project_id, resource_type, resource_id, user_id, actions, created_at
 		FROM resource_policies
 		WHERE project_id = $1 AND resource_type = $2 AND resource_id = $3`
-	args := []any{projectID, resourceType, resourceID}
-	param := 4
+	args := sqlArgs{projectID, resourceType, resourceID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -543,7 +521,7 @@ func (q *Queries) CreateTagPolicy(ctx context.Context, p *domain.TagPolicy) erro
 	return nil
 }
 
-func (q *Queries) ListTagPolicies(ctx context.Context, projectID, resourceType, userID string, limit int, cursor *time.Time) ([]domain.TagPolicy, error) {
+func (q *Queries) ListTagPolicies(ctx context.Context, projectID, resourceType, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListTagPolicies")
 	defer span.End()
 
@@ -551,25 +529,15 @@ func (q *Queries) ListTagPolicies(ctx context.Context, projectID, resourceType, 
 		SELECT id, project_id, resource_type, user_id, tag_key, tag_value, actions, created_at
 		FROM tag_policies
 		WHERE project_id = $1`
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
 	if resourceType != "" {
-		query += fmt.Sprintf(" AND resource_type = $%d", param)
-		args = append(args, resourceType)
-		param++
+		query += " AND resource_type = " + args.add(resourceType)
 	}
 	if userID != "" {
-		query += fmt.Sprintf(" AND user_id = $%d", param)
-		args = append(args, userID)
-		param++
+		query += " AND user_id = " + args.add(userID)
 	}
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

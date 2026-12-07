@@ -104,11 +104,48 @@ func TestSecuritySQLInterpolation(t *testing.T) {
 				})
 			}
 		}
-		assert.Greater(t, sites, 30, "the scan must find the store's dynamic statements")
+		assert.Greater(t, sites, 10, "the scan must find the store's dynamic statements")
 		assert.Equal(t, sites, checked)
 		for name := range secSQLConstantOnly {
 			assert.True(t, constants[name], "%s no longer builds SQL with a string verb: drop it from the reviewed list", name)
 		}
+	})
+
+	t.Run("SEC-066 the keyset helpers are given only literal column names", func(t *testing.T) {
+		// The helpers join column names into the statement, so a name must never come from
+		// a caller. The cursor's values are bound as parameters inside them.
+		columns := map[string][]int{
+			"keysetAfter": {2, 3}, "keysetOrder": {0, 1}, "keysetAfterRank": {2, 3},
+		}
+		files, err := filepath.Glob("*.go")
+		require.NoError(t, err)
+		calls := 0
+		for _, path := range files {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, path, nil, 0)
+			require.NoError(t, err)
+			ast.Inspect(file, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				name, ok := call.Fun.(*ast.Ident)
+				if !ok || columns[name.Name] == nil {
+					return true
+				}
+				calls++
+				for _, i := range columns[name.Name] {
+					lit, ok := call.Args[i].(*ast.BasicLit)
+					assert.True(t, ok && lit.Kind == token.STRING, "%s: %s takes a column name that is not a literal",
+						fset.Position(call.Pos()), name.Name)
+				}
+				return true
+			})
+		}
+		assert.Greater(t, calls, 30, "the scan must find the keyset lists")
 	})
 
 	t.Run("SEC-066 every run status writer validates patch keys before the run row update", func(t *testing.T) {

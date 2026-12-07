@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -100,7 +99,7 @@ func (s *Server) handleListJobGroups(ctx context.Context, input *ListJobGroupsIn
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list job groups")
 	}
-	return &ListJobGroupsOutput{Body: paginatedResult(groups, limit, func(g domain.JobGroup) string { return g.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListJobGroupsOutput{Body: paginatedResult(groups, limit, func(g domain.JobGroup) string { return rowCursor(g.CreatedAt, g.ID) })}, nil
 }
 
 type UpdateJobGroupInput struct {
@@ -219,7 +218,7 @@ func (s *Server) handleListJobsByGroup(ctx context.Context, input *ListJobsByGro
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list jobs by group")
 	}
-	return &ListJobsByGroupOutput{Body: paginatedResult(jobs, limit, func(j domain.Job) string { return j.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListJobsByGroupOutput{Body: paginatedResult(jobs, limit, func(j domain.Job) string { return rowCursor(j.CreatedAt, j.ID) })}, nil
 }
 
 type PauseAllJobsByGroupInput struct {

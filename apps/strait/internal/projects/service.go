@@ -3,7 +3,6 @@ package projects
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"strait/internal/crypto"
 	"strait/internal/domain"
@@ -24,7 +23,7 @@ type Store interface {
 
 	CreateEnvironment(ctx context.Context, scope store.ProjectScope, env *domain.Environment) error
 	GetEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
-	ListEnvironments(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error)
+	ListEnvironments(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Environment, error)
 	UpdateEnvironment(ctx context.Context, scope store.TenantScope, env *domain.Environment) error
 	DeleteEnvironment(ctx context.Context, scope store.TenantScope, id string) error
 	ArchiveEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
@@ -34,7 +33,7 @@ type Store interface {
 
 	CreateJobSecret(ctx context.Context, scope store.TenantScope, secret *domain.JobSecret) error
 	GetJobSecret(ctx context.Context, scope store.TenantScope, id string) (*domain.JobSecret, error)
-	ListJobSecrets(ctx context.Context, scope store.TenantScope, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
+	ListJobSecrets(ctx context.Context, scope store.TenantScope, jobID, environment string, limit int, cursor *domain.PageCursor) ([]domain.JobSecret, error)
 	UpdateJobSecretValue(ctx context.Context, scope store.TenantScope, id string, value crypto.Secret) (*domain.JobSecret, error)
 	DeleteJobSecret(ctx context.Context, scope store.TenantScope, id string) error
 	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
@@ -149,7 +148,7 @@ func (s Service) Environment(ctx context.Context, scope store.TenantScope, id st
 }
 
 // ListEnvironments lists a project's environments.
-func (s Service) ListEnvironments(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error) {
+func (s Service) ListEnvironments(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Environment, error) {
 	list, err := s.store.ListEnvironments(ctx, scope, limit, cursor)
 	return list, typed(err)
 }
@@ -203,7 +202,7 @@ func (s Service) Secret(ctx context.Context, scope store.TenantScope, id string)
 }
 
 // ListSecrets lists names and metadata.
-func (s Service) ListSecrets(ctx context.Context, scope store.TenantScope, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error) {
+func (s Service) ListSecrets(ctx context.Context, scope store.TenantScope, jobID, environment string, limit int, cursor *domain.PageCursor) ([]domain.JobSecret, error) {
 	list, err := s.store.ListJobSecrets(ctx, scope, jobID, environment, limit, cursor)
 	return list, typed(err)
 }

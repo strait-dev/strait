@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
@@ -47,11 +46,11 @@ func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWeb
 	}
 	deliveries = sanitizeWebhookDeliveryResponses(deliveries)
 	return &ListWebhookDeliveriesOutput{Body: paginatedResult(deliveries, limit, func(d domain.WebhookDelivery) string {
-		return d.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(d.CreatedAt, d.ID)
 	})}, nil
 }
 
-func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, projectID, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error) {
+func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, projectID, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -80,8 +79,8 @@ func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, projec
 				break
 			}
 		}
-		last := batch[len(batch)-1].CreatedAt
-		nextCursor = &last
+		last := batch[len(batch)-1]
+		nextCursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 		if len(batch) < fetchLimit {
 			break
 		}

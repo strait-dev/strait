@@ -117,7 +117,7 @@ func TestListStepRunsByWorkflowRun_CursorMovesForward(t *testing.T) {
 			ID)
 
 	cursor := page1[1].CreatedAt
-	page2, err := q.ListStepRunsByWorkflowRun(ctx, wfRun.ID, 2, &cursor)
+	page2, err := q.ListStepRunsByWorkflowRun(ctx, wfRun.ID, 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.False(t, len(page2) != 1 ||
 		page2[0].

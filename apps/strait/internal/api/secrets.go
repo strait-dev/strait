@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -178,7 +177,7 @@ func (s *Server) handleListSecrets(ctx context.Context, input *ListSecretsInput)
 	})
 
 	return &ListSecretsOutput{Body: paginatedResult(secrets, limit, func(s domain.JobSecret) string {
-		return s.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(s.CreatedAt, s.ID)
 	})}, nil
 }
 

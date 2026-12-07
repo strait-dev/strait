@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"strait/internal/domain"
 )
 
 // maxCancelDepth limits recursive child cancellation to prevent runaway traversal.
@@ -48,7 +50,7 @@ func (s *Server) cancelChildRunsRecursive(ctx context.Context, parentRunID strin
 func (s *Server) nextChildCancellationParents(ctx context.Context, parentIDs []string) []string {
 	nextParentIDs := make([]string, 0)
 	for _, parentID := range parentIDs {
-		var cursor *time.Time
+		var cursor *domain.PageCursor
 		for {
 			children, err := s.store.ListChildRuns(ctx, parentID, childCancelPageLimit, cursor)
 			if err != nil || len(children) == 0 {
@@ -57,8 +59,8 @@ func (s *Server) nextChildCancellationParents(ctx context.Context, parentIDs []s
 			for _, child := range children {
 				nextParentIDs = append(nextParentIDs, child.ID)
 			}
-			lastCreatedAt := children[len(children)-1].CreatedAt
-			cursor = &lastCreatedAt
+			last := children[len(children)-1]
+			cursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 		}
 	}
 	return nextParentIDs

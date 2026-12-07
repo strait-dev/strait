@@ -321,7 +321,7 @@ func TestHandleGetJob_NotFound(t *testing.T) {
 func TestHandleListJobs_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			projectID := scope.ProjectID()
 			return []domain.Job{
 				{ID: "job-1", ProjectID: projectID, Name: "Job 1"},
@@ -441,7 +441,7 @@ func TestHandleGetJobGroup_NotFound(t *testing.T) {
 func TestHandleListJobGroups_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobGroupsFunc: func(_ context.Context, tenant store.ProjectScope, _ int, _ *time.Time) ([]domain.JobGroup, error) {
+		ListJobGroupsFunc: func(_ context.Context, tenant store.ProjectScope, _ int, _ *domain.PageCursor) ([]domain.JobGroup, error) {
 			projectID := tenant.ProjectID()
 			return []domain.JobGroup{
 				{ID: "group-1", ProjectID: projectID, Name: "Core", Slug: "core"},
@@ -491,7 +491,7 @@ func TestHandleListJobsByGroup_Success(t *testing.T) {
 		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "test-project"}, nil
 		},
-		ListJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, groupID string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, groupID string, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return []domain.Job{{ID: "job-1", GroupID: groupID, ProjectID: "proj-1", Name: "Job 1"}}, nil
 		},
 	}
@@ -511,7 +511,7 @@ func TestHandleListJobsByGroup_Success(t *testing.T) {
 func TestHandleListJobs_FilterByTag(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobsByTagFunc: func(_ context.Context, scope store.TenantScope, tagKey string, tagValue string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByTagFunc: func(_ context.Context, scope store.TenantScope, tagKey string, tagValue string, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||
@@ -618,7 +618,7 @@ func TestHandleListJobDependencies_Success(t *testing.T) {
 	ms.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) {
 		return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 	}
-	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, _ int, _ *time.Time) ([]domain.JobDependency, error) {
+	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, _ int, _ *domain.PageCursor) ([]domain.JobDependency, error) {
 		return []domain.JobDependency{{ID: "dep-1", JobID: jobID, DependsOnJobID: "job-2", Condition: "completed", CreatedAt: time.Now()}}, nil
 	}
 
@@ -644,7 +644,7 @@ func TestHandleListJobDependencies_UsesCacheForFirstPage(t *testing.T) {
 	}
 	var listCalls atomic.Int64
 	createdAt := time.Now().UTC()
-	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error) {
+	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
 		listCalls.Add(1)
 		require.Equal(t, 51, limit)
 		require.Nil(t, cursor)
@@ -674,7 +674,7 @@ func TestHandleListJobDependencies_CursorBypassesCache(t *testing.T) {
 	}
 	var listCalls atomic.Int64
 	createdAt := time.Now().UTC()
-	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, _ int, cursor *time.Time) ([]domain.JobDependency, error) {
+	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, _ int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
 		listCalls.Add(1)
 		require.NotNil(t, cursor)
 
@@ -704,7 +704,7 @@ func TestHandleListJobDependencies_CustomLimitBypassesCache(t *testing.T) {
 	}
 	var listCalls atomic.Int64
 	createdAt := time.Now().UTC()
-	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error) {
+	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
 		listCalls.Add(1)
 		require.Equal(t, 11, limit)
 		require.Nil(t, cursor)
@@ -1029,7 +1029,7 @@ func TestHandleGetRunDependencyStatus_Success(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, JobID: "job-1", Status: domain.RunStateWaiting}, nil
 		},
-		ListJobDependenciesFunc: func(_ context.Context, jobID string, _ int, _ *time.Time) ([]domain.JobDependency, error) {
+		ListJobDependenciesFunc: func(_ context.Context, jobID string, _ int, _ *domain.PageCursor) ([]domain.JobDependency, error) {
 			require.Equal(t, "job-1", jobID)
 
 			return []domain.JobDependency{{ID: "dep-1", JobID: "job-1", DependsOnJobID: "job-2", Condition: "completed"}}, nil
@@ -1105,7 +1105,7 @@ func TestHandleCancelRun_Success(t *testing.T) {
 
 			return nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, nil
 		},
 	}
@@ -1497,7 +1497,7 @@ func TestHandleReplayRun_NonReplayableStatus(t *testing.T) {
 func TestHandleListDeadLetterRuns_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, limit int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, limit int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			require.Equal(t, "proj-1", projectID)
 			require.Equal(t, 26, limit)
 
@@ -2067,7 +2067,7 @@ func TestHandleGetEnvironment_Success(t *testing.T) {
 func TestHandleListEnvironments_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
 			projectID := tenant.ProjectID()
 			return []domain.Environment{
 				{ID: "env-1", ProjectID: projectID, Name: "Development", Slug: "dev"},
@@ -2228,7 +2228,7 @@ func TestHandleReplayRun_WithCheckpoint(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 30}, nil
 		},
-		ListRunCheckpointsFunc: func(_ context.Context, runID string, _ int, _ *time.Time) ([]domain.RunCheckpoint, error) {
+		ListRunCheckpointsFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			require.Equal(t, "run-1", runID)
 
 			return []domain.RunCheckpoint{
@@ -2274,7 +2274,7 @@ func TestHandleReplayRun_WithCheckpoint_NotFound(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 30}, nil
 		},
-		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.RunCheckpoint, error) {
+		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			return []domain.RunCheckpoint{
 				{ID: "cp-1", RunID: "run-1", Sequence: 1, State: json.RawMessage(`{"step":1}`)},
 			}, nil
@@ -2317,7 +2317,7 @@ func TestHandleReplayRun_InvalidCheckpointParam(t *testing.T) {
 func TestHandleListRunLineage_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunLineageFunc: func(_ context.Context, runID string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunLineageFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			require.Equal(t, "run-1", runID)
 
 			return []domain.JobRun{
@@ -2343,7 +2343,7 @@ func TestHandleListRunLineage_Success(t *testing.T) {
 func TestHandleListRunLineage_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunLineageFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunLineageFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, fmt.Errorf("db error")
 		},
 	}
