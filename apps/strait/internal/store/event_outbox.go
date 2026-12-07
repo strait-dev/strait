@@ -372,7 +372,7 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 		return details, nil
 	}
 	const query = `
-		SELECT id::text, project_id::text, triggered_by, COALESCE(version_id, ''), created_at, result, COALESCE(error, ''), tags
+		SELECT id::text, project_id::text, triggered_by, COALESCE(version_id::text, ''), created_at, result, COALESCE(error, ''), tags
 		FROM runs
 		WHERE id = ANY($1::uuid[])`
 	rows, err := q.db.Query(ctx, query, runIDs)
