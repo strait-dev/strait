@@ -255,7 +255,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("batch_operations"),
 	purgeOwned("batch_buffer"),
 	purgeOwned("debounce_pending"),
-	purgeRows("job_run_idempotency", purgeOfJob),
+	purgeOwned("trigger_keys"),
 	purgeRows("job_cost_estimates", purgeOfJob),
 	purgeRows("job_slo_evaluations", `t.slo_id IN (SELECT id FROM job_slos WHERE project_id = $1)`),
 	purgeOwned("job_slos"),

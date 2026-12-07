@@ -41,7 +41,11 @@ func TestJobCanaryRoutesNewRuns(t *testing.T) {
 		run.JobVersion = job.Version
 		run.QueueName = job.Queue
 		run.IdempotencyKey = key
-		require.NoError(t, q.CreateRun(ctx, run))
+		if key == "" {
+			require.NoError(t, q.CreateRun(ctx, run))
+		} else {
+			mustCreateKeyedRun(t, ctx, q, run)
+		}
 		return run
 	}
 	split := func(t *testing.T, job *domain.Job, scope store.ProjectScope, pct int) {

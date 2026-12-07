@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,19 +14,33 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPostgresRunWriterEnqueueInTxAcquiresIdempotencyLock(t *testing.T) {
+// keyClaimRow answers the trigger key claim with the run that holds the key.
+func keyClaimRow(holder string, err error) pgx.Row {
+	return &mockRow{scanFn: func(dest ...any) error {
+		if err != nil {
+			return err
+		}
+		for i, value := range []string{"key-row", holder} {
+			if ptr, ok := dest[i].(*string); ok {
+				*ptr = value
+			}
+		}
+		return nil
+	}}
+}
+
+func TestPostgresRunWriterEnqueueInTxClaimsTriggerKeyBeforeInsert(t *testing.T) {
 	t.Parallel()
 
-	var advisoryLocked bool
+	var claimed bool
 	tx := &readyMockTx{
-		execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-			require.Contains(t, sql, "pg_advisory_xact_lock")
-			require.Equal(t, []any{"job-a", "idem-a"}, args)
-			advisoryLocked = true
-			return pgconn.CommandTag{}, nil
-		},
-		queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			require.True(t, advisoryLocked)
+		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+			if strings.Contains(sql, "INSERT INTO trigger_keys") {
+				claimed = true
+				require.Equal(t, []any{"project-a", "job", "job-a", "idem-a", "run-a"}, args[:5])
+				return keyClaimRow("run-a", nil)
+			}
+			require.True(t, claimed)
 			require.Contains(t, sql, "INSERT INTO runs")
 			return &mockRow{scanFn: func(dest ...any) error {
 				return assignTimeDest(dest[0], time.Now())
@@ -42,7 +57,7 @@ func TestPostgresRunWriterEnqueueInTxAcquiresIdempotencyLock(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	require.True(t, advisoryLocked)
+	require.True(t, claimed)
 }
 
 func TestPostgresRunWriterManagedTxErrors(t *testing.T) {
@@ -70,14 +85,14 @@ func TestPostgresRunWriterManagedTxErrors(t *testing.T) {
 		require.ErrorIs(t, err, wantErr)
 	})
 
-	t.Run("advisory lock error", func(t *testing.T) {
+	t.Run("trigger key claim error", func(t *testing.T) {
 		t.Parallel()
 
-		wantErr := errors.New("advisory failed")
+		wantErr := errors.New("claim failed")
 		tx := &readyMockTx{
-			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-				require.Contains(t, sql, "pg_advisory_xact_lock")
-				return pgconn.CommandTag{}, wantErr
+			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+				require.Contains(t, sql, "INSERT INTO trigger_keys")
+				return keyClaimRow("", wantErr)
 			},
 		}
 		db := &mockTxDBTX{
@@ -94,7 +109,7 @@ func TestPostgresRunWriterManagedTxErrors(t *testing.T) {
 			IdempotencyKey: "idem-a",
 		})
 
-		require.ErrorContains(t, err, "enqueue run: advisory lock")
+		require.ErrorContains(t, err, "enqueue run: claim trigger key")
 		require.ErrorIs(t, err, wantErr)
 		require.Zero(t, tx.commitCalls)
 		require.Equal(t, 1, tx.rollbackCalls)
@@ -177,6 +192,9 @@ func TestPostgresRunWriterManagedTxErrors(t *testing.T) {
 		wantErr := errors.New("insert failed")
 		tx := &readyMockTx{
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+				if strings.Contains(sql, "INSERT INTO trigger_keys") {
+					return keyClaimRow("run-a", nil)
+				}
 				require.Contains(t, sql, "INSERT INTO runs")
 				return &mockRow{scanFn: func(...any) error {
 					return wantErr
@@ -210,6 +228,9 @@ func TestPostgresRunWriterManagedTxErrors(t *testing.T) {
 		tx := &readyMockTx{
 			commitErr: wantErr,
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+				if strings.Contains(sql, "INSERT INTO trigger_keys") {
+					return keyClaimRow("run-a", nil)
+				}
 				require.Contains(t, sql, "INSERT INTO runs")
 				return &mockRow{scanFn: func(dest ...any) error {
 					return assignTimeDest(dest[0], time.Now())
@@ -350,21 +371,27 @@ func TestRecordClaimMetricsHandlesRetryLagBoundaries(t *testing.T) {
 	})
 }
 
-func TestPostgresRunWriterAcquireIdempotencyLockWrapsExecError(t *testing.T) {
+func TestPostgresRunWriterRefusesKeyHeldByAnotherRun(t *testing.T) {
 	t.Parallel()
 
-	wantErr := errors.New("exec failed")
-	db := &mockDBTX{
-		execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-			require.Contains(t, sql, "pg_advisory_xact_lock")
-			require.Equal(t, []any{"job-a", "idem-a"}, args)
-			return pgconn.CommandTag{}, wantErr
+	tx := &readyMockTx{
+		queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			require.Contains(t, sql, "INSERT INTO trigger_keys", "nothing is inserted for a held key")
+			return keyClaimRow("run-first", nil)
+		},
+		execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			require.Contains(t, sql, "UPDATE trigger_keys")
+			return pgconn.NewCommandTag("UPDATE 0"), nil
 		},
 	}
-	q := NewPostgresRunWriter(db)
+	q := NewPostgresRunWriter(tx)
 
-	err := q.acquireIdempotencyXactLock(context.Background(), db, "job-a", "idem-a", "enqueue test")
+	err := q.EnqueueInTx(context.Background(), tx, &domain.JobRun{
+		ID:             "run-second",
+		JobID:          "job-a",
+		ProjectID:      "project-a",
+		IdempotencyKey: "idem-a",
+	})
 
-	require.ErrorContains(t, err, "enqueue test: advisory lock")
-	require.ErrorIs(t, err, wantErr)
+	require.ErrorIs(t, err, domain.ErrIdempotencyConflict)
 }

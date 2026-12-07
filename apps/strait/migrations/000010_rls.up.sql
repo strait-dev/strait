@@ -24,6 +24,7 @@ ALTER TABLE record_legal_holds ENABLE ROW LEVEL SECURITY;
 ALTER TABLE resource_policies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE run_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE run_slots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trigger_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tag_policies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE webhook_deliveries ENABLE ROW LEVEL SECURITY;
@@ -59,6 +60,7 @@ ALTER TABLE record_legal_holds FORCE ROW LEVEL SECURITY;
 ALTER TABLE resource_policies FORCE ROW LEVEL SECURITY;
 ALTER TABLE run_attempts FORCE ROW LEVEL SECURITY;
 ALTER TABLE run_slots FORCE ROW LEVEL SECURITY;
+ALTER TABLE trigger_keys FORCE ROW LEVEL SECURITY;
 ALTER TABLE runs FORCE ROW LEVEL SECURITY;
 ALTER TABLE tag_policies FORCE ROW LEVEL SECURITY;
 ALTER TABLE webhook_deliveries FORCE ROW LEVEL SECURITY;
@@ -131,6 +133,8 @@ CREATE POLICY tenant_isolation ON resource_policies USING (((project_id = rls_pr
 CREATE POLICY tenant_isolation ON run_attempts USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON run_slots USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+
+CREATE POLICY tenant_isolation ON trigger_keys USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON runs USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 

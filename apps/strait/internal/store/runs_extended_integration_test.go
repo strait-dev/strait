@@ -960,8 +960,7 @@ func TestRuns_ResetRunIdempotencyKey_HappyPath(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-reset-idemp"))
 	r := baseRun(job, newID())
 	r.IdempotencyKey = "unique-key-123"
-	require.NoError(t, q.CreateRun(ctx,
-		r))
+	mustCreateKeyedRun(t, ctx, q, r)
 	require.NoError(t, q.ResetRunIdempotencyKey(
 		ctx, r.ID))
 
@@ -970,6 +969,9 @@ func TestRuns_ResetRunIdempotencyKey_HappyPath(t *testing.T) {
 	require.Equal(t, "", got.
 		IdempotencyKey,
 	)
+	free, err := q.GetRunByIdempotencyKey(ctx, job.ID, "unique-key-123")
+	require.NoError(t, err)
+	require.Nil(t, free, "a reset key is free again")
 
 }
 

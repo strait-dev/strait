@@ -18,7 +18,8 @@ import (
 
 // The windows no sweep may cut into.
 const (
-	// SweepKeyWindow is how long a finished run answers its idempotency key.
+	// SweepKeyWindow is how long after a run finished its idempotency key may
+	// still answer with it.
 	SweepKeyWindow = 24 * time.Hour
 	// SweepEngineWindow is how long the rows that deduplicate a run's ready
 	// events are kept after the run ends.
@@ -329,8 +330,7 @@ func (q *Queries) SweepStaleBuffers(ctx context.Context, system SystemScope, lim
 }
 
 // SweepExpiredKeys deletes keys and short-lived entries past their own expiry:
-// API idempotency keys, run idempotency entries, job memory and CLI device
-// codes.
+// API idempotency keys, trigger keys, job memory and CLI device codes.
 func (q *Queries) SweepExpiredKeys(ctx context.Context, system SystemScope) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepExpiredKeys")
 	defer span.End()
@@ -341,7 +341,13 @@ func (q *Queries) SweepExpiredKeys(ctx context.Context, system SystemScope) (int
 	var deleted int64
 	for _, sweep := range []func(context.Context) (int64, error){
 		func(ctx context.Context) (int64, error) { return q.CleanExpiredIdempotencyKeys(ctx, system) },
-		func(ctx context.Context) (int64, error) { return q.DeleteExpiredIdempotencyEntries(ctx, 0) },
+		func(ctx context.Context) (n int64, err error) {
+			err = q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+				n, err = tq.DeleteExpiredIdempotencyEntries(ctx, 0)
+				return err
+			})
+			return n, err
+		},
 		func(ctx context.Context) (n int64, err error) {
 			err = q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
 				n, err = tq.DeleteExpiredJobMemory(ctx)

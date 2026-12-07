@@ -75,7 +75,7 @@ func TestPausedRunsAreUnfinished(t *testing.T) {
 		run := baseRun(job, newID())
 		run.Status = domain.RunStateRunning
 		run.IdempotencyKey = "paused-key"
-		require.NoError(t, q.CreateRun(ctx, run))
+		mustCreateKeyedRun(t, ctx, q, run)
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStatePaused, nil))
 		return job, run
 	}

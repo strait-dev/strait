@@ -15,7 +15,7 @@ DROP TABLE IF EXISTS
     runs,
     outbox_claims,
     outbox_batches,
-    job_run_idempotency,
+    trigger_keys,
     idempotency_keys,
     enqueue_outbox_history,
     enqueue_outbox,

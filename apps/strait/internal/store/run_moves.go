@@ -799,14 +799,14 @@ func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, runID string) erro
 
 	return q.withTx(ctx, func(txQ *Queries) error {
 		var idempotencyKey *string
-		var jobID string
+		var jobID, projectID string
 		err := txQ.db.QueryRow(ctx, `
-			SELECT idempotency_key, definition_id
+			SELECT idempotency_key, definition_id, project_id
 			FROM runs
 			WHERE id = $1 AND state NOT IN ('running', 'waiting')
 			FOR UPDATE`,
 			runID,
-		).Scan(&idempotencyKey, &jobID)
+		).Scan(&idempotencyKey, &jobID, &projectID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrRunNotFound
@@ -822,11 +822,10 @@ func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, runID string) erro
 			return fmt.Errorf("reset idempotency key update: %w", err)
 		}
 
-		// Remove from global dedup table.
 		_, err = txQ.db.Exec(ctx, `
-			DELETE FROM job_run_idempotency
-			WHERE job_id = $1 AND idempotency_key = $2`,
-			jobID, *idempotencyKey,
+			DELETE FROM trigger_keys
+			WHERE project_id = $1 AND scope_kind = 'job' AND scope_id = $2 AND key = $3 AND run_id = $4`,
+			projectID, jobID, *idempotencyKey, runID,
 		)
 		if err != nil {
 			return fmt.Errorf("reset idempotency key cleanup: %w", err)

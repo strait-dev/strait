@@ -150,36 +150,6 @@ func (q *Queries) GetRunWithCacheVersion(ctx context.Context, id string) (*domai
 	return run, run.CacheVersion, nil
 }
 
-// GetRunByIdempotencyKey returns the newest run of the job that holds the key: an unfinished
-// one, or one that finished in the last 24 hours. It returns nil when there is none.
-func (q *Queries) GetRunByIdempotencyKey(ctx context.Context, jobID, idempotencyKey string) (*domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunByIdempotencyKey")
-	defer span.End()
-
-	// Backed by idx_runs_idempotency, which does not cover state, so a finishing run does not
-	// write the index.
-	query := `SELECT ` + runSelectColumns() + `
-		FROM runs r
-		WHERE r.definition_id = $1
-		  AND r.idempotency_key = $2
-		  AND (
-		    r.state IN ` + runUnfinishedStates + `
-		    OR (r.state IN ('completed', 'failed', 'timed_out', 'canceled', 'dead_letter')
-		        AND r.finished_at > now() - INTERVAL '24 hours')
-		  )
-		ORDER BY r.created_at DESC
-		LIMIT 1`
-
-	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, query, jobID, idempotencyKey))
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("get run by idempotency key: %w", err)
-	}
-	return run, nil
-}
-
 // FindRecentRunByPayload returns the newest run of the job with the same payload created since
 // the given time, or nil.
 func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error) {
@@ -687,36 +657,6 @@ func (q *Queries) GetRunsByIDs(ctx context.Context, ids []string) (map[string]*d
 		result[runs[i].ID] = &runs[i]
 	}
 	return result, nil
-}
-
-// DeleteExpiredIdempotencyEntries removes rows from job_run_idempotency
-// where expires_at has passed. Used by the idempotency GC to bound the
-// table size. The limit caps each call so a large purge is spread across
-// multiple ticks.
-func (q *Queries) DeleteExpiredIdempotencyEntries(ctx context.Context, limit int) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteExpiredIdempotencyEntries")
-	defer span.End()
-
-	if limit <= 0 {
-		limit = 10000
-	}
-	const sql = `
-		WITH victims AS (
-			SELECT job_id, idempotency_key
-			FROM job_run_idempotency
-			WHERE expires_at IS NOT NULL
-			  AND expires_at < NOW()
-			LIMIT $1
-		)
-		DELETE FROM job_run_idempotency
-		USING victims
-		WHERE job_run_idempotency.job_id = victims.job_id
-		  AND job_run_idempotency.idempotency_key = victims.idempotency_key`
-	tag, err := q.db.Exec(ctx, sql, limit)
-	if err != nil {
-		return 0, fmt.Errorf("delete expired idempotency entries: %w", err)
-	}
-	return tag.RowsAffected(), nil
 }
 
 // CountRunIterations returns the number of iterations recorded for a run.

@@ -801,8 +801,7 @@ func TestGetRunByIdempotencyKey(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-get-run-idempotency"))
 	run := baseRun(job, newID())
 	run.IdempotencyKey = newID()
-	require.NoError(t, q.CreateRun(ctx,
-		run))
+	mustCreateKeyedRun(t, ctx, q, run)
 
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, run.IdempotencyKey)
 	require.NoError(t, err)
@@ -824,7 +823,7 @@ func TestGetRunByIdempotencyKey_NotFound(t *testing.T) {
 
 }
 
-func TestGetRunByIdempotencyKey_AllowsTerminalReplayAndReturnsLatest(t *testing.T) {
+func TestGetRunByIdempotencyKey_FinishedRunKeepsItsKey(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -834,38 +833,16 @@ func TestGetRunByIdempotencyKey_AllowsTerminalReplayAndReturnsLatest(t *testing.
 
 	first := baseRun(job, newID())
 	first.IdempotencyKey = key
-	require.NoError(t, q.CreateRun(ctx,
-		first),
-	)
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		first.ID, domain.
-			RunStateQueued,
-		domain.
-			RunStateRunning,
-
+	mustCreateKeyedRun(t, ctx, q, first)
+	require.NoError(t, q.UpdateRunStatus(ctx, first.ID, domain.RunStateQueued, domain.RunStateRunning,
 		map[string]any{"started_at": time.Now().UTC()}))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		first.ID, domain.
-			RunStateRunning,
-		domain.
-			RunStateFailed,
-
-		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC(),
-			"error": "exhausted"}))
-
-	second := baseRun(job, newID())
-	second.IdempotencyKey = key
-	require.NoError(t, q.CreateRun(ctx,
-		second,
-	))
+	require.NoError(t, q.UpdateRunStatus(ctx, first.ID, domain.RunStateRunning, domain.RunStateFailed,
+		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC(), "error": "exhausted"}))
 
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, key)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.Equal(t, second.
-		ID, got.ID,
-	)
-
+	require.Equal(t, first.ID, got.ID)
 }
 
 // TestIdempotencyIndex_ConsolidatedShape verifies that no partial index on
@@ -909,9 +886,7 @@ func TestIdempotencyIndex_ConsolidatedShape(t *testing.T) {
 
 }
 
-// TestGetRunByIdempotencyKey_TerminalOutsideWindow verifies the 24h window
-// in the read query: a terminal run finished more than 24h ago is not
-// returned (so a new run can be triggered with the same key).
+// A finished run stops answering for its key once the 24 hour window closes.
 func TestGetRunByIdempotencyKey_TerminalOutsideWindow(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -922,17 +897,10 @@ func TestGetRunByIdempotencyKey_TerminalOutsideWindow(t *testing.T) {
 
 	run := baseRun(job, newID())
 	run.IdempotencyKey = key
-	require.NoError(t, q.CreateRun(ctx,
-		run))
+	mustCreateKeyedRun(t, ctx, q, run)
 
-	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE runs SET state = 'completed', finished_at = NOW() - INTERVAL '25 hours' WHERE id = $1`,
-		run.ID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"backdate finished_at: %v", err)
-	}
+	mustFinishRun(t, ctx, q, run.ID)
+	ageTriggerKey(t, ctx, run.ID, "25 hours")
 
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, key)
 	require.NoError(t, err)
@@ -940,9 +908,7 @@ func TestGetRunByIdempotencyKey_TerminalOutsideWindow(t *testing.T) {
 
 }
 
-// TestGetRunByIdempotencyKey_TerminalInsideWindow is the positive counterpart
-// of TerminalOutsideWindow: a terminal run that finished within the 24h
-// replay window is still returned.
+// A finished run answers for its key inside the window.
 func TestGetRunByIdempotencyKey_TerminalInsideWindow(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -953,17 +919,10 @@ func TestGetRunByIdempotencyKey_TerminalInsideWindow(t *testing.T) {
 
 	run := baseRun(job, newID())
 	run.IdempotencyKey = key
-	require.NoError(t, q.CreateRun(ctx,
-		run))
+	mustCreateKeyedRun(t, ctx, q, run)
 
-	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE runs SET state = 'completed', finished_at = NOW() - INTERVAL '1 hour' WHERE id = $1`,
-		run.ID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"set finished_at: %v", err)
-	}
+	mustFinishRun(t, ctx, q, run.ID)
+	ageTriggerKey(t, ctx, run.ID, "1 hour")
 
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, key)
 	require.NoError(t, err)

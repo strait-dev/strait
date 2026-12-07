@@ -22,7 +22,7 @@ func finishedKeyedRun(t *testing.T, ctx context.Context, q *store.Queries, job *
 	run := baseRun(job, newID())
 	run.Status = domain.RunStateRunning
 	run.IdempotencyKey = key
-	require.NoError(t, q.CreateRun(ctx, run))
+	mustCreateKeyedRun(t, ctx, q, run)
 	require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
 		map[string]any{"finished_at": time.Now().Add(-finishedAgo)}))
 	return run
@@ -91,25 +91,31 @@ func TestSweepWindows(t *testing.T) {
 
 	t.Run("DB-078 expired keys and entries are swept and live ones stay", func(t *testing.T) {
 		mustClean(t, ctx)
-		project, job := testutil.ID("project-db-078-keys"), newID()
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-db-078-keys"))
+		project := job.ProjectID
 		sweepExec(t, ctx, `DELETE FROM idempotency_keys`)
-		sweepExec(t, ctx, `DELETE FROM job_run_idempotency`)
+		sweepExec(t, ctx, `DELETE FROM trigger_keys`)
+		addKey := func(key, runID string, expiresAt time.Time) {
+			sweepExec(t, ctx, `INSERT INTO trigger_keys (project_id, scope_kind, scope_id, key, run_id, expires_at)
+				VALUES ($1, 'job', $2, $3, $4, $5)`, project, job.ID, key, runID, expiresAt)
+		}
 		for key, offset := range map[string]time.Duration{"expired": -time.Minute, "live": time.Minute} {
 			sweepExec(t, ctx, `INSERT INTO idempotency_keys (project_id, key, expires_at) VALUES ($1, $2, $3)`,
 				project, key, time.Now().Add(offset))
-			sweepExec(t, ctx, `INSERT INTO job_run_idempotency (job_id, idempotency_key, run_id, expires_at) VALUES ($1, $2, $3, $4)`,
-				job, key, newID(), time.Now().Add(offset))
+			addKey(key, newID(), time.Now().Add(offset))
 		}
-		sweepExec(t, ctx, `INSERT INTO job_run_idempotency (job_id, idempotency_key, run_id, expires_at) VALUES ($1, 'no-expiry', $2, NULL)`,
-			job, newID())
+		unfinished := baseRun(job, newID())
+		unfinished.Status = domain.RunStateQueued
+		require.NoError(t, q.CreateRun(ctx, unfinished))
+		addKey("unfinished", unfinished.ID, time.Now().Add(-time.Minute))
 
 		_, err := q.SweepExpiredKeys(ctx, system)
 
 		require.NoError(t, err)
 		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM idempotency_keys`))
 		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM idempotency_keys WHERE key = 'live'`))
-		assert.Equal(t, 2, sweepCount(t, ctx, `SELECT count(*) FROM job_run_idempotency`))
-		assert.Zero(t, sweepCount(t, ctx, `SELECT count(*) FROM job_run_idempotency WHERE idempotency_key = 'expired'`))
+		assert.Equal(t, 2, sweepCount(t, ctx, `SELECT count(*) FROM trigger_keys`), "the live key and the unfinished run's")
+		assert.Zero(t, sweepCount(t, ctx, `SELECT count(*) FROM trigger_keys WHERE key = 'expired'`))
 	})
 
 	t.Run("DB-078 ready-event rows of an unfinished run are never swept", func(t *testing.T) {

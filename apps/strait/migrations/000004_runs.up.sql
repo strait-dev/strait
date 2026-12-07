@@ -107,12 +107,19 @@ CREATE TABLE idempotency_keys (
     response_headers jsonb
 );
 
-CREATE TABLE job_run_idempotency (
-    job_id uuid NOT NULL,
-    idempotency_key text NOT NULL,
+-- One row per idempotency key of a job or workflow: the run that a repeat of
+-- the key answers with.
+CREATE TABLE trigger_keys (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    environment_id uuid,
+    scope_kind text NOT NULL,
+    scope_id uuid NOT NULL,
+    key text NOT NULL,
     run_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    expires_at timestamp with time zone
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT trigger_keys_scope_kind_check CHECK (scope_kind IN ('job', 'workflow'))
 );
 
 CREATE TABLE outbox_batches (
@@ -267,8 +274,11 @@ ALTER TABLE ONLY enqueue_outbox
 ALTER TABLE ONLY idempotency_keys
     ADD CONSTRAINT idempotency_keys_pkey PRIMARY KEY (project_id, key);
 
-ALTER TABLE ONLY job_run_idempotency
-    ADD CONSTRAINT job_run_idempotency_pkey PRIMARY KEY (job_id, idempotency_key);
+ALTER TABLE ONLY trigger_keys
+    ADD CONSTRAINT trigger_keys_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY trigger_keys
+    ADD CONSTRAINT trigger_keys_key_unique UNIQUE NULLS NOT DISTINCT (project_id, scope_kind, scope_id, key, environment_id);
 
 ALTER TABLE ONLY outbox_batches
     ADD CONSTRAINT outbox_batches_pkey PRIMARY KEY (id);
@@ -338,7 +348,8 @@ CREATE UNIQUE INDEX idx_enqueue_outbox_retry_of_active ON enqueue_outbox USING b
 
 CREATE INDEX idx_enqueue_outbox_unconsumed ON enqueue_outbox USING btree (created_at) WHERE (consumed_at IS NULL);
 
-CREATE INDEX idx_idempotency_expires ON job_run_idempotency USING btree (expires_at) WHERE (expires_at IS NOT NULL);
+-- tenant-index: queue-scan
+CREATE INDEX idx_trigger_keys_expires ON trigger_keys USING btree (expires_at);
 
 CREATE INDEX idx_idempotency_keys_expires ON idempotency_keys USING btree (expires_at) WHERE (expires_at IS NOT NULL);
 

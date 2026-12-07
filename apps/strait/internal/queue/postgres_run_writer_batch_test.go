@@ -255,8 +255,11 @@ func TestEnqueueBatch_InsertAndCommitErrors(t *testing.T) {
 	require.Equal(t, "job_not_found", terminal.Reason)
 
 	keyed := run()
+	keyed[0].ID = "run-keyed"
 	keyed[0].IdempotencyKey = "key-1"
-	_, err = NewPostgresRunWriter(&mockBatchDB{scanErr: pgx.ErrNoRows}).EnqueueBatch(context.Background(), keyed)
+	claimsKey := func(context.Context, string, ...any) pgx.Row { return keyClaimRow("run-keyed", nil) }
+	_, err = NewPostgresRunWriter(&mockBatchDB{scanErr: pgx.ErrNoRows, queryRowFn: claimsKey}).
+		EnqueueBatch(context.Background(), keyed)
 	require.ErrorIs(t, err, domain.ErrIdempotencyConflict)
 }
 

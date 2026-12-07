@@ -63,6 +63,9 @@ func (q *PostgresRunWriter) Enqueue(ctx context.Context, run *domain.JobRun) err
 		if beginner, ok := q.db.(store.TxBeginner); ok {
 			return q.enqueueInManagedTx(ctx, beginner, run, insert)
 		}
+		if err := claimTriggerKey(ctx, q.db, run, "enqueue run"); err != nil {
+			return err
+		}
 		if err := q.consumeBackpressure(ctx, q.db, run, "enqueue run"); err != nil {
 			return err
 		}
@@ -71,10 +74,9 @@ func (q *PostgresRunWriter) Enqueue(ctx context.Context, run *domain.JobRun) err
 	return q.insertPreparedRun(ctx, q.db, run, insert, "enqueue run")
 }
 
-// EnqueueInTx inserts a run using the caller's transaction. When an
-// idempotency key is present, it acquires the same transaction-scoped
-// advisory lock used by Enqueue so concurrent transactional callers
-// serialize on (job_id, idempotency_key) too.
+// EnqueueInTx inserts a run using the caller's transaction. A run with an
+// idempotency key claims the key in the same transaction, and gets
+// domain.ErrIdempotencyConflict when the key answers with another run.
 func (q *PostgresRunWriter) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.EnqueueInTx")
 	defer span.End()
@@ -84,10 +86,8 @@ func (q *PostgresRunWriter) EnqueueInTx(ctx context.Context, tx store.DBTX, run 
 		return err
 	}
 
-	if run.IdempotencyKey != "" {
-		if err := q.acquireIdempotencyXactLock(ctx, tx, run.JobID, run.IdempotencyKey, "enqueue run in tx"); err != nil {
-			return err
-		}
+	if err := claimTriggerKey(ctx, tx, run, "enqueue run in tx"); err != nil {
+		return err
 	}
 	if err := q.consumeBackpressure(ctx, tx, run, "enqueue run in tx"); err != nil {
 		return err
@@ -107,9 +107,9 @@ func prepareRunEnqueue(run *domain.JobRun) (store.RunInsert, error) {
 	return insert, nil
 }
 
-// enqueueInManagedTx runs the enqueue inside a transaction when either
-// idempotency locking or backpressure accounting must commit atomically with the
-// row insert.
+// enqueueInManagedTx runs the enqueue inside a transaction when either the
+// trigger key or backpressure accounting must commit atomically with the row
+// insert.
 func (q *PostgresRunWriter) enqueueInManagedTx(
 	ctx context.Context,
 	beginner store.TxBeginner,
@@ -122,12 +122,9 @@ func (q *PostgresRunWriter) enqueueInManagedTx(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if run.IdempotencyKey != "" {
-		if err := q.acquireIdempotencyXactLock(ctx, tx, run.JobID, run.IdempotencyKey, "enqueue run"); err != nil {
-			return err
-		}
+	if err := claimTriggerKey(ctx, tx, run, "enqueue run"); err != nil {
+		return err
 	}
-
 	if err := q.consumeBackpressure(ctx, tx, run, "enqueue run"); err != nil {
 		return err
 	}
@@ -155,18 +152,23 @@ func (q *PostgresRunWriter) consumeBackpressure(ctx context.Context, db store.DB
 	return nil
 }
 
-func (q *PostgresRunWriter) acquireIdempotencyXactLock(ctx context.Context, db store.DBTX, jobID, idempotencyKey, op string) error {
-	// hashtext returns int4 in Postgres; pg_advisory_xact_lock(int, int)
-	// takes two int4 keys, which is the portable form we want (no int64
-	// concatenation that could differ between little-/big-endian
-	// arithmetic). The function returns void, so we use Exec.
-	if _, err := db.Exec(
-		ctx,
-		`SELECT pg_advisory_xact_lock(hashtext($1)::int, hashtext($2)::int)`,
-		jobID,
-		idempotencyKey,
-	); err != nil {
-		return fmt.Errorf("%s: advisory lock: %w", op, err)
+// claimTriggerKey gives the run's idempotency key to the run on db, before the
+// insert. A run without a key claims nothing.
+func claimTriggerKey(ctx context.Context, db store.DBTX, run *domain.JobRun, op string) error {
+	if run.IdempotencyKey == "" {
+		return nil
+	}
+	heldBy, err := store.ClaimTriggerKey(ctx, db, store.TriggerKey{
+		ProjectID:    run.ProjectID,
+		Kind:         store.TriggerKeyJob,
+		DefinitionID: run.JobID,
+		Key:          run.IdempotencyKey,
+	}, run.ID)
+	if err != nil {
+		return enqueueInsertError(op, err)
+	}
+	if heldBy != "" {
+		return domain.ErrIdempotencyConflict
 	}
 	return nil
 }
@@ -249,18 +251,51 @@ func (q *PostgresRunWriter) EnqueueBatch(ctx context.Context, runs []*domain.Job
 		}
 	}
 
-	sender, ok := q.db.(batchSender)
+	inserts := make([]store.RunInsert, len(runs))
+	keyed := false
+	for i, run := range runs {
+		insert, err := prepareRunEnqueue(run)
+		if err != nil {
+			return 0, fmt.Errorf("enqueue batch: %w", err)
+		}
+		inserts[i] = insert
+		keyed = keyed || run.IdempotencyKey != ""
+	}
+
+	// Keys must commit with their runs. Without them the batch is one implicit
+	// transaction already.
+	beginner, canBegin := q.db.(store.TxBeginner)
+	if !keyed || !canBegin {
+		return insertRunBatch(ctx, q.db, runs, inserts)
+	}
+	tx, err := beginner.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("enqueue batch: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	inserted, err := insertRunBatch(ctx, tx, runs, inserts)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("enqueue batch: commit: %w", err)
+	}
+	return inserted, nil
+}
+
+func insertRunBatch(ctx context.Context, db store.DBTX, runs []*domain.JobRun, inserts []store.RunInsert) (int64, error) {
+	sender, ok := db.(batchSender)
 	if !ok {
 		return 0, fmt.Errorf("enqueue batch: underlying db does not support batches")
 	}
 
 	var batch pgx.Batch
-	for _, run := range runs {
-		insert, err := prepareRunEnqueue(run)
-		if err != nil {
-			return 0, fmt.Errorf("enqueue batch: %w", err)
+	for i, run := range runs {
+		if err := claimTriggerKey(ctx, db, run, "enqueue batch"); err != nil {
+			return 0, err
 		}
-		batch.Queue(insert.SQL, insert.Args...)
+		batch.Queue(inserts[i].SQL, inserts[i].Args...)
 	}
 
 	results := sender.SendBatch(ctx, &batch)

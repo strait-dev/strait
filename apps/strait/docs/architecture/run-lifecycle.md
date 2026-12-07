@@ -205,6 +205,23 @@ The executor, the reaper, and the gRPC worker plane check the cap before they de
 make room. Under `reject` the run ends `failed` with the same reason, and its error starts with
 `dlq overflow`. A cap check that errors lets the run be dead-lettered.
 
+## Idempotency keys
+
+A trigger that carries an idempotency key creates at most one run. `trigger_keys` holds one row
+per project, environment, job, and key, pointing at that run. The row is claimed by the
+transaction that inserts the run (`store.ClaimTriggerKey`), so a trigger that fails or is killed
+leaves no key behind, and a concurrent trigger with the same key waits for the first one to end.
+
+A repeat of the key answers with the existing run, whatever state it is in, including
+`dead_letter` and `canceled`, and ignores the new body. The key answers for 24 hours from the
+trigger that created the run, and past that for as long as the run has not finished. After that
+the key starts a new run. `DELETE /v1/runs/{runID}/idempotency-key` frees it early. A replay is a
+new run and takes no key.
+
+Strait derives keys for its own triggers: `schedule:<schedule_id>:<scheduled_time>` for a
+schedule fire, `event:<event_id>:<subscription_id>` for an event, `debounce:<pending_id>` and
+`batch:...` for buffered triggers. The model of the claim is in `specs/triggers`.
+
 ## Pipeline steps
 
 `internal/workflow` maps the end of a job run onto its step: `completed` completes the step and

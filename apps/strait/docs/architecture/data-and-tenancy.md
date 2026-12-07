@@ -213,7 +213,7 @@ A project keeps finished runs for `retention_runs_days` (30 by default), counted
 `finished_at`. Dead-letter runs follow the same number unless `retention_dead_letter_days` is set.
 The deployment's `run_retention_days` limit caps both. Whatever those say, a run is kept while:
 
-- it still answers its idempotency key (24 hours after it finished),
+- it finished less than 24 hours ago, so its idempotency key may still answer with it,
 - its job's `dedup_window_secs` or rate limit window still counts it,
 - the pipeline run it belongs to is unfinished.
 

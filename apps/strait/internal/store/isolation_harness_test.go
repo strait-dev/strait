@@ -62,6 +62,7 @@ var isolationScoped = map[string]isolationCase{
 	"cost_reservations":   isolationCostReservation,
 	"cost_stats_hourly":   isolationCostStats,
 	"usage_daily":         isolationUsageDaily,
+	"trigger_keys":        isolationTriggerKey,
 
 	"api_keys":             isolationAPIKey,
 	"oidc_claim_mappings":  isolationOIDCClaimMapping,
@@ -645,6 +646,21 @@ func isolationRun(t *testing.T, ctx context.Context, q *store.Queries, owner sto
 			return isolationRefused(err, store.ErrRunNotFound)
 		},
 		where: `id = $1`,
+		args:  []any{run.ID},
+	}
+}
+
+func isolationTriggerKey(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	job := mustCreateJob(t, ctx, q, owner.ProjectID())
+	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: owner.ProjectID(), IdempotencyKey: "isolation-" + newID()}
+	mustCreateKeyedRun(t, ctx, q, run)
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			runID, err := q.TriggerKeyRunID(ctx, scope, store.TriggerKeyJob, job.ID, run.IdempotencyKey)
+			return runID == run.ID, err
+		},
+		where: `run_id = $1`,
 		args:  []any{run.ID},
 	}
 }
