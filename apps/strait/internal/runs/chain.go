@@ -25,6 +25,9 @@ type ChainStore interface {
 	AdmissionStore
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
+	GetWorkflowPolicyByProject(ctx context.Context, projectID string) (*domain.WorkflowPolicy, error)
+	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
+	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
 }
 
 var _ ChainStore = (*store.Queries)(nil)
@@ -39,8 +42,9 @@ type WorkflowStarter interface {
 
 // Chain starts what a finished run chains to. A chained job passes the same job
 // check, limits and cost budget as a trigger and is pinned to the job's version
-// the same way. A chained workflow is started by the workflow engine, which
-// applies the workflow's own limits.
+// the same way. A chained workflow passes the project's workflow policy, as a
+// triggered one does, and is started by the workflow engine, which applies the
+// workflow's own limits.
 type Chain struct {
 	store      ChainStore
 	admission  Admission
@@ -174,6 +178,9 @@ func (c *Chain) TriggerWorkflow(
 	if source == "" {
 		return nil, errors.New("chain workflow: the run that finished is not named")
 	}
+	if err := c.checkWorkflowPolicy(ctx, workflowID, projectID); err != nil {
+		return nil, err
+	}
 	run, err := c.workflows.TriggerWorkflowOnce(ctx, workflowID, projectID, payload, triggeredBy, chainKeyPrefix+source, extraTags)
 	var held *store.TriggerKeyHeldError
 	if errors.As(err, &held) {
@@ -183,4 +190,28 @@ func (c *Chain) TriggerWorkflow(
 		return nil, chainError("chain workflow", err)
 	}
 	return run, nil
+}
+
+// checkWorkflowPolicy applies the project's workflow policy to the steps of the
+// workflow's current version. A project without a policy costs one read.
+func (c *Chain) checkWorkflowPolicy(ctx context.Context, workflowID, projectID string) error {
+	policy, err := c.store.GetWorkflowPolicyByProject(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("chain workflow: load workflow policy: %w", err)
+	}
+	if policy == nil {
+		return nil
+	}
+	wf, err := c.store.GetWorkflow(ctx, workflowID)
+	if err != nil {
+		return fmt.Errorf("chain workflow: %w", err)
+	}
+	steps, err := c.store.ListStepsByWorkflowVersion(ctx, workflowID, wf.Version)
+	if err != nil {
+		return fmt.Errorf("chain workflow: load workflow steps: %w", err)
+	}
+	if err := policy.CheckSteps(steps); err != nil {
+		return fmt.Errorf("chain workflow: %w: %w", domain.ErrChainRefused, err)
+	}
+	return nil
 }

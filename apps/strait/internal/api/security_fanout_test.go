@@ -52,8 +52,8 @@ func TestSecurityFanOutLimits(t *testing.T) {
 			}
 			return out
 		}
-		require.NoError(t, validateWorkflowPolicyFanOut(policy, build(maxFanOut)))
-		err := validateWorkflowPolicyFanOut(policy, build(maxFanOut+1))
+		require.NoError(t, policy.CheckSteps(build(maxFanOut)))
+		err := policy.CheckSteps(build(maxFanOut + 1))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "max_fan_out")
 	})
@@ -72,8 +72,8 @@ func TestSecurityFanOutLimits(t *testing.T) {
 			}
 			return out
 		}
-		require.NoError(t, validateWorkflowPolicyDepth(policy, chain(maxDepth)))
-		assert.Error(t, validateWorkflowPolicyDepth(policy, chain(maxDepth+1)))
+		require.NoError(t, policy.CheckSteps(chain(maxDepth)))
+		assert.Error(t, policy.CheckSteps(chain(maxDepth+1)))
 	})
 
 	t.Run("SEC-080 a cycle is refused so a step cannot spawn itself", func(t *testing.T) {

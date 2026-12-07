@@ -312,6 +312,23 @@ func TestJobCompletionTriggers(t *testing.T) {
 		assert.Equal(t, 1, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID))
 	})
 
+	t.Run("PIPE-021 a chain to a workflow the project policy forbids starts no run", func(t *testing.T) {
+		step := env.job(t, "policed-step", "/ok", nil)
+		wf := env.workflow(t, "policed", step)
+		source := env.job(t, "to-policed", "/ok", func(j *domain.Job) { j.OnCompleteTriggerWorkflow = wf.Slug })
+		require.NoError(t, env.queries.UpsertWorkflowPolicy(ctx, &domain.WorkflowPolicy{
+			ProjectID: env.project, ForbiddenStepTypes: []string{string(domain.WorkflowStepTypeJob)},
+		}))
+		t.Cleanup(func() {
+			assert.NoError(t, env.queries.UpsertWorkflowPolicy(ctx, &domain.WorkflowPolicy{ProjectID: env.project}))
+		})
+
+		env.endedRun(t, source, domain.RunStateCompleted)
+		env.chained(t)
+
+		assert.Zero(t, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID))
+	})
+
 	t.Run("RUNS-236 a chain to a job at its rate limit starts no run", func(t *testing.T) {
 		limited := env.job(t, "limited", "/ok", func(j *domain.Job) {
 			j.RateLimitMax, j.RateLimitWindowSecs = 1, 3600

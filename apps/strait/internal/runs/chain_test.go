@@ -3,6 +3,7 @@ package runs_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -23,6 +24,25 @@ type fakeChainStore struct {
 	quota  *store.ProjectQuota
 	spent  int64
 	queued int
+
+	policy    *domain.WorkflowPolicy
+	policyErr error
+	steps     []domain.WorkflowStep
+}
+
+func (s *fakeChainStore) GetWorkflowPolicyByProject(context.Context, string) (*domain.WorkflowPolicy, error) {
+	return s.policy, s.policyErr
+}
+
+func (s *fakeChainStore) GetWorkflow(_ context.Context, id string) (*domain.Workflow, error) {
+	return &domain.Workflow{ID: id, Version: 3}, nil
+}
+
+func (s *fakeChainStore) ListStepsByWorkflowVersion(_ context.Context, _ string, version int) ([]domain.WorkflowStep, error) {
+	if version != 3 {
+		return nil, nil
+	}
+	return s.steps, nil
 }
 
 func (s *fakeChainStore) GetJob(context.Context, string) (*domain.Job, error) { return s.job, nil }
@@ -211,5 +231,44 @@ func TestChainTriggerWorkflow(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, "first", run.ID)
+	})
+
+	gated := []domain.WorkflowStep{{StepRef: "deploy", StepType: domain.WorkflowStepTypeJob}}
+	policed := func(s *fakeChainStore) (*fakeWorkflowStarter, error) {
+		starter := &fakeWorkflowStarter{}
+		_, err := runs.NewChain(s, &fakeQueue{}, starter, runs.ChainConfig{}).
+			TriggerWorkflow(ctx, "wf", "project", nil, domain.TriggerJobCompletion, nil, tags)
+		return starter, err
+	}
+
+	t.Run("PIPE-021 a chained workflow that breaks the project policy is refused", func(t *testing.T) {
+		t.Parallel()
+
+		starter, err := policed(&fakeChainStore{
+			policy: &domain.WorkflowPolicy{RequireApprovalForDeploy: true}, steps: gated,
+		})
+
+		require.ErrorIs(t, err, domain.ErrChainRefused)
+		require.ErrorContains(t, err, "approval step is required")
+		assert.Empty(t, starter.key, "the workflow was started")
+	})
+
+	t.Run("PIPE-021 a chained workflow the policy allows is started", func(t *testing.T) {
+		t.Parallel()
+
+		starter, err := policed(&fakeChainStore{policy: &domain.WorkflowPolicy{MaxDepth: 1}, steps: gated})
+
+		require.NoError(t, err)
+		assert.NotEmpty(t, starter.key)
+	})
+
+	t.Run("PIPE-021 a policy that cannot be read is tried again", func(t *testing.T) {
+		t.Parallel()
+
+		starter, err := policed(&fakeChainStore{policyErr: errors.New("connection reset")})
+
+		require.Error(t, err)
+		require.NotErrorIs(t, err, domain.ErrChainRefused)
+		assert.Empty(t, starter.key)
 	})
 }
