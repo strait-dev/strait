@@ -78,12 +78,12 @@ func (q *Queries) GetProjectSettings(ctx context.Context, scope ProjectScope) (d
 	err = q.db.QueryRow(ctx, `
 		SELECT timezone, retention_runs_days, retention_record_days, retention_record_forever,
 		       min_schedule_interval_secs, COALESCE(max_key_lifetime_days, 0), preferences,
-		       max_reported_cost_per_run_microusd
+		       max_reported_cost_per_run_microusd, COALESCE(retention_dead_letter_days, 0)
 		FROM project_settings
 		WHERE project_id = $1 AND `+liveProject("$1"), projectID,
 	).Scan(&timezone, &settings.RetentionRunsDays, &settings.RetentionRecordDays, &settings.RetentionRecordForever,
 		&settings.MinScheduleIntervalSecs, &settings.MaxKeyLifetimeDays, &preferences,
-		&settings.MaxReportedCostPerRunMicroUSD)
+		&settings.MaxReportedCostPerRunMicroUSD, &settings.RetentionDeadLetterDays)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return settings, nil
@@ -146,10 +146,12 @@ func (q *Queries) writeProjectSettings(ctx context.Context, scope ProjectScope, 
 	_, err = q.db.Exec(ctx, `
 		INSERT INTO project_settings AS s (
 			project_id, timezone, retention_runs_days, retention_record_days, retention_record_forever,
-			min_schedule_interval_secs, max_key_lifetime_days, preferences, max_reported_cost_per_run_microusd)
+			min_schedule_interval_secs, max_key_lifetime_days, preferences, max_reported_cost_per_run_microusd,
+			retention_dead_letter_days)
 		VALUES (
 			$1, COALESCE($2, 'UTC'), COALESCE($3, $9::int), COALESCE($4, $10::int), COALESCE($5, FALSE),
-			COALESCE($6, $11::int), COALESCE($7, 0), COALESCE($8::jsonb, '{}'::jsonb), COALESCE($12::bigint, $13::bigint))
+			COALESCE($6, $11::int), COALESCE($7, 0), COALESCE($8::jsonb, '{}'::jsonb), COALESCE($12::bigint, $13::bigint),
+			NULLIF($14::int, 0))
 		ON CONFLICT (project_id) DO UPDATE SET
 			timezone                   = COALESCE($2, s.timezone),
 			retention_runs_days        = COALESCE($3, s.retention_runs_days),
@@ -158,20 +160,23 @@ func (q *Queries) writeProjectSettings(ctx context.Context, scope ProjectScope, 
 			min_schedule_interval_secs = COALESCE($6, s.min_schedule_interval_secs),
 			max_key_lifetime_days      = COALESCE($7, s.max_key_lifetime_days),
 			preferences                = COALESCE($8::jsonb, s.preferences),
-			max_reported_cost_per_run_microusd = COALESCE($12::bigint, s.max_reported_cost_per_run_microusd)
+			max_reported_cost_per_run_microusd = COALESCE($12::bigint, s.max_reported_cost_per_run_microusd),
+			retention_dead_letter_days = CASE WHEN $14::int IS NULL THEN s.retention_dead_letter_days ELSE NULLIF($14::int, 0) END
 		-- A patch that changes nothing leaves the row, and so its cache version, alone.
 		WHERE ROW(s.timezone, s.retention_runs_days, s.retention_record_days, s.retention_record_forever,
 		          s.min_schedule_interval_secs, s.max_key_lifetime_days, s.preferences,
-		          s.max_reported_cost_per_run_microusd)
+		          s.max_reported_cost_per_run_microusd, s.retention_dead_letter_days)
 		      IS DISTINCT FROM
 		      ROW(COALESCE($2, s.timezone), COALESCE($3, s.retention_runs_days), COALESCE($4, s.retention_record_days),
 		          COALESCE($5, s.retention_record_forever), COALESCE($6, s.min_schedule_interval_secs),
 		          COALESCE($7, s.max_key_lifetime_days), COALESCE($8::jsonb, s.preferences),
-		          COALESCE($12::bigint, s.max_reported_cost_per_run_microusd))`,
+		          COALESCE($12::bigint, s.max_reported_cost_per_run_microusd),
+		          CASE WHEN $14::int IS NULL THEN s.retention_dead_letter_days ELSE NULLIF($14::int, 0) END)`,
 		projectID, patch.Timezone, patch.RetentionRunsDays, patch.RetentionRecordDays, patch.RetentionRecordForever,
 		patch.MinScheduleIntervalSecs, patch.MaxKeyLifetimeDays, preferences,
 		domain.DefaultRunRetentionDays, domain.MinRecordRetentionDays, domain.DefaultMinScheduleIntervalSecs,
 		patch.MaxReportedCostPerRunMicroUSD, domain.DefaultMaxReportedCostPerRunMicroUSD,
+		patch.RetentionDeadLetterDays,
 	)
 	if err != nil {
 		return fmt.Errorf("update project settings: %w", err)

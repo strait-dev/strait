@@ -54,12 +54,13 @@ func TestUpdateSettingsChecksValues(t *testing.T) {
 
 	t.Run("DB-083 a value out of shape is a typed error before any write", func(t *testing.T) {
 		t.Parallel()
-		zero, short, tooLong := 0, 364, 36501
+		zero, short, tooLong, negative := 0, 364, 36501, -1
 		noCost, tooMuchCost := int64(0), int64(1_000_000_000_001)
 		for name, patch := range map[string]domain.ProjectSettingsPatch{
 			"run retention of zero days":        {RetentionRunsDays: &zero},
 			"record retention under the floor":  {RetentionRecordDays: &short},
 			"retention past the maximum":        {RetentionRunsDays: &tooLong},
+			"dead-letter retention below zero":  {RetentionDeadLetterDays: &negative},
 			"schedule interval under a minute":  {MinScheduleIntervalSecs: &zero},
 			"reported cost cap of nothing":      {MaxReportedCostPerRunMicroUSD: &noCost},
 			"reported cost cap past a million":  {MaxReportedCostPerRunMicroUSD: &tooMuchCost},

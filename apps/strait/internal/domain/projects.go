@@ -51,6 +51,9 @@ type ProjectSettings struct {
 	Timezone string
 	// RetentionRunsDays is how long a finished run is kept.
 	RetentionRunsDays int
+	// RetentionDeadLetterDays is how long a dead-letter run is kept. Zero keeps
+	// it as long as any other finished run.
+	RetentionDeadLetterDays int
 	// RetentionRecordDays is how long record entries are kept, unless
 	// RetentionRecordForever is set.
 	RetentionRecordDays    int
@@ -81,6 +84,7 @@ func DefaultProjectSettings(projectID string) ProjectSettings {
 type ProjectSettingsPatch struct {
 	Timezone                *string
 	RetentionRunsDays       *int
+	RetentionDeadLetterDays *int
 	RetentionRecordDays     *int
 	RetentionRecordForever  *bool
 	MinScheduleIntervalSecs *int
@@ -104,6 +108,9 @@ func (p ProjectSettingsPatch) Validate() error {
 		}
 	}
 	if err := checkSettingRange("retention_runs_days", p.RetentionRunsDays, 1, maxProjectRetentionDays); err != nil {
+		return err
+	}
+	if err := checkSettingRange("retention_dead_letter_days", p.RetentionDeadLetterDays, 0, maxProjectRetentionDays); err != nil {
 		return err
 	}
 	if err := checkSettingRange("retention_record_days", p.RetentionRecordDays, MinRecordRetentionDays, maxProjectRetentionDays); err != nil {

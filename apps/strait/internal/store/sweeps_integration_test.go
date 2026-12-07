@@ -177,6 +177,47 @@ func TestSweepWindows(t *testing.T) {
 		assert.False(t, lagging)
 	})
 
+	t.Run("RUNS-258 the dead-letter setting is stored, read back and cleared", func(t *testing.T) {
+		mustClean(t, ctx)
+		scope, err := store.NewProjectScope(testutil.ID("project-runs-258-setting"))
+		require.NoError(t, err)
+		days := func() int {
+			settings, err := q.GetProjectSettings(ctx, scope)
+			require.NoError(t, err)
+			return settings.RetentionDeadLetterDays
+		}
+		assert.Zero(t, days())
+
+		require.NoError(t, q.UpdateProjectSettings(ctx, scope, domain.ProjectSettingsPatch{RetentionDeadLetterDays: new(90)}))
+		assert.Equal(t, 90, days())
+		require.NoError(t, q.UpdateProjectSettings(ctx, scope, domain.ProjectSettingsPatch{RetentionRunsDays: new(7)}))
+		assert.Equal(t, 90, days(), "a patch that does not name it keeps it")
+		require.NoError(t, q.UpdateProjectSettings(ctx, scope, domain.ProjectSettingsPatch{RetentionDeadLetterDays: new(0)}))
+		assert.Zero(t, days())
+	})
+
+	t.Run("RUNS-258 age-out does not hide a dead letter inside the project's own window", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-258-mask"))
+		sweepExec(t, ctx, `INSERT INTO project_settings (project_id, retention_dead_letter_days) VALUES ($1, 90)`, job.ProjectID)
+		insert := func(ago string) string {
+			id := newID()
+			sweepExec(t, ctx, `INSERT INTO runs (id, definition_id, project_id, state, attempt, triggered_by, finished_at, failure_reason)
+				VALUES ($1, $2, $3, 'dead_letter', 1, 'manual', now() - $4::interval, 'job_error')`, id, job.ID, job.ProjectID, ago)
+			return id
+		}
+		inside, past := insert("60 days"), insert("91 days")
+
+		_, err := q.MaskOldDLQRows(ctx, 30*24*time.Hour, 100)
+
+		require.NoError(t, err)
+		masked := func(id string) int {
+			return sweepCount(t, ctx, `SELECT count(*) FROM runs WHERE id = $1 AND visible_until IS NOT NULL`, id)
+		}
+		assert.Zero(t, masked(inside))
+		assert.Equal(t, 1, masked(past))
+	})
+
 	t.Run("a sweep needs a system scope", func(t *testing.T) {
 		_, err := q.SweepReadyEvents(ctx, store.SystemScope{}, 1)
 		assert.ErrorIs(t, err, store.ErrMissingScope)

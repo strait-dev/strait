@@ -64,6 +64,7 @@ func TestProjectLimitsAreReadOnlyForProjectCallers(t *testing.T) {
 
 		for _, body := range []string{
 			`{"retention_runs_days":31}`,
+			`{"retention_dead_letter_days":31}`,
 			`{"retention_record_days":401}`,
 			`{"retention_record_forever":true}`,
 		} {

@@ -50,7 +50,8 @@ func (q *Queries) DLQDepthByProject(ctx context.Context, projectID string) (int,
 }
 
 // MaskOldDLQRows soft-deletes up to `limit` dead_letter runs whose finished_at is older than
-// `retention`. Used by the DLQ age-out archiver.
+// `retention`. Used by the DLQ age-out archiver. A project that keeps dead letters for a number of
+// days of its own sees them for at least that long.
 func (q *Queries) MaskOldDLQRows(ctx context.Context, retention time.Duration, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MaskOldDLQRows")
 	defer span.End()
@@ -61,9 +62,12 @@ func (q *Queries) MaskOldDLQRows(ctx context.Context, retention time.Duration, l
 	tag, err := q.db.Exec(ctx, `
 		UPDATE runs SET visible_until = now()
 		WHERE id IN (
-			SELECT id FROM runs
-			WHERE state = 'dead_letter' AND visible_until IS NULL AND finished_at < $1
-			ORDER BY finished_at
+			SELECT r.id FROM runs r
+			LEFT JOIN project_settings s ON s.project_id = r.project_id
+			WHERE r.state = 'dead_letter' AND r.visible_until IS NULL AND r.finished_at < $1
+			  AND (s.retention_dead_letter_days IS NULL
+			       OR r.finished_at < now() - make_interval(days => s.retention_dead_letter_days))
+			ORDER BY r.finished_at
 			LIMIT $2
 		) AND state = 'dead_letter' AND visible_until IS NULL`,
 		time.Now().UTC().Add(-retention), limit)

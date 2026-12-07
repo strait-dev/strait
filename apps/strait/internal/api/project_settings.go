@@ -20,6 +20,7 @@ type ProjectSettingsResponse struct {
 	MaxKeyLifetimeDays      int                `json:"max_key_lifetime_days"`
 	Timezone                string             `json:"timezone"`
 	RetentionRunsDays       int                `json:"retention_runs_days"`
+	RetentionDeadLetterDays int                `json:"retention_dead_letter_days"`
 	RetentionRecordDays     int                `json:"retention_record_days"`
 	RetentionRecordForever  bool               `json:"retention_record_forever"`
 	MinScheduleIntervalSecs int                `json:"min_schedule_interval_secs"`
@@ -33,6 +34,7 @@ type UpdateProjectSettingsRequest struct {
 	MaxKeyLifetimeDays      *int                `json:"max_key_lifetime_days,omitempty"`
 	Timezone                *string             `json:"timezone,omitempty"`
 	RetentionRunsDays       *int                `json:"retention_runs_days,omitempty"`
+	RetentionDeadLetterDays *int                `json:"retention_dead_letter_days,omitempty"`
 	RetentionRecordDays     *int                `json:"retention_record_days,omitempty"`
 	RetentionRecordForever  *bool               `json:"retention_record_forever,omitempty"`
 	MinScheduleIntervalSecs *int                `json:"min_schedule_interval_secs,omitempty"`
@@ -46,6 +48,7 @@ func (r UpdateProjectSettingsRequest) patch() domain.ProjectSettingsPatch {
 		MaxKeyLifetimeDays:      r.MaxKeyLifetimeDays,
 		Timezone:                r.Timezone,
 		RetentionRunsDays:       r.RetentionRunsDays,
+		RetentionDeadLetterDays: r.RetentionDeadLetterDays,
 		RetentionRecordDays:     r.RetentionRecordDays,
 		RetentionRecordForever:  r.RetentionRecordForever,
 		MinScheduleIntervalSecs: r.MinScheduleIntervalSecs,
@@ -93,6 +96,7 @@ func (s *Server) handleGetProjectSettings(ctx context.Context, input *GetProject
 		MaxKeyLifetimeDays:      settings.MaxKeyLifetimeDays,
 		Timezone:                settings.Timezone,
 		RetentionRunsDays:       settings.RetentionRunsDays,
+		RetentionDeadLetterDays: settings.RetentionDeadLetterDays,
 		RetentionRecordDays:     settings.RetentionRecordDays,
 		RetentionRecordForever:  settings.RetentionRecordForever,
 		MinScheduleIntervalSecs: settings.MinScheduleIntervalSecs,

@@ -76,6 +76,9 @@ func (s *Server) checkRetentionLimit(projectID string, patch domain.ProjectSetti
 		if patch.RetentionRunsDays != nil && *patch.RetentionRunsDays > limit {
 			return huma.Error400BadRequest(fmt.Sprintf("retention_runs_days is above the configured limit of %d", limit))
 		}
+		if patch.RetentionDeadLetterDays != nil && *patch.RetentionDeadLetterDays > limit {
+			return huma.Error400BadRequest(fmt.Sprintf("retention_dead_letter_days is above the configured limit of %d", limit))
+		}
 	}
 	if limit, ok := s.retentionLimit.RetentionDays(projectID, usage.RetentionRecord); ok {
 		if patch.RetentionRecordDays != nil && *patch.RetentionRecordDays > limit {
