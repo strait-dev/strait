@@ -99,12 +99,21 @@ func TestEventDispatchStored(t *testing.T) {
 			})
 		}
 		wg.Wait()
+		// A delivery that arrives while another holds the key is told to retry.
 		for _, err := range errs {
-			require.NoError(t, err)
+			if err == nil {
+				continue
+			}
+			var statusErr huma.StatusError
+			require.ErrorAs(t, err, &statusErr)
+			require.Equal(t, http.StatusConflict, statusErr.GetStatus())
 		}
+		body, err := eventDispatchRequestTx(t, srv, request("concurrent"))
+		require.NoError(t, err)
+		assert.Equal(t, true, body["duplicate"])
 
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM events WHERE project_id = $1 AND dedupe_key = 'concurrent'`, projectID))
-		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE job_id = $1`, ready.ID))
+		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, ready.ID))
 	})
 
 	t.Run("TRIG-085 TRIG-081 a rejected target is stored with its reason and announced once", func(t *testing.T) {
@@ -128,6 +137,6 @@ func TestEventDispatchStored(t *testing.T) {
 		assert.Equal(t, map[string]string{ready.ID: "", paused.ID: "job_paused"}, reasons)
 		assert.Equal(t, before+1,
 			count(t, `SELECT count(*) FROM event_outbox WHERE project_id = $1 AND topic = 'trigger.rejected'`, projectID))
-		assert.Zero(t, count(t, `SELECT count(*) FROM runs WHERE job_id = $1`, paused.ID))
+		assert.Zero(t, count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, paused.ID))
 	})
 }

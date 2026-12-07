@@ -104,6 +104,8 @@ A dedupe key names one event of one source for 24 hours. A second delivery with 
 
 Without a dedupe key or a signature, every delivery is a new event.
 
+A delivery that arrives while another with the same key is still being dispatched is answered `409 Conflict`; wait and send it again.
+
 ### Environment-scoped API keys
 
 An API key scoped to one environment starts only the targets in that environment:

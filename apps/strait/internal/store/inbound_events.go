@@ -14,17 +14,24 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-// ErrInboundEventNotFound means the scope holds no such event.
-var ErrInboundEventNotFound = errors.New("event not found")
+var (
+	// ErrInboundEventNotFound means the scope holds no such event.
+	ErrInboundEventNotFound = errors.New("event not found")
+	// ErrInboundEventInFlight means another delivery of the same dedupe key is
+	// being dispatched.
+	ErrInboundEventInFlight = errors.New("event is being dispatched")
+)
 
 // AcceptEvent stores event. When the source already holds an event with
 // the same dedupe key received less than window ago, nothing is stored: event is
 // replaced by the stored one and duplicate is true. An event without a dedupe key
 // is always new.
 //
-// It must run in the transaction that dispatches the event. The row stays locked
-// until that transaction ends, so a concurrent delivery of the same key waits and
-// then sees the outcomes, and a dispatch that rolls back leaves no event behind.
+// It must run in the transaction that dispatches the event, which holds the key
+// until it ends: a dispatch that rolls back leaves no event behind, and a
+// delivery of the same key meanwhile gets ErrInboundEventInFlight. It is refused
+// rather than made to wait, because the dispatch may need another connection and
+// waiting deliveries could hold them all.
 func (q *Queries) AcceptEvent(ctx context.Context, scope ProjectScope, event *domain.InboundEvent, window time.Duration) (duplicate bool, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AcceptEvent")
 	defer span.End()
@@ -40,6 +47,15 @@ func (q *Queries) AcceptEvent(ctx context.Context, scope ProjectScope, event *do
 		event.ID = uuid.Must(uuid.NewV7()).String()
 	}
 	if event.DedupeKey != "" {
+		var held bool
+		if err := q.db.QueryRow(ctx,
+			`SELECT pg_try_advisory_xact_lock(hashtextextended('event-dedupe:' || $1::text || ':' || $2::text || ':' || $3::text, 0))`,
+			projectID, event.SourceID, event.DedupeKey).Scan(&held); err != nil {
+			return false, fmt.Errorf("accept event: lock key: %w", err)
+		}
+		if !held {
+			return false, ErrInboundEventInFlight
+		}
 		// A key whose window passed names a new event.
 		if _, err := q.db.Exec(ctx, `
 			UPDATE events SET dedupe_key = NULL

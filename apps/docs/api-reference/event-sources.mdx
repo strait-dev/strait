@@ -66,7 +66,7 @@ Expected result: `200` with the stored `event_id` and one entry in `results` per
 | `400` | Source, signature config, or payload is invalid. |
 | `401` | API key missing or invalid. |
 | `404` | Source, subscription, or trigger does not exist. |
-| `409` | Duplicate source or subscription conflict. |
+| `409` | Duplicate source or subscription conflict, or the same event is still being dispatched. |
 | `503` | The event was not accepted. Send it again. |
 
 ## Next

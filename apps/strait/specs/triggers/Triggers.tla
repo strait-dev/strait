@@ -231,8 +231,8 @@ DebounceNext ==
 
 OpenEvents == {e \in stored : e.open}
 
-\* store.AcceptEvent: a second delivery with the same dedupe key waits for the
-\* first one, then reads its event.
+\* store.AcceptEvent: while one delivery holds the dedupe key, another with the
+\* same key is refused and sent again, so it acts only once the key is free.
 AcceptEvent(d) ==
   /\ dpc[d] = "unsent"
   /\ IF Dedupe

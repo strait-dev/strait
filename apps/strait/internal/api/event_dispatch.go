@@ -137,6 +137,10 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
 		return s.fanOutEvent(txCtx, tx, d, window)
 	})
+	if errors.Is(err, store.ErrInboundEventInFlight) {
+		return nil, triggerRefusal(http.StatusConflict, ErrorCodeConflict,
+			"this event is being dispatched; retry", "event_in_flight")
+	}
 	// The replay claim was committed on its own. Release it when the sender has a
 	// reason to send the same delivery again, or the retry would be refused.
 	if err != nil || d.failed > 0 {
