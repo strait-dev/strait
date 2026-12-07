@@ -273,15 +273,18 @@ func TestAwaitedSpawn(t *testing.T) {
 	require.NoError(t, db.CleanTables(ctx))
 	f := newChildWaitFixture(t, db, db.Pool)
 
-	t.Run("SDK-092 a child that ends outside the SDK continues the parent", func(t *testing.T) {
+	t.Run("SDK-092 canceling the child continues the parent", func(t *testing.T) {
 		parent := f.runningParent(t)
 		child := f.spawnAwaited(t, parent)
 		require.Equal(t, domain.RunStateWaiting, f.status(t, parent.ID))
 
-		// The executor and the reaper end runs through the store.
-		require.NoError(t, f.st.UpdateRunStatus(ctx, child.ID, child.Status, domain.RunStateCanceled,
-			map[string]any{"finished_at": time.Now()}))
+		caller := context.WithValue(ctx, ctxProjectIDKey, f.projectID)
+		caller = context.WithValue(caller, ctxActorTypeKey, "api_key")
+		caller = context.WithValue(caller, ctxScopesKey, []string{domain.ScopeAll})
+		_, err := f.srv.handleCancelRun(caller, &CancelRunInput{RunID: child.ID})
+		require.NoError(t, err)
 
+		assert.Equal(t, domain.RunStateCanceled, f.status(t, child.ID))
 		assert.Equal(t, domain.RunStateQueued, f.status(t, parent.ID))
 	})
 
