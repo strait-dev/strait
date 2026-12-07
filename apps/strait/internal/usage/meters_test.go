@@ -53,7 +53,7 @@ func TestMetersReadable(t *testing.T) {
 		h := newHarness(t, "", ModeEnforce)
 		report, err := h.svc.Report(ctx, "p1", fixedNow, fixedNow)
 		require.NoError(t, err)
-		require.Len(t, report.Totals, 5)
+		require.Len(t, report.Totals, len(Meters()))
 		for _, mt := range report.Totals {
 			assert.Zero(t, mt.Amount)
 		}

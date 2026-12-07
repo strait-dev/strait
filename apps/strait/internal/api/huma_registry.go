@@ -1728,7 +1728,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-report-cost", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/cost",
 		Summary: "Report run cost", Description: "Records what this execution of the run has cost so far, as a total, and applies the run's per-run cost budgets to everything it has spent. When stop is true a budget was passed: a block budget ends a running run as non-retryable, and a hold budget pauses it. A report that would take the run past the project's max_reported_cost_per_run_microusd is rejected with 400 and the code run_cost_cap_exceeded, and records nothing.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 410, 500, 501},
+		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 410, 422, 500, 501},
 	}, s.handleSDKCost)
 
 	RegisterTypedOp(api, OpMeta{

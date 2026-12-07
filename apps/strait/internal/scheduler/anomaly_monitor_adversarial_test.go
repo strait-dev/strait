@@ -96,6 +96,7 @@ func TestAnomalyMonitor_CooldownError_SkipsOrg(t *testing.T) {
 	// We verify behavior indirectly: if cooldown is active, the org is skipped.
 	cooldown := newMockCooldown()
 	cooldown.cooled["org-1"] = true
+	cooldown.cooled["org-1:reported_cost"] = true
 
 	var subscriptionChecked bool
 	s := &mockAnomalyMonitorStore{
