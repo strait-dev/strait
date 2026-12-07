@@ -22,6 +22,7 @@ var ErrUnavailable = errors.New("redis unavailable: circuit breaker open")
 const (
 	DefaultCallTimeout        = 50 * time.Millisecond
 	DefaultGuardedCallTimeout = 500 * time.Millisecond
+	DefaultPatientCallTimeout = 3 * time.Second
 	DefaultFailures           = 5
 	DefaultCooldown           = time.Second
 )
@@ -37,18 +38,20 @@ const (
 type Config struct {
 	// CallTimeout bounds a call a request waits on and can do without.
 	CallTimeout time.Duration
-	// GuardedCallTimeout bounds a call whose failure denies a request, weakens
-	// a security control or leaves stale data behind.
+	// GuardedCallTimeout bounds a call whose failure denies a request.
 	GuardedCallTimeout time.Duration
+	// PatientCallTimeout bounds a call whose failure would weaken a security
+	// control: the client's read timeout, which is all that bounded it before.
+	PatientCallTimeout time.Duration
 	// Failures is how many consecutive failed calls open a breaker.
 	Failures int
 	// Cooldown is how long an open breaker waits before it probes Redis.
 	Cooldown time.Duration
 }
 
-// Adapter is the redis.Hook that applies deadlines and breakers. The two
+// Adapter is the redis.Hook that applies deadlines and breakers. The
 // deadline classes have their own breakers, so a Redis that is only slow does
-// not take the guarded calls down with the cheap ones.
+// not take the slower calls down with the cheap ones.
 type Adapter struct {
 	timeouts [classCount]time.Duration
 	breakers [classCount]circuitbreaker.CircuitBreaker[any]
@@ -64,13 +67,20 @@ func New(cfg Config) *Adapter {
 	if cfg.GuardedCallTimeout <= 0 {
 		cfg.GuardedCallTimeout = DefaultGuardedCallTimeout
 	}
+	if cfg.PatientCallTimeout <= 0 {
+		cfg.PatientCallTimeout = DefaultPatientCallTimeout
+	}
 	if cfg.Failures <= 0 {
 		cfg.Failures = DefaultFailures
 	}
 	if cfg.Cooldown <= 0 {
 		cfg.Cooldown = DefaultCooldown
 	}
-	a := &Adapter{timeouts: [classCount]time.Duration{classFast: cfg.CallTimeout, classGuarded: cfg.GuardedCallTimeout}}
+	a := &Adapter{timeouts: [classCount]time.Duration{
+		classFast:    cfg.CallTimeout,
+		classGuarded: cfg.GuardedCallTimeout,
+		classPatient: cfg.PatientCallTimeout,
+	}}
 	for c := range classCount {
 		a.breakers[c] = newBreaker(c, cfg)
 	}

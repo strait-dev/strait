@@ -113,7 +113,9 @@ func TestREST171_RequestsAreServedWhileRedisIsBlackholed(t *testing.T) {
 
 	healthy := driveLoad(server, request, 32, time.Second)
 	proxy.Blackhole()
-	blackholed := driveLoad(server, request, 32, 3*time.Second)
+	// Longer than the read timeout, which the first requests of an outage wait
+	// on the login lockout.
+	blackholed := driveLoad(server, request, 32, 6*time.Second)
 
 	for phase, r := range map[string]loadResult{"healthy": healthy, "blackholed": blackholed} {
 		t.Logf("REST-171 %s: %d requests, %d 2xx, p50 %s, p99 %s, max %s", phase, r.requests, r.succeeded, r.p50, r.p99, r.max)

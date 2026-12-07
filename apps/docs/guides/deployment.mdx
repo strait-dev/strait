@@ -17,7 +17,7 @@ Use managed PostgreSQL and Redis if you want the lowest operational overhead. St
 
 ### When Redis stops answering
 
-Strait needs Redis to start. If Redis stops answering later, each command gets a short deadline and a circuit breaker stops sending after repeated failures, so requests do not wait for it. See the `REDIS_CALL_TIMEOUT` and `REDIS_BREAKER_*` [variables](/configuration/environment-variables).
+Strait needs Redis to start. If Redis stops answering later, each command gets a deadline and a circuit breaker stops sending after repeated failures, so requests do not keep waiting for it. Rate limit and cache commands give up within milliseconds. The failed-authentication lockout waits up to `REDIS_READ_TIMEOUT`, so a Redis that is only slow does not turn it off; requests that arrive in the first seconds of an outage can wait that long. See the `REDIS_CALL_TIMEOUT` and `REDIS_BREAKER_*` [variables](/configuration/environment-variables).
 
 | What uses Redis | While it does not answer |
 |---|---|
