@@ -140,6 +140,8 @@ func TestChildRunAdmission(t *testing.T) {
 		}
 		change := func(body UpdateProjectSettingsRequest) (*UpdateProjectSettingsOutput, error) {
 			caller := context.WithValue(ctx, ctxProjectIDKey, bounded)
+			caller = context.WithValue(caller, ctxActorTypeKey, "api_key")
+			caller = context.WithValue(caller, ctxScopesKey, []string{domain.ScopeAll})
 			return srv.handleUpdateProjectSettings(caller, &UpdateProjectSettingsInput{ProjectID: bounded, Body: body})
 		}
 		reason := func(t *testing.T, err error) []string {
