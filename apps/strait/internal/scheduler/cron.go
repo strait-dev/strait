@@ -742,6 +742,13 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 	}
 
 	if _, err := cs.workflowTrigger.TriggerWorkflow(ctx, workflow.ID, workflow.ProjectID, nil, domain.TriggerCron, nil, cronWorkflowTags(fireKey, fire)); err != nil {
+		if errors.Is(err, domain.ErrCronFireAlreadyRun) {
+			// This fire outlived its claim, and the scheduler that took the
+			// claim over created the run.
+			slog.Info("cron workflow fire already has its run", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "fire_key", fireKey)
+			decided()
+			return
+		}
 		if isCronAdmissionLimitError(err) {
 			slog.Info("skipping cron workflow trigger: admission limit exceeded", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "error", err)
 			cs.recordCronTrigger(ctx, cronStatusSkipped)

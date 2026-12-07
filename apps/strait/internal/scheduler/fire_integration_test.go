@@ -4,6 +4,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -27,6 +28,79 @@ func (q trigDiesBeforeCommit) EnqueueInTx(ctx context.Context, tx store.DBTX, ru
 		return err
 	}
 	return errors.New("worker died before commit")
+}
+
+// trigStoreWorkflowTrigger writes the run a workflow engine would. before runs
+// between the fire's checks and that write.
+type trigStoreWorkflowTrigger struct {
+	st     *store.Queries
+	before func()
+}
+
+func (tr trigStoreWorkflowTrigger) TriggerWorkflow(ctx context.Context, workflowID, projectID string, _ json.RawMessage, triggeredBy string, _ []domain.StepOverride, tags map[string]string) (*domain.WorkflowRun, error) {
+	if tr.before != nil {
+		tr.before()
+	}
+	run := &domain.WorkflowRun{
+		ID: uuid.Must(uuid.NewV7()).String(), WorkflowID: workflowID, ProjectID: projectID,
+		TriggeredBy: triggeredBy, Tags: tags,
+	}
+	if err := tr.st.CreateWorkflowRun(ctx, run); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+func (f trigCronFixture) cronWorkflow(t *testing.T, ctx context.Context) *domain.Workflow {
+	t.Helper()
+	wf := &domain.Workflow{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: f.job.ProjectID, Name: "cron-wf",
+		Slug: "cron-wf-" + uuid.Must(uuid.NewV7()).String(), Enabled: true, Version: 1,
+		Cron: "* * * * *",
+	}
+	require.NoError(t, f.st.CreateWorkflow(ctx, wf))
+	return wf
+}
+
+func (f trigCronFixture) workflowRuns(t *testing.T, ctx context.Context, workflowID string) int {
+	t.Helper()
+	return f.count(t, ctx, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, workflowID)
+}
+
+func TestTRIG025_SlowWorkflowFireCreatesOneRun(t *testing.T) {
+	ctx := context.Background()
+	f := newTrigCronFixture(t, ctx)
+	wf := f.cronWorkflow(t, ctx)
+	at := time.Now().UTC().Truncate(time.Minute)
+	key := cronFireKey(wf.ID, at)
+	fire := func(trigger trigStoreWorkflowTrigger) {
+		cs := NewCronScheduler(ctx, f.st, f.pq, trigger)
+		cs.now = trigFixedClock(at)
+		cs.triggerWorkflow(ctx, *wf)
+	}
+
+	t.Run("S2 TRIG-025 a fire that outlived its claim does not create a second run", func(t *testing.T) {
+		fire(trigStoreWorkflowTrigger{st: f.st, before: func() {
+			_, err := f.pool.Exec(ctx, `UPDATE idempotency_keys SET expires_at = NOW() - INTERVAL '1 second' WHERE project_id = $1 AND key = $2`,
+				wf.ProjectID, key)
+			require.NoError(t, err)
+			fire(trigStoreWorkflowTrigger{st: f.st})
+		}})
+
+		assert.Equal(t, 1, f.workflowRuns(t, ctx, wf.ID))
+	})
+
+	t.Run("S2 only a cron run of the same fire time is refused", func(t *testing.T) {
+		create := func(triggeredBy, fireKey string) error {
+			return f.st.CreateWorkflowRun(ctx, &domain.WorkflowRun{
+				WorkflowID: wf.ID, ProjectID: wf.ProjectID, TriggeredBy: triggeredBy,
+				Tags: map[string]string{cronTagFireKey: fireKey},
+			})
+		}
+		require.ErrorIs(t, create(domain.TriggerCron, key), domain.ErrCronFireAlreadyRun)
+		require.NoError(t, create(domain.TriggerManual, key))
+		require.NoError(t, create(domain.TriggerCron, cronFireKey(wf.ID, at.Add(time.Minute))))
+	})
 }
 
 // scheduler builds a scheduler over the store the server uses, whose reads join

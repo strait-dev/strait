@@ -14,6 +14,10 @@ var (
 	// should retry by looking up the existing run via GetRunByIdempotencyKey.
 	ErrIdempotencyConflict = errors.New("idempotency key conflict")
 
+	// ErrCronFireAlreadyRun is returned when a workflow run for a schedule's fire
+	// time already exists (idx_workflow_runs_cron_fire_key).
+	ErrCronFireAlreadyRun = errors.New("schedule fire already has a workflow run")
+
 	// ErrCanaryNotFound is returned when no active canary deployment exists.
 	ErrCanaryNotFound = errors.New("no active canary deployment found")
 )

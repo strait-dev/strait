@@ -374,6 +374,10 @@ CREATE INDEX idx_workflow_progression_events_processed_cleanup ON workflow_progr
 
 CREATE INDEX idx_workflow_run_labels_key_value ON workflow_run_labels USING btree (label_key, label_value);
 
+-- One run per schedule fire time. A fire that outlived its claim and the one that took the claim
+-- over both reach the insert, and the second is refused. Runs without the tag never collide.
+CREATE UNIQUE INDEX idx_workflow_runs_cron_fire_key ON workflow_runs USING btree (project_id, workflow_id, ((tags ->> 'cron_fire_key'::text))) WHERE (triggered_by = 'cron'::text);
+
 CREATE INDEX idx_workflow_runs_expected_completion ON workflow_runs USING btree (expected_completion_at) WHERE (status = 'running'::text);
 
 CREATE INDEX idx_workflow_runs_parent_step_run_id ON workflow_runs USING btree (parent_step_run_id);

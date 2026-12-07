@@ -14,8 +14,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 )
+
+// cronFireRunIndex is the unique index on the fire key of cron workflow runs.
+const cronFireRunIndex = "idx_workflow_runs_cron_fire_key"
 
 func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRun")
@@ -103,6 +107,10 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 		run.ExpectedCompletionAt,
 	).Scan(&run.CreatedAt)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == cronFireRunIndex {
+			return fmt.Errorf("create workflow run: %w", domain.ErrCronFireAlreadyRun)
+		}
 		return fmt.Errorf("create workflow run snapshot_id=%q: %w", run.WorkflowSnapshotID, err)
 	}
 

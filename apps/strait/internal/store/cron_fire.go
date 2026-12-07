@@ -89,8 +89,10 @@ func (q *Queries) KeepCronFire(ctx context.Context, projectID, key string, ttl t
 	return nil
 }
 
-// CronWorkflowRunExists reports whether a workflow run already carries the fire
-// key, which is how a replayed workflow fire avoids a second run.
+// CronWorkflowRunExists reports whether a cron workflow run already carries the
+// fire key, which is how a replayed workflow fire avoids a second run. The
+// unique index on that key refuses the second run of two fires that both find
+// none.
 func (q *Queries) CronWorkflowRunExists(ctx context.Context, projectID, workflowID, key string) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CronWorkflowRunExists")
 	defer span.End()
@@ -99,7 +101,8 @@ func (q *Queries) CronWorkflowRunExists(ctx context.Context, projectID, workflow
 	if err := q.cronFireQueries(ctx).db.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM workflow_runs
-			WHERE workflow_id = $1 AND project_id = $2 AND tags ->> 'cron_fire_key' = $3
+			WHERE workflow_id = $1 AND project_id = $2 AND triggered_by = 'cron'
+			  AND tags ->> 'cron_fire_key' = $3
 		)`,
 		workflowID, projectID, key,
 	).Scan(&exists); err != nil {

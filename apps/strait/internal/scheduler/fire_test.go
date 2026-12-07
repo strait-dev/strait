@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"testing"
 	"time"
@@ -245,6 +246,18 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 		cs.triggerWorkflow(context.Background(), workflow)
 
 		assert.Empty(t, st.kept)
+	})
+
+	t.Run("S2 TRIG-025 a run another scheduler created counts as the fire", func(t *testing.T) {
+		t.Parallel()
+		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}}
+		trigger := &taggingWorkflowTrigger{err: fmt.Errorf("create workflow bootstrap: %w", domain.ErrCronFireAlreadyRun)}
+		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, trigger)
+		cs.now = trigFixedClock(nine)
+		cs.triggerWorkflow(context.Background(), workflow)
+
+		assert.Equal(t, []time.Duration{25 * time.Hour}, st.kept)
+		assert.True(t, nine.Equal(cs.handledThrough(workflow.ID)))
 	})
 
 	t.Run("TRIG-033 a workflow at its concurrency limit skips the fire for good", func(t *testing.T) {
