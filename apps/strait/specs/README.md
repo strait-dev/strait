@@ -21,6 +21,7 @@ which function or statement each action stands for.
 | [triggers](triggers/README.md) | idempotency keys under concurrent triggers, debounce bursts, event fan-out under redelivery |
 | [redelivery](redelivery/README.md) | which stored event outcomes a redelivery by another key may replace |
 | [drain](drain/README.md) | one executor's shutdown while it claims and runs jobs, and a cancel between a claim and the call |
+| [spawn-wait](spawn-wait/README.md) | runs that await a child: the event trigger limit, the resume and the reaper of expired waits |
 
 ## Running
 
