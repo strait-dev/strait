@@ -97,9 +97,9 @@ that has moved past the claim, and rejects a token with no expiry, claim or atte
 expires 60 seconds after the run timeout, or 60 seconds after the job timeout from its minting
 for a run without one (`domain.RunTokenExpiry`). Every `/sdk/v1` route sits behind the same
 middleware, which also puts the claim on the request context, so each store write checks it
-again in its own statement or transaction. Two things are checked before the write and not
-with it: a stream chunk, which is published and not stored, and the event trigger that a spawn
-with `await_completion` adds after it created the child. See
+again in its own statement or transaction. A spawn with `await_completion` writes the parent's
+move to `waiting`, the child and the event the parent waits on in one transaction. Only a stream
+chunk, which is published and not stored, is checked before it goes out and not with it. See
 [run-lifecycle.md](run-lifecycle.md#the-claim).
 
 ## Secrets in output

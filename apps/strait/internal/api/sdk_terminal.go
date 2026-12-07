@@ -257,20 +257,27 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 			return nil, huma.Error400BadRequest("await_" + timeoutErr.Error())
 		}
 	}
-	if req.AwaitCompletion && parentRun.Status == domain.RunStateRunning {
-		if err := s.ensureSDKRunActive(ctx, parentRun.ID); err != nil {
-			return nil, err
-		}
-		if err := s.store.UpdateRunStatus(ctx, parentRun.ID, domain.RunStateRunning, domain.RunStateWaiting, map[string]any{}); err != nil {
-			if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
-				return nil, sdkErr
-			}
-			slog.Error("failed to transition parent run to waiting", "parent_run_id", parentRun.ID, "error", err)
-			return nil, huma.Error500InternalServerError("failed to transition parent to waiting")
-		}
-	}
 	run := &domain.JobRun{JobID: job.ID, ProjectID: job.ProjectID, Payload: req.Payload, TriggeredBy: domain.TriggerSpawn, ParentRunID: parentRunID}
-	if err := s.enqueueForSDKRun(ctx, parentRunID, run); err != nil {
+	var wait *domain.EventTrigger
+	if req.AwaitCompletion {
+		now := time.Now()
+		wait = &domain.EventTrigger{
+			ID:            uuid.Must(uuid.NewV7()).String(),
+			ProjectID:     parentRun.ProjectID,
+			EnvironmentID: environmentIDFromContext(ctx),
+			SourceType:    domain.EventSourceJobRun,
+			JobRunID:      parentRun.ID,
+			Status:        domain.EventTriggerStatusWaiting,
+			TimeoutSecs:   awaitTimeoutSecs,
+			RequestedAt:   now,
+			ExpiresAt:     now.Add(time.Duration(awaitTimeoutSecs) * time.Second),
+			TriggerType:   "event",
+		}
+		err = s.enqueueAwaitedForSDKRun(ctx, parentRun, run, wait)
+	} else {
+		err = s.enqueueForSDKRun(ctx, parentRunID, run)
+	}
+	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
@@ -281,32 +288,13 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		if apiErr := enqueueAPIError(err); apiErr != nil {
 			return nil, apiErr
 		}
+		slog.Error("failed to spawn child run", "parent_run_id", parentRunID, "error", err)
 		return nil, huma.Error500InternalServerError("failed to enqueue child run")
 	}
-	if req.AwaitCompletion {
-		eventKey := fmt.Sprintf("spawn-await:%s", run.ID)
-		now := time.Now()
-		expiresAt := now.Add(time.Duration(awaitTimeoutSecs) * time.Second)
-		trigger := &domain.EventTrigger{
-			ID:            uuid.Must(uuid.NewV7()).String(),
-			EventKey:      eventKey,
-			ProjectID:     parentRun.ProjectID,
-			EnvironmentID: environmentIDFromContext(ctx),
-			SourceType:    domain.EventSourceJobRun,
-			JobRunID:      parentRun.ID,
-			Status:        domain.EventTriggerStatusWaiting,
-			TimeoutSecs:   awaitTimeoutSecs,
-			RequestedAt:   now,
-			ExpiresAt:     expiresAt,
-			TriggerType:   "event",
-		}
-		if err := s.store.CreateEventTrigger(ctx, trigger); err != nil {
-			slog.Warn("failed to create await event trigger", "parent_run_id", parentRun.ID, "child_run_id", run.ID, "event_key", eventKey, "error", err)
-		} else if s.metrics != nil {
-			s.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(
-				attribute.String("source_type", trigger.SourceType),
-			))
-		}
+	if wait != nil && s.metrics != nil {
+		s.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("source_type", wait.SourceType),
+		))
 	}
 	resp := map[string]any{
 		"id":            run.ID,
@@ -316,9 +304,9 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		"parent_run_id": run.ParentRunID,
 		"triggered_by":  run.TriggeredBy,
 	}
-	if req.AwaitCompletion {
+	if wait != nil {
 		resp["await_completion"] = true
-		resp["await_event_key"] = fmt.Sprintf("spawn-await:%s", run.ID)
+		resp["await_event_key"] = wait.EventKey
 	}
 	return &SDKSpawnOutput{Body: resp}, nil
 }
