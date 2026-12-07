@@ -187,7 +187,7 @@ func (s *Server) handleBatchEnableJobs(ctx context.Context, input *BatchEnableJo
 		return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: 0}}, nil
 	}
 
-	updated, err := s.store.BatchUpdateJobsEnabled(ctx, ids, true, projectID)
+	updated, err := s.setJobsEnabled(ctx, ids, true)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to enable jobs")
 	}
@@ -231,7 +231,7 @@ func (s *Server) handleBatchDisableJobs(ctx context.Context, input *BatchDisable
 		return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: 0}}, nil
 	}
 
-	updated, err := s.store.BatchUpdateJobsEnabled(ctx, ids, false, projectID)
+	updated, err := s.setJobsEnabled(ctx, ids, false)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to disable jobs")
 	}
@@ -242,6 +242,41 @@ func (s *Server) handleBatchDisableJobs(ctx context.Context, input *BatchDisable
 	})
 
 	return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: updated}}, nil
+}
+
+// setJobsEnabled enables or disables the jobs the caller may touch, one
+// statement for each project. A caller with a project writes only there. An
+// internal caller with none may name jobs of several projects.
+func (s *Server) setJobsEnabled(ctx context.Context, ids []string, enabled bool) (int64, error) {
+	byProject := map[string][]string{}
+	if projectID := projectIDFromContext(ctx); projectID != "" {
+		byProject[projectID] = ids
+	} else {
+		for _, id := range ids {
+			job, err := s.store.GetJob(ctx, id)
+			if errors.Is(err, store.ErrJobNotFound) {
+				continue
+			}
+			if err != nil {
+				return 0, fmt.Errorf("get job: %w", err)
+			}
+			byProject[job.ProjectID] = append(byProject[job.ProjectID], id)
+		}
+	}
+
+	var updated int64
+	for projectID, projectJobs := range byProject {
+		scope, err := requestScopeIn(ctx, projectID)
+		if err != nil {
+			return 0, err
+		}
+		changed, err := s.store.BatchUpdateJobsEnabled(ctx, scope, projectJobs, enabled)
+		if err != nil {
+			return 0, fmt.Errorf("set jobs enabled: %w", err)
+		}
+		updated += changed
+	}
+	return updated, nil
 }
 
 func (s *Server) filterBatchJobIDsForCaller(ctx context.Context, ids []string) ([]string, error) {

@@ -107,7 +107,7 @@ func TestAdv_DeleteJobWhileRunsExist(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.DeleteJob(ctx, job.ID)
+	err := q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID)
 	require.True(t, errors.Is(err, store.
 		ErrJobHasActiveRuns,
 	))
@@ -154,8 +154,7 @@ func TestAdv_GetRunAfterJobDelete(t *testing.T) {
 	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	_, err := q.GetRun(ctx, run.ID)
 	require.Error(t, err)

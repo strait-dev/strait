@@ -130,7 +130,7 @@ func TestDeepSec_UpdateJobRejectsEnvironmentScopedMove(t *testing.T) {
 			job.EnvironmentID = "env-prod"
 			return job, nil
 		},
-		UpdateJobFunc: func(context.Context, *domain.Job) error {
+		UpdateJobFunc: func(context.Context, store.TenantScope, *domain.Job) error {
 			require.Fail(t,
 
 				"environment-scoped update must not move the job to another environment")

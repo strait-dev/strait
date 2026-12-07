@@ -37,7 +37,7 @@ func TestIntegration_RunsRateLimitWindowSlides(t *testing.T) {
 	job := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
 	job.RateLimitMax = 2
 	job.RateLimitWindowSecs = 60
-	require.NoError(t, st.UpdateJob(ctx, job))
+	require.NoError(t, st.UpdateJob(ctx, testutil.AccessProjectScope(job.ProjectID), job))
 
 	reqCtx := context.WithValue(ctx, ctxProjectIDKey, projectID)
 	reqCtx = context.WithValue(reqCtx, ctxActorTypeKey, "api_key")

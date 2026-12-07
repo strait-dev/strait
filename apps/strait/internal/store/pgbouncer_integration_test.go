@@ -190,7 +190,7 @@ func TestDB074StoreThroughTransactionModePooler(t *testing.T) {
 					if _, err := txQ.GetJob(ctx, job.ID); err != nil {
 						return err
 					}
-					_, err := txQ.BatchUpdateJobsEnabled(ctx, []string{job.ID}, false, projectID)
+					_, err := txQ.BatchUpdateJobsEnabled(ctx, scopedProject(projectID), []string{job.ID}, false)
 					return err
 				})
 				if err != nil {

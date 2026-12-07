@@ -250,8 +250,7 @@ func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
 	q := newWorkerQueue(t, env)
 	job := mustCreateWorkerModeJob(t, ctx, st, testutil.ID("project-worker-mode-timeout"))
 	job.TimeoutSecs = 1
-	require.NoError(t, st.UpdateJob(ctx,
-		job))
+	require.NoError(t, st.UpdateJob(ctx, testutil.AccessProjectScope(job.ProjectID), job))
 
 	run := &domain.JobRun{
 		ID:            newID(),

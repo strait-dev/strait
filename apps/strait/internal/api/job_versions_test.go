@@ -234,7 +234,7 @@ func TestUpdateJob_IncrementsVersion(t *testing.T) {
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
 			return true, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			job.Version = 3
 			job.UpdatedAt = time.Now()
 			return nil

@@ -114,7 +114,7 @@ func TestRace_ConcurrentJobPauseAndTrigger(t *testing.T) {
 	})
 
 	wg.Go(func() {
-		_ = testStore.PauseJob(ctx, jobID, "race test")
+		_ = testStore.PauseJob(ctx, testutil.AccessProjectScope(projectID), jobID, "race test")
 	})
 
 	wg.Wait()
@@ -240,7 +240,7 @@ func TestRace_CacheInvalidationDuringRead(t *testing.T) {
 				continue
 			}
 			job.Description = fmt.Sprintf("updated-%d", i)
-			_ = testStore.UpdateJob(ctx, job)
+			_ = testStore.UpdateJob(ctx, testutil.AccessProjectScope(job.ProjectID), job)
 		}
 	})
 

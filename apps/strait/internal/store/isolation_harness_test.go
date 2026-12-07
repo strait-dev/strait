@@ -79,13 +79,6 @@ var isolationScoped = map[string]isolationCase{
 	"batch_operations":   isolationBatchOperation,
 }
 
-// isolationWritesByID names the scoped tables whose reads take a scope while
-// their writes still name a row by id alone, after the caller has checked the
-// row's project. Their cases carry no update or remove.
-var isolationWritesByID = map[string]string{
-	"jobs": "UpdateJob, DeleteJob, PauseJob, ResumeJob",
-}
-
 var isolationUnscoped = map[string]string{
 	"audit_events_deadletter": "phase G",
 	"audit_signing_keys":      "phase G",
@@ -187,10 +180,6 @@ func TestProjectIsolationHarness(t *testing.T) {
 	}
 	for _, table := range slices.Sorted(maps.Keys(isolationScoped)) {
 		assert.Contains(t, tables, table, "scoped table is not in the schema")
-	}
-	for _, table := range slices.Sorted(maps.Keys(isolationWritesByID)) {
-		assert.Contains(t, isolationScoped, table, "a table with writes by id must have scoped reads")
-		t.Logf("writes by id: %s (%s)", table, isolationWritesByID[table])
 	}
 	t.Log("tables not scoped yet:")
 	for _, table := range slices.Sorted(maps.Keys(isolationUnscoped)) {
@@ -763,6 +752,14 @@ func isolationJob(t *testing.T, ctx context.Context, q *store.Queries, owner sto
 			listed, err := q.ListJobs(ctx, scope, 10, nil)
 			return slices.ContainsFunc(listed, func(j domain.Job) bool { return j.ID == job.ID }), err
 		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			stolen := *job
+			stolen.Name = "taken"
+			return isolationRefused(q.UpdateJob(ctx, scope, &stolen), store.ErrJobVersionConflict)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.DeleteJob(ctx, scope, job.ID), store.ErrJobNotFound)
+		},
 		where: `id = $1`,
 		args:  []any{job.ID},
 	}
@@ -772,7 +769,7 @@ func isolationJobVersion(t *testing.T, ctx context.Context, q *store.Queries, ow
 	t.Helper()
 	job := mustCreateJob(t, ctx, q, owner.ProjectID())
 	job.Name = "renamed"
-	require.NoError(t, q.UpdateJob(ctx, job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 	versions, err := q.ListJobVersionsByJob(ctx, owner, job.ID, 10, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, versions)

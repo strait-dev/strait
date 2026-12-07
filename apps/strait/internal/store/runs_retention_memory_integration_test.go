@@ -139,7 +139,7 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 			}))
 		}
 
-		require.NoError(t, q.DeleteJob(ctx, doomed.ID))
+		require.NoError(t, q.DeleteJob(ctx, scopedProject(doomed.ProjectID), doomed.ID))
 
 		gone, err := q.ListJobMemory(ctx, doomed.ID)
 		require.NoError(t, err)

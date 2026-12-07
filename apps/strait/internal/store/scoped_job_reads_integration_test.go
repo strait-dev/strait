@@ -71,7 +71,7 @@ func TestScopedJobReadsHoldAnEnvironment(t *testing.T) {
 
 	t.Run("DB-003 versions of a job in another environment are not listed or read", func(t *testing.T) {
 		theirs.Name = "renamed"
-		require.NoError(t, q.UpdateJob(ctx, theirs))
+		require.NoError(t, q.UpdateJob(ctx, scopedProject(theirs.ProjectID), theirs))
 		versions, err := q.ListJobVersionsByJob(ctx, project, theirs.ID, 10, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, versions)

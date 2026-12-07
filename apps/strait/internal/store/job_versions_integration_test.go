@@ -41,8 +41,8 @@ func TestEveryJobEditMakesAVersion(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-list"))
 	job.Name = "second"
-	require.NoError(t, q.UpdateJob(ctx, job))
-	require.NoError(t, q.UpdateJobEndpoint(ctx, job.ID, job.ProjectID, "https://example.com/moved", "", "secret"))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
+	require.NoError(t, q.UpdateJobEndpoint(ctx, scopedProject(job.ProjectID), job.ID, "https://example.com/moved", "", "secret"))
 
 	versions, err := q.ListJobVersionsByJob(ctx, scopedProject(job.ProjectID), job.ID, 10, nil)
 	require.NoError(t, err)
@@ -91,7 +91,7 @@ func TestRunsArePinnedToAJobVersion(t *testing.T) {
 		require.NoError(t, q.CreateJob(ctx, job))
 		firstVersionID := job.VersionID
 		job.MaxAttempts = 7
-		require.NoError(t, q.UpdateJob(ctx, job))
+		require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 		return job, firstVersionID
 	}
 
@@ -149,7 +149,7 @@ func TestGetJobAtVersion_SupersededAndMissing(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-at-version"))
 	firstName := job.Name
 	job.Name = "versioned-name"
-	require.NoError(t, q.UpdateJob(ctx, job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	got, err := q.GetJobAtVersion(ctx, job.ID, 1)
 	require.NoError(t, err)
@@ -185,11 +185,8 @@ func TestGetJobAtVersion_PreservesExecutionSnapshot(t *testing.T) {
 	job.OnFailureTriggerWorkflow = "workflow-failure-pinned"
 	job.OnFailurePayloadMapping = json.RawMessage(`{"failure":"pinned"}`)
 	job.EndpointSigningSecret = "signing-secret-pinned"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "versioned pause",
-	),
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "versioned pause"),
 	)
 
 	job, err := q.GetJob(ctx, job.ID)
@@ -213,10 +210,8 @@ func TestGetJobAtVersion_PreservesExecutionSnapshot(t *testing.T) {
 	job.OnFailureTriggerWorkflow = "workflow-failure-live"
 	job.OnFailurePayloadMapping = json.RawMessage(`{"failure":"live"}`)
 	job.EndpointSigningSecret = "signing-secret-live"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
-	require.NoError(t, q.ResumeJob(ctx,
-		job.ID))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
+	require.NoError(t, q.ResumeJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	got, err := q.GetJobAtVersion(ctx, job.ID, pinnedVersion)
 	require.NoError(t, err)
@@ -289,11 +284,10 @@ func TestUpdateJob_StaleVersionDoesNotCreateSnapshot(t *testing.T) {
 	stale := *job
 
 	job.Name = "winner"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	stale.Name = "stale"
-	if err := q.UpdateJob(ctx, &stale); !errors.Is(err, store.ErrJobVersionConflict) {
+	if err := q.UpdateJob(ctx, scopedProject(stale.ProjectID), &stale); !errors.Is(err, store.ErrJobVersionConflict) {
 		require.Failf(t, "test failure",
 
 			"UpdateJob(stale) error = %v, want ErrJobVersionConflict", err)
@@ -308,9 +302,7 @@ func TestUpdateJob_StaleVersionDoesNotCreateSnapshot(t *testing.T) {
 	require.NoError(t, err)
 
 	current.Name = "valid-after-stale"
-	require.NoError(t, q.UpdateJob(ctx,
-		current),
-	)
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(current.ProjectID), current))
 	require.Equal(t, job.Version+
 		1,
 		current.Version,
@@ -327,13 +319,12 @@ func TestUpdateJob_StaleVersionDoesNotBlockFutureSnapshot(t *testing.T) {
 	stale := *job
 
 	job.Name = "winner-before-stale"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	winnerVersion := job.Version
 
 	stale.Name = "stale-poison"
-	if err := q.UpdateJob(ctx, &stale); !errors.Is(err, store.ErrJobVersionConflict) {
+	if err := q.UpdateJob(ctx, scopedProject(stale.ProjectID), &stale); !errors.Is(err, store.ErrJobVersionConflict) {
 		require.Failf(t, "test failure",
 
 			"UpdateJob(stale) error = %v, want ErrJobVersionConflict", err)
@@ -343,9 +334,7 @@ func TestUpdateJob_StaleVersionDoesNotBlockFutureSnapshot(t *testing.T) {
 	require.NoError(t, err)
 
 	current.Name = "valid-after-stale"
-	require.NoError(t, q.UpdateJob(ctx,
-		current),
-	)
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(current.ProjectID), current))
 
 	versioned, err := q.GetJobAtVersion(ctx, job.ID, winnerVersion)
 	require.NoError(t, err)

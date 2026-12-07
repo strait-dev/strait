@@ -58,8 +58,7 @@ func TestUpdateJob_NewColumns(t *testing.T) {
 	// Set the new columns and update.
 	job.MaxConcurrencyPerKey = 3
 	job.DefaultRunMetadata = map[string]string{"region": "us-east-1", "tier": "premium"}
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	got, err = q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
@@ -93,8 +92,7 @@ func TestUpdateJob_ClearNewColumns(t *testing.T) {
 	// Clear all new columns.
 	job.MaxConcurrencyPerKey = 0
 	job.DefaultRunMetadata = nil
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)

@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,9 +66,9 @@ func TestHandleJobTriggerWindowCap(t *testing.T) {
 
 	store := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return &domain.Job{ID: id, Name: "job", Slug: "job", EndpointURL: "https://example.com", Enabled: true}, nil
+			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "job", Slug: "job", EndpointURL: "https://example.com", Enabled: true}, nil
 		},
-		UpdateJobFunc: func(context.Context, *domain.Job) error { return nil },
+		UpdateJobFunc: func(context.Context, store.TenantScope, *domain.Job) error { return nil },
 	}
 	srv := newTestServer(t, store, &mockQueue{}, nil)
 	serve := func(method, path, body string) *httptest.ResponseRecorder {

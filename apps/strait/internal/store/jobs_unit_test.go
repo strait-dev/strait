@@ -265,7 +265,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		}
 		job := &domain.Job{ID: "job-1", Name: "Job One", Slug: "job-one", EndpointURL: "https://example.com/run", Version: 1}
 
-		require.NoError(t, New(db).UpdateJob(context.Background(), job))
+		require.NoError(t, New(db).UpdateJob(context.Background(), scopedProject(unitScopeProjectID), job))
 		require.Equal(t, defaultJobQueueName, job.Queue)
 		require.Equal(t, defaultJobQueueName, args[43])
 		require.Equal(t, 1, args[50])
@@ -274,14 +274,14 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		err := New(db).UpdateJob(context.Background(), job)
+		err := New(db).UpdateJob(context.Background(), scopedProject(unitScopeProjectID), job)
 		require.ErrorIs(t, err, ErrJobVersionConflict)
 
 		updateErr := errors.New("update failed")
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return updateErr }}
 		}
-		err = New(db).UpdateJob(context.Background(), job)
+		err = New(db).UpdateJob(context.Background(), scopedProject(unitScopeProjectID), job)
 		require.ErrorContains(t, err, "update job")
 		require.ErrorIs(t, err, updateErr)
 	})
@@ -361,7 +361,7 @@ func TestJobCronScheduleLimitWrappersUnit(t *testing.T) {
 
 				db := createJobResultDB(t, true)
 				job := &domain.Job{ID: "job-1", ProjectID: "project-1", Name: "Job", Slug: "job", Cron: tc.cron, Version: 1}
-				require.NoError(t, New(db).UpdateJobWithCronScheduleLimit(context.Background(), job, tc.orgID, tc.maxSchedules))
+				require.NoError(t, New(db).UpdateJobWithCronScheduleLimit(context.Background(), scopedProject(unitScopeProjectID), job, tc.orgID, tc.maxSchedules))
 			})
 		}
 	})
@@ -383,7 +383,7 @@ func TestJobCronScheduleLimitWrappersUnit(t *testing.T) {
 
 				db := cronLimitJobDB(t, tc.count, true)
 				job := &domain.Job{ID: "job-1", ProjectID: "project-1", Name: "Job", Slug: "job", Cron: "* * * * *", Version: 1}
-				err := New(db).UpdateJobWithCronScheduleLimit(context.Background(), job, "org-1", 2)
+				err := New(db).UpdateJobWithCronScheduleLimit(context.Background(), scopedProject(unitScopeProjectID), job, "org-1", 2)
 				if tc.wantError != nil {
 					require.ErrorIs(t, err, tc.wantError)
 					return
@@ -562,7 +562,7 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 					},
 				}
 
-				err := New(db).DeleteJob(context.Background(), "job-1")
+				err := New(db).DeleteJob(context.Background(), scopedProject(unitScopeProjectID), "job-1")
 				if tc.wantIs != nil {
 					require.ErrorIs(t, err, tc.wantIs)
 					return
@@ -579,43 +579,28 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 	t.Run("batch updates jobs enabled", func(t *testing.T) {
 		t.Parallel()
 
-		empty, err := New(&mockDBTX{}).BatchUpdateJobsEnabled(context.Background(), nil, true, "")
+		empty, err := New(&mockDBTX{}).BatchUpdateJobsEnabled(context.Background(), scopedProject(unitScopeProjectID), nil, true)
 		require.NoError(t, err)
 		require.Zero(t, empty)
 
-		tests := []struct {
-			name      string
-			projectID string
-			wantArgs  []any
-		}{
-			{name: "unscoped", wantArgs: []any{true, []string{"job-1", "job-2"}}},
-			{name: "project scoped", projectID: "project-1", wantArgs: []any{true, []string{"job-1", "job-2"}, "project-1"}},
+		db := &mockDBTX{
+			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				require.Contains(t, sql, "UPDATE jobs SET enabled")
+				require.Equal(t, []any{true, []string{"job-1", "job-2"}, unitScopeProjectID, ""}, args)
+				return pgconn.NewCommandTag("UPDATE 2"), nil
+			},
 		}
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-						require.Contains(t, sql, "UPDATE jobs SET enabled")
-						require.Equal(t, tc.wantArgs, args)
-						return pgconn.NewCommandTag("UPDATE 2"), nil
-					},
-				}
-
-				affected, err := New(db).BatchUpdateJobsEnabled(context.Background(), []string{"job-1", "job-2"}, true, tc.projectID)
-				require.NoError(t, err)
-				require.EqualValues(t, 2, affected)
-			})
-		}
+		affected, err := New(db).BatchUpdateJobsEnabled(context.Background(), scopedProject(unitScopeProjectID), []string{"job-1", "job-2"}, true)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, affected)
 
 		execErr := errors.New("update failed")
-		db := &mockDBTX{
+		db = &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 				return pgconn.CommandTag{}, execErr
 			},
 		}
-		_, err = New(db).BatchUpdateJobsEnabled(context.Background(), []string{"job-1"}, true, "")
+		_, err = New(db).BatchUpdateJobsEnabled(context.Background(), scopedProject(unitScopeProjectID), []string{"job-1"}, true)
 		require.ErrorContains(t, err, "batch update jobs enabled")
 		require.ErrorIs(t, err, execErr)
 	})
@@ -634,14 +619,14 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 			},
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				require.Contains(t, sql, "endpoint_signing_secret")
-				require.Equal(t, []any{"job-1", "project-1", "https://example.com/new", (*string)(nil), "secret"}, args)
+				require.Equal(t, []any{"job-1", unitScopeProjectID, "https://example.com/new", (*string)(nil), "secret", ""}, args)
 				return pgconn.NewCommandTag("UPDATE 1"), nil
 			},
 		}
 
-		require.NoError(t, New(db).PauseJob(context.Background(), "job-1", "maintenance"))
-		require.NoError(t, New(db).ResumeJob(context.Background(), "job-1"))
-		require.NoError(t, New(db).UpdateJobEndpoint(context.Background(), "job-1", "project-1", "https://example.com/new", "", "secret"))
+		require.NoError(t, New(db).PauseJob(context.Background(), scopedProject(unitScopeProjectID), "job-1", "maintenance"))
+		require.NoError(t, New(db).ResumeJob(context.Background(), scopedProject(unitScopeProjectID), "job-1"))
+		require.NoError(t, New(db).UpdateJobEndpoint(context.Background(), scopedProject(unitScopeProjectID), "job-1", "https://example.com/new", "", "secret"))
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
@@ -649,30 +634,30 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 				return nil
 			}}
 		}
-		require.ErrorIs(t, New(db).PauseJob(context.Background(), "missing", ""), ErrJobNotFound)
-		require.ErrorIs(t, New(db).ResumeJob(context.Background(), "missing"), ErrJobNotFound)
+		require.ErrorIs(t, New(db).PauseJob(context.Background(), scopedProject(unitScopeProjectID), "missing", ""), ErrJobNotFound)
+		require.ErrorIs(t, New(db).ResumeJob(context.Background(), scopedProject(unitScopeProjectID), "missing"), ErrJobNotFound)
 
 		scanErr := errors.New("scan failed")
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return scanErr }}
 		}
-		err := New(db).PauseJob(context.Background(), "job-1", "")
+		err := New(db).PauseJob(context.Background(), scopedProject(unitScopeProjectID), "job-1", "")
 		require.ErrorContains(t, err, "pause job")
 		require.ErrorIs(t, err, scanErr)
-		err = New(db).ResumeJob(context.Background(), "job-1")
+		err = New(db).ResumeJob(context.Background(), scopedProject(unitScopeProjectID), "job-1")
 		require.ErrorContains(t, err, "resume job")
 		require.ErrorIs(t, err, scanErr)
 
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.NewCommandTag("UPDATE 0"), nil
 		}
-		require.ErrorIs(t, New(db).UpdateJobEndpoint(context.Background(), "missing", "project-1", "url", "fallback", "secret"), ErrJobNotFound)
+		require.ErrorIs(t, New(db).UpdateJobEndpoint(context.Background(), scopedProject(unitScopeProjectID), "missing", "url", "fallback", "secret"), ErrJobNotFound)
 
 		execErr := errors.New("endpoint failed")
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.CommandTag{}, execErr
 		}
-		err = New(db).UpdateJobEndpoint(context.Background(), "job-1", "project-1", "url", "fallback", "secret")
+		err = New(db).UpdateJobEndpoint(context.Background(), scopedProject(unitScopeProjectID), "job-1", "url", "fallback", "secret")
 		require.ErrorContains(t, err, "update job endpoint")
 		require.ErrorIs(t, err, execErr)
 	})

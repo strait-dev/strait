@@ -20,9 +20,7 @@ func TestPauseJob_Success(t *testing.T) {
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-pause-store"))
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "investigating spike",
-	))
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "investigating spike"))
 
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
@@ -46,7 +44,7 @@ func TestPauseJob_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.PauseJob(ctx, testutil.ID("nonexistent-job-id"), "reason")
+	err := q.PauseJob(ctx, scopedProject(newID()), testutil.ID("nonexistent-job-id"), "reason")
 	require.Error(t, err)
 
 }
@@ -57,11 +55,8 @@ func TestResumeJob_Success(t *testing.T) {
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-resume-store"))
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "pausing first",
-	))
-	require.NoError(t, q.ResumeJob(ctx,
-		job.ID))
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "pausing first"))
+	require.NoError(t, q.ResumeJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
@@ -81,9 +76,7 @@ func TestPauseJob_SkipsDuplicateSameReasonWrite(t *testing.T) {
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-pause-noop"))
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "incident",
-	))
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "incident"))
 
 	var pausedXmin string
 	var pausedAt time.Time
@@ -95,9 +88,7 @@ func TestPauseJob_SkipsDuplicateSameReasonWrite(t *testing.T) {
 		WHERE id = $1`,
 
 		job.ID).Scan(&pausedXmin, &pausedAt))
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "incident",
-	))
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "incident"))
 
 	var duplicateXmin string
 	var duplicatePausedAt time.Time
@@ -116,9 +107,7 @@ func TestPauseJob_SkipsDuplicateSameReasonWrite(t *testing.T) {
 	)
 	require.True(t, duplicatePausedAt.
 		Equal(pausedAt))
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "new incident",
-	))
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "new incident"))
 
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
@@ -147,12 +136,9 @@ func TestResumeJob_SkipsDuplicateWrite(t *testing.T) {
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-resume-noop"))
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "temporary",
-	),
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "temporary"),
 	)
-	require.NoError(t, q.ResumeJob(ctx,
-		job.ID))
+	require.NoError(t, q.ResumeJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	var resumedXmin string
 	var resumedUpdatedAt time.Time
@@ -165,8 +151,7 @@ func TestResumeJob_SkipsDuplicateWrite(t *testing.T) {
 
 		job.ID).Scan(&resumedXmin,
 		&resumedUpdatedAt))
-	require.NoError(t, q.ResumeJob(ctx,
-		job.ID))
+	require.NoError(t, q.ResumeJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	var duplicateXmin string
 	var duplicateUpdatedAt time.Time
@@ -193,7 +178,7 @@ func TestResumeJob_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.ResumeJob(ctx, testutil.ID("nonexistent-job-id"))
+	err := q.ResumeJob(ctx, scopedProject(newID()), testutil.ID("nonexistent-job-id"))
 	require.Error(t, err)
 
 }
@@ -223,9 +208,7 @@ func TestUpdateJob_PreservesPauseState(t *testing.T) {
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-pause"))
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "preserve this",
-	))
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "preserve this"))
 
 	// Re-read to get latest version.
 	job, err := q.GetJob(ctx, job.ID)
@@ -233,8 +216,7 @@ func TestUpdateJob_PreservesPauseState(t *testing.T) {
 
 	// Update an unrelated field.
 	job.Name = "updated-name"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
@@ -268,9 +250,7 @@ func TestListCronJobs_ExcludesPausedJobs(t *testing.T) {
 		}
 	}
 	require.True(t, foundBefore)
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "paused cron job",
-	))
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "paused cron job"))
 
 	// Pause the job.
 
@@ -291,11 +271,8 @@ func TestListCronJobs_ResumedJobReappears(t *testing.T) {
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-cron-resume"))
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "temporary pause",
-	))
-	require.NoError(t, q.ResumeJob(ctx,
-		job.ID))
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "temporary pause"))
+	require.NoError(t, q.ResumeJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	// Pause then resume.
 
@@ -321,7 +298,7 @@ func TestListCronJobs_MixedPausedAndActive(t *testing.T) {
 	projectID := testutil.ID("project-cron-mixed")
 	pausedJob := mustCreateJob(t, ctx, q, projectID)
 	activeJob := mustCreateJob(t, ctx, q, projectID)
-	require.NoError(t, q.PauseJob(ctx,
+	require.NoError(t, q.PauseJob(ctx, scopedProject(projectID),
 		pausedJob.
 			ID, "paused",
 	))
@@ -349,9 +326,7 @@ func TestListCronJobs_LongPauseNoCronAccumulation(t *testing.T) {
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-cron-longpause"))
-	require.NoError(t, q.PauseJob(ctx,
-		job.ID, "long maintenance window",
-	))
+	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "long maintenance window"))
 
 	// Pause the job.
 
@@ -367,8 +342,7 @@ func TestListCronJobs_LongPauseNoCronAccumulation(t *testing.T) {
 
 		}
 	}
-	require.NoError(t, q.ResumeJob(ctx,
-		job.ID))
+	require.NoError(t, q.ResumeJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	// Resume and verify it appears again.
 

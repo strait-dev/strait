@@ -77,7 +77,7 @@ func TestEventDispatchStored(t *testing.T) {
 	require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-event-dispatch", Name: "event dispatch"}))
 	ready := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
 	paused := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
-	require.NoError(t, st.PauseJob(ctx, paused.ID, "test"))
+	require.NoError(t, st.PauseJob(ctx, testutil.AccessProjectScope(paused.ProjectID), paused.ID, "test"))
 
 	source := &domain.EventSource{ProjectID: projectID, Name: "deploys", Enabled: true}
 	require.NoError(t, st.CreateEventSource(ctx, source))

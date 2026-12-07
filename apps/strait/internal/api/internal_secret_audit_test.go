@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
@@ -95,6 +96,12 @@ func requireBypassAudit(t *testing.T, cap *auditCapture, gate, handler, resource
 		"caller"))
 }
 
+// jobInOneProject answers the lookup a batch handler makes to learn each job's
+// project when the caller names none.
+func jobInOneProject(_ context.Context, id string) (*domain.Job, error) {
+	return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
+}
+
 // TestBatchEnableJobs_InternalSecretBypass_EmitsAudit walks the documented
 // bypass: an internal-secret-authenticated caller with no project context
 // hits the batch-enable handler. The handler is allowed through, but the
@@ -104,7 +111,8 @@ func TestBatchEnableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 
 	cap := &auditCapture{}
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, _ bool, _ string) (int64, error) {
+		GetJobFunc: jobInOneProject,
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ bool) (int64, error) {
 			return int64(len(ids)), nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(cap.record),
@@ -140,7 +148,8 @@ func TestBatchDisableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 
 	cap := &auditCapture{}
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, _ bool, _ string) (int64, error) {
+		GetJobFunc: jobInOneProject,
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ bool) (int64, error) {
 			return int64(len(ids)), nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(cap.record),
@@ -170,7 +179,8 @@ func TestBatchEnableJobs_ProjectScopedCaller_NoBypassAudit(t *testing.T) {
 
 	cap := &auditCapture{}
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, _ bool, _ string) (int64, error) {
+		GetJobFunc: jobInOneProject,
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ bool) (int64, error) {
 			return int64(len(ids)), nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(cap.record),
@@ -375,7 +385,7 @@ func TestSetJobEndpoint_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
-		UpdateJobEndpointFunc: func(context.Context, string, string, string, string, string) error {
+		UpdateJobEndpointFunc: func(context.Context, store.TenantScope, string, string, string, string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(cap.record),
@@ -677,7 +687,8 @@ func TestManagementSecretRequests(t *testing.T) {
 		audits := &auditCapture{}
 		srv := newTestServer(t, &APIStoreMock{
 			AppendAuditEventsFunc: perAuditEvent(audits.record),
-			BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, _ bool, _ string) (int64, error) {
+			GetJobFunc:            jobInOneProject,
+			BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ bool) (int64, error) {
 				return int64(len(ids)), nil
 			},
 		}, &mockQueue{}, nil)

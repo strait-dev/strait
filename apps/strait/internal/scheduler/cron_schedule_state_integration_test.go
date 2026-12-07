@@ -81,7 +81,7 @@ func TestTRIG009_PauseStopsFiresAgainstTheRealStore(t *testing.T) {
 	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 
 	t.Run("TRIG-009 a stale entry does not fire after the pause and claims no fire key", func(t *testing.T) {
-		require.NoError(t, f.st.PauseJob(ctx, f.job.ID, "maintenance"))
+		require.NoError(t, f.st.PauseJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID, "maintenance"))
 		for i := range 3 {
 			f.fire(ctx, at.Add(time.Duration(i)*time.Minute))
 		}
@@ -96,7 +96,7 @@ func TestTRIG009_PauseStopsFiresAgainstTheRealStore(t *testing.T) {
 		first, err := f.st.GetJob(ctx, f.job.ID)
 		require.NoError(t, err)
 		require.True(t, first.Paused)
-		require.NoError(t, f.st.PauseJob(ctx, f.job.ID, "maintenance"))
+		require.NoError(t, f.st.PauseJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID, "maintenance"))
 		second, err := f.st.GetJob(ctx, f.job.ID)
 		require.NoError(t, err)
 		assert.True(t, second.Paused)
@@ -104,7 +104,7 @@ func TestTRIG009_PauseStopsFiresAgainstTheRealStore(t *testing.T) {
 	})
 
 	t.Run("TRIG-010 resuming schedules the next fire and replays none of the missed ones", func(t *testing.T) {
-		require.NoError(t, f.st.ResumeJob(ctx, f.job.ID))
+		require.NoError(t, f.st.ResumeJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID))
 		cs := NewCronScheduler(ctx, f.st, f.pq, nil)
 		require.NoError(t, cs.LoadJobs(ctx))
 		require.Len(t, cs.cron.Entries(), 1)
@@ -130,7 +130,7 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 	require.Equal(t, 1, f.activeRuns(t, ctx))
 
 	t.Run("TRIG-011 pausing leaves the in-flight run and starts no new run", func(t *testing.T) {
-		require.NoError(t, f.st.PauseJob(ctx, f.job.ID, "pause with a run in flight"))
+		require.NoError(t, f.st.PauseJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID, "pause with a run in flight"))
 		f.fire(ctx, at)
 		assert.Equal(t, 1, f.activeRuns(t, ctx))
 		got, err := f.st.GetRun(ctx, existing.ID)
@@ -139,7 +139,7 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 	})
 
 	t.Run("TRIG-011 resuming starts new fires and leaves the in-flight run", func(t *testing.T) {
-		require.NoError(t, f.st.ResumeJob(ctx, f.job.ID))
+		require.NoError(t, f.st.ResumeJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID))
 		f.fire(ctx, at.Add(time.Minute))
 		assert.Equal(t, 2, f.activeRuns(t, ctx))
 		got, err := f.st.GetRun(ctx, existing.ID)
@@ -148,7 +148,7 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 	})
 
 	t.Run("TRIG-012 deleting the job is refused while runs are in flight", func(t *testing.T) {
-		err := f.st.DeleteJob(ctx, f.job.ID)
+		err := f.st.DeleteJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID)
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, store.ErrJobHasActiveRuns))
 		assert.Equal(t, 2, f.activeRuns(t, ctx), "the in-flight runs are untouched")
@@ -158,7 +158,7 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 		current, err := f.st.GetJob(ctx, f.job.ID)
 		require.NoError(t, err)
 		current.Cron = ""
-		require.NoError(t, f.st.UpdateJob(ctx, current))
+		require.NoError(t, f.st.UpdateJob(ctx, testutil.AccessProjectScope(current.ProjectID), current))
 
 		f.fire(ctx, at.Add(2*time.Minute))
 		assert.Equal(t, 2, f.activeRuns(t, ctx))
@@ -176,7 +176,7 @@ func TestTRIG012_DeletedJobDoesNotFireAgainstTheRealStore(t *testing.T) {
 	f := newTrigCronFixture(t, ctx)
 	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 
-	require.NoError(t, f.st.DeleteJob(ctx, f.job.ID))
+	require.NoError(t, f.st.DeleteJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID))
 	f.fire(ctx, at)
 
 	runs, err := f.st.CountRunsForJobSince(ctx, f.job.ID, time.Now().Add(-time.Hour))

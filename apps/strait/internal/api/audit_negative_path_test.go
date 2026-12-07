@@ -111,7 +111,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 				ms.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) {
 					return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 				}
-				ms.DeleteJobFunc = func(_ context.Context, _ string) error {
+				ms.DeleteJobFunc = func(_ context.Context, _ store.TenantScope, _ string) error {
 					return forcedErr
 				}
 			},

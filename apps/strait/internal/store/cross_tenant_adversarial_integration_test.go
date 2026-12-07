@@ -97,23 +97,14 @@ func TestCrossTenant_DeleteJob_WrongProject_NoOp(t *testing.T) {
 
 	projA := testutil.ID("proj-xt-del-a-" + newID())
 	jobA := mustCreateJob(t, ctx, q, projA)
-	require.Error(t, q.DeleteJob(ctx,
-		""))
+	projB := scopedProject(testutil.ID("proj-xt-del-b-" + newID()))
 
-	// DeleteJob takes only id; application filtering uses RLS via
-	// context. At the store layer this test documents current
-	// behavior: without a bound project context, DeleteJob succeeds
-	// regardless (RLS escape hatch matches ''). This will tighten
-	// once the RLS sentinel is applied. Meanwhile, verify that
-	// supplying an empty ID does NOT mass-delete rows.
+	require.ErrorIs(t, q.DeleteJob(ctx, projB, jobA.ID), store.ErrJobNotFound)
+	require.Error(t, q.DeleteJob(ctx, projB, ""))
 
-	// Sanity: jobA still exists.
 	got, err := q.GetJob(ctx, jobA.ID)
 	require.NoError(t, err)
-	require.Equal(t, jobA.ID,
-
-		got.ID)
-
+	require.Equal(t, jobA.ID, got.ID)
 }
 
 // CountQueuedRuns / CountActiveRuns tenant scoping

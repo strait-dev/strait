@@ -26,8 +26,7 @@ func TestJobs_DeleteJob_HappyPath(t *testing.T) {
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-job"))
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	_, err := q.GetJob(ctx, job.ID)
 	require.True(t, errors.Is(err, store.
@@ -41,7 +40,7 @@ func TestJobs_DeleteJob_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.DeleteJob(ctx, newID())
+	err := q.DeleteJob(ctx, scopedProject(newID()), newID())
 	require.True(t, errors.Is(err, store.
 		ErrJobNotFound,
 	))
@@ -59,7 +58,7 @@ func TestJobs_DeleteJob_BlockedByActiveRuns(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.DeleteJob(ctx, job.ID)
+	err := q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID)
 	require.True(t, errors.Is(err, store.
 		ErrJobHasActiveRuns,
 	))

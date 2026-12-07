@@ -36,8 +36,7 @@ func TestRetry_FailedAttemptSetsRetryTimer(t *testing.T) {
 	q := newWorkerQueue(t, env)
 	job := mustCreateJob(t, ctx, st, testutil.ID("project-retry-timer"), srv.URL)
 	job.MaxAttempts = 3
-	require.NoError(t, st.UpdateJob(ctx,
-		job))
+	require.NoError(t, st.UpdateJob(ctx, testutil.AccessProjectScope(job.ProjectID), job))
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx,

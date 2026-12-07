@@ -104,9 +104,9 @@ type JobStore interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)
 	ListJobs(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Job, error)
-	UpdateJob(ctx context.Context, job *domain.Job) error
-	DeleteJob(ctx context.Context, id string) error
-	BatchUpdateJobsEnabled(ctx context.Context, ids []string, enabled bool, projectID string) (int64, error)
+	UpdateJob(ctx context.Context, scope store.TenantScope, job *domain.Job) error
+	DeleteJob(ctx context.Context, scope store.TenantScope, id string) error
+	BatchUpdateJobsEnabled(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error)
 	ListJobsByTag(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error)
 	ListJobVersionsByJob(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
 	GetJobVersionByVersionID(ctx context.Context, scope store.TenantScope, jobID, versionID string) (*domain.JobVersion, error)
@@ -143,9 +143,9 @@ type JobStore interface {
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 	UpdateProjectDefaultRegion(ctx context.Context, scope store.ProjectScope, defaultRegion string) error
 	ListAPIKeysExpiringSoon(ctx context.Context, projectID string, withinDays int) ([]domain.APIKey, error)
-	PauseJob(ctx context.Context, id, reason string) error
-	ResumeJob(ctx context.Context, id string) error
-	UpdateJobEndpoint(ctx context.Context, jobID, projectID, endpointURL, fallbackURL, signingSecret string) error
+	PauseJob(ctx context.Context, scope store.TenantScope, id, reason string) error
+	ResumeJob(ctx context.Context, scope store.TenantScope, id string) error
+	UpdateJobEndpoint(ctx context.Context, scope store.TenantScope, jobID, endpointURL, fallbackURL, signingSecret string) error
 }
 
 // RunStore keeps the existing API store contract while grouping run-related

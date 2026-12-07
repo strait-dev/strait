@@ -29,7 +29,7 @@ func TestJobCanaryRoutesNewRuns(t *testing.T) {
 		require.NoError(t, err)
 		job.MaxAttempts = 5
 		job.Queue = "new"
-		require.NoError(t, q.UpdateJob(ctx, job))
+		require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 		require.Equal(t, 2, job.Version)
 		scope, err := store.NewProjectScope(job.ProjectID)
 		require.NoError(t, err)
@@ -119,7 +119,7 @@ func TestJobCanaryRoutesNewRuns(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 2, kept.JobVersion, "a run already started keeps its version")
 
-		require.NoError(t, q.UpdateJob(ctx, job))
+		require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 		assert.Equal(t, 3, start(t, job, "").JobVersion)
 	})
 

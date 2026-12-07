@@ -1124,7 +1124,7 @@ func TestHandleDeleteJob_Success(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		DeleteJobFunc: func(_ context.Context, id string) error {
+		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, id string) error {
 			deletedID = id
 			return nil
 		},
@@ -1145,7 +1145,7 @@ func TestHandleDeleteJob_ActiveRuns(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		DeleteJobFunc: func(_ context.Context, _ string) error {
+		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return store.ErrJobHasActiveRuns
 		},
 	}
@@ -1172,7 +1172,7 @@ func TestHandleUpdateJob_ValidEndpointURL(t *testing.T) {
 				Enabled:     true,
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			updated = true
 			return nil
 		},
@@ -1308,7 +1308,7 @@ func TestHandleUpdateJob_NilEndpointURL_SkipsValidation(t *testing.T) {
 				Enabled:     true,
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			updated = true
 			return nil
 		},
@@ -1330,7 +1330,7 @@ func TestHandleUpdateJob_ValidateTagsValueTooLong(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Test", Slug: "test", EndpointURL: "https://example.com", Enabled: true}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			require.Fail(t,
 
 				"UpdateJob should not be called for invalid tags")
@@ -1363,7 +1363,7 @@ func TestHandleUpdateJob_ValidateTagsEmptyKey(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Test", Slug: "test", EndpointURL: "https://example.com", Enabled: true}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			require.Fail(t,
 
 				"UpdateJob should not be called for invalid tags")
@@ -1796,7 +1796,8 @@ func TestHandleBatchEnableJobs_Success(t *testing.T) {
 	var capturedIDs []string
 	var capturedProject string
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, enabled bool, projectID string) (int64, error) {
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error) {
+			projectID := scope.ProjectID()
 			capturedIDs = ids
 			capturedEnabled = enabled
 			capturedProject = projectID
@@ -1827,7 +1828,7 @@ func TestHandleBatchDisableJobs_Success(t *testing.T) {
 	t.Parallel()
 	var capturedEnabled bool
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, enabled bool, _ string) (int64, error) {
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, ids []string, enabled bool) (int64, error) {
 			capturedEnabled = enabled
 			return int64(len(ids)), nil
 		},
@@ -2573,7 +2574,7 @@ func TestHandleUpdateJob_VersionConflict_Returns409(t *testing.T) {
 				Version:     1,
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			return store.ErrJobVersionConflict
 		},
 	}

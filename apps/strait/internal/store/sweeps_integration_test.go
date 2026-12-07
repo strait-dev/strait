@@ -381,7 +381,7 @@ func TestRunDeletesLeaveNoRows(t *testing.T) {
 			require.NoError(t, q.PurgeDLQRun(ctx, run.ID))
 		}},
 		{name: "a job delete", delete: func(t *testing.T, job *domain.Job, _ *domain.JobRun) {
-			require.NoError(t, q.DeleteJob(ctx, job.ID))
+			require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

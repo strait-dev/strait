@@ -336,9 +336,20 @@ func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cu
 	return jobs, nil
 }
 
-func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
+// UpdateJob writes the job of the scope that has the version job was read at.
+// A scope bound to an environment cannot move the job out of it. It returns
+// ErrJobVersionConflict when the scope has no such job at that version.
+func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.Job) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJob")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update job: %w", err)
+	}
+	if environmentID != "" && job.EnvironmentID != environmentID {
+		return fmt.Errorf("update job environment_id: %w", ErrScopeMismatch)
+	}
 
 	newVersionID := uuid.Must(uuid.NewV7()).String()
 	if job.Queue == "" {
@@ -349,7 +360,9 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		WITH current_job AS (
 			SELECT *
 			FROM jobs
-			WHERE id = $25 AND version = $51
+			WHERE id = $25 AND version = $51 AND project_id = $55
+			  AND ($56::text = '' OR environment_id = NULLIF($56::text, '')::uuid)
+			  AND ` + liveProject("$55") + `
 			FOR UPDATE
 		), superseded AS (
 			` + jobVersionRow("current_job", "uuidv7()") + `
@@ -487,6 +500,8 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		job.EndpointSigningSecret,
 		retryPolicy,
 		dbscan.NilIfZeroInt(job.RunTimeoutSecs),
+		projectID,
+		environmentID,
 	).Scan(&job.UpdatedAt, &job.Version, &job.VersionID, &job.CacheVersion)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -500,34 +515,34 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 
 // UpdateJobWithCronScheduleLimit serializes org-wide cron schedule quota
 // enforcement with a job update that adds a cron expression.
-func (q *Queries) UpdateJobWithCronScheduleLimit(ctx context.Context, job *domain.Job, orgID string, maxSchedules int) error {
+func (q *Queries) UpdateJobWithCronScheduleLimit(ctx context.Context, scope TenantScope, job *domain.Job, orgID string, maxSchedules int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJobWithCronScheduleLimit")
 	defer span.End()
 
 	if job.Cron == "" || orgID == "" || maxSchedules < 0 {
-		return q.UpdateJob(ctx, job)
+		return q.UpdateJob(ctx, scope, job)
 	}
 
 	if _, ok := TxFromContext(ctx); ok {
-		return q.updateJobWithCronScheduleLimitLocked(ctx, job, orgID, maxSchedules)
+		return q.updateJobWithCronScheduleLimitLocked(ctx, scope, job, orgID, maxSchedules)
 	}
 	if _, ok := q.db.(pgx.Tx); ok {
-		return q.updateJobWithCronScheduleLimitLocked(ctx, job, orgID, maxSchedules)
+		return q.updateJobWithCronScheduleLimitLocked(ctx, scope, job, orgID, maxSchedules)
 	}
 	if _, ok := q.db.(TxBeginner); !ok {
-		return q.updateJobWithCronScheduleLimitLocked(ctx, job, orgID, maxSchedules)
+		return q.updateJobWithCronScheduleLimitLocked(ctx, scope, job, orgID, maxSchedules)
 	}
 
 	return q.withTx(ctx, func(txq *Queries) error {
-		return txq.updateJobWithCronScheduleLimitLocked(ctx, job, orgID, maxSchedules)
+		return txq.updateJobWithCronScheduleLimitLocked(ctx, scope, job, orgID, maxSchedules)
 	})
 }
 
-func (q *Queries) updateJobWithCronScheduleLimitLocked(ctx context.Context, job *domain.Job, orgID string, maxSchedules int) error {
+func (q *Queries) updateJobWithCronScheduleLimitLocked(ctx context.Context, scope TenantScope, job *domain.Job, orgID string, maxSchedules int) error {
 	if err := q.EnforceCronScheduleLimit(ctx, orgID, maxSchedules); err != nil {
 		return err
 	}
-	return q.UpdateJob(ctx, job)
+	return q.UpdateJob(ctx, scope, job)
 }
 
 // ErrJobVersionConflict is returned when an UpdateJob call fails because the
@@ -542,25 +557,39 @@ var ErrJobVersionNotFound = fmt.Errorf("job version not found: %w", ErrJobNotFou
 // queued, dequeued, or executing runs.
 var ErrJobHasActiveRuns = errors.New("job has active runs")
 
-func (q *Queries) DeleteJob(ctx context.Context, id string) error {
+// DeleteJob removes a job of the scope with its finished runs and versions.
+func (q *Queries) DeleteJob(ctx context.Context, scope TenantScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJob")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete job: %w", err)
+	}
 
 	// If the underlying connection supports transactions, wrap the whole
 	// delete in one so a crash mid-way doesn't leave orphaned data.
 	if _, ok := q.db.(TxBeginner); ok {
 		return q.withTx(ctx, func(tx *Queries) error {
-			return tx.deleteJobTx(ctx, id)
+			return tx.deleteJobTx(ctx, projectID, environmentID, id)
 		})
 	}
 	// Already inside a transaction — execute directly.
-	return q.deleteJobTx(ctx, id)
+	return q.deleteJobTx(ctx, projectID, environmentID, id)
 }
 
-func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
+// deleteJobTx deletes a job inside the caller's transaction. The locking read
+// is what holds the delete to the tenant: every later statement is keyed by the
+// id it matched.
+func (q *Queries) deleteJobTx(ctx context.Context, projectID, environmentID, id string) error {
 	// Lock the job row first to prevent concurrent enqueues while we check and delete.
 	var exists bool
-	err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE)`, id).Scan(&exists)
+	err := q.db.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM jobs
+			WHERE id = $1 AND project_id = $2
+			  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+			  AND `+liveProject("$2")+`
+			FOR UPDATE)`, id, projectID, environmentID).Scan(&exists)
 	if err != nil {
 		return fmt.Errorf("delete job lock: %w", err)
 	}
@@ -611,25 +640,23 @@ func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
 	return nil
 }
 
-func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, ids []string, enabled bool, projectID string) (int64, error) {
+func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, scope TenantScope, ids []string, enabled bool) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.BatchUpdateJobsEnabled")
 	defer span.End()
 
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("batch update jobs enabled: %w", err)
+	}
 	if len(ids) == 0 {
 		return 0, nil
 	}
 
-	var (
-		tag pgconn.CommandTag
-		err error
-	)
-	if projectID == "" {
-		query := `UPDATE jobs SET enabled = $1, updated_at = NOW() WHERE id = ANY($2)`
-		tag, err = q.db.Exec(ctx, query, enabled, ids)
-	} else {
-		query := `UPDATE jobs SET enabled = $1, updated_at = NOW() WHERE id = ANY($2) AND project_id = $3`
-		tag, err = q.db.Exec(ctx, query, enabled, ids, projectID)
-	}
+	tag, err := q.db.Exec(ctx, `
+		UPDATE jobs SET enabled = $1, updated_at = NOW()
+		WHERE id = ANY($2) AND project_id = $3
+		  AND ($4::text = '' OR environment_id = NULLIF($4::text, '')::uuid)
+		  AND `+liveProject("$3"), enabled, ids, projectID, environmentID)
 	if err != nil {
 		return 0, fmt.Errorf("batch update jobs enabled: %w", err)
 	}
@@ -1261,9 +1288,15 @@ func marshalJSONBOrDefault(v any, defaultVal string) []byte {
 	return b
 }
 
-func (q *Queries) PauseJob(ctx context.Context, id, reason string) error {
+// PauseJob pauses a job of the scope.
+func (q *Queries) PauseJob(ctx context.Context, scope TenantScope, id, reason string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PauseJob")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("pause job: %w", err)
+	}
 
 	query := `
 		WITH updated AS (
@@ -1272,19 +1305,23 @@ func (q *Queries) PauseJob(ctx context.Context, id, reason string) error {
 			    paused_at = NOW(),
 			    pause_reason = $2,
 			    updated_at = NOW()
-			WHERE id = $1
+			WHERE id = $1 AND project_id = $3
+			  AND ($4::text = '' OR environment_id = NULLIF($4::text, '')::uuid)
+			  AND ` + liveProject("$3") + `
 			  AND (paused IS DISTINCT FROM TRUE OR pause_reason IS DISTINCT FROM $2)
 			RETURNING 1
 		),
 		existing AS (
 			SELECT 1
 			FROM jobs
-			WHERE id = $1
+			WHERE id = $1 AND project_id = $3
+			  AND ($4::text = '' OR environment_id = NULLIF($4::text, '')::uuid)
+			  AND ` + liveProject("$3") + `
 			  AND NOT EXISTS (SELECT 1 FROM updated)
 		)
 		SELECT EXISTS (SELECT 1 FROM updated UNION ALL SELECT 1 FROM existing)`
 	var found bool
-	err := q.db.QueryRow(ctx, query, id, reason).Scan(&found)
+	err = q.db.QueryRow(ctx, query, id, reason, projectID, environmentID).Scan(&found)
 	if err != nil {
 		return fmt.Errorf("pause job: %w", err)
 	}
@@ -1294,9 +1331,15 @@ func (q *Queries) PauseJob(ctx context.Context, id, reason string) error {
 	return nil
 }
 
-func (q *Queries) ResumeJob(ctx context.Context, id string) error {
+// ResumeJob resumes a job of the scope.
+func (q *Queries) ResumeJob(ctx context.Context, scope TenantScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResumeJob")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("resume job: %w", err)
+	}
 
 	query := `
 		WITH updated AS (
@@ -1305,19 +1348,23 @@ func (q *Queries) ResumeJob(ctx context.Context, id string) error {
 			    paused_at = NULL,
 			    pause_reason = NULL,
 			    updated_at = NOW()
-			WHERE id = $1
+			WHERE id = $1 AND project_id = $2
+			  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+			  AND ` + liveProject("$2") + `
 			  AND (paused IS DISTINCT FROM FALSE OR paused_at IS NOT NULL OR pause_reason IS NOT NULL)
 			RETURNING 1
 		),
 		existing AS (
 			SELECT 1
 			FROM jobs
-			WHERE id = $1
+			WHERE id = $1 AND project_id = $2
+			  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+			  AND ` + liveProject("$2") + `
 			  AND NOT EXISTS (SELECT 1 FROM updated)
 		)
 		SELECT EXISTS (SELECT 1 FROM updated UNION ALL SELECT 1 FROM existing)`
 	var found bool
-	err := q.db.QueryRow(ctx, query, id).Scan(&found)
+	err = q.db.QueryRow(ctx, query, id, projectID, environmentID).Scan(&found)
 	if err != nil {
 		return fmt.Errorf("resume job: %w", err)
 	}
@@ -1330,16 +1377,21 @@ func (q *Queries) ResumeJob(ctx context.Context, id string) error {
 // UpdateJobEndpoint persists a new endpoint URL, optional fallback URL, and
 // signing secret for a job. Callers are responsible for SSRF-validating the
 // URLs and generating a fresh signing secret before calling this method.
-func (q *Queries) UpdateJobEndpoint(ctx context.Context, jobID, projectID, endpointURL, fallbackURL, signingSecret string) error {
+func (q *Queries) UpdateJobEndpoint(ctx context.Context, scope TenantScope, jobID, endpointURL, fallbackURL, signingSecret string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJobEndpoint")
 	defer span.End()
 
-	// project_id is scoped explicitly (in addition to RLS) per the dual-layer
-	// tenant-isolation standard, so the row updated is the job the caller already
-	// fetched and authorized even if the RLS context is ever absent.
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update job endpoint: %w", err)
+	}
+
 	query := `
 		WITH current_job AS (
-			SELECT * FROM jobs WHERE id = $1 AND project_id = $2 FOR UPDATE
+			SELECT * FROM jobs WHERE id = $1 AND project_id = $2
+			  AND ($6::text = '' OR environment_id = NULLIF($6::text, '')::uuid)
+			  AND ` + liveProject("$2") + `
+			FOR UPDATE
 		), superseded AS (
 			` + jobVersionRow("current_job", "uuidv7()") + `
 		), updated AS (
@@ -1361,7 +1413,7 @@ func (q *Queries) UpdateJobEndpoint(ctx context.Context, jobID, projectID, endpo
 		fallback = &fallbackURL
 	}
 
-	tag, err := q.db.Exec(ctx, query, jobID, projectID, endpointURL, fallback, signingSecret)
+	tag, err := q.db.Exec(ctx, query, jobID, projectID, endpointURL, fallback, signingSecret, environmentID)
 	if err != nil {
 		return fmt.Errorf("update job endpoint: %w", err)
 	}

@@ -53,7 +53,11 @@ func (s *Server) handlePauseJob(ctx context.Context, input *PauseJobInput) (*Pau
 	alreadyPaused := job.Paused
 
 	if !alreadyPaused {
-		if err := s.store.PauseJob(ctx, input.JobID, input.Body.Reason); err != nil {
+		scope, err := requestScopeIn(ctx, job.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.store.PauseJob(ctx, scope, input.JobID, input.Body.Reason); err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, huma.Error404NotFound("job not found")
 			}
@@ -107,7 +111,11 @@ func (s *Server) handleResumeJob(ctx context.Context, input *ResumeJobInput) (*R
 	wasPaused := job.Paused
 
 	if wasPaused {
-		if err := s.store.ResumeJob(ctx, input.JobID); err != nil {
+		scope, err := requestScopeIn(ctx, job.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.store.ResumeJob(ctx, scope, input.JobID); err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, huma.Error404NotFound("job not found")
 			}

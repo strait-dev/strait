@@ -175,8 +175,7 @@ func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit(t *testing.T) {
 	job.RateLimitWindowSecs = int((10 * time.Minute).Seconds())
 	require.NoError(
 		t,
-		st.UpdateJob(ctx,
-			job))
+		st.UpdateJob(ctx, testutil.AccessProjectScope(job.ProjectID), job))
 
 	reqCtx := context.WithValue(ctx, ctxProjectIDKey, projectID)
 	reqCtx = context.WithValue(reqCtx, ctxActorTypeKey, "api_key")

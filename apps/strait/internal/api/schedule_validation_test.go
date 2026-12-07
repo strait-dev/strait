@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +28,7 @@ func TestTRIG041_UnknownOverlapPolicyRefusedAtCreateAndUpdate(t *testing.T) {
 			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 				return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Job", Slug: "job", Enabled: true, TimeoutSecs: 60}, nil
 			},
-			UpdateJobFunc: func(context.Context, *domain.Job) error {
+			UpdateJobFunc: func(context.Context, store.TenantScope, *domain.Job) error {
 				*writes++
 				return nil
 			},

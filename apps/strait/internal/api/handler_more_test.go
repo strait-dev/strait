@@ -27,9 +27,9 @@ func TestHandleUpdateJob_Success(t *testing.T) {
 	var updated *domain.Job
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return &domain.Job{ID: id, Name: "Old Name", Slug: "job", EndpointURL: "https://example.com", Enabled: true}, nil
+			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Old Name", Slug: "job", EndpointURL: "https://example.com", Enabled: true}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			updated = job
 			return nil
 		},
@@ -104,9 +104,9 @@ func TestHandleUpdateJob_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return &domain.Job{ID: id, Name: "Old", EndpointURL: "https://example.com"}, nil
+			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Old", EndpointURL: "https://example.com"}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			return errors.New("db down")
 		},
 	}
@@ -203,7 +203,7 @@ func TestHandleDeleteJob_NotFound(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return nil, store.ErrJobNotFound
 		},
-		DeleteJobFunc: func(_ context.Context, _ string) error {
+		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return store.ErrJobNotFound
 		},
 	}
@@ -222,7 +222,7 @@ func TestHandleDeleteJob_StoreError(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		DeleteJobFunc: func(_ context.Context, _ string) error {
+		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return errors.New("db down")
 		},
 	}
@@ -845,7 +845,7 @@ func TestHandleUpdateJob_AllFields(t *testing.T) {
 				PayloadSchema: json.RawMessage(`{"type":"null"}`),
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			updated = job
 			return nil
 		},
@@ -1419,9 +1419,9 @@ func TestHandleUpdateJob_WithRunTTL(t *testing.T) {
 	var updated *domain.Job
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return &domain.Job{ID: id, Name: "Old", EndpointURL: "https://example.com", Enabled: true, RunTTLSecs: 0}, nil
+			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Old", EndpointURL: "https://example.com", Enabled: true, RunTTLSecs: 0}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			updated = job
 			return nil
 		},

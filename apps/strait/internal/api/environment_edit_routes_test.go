@@ -62,7 +62,7 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 		f.record("create job " + job.Slug)
 		return nil
 	}
-	ms.UpdateJobFunc = func(_ context.Context, job *domain.Job) error {
+	ms.UpdateJobFunc = func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 		f.record("update job " + job.ID)
 		return nil
 	}

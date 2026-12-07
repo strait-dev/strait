@@ -402,7 +402,11 @@ func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.
 func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
 	job.UpdatedBy = actorFromContext(ctx)
 
-	if err := s.store.UpdateJob(ctx, job); err != nil {
+	scope, err := requestScopeIn(ctx, job.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := s.store.UpdateJob(ctx, scope, job); err != nil {
 		if errors.Is(err, store.ErrJobVersionConflict) {
 			return huma.Error409Conflict("job was modified concurrently -- retry with latest version")
 		}

@@ -72,14 +72,14 @@ type JobStore interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetJobBySlug(ctx context.Context, scope TenantScope, slug string) (*domain.Job, error)
 	ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Job, error)
-	UpdateJob(ctx context.Context, job *domain.Job) error
-	DeleteJob(ctx context.Context, id string) error
+	UpdateJob(ctx context.Context, scope TenantScope, job *domain.Job) error
+	DeleteJob(ctx context.Context, scope TenantScope, id string) error
 	ListCronJobs(ctx context.Context, system SystemScope) ([]domain.Job, error)
 	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
-	PauseJob(ctx context.Context, id, reason string) error
-	ResumeJob(ctx context.Context, id string) error
+	PauseJob(ctx context.Context, scope TenantScope, id, reason string) error
+	ResumeJob(ctx context.Context, scope TenantScope, id string) error
 }
 
 type JobGroupStore interface {

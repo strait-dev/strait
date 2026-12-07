@@ -152,7 +152,11 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 		return nil, huma.Error500InternalServerError("failed to encrypt endpoint signing secret")
 	}
 
-	if err := s.store.UpdateJobEndpoint(ctx, input.JobID, job.ProjectID, input.Body.EndpointURL, input.Body.FallbackEndpointURL, signingSecret); err != nil {
+	scope, err := requestScopeIn(ctx, job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.UpdateJobEndpoint(ctx, scope, input.JobID, input.Body.EndpointURL, input.Body.FallbackEndpointURL, signingSecret); err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}

@@ -508,19 +508,19 @@ func TestTRIG015_ScheduleReadsStayInTheOwnerTenant(t *testing.T) {
 			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 				return &domain.Job{ID: id, ProjectID: projectID, EnvironmentID: envID, Cron: "* * * * *", Enabled: true}, nil
 			},
-			UpdateJobFunc: func(context.Context, *domain.Job) error {
+			UpdateJobFunc: func(context.Context, store.TenantScope, *domain.Job) error {
 				require.Fail(t, "UpdateJob must not run for a foreign schedule")
 				return nil
 			},
-			PauseJobFunc: func(context.Context, string, string) error {
+			PauseJobFunc: func(context.Context, store.TenantScope, string, string) error {
 				require.Fail(t, "PauseJob must not run for a foreign schedule")
 				return nil
 			},
-			ResumeJobFunc: func(context.Context, string) error {
+			ResumeJobFunc: func(context.Context, store.TenantScope, string) error {
 				require.Fail(t, "ResumeJob must not run for a foreign schedule")
 				return nil
 			},
-			DeleteJobFunc: func(context.Context, string) error {
+			DeleteJobFunc: func(context.Context, store.TenantScope, string) error {
 				require.Fail(t, "DeleteJob must not run for a foreign schedule")
 				return nil
 			},

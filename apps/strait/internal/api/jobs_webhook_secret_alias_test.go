@@ -7,6 +7,7 @@ import (
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -129,7 +130,7 @@ func TestHandleUpdateJob_WebhookSecretAliasApplied(t *testing.T) {
 				Queue:                 "default",
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			cp := *job
 			captured = &cp
 			return nil
@@ -168,7 +169,7 @@ func TestHandleUpdateJob_EndpointSigningSecretFieldApplied(t *testing.T) {
 				Queue:                 "default",
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			cp := *job
 			captured = &cp
 			return nil
@@ -205,7 +206,7 @@ func TestHandleUpdateJob_WebhookSecretWinsOverEndpointSigningSecret(t *testing.T
 				Queue:         "default",
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			cp := *job
 			captured = &cp
 			return nil
@@ -246,7 +247,7 @@ func TestHandleUpdateJob_AuditDetailsDoNotLeakSigningSecrets(t *testing.T) {
 				Queue:         "default",
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {

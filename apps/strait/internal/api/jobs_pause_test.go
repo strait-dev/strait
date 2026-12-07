@@ -30,7 +30,7 @@ func TestHandlePauseJob_Success(t *testing.T) {
 			}
 			return pausedJob, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -62,7 +62,7 @@ func TestHandlePauseJob_ReturnsFullJobWithEnabledField(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, Paused: true, PauseReason: "test"}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -100,7 +100,7 @@ func TestHandlePauseJob_WithReason(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _ string, reason string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _ string, reason string) error {
 			capturedReason = reason
 			return nil
 		},
@@ -142,7 +142,7 @@ func TestHandlePauseJob_AlreadyPaused(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true, Enabled: false}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			pauseCalled = true
 			return nil
 		},
@@ -169,7 +169,7 @@ func TestHandlePauseJob_StoreError(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return fmt.Errorf("db connection lost")
 		},
 	}
@@ -188,7 +188,7 @@ func TestHandlePauseJob_EmitsAuditEvent(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
@@ -234,7 +234,7 @@ func TestHandleResumeJob_Success(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false, Enabled: true}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -277,7 +277,7 @@ func TestHandleResumeJob_NotPaused(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false, Enabled: true}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			resumeCalled = true
 			return nil
 		},
@@ -297,7 +297,7 @@ func TestHandleResumeJob_StoreError(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return fmt.Errorf("db error")
 		},
 	}
@@ -316,7 +316,7 @@ func TestHandleResumeJob_EmitsAuditEvent(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
@@ -521,7 +521,7 @@ func TestResumeJob_ShowsDisabledState(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false, Enabled: false}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -559,7 +559,7 @@ func TestGroupPause_IndividualResume(t *testing.T) {
 			// After resume:
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false, Enabled: true}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -748,7 +748,7 @@ func TestPauseJob_DisabledJobCanBePaused(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: false, Paused: true, PauseReason: "maintenance"}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -783,7 +783,7 @@ func TestPauseDisableResume_JobStillDisabled(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: false, Paused: false}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -836,7 +836,7 @@ func TestPauseJob_EmptyReasonIsAccepted(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _ string, reason string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _ string, reason string) error {
 			capturedReason = reason
 			return nil
 		},
@@ -864,7 +864,7 @@ func TestPauseJob_EmptyBodyIsAccepted(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -891,7 +891,7 @@ func TestPauseJob_GetJobFailsAfterPause(t *testing.T) {
 			}
 			return nil, fmt.Errorf("db gone")
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -935,7 +935,7 @@ func TestPauseJob_ReasonExactly500Chars(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {

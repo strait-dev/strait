@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -141,7 +142,7 @@ func TestUpdateJob_RetryPriorityBoost(t *testing.T) {
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
 			return true, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			captured = job
 			job.Version = 2
 			job.UpdatedAt = time.Now()
@@ -182,7 +183,7 @@ func TestUpdateJob_RetryPriorityBoostToZero(t *testing.T) {
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
 			return true, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			captured = job
 			job.Version = 2
 			job.UpdatedAt = time.Now()

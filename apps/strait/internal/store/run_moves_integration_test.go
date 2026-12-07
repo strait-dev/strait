@@ -91,7 +91,7 @@ func TestPausedRunsAreUnfinished(t *testing.T) {
 		active, err := q.CountActiveRunsForJob(ctx, job.ID)
 		require.NoError(t, err)
 		assert.Equal(t, 1, active)
-		require.ErrorIs(t, q.DeleteJob(ctx, job.ID), store.ErrJobHasActiveRuns)
+		require.ErrorIs(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID), store.ErrJobHasActiveRuns)
 
 		duplicate := baseRun(job, newID())
 		duplicate.IdempotencyKey = "paused-key"

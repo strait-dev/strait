@@ -577,8 +577,7 @@ func TestUpdateJob(t *testing.T) {
 	job.Name = "updated-name"
 	job.Slug = "updated-slug"
 	job.EndpointURL = "https://example.com/new-endpoint"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 	require.True(t, job.UpdatedAt.
 		After(prevUpdatedAt))
 
@@ -603,9 +602,7 @@ func TestDeleteJob(t *testing.T) {
 	job := baseJob(newID(), testutil.ID("project-delete-job"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID,
-	))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	_, err := q.GetJob(ctx, job.ID)
 	require.True(t, errors.Is(err, store.
@@ -632,9 +629,7 @@ func TestDeleteJob_RemovesJobMemory(t *testing.T) {
 	}
 	require.NoError(t, q.UpsertJobMemory(ctx,
 		memory))
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID,
-	))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	memories, err := q.ListJobMemory(ctx, job.ID)
 	require.NoError(t, err)
@@ -2979,9 +2974,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 			group.
 				Description,
 	)
-	require.NoError(t, q.DeleteJob(ctx,
-		jobInGroup.
-			ID))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(jobInGroup.ProjectID), jobInGroup.ID))
 	require.NoError(t, q.DeleteJobGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	if _, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), group.ID); !errors.Is(err, store.ErrJobGroupNotFound) {
@@ -3460,7 +3453,7 @@ func TestBatchUpdateJobsEnabled(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		job3))
 
-	updated, err := q.BatchUpdateJobsEnabled(ctx, []string{job1.ID, job2.ID, newID()}, false, projectID)
+	updated, err := q.BatchUpdateJobsEnabled(ctx, scopedProject(projectID), []string{job1.ID, job2.ID, newID()}, false)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, updated)
 
@@ -3476,7 +3469,7 @@ func TestBatchUpdateJobsEnabled(t *testing.T) {
 	require.False(t, got2.Enabled)
 	require.True(t, got3.Enabled)
 
-	updated, err = q.BatchUpdateJobsEnabled(ctx, []string{job2.ID}, true, projectID)
+	updated, err = q.BatchUpdateJobsEnabled(ctx, scopedProject(projectID), []string{job2.ID}, true)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, updated)
 
@@ -3484,7 +3477,7 @@ func TestBatchUpdateJobsEnabled(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, got2.Enabled)
 
-	updated, err = q.BatchUpdateJobsEnabled(ctx, nil, false, projectID)
+	updated, err = q.BatchUpdateJobsEnabled(ctx, scopedProject(projectID), nil, false)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, updated)
 
@@ -7160,8 +7153,7 @@ func TestUpdateJob_GeneratesNewVersionID(t *testing.T) {
 
 	job.Name = "updated-name"
 	job.UpdatedBy = "user-updater"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 	require.NotEqual(t, oldVersionID,
 
 		job.VersionID,
@@ -7939,8 +7931,7 @@ func TestUpdateJob_SetsUpdatedBy(t *testing.T) {
 
 	job.Name = "Updated Name"
 	job.UpdatedBy = "editor-user"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
@@ -7968,16 +7959,14 @@ func TestUpdateJob_VersionIncrements(t *testing.T) {
 		Version)
 
 	job.Name = "Update 1"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	got, _ := q.GetJob(ctx, job.ID)
 	require.EqualValues(t, 2, got.
 		Version)
 
 	got.Name = "Update 2"
-	require.NoError(t, q.UpdateJob(ctx,
-		got))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(got.ProjectID), got))
 
 	got2, _ := q.GetJob(ctx, job.ID)
 	require.EqualValues(t, 3, got2.
@@ -8004,7 +7993,7 @@ func TestDeleteJob_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.DeleteJob(ctx, testutil.ID("nonexistent-job-id"))
+	err := q.DeleteJob(ctx, scopedProject(newID()), testutil.ID("nonexistent-job-id"))
 	require.True(t, errors.Is(err, store.
 		ErrJobNotFound,
 	))
@@ -8019,9 +8008,7 @@ func TestDeleteJob_NoRunsSuccess(t *testing.T) {
 	job := baseJob(newID(), testutil.ID("proj-del-norun"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID,
-	))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	_, err := q.GetJob(ctx, job.ID)
 	require.True(t, errors.Is(err, store.
@@ -8045,7 +8032,7 @@ func TestDeleteJob_ActiveRunsBlocked(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.DeleteJob(ctx, job.ID)
+	err := q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID)
 	require.True(t, errors.Is(err, store.
 		ErrJobHasActiveRuns,
 	))
@@ -8083,9 +8070,7 @@ func TestDeleteJob_CompletedRunsAllowed(t *testing.T) {
 	// Transition to completed.
 
 	seedRetentionSideRows(t, ctx, run.ID)
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID,
-	))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	// Delete should succeed now (only completed runs).
 
@@ -8843,8 +8828,7 @@ func TestGetJobAtVersion(t *testing.T) {
 	job.Name = "job-v2"
 	job.EndpointURL = "https://example.com/v2"
 	job.UpdatedBy = "user-update"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	v1, err := q.GetJobAtVersion(ctx, job.ID, 1)
 	require.NoError(t, err)
@@ -8881,8 +8865,7 @@ func TestGetJobVersionByVersionID(t *testing.T) {
 	})
 
 	job.Name = "job-version-id-v2"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	versions, err := q.ListJobVersionsByJob(ctx, scopedProject(job.ProjectID), job.ID, 10, nil)
 	require.NoError(t, err)

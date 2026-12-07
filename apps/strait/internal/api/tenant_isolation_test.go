@@ -156,7 +156,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		DeleteJobFunc: func(_ context.Context, _ string) error {
+		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 		DeleteWebhookSubscriptionFunc: func(_ context.Context, _ string) error {

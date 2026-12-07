@@ -54,7 +54,7 @@ var _ APIStore = &APIStoreMock{}
 //			BatchReceiveEventTriggersFunc: func(ctx context.Context, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error) {
 //				panic("mock out the BatchReceiveEventTriggers method")
 //			},
-//			BatchUpdateJobsEnabledFunc: func(ctx context.Context, ids []string, enabled bool, projectID string) (int64, error) {
+//			BatchUpdateJobsEnabledFunc: func(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error) {
 //				panic("mock out the BatchUpdateJobsEnabled method")
 //			},
 //			BulkCancelByFilterFunc: func(ctx context.Context, projectID string, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
@@ -252,7 +252,7 @@ var _ APIStore = &APIStoreMock{}
 //			DeleteIdempotencyKeyFunc: func(ctx context.Context, scope store.ProjectScope, key string) (int64, error) {
 //				panic("mock out the DeleteIdempotencyKey method")
 //			},
-//			DeleteJobFunc: func(ctx context.Context, id string) error {
+//			DeleteJobFunc: func(ctx context.Context, scope store.TenantScope, id string) error {
 //				panic("mock out the DeleteJob method")
 //			},
 //			DeleteJobDependencyFunc: func(ctx context.Context, id string) error {
@@ -714,7 +714,7 @@ var _ APIStore = &APIStoreMock{}
 //			MarkRunReplayedFunc: func(ctx context.Context, originalRunID string, replayedByRunID string) error {
 //				panic("mock out the MarkRunReplayed method")
 //			},
-//			PauseJobFunc: func(ctx context.Context, id string, reason string) error {
+//			PauseJobFunc: func(ctx context.Context, scope store.TenantScope, id string, reason string) error {
 //				panic("mock out the PauseJob method")
 //			},
 //			PauseJobsByGroupFunc: func(ctx context.Context, scope store.ProjectScope, groupID string) error {
@@ -762,7 +762,7 @@ var _ APIStore = &APIStoreMock{}
 //			ResolveOrgScopeFunc: func(ctx context.Context, orgID string) (store.OrgScope, error) {
 //				panic("mock out the ResolveOrgScope method")
 //			},
-//			ResumeJobFunc: func(ctx context.Context, id string) error {
+//			ResumeJobFunc: func(ctx context.Context, scope store.TenantScope, id string) error {
 //				panic("mock out the ResumeJob method")
 //			},
 //			ResumeJobsByGroupFunc: func(ctx context.Context, scope store.ProjectScope, groupID string) error {
@@ -852,10 +852,10 @@ var _ APIStore = &APIStoreMock{}
 //			UpdateHeartbeatFunc: func(ctx context.Context, id string) error {
 //				panic("mock out the UpdateHeartbeat method")
 //			},
-//			UpdateJobFunc: func(ctx context.Context, job *domain.Job) error {
+//			UpdateJobFunc: func(ctx context.Context, scope store.TenantScope, job *domain.Job) error {
 //				panic("mock out the UpdateJob method")
 //			},
-//			UpdateJobEndpointFunc: func(ctx context.Context, jobID string, projectID string, endpointURL string, fallbackURL string, signingSecret string) error {
+//			UpdateJobEndpointFunc: func(ctx context.Context, scope store.TenantScope, jobID string, endpointURL string, fallbackURL string, signingSecret string) error {
 //				panic("mock out the UpdateJobEndpoint method")
 //			},
 //			UpdateJobGroupFunc: func(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error {
@@ -968,7 +968,7 @@ type APIStoreMock struct {
 	BatchReceiveEventTriggersFunc func(ctx context.Context, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
 
 	// BatchUpdateJobsEnabledFunc mocks the BatchUpdateJobsEnabled method.
-	BatchUpdateJobsEnabledFunc func(ctx context.Context, ids []string, enabled bool, projectID string) (int64, error)
+	BatchUpdateJobsEnabledFunc func(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error)
 
 	// BulkCancelByFilterFunc mocks the BulkCancelByFilter method.
 	BulkCancelByFilterFunc func(ctx context.Context, projectID string, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
@@ -1166,7 +1166,7 @@ type APIStoreMock struct {
 	DeleteIdempotencyKeyFunc func(ctx context.Context, scope store.ProjectScope, key string) (int64, error)
 
 	// DeleteJobFunc mocks the DeleteJob method.
-	DeleteJobFunc func(ctx context.Context, id string) error
+	DeleteJobFunc func(ctx context.Context, scope store.TenantScope, id string) error
 
 	// DeleteJobDependencyFunc mocks the DeleteJobDependency method.
 	DeleteJobDependencyFunc func(ctx context.Context, id string) error
@@ -1628,7 +1628,7 @@ type APIStoreMock struct {
 	MarkRunReplayedFunc func(ctx context.Context, originalRunID string, replayedByRunID string) error
 
 	// PauseJobFunc mocks the PauseJob method.
-	PauseJobFunc func(ctx context.Context, id string, reason string) error
+	PauseJobFunc func(ctx context.Context, scope store.TenantScope, id string, reason string) error
 
 	// PauseJobsByGroupFunc mocks the PauseJobsByGroup method.
 	PauseJobsByGroupFunc func(ctx context.Context, scope store.ProjectScope, groupID string) error
@@ -1676,7 +1676,7 @@ type APIStoreMock struct {
 	ResolveOrgScopeFunc func(ctx context.Context, orgID string) (store.OrgScope, error)
 
 	// ResumeJobFunc mocks the ResumeJob method.
-	ResumeJobFunc func(ctx context.Context, id string) error
+	ResumeJobFunc func(ctx context.Context, scope store.TenantScope, id string) error
 
 	// ResumeJobsByGroupFunc mocks the ResumeJobsByGroup method.
 	ResumeJobsByGroupFunc func(ctx context.Context, scope store.ProjectScope, groupID string) error
@@ -1766,10 +1766,10 @@ type APIStoreMock struct {
 	UpdateHeartbeatFunc func(ctx context.Context, id string) error
 
 	// UpdateJobFunc mocks the UpdateJob method.
-	UpdateJobFunc func(ctx context.Context, job *domain.Job) error
+	UpdateJobFunc func(ctx context.Context, scope store.TenantScope, job *domain.Job) error
 
 	// UpdateJobEndpointFunc mocks the UpdateJobEndpoint method.
-	UpdateJobEndpointFunc func(ctx context.Context, jobID string, projectID string, endpointURL string, fallbackURL string, signingSecret string) error
+	UpdateJobEndpointFunc func(ctx context.Context, scope store.TenantScope, jobID string, endpointURL string, fallbackURL string, signingSecret string) error
 
 	// UpdateJobGroupFunc mocks the UpdateJobGroup method.
 	UpdateJobGroupFunc func(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
@@ -1947,12 +1947,12 @@ type APIStoreMock struct {
 		BatchUpdateJobsEnabled []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// Ids is the ids argument value.
 			Ids []string
 			// Enabled is the enabled argument value.
 			Enabled bool
-			// ProjectID is the projectID argument value.
-			ProjectID string
 		}
 		// BulkCancelByFilter holds details about calls to the BulkCancelByFilter method.
 		BulkCancelByFilter []struct {
@@ -2499,6 +2499,8 @@ type APIStoreMock struct {
 		DeleteJob []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// ID is the id argument value.
 			ID string
 		}
@@ -4009,6 +4011,8 @@ type APIStoreMock struct {
 		PauseJob []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// ID is the id argument value.
 			ID string
 			// Reason is the reason argument value.
@@ -4149,6 +4153,8 @@ type APIStoreMock struct {
 		ResumeJob []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// ID is the id argument value.
 			ID string
 		}
@@ -4437,6 +4443,8 @@ type APIStoreMock struct {
 		UpdateJob []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// Job is the job argument value.
 			Job *domain.Job
 		}
@@ -4444,10 +4452,10 @@ type APIStoreMock struct {
 		UpdateJobEndpoint []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// JobID is the jobID argument value.
 			JobID string
-			// ProjectID is the projectID argument value.
-			ProjectID string
 			// EndpointURL is the endpointURL argument value.
 			EndpointURL string
 			// FallbackURL is the fallbackURL argument value.
@@ -5429,17 +5437,17 @@ func (mock *APIStoreMock) BatchReceiveEventTriggersCalls() []struct {
 }
 
 // BatchUpdateJobsEnabled calls BatchUpdateJobsEnabledFunc.
-func (mock *APIStoreMock) BatchUpdateJobsEnabled(ctx context.Context, ids []string, enabled bool, projectID string) (int64, error) {
+func (mock *APIStoreMock) BatchUpdateJobsEnabled(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error) {
 	callInfo := struct {
-		Ctx       context.Context
-		Ids       []string
-		Enabled   bool
-		ProjectID string
+		Ctx     context.Context
+		Scope   store.TenantScope
+		Ids     []string
+		Enabled bool
 	}{
-		Ctx:       ctx,
-		Ids:       ids,
-		Enabled:   enabled,
-		ProjectID: projectID,
+		Ctx:     ctx,
+		Scope:   scope,
+		Ids:     ids,
+		Enabled: enabled,
 	}
 	mock.lockBatchUpdateJobsEnabled.Lock()
 	mock.calls.BatchUpdateJobsEnabled = append(mock.calls.BatchUpdateJobsEnabled, callInfo)
@@ -5451,7 +5459,7 @@ func (mock *APIStoreMock) BatchUpdateJobsEnabled(ctx context.Context, ids []stri
 		)
 		return nOut, errOut
 	}
-	return mock.BatchUpdateJobsEnabledFunc(ctx, ids, enabled, projectID)
+	return mock.BatchUpdateJobsEnabledFunc(ctx, scope, ids, enabled)
 }
 
 // BatchUpdateJobsEnabledCalls gets all the calls that were made to BatchUpdateJobsEnabled.
@@ -5459,16 +5467,16 @@ func (mock *APIStoreMock) BatchUpdateJobsEnabled(ctx context.Context, ids []stri
 //
 //	len(mockedAPIStore.BatchUpdateJobsEnabledCalls())
 func (mock *APIStoreMock) BatchUpdateJobsEnabledCalls() []struct {
-	Ctx       context.Context
-	Ids       []string
-	Enabled   bool
-	ProjectID string
+	Ctx     context.Context
+	Scope   store.TenantScope
+	Ids     []string
+	Enabled bool
 } {
 	var calls []struct {
-		Ctx       context.Context
-		Ids       []string
-		Enabled   bool
-		ProjectID string
+		Ctx     context.Context
+		Scope   store.TenantScope
+		Ids     []string
+		Enabled bool
 	}
 	mock.lockBatchUpdateJobsEnabled.RLock()
 	calls = mock.calls.BatchUpdateJobsEnabled
@@ -8212,13 +8220,15 @@ func (mock *APIStoreMock) DeleteIdempotencyKeyCalls() []struct {
 }
 
 // DeleteJob calls DeleteJobFunc.
-func (mock *APIStoreMock) DeleteJob(ctx context.Context, id string) error {
+func (mock *APIStoreMock) DeleteJob(ctx context.Context, scope store.TenantScope, id string) error {
 	callInfo := struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
 	}{
-		Ctx: ctx,
-		ID:  id,
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
 	}
 	mock.lockDeleteJob.Lock()
 	mock.calls.DeleteJob = append(mock.calls.DeleteJob, callInfo)
@@ -8229,7 +8239,7 @@ func (mock *APIStoreMock) DeleteJob(ctx context.Context, id string) error {
 		)
 		return errOut
 	}
-	return mock.DeleteJobFunc(ctx, id)
+	return mock.DeleteJobFunc(ctx, scope, id)
 }
 
 // DeleteJobCalls gets all the calls that were made to DeleteJob.
@@ -8237,12 +8247,14 @@ func (mock *APIStoreMock) DeleteJob(ctx context.Context, id string) error {
 //
 //	len(mockedAPIStore.DeleteJobCalls())
 func (mock *APIStoreMock) DeleteJobCalls() []struct {
-	Ctx context.Context
-	ID  string
+	Ctx   context.Context
+	Scope store.TenantScope
+	ID    string
 } {
 	var calls []struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
 	}
 	mock.lockDeleteJob.RLock()
 	calls = mock.calls.DeleteJob
@@ -15222,13 +15234,15 @@ func (mock *APIStoreMock) MarkRunReplayedCalls() []struct {
 }
 
 // PauseJob calls PauseJobFunc.
-func (mock *APIStoreMock) PauseJob(ctx context.Context, id string, reason string) error {
+func (mock *APIStoreMock) PauseJob(ctx context.Context, scope store.TenantScope, id string, reason string) error {
 	callInfo := struct {
 		Ctx    context.Context
+		Scope  store.TenantScope
 		ID     string
 		Reason string
 	}{
 		Ctx:    ctx,
+		Scope:  scope,
 		ID:     id,
 		Reason: reason,
 	}
@@ -15241,7 +15255,7 @@ func (mock *APIStoreMock) PauseJob(ctx context.Context, id string, reason string
 		)
 		return errOut
 	}
-	return mock.PauseJobFunc(ctx, id, reason)
+	return mock.PauseJobFunc(ctx, scope, id, reason)
 }
 
 // PauseJobCalls gets all the calls that were made to PauseJob.
@@ -15250,11 +15264,13 @@ func (mock *APIStoreMock) PauseJob(ctx context.Context, id string, reason string
 //	len(mockedAPIStore.PauseJobCalls())
 func (mock *APIStoreMock) PauseJobCalls() []struct {
 	Ctx    context.Context
+	Scope  store.TenantScope
 	ID     string
 	Reason string
 } {
 	var calls []struct {
 		Ctx    context.Context
+		Scope  store.TenantScope
 		ID     string
 		Reason string
 	}
@@ -15910,13 +15926,15 @@ func (mock *APIStoreMock) ResolveOrgScopeCalls() []struct {
 }
 
 // ResumeJob calls ResumeJobFunc.
-func (mock *APIStoreMock) ResumeJob(ctx context.Context, id string) error {
+func (mock *APIStoreMock) ResumeJob(ctx context.Context, scope store.TenantScope, id string) error {
 	callInfo := struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
 	}{
-		Ctx: ctx,
-		ID:  id,
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
 	}
 	mock.lockResumeJob.Lock()
 	mock.calls.ResumeJob = append(mock.calls.ResumeJob, callInfo)
@@ -15927,7 +15945,7 @@ func (mock *APIStoreMock) ResumeJob(ctx context.Context, id string) error {
 		)
 		return errOut
 	}
-	return mock.ResumeJobFunc(ctx, id)
+	return mock.ResumeJobFunc(ctx, scope, id)
 }
 
 // ResumeJobCalls gets all the calls that were made to ResumeJob.
@@ -15935,12 +15953,14 @@ func (mock *APIStoreMock) ResumeJob(ctx context.Context, id string) error {
 //
 //	len(mockedAPIStore.ResumeJobCalls())
 func (mock *APIStoreMock) ResumeJobCalls() []struct {
-	Ctx context.Context
-	ID  string
+	Ctx   context.Context
+	Scope store.TenantScope
+	ID    string
 } {
 	var calls []struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
 	}
 	mock.lockResumeJob.RLock()
 	calls = mock.calls.ResumeJob
@@ -17249,13 +17269,15 @@ func (mock *APIStoreMock) UpdateHeartbeatCalls() []struct {
 }
 
 // UpdateJob calls UpdateJobFunc.
-func (mock *APIStoreMock) UpdateJob(ctx context.Context, job *domain.Job) error {
+func (mock *APIStoreMock) UpdateJob(ctx context.Context, scope store.TenantScope, job *domain.Job) error {
 	callInfo := struct {
-		Ctx context.Context
-		Job *domain.Job
+		Ctx   context.Context
+		Scope store.TenantScope
+		Job   *domain.Job
 	}{
-		Ctx: ctx,
-		Job: job,
+		Ctx:   ctx,
+		Scope: scope,
+		Job:   job,
 	}
 	mock.lockUpdateJob.Lock()
 	mock.calls.UpdateJob = append(mock.calls.UpdateJob, callInfo)
@@ -17266,7 +17288,7 @@ func (mock *APIStoreMock) UpdateJob(ctx context.Context, job *domain.Job) error 
 		)
 		return errOut
 	}
-	return mock.UpdateJobFunc(ctx, job)
+	return mock.UpdateJobFunc(ctx, scope, job)
 }
 
 // UpdateJobCalls gets all the calls that were made to UpdateJob.
@@ -17274,12 +17296,14 @@ func (mock *APIStoreMock) UpdateJob(ctx context.Context, job *domain.Job) error 
 //
 //	len(mockedAPIStore.UpdateJobCalls())
 func (mock *APIStoreMock) UpdateJobCalls() []struct {
-	Ctx context.Context
-	Job *domain.Job
+	Ctx   context.Context
+	Scope store.TenantScope
+	Job   *domain.Job
 } {
 	var calls []struct {
-		Ctx context.Context
-		Job *domain.Job
+		Ctx   context.Context
+		Scope store.TenantScope
+		Job   *domain.Job
 	}
 	mock.lockUpdateJob.RLock()
 	calls = mock.calls.UpdateJob
@@ -17288,18 +17312,18 @@ func (mock *APIStoreMock) UpdateJobCalls() []struct {
 }
 
 // UpdateJobEndpoint calls UpdateJobEndpointFunc.
-func (mock *APIStoreMock) UpdateJobEndpoint(ctx context.Context, jobID string, projectID string, endpointURL string, fallbackURL string, signingSecret string) error {
+func (mock *APIStoreMock) UpdateJobEndpoint(ctx context.Context, scope store.TenantScope, jobID string, endpointURL string, fallbackURL string, signingSecret string) error {
 	callInfo := struct {
 		Ctx           context.Context
+		Scope         store.TenantScope
 		JobID         string
-		ProjectID     string
 		EndpointURL   string
 		FallbackURL   string
 		SigningSecret string
 	}{
 		Ctx:           ctx,
+		Scope:         scope,
 		JobID:         jobID,
-		ProjectID:     projectID,
 		EndpointURL:   endpointURL,
 		FallbackURL:   fallbackURL,
 		SigningSecret: signingSecret,
@@ -17313,7 +17337,7 @@ func (mock *APIStoreMock) UpdateJobEndpoint(ctx context.Context, jobID string, p
 		)
 		return errOut
 	}
-	return mock.UpdateJobEndpointFunc(ctx, jobID, projectID, endpointURL, fallbackURL, signingSecret)
+	return mock.UpdateJobEndpointFunc(ctx, scope, jobID, endpointURL, fallbackURL, signingSecret)
 }
 
 // UpdateJobEndpointCalls gets all the calls that were made to UpdateJobEndpoint.
@@ -17322,16 +17346,16 @@ func (mock *APIStoreMock) UpdateJobEndpoint(ctx context.Context, jobID string, p
 //	len(mockedAPIStore.UpdateJobEndpointCalls())
 func (mock *APIStoreMock) UpdateJobEndpointCalls() []struct {
 	Ctx           context.Context
+	Scope         store.TenantScope
 	JobID         string
-	ProjectID     string
 	EndpointURL   string
 	FallbackURL   string
 	SigningSecret string
 } {
 	var calls []struct {
 		Ctx           context.Context
+		Scope         store.TenantScope
 		JobID         string
-		ProjectID     string
 		EndpointURL   string
 		FallbackURL   string
 		SigningSecret string

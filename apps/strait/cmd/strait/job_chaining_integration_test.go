@@ -209,7 +209,7 @@ func TestJobCompletionTriggers(t *testing.T) {
 	next := env.job(t, "next", "/ok", nil)
 	// A second version, so that a chained run shows which one it was pinned to.
 	next.Description = "second version"
-	require.NoError(t, env.queries.UpdateJob(ctx, next))
+	require.NoError(t, env.queries.UpdateJob(ctx, testutil.AccessProjectScope(next.ProjectID), next))
 	next, err := env.queries.GetJob(ctx, next.ID)
 	require.NoError(t, err)
 
