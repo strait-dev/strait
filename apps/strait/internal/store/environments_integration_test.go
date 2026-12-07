@@ -577,3 +577,33 @@ func TestGetResolvedEnvironmentVariables_TruncatedChainErrors(t *testing.T) {
 		parentID = env.ID
 	}
 }
+
+// An update that carries an empty variable set removes every variable; one
+// that carries none leaves them.
+func TestUpdateEnvironment_EmptyVariablesRemoveAll_PROJ030(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
+	mustClean(t, ctx)
+
+	env := &domain.Environment{
+		ProjectID: testutil.ID("proj-env-clear-" + newID()),
+		Name:      "Staging",
+		Slug:      "staging",
+		Variables: map[string]string{"ENDPOINT_URL": "https://example.com", "TOKEN": "t"},
+	}
+	scope := scopedProject(env.ProjectID)
+	require.NoError(t, q.CreateEnvironment(ctx, scope, env))
+
+	env.Variables = nil
+	require.NoError(t, q.UpdateEnvironment(ctx, scope, env))
+	kept, err := q.GetResolvedEnvironmentVariables(ctx, scope, env.ID)
+	require.NoError(t, err)
+	require.Len(t, kept, 2)
+
+	env.Variables = map[string]string{}
+	require.NoError(t, q.UpdateEnvironment(ctx, scope, env))
+	left, err := q.GetResolvedEnvironmentVariables(ctx, scope, env.ID)
+	require.NoError(t, err)
+	require.Empty(t, left)
+}
