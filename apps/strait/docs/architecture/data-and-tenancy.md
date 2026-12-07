@@ -69,6 +69,11 @@ transaction that other code opens. Superusers and roles with `BYPASSRLS` skip ev
 
 Policies are the second layer. Store queries for a tenant also filter by `project_id`.
 
+An organization key or the internal secret may act on a sibling of the project its request
+transaction names. A store call that allows this (creating, suspending, or deleting a project,
+and changing its settings) switches `app.current_project_id` to the target and restores it, so
+reads see the target's rows and its change events are accepted.
+
 ## Organizations
 
 An organization is a row in `organizations`. Its `external_ref` is the id the sign-in system
