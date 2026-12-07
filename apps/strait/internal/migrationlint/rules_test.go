@@ -168,7 +168,7 @@ func TestV2HotTableSettingsRule(t *testing.T) {
 	runRuleCases(t, "TOOL-020", []ruleCase{
 		{name: "resetting autovacuum on a hot table", sql: `ALTER TABLE runs RESET (autovacuum_vacuum_scale_factor);`, want: hot},
 		{name: "resetting the fill factor", sql: `ALTER TABLE IF EXISTS public.run_slots RESET (fillfactor);`, want: hot},
-		{name: "turning autovacuum off", sql: `ALTER TABLE job_run_state SET (autovacuum_enabled = false);`, want: hot},
+		{name: "turning autovacuum off", sql: `ALTER TABLE run_attempts SET (autovacuum_enabled = false);`, want: hot},
 		{name: "tuning a hot table further", sql: `ALTER TABLE runs SET (autovacuum_vacuum_scale_factor = 0.01, fillfactor = 80);`},
 		{name: "resetting a table that is not hot", sql: `ALTER TABLE job_groups RESET (autovacuum_vacuum_scale_factor);`},
 	})
