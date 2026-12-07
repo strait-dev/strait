@@ -439,3 +439,21 @@ func TestArchiveConsumedOutboxBatch_PreservesQuarantinedRows(t *testing.T) {
 	assert.EqualValues(t, 0, hotCount)
 
 }
+
+// The relay reads this for every batch that holds a run event, so a failure here
+// stops every webhook, notification and export.
+func TestListOutboxRunDetails(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-outbox-detail"))
+	run := baseRun(job, newID())
+	require.NoError(t, q.CreateRun(ctx, run))
+
+	details, err := q.ListOutboxRunDetails(ctx, store.NewSystemScope("outbox-relay"), []string{run.ID})
+
+	require.NoError(t, err)
+	require.Contains(t, details, run.ID)
+	require.NotEmpty(t, run.JobVersionID)
+	require.Equal(t, run.JobVersionID, details[run.ID].JobVersionID)
+}
