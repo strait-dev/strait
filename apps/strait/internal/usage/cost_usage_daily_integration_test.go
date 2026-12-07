@@ -81,7 +81,7 @@ func TestCostStoreUsageDaily(t *testing.T) {
 		orgID, projectID := newOrgProject(t)
 		rec := &usage.CostRecord{
 			ID: uuid.NewString(), OrgID: orgID, ProjectID: projectID, PeriodDate: today,
-			ComputeCostMicro: 20, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+			RunID: uuid.NewString(), ComputeCostMicro: 20, CreatedAt: time.Now(), UpdatedAt: time.Now(),
 		}
 		key := "idem-" + uuid.NewString()
 		first, err := store.RecordCostEvent(ctx, rec, key, "http")
