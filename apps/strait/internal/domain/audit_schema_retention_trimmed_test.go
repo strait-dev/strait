@@ -20,10 +20,8 @@ func TestAuditActionRetentionTrimmed_Registered(t *testing.T) {
 	require.True(t,
 		ok)
 
-	for _, required := range []string{"deleted_count", "trimmed_before", "previous_hash"} {
-		assert.True(t,
-			slices.Contains(schema.Required, required))
-	}
+	assert.ElementsMatch(t,
+		[]string{"deleted_count", "trimmed_before", "anchor_seq", "anchor_hash"}, schema.Required)
 
 	// Common forbidden keys (defense-in-depth) must still apply to the
 	// tombstone action.

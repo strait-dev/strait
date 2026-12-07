@@ -89,8 +89,8 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Audit HMAC signing key rotation; writes a forensic anchor row that boundary-stitches the chain across epochs.",
 	},
 	AuditActionRetentionTrimmed: {
-		Required:    []string{"deleted_count", "trimmed_before", "previous_hash"},
-		Description: "Retention reaper trimmed old audit rows; writes a tombstone anchor row giving positive forensic proof of the trim (count, cutoff, and chain tail at trim time).",
+		Required:    []string{"deleted_count", "trimmed_before", "anchor_seq", "anchor_hash"},
+		Description: "Retention trimmed the oldest entries of a chain: how many, the cutoff, and the seq and hash of the last removed entry, which the retention anchor holds.",
 	},
 	AuditActionRecordPurged: {
 		Required:    []string{"project_id", "last_seq", "last_hash"},

@@ -52,7 +52,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionAuditSingleRead:                 {"target_id": "ev-1"},
 	domain.AuditActionAuditChainVerified:              {"events_checked": 500, "valid": true},
 	domain.AuditActionKeyRotated:                      {"previous_epoch": 1, "new_epoch": 2, "rotated_by": "actor-1"},
-	domain.AuditActionRetentionTrimmed:                {"deleted_count": 42, "trimmed_before": "2026-04-01T00:00:00Z", "previous_hash": "abc123"},
+	domain.AuditActionRetentionTrimmed:                {"deleted_count": 42, "trimmed_before": "2026-04-01T00:00:00Z", "anchor_seq": 42, "anchor_hash": "abc123"},
 	domain.AuditActionDeadletterRead:                  {"filter": "project_id=proj-1&limit=50&cursor=", "count": 3},
 	domain.AuditActionRecordPurged:                    {"project_id": "proj-1", "last_seq": 12, "last_hash": "ab"},
 	domain.AuditActionDeadletterReplayed:              {"deadletter_id": "dlq-1", "new_event_id": "ev-new-1"},

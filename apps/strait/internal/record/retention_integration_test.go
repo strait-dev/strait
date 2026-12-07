@@ -3,6 +3,7 @@
 package record_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -45,6 +46,13 @@ func TestRetentionTrim(t *testing.T) {
 		require.Len(t, entries, 3)
 		assert.EqualValues(t, 4, entries[0].Seq)
 		assert.Equal(t, domain.AuditActionRetentionTrimmed, entries[2].Action)
+		var details map[string]any
+		require.NoError(t, json.Unmarshal(entries[2].Details, &details))
+		for _, key := range domain.AuditActionSchemas[domain.AuditActionRetentionTrimmed].Required {
+			assert.Contains(t, details, key, "the schema requires a key the trim writes")
+		}
+		assert.EqualValues(t, 3, details["anchor_seq"])
+		assert.Equal(t, anchorHash, details["anchor_hash"])
 		result := f.verify(t, project)
 		assert.True(t, result.Valid, result.Error)
 		assert.Equal(t, old[2].EntryHash, result.ChainStart)

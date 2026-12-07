@@ -436,13 +436,17 @@
     },
     "audit.retention_trimmed": {
       "type": "object",
-      "description": "Retention reaper trimmed old audit rows; writes a tombstone anchor row giving positive forensic proof of the trim (count, cutoff, and chain tail at trim time).",
+      "description": "Retention trimmed the oldest entries of a chain: how many, the cutoff, and the seq and hash of the last removed entry, which the retention anchor holds.",
       "properties": {
-        "deleted_count": {
+        "anchor_hash": {
           "type": "string",
           "description": "required"
         },
-        "previous_hash": {
+        "anchor_seq": {
+          "type": "string",
+          "description": "required"
+        },
+        "deleted_count": {
           "type": "string",
           "description": "required"
         },
@@ -451,7 +455,7 @@
           "description": "required"
         }
       },
-      "required": ["deleted_count", "trimmed_before", "previous_hash"],
+      "required": ["deleted_count", "trimmed_before", "anchor_seq", "anchor_hash"],
       "x-forbidden-keys": [
         "secret",
         "value",
