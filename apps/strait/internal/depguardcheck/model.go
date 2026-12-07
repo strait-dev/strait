@@ -98,6 +98,7 @@ var sharedDirs = []string{
 	"internal/crypto",
 	"internal/domain",
 	"internal/errors",
+	"internal/redisadapter",
 	"internal/store",
 	"internal/telemetry",
 	"internal/testutil",
@@ -182,14 +183,15 @@ func moduleUnits() []Unit {
 
 func sharedUnits() []Unit {
 	return []Unit{
-		{Name: "cache", Dir: "internal/cache", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors", "internal/telemetry"}},
+		{Name: "cache", Dir: "internal/cache", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors", "internal/redisadapter", "internal/telemetry"}},
 		{Name: "config", Dir: "internal/config", Kind: KindShared, Imports: []string{"internal/crypto", "internal/domain", "internal/errors"}},
 		{Name: "crashpoint", Dir: "internal/crashpoint", Kind: KindShared},
 		{Name: "crypto", Dir: "internal/crypto", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors"}},
 		{Name: "domain", Dir: "internal/domain", Kind: KindShared},
 		{Name: "errors", Dir: "internal/errors", Kind: KindShared, Imports: []string{"internal/domain"}},
 		{Name: "httputil", Dir: "internal/httputil", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors"}},
-		{Name: "ratelimit", Dir: "internal/ratelimit", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors", "internal/telemetry"}},
+		{Name: "ratelimit", Dir: "internal/ratelimit", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors", "internal/redisadapter", "internal/telemetry"}},
+		{Name: "redisadapter", Dir: "internal/redisadapter", Kind: KindShared},
 		{
 			Name: "store", Dir: "internal/store", Kind: KindShared, Driver: true,
 			Imports: []string{"internal/config", "internal/crashpoint", "internal/crypto", "internal/domain", "internal/errors", "internal/telemetry", "internal/wake", "migrations"},

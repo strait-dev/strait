@@ -4,7 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
+
+	"strait/internal/redisadapter"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
@@ -58,7 +62,9 @@ func (p RedisPoolOptions) applyToFailover(o *redis.FailoverOptions) {
 }
 
 // NewRedisClient creates a Redis client, using Sentinel failover when
-// configured. Pool sizing and per-op timeouts are sourced from pool.
+// configured. Pool sizing and per-op timeouts are sourced from pool. A context
+// deadline bounds the socket read and write of a command, which is what lets
+// redisadapter hold a call to tens of milliseconds.
 func NewRedisClient(redisURL, sentinelMaster string, sentinelAddrs []string, pool RedisPoolOptions) (*redis.Client, error) {
 	if sentinelMaster != "" && len(sentinelAddrs) > 0 {
 		opts := &redis.FailoverOptions{
@@ -75,6 +81,7 @@ func NewRedisClient(redisURL, sentinelMaster string, sentinelAddrs []string, poo
 			opts.TLSConfig = parsedOpts.TLSConfig
 		}
 		pool.applyToFailover(opts)
+		opts.ContextTimeoutEnabled = true
 
 		return redis.NewFailoverClient(opts), nil
 	}
@@ -88,8 +95,26 @@ func NewRedisClient(redisURL, sentinelMaster string, sentinelAddrs []string, poo
 		return nil, fmt.Errorf("parse redis url: %w", err)
 	}
 	pool.applyToClient(opts)
+	opts.ContextTimeoutEnabled = true
 
 	return redis.NewClient(opts), nil
+}
+
+// controlPrefixes start the channels that carry revocation, disconnect and
+// cache invalidation signals rather than realtime data.
+var controlPrefixes = []string{"apikey:", "worker:disconnect", "strait:cachebus:"}
+
+func isControlChannel(channel string) bool {
+	return slices.ContainsFunc(controlPrefixes, func(prefix string) bool {
+		return strings.HasPrefix(channel, prefix)
+	})
+}
+
+func publishUse(channel string) redisadapter.Use {
+	if isControlChannel(channel) {
+		return redisadapter.ControlPublish
+	}
+	return redisadapter.Publish
 }
 
 type RedisPublisher struct {
@@ -102,7 +127,7 @@ func NewRedisPublisher(client *redis.Client) *RedisPublisher {
 }
 
 func (r *RedisPublisher) Publish(ctx context.Context, channel string, data []byte) error {
-	return r.client.Publish(ctx, channel, data).Err()
+	return r.client.Publish(redisadapter.With(ctx, publishUse(channel)), channel, data).Err()
 }
 
 func (r *RedisPublisher) PublishBatch(ctx context.Context, messages []PubSubMessage) error {
@@ -113,17 +138,22 @@ func (r *RedisPublisher) PublishBatch(ctx context.Context, messages []PubSubMess
 		return r.Publish(ctx, messages[0].Channel, messages[0].Data)
 	}
 
+	use := redisadapter.Publish
 	pipe := r.client.Pipeline()
 	for _, msg := range messages {
+		if isControlChannel(msg.Channel) {
+			use = redisadapter.ControlPublish
+		}
 		pipe.Publish(ctx, msg.Channel, msg.Data)
 	}
-	_, err := pipe.Exec(ctx)
+	_, err := pipe.Exec(redisadapter.With(ctx, use))
 	return err
 }
 
 func (r *RedisPublisher) Subscribe(ctx context.Context, channel string) (*Subscription, error) {
-	sub := r.client.Subscribe(ctx, channel)
-	if _, err := sub.Receive(ctx); err != nil {
+	handshake := redisadapter.With(ctx, redisadapter.Subscribe)
+	sub := r.client.Subscribe(handshake, channel)
+	if _, err := sub.Receive(handshake); err != nil {
 		_ = sub.Close()
 		return nil, err
 	}

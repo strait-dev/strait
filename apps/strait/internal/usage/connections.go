@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/redisadapter"
+
 	"github.com/redis/go-redis/v9"
 )
 
@@ -91,7 +93,7 @@ func (c *ConnectionLimiter) reserve(ctx context.Context, projectID, id string, l
 	if c.rdb == nil {
 		return c.reserveLocal(projectID, id, now, expiry, limit)
 	}
-	res, err := reserveScript.Run(ctx, c.rdb, []string{connectionKey(projectID)},
+	res, err := reserveScript.Run(redisadapter.With(ctx, redisadapter.ConnectionLimit), c.rdb, []string{connectionKey(projectID)},
 		now.UnixMilli(), expiry.UnixMilli(), limit, id).Int64()
 	if err != nil {
 		return 0, false, fmt.Errorf("redis reserve: %w", err)
@@ -129,7 +131,7 @@ func (c *ConnectionLimiter) release(ctx context.Context, projectID, id string) {
 		c.mu.Unlock()
 		return
 	}
-	if err := c.rdb.ZRem(ctx, connectionKey(projectID), id).Err(); err != nil && !errors.Is(err, redis.Nil) {
+	if err := c.rdb.ZRem(redisadapter.With(ctx, redisadapter.ConnectionLimit), connectionKey(projectID), id).Err(); err != nil && !errors.Is(err, redis.Nil) {
 		// The lease expires on its own, so a failed release only holds the slot a little longer.
 		c.svc.logger.Warn("release worker connection failed", "project_id", projectID, "error", err)
 	}

@@ -127,6 +127,7 @@ itself; check there first.
 | `skiplocklint/` | The lint that keeps queues off row locks that skip locked rows |
 | `crypto/` | Secret encryption, API key hashing, HMAC signing |
 | `ratelimit/` | Per-job, per-IP, and per-project limits |
+| `redisadapter/` | Deadlines, a circuit breaker, and a named failure policy for every Redis command |
 | `usage/` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets; see [usage and limits](usage-and-limits.md) |
 | `telemetry/` | OpenTelemetry tracing, Prometheus metrics, Pyroscope, Sentry |
 | `errors/` | Typed error helpers |
@@ -173,7 +174,8 @@ by [`internal/depguardcheck`](../../internal/depguardcheck/README.md).
 Around the table:
 
 - Every module may use the shared packages: `domain`, `store`, the generated worker protocol
-  types, `crypto`, `config`, `telemetry`, `testutil`, `errors`, `crashpoint`, and `wake`. `rules`
+  types, `crypto`, `config`, `telemetry`, `testutil`, `errors`, `redisadapter`, `crashpoint`, and
+  `wake`. `rules`
   keeps only `domain` and `errors`, and may not read the clock, the network, or the process.
 - `domain`, `crypto`, and `errors` import no module.
 - Only `internal/store` imports the database driver (`pgx`), and `internal/wake`, which hooks

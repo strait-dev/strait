@@ -29,6 +29,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/ratelimit"
 	"strait/internal/record"
+	"strait/internal/redisadapter"
 	"strait/internal/runs"
 	"strait/internal/scheduler"
 	"strait/internal/store"
@@ -267,6 +268,13 @@ func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *r
 		}
 		rdb.AddHook(telemetry.RedisBreadcrumbHook{})
 		rdb.AddHook(telemetry.NewRedisMetricsHook("default", rdb))
+		// Added last, so the metrics hook also counts the calls it refuses.
+		rdb.AddHook(redisadapter.New(redisadapter.Config{
+			CallTimeout:        cfg.RedisCallTimeout,
+			GuardedCallTimeout: cfg.RedisGuardedCallTimeout,
+			Failures:           cfg.RedisBreakerFailures,
+			Cooldown:           cfg.RedisBreakerCooldown,
+		}))
 		pub := pubsub.NewRedisPublisher(rdb)
 		return pub, rdb, nil
 	}

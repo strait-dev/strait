@@ -94,13 +94,14 @@ linters:
             - "strait/internal/domain$"
             - "strait/internal/errors$"
             - "strait/internal/ratelimit$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "access may import cache, ratelimit and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "access may import cache, ratelimit and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         actions:
@@ -120,6 +121,7 @@ linters:
             - "strait/internal/domain$"
             - "strait/internal/errors$"
             - "strait/internal/record$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/rules$"
             - "strait/internal/runs$"
             - "strait/internal/store$"
@@ -129,7 +131,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "actions may import approvals, dispatch, record, rules, runs, usage and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "actions may import approvals, dispatch, record, rules, runs, usage and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         agents:
@@ -147,6 +149,7 @@ linters:
             - "strait/internal/crypto$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/runs$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
@@ -154,7 +157,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "agents may import actions, runs and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "agents may import actions, runs and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         api:
@@ -190,6 +193,7 @@ linters:
             - "strait/internal/queue$"
             - "strait/internal/ratelimit$"
             - "strait/internal/record$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/runs$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
@@ -202,7 +206,7 @@ linters:
             - "strait/schemas$"
           deny:
             - pkg: "strait/"
-              desc: "api may import access, events, projects, record, runs, schemas and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "api may import access, events, projects, record, runs, schemas and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         api-grpc:
@@ -224,13 +228,14 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/pubsub$"
             - "strait/internal/ratelimit$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "api-grpc may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "api-grpc may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         apikeycache:
@@ -248,13 +253,14 @@ linters:
             - "strait/internal/crypto$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "apikeycache may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "apikeycache may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         approvals:
@@ -274,13 +280,14 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/events$"
             - "strait/internal/record$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "approvals may import access, events, record and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "approvals may import access, events, record and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         bundle:
@@ -297,13 +304,14 @@ linters:
             - "strait/internal/crypto$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "bundle may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "bundle may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         bundles:
@@ -320,13 +328,14 @@ linters:
             - "strait/internal/crypto$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "bundles may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "bundles may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         cache:
@@ -340,10 +349,11 @@ linters:
             - "strait/internal/domain$"
             - "strait/internal/errors$"
             - "strait/internal/pubsub$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/telemetry$"
           deny:
             - pkg: "strait/"
-              desc: "cache may import domain, errors, telemetry; see docs/architecture/overview.md"
+              desc: "cache may import domain, errors, redisadapter, telemetry; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         clickhouse:
@@ -362,13 +372,14 @@ linters:
             - "strait/internal/domain$"
             - "strait/internal/errors$"
             - "strait/internal/httputil$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "clickhouse may import httputil and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "clickhouse may import httputil and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         config:
@@ -442,13 +453,14 @@ linters:
             - "strait/internal/dbscan/"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "dbscan may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "dbscan may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         debug:
@@ -465,13 +477,14 @@ linters:
             - "strait/internal/debug/"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "debug may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "debug may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         depguardcheck:
@@ -504,6 +517,7 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/httputil$"
             - "strait/internal/projects$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -511,7 +525,7 @@ linters:
             - "strait/internal/workers$"
           deny:
             - pkg: "strait/"
-              desc: "dispatch may import api/grpc, httputil, projects, workers and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "dispatch may import api/grpc, httputil, projects, workers and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         docscheck:
@@ -556,6 +570,7 @@ linters:
             - "strait/internal/entities/"
             - "strait/internal/errors$"
             - "strait/internal/events$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/runs$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
@@ -563,7 +578,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "entities may import dispatch, events, runs and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "entities may import dispatch, events, runs and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         errors:
@@ -594,13 +609,14 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/eventfilter$"
             - "strait/internal/eventfilter/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "eventfilter may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "eventfilter may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         events:
@@ -622,6 +638,7 @@ linters:
             - "strait/internal/logdrain$"
             - "strait/internal/notification$"
             - "strait/internal/pubsub$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -629,7 +646,7 @@ linters:
             - "strait/internal/webhook$"
           deny:
             - pkg: "strait/"
-              desc: "events may import clickhouse, httputil, logdrain, notification, pubsub, webhook and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "events may import clickhouse, httputil, logdrain, notification, pubsub, webhook and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         health:
@@ -646,13 +663,14 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/health$"
             - "strait/internal/health/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "health may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "health may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         httputil:
@@ -686,6 +704,7 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/insights$"
             - "strait/internal/insights/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -693,7 +712,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "insights may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "insights may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         logdrain:
@@ -711,13 +730,14 @@ linters:
             - "strait/internal/httputil$"
             - "strait/internal/logdrain$"
             - "strait/internal/logdrain/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "logdrain may import httputil and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "logdrain may import httputil and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         mcp:
@@ -749,6 +769,7 @@ linters:
             - "strait/internal/principals$"
             - "strait/internal/projects$"
             - "strait/internal/record$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/rest$"
             - "strait/internal/rules$"
             - "strait/internal/runs$"
@@ -762,7 +783,7 @@ linters:
             - "strait/internal/workflows$"
           deny:
             - pkg: "strait/"
-              desc: "mcp may import access, actions, agents, api/grpc, approvals, bundles, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "mcp may import access, actions, agents, api/grpc, approvals, bundles, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         migrationlint:
@@ -793,13 +814,14 @@ linters:
             - "strait/internal/httputil$"
             - "strait/internal/notification$"
             - "strait/internal/notification/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "notification may import httputil and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "notification may import httputil and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         pipelines:
@@ -818,6 +840,7 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/pipelines$"
             - "strait/internal/pipelines/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/runs$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
@@ -825,7 +848,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "pipelines may import approvals, dispatch, runs and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "pipelines may import approvals, dispatch, runs and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         principals:
@@ -842,13 +865,14 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/principals$"
             - "strait/internal/principals/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "principals may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "principals may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         projects:
@@ -865,13 +889,14 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/projects$"
             - "strait/internal/projects/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "projects may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "projects may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         pubsub:
@@ -888,13 +913,14 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/pubsub$"
             - "strait/internal/pubsub/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "pubsub may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "pubsub may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         queue:
@@ -915,6 +941,7 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/queue$"
             - "strait/internal/queue/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -922,7 +949,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "queue may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "queue may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         ratelimit:
@@ -935,10 +962,11 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/ratelimit$"
             - "strait/internal/ratelimit/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/telemetry$"
           deny:
             - pkg: "strait/"
-              desc: "ratelimit may import domain, errors, telemetry; see docs/architecture/overview.md"
+              desc: "ratelimit may import domain, errors, redisadapter, telemetry; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         record:
@@ -956,13 +984,27 @@ linters:
             - "strait/internal/projects$"
             - "strait/internal/record$"
             - "strait/internal/record/"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "record may import projects and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "record may import projects and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+            - pkg: "github.com/jackc/pgx"
+              desc: "only internal/store imports the database driver"
+        redisadapter:
+          list-mode: lax
+          files:
+            - "**/internal/redisadapter/**"
+            - "!$test"
+          allow:
+            - "strait/internal/redisadapter$"
+            - "strait/internal/redisadapter/"
+          deny:
+            - pkg: "strait/"
+              desc: "redisadapter may import no other internal package; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         rest:
@@ -995,6 +1037,7 @@ linters:
             - "strait/internal/projects$"
             - "strait/internal/ratelimit$"
             - "strait/internal/record$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/rest$"
             - "strait/internal/rest/"
             - "strait/internal/rules$"
@@ -1009,7 +1052,7 @@ linters:
             - "strait/internal/workflows$"
           deny:
             - pkg: "strait/"
-              desc: "rest may import access, actions, agents, api/grpc, approvals, bundles, cache, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, ratelimit, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "rest may import access, actions, agents, api/grpc, approvals, bundles, cache, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, ratelimit, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         rules:
@@ -1051,6 +1094,7 @@ linters:
             - "strait/internal/domain$"
             - "strait/internal/errors$"
             - "strait/internal/principals$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/rules$"
             - "strait/internal/rules/loader$"
             - "strait/internal/rules/loader/"
@@ -1060,7 +1104,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "rules-loader may import principals, rules and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "rules-loader may import principals, rules and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         runs:
@@ -1081,6 +1125,7 @@ linters:
             - "strait/internal/projects$"
             - "strait/internal/ratelimit$"
             - "strait/internal/record$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/runs$"
             - "strait/internal/runs/"
             - "strait/internal/store$"
@@ -1090,7 +1135,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "runs may import cache, dispatch, events, projects, ratelimit, record, usage and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "runs may import cache, dispatch, events, projects, ratelimit, record, usage and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         scheduler:
@@ -1112,6 +1157,7 @@ linters:
             - "strait/internal/httputil$"
             - "strait/internal/insights$"
             - "strait/internal/queue$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/runs$"
             - "strait/internal/scheduler$"
             - "strait/internal/scheduler/"
@@ -1122,7 +1168,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "scheduler may import runs and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "scheduler may import runs and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         skiplocklint:
@@ -1192,6 +1238,7 @@ linters:
             - "strait/internal/domain$"
             - "strait/internal/errors$"
             - "strait/internal/queue$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -1200,7 +1247,7 @@ linters:
             - "strait/migrations$"
           deny:
             - pkg: "strait/"
-              desc: "testutil may import config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake, migrations; see docs/architecture/overview.md"
+              desc: "testutil may import config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake, migrations; see docs/architecture/overview.md"
         triggers:
           list-mode: lax
           files:
@@ -1213,6 +1260,7 @@ linters:
             - "strait/internal/crypto$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/runs$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
@@ -1222,7 +1270,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "triggers may import runs and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "triggers may import runs and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         usage:
@@ -1240,6 +1288,7 @@ linters:
             - "strait/internal/crypto$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -1248,7 +1297,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "usage may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "usage may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         wake:
@@ -1276,6 +1325,7 @@ linters:
             - "strait/internal/domain$"
             - "strait/internal/errors$"
             - "strait/internal/httputil$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -1284,7 +1334,7 @@ linters:
             - "strait/internal/webhook/"
           deny:
             - pkg: "strait/"
-              desc: "webhook may import httputil and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "webhook may import httputil and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         worker:
@@ -1307,6 +1357,7 @@ linters:
             - "strait/internal/httputil$"
             - "strait/internal/pubsub$"
             - "strait/internal/queue$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -1316,7 +1367,7 @@ linters:
             - "strait/internal/worker/"
           deny:
             - pkg: "strait/"
-              desc: "worker may import dispatch and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "worker may import dispatch and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         workers:
@@ -1332,6 +1383,7 @@ linters:
             - "strait/internal/crypto$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -1340,7 +1392,7 @@ linters:
             - "strait/internal/workers/"
           deny:
             - pkg: "strait/"
-              desc: "workers may import access and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "workers may import access and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         workflow:
@@ -1357,6 +1409,7 @@ linters:
             - "strait/internal/domain$"
             - "strait/internal/errors$"
             - "strait/internal/queue$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -1365,7 +1418,7 @@ linters:
             - "strait/internal/workflow/"
           deny:
             - pkg: "strait/"
-              desc: "workflow may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "workflow may import no other internal package and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         workflows:
@@ -1381,6 +1434,7 @@ linters:
             - "strait/internal/dispatch$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/redisadapter$"
             - "strait/internal/runs$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
@@ -1390,7 +1444,7 @@ linters:
             - "strait/internal/workflows/"
           deny:
             - pkg: "strait/"
-              desc: "workflows may import dispatch, runs and config, crashpoint, crypto, domain, errors, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "workflows may import dispatch, runs and config, crashpoint, crypto, domain, errors, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         cmd-wiring-only:
@@ -1451,6 +1505,7 @@ linters:
             - "!**/internal/queue/**"
             - "!**/internal/ratelimit/**"
             - "!**/internal/record/**"
+            - "!**/internal/redisadapter/**"
             - "!**/internal/rest/**"
             - "!**/internal/rules/**"
             - "!**/internal/runs/**"

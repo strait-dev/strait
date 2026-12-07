@@ -7,6 +7,7 @@ import (
 	"time"
 
 	straitcache "strait/internal/cache"
+	"strait/internal/redisadapter"
 
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
@@ -288,6 +289,7 @@ func (c *permissionCache) deleteRedisProjectKeys(ctx context.Context, projectID 
 	if !c.canIndexRedisProject(projectID) {
 		return
 	}
+	ctx = redisadapter.With(ctx, redisadapter.CacheInvalidate)
 	indexKey := c.redisProjectIndexKey(projectID)
 	members, err := c.redis.SMembers(ctx, indexKey).Result()
 	if err == nil && len(members) > 0 {
@@ -309,14 +311,15 @@ func (c *permissionCache) addRedisProjectKey(ctx context.Context, projectID, key
 	if !c.canIndexRedisProjectKey(projectID, key) {
 		return
 	}
-	_ = c.redis.SAdd(ctx, c.redisProjectIndexKey(projectID), key).Err()
+	// A key missing from the index would outlive a project invalidation.
+	_ = c.redis.SAdd(redisadapter.With(ctx, redisadapter.CacheIndex), c.redisProjectIndexKey(projectID), key).Err()
 }
 
 func (c *permissionCache) removeRedisProjectKey(ctx context.Context, projectID, key string) {
 	if !c.canIndexRedisProjectKey(projectID, key) {
 		return
 	}
-	_ = c.redis.SRem(ctx, c.redisProjectIndexKey(projectID), key).Err()
+	_ = c.redis.SRem(redisadapter.With(ctx, redisadapter.Cache), c.redisProjectIndexKey(projectID), key).Err()
 }
 
 func (c *permissionCache) canIndexProjectKey(projectID, key string) bool {

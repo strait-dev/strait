@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"strait/internal/redisadapter"
+
 	"github.com/redis/go-redis/v9"
 )
 
@@ -29,10 +31,11 @@ type RateLimitResult struct {
 type RedisRateLimiter struct {
 	client  *redis.Client
 	enabled bool
+	local   *localLimiter
 }
 
 func NewRedisRateLimiter(client *redis.Client, enabled bool) *RedisRateLimiter {
-	return &RedisRateLimiter{client: client, enabled: enabled}
+	return &RedisRateLimiter{client: client, enabled: enabled, local: newLocalLimiter(time.Now)}
 }
 
 // Allow checks whether the request is within the rate limit. Returns the result
@@ -48,23 +51,29 @@ func (r *RedisRateLimiter) Allow(ctx context.Context, key string, limit int, win
 		return RateLimitResult{Allowed: true, Remaining: limit}, nil
 	}
 
-	vals, err := r.client.Eval(ctx, redisRateLimitScript, []string{key}, window.Milliseconds(), limit).Int64Slice()
+	result, err := r.count(redisadapter.With(ctx, redisadapter.RateLimit), key, limit, window)
 	if err != nil {
 		return RateLimitResult{Allowed: true, Remaining: limit}, nil //nolint:nilerr // fail open: Redis rate limiting is advisory on this path
 	}
-
-	if len(vals) < 2 {
-		return RateLimitResult{Allowed: true, Remaining: limit}, nil
-	}
-
-	return RateLimitResult{
-		Allowed:   vals[0] == 1,
-		Remaining: int(vals[1]),
-	}, nil
+	return result, nil
 }
 
 func isEffectivelyUnlimited(limit int, window time.Duration) bool {
 	return limit >= effectivelyUnlimitedRequests && window <= time.Hour
+}
+
+// AllowOrLocal is the general request limit. While Redis does not answer, the
+// limit is counted in this process instead, so each node admits up to limit per
+// window and the API stays up.
+func (r *RedisRateLimiter) AllowOrLocal(ctx context.Context, key string, limit int, window time.Duration) RateLimitResult {
+	if !r.enabled || r.client == nil || limit <= 0 || window <= 0 {
+		return RateLimitResult{Allowed: true, Remaining: limit}
+	}
+	result, err := r.count(redisadapter.With(ctx, redisadapter.RateLimit), key, limit, window)
+	if err != nil {
+		return r.local.allow(key, limit, window)
+	}
+	return result
 }
 
 // AllowStrict checks whether the request is within the rate limit. Unlike
@@ -84,16 +93,17 @@ func (r *RedisRateLimiter) AllowStrict(ctx context.Context, key string, limit in
 	if limit <= 0 || window <= 0 {
 		return RateLimitResult{Allowed: true, Remaining: limit}, nil
 	}
+	return r.count(redisadapter.With(ctx, redisadapter.SensitiveRateLimit), key, limit, window)
+}
 
+func (r *RedisRateLimiter) count(ctx context.Context, key string, limit int, window time.Duration) (RateLimitResult, error) {
 	vals, err := r.client.Eval(ctx, redisRateLimitScript, []string{key}, window.Milliseconds(), limit).Int64Slice()
 	if err != nil {
 		return RateLimitResult{}, err
 	}
-
 	if len(vals) < 2 {
 		return RateLimitResult{}, fmt.Errorf("rate limit: unexpected script response length %d", len(vals))
 	}
-
 	return RateLimitResult{
 		Allowed:   vals[0] == 1,
 		Remaining: int(vals[1]),
