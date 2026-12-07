@@ -3,62 +3,108 @@ package logdrain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
+	"net/http"
+	"slices"
 	"sync"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
+	"github.com/samber/lo"
+	"github.com/sourcegraph/conc"
+	"github.com/sourcegraph/conc/panics"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
 
+// The worker's use of the cursor is modeled in specs/logdrain/LogDrain.tla.
+
 const (
-	defaultBatchSize  = 100
-	defaultEventLimit = 1000
-	maxRunRetries     = 3
+	// defaultBatchRuns and defaultBatchEvents bound one request. A run with more
+	// events than that is sent whole, in a request of its own.
+	defaultBatchRuns   = 100
+	defaultBatchEvents = 1000
+	// defaultConcurrency is how many drains one node sends for at once.
+	defaultConcurrency = 10
+
+	// leaseDuration outlasts a batch's read, send and outcome write.
+	leaseDuration = 2 * time.Minute
+	sendTimeout   = time.Minute
+	storeTimeout  = 10 * time.Second
+	// shutdownGrace is how long a send in flight may take once the worker stops.
+	shutdownGrace = 10 * time.Second
+
+	retryBase = time.Second
+	retryCap  = 5 * time.Minute
+	// failuresBeforeSplit is how often a batch the endpoint answers with a server
+	// error is sent, about an hour of backoff, before it is split to find the run
+	// behind the error.
+	failuresBeforeSplit = 20
+	// failuresToSplitAgain is how often the batch after a good half of a split is
+	// sent before it is split too, since the run behind the error is still ahead.
+	failuresToSplitAgain = 3
+
+	// feedRetention bounds how far behind a drain can fall and still catch up.
+	feedRetention = 7 * 24 * time.Hour
+	sweepInterval = time.Minute
+	sweepLimit    = 10_000
 )
 
-// drainCursor is a composite cursor using both timestamp and run ID
-// to avoid skipping runs that share the same finished_at timestamp.
-type drainCursor struct {
-	FinishedAt time.Time
-	RunID      string
-}
+var (
+	drainScope   = store.NewSystemScope("log-drain")
+	errLeaseLost = errors.New("log drain lease lost")
+)
 
-// DrainStore is the subset of store operations needed by the worker.
+// DrainStore holds the feed of finished runs and one cursor per drain.
 type DrainStore interface {
-	ListLogDrains(ctx context.Context, projectID string) ([]domain.LogDrain, error)
-	ListEventsAsc(ctx context.Context, runID string, limit int, afterTime *time.Time, afterID string) ([]domain.RunEvent, error)
-	ListEnabledLogDrains(ctx context.Context) ([]domain.LogDrain, error)
-	ListFinishedRunsSince(ctx context.Context, projectID string, since time.Time, sinceRunID string, limit int) ([]domain.JobRun, error)
+	ClaimLogDrains(ctx context.Context, system store.SystemScope, limit, batchRuns int, lease time.Duration) ([]domain.LogDrainClaim, error)
+	ListLogDrainBatch(ctx context.Context, claim domain.LogDrainClaim, limit int) ([]domain.LogDrainEvent, error)
+	PinLogDrainBatch(ctx context.Context, claim domain.LogDrainClaim, upTo int64) (bool, error)
+	AdvanceLogDrain(ctx context.Context, claim domain.LogDrainClaim, upTo int64, failures int) (bool, error)
+	DeferLogDrain(ctx context.Context, claim domain.LogDrainClaim, retry domain.LogDrainRetry) (bool, error)
+	SweepLogDrainFeed(ctx context.Context, system store.SystemScope, retention time.Duration, limit int) (passed, expired int64, err error)
 }
 
-// Worker periodically drains logs for finished runs.
+var _ DrainStore = (*store.Queries)(nil)
+
+// Worker sends each drain the events of its project's finished runs, in the
+// order the event relay fed them, at least once. Any number of nodes may run
+// one: a drain is leased to one of them at a time.
 type Worker struct {
 	store    DrainStore
 	service  *Service
 	interval time.Duration
+
+	concurrency int
+	batchRuns   int
+	batchEvents int
+	grace       time.Duration
+
 	stop     chan struct{}
+	stopOnce sync.Once
 	done     chan struct{}
 
-	mu            sync.Mutex
-	checkpoints   map[string]drainCursor         // drain ID -> composite cursor
-	failCounts    map[string]int                 // "drainID:runID" -> consecutive failure count
-	delivered     map[string]map[string]struct{} // drain ID -> run IDs delivered ahead of the checkpoint
 	eventsCounter metric.Int64Counter
 }
 
-func NewWorker(store DrainStore, service *Service, interval time.Duration) *Worker {
+// NewWorker returns a worker that looks for new runs every interval, and again
+// as soon as a send of its own finishes.
+func NewWorker(drains DrainStore, service *Service, interval time.Duration) *Worker {
 	return &Worker{
-		store:       store,
+		store:       drains,
 		service:     service,
 		interval:    interval,
+		concurrency: defaultConcurrency,
+		batchRuns:   defaultBatchRuns,
+		batchEvents: defaultBatchEvents,
+		grace:       shutdownGrace,
 		stop:        make(chan struct{}),
 		done:        make(chan struct{}),
-		checkpoints: make(map[string]drainCursor),
-		failCounts:  make(map[string]int),
-		delivered:   make(map[string]map[string]struct{}),
 	}
 }
 
@@ -68,271 +114,294 @@ func (w *Worker) WithEventsCounter(c metric.Int64Counter) *Worker {
 	return w
 }
 
-// Run starts the background worker. It blocks until Stop is called.
+// Run sends until ctx ends or Stop is called, then waits for what is in flight.
 func (w *Worker) Run(ctx context.Context) {
 	defer close(w.done)
-	slog.Info("log drain worker started", "interval", w.interval)
+	slog.Info("log drain worker started", "interval", w.interval, "concurrency", w.concurrency)
 
-	ticker := time.NewTicker(w.interval)
-	defer ticker.Stop()
+	// A send in flight outlives ctx by the grace period.
+	sendCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
+	defer abort()
+	var sends conc.WaitGroup
+	finished := make(chan struct{}, w.concurrency)
+	inFlight := 0
 
-	for {
+	poll := time.NewTicker(w.interval)
+	defer poll.Stop()
+	sweep := time.NewTicker(sweepInterval)
+	defer sweep.Stop()
+
+	for running := true; running; {
+		for _, claim := range w.claim(ctx, w.concurrency-inFlight) {
+			inFlight++
+			sends.Go(func() {
+				defer func() { finished <- struct{}{} }()
+				w.serve(sendCtx, claim)
+			})
+		}
 		select {
 		case <-ctx.Done():
-			return
+			running = false
 		case <-w.stop:
-			return
-		case <-ticker.C:
-			w.tick(ctx)
+			running = false
+		case <-finished:
+			inFlight--
+		case <-poll.C:
+		case <-sweep.C:
+			w.sweep(ctx)
 		}
 	}
+
+	timer := time.AfterFunc(w.grace, abort)
+	defer timer.Stop()
+	sends.Wait()
 }
 
-// Stop signals the worker to stop.
+// Stop signals the worker to stop and waits for Run to return.
 func (w *Worker) Stop() {
-	close(w.stop)
+	w.stopOnce.Do(func() { close(w.stop) })
 	<-w.done
 }
 
-func (w *Worker) tick(ctx context.Context) {
+func (w *Worker) claim(ctx context.Context, limit int) []domain.LogDrainClaim {
+	if w.store == nil || limit <= 0 || ctx.Err() != nil {
+		return nil
+	}
+	claimCtx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	// An error can come with claims: one unreadable drain does not hold back the
+	// others.
+	claims, err := w.store.ClaimLogDrains(claimCtx, drainScope, limit, w.batchRuns, leaseDuration)
+	if err != nil && ctx.Err() == nil {
+		slog.Error("log drain worker: claim drains", "error", err)
+	}
+	return claims
+}
+
+// serve sends one claimed batch. A panic leaves the lease to expire, so the
+// batch is sent again, and the other drains go on.
+func (w *Worker) serve(ctx context.Context, claim domain.LogDrainClaim) {
+	inFlight := drainMetrics().inFlight
+	inFlight.Add(ctx, 1)
+	defer inFlight.Add(context.WithoutCancel(ctx), -1)
+
+	var catcher panics.Catcher
+	catcher.Try(func() { w.deliver(ctx, claim) })
+	if recovered := catcher.Recovered(); recovered != nil {
+		slog.Error("log drain worker: panic while sending",
+			"drain_id", claim.Drain.ID, "project_id", claim.Drain.ProjectID, "error", recovered.AsError())
+	}
+}
+
+// drainBatch is what one request carries.
+type drainBatch struct {
+	events []domain.RunEvent
+	// seqs are the feed rows the events came from, ascending.
+	seqs []int64
+	// upTo is where the cursor stands once the batch is done with.
+	upTo int64
+	// fedAt is when the oldest run of the batch was fed.
+	fedAt time.Time
+}
+
+func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "logdrain.Deliver")
+	defer span.End()
+
+	batch, err := w.read(ctx, claim)
+	switch {
+	case errors.Is(err, errLeaseLost):
+		slog.Warn("log drain worker: lease lost before the send", "drain_id", claim.Drain.ID)
+		return
+	case err != nil:
+		slog.Error("log drain worker: read batch", "drain_id", claim.Drain.ID, "project_id", claim.Drain.ProjectID, "error", err)
+		failures := claim.Failures + 1
+		w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: claim.UpTo, Failures: failures, Delay: retryDelay(failures)})
+		return
+	case len(batch.events) == 0:
+		w.advance(ctx, claim, batch.upTo, claim.Failures)
+		return
+	}
+
+	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	err = w.service.DrainRunEvents(sendCtx, &claim.Drain, batch.events)
+	w.settle(ctx, claim, batch, err)
+}
+
+// read loads the claimed batch. When its runs hold more events than a request
+// may carry, the batch is ended earlier, and that end is stored before the send
+// so that a repeat carries the same events.
+func (w *Worker) read(ctx context.Context, claim domain.LogDrainClaim) (drainBatch, error) {
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+
+	rows, err := w.store.ListLogDrainBatch(ctx, claim, w.batchEvents+1)
+	if err != nil {
+		return drainBatch{}, fmt.Errorf("list batch: %w", err)
+	}
+	upTo := claim.UpTo
+	if len(rows) > w.batchEvents {
+		over := rows[w.batchEvents].Seq
+		if fits := slices.IndexFunc(rows, func(row domain.LogDrainEvent) bool { return row.Seq == over }); fits > 0 {
+			rows = rows[:fits]
+			upTo = rows[fits-1].Seq
+		} else {
+			// One run alone is over the bound.
+			upTo = over
+			whole := claim
+			whole.UpTo = over
+			if rows, err = w.store.ListLogDrainBatch(ctx, whole, math.MaxInt32); err != nil {
+				return drainBatch{}, fmt.Errorf("list run: %w", err)
+			}
+		}
+		if upTo < claim.UpTo {
+			held, err := w.store.PinLogDrainBatch(ctx, claim, upTo)
+			if err != nil {
+				return drainBatch{}, fmt.Errorf("pin batch: %w", err)
+			}
+			if !held {
+				return drainBatch{}, errLeaseLost
+			}
+		}
+	}
+
+	batch := drainBatch{upTo: upTo}
+	if len(rows) == 0 {
+		return batch, nil
+	}
+	batch.fedAt = rows[0].FedAt
+	batch.seqs = lo.Uniq(lo.Map(rows, func(row domain.LogDrainEvent, _ int) int64 { return row.Seq }))
+	// A run fed twice is sent once.
+	batch.events = lo.UniqBy(
+		lo.Map(rows, func(row domain.LogDrainEvent, _ int) domain.RunEvent { return row.Event }),
+		func(event domain.RunEvent) string { return event.ID })
+	return batch, nil
+}
+
+// settle writes what the endpoint's answer means for the cursor.
+func (w *Worker) settle(ctx context.Context, claim domain.LogDrainClaim, batch drainBatch, sendErr error) {
+	if sendErr == nil {
+		w.count(ctx, "success", len(batch.events))
+		drainMetrics().lag.Record(context.WithoutCancel(ctx), time.Since(batch.fedAt).Seconds())
+		failures := 0
+		if claim.Failures >= failuresBeforeSplit {
+			failures = failuresBeforeSplit - failuresToSplitAgain
+		}
+		w.advance(ctx, claim, batch.upTo, failures)
+		return
+	}
+	if ctx.Err() != nil {
+		// Cut off by shutdown: the endpoint gave no answer to hold against it.
+		w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: batch.upTo, Failures: claim.Failures})
+		return
+	}
+
+	var statusErr *drainStatusError
+	status := 0
+	if errors.As(sendErr, &statusErr) {
+		status = statusErr.statusCode
+	}
+	failures := claim.Failures + 1
+	attrs := []any{
+		"drain_id", claim.Drain.ID,
+		"project_id", claim.Drain.ProjectID,
+		"endpoint", redactedEndpoint(parseOrEmpty(claim.Drain.EndpointURL)),
+		"status_code", status,
+		"event_count", len(batch.events),
+		"error", sendErr,
+	}
+
+	refusesContent := status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge ||
+		status == http.StatusUnprocessableEntity
+	permanent := statusErr != nil && statusErr.permanent()
+	// A server error that outlasts the backoff may be one run's doing. Other
+	// failures to reach the endpoint never are, so they are retried for as long
+	// as the feed keeps the runs.
+	stuck := status == http.StatusInternalServerError && failures >= failuresBeforeSplit
+	switch {
+	case (refusesContent || stuck) && len(batch.seqs) > 1:
+		retry := domain.LogDrainRetry{UpTo: batch.seqs[len(batch.seqs)/2-1], Failures: claim.Failures}
+		if stuck {
+			retry.Failures, retry.Delay = failures, retryDelay(failures)
+		}
+		slog.Warn("log drain worker: splitting a batch the endpoint will not take", attrs...)
+		drainMetrics().batches.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", "split")))
+		w.postpone(ctx, claim, retry)
+	case permanent || stuck:
+		// The endpoint refused the events in a way a repeat cannot fix. They are
+		// settled as dead, and the counter and this line are what an operator sees.
+		slog.Error("log drain worker: run marked dead, endpoint refused the events",
+			append(attrs, "run_id", batch.events[0].RunID,
+				"run_count", len(lo.UniqBy(batch.events, func(e domain.RunEvent) string { return e.RunID })))...)
+		w.count(ctx, "dead", len(batch.events))
+		w.advance(ctx, claim, batch.upTo, 0)
+	default:
+		slog.Error("log drain worker: drain events", append(attrs, "attempt", failures)...)
+		w.count(ctx, "error", len(batch.events))
+		w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: batch.upTo, Failures: failures, Delay: retryDelay(failures)})
+	}
+}
+
+// retryDelay doubles from retryBase up to retryCap.
+func retryDelay(failures int) time.Duration {
+	delay := retryBase
+	for range failures - 1 {
+		if delay *= 2; delay >= retryCap {
+			return retryCap
+		}
+	}
+	return delay
+}
+
+func (w *Worker) count(ctx context.Context, status string, events int) {
+	ctx = context.WithoutCancel(ctx)
+	drainMetrics().batches.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", status)))
+	if w.eventsCounter != nil {
+		w.eventsCounter.Add(ctx, int64(events), metric.WithAttributes(attribute.String("status", status)))
+	}
+}
+
+// advance and postpone write an outcome even while the worker stops. A write
+// that fails leaves the lease to expire, and the batch is sent again.
+func (w *Worker) advance(ctx context.Context, claim domain.LogDrainClaim, upTo int64, failures int) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+	defer cancel()
+	held, err := w.store.AdvanceLogDrain(ctx, claim, upTo, failures)
+	reportOutcomeWrite(claim, held, err)
+}
+
+func (w *Worker) postpone(ctx context.Context, claim domain.LogDrainClaim, retry domain.LogDrainRetry) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+	defer cancel()
+	held, err := w.store.DeferLogDrain(ctx, claim, retry)
+	reportOutcomeWrite(claim, held, err)
+}
+
+func reportOutcomeWrite(claim domain.LogDrainClaim, held bool, err error) {
+	switch {
+	case err != nil:
+		slog.Error("log drain worker: write cursor", "drain_id", claim.Drain.ID, "error", err)
+	case !held:
+		slog.Warn("log drain worker: lease lost before the cursor was written", "drain_id", claim.Drain.ID)
+	}
+}
+
+// sweep drops the feed rows no drain still needs.
+func (w *Worker) sweep(ctx context.Context) {
 	if w.store == nil {
 		return
 	}
-
-	drains, err := w.store.ListEnabledLogDrains(ctx)
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	_, expired, err := w.store.SweepLogDrainFeed(ctx, drainScope, feedRetention, sweepLimit)
 	if err != nil {
-		slog.Error("log drain worker: list enabled drains", "error", err)
+		slog.Error("log drain worker: sweep feed", "error", err)
 		return
 	}
-
-	if len(drains) == 0 {
-		return
+	if expired > 0 {
+		drainMetrics().expired.Add(ctx, expired)
+		slog.Warn("log drain worker: runs expired from the feed before a drain received them",
+			"runs", expired, "retention", feedRetention)
 	}
-
-	for i := range drains {
-		if err := ctx.Err(); err != nil {
-			return
-		}
-		w.processDrain(ctx, &drains[i])
-	}
-}
-
-func (w *Worker) processDrain(ctx context.Context, drain *domain.LogDrain) {
-	w.mu.Lock()
-	cursor := w.checkpoints[drain.ID]
-	w.mu.Unlock()
-
-	// Zero-value cursor is valid: the SQL query `finished_at > time.Time{}`
-	// matches everything, and ORDER BY ... ASC LIMIT efficiently scans from earliest.
-	// This ensures no data is lost on restart.
-
-	// cursor is the checkpoint: it never moves past a run that still has to be
-	// retried, so a failed run is offered again on the next tick even when
-	// later runs in the same page were delivered. pageCursor only walks the
-	// pages of this pass and moves past every run it has looked at.
-	pageCursor := cursor
-	blocked := false
-
-	for {
-		runs, err := w.store.ListFinishedRunsSince(ctx, drain.ProjectID, pageCursor.FinishedAt, pageCursor.RunID, defaultBatchSize)
-		if err != nil {
-			slog.Error("log drain worker: list finished runs",
-				"drain_id", drain.ID,
-				"project_id", drain.ProjectID,
-				"error", err,
-			)
-			w.saveCursor(drain.ID, cursor)
-			return
-		}
-
-		if len(runs) == 0 {
-			break
-		}
-
-		for i := range runs {
-			if err := ctx.Err(); err != nil {
-				w.saveCursor(drain.ID, cursor)
-				return
-			}
-			run := &runs[i]
-			if run.FinishedAt != nil {
-				pageCursor = advanceCursor(pageCursor, *run.FinishedAt, run.ID)
-			}
-
-			resolved := w.drainRun(ctx, drain, run)
-			if !resolved {
-				blocked = true
-				continue
-			}
-			if !blocked && run.FinishedAt != nil {
-				cursor = advanceCursor(cursor, *run.FinishedAt, run.ID)
-			}
-		}
-
-		// Persist cursor progress after each page.
-		w.saveCursor(drain.ID, cursor)
-
-		if len(runs) < defaultBatchSize {
-			break // last page
-		}
-	}
-
-	if !blocked {
-		w.mu.Lock()
-		delete(w.delivered, drain.ID)
-		w.mu.Unlock()
-	}
-}
-
-func (w *Worker) saveCursor(drainID string, cursor drainCursor) {
-	w.mu.Lock()
-	w.checkpoints[drainID] = cursor
-	w.mu.Unlock()
-}
-
-// drainRun delivers one run's events and reports whether the run is settled:
-// delivered, empty, dead, or skipped as a poison run. An unsettled run keeps
-// the checkpoint in front of it so the next tick retries it.
-func (w *Worker) drainRun(ctx context.Context, drain *domain.LogDrain, run *domain.JobRun) bool {
-	failKey := drain.ID + ":" + run.ID
-
-	w.mu.Lock()
-	failures := w.failCounts[failKey]
-	_, alreadySent := w.delivered[drain.ID][run.ID]
-	w.mu.Unlock()
-
-	if alreadySent {
-		return true
-	}
-
-	if failures >= maxRunRetries {
-		slog.Error("log drain worker: skipping poison run after max retries",
-			"drain_id", drain.ID,
-			"run_id", run.ID,
-			"retries", failures,
-		)
-		w.mu.Lock()
-		delete(w.failCounts, failKey)
-		w.mu.Unlock()
-		return true
-	}
-
-	events, evErr := w.fetchAllEvents(ctx, run.ID)
-	if evErr != nil {
-		slog.Error("log drain worker: list events",
-			"drain_id", drain.ID,
-			"run_id", run.ID,
-			"error", evErr,
-		)
-		w.mu.Lock()
-		w.failCounts[failKey]++
-		w.mu.Unlock()
-		return false
-	}
-
-	if len(events) == 0 {
-		// Safe to advance: no events to lose.
-		return true
-	}
-
-	if drainErr := w.service.DrainRunEvents(ctx, drain, events); drainErr != nil {
-		var statusErr *drainStatusError
-		permanent := errors.As(drainErr, &statusErr) && statusErr.permanent()
-
-		endpoint := redactedEndpoint(parseOrEmpty(drain.EndpointURL))
-		if permanent {
-			// The endpoint refused the batch in a way a repeat cannot fix. The
-			// run is settled as dead: it is not retried, and the counter and
-			// this error line are what an operator sees.
-			slog.Error("log drain worker: run marked dead, endpoint refused the events",
-				"drain_id", drain.ID,
-				"project_id", drain.ProjectID,
-				"run_id", run.ID,
-				"endpoint", endpoint,
-				"status_code", statusErr.statusCode,
-				"event_count", len(events),
-				"error", drainErr,
-			)
-			if w.eventsCounter != nil {
-				w.eventsCounter.Add(ctx, int64(len(events)), metric.WithAttributes(attribute.String("status", "dead")))
-			}
-			w.mu.Lock()
-			delete(w.failCounts, failKey)
-			w.mu.Unlock()
-			return true
-		}
-
-		slog.Error("log drain worker: drain events",
-			"drain_id", drain.ID,
-			"run_id", run.ID,
-			"endpoint", endpoint,
-			"error", drainErr,
-		)
-		if w.eventsCounter != nil {
-			w.eventsCounter.Add(ctx, int64(len(events)), metric.WithAttributes(attribute.String("status", "error")))
-		}
-		w.mu.Lock()
-		w.failCounts[failKey]++
-		w.mu.Unlock()
-		return false
-	}
-
-	if w.eventsCounter != nil {
-		w.eventsCounter.Add(ctx, int64(len(events)), metric.WithAttributes(attribute.String("status", "success")))
-	}
-
-	// Remember the delivery for the rest of this pass: if an earlier run keeps
-	// the checkpoint back, this run is not sent again before the checkpoint
-	// passes it.
-	w.mu.Lock()
-	delete(w.failCounts, failKey)
-	if w.delivered[drain.ID] == nil {
-		w.delivered[drain.ID] = make(map[string]struct{})
-	}
-	w.delivered[drain.ID][run.ID] = struct{}{}
-	w.mu.Unlock()
-
-	slog.Debug("log drain worker: drained events",
-		"drain_id", drain.ID,
-		"run_id", run.ID,
-		"event_count", len(events),
-	)
-	return true
-}
-
-// fetchAllEvents paginates forward through all events for a run using a
-// composite cursor (created_at, id) to avoid skipping events with duplicate timestamps.
-func (w *Worker) fetchAllEvents(ctx context.Context, runID string) ([]domain.RunEvent, error) {
-	var all []domain.RunEvent
-	var afterTime *time.Time
-	var afterID string
-	for {
-		batch, err := w.store.ListEventsAsc(ctx, runID, defaultEventLimit, afterTime, afterID)
-		if err != nil {
-			return nil, err
-		}
-		if len(batch) < defaultEventLimit {
-			if len(all) == 0 {
-				return batch, nil
-			}
-			all = append(all, batch...)
-			break
-		}
-		if len(all) == 0 {
-			all = make([]domain.RunEvent, 0, len(batch)+defaultEventLimit)
-		}
-		all = append(all, batch...)
-		last := batch[len(batch)-1]
-		afterTime = &last.CreatedAt
-		afterID = last.ID
-	}
-	return all, nil
-}
-
-// advanceCursor returns a new cursor that is at least as far as (finishedAt, runID).
-func advanceCursor(cur drainCursor, finishedAt time.Time, runID string) drainCursor {
-	if finishedAt.After(cur.FinishedAt) || (finishedAt.Equal(cur.FinishedAt) && runID > cur.RunID) {
-		return drainCursor{FinishedAt: finishedAt, RunID: runID}
-	}
-	return cur
 }

@@ -30,6 +30,7 @@ const (
 	sinkAudit        = "audit"
 	sinkWebhook      = "webhook deliveries"
 	sinkNotification = "notification deliveries"
+	sinkLogDrain     = "log drain feed"
 	sinkRealtime     = "realtime"
 	sinkCache        = "cache invalidation"
 	sinkJobStats     = "job stats"

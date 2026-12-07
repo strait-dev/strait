@@ -1,0 +1,80 @@
+# logdrain
+
+Forwards records to endpoints a customer configures. The run log drain sends the events of finished
+runs to each of a project's log drains; the audit SIEM drain forwards Record entries the event relay
+hands it. `cmd/strait` runs both in `worker` and `all` mode.
+
+## Interface
+
+- `NewWorker(DrainStore, *Service, interval)` returns the run log drain. `Run(ctx)` sends until
+  `ctx` ends or `Stop` is called, then waits up to 10 s for requests in flight. `WithEventsCounter`
+  counts events by `success`, `error`, and `dead`.
+- `Service.DrainRunEvents(ctx, drain, events)` makes one request, with the drain's authentication
+  and an `Idempotency-Key` that is the same for the same drain and events.
+  `WithRetryBackoff` adds retries inside the call.
+- `DrainStore`: claim, read, pin, advance, defer, and sweep. Every write names the claim's lease
+  token and does nothing without it.
+
+Delivery is at least once, in feed order, with one request in flight per drain across all nodes.
+
+## Hides
+
+How batches are bounded and split, the backoff, which answers are given up on, and the leases.
+
+## Seams
+
+- `DrainStore`: `store.Queries` and an in-memory store in the tests. Real.
+
+## Edges
+
+Imports `store`, `domain`, and `httputil`. Imported by `cmd/strait` and `internal/events`.
+
+## Data
+
+Owns `log_drain_cursors`. Reads and deletes `log_drain_feed`, which only the event relay writes.
+Reads `log_drains`, `runs`, and `run_events`.
+
+## How it works
+
+The model is `specs/logdrain/LogDrain.tla`.
+
+1. The relay appends each finished run of a project that has a log drain to `log_drain_feed`.
+2. Every interval, and when a send of its own ends, a node claims up to 10 drains that have rows
+   past their cursor, the longest unserved first. The claim leases the cursor for 2 minutes and
+   stores where the batch ends: at most 100 runs.
+3. The node reads the batch's events in one query. Over 1,000 events it ends the batch earlier and
+   stores that end before it sends. A run over the bound on its own is sent whole.
+4. On success the cursor moves to the end of the batch. A failure keeps the cursor and the batch,
+   and the drain waits: 1 s, doubling to 5 minutes. A `400`, `413`, or `422` halves the batch until
+   the refused run is alone; that run, or a batch answered with another permanent status, is
+   counted dead and passed.
+5. Every minute each node removes the feed rows every drain of the project has passed and those
+   older than 7 days.
+
+## Invariants and gotchas
+
+- The cursor moves only after the endpoint accepted the batch or it was counted dead.
+- A batch sent again holds the same events, so its `Idempotency-Key` is the same.
+- A cursor over `event_outbox.seq` would skip rows: that number is taken before commit. The feed has
+  its own, written by one relay pass at a time.
+- A new drain receives runs fed after it was created. A disabled drain keeps its cursor, and feed
+  rows are written while the project has any drain.
+- A `500` is retried like other server errors for about an hour (20 attempts) before the batch is
+  halved, so an outage gives nothing up quickly. `502`, `503`, `504`, `408`, `429`, and transport
+  errors are never given up on; the 7 day retention is their limit.
+- A run is read only when it belongs to the drain's project.
+- Errors and logs never carry a drain's credentials or the query of its URL. Redirects are not
+  followed, and the endpoint is checked against the SSRF guard before every request.
+- `level_filter` is stored and validated but not applied to what is sent.
+- The audit SIEM drain buffers in memory and shares nothing with the cursor.
+
+## Testing
+
+Unit tests drive the worker against an in-memory `DrainStore` and `httptest` endpoints.
+`*_integration_test.go` runs it against PostgreSQL. `BenchmarkLogDrain` measures delivery with one
+hanging endpoint. Scenario ID prefix: `EVT`.
+
+## Changing it
+
+- A change to the claim, the batch end, or an outcome write starts in `specs/logdrain`.
+- A new column in `log_drains` that the send needs goes in the claim query too.

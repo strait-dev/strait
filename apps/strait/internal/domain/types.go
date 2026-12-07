@@ -546,6 +546,34 @@ type LogDrain struct {
 	UpdatedAt   time.Time         `json:"updated_at"`
 }
 
+// LogDrainClaim is a drain's cursor leased to one worker, with its drain. The
+// batch is the finished runs in the drain's feed after After, up to UpTo.
+type LogDrainClaim struct {
+	Drain LogDrain
+	// Token names the lease. A write with a token that no longer holds it does
+	// nothing.
+	Token    string
+	After    int64
+	UpTo     int64
+	Failures int
+}
+
+// LogDrainEvent is a run event of a claimed batch.
+type LogDrainEvent struct {
+	// Seq and FedAt are the feed row that put the event's run in the batch.
+	Seq   int64
+	FedAt time.Time
+	Event RunEvent
+}
+
+// LogDrainRetry gives a claimed cursor back without moving it.
+type LogDrainRetry struct {
+	// UpTo ends the batch the next claim sends again.
+	UpTo     int64
+	Failures int
+	Delay    time.Duration
+}
+
 type EventSource struct {
 	ID                 string          `json:"id"`
 	ProjectID          string          `json:"project_id"`

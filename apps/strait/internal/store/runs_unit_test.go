@@ -1038,64 +1038,6 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 	})
 }
 
-func TestListFinishedRunsSinceUnit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("defaults nonpositive limit and returns empty rows", func(t *testing.T) {
-		t.Parallel()
-
-		var args []any
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, gotArgs ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "FROM runs r")
-				args = append([]any(nil), gotArgs...)
-				return &mockRows{}, nil
-			},
-		}
-		since := time.Now().UTC()
-
-		runs, err := New(db).ListFinishedRunsSince(context.Background(), "project-1", since, "run-0", 0)
-
-		require.NoError(t, err)
-		require.Empty(t, runs)
-		require.Equal(t, []any{"project-1", since, "run-0", 100}, args)
-	})
-
-	t.Run("wraps query and scan errors", func(t *testing.T) {
-		t.Parallel()
-
-		queryErr := errors.New("query failed")
-		db := &mockDBTX{
-			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) { return nil, queryErr },
-		}
-		_, err := New(db).ListFinishedRunsSince(context.Background(), "project-1", time.Now(), "", 10)
-		require.ErrorContains(t, err, "list finished runs since: query failed")
-
-		scanDB := &mockDBTX{
-			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-				return &mockRows{scanFns: []func(dest ...any) error{
-					func(...any) error { return errors.New("scan failed") },
-				}}, nil
-			},
-		}
-		_, err = New(scanDB).ListFinishedRunsSince(context.Background(), "project-1", time.Now(), "", 10)
-		require.ErrorContains(t, err, "list finished runs since scan: scan failed")
-	})
-
-	t.Run("returns rows error directly", func(t *testing.T) {
-		t.Parallel()
-
-		rowsErr := errors.New("rows failed")
-		db := &mockDBTX{
-			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-				return &mockRows{err: rowsErr}, nil
-			},
-		}
-		_, err := New(db).ListFinishedRunsSince(context.Background(), "project-1", time.Now(), "", 10)
-		require.ErrorIs(t, err, rowsErr)
-	})
-}
-
 func TestRunClaimContextUnit(t *testing.T) {
 	t.Parallel()
 

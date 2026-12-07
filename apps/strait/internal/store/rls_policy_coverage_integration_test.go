@@ -43,6 +43,8 @@ var rlsSeeds = []struct{ table, insert string }{
 	{"event_subscriptions", `INSERT INTO event_subscriptions (source_id, target_type, target_id) VALUES ('{source}', 'job', '{job}')`},
 	{"event_triggers", `INSERT INTO event_triggers (id, event_key, project_id, source_type, expires_at) VALUES ('evt:{p}', '{p}', '{p}', 'job_run', now() + interval '1 hour')`},
 	{"log_drains", `INSERT INTO log_drains (project_id, name, endpoint_url) VALUES ('{p}', 'd', 'https://example.com')`},
+	{"log_drain_cursors", `INSERT INTO log_drain_cursors (project_id, drain_id) SELECT project_id, id FROM log_drains WHERE project_id = '{p}'`},
+	{"log_drain_feed", `INSERT INTO log_drain_feed (project_id, run_id) VALUES ('{p}', uuidv7())`},
 	{"notification_channels", `INSERT INTO notification_channels (id, project_id, channel_type, name, config) VALUES ('{channel}', '{p}', 'webhook', 'c', '\x00')`},
 	{"notification_deliveries", `INSERT INTO notification_deliveries (channel_id, project_id, event_type) VALUES ('{channel}', '{p}', 'run.completed')`},
 	{"resource_policies", `INSERT INTO resource_policies (project_id, resource_type, resource_id, user_id) VALUES ('{p}', 'job', '{job}', 'u')`},

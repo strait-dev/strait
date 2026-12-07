@@ -34,6 +34,8 @@ type OutboxChannelTarget struct {
 type OutboxSinkTargets struct {
 	Webhooks []OutboxWebhookTarget
 	Channels []OutboxChannelTarget
+	// LogDrainProjects are the projects that have a log drain.
+	LogDrainProjects []string
 }
 
 // OutboxWebhookDelivery is a webhook delivery an event calls for.
@@ -98,9 +100,10 @@ func (q *Queries) ListOutboxEventWaits(ctx context.Context, system SystemScope, 
 }
 
 // ListOutboxSinkTargets returns the active webhook subscriptions and the enabled
-// notification channels of the projects. The relay reads them in the pass that
-// writes to them, so a target that is removed or disabled gets nothing from a
-// later pass.
+// notification channels of the projects, and which of them have a log drain. The
+// relay reads them in the pass that writes to them, so a target that is removed
+// or disabled gets nothing from a later pass. A disabled log drain still counts:
+// its cursor catches up when it is enabled again.
 func (q *Queries) ListOutboxSinkTargets(ctx context.Context, system SystemScope, projectIDs []string) (OutboxSinkTargets, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxSinkTargets")
 	defer span.End()
@@ -113,13 +116,18 @@ func (q *Queries) ListOutboxSinkTargets(ctx context.Context, system SystemScope,
 		return targets, nil
 	}
 	const query = `
-		SELECT id::text, project_id::text, TRUE, webhook_url, event_types, created_at
+		SELECT id::text, project_id::text, 'webhook', webhook_url, event_types, created_at
 		FROM webhook_subscriptions
 		WHERE project_id = ANY($1::uuid[]) AND active
 		UNION ALL
-		SELECT id::text, project_id::text, FALSE, '', '{}'::text[], created_at
+		SELECT id::text, project_id::text, 'channel', '', '{}'::text[], created_at
 		FROM notification_channels
 		WHERE project_id = ANY($1::uuid[]) AND enabled
+		UNION ALL
+		SELECT '', project_id::text, 'log_drain', '', '{}'::text[], max(created_at)
+		FROM log_drains
+		WHERE project_id = ANY($1::uuid[])
+		GROUP BY project_id
 		ORDER BY 6 DESC`
 	rows, err := q.db.Query(ctx, query, projectIDs)
 	if err != nil {
@@ -130,17 +138,20 @@ func (q *Queries) ListOutboxSinkTargets(ctx context.Context, system SystemScope,
 	for rows.Next() {
 		var (
 			target  OutboxWebhookTarget
-			webhook bool
+			kind    string
 			created time.Time
 		)
-		if err := rows.Scan(&target.ID, &target.ProjectID, &webhook, &target.URL, &target.EventTypes, &created); err != nil {
+		if err := rows.Scan(&target.ID, &target.ProjectID, &kind, &target.URL, &target.EventTypes, &created); err != nil {
 			return OutboxSinkTargets{}, fmt.Errorf("scan outbox sink target: %w", err)
 		}
-		if webhook {
+		switch kind {
+		case "webhook":
 			targets.Webhooks = append(targets.Webhooks, target)
-			continue
+		case "channel":
+			targets.Channels = append(targets.Channels, OutboxChannelTarget{ID: target.ID, ProjectID: target.ProjectID})
+		default:
+			targets.LogDrainProjects = append(targets.LogDrainProjects, target.ProjectID)
 		}
-		targets.Channels = append(targets.Channels, OutboxChannelTarget{ID: target.ID, ProjectID: target.ProjectID})
 	}
 	if err := rows.Err(); err != nil {
 		return OutboxSinkTargets{}, fmt.Errorf("list outbox sink targets: %w", err)

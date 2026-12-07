@@ -63,7 +63,7 @@ export STRAIT_ENV="production"
 | `SCHEDULER_COMPONENT_SHUTDOWN_TIMEOUT` | `15s` | Per-component shutdown timeout for scheduler background loops. |
 | `BACKPRESSURE_SAMPLER_INTERVAL` | `15s` | Interval for sampling per-project backpressure buckets. Set `0` to disable. |
 | `BACKPRESSURE_SAMPLER_N` | `100` | Max project rate-limit rows sampled per tick. |
-| `LOG_DRAIN_WORKER_INTERVAL` | `1m` | Scheduler interval for log drain delivery work. |
+| `LOG_DRAIN_WORKER_INTERVAL` | `1s` | How often a worker looks for finished runs to send to log drains. It also looks as soon as a send of its own ends. |
 | `DEBOUNCE_POLLER_INTERVAL` | `1s` | Poll interval for debounced delayed work. |
 | `DEFAULT_REGION` | `iad` | Default region label for new regional metadata. |
 

@@ -35,6 +35,7 @@ type Store interface {
 	CreateOutboxWebhookDeliveries(ctx context.Context, system store.SystemScope, deliveries []store.OutboxWebhookDelivery) error
 	CreateOutboxNotificationDeliveries(ctx context.Context, system store.SystemScope, deliveries []domain.NotificationDelivery) error
 	FoldJobRunStats(ctx context.Context, system store.SystemScope, samples []store.JobRunSample) error
+	CreateOutboxLogDrainRuns(ctx context.Context, system store.SystemScope, runs []store.OutboxLogDrainRun) error
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	ListRecordRanges(ctx context.Context, system store.SystemScope, ranges []store.RecordRange) ([]domain.AuditEvent, error)
 }

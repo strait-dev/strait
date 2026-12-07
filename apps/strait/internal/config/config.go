@@ -285,7 +285,7 @@ type Config struct {
 	IdempotencyCleanupTimeout time.Duration `env:"IDEMPOTENCY_CLEANUP_TIMEOUT" default:"5s"`
 
 	// Log drain settings
-	LogDrainWorkerInterval     time.Duration `env:"LOG_DRAIN_WORKER_INTERVAL" default:"1m"`
+	LogDrainWorkerInterval     time.Duration `env:"LOG_DRAIN_WORKER_INTERVAL" default:"1s"`
 	MemoryPressureThresholdPct float64       `env:"MEMORY_PRESSURE_THRESHOLD_PCT" default:"0"`
 	JobCacheTTL                time.Duration `env:"JOB_CACHE_TTL" default:"5m"`
 	VersionCacheTTL            time.Duration `env:"VERSION_CACHE_TTL" default:"30m"`

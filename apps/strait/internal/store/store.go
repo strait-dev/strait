@@ -132,7 +132,6 @@ type RunStore interface {
 	ReplayDeadLetter(ctx context.Context, scope TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, DBTX) error) error
 	ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListFinishedRunsSince(ctx context.Context, projectID string, since time.Time, sinceRunID string, limit int) ([]domain.JobRun, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	UpdateRunStatusReturningOld(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) (domain.RunStateName, error)
 	UpdateRunMetadata(ctx context.Context, id string, annotations map[string]string) error
@@ -376,7 +375,6 @@ type LogDrainStore interface {
 	CreateLogDrain(ctx context.Context, drain *domain.LogDrain) error
 	GetLogDrain(ctx context.Context, drainID, projectID string) (*domain.LogDrain, error)
 	ListLogDrains(ctx context.Context, projectID string) ([]domain.LogDrain, error)
-	ListEnabledLogDrains(ctx context.Context) ([]domain.LogDrain, error)
 	UpdateLogDrain(ctx context.Context, drainID, projectID string, patch map[string]any) error
 	DeleteLogDrain(ctx context.Context, drainID, projectID string) error
 }

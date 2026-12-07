@@ -68,16 +68,18 @@ Imported by `cmd/strait`.
 Owns `event_outbox` (partitioned by day on the time inside the UUIDv7 id), `event_outbox_relay`
 (the fence), and `event_export_dead` (events whose analytics row ClickHouse refused).
 
-Reads runs, the errors of workflow step runs, new event waits (`event_triggers`), webhook subscriptions, and notification channels. Writes `webhook_deliveries`,
-`notification_deliveries`, `job_run_stats` (finished runs per job, which health scores, adaptive
-timeouts and SLOs read instead of `runs`), and run entries in the Record (`record_entries`). Reads the Record
+Reads runs, the errors of workflow step runs, new event waits (`event_triggers`), webhook
+subscriptions, notification channels, and which projects have a log drain. Writes
+`webhook_deliveries`, `notification_deliveries`, `job_run_stats` (finished runs per job, which
+health scores, adaptive timeouts and SLOs read instead of `runs`), `log_drain_feed` (read by
+`internal/logdrain`), and run entries in the Record (`record_entries`). Reads the Record
 entries in the `seq` ranges that `record.appended` events name.
 
 ### Topics
 
 | Topic | Written by | Sinks |
 |---|---|---|
-| `run.created`, `run.state_changed`, `run.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, audit, job stats, SLO wake, analytics |
+| `run.created`, `run.state_changed`, `run.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, run log drains, audit, job stats, SLO wake, analytics |
 | `workflow_run.created`, `.state_changed`, `.deleted` | triggers on `workflow_runs` | realtime, webhooks, analytics |
 | `workflow_step_run.created`, `.state_changed`, `.deleted` | triggers on `workflow_step_runs` | analytics |
 | `event_trigger.created`, `.state_changed`, `.deleted` | triggers on `event_triggers` | realtime; on `.created` also the wait's notify URL (webhooks) and analytics |
@@ -112,8 +114,9 @@ entries in the `seq` ranges that `record.appended` events name.
    one of the runs something is to be sent about, and one of the new event waits, and reads the
    announced Record entries.
    Under one savepoint it inserts the webhook deliveries in one statement, the notification
-   deliveries in one, adds the finished runs to `job_run_stats` in one, and appends the audit
-   entries in one batch, last, so that a chain's head is
+   deliveries in one, adds the finished runs to `job_run_stats` in one, writes the finished runs of
+   projects with a log drain to their feed in one, and appends the audit entries in one batch, last,
+   so that a chain's head is
    locked for the end of the pass only. It publishes live updates and invalidations and marks the
    events in one statement. The number of round trips does not grow with the batch, and an event
    that writes nothing costs none of its own.
@@ -155,6 +158,8 @@ entries in the `seq` ranges that `record.appended` events name.
   refuses holds back its own event and the later ones of its aggregate, and no other. That second
   try costs a few round trips per event and locks chain heads for the rest of the pass.
 - A result is read only for a run that a webhook subscription is told about.
+- `log_drain_feed` is written only here. Passes run one at a time behind the fence, so its `seq`
+  is in commit order, which the drain cursors rely on (`specs/logdrain`). An outbox `seq` is not.
 - Delivery targets are read in every pass and not cached, so a subscription or channel that is
   removed or disabled gets nothing from a pass that starts afterwards. A target removed during a
   pass can fail that pass's insert, and the retry reads the targets again.

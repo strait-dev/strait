@@ -95,7 +95,7 @@ The `level_filter` field accepts an array of log level strings. Only matching lo
 
 ## Log Event Format
 
-Each log event delivered to your drain endpoint is a JSON object:
+The request body is a JSON array of events. One request can carry the events of several finished runs. Each event is a JSON object:
 
 ```json
 {
@@ -119,23 +119,28 @@ A drain also receives the entry Strait writes to a run's timeline each time the 
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `LOG_DRAIN_WORKER_INTERVAL` | `60s` | Interval at which the delivery worker polls for pending log events. |
+| `LOG_DRAIN_WORKER_INTERVAL` | `1s` | How often a worker looks for finished runs to send. It also looks as soon as a send of its own ends. |
 
 <Info>
-Log drains use at-least-once delivery. Events are buffered and flushed on the configured interval. If delivery fails, events are retried. Your endpoint may receive duplicate events during retries. Use the `Idempotency-Key` request header, or the `run_id` + `timestamp` combination, for deduplication.
+Log drains use at-least-once delivery. If delivery fails, the same events are sent again. Use the `Idempotency-Key` request header, or the event `id`, to drop duplicates.
 </Info>
 
 ## Delivery and Retries
+
+A drain receives the events of runs that finish after it is created. It keeps its position in the database, so a restart does not send a delivered run again. One request is in flight per drain at a time, with up to 100 runs and 1,000 events; a run with more events than that is sent whole, in its own request. A slow endpoint delays only its own drain.
+
+A disabled drain keeps its position and catches up when you enable it again. Runs wait for a drain for 7 days; after that they are dropped, and counted in `strait_log_drain_feed_expired_total`.
 
 Each request carries an `Idempotency-Key` header. Every attempt to send the same batch of events to the same drain carries the same value, so your endpoint can drop a batch it has already stored. A drain's own `auth_config` cannot override this header.
 
 | Endpoint answer | What Strait does |
 | :--- | :--- |
 | `2xx` | The batch is delivered. |
-| Timeout, connection failure, `5xx`, `408`, `429` | Retried with a short backoff, then again on the next worker pass. The run stays in front of the drain's position until it is delivered. |
-| Other `4xx`, and any `3xx` | Not retried. Redirects are never followed. The run is settled as dead: its events are not sent again, the error is logged with the drain, run, and status, and the dead events are counted under `status="dead"` in the log drain events metric. |
+| Timeout, connection failure, `5xx`, `408`, `429` | The same batch is sent again, after one second and then twice as long each time, up to five minutes. |
+| `400`, `413`, `422` | The batch is halved until the run the endpoint refuses is alone. The other runs are delivered, and that run is settled as dead. |
+| Other `4xx`, and any `3xx` | Not retried. Redirects are never followed. The batch is settled as dead. |
 
-A run that keeps failing for a reason that is not a client error is skipped after three failed passes so it cannot block the drain.
+A dead run is not sent again. The error is logged with the drain, the first run, and the status, and the dead events are counted under `status="dead"` in the log drain events metric. A batch answered with `500` for about an hour is also halved, so that one run that breaks your endpoint cannot block the drain.
 
 Strait never writes drain credentials or the query string of the endpoint URL to its logs or to error messages.
 

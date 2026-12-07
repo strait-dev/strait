@@ -96,7 +96,7 @@ func TestLoad_Defaults(t *testing.T) {
 		{"SSEKeepaliveInterval", cfg.SSEKeepaliveInterval, 15 * time.Second},
 		{"WorkerDrainTimeout", cfg.WorkerDrainTimeout, 30 * time.Second},
 		{"PermissionCacheTTL", cfg.PermissionCacheTTL, 5 * time.Minute},
-		{"LogDrainWorkerInterval", cfg.LogDrainWorkerInterval, time.Minute},
+		{"LogDrainWorkerInterval", cfg.LogDrainWorkerInterval, time.Second},
 		{"JobCacheTTL", cfg.JobCacheTTL, 5 * time.Minute},
 		{"VersionCacheTTL", cfg.VersionCacheTTL, 30 * time.Minute},
 		{"RunVersionCacheTTL", cfg.RunVersionCacheTTL, 10 * time.Minute},

@@ -17,6 +17,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -401,6 +402,27 @@ func TestRelaySinksOnPostgres(t *testing.T) {
 		for _, envelope := range sinks.envelopes(t) {
 			assert.Equal(t, domain.RealtimeChannel(f.project, domain.RealtimeRuns), envelope.channel)
 		}
+	})
+
+	t.Run("EVT-027 EVT-038 a finished run is fed to the log drains of its project only", func(t *testing.T) {
+		f := newOutboxFixture(t)
+		other, otherJob := f.newProject(t, "drain-b")
+		require.NoError(t, f.queries.CreateLogDrain(f.ctx, &domain.LogDrain{
+			ID: uuid.NewString(), ProjectID: f.project, Name: "siem", DrainType: "http",
+			EndpointURL: "https://logs.example.com", AuthType: "none", Enabled: true,
+		}))
+		f.clearOutbox(t)
+		run := f.finishedRun(t, f.job)
+		f.finishedRun(t, otherJob)
+		relay, _ := f.relay(t)
+
+		require.NoError(t, relay.Drain(f.ctx))
+		require.NoError(t, relay.Drain(f.ctx))
+
+		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM log_drain_feed WHERE project_id = $1 AND run_id = $2`, f.project, run.ID))
+		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM log_drain_feed`))
+		assert.Zero(t, f.count(t, `SELECT count(*) FROM log_drain_feed WHERE project_id = $1`, other))
+		assert.Zero(t, f.pending(t))
 	})
 
 	t.Run("EVT-012 the sink span joins the publisher trace", func(t *testing.T) {

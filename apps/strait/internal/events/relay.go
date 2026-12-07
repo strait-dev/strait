@@ -378,6 +378,7 @@ func writeRows(ctx context.Context, tx Store, events ...*batchEvent) error {
 	var (
 		webhooks      []store.OutboxWebhookDelivery
 		notifications []domain.NotificationDelivery
+		drainRuns     []store.OutboxLogDrainRun
 		entries       []*domain.AuditEvent
 		samples       []store.JobRunSample
 	)
@@ -389,6 +390,9 @@ func writeRows(ctx context.Context, tx Store, events ...*batchEvent) error {
 		}
 		if e.sample != nil {
 			samples = append(samples, *e.sample)
+		}
+		if e.drainRun != nil {
+			drainRuns = append(drainRuns, *e.drainRun)
 		}
 	}
 	if len(webhooks) > 0 {
@@ -404,6 +408,11 @@ func writeRows(ctx context.Context, tx Store, events ...*batchEvent) error {
 	if len(samples) > 0 {
 		if err := tx.FoldJobRunStats(ctx, relayScope, samples); err != nil {
 			return &sinkError{sink: sinkJobStats, err: err}
+		}
+	}
+	if len(drainRuns) > 0 {
+		if err := tx.CreateOutboxLogDrainRuns(ctx, relayScope, drainRuns); err != nil {
+			return &sinkError{sink: sinkLogDrain, err: err}
 		}
 	}
 	if len(entries) > 0 {

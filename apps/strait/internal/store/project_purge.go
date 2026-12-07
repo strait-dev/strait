@@ -219,7 +219,10 @@ var purgeSteps = []purgeStep{
 	purgeOwned("webhook_subscriptions"),
 	purgeOwned("notification_deliveries"),
 	purgeOwned("notification_channels"),
+	purgeOwned("log_drain_cursors"),
 	purgeOwned("log_drains"),
+	// With its drains gone the relay appends nothing more.
+	purgeOwned("log_drain_feed"),
 	purgeOwned("event_triggers"),
 	purgeRows("event_subscriptions", purgeOfSources),
 	purgeOwned("events"),

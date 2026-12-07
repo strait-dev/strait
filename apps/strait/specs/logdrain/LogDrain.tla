@@ -107,8 +107,7 @@ Send(n) ==
 
 Holds(n) == FencedWrites => lease = n
 
-\* store.AdvanceLogDrain, store.NarrowLogDrainBatch and
-\* store.RecordLogDrainFailure, by the outcome of the send.
+\* store.AdvanceLogDrain and store.DeferLogDrain, by the outcome of the send.
 Record(n) ==
     /\ work[n].result # None
     /\ IF ~Holds(n)

@@ -593,7 +593,7 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		enqueue_outbox_history, project_rate_limits,
 		strait_pgque_routes,
 		query_plan_baselines,
-		event_outbox, event_export_dead
+		event_outbox, event_export_dead, log_drain_feed
 		CASCADE`)
 	if err != nil {
 		return fmt.Errorf("clean tables: %w", err)

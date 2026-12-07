@@ -454,7 +454,7 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, queries *store
 	}
 
 	svc := logdrain.NewService().WithRetryBackoff(500*time.Millisecond, 2*time.Second)
-	w := logdrain.NewWorker(queries, svc, 30*time.Second)
+	w := logdrain.NewWorker(queries, svc, cfg.LogDrainWorkerInterval)
 	if metrics != nil {
 		w.WithEventsCounter(metrics.LogDrainEventsTotal)
 	}

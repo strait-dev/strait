@@ -414,24 +414,6 @@ func (q *Queries) ListRunsByTag(ctx context.Context, projectID, tagKey, tagValue
 	})
 }
 
-// ListFinishedRunsSince pages the project's finished runs by finish time and id.
-func (q *Queries) ListFinishedRunsSince(ctx context.Context, projectID string, since time.Time, sinceRunID string, limit int) ([]domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListFinishedRunsSince")
-	defer span.End()
-
-	if limit <= 0 {
-		limit = 100
-	}
-	query := `SELECT ` + runSelectColumns() + `
-		FROM runs r
-		WHERE r.project_id = $1
-		  AND r.state IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')
-		  AND (r.finished_at > $2 OR (r.finished_at = $2 AND r.id > COALESCE(NULLIF($3::text, '')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)))
-		ORDER BY r.finished_at, r.id
-		LIMIT $4`
-	return q.queryRuns(ctx, "list finished runs since", query, projectID, since, sinceRunID, limit)
-}
-
 // ListStaleRuns lists running runs whose attempt stopped heartbeating or outlived its lease,
 // oldest heartbeat first. A worker-mode run is listed only when no worker task is open for its
 // attempt: with an open task the worker gateway recovers it, and without one (the process died

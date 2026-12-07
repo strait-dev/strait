@@ -39,6 +39,10 @@ type relayMemory struct {
 	webhooks      []domain.WebhookDelivery
 	notifications []domain.NotificationDelivery
 	audits        []domain.AuditEvent
+	drainRuns     []store.OutboxLogDrainRun
+
+	// drainProjects are the projects that have a log drain.
+	drainProjects []string
 
 	subscriptions []domain.WebhookSubscription
 	channels      []domain.NotificationChannel
@@ -48,7 +52,7 @@ type relayMemory struct {
 	samples       []store.JobRunSample
 
 	// fail names a call that returns its error: "audit", "webhook",
-	// "notification", "job stats", "entries" or "mark".
+	// "notification", "job stats", "log drain", "entries" or "mark".
 	fail map[string]error
 
 	// fencesRaised counts the fences raised through the store's pool.
@@ -98,6 +102,7 @@ func newRelayMemory() *relayMemory {
 func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 	webhooks, notifications, audits := len(m.webhooks), len(m.notifications), len(m.audits)
 	samples := len(m.samples)
+	drainRuns := len(m.drainRuns)
 	published, outcomes := maps.Clone(m.published), maps.Clone(m.outcomes)
 	if m.depth > 0 {
 		m.savepoints++
@@ -106,6 +111,7 @@ func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 	defer func() { m.depth-- }()
 	if err := fn(m); err != nil {
 		m.webhooks, m.notifications, m.audits = m.webhooks[:webhooks], m.notifications[:notifications], m.audits[:audits]
+		m.drainRuns = m.drainRuns[:drainRuns]
 		m.published, m.outcomes = published, outcomes
 		m.samples = m.samples[:samples]
 		return err
@@ -246,7 +252,20 @@ func (m *relayMemory) ListOutboxSinkTargets(_ context.Context, _ store.SystemSco
 			targets.Channels = append(targets.Channels, store.OutboxChannelTarget{ID: channel.ID, ProjectID: channel.ProjectID})
 		}
 	}
+	for _, project := range m.drainProjects {
+		if slices.Contains(projectIDs, project) {
+			targets.LogDrainProjects = append(targets.LogDrainProjects, project)
+		}
+	}
 	return targets, nil
+}
+
+func (m *relayMemory) CreateOutboxLogDrainRuns(_ context.Context, _ store.SystemScope, runs []store.OutboxLogDrainRun) error {
+	if err := m.fail["log drain"]; err != nil {
+		return err
+	}
+	m.drainRuns = append(m.drainRuns, runs...)
+	return nil
 }
 
 func (m *relayMemory) CreateOutboxWebhookDeliveries(_ context.Context, _ store.SystemScope, deliveries []store.OutboxWebhookDelivery) error {
@@ -439,6 +458,77 @@ func TestRelayFanOut(t *testing.T) {
 		assert.Empty(t, sinks.woken)
 		assert.Len(t, sinks.messages, 1)
 		assert.True(t, memory.published[memory.events[0].ID])
+	})
+}
+
+func TestRelayFeedsLogDrains(t *testing.T) {
+	t.Parallel()
+	project, other := testutil.ID("relay-drain-project"), testutil.ID("relay-drain-other")
+	runA, runB := testutil.ID("relay-drain-run-a"), testutil.ID("relay-drain-run-b")
+
+	t.Run("EVT-027 finished runs are fed in order, once, with the pass", func(t *testing.T) {
+		t.Parallel()
+		memory := newRelayMemory()
+		memory.drainProjects = []string{project}
+		memory.events = []store.OutboxEvent{
+			relayRunEvent(t, 1, project, runA, topicRunCreated, "queued"),
+			relayRunEvent(t, 2, project, runB, topicRunStateChanged, "failed"),
+			relayRunEvent(t, 3, project, runA, topicRunStateChanged, "completed"),
+			relayRunEvent(t, 4, project, runA, topicRunDeleted, "completed"),
+		}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, []store.OutboxLogDrainRun{
+			{ProjectID: project, RunID: runB},
+			{ProjectID: project, RunID: runA},
+		}, memory.drainRuns)
+	})
+
+	t.Run("EVT-028 a project without a drain feeds nothing", func(t *testing.T) {
+		t.Parallel()
+		memory := newRelayMemory()
+		memory.drainProjects = []string{other}
+		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, runA, topicRunStateChanged, "completed")}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Empty(t, memory.drainRuns)
+		assert.True(t, memory.published[memory.events[0].ID])
+	})
+
+	t.Run("EVT-038 the feed row carries the event's project", func(t *testing.T) {
+		t.Parallel()
+		memory := newRelayMemory()
+		memory.drainProjects = []string{project, other}
+		event := relayRunEvent(t, 1, project, runA, topicRunStateChanged, "completed")
+		event.Payload = bytes.ReplaceAll(event.Payload, []byte(project), []byte(other))
+		memory.events = []store.OutboxEvent{event}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, []store.OutboxLogDrainRun{{ProjectID: project, RunID: runA}}, memory.drainRuns)
+	})
+
+	t.Run("EVT-034 a feed that cannot be written leaves the event unpublished", func(t *testing.T) {
+		t.Parallel()
+		memory := newRelayMemory()
+		memory.drainProjects = []string{project}
+		memory.channels = []domain.NotificationChannel{relayChannel(project)}
+		memory.fail["log drain"] = errors.New("the feed is unavailable")
+		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, runA, topicRunStateChanged, "completed")}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Empty(t, memory.notifications)
+		assert.Empty(t, memory.audits)
+		assert.False(t, memory.published[memory.events[0].ID])
+		assert.Equal(t, "log drain feed: failed", memory.outcomes[memory.events[0].ID].Error)
 	})
 }
 

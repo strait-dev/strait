@@ -44,7 +44,7 @@ liveness were also run once with runs 1 and 2 refused, and with 4 runs and 3 fau
 | `Insert`, `Commit` | `CreateOutboxLogDrainRuns` inside the relay pass, `internal/events`, under `HoldOutboxFence` |
 | `Claim` | `ClaimLogDrains`, then `PinLogDrainBatch` when the batch is cut to fit, `internal/store/log_drain_cursors.go` |
 | `Send` | `Worker.deliver`, `internal/logdrain/worker.go`; `Service.DrainRunEvents` |
-| `Record` | `AdvanceLogDrain`, `NarrowLogDrain`, `FailLogDrain`, all conditional on the lease token |
+| `Record` | `Worker.settle`: `AdvanceLogDrain` to move or give up, `DeferLogDrain` to retry or halve, both conditional on the lease token |
 | `Crash`, `Expire` | the process dies, or the lease passes `lease_until` |
 
 ## Left out

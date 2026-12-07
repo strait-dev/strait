@@ -29,15 +29,18 @@ type batchEvent struct {
 	// waitID is set for an event wait being created.
 	waitID string
 
-	// hooks and channels are the targets the event is to be delivered to.
+	// hooks and channels are the targets the event is to be delivered to, and
+	// drained reports that the project's log drains are to get the run.
 	hooks    []hookMatch
 	channels []store.OutboxChannelTarget
+	drained  bool
 
 	webhooks      []store.OutboxWebhookDelivery
 	notifications []domain.NotificationDelivery
 	entry         *domain.AuditEvent
 	// sample is set for a run that finished.
-	sample *store.JobRunSample
+	sample   *store.JobRunSample
+	drainRun *store.OutboxLogDrainRun
 	// err is why the rows could not be built.
 	err error
 }
@@ -78,7 +81,8 @@ func (e *batchEvent) finished() bool {
 	return e.run != nil && finished(e.event, *e.run)
 }
 
-// mayDeliver reports whether a subscription or a channel could ask for the event.
+// mayDeliver reports whether a subscription, a channel or a log drain could ask
+// for the event.
 func (e *batchEvent) mayDeliver() bool {
 	if e.workflow != nil {
 		_, announced := workflowWebhookType(e.workflow.State)
@@ -93,7 +97,7 @@ func (e *batchEvent) mayDeliver() bool {
 
 // writes reports whether the event has rows.
 func (e *batchEvent) writes() bool {
-	return len(e.webhooks) > 0 || len(e.notifications) > 0 || e.entry != nil || e.sample != nil
+	return len(e.webhooks) > 0 || len(e.notifications) > 0 || e.entry != nil || e.sample != nil || e.drainRun != nil
 }
 
 // admit decodes the batch and sets aside for the next pass what would take the
@@ -179,6 +183,7 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 	}
 	hooks := lo.GroupBy(targets.Webhooks, func(t store.OutboxWebhookTarget) string { return t.ProjectID })
 	channels := lo.GroupBy(targets.Channels, func(t store.OutboxChannelTarget) string { return t.ProjectID })
+	drained := lo.Keyify(targets.LogDrainProjects)
 	for _, e := range events {
 		if !e.mayDeliver() {
 			continue
@@ -195,6 +200,7 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 		}
 		if e.finished() {
 			e.channels = channels[e.event.ProjectID]
+			_, e.drained = drained[e.event.ProjectID]
 		}
 	}
 	return nil
@@ -262,6 +268,9 @@ func (r *Relay) build(e *batchEvent, detail store.OutboxRunDetail, due time.Time
 		return &sinkError{sink: sinkNotification, err: err}
 	}
 	e.entry, e.webhooks, e.notifications = entry, webhooks, notifications
+	if e.drained {
+		e.drainRun = &store.OutboxLogDrainRun{ProjectID: e.event.ProjectID, RunID: e.run.RunID}
+	}
 	return nil
 }
 
