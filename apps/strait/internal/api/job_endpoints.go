@@ -3,8 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -135,17 +133,19 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 		return nil, err
 	}
 
-	// Default to preserving the existing signing secret. Only generate a fresh
-	// one when the caller explicitly opts in via rotate_signing_secret=true.
+	// An existing signing secret is kept unless the caller asks for a new one
+	// with rotate_signing_secret=true, which is the only case that returns it. A
+	// job that has none gets one.
 	signingSecret := job.EndpointSigningSecret
 	var plaintextSecret string
 	if input.Body.RotateSigningSecret {
-		secretBytes := make([]byte, 32)
-		if _, err := rand.Read(secretBytes); err != nil {
-			return nil, huma.Error500InternalServerError("failed to generate signing secret")
-		}
-		signingSecret = "esec_" + hex.EncodeToString(secretBytes)
+		signingSecret, err = newEndpointSigningSecret()
 		plaintextSecret = signingSecret
+	} else {
+		signingSecret, err = s.ensureEndpointSigningSecret(signingSecret)
+	}
+	if err != nil {
+		return nil, huma.Error500InternalServerError("failed to generate signing secret")
 	}
 	signingSecret, err = s.preserveOrEncryptEndpointSigningSecret(signingSecret)
 	if err != nil {
