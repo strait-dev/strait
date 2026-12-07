@@ -49,6 +49,16 @@ DROP TRIGGER IF EXISTS event_capture_insert ON job_dependencies;
 DROP TRIGGER IF EXISTS event_capture_update ON job_dependencies;
 DROP TRIGGER IF EXISTS event_capture_delete ON job_dependencies;
 
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'strait_purge') THEN
+        REVOKE USAGE ON SCHEMA public FROM strait_purge;
+        REVOKE EXECUTE ON FUNCTION record_purge_project(uuid, bigint) FROM strait_purge;
+        REVOKE INSERT ON record_entries, event_outbox FROM strait_purge;
+        REVOKE SELECT, INSERT, UPDATE ON record_heads FROM strait_purge;
+        REVOKE SELECT, INSERT ON audit_signing_keys FROM strait_purge;
+    END IF;
+END $$;
+
 DROP TABLE IF EXISTS event_outbox, event_outbox_relay, event_export_dead;
 
 DROP FUNCTION IF EXISTS
@@ -64,4 +74,8 @@ DROP FUNCTION IF EXISTS
     capture_event_trigger(),
     capture_cache_change(),
     capture_api_key_change(),
-    capture_job_dependency_change();
+    capture_job_dependency_change(),
+    event_outbox_add_partition(date, uuid, uuid),
+    enqueue_outbox_history_add_partition(date),
+    outbox_drop_partition(text),
+    strait_grant_app_role(name);

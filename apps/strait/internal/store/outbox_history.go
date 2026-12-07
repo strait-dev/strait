@@ -99,19 +99,10 @@ func (q *Queries) EnsureOutboxHistoryPartitions(ctx context.Context, monthsAhead
 
 	for i := 0; i <= monthsAhead; i++ {
 		start := time.Now().AddDate(0, i, 0)
-		start = time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
-		end := start.AddDate(0, 1, 0)
-		name := fmt.Sprintf("enqueue_outbox_history_p%04d_%02d", start.Year(), start.Month())
-
-		quoted := `"` + name + `"`
-		query := fmt.Sprintf(
-			`CREATE TABLE IF NOT EXISTS %s PARTITION OF enqueue_outbox_history FOR VALUES FROM ('%s') TO ('%s')`,
-			quoted,
-			start.Format("2006-01-02"),
-			end.Format("2006-01-02"),
-		)
-		if _, err := q.db.Exec(ctx, query); err != nil {
-			return fmt.Errorf("ensure outbox history partition %s: %w", name, err)
+		month := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
+		if _, err := q.db.Exec(ctx, `SELECT enqueue_outbox_history_add_partition($1::date)`,
+			month.Format(time.DateOnly)); err != nil {
+			return fmt.Errorf("ensure outbox history partition %s: %w", month.Format("2006-01"), err)
 		}
 	}
 	return nil

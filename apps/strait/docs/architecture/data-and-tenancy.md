@@ -74,6 +74,20 @@ transaction names. A store call that allows this (creating, suspending, or delet
 and changing its settings) switches `app.current_project_id` to the target and restores it, so
 reads see the target's rows and its change events are accepted.
 
+### The application role
+
+`strait_grant_app_role` (migration `000011`) gives a role everything the server does while it runs:
+rows in `public`, the queue's functions, and index rebuilds. The role owns no table and may create
+none, so partitions are added and dropped through `event_outbox_add_partition`,
+`enqueue_outbox_history_add_partition` and `outbox_drop_partition`, and PgQue's maintenance through
+`queue_maint_*`. It is not a member of `pgque_admin`, which may create objects in the schema PgQue's
+own functions resolve names in. Runtime DDL added later needs a function of this kind;
+`TestGrantedAppRole` exercises what the server does as such a role.
+
+Background work still reads across projects without setting the project, so an application role
+also needs `app.current_project_id = ''` as its default. Giving every such query a scope would
+remove that setting.
+
 ## Organizations
 
 An organization is a row in `organizations`. Its `external_ref` is the id the sign-in system

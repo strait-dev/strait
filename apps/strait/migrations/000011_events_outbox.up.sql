@@ -568,3 +568,79 @@ DO $$ BEGIN
         PERFORM record_grant_purge_role('strait_purge');
     END IF;
 END $$;
+
+-- The application role owns no table and may create none, so the partitions the server adds and
+-- removes while it runs go through these. Each builds the name itself or accepts only a dated one.
+CREATE FUNCTION event_outbox_add_partition(p_day date, p_from uuid, p_to uuid) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+BEGIN
+    EXECUTE format(
+        'CREATE TABLE IF NOT EXISTS public.%I PARTITION OF public.event_outbox FOR VALUES FROM (%L) TO (%L) '
+        'WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02)',
+        'event_outbox_p' || to_char(p_day, 'YYYYMMDD'), p_from, p_to);
+END;
+$$;
+
+CREATE FUNCTION enqueue_outbox_history_add_partition(p_month date) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+DECLARE
+    first date := date_trunc('month', p_month::timestamp)::date;
+BEGIN
+    EXECUTE format(
+        'CREATE TABLE IF NOT EXISTS public.%I PARTITION OF public.enqueue_outbox_history FOR VALUES FROM (%L) TO (%L)',
+        'enqueue_outbox_history_p' || to_char(first, 'YYYY_MM'),
+        to_char(first, 'YYYY-MM-DD'), to_char(first + interval '1 month', 'YYYY-MM-DD'));
+END;
+$$;
+
+-- Drops one dated partition of either table. The default partitions are never dropped.
+CREATE FUNCTION outbox_drop_partition(p_name text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+BEGIN
+    IF p_name !~ '^(event_outbox_p[0-9]{8}|enqueue_outbox_history_p[0-9]{4}_[0-9]{2})$' OR NOT EXISTS (
+        SELECT 1 FROM pg_inherits i
+        JOIN pg_class c ON c.oid = i.inhrelid
+        WHERE c.relname = p_name AND c.relnamespace = 'public'::regnamespace
+          AND i.inhparent IN ('public.event_outbox'::regclass, 'public.enqueue_outbox_history'::regclass)
+    ) THEN
+        RAISE EXCEPTION 'drop partition: % is not a dated outbox partition', p_name
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    EXECUTE format('DROP TABLE public.%I', p_name);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION event_outbox_add_partition(date, uuid, uuid),
+    enqueue_outbox_history_add_partition(date), outbox_drop_partition(text) FROM PUBLIC;
+
+-- Everything the server needs when it connects as a role that is neither a superuser nor the owner
+-- of the tables. The owner runs it after migrating; running it again changes nothing. The default
+-- privileges cover the tables and partitions the owner creates later.
+CREATE FUNCTION strait_grant_app_role(p_role name) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', p_role);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %I', p_role);
+    EXECUTE format('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO %I', p_role);
+    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', p_role);
+    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO %I', p_role);
+    -- The server reads the migration version and never writes it.
+    IF to_regclass('public.strait_migrations') IS NOT NULL THEN
+        EXECUTE format('REVOKE INSERT, UPDATE, DELETE ON public.strait_migrations FROM %I', p_role);
+    END IF;
+    -- Index maintenance rebuilds indexes of these two.
+    EXECUTE format('GRANT MAINTAIN ON runs, webhook_deliveries TO %I', p_role);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION event_outbox_add_partition(date, uuid, uuid), '
+        'enqueue_outbox_history_add_partition(date), outbox_drop_partition(text) TO %I', p_role);
+    PERFORM queue_grant_app_role(p_role);
+    PERFORM record_restrict_role(p_role);
+END;
+$$;
+REVOKE ALL ON FUNCTION strait_grant_app_role(name) FROM PUBLIC;

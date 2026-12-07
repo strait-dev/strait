@@ -1,0 +1,188 @@
+//go:build integration
+
+package store_test
+
+import (
+	"fmt"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// A server that connects as a role holding only what strait_grant_app_role gives
+// can do everything it does while it runs, and nothing an owner can.
+func TestGrantedAppRole(t *testing.T) {
+	ctx := t.Context()
+
+	// Roles and databases belong to the cluster, so the names are this test's own.
+	// The database is migrated by the runner itself, as an installation's is.
+	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")[20:]
+	role, database := "app_probe_"+suffix, "app_role_"+suffix
+	_, err := testDB.Pool.Exec(ctx, "CREATE DATABASE "+database)
+	require.NoError(t, err)
+	ownerURL, err := url.Parse(testDB.ConnStr)
+	require.NoError(t, err)
+	ownerURL.Path = "/" + database
+	migrate := store.MigrationOptions{DatabaseURL: ownerURL.String(), Mode: "auto", LockTimeout: 10 * time.Second}
+	require.NoError(t, store.RunMigrations(ctx, migrate))
+	ownerPool, err := pgxpool.New(ctx, ownerURL.String())
+	require.NoError(t, err)
+	t.Cleanup(ownerPool.Close)
+	owner := func(query string, args ...any) {
+		t.Helper()
+		_, err := ownerPool.Exec(ctx, query, args...)
+		require.NoError(t, err)
+	}
+	owner("CREATE ROLE " + role + " LOGIN PASSWORD 'probe' NOSUPERUSER NOBYPASSRLS")
+	owner("SELECT strait_grant_app_role($1)", role)
+	owner("ALTER ROLE " + role + " SET app.current_project_id = ''")
+
+	dsn := *ownerURL
+	dsn.User = url.UserPassword(role, "probe")
+	pool, err := pgxpool.New(ctx, dsn.String())
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	q := store.New(pool)
+	system := store.NewSystemScope("test")
+
+	exec := func(t *testing.T, query string, args ...any) {
+		t.Helper()
+		_, err := pool.Exec(ctx, query, args...)
+		require.NoError(t, err, query)
+	}
+	exists := func(t *testing.T, table string) bool {
+		t.Helper()
+		var found bool
+		require.NoError(t, ownerPool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&found))
+		return found
+	}
+
+	t.Run("it is no superuser and owns nothing", func(t *testing.T) {
+		var superuser, bypassRLS bool
+		var owned int
+		require.NoError(t, pool.QueryRow(ctx, `
+			SELECT rolsuper, rolbypassrls, (SELECT count(*) FROM pg_class WHERE relowner = r.oid)
+			FROM pg_roles r WHERE rolname = current_user`).Scan(&superuser, &bypassRLS, &owned))
+		assert.False(t, superuser)
+		assert.False(t, bypassRLS)
+		assert.Zero(t, owned)
+	})
+
+	t.Run("it validates the migrations", func(t *testing.T) {
+		validate := migrate
+		validate.DatabaseURL, validate.Mode = dsn.String(), "validate"
+		require.NoError(t, store.RunMigrations(ctx, validate))
+	})
+
+	t.Run("it adds and prunes outbox partitions", func(t *testing.T) {
+		old := time.Date(2020, 3, 1, 0, 0, 0, 0, time.UTC)
+		require.NoError(t, q.EnsureOutboxPartitions(ctx, system, old, 1))
+		require.True(t, exists(t, "event_outbox_p20200302"))
+
+		dropped, err := q.PruneOutbox(ctx, system, old.AddDate(0, 1, 0), old.AddDate(0, 1, 0))
+
+		require.NoError(t, err)
+		assert.Equal(t, 2, dropped)
+		assert.False(t, exists(t, "event_outbox_p20200302"))
+	})
+
+	t.Run("it adds and drops history partitions", func(t *testing.T) {
+		require.NoError(t, q.EnsureOutboxHistoryPartitions(ctx, 30))
+		later := time.Now().AddDate(0, 30, 0)
+		name := fmt.Sprintf("enqueue_outbox_history_p%04d_%02d", later.Year(), later.Month())
+		require.True(t, exists(t, name))
+
+		dropped, err := q.DropPartitionIfEmptyWithTimeout(ctx, name, time.Second)
+
+		require.NoError(t, err)
+		assert.True(t, dropped)
+		assert.False(t, exists(t, name))
+	})
+
+	t.Run("it rebuilds the indexes maintenance names", func(t *testing.T) {
+		for _, index := range []string{
+			"idx_runs_queued", "idx_webhook_deliveries_pending", "idx_runs_retry_due",
+			"idx_runs_unfinished", "idx_runs_definition_created",
+		} {
+			require.NoError(t, q.ReindexIndexConcurrently(ctx, index), index)
+		}
+	})
+
+	t.Run("it runs the queue", func(t *testing.T) {
+		exec(t, `SELECT pgque.create_queue('probe')`)
+		exec(t, `SELECT pgque.set_queue_config('probe', 'rotation_period', '1 microsecond')`)
+		exec(t, `SELECT pgque.register_consumer('probe', 'c')`)
+		exec(t, `SELECT pgque.send('probe', 't', 'one'::text)`)
+		exec(t, `SELECT pgque.send_batch('probe', 't', ARRAY['two']::text[])`)
+		exec(t, `SELECT pgque.force_next_tick('probe')`)
+		exec(t, `SELECT pgque.ticker('probe')`)
+		exec(t, `SELECT pgque.ticker()`)
+
+		rows, err := pool.Query(ctx, `SELECT batch_id FROM pgque.receive('probe', 'c', 10)`)
+		require.NoError(t, err)
+		batches, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		require.NoError(t, err)
+		require.NotEmpty(t, batches)
+		exec(t, `SELECT pgque.ack($1)`, batches[0])
+		exec(t, `SELECT queue_maint_retry_events()`)
+
+		var before, after int
+		current := `SELECT queue_cur_table FROM pgque.queue WHERE queue_name = 'probe'`
+		require.NoError(t, pool.QueryRow(ctx, current).Scan(&before))
+		exec(t, `SELECT pgque.force_next_tick('probe')`)
+		exec(t, `SELECT pgque.ticker('probe')`)
+		_, err = pool.Exec(ctx, `SELECT batch_id FROM pgque.receive('probe', 'c', 10)`)
+		require.NoError(t, err)
+		exec(t, `SELECT func_name FROM pgque.maint_operations()`)
+		exec(t, `SELECT queue_maint_rotate_step2()`)
+		exec(t, `SELECT queue_maint_rotate_step1('probe')`)
+		require.NoError(t, pool.QueryRow(ctx, current).Scan(&after))
+		assert.NotEqual(t, before, after, "the rotation truncated the next table")
+	})
+
+	t.Run("it appends to the Record and trims no other way", func(t *testing.T) {
+		auditKey, err := store.DeriveAuditSigningKey("app-role-internal-secret")
+		require.NoError(t, err)
+		q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
+		q.SetAuditSigningKey(auditKey)
+		require.NoError(t, q.CreateAuditEvent(ctx, &domain.AuditEvent{
+			ActorID: "system", ActorType: "system", Action: domain.AuditActionAuditChainVerified, ResourceType: "record",
+		}))
+		restricted, err := q.AuditEventsDMLRestricted(ctx)
+		require.NoError(t, err)
+		assert.True(t, restricted)
+	})
+
+	t.Run("it can do nothing an owner can", func(t *testing.T) {
+		for _, query := range []string{
+			`CREATE TABLE public.planted (id int)`,
+			`CREATE FUNCTION pgque.planted() RETURNS int LANGUAGE sql AS 'SELECT 1'`,
+			`DROP TABLE event_outbox_default`,
+			`SELECT outbox_drop_partition('event_outbox_default')`,
+			`SELECT outbox_drop_partition('runs')`,
+			`DELETE FROM record_entries`,
+			`UPDATE strait_migrations SET dirty = true`,
+			`UPDATE pgque.queue SET queue_cur_table = 0`,
+			`SELECT record_purge_project('` + uuid.Must(uuid.NewV7()).String() + `', 1)`,
+			`SELECT strait_grant_app_role('` + role + `')`,
+			`ALTER TABLE runs DISABLE ROW LEVEL SECURITY`,
+		} {
+			_, err := pool.Exec(ctx, query)
+			var pgErr *pgconn.PgError
+			if assert.ErrorAs(t, err, &pgErr, query) {
+				assert.Equal(t, "42501", pgErr.Code, "%s: %s", query, pgErr.Message)
+			}
+		}
+	})
+}

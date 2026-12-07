@@ -459,12 +459,8 @@ func (q *Queries) EnsureOutboxPartitions(ctx context.Context, system SystemScope
 		if blocked {
 			continue
 		}
-		// DDL takes no bind parameters. The name is built from a date and the
-		// bounds are formatted UUIDs.
-		ddl := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s PARTITION OF event_outbox FOR VALUES FROM ('%s') TO ('%s')
-			WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02)`,
-			pgx.Identifier{name}.Sanitize(), lower, upper)
-		if _, err := q.db.Exec(ctx, ddl); err != nil {
+		if _, err := q.db.Exec(ctx, `SELECT event_outbox_add_partition($1::date, $2::uuid, $3::uuid)`,
+			day.Format(time.DateOnly), lower, upper); err != nil {
 			return fmt.Errorf("create outbox partition %s: %w", name, err)
 		}
 	}
@@ -512,7 +508,7 @@ func (q *Queries) PruneOutbox(ctx context.Context, system SystemScope, doneBefor
 			if keep {
 				return nil
 			}
-			if _, err := tx.db.Exec(ctx, "DROP TABLE "+table); err != nil {
+			if _, err := tx.db.Exec(ctx, `SELECT outbox_drop_partition($1)`, name); err != nil {
 				return fmt.Errorf("drop outbox partition: %w", err)
 			}
 			dropped++

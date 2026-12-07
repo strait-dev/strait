@@ -7053,3 +7053,39 @@ revoke execute on function pgque.insert_event_bulk(text, text, text[])
 -- functions created here would otherwise inherit PostgreSQL's default
 -- PUBLIC EXECUTE. This second pass covers everything.
 revoke execute on all functions in schema pgque from public;
+
+-- Strait's own functions over the snapshot. They are not part of it: updating the snapshot
+-- replaces what is above.
+
+-- PgQue's maintenance runs with the caller's rights, which would take write access to the queue
+-- tables. These run it as the owner, so the application role only calls it.
+CREATE FUNCTION queue_maint_retry_events() RETURNS integer
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$ SELECT pgque.maint_retry_events() $$;
+CREATE FUNCTION queue_maint_rotate_step1(p_queue text) RETURNS integer
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$ SELECT pgque.maint_rotate_tables_step1(p_queue) $$;
+CREATE FUNCTION queue_maint_rotate_step2() RETURNS integer
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$ SELECT pgque.maint_rotate_tables_step2() $$;
+REVOKE ALL ON FUNCTION queue_maint_retry_events(), queue_maint_rotate_step1(text),
+    queue_maint_rotate_step2() FROM PUBLIC;
+
+-- The queue part of strait_grant_app_role. The role is not made a member of pgque_admin, which may
+-- create objects in the schema PgQue's own functions resolve names in.
+CREATE FUNCTION queue_grant_app_role(p_role name) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    EXECUTE format('GRANT pgque_reader, pgque_writer TO %I', p_role);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION pgque.create_queue(text), pgque.set_queue_config(text, text, text), '
+        'pgque.ticker(text), pgque.ticker(), pgque.force_next_tick(text), pgque.maint_operations(), '
+        'pgque.maint_tables_to_vacuum() TO %I', p_role);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION queue_maint_retry_events(), queue_maint_rotate_step1(text), '
+        'queue_maint_rotate_step2() TO %I', p_role);
+END;
+$$;
+REVOKE ALL ON FUNCTION queue_grant_app_role(name) FROM PUBLIC;

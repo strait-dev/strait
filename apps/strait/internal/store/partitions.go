@@ -110,8 +110,7 @@ func (q *Queries) DropPartitionWithTimeout(ctx context.Context, partition string
 		return fmt.Errorf("drop partition set lock_timeout: %w", err)
 	}
 
-	quoted, err := SafeQuoteIdent(partition)
-	if err != nil {
+	if _, err := SafeQuoteIdent(partition); err != nil {
 		return fmt.Errorf("drop partition: invalid name %q: %w", partition, err)
 	}
 
@@ -135,7 +134,7 @@ func (q *Queries) DropPartitionWithTimeout(ctx context.Context, partition string
 		return fmt.Errorf("drop partition %s: not a managed history partition", partition)
 	}
 
-	if _, err := tx.Exec(ctx, "DROP TABLE IF EXISTS "+quoted); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT outbox_drop_partition($1)", partition); err != nil {
 		return fmt.Errorf("drop partition %s: %w", partition, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -203,7 +202,7 @@ func (q *Queries) DropPartitionIfEmptyWithTimeout(ctx context.Context, partition
 		return false, nil
 	}
 
-	if _, err := tx.Exec(ctx, "DROP TABLE "+quoted); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT outbox_drop_partition($1)", partition); err != nil {
 		return false, fmt.Errorf("drop empty partition %s: %w", partition, err)
 	}
 	if err := tx.Commit(ctx); err != nil {

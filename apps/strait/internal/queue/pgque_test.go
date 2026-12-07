@@ -161,17 +161,17 @@ func TestPgQueMaintainRunsRotationPhases(t *testing.T) {
 	require.NoError(t, q.Maintain(ctx))
 	require.Len(t,
 		calls, 3)
-	require.False(t, !strings.Contains(calls[0].sql, "pgque.maint_rotate_tables_step1") ||
+	require.False(t, !strings.Contains(calls[0].sql, "queue_maint_rotate_step1") ||
 		calls[0].
 			args[0] !=
 			"stq_a")
-	require.False(t, !strings.Contains(calls[1].sql, "pgque.maint_rotate_tables_step1") ||
+	require.False(t, !strings.Contains(calls[1].sql, "queue_maint_rotate_step1") ||
 		calls[1].
 			args[0] !=
 			"stq_b")
 	require.Contains(
 		t, calls[2].
-			sql, "pgque.maint_rotate_tables_step2()")
+			sql, "queue_maint_rotate_step2()")
 }
 
 func TestPgQuePrepareRouteForJobWarmsFreshWorkerRoute(t *testing.T) {
@@ -231,7 +231,7 @@ func TestPgQueMaintainWrapsPhaseErrors(t *testing.T) {
 		{
 			name: "rotate step1",
 			execFn: func(sql string) error {
-				if strings.Contains(sql, "pgque.maint_rotate_tables_step1") {
+				if strings.Contains(sql, "queue_maint_rotate_step1") {
 					return step1Err
 				}
 				return nil
@@ -241,7 +241,7 @@ func TestPgQueMaintainWrapsPhaseErrors(t *testing.T) {
 		{
 			name: "rotate step2",
 			execFn: func(sql string) error {
-				if strings.Contains(sql, "pgque.maint_rotate_tables_step2()") {
+				if strings.Contains(sql, "queue_maint_rotate_step2()") {
 					return rotateErr
 				}
 				return nil

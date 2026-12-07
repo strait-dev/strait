@@ -225,7 +225,7 @@ func TestPartitionDropWithTimeout(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, tx.committed)
 		require.Contains(t, execs[0], "SET LOCAL lock_timeout = 1500")
-		require.Contains(t, execs[1], "DROP TABLE IF EXISTS")
+		require.Contains(t, execs[1], "outbox_drop_partition")
 	})
 
 	t.Run("drop partition maps verify drop and commit errors", func(t *testing.T) {
@@ -304,7 +304,7 @@ func TestPartitionDropIfEmptyWithTimeout(t *testing.T) {
 		require.True(t, dropped)
 		require.True(t, tx.committed)
 		require.Contains(t, execs[1], "LOCK TABLE")
-		require.Contains(t, execs[2], "DROP TABLE")
+		require.Contains(t, execs[2], "outbox_drop_partition")
 	})
 
 	t.Run("keeps non-empty managed partition", func(t *testing.T) {

@@ -107,7 +107,8 @@ entries that `record.appended` events name.
 6. A separate loop on the leader exports finished runs to ClickHouse. It holds the fence while it
    reads a batch and again while it marks it, so a replaced relay marks nothing.
 7. Hourly, the leader creates partitions 7 days ahead and drops those whose events were published
-   more than 24 hours ago. A partition with a failed event is kept 14 days.
+   more than 24 hours ago. A partition with a failed event is kept 14 days. Both go through
+   database functions, because the server's role owns no table.
 
 ## Invariants and gotchas
 

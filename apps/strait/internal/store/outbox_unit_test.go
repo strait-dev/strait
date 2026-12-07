@@ -806,21 +806,19 @@ func TestOutboxHistoryMaintenance(t *testing.T) {
 	t.Run("ensures current and future outbox history partitions", func(t *testing.T) {
 		t.Parallel()
 
-		var queries []string
+		var months []any
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-				require.Empty(t, args)
-				require.Contains(t, sql, "CREATE TABLE IF NOT EXISTS")
-				require.Contains(t, sql, "PARTITION OF enqueue_outbox_history")
-				require.Contains(t, sql, "FOR VALUES FROM")
-				queries = append(queries, sql)
-				return pgconn.NewCommandTag("CREATE TABLE"), nil
+				require.Contains(t, sql, "enqueue_outbox_history_add_partition")
+				require.Len(t, args, 1)
+				months = append(months, args[0])
+				return pgconn.NewCommandTag("SELECT 1"), nil
 			},
 		}
 
 		require.NoError(t, New(db).EnsureOutboxHistoryPartitions(context.Background(), 1))
-		require.Len(t, queries, 2)
-		require.NotEqual(t, queries[0], queries[1])
+		require.Len(t, months, 2)
+		require.NotEqual(t, months[0], months[1])
 	})
 
 	t.Run("ensure outbox history partitions wraps exec errors", func(t *testing.T) {
@@ -834,7 +832,7 @@ func TestOutboxHistoryMaintenance(t *testing.T) {
 		}
 
 		err := New(db).EnsureOutboxHistoryPartitions(context.Background(), 0)
-		require.ErrorContains(t, err, "ensure outbox history partition enqueue_outbox_history_p")
+		require.ErrorContains(t, err, "ensure outbox history partition ")
 		require.ErrorIs(t, err, execErr)
 	})
 }

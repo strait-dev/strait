@@ -12,7 +12,7 @@ are keyed and isolated.
 
 | File | Holds |
 |---|---|
-| `000001_extensions_pgque` | `pgcrypto` and the vendored PgQue SQL |
+| `000001_extensions_pgque` | `pgcrypto`, the vendored PgQue SQL, and Strait's `queue_*` functions over it |
 | `000002_projects_access` | projects, environments, API keys, roles, project settings |
 | `000003_jobs` | jobs, versions, groups, secrets, canaries |
 | `000004_runs` | runs, queue tables, the enqueue outbox, workers |

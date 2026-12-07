@@ -141,7 +141,7 @@ func (c pgQueClient) nack(ctx context.Context, msg pgQueMessage, delay time.Dura
 // queue and returns how many it moved.
 func (c pgQueClient) redeliverRetries(ctx context.Context) (int, error) {
 	var moved int
-	if err := c.db.QueryRow(ctx, `SELECT pgque.maint_retry_events()`).Scan(&moved); err != nil {
+	if err := c.db.QueryRow(ctx, `SELECT queue_maint_retry_events()`).Scan(&moved); err != nil {
 		return 0, fmt.Errorf("pgque redeliver retries: %w", err)
 	}
 	return moved, nil
@@ -202,14 +202,14 @@ func (c pgQueClient) forceNextTick(ctx context.Context, queueName string) error 
 }
 
 func (c pgQueClient) rotateTablesStep1(ctx context.Context, queueName string) error {
-	if _, err := c.db.Exec(ctx, `SELECT pgque.maint_rotate_tables_step1($1)`, queueName); err != nil {
+	if _, err := c.db.Exec(ctx, `SELECT queue_maint_rotate_step1($1)`, queueName); err != nil {
 		return fmt.Errorf("pgque maintain rotate step1 %s: %w", queueName, err)
 	}
 	return nil
 }
 
 func (c pgQueClient) rotateTablesStep2(ctx context.Context) error {
-	if _, err := c.db.Exec(ctx, `SELECT pgque.maint_rotate_tables_step2()`); err != nil {
+	if _, err := c.db.Exec(ctx, `SELECT queue_maint_rotate_step2()`); err != nil {
 		return fmt.Errorf("pgque maintain rotate step2: %w", err)
 	}
 	return nil
