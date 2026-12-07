@@ -297,17 +297,21 @@ func (b *Budgets) Admit(ctx context.Context, claim RunClaim) error {
 // errCounterUnseeded rolls back a decision that met a counter of another window.
 var errCounterUnseeded = errors.New("budget counter does not cover the current window")
 
-// seeded runs decide, and when it reports a counter that does not cover its window, seeds
-// the counters and runs it once more.
+// maxCounterSeeds is how often one decision seeds before it fails. A seeded counter goes
+// only when it is dropped or reseeded for another timezone under the decision.
+const maxCounterSeeds = 3
+
+// seeded runs decide, and while it reports a counter that does not cover its window, seeds
+// the counters and runs it again.
 func (b *Budgets) seeded(ctx context.Context, scope store.ProjectScope, applied []appliedBudget, decide func() error) error {
 	err := decide()
-	if !errors.Is(err, errCounterUnseeded) {
-		return err
+	for seeds := 0; seeds < maxCounterSeeds && errors.Is(err, errCounterUnseeded); seeds++ {
+		if err := b.data.SeedCostBudgetCounters(ctx, scope, windowsOf(applied)); err != nil {
+			return err
+		}
+		err = decide()
 	}
-	if err := b.data.SeedCostBudgetCounters(ctx, scope, windowsOf(applied)); err != nil {
-		return err
-	}
-	return decide()
+	return err
 }
 
 // admit reserves with one conditional write. Only when a budget stands in the way does it
