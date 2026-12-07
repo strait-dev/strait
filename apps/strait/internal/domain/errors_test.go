@@ -11,10 +11,8 @@ import (
 func TestInvalidTransitionError_Error(t *testing.T) {
 	t.Parallel()
 	err := &InvalidTransitionError{Subject: "run", From: "queued", To: "completed"}
-	got := err.Error()
-	assert.Contains(t, got, "queued")
-	assert.Contains(t, got, "completed")
-	assert.Contains(t, got, "run")
+	assert.Equal(t, "invalid transition: queued -> completed", err.Error())
+	assert.Equal(t, "run", err.Subject, "the subject travels as a field")
 }
 
 func TestUnknownValueError_Error(t *testing.T) {
