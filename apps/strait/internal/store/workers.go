@@ -377,7 +377,9 @@ func (q *Queries) DeleteStaleOfflineWorkers(ctx context.Context, cutoff time.Tim
 	return tag.RowsAffected(), nil
 }
 
-// CreateWorkerTask records a task assignment.
+// CreateWorkerTask records a task assignment. It is the last write before a run is sent to a
+// worker, so it records nothing and returns domain.ErrRunCanceled for a run canceled since its
+// claim, at no extra round trip.
 func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkerTask")
 	defer span.End()
@@ -385,13 +387,17 @@ func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) er
 		t.Attempt = 1
 	}
 
-	_, err := q.db.Exec(ctx,
+	tag, err := q.db.Exec(ctx,
 		`INSERT INTO worker_tasks (id, worker_id, run_id, project_id, attempt, status, assigned_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+		 SELECT $1::uuid, $2::text, $3::uuid, $4::uuid, $5::int, $6::text, NOW()
+		 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE id = $3::uuid AND state = 'canceled')`,
 		t.ID, t.WorkerID, t.RunID, t.ProjectID, t.Attempt, string(t.Status),
 	)
 	if err != nil {
 		return fmt.Errorf("create worker task: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("create worker task: %w", domain.ErrRunCanceled)
 	}
 	return nil
 }

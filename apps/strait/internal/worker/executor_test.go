@@ -45,6 +45,7 @@ type mockExecutorStore struct {
 	insertEventFn            func(ctx context.Context, event *domain.RunEvent) error
 	getEndpointHealthScoreFn func(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
 	claimHealthProbeFn       func(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
+	listCanceledFn           func(ctx context.Context, runIDs []string) ([]string, error)
 	recordHealthResultErr    error
 
 	mu               sync.Mutex
@@ -116,6 +117,13 @@ func (m *mockExecutorStore) ListJobSecretsByJob(ctx context.Context, _ orcstore.
 		return nil, nil
 	}
 	return m.listSecretsFn(ctx, jobID, environment)
+}
+
+func (m *mockExecutorStore) ListCanceledRunIDs(ctx context.Context, _ orcstore.SystemScope, runIDs []string) ([]string, error) {
+	if m.listCanceledFn == nil {
+		return nil, nil
+	}
+	return m.listCanceledFn(ctx, runIDs)
 }
 
 func (m *mockExecutorStore) UpdateHeartbeat(ctx context.Context, id string) error {

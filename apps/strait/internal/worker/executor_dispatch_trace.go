@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptrace"
 	"sync"
 	"time"
@@ -122,6 +123,14 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 	target, opts, err := e.httpCall(job.EndpointURL, job, run, buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint))
 	if err != nil {
 		return nil, nil, err
+	}
+
+	if err := e.checkNotCanceled(tracedCtx, run); err != nil {
+		if errors.Is(err, domain.ErrRunCanceled) {
+			return nil, nil, err
+		}
+		// Nothing was sent, so the run waits like one whose inputs could not be read.
+		return nil, nil, newSetupError(false, "%w", err)
 	}
 
 	result, err := dispatch.Call(tracedCtx, target, run.Payload, opts)

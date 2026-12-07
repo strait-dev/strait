@@ -95,6 +95,9 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	result, execTrace, err := e.tracedDispatch(execCtx, job, run)
 	crashpoint.Hit(crashpoint.WorkerAfterDispatch)
 	populateExecutionTraceRunTimings(execTrace, run, executeStart, time.Now())
+	if errors.Is(err, domain.ErrRunCanceled) {
+		return
+	}
 	if err != nil {
 		var setupErr *dispatch.SetupError
 		if errors.As(err, &setupErr) {
@@ -105,6 +108,9 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 		fallback := e.tryFallbackDispatch(ctx, job, run, err, attemptTimeout)
 		if fallback.succeeded {
 			e.handleSuccessWithStats(ctx, run, job, fallback.result, execTrace, readiness.prefetch.adaptiveStats)
+			return
+		}
+		if errors.Is(fallback.err, domain.ErrRunCanceled) {
 			return
 		}
 		if fallback.err != nil {
@@ -203,6 +209,14 @@ func (e *Executor) tryFallbackDispatch(
 	target, opts, err := e.httpCall(job.FallbackEndpointURL, job, run, headers)
 	if err != nil {
 		return fallbackAttempt{err: errors.Join(primaryErr, err)}
+	}
+	if err := e.checkNotCanceled(fallbackCtx, run); err != nil {
+		if errors.Is(err, domain.ErrRunCanceled) {
+			return fallbackAttempt{err: err}
+		}
+		// No second call was made, so the primary's failure stands on its own.
+		e.logger.Warn("fallback skipped", "run_id", run.ID, "error", err)
+		return fallbackAttempt{}
 	}
 	result, err := dispatch.Fallback(fallbackCtx, target, run.Payload, opts, primaryErr)
 	if err != nil {

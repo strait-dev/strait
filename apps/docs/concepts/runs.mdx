@@ -48,7 +48,7 @@ When an attempt fails, Strait retries according to the job policy. When no furth
 
 When a run times out, Strait cancels the call in flight and the child runs it spawned. A response that arrives for a `canceled` or `timed_out` run is recorded and ignored.
 
-Canceling a run takes effect at once. A connected worker running it receives a cancel message within the server's heartbeat interval (10 seconds by default). A request to your HTTP endpoint that is already in flight is not interrupted.
+Canceling a run takes effect at once. A run canceled after it was claimed but before Strait sends it is not sent to your endpoint or worker. A connected worker running it receives a cancel message within the server's heartbeat interval (10 seconds by default). A request to your HTTP endpoint that is already in flight is not interrupted.
 
 ### Child Runs
 

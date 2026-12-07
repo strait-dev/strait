@@ -46,6 +46,7 @@ type ExecutorStore interface {
 		lastLatencyMs float64,
 	) (*domain.EndpointHealthScore, error)
 	CountExecutingRunsByOrg(ctx context.Context, orgID string) (int, error)
+	ListCanceledRunIDs(ctx context.Context, system store.SystemScope, runIDs []string) ([]string, error)
 }
 
 type existingRunEnqueuer interface {
