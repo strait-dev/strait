@@ -90,4 +90,29 @@ func TestAnalyticsCountsOnClickHouse(t *testing.T) {
 		assert.Equal(t, 1, volume[0].Received)
 		assert.Equal(t, 1, volume[0].TimedOut)
 	})
+	t.Run("INS-012 a project with no received waits has zero latency", func(t *testing.T) {
+		stats, err := analytics.GetEventLatency(ctx, "project-empty", at.Add(-time.Hour), at.Add(time.Hour))
+		require.NoError(t, err)
+		assert.Zero(t, *stats)
+	})
+
+	t.Run("INS-012 INS-090 a received wait written twice counts once toward latency", func(t *testing.T) {
+		received := func(id string, waited time.Duration) clickhouse.EventTriggerEventRecord {
+			return clickhouse.EventTriggerEventRecord{
+				TriggerID: id, EventKey: "key-" + id, ProjectID: "project-latency", SourceType: "workflow_step",
+				Status: "received", WaitDurationMs: uint64(waited.Milliseconds()), CreatedAt: at,
+			}
+		}
+		require.NoError(t, exporter.Insert(ctx, []any{
+			received("quick", time.Second),
+			received("quick", time.Second),
+			received("slow", 3*time.Second),
+		}))
+
+		stats, err := analytics.GetEventLatency(ctx, "project-latency", at.Add(-time.Hour), at.Add(time.Hour))
+		require.NoError(t, err)
+		assert.Equal(t, 2, stats.Count)
+		assert.InDelta(t, 2000, stats.AvgMs, 0.001)
+		assert.InDelta(t, 2000, stats.P50Ms, 0.001)
+	})
 }
