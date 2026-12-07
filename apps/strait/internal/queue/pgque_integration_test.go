@@ -119,6 +119,12 @@ func TestPgQue_EnqueueInTxWorkerRunOnFreshRouteIsClaimable(t *testing.T) {
 
 	tx, err := testDB.Pool.Begin(ctx)
 	require.NoError(t, err)
+	// The transaction takes its id, then a later one commits. A queue created inside tx would
+	// take its first tick with tx already counted as seen, and skip the ready event for good.
+	_, err = tx.Exec(ctx, `SELECT pg_current_xact_id()`)
+	require.NoError(t, err)
+	_, err = testDB.Pool.Exec(ctx, `SELECT pg_current_xact_id()`)
+	require.NoError(t, err)
 
 	run := &domain.JobRun{
 		ID:            newID(),

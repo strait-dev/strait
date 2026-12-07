@@ -155,6 +155,9 @@ func (q *PgQueQueue) ensureCachedRouteKeyOnce(
 	return nil
 }
 
+// ensureRouteCached creates the route once per process, on the queue's own connection and never
+// on a caller's transaction: a PgQue queue takes its first tick when it is created, and a tick
+// taken inside the transaction that sends an event can count that event as already read.
 func (q *PgQueQueue) ensureRouteCached(ctx context.Context, state *pgQueRouteState, routeKey, queueName string) error {
 	if state.configured.Load() {
 		return nil
