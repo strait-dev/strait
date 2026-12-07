@@ -1076,13 +1076,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-role", Method: http.MethodPatch, Path: "/v1/roles/{roleID}",
 		Summary: "Update a role", Description: "Updates an existing role's name or permissions.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleUpdateRole)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-role", Method: http.MethodDelete, Path: "/v1/roles/{roleID}",
 		Summary: "Delete a role", Description: "Permanently deletes a custom role. Members with this role lose its permissions.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleDeleteRole)
 
 	// -- RBAC: Members --
@@ -1107,7 +1107,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "remove-member", Method: http.MethodDelete, Path: "/v1/members/{userID}",
 		Summary: "Remove a member", Description: "Removes a user's role assignment from the current project.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleRemoveMember)
 
 	// -- RBAC: Seed Roles --

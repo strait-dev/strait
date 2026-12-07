@@ -226,10 +226,10 @@ func TestHandleRevokeAPIKey_Success(t *testing.T) {
 	t.Parallel()
 	var revokedID string
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, id string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, id string) error {
 			revokedID = id
 			return nil
 		},
@@ -238,7 +238,7 @@ func TestHandleRevokeAPIKey_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.Equal(t, "key-123", revokedID)
@@ -254,10 +254,10 @@ func TestHandleRevokeAPIKey_GRPCEnabledRequiresPubSubBeforeRevoking(t *testing.T
 	t.Parallel()
 	revoked := false
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			revoked = true
 			return nil
 		},
@@ -276,7 +276,7 @@ func TestHandleRevokeAPIKey_GRPCEnabledRequiresPubSubBeforeRevoking(t *testing.T
 	t.Cleanup(srv.Close)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
 	require.Equal(t, http.StatusServiceUnavailable,
 
 		w.Code,
@@ -288,10 +288,10 @@ func TestHandleRevokeAPIKey_GRPCEnabledPublishFailureReturnsUnavailable(t *testi
 	t.Parallel()
 	revoked := false
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			revoked = true
 			return nil
 		},
@@ -313,7 +313,7 @@ func TestHandleRevokeAPIKey_GRPCEnabledPublishFailureReturnsUnavailable(t *testi
 	t.Cleanup(srv.Close)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
 	require.Equal(t, http.StatusServiceUnavailable,
 
 		w.Code,
@@ -329,10 +329,10 @@ func TestHandleRevokeAPIKey_AlreadyRevokedRetriesBroadcast(t *testing.T) {
 	revokeCalled := false
 	published := false
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test", RevokedAt: &revokedAt}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			revokeCalled = true
 			return nil
 		},
@@ -360,7 +360,7 @@ func TestHandleRevokeAPIKey_AlreadyRevokedRetriesBroadcast(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.False(t, revokeCalled)
@@ -371,7 +371,7 @@ func TestHandleRevokeAPIKey_AlreadyRevokedRetriesBroadcast(t *testing.T) {
 func TestHandleRevokeAPIKey_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return errors.New("not found")
 		},
 	}
@@ -379,7 +379,7 @@ func TestHandleRevokeAPIKey_NotFound(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
 	require.Equal(t, http.StatusNotFound,
 		w.
 			Code)
@@ -963,10 +963,10 @@ func TestOrgScopedKey_RevokeWorks(t *testing.T) {
 	t.Parallel()
 	var revokedID string
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, id string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, id string) error {
 			revokedID = id
 			return nil
 		},
@@ -975,7 +975,7 @@ func TestOrgScopedKey_RevokeWorks(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-org-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-org-1", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.Equal(t, "key-org-1",

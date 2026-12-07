@@ -103,7 +103,7 @@ type AutoRotateAPIKeysStore interface {
 	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
 	CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
 	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
-	RevokeAPIKey(ctx context.Context, id string) error
+	RevokeAPIKey(ctx context.Context, scope store.ProjectScope, id string) error
 	DisableAPIKeyAutoRotation(ctx context.Context, id string) error
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 }
@@ -1547,7 +1547,7 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 				"new_key_id", newKey.ID,
 				"error", err,
 			)
-			if revokeErr := rotateStore.RevokeAPIKey(ctx, newKey.ID); revokeErr != nil {
+			if revokeErr := revokeRotatedKey(ctx, rotateStore, newKey); revokeErr != nil {
 				r.logger.Error("failed to revoke undelivered auto-rotated api key", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", revokeErr)
 			}
 			continue
@@ -1555,7 +1555,7 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 
 		if err := rotateStore.MarkAPIKeyRotated(ctx, oldKey.ID, newKey.ID, graceExpiresAt); err != nil {
 			r.logger.Error("failed to mark old api key rotated; revoking delivered replacement", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", err)
-			if revokeErr := rotateStore.RevokeAPIKey(ctx, newKey.ID); revokeErr != nil {
+			if revokeErr := revokeRotatedKey(ctx, rotateStore, newKey); revokeErr != nil {
 				r.logger.Error("failed to revoke auto-rotated api key after mark failure", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", revokeErr)
 			}
 			continue
@@ -1767,4 +1767,13 @@ func (r *Reaper) monitorQueueDepth(ctx context.Context) {
 		)
 		r.queueAlertCooldown[d.JobID] = now
 	}
+}
+
+// revokeRotatedKey revokes a replacement key that must not stay usable.
+func revokeRotatedKey(ctx context.Context, keys AutoRotateAPIKeysStore, key *domain.APIKey) error {
+	scope, err := store.NewProjectScope(key.ProjectID)
+	if err != nil {
+		return fmt.Errorf("revoke rotated api key: %w", err)
+	}
+	return keys.RevokeAPIKey(ctx, scope, key.ID)
 }

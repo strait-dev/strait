@@ -33,6 +33,14 @@ func projectRoleScanFn(now time.Time, withParent bool, isSystem bool) func(dest 
 	}
 }
 
+// noProjectAdminRow answers the admin check for a project with no admin.
+func noProjectAdminRow(context.Context, string, ...any) pgx.Row {
+	return &mockRow{scanFn: func(dest ...any) error {
+		*(dest[0].(*bool)) = false
+		return nil
+	}}
+}
+
 func TestRBACProjectRolesUnit(t *testing.T) {
 	t.Parallel()
 
@@ -107,7 +115,7 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				switch {
 				case strings.Contains(sql, "SELECT id, project_id"):
-					require.Equal(t, []any{"role-1"}, args)
+					require.Equal(t, []any{"role-1", unitScopeProjectID}, args)
 					return &mockRow{scanFn: projectRoleScanFn(now, false, false)}
 				case strings.Contains(sql, "UPDATE project_roles"):
 					return &mockRow{scanFn: func(dest ...any) error {
@@ -127,13 +135,16 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 				return &mockRows{scanFns: []func(dest ...any) error{projectRoleScanFn(now, true, false)}}, nil
 			},
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				if strings.Contains(sql, "pg_advisory_xact_lock") {
+					return pgconn.NewCommandTag("SELECT 1"), nil
+				}
 				require.Contains(t, sql, "DELETE FROM project_roles")
-				require.Equal(t, []any{"role-1"}, args)
+				require.Equal(t, []any{"role-1", unitScopeProjectID}, args)
 				return pgconn.NewCommandTag("DELETE 1"), nil
 			},
 		}
 
-		role, err := New(db).GetProjectRole(context.Background(), "role-1")
+		role, err := New(db).GetProjectRole(context.Background(), scopedProject(unitScopeProjectID), "role-1")
 		require.NoError(t, err)
 		require.Equal(t, "role description", role.Description)
 
@@ -142,20 +153,21 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 		require.Len(t, roles, 1)
 		require.Equal(t, "parent-role", roles[0].ParentRoleID)
 
-		require.NoError(t, New(db).UpdateProjectRole(context.Background(), &domain.ProjectRole{ID: "role-1", Name: "updated"}))
-		require.NoError(t, New(db).DeleteProjectRole(context.Background(), "role-1"))
+		require.NoError(t, New(db).UpdateProjectRole(context.Background(), scopedProject(unitScopeProjectID), &domain.ProjectRole{ID: "role-1", Name: "updated"}))
+		require.NoError(t, New(db).DeleteProjectRole(context.Background(), scopedProject(unitScopeProjectID), "role-1"))
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		_, err = New(db).GetProjectRole(context.Background(), "missing")
+		_, err = New(db).GetProjectRole(context.Background(), scopedProject(unitScopeProjectID), "missing")
 		require.ErrorIs(t, err, ErrRoleNotFound)
-		require.ErrorIs(t, New(db).UpdateProjectRole(context.Background(), &domain.ProjectRole{ID: "missing"}), ErrRoleNotFound)
+		require.ErrorIs(t, New(db).UpdateProjectRole(context.Background(), scopedProject(unitScopeProjectID), &domain.ProjectRole{ID: "missing"}), ErrRoleNotFound)
 
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.NewCommandTag("DELETE 0"), nil
 		}
-		require.ErrorIs(t, New(db).DeleteProjectRole(context.Background(), "missing"), ErrRoleNotFound)
+		db.queryRowFn = noProjectAdminRow
+		require.ErrorIs(t, New(db).DeleteProjectRole(context.Background(), scopedProject(unitScopeProjectID), "missing"), ErrRoleNotFound)
 	})
 
 	t.Run("update blocks system roles self parents and cycles", func(t *testing.T) {
@@ -199,7 +211,7 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 					},
 				}
 
-				err := New(db).UpdateProjectRole(context.Background(), tc.role)
+				err := New(db).UpdateProjectRole(context.Background(), scopedProject(unitScopeProjectID), tc.role)
 				if tc.wantIs != nil {
 					require.ErrorIs(t, err, tc.wantIs)
 				} else {
@@ -221,6 +233,8 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				switch {
+				case strings.Contains(sql, "AS has_admin"):
+					return noProjectAdminRow(context.Background(), sql)
 				case strings.Contains(sql, "FROM org_members"):
 					// The user is not an outsider of the project's organization.
 					return &mockRow{scanFn: func(...any) error { return nil }}
@@ -260,6 +274,9 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 				}}, nil
 			},
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				if strings.Contains(sql, "pg_advisory_xact_lock") {
+					return pgconn.NewCommandTag("SELECT 1"), nil
+				}
 				require.Contains(t, sql, "DELETE FROM project_member_roles")
 				require.Equal(t, []any{"project-1", "user-1"}, args)
 				return pgconn.NewCommandTag("DELETE 1"), nil
@@ -290,6 +307,7 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.NewCommandTag("DELETE 0"), nil
 		}
+		db.queryRowFn = noProjectAdminRow
 		require.ErrorIs(t, New(db).RemoveMemberRole(context.Background(), "project-1", "missing"), ErrMemberNotFound)
 	})
 

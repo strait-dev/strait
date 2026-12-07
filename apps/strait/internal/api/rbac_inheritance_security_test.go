@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -22,7 +23,7 @@ func rbacGrantCtx(scopes ...string) context.Context {
 func TestRBACInheritance_CreateRoleRequiresGrantOfInheritedParentPermissions(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			require.Equal(t, "role-parent",
 				id)
 
@@ -55,7 +56,7 @@ func TestRBACInheritance_CreateRoleRequiresGrantOfInheritedParentPermissions(t *
 func TestRBACInheritance_UpdateRoleRequiresGrantOfInheritedParentPermissions(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			switch id {
 			case "role-child":
 				return &domain.ProjectRole{
@@ -74,7 +75,7 @@ func TestRBACInheritance_UpdateRoleRequiresGrantOfInheritedParentPermissions(t *
 				return nil, nil
 			}
 		},
-		UpdateProjectRoleFunc: func(_ context.Context, _ *domain.ProjectRole) error {
+		UpdateProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.ProjectRole) error {
 			require.Fail(t,
 
 				"UpdateProjectRole must not run when parent grants permissions the caller lacks")
@@ -100,7 +101,7 @@ func TestRBACInheritance_UpdateRoleRequiresGrantOfInheritedParentPermissions(t *
 func TestRBACInheritance_AssignMemberRequiresGrantOfInheritedParentPermissions(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			switch id {
 			case "role-child":
 				return &domain.ProjectRole{
@@ -142,7 +143,7 @@ func TestRBACInheritance_AssignMemberRequiresGrantOfInheritedParentPermissions(t
 func TestRBACInheritance_BulkAssignRejectsInheritedParentEscalation(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			switch id {
 			case "role-child":
 				return &domain.ProjectRole{

@@ -74,7 +74,7 @@ func TestAccessKeyRotationIntegrationP2(t *testing.T) {
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM api_keys WHERE project_id = $1`, projectID).Scan(&keys))
 		assert.Equal(t, 2, keys, "the old key plus exactly one replacement; every losing key was rolled back")
 
-		after, err := q.GetAPIKeyByID(ctx, old.ID)
+		after, err := q.GetAPIKeyByID(ctx, scopedProject(old.ProjectID), old.ID)
 		require.NoError(t, err)
 		assert.NotEmpty(t, after.ReplacedByKeyID)
 		assert.NotNil(t, after.GraceExpiresAt)
@@ -190,7 +190,7 @@ func TestAccessRBACIntegrationP2(t *testing.T) {
 
 		for name, parent := range map[string]string{"itself": a.ID, "its child": b.ID, "its grandchild": c.ID} {
 			a.ParentRoleID = parent
-			err := q.UpdateProjectRole(ctx, a)
+			err := q.UpdateProjectRole(ctx, scopedProject(a.ProjectID), a)
 			require.ErrorIs(t, err, store.ErrRoleParentCycle, name)
 		}
 		a.ParentRoleID = ""

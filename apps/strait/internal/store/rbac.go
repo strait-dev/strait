@@ -61,16 +61,22 @@ func (q *Queries) CreateProjectRole(ctx context.Context, role *domain.ProjectRol
 	return nil
 }
 
-func (q *Queries) GetProjectRole(ctx context.Context, id string) (*domain.ProjectRole, error) {
+// GetProjectRole returns a role of the scope's project. A role of another
+// project is ErrRoleNotFound.
+func (q *Queries) GetProjectRole(ctx context.Context, scope ProjectScope, id string) (*domain.ProjectRole, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetProjectRole")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get project role: %w", err)
+	}
 	query := `
 		SELECT id, project_id, name, description, permissions, parent_role_id, is_system, created_at, updated_at
 		FROM project_roles
-		WHERE id = $1`
+		WHERE id = $1 AND project_id = $2`
 
-	role, err := scanProjectRole(q.db.QueryRow(ctx, query, id))
+	role, err := scanProjectRole(q.db.QueryRow(ctx, query, id, projectID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrRoleNotFound
@@ -120,26 +126,36 @@ func (q *Queries) ListProjectRoles(ctx context.Context, projectID string, limit 
 	return roles, rows.Err()
 }
 
-func (q *Queries) DeleteProjectRole(ctx context.Context, id string) error {
+// DeleteProjectRole removes a custom role and the assignments of it. It is
+// ErrLastAdmin when that would leave the project with no admin.
+func (q *Queries) DeleteProjectRole(ctx context.Context, scope ProjectScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteProjectRole")
 	defer span.End()
 
-	query := `DELETE FROM project_roles WHERE id = $1 AND is_system = FALSE`
-	tag, err := q.db.Exec(ctx, query, id)
+	projectID, _, err := bindScope(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete project role: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrRoleNotFound
-	}
-	return nil
+	return q.keepOneAdmin(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		query := `DELETE FROM project_roles WHERE id = $1 AND project_id = $2 AND is_system = FALSE`
+		tag, err := q.db.Exec(ctx, query, id, projectID)
+		if err != nil {
+			return fmt.Errorf("delete project role: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrRoleNotFound
+		}
+		return nil
+	})
 }
 
-func (q *Queries) UpdateProjectRole(ctx context.Context, role *domain.ProjectRole) error {
+// UpdateProjectRole changes a custom role of the scope's project. It is
+// ErrLastAdmin when that would leave the project with no admin.
+func (q *Queries) UpdateProjectRole(ctx context.Context, scope ProjectScope, role *domain.ProjectRole) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateProjectRole")
 	defer span.End()
 
-	existing, err := q.GetProjectRole(ctx, role.ID)
+	existing, err := q.GetProjectRole(ctx, scope, role.ID)
 	if err != nil {
 		return err
 	}
@@ -163,23 +179,24 @@ func (q *Queries) UpdateProjectRole(ctx context.Context, role *domain.ProjectRol
 		}
 	}
 
-	query := `
-		UPDATE project_roles
-		SET name = $1, description = $2, permissions = $3, parent_role_id = $4, updated_at = NOW()
-		WHERE id = $5 AND is_system = FALSE
-		RETURNING updated_at`
+	return q.keepOneAdmin(ctx, existing.ProjectID, func(ctx context.Context, q *Queries) error {
+		query := `
+			UPDATE project_roles
+			SET name = $1, description = $2, permissions = $3, parent_role_id = $4, updated_at = NOW()
+			WHERE id = $5 AND project_id = $6 AND is_system = FALSE
+			RETURNING updated_at`
 
-	err = q.db.QueryRow(ctx, query,
-		role.Name, role.Description, role.Permissions, dbscan.NilIfEmptyString(role.ParentRoleID), role.ID,
-	).Scan(&role.UpdatedAt)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrRoleNotFound
+		err := q.db.QueryRow(ctx, query,
+			role.Name, role.Description, role.Permissions, dbscan.NilIfEmptyString(role.ParentRoleID), role.ID, role.ProjectID,
+		).Scan(&role.UpdatedAt)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrRoleNotFound
+			}
+			return fmt.Errorf("update project role: %w", err)
 		}
-		return fmt.Errorf("update project role: %w", err)
-	}
-
-	return nil
+		return nil
+	})
 }
 
 // AssignMemberRole assigns (or reassigns) a user to a role in a project.
@@ -204,12 +221,13 @@ func (q *Queries) AssignMemberRole(ctx context.Context, m *domain.ProjectMemberR
 
 	// Reassigning keeps the existing row, so the id comes back from the row and the
 	// caller sees the stored assignment, not the id it generated.
-	err := q.db.QueryRow(ctx, query, m.ID, m.ProjectID, m.UserID, m.RoleID, m.GrantedBy).Scan(&m.ID, &m.CreatedAt)
-	if err != nil {
-		return fmt.Errorf("assign member role: %w", err)
-	}
-
-	return nil
+	return q.keepOneAdmin(ctx, m.ProjectID, func(ctx context.Context, q *Queries) error {
+		err := q.db.QueryRow(ctx, query, m.ID, m.ProjectID, m.UserID, m.RoleID, m.GrantedBy).Scan(&m.ID, &m.CreatedAt)
+		if err != nil {
+			return fmt.Errorf("assign member role: %w", err)
+		}
+		return nil
+	})
 }
 
 func (q *Queries) GetMemberRole(ctx context.Context, projectID, userID string) (*domain.ProjectMemberRole, error) {
@@ -239,19 +257,23 @@ func (q *Queries) GetMemberRole(ctx context.Context, projectID, userID string) (
 	return &m, nil
 }
 
+// RemoveMemberRole ends a member's role in a project. It is ErrLastAdmin for
+// the project's only admin.
 func (q *Queries) RemoveMemberRole(ctx context.Context, projectID, userID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RemoveMemberRole")
 	defer span.End()
 
-	query := `DELETE FROM project_member_roles WHERE project_id = $1 AND user_id = $2`
-	tag, err := q.db.Exec(ctx, query, projectID, userID)
-	if err != nil {
-		return fmt.Errorf("remove member role: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrMemberNotFound
-	}
-	return nil
+	return q.keepOneAdmin(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		query := `DELETE FROM project_member_roles WHERE project_id = $1 AND user_id = $2`
+		tag, err := q.db.Exec(ctx, query, projectID, userID)
+		if err != nil {
+			return fmt.Errorf("remove member role: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrMemberNotFound
+		}
+		return nil
+	})
 }
 
 func (q *Queries) ListProjectMembers(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectMemberRole, error) {

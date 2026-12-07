@@ -46,6 +46,10 @@ func (s *Server) rolePermissionsIncludingParents(ctx context.Context, projectID 
 	if parentRoleID == "" {
 		return effective, nil
 	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]struct{}{}
 	currentParent := parentRoleID
 	for depth := 0; currentParent != ""; depth++ {
@@ -56,7 +60,7 @@ func (s *Server) rolePermissionsIncludingParents(ctx context.Context, projectID 
 			return nil, huma.Error400BadRequest("parent role chain contains a cycle")
 		}
 		seen[currentParent] = struct{}{}
-		parent, err := s.store.GetProjectRole(ctx, currentParent)
+		parent, err := s.store.GetProjectRole(ctx, scope, currentParent)
 		if err != nil {
 			if errors.Is(err, store.ErrRoleNotFound) {
 				return nil, huma.Error400BadRequest("parent role not found")
@@ -410,7 +414,11 @@ type GetRoleInput struct {
 type GetRoleOutput struct{ Body any }
 
 func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRoleOutput, error) {
-	role, err := s.store.GetProjectRole(ctx, input.RoleID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	role, err := s.store.GetProjectRole(ctx, scope, input.RoleID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found")
@@ -426,7 +434,7 @@ func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRo
 	lineage := make([]domain.ProjectRole, 0, 4)
 	currentParent := role.ParentRoleID
 	for depth := 0; depth < 20 && currentParent != ""; depth++ {
-		parent, parentErr := s.store.GetProjectRole(ctx, currentParent)
+		parent, parentErr := s.store.GetProjectRole(ctx, scope, currentParent)
 		if parentErr != nil {
 			if errors.Is(parentErr, store.ErrRoleNotFound) {
 				break
@@ -469,7 +477,11 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	roleID := input.RoleID
-	previousRole, err := s.store.GetProjectRole(ctx, roleID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	previousRole, err := s.store.GetProjectRole(ctx, scope, roleID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found")
@@ -491,7 +503,10 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 		return nil, huma.Error500InternalServerError("failed to load role assignments")
 	}
 	role := &domain.ProjectRole{ID: roleID, Name: req.Name, Description: req.Description, Permissions: req.Permissions, ParentRoleID: req.ParentRoleID}
-	if err := s.store.UpdateProjectRole(ctx, role); err != nil {
+	if err := s.roles().Update(ctx, scope, role); err != nil {
+		if errors.Is(err, access.ErrLastAdmin) {
+			return nil, huma.Error409Conflict(access.LastAdminReason)
+		}
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found or is a system role")
 		}
@@ -500,7 +515,7 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 		}
 		return nil, huma.Error500InternalServerError("failed to update role")
 	}
-	updated, err := s.store.GetProjectRole(ctx, roleID)
+	updated, err := s.store.GetProjectRole(ctx, scope, roleID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found")
@@ -520,7 +535,11 @@ type DeleteRoleInput struct {
 }
 
 func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (*struct{}, error) {
-	role, err := s.store.GetProjectRole(ctx, input.RoleID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	role, err := s.store.GetProjectRole(ctx, scope, input.RoleID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found or is a system role")
@@ -535,7 +554,10 @@ func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to load role assignments")
 	}
-	if err := s.store.DeleteProjectRole(ctx, input.RoleID); err != nil {
+	if err := s.roles().Delete(ctx, scope, input.RoleID); err != nil {
+		if errors.Is(err, access.ErrLastAdmin) {
+			return nil, huma.Error409Conflict(access.LastAdminReason)
+		}
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found or is a system role")
 		}
@@ -575,7 +597,11 @@ func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInpu
 	if caller != "" && caller == req.UserID {
 		return nil, huma.Error403Forbidden("cannot assign a role to yourself")
 	}
-	targetRole, err := s.store.GetProjectRole(ctx, req.RoleID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	targetRole, err := s.store.GetProjectRole(ctx, scope, req.RoleID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error400BadRequest("role not found")
@@ -601,6 +627,9 @@ func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInpu
 		if errors.Is(err, projects.ErrNotOrgMember) {
 			return nil, huma.Error400BadRequest(notOrgMemberMessage)
 		}
+		if errors.Is(err, access.ErrLastAdmin) {
+			return nil, huma.Error409Conflict(access.LastAdminReason)
+		}
 		return nil, huma.Error500InternalServerError("failed to assign role")
 	}
 	s.invalidatePermissionCacheForUser(ctx, m.ProjectID, m.UserID)
@@ -618,6 +647,10 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 	}
 	projectID := projectIDFromContext(ctx)
 	actor := actorFromContext(ctx)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	results := make([]bulkAssignMemberResult, 0, len(req.Items))
 	for _, item := range req.Items {
 		if item.UserID == "" || item.RoleID == "" {
@@ -628,7 +661,7 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "cannot assign a role to yourself"})
 			continue
 		}
-		targetRole, err := s.store.GetProjectRole(ctx, item.RoleID)
+		targetRole, err := s.store.GetProjectRole(ctx, scope, item.RoleID)
 		if err != nil {
 			if errors.Is(err, store.ErrRoleNotFound) {
 				results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "role not found"})
@@ -660,6 +693,9 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 			if errors.Is(err, projects.ErrNotOrgMember) {
 				message = notOrgMemberMessage
 			}
+			if errors.Is(err, access.ErrLastAdmin) {
+				message = access.LastAdminReason
+			}
 			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: message})
 			continue
 		}
@@ -689,7 +725,12 @@ func (s *Server) assignMemberRoleWithLimit(ctx context.Context, m *domain.Projec
 			}
 		}
 	}
-	return s.projectService().AssignRole(ctx, m)
+	return access.RoleError(s.projectService().AssignRole(ctx, m))
+}
+
+// roles is the access module's role changes over the server's store.
+func (s *Server) roles() access.Roles {
+	return access.Roles{Store: s.store}
 }
 
 const notOrgMemberMessage = "user is not a member of the project's organization"
@@ -721,7 +762,10 @@ func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInpu
 	userID := input.UserID
 	projectID := projectIDFromContext(ctx)
 	memberRole, _ := s.store.GetMemberRole(ctx, projectID, userID)
-	if err := s.store.RemoveMemberRole(ctx, projectID, userID); err != nil {
+	if err := s.roles().Remove(ctx, projectID, userID); err != nil {
+		if errors.Is(err, access.ErrLastAdmin) {
+			return nil, huma.Error409Conflict(access.LastAdminReason)
+		}
 		if errors.Is(err, store.ErrMemberNotFound) {
 			return nil, huma.Error404NotFound("member not found")
 		}

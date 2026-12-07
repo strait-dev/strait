@@ -83,10 +83,10 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			path:   "/v1/api-keys/key-1",
 			body:   "",
 			setup: func(ms *APIStoreMock) {
-				ms.GetAPIKeyByIDFunc = func(_ context.Context, id string) (*domain.APIKey, error) {
+				ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 					return &domain.APIKey{ID: id, ProjectID: "proj-1"}, nil
 				}
-				ms.RevokeAPIKeyFunc = func(_ context.Context, _ string) error {
+				ms.RevokeAPIKeyFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 					return forcedErr
 				}
 			},

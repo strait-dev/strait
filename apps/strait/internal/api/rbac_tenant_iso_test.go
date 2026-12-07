@@ -24,10 +24,10 @@ func TestTenantIso_RBAC_UpdateRole_RejectsCrossProject(t *testing.T) {
 
 	updated := false
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			return &domain.ProjectRole{ID: id, ProjectID: "proj-other", Name: "old", Permissions: []string{"jobs:read"}}, nil
 		},
-		UpdateProjectRoleFunc: func(_ context.Context, _ *domain.ProjectRole) error {
+		UpdateProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.ProjectRole) error {
 			updated = true
 			return nil
 		},
@@ -54,10 +54,10 @@ func TestTenantIso_RBAC_UpdateRole_RejectsStoreError(t *testing.T) {
 
 	updated := false
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 			return nil, errors.New("transient db error")
 		},
-		UpdateProjectRoleFunc: func(_ context.Context, _ *domain.ProjectRole) error {
+		UpdateProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.ProjectRole) error {
 			updated = true
 			return nil
 		},
@@ -90,7 +90,7 @@ func TestTenantIso_RBAC_GetRole_LineageStopsAtForeignParent(t *testing.T) {
 		"role_sys":       {ID: "role_sys", ProjectID: "", ParentRoleID: ""},
 	}
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			r, ok := roles[id]
 			if !ok {
 				return nil, store.ErrRoleNotFound

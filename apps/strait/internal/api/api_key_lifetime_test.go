@@ -156,7 +156,7 @@ func TestRotateAPIKey_MaxLifetime_AutoCapsLegacyNoExpiry(t *testing.T) {
 
 	var created *domain.APIKey
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -191,7 +191,7 @@ func TestRotateAPIKey_NoMaxLifetime_RejectsLegacyNoExpiry(t *testing.T) {
 
 	createCalled := false
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -226,7 +226,7 @@ func TestRotateAPIKey_MaxLifetime_RejectsOverlongLegacyExpiry(t *testing.T) {
 	overlong := time.Now().Add(365 * 24 * time.Hour)
 	createCalled := false
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID:        id,
 				ProjectID: "proj-1",

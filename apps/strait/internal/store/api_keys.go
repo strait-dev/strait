@@ -190,12 +190,18 @@ func (q *Queries) ListAPIKeysByOrg(ctx context.Context, orgID string, limit int,
 	return keys, rows.Err()
 }
 
-func (q *Queries) RevokeAPIKey(ctx context.Context, id string) error {
+// RevokeAPIKey revokes a key of the scope's project. A key of another project
+// is left alone and reported like a missing one.
+func (q *Queries) RevokeAPIKey(ctx context.Context, scope ProjectScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RevokeAPIKey")
 	defer span.End()
 
-	query := `UPDATE api_keys SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL`
-	tag, err := q.db.Exec(ctx, query, id)
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("revoke api key: %w", err)
+	}
+	query := `UPDATE api_keys SET revoked_at = NOW() WHERE id = $1 AND project_id = $2 AND revoked_at IS NULL`
+	tag, err := q.db.Exec(ctx, query, id, projectID)
 	if err != nil {
 		return fmt.Errorf("revoke api key: %w", err)
 	}
@@ -286,16 +292,21 @@ func sweepAPIKeyTouchCacheIfFull(cooldown time.Duration) {
 	}
 }
 
-func (q *Queries) GetAPIKeyByID(ctx context.Context, id string) (*domain.APIKey, error) {
+func (q *Queries) GetAPIKeyByID(ctx context.Context, scope ProjectScope, id string) (*domain.APIKey, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetAPIKeyByID")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get api key by id: %w", err)
+	}
 
 	query := `SELECT id, project_id, org_id, name, key_hash, key_prefix, scopes, expires_at, last_used_at, created_at, revoked_at, replaced_by_key_id, grace_expires_at,
 	                 rate_limit_requests, rate_limit_window_secs,
 	                 environment_id, rotation_interval_days, next_rotation_at, rotation_webhook_url, rotation_webhook_secret, cache_version
-			  FROM api_keys WHERE id = $1`
+			  FROM api_keys WHERE id = $1 AND project_id = $2`
 
-	key, err := scanAPIKey(q.db.QueryRow(ctx, query, id))
+	key, err := scanAPIKey(q.db.QueryRow(ctx, query, id, projectID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrAPIKeyNotFound

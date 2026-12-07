@@ -77,8 +77,8 @@ func TestAccessKeyLifecycleP2(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) { return keyView(), nil },
-			GetAPIKeyByIDFunc:   func(_ context.Context, _ string) (*domain.APIKey, error) { return keyView(), nil },
-			RevokeAPIKeyFunc:    func(_ context.Context, _ string) error { revoked.Store(true); return nil },
+			GetAPIKeyByIDFunc:   func(_ context.Context, _ store.ProjectScope, _ string) (*domain.APIKey, error) { return keyView(), nil },
+			RevokeAPIKeyFunc:    func(_ context.Context, _ store.ProjectScope, _ string) error { revoked.Store(true); return nil },
 		}
 		srv := accKeyServer(t, nil, ms)
 
@@ -337,7 +337,9 @@ func TestAccessKeyRotationP2(t *testing.T) {
 		var graceMinutes atomic.Int64
 		var writes atomic.Int32
 		ms := &APIStoreMock{
-			GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) { return baseKey(id), nil },
+			GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
+				return baseKey(id), nil
+			},
 			GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 				return nil, nil
 			},
@@ -374,7 +376,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 		old.Scopes = []string{domain.ScopeAll}
 		keys[old.KeyHash] = old
 		ms := &APIStoreMock{
-			GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+			GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 				mu.Lock()
 				defer mu.Unlock()
 				for _, k := range keys {
@@ -433,7 +435,9 @@ func TestAccessKeyRotationP2(t *testing.T) {
 		var claimed atomic.Bool
 		var created atomic.Int32
 		ms := &APIStoreMock{
-			GetAPIKeyByIDFunc:   func(_ context.Context, id string) (*domain.APIKey, error) { return baseKey(id), nil },
+			GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
+				return baseKey(id), nil
+			},
 			GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) { return nil, nil },
 			CreateAPIKeyFunc:    func(_ context.Context, k *domain.APIKey) error { k.ID = "new"; return nil },
 			// The store's rotation claims the old key with one conditional update, so a
@@ -475,7 +479,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 		t.Parallel()
 		grace := time.Now().Add(time.Hour)
 		ms := &APIStoreMock{
-			GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+			GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 				k := baseKey(id)
 				k.ReplacedByKeyID = "key-second"
 				k.GraceExpiresAt = &grace

@@ -1107,7 +1107,7 @@ func TestE2E_APIKeyLifecycle(t *testing.T) {
 		statsW.Code,
 	)
 
-	revokeW := doRequest(t, http.MethodDelete, "/v1/api-keys/"+apiKeyID, "")
+	revokeW := doRequest(t, http.MethodDelete, "/v1/api-keys/"+apiKeyID, "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		revokeW.Code,

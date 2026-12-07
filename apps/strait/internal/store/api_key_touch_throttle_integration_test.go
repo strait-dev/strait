@@ -37,7 +37,7 @@ func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		key.ID))
 
-	first, err := q.GetAPIKeyByID(ctx, key.ID)
+	first, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, first.
 		LastUsedAt,
@@ -47,7 +47,7 @@ func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		key.ID))
 
-	second, err := q.GetAPIKeyByID(ctx, key.ID)
+	second, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, second.
 		LastUsedAt,
@@ -82,7 +82,7 @@ func TestTouchAPIKeyLastUsed_ReissuesAfterCooldown(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		key.ID))
 
-	first, _ := q.GetAPIKeyByID(ctx, key.ID)
+	first, _ := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NotNil(t, first.
 		LastUsedAt,
 	)
@@ -91,7 +91,7 @@ func TestTouchAPIKeyLastUsed_ReissuesAfterCooldown(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		key.ID))
 
-	second, _ := q.GetAPIKeyByID(ctx, key.ID)
+	second, _ := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NotNil(t, second.
 		LastUsedAt,
 	)
@@ -131,7 +131,7 @@ func TestTouchAPIKeyLastUsed_BurstCoalescedIntoSingleUpdate(t *testing.T) {
 
 	}
 
-	got, err := q.GetAPIKeyByID(ctx, key.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.LastUsedAt)
 

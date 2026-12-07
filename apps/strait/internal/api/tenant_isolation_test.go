@@ -685,7 +685,7 @@ func TestTenantIsolation_RevokeAPIKey_CrossProject(t *testing.T) {
 	now := time.Now()
 	expiresAt := now.Add(24 * time.Hour)
 	ms := newIsolationStore()
-	ms.GetAPIKeyByIDFunc = func(_ context.Context, id string) (*domain.APIKey, error) {
+	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		switch id {
 		case "key-a":
 			return &domain.APIKey{ID: "key-a", ProjectID: projectA, Name: "Key A", KeyHash: "h", KeyPrefix: "strait_a", CreatedAt: now, ExpiresAt: &expiresAt}, nil
@@ -694,7 +694,7 @@ func TestTenantIsolation_RevokeAPIKey_CrossProject(t *testing.T) {
 		}
 		return nil, nil
 	}
-	ms.RevokeAPIKeyFunc = func(_ context.Context, _ string) error {
+	ms.RevokeAPIKeyFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 		return nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -729,7 +729,7 @@ func TestTenantIsolation_RotateAPIKey_CrossProject(t *testing.T) {
 	now := time.Now()
 	expiresAt := now.Add(24 * time.Hour)
 	ms := newIsolationStore()
-	ms.GetAPIKeyByIDFunc = func(_ context.Context, id string) (*domain.APIKey, error) {
+	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		switch id {
 		case "key-a":
 			return &domain.APIKey{ID: "key-a", ProjectID: projectA, Name: "Key A", KeyHash: "h", KeyPrefix: "strait_a", CreatedAt: now, ExpiresAt: &expiresAt}, nil

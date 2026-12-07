@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 type accAuditRecorder struct {
@@ -68,15 +69,15 @@ func TestAccessAuditActorP2(t *testing.T) {
 				key.CreatedAt = time.Now()
 				return nil
 			},
-			GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+			GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 				return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "victim", Scopes: []string{domain.ScopeJobsRead}}, nil
 			},
-			RevokeAPIKeyFunc: func(_ context.Context, _ string) error { return nil },
+			RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error { return nil },
 			CreateProjectRoleFunc: func(_ context.Context, role *domain.ProjectRole) error {
 				role.ID = "role-new"
 				return nil
 			},
-			GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+			GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 				return &domain.ProjectRole{ID: id, ProjectID: "proj-1", Name: "r", Permissions: []string{domain.ScopeJobsRead}}, nil
 			},
 			AssignMemberRoleFunc: func(_ context.Context, m *domain.ProjectMemberRole) error {
@@ -121,7 +122,7 @@ func TestAccessAuditActorP2(t *testing.T) {
 			CreateProjectRoleFunc: func(_ context.Context, _ *domain.ProjectRole) error {
 				return boom
 			},
-			GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+			GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 				return &domain.ProjectRole{ID: id, ProjectID: "proj-1", Name: "r", Permissions: []string{domain.ScopeJobsRead}}, nil
 			},
 			GetMemberRoleFunc:    func(_ context.Context, _, _ string) (*domain.ProjectMemberRole, error) { return nil, nil },

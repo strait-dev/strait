@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -80,7 +81,7 @@ func TestSecrets_APIKeyHashNeverInLog(t *testing.T) {
 			key.ID = "key-001"
 			return nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -101,7 +102,7 @@ func TestSecrets_APIKeyHashNeverInLog(t *testing.T) {
 
 	// Revoke the key to exercise another logging path.
 	w2 := httptest.NewRecorder()
-	srv.ServeHTTP(w2, authedRequest(http.MethodDelete, "/v1/api-keys/key-001", ""))
+	srv.ServeHTTP(w2, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-001", "", "proj-1"))
 	// Status may be 200 or 204; we just want logs.
 
 	logText := handler.allLogText()
@@ -189,7 +190,7 @@ func TestSecrets_APIKeyPrefixOnlyInLog(t *testing.T) {
 			key.ID = "key-002"
 			return nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -206,7 +207,7 @@ func TestSecrets_APIKeyPrefixOnlyInLog(t *testing.T) {
 
 	// Revoke API key to trigger log entries.
 	w2 := httptest.NewRecorder()
-	srv.ServeHTTP(w2, authedRequest(http.MethodDelete, "/v1/api-keys/key-002", ""))
+	srv.ServeHTTP(w2, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-002", "", "proj-1"))
 
 	logText := handler.allLogText()
 	require.NotContains(t, logText, rawKey)

@@ -206,12 +206,12 @@ func TestAPIKeyRowCountGuards(t *testing.T) {
 
 		db := &mockDBTX{
 			execFn: func(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
-				require.Equal(t, []any{"key-1"}, args)
+				require.Equal(t, []any{"key-1", unitScopeProjectID}, args)
 				return pgconn.NewCommandTag("UPDATE 1"), nil
 			},
 		}
 
-		require.NoError(t, New(db).RevokeAPIKey(context.Background(), "key-1"))
+		require.NoError(t, New(db).RevokeAPIKey(context.Background(), scopedProject(unitScopeProjectID), "key-1"))
 		_, ok := apiKeyTouchCache.Load("key-1")
 		require.False(t, ok)
 		require.Zero(t, apiKeyTouchSize.Load())
@@ -227,7 +227,7 @@ func TestAPIKeyRowCountGuards(t *testing.T) {
 			},
 		}
 
-		err := New(db).RevokeAPIKey(context.Background(), "key-1")
+		err := New(db).RevokeAPIKey(context.Background(), scopedProject(unitScopeProjectID), "key-1")
 		require.ErrorContains(t, err, "api key not found or already revoked")
 		_, ok := apiKeyTouchCache.Load("key-1")
 		require.True(t, ok)
@@ -283,7 +283,7 @@ func TestGetAPIKeyNotFoundMapping(t *testing.T) {
 	_, err := q.GetAPIKeyByHash(context.Background(), "missing-hash")
 	require.ErrorIs(t, err, ErrAPIKeyNotFound)
 
-	_, err = q.GetAPIKeyByID(context.Background(), "missing-id")
+	_, err = q.GetAPIKeyByID(context.Background(), scopedProject(unitScopeProjectID), "missing-id")
 	require.ErrorIs(t, err, ErrAPIKeyNotFound)
 }
 
@@ -339,7 +339,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "id",
 				call: func(q *Queries) (*domain.APIKey, error) {
-					return q.GetAPIKeyByID(context.Background(), "key-1")
+					return q.GetAPIKeyByID(context.Background(), scopedProject(unitScopeProjectID), "key-1")
 				},
 				want: []any{"key-1"},
 			},
@@ -378,7 +378,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 		require.ErrorIs(t, err, scanErr)
 		require.ErrorContains(t, err, "get api key by hash")
 
-		_, err = New(db).GetAPIKeyByID(context.Background(), "key-1")
+		_, err = New(db).GetAPIKeyByID(context.Background(), scopedProject(unitScopeProjectID), "key-1")
 		require.ErrorIs(t, err, scanErr)
 		require.ErrorContains(t, err, "get api key by id")
 	})

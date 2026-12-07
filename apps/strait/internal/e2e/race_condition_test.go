@@ -14,6 +14,7 @@ import (
 
 	"strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 
 	"github.com/google/uuid"
@@ -282,11 +283,14 @@ func TestRace_ConcurrentAPIKeyRotation(t *testing.T) {
 		CreateAPIKey(
 			ctx, apiKey))
 
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+
 	var wg conc.WaitGroup
 
 	// Revoke the key in a goroutine.
 	wg.Go(func() {
-		_ = testStore.RevokeAPIKey(ctx, apiKey.ID)
+		_ = testStore.RevokeAPIKey(ctx, scope, apiKey.ID)
 	})
 
 	// Concurrently make requests using the key.

@@ -104,7 +104,7 @@ func TestAPIKey_ConcurrentRotation(t *testing.T) {
 	var markCount atomic.Int32
 
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID: id, ProjectID: "proj-1", Name: "rotation-key",
 				KeyHash: "hash", KeyPrefix: "strait_rot_", Scopes: []string{domain.ScopeAll},
@@ -131,7 +131,7 @@ func TestAPIKey_ConcurrentRotation(t *testing.T) {
 		wg.Go(func() {
 			body := `{"grace_period_minutes":60}`
 			w := httptest.NewRecorder()
-			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/api-keys/key-1/rotate", body))
+			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/api-keys/key-1/rotate", body, "proj-1"))
 			assert.NotEqual(t, http.StatusInternalServerError,
 
 				w.Code)
@@ -523,10 +523,10 @@ func TestHandleRevokeAPIKey_EnvironmentScopedCallerCannotRevokeOtherEnvironment(
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", EnvironmentID: "env-staging"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			require.Fail(t,
 
 				"RevokeAPIKey must not be called for env scope mismatch")
@@ -549,7 +549,7 @@ func TestHandleRotateAPIKey_EnvironmentScopedCallerCannotRotateOtherEnvironment(
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID:            id,
 				ProjectID:     "proj-1",
@@ -584,7 +584,7 @@ func TestHandleRotateAPIKey_ScopelessKeyIsNotRotated(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID:        id,
 				ProjectID: "proj-1",

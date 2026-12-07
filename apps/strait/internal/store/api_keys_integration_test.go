@@ -39,7 +39,7 @@ func TestCreateAPIKey(t *testing.T) {
 		IsZero())
 
 	// Verify round-trip via GetAPIKeyByID.
-	got, err := q.GetAPIKeyByID(ctx, key.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.Equal(t, key.ID,
 
@@ -150,9 +150,9 @@ func TestAPIKeyCacheVersion_RoundTripAndMutationBump(t *testing.T) {
 	require.EqualValues(t, 1, byHash.
 		CacheVersion,
 	)
-	require.NoError(t, q.RevokeAPIKey(ctx, key.ID))
+	require.NoError(t, q.RevokeAPIKey(ctx, scopedProject(key.ProjectID), key.ID))
 
-	revoked, err := q.GetAPIKeyByID(ctx, key.ID)
+	revoked, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, revoked.
 		CacheVersion,
@@ -165,7 +165,7 @@ func TestGetAPIKeyByID_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetAPIKeyByID(ctx, newID())
+	_, err := q.GetAPIKeyByID(ctx, scopedProject(newID()), newID())
 	require.Error(t, err)
 
 }
@@ -351,9 +351,9 @@ func TestRevokeAPIKey(t *testing.T) {
 		Scopes:    []string{"jobs:trigger"},
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
-	require.NoError(t, q.RevokeAPIKey(ctx, key.ID))
+	require.NoError(t, q.RevokeAPIKey(ctx, scopedProject(key.ProjectID), key.ID))
 
-	got, err := q.GetAPIKeyByID(ctx, key.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.RevokedAt)
 
@@ -362,10 +362,10 @@ func TestRevokeAPIKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, keys, 0)
 	require.Error(t, q.RevokeAPIKey(ctx,
-		key.ID),
+		scopedProject(key.ProjectID), key.ID),
 	)
 	require.Error(t, q.RevokeAPIKey(ctx,
-		newID(),
+		scopedProject(newID()), newID(),
 	))
 
 	// Double revoke returns error.
@@ -388,7 +388,7 @@ func TestTouchAPIKeyLastUsed(t *testing.T) {
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
 
-	before, err := q.GetAPIKeyByID(ctx, key.ID)
+	before, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.Nil(t, before.
 		LastUsedAt,
@@ -396,7 +396,7 @@ func TestTouchAPIKeyLastUsed(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		key.ID))
 
-	after, err := q.GetAPIKeyByID(ctx, key.ID)
+	after, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, after.
 		LastUsedAt,
@@ -421,7 +421,7 @@ func TestMarkAPIKeyRotated_Lifecycle(t *testing.T) {
 			ID, grace,
 	))
 
-	got, err := q.GetAPIKeyByID(ctx, old.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(old.ProjectID), old.ID)
 	require.NoError(t, err)
 	require.Equal(t, new_.ID,
 
@@ -440,13 +440,13 @@ func TestMarkAPIKeyRotated_Lifecycle(t *testing.T) {
 		grace,
 	))
 
-	got, err = q.GetAPIKeyByID(ctx, old.ID)
+	got, err = q.GetAPIKeyByID(ctx, scopedProject(old.ProjectID), old.ID)
 	require.NoError(t, err)
 	require.Equal(t, new_.ID,
 
 		got.ReplacedByKeyID,
 	)
-	require.NoError(t, q.RevokeAPIKey(ctx, old.ID))
+	require.NoError(t, q.RevokeAPIKey(ctx, scopedProject(old.ProjectID), old.ID))
 	require.Error(t, q.MarkAPIKeyRotated(ctx, old.
 		ID, new_.
 		ID, grace,
@@ -540,7 +540,7 @@ func TestDisableAPIKeyAutoRotationClearsSchedulerEligibility(t *testing.T) {
 	require.NoError(t, q.DisableAPIKeyAutoRotation(ctx, key.
 		ID))
 
-	got, err := q.GetAPIKeyByID(ctx, key.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.Nil(t, got.
 		NextRotationAt,

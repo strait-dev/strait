@@ -356,7 +356,7 @@ func TestIntegration_StreamTasks_RevokeBeforeRegistrationRejectsWorker(t *testin
 	}
 	require.NoError(t,
 
-		q.RevokeAPIKey(ctx,
+		q.RevokeAPIKey(ctx, mustAccessScope(t, projectID),
 			apiKeyID),
 	)
 	require.NoError(t,
@@ -678,7 +678,7 @@ func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration(t *te
 	}
 	require.NoError(t,
 
-		q.RevokeAPIKey(ctx,
+		q.RevokeAPIKey(ctx, mustAccessScope(t, projectID),
 			apiKeyID),
 	)
 
@@ -779,4 +779,12 @@ func TestIntegration_StreamTasks_PreRegistrationStreamsCountTowardAPIKeyQuota(t 
 	)
 
 	svc.registry.ReleasePendingStream(projectID, apiKeyID)
+}
+
+// mustAccessScope is the project scope of projectID.
+func mustAccessScope(t *testing.T, projectID string) store.ProjectScope {
+	t.Helper()
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	return scope
 }

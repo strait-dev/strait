@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -21,10 +22,10 @@ import (
 func TestRevokeAPIKey_RateLimited(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: id, KeyHash: "h"}, nil
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
+			return &domain.APIKey{ProjectID: "proj-1", ID: id, KeyHash: "h"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error { return nil },
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error { return nil },
 	}
 	cfg := &config.Config{
 		InternalSecret:      "test-secret-value",
@@ -39,7 +40,7 @@ func TestRevokeAPIKey_RateLimited(t *testing.T) {
 	var got429 bool
 	for range 15 {
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-1", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-1", "", "proj-1"))
 		if w.Code == http.StatusTooManyRequests {
 			got429 = true
 			break
@@ -53,7 +54,7 @@ func TestHandleRotateAPIKey(t *testing.T) {
 
 	expiresAt := time.Now().Add(24 * time.Hour)
 	ms := &APIStoreMock{}
-	ms.GetAPIKeyByIDFunc = func(_ context.Context, id string) (*domain.APIKey, error) {
+	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		return &domain.APIKey{ID: id, ProjectID: "proj-1", OrgID: "org-1", Name: "prod key", Scopes: []string{"jobs:read"}, ExpiresAt: &expiresAt}, nil
 	}
 	ms.CreateAPIKeyFunc = func(_ context.Context, key *domain.APIKey) error {
@@ -76,7 +77,7 @@ func TestHandleRotateAPIKey(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
-	req := authedRequest(http.MethodPost, "/v1/api-keys/key-1/rotate", `{"grace_period_minutes":30}`)
+	req := authedProjectRequest(http.MethodPost, "/v1/api-keys/key-1/rotate", `{"grace_period_minutes":30}`, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusCreated,
@@ -92,7 +93,7 @@ func TestHandleRotateAPIKey_PublishesWorkerExpiryDeadline(t *testing.T) {
 
 	expiresAt := time.Now().Add(24 * time.Hour)
 	ms := &APIStoreMock{}
-	ms.GetAPIKeyByIDFunc = func(_ context.Context, id string) (*domain.APIKey, error) {
+	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		return &domain.APIKey{ID: id, ProjectID: "proj-1", OrgID: "org-1", Name: "worker key", Scopes: []string{domain.ScopeWorkersConnect}, ExpiresAt: &expiresAt}, nil
 	}
 	ms.CreateAPIKeyFunc = func(_ context.Context, key *domain.APIKey) error {
@@ -142,7 +143,7 @@ func TestHandleRotateAPIKey_GRPCEnabledRequiresPubSubBeforeRotating(t *testing.T
 	created := false
 	rotated := false
 	ms := &APIStoreMock{}
-	ms.GetAPIKeyByIDFunc = func(_ context.Context, id string) (*domain.APIKey, error) {
+	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		return &domain.APIKey{ID: id, ProjectID: "proj-1", OrgID: "org-1", Name: "worker key", Scopes: []string{domain.ScopeWorkersConnect}, ExpiresAt: &expiresAt}, nil
 	}
 	ms.CreateAPIKeyFunc = func(_ context.Context, _ *domain.APIKey) error {
@@ -167,7 +168,7 @@ func TestHandleRotateAPIKey_GRPCEnabledRequiresPubSubBeforeRotating(t *testing.T
 	t.Cleanup(srv.Close)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/api-keys/key-old/rotate", `{"grace_period_minutes":30}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/api-keys/key-old/rotate", `{"grace_period_minutes":30}`, "proj-1"))
 	require.Equal(t, http.StatusServiceUnavailable,
 
 		w.Code)
@@ -186,7 +187,7 @@ func TestHandleRotateAPIKey_NoGhostKeyWhenMarkFails(t *testing.T) {
 	expiresAt := time.Now().Add(24 * time.Hour)
 	var revokeCalled atomic.Bool
 	ms := &APIStoreMock{}
-	ms.GetAPIKeyByIDFunc = func(_ context.Context, id string) (*domain.APIKey, error) {
+	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		return &domain.APIKey{ID: id, ProjectID: "proj-1", OrgID: "org-1", Name: "prod key", Scopes: []string{"jobs:read"}, ExpiresAt: &expiresAt}, nil
 	}
 	ms.CreateAPIKeyFunc = func(_ context.Context, key *domain.APIKey) error {
@@ -201,13 +202,13 @@ func TestHandleRotateAPIKey_NoGhostKeyWhenMarkFails(t *testing.T) {
 
 		return errors.New("lost rotation race")
 	}
-	ms.RevokeAPIKeyFunc = func(_ context.Context, _ string) error {
+	ms.RevokeAPIKeyFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 		revokeCalled.Store(true)
 		return nil
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
-	req := authedRequest(http.MethodPost, "/v1/api-keys/key-1/rotate", `{"grace_period_minutes":30}`)
+	req := authedProjectRequest(http.MethodPost, "/v1/api-keys/key-1/rotate", `{"grace_period_minutes":30}`, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError, w.Code)

@@ -273,7 +273,7 @@ var _ APIStore = &APIStoreMock{}
 //			DeleteProjectFunc: func(ctx context.Context, scope store.ProjectScope) error {
 //				panic("mock out the DeleteProject method")
 //			},
-//			DeleteProjectRoleFunc: func(ctx context.Context, id string) error {
+//			DeleteProjectRoleFunc: func(ctx context.Context, scope store.ProjectScope, id string) error {
 //				panic("mock out the DeleteProjectRole method")
 //			},
 //			DeleteResourcePolicyFunc: func(ctx context.Context, projectID string, id string) (string, string, error) {
@@ -312,7 +312,7 @@ var _ APIStore = &APIStoreMock{}
 //			GetAPIKeyByHashFunc: func(ctx context.Context, keyHash string) (*domain.APIKey, error) {
 //				panic("mock out the GetAPIKeyByHash method")
 //			},
-//			GetAPIKeyByIDFunc: func(ctx context.Context, id string) (*domain.APIKey, error) {
+//			GetAPIKeyByIDFunc: func(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error) {
 //				panic("mock out the GetAPIKeyByID method")
 //			},
 //			GetActiveCanaryDeploymentFunc: func(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error) {
@@ -420,7 +420,7 @@ var _ APIStore = &APIStoreMock{}
 //			GetProjectQuotaFunc: func(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
 //				panic("mock out the GetProjectQuota method")
 //			},
-//			GetProjectRoleFunc: func(ctx context.Context, id string) (*domain.ProjectRole, error) {
+//			GetProjectRoleFunc: func(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error) {
 //				panic("mock out the GetProjectRole method")
 //			},
 //			GetProjectSettingsFunc: func(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error) {
@@ -750,7 +750,7 @@ var _ APIStore = &APIStoreMock{}
 //			RetryWebhookDeliveryFunc: func(ctx context.Context, id string) (*domain.WebhookDelivery, error) {
 //				panic("mock out the RetryWebhookDelivery method")
 //			},
-//			RevokeAPIKeyFunc: func(ctx context.Context, id string) error {
+//			RevokeAPIKeyFunc: func(ctx context.Context, scope store.ProjectScope, id string) error {
 //				panic("mock out the RevokeAPIKey method")
 //			},
 //			RollbackDeploymentVersionFunc: func(ctx context.Context, deploymentID string, projectID string, environment string, updatedBy string) (*domain.DeploymentVersion, error) {
@@ -846,7 +846,7 @@ var _ APIStore = &APIStoreMock{}
 //			UpdateProjectDefaultRegionFunc: func(ctx context.Context, scope store.ProjectScope, defaultRegion string) error {
 //				panic("mock out the UpdateProjectDefaultRegion method")
 //			},
-//			UpdateProjectRoleFunc: func(ctx context.Context, role *domain.ProjectRole) error {
+//			UpdateProjectRoleFunc: func(ctx context.Context, scope store.ProjectScope, role *domain.ProjectRole) error {
 //				panic("mock out the UpdateProjectRole method")
 //			},
 //			UpdateProjectSettingsFunc: func(ctx context.Context, scope store.ProjectScope, patch domain.ProjectSettingsPatch) error {
@@ -1160,7 +1160,7 @@ type APIStoreMock struct {
 	DeleteProjectFunc func(ctx context.Context, scope store.ProjectScope) error
 
 	// DeleteProjectRoleFunc mocks the DeleteProjectRole method.
-	DeleteProjectRoleFunc func(ctx context.Context, id string) error
+	DeleteProjectRoleFunc func(ctx context.Context, scope store.ProjectScope, id string) error
 
 	// DeleteResourcePolicyFunc mocks the DeleteResourcePolicy method.
 	DeleteResourcePolicyFunc func(ctx context.Context, projectID string, id string) (string, string, error)
@@ -1199,7 +1199,7 @@ type APIStoreMock struct {
 	GetAPIKeyByHashFunc func(ctx context.Context, keyHash string) (*domain.APIKey, error)
 
 	// GetAPIKeyByIDFunc mocks the GetAPIKeyByID method.
-	GetAPIKeyByIDFunc func(ctx context.Context, id string) (*domain.APIKey, error)
+	GetAPIKeyByIDFunc func(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error)
 
 	// GetActiveCanaryDeploymentFunc mocks the GetActiveCanaryDeployment method.
 	GetActiveCanaryDeploymentFunc func(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
@@ -1307,7 +1307,7 @@ type APIStoreMock struct {
 	GetProjectQuotaFunc func(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 
 	// GetProjectRoleFunc mocks the GetProjectRole method.
-	GetProjectRoleFunc func(ctx context.Context, id string) (*domain.ProjectRole, error)
+	GetProjectRoleFunc func(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error)
 
 	// GetProjectSettingsFunc mocks the GetProjectSettings method.
 	GetProjectSettingsFunc func(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
@@ -1637,7 +1637,7 @@ type APIStoreMock struct {
 	RetryWebhookDeliveryFunc func(ctx context.Context, id string) (*domain.WebhookDelivery, error)
 
 	// RevokeAPIKeyFunc mocks the RevokeAPIKey method.
-	RevokeAPIKeyFunc func(ctx context.Context, id string) error
+	RevokeAPIKeyFunc func(ctx context.Context, scope store.ProjectScope, id string) error
 
 	// RollbackDeploymentVersionFunc mocks the RollbackDeploymentVersion method.
 	RollbackDeploymentVersionFunc func(ctx context.Context, deploymentID string, projectID string, environment string, updatedBy string) (*domain.DeploymentVersion, error)
@@ -1733,7 +1733,7 @@ type APIStoreMock struct {
 	UpdateProjectDefaultRegionFunc func(ctx context.Context, scope store.ProjectScope, defaultRegion string) error
 
 	// UpdateProjectRoleFunc mocks the UpdateProjectRole method.
-	UpdateProjectRoleFunc func(ctx context.Context, role *domain.ProjectRole) error
+	UpdateProjectRoleFunc func(ctx context.Context, scope store.ProjectScope, role *domain.ProjectRole) error
 
 	// UpdateProjectSettingsFunc mocks the UpdateProjectSettings method.
 	UpdateProjectSettingsFunc func(ctx context.Context, scope store.ProjectScope, patch domain.ProjectSettingsPatch) error
@@ -2498,6 +2498,8 @@ type APIStoreMock struct {
 		DeleteProjectRole []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
 			// ID is the id argument value.
 			ID string
 		}
@@ -2609,6 +2611,8 @@ type APIStoreMock struct {
 		GetAPIKeyByID []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
 			// ID is the id argument value.
 			ID string
 		}
@@ -2917,6 +2921,8 @@ type APIStoreMock struct {
 		GetProjectRole []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
 			// ID is the id argument value.
 			ID string
 		}
@@ -4039,6 +4045,8 @@ type APIStoreMock struct {
 		RevokeAPIKey []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
 			// ID is the id argument value.
 			ID string
 		}
@@ -4349,6 +4357,8 @@ type APIStoreMock struct {
 		UpdateProjectRole []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
 			// Role is the role argument value.
 			Role *domain.ProjectRole
 		}
@@ -8325,13 +8335,15 @@ func (mock *APIStoreMock) DeleteProjectCalls() []struct {
 }
 
 // DeleteProjectRole calls DeleteProjectRoleFunc.
-func (mock *APIStoreMock) DeleteProjectRole(ctx context.Context, id string) error {
+func (mock *APIStoreMock) DeleteProjectRole(ctx context.Context, scope store.ProjectScope, id string) error {
 	callInfo := struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.ProjectScope
+		ID    string
 	}{
-		Ctx: ctx,
-		ID:  id,
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
 	}
 	mock.lockDeleteProjectRole.Lock()
 	mock.calls.DeleteProjectRole = append(mock.calls.DeleteProjectRole, callInfo)
@@ -8342,7 +8354,7 @@ func (mock *APIStoreMock) DeleteProjectRole(ctx context.Context, id string) erro
 		)
 		return errOut
 	}
-	return mock.DeleteProjectRoleFunc(ctx, id)
+	return mock.DeleteProjectRoleFunc(ctx, scope, id)
 }
 
 // DeleteProjectRoleCalls gets all the calls that were made to DeleteProjectRole.
@@ -8350,12 +8362,14 @@ func (mock *APIStoreMock) DeleteProjectRole(ctx context.Context, id string) erro
 //
 //	len(mockedAPIStore.DeleteProjectRoleCalls())
 func (mock *APIStoreMock) DeleteProjectRoleCalls() []struct {
-	Ctx context.Context
-	ID  string
+	Ctx   context.Context
+	Scope store.ProjectScope
+	ID    string
 } {
 	var calls []struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.ProjectScope
+		ID    string
 	}
 	mock.lockDeleteProjectRole.RLock()
 	calls = mock.calls.DeleteProjectRole
@@ -8881,13 +8895,15 @@ func (mock *APIStoreMock) GetAPIKeyByHashCalls() []struct {
 }
 
 // GetAPIKeyByID calls GetAPIKeyByIDFunc.
-func (mock *APIStoreMock) GetAPIKeyByID(ctx context.Context, id string) (*domain.APIKey, error) {
+func (mock *APIStoreMock) GetAPIKeyByID(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error) {
 	callInfo := struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.ProjectScope
+		ID    string
 	}{
-		Ctx: ctx,
-		ID:  id,
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
 	}
 	mock.lockGetAPIKeyByID.Lock()
 	mock.calls.GetAPIKeyByID = append(mock.calls.GetAPIKeyByID, callInfo)
@@ -8899,7 +8915,7 @@ func (mock *APIStoreMock) GetAPIKeyByID(ctx context.Context, id string) (*domain
 		)
 		return aPIKeyOut, errOut
 	}
-	return mock.GetAPIKeyByIDFunc(ctx, id)
+	return mock.GetAPIKeyByIDFunc(ctx, scope, id)
 }
 
 // GetAPIKeyByIDCalls gets all the calls that were made to GetAPIKeyByID.
@@ -8907,12 +8923,14 @@ func (mock *APIStoreMock) GetAPIKeyByID(ctx context.Context, id string) (*domain
 //
 //	len(mockedAPIStore.GetAPIKeyByIDCalls())
 func (mock *APIStoreMock) GetAPIKeyByIDCalls() []struct {
-	Ctx context.Context
-	ID  string
+	Ctx   context.Context
+	Scope store.ProjectScope
+	ID    string
 } {
 	var calls []struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.ProjectScope
+		ID    string
 	}
 	mock.lockGetAPIKeyByID.RLock()
 	calls = mock.calls.GetAPIKeyByID
@@ -10433,13 +10451,15 @@ func (mock *APIStoreMock) GetProjectQuotaCalls() []struct {
 }
 
 // GetProjectRole calls GetProjectRoleFunc.
-func (mock *APIStoreMock) GetProjectRole(ctx context.Context, id string) (*domain.ProjectRole, error) {
+func (mock *APIStoreMock) GetProjectRole(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error) {
 	callInfo := struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.ProjectScope
+		ID    string
 	}{
-		Ctx: ctx,
-		ID:  id,
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
 	}
 	mock.lockGetProjectRole.Lock()
 	mock.calls.GetProjectRole = append(mock.calls.GetProjectRole, callInfo)
@@ -10451,7 +10471,7 @@ func (mock *APIStoreMock) GetProjectRole(ctx context.Context, id string) (*domai
 		)
 		return projectRoleOut, errOut
 	}
-	return mock.GetProjectRoleFunc(ctx, id)
+	return mock.GetProjectRoleFunc(ctx, scope, id)
 }
 
 // GetProjectRoleCalls gets all the calls that were made to GetProjectRole.
@@ -10459,12 +10479,14 @@ func (mock *APIStoreMock) GetProjectRole(ctx context.Context, id string) (*domai
 //
 //	len(mockedAPIStore.GetProjectRoleCalls())
 func (mock *APIStoreMock) GetProjectRoleCalls() []struct {
-	Ctx context.Context
-	ID  string
+	Ctx   context.Context
+	Scope store.ProjectScope
+	ID    string
 } {
 	var calls []struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.ProjectScope
+		ID    string
 	}
 	mock.lockGetProjectRole.RLock()
 	calls = mock.calls.GetProjectRole
@@ -15526,13 +15548,15 @@ func (mock *APIStoreMock) RetryWebhookDeliveryCalls() []struct {
 }
 
 // RevokeAPIKey calls RevokeAPIKeyFunc.
-func (mock *APIStoreMock) RevokeAPIKey(ctx context.Context, id string) error {
+func (mock *APIStoreMock) RevokeAPIKey(ctx context.Context, scope store.ProjectScope, id string) error {
 	callInfo := struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.ProjectScope
+		ID    string
 	}{
-		Ctx: ctx,
-		ID:  id,
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
 	}
 	mock.lockRevokeAPIKey.Lock()
 	mock.calls.RevokeAPIKey = append(mock.calls.RevokeAPIKey, callInfo)
@@ -15543,7 +15567,7 @@ func (mock *APIStoreMock) RevokeAPIKey(ctx context.Context, id string) error {
 		)
 		return errOut
 	}
-	return mock.RevokeAPIKeyFunc(ctx, id)
+	return mock.RevokeAPIKeyFunc(ctx, scope, id)
 }
 
 // RevokeAPIKeyCalls gets all the calls that were made to RevokeAPIKey.
@@ -15551,12 +15575,14 @@ func (mock *APIStoreMock) RevokeAPIKey(ctx context.Context, id string) error {
 //
 //	len(mockedAPIStore.RevokeAPIKeyCalls())
 func (mock *APIStoreMock) RevokeAPIKeyCalls() []struct {
-	Ctx context.Context
-	ID  string
+	Ctx   context.Context
+	Scope store.ProjectScope
+	ID    string
 } {
 	var calls []struct {
-		Ctx context.Context
-		ID  string
+		Ctx   context.Context
+		Scope store.ProjectScope
+		ID    string
 	}
 	mock.lockRevokeAPIKey.RLock()
 	calls = mock.calls.RevokeAPIKey
@@ -16958,13 +16984,15 @@ func (mock *APIStoreMock) UpdateProjectDefaultRegionCalls() []struct {
 }
 
 // UpdateProjectRole calls UpdateProjectRoleFunc.
-func (mock *APIStoreMock) UpdateProjectRole(ctx context.Context, role *domain.ProjectRole) error {
+func (mock *APIStoreMock) UpdateProjectRole(ctx context.Context, scope store.ProjectScope, role *domain.ProjectRole) error {
 	callInfo := struct {
-		Ctx  context.Context
-		Role *domain.ProjectRole
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Role  *domain.ProjectRole
 	}{
-		Ctx:  ctx,
-		Role: role,
+		Ctx:   ctx,
+		Scope: scope,
+		Role:  role,
 	}
 	mock.lockUpdateProjectRole.Lock()
 	mock.calls.UpdateProjectRole = append(mock.calls.UpdateProjectRole, callInfo)
@@ -16975,7 +17003,7 @@ func (mock *APIStoreMock) UpdateProjectRole(ctx context.Context, role *domain.Pr
 		)
 		return errOut
 	}
-	return mock.UpdateProjectRoleFunc(ctx, role)
+	return mock.UpdateProjectRoleFunc(ctx, scope, role)
 }
 
 // UpdateProjectRoleCalls gets all the calls that were made to UpdateProjectRole.
@@ -16983,12 +17011,14 @@ func (mock *APIStoreMock) UpdateProjectRole(ctx context.Context, role *domain.Pr
 //
 //	len(mockedAPIStore.UpdateProjectRoleCalls())
 func (mock *APIStoreMock) UpdateProjectRoleCalls() []struct {
-	Ctx  context.Context
-	Role *domain.ProjectRole
+	Ctx   context.Context
+	Scope store.ProjectScope
+	Role  *domain.ProjectRole
 } {
 	var calls []struct {
-		Ctx  context.Context
-		Role *domain.ProjectRole
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Role  *domain.ProjectRole
 	}
 	mock.lockUpdateProjectRole.RLock()
 	calls = mock.calls.UpdateProjectRole

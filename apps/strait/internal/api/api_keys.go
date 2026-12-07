@@ -325,7 +325,11 @@ func apiKeyExpiresChannel(apiKeyID string) string {
 }
 
 func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInput) (*RevokeAPIKeyOutput, error) {
-	key, err := s.store.GetAPIKeyByID(ctx, input.KeyID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	key, err := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
 	if err != nil {
 		return nil, huma.Error404NotFound("api key not found")
 	}
@@ -343,10 +347,10 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 	}
 	alreadyRevoked := key.RevokedAt != nil
 	if !alreadyRevoked {
-		if err := s.store.RevokeAPIKey(ctx, input.KeyID); err != nil {
+		if err := s.store.RevokeAPIKey(ctx, scope, input.KeyID); err != nil {
 			return nil, huma.Error404NotFound("api key not found or already revoked")
 		}
-		revoked, getErr := s.store.GetAPIKeyByID(ctx, input.KeyID)
+		revoked, getErr := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
 		version := apiKeyCacheVersionAfterMutation(key.CacheVersion, revoked, getErr)
 		s.apiKeyCache.InvalidateWithVersion(ctx, key.KeyHash, version)
 		slog.Info("api key revoked", "key_id", input.KeyID, "actor", actorFromContext(ctx), "project_id", projectIDFromContext(ctx))
@@ -385,7 +389,11 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	if req.GracePeriodMinutes > 7*24*60 {
 		return nil, huma.Error400BadRequest("grace_period_minutes must be <= 10080")
 	}
-	oldKey, err := s.store.GetAPIKeyByID(ctx, input.KeyID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	oldKey, err := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
 	if err != nil {
 		return nil, huma.Error404NotFound("api key not found")
 	}
@@ -449,7 +457,7 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 		return nil, huma.Error500InternalServerError("failed to rotate api key")
 	}
 	s.apiKeyCache.Set(ctx, newKey)
-	rotatedOldKey, getErr := s.store.GetAPIKeyByID(ctx, oldKey.ID)
+	rotatedOldKey, getErr := s.store.GetAPIKeyByID(ctx, scope, oldKey.ID)
 	oldKeyVersion := apiKeyCacheVersionAfterMutation(oldKey.CacheVersion, rotatedOldKey, getErr)
 	s.apiKeyCache.InvalidateWithVersion(ctx, oldKey.KeyHash, oldKeyVersion)
 	if s.pubsub != nil && oldKey.ID != "" {

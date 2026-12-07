@@ -208,7 +208,7 @@ func TestHandleUpdateRole_WildcardDeniedWithoutWildcardScope(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: id, ProjectID: "proj-1", Name: "old", Permissions: []string{domain.ScopeJobsRead}}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
@@ -236,7 +236,7 @@ func TestHandleAssignMember_SelfAssignmentBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: "role-1", Permissions: []string{domain.ScopeJobsRead}}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
@@ -264,7 +264,7 @@ func TestHandleAssignMember_EscalationViaRoleBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: "role-admin", Permissions: []string{"*"}}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
@@ -292,7 +292,7 @@ func TestHandleBulkAssignMembers_BlocksSelfAssignmentAndEscalation(t *testing.T)
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, roleID string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, roleID string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: roleID, ProjectID: "proj-1", Permissions: []string{domain.ScopeAll}}, nil
 	}
 	ms.AssignMemberRoleFunc = func(context.Context, *domain.ProjectMemberRole) error {
@@ -334,7 +334,7 @@ func TestHandleBulkAssignMembers_BlocksCrossProjectRole(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, roleID string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, roleID string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: roleID, ProjectID: "other-project", Permissions: []string{domain.ScopeJobsRead}}, nil
 	}
 	ms.AssignMemberRoleFunc = func(context.Context, *domain.ProjectMemberRole) error {
@@ -367,7 +367,7 @@ func TestHandleAssignMember_InternalSecretAllowsWildcardRole(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: "role-admin", Permissions: []string{"*"}}, nil
 	}
 	ms.AssignMemberRoleFunc = func(_ context.Context, _ *domain.ProjectMemberRole) error {
@@ -698,7 +698,7 @@ func TestHandleAssignMember_RoleNotFound_WithEscalationCheck(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return nil, store.ErrRoleNotFound
 	}
 	srv := newTestServer(t, ms, nil, nil)

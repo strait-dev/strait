@@ -16,7 +16,7 @@ func TestHandleGetRole_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			if id == "role_other" {
 				return &domain.ProjectRole{ID: id, ProjectID: "proj-other", Name: "admin", Permissions: []string{"*"}}, nil
 			}
@@ -36,7 +36,7 @@ func TestHandleGetRole_SameProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			return &domain.ProjectRole{ID: id, ProjectID: "proj-mine", Name: "admin", Permissions: []string{"*"}}, nil
 		},
 	}
@@ -53,7 +53,7 @@ func TestHandleUpdateRole_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			return &domain.ProjectRole{ID: id, ProjectID: "proj-other", Name: "old", Permissions: []string{"jobs:read"}}, nil
 		},
 	}
@@ -72,10 +72,10 @@ func TestHandleDeleteRole_CrossProjectBlocked(t *testing.T) {
 
 	deleteCalled := false
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			return &domain.ProjectRole{ID: id, ProjectID: "proj-other", Name: "admin", Permissions: []string{"*"}}, nil
 		},
-		DeleteProjectRoleFunc: func(_ context.Context, _ string) error {
+		DeleteProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			deleteCalled = true
 			return nil
 		},

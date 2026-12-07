@@ -414,9 +414,9 @@ type AuthStore interface {
 	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
 	ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.APIKey, error)
 	ListAPIKeysByOrg(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.APIKey, error)
-	RevokeAPIKey(ctx context.Context, id string) error
+	RevokeAPIKey(ctx context.Context, scope store.ProjectScope, id string) error
 	GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
-	GetAPIKeyByID(ctx context.Context, id string) (*domain.APIKey, error)
+	GetAPIKeyByID(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error)
 	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
 	CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
 	TouchAPIKeyLastUsed(ctx context.Context, id string) error
@@ -443,10 +443,10 @@ type RBACStore interface {
 	GetUserPermissions(ctx context.Context, projectID, userID string) ([]string, error)
 	UserHasProjectAccess(ctx context.Context, userID, projectID string) (bool, error)
 	CreateProjectRole(ctx context.Context, role *domain.ProjectRole) error
-	GetProjectRole(ctx context.Context, id string) (*domain.ProjectRole, error)
-	UpdateProjectRole(ctx context.Context, role *domain.ProjectRole) error
+	GetProjectRole(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error)
+	UpdateProjectRole(ctx context.Context, scope store.ProjectScope, role *domain.ProjectRole) error
 	ListProjectRoles(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectRole, error)
-	DeleteProjectRole(ctx context.Context, id string) error
+	DeleteProjectRole(ctx context.Context, scope store.ProjectScope, id string) error
 	AssignMemberRole(ctx context.Context, m *domain.ProjectMemberRole) error
 	GetMemberRole(ctx context.Context, projectID, userID string) (*domain.ProjectMemberRole, error)
 	RemoveMemberRole(ctx context.Context, projectID, userID string) error

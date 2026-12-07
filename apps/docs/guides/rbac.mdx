@@ -46,6 +46,8 @@ curl -X POST https://your-strait-instance/v1/members \
 }
 ```
 
+A project always keeps one admin. Removing or demoting the only member whose role grants `*`, or editing or deleting that role so nobody holds `*`, answers `409`. Give another member an admin role first.
+
 ## Creating a Custom Role
 
 When built-in roles don't fit, create a custom role with exactly the permissions you need. This example creates a `deployer` role that can trigger jobs and view runs but cannot delete anything.

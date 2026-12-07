@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -69,8 +70,8 @@ func TestRBACMutations_AssignMember_EmitsPermissionGrantedAuditEvent(t *testing.
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
-		return &domain.ProjectRole{ID: id, Name: "admin"}, nil
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
+		return &domain.ProjectRole{ProjectID: "proj-1", ID: id, Name: "admin"}, nil
 	}
 	ms.AssignMemberRoleFunc = func(_ context.Context, m *domain.ProjectMemberRole) error {
 		m.ID = "member-1"
@@ -86,7 +87,7 @@ func TestRBACMutations_AssignMember_EmitsPermissionGrantedAuditEvent(t *testing.
 
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodPost, "/v1/members", `{"user_id":"user-2","role_id":"role-2"}`)
+	req := authedProjectRequest(http.MethodPost, "/v1/members", `{"user_id":"user-2","role_id":"role-2"}`, "proj-1")
 	req.Header.Set("X-Project-Id", "proj-2")
 	req.Header.Set("X-Actor-Id", "user-admin")
 	w := httptest.NewRecorder()

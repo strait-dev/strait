@@ -10,6 +10,8 @@ the API wires to the store and its caches.
   returns the `Actor` and the key row. It counts failures against a `Lockout`.
 - `Authorize(ctx, Permissions, Actor, Request)` checks one permission in one project.
 - `CanGrant(actor, held, requested)` refuses a grant of anything the caller does not hold.
+- `Roles` assigns and removes project roles and edits custom ones. It refuses with
+  `ErrLastAdmin` a change that would leave a project with no admin.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.
 - Errors, matched with `errors.Is`: `ErrUnauthenticated`, `ErrForbidden`, `ErrKeyExpired`,
   `ErrKeyRevoked`, `ErrGraceExpired`, `ErrLockedOut`, `ErrTokenInvalid`, `ErrUnavailable`.
@@ -32,10 +34,11 @@ person's token ceiling, role, and resource policies combine.
 - `KeyLookup`: the store behind the API key cache in production, a function in tests.
 - `Lockout`: `ratelimit.AuthLimiter` in production, a fake in tests.
 - `Permissions`: the API's cached and uncached role readers in production, a map in tests.
+- `RoleStore`: `store.Queries` in production, a refusing fake in tests.
 
 ## Edges
 
-Imports `domain`, `crypto`, and `ratelimit`. Imported by `api`.
+Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `api`.
 
 ## Data
 
@@ -54,6 +57,8 @@ Reads `api_keys`, `project_member_roles`, `project_roles`, `resource_policies`, 
 - The API key hash lookup is the one read made before a project is known. The project comes
   from the row, never from the request.
 - The lockout counter is cleared by any correct key, before the scope check.
+- An admin is a member whose role, or a parent of it, grants `*`. The store counts admins
+  before and after each change under a per-project lock, in the change's transaction.
 
 ## Testing
 

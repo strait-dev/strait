@@ -241,7 +241,7 @@ type APIKeyStore interface {
 	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
 	GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
 	ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.APIKey, error)
-	RevokeAPIKey(ctx context.Context, id string) error
+	RevokeAPIKey(ctx context.Context, scope ProjectScope, id string) error
 	TouchAPIKeyLastUsed(ctx context.Context, id string) error
 }
 

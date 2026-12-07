@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -447,5 +448,63 @@ func TestScopedSoftDeletedProject(t *testing.T) {
 		runs, err := q.ListRunsByOrg(ctx, org, 10, nil)
 		require.NoError(t, err)
 		assert.Empty(t, runs)
+	})
+}
+
+func TestScopedAccessRowsByID(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+	mine, other := newScopedTenant(t, ctx, q), newScopedTenant(t, ctx, q)
+
+	role := &domain.ProjectRole{ProjectID: other.id, Name: "theirs", Permissions: []string{domain.ScopeJobsRead}}
+	require.NoError(t, q.CreateProjectRole(ctx, role))
+	resourcePolicy := &domain.ResourcePolicy{ProjectID: other.id, ResourceType: "job", ResourceID: newID(), UserID: "u", Actions: []string{domain.ScopeJobsRead}}
+	require.NoError(t, q.CreateResourcePolicy(ctx, resourcePolicy))
+	tagPolicy := &domain.TagPolicy{ProjectID: other.id, ResourceType: "job", UserID: "u", TagKey: "team", TagValue: "a", Actions: []string{domain.ScopeJobsRead}}
+	require.NoError(t, q.CreateTagPolicy(ctx, tagPolicy))
+	raw := "strait_" + newID()
+	key := &domain.APIKey{ProjectID: other.id, Name: "theirs", KeyHash: crypto.HashAPIKey(raw), KeyPrefix: raw[:12], Scopes: []string{domain.ScopeJobsRead}}
+	require.NoError(t, q.CreateAPIKey(ctx, key))
+
+	t.Run("DB-019 a role of another project is not found and stays", func(t *testing.T) {
+		_, err := q.GetProjectRole(ctx, mine.project, role.ID)
+		require.ErrorIs(t, err, store.ErrRoleNotFound)
+		edited := *role
+		edited.Name = "taken"
+		require.ErrorIs(t, q.UpdateProjectRole(ctx, mine.project, &edited), store.ErrRoleNotFound)
+		require.ErrorIs(t, q.DeleteProjectRole(ctx, mine.project, role.ID), store.ErrRoleNotFound)
+
+		stored, err := q.GetProjectRole(ctx, other.project, role.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "theirs", stored.Name)
+	})
+
+	t.Run("DB-019 policies of another project are not found and stay", func(t *testing.T) {
+		_, _, err := q.DeleteResourcePolicy(ctx, mine.id, resourcePolicy.ID)
+		require.ErrorIs(t, err, store.ErrResourcePolicyNotFound)
+		_, _, err = q.DeleteTagPolicy(ctx, mine.id, tagPolicy.ID)
+		require.ErrorIs(t, err, store.ErrTagPolicyNotFound)
+
+		_, _, err = q.DeleteResourcePolicy(ctx, other.id, resourcePolicy.ID)
+		require.NoError(t, err)
+		_, _, err = q.DeleteTagPolicy(ctx, other.id, tagPolicy.ID)
+		require.NoError(t, err)
+	})
+
+	t.Run("DB-022 the hash lookup returns the row with its own project", func(t *testing.T) {
+		found, err := q.GetAPIKeyByHash(ctx, crypto.HashAPIKey(raw))
+		require.NoError(t, err)
+		assert.Equal(t, other.id, found.ProjectID)
+	})
+
+	t.Run("DB-022 a key id from another project reads and revokes nothing", func(t *testing.T) {
+		_, err := q.GetAPIKeyByID(ctx, mine.project, key.ID)
+		require.ErrorIs(t, err, store.ErrAPIKeyNotFound)
+		require.Error(t, q.RevokeAPIKey(ctx, mine.project, key.ID))
+
+		stored, err := q.GetAPIKeyByID(ctx, other.project, key.ID)
+		require.NoError(t, err)
+		assert.Nil(t, stored.RevokedAt)
 	})
 }

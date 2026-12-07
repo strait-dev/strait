@@ -310,7 +310,7 @@ func TestRotateAPIKey_PreservesRotationWebhookSecret(t *testing.T) {
 	oldSecret := []byte{0x55, 0x01, 0x02, 0x03}
 	var created domain.APIKey
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			require.Equal(t, "key-old",
 				id)
 

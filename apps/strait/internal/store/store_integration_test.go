@@ -2531,7 +2531,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 	none, err := q.ListAPIKeysByProject(ctx, testutil.ID("project-api-key-none"), 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, none, 0)
-	require.NoError(t, q.RevokeAPIKey(ctx, key1.
+	require.NoError(t, q.RevokeAPIKey(ctx, scopedProject(key1.ProjectID), key1.
 		ID))
 
 	revoked, err := q.GetAPIKeyByHash(ctx, key1.KeyHash)
@@ -2547,7 +2547,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 			ID != key2.
 			ID)
 	require.Error(t, q.RevokeAPIKey(ctx,
-		key1.
+		scopedProject(key1.ProjectID), key1.
 			ID))
 
 }
@@ -6830,7 +6830,7 @@ func TestDeleteProjectRole_SystemProtected(t *testing.T) {
 	require.NoError(t, q.CreateProjectRole(ctx,
 		role))
 
-	err := q.DeleteProjectRole(ctx, role.ID)
+	err := q.DeleteProjectRole(ctx, scopedProject(role.ProjectID), role.ID)
 	require.True(t, errors.Is(err, store.
 		ErrRoleNotFound,
 	),
@@ -6945,7 +6945,7 @@ func TestGetUserPermissionsWithVersion(t *testing.T) {
 
 	role.Permissions = []string{"jobs:read", "jobs:write"}
 	require.NoError(t, q.UpdateProjectRole(ctx,
-		role))
+		scopedProject(role.ProjectID), role))
 
 	perms, updatedVersion, err := q.GetUserPermissionsWithVersion(ctx, testutil.ID("proj-perms-version"), "user-perms-version")
 	require.NoError(t, err)
@@ -7016,7 +7016,7 @@ func TestUpdateProjectRole_RejectsCrossProjectParent(t *testing.T) {
 		local))
 
 	local.ParentRoleID = foreign.ID
-	err := q.UpdateProjectRole(ctx, local)
+	err := q.UpdateProjectRole(ctx, scopedProject(local.ProjectID), local)
 	require.True(t, errors.Is(err, store.
 		ErrRoleNotFound,
 	),
@@ -7368,9 +7368,9 @@ func TestUpdateProjectRole(t *testing.T) {
 	role.Description = "Updated"
 	role.Permissions = []string{"jobs:write", "jobs:trigger"}
 	require.NoError(t, q.UpdateProjectRole(ctx,
-		role))
+		scopedProject(role.ProjectID), role))
 
-	got, err := q.GetProjectRole(ctx, role.ID)
+	got, err := q.GetProjectRole(ctx, scopedProject(role.ProjectID), role.ID)
 	require.NoError(t, err)
 	require.Equal(t, "deployer-v2",
 
@@ -7398,7 +7398,7 @@ func TestUpdateProjectRole_SystemRoleBlocked(t *testing.T) {
 		role))
 
 	role.Name = "hacked"
-	err := q.UpdateProjectRole(ctx, role)
+	err := q.UpdateProjectRole(ctx, scopedProject(role.ProjectID), role)
 	require.True(t, errors.Is(err, store.
 		ErrRoleNotFound,
 	),
@@ -7549,10 +7549,10 @@ func TestDeleteProjectRole_CustomRole(t *testing.T) {
 	require.NoError(t, q.CreateProjectRole(ctx,
 		role))
 	require.NoError(t, q.DeleteProjectRole(ctx,
-		role.ID))
+		scopedProject(role.ProjectID), role.ID))
 
 	// Verify it's gone.
-	_, err := q.GetProjectRole(ctx, role.ID)
+	_, err := q.GetProjectRole(ctx, scopedProject(role.ProjectID), role.ID)
 	require.True(t, errors.Is(err, store.
 		ErrRoleNotFound,
 	),
@@ -7822,9 +7822,9 @@ func TestUpdateProjectRole_NameChange(t *testing.T) {
 	role.Name = "new-name"
 	role.Description = "updated desc"
 	require.NoError(t, q.UpdateProjectRole(ctx,
-		role))
+		scopedProject(role.ProjectID), role))
 
-	got, err := q.GetProjectRole(ctx, role.ID)
+	got, err := q.GetProjectRole(ctx, scopedProject(role.ProjectID), role.ID)
 	require.NoError(t, err)
 	require.Equal(t, "new-name",
 
@@ -8784,7 +8784,7 @@ func TestGetAPIKeyByID(t *testing.T) {
 	key := &domain.APIKey{ProjectID: testutil.ID("project-api-by-id-" + newID()), Name: "key-by-id", KeyHash: "hash-" + newID(), KeyPrefix: "sk_by_id", Scopes: []string{"jobs:read"}}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
 
-	got, err := q.GetAPIKeyByID(ctx, key.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
 		key.ID ||
@@ -8814,7 +8814,7 @@ func TestMarkAPIKeyRotated(t *testing.T) {
 		newKey.ID, grace,
 	))
 
-	got, err := q.GetAPIKeyByID(ctx, oldKey.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(oldKey.ProjectID), oldKey.ID)
 	require.NoError(t, err)
 	require.Equal(t, newKey.
 		ID, got.ReplacedByKeyID,
@@ -8846,14 +8846,14 @@ func TestCreateRotatedAPIKey_AtomicallyCreatesAndLinks(t *testing.T) {
 		newKey.ID,
 	)
 
-	oldStored, err := q.GetAPIKeyByID(ctx, oldKey.ID)
+	oldStored, err := q.GetAPIKeyByID(ctx, scopedProject(oldKey.ProjectID), oldKey.ID)
 	require.NoError(t, err)
 	require.Equal(t, newKey.
 		ID, oldStored.
 		ReplacedByKeyID,
 	)
 
-	newStored, err := q.GetAPIKeyByID(ctx, newKey.ID)
+	newStored, err := q.GetAPIKeyByID(ctx, scopedProject(newKey.ProjectID), newKey.ID)
 	require.NoError(t, err)
 	require.Nil(t, newStored.
 		RevokedAt,
@@ -8880,7 +8880,7 @@ func TestCreateRotatedAPIKey_RollsBackNewKeyWhenOldKeyCannotBeLinked(t *testing.
 		newKey.ID,
 	)
 
-	if _, err := q.GetAPIKeyByID(ctx, newKey.ID); err == nil {
+	if _, err := q.GetAPIKeyByID(ctx, scopedProject(newKey.ProjectID), newKey.ID); err == nil {
 		require.Fail(t,
 
 			"rolled-back rotated key remained queryable by ID")
