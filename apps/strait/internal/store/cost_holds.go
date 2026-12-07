@@ -1,0 +1,167 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"strait/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+)
+
+// ErrCostHoldNotFound means the scope has no open hold for the run.
+var ErrCostHoldNotFound = errors.New("cost hold not found")
+
+const costHoldColumns = `h.run_id::text, h.project_id::text, h.job_id::text, h.budget_ids::text[], h.reason, h.held_at,
+	h.approved_budget_ids::text[], COALESCE(u.state, '')`
+
+const costHoldFrom = ` FROM cost_holds h LEFT JOIN runs u ON u.id = h.run_id `
+
+func scanCostHold(row pgx.Row) (domain.CostHold, error) {
+	var h domain.CostHold
+	err := row.Scan(&h.RunID, &h.ProjectID, &h.JobID, &h.BudgetIDs, &h.Reason, &h.HeldAt, &h.ApprovedBudgetIDs, &h.RunState)
+	return h, err
+}
+
+func (q *Queries) listCostHolds(ctx context.Context, tail string, args ...any) ([]domain.CostHold, error) {
+	rows, err := q.db.Query(ctx, `SELECT `+costHoldColumns+costHoldFrom+tail, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.CostHold
+	for rows.Next() {
+		h, err := scanCostHold(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// OpenCostHold records that budgets paused the run. A run held again keeps the approvals
+// it was given before.
+func (q *Queries) OpenCostHold(ctx context.Context, scope ProjectScope, hold domain.CostHold) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.OpenCostHold")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("open cost hold: %w", err)
+	}
+	_, err = q.db.Exec(ctx, `
+		INSERT INTO cost_holds AS h (run_id, project_id, job_id, budget_ids, reason)
+		VALUES ($2, $1, $3, $4::text[]::uuid[], $5)
+		ON CONFLICT (run_id) DO UPDATE
+		SET budget_ids = EXCLUDED.budget_ids, reason = EXCLUDED.reason, held_at = now(),
+		    released_at = NULL, released_by = NULL
+		WHERE h.project_id = EXCLUDED.project_id`,
+		projectID, hold.RunID, hold.JobID, hold.BudgetIDs, hold.Reason)
+	if err != nil {
+		return fmt.Errorf("open cost hold: %w", err)
+	}
+	return nil
+}
+
+// CloseCostHold releases the run's open hold and adds the approved budgets. It reports
+// false when there is no open hold, so a hold is released once.
+func (q *Queries) CloseCostHold(ctx context.Context, scope ProjectScope, runID, releasedBy string, approved []string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CloseCostHold")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("close cost hold: %w", err)
+	}
+	if approved == nil {
+		approved = []string{}
+	}
+	tag, err := q.db.Exec(ctx, `
+		UPDATE cost_holds h
+		SET released_at = now(), released_by = $3,
+		    approved_budget_ids = ARRAY(SELECT DISTINCT unnest(h.approved_budget_ids || $4::text[]::uuid[]))
+		WHERE h.project_id = $1 AND h.run_id = $2 AND h.released_at IS NULL`,
+		projectID, runID, releasedBy, approved)
+	if err != nil {
+		return false, fmt.Errorf("close cost hold: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// GetCostHold returns the run's open hold.
+func (q *Queries) GetCostHold(ctx context.Context, scope ProjectScope, runID string) (domain.CostHold, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostHold")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return domain.CostHold{}, fmt.Errorf("get cost hold: %w", err)
+	}
+	hold, err := scanCostHold(q.db.QueryRow(ctx,
+		`SELECT `+costHoldColumns+costHoldFrom+`WHERE h.project_id = $1 AND h.run_id = $2 AND h.released_at IS NULL`,
+		projectID, runID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.CostHold{}, fmt.Errorf("get cost hold: %w", ErrCostHoldNotFound)
+	}
+	if err != nil {
+		return domain.CostHold{}, fmt.Errorf("get cost hold: %w", err)
+	}
+	return hold, nil
+}
+
+// ListCostHolds returns the project's open holds, oldest first.
+func (q *Queries) ListCostHolds(ctx context.Context, scope ProjectScope, limit int) ([]domain.CostHold, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCostHolds")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list cost holds: %w", err)
+	}
+	holds, err := q.listCostHolds(ctx,
+		`WHERE h.project_id = $1 AND h.released_at IS NULL ORDER BY h.held_at, h.run_id LIMIT $2`, projectID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list cost holds: %w", err)
+	}
+	return holds, nil
+}
+
+// ListOpenCostHolds returns open holds of every project in run id order, after the run
+// afterRunID, for the sweep that releases them.
+func (q *Queries) ListOpenCostHolds(ctx context.Context, system SystemScope, afterRunID string, limit int) ([]domain.CostHold, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOpenCostHolds")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list open cost holds: %w", err)
+	}
+	holds, err := q.listCostHolds(ctx,
+		`WHERE h.released_at IS NULL AND h.run_id > COALESCE(NULLIF($1, '')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+		 ORDER BY h.run_id LIMIT $2`, afterRunID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list open cost holds: %w", err)
+	}
+	return holds, nil
+}
+
+// ApprovedCostBudgets returns the budgets a person let the run pass.
+func (q *Queries) ApprovedCostBudgets(ctx context.Context, scope ProjectScope, runID string) ([]string, error) {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("approved cost budgets: %w", err)
+	}
+	var approved []string
+	err = q.db.QueryRow(ctx,
+		`SELECT approved_budget_ids::text[] FROM cost_holds WHERE project_id = $1 AND run_id = $2`,
+		projectID, runID).Scan(&approved)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("approved cost budgets: %w", err)
+	}
+	return approved, nil
+}

@@ -29,3 +29,14 @@ func SubscribableWebhookEventTypes() []string {
 	}
 	return append(types, WebhookEventWorkflowCompleted, WebhookEventWorkflowFailed, WebhookEventSLOBudgetWarning)
 }
+
+// Usage topics. Each is written to the outbox in the transaction that changed the meter or
+// recorded the breach.
+const (
+	// TopicUsageRecorded announces an amount added to a project's meter.
+	TopicUsageRecorded = "usage.recorded"
+	// TopicUsageLimitReached announces that a project used up a configured limit.
+	TopicUsageLimitReached = "usage.limit_reached"
+	// TopicBudgetBreached announces a breached cost budget, once per period and limit.
+	TopicBudgetBreached = "budget.breached"
+)

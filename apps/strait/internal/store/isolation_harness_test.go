@@ -55,6 +55,13 @@ var isolationScoped = map[string]isolationCase{
 	"record_entries":     isolationRecordEntry,
 	"record_heads":       isolationRecordHead,
 	"record_checkpoints": isolationRecordCheckpoint,
+
+	"billing_cost_events": isolationCostEvent,
+	"cost_budgets":        isolationCostBudget,
+	"cost_holds":          isolationCostHold,
+	"cost_reservations":   isolationCostReservation,
+	"cost_stats_hourly":   isolationCostStats,
+	"usage_daily":         isolationUsageDaily,
 }
 
 var isolationUnscoped = map[string]string{
@@ -80,10 +87,6 @@ var isolationUnscoped = map[string]string{
 	"project_roles":        "P3-20",
 	"resource_policies":    "P3-20",
 	"tag_policies":         "P3-20",
-
-	"billing_cost_events": "P3-21",
-	"cost_stats_hourly":   "P3-21",
-	"usage_daily":         "P3-21",
 
 	"job_memory":          "P3-22",
 	"project_rate_limits": "P3-22",

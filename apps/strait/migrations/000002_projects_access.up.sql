@@ -94,15 +94,11 @@ CREATE TABLE project_settings (
     timezone text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    max_cost_per_run_microusd bigint,
-    max_daily_cost_microusd bigint,
     rate_limit_requests integer,
     rate_limit_window_secs integer,
     default_region text,
     max_memory_per_key_bytes integer DEFAULT 1048576,
     max_memory_per_job_bytes integer DEFAULT 10485760,
-    monthly_budget_microusd bigint DEFAULT '-1'::integer,
-    budget_action text DEFAULT 'notify'::text,
     max_key_lifetime_days integer DEFAULT 0 NOT NULL,
     audit_export_row_cap bigint DEFAULT 0 NOT NULL,
     retention_runs_days integer DEFAULT 30 NOT NULL,
@@ -154,11 +150,14 @@ CREATE TABLE projects (
 );
 
 -- external_ref is the organization id of the sign-in system, which is the id the API takes.
+-- timezone is where the day and month of an organization cost budget begin.
 CREATE TABLE organizations (
     id uuid DEFAULT uuidv7() NOT NULL,
     external_ref text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT organizations_external_ref_check CHECK ((external_ref <> ''::text))
+    timezone text DEFAULT 'UTC'::text NOT NULL,
+    CONSTRAINT organizations_external_ref_check CHECK ((external_ref <> ''::text)),
+    CONSTRAINT organizations_timezone_check CHECK ((timezone <> ''::text))
 );
 
 CREATE TABLE org_members (

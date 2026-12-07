@@ -1,0 +1,272 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"strait/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+)
+
+var (
+	// ErrCostBudgetNotFound means the scope has no such cost budget.
+	ErrCostBudgetNotFound = errors.New("cost budget not found")
+	// ErrCostOrganizationNotFound means no organization has the reference the scope names.
+	ErrCostOrganizationNotFound = errors.New("organization not found")
+)
+
+const costBudgetColumns = `b.id::text, COALESCE(org_ref_of(b.org_id), ''), COALESCE(b.project_id::text, ''),
+	b.scope_kind, COALESCE(b.scope_id::text, ''), b.period, b.limit_microusd, b.on_breach, b.created_at, b.updated_at`
+
+func scanCostBudget(row pgx.Row) (domain.CostBudget, error) {
+	var b domain.CostBudget
+	err := row.Scan(&b.ID, &b.OrganizationID, &b.ProjectID, &b.Scope, &b.ScopeID, &b.Period,
+		&b.LimitMicroUSD, &b.OnBreach, &b.CreatedAt, &b.UpdatedAt)
+	return b, err
+}
+
+func (q *Queries) listCostBudgets(ctx context.Context, where string, args ...any) ([]domain.CostBudget, error) {
+	rows, err := q.db.Query(ctx, `SELECT `+costBudgetColumns+` FROM cost_budgets b WHERE `+where+` ORDER BY b.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.CostBudget
+	for rows.Next() {
+		b, err := scanCostBudget(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// touchProjectSettings moves the settings version, so the cached quota that carries the
+// project's daily budget is read again.
+func (q *Queries) touchProjectSettings(ctx context.Context, projectID string) error {
+	_, err := q.db.Exec(ctx, `
+		INSERT INTO project_settings (project_id) VALUES ($1)
+		ON CONFLICT (project_id) DO UPDATE SET updated_at = now()`, projectID)
+	return err
+}
+
+// UpsertCostBudget creates the project, job or agent budget for its period, or changes the
+// limit and action of the one there is. A job budget needs a job of the project.
+func (q *Queries) UpsertCostBudget(ctx context.Context, scope ProjectScope, budget domain.CostBudget) (domain.CostBudget, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertCostBudget")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return domain.CostBudget{}, fmt.Errorf("upsert cost budget: %w", err)
+	}
+	var scopeID *string
+	if budget.ScopeID != "" {
+		scopeID = &budget.ScopeID
+	}
+	var saved domain.CostBudget
+	err = q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+		if err := q.requireWritableProject(ctx, projectID); err != nil {
+			return err
+		}
+		saved, err = scanCostBudget(q.db.QueryRow(ctx, `
+			INSERT INTO cost_budgets AS b (project_id, scope_kind, scope_id, period, limit_microusd, on_breach)
+			SELECT $1::uuid, $2::text, $3::uuid, $4::text, $5::bigint, $6::text
+			WHERE $2::text <> 'job' OR EXISTS (SELECT 1 FROM jobs j WHERE j.id = $3::uuid AND j.project_id = $1::uuid)
+			ON CONFLICT ON CONSTRAINT cost_budgets_owner_period_key DO UPDATE
+			SET limit_microusd = EXCLUDED.limit_microusd, on_breach = EXCLUDED.on_breach, updated_at = now()
+			RETURNING `+costBudgetColumns,
+			projectID, string(budget.Scope), scopeID, string(budget.Period), budget.LimitMicroUSD, string(budget.OnBreach)))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrJobNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return q.touchProjectSettings(ctx, projectID)
+	})
+	if err != nil {
+		return domain.CostBudget{}, fmt.Errorf("upsert cost budget: %w", err)
+	}
+	return saved, nil
+}
+
+// ListCostBudgets returns the project's own budgets. Organization budgets are not among them.
+func (q *Queries) ListCostBudgets(ctx context.Context, scope ProjectScope) ([]domain.CostBudget, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCostBudgets")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list cost budgets: %w", err)
+	}
+	budgets, err := q.listCostBudgets(ctx, `b.project_id = $1`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list cost budgets: %w", err)
+	}
+	return budgets, nil
+}
+
+// DeleteCostBudget removes one of the project's budgets.
+func (q *Queries) DeleteCostBudget(ctx context.Context, scope ProjectScope, id string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteCostBudget")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete cost budget: %w", err)
+	}
+	err = q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+		tag, err := q.db.Exec(ctx, `DELETE FROM cost_budgets WHERE project_id = $1 AND id = $2`, projectID, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrCostBudgetNotFound
+		}
+		return q.touchProjectSettings(ctx, projectID)
+	})
+	if err != nil {
+		return fmt.Errorf("delete cost budget: %w", err)
+	}
+	return nil
+}
+
+// UpsertOrgCostBudget creates the organization's budget for its period, or changes the one
+// there is.
+func (q *Queries) UpsertOrgCostBudget(ctx context.Context, scope OrgScope, budget domain.CostBudget) (domain.CostBudget, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertOrgCostBudget")
+	defer span.End()
+
+	if _, err := bindOrgScope(scope); err != nil {
+		return domain.CostBudget{}, fmt.Errorf("upsert organization cost budget: %w", err)
+	}
+	saved, err := scanCostBudget(q.db.QueryRow(ctx, `
+		INSERT INTO cost_budgets AS b (org_id, scope_kind, period, limit_microusd, on_breach)
+		SELECT o.id, 'organization', $2::text, $3::bigint, $4::text
+		FROM organizations o WHERE o.external_ref = $1
+		ON CONFLICT ON CONSTRAINT cost_budgets_owner_period_key DO UPDATE
+		SET limit_microusd = EXCLUDED.limit_microusd, on_breach = EXCLUDED.on_breach, updated_at = now()
+		RETURNING `+costBudgetColumns,
+		scope.OrgID(), string(budget.Period), budget.LimitMicroUSD, string(budget.OnBreach)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.CostBudget{}, fmt.Errorf("upsert organization cost budget: %w", ErrCostOrganizationNotFound)
+	}
+	if err != nil {
+		return domain.CostBudget{}, fmt.Errorf("upsert organization cost budget: %w", err)
+	}
+	return saved, nil
+}
+
+// ListOrgCostBudgets returns the organization's own budgets.
+func (q *Queries) ListOrgCostBudgets(ctx context.Context, scope OrgScope) ([]domain.CostBudget, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOrgCostBudgets")
+	defer span.End()
+
+	if _, err := bindOrgScope(scope); err != nil {
+		return nil, fmt.Errorf("list organization cost budgets: %w", err)
+	}
+	budgets, err := q.listCostBudgets(ctx, `b.org_id = org_id_of($1)`, scope.OrgID())
+	if err != nil {
+		return nil, fmt.Errorf("list organization cost budgets: %w", err)
+	}
+	return budgets, nil
+}
+
+// DeleteOrgCostBudget removes one of the organization's budgets. Another organization's
+// budget is not found.
+func (q *Queries) DeleteOrgCostBudget(ctx context.Context, scope OrgScope, id string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteOrgCostBudget")
+	defer span.End()
+
+	if _, err := bindOrgScope(scope); err != nil {
+		return fmt.Errorf("delete organization cost budget: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, `DELETE FROM cost_budgets WHERE org_id = org_id_of($1) AND id = $2`, scope.OrgID(), id)
+	if err != nil {
+		return fmt.Errorf("delete organization cost budget: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("delete organization cost budget: %w", ErrCostBudgetNotFound)
+	}
+	return nil
+}
+
+// SetOrgCostTimezone sets where the days and months of the organization's budgets begin.
+func (q *Queries) SetOrgCostTimezone(ctx context.Context, scope OrgScope, timezone string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetOrgCostTimezone")
+	defer span.End()
+
+	if _, err := bindOrgScope(scope); err != nil {
+		return fmt.Errorf("set organization timezone: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, `UPDATE organizations SET timezone = $2 WHERE external_ref = $1`, scope.OrgID(), timezone)
+	if err != nil {
+		return fmt.Errorf("set organization timezone: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("set organization timezone: %w", ErrCostOrganizationNotFound)
+	}
+	return nil
+}
+
+// GetOrgCostTimezone returns where the days and months of the organization's budgets begin.
+func (q *Queries) GetOrgCostTimezone(ctx context.Context, scope OrgScope) (string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetOrgCostTimezone")
+	defer span.End()
+
+	if _, err := bindOrgScope(scope); err != nil {
+		return "", fmt.Errorf("get organization timezone: %w", err)
+	}
+	var timezone string
+	err := q.db.QueryRow(ctx, `SELECT timezone FROM organizations WHERE external_ref = $1`, scope.OrgID()).Scan(&timezone)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("get organization timezone: %w", ErrCostOrganizationNotFound)
+	}
+	if err != nil {
+		return "", fmt.Errorf("get organization timezone: %w", err)
+	}
+	return timezone, nil
+}
+
+// CostBudgetsForJob returns every budget that applies to a run of the job: the project's,
+// the job's, and the organization's, with the timezones their periods follow. A job with no
+// budget returns an empty set after one read.
+func (q *Queries) CostBudgetsForJob(ctx context.Context, scope ProjectScope, jobID string) (domain.CostBudgetSet, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CostBudgetsForJob")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return domain.CostBudgetSet{}, fmt.Errorf("cost budgets for job: %w", err)
+	}
+	var job *string
+	if jobID != "" {
+		job = &jobID
+	}
+	budgets, err := q.listCostBudgets(ctx, `
+		(b.project_id = $1 AND (b.scope_kind = 'project' OR (b.scope_kind = 'job' AND b.scope_id = $2::uuid)))
+		OR b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = $1)`, projectID, job)
+	if err != nil {
+		return domain.CostBudgetSet{}, fmt.Errorf("cost budgets for job: %w", err)
+	}
+	set := domain.CostBudgetSet{Budgets: budgets}
+	if len(budgets) == 0 {
+		return set, nil
+	}
+	err = q.db.QueryRow(ctx, `
+		SELECT COALESCE(p.org_id::text, ''), COALESCE(s.timezone, ''), COALESCE(o.timezone, '')
+		FROM (SELECT $1::uuid AS id) me
+		LEFT JOIN projects p ON p.id = me.id
+		LEFT JOIN project_settings s ON s.project_id = me.id
+		LEFT JOIN organizations o ON o.id = p.org_id`, projectID,
+	).Scan(&set.OrgKey, &set.ProjectTimezone, &set.OrgTimezone)
+	if err != nil {
+		return domain.CostBudgetSet{}, fmt.Errorf("cost budget timezones: %w", err)
+	}
+	return set, nil
+}

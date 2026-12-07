@@ -1,0 +1,171 @@
+//go:build integration
+
+package store_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+
+	"github.com/stretchr/testify/require"
+)
+
+const isolationCostGrace = time.Minute
+
+// isolationCostRun creates a queued run of a new job in the owner's project.
+func isolationCostRun(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) *domain.JobRun {
+	t.Helper()
+	job := mustCreateJob(t, ctx, q, owner.ProjectID())
+	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: owner.ProjectID()}
+	require.NoError(t, q.CreateRun(ctx, run))
+	return run
+}
+
+func isolationCostCharge(run *domain.JobRun) domain.CostCharge {
+	return domain.CostCharge{
+		Key: "isolation:" + run.ID, OrganizationID: "org-isolation", RunID: run.ID, JobID: run.JobID,
+		ExecutionMode: "http", AmountMicroUSD: 20, At: time.Now(),
+	}
+}
+
+func isolationCostEvent(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	run := isolationCostRun(t, ctx, q, owner)
+	charge := isolationCostCharge(run)
+	recorded, err := q.SettleCost(ctx, owner, charge)
+	require.NoError(t, err)
+	require.True(t, recorded)
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			use, err := q.SumCostUse(ctx, scope, domain.CostUseQuery{RunID: run.ID}, isolationCostGrace)
+			return use.SpentMicroUSD > 0, err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			again := charge
+			again.AmountMicroUSD = 999
+			_, err := q.SettleCost(ctx, scope, again)
+			return err
+		},
+		where: `idempotency_key = $1`,
+		args:  []any{charge.Key},
+	}
+}
+
+func isolationCostBudget(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	budget, err := q.UpsertCostBudget(ctx, owner, domain.CostBudget{
+		Scope: domain.CostBudgetProject, Period: domain.CostPeriodDay, LimitMicroUSD: 100, OnBreach: domain.CostBudgetHold,
+	})
+	require.NoError(t, err)
+	listed := func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+		budgets, err := q.ListCostBudgets(ctx, scope)
+		return slices.ContainsFunc(budgets, func(b domain.CostBudget) bool { return b.ID == budget.ID }), err
+	}
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			set, err := q.CostBudgetsForJob(ctx, scope, "")
+			return slices.ContainsFunc(set.Budgets, func(b domain.CostBudget) bool { return b.ID == budget.ID }), err
+		},
+		list: listed,
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.DeleteCostBudget(ctx, scope, budget.ID), store.ErrCostBudgetNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{budget.ID},
+	}
+}
+
+func isolationCostReservation(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	run := isolationCostRun(t, ctx, q, owner)
+	var generation int64
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT ready_generation FROM runs WHERE id = $1`, run.ID).Scan(&generation))
+	reservation := domain.CostReservation{RunID: run.ID, JobID: run.JobID, ClaimGeneration: generation, AmountMicroUSD: 20}
+	require.NoError(t, q.ReserveRunCost(ctx, owner, reservation, "isolation:"+run.ID))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			use, err := q.SumCostUse(ctx, scope, domain.CostUseQuery{JobID: run.JobID}, isolationCostGrace)
+			return use.ReservedMicroUSD > 0, err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			again := reservation
+			again.AmountMicroUSD = 999
+			return q.ReserveRunCost(ctx, scope, again, "isolation:"+run.ID)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			charge := isolationCostCharge(run)
+			charge.Key = "isolation-other:" + run.ID
+			_, err := q.SettleCost(ctx, scope, charge)
+			return err
+		},
+		where: `run_id = $1`,
+		args:  []any{run.ID},
+	}
+}
+
+func isolationCostHold(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	run := isolationCostRun(t, ctx, q, owner)
+	hold := domain.CostHold{RunID: run.ID, JobID: run.JobID, BudgetIDs: []string{newID()}, Reason: "isolation"}
+	require.NoError(t, q.OpenCostHold(ctx, owner, hold))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetCostHold(ctx, scope, run.ID)
+			return isolationSeen(err, store.ErrCostHoldNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			holds, err := q.ListCostHolds(ctx, scope, 10)
+			return slices.ContainsFunc(holds, func(h domain.CostHold) bool { return h.RunID == run.ID }), err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			other := hold
+			other.Reason = "taken over"
+			return q.OpenCostHold(ctx, scope, other)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			closed, err := q.CloseCostHold(ctx, scope, run.ID, "isolation", nil)
+			if closed {
+				t.Error("another project closed the hold")
+			}
+			return err
+		},
+		where: `run_id = $1`,
+		args:  []any{run.ID},
+	}
+}
+
+// The cost analytics reads take a project id rather than a scope value; the harness binds
+// the scope's id.
+func isolationCostStats(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	hour := time.Now().UTC().Truncate(time.Hour)
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO cost_stats_hourly (project_id, hour, compute_cost_microusd, run_count)
+		VALUES ($1, $2, 20, 1)`, owner.ProjectID(), hour)
+	require.NoError(t, err)
+	return isolationRow{
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			points, err := q.GetCostTrends(ctx, scope.ProjectID(), hour.Add(-48*time.Hour), hour.Add(time.Hour))
+			return len(points) > 0, err
+		},
+		where: `project_id = $1`,
+		args:  []any{owner.ProjectID()},
+	}
+}
+
+func isolationUsageDaily(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	now := time.Now()
+	require.NoError(t, q.AddUsageMeter(ctx, owner, domain.UsageMeterRuns, now, 1))
+	return isolationRow{
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			return q.AddUsageMeter(ctx, scope, domain.UsageMeterRuns, now, 100)
+		},
+		where: `project_id = $1`,
+		args:  []any{owner.ProjectID()},
+	}
+}

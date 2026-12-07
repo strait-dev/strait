@@ -938,15 +938,6 @@ func scanJobHealthStats(total, completed, failed, timedOut, crashed, canceled, e
 	}
 }
 
-func TestSetProjectBudget_QueryIsUpsert(t *testing.T) {
-	t.Parallel()
-	// This tests the pg_store.go SetProjectBudget at the SQL level.
-	// We verify that the SQL contains INSERT ... ON CONFLICT rather than UPDATE-only.
-	// Since PgStore uses pgxpool.Pool (not our mockDBTX), we test via string assertion
-	// on the source code. The mock-based test in project_budget_test.go covers the
-	// functional behavior through the mock store.
-}
-
 func TestListReceivedEventTriggersWithStaleSteps_LIMITOnBothBranches(t *testing.T) {
 	t.Parallel()
 

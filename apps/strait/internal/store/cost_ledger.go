@@ -1,0 +1,224 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"strait/internal/domain"
+
+	"go.opentelemetry.io/otel"
+)
+
+// costRunCounts is the clause that says a reservation of runs u still counts: the claim it
+// was taken for is still the run's, and the run is working or ended so recently that its
+// cost may still be on the way. $1 is the grace in seconds.
+const costRunCounts = `u.id = r.run_id AND u.ready_generation = r.claim_generation AND (
+	u.state IN ('queued', 'running', 'waiting')
+	OR (u.state IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')
+	    AND u.finished_at > now() - make_interval(secs => %s)))`
+
+// LockCostBudgets serializes budget decisions until the transaction ends: on the
+// organization first when orgKey is set, then on the project.
+func (q *Queries) LockCostBudgets(ctx context.Context, scope ProjectScope, orgKey string) error {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("lock cost budgets: %w", err)
+	}
+	keys := []string{"cost_budget:project:" + projectID}
+	if orgKey != "" {
+		keys = []string{"cost_budget:org:" + orgKey, keys[0]}
+	}
+	for _, key := range keys {
+		if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
+			return fmt.Errorf("lock cost budgets: %w", err)
+		}
+	}
+	return nil
+}
+
+// SumCostUse returns what was spent and what is reserved. Both sums come from one
+// statement: a cost recorded between two reads would be counted in neither.
+func (q *Queries) SumCostUse(ctx context.Context, scope ProjectScope, query domain.CostUseQuery, grace time.Duration) (domain.CostUse, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SumCostUse")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return domain.CostUse{}, fmt.Errorf("sum cost use: %w", err)
+	}
+	optional := func(s string) *string {
+		if s == "" {
+			return nil
+		}
+		return &s
+	}
+	instant := func(t time.Time) *time.Time {
+		if t.IsZero() {
+			return nil
+		}
+		return &t
+	}
+	var use domain.CostUse
+	err = q.db.QueryRow(ctx, `
+		WITH members AS (
+			SELECT $2::uuid AS id
+			UNION
+			SELECT p.id FROM projects own JOIN projects p ON p.org_id = own.org_id
+			WHERE own.id = $2::uuid AND $3::boolean
+		)
+		SELECT
+			LEAST(COALESCE((
+				SELECT SUM(e.compute_cost_microusd) FROM billing_cost_events e
+				WHERE e.project_id IN (SELECT id FROM members)
+				  AND ($4::uuid IS NULL OR e.job_id = $4::uuid)
+				  AND ($5::uuid IS NULL OR e.run_id = $5::uuid)
+				  AND ($6::timestamptz IS NULL OR e.created_at >= $6::timestamptz)
+				  AND ($7::timestamptz IS NULL OR e.created_at < $7::timestamptz)
+			), 0), 9223372036854775807)::bigint,
+			LEAST(COALESCE((
+				SELECT SUM(r.amount_microusd) FROM cost_reservations r
+				WHERE $5::uuid IS NULL
+				  AND r.project_id IN (SELECT id FROM members)
+				  AND ($4::uuid IS NULL OR r.job_id = $4::uuid)
+				  AND r.run_id IS DISTINCT FROM $8::uuid
+				  AND EXISTS (SELECT 1 FROM runs u WHERE `+fmt.Sprintf(costRunCounts, "$1")+`)
+			), 0), 9223372036854775807)::bigint`,
+		grace.Seconds(), projectID, query.Organization, optional(query.JobID), optional(query.RunID),
+		instant(query.From), instant(query.To), optional(query.ExcludeRunID),
+	).Scan(&use.SpentMicroUSD, &use.ReservedMicroUSD)
+	if err != nil {
+		return domain.CostUse{}, fmt.Errorf("sum cost use: %w", err)
+	}
+	return use, nil
+}
+
+// ReserveRunCost records what the run's current claim is expected to cost, replacing what
+// an earlier claim reserved. A run whose cost is already recorded under chargeKey reserves
+// nothing more.
+func (q *Queries) ReserveRunCost(ctx context.Context, scope ProjectScope, res domain.CostReservation, chargeKey string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReserveRunCost")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("reserve run cost: %w", err)
+	}
+	_, err = q.db.Exec(ctx, `
+		INSERT INTO cost_reservations AS r (run_id, project_id, job_id, claim_generation, amount_microusd)
+		SELECT $2::uuid, $1::uuid, $3::uuid, $4::bigint,
+		       CASE WHEN EXISTS (SELECT 1 FROM billing_cost_events e WHERE e.idempotency_key = $6)
+		            THEN 0 ELSE $5::bigint END
+		ON CONFLICT (run_id) DO UPDATE
+		SET claim_generation = EXCLUDED.claim_generation, amount_microusd = EXCLUDED.amount_microusd, created_at = now()
+		WHERE r.project_id = EXCLUDED.project_id`,
+		projectID, res.RunID, res.JobID, res.ClaimGeneration, res.AmountMicroUSD, chargeKey)
+	if err != nil {
+		return fmt.Errorf("reserve run cost: %w", err)
+	}
+	return nil
+}
+
+// SettleCost records one cost and its meter, and drops the run's reservation, in one
+// transaction. It reports false when the charge's key was already recorded.
+func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge domain.CostCharge) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SettleCost")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("settle cost: %w", err)
+	}
+	var recorded bool
+	err = q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+		tag, err := q.db.Exec(ctx, `
+			INSERT INTO billing_cost_events (
+				idempotency_key, org_id, project_id, period_date, execution_mode,
+				compute_cost_microusd, created_at, run_id, job_id
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid, NULLIF($9, '')::uuid)
+			ON CONFLICT (idempotency_key) DO NOTHING`,
+			charge.Key, charge.OrganizationID, projectID, domain.UsageDay(charge.At), charge.ExecutionMode,
+			charge.AmountMicroUSD, charge.At, charge.RunID, charge.JobID)
+		if err != nil {
+			return err
+		}
+		recorded = tag.RowsAffected() > 0
+		if recorded && charge.AmountMicroUSD > 0 {
+			if err := q.AddUsageMeter(ctx, scope, domain.UsageMeterComputeCost, charge.At, charge.AmountMicroUSD); err != nil {
+				return err
+			}
+		}
+		if charge.RunID == "" {
+			return nil
+		}
+		_, err = q.db.Exec(ctx, `DELETE FROM cost_reservations WHERE project_id = $1 AND run_id = $2`, projectID, charge.RunID)
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("settle cost: %w", err)
+	}
+	return recorded, nil
+}
+
+// DeleteStaleCostReservations removes reservations that no longer count, and reports how
+// many.
+func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system SystemScope, grace time.Duration) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteStaleCostReservations")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("delete stale cost reservations: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, `
+		DELETE FROM cost_reservations r
+		WHERE NOT EXISTS (SELECT 1 FROM runs u WHERE `+fmt.Sprintf(costRunCounts, "$1")+`)`, grace.Seconds())
+	if err != nil {
+		return 0, fmt.Errorf("delete stale cost reservations: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// AnnounceCostBreach publishes the breach once for its budget and period key, in the
+// caller's transaction. It reports false when it was announced before.
+func (q *Queries) AnnounceCostBreach(ctx context.Context, scope ProjectScope, breach domain.CostBreach) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.AnnounceCostBreach")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("announce cost breach: %w", err)
+	}
+	body := map[string]any{
+		"budget_id":  breach.Budget.ID,
+		"scope":      breach.Budget.Scope,
+		"period":     breach.Budget.Period,
+		"on_breach":  breach.Budget.OnBreach,
+		"project_id": projectID,
+		"run_id":     breach.RunID,
+	}
+	// An organization's amounts cover other projects, which this project may not read.
+	if breach.Budget.Scope != domain.CostBudgetOrganization {
+		body["limit_microusd"] = breach.Budget.LimitMicroUSD
+		body["spent_microusd"] = breach.SpentMicroUSD
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return false, fmt.Errorf("announce cost breach: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, `
+		WITH first AS (
+			INSERT INTO cost_budget_breaches (budget_id, period_key)
+			SELECT b.id, $3::text FROM cost_budgets b WHERE b.id = $2::uuid
+			ON CONFLICT DO NOTHING
+			RETURNING budget_id, period_key
+		)
+		INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+		SELECT $1::uuid, $4::text, 'cost_budget', f.budget_id::text || ':' || f.period_key, $5::jsonb
+		FROM first f`,
+		projectID, breach.Budget.ID, breach.PeriodKey, domain.TopicBudgetBreached, string(payload))
+	if err != nil {
+		return false, fmt.Errorf("announce cost breach: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
