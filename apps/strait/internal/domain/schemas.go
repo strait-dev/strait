@@ -270,6 +270,8 @@ func PlaceValue(value []byte, key string) (StoredValue, error) {
 
 // MicroUSD is an amount of money in millionths of a US dollar. Amounts are not
 // negative and stay within the integers a JSON number holds exactly.
+//
+//nolint:recvcheck // Unmarshal needs a pointer receiver; the rest take values.
 type MicroUSD int64
 
 // MaxMicroUSD is 2^53 - 1.
@@ -382,16 +384,17 @@ const sealedText = "[sealed]"
 // the value. It cannot be decoded, so a placeholder is never read back as a
 // secret.
 type SealedValue struct {
-	// The pointer keeps fmt from walking into the bytes when a SealedValue sits
-	// in an unexported field, where fmt cannot call Format.
-	secret *sealedSecret
+	// Two pointers keep fmt from walking into the bytes when a SealedValue sits
+	// in an unexported field, where fmt cannot call Format: for %s or %q it
+	// prints what the first pointer points to, which is only the second.
+	secret **[]byte
 }
-
-type sealedSecret struct{ value []byte }
 
 // NewSealedValue copies value into a SealedValue.
 func NewSealedValue(value []byte) SealedValue {
-	return SealedValue{secret: &sealedSecret{value: bytes.Clone(value)}}
+	held := bytes.Clone(value)
+	ref := &held
+	return SealedValue{secret: &ref}
 }
 
 // Reveal returns a copy of the secret.
@@ -399,7 +402,7 @@ func (s SealedValue) Reveal() []byte {
 	if s.secret == nil {
 		return nil
 	}
-	return bytes.Clone(s.secret.value)
+	return bytes.Clone(**s.secret)
 }
 
 // String implements fmt.Stringer.

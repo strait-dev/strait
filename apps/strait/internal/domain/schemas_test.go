@@ -281,6 +281,10 @@ func TestDOM085_SealedValueNeverPrints(t *testing.T) {
 
 	type exported struct{ Key SealedValue }
 	type unexported struct{ key SealedValue }
+	type unexportedList struct {
+		keys  []SealedValue
+		clear []SecretValue
+	}
 
 	text, err := sealed.MarshalText()
 	require.NoError(t, err)
@@ -298,7 +302,7 @@ func TestDOM085_SealedValueNeverPrints(t *testing.T) {
 	}
 
 	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d"}
-	outputs := make([]string, 0, 5+5*len(verbs))
+	outputs := make([]string, 0, 5+6*len(verbs))
 	outputs = append(outputs, sealed.String(), string(text), string(asJSON), string(nested), logged.String())
 	for _, verb := range verbs {
 		outputs = append(outputs,
@@ -307,6 +311,10 @@ func TestDOM085_SealedValueNeverPrints(t *testing.T) {
 			fmt.Sprintf(verb, exported{Key: sealed}),
 			fmt.Sprintf(verb, unexported{key: sealed}),
 			fmt.Sprintf(verb, []SealedValue{sealed}),
+			fmt.Sprintf(verb, unexportedList{
+				keys:  []SealedValue{sealed},
+				clear: []SecretValue{NewSecretValue([]byte(plain))},
+			}),
 		)
 	}
 

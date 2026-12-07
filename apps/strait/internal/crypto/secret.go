@@ -14,18 +14,19 @@ const redacted = "[redacted]"
 // a wrapped error or a span attribute cannot leak. Reveal is the only way to
 // read the bytes.
 //
-// The bytes sit behind a pointer on purpose: fmt does not call methods on a
-// value it reaches through an unexported field, and prints only the address of
-// a nested pointer.
+// The bytes sit behind two pointers on purpose. fmt calls no method on a value
+// it reaches through an unexported field, and for a verb a pointer does not
+// take, such as %s or %q, it prints what the pointer points to, one level deep.
+// The second pointer leaves it nothing but an address.
 type Secret struct {
-	v *secretBytes
+	v **[]byte
 }
-
-type secretBytes struct{ b []byte }
 
 // NewSecret returns a Secret holding its own copy of b.
 func NewSecret(b []byte) Secret {
-	return Secret{v: &secretBytes{b: append([]byte(nil), b...)}}
+	held := append([]byte(nil), b...)
+	ref := &held
+	return Secret{v: &ref}
 }
 
 // NewSecretString returns a Secret holding the bytes of s.
@@ -38,7 +39,7 @@ func (s Secret) Reveal() []byte {
 	if s.v == nil {
 		return nil
 	}
-	return append([]byte(nil), s.v.b...)
+	return append([]byte(nil), **s.v...)
 }
 
 // Len returns the number of secret bytes. The zero Secret has length 0.
@@ -46,7 +47,7 @@ func (s Secret) Len() int {
 	if s.v == nil {
 		return 0
 	}
-	return len(s.v.b)
+	return len(**s.v)
 }
 
 // Destroy overwrites the secret with zeros. Every copy of the Secret shares the
@@ -55,7 +56,7 @@ func (s Secret) Destroy() {
 	if s.v == nil {
 		return
 	}
-	clear(s.v.b)
+	clear(**s.v)
 }
 
 // String returns "[redacted]".

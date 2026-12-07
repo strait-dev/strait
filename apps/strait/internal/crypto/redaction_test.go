@@ -48,11 +48,25 @@ func TestSecretRedaction(t *testing.T) {
 
 	t.Run("CRY-035 every format verb prints the placeholder", func(t *testing.T) {
 		t.Parallel()
-		for _, verb := range []string{"%s", "%v", "%+v", "%#v", "%q", "%x", "%X", "%d"} {
-			assert.Equal(t, "[redacted]", fmt.Sprintf(verb, secret), verb)
-			assert.Equal(t, "[redacted]", fmt.Sprintf(verb, &secret), verb)
-			assertNoLeak(t, fmt.Sprintf(verb, held), redactionCanary)
-			assertNoLeak(t, fmt.Sprintf(verb, &held), redactionCanary)
+		// fmt calls no method on what it reaches through an unexported field,
+		// whatever the shape of the container.
+		containers := struct {
+			slice  []Secret
+			array  [1]Secret
+			byName map[string]Secret
+			nested []holder
+		}{
+			slice: []Secret{secret}, array: [1]Secret{secret},
+			byName: map[string]Secret{"k": secret}, nested: []holder{held},
+		}
+		for _, verb := range []string{"%s", "%v", "%+v", "%#v", "%q", "%x", "%X", "%d", "%c", "%U", "%e", "%t", "%p"} {
+			if verb != "%p" {
+				assert.Equal(t, "[redacted]", fmt.Sprintf(verb, secret), verb)
+				assert.Equal(t, "[redacted]", fmt.Sprintf(verb, &secret), verb)
+			}
+			for _, value := range []any{secret, held, &held, containers, &containers} {
+				assertNoLeak(t, fmt.Sprintf(verb, value), redactionCanary)
+			}
 		}
 		assert.Equal(t, "[redacted]", secret.String())
 	})
