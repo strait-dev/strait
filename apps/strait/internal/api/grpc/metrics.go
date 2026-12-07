@@ -16,6 +16,7 @@ type workerPlaneMetrics struct {
 	streamDisconnects metric.Int64Counter
 	dispatchE2E       metric.Float64Histogram
 	apiKeyRechecks    metric.Int64Counter
+	renewalFailures   metric.Int64Counter
 }
 
 func newWorkerPlaneMetrics() workerPlaneMetrics {
@@ -41,11 +42,17 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		metric.WithDescription("API key re-reads after a control channel gap, by outcome"),
 		metric.WithUnit("1"),
 	)
+	renewalFailures, _ := meter.Int64Counter(
+		"strait_grpc_worker_connection_renewal_failures_total",
+		metric.WithDescription("Failed worker connection reservation renewals: tolerated, or the lease ended"),
+		metric.WithUnit("1"),
+	)
 	return workerPlaneMetrics{
 		streamsOpen:       streamsOpen,
 		streamDisconnects: streamDisconnects,
 		dispatchE2E:       dispatchE2E,
 		apiKeyRechecks:    apiKeyRechecks,
+		renewalFailures:   renewalFailures,
 	}
 }
 
@@ -77,4 +84,8 @@ func recordGRPCDispatchE2E(ctx context.Context, started time.Time) {
 		return
 	}
 	grpcMetrics.dispatchE2E.Record(ctx, time.Since(started).Seconds())
+}
+
+func recordWorkerConnectionRenewalFailure(ctx context.Context, outcome string) {
+	grpcMetrics.renewalFailures.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
 }

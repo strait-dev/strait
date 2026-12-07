@@ -62,8 +62,8 @@ type Server struct {
 // stream ends or its registration fails. A non-nil error refuses the stream
 // with codes.ResourceExhausted. RenewConnection extends the reservation lease;
 // the server calls it on every heartbeat and on a timer, and closes the stream
-// when the timer renewal fails. Existing connections are never evicted: this is
-// a connect-time gate.
+// only once timer renewals have failed for as long as a lease lasts. Existing
+// connections are never evicted: this is a connect-time gate.
 type ConnectionLimit interface {
 	ReserveConnection(ctx context.Context, projectID, reservationID string, lease time.Duration) (release func(), err error)
 	RenewConnection(ctx context.Context, projectID, reservationID string, lease time.Duration) error

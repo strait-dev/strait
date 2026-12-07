@@ -24,7 +24,7 @@ Strait needs Redis to start. If Redis stops answering later, each command gets a
 | General request rate limit | A node first uses what it had already counted in Redis, then counts the limit by itself, so a cluster admits up to the limit times the number of API nodes. |
 | Audit export, audit verify, and profiling rate limits | The request is refused with `503`. |
 | Failed-authentication lockout | Not enforced. Authentication itself is unchanged. |
-| Worker and stream connection limits | New connections are refused. |
+| Worker and stream connection limits | New connections are refused. A connected worker keeps its stream until its connection lease runs out, three times `WORKER_HEARTBEAT_TIMEOUT` after the last renewal, and is closed if Redis still does not answer then. |
 | Caches | Values are read from PostgreSQL. |
 | Webhook endpoint breaker | Deliveries proceed. |
 | Live updates and worker control messages | Not delivered. Open worker streams stay connected. |
