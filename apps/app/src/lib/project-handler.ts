@@ -47,7 +47,7 @@ export const createProjectServerFn = createServerFn({ method: "POST" })
     const [
       { getAuthPool },
       { requireOrgAccess },
-      { apiEffect, runWithFallback },
+      { apiEffect, runWithSentryReport },
     ] = await Promise.all([
       import("@/lib/auth.server"),
       import("@/middlewares/require-access"),
@@ -57,40 +57,35 @@ export const createProjectServerFn = createServerFn({ method: "POST" })
     const authPool = getAuthPool();
     await ensureProjectTable(authPool);
 
-    const slug = data.name
-      .toLowerCase()
-      .replace(/\s+/g, "-")
-      .replace(/[^a-z0-9-]/g, "");
+    // The Go service owns the project id and slug, so it is created first.
+    const created = await runWithSentryReport(
+      apiEffect<{ id: string; slug: string }>("/v1/projects", {
+        method: "POST",
+        body: {
+          org_id: data.organizationId,
+          name: data.name,
+        },
+      })
+    );
 
+    // A project deleted under the same slug comes back with its old id.
     const result = await authPool.query<Project>(
-      `INSERT INTO project (organization_id, name, slug, description, created_by)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO project (id, organization_id, name, slug, description, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (id) DO UPDATE SET
+         name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW()
        RETURNING id, organization_id, name, slug, description, created_by, created_at::text, updated_at::text`,
       [
+        created.id,
         data.organizationId,
         data.name,
-        slug,
+        created.slug,
         data.description ?? "",
         context.user.id,
       ]
     );
 
-    const project = result.rows[0];
-
-    // Sync to Go service (best-effort).
-    await runWithFallback(
-      apiEffect("/v1/projects", {
-        method: "POST",
-        body: {
-          id: project.id,
-          org_id: data.organizationId,
-          name: data.name,
-        },
-      }),
-      undefined
-    );
-
-    return project;
+    return result.rows[0];
   });
 
 /** List projects for an organization. */

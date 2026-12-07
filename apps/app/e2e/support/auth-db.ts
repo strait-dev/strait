@@ -92,10 +92,15 @@ export async function createIsolatedOrgProject(
   }
 
   const orgId = crypto.randomUUID();
-  const projectId = crypto.randomUUID();
-  const projectName = `${namePrefix}-${projectId.slice(0, 8)}`;
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const projectName = `${namePrefix}-${suffix}`;
   const orgSlug = `e2e-org-${orgId.slice(0, 8)}`;
-  const projectSlug = `e2e-project-${projectId.slice(0, 8)}`;
+  const projectSlug = `e2e-project-${suffix}`;
+  // The Go service generates the project id.
+  const { id: projectId } = await api.createProject({
+    org_id: orgId,
+    name: projectName,
+  });
   const pool = new pg.Pool({ connectionString: authDbUrl });
 
   try {
@@ -118,7 +123,6 @@ export async function createIsolatedOrgProject(
     await pool.end();
   }
 
-  await api.createProject({ id: projectId, org_id: orgId, name: projectName });
   return { orgId, projectId, projectName };
 }
 
@@ -138,9 +142,13 @@ export async function createOrgProject(
     );
   }
 
-  const projectId = crypto.randomUUID();
-  const projectName = `${namePrefix}-${projectId.slice(0, 8)}`;
-  const projectSlug = `e2e-project-${projectId.slice(0, 8)}`;
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const projectName = `${namePrefix}-${suffix}`;
+  const projectSlug = `e2e-project-${suffix}`;
+  const { id: projectId } = await api.createProject({
+    org_id: orgId,
+    name: projectName,
+  });
   const pool = new pg.Pool({ connectionString: authDbUrl });
 
   try {
@@ -153,7 +161,6 @@ export async function createOrgProject(
     await pool.end();
   }
 
-  await api.createProject({ id: projectId, org_id: orgId, name: projectName });
   return { orgId, projectId, projectName };
 }
 

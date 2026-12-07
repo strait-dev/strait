@@ -99,54 +99,58 @@ export async function ensureProjectExists(
   apiURL: string,
   internalSecret: string
 ) {
-  let projectId = existingProjectId;
-
-  if (projectId) {
+  if (
+    existingProjectId &&
+    (await projectExists(existingProjectId, apiURL, internalSecret))
+  ) {
     await pool.query(
       "UPDATE project SET name = $1 WHERE id = $2 AND name = $3",
-      ["Default project", projectId, "Default Project"]
+      ["Default project", existingProjectId, "Default Project"]
     );
+    return existingProjectId;
+  }
+
+  // The Go service generates the project id.
+  const createdId = await createApiProject(orgId, apiURL, internalSecret);
+  if (!createdId) {
+    console.warn(
+      `Project not synced to Go API. Data-seeded tests will fail. Ensure backend is running at ${apiURL}`
+    );
+  }
+  const projectId = createdId ?? existingProjectId ?? crypto.randomUUID();
+  const projectSlug = `project-${projectId.slice(0, 8)}`;
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS project (
+      id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+      organization_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      created_by TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE(organization_id, slug)
+    )
+  `);
+
+  if (existingProjectId) {
+    await pool.query("UPDATE project SET id = $1 WHERE id = $2", [
+      projectId,
+      existingProjectId,
+    ]);
   } else {
-    projectId = crypto.randomUUID();
-    const projectSlug = `project-${projectId.slice(0, 8)}`;
-
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS project (
-        id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
-        organization_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        slug TEXT NOT NULL,
-        description TEXT DEFAULT '',
-        created_by TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        UNIQUE(organization_id, slug)
-      )
-    `);
-
     await pool.query(
       `INSERT INTO project (id, organization_id, name, slug, created_by)
        VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
       [projectId, orgId, "Default project", projectSlug, userId]
     );
-
-    await pool.query(
-      `UPDATE "user" SET "activeProjectId" = $1 WHERE "id" = $2`,
-      [projectId, userId]
-    );
   }
 
-  const synced = await syncProjectToApi(
+  await pool.query(`UPDATE "user" SET "activeProjectId" = $1 WHERE "id" = $2`, [
     projectId,
-    orgId,
-    apiURL,
-    internalSecret
-  );
-  if (!synced) {
-    console.warn(
-      `Project not synced to Go API. Data-seeded tests will fail. Ensure backend is running at ${apiURL}`
-    );
-  }
+    userId,
+  ]);
 
   return projectId;
 }
@@ -263,14 +267,13 @@ export async function ensureProjectRbacExists(
   );
 }
 
-async function syncProjectToApi(
-  projectId: string,
+async function createApiProject(
   orgId: string,
   apiURL: string,
   internalSecret: string
-) {
+): Promise<string | null> {
   if (!internalSecret) {
-    return false;
+    return null;
   }
 
   try {
@@ -281,22 +284,17 @@ async function syncProjectToApi(
         "X-Internal-Secret": internalSecret,
       },
       body: JSON.stringify({
-        id: projectId,
         org_id: orgId,
         name: "Default project",
       }),
     });
-    if (res.ok || res.status === 409) {
-      return true;
+    if (!res.ok) {
+      return null;
     }
-
-    if (res.status === 402) {
-      return await projectExists(projectId, apiURL, internalSecret);
-    }
-
-    return false;
+    const created = (await res.json()) as { id: string };
+    return created.id;
   } catch {
-    return false;
+    return null;
   }
 }
 

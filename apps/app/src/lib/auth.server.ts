@@ -84,6 +84,8 @@ const getOIDCPrivateKey = (): Promise<CryptoKey> => {
   return oidcPrivateKeyPromise;
 };
 
+const DEFAULT_PROJECT_NAME = "Default project";
+
 const createDefaultProject = async (
   pool: Pool,
   user: { id: string },
@@ -103,22 +105,23 @@ const createDefaultProject = async (
     )
   `);
 
-  const projectId = crypto.randomUUID();
-  const projectSlug = `project-${projectId.slice(0, 8)}`;
-
-  await pool.query(
-    `INSERT INTO project (id, organization_id, name, slug, created_by)
-     VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT DO NOTHING`,
-    [projectId, orgId, "Default project", projectSlug, user.id]
-  );
+  const insertProject = (id: string, slug: string) =>
+    pool.query(
+      `INSERT INTO project (id, organization_id, name, slug, created_by)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT DO NOTHING`,
+      [id, orgId, DEFAULT_PROJECT_NAME, slug, user.id]
+    );
 
   const apiUrl = process.env.STRAIT_API_URL || "http://localhost:8080";
   const secret = process.env.INTERNAL_SECRET;
   if (!secret) {
+    const localId = crypto.randomUUID();
+    await insertProject(localId, `project-${localId.slice(0, 8)}`);
     return;
   }
 
+  // The Go service owns the project id and slug, so it is created first.
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
@@ -129,9 +132,8 @@ const createDefaultProject = async (
         "X-Internal-Secret": secret,
       },
       body: JSON.stringify({
-        id: projectId,
         org_id: orgId,
-        name: "Default project",
+        name: DEFAULT_PROJECT_NAME,
       }),
       signal: controller.signal,
     });
@@ -140,13 +142,12 @@ const createDefaultProject = async (
         `default project sync failed with status ${response.status}`
       );
     }
+    const created = (await response.json()) as { id: string; slug: string };
+    await insertProject(created.id, created.slug);
     await pool.query(`UPDATE "user" SET "activeProjectId" = $1 WHERE id = $2`, [
-      projectId,
+      created.id,
       user.id,
     ]);
-  } catch (syncErr) {
-    await pool.query("DELETE FROM project WHERE id = $1", [projectId]);
-    throw syncErr;
   } finally {
     clearTimeout(timeout);
   }
