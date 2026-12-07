@@ -56,11 +56,10 @@ func FuzzExporterEnqueue(f *testing.F) {
 		logger := slog.Default()
 		// Use a tiny batch size to exercise the backpressure / overflow path.
 		exp := &Exporter{
-			config:  ExporterConfig{BatchSize: 2, FlushInterval: time.Hour, Enabled: true},
-			logger:  logger,
-			pending: make([]any, 0, 2),
-			stopCh:  make(chan struct{}),
-			done:    make(chan struct{}),
+			config: ExporterConfig{BatchSize: 2, FlushInterval: time.Hour, Enabled: true},
+			logger: logger,
+			stopCh: make(chan struct{}),
+			done:   make(chan struct{}),
 		}
 
 		// Enqueue a known record type.
