@@ -394,7 +394,7 @@ func TestListWaitingRunsByJobIDsUnit(t *testing.T) {
 		var args []any
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, gotArgs ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "status = 'waiting'")
+				require.Contains(t, sql, "r.state = 'waiting'")
 				require.Contains(t, sql, "LIMIT $2")
 				args = append([]any(nil), gotArgs...)
 				return &mockRows{scanFns: []func(dest ...any) error{runScanFn(now, true)}}, nil

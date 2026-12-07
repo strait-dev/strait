@@ -511,6 +511,7 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 			name       string
 			exists     bool
 			active     int
+			failRuns   bool
 			failExecAt int
 			finalTag   pgconn.CommandTag
 			wantErr    string
@@ -518,12 +519,11 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 		}{
 			{name: "missing", wantIs: ErrJobNotFound},
 			{name: "active runs", exists: true, active: 1, wantIs: ErrJobHasActiveRuns},
-			{name: "side rows error", exists: true, failExecAt: 1, wantErr: "delete job run side rows"},
-			{name: "job runs error", exists: true, failExecAt: 2, wantErr: "delete job runs"},
-			{name: "versions error", exists: true, failExecAt: 3, wantErr: "delete job versions"},
-			{name: "dependencies error", exists: true, failExecAt: 4, wantErr: "delete job dependencies"},
-			{name: "memory error", exists: true, failExecAt: 5, wantErr: "delete job memory"},
-			{name: "final delete error", exists: true, failExecAt: 6, wantErr: "delete job"},
+			{name: "job runs error", exists: true, failRuns: true, wantErr: "delete job runs"},
+			{name: "versions error", exists: true, failExecAt: 1, wantErr: "delete job versions"},
+			{name: "dependencies error", exists: true, failExecAt: 2, wantErr: "delete job dependencies"},
+			{name: "memory error", exists: true, failExecAt: 3, wantErr: "delete job memory"},
+			{name: "final delete error", exists: true, failExecAt: 4, wantErr: "delete job"},
 			{name: "final delete missing", exists: true, finalTag: pgconn.NewCommandTag("DELETE 0"), wantIs: ErrJobNotFound},
 			{name: "success", exists: true, finalTag: pgconn.NewCommandTag("DELETE 1")},
 		}
@@ -541,7 +541,14 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 								*(dest[0].(*bool)) = tc.exists
 								return nil
 							}
-							*(dest[0].(*int)) = tc.active
+							if queryRows == 2 {
+								*(dest[0].(*int)) = tc.active
+								return nil
+							}
+							if tc.failRuns {
+								return errors.New("delete failed")
+							}
+							*(dest[0].(*int64)) = 0
 							return nil
 						}}
 					},
@@ -550,11 +557,8 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 						if tc.failExecAt == execs {
 							return pgconn.CommandTag{}, errors.New("exec failed")
 						}
-						if execs == 6 {
-							if tc.finalTag.String() != "" {
-								return tc.finalTag, nil
-							}
-							return pgconn.NewCommandTag("DELETE 1"), nil
+						if execs == 4 && tc.finalTag.String() != "" {
+							return tc.finalTag, nil
 						}
 						return pgconn.NewCommandTag("DELETE 1"), nil
 					},

@@ -19,18 +19,14 @@ var secSQLKeyword = regexp.MustCompile(`(?i)\b(SELECT|INSERT|UPDATE|DELETE|WHERE
 
 // secSQLAllowlists names the column allowlists a function must consult before
 // it interpolates a patch key into a statement.
-var secSQLAllowlists = []string{"allowedColumns", "stateColumns"}
+var secSQLAllowlists = []string{"allowedColumns"}
 
 // secSQLConstantOnly names the functions whose statements interpolate a value
 // the caller cannot choose: a domain status constant, a fixed ASC or DESC, or
 // an identifier quoted by pgx.
 var secSQLConstantOnly = map[string]string{
-	"ListAuditEvents":       "ORDER BY direction is the literal ASC or DESC chosen from a bool",
-	"ListExpiredRuns":       "the status is a domain status constant",
-	"QueueStats":            "every status is a domain status constant",
-	"updateRunLedgerFields": "private; its keys are checked against allowedColumns by validateRunStatusFields in each public entry point",
-	"ListStaleRuns":         "the status is the domain.RunStateRunning constant",
-	"ListDueRuns":           "the status is the domain.RunStateScheduled constant",
+	"ListAuditEvents": "ORDER BY direction is the literal ASC or DESC chosen from a bool",
+	"QueueStats":      "every status is a domain status constant",
 }
 
 // TestSecuritySQLInterpolation scans every statement the store builds with a
@@ -101,9 +97,6 @@ func TestSecuritySQLInterpolation(t *testing.T) {
 					if !covered && strings.Contains(format, "SET %s") && strings.Contains(bodyText, "strings.Join(setClauses") {
 						covered = true
 					}
-					if !covered && strings.Contains(format, "SET %s") && strings.Contains(bodyText, "strings.Join(stateSet") {
-						covered = true
-					}
 					assert.True(t, covered, "%s: %s interpolates text into SQL without an allowlist (%q)",
 						fset.Position(call.Pos()), fn.Name.Name, format)
 					checked++
@@ -118,13 +111,13 @@ func TestSecuritySQLInterpolation(t *testing.T) {
 		}
 	})
 
-	t.Run("SEC-066 every public run status writer validates patch keys before the ledger update", func(t *testing.T) {
-		src, err := os.ReadFile("runs.go")
+	t.Run("SEC-066 every run status writer validates patch keys before the run row update", func(t *testing.T) {
+		src, err := os.ReadFile("run_moves.go")
 		require.NoError(t, err)
 		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, "runs.go", src, 0)
+		file, err := parser.ParseFile(fset, "run_moves.go", src, 0)
 		require.NoError(t, err)
-		for _, name := range []string{"UpdateRunStatus", "UpdateRunStatusForActiveRun"} {
+		for _, name := range []string{"updateRunStatus", "UpdateRunStatusForActiveRun"} {
 			found := false
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
@@ -141,6 +134,10 @@ func TestSecuritySQLInterpolation(t *testing.T) {
 
 	t.Run("SEC-066 the column allowlists hold no value a caller could choose freely", func(t *testing.T) {
 		unsafe := regexp.MustCompile(`[^a-z0-9_]`)
+		for key, column := range runStatusColumns {
+			assert.False(t, unsafe.MatchString(key), "patch key %q is not a plain lowercase identifier", key)
+			assert.False(t, unsafe.MatchString(column), "column %q is not a plain lowercase identifier", column)
+		}
 		files, err := filepath.Glob("*.go")
 		require.NoError(t, err)
 		found := 0
@@ -157,7 +154,7 @@ func TestSecuritySQLInterpolation(t *testing.T) {
 					return true
 				}
 				id, ok := kv.Lhs[0].(*ast.Ident)
-				if !ok || (id.Name != "allowedColumns" && id.Name != "stateColumns") {
+				if !ok || (id.Name != "allowedColumns") {
 					return true
 				}
 				comp, ok := kv.Rhs[0].(*ast.CompositeLit)

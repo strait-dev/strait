@@ -255,9 +255,8 @@ func TestEnqueue_NonIdempotentUsesFastInsert(t *testing.T) {
 	}
 
 	require.NoError(t, q.Enqueue(context.Background(), run))
-	require.NotContains(t, capturedSQL, "idempotency_check")
-	require.NotContains(t, capturedSQL, "WHERE NOT EXISTS")
-	require.Contains(t, capturedSQL, "VALUES")
+	require.NotContains(t, capturedSQL, "d.idempotency_key")
+	require.Contains(t, capturedSQL, "INSERT INTO runs")
 }
 
 func TestEnqueue_IdempotentUsesConflictCheck(t *testing.T) {
@@ -286,8 +285,8 @@ func TestEnqueue_IdempotentUsesConflictCheck(t *testing.T) {
 	}
 
 	require.NoError(t, q.Enqueue(context.Background(), run))
-	require.Contains(t, capturedSQL, "idempotency_check")
-	require.Contains(t, capturedSQL, "WHERE NOT EXISTS")
+	require.Contains(t, capturedSQL, "d.idempotency_key")
+	require.Contains(t, capturedSQL, "INSERT INTO runs")
 }
 
 func TestEnqueue_PreservesExistingValues(t *testing.T) {
