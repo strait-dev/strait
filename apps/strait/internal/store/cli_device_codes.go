@@ -44,9 +44,11 @@ func (q *Queries) CreateDeviceCode(ctx context.Context, deviceCode, userCode, pr
 	defer span.End()
 
 	storedDeviceCode := hashDeviceCode(deviceCode)
+	// A code waiting for approval belongs to no project. It holds the nil uuid,
+	// which no project can have.
 	query := `
 		INSERT INTO cli_device_codes (device_code, user_code, project_id, scopes, expires_at)
-		VALUES ($1, $2, $3, $4, $5)`
+		VALUES ($1, $2, COALESCE(NULLIF($3::text, '')::uuid, '00000000-0000-0000-0000-000000000000'::uuid), $4, $5)`
 
 	_, err := q.db.Exec(ctx, query, storedDeviceCode, userCode, projectID, scopes, expiresAt)
 	if err != nil {
@@ -62,7 +64,8 @@ func (q *Queries) GetDeviceCodeByDeviceCode(ctx context.Context, deviceCode stri
 
 	storedDeviceCode := hashDeviceCode(deviceCode)
 	query := `
-		SELECT id, device_code, user_code, project_id,
+		SELECT id, device_code, user_code,
+		       COALESCE(NULLIF(project_id, '00000000-0000-0000-0000-000000000000'::uuid)::text, ''),
 		       COALESCE(api_key_id::text, ''), COALESCE(raw_api_key, ''),
 		       status, scopes, expires_at, created_at
 		FROM cli_device_codes
@@ -97,7 +100,8 @@ func (q *Queries) GetDeviceCodeByUserCode(ctx context.Context, userCode string) 
 	defer span.End()
 
 	query := `
-		SELECT id, device_code, user_code, project_id,
+		SELECT id, device_code, user_code,
+		       COALESCE(NULLIF(project_id, '00000000-0000-0000-0000-000000000000'::uuid)::text, ''),
 		       COALESCE(api_key_id::text, ''), COALESCE(raw_api_key, ''),
 		       status, scopes, expires_at, created_at
 		FROM cli_device_codes

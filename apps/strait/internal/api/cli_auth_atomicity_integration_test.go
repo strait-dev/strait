@@ -4,16 +4,22 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -124,4 +130,71 @@ func TestApproveDeviceCodeRaceNoOrphans(t *testing.T) {
 				userCode).Scan(&approvedCount))
 	require.EqualValues(t, 1, approvedCount)
 
+}
+
+// The CLI asks for a code before it knows a project, a signed-in user approves
+// it for one, and the CLI collects the key once.
+func TestCLIDeviceFlow(t *testing.T) {
+	ctx := context.Background()
+	db := getTriggerLimitTestDB(t)
+	require.NoError(t, db.CleanTables(ctx))
+
+	st := store.NewWithContextRouting(db.Pool)
+	st.SetSecretEncryptionKey("test-device-flow-key")
+	srv := NewServer(ServerDeps{
+		Config: &config.Config{
+			InternalSecret:      "test-secret-value",
+			MaxBulkTriggerItems: 500,
+			JWTSigningKey:       testJWTSigningKey,
+		},
+		Store:  st,
+		Queue:  newTriggerLimitPgQueQueue(t, db),
+		TxPool: db.Pool,
+	})
+	t.Cleanup(srv.Close)
+
+	projectID := testutil.ID("project-cli-device-flow")
+	require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-cli-device-flow", Name: "cli device flow"}))
+
+	serve := func(r *http.Request) (int, map[string]any) {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body), w.Body.String())
+		return w.Code, body
+	}
+	public := func(path, body string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+
+	status, issued := serve(public("/v1/cli/auth/device-code", "{}"))
+	require.Equal(t, http.StatusOK, status, issued)
+	deviceCode, _ := issued["device_code"].(string)
+	userCode, _ := issued["user_code"].(string)
+	require.NotEmpty(t, deviceCode)
+	require.NotEmpty(t, userCode)
+
+	pending, err := st.GetDeviceCodeByUserCode(ctx, userCode)
+	require.NoError(t, err)
+	assert.Empty(t, pending.ProjectID, "a code no one approved belongs to no project")
+
+	poll := `{"grant_type":"device_code","device_code":"` + deviceCode + `"}`
+	status, body := serve(public("/v1/cli/auth/token", poll))
+	require.Equal(t, http.StatusBadRequest, status, body)
+	assert.Equal(t, "authorization_pending", body["error"])
+
+	status, body = serve(authedProjectRequest(http.MethodPost, "/v1/cli/device-codes/approve",
+		`{"user_code":"`+userCode+`","project_id":"`+projectID+`"}`, projectID))
+	require.Equal(t, http.StatusOK, status, body)
+
+	status, body = serve(public("/v1/cli/auth/token", poll))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, projectID, body["project_id"])
+	assert.NotEmpty(t, body["api_key"])
+
+	status, body = serve(public("/v1/cli/auth/token", poll))
+	require.Equal(t, http.StatusBadRequest, status, body)
+	assert.Equal(t, "token_already_exchanged", body["error"])
 }
