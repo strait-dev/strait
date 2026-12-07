@@ -81,10 +81,45 @@ func TestExecutor_RunAdmission(t *testing.T) {
 		assert.WithinDuration(t, before.Add(admissionRetryDelay), *retryAt, time.Second)
 		assert.Equal(t, admissionDeferredReason, calls[0].fields["error"], "the database error is logged, not stored on the run")
 		assert.NotContains(t, calls[0].fields, "attempt")
-		assert.NotContains(t, calls[0].fields, "metadata")
+		assert.Equal(t, map[string]string{"admission_failures": "1", "admission_failed_generation": "0"}, calls[0].fields["metadata"])
 		assert.Zero(t, called.Load())
 		assert.Zero(t, admission.released.Load(), "a deferred run holds nothing to release")
 	})
+
+	for name, tc := range map[string]struct {
+		failures, failedAt string
+		wantFailures       string
+		wantDelay          time.Duration
+	}{
+		"USE-066 the second failure in a row waits twice as long": {failures: "1", failedAt: "8", wantFailures: "2", wantDelay: 10 * time.Second},
+		"USE-066 the sixth failure in a row waits 160 s":          {failures: "5", failedAt: "8", wantFailures: "6", wantDelay: 160 * time.Second},
+		"USE-066 the wait stops at 5 minutes":                     {failures: "6", failedAt: "8", wantFailures: "7", wantDelay: 5 * time.Minute},
+		"USE-066 a count past any real one stays at 5 minutes":    {failures: "9223372036854775807", failedAt: "8", wantFailures: "65", wantDelay: 5 * time.Minute},
+		"USE-066 a claim that was checked in between starts over": {failures: "6", failedAt: "7", wantFailures: "1", wantDelay: 5 * time.Second},
+		"USE-066 an unreadable count starts over":                 {failures: "many", failedAt: "8", wantFailures: "1", wantDelay: 5 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := &mockExecutorStore{}
+			st.getJobFn = func(context.Context, string) (*domain.Job, error) { return testJob("http://127.0.0.1:1", 1, 5), nil }
+			exec := newLimitedExecutor(t, st, http.DefaultClient, func(c *ExecutorConfig) {
+				c.RunAdmission = &fakeRunAdmission{err: errors.New("read budgets: connection refused")}
+			})
+			run := testRun(1)
+			run.ClaimGeneration = 9
+			run.Metadata = map[string]string{"admission_failures": tc.failures, "admission_failed_generation": tc.failedAt}
+			before := time.Now()
+
+			exec.execute(context.Background(), run)
+
+			calls := st.statusUpdates()
+			require.Len(t, calls, 1)
+			retryAt, ok := calls[0].fields["next_retry_at"].(*time.Time)
+			require.True(t, ok)
+			assert.WithinDuration(t, before.Add(tc.wantDelay), *retryAt, time.Second)
+			assert.Equal(t, map[string]string{"admission_failures": tc.wantFailures, "admission_failed_generation": "9"}, calls[0].fields["metadata"])
+			assert.NotContains(t, calls[0].fields, "attempt")
+		})
+	}
 
 	for name, tc := range map[string]struct {
 		err      error

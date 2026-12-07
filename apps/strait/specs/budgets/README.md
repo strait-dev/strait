@@ -63,6 +63,8 @@ several minutes for the same result.
   assumes the cost write lands inside it.
 - The model has one budget. Several budgets add no new interleaving: one lock covers the
   organization's budgets and one the project's, always taken in that order.
+- The model has no time: a run queued again after a failed check may be claimed at once. The
+  growing delay `deferRun` sets between those claims only removes behaviors the model allows.
 - Cost a running run reports about itself is not modeled. Nothing reserves it, so it can take a
   day or month budget past its limit by what the running runs report. Its stop of the run takes
   the same lock and writes the same hold as `AdmitWrite`.

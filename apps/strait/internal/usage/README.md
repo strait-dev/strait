@@ -246,7 +246,9 @@ budget uses the project's `timezone` setting.
   for one minute (`BudgetCostGrace`) after it ends, so a cost still on its way is not forgotten.
 - A `warn` budget never stops a run, and a failed check lets a run through only when every
   budget that applies to it only warns. Otherwise the executor does not call the run: it queues
-  it again after 5 s, spending no attempt, until the check works or the run expires.
+  it again after 5 s, doubling up to 5 min for each further failure in a row, spending no
+  attempt, until the check works or the run expires. `internal/worker` counts the failures in the
+  run metadata (`admission_failures`).
 - Organization budget amounts are left out of errors and events, because they cover projects the
   caller may not read.
 - A cost is recorded for every project, with or without an organization, so project and job

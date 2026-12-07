@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"strait/internal/domain"
@@ -19,8 +20,15 @@ var (
 
 const (
 	// admissionRetryDelay is how long a run whose admission could not be decided waits
-	// before it is claimed again.
-	admissionRetryDelay = 5 * time.Second
+	// before it is claimed again. Each further failure in a row doubles the wait, up to
+	// admissionMaxRetryDelay, so an outage is not met with a steady stream of claims.
+	admissionRetryDelay    = 5 * time.Second
+	admissionMaxRetryDelay = 5 * time.Minute
+	// The run metadata that counts those failures. The generation is the claim of the
+	// last one: only the claim right after it continues the row, so a successful check
+	// needs no write to reset the count.
+	admissionFailuresKey         = "admission_failures"
+	admissionFailedGenerationKey = "admission_failed_generation"
 	// admissionRequeueTimeout bounds the requeue write, which outlives a canceled claim.
 	admissionRequeueTimeout = 5 * time.Second
 	admissionDeferredReason = "run limits could not be checked; the run is queued again"
@@ -34,7 +42,8 @@ const (
 // leaves the executor, whether it succeeded or failed; release may be nil when
 // the check holds nothing. A non-nil error stops the call: ErrRunHeld and
 // ErrRunRefused say what happens to the run, and any other error means the check
-// could not decide, so the run is queued again after a short delay.
+// could not decide, so the run is queued again after a delay that grows while
+// the check keeps failing.
 type RunAdmission interface {
 	AdmitRun(ctx context.Context, job *domain.Job, run *domain.JobRun) (release func(), err error)
 }
@@ -69,12 +78,17 @@ func (e *Executor) deferRun(ctx context.Context, run *domain.JobRun) {
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), admissionRequeueTimeout)
 	defer cancel()
 
-	retryAt := time.Now().Add(admissionRetryDelay)
+	failures := admissionFailures(run) + 1
+	retryAt := time.Now().Add(admissionBackoff(failures))
 	if err := e.store.SnoozeRunWithLock(writeCtx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
 		"error":         admissionDeferredReason,
 		"started_at":    nil,
 		"finished_at":   nil,
 		"next_retry_at": &retryAt,
+		"metadata": map[string]string{
+			admissionFailuresKey:         strconv.Itoa(failures),
+			admissionFailedGenerationKey: strconv.FormatInt(run.ClaimGeneration, 10),
+		},
 	}); err != nil {
 		e.logger.Error("failed to requeue a run whose admission could not be checked",
 			"run_id", run.ID, "job_id", run.JobID, "error", err)
@@ -85,6 +99,32 @@ func (e *Executor) deferRun(ctx context.Context, run *domain.JobRun) {
 		FromStatus: domain.RunStateRunning, ToStatus: domain.RunStateQueued,
 		Attempt: run.Attempt,
 	})
+}
+
+// admissionFailures is how many claims in a row, ending with the one before this, could
+// not decide the run. Metadata can be written by the run itself, so a value that cannot be
+// read or is out of range only changes how long the run waits, within the bounds.
+func admissionFailures(run *domain.JobRun) int {
+	generation, err := strconv.ParseInt(run.Metadata[admissionFailedGenerationKey], 10, 64)
+	// Queueing a run again raises its claim generation by one.
+	if err != nil || generation != run.ClaimGeneration-1 {
+		return 0
+	}
+	failures, err := strconv.Atoi(run.Metadata[admissionFailuresKey])
+	if err != nil {
+		return 0
+	}
+	// 64 doublings are past the cap many times over.
+	return min(max(failures, 0), 64)
+}
+
+// admissionBackoff is the wait after the given number of failed checks in a row.
+func admissionBackoff(failures int) time.Duration {
+	delay := admissionRetryDelay
+	for i := 1; i < failures && delay < admissionMaxRetryDelay; i++ {
+		delay *= 2
+	}
+	return min(delay, admissionMaxRetryDelay)
 }
 
 // refuseRun ends a run that no retry could call.
