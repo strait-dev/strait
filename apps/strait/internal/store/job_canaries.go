@@ -36,7 +36,7 @@ func (q *Queries) CreateJobCanary(ctx context.Context, scope ProjectScope, canar
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJobCanary")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("create job canary: %w", err)
 	}
@@ -87,7 +87,7 @@ func (q *Queries) SetJobCanaryTraffic(ctx context.Context, scope ProjectScope, j
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetJobCanaryTraffic")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("set job canary traffic: %w", err)
 	}
@@ -109,7 +109,7 @@ func (q *Queries) RollBackJobCanary(ctx context.Context, scope ProjectScope, job
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RollBackJobCanary")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("roll back job canary: %w", err)
 	}

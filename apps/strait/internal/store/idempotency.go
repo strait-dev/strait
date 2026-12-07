@@ -187,7 +187,7 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TryAcquireIdempotencyKey")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return "", 0, nil, nil, fmt.Errorf("idempotency acquire: %w", err)
 	}
@@ -352,7 +352,7 @@ func (q *Queries) CompleteIdempotencyKey(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CompleteIdempotencyKey")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("complete idempotency key: %w", err)
 	}
@@ -493,7 +493,7 @@ func (q *Queries) DeleteIdempotencyKey(ctx context.Context, scope ProjectScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteIdempotencyKey")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("delete idempotency key: %w", err)
 	}

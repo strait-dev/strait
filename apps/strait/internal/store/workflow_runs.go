@@ -575,7 +575,7 @@ func (q *Queries) takeWorkflowRunPlace(ctx context.Context, run *domain.Workflow
 // transaction and returns how many of its runs are running. The count is a
 // statement after the lock, so it sees the run of whoever held the lock before.
 func (q *Queries) lockRunningWorkflowRuns(ctx context.Context, scope ProjectScope, workflowID string) (int, error) {
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("lock workflow run limit: %w", err)
 	}

@@ -104,6 +104,11 @@ func (q *Queries) ReplayDeadLetter(ctx context.Context, scope TenantScope, runID
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayDeadLetter")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("replay dead letter run: %w", err)
+	}
+
 	return q.WithTx(ctx, func(txCtx context.Context, tx DBTX) error {
 		txQ := q.withDB(tx)
 		if err := txQ.requireRunsInScope(txCtx, scope, runID); err != nil {

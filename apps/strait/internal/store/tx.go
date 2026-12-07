@@ -81,7 +81,7 @@ func (q *Queries) RunInTx(ctx context.Context, fn func(ctx context.Context, q *Q
 
 // joinsOpenTx reports whether a Begin on this handle opens a savepoint.
 func (q *Queries) joinsOpenTx(ctx context.Context) bool {
-	switch q.db.(type) {
+	switch unbound(q.db).(type) {
 	case pgx.Tx:
 		return true
 	case *ctxAwareDBTX:

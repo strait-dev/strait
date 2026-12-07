@@ -106,7 +106,7 @@ func (q *Queries) UpdateCanaryDeploymentTraffic(ctx context.Context, scope Proje
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateCanaryDeploymentTraffic")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update canary traffic: %w", err)
 	}
@@ -134,7 +134,7 @@ func (q *Queries) CompleteCanaryDeployment(ctx context.Context, scope ProjectSco
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CompleteCanaryDeployment")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("complete canary deployment: %w", err)
 	}
@@ -275,7 +275,7 @@ func (q *Queries) MoveCanaryDeployment(ctx context.Context, scope ProjectScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MoveCanaryDeployment")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return false, fmt.Errorf("move canary deployment: %w", err)
 	}

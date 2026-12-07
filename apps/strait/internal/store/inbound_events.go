@@ -36,7 +36,7 @@ func (q *Queries) AcceptEvent(ctx context.Context, scope ProjectScope, event *do
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AcceptEvent")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return false, fmt.Errorf("accept event: %w", err)
 	}
@@ -85,7 +85,7 @@ func (q *Queries) SetEventOutcomes(ctx context.Context, scope ProjectScope, even
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetEventOutcomes")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("set event outcomes: %w", err)
 	}

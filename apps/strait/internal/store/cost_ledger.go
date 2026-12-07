@@ -25,7 +25,7 @@ const costRunCounts = `u.id = r.run_id AND u.ready_generation = r.claim_generati
 // LockCostBudgets serializes budget decisions until the transaction ends: on the
 // organization first when orgKey is set, then on the project.
 func (q *Queries) LockCostBudgets(ctx context.Context, scope ProjectScope, orgKey string) error {
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("lock cost budgets: %w", err)
 	}
@@ -63,7 +63,7 @@ func (q *Queries) RunJobID(ctx context.Context, scope ProjectScope, runID string
 // LockRunForCost reads one of the project's runs and locks its row, so that its state
 // holds until the transaction ends. It returns ErrRunNotFound when there is no such run.
 func (q *Queries) LockRunForCost(ctx context.Context, scope ProjectScope, runID string) (domain.CostRun, error) {
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return domain.CostRun{}, fmt.Errorf("lock run for cost: %w", err)
 	}
@@ -163,7 +163,7 @@ func (q *Queries) ReserveRunCost(ctx context.Context, scope ProjectScope, res do
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReserveRunCost")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("reserve run cost: %w", err)
 	}
@@ -190,7 +190,7 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SettleCost")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return false, fmt.Errorf("settle cost: %w", err)
 	}
@@ -265,7 +265,7 @@ func (q *Queries) AnnounceCostBreach(ctx context.Context, scope ProjectScope, br
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AnnounceCostBreach")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return false, fmt.Errorf("announce cost breach: %w", err)
 	}

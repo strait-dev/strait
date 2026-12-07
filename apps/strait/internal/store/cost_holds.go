@@ -49,7 +49,7 @@ func (q *Queries) OpenCostHold(ctx context.Context, scope ProjectScope, hold dom
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.OpenCostHold")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("open cost hold: %w", err)
 	}
@@ -73,7 +73,7 @@ func (q *Queries) CloseCostHold(ctx context.Context, scope ProjectScope, runID, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CloseCostHold")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return false, fmt.Errorf("close cost hold: %w", err)
 	}

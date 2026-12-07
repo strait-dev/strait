@@ -56,7 +56,7 @@ func (q *Queries) CreateEnvironment(ctx context.Context, scope ProjectScope, env
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEnvironment")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("create environment: %w", err)
 	}
@@ -364,7 +364,7 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEnvironment")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update environment: %w", err)
 	}
@@ -454,7 +454,7 @@ func (q *Queries) UnarchiveEnvironment(ctx context.Context, scope TenantScope, i
 }
 
 func (q *Queries) setEnvironmentArchived(ctx context.Context, scope TenantScope, id string, archived bool) (*domain.Environment, error) {
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("archive environment: %w", err)
 	}
@@ -501,7 +501,7 @@ func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id s
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteEnvironment")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete environment: %w", err)
 	}

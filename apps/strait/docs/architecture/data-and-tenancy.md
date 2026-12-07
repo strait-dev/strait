@@ -112,10 +112,14 @@ project and the application pool does not.
 Row level security is a guard against a missing filter, not against someone who holds the role's
 password: any session may set either setting.
 
-An organization key or the internal secret may act on a sibling of the project its request
-transaction names. A store call that allows this (creating, suspending, or deleting a project,
-and changing its settings) switches `app.current_project_id` to the target and restores it, so
-reads see the target's rows and its change events are accepted.
+A write that takes a project scope names that project itself. `forWrite` in
+`internal/store/scoped_write.go` sends each of its statements in one batch that sets
+`app.current_project_id` to the scope's project, runs the statement and puts the caller's setting
+back, so it costs no round trip. It holds whatever the context says, which is how an organization
+key or the internal secret acts on a sibling of the project its request transaction names, and a
+write cannot be sent without it: a database that cannot batch is refused. `TestScopedWritesBind`
+fails for a scoped method that writes without it. A write that takes a plain project id string
+gets its scope from the context, as above.
 
 ### The application role
 

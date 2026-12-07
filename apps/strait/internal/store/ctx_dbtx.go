@@ -93,6 +93,18 @@ func (c *ctxAwareDBTX) QueryRow(ctx context.Context, sql string, args ...any) pg
 	return c.pool.QueryRow(ctx, sql, args...)
 }
 
+// SendBatch routes a batch as the other statements are routed.
+func (c *ctxAwareDBTX) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	if tx, ok := TxFromContext(ctx); ok {
+		return tx.SendBatch(ctx, batch)
+	}
+	sender, ok := c.pool.(batchSender)
+	if !ok {
+		return failedBatch{err: errCannotBind}
+	}
+	return sender.SendBatch(ctx, batch)
+}
+
 func (c *ctxAwareDBTX) Begin(ctx context.Context) (pgx.Tx, error) {
 	if tx, ok := TxFromContext(ctx); ok {
 		return tx.Begin(ctx)

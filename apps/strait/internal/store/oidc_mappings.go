@@ -23,13 +23,18 @@ func (q *Queries) CreateOIDCClaimMapping(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateOIDCClaimMapping")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("create oidc claim mapping: %w", err)
+	}
+
 	if err := scope.Stamp(&mapping.ProjectID); err != nil {
 		return fmt.Errorf("create oidc claim mapping: %w", err)
 	}
 	if mapping.Scopes == nil {
 		mapping.Scopes = []string{}
 	}
-	err := q.db.QueryRow(ctx, `
+	err = q.db.QueryRow(ctx, `
 		INSERT INTO oidc_claim_mappings (project_id, claim_name, claim_value, role_id, scopes, created_by)
 		SELECT $1, $2, $3, r.id, $5, NULLIF($6, '')
 		FROM project_roles r
@@ -104,7 +109,7 @@ func (q *Queries) DeleteOIDCClaimMapping(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteOIDCClaimMapping")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete oidc claim mapping: %w", err)
 	}

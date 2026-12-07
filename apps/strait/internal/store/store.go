@@ -756,6 +756,9 @@ func advisoryConnAcquirer(db DBTX) (connAcquirer, bool) {
 	if routed, ok := db.(*ctxAwareDBTX); ok {
 		return advisoryConnAcquirer(routed.pool)
 	}
+	if inner := unbound(db); inner != db {
+		return advisoryConnAcquirer(inner)
+	}
 	return nil, false
 }
 

@@ -89,7 +89,7 @@ func (q *Queries) CreateJobSecret(ctx context.Context, scope TenantScope, secret
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJobSecret")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("create secret: %w", err)
 	}
@@ -249,7 +249,7 @@ func (q *Queries) UpdateJobSecretValue(ctx context.Context, scope TenantScope, i
 	if err != nil {
 		return nil, err
 	}
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("update secret: %w", err)
 	}
@@ -278,7 +278,7 @@ func (q *Queries) DeleteJobSecret(ctx context.Context, scope TenantScope, id str
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJobSecret")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete secret: %w", err)
 	}

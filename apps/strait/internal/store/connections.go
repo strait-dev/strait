@@ -55,7 +55,7 @@ func (q *Queries) CreateConnection(ctx context.Context, scope Scope, c *domain.C
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateConnection")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("create connection: %w", err)
 	}
@@ -205,6 +205,11 @@ func (q *Queries) UpdateConnectionTokens(ctx context.Context, scope TenantScope,
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateConnectionTokens")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update connection tokens: %w", err)
+	}
+
 	current, err := q.GetConnection(ctx, scope, id)
 	if err != nil {
 		return err
@@ -241,7 +246,7 @@ func (q *Queries) RevokeConnection(ctx context.Context, scope TenantScope, id st
 // changeConnection updates a connection that is not revoked. set is a fixed
 // list of assignments whose parameters start at $4.
 func (q *Queries) changeConnection(ctx context.Context, scope TenantScope, id, set string, args ...any) error {
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("change connection: %w", err)
 	}
