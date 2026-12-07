@@ -342,6 +342,7 @@ func (s *Server) newOutboxAuditEvent(ctx context.Context, projectID, action, out
 		actorType = "api_key"
 	}
 
+	markRequestAudited(ctx)
 	return &domain.AuditEvent{
 		ProjectID:    projectID,
 		ActorID:      actorID,

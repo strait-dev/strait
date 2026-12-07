@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -641,4 +642,107 @@ func TestEmitInternalSecretBypassAudit_DetailKeysMatchSchema(t *testing.T) {
 		assert.False(
 			t, !ok || strings.TrimSpace(v) == "")
 	}
+}
+
+// Regression contract: no write made with the management secret goes
+// unrecorded, and a read leaves no audit event.
+func TestManagementSecretRequests(t *testing.T) {
+	t.Parallel()
+	const project = "55555555-5555-5555-5555-555555555555"
+	serve := func(t *testing.T, r *http.Request) (*httptest.ResponseRecorder, *auditCapture, *Server) {
+		t.Helper()
+		audits := &auditCapture{}
+		srv := newTestServer(t, &APIStoreMock{AppendAuditEventsFunc: perAuditEvent(audits.record)}, &mockQueue{}, nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		return w, audits, srv
+	}
+
+	t.Run("ACC-139 a write its handler does not audit is recorded with its route and outcome", func(t *testing.T) {
+		t.Parallel()
+		w, audits, _ := serve(t, authedProjectRequest(http.MethodPost, "/v1/sessions/revocations", `{"session_ids":["s-1"]}`, project))
+		require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+
+		event := audits.eventuallyByAction(t, domain.AuditActionInternalSecretWrite, 1)[0]
+
+		assert.Equal(t, project, event.ProjectID)
+		assert.Equal(t, "route", event.ResourceType)
+		assert.JSONEq(t,
+			`{"method":"POST","route":"`+event.ResourceID+`","path":"/v1/sessions/revocations","status":204}`,
+			string(event.Details))
+	})
+
+	t.Run("a write its handler audits is not recorded twice", func(t *testing.T) {
+		t.Parallel()
+		audits := &auditCapture{}
+		srv := newTestServer(t, &APIStoreMock{
+			AppendAuditEventsFunc: perAuditEvent(audits.record),
+			BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, _ bool, _ string) (int64, error) {
+				return int64(len(ids)), nil
+			},
+		}, &mockQueue{}, nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/batch-enable", `{"ids":["job-1"]}`))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		srv.Close()
+
+		assert.NotEmpty(t, audits.findByAction(domain.AuditActionInternalSecretBypass))
+		assert.Empty(t, audits.findByAction(domain.AuditActionInternalSecretWrite))
+	})
+
+	t.Run("a refused write changed nothing and records nothing", func(t *testing.T) {
+		t.Parallel()
+		w, audits, srv := serve(t, authedRequest(http.MethodPost, "/v1/sessions/revocations", `{"session_ids":[]}`))
+		require.GreaterOrEqual(t, w.Code, http.StatusBadRequest, w.Body.String())
+		srv.Close()
+
+		assert.Empty(t, audits.findByAction(domain.AuditActionInternalSecretWrite))
+	})
+
+	t.Run("ACC-139 a write that failed on the server is audited, as it may have landed", func(t *testing.T) {
+		t.Parallel()
+		audits := &auditCapture{}
+		srv := newTestServer(t, &APIStoreMock{
+			AppendAuditEventsFunc: perAuditEvent(audits.record),
+			RevokeSessionsFunc: func(context.Context, []string, time.Time) error {
+				return errors.New("connection lost")
+			},
+		}, &mockQueue{}, nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/sessions/revocations", `{"session_ids":["s-1"]}`))
+		require.Equal(t, http.StatusInternalServerError, w.Code)
+
+		event := audits.eventuallyByAction(t, domain.AuditActionInternalSecretWrite, 1)[0]
+
+		assert.Contains(t, string(event.Details), `"status":500`)
+	})
+
+	t.Run("a project header that is no id does not lose the event", func(t *testing.T) {
+		t.Parallel()
+		_, audits, _ := serve(t, authedProjectRequest(http.MethodPost, "/v1/sessions/revocations", `{"session_ids":["s-1"]}`, "not-an-id"))
+
+		event := audits.eventuallyByAction(t, domain.AuditActionInternalSecretWrite, 1)[0]
+
+		assert.Empty(t, event.ProjectID)
+	})
+
+	t.Run("ACC-139 a read is not audited", func(t *testing.T) {
+		t.Parallel()
+		_, audits, srv := serve(t, authedProjectRequest(http.MethodGet, "/v1/roles", "", project))
+		// Close drains the audit queue.
+		srv.Close()
+
+		assert.Empty(t, audits.findByAction(domain.AuditActionInternalSecretWrite))
+	})
+
+	t.Run("a wrong secret records no write", func(t *testing.T) {
+		t.Parallel()
+		r := authedRequest(http.MethodPost, "/v1/sessions/revocations", `{"session_ids":["s-1"]}`)
+		r.Header.Set("X-Internal-Secret", "wrong-secret-value")
+		w, audits, srv := serve(t, r)
+		require.Equal(t, http.StatusUnauthorized, w.Code)
+		srv.Close()
+
+		assert.Empty(t, audits.findByAction(domain.AuditActionInternalSecretWrite))
+	})
 }

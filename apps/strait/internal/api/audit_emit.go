@@ -444,6 +444,7 @@ func (s *Server) auditEventFromContext(
 	resourceID string,
 	details json.RawMessage,
 ) *domain.AuditEvent {
+	markRequestAudited(ctx)
 	return &domain.AuditEvent{
 		ProjectID:     projectIDFromContext(ctx),
 		ActorID:       actorID,

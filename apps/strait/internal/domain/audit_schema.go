@@ -689,6 +689,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"gate", "caller", "handler"},
 		Description: "Project-scoped handler entered via X-Internal-Secret without a project context. gate names the skipped check, caller is the sender identity (api-key:<id> or 'unknown'), handler names the entry point.",
 	},
+	AuditActionInternalSecretWrite: {
+		Required:    []string{"method", "route", "path", "status"},
+		Description: "A write the management secret authenticated that the handler did not audit itself, or one that ended in a server error. A request refused with a 4xx changed nothing and is not recorded.",
+	},
 }
 
 // ForbiddenKeysFor returns the union of the action-specific forbidden keys

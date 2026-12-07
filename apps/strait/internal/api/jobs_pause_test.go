@@ -695,8 +695,11 @@ func TestPauseJob_NoAuditEventWhenAlreadyPaused(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true, Enabled: true}, nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
-			auditCalled = true
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+			// The request itself is recorded for the management secret.
+			if ev.Action != domain.AuditActionInternalSecretWrite {
+				auditCalled = true
+			}
 			return nil
 		}),
 	}
@@ -716,8 +719,11 @@ func TestResumeJob_NoAuditEventWhenNotPaused(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false, Enabled: true}, nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
-			auditCalled = true
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+			// The request itself is recorded for the management secret.
+			if ev.Action != domain.AuditActionInternalSecretWrite {
+				auditCalled = true
+			}
 			return nil
 		}),
 	}

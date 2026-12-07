@@ -2,9 +2,87 @@ package api
 
 import (
 	"context"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync/atomic"
 
 	"strait/internal/domain"
+
+	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
 )
+
+const ctxRequestAuditedKey contextKey = "request_audited"
+
+// markRequestAudited notes that the request has an audit event of its own.
+// Every place that builds one calls it.
+func markRequestAudited(ctx context.Context) {
+	if audited, ok := ctx.Value(ctxRequestAuditedKey).(*atomic.Bool); ok {
+		audited.Store(true)
+	}
+}
+
+// recordManagementRequests follows every request the management secret
+// authenticated, so that no write it makes goes unaudited and every read of the
+// API is logged.
+func (s *Server) recordManagementRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		audited := &atomic.Bool{}
+		r = r.WithContext(context.WithValue(r.Context(), ctxRequestAuditedKey, audited))
+		wrapped := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+		// A handler that panics may have written before it did.
+		status := http.StatusInternalServerError
+		defer func() { s.recordManagementRequest(r, status, audited.Load()) }()
+
+		next.ServeHTTP(wrapped, r)
+
+		if status = wrapped.Status(); status == 0 {
+			status = http.StatusOK
+		}
+	})
+}
+
+// recordManagementRequest records a write the handler did not audit itself. A
+// 4xx changed nothing. After a 5xx the handler's own event may have been rolled
+// back with part of the write, so the request is recorded either way.
+func (s *Server) recordManagementRequest(r *http.Request, status int, audited bool) {
+	ctx := context.WithoutCancel(r.Context())
+	route := chiRoutePattern(r)
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		// Metrics scrapes and debug pages reach no tenant's data.
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			slog.Info("management secret read",
+				"method", r.Method, "route", route, "path", r.URL.Path, "status", status,
+				"project_id", projectIDFromContext(ctx), "actor_id", actorFromContext(ctx),
+				"request_id", requestIDFromContext(ctx))
+		}
+		return
+	}
+	serverError := status >= http.StatusInternalServerError
+	if !serverError && (status >= http.StatusBadRequest || audited) {
+		return
+	}
+	// The caller names the project in a header or the path. Anything but an id
+	// would keep the event from being stored.
+	projectID := projectIDFromContext(ctx)
+	if projectID == "" {
+		projectID = chi.URLParam(r, "projectID")
+	}
+	if uuid.Validate(projectID) != nil {
+		projectID = ""
+	}
+	ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
+	s.emitAuditEventAsync(ctx, domain.AuditActionInternalSecretWrite, "route", route, map[string]any{
+		"method": r.Method,
+		"route":  route,
+		"path":   r.URL.Path,
+		"status": status,
+	})
+}
 
 // emitInternalSecretBypassAudit records that a project-scoped handler was
 // entered via X-Internal-Secret without a project context. The audit row

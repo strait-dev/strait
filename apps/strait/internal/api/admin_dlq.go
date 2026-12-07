@@ -60,6 +60,7 @@ func newDLQAuditEvent(ctx context.Context, projectID, action, runID string, befo
 	if actorType == "" {
 		actorType = "api_key"
 	}
+	markRequestAudited(ctx)
 	return &domain.AuditEvent{
 		ProjectID:    projectID,
 		ActorID:      actorID,
@@ -228,6 +229,7 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 	if actorType == "" {
 		actorType = "api_key"
 	}
+	markRequestAudited(ctx)
 	// The audit row commits with the replay, or neither does.
 	audit := &domain.AuditEvent{
 		ActorID:      actorID,

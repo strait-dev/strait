@@ -559,6 +559,48 @@
         "bearer"
       ]
     },
+    "auth.internal_secret_write": {
+      "type": "object",
+      "description": "A write the management secret authenticated that the handler did not audit itself, or one that ended in a server error. A request refused with a 4xx changed nothing and is not recorded.",
+      "properties": {
+        "method": {
+          "type": "string",
+          "description": "required"
+        },
+        "path": {
+          "type": "string",
+          "description": "required"
+        },
+        "route": {
+          "type": "string",
+          "description": "required"
+        },
+        "status": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": [
+        "method",
+        "route",
+        "path",
+        "status"
+      ],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "auth.run_token.rejected": {
       "type": "object",
       "description": "SDK run-token authentication rejected before run-scoped API access.",

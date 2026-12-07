@@ -302,20 +302,7 @@ func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, reso
 		slog.Warn("failed to marshal audit event details", "action", action, "error", err)
 		return nil, errAuditDetailsMarshal
 	}
-	return &domain.AuditEvent{
-		ProjectID:     projectIDFromContext(ctx),
-		ActorID:       actorID,
-		ActorType:     actorType,
-		Action:        action,
-		ResourceType:  resourceType,
-		ResourceID:    resourceID,
-		Details:       detailsJSON,
-		RemoteIP:      remoteIPFromContext(ctx),
-		UserAgent:     userAgentFromContext(ctx),
-		RequestID:     requestIDFromContext(ctx),
-		TraceID:       traceIDFromContext(ctx),
-		SchemaVersion: domain.AuditEventSchemaVersionCurrent,
-	}, nil
+	return s.auditEventFromContext(ctx, actorID, actorType, action, resourceType, resourceID, detailsJSON), nil
 }
 
 func (s *Server) emitAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) {

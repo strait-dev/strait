@@ -91,6 +91,10 @@ func TestHandleAdminUnmaskDLQ_AuditFailureFailsRequest(t *testing.T) {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+			// The write already ran, so the request itself is recorded too.
+			if ev.Action == domain.AuditActionInternalSecretWrite {
+				return nil
+			}
 			require.Equal(t, "dlq.unmask",
 				ev.
 					Action)
@@ -148,6 +152,10 @@ func TestHandleAdminPurgeDLQ_AuditFailureFailsRequest(t *testing.T) {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+			// The write already ran, so the request itself is recorded too.
+			if ev.Action == domain.AuditActionInternalSecretWrite {
+				return nil
+			}
 			require.Equal(t, "dlq.purge",
 				ev.
 					Action)
@@ -306,7 +314,12 @@ func TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed(t *testing.T) {
 		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
 			return nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+			// The request's own record is stored in the background; failing it
+			// would log into the buffer this test reads.
+			if ev.Action == domain.AuditActionInternalSecretWrite {
+				return nil
+			}
 			return errors.New("db dead")
 		}),
 	}

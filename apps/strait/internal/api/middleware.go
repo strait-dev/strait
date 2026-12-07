@@ -772,7 +772,7 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 			}
 		}
 
-		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+		s.serveWithSentryScope(s.recordManagementRequests(next), w, r.WithContext(ctx))
 	})
 }
 

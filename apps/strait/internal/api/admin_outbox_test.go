@@ -351,6 +351,10 @@ func TestHandleAdminRetryOutbox_AuditFailureFailsRequest(t *testing.T) {
 	mock := &adminOutboxStoreMock{
 		APIStoreMock: &APIStoreMock{
 			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+				// The write already ran, so the request itself is recorded too.
+				if ev.Action == domain.AuditActionInternalSecretWrite {
+					return nil
+				}
 				require.Equal(t, "outbox.retry",
 					ev.Action,
 				)
@@ -479,6 +483,10 @@ func TestHandleAdminPurgeOutbox_AuditFailureFailsRequest(t *testing.T) {
 	mock := &adminOutboxStoreMock{
 		APIStoreMock: &APIStoreMock{
 			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+				// The write already ran, so the request itself is recorded too.
+				if ev.Action == domain.AuditActionInternalSecretWrite {
+					return nil
+				}
 				require.Equal(t, "outbox.purge",
 					ev.Action,
 				)

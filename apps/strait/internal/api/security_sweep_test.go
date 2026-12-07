@@ -56,6 +56,10 @@ type secSweepCall struct {
 	Ints   []int64
 	Failed bool
 
+	// SecretWriteRecord marks an audit append that holds nothing but the
+	// management secret's own write records.
+	SecretWriteRecord bool
+
 	// Dump holds every string and byte slice reachable from the call's
 	// arguments, including fields hidden from JSON, for secret scans.
 	Dump string
@@ -82,6 +86,19 @@ type secSweepStore struct {
 
 	// panicWith, when set, makes every method panic with it.
 	panicWith any
+}
+
+func secSweepOnlySecretWrites(args []reflect.Value) bool {
+	for _, a := range args {
+		events, ok := a.Interface().([]*domain.AuditEvent)
+		if !ok {
+			continue
+		}
+		return len(events) > 0 && !slices.ContainsFunc(events, func(ev *domain.AuditEvent) bool {
+			return ev.Action != domain.AuditActionInternalSecretWrite
+		})
+	}
+	return false
 }
 
 func newSecSweepStore() *secSweepStore {
@@ -136,7 +153,10 @@ func (s *secSweepStore) answer(name string, ft reflect.Type, args []reflect.Valu
 		secSweepDump(&dump, a, 0)
 	}
 	s.mu.Lock()
-	s.calls = append(s.calls, secSweepCall{Method: name, Args: strArgs, Ints: intArgs, Dump: dump.String()})
+	s.calls = append(s.calls, secSweepCall{
+		Method: name, Args: strArgs, Ints: intArgs, Dump: dump.String(),
+		SecretWriteRecord: secSweepOnlySecretWrites(args),
+	})
 	callIdx := len(s.calls) - 1
 	s.mu.Unlock()
 
@@ -317,6 +337,11 @@ func (s *secSweepStore) mutationsSince(from int) []secSweepCall {
 	defer s.mu.Unlock()
 	var out []secSweepCall
 	for _, c := range s.calls[from:] {
+		// The management secret's write record is stored after its request, so
+		// it can land inside a later request's window.
+		if c.SecretWriteRecord {
+			continue
+		}
 		if !secSweepIsRead(c.Method) && !c.Failed {
 			out = append(out, c)
 		}

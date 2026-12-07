@@ -224,6 +224,7 @@ const (
 	// X-Internal-Secret header leaves an audit trail naming the gate
 	// that was skipped and the resource that was touched.
 	AuditActionInternalSecretBypass = "auth.internal_secret_bypass"
+	AuditActionInternalSecretWrite  = "auth.internal_secret_write"
 )
 
 // allAuditActions is the set of every action name the emit path will accept.
@@ -382,6 +383,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionWorkerDeleteAcked:               {},
 	AuditActionWorkerDeleteTimeout:             {},
 	AuditActionInternalSecretBypass:            {},
+	AuditActionInternalSecretWrite:             {},
 }
 
 // IsKnownAuditAction reports whether action is a registered audit action.

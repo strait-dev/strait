@@ -24,6 +24,11 @@ A revoked or expired API key is kept 90 days, then deleted. Creating, rotating, 
 key, and every change to a role or a membership, writes an event into the outbox in the same
 transaction. A key event names the key and its prefix, never its hash.
 
+Every write made with the management secret is audited. When the handler records no event of
+its own, or the request ends in a server error, `auth.internal_secret_write` records the
+method, route, path, and status; a write refused with a 4xx changed nothing and is not
+recorded. Reads are not audited: each one under `/v1/` is written to the log.
+
 ## Sessions
 
 The dashboard owns sign-in. For its signed-in users it issues session tokens, JWTs that

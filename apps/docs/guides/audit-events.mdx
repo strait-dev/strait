@@ -17,6 +17,7 @@ Strait logs every change, organized by category:
 - **Settings changes**: project configuration, retention policy updates, limit changes
 - **Webhook operations**: subscription creation, deletion, delivery replays, endpoint tests
 - **Worker operations**: worker connections, force-disconnect requests, and worker-mode task routing
+- **Management secret writes**: a write made with the internal secret that records no event of its own, or ends in a server error, is recorded as `auth.internal_secret_write`. Reads with the secret go to the server log, not to the audit log.
 
 Each event includes the actor, timestamp, resource type, resource ID, and a description of the change.
 
