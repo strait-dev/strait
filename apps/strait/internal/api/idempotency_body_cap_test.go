@@ -27,7 +27,7 @@ func TestCaptureWriterAllowsUnderCap(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
 		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int, _ http.Header, body []byte) error {
@@ -91,7 +91,7 @@ func TestCaptureWriterDropsCacheOnOverflow(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
 		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {

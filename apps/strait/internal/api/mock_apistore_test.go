@@ -825,7 +825,7 @@ var _ APIStore = &APIStoreMock{}
 //			TouchAPIKeyLastUsedFunc: func(ctx context.Context, id string) error {
 //				panic("mock out the TouchAPIKeyLastUsed method")
 //			},
-//			TryAcquireIdempotencyKeyFunc: func(ctx context.Context, scope store.ProjectScope, key string, ttl time.Duration) (string, int, http.Header, []byte, error) {
+//			TryAcquireIdempotencyKeyFunc: func(ctx context.Context, scope store.ProjectScope, key string, requestHash string, ttl time.Duration) (string, int, http.Header, []byte, error) {
 //				panic("mock out the TryAcquireIdempotencyKey method")
 //			},
 //			UnarchiveEnvironmentFunc: func(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error) {
@@ -1739,7 +1739,7 @@ type APIStoreMock struct {
 	TouchAPIKeyLastUsedFunc func(ctx context.Context, id string) error
 
 	// TryAcquireIdempotencyKeyFunc mocks the TryAcquireIdempotencyKey method.
-	TryAcquireIdempotencyKeyFunc func(ctx context.Context, scope store.ProjectScope, key string, ttl time.Duration) (string, int, http.Header, []byte, error)
+	TryAcquireIdempotencyKeyFunc func(ctx context.Context, scope store.ProjectScope, key string, requestHash string, ttl time.Duration) (string, int, http.Header, []byte, error)
 
 	// UnarchiveEnvironmentFunc mocks the UnarchiveEnvironment method.
 	UnarchiveEnvironmentFunc func(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
@@ -4342,6 +4342,8 @@ type APIStoreMock struct {
 			Scope store.ProjectScope
 			// Key is the key argument value.
 			Key string
+			// RequestHash is the requestHash argument value.
+			RequestHash string
 			// TTL is the ttl argument value.
 			TTL time.Duration
 		}
@@ -16819,17 +16821,19 @@ func (mock *APIStoreMock) TouchAPIKeyLastUsedCalls() []struct {
 }
 
 // TryAcquireIdempotencyKey calls TryAcquireIdempotencyKeyFunc.
-func (mock *APIStoreMock) TryAcquireIdempotencyKey(ctx context.Context, scope store.ProjectScope, key string, ttl time.Duration) (string, int, http.Header, []byte, error) {
+func (mock *APIStoreMock) TryAcquireIdempotencyKey(ctx context.Context, scope store.ProjectScope, key string, requestHash string, ttl time.Duration) (string, int, http.Header, []byte, error) {
 	callInfo := struct {
-		Ctx   context.Context
-		Scope store.ProjectScope
-		Key   string
-		TTL   time.Duration
+		Ctx         context.Context
+		Scope       store.ProjectScope
+		Key         string
+		RequestHash string
+		TTL         time.Duration
 	}{
-		Ctx:   ctx,
-		Scope: scope,
-		Key:   key,
-		TTL:   ttl,
+		Ctx:         ctx,
+		Scope:       scope,
+		Key:         key,
+		RequestHash: requestHash,
+		TTL:         ttl,
 	}
 	mock.lockTryAcquireIdempotencyKey.Lock()
 	mock.calls.TryAcquireIdempotencyKey = append(mock.calls.TryAcquireIdempotencyKey, callInfo)
@@ -16844,7 +16848,7 @@ func (mock *APIStoreMock) TryAcquireIdempotencyKey(ctx context.Context, scope st
 		)
 		return sOut, nOut, headerOut, bytesOut, errOut
 	}
-	return mock.TryAcquireIdempotencyKeyFunc(ctx, scope, key, ttl)
+	return mock.TryAcquireIdempotencyKeyFunc(ctx, scope, key, requestHash, ttl)
 }
 
 // TryAcquireIdempotencyKeyCalls gets all the calls that were made to TryAcquireIdempotencyKey.
@@ -16852,16 +16856,18 @@ func (mock *APIStoreMock) TryAcquireIdempotencyKey(ctx context.Context, scope st
 //
 //	len(mockedAPIStore.TryAcquireIdempotencyKeyCalls())
 func (mock *APIStoreMock) TryAcquireIdempotencyKeyCalls() []struct {
-	Ctx   context.Context
-	Scope store.ProjectScope
-	Key   string
-	TTL   time.Duration
+	Ctx         context.Context
+	Scope       store.ProjectScope
+	Key         string
+	RequestHash string
+	TTL         time.Duration
 } {
 	var calls []struct {
-		Ctx   context.Context
-		Scope store.ProjectScope
-		Key   string
-		TTL   time.Duration
+		Ctx         context.Context
+		Scope       store.ProjectScope
+		Key         string
+		RequestHash string
+		TTL         time.Duration
 	}
 	mock.lockTryAcquireIdempotencyKey.RLock()
 	calls = mock.calls.TryAcquireIdempotencyKey

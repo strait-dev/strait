@@ -2,15 +2,18 @@ package store
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	mrand "math/rand/v2"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,7 +26,41 @@ const (
 	IdempotencyAcquired = "acquired"  // We inserted a pending row; caller should execute the handler.
 	IdempotencyPending  = "pending"   // Another request owns the key and is still processing.
 	IdempotencyComplete = "completed" // A previous request completed; cached response is available.
+	IdempotencyMismatch = "mismatch"  // The key belongs to a request with another hash.
 )
+
+// idempotencyRequestMAC is the form a request hash is stored in. A request body
+// can carry a secret value, so the row never holds a hash that can be guessed
+// against without the server's encryption key.
+func idempotencyRequestMAC(secret, requestHash string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte("strait/idempotency-request-hash\x00"))
+	_, _ = mac.Write([]byte(requestHash))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (q *Queries) sealRequestHash(requestHash string) string {
+	if requestHash == "" {
+		return ""
+	}
+	return idempotencyRequestMAC(q.secretEncryptionKey, requestHash)
+}
+
+// sameRequestHash reports whether a stored hash can belong to this request,
+// under the current key or one it replaced. A claim or a row without a hash has
+// nothing to compare.
+func (q *Queries) sameRequestHash(stored, requestHash string) bool {
+	if stored == "" || requestHash == "" {
+		return true
+	}
+	keys := q.secretEncryptionKeyCandidates()
+	if len(keys) == 0 {
+		keys = []string{""}
+	}
+	return slices.ContainsFunc(keys, func(key string) bool {
+		return hmac.Equal([]byte(stored), []byte(idempotencyRequestMAC(key, requestHash)))
+	})
+}
 
 // idempotencyMaxAttempts bounds the retry budget when Postgres reports a
 // transient failure (serialization_failure, deadlock_detected, lock_timeout)
@@ -138,13 +175,15 @@ func isIdempotencyTransientError(err error) bool {
 // processing. If the key does not exist, a pending row is inserted and
 // "acquired" is returned. If the key exists and is completed, the cached
 // response is returned. If the key exists and is pending, "pending" is
-// returned (caller should respond 409).
+// returned (caller should respond 409). A claim carries the hash of its
+// request, "" when there is none to compare; a live key that another hash
+// claimed answers "mismatch" and none of its response.
 //
 // Hot keys are serialized via pg_advisory_xact_lock keyed on a hash of
 // (projectID, key), which bounds contention by lock acquisition rather than
 // row-lock waits on the (project_id, key) primary key. Transient failures
 // (40001/40P01/55P03) are retried up to idempotencyMaxAttempts times.
-func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectScope, key string, ttl time.Duration) (string, int, http.Header, []byte, error) {
+func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectScope, key, requestHash string, ttl time.Duration) (string, int, http.Header, []byte, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TryAcquireIdempotencyKey")
 	defer span.End()
 
@@ -170,7 +209,7 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 			case <-time.After(idempotencyBackoffWithJitter(attempt)):
 			}
 		}
-		status, rs, hdr, body, err := q.tryAcquireWithAdvisoryLock(ctx, beginner, advisoryKey, projectID, key, expiresAt)
+		status, rs, hdr, body, err := q.tryAcquireWithAdvisoryLock(ctx, beginner, advisoryKey, projectID, key, requestHash, expiresAt)
 		if err == nil {
 			return status, rs, hdr, body, nil
 		}
@@ -182,7 +221,7 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 	return "", 0, nil, nil, fmt.Errorf("idempotency acquire: retries exhausted: %w", lastErr)
 }
 
-func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeginner, advisoryKey int64, projectID, key string, expiresAt time.Time) (string, int, http.Header, []byte, error) {
+func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeginner, advisoryKey int64, projectID, key, requestHash string, expiresAt time.Time) (string, int, http.Header, []byte, error) {
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
 		return "", 0, nil, nil, fmt.Errorf("begin idempotency tx: %w", err)
@@ -202,11 +241,11 @@ func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeg
 	// Insert with RETURNING so the winner avoids the second round-trip.
 	var insertedExpires time.Time
 	err = tx.QueryRow(ctx, `
-		INSERT INTO idempotency_keys (project_id, key, status, expires_at)
-		VALUES ($1, $2, 'pending', $3)
+		INSERT INTO idempotency_keys (project_id, key, status, expires_at, request_hash)
+		VALUES ($1, $2, 'pending', $3, NULLIF($4, ''))
 		ON CONFLICT (project_id, key) DO NOTHING
 		RETURNING expires_at`,
-		projectID, key, expiresAt,
+		projectID, key, expiresAt, q.sealRequestHash(requestHash),
 	).Scan(&insertedExpires)
 	if err == nil {
 		if cmErr := tx.Commit(ctx); cmErr != nil {
@@ -224,19 +263,20 @@ func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeg
 	var responseStatus *int
 	var responseHeaders []byte
 	var responseBody []byte
+	var storedHash string
 	err = tx.QueryRow(ctx, `
-		SELECT status, response_status, response_headers, response_body
+		SELECT status, response_status, response_headers, response_body, COALESCE(request_hash, '')
 		FROM idempotency_keys
 		WHERE project_id = $1 AND key = $2 AND expires_at > NOW()`,
 		projectID, key,
-	).Scan(&status, &responseStatus, &responseHeaders, &responseBody)
+	).Scan(&status, &responseStatus, &responseHeaders, &responseBody, &storedHash)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return "", 0, nil, nil, fmt.Errorf("select idempotency key: %w", err)
 		}
 		// Existing row expired between INSERT and SELECT. The advisory lock
 		// keeps this serialized; replace the stale row in-place.
-		outStatus, replaceErr := replaceExpiredIdempotencyRow(ctx, tx, projectID, key, expiresAt)
+		outStatus, replaceErr := replaceExpiredIdempotencyRow(ctx, tx, projectID, key, q.sealRequestHash(requestHash), expiresAt)
 		if replaceErr != nil {
 			return "", 0, nil, nil, replaceErr
 		}
@@ -251,6 +291,10 @@ func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeg
 		return "", 0, nil, nil, fmt.Errorf("commit idempotency read: %w", cmErr)
 	}
 	committed = true
+
+	if !q.sameRequestHash(storedHash, requestHash) {
+		return IdempotencyMismatch, 0, nil, nil, nil
+	}
 
 	rs := 0
 	if responseStatus != nil {
@@ -274,7 +318,7 @@ func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeg
 // IdempotencyAcquired on insert win, IdempotencyPending when a concurrent
 // winner inserted ahead of us, or an error otherwise. The caller is
 // responsible for committing the transaction on a nil error return.
-func replaceExpiredIdempotencyRow(ctx context.Context, tx pgx.Tx, projectID, key string, expiresAt time.Time) (string, error) {
+func replaceExpiredIdempotencyRow(ctx context.Context, tx pgx.Tx, projectID, key, sealedHash string, expiresAt time.Time) (string, error) {
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM idempotency_keys
 		WHERE project_id = $1 AND key = $2 AND expires_at <= NOW()`,
@@ -284,11 +328,11 @@ func replaceExpiredIdempotencyRow(ctx context.Context, tx pgx.Tx, projectID, key
 	}
 	var insertedExpires time.Time
 	err := tx.QueryRow(ctx, `
-		INSERT INTO idempotency_keys (project_id, key, status, expires_at)
-		VALUES ($1, $2, 'pending', $3)
+		INSERT INTO idempotency_keys (project_id, key, status, expires_at, request_hash)
+		VALUES ($1, $2, 'pending', $3, NULLIF($4, ''))
 		ON CONFLICT (project_id, key) DO NOTHING
 		RETURNING expires_at`,
-		projectID, key, expiresAt,
+		projectID, key, expiresAt, sealedHash,
 	).Scan(&insertedExpires)
 	if err == nil {
 		return IdempotencyAcquired, nil

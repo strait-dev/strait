@@ -194,13 +194,13 @@ func TestScopedWrites(t *testing.T) {
 
 	t.Run("DB-008 completing another project's idempotency key changes nothing", func(t *testing.T) {
 		key := "key-" + newID()
-		status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, a.project, key, time.Hour)
+		status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, a.project, key, "", time.Hour)
 		require.NoError(t, err)
 		require.Equal(t, store.IdempotencyAcquired, status)
 
 		require.NoError(t, q.CompleteIdempotencyKey(ctx, b.project, key, http.StatusTeapot, nil, nil))
 
-		status, _, _, _, err = q.TryAcquireIdempotencyKey(ctx, a.project, key, time.Hour)
+		status, _, _, _, err = q.TryAcquireIdempotencyKey(ctx, a.project, key, "", time.Hour)
 		require.NoError(t, err)
 		assert.Equal(t, store.IdempotencyPending, status)
 	})
@@ -225,7 +225,7 @@ func TestScopedWrites(t *testing.T) {
 
 	t.Run("DB-009 another project's idempotency key is not deleted", func(t *testing.T) {
 		key := "key-" + newID()
-		_, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, a.project, key, time.Hour)
+		_, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, a.project, key, "", time.Hour)
 		require.NoError(t, err)
 
 		deleted, err := q.DeleteIdempotencyKey(ctx, b.project, key)

@@ -71,6 +71,7 @@ Expected result: a run object.
 | `401` | API key missing or invalid. |
 | `403` | API key does not have permission for the project. |
 | `409` | Slug, idempotency key, or resource conflict. |
+| `422` | The idempotency key was used before with a different request. |
 | `429` | Rate limit or enqueue throttle. |
 
 ## Next

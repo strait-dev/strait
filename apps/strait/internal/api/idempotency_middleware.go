@@ -7,11 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"sync"
 	"time"
@@ -66,12 +69,27 @@ func canonicalizeIdempotencyPath(p string) string {
 // is also bounded to a known column-friendly length regardless of the
 // input sizes.
 func idempotencyCompositeKey(actorID, path, envID, key string) string {
+	return idempotencyDigest(actorID, path, envID, key)
+}
+
+// idempotencyRequestHash is what a key is compared by: the query parameters in
+// any order and the body. A JSON body is compared by its value, so another key
+// order or spacing is the same request.
+func idempotencyRequestHash(query url.Values, body []byte) string {
+	if canonical, _, err := canonicalizePayload(body); err == nil {
+		body = canonical
+	}
+	return idempotencyDigest(query.Encode(), string(body))
+}
+
+func idempotencyDigest(parts ...string) string {
 	h := sha256.New()
-	for _, part := range []string{actorID, path, envID, key} {
-		// All four inputs are HTTP-bounded: keys ≤ maxIdempotencyKeyLength,
+	for _, part := range parts {
+		// Every input is HTTP-bounded: keys ≤ maxIdempotencyKeyLength,
 		// paths capped by chi's request line limit, actor/env ids fit in a
-		// CHAR(36)-style column. Clamping to math.MaxUint32 is therefore a
-		// noop in practice, but the explicit guard makes the int→uint32
+		// CHAR(36)-style column, bodies by the request size limit. Clamping
+		// to math.MaxUint32 is therefore a noop in practice, but the explicit
+		// guard makes the int→uint32
 		// conversion provably safe and silences gosec G115.
 		n := min(len(part), math.MaxUint32)
 		var lenBuf [4]byte
@@ -143,6 +161,7 @@ func (s *Server) runIdempotencyCleanupInRequestTx(parentCtx context.Context, sco
 //  2. If acquired, execute the handler, capture the response, and UPDATE the row.
 //  3. If completed, replay the cached response with an Idempotency-Replayed header.
 //  4. If pending (another request is processing), return 409 Conflict.
+//  5. If the key belongs to a request with another body or query, return 422.
 //
 // The composite key is a hash of (actor, path, env, key) so two callers in
 // the same project who pick the same Idempotency-Key string never share a
@@ -206,7 +225,19 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 		)
 		keyHash := hashIdempotencyKey(key)
 
-		status, respStatus, respHeaders, respBody, err := s.store.TryAcquireIdempotencyKey(r.Context(), scope, compositeKey, idempotencyKeyTTL)
+		body, err := s.bufferRequestBody(w, r)
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				respondError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes", tooLarge.Limit))
+				return
+			}
+			respondError(w, r, http.StatusBadRequest, "failed to read request body")
+			return
+		}
+		requestHash := idempotencyRequestHash(r.URL.Query(), body)
+
+		status, respStatus, respHeaders, respBody, err := s.store.TryAcquireIdempotencyKey(r.Context(), scope, compositeKey, requestHash, idempotencyKeyTTL)
 		if err != nil {
 			slog.Error("idempotency key acquire failed",
 				"idempotency_key_hash", keyHash,
@@ -238,6 +269,14 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 			dst.Set("Idempotency-Replayed", "true")
 			w.WriteHeader(respStatus)
 			_, _ = w.Write(respBody) // #nosec G705 -- respBody is our own cached response, not user-controlled
+			return
+
+		case store.IdempotencyMismatch:
+			slog.Warn("idempotency key reused with a different request",
+				"idempotency_key_hash", keyHash,
+				"project_id", projectID)
+			respondError(w, r, http.StatusUnprocessableEntity,
+				"idempotency key reused with a different request")
 			return
 
 		case store.IdempotencyPending:
@@ -354,6 +393,20 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// bufferRequestBody reads the body within the request size limit and puts it
+// back for the handler.
+func (s *Server) bufferRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxRequestBodySize))
+	if err != nil {
+		return nil, fmt.Errorf("read request body: %w", err)
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return body, nil
 }
 
 // captureWriter wraps http.ResponseWriter to capture the response

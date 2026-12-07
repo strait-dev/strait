@@ -3,7 +3,7 @@ title: "Idempotency"
 description: "Prevent duplicate job executions with idempotency keys and payload-based deduplication."
 ---
 
-A user double-clicks "Place Order." Without idempotency, they get charged twice. Strait's idempotency prevents this: every trigger with the same key returns the original run instead of creating a duplicate.
+A user double-clicks "Place Order." Without idempotency, they get charged twice. Strait's idempotency prevents this: a repeated trigger with the same key returns the original run instead of creating a duplicate.
 
 ## Idempotency Keys
 
@@ -27,19 +27,36 @@ const run = await client.triggerJob({
 });
 ```
 
-Strait stores the first request for the key and returns the same run for later requests with that key, even after the run has finished, failed, or been canceled.
+Strait stores the first request for the key and returns the same run when you send that request again, even after the run has finished, failed, or been canceled.
 
 A key is held for 24 hours from the trigger that created its run, and past that for as long as the run is still unfinished, paused included. A run that ended `expired` never did its work, so it keeps its key until retention deletes it. After that, the same key starts a new run. To free a key early, call `DELETE /v1/runs/{runID}/idempotency-key`. Keys belong to one job in one project and environment, so the same string used elsewhere does not collide.
 
 Keys that start with `schedule:` are the ones scheduled runs use, and a trigger that sends one is refused with `400`.
 
-<Note>
-If you trigger with the same idempotency key but a different payload, Strait returns the original run. The new payload is ignored.
-</Note>
+### Reusing a key with a different request
+
+A key stands for one request. For 24 hours Strait remembers what each caller sent with a key to each route, and refuses a different request that reuses it:
+
+```json
+{
+  "error": {
+    "code": "validation_failed",
+    "message": "idempotency key reused with a different request"
+  }
+}
+```
+
+The status is `422` and nothing is created. The request is the body and the query string. A JSON body is compared by value, so the order of object keys and the spacing do not matter. Send a new key for a new request.
+
+The run's own key is not compared. Another API key that triggers the same job with the same key, or a retry after the 24 hours while the run is still unfinished, gets the original run, and its payload is ignored.
 
 ### Retrying after a failed or rejected request
 
 A trigger the API rejects before it creates a run, such as a `429` from the rate limiter, does not hold its key: retry with the same key once the limit clears. If the API process dies after it created the run, the retry with the same key returns that run. A retry that arrives while the first request is still being processed gets `409 Conflict`; wait and retry.
+
+## Other Endpoints
+
+`Idempotency-Key` (or `X-Idempotency-Key`) also works on the other `POST` endpoints that create things, such as creating a job, a workflow, or an environment. A repeat of a successful request within 24 hours gets the first response with the header `Idempotency-Replayed: true`, and a different request with the same key gets `422`. A request that failed does not hold its key. Endpoints that return a new secret, such as creating an API key, ignore the header.
 
 ## Payload-Based Deduplication
 

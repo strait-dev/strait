@@ -38,7 +38,7 @@ func TestEVT078_RepeatedCreateKeepsOneSubscriptionAndNoCachedSecret(t *testing.T
 			sub.CreatedAt = time.Now()
 			return nil
 		},
-		TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			idempotencyTouches++

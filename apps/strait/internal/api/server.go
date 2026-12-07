@@ -253,7 +253,7 @@ type RunAnalyticsStore interface {
 // RunIdempotencyStore handles general-purpose idempotency keys that are not
 // tied to a specific run row.
 type RunIdempotencyStore interface {
-	TryAcquireIdempotencyKey(ctx context.Context, scope store.ProjectScope, key string, ttl time.Duration) (string, int, http.Header, []byte, error)
+	TryAcquireIdempotencyKey(ctx context.Context, scope store.ProjectScope, key, requestHash string, ttl time.Duration) (string, int, http.Header, []byte, error)
 	CompleteIdempotencyKey(ctx context.Context, scope store.ProjectScope, key string, responseStatus int, responseHeaders http.Header, responseBody []byte) error
 	DeleteIdempotencyKey(ctx context.Context, scope store.ProjectScope, key string) (int64, error)
 }

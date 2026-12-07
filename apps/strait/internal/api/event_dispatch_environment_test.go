@@ -303,7 +303,7 @@ func TestEventDispatchEnvironment(t *testing.T) {
 				SignatureSecretEnc: []byte("encrypted:" + secret),
 			}, nil
 		}
-		f.store.TryAcquireIdempotencyKeyFunc = func(context.Context, store.ProjectScope, string, time.Duration) (string, int, http.Header, []byte, error) {
+		f.store.TryAcquireIdempotencyKeyFunc = func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 			return store.IdempotencyAcquired, 0, nil, nil, nil
 		}
 		released := 0

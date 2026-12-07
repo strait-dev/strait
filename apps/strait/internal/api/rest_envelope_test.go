@@ -156,7 +156,7 @@ func TestRESTIdempotencyStoreDown(t *testing.T) {
 	run := func(t *testing.T, failOpen bool) (*httptest.ResponseRecorder, bool) {
 		t.Helper()
 		ms := &APIStoreMock{
-			TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, time.Duration) (string, int, http.Header, []byte, error) {
+			TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 				return "", 0, nil, nil, errors.New("connection refused")
 			},
 		}

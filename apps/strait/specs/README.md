@@ -24,6 +24,7 @@ which function or statement each action stands for.
 | [redelivery](redelivery/README.md) | which stored event outcomes a redelivery by another key may replace |
 | [drain](drain/README.md) | one executor's shutdown while it claims and runs jobs, and a cancel between a claim and the call |
 | [spawn-wait](spawn-wait/README.md) | runs that await a child: the event trigger limit, the resume and the reaper of expired waits |
+| [request-keys](request-keys/README.md) | one `Idempotency-Key` header across requests with the same or different bodies |
 
 ## Running
 

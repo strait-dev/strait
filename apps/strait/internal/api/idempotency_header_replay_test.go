@@ -31,7 +31,7 @@ func TestCompleteCapturesHandlerHeaders(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
 		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, status int, headers http.Header, body []byte) error {
@@ -98,7 +98,7 @@ func TestCompleteSnapshotsHeadersAtWriteHeader(t *testing.T) {
 		gotHeaders http.Header
 	)
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
 		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int, headers http.Header, _ []byte) error {
@@ -150,7 +150,7 @@ func TestReplayWritesCachedHeadersVerbatim(t *testing.T) {
 	cachedBody := []byte("<replay/>")
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "completed", http.StatusCreated, cached, cachedBody, nil
 		},
 	}
@@ -196,7 +196,7 @@ func TestReplayLegacyRowFallsBackToJSON(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "completed", http.StatusOK, nil, []byte(`{"legacy":true}`), nil
 		},
 	}
@@ -235,7 +235,7 @@ func TestReplayDoesNotEmitContentTypeWhenCachedHasNone(t *testing.T) {
 		"X-Custom": []string{"yes"},
 	}
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "completed", http.StatusNoContent, cached, nil, nil
 		},
 	}

@@ -302,7 +302,7 @@ func TestEventSource_SignatureReplayReleasedOnDispatchFailure(t *testing.T) {
 				SignatureSecretEnc: []byte("encrypted:" + secret),
 			}, nil
 		},
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			acquiredKey = key
 			return store.IdempotencyAcquired, 0, nil, nil, nil
 		},

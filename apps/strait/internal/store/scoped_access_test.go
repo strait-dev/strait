@@ -136,7 +136,7 @@ func scopedTenantCalls() []scopedCall {
 			return err
 		}},
 		{"TryAcquireIdempotencyKey", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
-			_, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, p, key, time.Minute)
+			_, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, p, key, "", time.Minute)
 			return err
 		}},
 		{"CompleteIdempotencyKey", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {

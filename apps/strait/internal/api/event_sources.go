@@ -461,6 +461,7 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 		store.ContextWithoutTx(ctx),
 		scope,
 		key,
+		"",
 		eventSourceSignatureReplayTTL,
 	)
 	if err != nil {

@@ -70,7 +70,7 @@ func TestIdempotencyKeySurvivesPathCosmetics(t *testing.T) {
 				acquireKeys []string
 			)
 			ms := &APIStoreMock{
-				TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+				TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 					mu.Lock()
 					defer mu.Unlock()
 					acquireKeys = append(acquireKeys, key)
@@ -126,7 +126,7 @@ func TestIdempotencyKeyDistinguishesDifferentResources(t *testing.T) {
 				acquireKeys []string
 			)
 			ms := &APIStoreMock{
-				TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+				TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 					mu.Lock()
 					defer mu.Unlock()
 					acquireKeys = append(acquireKeys, key)

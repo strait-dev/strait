@@ -261,7 +261,7 @@ func FuzzTryAcquireIdempotencyKey_KeyPassthrough(f *testing.F) {
 	f.Fuzz(func(t *testing.T, key string) {
 		capture := newFuzzCaptureDB()
 		q := New(&fuzzCaptureTxBeginner{capture: capture})
-		_, _, _, _, _ = q.TryAcquireIdempotencyKey(context.Background(), scopedProject(unitScopeProjectID), key, time.Hour)
+		_, _, _, _, _ = q.TryAcquireIdempotencyKey(context.Background(), scopedProject(unitScopeProjectID), key, "", time.Hour)
 		require.True(t,
 			argsContain(capture.
 				args, key))

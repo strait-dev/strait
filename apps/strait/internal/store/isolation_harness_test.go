@@ -473,7 +473,7 @@ func isolationJobGroup(t *testing.T, ctx context.Context, q *store.Queries, owne
 func isolationIdempotencyKey(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
 	t.Helper()
 	key := "isolated-" + newID()
-	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, owner, key, time.Hour)
+	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, owner, key, "", time.Hour)
 	require.NoError(t, err)
 	require.Equal(t, store.IdempotencyAcquired, status)
 	return isolationRow{
