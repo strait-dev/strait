@@ -118,13 +118,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-project-budget", Method: http.MethodGet, Path: "/v1/project-budget",
-		Summary: "Get project budget", Description: "Returns the project's monthly cost budget and this month's spend. The month begins in the project's timezone.",
+		Summary: "Get project budget", Description: "Returns the project's monthly cost budget and this month's spend. The month begins in the project's timezone. monthly_budget_microusd is -1 when there is no budget. budget_action is reject, notify, or hold. Breaking change: a budget stored as block now reads back as reject.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetProjectBudget)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-project-budget", Method: http.MethodPut, Path: "/v1/project-budget",
-		Summary: "Update project budget", Description: "Sets or removes the project's monthly cost budget. A budget_microusd of -1 removes it. The action is block, hold, or warn; reject and notify are accepted as block and warn.",
+		Summary: "Update project budget", Description: "Sets or removes the project's monthly cost budget. The action is block, hold, or warn; reject and notify are accepted as block and warn. Breaking changes: only a budget_microusd of -1 removes the budget, and any other negative value is rejected with 400; a budget_microusd of 0 allows nothing, so with reject it refuses every run; block reads back as reject.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleUpdateProjectBudget)
 
