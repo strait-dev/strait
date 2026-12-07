@@ -11,7 +11,7 @@ which function or statement each action stands for.
 | [claim](claim/README.md) | the claims of one job's runs: ready events, heartbeats, leases derived from them, lost-worker reapers, retry release and concurrency slots |
 | [returnbatch](returnbatch/README.md) | the ready events behind a concurrency limit: parking, release, return, redelivery and the reconciler |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |
-| [schedules](schedules/README.md) | the claim of a schedule's fire time by several schedulers, catch-up, overlap policies |
+| [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
 | [wake](wake/README.md) | the wake a node sends after its commits: coalescing, lost notifications and the poll |
 | [job-stats](job-stats/README.md) | finished runs reaching the job health rollup exactly once through the outbox relay |
