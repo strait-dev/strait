@@ -248,7 +248,6 @@ type APIKeyStore interface {
 }
 
 type JobVersionStore interface {
-	CreateJobVersion(ctx context.Context, v *domain.JobVersion) error
 	ListJobVersionsByJob(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
 	GetJobVersion(ctx context.Context, jobID string, version int) (*domain.JobVersion, error)
 }

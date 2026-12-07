@@ -63,6 +63,10 @@ func (s *Server) validateTriggerRequest(ctx context.Context, jobID string, req T
 	if err != nil {
 		return nil, err
 	}
+	job, err = s.pinTriggerVersion(ctx, job, req.Version)
+	if err != nil {
+		return nil, err
+	}
 
 	if !job.Enabled {
 		return nil, errors.New("job is disabled")

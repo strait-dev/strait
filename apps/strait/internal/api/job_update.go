@@ -41,7 +41,7 @@ type UpdateJobRequest struct {
 	RetryPriorityBoost        *int                `json:"retry_priority_boost,omitempty" validate:"omitempty,min=0,max=10"`
 	EnvironmentID             *string             `json:"environment_id,omitempty"`
 	Enabled                   *bool               `json:"enabled,omitempty"`
-	VersionPolicy             *string             `json:"version_policy,omitempty" validate:"omitempty,oneof=pin latest minor"`
+	VersionPolicy             *string             `json:"version_policy,omitempty" validate:"omitempty,oneof=pin"`
 	BackwardsCompatible       *bool               `json:"backwards_compatible,omitempty"`
 	DefaultRunMetadata        *map[string]string  `json:"default_run_metadata,omitempty"`
 	ResultSchema              *json.RawMessage    `json:"result_schema,omitempty"`

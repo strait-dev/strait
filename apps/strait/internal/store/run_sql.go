@@ -261,11 +261,13 @@ const runInsertColumns = `id, project_id, environment_id, definition_id, version
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
 	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at`
 
-// The environment, the attempt limit and the run timeout come from the job when the run is
-// created. The run timeout counts from the time the run is due. A job of another project matches
-// no row.
-const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, $4::text, $5::int,
-	$6::text, $7::text, $8::int, COALESCE(NULLIF($9::int, 0), j.max_attempts, 1), $10::text,
+// A run is pinned to one version of its job: the one it names, or the current one. The attempt
+// limit and the run timeout are that version's, read from the job for the current version. The
+// run timeout counts from the time the run is due. A job of another project, or a version the job
+// does not have, matches no row.
+const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESCE(v.version_id, $4::uuid), v.version,
+	$6::text, $7::text, $8::int,
+	COALESCE(NULLIF($9::int, 0), CASE WHEN v.version = j.version THEN j.max_attempts ELSE v.max_attempts END, 1), $10::text,
 	$11::int, $12::text, $13::text, $14::jsonb, $15::jsonb, $16::text, $17::jsonb, $18::jsonb,
 	$19::boolean, $20::jsonb, $21::uuid,
 	COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $21::uuid), $21::uuid),
@@ -273,10 +275,14 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, $4::tex
 	$30::text, $31::timestamptz,
 	CASE WHEN $6::text = 'queued' THEN now() END,
 	$32::timestamptz, $33::timestamptz, $34::timestamptz, $35::timestamptz,
-	GREATEST($31::timestamptz, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF($37::int, 0), j.run_timeout_secs), 0))`
+	GREATEST($31::timestamptz, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF($37::int, 0),
+		CASE WHEN v.version = j.version THEN j.run_timeout_secs ELSE v.run_timeout_secs END), 0))`
 
 // runUnfinishedStates is the SQL list of the states a run has not ended in.
 const runUnfinishedStates = `('scheduled', 'queued', 'running', 'waiting', 'paused')`
+
+const runInsertSource = `jobs j
+	JOIN job_versions v ON v.job_id = j.id AND v.version = COALESCE(NULLIF($5::int, 0), j.version)`
 
 const runInsertIdempotencyGuard = `
 	  AND NOT EXISTS (
@@ -362,7 +368,7 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 		where += runInsertParentDeadlineGuard
 	}
 	query := "WITH " + runProjectLock("$2::uuid") + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " + runInsertValues +
-		"\n\tFROM jobs j\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
+		"\n\tFROM " + runInsertSource + "\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
 		runInsertEffects() + "\nSELECT m.created_at FROM moved m"
 
 	return RunInsert{
@@ -412,7 +418,8 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 // InsertRun runs a prepared insert on db and sets run.CreatedAt. It returns
 // domain.ErrIdempotencyConflict when an unfinished run of the job holds the key,
 // domain.ErrParentDeadlinePassed when a spawned child's parent is past its run timeout, and
-// ErrJobNotFound when the job is not in the run's project or the project is deleted.
+// ErrJobNotFound when the job is not in the run's project or the project is deleted, and
+// ErrJobVersionNotFound when the job lacks the run's version.
 func InsertRun(ctx context.Context, db DBTX, run *domain.JobRun, insert RunInsert) error {
 	err := db.QueryRow(ctx, insert.SQL, insert.Args...).Scan(&run.CreatedAt)
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -428,21 +435,29 @@ func InsertRun(ctx context.Context, db DBTX, run *domain.JobRun, insert RunInser
 			return domain.ErrParentDeadlinePassed
 		}
 	}
-	if run.IdempotencyKey == "" {
-		return ErrJobNotFound
-	}
-	var found bool
-	if err := db.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM jobs j
+	return runInsertRefusal(ctx, db, run)
+}
+
+// runInsertRefusal says why the statement that creates run matched no row.
+func runInsertRefusal(ctx context.Context, db DBTX, run *domain.JobRun) error {
+	var found, versioned bool
+	if err := db.QueryRow(ctx, `SELECT count(*) > 0, count(v.version) > 0 FROM jobs j
+		LEFT JOIN job_versions v ON v.job_id = j.id AND v.version = COALESCE(NULLIF($3::int, 0), j.version)
 		WHERE j.id = $1::uuid AND j.project_id = $2::uuid
-		  AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = j.project_id AND p.deleted_at IS NOT NULL))`,
-		run.JobID, run.ProjectID).Scan(&found); err != nil {
+		  AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = j.project_id AND p.deleted_at IS NOT NULL)`,
+		run.JobID, run.ProjectID, run.JobVersion).Scan(&found, &versioned); err != nil {
 		return fmt.Errorf("look up job of run: %w", err)
 	}
-	if !found {
+	switch {
+	case !found:
+		return ErrJobNotFound
+	case !versioned:
+		return ErrJobVersionNotFound
+	case run.IdempotencyKey != "":
+		return domain.ErrIdempotencyConflict
+	default:
 		return ErrJobNotFound
 	}
-	return domain.ErrIdempotencyConflict
 }
 
 func marshalRunObject(name string, object map[string]string) ([]byte, error) {

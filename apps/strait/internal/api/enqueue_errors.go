@@ -8,11 +8,15 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 )
 
 func enqueueAPIError(err error) error {
+	if errors.Is(err, store.ErrJobVersionNotFound) {
+		return huma.Error404NotFound("job version not found")
+	}
 	if errors.Is(err, domain.ErrParentDeadlinePassed) {
 		return huma.Error400BadRequest(domain.ErrParentDeadlinePassed.Error())
 	}

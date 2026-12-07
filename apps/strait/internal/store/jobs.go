@@ -27,9 +27,7 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 	}
 	job.Version = 1
 
-	if job.VersionID == "" {
-		job.VersionID = domain.NewVersionID()
-	}
+	job.VersionID = uuid.Must(uuid.NewV7()).String()
 	if job.VersionPolicy == "" {
 		job.VersionPolicy = domain.VersionPolicyPin
 	}
@@ -44,6 +42,7 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 	}
 
 	query := `
+		WITH created AS (
 		INSERT INTO jobs (
 			id, project_id, group_id, name, slug, description, cron, payload_schema,
 			tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
@@ -62,7 +61,11 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 			$40, $41, $42, $43, $44, $45,
 			$46, $47, $48, $49, $50, $51,
 			$52, $53, $54, $55, $56, $57::jsonb, $58)
-			RETURNING created_at, updated_at, version, cache_version`
+			RETURNING *
+		), versioned AS (
+			` + jobVersionRow("created", "uuidv7()") + `
+		)
+		SELECT created_at, updated_at, version, cache_version FROM created`
 
 	tagsJSON, err := marshalTags(job.Tags)
 	if err != nil {
@@ -285,7 +288,7 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJob")
 	defer span.End()
 
-	newVersionID := domain.NewVersionID()
+	newVersionID := uuid.Must(uuid.NewV7()).String()
 	if job.Queue == "" {
 		job.Queue = defaultJobQueueName
 	}
@@ -296,29 +299,9 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 			FROM jobs
 			WHERE id = $25 AND version = $52
 			FOR UPDATE
-		), snapshot AS (
-			INSERT INTO job_versions (id, job_id, version, version_id, name, slug, description, cron, payload_schema,
-				tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
-				rate_limit_max, rate_limit_window_secs, dedup_window_secs, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id,
-				group_id, project_id, enabled, backwards_compatible, created_by, updated_by,
-				max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold,
-				poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size,
-				execution_mode, preferred_regions, queue_name,
-				on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
-				on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-				paused, paused_at, pause_reason, endpoint_signing_secret, retry_policy, run_timeout_secs)
-			SELECT $29, id, version, version_id, name, slug, description, cron, payload_schema,
-				tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
-				rate_limit_max, rate_limit_window_secs, dedup_window_secs, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id,
-				group_id, project_id, enabled, backwards_compatible, created_by, updated_by,
-				max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold,
-				poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size,
-				COALESCE(execution_mode, 'http'), COALESCE(preferred_regions, '{}'), COALESCE(NULLIF(queue_name, ''), 'default'),
-				on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
-				on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-				COALESCE(paused, false), paused_at, pause_reason, COALESCE(endpoint_signing_secret, ''), retry_policy, run_timeout_secs
-			FROM current_job
-		)
+		), superseded AS (
+			` + jobVersionRow("current_job", "uuidv7()") + `
+		), updated AS (
 		UPDATE jobs AS j
 		SET group_id = $1,
 		    name = $2,
@@ -376,7 +359,11 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		    updated_at = NOW()
 		FROM current_job
 		WHERE j.id = current_job.id
-			RETURNING j.updated_at, j.version, j.version_id, j.cache_version`
+		RETURNING j.*
+		), versioned AS (
+			` + jobVersionRow("updated", "$29::uuid") + `
+		)
+		SELECT updated_at, version, version_id, cache_version FROM updated`
 
 	tagsJSON, err := marshalTags(job.Tags)
 	if err != nil {
@@ -496,6 +483,10 @@ func (q *Queries) updateJobWithCronScheduleLimitLocked(ctx context.Context, job 
 // ErrJobVersionConflict is returned when an UpdateJob call fails because the
 // job was modified concurrently (optimistic locking via version column).
 var ErrJobVersionConflict = errors.New("job version conflict")
+
+// ErrJobVersionNotFound is returned when a job has no such version. It is also an
+// ErrJobNotFound: what the caller named does not exist.
+var ErrJobVersionNotFound = fmt.Errorf("job version not found: %w", ErrJobNotFound)
 
 // ErrJobHasActiveRuns is returned when attempting to delete a job that has
 // queued, dequeued, or executing runs.
@@ -1305,12 +1296,23 @@ func (q *Queries) UpdateJobEndpoint(ctx context.Context, jobID, projectID, endpo
 	// tenant-isolation standard, so the row updated is the job the caller already
 	// fetched and authorized even if the RLS context is ever absent.
 	query := `
-		UPDATE jobs
-		SET endpoint_url            = $3,
-		    fallback_endpoint_url   = $4,
-		    endpoint_signing_secret = $5,
-		    updated_at              = NOW()
-		WHERE id = $1 AND project_id = $2`
+		WITH current_job AS (
+			SELECT * FROM jobs WHERE id = $1 AND project_id = $2 FOR UPDATE
+		), superseded AS (
+			` + jobVersionRow("current_job", "uuidv7()") + `
+		), updated AS (
+			UPDATE jobs AS j
+			SET endpoint_url            = $3,
+			    fallback_endpoint_url   = $4,
+			    endpoint_signing_secret = $5,
+			    version                 = j.version + 1,
+			    version_id              = uuidv7(),
+			    updated_at              = NOW()
+			FROM current_job
+			WHERE j.id = current_job.id
+			RETURNING j.*
+		)
+		` + jobVersionRow("updated", "uuidv7()")
 
 	var fallback *string
 	if fallbackURL != "" {

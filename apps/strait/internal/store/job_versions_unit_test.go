@@ -64,113 +64,6 @@ func jobVersionScanFn(v domain.JobVersion) func(dest ...any) error {
 	}
 }
 
-func TestCreateJobVersionUnit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("normalizes empty optional fields", func(t *testing.T) {
-		t.Parallel()
-
-		now := time.Now().UTC()
-		var args []any
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-				require.Contains(t, sql, "INSERT INTO job_versions")
-				args = append([]any(nil), gotArgs...)
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = now
-					return nil
-				}}
-			},
-		}
-		v := &domain.JobVersion{
-			ID:          "version-row-1",
-			JobID:       "job-1",
-			Version:     1,
-			Name:        "Job One",
-			Slug:        "job-one",
-			EndpointURL: "https://example.com/run",
-			MaxAttempts: 3,
-			TimeoutSecs: 30,
-		}
-
-		require.NoError(t, New(db).CreateJobVersion(context.Background(), v))
-
-		require.Equal(t, now, v.CreatedAt)
-		require.Nil(t, args[3])
-		require.Nil(t, args[7])
-		require.Nil(t, args[8])
-		require.Nil(t, args[9])
-		require.JSONEq(t, `{}`, string(args[10].([]byte)))
-		require.Nil(t, args[12])
-		require.Nil(t, args[15])
-		require.Nil(t, args[16])
-		require.Nil(t, args[17])
-	})
-
-	t.Run("passes populated optional fields", func(t *testing.T) {
-		t.Parallel()
-
-		var args []any
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, _ string, gotArgs ...any) pgx.Row {
-				args = append([]any(nil), gotArgs...)
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
-					return nil
-				}}
-			},
-		}
-		v := &domain.JobVersion{
-			ID:                  "version-row-1",
-			JobID:               "job-1",
-			Version:             2,
-			VersionID:           "version-id-1",
-			BackwardsCompatible: true,
-			Name:                "Job One",
-			Slug:                "job-one",
-			Description:         "description",
-			Cron:                "* * * * *",
-			PayloadSchema:       json.RawMessage(`{"type":"object"}`),
-			Tags:                map[string]string{"team": "core"},
-			EndpointURL:         "https://example.com/run",
-			FallbackEndpointURL: "https://example.com/fallback",
-			MaxAttempts:         3,
-			TimeoutSecs:         30,
-			WebhookURL:          "https://example.com/webhook",
-			WebhookSecret:       "secret",
-			RunTTLSecs:          3600,
-		}
-
-		require.NoError(t, New(db).CreateJobVersion(context.Background(), v))
-
-		require.Equal(t, "version-id-1", args[3])
-		require.Equal(t, &v.Description, args[7])
-		require.Equal(t, &v.Cron, args[8])
-		require.Equal(t, []byte(v.PayloadSchema), args[9])
-		require.JSONEq(t, `{"team":"core"}`, string(args[10].([]byte)))
-		require.Equal(t, "https://example.com/fallback", args[12])
-		require.Equal(t, &v.WebhookURL, args[15])
-		require.Equal(t, &v.WebhookSecret, args[16])
-		require.Equal(t, &v.RunTTLSecs, args[17])
-	})
-
-	t.Run("wraps insert errors", func(t *testing.T) {
-		t.Parallel()
-
-		insertErr := errors.New("insert failed")
-		db := &mockDBTX{
-			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return insertErr }}
-			},
-		}
-		v := &domain.JobVersion{ID: "version-row-1", JobID: "job-1", Version: 1}
-
-		err := New(db).CreateJobVersion(context.Background(), v)
-
-		require.ErrorIs(t, err, insertErr)
-	})
-}
-
 func TestJobVersionQueriesUnit(t *testing.T) {
 	t.Parallel()
 
@@ -392,31 +285,42 @@ func TestGetJobAtVersionUnit(t *testing.T) {
 		require.Equal(t, "job-1", job.ID)
 	})
 
-	t.Run("falls back to live job when snapshot is missing", func(t *testing.T) {
-		t.Parallel()
-
-		now := time.Now().UTC()
+	// noSnapshot is a job at version 2 with no superseded row for the version asked.
+	noSnapshot := func(t *testing.T, version int) *mockDBTX {
+		t.Helper()
 		calls := 0
-		db := &mockDBTX{
+		return &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				calls++
 				if calls == 1 {
 					require.Contains(t, sql, "FROM job_versions jv")
-					require.Equal(t, []any{"job-1", 1}, args)
+					require.Equal(t, []any{"job-1", version}, args)
 					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 				}
 				require.Contains(t, sql, "FROM jobs")
 				require.Equal(t, []any{"job-1"}, args)
-				return &mockRow{scanFn: jobScanFn(now, false)}
+				return &mockRow{scanFn: jobScanFn(time.Now().UTC(), false)}
 			},
 		}
+	}
 
-		job, err := New(db).GetJobAtVersion(context.Background(), "job-1", 1)
+	t.Run("reads the current version from the job", func(t *testing.T) {
+		t.Parallel()
+
+		job, err := New(noSnapshot(t, 2)).GetJobAtVersion(context.Background(), "job-1", 2)
 
 		require.NoError(t, err)
 		require.NotNil(t, job)
 		require.Equal(t, "job-1", job.ID)
-		require.Equal(t, 2, calls)
+	})
+
+	t.Run("RUNS-013 a version the job never had is not found", func(t *testing.T) {
+		t.Parallel()
+
+		job, err := New(noSnapshot(t, 7)).GetJobAtVersion(context.Background(), "job-1", 7)
+
+		require.Nil(t, job)
+		require.ErrorIs(t, err, ErrJobVersionNotFound)
 	})
 
 	t.Run("wraps snapshot scan errors", func(t *testing.T) {
@@ -448,7 +352,7 @@ func TestGetJobVersionByVersionIDUnit(t *testing.T) {
 			ID:          "version-row-1",
 			JobID:       "job-1",
 			Version:     2,
-			VersionID:   "version-id-1",
+			VersionID:   "01920000-0000-7000-8000-000000000001",
 			Name:        "Job One",
 			Slug:        "job-one",
 			EndpointURL: "https://example.com/run",
@@ -459,12 +363,12 @@ func TestGetJobVersionByVersionIDUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "WHERE version_id = $1")
-				require.Equal(t, []any{"version-id-1"}, args)
+				require.Equal(t, []any{"01920000-0000-7000-8000-000000000001"}, args)
 				return &mockRow{scanFn: jobVersionScanFn(want)}
 			},
 		}
 
-		got, err := New(db).GetJobVersionByVersionID(context.Background(), "version-id-1")
+		got, err := New(db).GetJobVersionByVersionID(context.Background(), "01920000-0000-7000-8000-000000000001")
 
 		require.NoError(t, err)
 		require.Equal(t, &want, got)
@@ -492,7 +396,7 @@ func TestGetJobVersionByVersionIDUnit(t *testing.T) {
 					},
 				}
 
-				got, err := New(db).GetJobVersionByVersionID(context.Background(), "version-id-1")
+				got, err := New(db).GetJobVersionByVersionID(context.Background(), "01920000-0000-7000-8000-000000000001")
 
 				require.Nil(t, got)
 				if tt.wantErr != nil {

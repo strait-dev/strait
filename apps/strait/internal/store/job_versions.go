@@ -7,56 +7,12 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/dbscan"
 	"strait/internal/domain"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 )
-
-func (q *Queries) CreateJobVersion(ctx context.Context, v *domain.JobVersion) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJobVersion")
-	defer span.End()
-
-	query := `
-		INSERT INTO job_versions (id, job_id, version, version_id, backwards_compatible, name, slug, description, cron, payload_schema,
-			tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, webhook_url, webhook_secret, run_ttl_secs)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18)
-		RETURNING created_at`
-
-	var desc, cronStr, webhookURL, webhookSecret *string
-	var payloadSchema []byte
-	var runTTL *int
-	if v.Description != "" {
-		desc = &v.Description
-	}
-	if v.Cron != "" {
-		cronStr = &v.Cron
-	}
-	if len(v.PayloadSchema) > 0 {
-		payloadSchema = v.PayloadSchema
-	}
-	if v.WebhookURL != "" {
-		webhookURL = &v.WebhookURL
-	}
-	if v.WebhookSecret != "" {
-		webhookSecret = &v.WebhookSecret
-	}
-	if v.RunTTLSecs > 0 {
-		runTTL = &v.RunTTLSecs
-	}
-
-	tagsJSON, err := marshalTags(v.Tags)
-	if err != nil {
-		return fmt.Errorf("create job version: %w", err)
-	}
-
-	return q.db.QueryRow(ctx, query,
-		v.ID, v.JobID, v.Version, dbscan.NilIfEmptyString(v.VersionID), v.BackwardsCompatible,
-		v.Name, v.Slug, desc, cronStr, payloadSchema,
-		tagsJSON, v.EndpointURL, dbscan.NilIfEmptyString(v.FallbackEndpointURL), v.MaxAttempts, v.TimeoutSecs, webhookURL, webhookSecret, runTTL,
-	).Scan(&v.CreatedAt)
-}
 
 func (q *Queries) ListJobVersionsByJob(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobVersionsByJob")
@@ -112,17 +68,16 @@ func (q *Queries) GetJobVersion(ctx context.Context, jobID string, version int) 
 	v, err := scanJobVersion(q.db.QueryRow(ctx, query, jobID, version))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("job version not found")
+			return nil, ErrJobVersionNotFound
 		}
 		return nil, fmt.Errorf("get job version: %w", err)
 	}
 	return v, nil
 }
 
-// GetJobAtVersion returns the job configuration as it existed at the given version.
-// It reads from the job_versions snapshot table. If no snapshot exists for the
-// requested version (e.g., version 1 before snapshotting was enabled), it falls
-// back to the live jobs table.
+// GetJobAtVersion returns the job configuration as it was at the given version: a superseded
+// version from its job_versions row, the current one from the job. It returns
+// ErrJobVersionNotFound for a version the job never had.
 //
 // Note: version_policy, created_by, and updated_by are read from the live jobs
 // table since they are not stored per-version in job_versions.
@@ -169,17 +124,24 @@ func (q *Queries) GetJobAtVersion(ctx context.Context, jobID string, version int
 		       jv.endpoint_signing_secret, jv.version::bigint, jv.retry_policy, jv.run_timeout_secs
 		FROM job_versions jv
 		JOIN jobs j ON j.id = jv.job_id
-		WHERE jv.job_id = $1 AND jv.version = $2`
+		WHERE jv.job_id = $1 AND jv.version = $2 AND jv.version <> j.version`
 
 	job, err := scanJob(q.db.QueryRow(ctx, query, jobID, version))
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			// No snapshot for this version — fall back to live job.
-			return q.GetJob(ctx, jobID)
-		}
+	if err == nil {
+		return job, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("get job at version: %w", err)
 	}
-
+	// The current version is read from the job itself, which also carries the
+	// changes that make no version, such as a pause.
+	job, err = q.GetJob(ctx, jobID)
+	if err != nil {
+		return nil, err
+	}
+	if job.Version != version {
+		return nil, ErrJobVersionNotFound
+	}
 	return job, nil
 }
 
@@ -237,7 +199,7 @@ func scanJobVersion(scanner scanTarget) (*domain.JobVersion, error) {
 	return &v, nil
 }
 
-// GetJobVersionByVersionID looks up a specific version by its nanoid version_id.
+// GetJobVersionByVersionID looks up a specific version by its version id.
 func (q *Queries) GetJobVersionByVersionID(ctx context.Context, versionID string) (*domain.JobVersion, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobVersionByVersionID")
 	defer span.End()
@@ -249,10 +211,13 @@ func (q *Queries) GetJobVersionByVersionID(ctx context.Context, versionID string
 		FROM job_versions
 		WHERE version_id = $1`
 
+	if _, err := uuid.Parse(versionID); err != nil {
+		return nil, ErrJobVersionNotFound
+	}
 	v, err := scanJobVersion(q.db.QueryRow(ctx, query, versionID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrJobNotFound
+			return nil, ErrJobVersionNotFound
 		}
 		return nil, fmt.Errorf("get job version by version_id: %w", err)
 	}

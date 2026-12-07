@@ -16,176 +16,149 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCreateJobVersion(t *testing.T) {
+func TestCreateJobWritesItsFirstVersion(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-create"))
 
-	v := &domain.JobVersion{
-		ID:          newID(),
-		JobID:       job.ID,
-		Version:     1,
-		VersionID:   "vid-1",
-		Name:        job.Name,
-		Slug:        job.Slug,
-		Description: "first version",
-		EndpointURL: "https://example.com/v1",
-		MaxAttempts: 3,
-		TimeoutSecs: 30,
-	}
-	require.NoError(t, q.CreateJobVersion(ctx, v))
-	require.False(t, v.CreatedAt.
-		IsZero())
-
-}
-
-func TestGetJobVersion(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-get"))
-
-	v := &domain.JobVersion{
-		ID:            newID(),
-		JobID:         job.ID,
-		Version:       1,
-		Name:          job.Name,
-		Slug:          job.Slug,
-		EndpointURL:   "https://example.com/v1",
-		MaxAttempts:   3,
-		TimeoutSecs:   30,
-		Tags:          map[string]string{"team": "core"},
-		PayloadSchema: json.RawMessage(`{"type":"object"}`),
-	}
-	require.NoError(t, q.CreateJobVersion(ctx, v))
-
 	got, err := q.GetJobVersion(ctx, job.ID, 1)
 	require.NoError(t, err)
-	require.Equal(t, v.ID,
-		got.
-			ID)
-	require.Equal(t, "core",
+	require.Equal(t, job.VersionID, got.VersionID)
+	require.Equal(t, job.EndpointURL, got.EndpointURL)
+	require.Equal(t, job.MaxAttempts, got.MaxAttempts)
 
-		got.Tags["team"])
-
-	// Not found.
 	_, err = q.GetJobVersion(ctx, job.ID, 99)
-	require.Error(t, err)
-
+	require.ErrorIs(t, err, store.ErrJobVersionNotFound)
 }
 
-func TestListJobVersionsByJob(t *testing.T) {
+func TestEveryJobEditMakesAVersion(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-list"))
-
-	for i := 1; i <= 3; i++ {
-		v := &domain.JobVersion{
-			ID:          newID(),
-			JobID:       job.ID,
-			Version:     i,
-			Name:        job.Name,
-			Slug:        job.Slug,
-			EndpointURL: "https://example.com/v",
-			MaxAttempts: 3,
-			TimeoutSecs: 30,
-		}
-		require.NoError(t, q.CreateJobVersion(ctx, v))
-
-	}
+	job.Name = "second"
+	require.NoError(t, q.UpdateJob(ctx, job))
+	require.NoError(t, q.UpdateJobEndpoint(ctx, job.ID, job.ProjectID, "https://example.com/moved", "", "secret"))
 
 	versions, err := q.ListJobVersionsByJob(ctx, job.ID, 10, nil)
 	require.NoError(t, err)
-	require.Len(t, versions,
+	require.Len(t, versions, 3)
+	require.Equal(t, []int{3, 2, 1}, []int{versions[0].Version, versions[1].Version, versions[2].Version})
+	require.Equal(t, "https://example.com/moved", versions[0].EndpointURL)
+	require.NotEqual(t, versions[0].VersionID, versions[1].VersionID)
 
-		3)
-	require.False(t, versions[0].Version !=
-		3 ||
-		versions[2].Version !=
-			1)
+	before, err := q.GetJobAtVersion(ctx, job.ID, 2)
+	require.NoError(t, err)
+	require.Equal(t, "second", before.Name)
+	require.NotEqual(t, "https://example.com/moved", before.EndpointURL)
 
-	// Should be ordered version DESC.
-
-	// Empty.
 	empty, err := q.ListJobVersionsByJob(ctx, newID(), 10, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
-func TestGetJobVersionByVersionID_LookupByNanoid(t *testing.T) {
+func TestGetJobVersionByVersionID_Lookup(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-by-vid"))
 
-	v := &domain.JobVersion{
-		ID:          newID(),
-		JobID:       job.ID,
-		Version:     1,
-		VersionID:   "nanoid-abc-123",
-		Name:        job.Name,
-		Slug:        job.Slug,
-		EndpointURL: "https://example.com/v1",
-		MaxAttempts: 3,
-		TimeoutSecs: 30,
-	}
-	require.NoError(t, q.CreateJobVersion(ctx, v))
-
-	got, err := q.GetJobVersionByVersionID(ctx, "nanoid-abc-123")
+	got, err := q.GetJobVersionByVersionID(ctx, job.VersionID)
 	require.NoError(t, err)
-	require.Equal(t, v.ID,
-		got.
-			ID)
+	require.Equal(t, job.ID, got.JobID)
 
-	// Not found.
-	_, err = q.GetJobVersionByVersionID(ctx, "nonexistent")
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	for _, unknown := range []string{newID(), "nonexistent"} {
+		_, err = q.GetJobVersionByVersionID(ctx, unknown)
+		require.ErrorIs(t, err, store.ErrJobVersionNotFound)
+	}
 }
 
-func TestGetJobAtVersion_SnapshotAndFallback(t *testing.T) {
+func TestRunsArePinnedToAJobVersion(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+
+	// edited is a job whose first version allows 2 attempts and whose second allows 7.
+	edited := func(t *testing.T, project string) (*domain.Job, string) {
+		t.Helper()
+		mustClean(t, ctx)
+		job := baseJob(newID(), testutil.ID(project))
+		job.MaxAttempts = 2
+		require.NoError(t, q.CreateJob(ctx, job))
+		firstVersionID := job.VersionID
+		job.MaxAttempts = 7
+		require.NoError(t, q.UpdateJob(ctx, job))
+		return job, firstVersionID
+	}
+
+	t.Run("RUNS-013 a run that names no version pins the current one", func(t *testing.T) {
+		job, _ := edited(t, "project-pin-current")
+		run := baseRun(job, newID())
+		require.NoError(t, q.CreateRun(ctx, run))
+
+		got, err := q.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+		require.Equal(t, 2, got.JobVersion)
+		require.Equal(t, job.VersionID, got.JobVersionID)
+		require.Equal(t, 7, got.MaxAttempts)
+	})
+
+	t.Run("RUNS-013 a run that names an older version takes its settings", func(t *testing.T) {
+		job, firstVersionID := edited(t, "project-pin-older")
+		run := baseRun(job, newID())
+		run.JobVersion = 1
+		require.NoError(t, q.CreateRun(ctx, run))
+
+		got, err := q.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+		require.Equal(t, 1, got.JobVersion)
+		require.Equal(t, firstVersionID, got.JobVersionID)
+		require.Equal(t, 2, got.MaxAttempts)
+	})
+
+	t.Run("RUNS-013 a run that names a missing version is refused", func(t *testing.T) {
+		job, _ := edited(t, "project-pin-missing")
+		run := baseRun(job, newID())
+		run.JobVersion = 9
+		require.ErrorIs(t, q.CreateRun(ctx, run), store.ErrJobVersionNotFound)
+		_, err := q.GetRun(ctx, run.ID)
+		require.ErrorIs(t, err, store.ErrRunNotFound)
+	})
+
+	t.Run("RUNS-012 a job whose current version row is gone creates no run", func(t *testing.T) {
+		job, _ := edited(t, "project-pin-gone")
+		_, err := testDB.Pool.Exec(ctx, `DELETE FROM job_versions WHERE job_id = $1 AND version = $2`, job.ID, job.Version)
+		require.NoError(t, err)
+
+		run := baseRun(job, newID())
+		require.ErrorIs(t, q.CreateRun(ctx, run), store.ErrJobVersionNotFound)
+		_, err = q.GetRun(ctx, run.ID)
+		require.ErrorIs(t, err, store.ErrRunNotFound)
+	})
+}
+
+func TestGetJobAtVersion_SupersededAndMissing(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-at-version"))
-
-	v := &domain.JobVersion{
-		ID:          newID(),
-		JobID:       job.ID,
-		Version:     1,
-		Name:        "versioned-name",
-		Slug:        job.Slug,
-		EndpointURL: "https://example.com/v1",
-		MaxAttempts: 3,
-		TimeoutSecs: 30,
-	}
-	require.NoError(t, q.CreateJobVersion(ctx, v))
+	firstName := job.Name
+	job.Name = "versioned-name"
+	require.NoError(t, q.UpdateJob(ctx, job))
 
 	got, err := q.GetJobAtVersion(ctx, job.ID, 1)
 	require.NoError(t, err)
-	require.NotNil(t, got)
-	require.Equal(t, "versioned-name",
-
-		got.Name)
-
-	// Fallback for a version that does not exist should return the live job.
-	fallback, err := q.GetJobAtVersion(ctx, job.ID, 999)
+	require.Equal(t, firstName, got.Name)
+	got, err = q.GetJobAtVersion(ctx, job.ID, 2)
 	require.NoError(t, err)
-	require.Equal(t, job.ID,
+	require.Equal(t, "versioned-name", got.Name)
 
-		fallback.
-			ID)
-
+	_, err = q.GetJobAtVersion(ctx, job.ID, 999)
+	require.ErrorIs(t, err, store.ErrJobVersionNotFound)
 }
 
 func TestGetJobAtVersion_PreservesExecutionSnapshot(t *testing.T) {
@@ -326,14 +299,8 @@ func TestUpdateJob_StaleVersionDoesNotCreateSnapshot(t *testing.T) {
 	}
 
 	var poisoned int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*) FROM job_versions WHERE job_id = $1 AND version = $2
-	`,
-
-		job.ID, job.Version).Scan(
-		&poisoned))
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT count(*) FROM job_versions WHERE job_id = $1 AND name = $2`, job.ID, "stale").Scan(&poisoned))
 	require.EqualValues(t, 0, poisoned)
 
 	current, err := q.GetJob(ctx, job.ID)

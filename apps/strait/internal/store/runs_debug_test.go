@@ -76,7 +76,7 @@ func TestGetDebugBundle(t *testing.T) {
 		}
 		return &mockRow{scanFn: func(dest ...any) error {
 			require.Len(t,
-				dest, 35)
+				dest, 37)
 
 			*dest[0].(*string) = "run-1"
 			*dest[1].(*string) = "job-1"

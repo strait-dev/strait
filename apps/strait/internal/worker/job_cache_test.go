@@ -897,55 +897,6 @@ func TestDeepSecResolveJob_ClonesCachedJobBeforeEnvironmentOverrideMutation(t *t
 	)
 }
 
-func TestDeepSecResolveJob_RefreshesLatestPolicyCacheHit(t *testing.T) {
-	t.Parallel()
-
-	var getJobCalls atomic.Int32
-	store := &mockExecutorStore{
-		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
-			getJobCalls.Add(1)
-			return &domain.Job{
-				ID:            "job-1",
-				ProjectID:     "proj-1",
-				Version:       2,
-				VersionID:     "v2",
-				VersionPolicy: domain.VersionPolicyLatest,
-				EndpointURL:   "https://fresh.example/run",
-			}, nil
-		},
-	}
-	exec := NewExecutor(ExecutorConfig{
-		JWTSigningKey: testRunTokenKey,
-		Pool:          NewPool(10),
-		Queue:         &mockExecQueue{},
-		Store:         store,
-		PollInterval:  time.Hour,
-		JobCacheTTL:   5 * time.Minute,
-	})
-	t.Cleanup(exec.CloseCache)
-	require.NoError(
-		t, exec.jobCache.
-			Set(context.Background(),
-				"job-1",
-
-				&domain.Job{ID: "job-1", ProjectID: "proj-1", Version: 1, VersionPolicy: domain.VersionPolicyLatest,
-
-					EndpointURL: "https://stale.example/run",
-				}))
-
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
-	resolved, err := exec.resolveJobForRun(context.Background(), run)
-	require.NoError(
-		t, err)
-	require.EqualValues(t, 1, getJobCalls.Load())
-	require.False(t,
-		resolved.Version !=
-			2 || resolved.
-			EndpointURL !=
-			"https://fresh.example/run",
-	)
-}
-
 func TestResolveJob_CacheExpiry(t *testing.T) {
 	t.Parallel()
 

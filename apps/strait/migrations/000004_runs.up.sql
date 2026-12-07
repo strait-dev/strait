@@ -456,7 +456,7 @@ CREATE TABLE runs (
     environment_id uuid,
     kind text DEFAULT 'job'::text NOT NULL,
     definition_id uuid,
-    version_id text,
+    version_id uuid,
     job_version integer DEFAULT 1 NOT NULL,
     state text DEFAULT 'queued'::text NOT NULL,
     failure_reason text,

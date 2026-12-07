@@ -170,132 +170,12 @@ func TestResolveJobForRun_Pin(t *testing.T) {
 	require.Equal(t, 1, run.JobVersion)
 }
 
-func TestResolveJobForRun_Latest(t *testing.T) {
-	t.Parallel()
-	ms := &mockExecutorStore{
-		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{
-				ID: "job-1", Version: 3, VersionID: "ver_v3", VersionPolicy: domain.VersionPolicyLatest,
-				EndpointURL: "https://v3.example.com", MaxAttempts: 3, TimeoutSecs: 30,
-			}, nil
-		},
-	}
-	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
-
-	job, err := e.resolveJobForRun(context.Background(), run)
-	require.NoError(
-		t, err)
-	require.Equal(t,
-		"https://v3.example.com",
-
-		job.EndpointURL)
-	require.Equal(t, 3, run.JobVersion)
-	require.Equal(t,
-		"ver_v3",
-		run.JobVersionID,
-	)
-}
-
-func TestResolveJobForRun_Minor_Compatible(t *testing.T) {
-	t.Parallel()
-	ms := &mockExecutorStore{
-		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{
-				ID: "job-1", Version: 3, VersionID: "ver_v3", VersionPolicy: domain.VersionPolicyMinor,
-				BackwardsCompatible: true,
-				EndpointURL:         "https://v3.example.com", MaxAttempts: 3, TimeoutSecs: 30,
-			}, nil
-		},
-	}
-	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
-
-	job, err := e.resolveJobForRun(context.Background(), run)
-	require.NoError(
-		t, err)
-	require.Equal(t,
-		"https://v3.example.com",
-
-		job.EndpointURL)
-	require.Equal(t, 3, run.JobVersion)
-}
-
-func TestVersionPolicyRequiresCurrentJob(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		policy domain.VersionPolicy
-		want   bool
-	}{
-		{
-			name:   "latest",
-			policy: domain.VersionPolicyLatest,
-			want:   true,
-		},
-		{
-			name:   "minor",
-			policy: domain.VersionPolicyMinor,
-			want:   true,
-		},
-		{
-			name:   "pin",
-			policy: domain.VersionPolicyPin,
-			want:   false,
-		},
-		{
-			name:   "empty",
-			policy: "",
-			want:   false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tt.want, versionPolicyRequiresCurrentJob(tt.policy))
-		})
-	}
-}
-
-func TestResolveJobForRun_Minor_Incompatible(t *testing.T) {
-	t.Parallel()
-	ms := &mockExecutorStore{
-		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{
-				ID: "job-1", Version: 3, VersionID: "ver_v3", VersionPolicy: domain.VersionPolicyMinor,
-				BackwardsCompatible: false,
-				EndpointURL:         "https://v3.example.com", MaxAttempts: 3, TimeoutSecs: 30,
-			}, nil
-		},
-		getJobAtVersionFn: func(_ context.Context, _ string, v int) (*domain.Job, error) {
-			return &domain.Job{
-				ID: "job-1", Version: v, VersionID: "ver_v1",
-				EndpointURL: "https://v1.example.com", MaxAttempts: 3, TimeoutSecs: 30,
-			}, nil
-		},
-	}
-	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
-
-	job, err := e.resolveJobForRun(context.Background(), run)
-	require.NoError(
-		t, err)
-	require.Equal(t,
-		"https://v1.example.com",
-
-		job.EndpointURL)
-	require.Equal(t, 1, run.JobVersion)
-}
-
 func TestResolveJobForRun_SameVersion(t *testing.T) {
 	t.Parallel()
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{
-				ID: "job-1", Version: 2, VersionID: "ver_v2", VersionPolicy: domain.VersionPolicyLatest,
+				ID: "job-1", Version: 2, VersionID: "ver_v2", VersionPolicy: domain.VersionPolicyPin,
 				EndpointURL: "https://v2.example.com", MaxAttempts: 3, TimeoutSecs: 30,
 			}, nil
 		},
@@ -342,65 +222,6 @@ func TestResolveJobForRun_EmptyPolicyFallsToPin(t *testing.T) {
 
 		job.EndpointURL)
 	assert.Equal(t, 2, run.JobVersion)
-}
-
-func TestResolveJobForRun_Latest_UpdatesVersionID(t *testing.T) {
-	t.Parallel()
-	ms := &mockExecutorStore{
-		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{
-				ID: "job-1", Version: 4, VersionID: "ver_v4",
-				VersionPolicy: domain.VersionPolicyLatest,
-				EndpointURL:   "https://v4.example.com",
-				MaxAttempts:   3, TimeoutSecs: 30,
-			}, nil
-		},
-	}
-	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1",
-		JobVersion: 1, JobVersionID: "ver_v1",
-		Status: domain.RunStateRunning,
-	}
-
-	_, err := e.resolveJobForRun(context.Background(), run)
-	require.NoError(
-		t, err)
-	assert.Equal(t, 4, run.JobVersion)
-	assert.Equal(t,
-		"ver_v4",
-		run.JobVersionID,
-	)
-}
-
-func TestResolveJobForRun_Minor_Compatible_UpdatesVersionID(t *testing.T) {
-	t.Parallel()
-	ms := &mockExecutorStore{
-		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{
-				ID: "job-1", Version: 3, VersionID: "ver_v3",
-				VersionPolicy:       domain.VersionPolicyMinor,
-				BackwardsCompatible: true,
-				EndpointURL:         "https://v3.example.com",
-				MaxAttempts:         3, TimeoutSecs: 30,
-			}, nil
-		},
-	}
-	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1",
-		JobVersion: 1, JobVersionID: "ver_v1",
-		Status: domain.RunStateRunning,
-	}
-
-	_, err := e.resolveJobForRun(context.Background(), run)
-	require.NoError(
-		t, err)
-	assert.Equal(t, 3, run.JobVersion)
-	assert.Equal(t,
-		"ver_v3",
-		run.JobVersionID,
-	)
 }
 
 func TestResolveJobForRun_GetJobError(t *testing.T) {
@@ -510,43 +331,4 @@ func TestResolveJobForRun_Pin_MultipleVersionGap(t *testing.T) {
 		"https://v1.example.com",
 
 		job.EndpointURL)
-}
-
-func TestResolveJobForRun_Minor_NotBackwardsCompatible_FallsToPin(t *testing.T) {
-	t.Parallel()
-
-	getJobAtVersionCalled := false
-	ms := &mockExecutorStore{
-		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{
-				ID: "job-1", Version: 3, VersionID: "ver_v3",
-				VersionPolicy:       domain.VersionPolicyMinor,
-				BackwardsCompatible: false,
-				EndpointURL:         "https://v3.example.com",
-				MaxAttempts:         3, TimeoutSecs: 30,
-			}, nil
-		},
-		getJobAtVersionFn: func(_ context.Context, _ string, v int) (*domain.Job, error) {
-			getJobAtVersionCalled = true
-			return &domain.Job{
-				ID: "job-1", Version: v, VersionID: "ver_v1",
-				EndpointURL: "https://v1.example.com",
-				MaxAttempts: 3, TimeoutSecs: 30,
-			}, nil
-		},
-	}
-	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
-
-	job, err := e.resolveJobForRun(context.Background(), run)
-	require.NoError(
-		t, err)
-	require.True(t,
-		getJobAtVersionCalled,
-	)
-	assert.Equal(t,
-		"https://v1.example.com",
-
-		job.EndpointURL)
-	assert.Equal(t, 1, run.JobVersion)
 }

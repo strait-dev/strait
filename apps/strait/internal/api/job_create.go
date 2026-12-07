@@ -41,7 +41,7 @@ type CreateJobRequest struct {
 	RunTimeoutSecs            int                 `json:"run_timeout_secs,omitempty" validate:"omitempty,min=0,max=2592000"`
 	RetryPriorityBoost        int                 `json:"retry_priority_boost,omitempty" validate:"omitempty,min=0,max=10"`
 	EnvironmentID             string              `json:"environment_id,omitempty"`
-	VersionPolicy             string              `json:"version_policy,omitempty" validate:"omitempty,oneof=pin latest minor"`
+	VersionPolicy             string              `json:"version_policy,omitempty" validate:"omitempty,oneof=pin"`
 	DefaultRunMetadata        map[string]string   `json:"default_run_metadata,omitempty"`
 	ResultSchema              json.RawMessage     `json:"result_schema,omitempty"`
 	CronOverlapPolicy         string              `json:"cron_overlap_policy,omitempty" validate:"omitempty,oneof=allow skip cancel_running"`

@@ -2604,113 +2604,6 @@ func TestAPIKey_TouchLastUsed(t *testing.T) {
 
 }
 
-func TestJobVersion_CRUD(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, testutil.ID("project-job-version-crud"))
-
-	v1 := &domain.JobVersion{
-		ID:            newID(),
-		JobID:         job.ID,
-		Version:       1,
-		Name:          job.Name,
-		Slug:          job.Slug,
-		Description:   "first version",
-		Cron:          "*/5 * * * *",
-		PayloadSchema: json.RawMessage(`{"type":"object","properties":{"ok":{"type":"boolean"}}}`),
-		Tags:          map[string]string{"team": "core", "service": "strait"},
-		EndpointURL:   "https://example.com/v1",
-		MaxAttempts:   3,
-		TimeoutSecs:   30,
-		WebhookURL:    "https://example.com/webhook-v1",
-		WebhookSecret: "secret-v1",
-		RunTTLSecs:    3600,
-	}
-	require.NoError(t, q.CreateJobVersion(ctx,
-		v1))
-	require.False(t, v1.CreatedAt.
-		IsZero())
-
-	v2 := &domain.JobVersion{
-		ID:                  newID(),
-		JobID:               job.ID,
-		Version:             2,
-		Name:                "job-v2",
-		Slug:                job.Slug,
-		Description:         "second version",
-		EndpointURL:         "https://example.com/v2",
-		FallbackEndpointURL: "https://fallback.example.com/v2",
-		MaxAttempts:         5,
-		TimeoutSecs:         60,
-		Tags:                map[string]string{"team": "platform"},
-	}
-	require.NoError(t, q.CreateJobVersion(ctx,
-		v2))
-
-	vDup := &domain.JobVersion{
-		ID:          newID(),
-		JobID:       job.ID,
-		Version:     2,
-		Name:        "duplicate",
-		Slug:        "duplicate",
-		EndpointURL: "https://example.com/dup",
-		MaxAttempts: 1,
-		TimeoutSecs: 1,
-	}
-	require.Error(t, q.CreateJobVersion(ctx, vDup))
-
-	versions, err := q.ListJobVersionsByJob(ctx, job.ID, 10000, nil)
-	require.NoError(t, err)
-	require.Len(t, versions,
-
-		2)
-	require.False(t, versions[0].Version !=
-		2 ||
-		versions[1].Version != 1)
-	require.Equal(t, v2.FallbackEndpointURL,
-
-		versions[0].
-			FallbackEndpointURL,
-	)
-
-	empty, err := q.ListJobVersionsByJob(ctx, newID(), 100, nil)
-	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
-	gotV1, err := q.GetJobVersion(ctx, job.ID, 1)
-	require.NoError(t, err)
-	require.False(t, gotV1.
-		ID !=
-		v1.ID ||
-		gotV1.
-			Name != v1.
-			Name || gotV1.EndpointURL !=
-		v1.
-			EndpointURL,
-	)
-	require.True(t, jsonEqual(gotV1.PayloadSchema,
-
-		v1.PayloadSchema,
-	))
-	require.Len(t, gotV1.Tags,
-
-		len(v1.
-			Tags))
-
-	for k, want := range v1.Tags {
-		require.Equal(t, want,
-			gotV1.
-				Tags[k])
-
-	}
-
-	_, err = q.GetJobVersion(ctx, job.ID, 99)
-	require.Error(t, err)
-
-}
-
 func TestWebhookDelivery_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -8225,24 +8118,18 @@ func TestUpdateJob_VersionIncrements(t *testing.T) {
 
 }
 
-func TestCreateJob_CustomVersionPolicy(t *testing.T) {
+func TestCreateJob_RefusesAVersionPolicyOtherThanPin(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
-	mustClean(t, ctx)
 
-	job := baseJob(newID(), testutil.ID("proj-custom-policy"))
-	job.VersionPolicy = domain.VersionPolicyLatest
-	require.NoError(t, q.CreateJob(ctx,
-		job))
-
-	got, err := q.GetJob(ctx, job.ID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		VersionPolicyLatest,
-
-		got.VersionPolicy,
-	)
-
+	for _, policy := range []domain.VersionPolicy{domain.VersionPolicyLatest, domain.VersionPolicyMinor} {
+		t.Run("RUNS-217 "+string(policy), func(t *testing.T) {
+			mustClean(t, ctx)
+			job := baseJob(newID(), testutil.ID("proj-custom-policy"))
+			job.VersionPolicy = policy
+			require.Error(t, q.CreateJob(ctx, job))
+		})
+	}
 }
 
 func TestDeleteJob_NotFound(t *testing.T) {
@@ -9132,22 +9019,15 @@ func TestGetJobVersionByVersionID(t *testing.T) {
 
 	versions, err := q.ListJobVersionsByJob(ctx, job.ID, 10, nil)
 	require.NoError(t, err)
-	require.Len(t, versions,
+	require.Len(t, versions, 2)
+	first := versions[1]
+	require.NotEqual(t, "", first.VersionID)
 
-		1)
-	require.NotEqual(t, "",
-
-		versions[0].VersionID,
-	)
-
-	got, err := q.GetJobVersionByVersionID(ctx, versions[0].VersionID)
+	got, err := q.GetJobVersionByVersionID(ctx, first.VersionID)
 	require.NoError(t, err)
-	require.False(t, got.ID !=
-		versions[0].ID ||
-		got.Version !=
-			1 || got.Name !=
-		"job-version-id-v1",
-	)
+	require.Equal(t, first.ID, got.ID)
+	require.Equal(t, 1, got.Version)
+	require.Equal(t, "job-version-id-v1", got.Name)
 
 }
 

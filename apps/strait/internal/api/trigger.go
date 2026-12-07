@@ -31,6 +31,8 @@ type TriggerRequest struct {
 	// of the job's run timeout. Zero keeps the job's. Like DebugMode, a
 	// debounced or batched trigger does not carry it.
 	RunTimeoutSecs int `json:"run_timeout_secs,omitempty" validate:"omitempty,min=0,max=2592000"`
+	// Version pins the run to one version of the job instead of the current one.
+	Version int `json:"version,omitempty" validate:"omitempty,min=1"`
 }
 
 const (
@@ -68,6 +70,10 @@ func (s *Server) handleTriggerJob(ctx context.Context, input *TriggerJobInput) (
 
 	if req.DryRun {
 		return s.handleTriggerDryRun(ctx, job.ID, req)
+	}
+	job, err = s.pinTriggerVersion(ctx, job, req.Version)
+	if err != nil {
+		return nil, err
 	}
 
 	state, idempotencyHit, err := s.prepareTriggerRequest(ctx, input, job, req)

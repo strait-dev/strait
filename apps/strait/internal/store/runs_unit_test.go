@@ -174,15 +174,16 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		require.Equal(t, "workflow", args[25])
 	})
 
-	t.Run("an empty insert is a key conflict or a job outside the project", func(t *testing.T) {
+	t.Run("RUNS-012 an empty insert is a missing job, a missing version or a key conflict", func(t *testing.T) {
 		t.Parallel()
 
-		emptyInsert := func(jobInProject bool) *mockDBTX {
+		emptyInsert := func(jobInProject, versionExists bool) *mockDBTX {
 			return &mockDBTX{
 				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-					if strings.Contains(sql, "SELECT EXISTS") {
+					if strings.Contains(sql, "count(v.version)") {
 						return &mockRow{scanFn: func(dest ...any) error {
 							*(dest[0].(*bool)) = jobInProject
+							*(dest[1].(*bool)) = versionExists
 							return nil
 						}}
 					}
@@ -194,13 +195,17 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 			return &domain.JobRun{JobID: "job-1", ProjectID: "project-1", IdempotencyKey: key}
 		}
 
-		err := New(emptyInsert(true)).CreateRun(context.Background(), run("idem-1"))
+		err := New(emptyInsert(true, true)).CreateRun(context.Background(), run("idem-1"))
 		require.ErrorIs(t, err, domain.ErrIdempotencyConflict)
 
-		err = New(emptyInsert(false)).CreateRun(context.Background(), run("idem-1"))
+		err = New(emptyInsert(false, false)).CreateRun(context.Background(), run("idem-1"))
 		require.ErrorIs(t, err, ErrJobNotFound)
+		require.NotErrorIs(t, err, ErrJobVersionNotFound)
 
-		err = New(emptyInsert(true)).CreateRun(context.Background(), run(""))
+		err = New(emptyInsert(true, false)).CreateRun(context.Background(), run("idem-1"))
+		require.ErrorIs(t, err, ErrJobVersionNotFound)
+
+		err = New(emptyInsert(true, true)).CreateRun(context.Background(), run(""))
 		require.ErrorIs(t, err, ErrJobNotFound)
 	})
 

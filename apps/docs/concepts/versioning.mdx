@@ -13,64 +13,38 @@ You deploy a new version of a job while 50 runs are executing the old version. V
 
 ## When to Use Versioning
 
-Versioning is automatic: every `UpdateJob` or workflow `PATCH` creates a new version. What you choose is the **version policy** that controls how in-flight runs interact with updates.
+Versioning is automatic: every job edit, including a change of endpoint, and every workflow `PATCH` creates a new version.
 
 ## How It Works
 
-When you update a job or workflow, Strait snapshots the current configuration before applying changes. Each run records which version it was enqueued under:
+Each version of a job is stored when it is made. A run is pinned to one version for its whole life, retries included:
 
 ```json
 {
   "id": "run_abc123",
   "job_id": "job_abc123",
   "job_version": 2,
-  "job_version_id": "ver_xyz789ghi012",
+  "job_version_id": "01929b2e-5c1a-7c3e-9a2f-4b6d8e0f1a23",
   "status": "completed"
 }
 ```
 
-When the executor picks up a run, it reads the job config at the version the run was enqueued with. If you update a job's endpoint URL while runs are queued, those queued runs still execute against the original endpoint.
+The executor reads the job as that version had it. If you update a job's endpoint URL while runs are queued, those queued runs still call the original endpoint.
 
-## Version Policy
+## Choosing a Version
 
-Each job and workflow has a `version_policy` that controls what happens to queued runs when a new version is deployed:
+A trigger starts the current version. Name an older one with `version`:
 
-| Policy | Behavior | Best for |
-| :--- | :--- | :--- |
-| `pin` (default) | Runs execute with the version they were enqueued under. | Safety-first deployments. Most workflows. |
-| `latest` | Queued runs upgrade to the latest version at dequeue time. | Fast rollouts, non-breaking changes (e.g., logging tweaks). |
-| `minor` | Upgrade only if the new version is marked `backwards_compatible`. | Controlled rollouts where some changes are safe. |
-
-### When to Use Each Policy
-
-**Use `pin`** (the default) when:
-- Your workflow has side effects tied to specific config (endpoints, schemas)
-- You cannot guarantee backwards compatibility between versions
-- You need exact reproducibility for auditing
-
-**Use `latest`** when:
-- Changes are non-breaking (log format, timeout adjustments)
-- You want all runs to use the newest config immediately
-- Fast iteration matters more than run-level consistency
-
-**Use `minor`** when:
-- Some updates are safe for in-flight runs and some are not
-- You want explicit control over which updates propagate
-- Set `backwards_compatible: true` on safe updates, `false` on breaking ones
-
-## Setting Version Policy
-
-```json
-POST /v1/jobs
-{
-  "name": "my-job",
-  "version_policy": "latest"
-}
+```bash
+curl -X POST https://api.strait.dev/v1/jobs/job_abc123/trigger \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "version": 2 }'
 ```
 
-<Note>
-Version policy is enforced at dequeue time. `pin` is the default and the safest choice. It applies automatically when you do not specify a policy.
-</Note>
+A version the job never had answers `404` with `not_found`. A disabled or paused job refuses the trigger whichever version it names. A debounced or batched job creates its run later, so it takes no `version`.
+
+For jobs, `version_policy` is always `pin`.
 
 ## Workflow Versioning
 
