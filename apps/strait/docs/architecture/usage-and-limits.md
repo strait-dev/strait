@@ -48,7 +48,7 @@ claimed runs have reserved), and decides:
 | no breached budget, or only `warn` | its expected cost is reserved in `cost_reservations` | calls the endpoint |
 | a `hold` budget is breached | moved to `paused`, with a row in `cost_holds` | stops without touching it (`worker.ErrRunHeld`) |
 | a `block` budget is breached | none yet | ends it in `dead_letter` with `failure_reason` `non_retryable` (`worker.ErrRunRefused`) |
-| budgets cannot be read or written | none | fails it as a system failure, unless every budget only warns |
+| budgets cannot be read or written | none | does not call it: queues it again for 5 s later, spending no attempt, unless every budget only warns (then it calls the endpoint) |
 
 **Cost is recorded.** After a completed run the executor's `RunCostRecorder` seam writes the flat
 cost (`usage.RunCostRecorder`). One transaction adds the ledger row in `billing_cost_events`, adds
