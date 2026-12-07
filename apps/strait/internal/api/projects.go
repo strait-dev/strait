@@ -126,11 +126,10 @@ func (s *Server) handleListProjects(ctx context.Context, input *ListProjectsInpu
 	if err != nil {
 		return nil, err
 	}
-	// A key whose own project has left the organization lists nothing of it.
-	if actor.Kind != access.KindInternal {
-		if err := requireCallerProjectInOrg(ctx, org); err != nil {
-			return nil, err
-		}
+	// A key whose own project has left the organization lists nothing of it, and neither does the
+	// management secret when it acts in a project of another organization.
+	if err := requireCallerProjectInOrg(ctx, org); err != nil {
+		return nil, err
 	}
 	list, err := s.projectService().ListProjects(ctx, org)
 	if err != nil {
@@ -389,9 +388,23 @@ func (s *Server) orgMemberScope(ctx context.Context, orgID, userID string) (stor
 	return org, nil
 }
 
+// requireInternalProjectInOrg is requireCallerProjectInOrg for a route that does not resolve
+// the organization itself. Only an internal request, which carries no scopes, and that names a
+// project is checked; every other caller is held to its organization by the route's own rule.
+func (s *Server) requireInternalProjectInOrg(ctx context.Context, orgID string) error {
+	if !isInternalCaller(ctx) || scopesFromContext(ctx) != nil || projectIDFromContext(ctx) == "" {
+		return nil
+	}
+	org, err := s.requestOrgScope(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	return requireCallerProjectInOrg(ctx, org)
+}
+
 // requireCallerProjectInOrg refuses a request that names a project outside the
-// organization it changes. A request that names no project is the platform
-// acting on any organization.
+// organization it reads or changes. A request that names no project is the
+// platform acting on any organization.
 func requireCallerProjectInOrg(ctx context.Context, org store.OrgScope) error {
 	if caller := projectIDFromContext(ctx); caller != "" && !slices.Contains(org.ProjectIDs(), caller) {
 		return huma.Error404NotFound("organization not found")

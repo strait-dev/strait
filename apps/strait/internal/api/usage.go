@@ -51,6 +51,9 @@ func (s *Server) resolveUsageOrgIDTyped(ctx context.Context, orgID string) (stri
 		}
 		return "", huma.Error403Forbidden(err.Error())
 	}
+	if err := s.requireInternalProjectInOrg(ctx, orgID); err != nil {
+		return "", err
+	}
 	return orgID, nil
 }
 

@@ -238,6 +238,9 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 		if err := s.requireOrgAPIKeyListAccess(ctx, input.OrgID); err != nil {
 			return nil, err
 		}
+		if err := s.requireInternalProjectInOrg(ctx, input.OrgID); err != nil {
+			return nil, err
+		}
 		restoreRLS, rlsErr := s.useOrgWideAPIKeyListContext(ctx)
 		if rlsErr != nil {
 			return nil, huma.Error500InternalServerError("failed to initialize org api key list context")

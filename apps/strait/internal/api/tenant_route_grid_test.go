@@ -572,21 +572,7 @@ var gridCrossing = map[string]map[string]gridReach{
 				"PUT /v1/projects/{projectID}/suspension",
 			},
 		},
-		// The secret belongs to the platform, not to a tenant: a read that takes
-		// an organization id serves the one it is given. It writes nothing
-		// there while it names a project of another organization.
-		"another organization": {
-			reads: []string{
-				"GET /v1/anomaly-config",
-				"GET /v1/api-keys/",
-				"GET /v1/organizations/{orgID}/jobs",
-				"GET /v1/organizations/{orgID}/runs",
-				"GET /v1/projects/",
-				"GET /v1/usage/anomalies",
-				"GET /v1/usage/export",
-				"GET /v1/usage/history",
-				"GET /v1/usage/projects",
-			},
-		},
+		// No entry for another organization: a secret that names a project acts
+		// for it and reaches nothing outside that project's organization.
 	},
 }

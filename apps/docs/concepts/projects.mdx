@@ -118,6 +118,8 @@ curl -X PUT "$STRAIT_BASE_URL/v1/organizations/org_acme/members" \
 
 The list holds 1 to 10000 members, names each user once, and includes at least one owner. The response counts the members listed and removed. Sending the same list again changes nothing.
 
+A request with the internal secret that also names a project in `X-Project-Id` acts for that project, so it reaches only that project's organization. Suspension, membership, the organization's project, job, run, and API key listings, its budgets, and its usage routes answer `404` for any other organization. Without the header the request reaches every organization.
+
 API keys can also carry an `org_id`, granting read access across all projects in that organization instead of a single project. The `org_id` must be the organization of the key's project. Only an owner or admin of the organization, or the internal management secret, can create or rotate such a key.
 
 ---

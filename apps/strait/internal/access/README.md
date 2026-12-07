@@ -50,7 +50,8 @@ the API wires to the store and its caches.
 - `CanReadOrg(actor, orgID)` admits a read across an organization's projects (its project,
   run, and job lists): a key of that organization that is bound to no environment, or the
   management secret. The organization usage and anomaly reads hold the same rule in
-  `api/usage.go`.
+  `api/usage.go`. It does not look at the project a request names: the API refuses, with
+  `404`, a management secret whose `X-Project-Id` belongs to another organization.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.
 - Errors, matched with `errors.Is`: `ErrUnauthenticated`, `ErrForbidden`, `ErrKeyExpired`,
   `ErrKeyRevoked`, `ErrGraceExpired`, `ErrLockedOut`, `ErrTokenInvalid`, `ErrUnavailable`.

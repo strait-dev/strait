@@ -14,8 +14,8 @@ import (
 
 // validateOrgIDForInternalCaller is the gate used by org-query handlers when
 // the caller authenticated with the internal management secret (callerOrgID
-// empty AND scopes nil). Internal callers can list across any organization,
-// so the supplied identifier must be a well-formed UUID before it reaches
+// empty AND scopes nil). An internal caller that names no project can list any
+// organization, so the supplied identifier must be a well-formed UUID before it reaches
 // the store; this prevents a typo or empty value from silently dispatching
 // an unscoped query through the privileged path. An audit-style log entry
 // is emitted so every cross-org listing exercised through the internal path
@@ -70,6 +70,12 @@ func (s *Server) handleListOrgRuns(ctx context.Context, input *ListOrgRunsInput)
 	if err != nil {
 		return nil, err
 	}
+	// An org-scoped key was already held to its own organization above.
+	if isInternalCaller(ctx) {
+		if err := requireCallerProjectInOrg(ctx, org); err != nil {
+			return nil, err
+		}
+	}
 	runs, err := s.store.ListRunsByOrg(ctx, org, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list runs")
@@ -96,6 +102,12 @@ func (s *Server) handleListOrgJobs(ctx context.Context, input *ListOrgJobsInput)
 	org, err := s.requestOrgScope(ctx, orgID)
 	if err != nil {
 		return nil, err
+	}
+	// An org-scoped key was already held to its own organization above.
+	if isInternalCaller(ctx) {
+		if err := requireCallerProjectInOrg(ctx, org); err != nil {
+			return nil, err
+		}
 	}
 	jobs, err := s.store.ListJobsByOrg(ctx, org, limit+1, cursor)
 	if err != nil {
