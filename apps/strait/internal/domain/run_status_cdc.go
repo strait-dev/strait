@@ -1,12 +1,13 @@
 package domain
 
 // internal/cdc reads run rows by these names until the event outbox replaces
-// it. Nothing else may use them: this file is deleted with that package.
+// it, and the cron scheduler still spells canceled the old way. Nothing else may
+// use them: this file is deleted with those uses.
 
 // RunStatus is the name internal/cdc uses for a run state.
 type RunStatus = RunStateName
 
-// The names internal/cdc and its tests use. Those that are no longer run
+// The names those callers and their tests use. Those that are no longer run
 // states are never stored.
 const (
 	StatusQueued     = RunStateQueued
