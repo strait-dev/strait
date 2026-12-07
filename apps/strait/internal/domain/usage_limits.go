@@ -142,7 +142,7 @@ func (l *UsageLimits) Projects() []string {
 //
 // A value is a positive integer or the word "unlimited". Empty input means no limits.
 // Any unknown key, zero, negative, fractional, or non-numeric value returns a
-// *UsageConfigError naming the key, and nothing is applied (USE-127).
+// *ConfigError whose Field names the key, and nothing is applied (USE-127).
 func ParseUsageLimits(raw string) (*UsageLimits, error) {
 	out := NoUsageLimits()
 	if len(bytes.TrimSpace([]byte(raw))) == 0 {
@@ -151,7 +151,7 @@ func ParseUsageLimits(raw string) (*UsageLimits, error) {
 
 	var top map[string]json.RawMessage
 	if err := decodeUsageJSON([]byte(raw), &top); err != nil {
-		return nil, &UsageConfigError{Key: "USAGE_LIMITS", Message: "must be a JSON object: " + err.Error()}
+		return nil, &ConfigError{Field: "USAGE_LIMITS", Message: "must be a JSON object: " + err.Error()}
 	}
 	for key, body := range top {
 		switch key {
@@ -164,11 +164,11 @@ func ParseUsageLimits(raw string) (*UsageLimits, error) {
 		case "projects":
 			var projects map[string]json.RawMessage
 			if err := decodeUsageJSON(body, &projects); err != nil {
-				return nil, &UsageConfigError{Key: "projects", Message: "must be an object keyed by project id"}
+				return nil, &ConfigError{Field: "projects", Message: "must be an object keyed by project id"}
 			}
 			for projectID, projectBody := range projects {
 				if projectID == "" {
-					return nil, &UsageConfigError{Key: "projects", Message: "project id must not be empty"}
+					return nil, &ConfigError{Field: "projects", Message: "project id must not be empty"}
 				}
 				set, err := parseUsageLimitSet("projects."+projectID, projectBody)
 				if err != nil {
@@ -177,7 +177,7 @@ func ParseUsageLimits(raw string) (*UsageLimits, error) {
 				out.projects[projectID] = set
 			}
 		default:
-			return nil, &UsageConfigError{Key: key, Message: `unknown top-level key (want "default" or "projects")`}
+			return nil, &ConfigError{Field: key, Message: `unknown top-level key (want "default" or "projects")`}
 		}
 	}
 	return out, nil
@@ -186,18 +186,18 @@ func ParseUsageLimits(raw string) (*UsageLimits, error) {
 func parseUsageLimitSet(scope string, body json.RawMessage) (UsageLimitSet, error) {
 	var fields map[string]json.RawMessage
 	if err := decodeUsageJSON(body, &fields); err != nil {
-		return nil, &UsageConfigError{Key: scope, Message: "must be an object of limits"}
+		return nil, &ConfigError{Field: scope, Message: "must be an object of limits"}
 	}
 	set := make(UsageLimitSet, len(fields))
 	for name, value := range fields {
 		path := scope + "." + name
 		key := UsageLimitKey(name)
 		if _, ok := knownUsageLimitKeys[key]; !ok {
-			return nil, &UsageConfigError{Key: path, Message: "unknown limit key"}
+			return nil, &ConfigError{Field: path, Message: "unknown limit key"}
 		}
 		lim, err := parseUsageLimitValue(value)
 		if err != nil {
-			return nil, &UsageConfigError{Key: path, Message: err.Error()}
+			return nil, &ConfigError{Field: path, Message: err.Error()}
 		}
 		set[key] = lim
 	}
@@ -255,18 +255,6 @@ func ParseUsageMode(s string) (UsageMode, error) {
 	case UsageModeDisabled:
 		return UsageModeDisabled, nil
 	default:
-		return "", &UsageConfigError{Key: "USAGE_ENFORCEMENT", Message: fmt.Sprintf("must be enforce, warn, or disabled, got %q", s)}
+		return "", &ConfigError{Field: "USAGE_ENFORCEMENT", Message: fmt.Sprintf("must be enforce, warn, or disabled, got %q", s)}
 	}
-}
-
-// UsageConfigError says a usage limit value in config is invalid. Start fails with it and
-// nothing is applied (USE-127). Key names the config key at fault.
-type UsageConfigError struct {
-	Key     string
-	Message string
-}
-
-// Error implements error.
-func (e *UsageConfigError) Error() string {
-	return fmt.Sprintf("invalid usage limit config %s: %s", e.Key, e.Message)
 }

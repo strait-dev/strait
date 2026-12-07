@@ -152,7 +152,7 @@ func TestCheck(t *testing.T) {
 		_, err := New(Options{Store: NewMemoryStore(), Mode: Mode("loud")})
 		var cfgErr *ConfigError
 		require.ErrorAs(t, err, &cfgErr)
-		assert.Equal(t, "USAGE_ENFORCEMENT", cfgErr.Key)
+		assert.Equal(t, "USAGE_ENFORCEMENT", cfgErr.Field)
 	})
 }
 

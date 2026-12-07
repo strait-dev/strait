@@ -19,9 +19,9 @@ func validateUsageConfig(cfg *Config) error {
 }
 
 func usageConfigError(field string, err error) error {
-	var cfgErr *domain.UsageConfigError
+	var cfgErr *domain.ConfigError
 	if errors.As(err, &cfgErr) {
-		return &domain.ConfigError{Field: field, Message: cfgErr.Key + ": " + cfgErr.Message}
+		return &domain.ConfigError{Field: field, Message: cfgErr.Field + ": " + cfgErr.Message}
 	}
 	return &domain.ConfigError{Field: field, Message: err.Error()}
 }

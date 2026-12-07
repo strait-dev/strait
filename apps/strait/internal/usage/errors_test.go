@@ -56,7 +56,7 @@ func TestTypedErrors(t *testing.T) {
 
 	t.Run("USE-127 a config error names the key", func(t *testing.T) {
 		t.Parallel()
-		err := &ConfigError{Key: "default.jobs", Message: "must be greater than zero"}
+		err := &ConfigError{Field: "default.jobs", Message: "must be greater than zero"}
 		assert.Contains(t, err.Error(), "default.jobs")
 	})
 }
@@ -64,7 +64,7 @@ func TestTypedErrors(t *testing.T) {
 func TestMeters(t *testing.T) {
 	t.Parallel()
 
-	t.Run("USE-001 the five meters have units and parse back", func(t *testing.T) {
+	t.Run("USE-001 every meter has a unit and parses back", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []Meter{MeterRuns, MeterTurns, MeterActions, MeterComputeCost, MeterTokenCost, MeterReportedCost}, Meters())
 		for _, m := range Meters() {
