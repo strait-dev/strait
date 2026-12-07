@@ -68,7 +68,7 @@ A run is one row in `runs`, and `runs.state` is its state.
 | `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
 | `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. |
 | `run_timeline_counts` | How many events the timeline has been given and how many it dropped. |
-| `run_child_waits` | For a run that awaits child runs: how many of its waits for them are open, and the claim generation they belong to. |
+| `run_child_waits` | For a run that started others: how many it has spawned or continued into, how many of its waits for children are open, and the claim generation they belong to. |
 
 A move is one statement: it changes the run only if the run is still in the state the caller
 saw, and in the same statement opens or closes the attempt, takes or frees the slot, adds the
@@ -104,7 +104,8 @@ statement, so every path that ends a run resumes the parent and a crash leaves n
 A child nobody awaits changes nothing, and a parent that also waits for an event stays waiting.
 Only direct children count. The end of an awaited child locks the counter, then the parent row,
 then the wait; a spawn takes the first two in the same order, and a move of the parent the last
-two.
+two. A spawn or continuation reads the number started from the row it locks and holds it to
+`max_child_runs`.
 
 Moves and logged events count against that cap through the same `run_timeline_counts` row, so it
 holds between them. Logging an event locks the run to check the attempt and the claim, and does

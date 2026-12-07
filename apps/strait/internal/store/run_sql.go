@@ -199,6 +199,21 @@ changed AS NOT MATERIALIZED (
 	SELECT * FROM resumed
 )`
 
+// runChildStartEffect counts a new run into the total of the run that spawned it or that it
+// continues, which is what max_child_runs bounds.
+const runChildStartEffect = `
+run_child_started AS (
+	INSERT INTO run_child_waits AS c (run_id, started_children)
+	SELECT link.run_id, count(*)
+	FROM moved m
+	CROSS JOIN LATERAL (VALUES (m.parent_run_id), (m.continued_from_run_id)) AS link (run_id)
+	WHERE link.run_id IS NOT NULL
+	GROUP BY link.run_id
+	ORDER BY link.run_id
+	ON CONFLICT (run_id) DO UPDATE SET
+		started_children = c.started_children + EXCLUDED.started_children
+)`
+
 // RunMoveEffects returns the CTEs that follow moved when moved holds state changes. lease is a
 // SQL interval expression for the lease of a run that moves into running, or RunNoLease.
 func RunMoveEffects(lease string) string {
@@ -220,6 +235,7 @@ func runInsertEffects() string {
 		runCreatedOutboxEffect,
 		runSlotTakeEffect,
 		runAttemptOpenEffect(RunNoLease, "COALESCE($36::timestamptz, now())"),
+		runChildStartEffect,
 	}, ",")
 }
 

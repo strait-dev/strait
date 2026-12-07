@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -35,8 +34,11 @@ func TestCostBudgetCountersMigration(t *testing.T) {
 		}
 		queries := store.New(pool)
 		job := testutil.MustCreateJob(t, ctx, queries, &testutil.JobOpts{ProjectID: &project})
-		status := domain.RunStateRunning
-		run := testutil.MustCreateRun(t, ctx, queries, job, &testutil.RunOpts{Status: &status})
+		// Plain SQL: the store's run insert writes tables that later versions add.
+		runID := uuid.NewString()
+		_, err = pool.Exec(ctx, `INSERT INTO runs (id, project_id, definition_id, state) VALUES ($1, $2, $3, 'running')`,
+			runID, project, job.ID)
+		require.NoError(t, err)
 
 		var projectMonth, jobDay, runBudget, orgDay string
 		insert := `INSERT INTO cost_budgets (project_id, scope_kind, scope_id, period, limit_microusd, on_breach)
@@ -65,7 +67,7 @@ func TestCostBudgetCountersMigration(t *testing.T) {
 			"date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo' - interval '1 microsecond'")
 		_, err = pool.Exec(ctx, `
 			INSERT INTO cost_reservations (run_id, project_id, job_id, claim_generation, amount_microusd)
-			VALUES ($1, $2, $3, 1, 20)`, run.ID, project, job.ID)
+			VALUES ($1, $2, $3, 1, 20)`, runID, project, job.ID)
 		require.NoError(t, err)
 
 		require.NoError(t, store.RunMigrations(ctx, migrationOptions(connStr, store.MigrationModeAuto, nil)))

@@ -70,7 +70,7 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 
 	err = s.withTriggerLimitGuard(ctx, child.job, quota, func(guardCtx context.Context, guardTx store.DBTX) error {
 		return s.withTriggerTx(guardCtx, guardTx, func(txCtx context.Context, tx store.DBTX) error {
-			children, err := s.store.CountChildRunsForUpdate(txCtx, parentScope, child.parent.ID, maxChildren)
+			children, err := s.store.CountChildRunsForUpdate(txCtx, parentScope, child.parent.ID)
 			if err != nil {
 				return err
 			}
