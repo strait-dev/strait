@@ -186,6 +186,7 @@ linters:
             - "strait/internal/queue$"
             - "strait/internal/ratelimit$"
             - "strait/internal/record$"
+            - "strait/internal/runs$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -196,7 +197,7 @@ linters:
             - "strait/schemas$"
           deny:
             - pkg: "strait/"
-              desc: "api may import access, projects, record, schemas and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
+              desc: "api may import access, projects, record, runs, schemas and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         api-grpc:
@@ -1080,6 +1081,7 @@ linters:
             - "strait/internal/httputil$"
             - "strait/internal/insights$"
             - "strait/internal/queue$"
+            - "strait/internal/runs$"
             - "strait/internal/scheduler$"
             - "strait/internal/scheduler/"
             - "strait/internal/store$"
@@ -1088,7 +1090,7 @@ linters:
             - "strait/internal/usage$"
           deny:
             - pkg: "strait/"
-              desc: "scheduler may import no other internal package and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
+              desc: "scheduler may import runs and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         skiplocklint:

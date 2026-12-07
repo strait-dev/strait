@@ -205,6 +205,10 @@ The executor, the reaper, and the gRPC worker plane check the cap before they de
 make room. Under `reject` the run ends `failed` with the same reason, and its error starts with
 `dlq overflow`. A cap check that errors lets the run be dead-lettered.
 
+Under `reject` a full cap also refuses new triggers of the job with 409 and `reason=dead_letter_full`
+(`runs.Triggerer`). A repeated idempotency key still answers with its run, and a schedule, debounce
+or batch run whose trigger was already accepted is still created.
+
 ## Idempotency keys
 
 A trigger that carries an idempotency key creates at most one run. `trigger_keys` holds one row

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"strait/internal/config"
 	"strait/internal/domain"
@@ -35,6 +36,7 @@ func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, it
 			Body:  BulkTriggerRequest{Items: items},
 		})
 		if handlerErr != nil {
+			// A 4xx commits the request transaction, so the status must be the real one.
 			status := http.StatusInternalServerError
 			var statusErr huma.StatusError
 			if errors.As(handlerErr, &statusErr) {
@@ -135,6 +137,29 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 			`SELECT count(*) FROM runs WHERE project_id = $1 AND idempotency_key = 'bulk-same-key'`,
 			projectID).Scan(&stored))
 		assert.Equal(t, 1, stored)
+	})
+
+	t.Run("RUNS-241 one invalid item refuses the whole request and the error names it", func(t *testing.T) {
+		past := time.Now().Add(-time.Hour)
+		var before int
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, projectID).Scan(&before))
+
+		// The first item carries a key, so it is written before the second is validated.
+		_, err, status := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
+			{Payload: []byte(`{"n":1}`), IdempotencyKey: "runs-241"},
+			{Payload: []byte(`{"n":2}`), ScheduledAt: &past},
+		})
+		require.Error(t, err)
+		assert.Equal(t, http.StatusBadRequest, status)
+		assert.Contains(t, err.Error(), "item 1")
+
+		var after, keys, batches int
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, projectID).Scan(&after))
+		assert.Equal(t, before, after, "the valid earlier item is not kept")
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM trigger_keys WHERE project_id = $1 AND key = 'runs-241'`, projectID).Scan(&keys))
+		assert.Zero(t, keys, "the key of the rolled back item is free")
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM batch_operations WHERE project_id = $1 AND created_count = 0`, projectID).Scan(&batches))
+		assert.Zero(t, batches, "a refused request leaves no batch operation behind")
 	})
 
 	t.Run("strait-v2-plan#11 a bulk trigger under a queued run quota stores its runs on the guard transaction", func(t *testing.T) {

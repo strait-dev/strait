@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -34,6 +36,13 @@ func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobIn
 	result, err := s.enqueueImmediateTriggerRun(ctx, state, run)
 	if err != nil {
 		return nil, err
+	}
+	if result.keyHolder != nil {
+		slog.Info("idempotency conflict resolved",
+			"job_id", job.ID,
+			"idempotency_key_hash", hashIdempotencyKey(state.idempotencyKey),
+			"winning_run_id", result.keyHolder.ID)
+		return nil, idempotencyResponse(result.keyHolder)
 	}
 	if result.deduplicatedRun != nil {
 		return triggerRunOutput(result.deduplicatedRun, state.payloadHash, false), nil
@@ -110,6 +119,8 @@ func (s *Server) newImmediateTriggerRun(
 type immediateTriggerResult struct {
 	waitingRun      bool
 	deduplicatedRun *domain.JobRun
+	// keyHolder is the run that already holds the request's idempotency key.
+	keyHolder *domain.JobRun
 }
 
 func (s *Server) enqueueImmediateTriggerRun(
@@ -146,20 +157,23 @@ func (s *Server) enqueueImmediateTriggerRun(
 					)
 					s.metrics.WorkflowDependencyWaits.Add(guardCtx, 1, attrs)
 				}
-				// A waiting run is stored without the queue, so it is metered here. It is
-				// counted once, now: releasing it later does not count it again.
-				if s.runAdmission != nil {
-					if admitErr := s.runAdmission(guardCtx, tx, []*domain.JobRun{run}); admitErr != nil {
-						return admitErr
-					}
-				}
-				return s.store.CreateRun(guardCtx, run)
 			}
 		}
-		return s.enqueueTriggerRun(guardCtx, tx, run)
+		triggered, err := s.runTriggerer().Trigger(guardCtx, runs.TriggerRequest{
+			Run: run,
+			Job: job,
+			Tx:  tx,
+			// A waiting run is stored without the queue, so it is metered here. It is
+			// counted once, now: releasing it later does not count it again.
+			Admit: s.admitWaitingRun(run),
+		})
+		if triggered.Existing {
+			result.keyHolder = triggered.Run
+		}
+		return err
 	}); err != nil {
-		if idempotencyErr := s.resolveTriggerIdempotencyConflict(ctx, job, state.idempotencyKey, err); idempotencyErr != nil {
-			return nil, idempotencyErr
+		if apiErr := triggerRunsAPIError(err); apiErr != nil {
+			return nil, apiErr
 		}
 		if apiErr := enqueueAPIError(err); apiErr != nil {
 			return nil, apiErr
@@ -167,6 +181,15 @@ func (s *Server) enqueueImmediateTriggerRun(
 		return nil, s.triggerLimitAPIError(err, "failed to enqueue run")
 	}
 	return result, nil
+}
+
+func (s *Server) admitWaitingRun(run *domain.JobRun) func(context.Context, store.DBTX) error {
+	if s.runAdmission == nil {
+		return nil
+	}
+	return func(ctx context.Context, tx store.DBTX) error {
+		return s.runAdmission(ctx, tx, []*domain.JobRun{run})
+	}
 }
 
 func (s *Server) triggerDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error) {

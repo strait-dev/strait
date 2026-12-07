@@ -401,12 +401,7 @@ func (cs *CronScheduler) fireJobInTx(
 		return cronJobDecision{}, err
 	}
 
-	if tx != nil && cs.queue != nil {
-		err = cs.queue.EnqueueInTx(ctx, tx, run)
-	} else {
-		err = queue.EnqueueWithRetry(ctx, cs.queue, run, queue.DefaultInternalEnqueueRetryConfig())
-	}
-	if err != nil {
+	if err := triggerAcceptedRun(ctx, cs.queue, tx, run); err != nil {
 		return cronJobDecision{}, fmt.Errorf("enqueue cron run: %w", err)
 	}
 

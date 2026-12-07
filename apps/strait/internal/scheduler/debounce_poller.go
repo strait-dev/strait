@@ -179,11 +179,7 @@ func (p *DebouncePoller) fireDebounce(ctx context.Context, tx store.DBTX, d doma
 	if err := p.checkFireLimits(ctx, job); err != nil {
 		return err
 	}
-	run := newDebounceRun(d, job, time.Now())
-	if tx != nil {
-		return p.queue.EnqueueInTx(ctx, tx, run)
-	}
-	return queue.EnqueueWithRetry(ctx, p.queue, run, queue.DefaultInternalEnqueueRetryConfig())
+	return triggerAcceptedRun(ctx, p.queue, tx, newDebounceRun(d, job, time.Now()))
 }
 
 // inFireTx runs fn in a transaction that holds the project's admission lock, so

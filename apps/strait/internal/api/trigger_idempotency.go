@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -29,7 +28,7 @@ func (s *Server) triggerIdempotencyHit(ctx context.Context, job *domain.Job, ide
 		return nil, nil
 	}
 
-	existingRun, err := s.store.GetRunByIdempotencyKey(ctx, job.ID, idempotencyKey)
+	existingRun, err := s.runTriggerer().Existing(ctx, job.ID, idempotencyKey)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to check idempotency key")
 	}
@@ -44,35 +43,6 @@ func (s *Server) triggerIdempotencyHit(ctx context.Context, job *domain.Job, ide
 		"existing_run_id", existingRun.ID,
 		"existing_run_status", existingRun.Status)
 	return idempotencyResponse(existingRun), nil
-}
-
-func (s *Server) resolveTriggerIdempotencyConflict(ctx context.Context, job *domain.Job, idempotencyKey string, err error) error {
-	if !errors.Is(err, domain.ErrIdempotencyConflict) || idempotencyKey == "" {
-		return nil
-	}
-
-	// The unique index is the final idempotency boundary when concurrent
-	// requests pass the app-level lookup at the same time.
-	existingRun, retryErr := s.store.GetRunByIdempotencyKey(ctx, job.ID, idempotencyKey)
-	if retryErr != nil {
-		slog.Error("idempotency conflict retry failed",
-			"job_id", job.ID,
-			"idempotency_key_hash", hashIdempotencyKey(idempotencyKey),
-			"error", retryErr)
-		return huma.Error500InternalServerError("failed to check idempotency key after conflict")
-	}
-	if existingRun == nil {
-		slog.Error("idempotency conflict retry returned nil",
-			"job_id", job.ID,
-			"idempotency_key_hash", hashIdempotencyKey(idempotencyKey))
-		return nil
-	}
-
-	slog.Warn("idempotency conflict resolved",
-		"job_id", job.ID,
-		"idempotency_key_hash", hashIdempotencyKey(idempotencyKey),
-		"winning_run_id", existingRun.ID)
-	return idempotencyResponse(existingRun)
 }
 
 type triggerIdempotencyResponse struct {

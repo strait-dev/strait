@@ -68,12 +68,8 @@ func (s *Server) validateTriggerRequest(ctx context.Context, jobID string, req T
 		return nil, err
 	}
 
-	if !job.Enabled {
-		return nil, errors.New("job is disabled")
-	}
-
-	if job.Paused {
-		return nil, errors.New("job is paused -- resume it before triggering new runs")
+	if err := ensureJobTriggerable(job); err != nil {
+		return nil, err
 	}
 
 	if err := validateTriggerScheduledAt(req.ScheduledAt); err != nil {

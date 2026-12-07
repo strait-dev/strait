@@ -40,11 +40,13 @@ and queue samplers.
 ## From trigger to run to dispatch
 
 1. **Trigger.** A run starts from the REST API (`internal/api/trigger*.go`), a schedule
-   (`internal/scheduler/cron.go`), an event trigger (`internal/api/event_triggers.go` with
-   `internal/eventfilter`), a batch flush (`internal/scheduler/batch_flusher.go`), a replay,
-   or a pipeline step. The API handler loads the job and checks idempotency, dedup, rate
-   limits, and project quotas (`trigger_idempotency.go`, `trigger_dedup.go`,
-   `trigger_admission.go`).
+   (`internal/scheduler/cron.go`), an event dispatched to a source
+   (`internal/api/event_sources.go` with `internal/eventfilter`), a debounce or batch flush
+   (`internal/scheduler`), a replay, or a pipeline step. The API handler loads the job and checks
+   idempotency, dedup, rate limits, and project quotas (`trigger_idempotency.go`,
+   `trigger_dedup.go`, `trigger_admission.go`). The API, schedules, events, debounce and batch
+   create the run through [`internal/runs`](../../internal/runs/README.md), which owns the
+   job-state, idempotency key and dead-letter rules.
 2. **Persist and enqueue.** `queue.Queue.Enqueue` (or `EnqueueInTx` inside the caller's
    transaction) writes the `runs` row and, when the run is ready, a PgQue ready event in
    the same transaction (`internal/queue/pgque_enqueue.go`). Future enqueues go through the
@@ -96,6 +98,7 @@ itself; check there first.
 |---|---|
 | `api/` | HTTP handlers (chi and Huma), auth, RBAC, idempotency, request validation; the gRPC worker plane server under `api/grpc/` |
 | `apikeycache/` | API key lookup cache |
+| `runs/` | How a run is created, and runs by tenant scope |
 | `worker/` | Dequeue loop, executor pool, endpoint guards, retries, graceful drain |
 | `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
 | `workflow/` | Pipeline engine: step progression, conditions, undo (compensation), durable waits |

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 	"strait/internal/store"
 )
 
@@ -18,6 +19,9 @@ func (s *Server) handleDebounceTrigger(ctx context.Context, state *triggerReques
 		return nil, false, nil
 	}
 
+	if err := s.checkTriggerDeadLetterLimit(ctx, job.ProjectID, job.ID); err != nil {
+		return nil, true, err
+	}
 	pending := newDebouncePending(ctx, debouncePendingRequest{
 		job:     job,
 		req:     req,
@@ -50,6 +54,9 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 		return nil, false, nil
 	}
 
+	if err := s.checkTriggerDeadLetterLimit(ctx, job.ProjectID, job.ID); err != nil {
+		return nil, true, err
+	}
 	item := newBatchBufferItem(ctx, batchBufferItemRequest{
 		job:     job,
 		req:     req,
@@ -57,19 +64,19 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 	})
 	var batchOutput *TriggerJobOutput
 	var batchRunID string
-	if err := s.withTriggerLimitGuard(ctx, job, state.projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
-		if err := s.store.InsertBatchBufferItem(guardCtx, item); err != nil {
+	flush := func(txCtx context.Context, tx store.DBTX) error {
+		if err := s.store.InsertBatchBufferItem(txCtx, item); err != nil {
 			return fmt.Errorf("insert batch buffer item: %w", err)
 		}
 
 		if job.BatchMaxSize <= 0 {
 			return nil
 		}
-		count, countErr := s.store.CountBatchBufferItems(guardCtx, job.ID, req.BatchKey)
+		count, countErr := s.store.CountBatchBufferItems(txCtx, job.ID, req.BatchKey)
 		if countErr != nil || count < job.BatchMaxSize {
 			return countErr
 		}
-		items, drainErr := s.store.DrainBatchBuffer(guardCtx, job.ID, req.BatchKey, job.BatchMaxSize)
+		items, drainErr := s.store.DrainBatchBuffer(txCtx, job.ID, req.BatchKey, job.BatchMaxSize)
 		if drainErr != nil || len(items) == 0 {
 			return drainErr
 		}
@@ -80,9 +87,9 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 			items: items,
 			now:   time.Now(),
 		})
-		if enqErr := s.enqueueTriggerRun(guardCtx, tx, batchRun); enqErr != nil {
-			slog.Error("batch immediate flush enqueue failed", "job_id", job.ID, "error", enqErr)
-			return enqErr
+		if _, err := s.runTriggerer().Trigger(txCtx, runs.TriggerRequest{Run: batchRun, Tx: tx, Deferred: true}); err != nil {
+			slog.Error("batch immediate flush enqueue failed", "job_id", job.ID, "error", err)
+			return err
 		}
 		batchRunID = batchRun.ID
 		batchOutput = &TriggerJobOutput{Body: map[string]any{
@@ -91,6 +98,10 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 			"batch":  true,
 		}}
 		return nil
+	}
+	// The drained items and their run commit together or not at all.
+	if err := s.withTriggerLimitGuard(ctx, job, state.projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
+		return s.withTriggerTx(guardCtx, tx, flush)
 	}); err != nil {
 		if apiErr := enqueueAPIError(err); apiErr != nil {
 			return nil, true, apiErr

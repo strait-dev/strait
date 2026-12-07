@@ -66,34 +66,6 @@ func TestTriggerIdempotencyHitReturnsExistingRun(t *testing.T) {
 	assertIdempotencyResponse(t, hit, "run-existing", domain.RunStateQueued)
 }
 
-func TestResolveTriggerIdempotencyConflictReturnsWinningRun(t *testing.T) {
-	t.Parallel()
-
-	srv := &Server{store: &APIStoreMock{
-		GetRunByIdempotencyKeyFunc: func(_ context.Context, jobID, key string) (*domain.JobRun, error) {
-			require.Equal(t, "job-1",
-				jobID)
-			require.Equal(t, "idem-key",
-				key)
-
-			return &domain.JobRun{ID: "run-winner", Status: domain.RunStateRunning}, nil
-		},
-	}}
-
-	err := srv.resolveTriggerIdempotencyConflict(
-		context.Background(),
-		&domain.Job{ID: "job-1"},
-		"idem-key",
-		domain.ErrIdempotencyConflict,
-	)
-
-	var statusErr *rawStatusError
-	require.ErrorAs(
-		t, err, &statusErr)
-
-	assertIdempotencyResponse(t, statusErr, "run-winner", domain.RunStateRunning)
-}
-
 func assertIdempotencyResponse(t *testing.T, err *rawStatusError, runID string, status domain.RunStateName) {
 	t.Helper()
 	require.Error(t, err)

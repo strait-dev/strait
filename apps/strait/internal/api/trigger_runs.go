@@ -1,0 +1,97 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"strait/internal/runs"
+	"strait/internal/store"
+
+	"github.com/danielgtaylor/huma/v2"
+)
+
+var _ runs.DeadLetterStore = (*store.Queries)(nil)
+
+// runTriggerer creates the runs this server triggers.
+func (s *Server) runTriggerer() *runs.Triggerer {
+	return runs.NewTriggerer(s.store, s.queue, s.triggerDeadLetterOptions()...)
+}
+
+// triggerDeadLetterOptions applies the dead-letter cap to new triggers under the
+// reject overflow policy.
+func (s *Server) triggerDeadLetterOptions() []runs.Option {
+	if s.config == nil || s.config.DLQOverflowPolicy != "reject" {
+		return nil
+	}
+	counts, ok := s.store.(runs.DeadLetterStore)
+	if !ok {
+		return nil
+	}
+	return []runs.Option{runs.WithDeadLetterLimit(runs.DeadLetterLimit{
+		Store:         counts,
+		MaxPerJob:     s.config.DLQMaxPerJob,
+		MaxPerProject: s.config.DLQMaxPerProject,
+	})}
+}
+
+// triggerRunsAPIError maps a refusal of the runs module to its response. It
+// returns nil for any other error.
+func triggerRunsAPIError(err error) error {
+	var invalid *runs.InvalidTriggerError
+	switch {
+	case errors.As(err, &invalid) && invalid.Reason == runs.ReasonJobDisabled:
+		return triggerRefusal(http.StatusBadRequest, ErrorCodeBadRequest, "job is disabled", invalid.Reason)
+	case errors.As(err, &invalid) && invalid.Reason == runs.ReasonJobPaused:
+		return triggerRefusal(http.StatusConflict, ErrorCodeConflict,
+			"job is paused -- resume it before triggering new runs", invalid.Reason)
+	case errors.Is(err, runs.ErrDeadLetterFull):
+		return triggerRefusal(http.StatusConflict, ErrorCodeConflict,
+			"dead letter queue is full -- replay or purge dead-lettered runs before triggering new ones", "dead_letter_full")
+	case errors.Is(err, runs.ErrJobNotFound):
+		return huma.Error404NotFound("job not found")
+	default:
+		return nil
+	}
+}
+
+func triggerRefusal(status int, code, message string, reason runs.InvalidReason) error {
+	return &typedAPIError{
+		status: status,
+		apiError: APIError{
+			Code:    code,
+			Message: message,
+			Details: []string{"reason=" + string(reason)},
+		},
+	}
+}
+
+// checkTriggerDeadLetterLimit is for triggers that are accepted now and create
+// their run later.
+func (s *Server) checkTriggerDeadLetterLimit(ctx context.Context, projectID, jobID string) error {
+	err := s.runTriggerer().CheckDeadLetterLimit(ctx, projectID, jobID)
+	if err == nil {
+		return nil
+	}
+	if apiErr := triggerRunsAPIError(err); apiErr != nil {
+		return apiErr
+	}
+	return huma.Error500InternalServerError("failed to check the dead letter limit")
+}
+
+// withTriggerTx runs fn so that what it wrote is undone when it fails. A 4xx
+// response commits the request transaction, so work that must not survive a
+// refused trigger goes on a savepoint under it, or on a transaction of its own
+// when the request has none. A caller that already holds one passes it as tx.
+func (s *Server) withTriggerTx(ctx context.Context, tx store.DBTX, fn func(context.Context, store.DBTX) error) error {
+	if tx != nil {
+		return fn(ctx, tx)
+	}
+	if requestTx, ok := store.TxFromContext(ctx); ok {
+		return store.WithSavepoint(ctx, requestTx, fn)
+	}
+	if txer, ok := s.store.(triggerLimitTransactioner); ok {
+		return txer.WithTx(ctx, fn)
+	}
+	return fn(ctx, nil)
+}

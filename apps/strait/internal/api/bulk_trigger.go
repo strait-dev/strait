@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -63,16 +64,6 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 	}
 
 	batchID := uuid.Must(uuid.NewV7()).String()
-	if err := s.store.CreateBatchOperation(ctx, &domain.BatchOperation{
-		ID:        batchID,
-		ProjectID: job.ProjectID,
-		JobID:     job.ID,
-		ItemCount: len(req.Items),
-		CreatedBy: actorFromContext(ctx),
-	}); err != nil {
-		slog.Error("failed to create batch operation", "error", err)
-	}
-
 	now := time.Now()
 
 	projectQuota, err := s.quotaCache.Get(ctx, job.ProjectID)
@@ -80,28 +71,35 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 		return nil, huma.Error500InternalServerError("failed to load project quota")
 	}
 
+	batchOperation := &domain.BatchOperation{
+		ID:        batchID,
+		ProjectID: job.ProjectID,
+		JobID:     job.ID,
+		ItemCount: len(req.Items),
+		CreatedBy: actorFromContext(ctx),
+	}
 	state := newBulkTriggerState(s, job, projectQuota, batchID, req.Items, now)
-	processItems := func(itemCtx context.Context, tx store.DBTX) error {
-		state.ctx = itemCtx
-		state.tx = tx
-		if err := state.loadAdmissionCounters(); err != nil {
-			return err
-		}
-
-		for _, item := range req.Items {
-			if err := state.processItem(item); err != nil {
+	if err := s.withTriggerLimitGuard(ctx, job, projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
+		// Every item is written in one transaction: a refused item leaves none of
+		// the earlier ones behind.
+		return s.withTriggerTx(guardCtx, tx, func(txCtx context.Context, writeTx store.DBTX) error {
+			state.ctx = txCtx
+			state.tx = tx
+			state.writeTx = writeTx
+			if err := s.store.CreateBatchOperation(txCtx, batchOperation); err != nil {
+				return fmt.Errorf("create batch operation: %w", err)
+			}
+			if err := state.loadAdmissionCounters(); err != nil {
 				return err
 			}
-		}
-		return state.enqueuePendingRuns()
-	}
-	if err := s.withTriggerLimitGuard(ctx, job, projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
-		// Runs without idempotency keys are stored together at the end, so
-		// only the others can be left behind by a later refusal.
-		if tx == nil && state.hasIdempotencyKey {
-			return s.withBulkItemTx(guardCtx, processItems)
-		}
-		return processItems(guardCtx, tx)
+
+			for _, item := range req.Items {
+				if err := state.processItem(item); err != nil {
+					return err
+				}
+			}
+			return state.enqueuePendingRuns()
+		})
 	}); err != nil {
 		return nil, s.triggerLimitAPIError(err, "failed to enqueue bulk trigger")
 	}
@@ -124,17 +122,4 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 			Created: state.created,
 		},
 	}, nil
-}
-
-// withBulkItemTx runs fn so that a refused item leaves no run behind. The
-// request transaction commits on a client error, so the runs go on a savepoint
-// under it, or on a transaction of their own when the request has none.
-func (s *Server) withBulkItemTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
-	if requestTx, ok := store.TxFromContext(ctx); ok {
-		return store.WithSavepoint(ctx, requestTx, fn)
-	}
-	if txer, ok := s.store.(triggerLimitTransactioner); ok {
-		return txer.WithTx(ctx, fn)
-	}
-	return fn(ctx, nil)
 }

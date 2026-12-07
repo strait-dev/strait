@@ -143,7 +143,7 @@ func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch, jo
 		IdempotencyKey: batchIdempotencyKey(batch, items),
 	}
 
-	err = queue.EnqueueWithRetry(ctx, f.queue, run, queue.DefaultInternalEnqueueRetryConfig())
+	err = triggerAcceptedRun(ctx, f.queue, nil, run)
 	if err != nil && !errors.Is(err, domain.ErrIdempotencyConflict) {
 		return err
 	}
@@ -169,7 +169,7 @@ func (f *BatchFlusher) flushInTx(
 		if err != nil {
 			return err
 		}
-		err = f.queue.EnqueueInTx(txCtx, tx, run)
+		err = triggerAcceptedRun(txCtx, f.queue, tx, run)
 		if errors.Is(err, domain.ErrIdempotencyConflict) {
 			return nil
 		}

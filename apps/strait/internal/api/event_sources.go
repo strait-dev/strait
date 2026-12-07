@@ -13,6 +13,7 @@ import (
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/eventfilter"
+	"strait/internal/runs"
 	"strait/internal/store"
 	"strait/internal/usage"
 	"strait/internal/webhook"
@@ -736,7 +737,8 @@ func (s *Server) dispatchEventToJob(
 		JobVersionID: job.VersionID,
 	}
 	if err := s.withTriggerLimitGuard(ctx, job, projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
-		return s.enqueueTriggerRun(guardCtx, tx, run)
+		_, err := s.runTriggerer().Trigger(guardCtx, runs.TriggerRequest{Run: run, Tx: tx})
+		return err
 	}); err != nil {
 		slog.Error("event dispatch: enqueue failed", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
 		if eventDispatchErrorIsRetryable(err) {

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/tidwall/gjson"
@@ -73,13 +74,7 @@ func applyDefaultRunMetadata(metadata, defaults map[string]string) map[string]st
 }
 
 func ensureJobTriggerable(job *domain.Job) error {
-	if !job.Enabled {
-		return huma.Error400BadRequest("job is disabled")
-	}
-	if job.Paused {
-		return huma.Error409Conflict("job is paused -- resume it before triggering new runs")
-	}
-	return nil
+	return triggerRunsAPIError(runs.CheckJob(job))
 }
 
 func (s *Server) validateTriggerJobInput(input *TriggerJobInput, req *TriggerRequest) error {

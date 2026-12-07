@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -18,9 +19,12 @@ import (
 // bulkTriggerState keeps the mutable counters and response rows that must
 // move together while the trigger limit guard is held.
 type bulkTriggerState struct {
-	server             *Server
-	ctx                context.Context
+	server *Server
+	ctx    context.Context
+	// tx is the admission guard's transaction, or nil when the job needs no
+	// admission locks. writeTx is the transaction the runs are written on.
 	tx                 store.DBTX
+	writeTx            store.DBTX
 	job                *domain.Job
 	projectQuota       *store.ProjectQuota
 	batchID            string
@@ -145,7 +149,7 @@ func (b *bulkTriggerState) appendIdempotencyHit(item BulkTriggerItem, itemIdx in
 			fmt.Sprintf("idempotency key for item %d must be %d characters or fewer", itemIdx, maxIdempotencyKeyLength))
 	}
 
-	existingRun, err := b.server.store.GetRunByIdempotencyKey(b.ctx, b.job.ID, item.IdempotencyKey)
+	existingRun, err := b.server.runTriggerer().Existing(b.ctx, b.job.ID, item.IdempotencyKey)
 	if err != nil {
 		return false, huma.Error500InternalServerError(fmt.Sprintf("failed to check idempotency key for item %d", itemIdx))
 	}
@@ -203,7 +207,13 @@ func (b *bulkTriggerState) checkAdmissionLimits() error {
 	if err != nil {
 		return huma.Error500InternalServerError("failed to evaluate job rate limit")
 	}
-	if runCount+b.enqueuedInBatch >= b.job.RateLimitMax {
+	// Inside the admission transaction the count already holds the runs written
+	// by this request.
+	unwritten := b.enqueuedInBatch
+	if b.tx != nil {
+		unwritten = 0
+	}
+	if runCount+unwritten >= b.job.RateLimitMax {
 		return huma.Error429TooManyRequests("job rate limit exceeded")
 	}
 	return nil
@@ -254,44 +264,45 @@ func (b *bulkTriggerState) resolveScheduledAt(item BulkTriggerItem) (*time.Time,
 
 func (b *bulkTriggerState) enqueueOrBufferRun(run *domain.JobRun, item BulkTriggerItem, itemIdx int) (bool, error) {
 	if !b.hasIdempotencyKey && b.tx == nil {
+		if len(b.pendingRuns) == 0 {
+			if err := b.server.checkTriggerDeadLetterLimit(b.ctx, run.ProjectID, run.JobID); err != nil {
+				return false, err
+			}
+		}
 		b.pendingRuns = append(b.pendingRuns, run)
 		return false, nil
 	}
-	if err := b.server.enqueueTriggerRun(b.ctx, b.tx, run); err != nil {
-		return b.handleEnqueueError(err, item, itemIdx)
+	triggered, err := b.server.runTriggerer().Trigger(b.ctx, runs.TriggerRequest{Run: run, Tx: b.writeDB()})
+	if err != nil {
+		return false, b.enqueueError(err, itemIdx)
+	}
+	if triggered.Existing {
+		slog.Info("idempotency conflict resolved",
+			"job_id", run.JobID,
+			"idempotency_key_hash", hashIdempotencyKey(item.IdempotencyKey),
+			"winning_run_id", triggered.Run.ID,
+			"item_index", itemIdx)
+		b.appendExistingRun(triggered.Run, true)
+		return true, nil
 	}
 	return false, nil
 }
 
-func (b *bulkTriggerState) handleEnqueueError(err error, item BulkTriggerItem, itemIdx int) (bool, error) {
-	if errors.Is(err, domain.ErrIdempotencyConflict) && item.IdempotencyKey != "" {
-		existingRun, retryErr := b.server.store.GetRunByIdempotencyKey(b.ctx, b.job.ID, item.IdempotencyKey)
-		if retryErr != nil {
-			slog.Error("idempotency conflict retry failed",
-				"job_id", b.job.ID,
-				"idempotency_key_hash", hashIdempotencyKey(item.IdempotencyKey),
-				"item_index", itemIdx,
-				"error", retryErr)
-			return false, huma.Error500InternalServerError(fmt.Sprintf("failed to check idempotency key after conflict for item %d", itemIdx))
-		}
-		if existingRun != nil {
-			slog.Warn("idempotency conflict resolved",
-				"job_id", b.job.ID,
-				"idempotency_key_hash", hashIdempotencyKey(item.IdempotencyKey),
-				"winning_run_id", existingRun.ID,
-				"item_index", itemIdx)
-			b.appendExistingRun(existingRun, true)
-			return true, nil
-		}
-		slog.Error("idempotency conflict retry returned nil",
-			"job_id", b.job.ID,
-			"idempotency_key_hash", hashIdempotencyKey(item.IdempotencyKey),
-			"item_index", itemIdx)
+func (b *bulkTriggerState) writeDB() store.DBTX {
+	if b.writeTx != nil {
+		return b.writeTx
+	}
+	return b.tx
+}
+
+func (b *bulkTriggerState) enqueueError(err error, itemIdx int) error {
+	if apiErr := triggerRunsAPIError(err); apiErr != nil {
+		return apiErr
 	}
 	if apiErr := enqueueAPIError(err); apiErr != nil {
-		return false, apiErr
+		return apiErr
 	}
-	return false, huma.Error500InternalServerError(fmt.Sprintf("failed to enqueue item %d", itemIdx))
+	return huma.Error500InternalServerError(fmt.Sprintf("failed to enqueue item %d", itemIdx))
 }
 
 func (b *bulkTriggerState) enqueuePendingRuns() error {
@@ -314,12 +325,11 @@ type bulkTriggerTxEnqueuer interface {
 }
 
 // enqueueBatch stores the pending runs on the transaction that already holds
-// the batch row and the admission locks: the guard's transaction when there is
-// one, otherwise the request's. The runs reference the batch row, which is not
+// the batch row: the one this request writes on, otherwise the request's. The runs reference the batch row, which is not
 // visible to any other connection until that transaction commits.
 func (b *bulkTriggerState) enqueueBatch() (int64, error) {
 	if txEnqueuer, ok := b.server.queue.(bulkTriggerTxEnqueuer); ok {
-		tx := b.tx
+		tx := b.writeDB()
 		if tx == nil {
 			if requestTx, inRequestTx := store.TxFromContext(b.ctx); inRequestTx {
 				tx = requestTx
