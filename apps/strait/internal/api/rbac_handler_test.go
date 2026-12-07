@@ -333,7 +333,7 @@ func TestHandleAssignMember_InvalidatesCache(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	// Pre-populate cache for this user.
-	srv.permCache.Set("", "user-reassign", []string{"jobs:read"})
+	srv.permCache.Set("proj-1", "user-reassign", []string{"jobs:read"})
 
 	body := `{"user_id":"user-reassign","role_id":"role_1"}`
 	req := authedProjectRequest(http.MethodPost, "/v1/members", body, "proj-1")
@@ -344,7 +344,7 @@ func TestHandleAssignMember_InvalidatesCache(t *testing.T) {
 		w.Code)
 
 	// Cache should be invalidated.
-	_, ok := srv.permCache.Get("", "user-reassign")
+	_, ok := srv.permCache.Get("proj-1", "user-reassign")
 	require.False(t, ok)
 }
 

@@ -688,9 +688,9 @@ func TestTenantIsolation_RevokeAPIKey_CrossProject(t *testing.T) {
 	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		switch id {
 		case "key-a":
-			return &domain.APIKey{ID: "key-a", ProjectID: projectA, Name: "Key A", KeyHash: "h", KeyPrefix: "strait_a", CreatedAt: now, ExpiresAt: &expiresAt}, nil
+			return &domain.APIKey{ID: "key-a", ProjectID: projectA, Name: "Key A", KeyHash: "h", KeyPrefix: "strait_a", Scopes: []string{domain.ScopeJobsRead}, CreatedAt: now, ExpiresAt: &expiresAt}, nil
 		case "key-b":
-			return &domain.APIKey{ID: "key-b", ProjectID: projectB, Name: "Key B", KeyHash: "h", KeyPrefix: "strait_b", CreatedAt: now, ExpiresAt: &expiresAt}, nil
+			return &domain.APIKey{ID: "key-b", ProjectID: projectB, Name: "Key B", KeyHash: "h", KeyPrefix: "strait_b", Scopes: []string{domain.ScopeJobsRead}, CreatedAt: now, ExpiresAt: &expiresAt}, nil
 		}
 		return nil, nil
 	}
@@ -707,7 +707,7 @@ func TestTenantIsolation_RevokeAPIKey_CrossProject(t *testing.T) {
 	}{
 		{"own project key", "key-b", projectB, http.StatusOK},
 		{"cross project key", "key-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "key-a", "", http.StatusOK},
+		{"no project context is refused", "key-a", "", http.StatusBadRequest},
 		{"non-existent key", "key-nope", projectB, http.StatusNotFound},
 	}
 	for _, tt := range tests {
@@ -732,9 +732,9 @@ func TestTenantIsolation_RotateAPIKey_CrossProject(t *testing.T) {
 	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		switch id {
 		case "key-a":
-			return &domain.APIKey{ID: "key-a", ProjectID: projectA, Name: "Key A", KeyHash: "h", KeyPrefix: "strait_a", CreatedAt: now, ExpiresAt: &expiresAt}, nil
+			return &domain.APIKey{ID: "key-a", ProjectID: projectA, Name: "Key A", KeyHash: "h", KeyPrefix: "strait_a", Scopes: []string{domain.ScopeJobsRead}, CreatedAt: now, ExpiresAt: &expiresAt}, nil
 		case "key-b":
-			return &domain.APIKey{ID: "key-b", ProjectID: projectB, Name: "Key B", KeyHash: "h", KeyPrefix: "strait_b", CreatedAt: now, ExpiresAt: &expiresAt}, nil
+			return &domain.APIKey{ID: "key-b", ProjectID: projectB, Name: "Key B", KeyHash: "h", KeyPrefix: "strait_b", Scopes: []string{domain.ScopeJobsRead}, CreatedAt: now, ExpiresAt: &expiresAt}, nil
 		}
 		return nil, nil
 	}
@@ -754,7 +754,7 @@ func TestTenantIsolation_RotateAPIKey_CrossProject(t *testing.T) {
 	}{
 		{"own project key", "key-b", projectB, http.StatusCreated},
 		{"cross project key", "key-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "key-a", "", http.StatusCreated},
+		{"no project context is refused", "key-a", "", http.StatusBadRequest},
 		{"non-existent key", "key-nope", projectB, http.StatusNotFound},
 	}
 	for _, tt := range tests {

@@ -341,7 +341,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 				call: func(q *Queries) (*domain.APIKey, error) {
 					return q.GetAPIKeyByID(context.Background(), scopedProject(unitScopeProjectID), "key-1")
 				},
-				want: []any{"key-1"},
+				want: []any{"key-1", unitScopeProjectID},
 			},
 		}
 

@@ -108,6 +108,10 @@ type AutoRotateAPIKeysStore interface {
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 }
 
+// The reaper finds this capability by type assertion, so a store that stopped
+// matching it would silently stop rotating keys.
+var _ AutoRotateAPIKeysStore = (*store.Queries)(nil)
+
 // DLQJobDepth represents the dead-letter queue depth for a single job.
 type DLQJobDepth struct {
 	JobID             string

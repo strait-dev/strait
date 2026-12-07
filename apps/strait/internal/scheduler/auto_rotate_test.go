@@ -28,6 +28,8 @@ type mockAutoRotateStore struct {
 	createAuditEventFn func(ctx context.Context, ev *domain.AuditEvent) error
 }
 
+var _ AutoRotateAPIKeysStore = (*mockAutoRotateStore)(nil)
+
 func (m *mockAutoRotateStore) ListAPIKeysDueRotation(ctx context.Context) ([]domain.APIKey, error) {
 	if m.listDueRotationFn != nil {
 		return m.listDueRotationFn(ctx)
@@ -67,7 +69,7 @@ func (m *mockAutoRotateStore) MarkAPIKeyRotated(ctx context.Context, oldKeyID, n
 	return nil
 }
 
-func (m *mockAutoRotateStore) RevokeAPIKey(ctx context.Context, id string) error {
+func (m *mockAutoRotateStore) RevokeAPIKey(ctx context.Context, _ store.ProjectScope, id string) error {
 	if m.revokeAPIKeyFn != nil {
 		return m.revokeAPIKeyFn(ctx, id)
 	}
