@@ -31,6 +31,7 @@ var schemaNaturalKeys = map[string]string{
 	"outbox_claims":                        "outbox_id",
 	"org_members":                          "org_id,user_id",
 	"project_settings":                     "project_id",
+	"project_tombstones":                   "project_id",
 	"record_heads":                         "project_id",
 	"project_rate_limits":                  "project_id",
 	"query_plan_baselines":                 "query_name",
