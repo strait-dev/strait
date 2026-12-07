@@ -58,22 +58,10 @@ type runPayload struct {
 	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 }
 
-// runState reads a stored run status as a run state.
+// runState reads a stored run status.
 func runState(status string) (domain.RunStateName, bool) {
-	// Statuses the run tables store that are not state names.
-	switch status {
-	case string(domain.StatusExecuting), string(domain.StatusDequeued):
-		return domain.RunStateRunning, true
-	case string(domain.StatusDelayed):
-		return domain.RunStateScheduled, true
-	case string(domain.StatusCrashed), string(domain.StatusSystemFailed):
-		return domain.RunStateFailed, true
-	}
 	state, err := domain.ParseRunState(status)
-	if err != nil {
-		return "", false
-	}
-	return state, true
+	return state, err == nil
 }
 
 // decodeRun reads a run event. It reports false for an event that is not about a
@@ -197,8 +185,8 @@ func (f *fanout) audit(ctx context.Context, tx Store, event store.OutboxEvent, r
 	})
 }
 
-// webhooks queues one delivery per active subscription that names the run's new
-// state.
+// webhooks queues one delivery per active subscription that asks for the run's
+// new state.
 func (f *fanout) webhooks(ctx context.Context, tx Store, event store.OutboxEvent, run runPayload) error {
 	state, ok := runState(run.State)
 	if !ok {
@@ -213,10 +201,12 @@ func (f *fanout) webhooks(ctx context.Context, tx Store, event store.OutboxEvent
 		}
 		f.subscriptions[run.ProjectID] = subscriptions
 	}
-	eventType := domain.RunEventType(state)
-	var payload json.RawMessage
 	for _, sub := range subscriptions {
-		if !sub.Active || sub.ProjectID != run.ProjectID || !subscribes(sub.EventTypes, eventType) {
+		if !sub.Active || sub.ProjectID != run.ProjectID {
+			continue
+		}
+		eventType := subscribedType(sub.EventTypes, state)
+		if eventType == "" {
 			continue
 		}
 		written, err := tx.RunWebhookDeliveryExists(ctx, run.RunID, sub.ID, eventType, event.CreatedAt)
@@ -226,22 +216,20 @@ func (f *fanout) webhooks(ctx context.Context, tx Store, event store.OutboxEvent
 		if written {
 			continue
 		}
-		if payload == nil {
-			detail := f.details[run.RunID]
-			payload, err = json.Marshal(map[string]any{
-				"type":       eventType,
-				"run_id":     run.RunID,
-				"job_id":     run.JobID,
-				"project_id": run.ProjectID,
-				"status":     run.State,
-				"attempt":    run.Attempt,
-				"result":     detail.Result,
-				"error":      detail.Error,
-				"timestamp":  event.CreatedAt.UTC(),
-			})
-			if err != nil {
-				return fmt.Errorf("marshal webhook payload: %w", err)
-			}
+		detail := f.details[run.RunID]
+		payload, err := json.Marshal(map[string]any{
+			"type":       eventType,
+			"run_id":     run.RunID,
+			"job_id":     run.JobID,
+			"project_id": run.ProjectID,
+			"status":     run.State,
+			"attempt":    run.Attempt,
+			"result":     detail.Result,
+			"error":      detail.Error,
+			"timestamp":  event.CreatedAt.UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("marshal webhook payload: %w", err)
 		}
 		due := time.Now()
 		if err := tx.CreateWebhookDelivery(ctx, &domain.WebhookDelivery{
@@ -263,8 +251,25 @@ func (f *fanout) webhooks(ctx context.Context, tx Store, event store.OutboxEvent
 	return nil
 }
 
-func subscribes(types []string, eventType string) bool {
-	return slices.Contains(types, eventType) || slices.Contains(types, "*")
+// subscribedType returns the event type a subscription gets a run's new state as,
+// or "" when it did not ask for it. A subscription gets one delivery per state
+// change: a dead lettered run is a failed one to a subscription that names
+// run.failed, and an expired run a canceled one to a subscription that names
+// run.canceled, which is how the executor sends them.
+func subscribedType(types []string, state domain.RunStateName) string {
+	asks := func(eventType string) bool {
+		return slices.Contains(types, eventType) || slices.Contains(types, "*")
+	}
+	switch {
+	case state == domain.RunStateDeadLetter && asks(domain.WebhookEventRunFailed):
+		return domain.WebhookEventRunFailed
+	case state == domain.RunStateExpired && asks(domain.WebhookEventRunCanceled):
+		return domain.WebhookEventRunCanceled
+	case asks(domain.RunEventType(state)):
+		return domain.RunEventType(state)
+	default:
+		return ""
+	}
 }
 
 func deliveryKey(eventID, targetID string) string {

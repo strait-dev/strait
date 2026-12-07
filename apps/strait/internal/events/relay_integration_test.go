@@ -130,7 +130,7 @@ func (f outboxFixture) exec(t *testing.T, query string, args ...any) {
 func (f outboxFixture) finishedRun(t *testing.T, job *domain.Job) *domain.JobRun {
 	t.Helper()
 	run := testutil.MustCreateRun(t, f.ctx, f.queries, job, nil)
-	require.NoError(t, f.queries.UpdateRunStatus(f.ctx, run.ID, domain.StatusQueued, domain.StatusCanceled, nil))
+	require.NoError(t, f.queries.UpdateRunStatus(f.ctx, run.ID, domain.RunStateQueued, domain.RunStateCanceled, nil))
 	return run
 }
 

@@ -75,8 +75,6 @@ None. It owns no table. Types with `Scan` and `Value` are written and read by `i
 - `RunStateName` refuses to encode or store an unknown or empty value. A response or struct that
   may hold no state needs `omitempty` or a plain string.
 - `FailureReasonNone` is the empty reason and is stored as `NULL`.
-- `run_status_cdc.go` keeps the old status names for `internal/cdc` and the cron scheduler.
-  Nothing else may use them.
 
 ## Testing
 

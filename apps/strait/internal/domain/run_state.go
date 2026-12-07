@@ -72,6 +72,9 @@ func (s RunStateName) Valid() bool { return slices.Contains(runStates, s) }
 // IsFinal reports whether a run in this state never moves again.
 func (s RunStateName) IsFinal() bool { return s.Valid() && len(runMoves[s]) == 0 }
 
+// IsTerminal is IsFinal, under the name the workflow statuses use.
+func (s RunStateName) IsTerminal() bool { return s.IsFinal() }
+
 // HoldsConcurrencySlot reports whether a run in this state counts against
 // concurrency limits. A waiting or paused run has given its slot back.
 func (s RunStateName) HoldsConcurrencySlot() bool { return s == RunStateRunning }

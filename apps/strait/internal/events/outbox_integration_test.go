@@ -308,9 +308,23 @@ func TestOutboxCapture(t *testing.T) {
 	t.Run("EVT-001 a run publishes its creation and its end", func(t *testing.T) {
 		f := newOutboxFixture(t)
 		run := testutil.MustCreateRun(t, f.ctx, f.queries, f.job, nil)
-		require.NoError(t, f.queries.UpdateRunStatus(f.ctx, run.ID, domain.StatusQueued, domain.StatusCanceled, nil))
+		require.NoError(t, f.queries.UpdateRunStatus(f.ctx, run.ID, domain.RunStateQueued, domain.RunStateCanceled, nil))
 
 		assert.Equal(t, []string{"run.created:queued", "run.state_changed:canceled"}, f.topics(t, "run"))
+	})
+
+	t.Run("EVT-001 a resumed run publishes that it is queued", func(t *testing.T) {
+		f := newOutboxFixture(t)
+		run := testutil.MustCreateRun(t, f.ctx, f.queries, f.job, nil)
+		_, err := eventsDB.Pool.Exec(f.ctx, `UPDATE job_run_state SET status = 'paused' WHERE run_id = $1`, run.ID)
+		require.NoError(t, err)
+		f.clearOutbox(t)
+
+		// Resuming keeps the paused status and starts a new ready generation.
+		_, err = eventsDB.Pool.Exec(f.ctx, `UPDATE job_run_state SET ready_generation = ready_generation + 1 WHERE run_id = $1`, run.ID)
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"run.state_changed:queued"}, f.topics(t, "run"))
 	})
 
 	t.Run("EVT-037 a job change publishes a cache event", func(t *testing.T) {
@@ -336,7 +350,7 @@ func FuzzOutboxPayloadCarriesNoRunValues(f *testing.F) {
 		fixture := newOutboxFixture(t)
 		run := testutil.MustCreateRun(t, fixture.ctx, fixture.queries, fixture.job,
 			&testutil.RunOpts{Payload: []byte(`{"input":"` + canary + `"}`)})
-		require.NoError(t, fixture.queries.UpdateRunStatus(fixture.ctx, run.ID, domain.StatusQueued, domain.StatusCanceled,
+		require.NoError(t, fixture.queries.UpdateRunStatus(fixture.ctx, run.ID, domain.RunStateQueued, domain.RunStateCanceled,
 			map[string]any{"error": canary}))
 
 		require.NotZero(t, fixture.count(t, `SELECT count(*) FROM event_outbox`))

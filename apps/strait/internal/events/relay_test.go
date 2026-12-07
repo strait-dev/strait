@@ -727,3 +727,28 @@ func TestRelayAnalyticsExport(t *testing.T) {
 		assert.Len(t, memory.exported, 2)
 	})
 }
+
+func TestRelayWebhookEventType(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		types []string
+		state domain.RunStateName
+		want  string
+	}{
+		"its own state":                     {types: []string{"run.running"}, state: domain.RunStateRunning, want: "run.running"},
+		"another state":                     {types: []string{"run.completed"}, state: domain.RunStateRunning},
+		"dead letter sent as failed":        {types: []string{"run.failed"}, state: domain.RunStateDeadLetter, want: "run.failed"},
+		"dead letter by name":               {types: []string{"run.dead_letter"}, state: domain.RunStateDeadLetter, want: "run.dead_letter"},
+		"both names get one delivery":       {types: []string{"run.dead_letter", "run.failed"}, state: domain.RunStateDeadLetter, want: "run.failed"},
+		"expired sent as canceled":          {types: []string{"run.canceled"}, state: domain.RunStateExpired, want: "run.canceled"},
+		"expired by name":                   {types: []string{"run.expired"}, state: domain.RunStateExpired, want: "run.expired"},
+		"a wildcard follows the executor":   {types: []string{"*"}, state: domain.RunStateDeadLetter, want: "run.failed"},
+		"timed out is not sent as failed":   {types: []string{"run.failed"}, state: domain.RunStateTimedOut},
+		"workflow types match no run state": {types: []string{"workflow.failed"}, state: domain.RunStateFailed},
+	} {
+		t.Run("EVT-027 "+name, func(t *testing.T) {
+			assert.Equal(t, tc.want, subscribedType(tc.types, tc.state))
+		})
+	}
+}

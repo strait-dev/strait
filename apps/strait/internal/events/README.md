@@ -103,6 +103,8 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
 - Sinks take the project from the event row, never from its payload.
 - `last_error` holds the sink and the kind of failure only. An error's text can repeat a payload,
   a secret, or a URL with credentials.
+- A subscription gets one delivery per state change. A `dead_letter` run is sent as
+  `run.failed`, and an `expired` one as `run.canceled`, to a subscription that names those.
 - The executor writes some webhook deliveries in the transaction that moves the run. The relay
   skips a subscription that already has a delivery of the same type from that transaction.
 - Capture triggers fire for writers with no project context, so the `event_outbox` insert policy

@@ -169,7 +169,8 @@ CREATE TRIGGER event_capture_delete AFTER DELETE ON job_runs
 
 -- A run's state moves in job_run_state, job_run_active_claims and job_run_terminal_state.
 -- A queued run that returns to the queue after a claim keeps its status, so a new ready
--- generation counts as a move when it follows a claim or starts a new attempt.
+-- generation counts as a move when it follows a claim or starts a new attempt. A paused run
+-- that is resumed keeps the paused status too, and its new ready generation queues it.
 CREATE FUNCTION capture_job_run_state_moved() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -178,11 +179,13 @@ BEGIN
     SELECT n.project_id, n.environment_id, 'run.state_changed', 'run', n.run_id::text,
            jsonb_build_object(
                'run_id', n.run_id, 'job_id', n.job_id, 'project_id', n.project_id,
-               'state', n.status, 'attempt', n.attempt, 'execution_mode', n.execution_mode,
+               'state', CASE WHEN n.status = 'paused' AND o.status = 'paused' THEN 'queued' ELSE n.status END,
+               'attempt', n.attempt, 'execution_mode', n.execution_mode,
                'scheduled_at', n.scheduled_at, 'started_at', n.started_at, 'finished_at', n.finished_at)
     FROM new_states n
     JOIN old_states o ON o.run_id = n.run_id
     WHERE n.status IS DISTINCT FROM o.status
+       OR (n.status = 'paused' AND n.ready_generation IS DISTINCT FROM o.ready_generation)
        OR (n.status = 'queued'
            AND n.ready_generation IS DISTINCT FROM o.ready_generation
            AND (n.attempt IS DISTINCT FROM o.attempt
