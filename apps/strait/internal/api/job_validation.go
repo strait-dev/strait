@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
+
+	"strait/internal/domain"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/robfig/cron/v3"
@@ -20,6 +23,9 @@ func validateCreateJobCronFields(req *CreateJobRequest) error {
 		}
 		if _, err := parser.Parse(req.Cron); err != nil {
 			return huma.Error400BadRequest("invalid cron expression")
+		}
+		if err := checkScheduleInterval(req.Cron); err != nil {
+			return huma.Error400BadRequest(err.Error())
 		}
 	}
 	if req.ExecutionWindowCron != "" {
@@ -45,6 +51,12 @@ func validateOptionalCron(expr *string, invalidMessage string) error {
 		return huma.Error400BadRequest(invalidMessage)
 	}
 	return nil
+}
+
+// checkScheduleInterval refuses a schedule that fires more often than
+// min_schedule_interval_secs.
+func checkScheduleInterval(expr string) error {
+	return domain.CheckScheduleInterval(expr, domain.DefaultMinScheduleIntervalSecs*time.Second)
 }
 
 // queueNameRe is the allowed pattern for queue names: alphanumerics, dashes,
