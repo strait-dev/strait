@@ -30,7 +30,8 @@ func (q *Queries) QueuedRunsUpTo(ctx context.Context, limit int64) (int64, error
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.QueuedRunsUpTo")
 	defer span.End()
 
-	query := fmt.Sprintf(`SELECT count(*) FROM (SELECT 1 FROM runs WHERE state = '%s' LIMIT $1) q`, domain.RunStateQueued)
+	// The state is a literal so the partial index on queued runs applies.
+	const query = `SELECT count(*) FROM (SELECT 1 FROM runs WHERE state = 'queued' LIMIT $1) q`
 	var queued int64
 	if err := q.db.QueryRow(ctx, query, limit).Scan(&queued); err != nil {
 		return 0, fmt.Errorf("count queued runs: %w", err)
