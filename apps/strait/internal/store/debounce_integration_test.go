@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,16 +64,6 @@ func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
 
 	initialID := d1.ID
 	initialCreatedAt := d1.CreatedAt
-	var xminBeforeNoop string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text
-		FROM debounce_pending
-		WHERE job_id = $1 AND debounce_key = $2`,
-
-		job.ID, "replace-key").
-		Scan(&xminBeforeNoop))
 
 	same := &domain.DebouncePending{
 		JobID:       job.ID,
@@ -85,20 +77,6 @@ func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
 	require.NoError(t, q.UpsertDebouncePending(ctx,
 		same))
 
-	var xminAfterNoop string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text
-		FROM debounce_pending
-		WHERE job_id = $1 AND debounce_key = $2`,
-
-		job.ID, "replace-key").
-		Scan(&xminAfterNoop))
-	require.Equal(t, xminBeforeNoop,
-
-		xminAfterNoop,
-	)
 	require.Equal(t, initialID,
 
 		same.
@@ -447,4 +425,61 @@ func TestDeleteDebouncePending(t *testing.T) {
 		)
 
 	}
+}
+
+// A trigger that arrives while a poller is firing the slot waits for that
+// transaction and then starts a new pending row. It is never dropped.
+func TestUpsertDebouncePending_DuringFireStartsNewPending(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-during-fire"))
+	first := &domain.DebouncePending{
+		JobID:       job.ID,
+		ProjectID:   job.ProjectID,
+		DebounceKey: "firing",
+		Payload:     json.RawMessage(`{"v":1}`),
+		TriggeredBy: "api",
+		FireAt:      time.Now().UTC().Add(-time.Minute),
+	}
+	require.NoError(t, q.UpsertDebouncePending(ctx, first))
+
+	second := &domain.DebouncePending{
+		JobID:       job.ID,
+		ProjectID:   job.ProjectID,
+		DebounceKey: "firing",
+		Payload:     json.RawMessage(`{"v":2}`),
+		TriggeredBy: "api",
+		FireAt:      time.Now().UTC().Add(time.Minute),
+	}
+	upserted := make(chan error, 1)
+	var wg conc.WaitGroup
+	defer wg.Wait()
+
+	require.NoError(t, q.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+		claimed, ok, err := q.ClaimDueDebouncePendingInTx(txCtx, tx, first.ID)
+		require.NoError(t, err)
+		require.True(t, ok)
+
+		wg.Go(func() { upserted <- q.UpsertDebouncePending(ctx, second) })
+		select {
+		case err := <-upserted:
+			require.Failf(t, "the upsert did not wait for the firing transaction", "error: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+
+		completed, err := q.CompleteDebouncePendingInTx(txCtx, tx, claimed.ID, claimed.FireAt)
+		require.NoError(t, err)
+		require.True(t, completed)
+		return nil
+	}))
+	require.NoError(t, <-upserted)
+	require.NotEqual(t, first.ID, second.ID, "the new trigger has its own pending row")
+
+	var payload string
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT payload::text FROM debounce_pending WHERE job_id = $1 AND debounce_key = $2`,
+		job.ID, "firing").Scan(&payload))
+	require.JSONEq(t, `{"v":2}`, payload)
 }

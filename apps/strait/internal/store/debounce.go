@@ -13,6 +13,11 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
+// UpsertDebouncePending replaces the pending trigger of a job's debounce key.
+//
+// The write is one ON CONFLICT DO UPDATE so that it takes the row lock a firing
+// poller holds. When the poller commits first, PostgreSQL finds the row gone and
+// inserts this trigger as a new pending row instead of dropping it.
 func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebouncePending) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertDebouncePending")
 	defer span.End()
@@ -21,35 +26,20 @@ func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebounceP
 		d.ID = uuid.Must(uuid.NewV7()).String()
 	}
 
-	// One INSERT ... ON CONFLICT, so a pending row the poller or the sweep deletes
-	// while this runs is inserted again rather than lost (specs/debounce). A
-	// trigger identical to the pending one leaves the row as it is.
 	query := `
-		WITH upserted AS (
-			INSERT INTO debounce_pending AS p (id, job_id, project_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at)
-			VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12)
-			ON CONFLICT (job_id, debounce_key) DO UPDATE
-			SET payload = EXCLUDED.payload,
-			    tags = EXCLUDED.tags,
-			    priority = EXCLUDED.priority,
-			    concurrency_key = EXCLUDED.concurrency_key,
-			    ttl_secs = EXCLUDED.ttl_secs,
-			    triggered_by = EXCLUDED.triggered_by,
-			    created_by = EXCLUDED.created_by,
-			    fire_at = EXCLUDED.fire_at
-			WHERE ROW(p.payload, p.tags, p.priority, p.concurrency_key, p.ttl_secs, p.triggered_by, p.created_by, p.fire_at)
-			      IS DISTINCT FROM
-			      ROW(EXCLUDED.payload, EXCLUDED.tags, EXCLUDED.priority, EXCLUDED.concurrency_key, EXCLUDED.ttl_secs, EXCLUDED.triggered_by, EXCLUDED.created_by, EXCLUDED.fire_at)
-			RETURNING id, created_at
-		)
-		SELECT id, created_at FROM upserted
-		UNION ALL
-		SELECT id, created_at
-		FROM debounce_pending
-		WHERE job_id = $2
-		  AND debounce_key = $4
-		  AND NOT EXISTS (SELECT 1 FROM upserted)
-		LIMIT 1`
+		INSERT INTO debounce_pending AS p (id, job_id, project_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12)
+		ON CONFLICT (job_id, debounce_key) DO UPDATE
+		SET payload = EXCLUDED.payload,
+		    tags = EXCLUDED.tags,
+		    priority = EXCLUDED.priority,
+		    concurrency_key = EXCLUDED.concurrency_key,
+		    ttl_secs = EXCLUDED.ttl_secs,
+		    triggered_by = EXCLUDED.triggered_by,
+		    created_by = EXCLUDED.created_by,
+		    fire_at = EXCLUDED.fire_at
+		WHERE p.project_id = EXCLUDED.project_id
+		RETURNING p.id, p.created_at`
 
 	err := q.db.QueryRow(ctx, query,
 		d.ID, d.JobID, d.ProjectID, d.DebounceKey, d.Payload, d.Tags,
@@ -106,6 +96,9 @@ func (q *Queries) DeleteDebouncePending(ctx context.Context, id string) error {
 	return nil
 }
 
+// ClaimDueDebouncePending locks a due pending trigger and returns it. The lock
+// lasts as long as the surrounding transaction, so a caller that creates the run
+// must claim, insert and complete in one transaction.
 func (q *Queries) ClaimDueDebouncePending(ctx context.Context, id string) (*domain.DebouncePending, bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimDueDebouncePending")
 	defer span.End()
@@ -115,6 +108,7 @@ func (q *Queries) ClaimDueDebouncePending(ctx context.Context, id string) (*doma
 		FROM debounce_pending
 		WHERE id = $1
 		  AND fire_at <= NOW()
+		FOR UPDATE
 	`, id)
 	d, err := scanDebouncePending(row)
 	if err != nil {
@@ -124,6 +118,16 @@ func (q *Queries) ClaimDueDebouncePending(ctx context.Context, id string) (*doma
 		return nil, false, fmt.Errorf("claim due debounce pending: %w", err)
 	}
 	return d, true, nil
+}
+
+// ClaimDueDebouncePendingInTx is ClaimDueDebouncePending on the given transaction.
+func (q *Queries) ClaimDueDebouncePendingInTx(ctx context.Context, tx DBTX, id string) (*domain.DebouncePending, bool, error) {
+	return q.withDB(tx).ClaimDueDebouncePending(ctx, id)
+}
+
+// CompleteDebouncePendingInTx is CompleteDebouncePending on the given transaction.
+func (q *Queries) CompleteDebouncePendingInTx(ctx context.Context, tx DBTX, id string, fireAt time.Time) (bool, error) {
+	return q.withDB(tx).CompleteDebouncePending(ctx, id, fireAt)
 }
 
 func (q *Queries) CompleteDebouncePending(ctx context.Context, id string, fireAt time.Time) (bool, error) {

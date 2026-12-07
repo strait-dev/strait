@@ -167,7 +167,7 @@ Quiet ==
   /\ slot' = [slot EXCEPT !.due = TRUE]
   /\ UNCHANGED <<slotLock, accepted, nextSlot, fired, ppc, claim>>
 
-\* store.LockDueDebouncePending (one transaction), or the plain read of a due
+\* store.ClaimDueDebouncePending (one transaction), or the plain read of a due
 \* row (two transactions).
 ClaimSlot(p) ==
   /\ ppc[p] = "idle"

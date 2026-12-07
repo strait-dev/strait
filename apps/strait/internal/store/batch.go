@@ -48,6 +48,9 @@ func (q *Queries) CountBatchBufferItems(ctx context.Context, jobID, batchKey str
 	return count, nil
 }
 
+// DrainBatchBuffer deletes and returns the oldest buffered items of one batch.
+// Every drainer locks rows in the same order, so a second drainer waits for the
+// first and each item is returned once.
 func (q *Queries) DrainBatchBuffer(ctx context.Context, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DrainBatchBuffer")
 	defer span.End()
@@ -58,9 +61,9 @@ func (q *Queries) DrainBatchBuffer(ctx context.Context, jobID, batchKey string, 
 			WHERE id IN (
 				SELECT id FROM batch_buffer
 				WHERE job_id = $1 AND batch_key = $2
-				ORDER BY created_at ASC
+				ORDER BY created_at ASC, id ASC
 				LIMIT $3
-				FOR UPDATE SKIP LOCKED
+				FOR UPDATE
 			)
 			RETURNING id, job_id, project_id, batch_key, payload, tags, priority, triggered_by, created_by, created_at
 		)

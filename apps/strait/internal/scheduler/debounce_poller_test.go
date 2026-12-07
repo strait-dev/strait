@@ -176,6 +176,14 @@ func (m *mockDebounceStore) ReleaseAdvisoryLock(_ context.Context, _ int64) erro
 	return nil
 }
 
+func (m *mockDebounceStore) ClaimDueDebouncePendingInTx(ctx context.Context, _ store.DBTX, id string) (*domain.DebouncePending, bool, error) {
+	return m.ClaimDueDebouncePending(ctx, id)
+}
+
+func (m *mockDebounceStore) CompleteDebouncePendingInTx(ctx context.Context, _ store.DBTX, id string, fireAt time.Time) (bool, error) {
+	return m.CompleteDebouncePending(ctx, id, fireAt)
+}
+
 func (m *mockDebounceStore) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
 	m.mu.Lock()
 	m.txCalls++

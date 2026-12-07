@@ -25,9 +25,15 @@ type DebouncePoller struct {
 	interval time.Duration
 }
 
-type debounceAdmissionTransactioner interface {
+// debounceTxStore lets the poller claim a pending trigger, create its run and
+// delete it in one transaction.
+type debounceTxStore interface {
 	WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error
+	ClaimDueDebouncePendingInTx(ctx context.Context, tx store.DBTX, id string) (*domain.DebouncePending, bool, error)
+	CompleteDebouncePendingInTx(ctx context.Context, tx store.DBTX, id string, fireAt time.Time) (bool, error)
 }
+
+var _ debounceTxStore = (*store.Queries)(nil)
 
 func NewDebouncePoller(s store.DebounceStore, q queue.Queue, interval time.Duration) *DebouncePoller {
 	if interval <= 0 {
@@ -68,35 +74,84 @@ func (p *DebouncePoller) pollLocked(ctx context.Context) error {
 	}
 
 	for _, item := range items {
-		claimed, ok, err := p.store.ClaimDueDebouncePending(ctx, item.ID)
-		if err != nil {
-			slog.Error("debounce poller: claim", "id", item.ID, "job_id", item.JobID, "error", err)
-			continue
+		p.fireDue(ctx, item)
+	}
+	return nil
+}
+
+// fireDue turns one due pending trigger into a run. The claim locks the row until
+// the run is committed and the row deleted, so a trigger that arrives meanwhile
+// waits and then starts a new pending row.
+func (p *DebouncePoller) fireDue(ctx context.Context, item domain.DebouncePending) {
+	var claimed *domain.DebouncePending
+	err := p.inFireTx(ctx, item.ProjectID, func(txCtx context.Context, tx store.DBTX) error {
+		pending, ok, err := p.claimPending(txCtx, tx, item.ID)
+		if err != nil || !ok {
+			return err
 		}
-		if !ok {
-			continue
+		claimed = pending
+		if err := p.fireDebounce(txCtx, tx, *pending); err != nil {
+			return err
 		}
-		if err := p.fireDebounce(ctx, *claimed); err != nil {
-			if errors.Is(err, usage.ErrOverLimit) {
-				// A project limit refused the run, exactly as it would refuse a direct trigger.
-				// The pending fire is dropped so it does not retry into the next period.
-				slog.Warn("debounce poller: dropping fire, project limit reached", "id", item.ID, "job_id", item.JobID, "error", err)
-			} else {
-				slog.Error("debounce poller: fire", "id", item.ID, "job_id", item.JobID, "error", err)
-				if errors.Is(err, queue.ErrEnqueueThrottled) || errors.Is(err, usage.ErrServiceDegraded) {
-					p.rescheduleThrottledPending(ctx, *claimed)
-				}
-				continue
+		return p.completePending(txCtx, tx, *pending)
+	})
+	switch {
+	case err == nil:
+	case claimed == nil:
+		slog.Error("debounce poller: claim", "id", item.ID, "job_id", item.JobID, "error", err)
+	default:
+		p.settleFailedFire(ctx, *claimed, err)
+	}
+}
+
+// settleFailedFire decides what happens to a pending trigger whose transaction
+// rolled back. It runs outside that transaction.
+func (p *DebouncePoller) settleFailedFire(ctx context.Context, d domain.DebouncePending, fireErr error) {
+	if errors.Is(fireErr, usage.ErrOverLimit) {
+		// A project limit refused the run, exactly as it would refuse a direct trigger.
+		// The pending fire is dropped so it does not retry into the next period.
+		slog.Warn("debounce poller: dropping fire, project limit reached", "id", d.ID, "job_id", d.JobID, "error", fireErr)
+	} else {
+		existing, getErr := p.store.GetRun(ctx, d.ID)
+		if getErr != nil && !errors.Is(getErr, store.ErrRunNotFound) {
+			slog.Warn("debounce poller: failed to verify existing debounce run", "id", d.ID, "job_id", d.JobID, "error", getErr)
+		}
+		if getErr != nil || existing == nil {
+			slog.Error("debounce poller: fire", "id", d.ID, "job_id", d.JobID, "error", fireErr)
+			if errors.Is(fireErr, queue.ErrEnqueueThrottled) || errors.Is(fireErr, usage.ErrServiceDegraded) {
+				p.rescheduleThrottledPending(ctx, d)
 			}
+			return
 		}
-		completed, err := p.store.CompleteDebouncePending(ctx, claimed.ID, claimed.FireAt)
-		if err != nil {
-			slog.Error("debounce poller: complete claimed pending", "id", claimed.ID, "job_id", claimed.JobID, "error", err)
-			continue
-		}
-		if !completed {
-			slog.Info("debounce poller: claimed pending superseded before completion", "id", claimed.ID, "job_id", claimed.JobID)
-		}
+	}
+	if err := p.completePending(ctx, nil, d); err != nil {
+		slog.Error("debounce poller: complete claimed pending", "id", d.ID, "job_id", d.JobID, "error", err)
+	}
+}
+
+func (p *DebouncePoller) claimPending(ctx context.Context, tx store.DBTX, id string) (*domain.DebouncePending, bool, error) {
+	if txStore, ok := p.store.(debounceTxStore); ok && tx != nil {
+		return txStore.ClaimDueDebouncePendingInTx(ctx, tx, id)
+	}
+	return p.store.ClaimDueDebouncePending(ctx, id)
+}
+
+// completePending deletes the pending trigger unless a newer one replaced it.
+func (p *DebouncePoller) completePending(ctx context.Context, tx store.DBTX, d domain.DebouncePending) error {
+	var (
+		completed bool
+		err       error
+	)
+	if txStore, ok := p.store.(debounceTxStore); ok && tx != nil {
+		completed, err = txStore.CompleteDebouncePendingInTx(ctx, tx, d.ID, d.FireAt)
+	} else {
+		completed, err = p.store.CompleteDebouncePending(ctx, d.ID, d.FireAt)
+	}
+	if err != nil {
+		return fmt.Errorf("complete debounce pending: %w", err)
+	}
+	if !completed {
+		slog.Info("debounce poller: claimed pending superseded before completion", "id", d.ID, "job_id", d.JobID)
 	}
 	return nil
 }
@@ -113,53 +168,38 @@ func (p *DebouncePoller) rescheduleThrottledPending(ctx context.Context, d domai
 	}
 }
 
-func (p *DebouncePoller) fireDebounce(ctx context.Context, d domain.DebouncePending) error {
+func (p *DebouncePoller) fireDebounce(ctx context.Context, tx store.DBTX, d domain.DebouncePending) error {
 	job, err := p.store.GetJob(ctx, d.JobID)
 	if err != nil {
 		return err
 	}
-	if !job.Enabled {
+	if !job.Enabled || job.Paused {
 		return nil
-	}
-	if job.Paused {
-		return nil
-	}
-	run := newDebounceRun(d, job, time.Now())
-
-	if err := p.withDebounceAdmissionGuard(ctx, job, func(enqueueCtx context.Context, tx store.DBTX) error {
-		if tx != nil {
-			return p.queue.EnqueueInTx(enqueueCtx, tx, run)
-		}
-		return queue.EnqueueWithRetry(enqueueCtx, p.queue, run, queue.DefaultInternalEnqueueRetryConfig())
-	}); err != nil {
-		existing, getErr := p.store.GetRun(ctx, run.ID)
-		if getErr == nil && existing != nil {
-			return nil
-		}
-		if getErr != nil && !errors.Is(getErr, store.ErrRunNotFound) {
-			slog.Warn("debounce poller: failed to verify existing debounce run", "id", d.ID, "run_id", run.ID, "error", getErr)
-		}
-		return err
-	}
-	return nil
-}
-
-func (p *DebouncePoller) withDebounceAdmissionGuard(ctx context.Context, job *domain.Job, fn func(context.Context, store.DBTX) error) error {
-	if txer, ok := p.store.(debounceAdmissionTransactioner); ok {
-		return txer.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
-			if _, err := tx.Exec(txCtx, "SELECT pg_advisory_xact_lock($1)", cronAdmissionLockID(job.ProjectID)); err != nil {
-				return fmt.Errorf("acquire debounce admission lock: %w", err)
-			}
-			if err := p.checkFireLimits(txCtx, job); err != nil {
-				return err
-			}
-			return fn(txCtx, tx)
-		})
 	}
 	if err := p.checkFireLimits(ctx, job); err != nil {
 		return err
 	}
-	return fn(ctx, nil)
+	run := newDebounceRun(d, job, time.Now())
+	if tx != nil {
+		return p.queue.EnqueueInTx(ctx, tx, run)
+	}
+	return queue.EnqueueWithRetry(ctx, p.queue, run, queue.DefaultInternalEnqueueRetryConfig())
+}
+
+// inFireTx runs fn in a transaction that holds the project's admission lock, so
+// the limit checks and the run insert cannot interleave with another admission.
+// A store without transactions runs fn directly.
+func (p *DebouncePoller) inFireTx(ctx context.Context, projectID string, fn func(context.Context, store.DBTX) error) error {
+	txStore, ok := p.store.(debounceTxStore)
+	if !ok {
+		return fn(ctx, nil)
+	}
+	return txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+		if _, err := tx.Exec(txCtx, "SELECT pg_advisory_xact_lock($1)", cronAdmissionLockID(projectID)); err != nil {
+			return fmt.Errorf("acquire debounce admission lock: %w", err)
+		}
+		return fn(txCtx, tx)
+	})
 }
 
 func (p *DebouncePoller) checkFireLimits(ctx context.Context, job *domain.Job) error {

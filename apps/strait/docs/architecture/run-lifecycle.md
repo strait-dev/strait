@@ -222,6 +222,17 @@ Strait derives keys for its own triggers: `schedule:<schedule_id>:<scheduled_tim
 schedule fire, `event:<event_id>:<subscription_id>` for an event, `debounce:<pending_id>` and
 `batch:...` for buffered triggers. The model of the claim is in `specs/triggers`.
 
+## Debounce and batch
+
+A job with a debounce window does not create a run when it is triggered. The trigger is written to
+one pending row per `(job, debounce_key)`, replacing the payload of the previous one and pushing
+`fire_at` out by the window. An empty `debounce_key` is a slot like any other, so every trigger of
+the job without a key shares it. The debounce poller locks a due row, creates the run and deletes
+the row in one transaction; a trigger that arrives meanwhile waits and then starts a new row.
+
+A job with batching buffers each trigger. The batch flusher deletes the buffered items and creates
+one run holding them in one transaction.
+
 ## Pipeline steps
 
 `internal/workflow` maps the end of a job run onto its step: `completed` completes the step and
