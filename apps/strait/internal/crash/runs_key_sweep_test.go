@@ -63,6 +63,7 @@ func TestJobRunsSweptWhileRetrying(t *testing.T) {
 		`SELECT count(*) FROM strait_pgque_ready_events WHERE run_id = ANY($1::uuid[])`, []string{old, orphan}))
 
 	t.Run("RUNS-035 a run being retried keeps its row and its key through every sweep", func(t *testing.T) {
+		require.NoError(t, sweepForgetResponses(ctx, s, 3), "the sweeps left every stored response")
 		res, err := s.TriggerOnce(ctx, held, key)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusOK, res.Status)

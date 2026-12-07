@@ -43,6 +43,21 @@ func sweepAgeRun(ctx context.Context, s *Stack, runID string, ago time.Duration)
 	return nil
 }
 
+// sweepForgetResponses drops the stored responses of the project, so the next
+// repeat of a key is answered by the run that holds it. A stored response is one
+// caller's: another caller with the same key meets only the run. want is the
+// number of keyed requests made, so a response deleted early fails here.
+func sweepForgetResponses(ctx context.Context, s *Stack, want int64) error {
+	tag, err := s.DB.Exec(ctx, `DELETE FROM idempotency_keys WHERE project_id = $1`, s.ProjectID())
+	if err != nil {
+		return fmt.Errorf("forget stored responses: %w", err)
+	}
+	if n := tag.RowsAffected(); n != want {
+		return fmt.Errorf("%d stored responses, want %d", n, want)
+	}
+	return nil
+}
+
 // sweepCountRows runs a query that returns one count.
 func sweepCountRows(ctx context.Context, s *Stack, query string, args ...any) (int, error) {
 	var n int
@@ -109,6 +124,7 @@ func TestPostgresKeyOutlivesRetention(t *testing.T) {
 	require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM runs WHERE id = $1`, past))
 
 	t.Run("DUR-077 retention keeps a run until its key window ends, so the key starts nothing new", func(t *testing.T) {
+		require.NoError(t, sweepForgetResponses(ctx, s, 2))
 		res, err := s.TriggerOnce(ctx, jobID, "dur-077-inside")
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusOK, res.Status)
