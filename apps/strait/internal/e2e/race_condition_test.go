@@ -315,7 +315,7 @@ func TestRace_StatsAggregationDuringCompletions(t *testing.T) {
 	const runCount = 5
 	runs := make([]*domain.JobRun, runCount)
 	for i := range runCount {
-		status := domain.StatusExecuting
+		status := domain.RunStateRunning
 		runs[i] = testutil.MustCreateRun(t, ctx, testStore, job, &testutil.RunOpts{
 			Status: &status,
 		})
@@ -327,7 +327,7 @@ func TestRace_StatsAggregationDuringCompletions(t *testing.T) {
 	for i := range runCount {
 		idx := i
 		wg.Go(func() {
-			_ = testStore.UpdateRunStatus(ctx, runs[idx].ID, domain.StatusExecuting, domain.StatusCompleted, map[string]any{
+			_ = testStore.UpdateRunStatus(ctx, runs[idx].ID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
 				"finished_at": time.Now(),
 			})
 		})
@@ -356,7 +356,7 @@ func TestRace_WebhookDeliveryRetryAndNew(t *testing.T) {
 
 	ctx := context.Background()
 	job := testutil.MustCreateJob(t, ctx, testStore, nil)
-	status := domain.StatusCompleted
+	status := domain.RunStateCompleted
 	run := testutil.MustCreateRun(t, ctx, testStore, job, &testutil.RunOpts{
 		Status: &status,
 	})

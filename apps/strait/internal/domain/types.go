@@ -5,29 +5,6 @@ import (
 	"time"
 )
 
-// RunStatus is the enum for job_runs.status.
-//
-//nolint:recvcheck // Scan requires a pointer receiver; Value uses value receiver by convention
-type RunStatus string
-
-const (
-	StatusDelayed      RunStatus = "delayed"
-	StatusQueued       RunStatus = "queued"
-	StatusDequeued     RunStatus = "dequeued"
-	StatusExecuting    RunStatus = "executing"
-	StatusWaiting      RunStatus = "waiting"
-	StatusCompleted    RunStatus = "completed"
-	StatusFailed       RunStatus = "failed"
-	StatusTimedOut     RunStatus = "timed_out"
-	StatusCrashed      RunStatus = "crashed"
-	StatusSystemFailed RunStatus = "system_failed"
-	StatusCanceled     RunStatus = "canceled"
-	StatusExpired      RunStatus = "expired"
-	StatusDeadLetter   RunStatus = "dead_letter"
-	StatusReplayStaged RunStatus = "replay_staged"
-	StatusPaused       RunStatus = "paused"
-)
-
 const (
 	TriggerManual        = "manual"
 	TriggerCron          = "cron"
@@ -100,34 +77,6 @@ type NotificationDelivery struct {
 	LeaseExpiry *time.Time      `json:"-"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
-}
-
-// Error class constants for run error categorization.
-const (
-	ErrorClassRateLimited = "rate_limited"
-	ErrorClassAuth        = "auth"
-	ErrorClassClient      = "client"
-	ErrorClassServer      = "server"
-	ErrorClassTransient   = "transient"
-	ErrorClassTimeout     = "timeout"
-	ErrorClassOOM         = "oom"
-	ErrorClassConnection  = "connection"
-	ErrorClassBudget      = "budget"
-	ErrorClassUnknown     = "unknown"
-)
-
-// ValidErrorClasses is the set of recognized error class values for API filtering.
-var ValidErrorClasses = map[string]bool{
-	ErrorClassRateLimited: true,
-	ErrorClassAuth:        true,
-	ErrorClassClient:      true,
-	ErrorClassServer:      true,
-	ErrorClassTransient:   true,
-	ErrorClassTimeout:     true,
-	ErrorClassOOM:         true,
-	ErrorClassConnection:  true,
-	ErrorClassBudget:      true,
-	ErrorClassUnknown:     true,
 }
 
 type EventType string
@@ -468,17 +417,19 @@ type JobSecret struct {
 }
 
 type JobRun struct {
-	ID                      string            `json:"id"`
-	JobID                   string            `json:"job_id"`
-	ProjectID               string            `json:"project_id"`
-	Tags                    map[string]string `json:"tags,omitempty"`
-	Status                  RunStatus         `json:"status"`
+	ID        string            `json:"id"`
+	JobID     string            `json:"job_id"`
+	ProjectID string            `json:"project_id"`
+	Tags      map[string]string `json:"tags,omitempty"`
+	// Status is omitted only by a value built without one, which no read from
+	// the database does; the empty state cannot be encoded.
+	Status                  RunStateName      `json:"status,omitempty" required:"true"`
 	Attempt                 int               `json:"attempt"`
 	Payload                 json.RawMessage   `json:"payload,omitempty"`
 	Result                  json.RawMessage   `json:"result,omitempty"`
 	Metadata                map[string]string `json:"metadata,omitempty"`
 	Error                   string            `json:"error,omitempty"`
-	ErrorClass              string            `json:"error_class,omitempty"`
+	FailureReason           FailureReason     `json:"failure_reason,omitempty"`
 	TriggeredBy             string            `json:"triggered_by"`
 	ScheduledAt             *time.Time        `json:"scheduled_at,omitempty"`
 	StartedAt               *time.Time        `json:"started_at,omitempty"`
@@ -857,46 +808,6 @@ type DeploymentVersion struct {
 	UpdatedBy              string                  `json:"updated_by,omitempty"`
 	CreatedAt              time.Time               `json:"created_at"`
 	UpdatedAt              time.Time               `json:"updated_at"`
-}
-
-// IsTerminal reports whether the run is in a final state where no further
-// state transitions or work are expected. Includes dead_letter — a
-// permanently-failed run that has exhausted retries IS terminal from every
-// callers' perspective (SSE handlers must hang up, webhooks/notifications
-// must fire, the reaper must skip it, replay/idempotency must consider it
-// already-resolved). Use IsDeadLetter when you need to distinguish DLQ
-// runs from normally-completed ones.
-func (s RunStatus) IsTerminal() bool {
-	switch s {
-	case StatusCompleted, StatusFailed, StatusTimedOut, StatusCrashed, StatusSystemFailed, StatusCanceled, StatusExpired, StatusDeadLetter:
-		return true
-	default:
-		return false
-	}
-}
-
-func (s RunStatus) IsValid() bool {
-	switch s {
-	case StatusDelayed, StatusQueued, StatusDequeued, StatusExecuting, StatusWaiting,
-		StatusCompleted, StatusFailed, StatusTimedOut, StatusCrashed, StatusSystemFailed,
-		StatusCanceled, StatusExpired, StatusDeadLetter, StatusReplayStaged, StatusPaused:
-		return true
-	default:
-		return false
-	}
-}
-
-func TerminalStatuses() []RunStatus {
-	return []RunStatus{
-		StatusCompleted,
-		StatusFailed,
-		StatusTimedOut,
-		StatusCrashed,
-		StatusSystemFailed,
-		StatusCanceled,
-		StatusExpired,
-		StatusDeadLetter,
-	}
 }
 
 // WorkflowRunStatus represents the status of a workflow run.

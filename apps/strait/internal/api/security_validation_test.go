@@ -123,7 +123,7 @@ func TestHandleSDKSpawn_RejectsEmptyResolvedJobID(t *testing.T) {
 			return &domain.Job{ID: "", ProjectID: "proj-1", Enabled: true}, nil
 		},
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-parent", Status: domain.StatusWaiting}, nil
+			return &domain.JobRun{ID: "run-parent", Status: domain.RunStateWaiting}, nil
 		},
 	}
 	srv := newTestServer(t, store, &mockQueue{}, nil)

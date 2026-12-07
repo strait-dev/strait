@@ -359,3 +359,66 @@ func TestRUNS096_StateListMatchesGlossary(t *testing.T) {
 	})
 	assert.ElementsMatch(t, glossaryRunStates, declared)
 }
+
+func TestDOM052_SkippedStatesRejected(t *testing.T) {
+	t.Parallel()
+	for _, move := range []runStateMove{
+		{from: RunStateScheduled, to: RunStateRunning},
+		{from: RunStateQueued, to: RunStateCompleted},
+		{from: RunStateQueued, to: RunStateWaiting},
+		{from: RunStatePaused, to: RunStateRunning},
+	} {
+		t.Run("DOM-052 "+string(move.from)+" to "+string(move.to), func(t *testing.T) {
+			t.Parallel()
+			requireInvalidMove(t, CheckRunMove(move.from, move.to), move.from, move.to)
+		})
+	}
+}
+
+func TestDOM057_RUNS090_UnknownStateInAMove(t *testing.T) {
+	t.Parallel()
+	for _, state := range []RunStateName{"", "bogus", "que\x00ued", "queued\x00", "executing"} {
+		t.Run("DOM-057 RUNS-090 "+strconv.Quote(string(state)), func(t *testing.T) {
+			t.Parallel()
+			requireUnknownValue(t, CheckRunMove(state, RunStateQueued), "run_state")
+			requireUnknownValue(t, CheckRunMove(RunStateQueued, state), "run_state")
+			_, err := ParseRunState(string(state))
+			requireUnknownValue(t, err, "run_state")
+		})
+	}
+}
+
+// FuzzDOM023_RunStateInput feeds the parser, the scanner, and the move check
+// any pair of strings: each accepts a known state or returns a typed error.
+func FuzzDOM023_RunStateInput(f *testing.F) {
+	for _, state := range glossaryRunStates {
+		f.Add(string(state), string(RunStateQueued))
+	}
+	f.Add("", "")
+	f.Add("DROP TABLE job_runs", "executing")
+
+	f.Fuzz(func(t *testing.T, from, to string) {
+		parsed, err := ParseRunState(from)
+		if err == nil {
+			require.True(t, parsed.Valid())
+		} else {
+			requireUnknownValue(t, err, "run_state")
+		}
+
+		var scanned RunStateName
+		require.Equal(t, err == nil, scanned.Scan(from) == nil)
+
+		moveErr := CheckRunMove(RunStateName(from), RunStateName(to))
+		if moveErr == nil {
+			require.Contains(t, NextRunStates(RunStateName(from)), RunStateName(to))
+		}
+	})
+}
+
+func TestFinalRunStatesList(t *testing.T) {
+	t.Parallel()
+	assert.ElementsMatch(t, []RunStateName{
+		RunStateCompleted, RunStateFailed, RunStateTimedOut,
+		RunStateExpired, RunStateCanceled, RunStateDeadLetter,
+	}, FinalRunStates())
+}

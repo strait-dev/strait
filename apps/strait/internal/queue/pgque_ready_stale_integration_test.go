@@ -27,7 +27,7 @@ func TestPgQue_ReconcileReadyRunsReemitsARunWhoseReadyEventWasLost(t *testing.T)
 		job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-lost-event-"+newID()))
 		q := mustPgQueQueue(t)
 
-		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Status: domain.StatusQueued, Priority: 5}
+		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Status: domain.RunStateQueued, Priority: 5}
 		require.NoError(t, st.CreateRun(ctx, run))
 
 		// The marker says an event was sent a minute ago; no event is in flight.
@@ -60,7 +60,7 @@ func TestPgQue_ReconcileReadyRunsReemitsARunWhoseReadyEventWasLost(t *testing.T)
 		job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-fresh-event-"+newID()))
 		q := mustPgQueQueue(t)
 
-		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Status: domain.StatusQueued, Priority: 5}
+		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Status: domain.RunStateQueued, Priority: 5}
 		require.NoError(t, st.CreateRun(ctx, run))
 		_, err := testDB.Pool.Exec(ctx, `
 			INSERT INTO strait_pgque_ready_events (run_id, ready_generation, emitted_at)

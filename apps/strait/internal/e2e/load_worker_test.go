@@ -119,12 +119,9 @@ func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 	runID := asString(t, runData, "id")
 	runToken := makeE2ERunToken(t, runID)
 
-	err := testStore.UpdateRunStatus(ctx, runID, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+	err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 		"started_at": time.Now().UTC(),
 	})
-	require.NoError(t, err)
-
-	err = testStore.UpdateRunStatus(ctx, runID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
 	require.NoError(t, err)
 
 	const heartbeats = 1000

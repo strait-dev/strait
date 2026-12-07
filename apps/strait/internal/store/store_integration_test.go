@@ -736,7 +736,7 @@ func TestCreateRun_Delayed(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.Equal(t, domain.
-		StatusDelayed,
+		RunStateScheduled,
 		run.
 			Status)
 
@@ -749,7 +749,7 @@ func TestGetRun(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-get-run"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	run.Attempt = 3
 	run.Payload = []byte(`{"input":true}`)
 	run.Result = []byte(`{"out":123}`)
@@ -836,28 +836,18 @@ func TestGetRunByIdempotencyKey_AllowsTerminalReplayAndReturnsLatest(t *testing.
 	)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		first.ID, domain.
-			StatusQueued,
+			RunStateQueued,
 		domain.
-			StatusDequeued,
+			RunStateRunning,
 
 		map[string]any{"started_at": time.Now().UTC()}))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		first.ID, domain.
-			StatusDequeued,
+			RunStateRunning,
 		domain.
-			StatusExecuting,
+			RunStateFailed,
 
-		map[string]any{
-			"started_at": time.
-				Now().UTC(),
-		}))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		first.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusFailed,
-
-		map[string]any{"finished_at": time.Now().UTC(),
+		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC(),
 			"error": "exhausted"}))
 
 	second := baseRun(job, newID())
@@ -1020,25 +1010,18 @@ func TestCreateRun_IdempotencyConflict_AllowsAfterTerminal(t *testing.T) {
 	)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		first.ID, domain.
-			StatusQueued,
+			RunStateQueued,
 		domain.
-			StatusDequeued,
+			RunStateRunning,
 
 		map[string]any{"started_at": time.Now().UTC()}))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		first.ID, domain.
-			StatusDequeued,
+			RunStateRunning,
 		domain.
-			StatusExecuting,
+			RunStateFailed,
 
-		map[string]any{}))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		first.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusFailed,
-
-		map[string]any{"finished_at": time.Now().UTC(),
+		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC(),
 			"error": "done"}))
 
 	// Transition first to terminal state.
@@ -1107,12 +1090,12 @@ func TestIdempotencyIndex_AllTerminalStatusesAllowReuse(t *testing.T) {
 
 	terminalStatuses := []struct {
 		name   string
-		status domain.RunStatus
+		status domain.RunStateName
 	}{
-		{"failed", domain.StatusFailed},
-		{"completed", domain.StatusCompleted},
-		{"timed_out", domain.StatusTimedOut},
-		{"canceled", domain.StatusCanceled},
+		{"failed", domain.RunStateFailed},
+		{"completed", domain.RunStateCompleted},
+		{"timed_out", domain.RunStateTimedOut},
+		{"canceled", domain.RunStateCanceled},
 	}
 
 	for _, tt := range terminalStatuses {
@@ -1127,27 +1110,20 @@ func TestIdempotencyIndex_AllTerminalStatusesAllowReuse(t *testing.T) {
 				run))
 			require.NoError(t, q.UpdateRunStatus(ctx,
 				run.ID, domain.
-					StatusQueued,
-				domain.StatusDequeued,
+					RunStateQueued,
+				domain.RunStateRunning,
 
 				map[string]any{"started_at": time.
 					Now().
 					UTC()}))
 			require.NoError(t, q.UpdateRunStatus(ctx,
 				run.ID, domain.
-					StatusDequeued,
-				domain.
-					StatusExecuting,
-
-				map[string]any{}),
-			)
-			require.NoError(t, q.UpdateRunStatus(ctx,
-				run.ID, domain.
-					StatusExecuting,
+					RunStateRunning,
 				tt.status,
 				map[string]any{"finished_at": time.Now().
 					UTC(),
-					"error": "test",
+					"error":          "test",
+					"failure_reason": testutil.FailureReasonFor(tt.status),
 				}))
 
 			// Move through FSM to terminal.
@@ -1193,19 +1169,20 @@ func TestListRunsByProject(t *testing.T) {
 	other := mustCreateJob(t, ctx, q, testutil.ID("project-list-runs-by-project-other"))
 
 	queued1 := baseRun(job, newID())
-	queued1.Status = domain.StatusQueued
+	queued1.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued1,
 	))
 
 	failed := baseRun(job, newID())
-	failed.Status = domain.StatusFailed
+	failed.Status = domain.RunStateFailed
+	failed.FailureReason = domain.FailureReasonJobError
 	require.NoError(t, q.CreateRun(ctx,
 		failed,
 	))
 
 	queued2 := baseRun(job, newID())
-	queued2.Status = domain.StatusQueued
+	queued2.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued2,
 	))
@@ -1215,7 +1192,7 @@ func TestListRunsByProject(t *testing.T) {
 		otherRun,
 	))
 
-	status := domain.StatusQueued
+	status := domain.RunStateQueued
 	filtered, err := q.ListRunsByProject(ctx, projectID, &status, nil, nil, nil, nil, nil, nil, nil, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, filtered,
@@ -1226,7 +1203,7 @@ func TestListRunsByProject(t *testing.T) {
 		require.False(t, run.ProjectID !=
 			projectID ||
 			run.Status !=
-				domain.StatusQueued,
+				domain.RunStateQueued,
 		)
 
 	}
@@ -1314,15 +1291,15 @@ func TestUpdateRunStatus(t *testing.T) {
 	}
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		fields))
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusDequeued,
+		RunStateRunning,
 		got.
 			Status)
 	require.False(t, got.StartedAt ==
@@ -1349,8 +1326,8 @@ func TestUpdateRunStatusMetadataIsAppendOnly(t *testing.T) {
 	}
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		fields))
 
@@ -1390,17 +1367,17 @@ func TestUpdateRunStatusReturningOld(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	oldStatus, err := q.UpdateRunStatusReturningOld(ctx, run.ID, domain.StatusQueued, domain.StatusDequeued, nil)
+	oldStatus, err := q.UpdateRunStatusReturningOld(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		oldStatus,
 	)
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusDequeued,
+		RunStateRunning,
 		got.
 			Status)
 
@@ -1413,11 +1390,11 @@ func TestUpdateRunStatus_InvalidTransition(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-run-status-invalid"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.UpdateRunStatus(ctx, run.ID, domain.StatusCompleted, domain.StatusExecuting, nil)
+	err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateCompleted, domain.RunStateRunning, nil)
 	require.Error(t, err)
 
 }
@@ -1432,7 +1409,7 @@ func TestUpdateRunStatus_OptimisticLock(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted, nil)
+	err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil)
 	require.True(t, errors.Is(err, store.
 		ErrRunConflict,
 	))
@@ -1446,7 +1423,7 @@ func TestUpdateRunStatus_WithFields(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-run-status-fields"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -1458,9 +1435,9 @@ func TestUpdateRunStatus_WithFields(t *testing.T) {
 	}
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusExecuting,
+			RunStateRunning,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		fields,
 	))
@@ -1468,7 +1445,7 @@ func TestUpdateRunStatus_WithFields(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		got.
 			Status)
 	require.True(t, jsonEqual(got.Result,
@@ -1566,17 +1543,17 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	oldCompleted := baseRun(job, newID())
-	oldCompleted.Status = domain.StatusExecuting
+	oldCompleted.Status = domain.RunStateRunning
 	finishedOldCompleted := now.Add(-31 * 24 * time.Hour)
 	require.NoError(t, q.CreateRun(ctx,
 		oldCompleted,
 	))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		oldCompleted.
-			ID, domain.StatusExecuting,
+			ID, domain.RunStateRunning,
 
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		map[string]any{"finished_at": finishedOldCompleted}))
 
@@ -1589,7 +1566,7 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 	}
 
 	oldTimedOut := baseRun(job, newID())
-	oldTimedOut.Status = domain.StatusTimedOut
+	oldTimedOut.Status = domain.RunStateTimedOut
 	finishedOldTimedOut := now.Add(-91 * 24 * time.Hour)
 	oldTimedOut.FinishedAt = &finishedOldTimedOut
 	require.NoError(t, q.CreateRun(ctx,
@@ -1603,7 +1580,7 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 	}
 
 	recentCompleted := baseRun(job, newID())
-	recentCompleted.Status = domain.StatusCompleted
+	recentCompleted.Status = domain.RunStateCompleted
 	finishedRecent := now.Add(-5 * 24 * time.Hour)
 	recentCompleted.FinishedAt = &finishedRecent
 	require.NoError(t, q.CreateRun(ctx,
@@ -1611,7 +1588,7 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 	))
 
 	queued := baseRun(job, newID())
-	queued.Status = domain.StatusQueued
+	queued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued,
 	))
@@ -1799,7 +1776,7 @@ func seedRetentionSideRows(t *testing.T, ctx context.Context, runIDs ...string) 
 		}
 		if _, err := testDB.Pool.Exec(ctx, `
 			INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-			VALUES ($1, 'queued', 'executing', 1, '{"source":"retention-test"}'::jsonb)`, runID); err != nil {
+			VALUES ($1, 'queued', 'running', 1, '{"source":"retention-test"}'::jsonb)`, runID); err != nil {
 			require.Failf(t, "test failure",
 
 				"seed lifecycle event for %s: %v", runID, err)
@@ -1984,7 +1961,7 @@ func TestInsertEvent(t *testing.T) {
 		Type:    domain.EventStateChange,
 		Level:   "info",
 		Message: "state changed",
-		Data:    []byte(`{"from":"queued","to":"dequeued"}`),
+		Data:    []byte(`{"from":"queued","to":"running"}`),
 	}
 	require.NoError(t, q.InsertEvent(
 		ctx, event,
@@ -2028,19 +2005,12 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 	activeRun := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		activeRun.ID,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 		domain.
-			StatusDequeued,
+			RunStateRunning,
 
 		nil,
 	))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		activeRun.ID,
-		domain.StatusDequeued,
-		domain.
-			StatusExecuting,
-
-		nil))
 
 	event := &domain.RunEvent{RunID: activeRun.ID, Type: domain.EventLog, Level: "info", Message: "active event", Data: []byte(`{"ok":true}`)}
 	require.NoError(t, q.InsertEventForActiveRun(ctx, event,
@@ -2386,26 +2356,18 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 	terminalRun := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		terminalRun.
-			ID, domain.StatusQueued,
+			ID, domain.RunStateQueued,
 		domain.
-			StatusDequeued,
+			RunStateRunning,
 
 		nil,
 	))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		terminalRun.
-			ID, domain.StatusDequeued,
+			ID, domain.RunStateRunning,
 
 		domain.
-			StatusExecuting,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		terminalRun.
-			ID, domain.StatusExecuting,
-
-		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		map[string]any{"finished_at": time.Now()}))
 
@@ -2480,25 +2442,26 @@ func TestQueueStats(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-queue-stats"))
 
 	queued := baseRun(job, newID())
-	queued.Status = domain.StatusQueued
+	queued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued,
 	))
 
 	executing := baseRun(job, newID())
-	executing.Status = domain.StatusExecuting
+	executing.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		executing,
 	))
 
 	delayed := baseRun(job, newID())
-	delayed.Status = domain.StatusDelayed
+	delayed.Status = domain.RunStateScheduled
 	require.NoError(t, q.CreateRun(ctx,
 		delayed,
 	))
 
 	failed := baseRun(job, newID())
-	failed.Status = domain.StatusFailed
+	failed.Status = domain.RunStateFailed
+	failed.FailureReason = domain.FailureReasonJobError
 	require.NoError(t, q.CreateRun(ctx,
 		failed,
 	))
@@ -2508,27 +2471,21 @@ func TestQueueStats(t *testing.T) {
 	require.False(t, stats.
 		Queued !=
 		1 || stats.
-		Executing !=
-		1 || stats.Delayed !=
+		Running !=
+		1 || stats.Scheduled !=
 		1,
 	)
 
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		queued.ID,
-		domain.StatusQueued,
-		domain.StatusDequeued,
+		domain.RunStateQueued,
+		domain.RunStateRunning,
 		nil,
 	))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		queued.ID,
-		domain.StatusDequeued,
-		domain.StatusExecuting,
-		nil,
-	))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		queued.ID,
-		domain.StatusExecuting,
-		domain.StatusCompleted,
+		domain.RunStateRunning,
+		domain.RunStateCompleted,
 		nil,
 	))
 
@@ -2537,8 +2494,8 @@ func TestQueueStats(t *testing.T) {
 	require.False(t, stats.
 		Queued !=
 		0 || stats.
-		Executing !=
-		1 || stats.Delayed !=
+		Running !=
+		1 || stats.Scheduled !=
 		1,
 	)
 }
@@ -2596,15 +2553,8 @@ func TestRunCheckpointsConcurrentSequenceAllocation(t *testing.T) {
 	run := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			StatusDequeued,
-		domain.
-			StatusExecuting,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		nil))
 
@@ -2786,7 +2736,7 @@ func TestAreAllDescendantsTerminal(t *testing.T) {
 	parent := mustCreateRun(t, ctx, q, job)
 	child := baseRun(job, newID())
 	child.ParentRunID = parent.ID
-	child.Status = domain.StatusExecuting
+	child.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		child),
 	)
@@ -2796,9 +2746,9 @@ func TestAreAllDescendantsTerminal(t *testing.T) {
 	require.False(t, allTerminal)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		child.ID, domain.
-			StatusExecuting,
+			RunStateRunning,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		map[string]any{"finished_at": time.
 			Now()}))
@@ -3626,7 +3576,7 @@ func TestWebhookDelivery_EnqueueRunWebhookAndListPendingRun(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-enqueue-run"))
 	run := mustCreateRun(t, ctx, q, job)
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	run.Result = []byte(`{"ok":true}`)
 
 	enqueued, err := q.EnqueueRunWebhook(ctx, job, run, 7)
@@ -4213,22 +4163,23 @@ func TestGetJobHealthStats(t *testing.T) {
 	since := now.Add(-time.Hour)
 
 	type runFixture struct {
-		status      domain.RunStatus
+		status      domain.RunStateName
 		startOffset time.Duration
 		endOffset   time.Duration
 		setTimes    bool
 		createdAt   time.Time
+		reason      domain.FailureReason
 	}
 
 	fixtures := []runFixture{
-		{status: domain.StatusCompleted, startOffset: -60 * time.Second, endOffset: -50 * time.Second, setTimes: true, createdAt: now.Add(-55 * time.Second)},
-		{status: domain.StatusFailed, startOffset: -120 * time.Second, endOffset: -100 * time.Second, setTimes: true, createdAt: now.Add(-110 * time.Second)},
-		{status: domain.StatusTimedOut, startOffset: -180 * time.Second, endOffset: -150 * time.Second, setTimes: true, createdAt: now.Add(-170 * time.Second)},
-		{status: domain.StatusCrashed, startOffset: -240 * time.Second, endOffset: -200 * time.Second, setTimes: true, createdAt: now.Add(-230 * time.Second)},
-		{status: domain.StatusSystemFailed, startOffset: -300 * time.Second, endOffset: -250 * time.Second, setTimes: true, createdAt: now.Add(-290 * time.Second)},
-		{status: domain.StatusCanceled, setTimes: false, createdAt: now.Add(-20 * time.Second)},
-		{status: domain.StatusExpired, setTimes: false, createdAt: now.Add(-10 * time.Second)},
-		{status: domain.StatusCompleted, startOffset: -3 * time.Hour, endOffset: -2*time.Hour - 50*time.Minute, setTimes: true, createdAt: now.Add(-3 * time.Hour)},
+		{status: domain.RunStateCompleted, startOffset: -60 * time.Second, endOffset: -50 * time.Second, setTimes: true, createdAt: now.Add(-55 * time.Second)},
+		{status: domain.RunStateFailed, reason: domain.FailureReasonJobError, startOffset: -120 * time.Second, endOffset: -100 * time.Second, setTimes: true, createdAt: now.Add(-110 * time.Second)},
+		{status: domain.RunStateTimedOut, startOffset: -180 * time.Second, endOffset: -150 * time.Second, setTimes: true, createdAt: now.Add(-170 * time.Second)},
+		{status: domain.RunStateDeadLetter, reason: domain.FailureReasonCrash, startOffset: -240 * time.Second, endOffset: -200 * time.Second, setTimes: true, createdAt: now.Add(-230 * time.Second)},
+		{status: domain.RunStateDeadLetter, reason: domain.FailureReasonSystemError, startOffset: -300 * time.Second, endOffset: -250 * time.Second, setTimes: true, createdAt: now.Add(-290 * time.Second)},
+		{status: domain.RunStateCanceled, setTimes: false, createdAt: now.Add(-20 * time.Second)},
+		{status: domain.RunStateExpired, setTimes: false, createdAt: now.Add(-10 * time.Second)},
+		{status: domain.RunStateCompleted, startOffset: -3 * time.Hour, endOffset: -2*time.Hour - 50*time.Minute, setTimes: true, createdAt: now.Add(-3 * time.Hour)},
 	}
 
 	for i, fixture := range fixtures {
@@ -4244,9 +4195,9 @@ func TestGetJobHealthStats(t *testing.T) {
 
 		if _, err := testDB.Pool.Exec(ctx, `
 			INSERT INTO job_runs (
-				id, job_id, project_id, status, attempt, payload, triggered_by, created_at, started_at, finished_at
-			) VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, 'manual', $5, $6, $7)
-		`, runID, job.ID, job.ProjectID, fixture.status, fixture.createdAt, startedAt, finishedAt); err != nil {
+				id, job_id, project_id, status, attempt, payload, triggered_by, created_at, started_at, finished_at, failure_reason
+			) VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, 'manual', $5, $6, $7, $8)
+		`, runID, job.ID, job.ProjectID, fixture.status, fixture.createdAt, startedAt, finishedAt, fixture.reason); err != nil {
 			require.Failf(t, "test failure",
 
 				"insert job_runs fixture %d error = %v", i, err)
@@ -5429,7 +5380,7 @@ func baseRun(job *domain.Job, id string) *domain.JobRun {
 		ID:            id,
 		JobID:         job.ID,
 		ProjectID:     job.ProjectID,
-		Status:        domain.StatusQueued,
+		Status:        domain.RunStateQueued,
 		Attempt:       1,
 		Payload:       []byte(`{"hello":"world"}`),
 		TriggeredBy:   domain.TriggerManual,
@@ -5563,13 +5514,13 @@ func TestQuota_CountProjectQueuedRuns(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-quota-queued"))
 
 	queued := baseRun(job, newID())
-	queued.Status = domain.StatusQueued
+	queued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued,
 	))
 
 	delayed := baseRun(job, newID())
-	delayed.Status = domain.StatusDelayed
+	delayed.Status = domain.RunStateScheduled
 	scheduled := time.Now().UTC().Add(2 * time.Minute)
 	delayed.ScheduledAt = &scheduled
 	require.NoError(t, q.CreateRun(ctx,
@@ -5577,14 +5528,14 @@ func TestQuota_CountProjectQueuedRuns(t *testing.T) {
 	))
 
 	executing := baseRun(job, newID())
-	executing.Status = domain.StatusExecuting
+	executing.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		executing,
 	))
 
 	otherJob := mustCreateJob(t, ctx, q, testutil.ID("project-quota-queued-other"))
 	otherQueued := baseRun(otherJob, newID())
-	otherQueued.Status = domain.StatusQueued
+	otherQueued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		otherQueued,
 	))
@@ -5603,7 +5554,7 @@ func TestQuota_CountProjectActiveRuns(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-quota-active"))
 
 	dequeued := baseRun(job, newID())
-	dequeued.Status = domain.StatusDequeued
+	dequeued.Status = domain.RunStateRunning
 	started := time.Now().UTC().Add(-1 * time.Minute)
 	dequeued.StartedAt = &started
 	require.NoError(t, q.CreateRun(ctx,
@@ -5611,7 +5562,7 @@ func TestQuota_CountProjectActiveRuns(t *testing.T) {
 	))
 
 	executing := baseRun(job, newID())
-	executing.Status = domain.StatusExecuting
+	executing.Status = domain.RunStateRunning
 	heartbeat := time.Now().UTC()
 	executing.HeartbeatAt = &heartbeat
 	require.NoError(t, q.CreateRun(ctx,
@@ -5619,14 +5570,14 @@ func TestQuota_CountProjectActiveRuns(t *testing.T) {
 	))
 
 	queued := baseRun(job, newID())
-	queued.Status = domain.StatusQueued
+	queued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued,
 	))
 
 	otherJob := mustCreateJob(t, ctx, q, testutil.ID("project-quota-active-other"))
 	otherExecuting := baseRun(otherJob, newID())
-	otherExecuting.Status = domain.StatusExecuting
+	otherExecuting.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		otherExecuting,
 	))
@@ -5683,7 +5634,7 @@ func TestRunMgmt_ListStaleRuns(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-runs"))
 
 	stale := baseRun(job, newID())
-	stale.Status = domain.StatusExecuting
+	stale.Status = domain.RunStateRunning
 	staleStarted := time.Now().UTC().Add(-15 * time.Minute)
 	stale.StartedAt = &staleStarted
 	require.NoError(t, q.CreateRun(ctx,
@@ -5691,7 +5642,7 @@ func TestRunMgmt_ListStaleRuns(t *testing.T) {
 	)
 
 	fresh := baseRun(job, newID())
-	fresh.Status = domain.StatusExecuting
+	fresh.Status = domain.RunStateRunning
 	freshStarted := time.Now().UTC().Add(-5 * time.Minute)
 	fresh.StartedAt = &freshStarted
 	require.NoError(t, q.CreateRun(ctx,
@@ -5699,7 +5650,7 @@ func TestRunMgmt_ListStaleRuns(t *testing.T) {
 	)
 
 	queued := baseRun(job, newID())
-	queued.Status = domain.StatusQueued
+	queued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued,
 	))
@@ -5741,7 +5692,7 @@ func TestRunMgmt_ListStaleRuns_ExcludesWorkerMode(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-runs-worker"))
 
 	httpRun := baseRun(job, newID())
-	httpRun.Status = domain.StatusExecuting
+	httpRun.Status = domain.RunStateRunning
 	httpRun.ExecutionMode = domain.ExecutionModeHTTP
 	started := time.Now().UTC().Add(-15 * time.Minute)
 	httpRun.StartedAt = &started
@@ -5750,7 +5701,7 @@ func TestRunMgmt_ListStaleRuns_ExcludesWorkerMode(t *testing.T) {
 	))
 
 	workerRun := baseRun(job, newID())
-	workerRun.Status = domain.StatusExecuting
+	workerRun.Status = domain.RunStateRunning
 	workerRun.ExecutionMode = domain.ExecutionModeWorker
 	workerRun.StartedAt = &started
 	require.NoError(t, q.CreateRun(ctx,
@@ -5785,10 +5736,10 @@ func TestRunMgmt_ListStaleRuns_IncludesActiveClaimOverlay(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-active-claim"))
 
 	stale := baseRun(job, newID())
-	stale.Status = domain.StatusQueued
+	stale.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx, stale))
 	fresh := baseRun(job, newID())
-	fresh.Status = domain.StatusQueued
+	fresh.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx, fresh))
 
 	insertActiveClaim := func(runID string, startedAt time.Time) {
@@ -5809,7 +5760,7 @@ func TestRunMgmt_ListStaleRuns_IncludesActiveClaimOverlay(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, stale.ID, runs[0].ID)
-	require.Equal(t, domain.StatusExecuting, runs[0].Status)
+	require.Equal(t, domain.RunStateRunning, runs[0].Status)
 }
 
 func TestRunMgmt_ListDueRuns(t *testing.T) {
@@ -5820,14 +5771,14 @@ func TestRunMgmt_ListDueRuns(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-due-runs"))
 
 	due := baseRun(job, newID())
-	due.Status = domain.StatusDelayed
+	due.Status = domain.RunStateScheduled
 	dueAt := time.Now().UTC().Add(-10 * time.Minute)
 	due.ScheduledAt = &dueAt
 	require.NoError(t, q.CreateRun(ctx,
 		due))
 
 	notDue := baseRun(job, newID())
-	notDue.Status = domain.StatusDelayed
+	notDue.Status = domain.RunStateScheduled
 	notDueAt := time.Now().UTC().Add(10 * time.Minute)
 	notDue.ScheduledAt = &notDueAt
 	require.NoError(t, q.CreateRun(ctx,
@@ -5835,7 +5786,7 @@ func TestRunMgmt_ListDueRuns(t *testing.T) {
 	))
 
 	queuedPast := baseRun(job, newID())
-	queuedPast.Status = domain.StatusQueued
+	queuedPast.Status = domain.RunStateQueued
 	queuedPastAt := time.Now().UTC().Add(-20 * time.Minute)
 	queuedPast.ScheduledAt = &queuedPastAt
 	require.NoError(t, q.CreateRun(ctx,
@@ -5863,21 +5814,21 @@ func TestRunMgmt_ListExpiredRuns(t *testing.T) {
 	future := time.Now().UTC().Add(10 * time.Minute)
 
 	expiredDelayed := baseRun(job, newID())
-	expiredDelayed.Status = domain.StatusDelayed
+	expiredDelayed.Status = domain.RunStateScheduled
 	expiredDelayed.ExpiresAt = &past
 	require.NoError(t, q.CreateRun(ctx,
 		expiredDelayed,
 	))
 
 	expiredQueued := baseRun(job, newID())
-	expiredQueued.Status = domain.StatusQueued
+	expiredQueued.Status = domain.RunStateQueued
 	expiredQueued.ExpiresAt = &past
 	require.NoError(t, q.CreateRun(ctx,
 		expiredQueued,
 	))
 
 	notExpiredQueued := baseRun(job, newID())
-	notExpiredQueued.Status = domain.StatusQueued
+	notExpiredQueued.Status = domain.RunStateQueued
 	notExpiredQueued.ExpiresAt = &future
 	require.NoError(t, q.CreateRun(ctx,
 		notExpiredQueued,
@@ -5885,7 +5836,7 @@ func TestRunMgmt_ListExpiredRuns(t *testing.T) {
 	)
 
 	expiredExecuting := baseRun(job, newID())
-	expiredExecuting.Status = domain.StatusExecuting
+	expiredExecuting.Status = domain.RunStateRunning
 	expiredExecuting.ExpiresAt = &past
 	require.NoError(t, q.CreateRun(ctx,
 		expiredExecuting,
@@ -5893,7 +5844,7 @@ func TestRunMgmt_ListExpiredRuns(t *testing.T) {
 	)
 
 	expiredActiveClaim := baseRun(job, newID())
-	expiredActiveClaim.Status = domain.StatusQueued
+	expiredActiveClaim.Status = domain.RunStateQueued
 	expiredActiveClaim.ExpiresAt = &past
 	require.NoError(t, q.CreateRun(ctx, expiredActiveClaim))
 	_, err := testDB.Pool.Exec(ctx, `
@@ -5917,53 +5868,6 @@ func TestRunMgmt_ListExpiredRuns(t *testing.T) {
 		ID] ||
 		!got[expiredQueued.
 			ID])
-
-}
-
-func TestRunMgmt_ListStaleDequeued(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-dequeued"))
-
-	stale := baseRun(job, newID())
-	stale.Status = domain.StatusDequeued
-	require.NoError(t, q.CreateRun(ctx,
-		stale),
-	)
-
-	fresh := baseRun(job, newID())
-	fresh.Status = domain.StatusDequeued
-	require.NoError(t, q.CreateRun(ctx,
-		fresh),
-	)
-
-	executing := baseRun(job, newID())
-	executing.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		executing,
-	))
-
-	oldStartedAt := time.Now().UTC().Add(-10 * time.Minute)
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET started_at = $1 WHERE id = $2", oldStartedAt, stale.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"update stale started_at error = %v", err)
-	}
-	recentStartedAt := time.Now().UTC().Add(-1 * time.Minute)
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET started_at = $1 WHERE id = $2", recentStartedAt, fresh.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"update fresh started_at error = %v", err)
-	}
-
-	runs, err := q.ListStaleDequeued(ctx, 5*time.Minute)
-	require.NoError(t, err)
-	require.Len(t, runs, 1)
-	require.Equal(t, stale.
-		ID,
-		runs[0].ID)
 
 }
 
@@ -6622,24 +6526,17 @@ func TestListDeadLetterRuns(t *testing.T) {
 	run := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		nil))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusDequeued,
+			RunStateRunning,
 		domain.
-			StatusExecuting,
+			RunStateDeadLetter,
 
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusDeadLetter,
-
-		nil),
+		map[string]any{"failure_reason": domain.FailureReasonJobError}),
 	)
 
 	// Transition run to dead_letter: queued -> dequeued -> executing -> dead_letter
@@ -6656,7 +6553,7 @@ func TestListDeadLetterRuns(t *testing.T) {
 		runs[0].
 			ID)
 	require.Equal(t, domain.
-		StatusDeadLetter,
+		RunStateDeadLetter,
 
 		runs[0].Status,
 	)
@@ -6673,24 +6570,17 @@ func TestReplayDeadLetterRun(t *testing.T) {
 	run := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		nil))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusDequeued,
+			RunStateRunning,
 		domain.
-			StatusExecuting,
+			RunStateDeadLetter,
 
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusDeadLetter,
-
-		nil),
+		map[string]any{"failure_reason": domain.FailureReasonJobError}),
 	)
 
 	// Transition to dead_letter
@@ -6699,7 +6589,7 @@ func TestReplayDeadLetterRun(t *testing.T) {
 	replayed, err := q.ReplayDeadLetterRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		replayed.
 			Status,
 	)
@@ -6903,22 +6793,15 @@ func TestListRunLineage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run3.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		nil))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run3.ID, domain.
-			StatusDequeued,
+			RunStateRunning,
 		domain.
-			StatusExecuting,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run3.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		map[string]any{
 			"finished_at": time.
@@ -6937,7 +6820,7 @@ func TestListRunLineage(t *testing.T) {
 
 		lineage[2].ID)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		lineage[2].Status,
 	)
 	require.True(t, jsonEqual(lineage[2].Result,
@@ -9116,7 +8999,7 @@ func TestDeleteJob_ActiveRunsBlocked(t *testing.T) {
 
 	// Create a queued run.
 	run := baseRun(job, newID())
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -9138,27 +9021,20 @@ func TestDeleteJob_CompletedRunsAllowed(t *testing.T) {
 
 	// Create a completed run.
 	run := baseRun(job, newID())
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		nil))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusDequeued,
+			RunStateRunning,
 		domain.
-			StatusExecuting,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		nil))
 
@@ -9443,7 +9319,7 @@ func TestListRunsByTag(t *testing.T) {
 		JobID:         job.ID,
 		ProjectID:     projectID,
 		Tags:          map[string]string{"team": "infra"},
-		Status:        domain.StatusQueued,
+		Status:        domain.RunStateQueued,
 		Attempt:       1,
 		TriggeredBy:   domain.TriggerManual,
 		JobVersion:    job.Version,
@@ -9456,7 +9332,7 @@ func TestListRunsByTag(t *testing.T) {
 		JobID:         job.ID,
 		ProjectID:     projectID,
 		Tags:          map[string]string{"team": "platform"},
-		Status:        domain.StatusQueued,
+		Status:        domain.RunStateQueued,
 		Attempt:       1,
 		TriggeredBy:   domain.TriggerManual,
 		JobVersion:    job.Version,
@@ -10447,18 +10323,18 @@ func TestGetPerformanceAnalytics(t *testing.T) {
 	projectID := testutil.ID("project-analytics-" + newID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Slug: new("analytics-job-" + newID())})
 
-	statuses := []domain.RunStatus{
-		domain.StatusCompleted,
-		domain.StatusCompleted,
-		domain.StatusCompleted,
-		domain.StatusFailed,
-		domain.StatusFailed,
-		domain.StatusTimedOut,
+	statuses := []domain.RunStateName{
+		domain.RunStateCompleted,
+		domain.RunStateCompleted,
+		domain.RunStateCompleted,
+		domain.RunStateFailed,
+		domain.RunStateFailed,
+		domain.RunStateTimedOut,
 	}
 
 	now := time.Now().UTC()
 	for i, st := range statuses {
-		run := testutil.BuildRun(job, &testutil.RunOpts{Status: testutil.Ptr(domain.StatusQueued)})
+		run := testutil.BuildRun(job, &testutil.RunOpts{Status: testutil.Ptr(domain.RunStateQueued)})
 		require.NoError(t, pq.Enqueue(ctx,
 			run))
 
@@ -10467,9 +10343,9 @@ func TestGetPerformanceAnalytics(t *testing.T) {
 		createdAt := startedAt.Add(-15 * time.Second)
 		if _, err := testDB.Pool.Exec(ctx, `
 			UPDATE job_runs
-			SET status = $2, started_at = $3, finished_at = $4, created_at = $5
+			SET status = $2, started_at = $3, finished_at = $4, created_at = $5, failure_reason = $6
 			WHERE id = $1
-		`, run.ID, st, startedAt, finishedAt, createdAt); err != nil {
+		`, run.ID, st, startedAt, finishedAt, createdAt, testutil.FailureReasonFor(st)); err != nil {
 			require.Failf(t, "test failure",
 
 				"update run(%d) status/times error = %v", i, err)
@@ -10553,7 +10429,7 @@ func TestGetJobHealthStats_RecentWindow(t *testing.T) {
 
 			"update runRecentCompleted error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'failed', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runRecentFailed.ID, now.Add(-6*time.Minute), recentStartB, recentEndB); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'failed', failure_reason = 'job_error', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runRecentFailed.ID, now.Add(-6*time.Minute), recentStartB, recentEndB); err != nil {
 		require.Failf(t, "test failure",
 
 			"update runRecentFailed error = %v", err)
@@ -10588,7 +10464,7 @@ func TestEventTriggerCreateAndGetByEventKey(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-create-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	trigger := &domain.EventTrigger{
@@ -10633,7 +10509,7 @@ func TestEventTriggerGetByEventKeyForProjectScopesLookup(t *testing.T) {
 	mustClean(t, ctx)
 
 	foreignProjectID := testutil.ID("proj-event-trigger-foreign-" + newID())
-	_, foreignRun := mustCreateJobRunWithBuildFactory(t, ctx, q, foreignProjectID, domain.StatusWaiting)
+	_, foreignRun := mustCreateJobRunWithBuildFactory(t, ctx, q, foreignProjectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	foreignTrigger := &domain.EventTrigger{
@@ -10674,8 +10550,8 @@ func TestEventTriggerCreate_AllowsSameEventKeyAcrossProjects(t *testing.T) {
 
 	projectA := testutil.ID("proj-event-trigger-same-key-a-" + newID())
 	projectB := testutil.ID("proj-event-trigger-same-key-b-" + newID())
-	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectA, domain.StatusWaiting)
-	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, projectB, domain.StatusWaiting)
+	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectA, domain.RunStateWaiting)
+	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, projectB, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	eventKey := "evt-shared-" + newID()
@@ -10738,7 +10614,7 @@ func TestEventTriggerCreate_RejectsDuplicateEventKeyWithinProject(t *testing.T) 
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-dupe-key-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	eventKey := "evt-dupe-" + newID()
@@ -10809,7 +10685,7 @@ func TestEventTriggerGetByJobRunID(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-job-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 	trigger := &domain.EventTrigger{
 		ID:          newID(),
@@ -10841,7 +10717,7 @@ func TestUpdateEventTriggerStatus(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-update-status-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-update-status-"+newID(), time.Now().UTC().Add(-time.Minute), nil, nil)
 
 	response := json.RawMessage(`{"ok":true}`)
@@ -10885,7 +10761,7 @@ func TestUpdateEventTriggerStatusFrom_Conflict(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-cas-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	receivedAt := now.Add(time.Minute)
@@ -10913,7 +10789,7 @@ func TestSetEventTriggerSentBy(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-sent-by-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-sent-by-"+newID(), time.Now().UTC(), nil, nil)
 	require.NoError(t, q.SetEventTriggerSentBy(ctx, trigger.
 		ID, "api-key-123",
@@ -10936,7 +10812,7 @@ func TestUpdateEventTriggerNotifyStatus(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-notify-status-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-notify-status-"+newID(), time.Now().UTC(), nil, nil)
 	require.NoError(t, q.UpdateEventTriggerNotifyStatus(ctx,
 		trigger.ID, "sent",
@@ -10961,8 +10837,8 @@ func TestListEventTriggersByProject_Filters(t *testing.T) {
 	otherProjectID := testutil.ID("proj-event-trigger-list-project-other-" + newID())
 
 	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	_, runOther := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
+	_, runOther := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-wf-waiting-"+newID(), now.Add(-30*time.Second), nil)
@@ -11000,7 +10876,7 @@ func TestListEventTriggersByProject_EnvironmentFilter(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-list-env-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 
 	prod := &domain.EventTrigger{
@@ -11052,7 +10928,7 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-stats-env-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 	receivedAt := now.Add(time.Minute)
 
@@ -11126,8 +11002,8 @@ func TestListEventTriggersByKeyPrefix_ProjectScoping(t *testing.T) {
 
 	projectID := testutil.ID("proj-event-trigger-list-prefix-" + newID())
 	otherProjectID := testutil.ID("proj-event-trigger-list-prefix-other-" + newID())
-	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.StatusWaiting)
+	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
+	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.RunStateWaiting)
 
 	prefix := "batch.prefix."
 	now := time.Now().UTC()
@@ -11169,7 +11045,7 @@ func TestListEventTriggersByProject_Cursor(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-list-cursor-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-cursor-new-"+newID(), now.Add(-time.Minute), nil, nil)
 	middle := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-cursor-middle-"+newID(), now.Add(-2*time.Minute), nil, nil)
@@ -11191,7 +11067,7 @@ func TestListEventTriggersExpired(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-list-expired-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 	expired := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-expired-old-"+newID(), now.Add(-2*time.Hour), nil, new(now.Add(-time.Minute)))
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-expired-future-"+newID(), now.Add(-2*time.Hour), nil, new(now.Add(2*time.Hour)))
@@ -11212,7 +11088,7 @@ func TestListEventTriggersReceivedWithStaleSteps(t *testing.T) {
 
 	projectID := testutil.ID("proj-event-trigger-list-stale-" + newID())
 	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
-	_, jobRun := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, jobRun := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 
 	oldReceived := time.Now().UTC().Add(-time.Minute)
 	staleStep := mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-stale-step-"+newID(), oldReceived.Add(-time.Second), &oldReceived)
@@ -11282,7 +11158,7 @@ func TestCancelEventTriggerByJobRun_WaitingOnly(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-cancel-job-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	waiting := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-cancel-job-waiting-"+newID(), time.Now().UTC(), nil, nil)
 	receivedAt := time.Now().UTC().Add(-time.Minute)
 	received := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusReceived, "evt-cancel-job-received-"+newID(), time.Now().UTC(), &receivedAt, nil)
@@ -11316,7 +11192,7 @@ func TestCountEventTriggersFinishedBefore(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-count-finished-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	oldReceived := now.Add(-3 * time.Hour)
@@ -11339,8 +11215,8 @@ func TestEventTriggersFinishedBeforeForProject_EnvironmentFilter(t *testing.T) {
 
 	projectID := testutil.ID("proj-event-trigger-finished-env-" + newID())
 	otherProjectID := testutil.ID("proj-event-trigger-finished-env-other-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	_, otherRun := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
+	_, otherRun := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	oldReceived := now.Add(-3 * time.Hour)
@@ -11434,7 +11310,7 @@ func TestDeleteEventTriggersFinishedBefore(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-delete-finished-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	oldReceived := now.Add(-3 * time.Hour)
@@ -11499,7 +11375,7 @@ func TestBatchReceiveEventTriggers(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-batch-receive-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 	triggerA := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-batch-a-"+newID(), now.Add(-2*time.Minute), nil, nil)
 	triggerB := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-batch-b-"+newID(), now.Add(-time.Minute), nil, nil)
@@ -11550,7 +11426,7 @@ func TestReceiveEventAndRequeueRun(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-requeue-run-" + newID())
-	runStatus := domain.StatusWaiting
+	runStatus := domain.RunStateWaiting
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 	run := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: new(runStatus)})
 	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-requeue-"+newID(), time.Now().UTC().Add(-time.Minute), nil, nil)
@@ -11576,12 +11452,12 @@ func TestReceiveEventAndRequeueRun(t *testing.T) {
 	updatedRun, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		updatedRun.
 			Status,
 	)
 
-	var ledgerStatus, stateStatus domain.RunStatus
+	var ledgerStatus, stateStatus domain.RunStateName
 	var afterGeneration int64
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
@@ -11595,11 +11471,11 @@ func TestReceiveEventAndRequeueRun(t *testing.T) {
 		&stateStatus, &afterGeneration,
 	))
 	require.Equal(t, domain.
-		StatusWaiting,
+		RunStateWaiting,
 		ledgerStatus,
 	)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		stateStatus,
 	)
 	require.Equal(t, beforeGeneration+
@@ -11640,8 +11516,8 @@ func TestCountActiveEventTriggersByProject(t *testing.T) {
 
 	projectID := testutil.ID("proj-event-trigger-count-active-" + newID())
 	otherProjectID := testutil.ID("proj-event-trigger-count-active-other-" + newID())
-	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.StatusWaiting)
+	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
+	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, runA.ID, domain.EventTriggerStatusWaiting, "evt-count-active-a-"+newID(), now, nil, nil)
@@ -11845,7 +11721,7 @@ func TestAdvisoryLockXactLockWithinTransaction(t *testing.T) {
 
 }
 
-func mustCreateJobRunWithBuildFactory(t *testing.T, ctx context.Context, q *store.Queries, projectID string, status domain.RunStatus) (*domain.Job, *domain.JobRun) {
+func mustCreateJobRunWithBuildFactory(t *testing.T, ctx context.Context, q *store.Queries, projectID string, status domain.RunStateName) (*domain.Job, *domain.JobRun) {
 	t.Helper()
 
 	job := testutil.BuildJob(&testutil.JobOpts{

@@ -26,7 +26,7 @@ func (f *sweepRecoveryFinalizer) FinalizeWorkerRunResult(ctx context.Context, ru
 		if len(output) > 0 {
 			fields["result"] = output
 		}
-		if err := f.q.UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusCompleted, fields); err != nil {
+		if err := f.q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, fields); err != nil {
 			return "", err
 		}
 		return domain.WorkerTaskStatusCompleted, nil
@@ -34,7 +34,8 @@ func (f *sweepRecoveryFinalizer) FinalizeWorkerRunResult(ctx context.Context, ru
 	if errorMessage != "" {
 		fields["error"] = errorMessage
 	}
-	if err := f.q.UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusFailed, fields); err != nil {
+	fields["failure_reason"] = domain.FailureReasonJobError
+	if err := f.q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateFailed, fields); err != nil {
 		return "", err
 	}
 	return domain.WorkerTaskStatusFailed, nil
@@ -81,7 +82,7 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult(t *te
 		err)
 	require.Equal(t,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		run.Status)
 

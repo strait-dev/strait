@@ -192,7 +192,7 @@ func TestEnqueueBatch_FutureScheduledAt_StatusDelayed(t *testing.T) {
 	_, err := q.EnqueueBatch(context.Background(), runs)
 	require.NoError(t, err)
 	require.Equal(t,
-		domain.StatusDelayed,
+		domain.RunStateScheduled,
 
 		runs[0].
 			Status)
@@ -208,7 +208,7 @@ func TestEnqueueBatch_PastScheduledAt_StatusQueued(t *testing.T) {
 	_, err := q.EnqueueBatch(context.Background(), runs)
 	require.NoError(t, err)
 	require.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 
 		runs[0].
 			Status)
@@ -445,17 +445,17 @@ func TestEnqueueBatch_MixedScheduledAt(t *testing.T) {
 	_, err := q.EnqueueBatch(context.Background(), runs)
 	require.NoError(t, err)
 	require.Equal(t,
-		domain.StatusDelayed,
+		domain.RunStateScheduled,
 
 		runs[0].
 			Status)
 	require.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 
 		runs[1].
 			Status)
 	require.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 
 		runs[2].
 			Status)

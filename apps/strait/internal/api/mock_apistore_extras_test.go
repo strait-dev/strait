@@ -13,13 +13,13 @@ import (
 // the override remains scoped to a single mock instance.
 var (
 	runTokenStateMu        sync.Mutex
-	runTokenStateOverrides = make(map[*APIStoreMock]func(context.Context, string) (domain.RunStatus, int, string, error))
+	runTokenStateOverrides = make(map[*APIStoreMock]func(context.Context, string) (domain.RunStateName, int, string, error))
 )
 
 // SetRunTokenStateFunc lets tests opt in to the runTokenStateGetter contract
 // on APIStoreMock without regenerating moq. Production stores implement this
 // directly; runTokenAuth fails closed when neither path is available.
-func (mock *APIStoreMock) SetRunTokenStateFunc(fn func(context.Context, string) (domain.RunStatus, int, string, error)) {
+func (mock *APIStoreMock) SetRunTokenStateFunc(fn func(context.Context, string) (domain.RunStateName, int, string, error)) {
 	runTokenStateMu.Lock()
 	defer runTokenStateMu.Unlock()
 	runTokenStateOverrides[mock] = fn
@@ -29,12 +29,12 @@ func (mock *APIStoreMock) SetRunTokenStateFunc(fn func(context.Context, string) 
 // interface on the moq-generated APIStoreMock. The default returns a
 // non-terminal status with attempt=0 so tests that do not configure token
 // state keep the same staleness behavior as the SDK guard in sdk.go.
-func (mock *APIStoreMock) GetRunTokenState(ctx context.Context, id string) (domain.RunStatus, int, string, error) {
+func (mock *APIStoreMock) GetRunTokenState(ctx context.Context, id string) (domain.RunStateName, int, string, error) {
 	runTokenStateMu.Lock()
 	fn := runTokenStateOverrides[mock]
 	runTokenStateMu.Unlock()
 	if fn == nil {
-		return domain.StatusExecuting, 0, "", nil
+		return domain.RunStateRunning, 0, "", nil
 	}
 	return fn(ctx, id)
 }

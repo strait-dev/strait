@@ -193,7 +193,7 @@ func TestLimitSeam_BulkTrigger_PerItemErrorReferencesItemIndex(t *testing.T) {
 func TestLimitSeam_BulkTrigger_IdempotencyHitSkipsGate(t *testing.T) {
 	t.Parallel()
 
-	existingRun := &domain.JobRun{ID: "existing-run", Status: domain.StatusCompleted}
+	existingRun := &domain.JobRun{ID: "existing-run", Status: domain.RunStateCompleted}
 	limit := &priorityRecordingLimit{maxPriority: 1}
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {

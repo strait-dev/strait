@@ -84,7 +84,7 @@ func createRunsFilterJob(t *testing.T, ctx context.Context, st *store.Queries, p
 	return job
 }
 
-func createRunsFilterRun(t *testing.T, ctx context.Context, st *store.Queries, job *domain.Job, status domain.RunStatus, tags map[string]string, triggeredBy, errorClass string, executionMode domain.ExecutionMode) *domain.JobRun {
+func createRunsFilterRun(t *testing.T, ctx context.Context, st *store.Queries, job *domain.Job, status domain.RunStateName, tags map[string]string, triggeredBy string, reason domain.FailureReason, executionMode domain.ExecutionMode) *domain.JobRun {
 	t.Helper()
 
 	now := time.Now().UTC()
@@ -102,26 +102,28 @@ func createRunsFilterRun(t *testing.T, ctx context.Context, st *store.Queries, j
 		Tags:          tags,
 	}
 
-	if status != domain.StatusExecuting {
-		run.Status = domain.StatusExecuting
+	if status != domain.RunStateRunning {
+		run.Status = domain.RunStateRunning
 	}
 	require.NoError(
 		t,
 		st.CreateRun(ctx,
 			run))
 
-	if status != domain.StatusExecuting {
+	if status != domain.RunStateRunning {
 		fields := map[string]any{
 			"finished_at": now,
 		}
-		if status != domain.StatusCompleted {
+		if status != domain.RunStateCompleted {
 			fields["error"] = "integration failure"
-			fields["error_class"] = errorClass
+		}
+		if status == domain.RunStateFailed || status == domain.RunStateDeadLetter {
+			fields["failure_reason"] = reason
 		}
 		require.NoError(
 			t,
 			st.UpdateRunStatus(ctx, run.ID, domain.
-				StatusExecuting,
+				RunStateRunning,
 				status, fields,
 			))
 
@@ -154,14 +156,14 @@ func TestHandleListRuns_TagFilterComposesWithOtherFilters(t *testing.T) {
 	projectID := testutil.ID("proj-runs-filters-compose")
 	job := createRunsFilterJob(t, ctx, st, projectID, domain.ExecutionModeWorker)
 
-	matching := createRunsFilterRun(t, ctx, st, job, domain.StatusFailed, map[string]string{"team": "infra"}, "api", "timeout", domain.ExecutionModeWorker)
-	createRunsFilterRun(t, ctx, st, job, domain.StatusFailed, map[string]string{"team": "infra"}, "cron", "timeout", domain.ExecutionModeWorker)
-	createRunsFilterRun(t, ctx, st, job, domain.StatusFailed, map[string]string{"team": "infra"}, "api", "connection", domain.ExecutionModeWorker)
-	createRunsFilterRun(t, ctx, st, job, domain.StatusFailed, map[string]string{"team": "app"}, "api", "timeout", domain.ExecutionModeWorker)
-	createRunsFilterRun(t, ctx, st, job, domain.StatusCompleted, map[string]string{"team": "infra"}, "api", "", domain.ExecutionModeWorker)
+	matching := createRunsFilterRun(t, ctx, st, job, domain.RunStateFailed, map[string]string{"team": "infra"}, "api", domain.FailureReasonJobError, domain.ExecutionModeWorker)
+	createRunsFilterRun(t, ctx, st, job, domain.RunStateFailed, map[string]string{"team": "infra"}, "cron", domain.FailureReasonJobError, domain.ExecutionModeWorker)
+	createRunsFilterRun(t, ctx, st, job, domain.RunStateFailed, map[string]string{"team": "infra"}, "api", domain.FailureReasonUnreachable, domain.ExecutionModeWorker)
+	createRunsFilterRun(t, ctx, st, job, domain.RunStateFailed, map[string]string{"team": "app"}, "api", domain.FailureReasonJobError, domain.ExecutionModeWorker)
+	createRunsFilterRun(t, ctx, st, job, domain.RunStateCompleted, map[string]string{"team": "infra"}, "api", domain.FailureReasonNone, domain.ExecutionModeWorker)
 
 	srv := newTestServer(t, st, nil, nil)
-	req := authedProjectRequest(http.MethodGet, "/v1/runs?tag_key=team&tag_value=infra&status=failed&triggered_by=api&error_class=timeout&limit=10", "", projectID)
+	req := authedProjectRequest(http.MethodGet, "/v1/runs?tag_key=team&tag_value=infra&status=failed&triggered_by=api&failure_reason=job_error&limit=10", "", projectID)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t,
@@ -193,11 +195,11 @@ func TestHandleListRuns_StatusesMultiValueFiltersResults(t *testing.T) {
 	workerJob := createRunsFilterJob(t, ctx, st, projectID, domain.ExecutionModeWorker)
 	httpJob := createRunsFilterJob(t, ctx, st, projectID, domain.ExecutionModeHTTP)
 
-	failedRun := createRunsFilterRun(t, ctx, st, workerJob, domain.StatusFailed, map[string]string{"team": "infra"}, "api", "timeout", domain.ExecutionModeWorker)
-	timedOutRun := createRunsFilterRun(t, ctx, st, workerJob, domain.StatusTimedOut, map[string]string{"team": "infra"}, "api", "timeout", domain.ExecutionModeWorker)
-	createRunsFilterRun(t, ctx, st, workerJob, domain.StatusCompleted, map[string]string{"team": "infra"}, "api", "", domain.ExecutionModeWorker)
-	createRunsFilterRun(t, ctx, st, workerJob, domain.StatusFailed, map[string]string{"team": "app"}, "api", "timeout", domain.ExecutionModeWorker)
-	createRunsFilterRun(t, ctx, st, httpJob, domain.StatusFailed, map[string]string{"team": "infra"}, "api", "timeout", domain.ExecutionModeHTTP)
+	failedRun := createRunsFilterRun(t, ctx, st, workerJob, domain.RunStateFailed, map[string]string{"team": "infra"}, "api", domain.FailureReasonJobError, domain.ExecutionModeWorker)
+	timedOutRun := createRunsFilterRun(t, ctx, st, workerJob, domain.RunStateTimedOut, map[string]string{"team": "infra"}, "api", domain.FailureReasonJobError, domain.ExecutionModeWorker)
+	createRunsFilterRun(t, ctx, st, workerJob, domain.RunStateCompleted, map[string]string{"team": "infra"}, "api", domain.FailureReasonNone, domain.ExecutionModeWorker)
+	createRunsFilterRun(t, ctx, st, workerJob, domain.RunStateFailed, map[string]string{"team": "app"}, "api", domain.FailureReasonJobError, domain.ExecutionModeWorker)
+	createRunsFilterRun(t, ctx, st, httpJob, domain.RunStateFailed, map[string]string{"team": "infra"}, "api", domain.FailureReasonJobError, domain.ExecutionModeHTTP)
 
 	srv := newTestServer(t, st, nil, nil)
 	req := authedProjectRequest(http.MethodGet, "/v1/runs?tag_key=team&tag_value=infra&statuses[]=failed&statuses[]=timed_out&execution_mode=worker&limit=10", "", projectID)

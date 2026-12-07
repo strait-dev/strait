@@ -26,7 +26,7 @@ func normalizeExecutionTraceMode(mode string) executionTraceMode {
 	}
 }
 
-func (e *Executor) shouldPersistExecutionTrace(status domain.RunStatus, execTrace *domain.ExecutionTrace) bool {
+func (e *Executor) shouldPersistExecutionTrace(status domain.RunStateName, execTrace *domain.ExecutionTrace) bool {
 	if execTrace == nil {
 		return false
 	}
@@ -34,13 +34,13 @@ func (e *Executor) shouldPersistExecutionTrace(status domain.RunStatus, execTrac
 	case executionTraceFull:
 		return true
 	case executionTraceErrors:
-		return status != domain.StatusCompleted
+		return status != domain.RunStateCompleted
 	default:
 		return false
 	}
 }
 
-func (e *Executor) addExecutionTraceField(fields map[string]any, status domain.RunStatus, execTrace *domain.ExecutionTrace) {
+func (e *Executor) addExecutionTraceField(fields map[string]any, status domain.RunStateName, execTrace *domain.ExecutionTrace) {
 	if e.shouldPersistExecutionTrace(status, execTrace) {
 		fields["execution_trace"] = execTrace
 	}

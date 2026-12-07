@@ -14,7 +14,7 @@ import (
 )
 
 const historyArchiveColumns = `id, job_id, project_id, status, attempt, payload, result, metadata,
-	error, error_class, triggered_by, scheduled_at, started_at, finished_at,
+	error, failure_reason, triggered_by, scheduled_at, started_at, finished_at,
 	heartbeat_at, next_retry_at, expires_at, parent_run_id, priority,
 	idempotency_key, job_version, workflow_step_run_id, execution_trace,
 	debug_mode, continuation_of, lineage_depth, tags, job_version_id,
@@ -88,7 +88,7 @@ func (q *Queries) GetRunFromHistory(ctx context.Context, id string) (*domain.Job
 	defer span.End()
 
 	query := `SELECT id, job_id, project_id, status, attempt, payload, result, metadata,
-		error, error_class, triggered_by, scheduled_at, started_at, finished_at,
+		error, failure_reason, triggered_by, scheduled_at, started_at, finished_at,
 		heartbeat_at, next_retry_at, expires_at, parent_run_id, priority,
 		idempotency_key, job_version, created_at, workflow_step_run_id,
 		execution_trace, debug_mode, continuation_of, lineage_depth, tags,
@@ -111,7 +111,7 @@ func (q *Queries) GetRunFromHistoryWithCacheVersion(ctx context.Context, id stri
 	defer span.End()
 
 	query := `SELECT id, job_id, project_id, status, attempt, payload, result, metadata,
-		error, error_class, triggered_by, scheduled_at, started_at, finished_at,
+		error, failure_reason, triggered_by, scheduled_at, started_at, finished_at,
 		heartbeat_at, next_retry_at, expires_at, parent_run_id, priority,
 		idempotency_key, job_version, created_at, workflow_step_run_id,
 		execution_trace, debug_mode, continuation_of, lineage_depth, tags,
@@ -175,7 +175,7 @@ func (q *Queries) ArchiveTerminalRunsPastRetention(
 			  AND (
 				(status IN ('completed', 'failed', 'canceled', 'expired') AND finished_at <= $1)
 				OR
-				(status IN ('timed_out', 'crashed', 'system_failed') AND finished_at <= $2)
+				(status = 'timed_out' AND finished_at <= $2)
 			  )
 			ORDER BY finished_at ASC
 			LIMIT $3

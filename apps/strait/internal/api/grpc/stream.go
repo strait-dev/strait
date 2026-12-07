@@ -1300,17 +1300,17 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	// when a late result arrived after the dispatcher's ctx.Done()
 	// already restored the slot, letting the worker monopolize dispatch.
 
-	var newStatus domain.RunStatus
+	var newStatus domain.RunStateName
 	var newTaskStatus domain.WorkerTaskStatus
 	switch tr.Status {
 	case "success":
-		newStatus = domain.StatusCompleted
+		newStatus = domain.RunStateCompleted
 		newTaskStatus = domain.WorkerTaskStatusCompleted
 	case "failed":
-		newStatus = domain.StatusFailed
+		newStatus = domain.RunStateFailed
 		newTaskStatus = domain.WorkerTaskStatusFailed
 	default:
-		newStatus = domain.StatusFailed
+		newStatus = domain.RunStateFailed
 		newTaskStatus = domain.WorkerTaskStatusFailed
 	}
 
@@ -1320,12 +1320,15 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	if tr.ErrorMessage != "" {
 		fields["error"] = tr.ErrorMessage
 	}
+	if newStatus == domain.RunStateFailed {
+		fields["failure_reason"] = domain.FailureReasonJobError
+	}
 	if tr.Status == "success" && len(tr.OutputJson) > 0 {
 		out := make([]byte, len(tr.OutputJson))
 		copy(out, tr.OutputJson)
 		fields["result"] = json.RawMessage(out)
 	}
-	if err := s.queries.UpdateRunStatus(ctx, tr.RunId, domain.StatusExecuting, newStatus, fields); err != nil {
+	if err := s.queries.UpdateRunStatus(ctx, tr.RunId, domain.RunStateRunning, newStatus, fields); err != nil {
 		slog.Warn("grpc task result: update run status failed",
 			"run_id", tr.RunId,
 			"status", newStatus,
@@ -1526,7 +1529,7 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 				if len(t.OutputJson) > 0 {
 					reconcileFields["result"] = copyJSONBytes(t.OutputJson)
 				}
-				if err := s.queries.UpdateRunStatus(ctx, t.RunId, domain.StatusExecuting, domain.StatusCompleted, reconcileFields); err != nil {
+				if err := s.queries.UpdateRunStatus(ctx, t.RunId, domain.RunStateRunning, domain.RunStateCompleted, reconcileFields); err != nil {
 					slog.Warn("grpc reconcile: mark completed failed",
 						"run_id", t.RunId,
 						"error", err,
@@ -1622,7 +1625,7 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 			"error", err,
 		)
 		// Fall back: mark failed without retry.
-		s.reconcileMarkFailed(ctx, t.RunId, t.ErrorMessage)
+		s.reconcileMarkFailed(ctx, t)
 		return
 	}
 
@@ -1650,7 +1653,7 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 			)
 			return
 		}
-		if err := s.queries.UpdateRunStatus(ctx, t.RunId, domain.StatusExecuting, domain.StatusQueued, fields); err != nil {
+		if err := s.queries.UpdateRunStatus(ctx, t.RunId, domain.RunStateRunning, domain.RunStateQueued, fields); err != nil {
 			slog.Warn("grpc reconcile: retry requeue failed",
 				"run_id", t.RunId,
 				"error", err,
@@ -1666,18 +1669,23 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 	}
 
 	// Exhausted retries: mark dead-letter.
-	s.reconcileMarkFailed(ctx, t.RunId, t.ErrorMessage)
+	s.reconcileMarkFailed(ctx, t)
 }
 
-// reconcileMarkFailed transitions a run to StatusDeadLetter.
-func (s *workerService) reconcileMarkFailed(ctx context.Context, runID, errMsg string) {
-	fields := map[string]any{"finished_at": time.Now()}
-	if errMsg != "" {
-		fields["error"] = errMsg
+// reconcileMarkFailed ends a run with no attempt left as dead_letter. A task the
+// worker reports as abandoned never produced an answer, so it counts as a crash.
+func (s *workerService) reconcileMarkFailed(ctx context.Context, t *workerv1.InFlightTask) {
+	reason := domain.FailureReasonJobError
+	if t.Status == "abandoned" {
+		reason = domain.FailureReasonCrash
 	}
-	if err := s.queries.UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusDeadLetter, fields); err != nil {
+	fields := map[string]any{"finished_at": time.Now(), "failure_reason": reason}
+	if t.ErrorMessage != "" {
+		fields["error"] = t.ErrorMessage
+	}
+	if err := s.queries.UpdateRunStatus(ctx, t.RunId, domain.RunStateRunning, domain.RunStateDeadLetter, fields); err != nil {
 		slog.Warn("grpc reconcile: mark failed",
-			"run_id", runID,
+			"run_id", t.RunId,
 			"error", err,
 		)
 	}
@@ -1917,7 +1925,7 @@ func enqueueRecoveredWorkerRuns(ctx context.Context, q recoveredRunLoader, ready
 	}
 	for _, runID := range runIDs {
 		run := runs[runID]
-		if run == nil || run.Status != domain.StatusQueued {
+		if run == nil || run.Status != domain.RunStateQueued {
 			continue
 		}
 		if err := readyRunQueue.EnqueueExisting(ctx, run); err != nil {

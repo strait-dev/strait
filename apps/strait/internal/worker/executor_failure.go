@@ -17,10 +17,10 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 	defer span.End()
 
 	errMsg := err.Error()
-	errClass := classifyError(err)
+	reason := runFailureReason(err)
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run failed", run, job, map[string]any{
-		"error_class":  errClass,
-		"max_attempts": policy.maxAttempts,
+		"failure_reason": string(reason),
+		"max_attempts":   policy.maxAttempts,
 	})
 	e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalFailure)
 
@@ -31,11 +31,11 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 		"attempt", run.Attempt,
 		"max_attempts", policy.maxAttempts,
 		"error", errMsg,
-		"error_class", errClass,
+		"failure_reason", reason,
 	)
 
 	now := time.Now()
-	transition := newFailureRunTransition(run, job, policy, err, errMsg, errClass, now)
+	transition := newFailureRunTransition(run, job, policy, err, errMsg, reason, now)
 	if transition.poisonPill != nil {
 		e.logger.Warn("poison pill detected: consecutive same-error failures",
 			"run_id", run.ID, "error_hash", transition.poisonPill.hash, "count", transition.poisonPill.count,
@@ -44,9 +44,9 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 
 	if transition.retry {
 		addWorkerRunBreadcrumb(ctx, "worker.retry", "run retry scheduled", run, job, map[string]any{
-			"attempt":       run.Attempt + 1,
-			"next_retry_at": transition.retryAt.Format(time.RFC3339),
-			"error_class":   errClass,
+			"attempt":        run.Attempt + 1,
+			"next_retry_at":  transition.retryAt.Format(time.RFC3339),
+			"failure_reason": string(reason),
 		})
 		return e.requeueRunForRetry(ctx, run, job, transition.retryAt, transition.fields, execTrace, retryRequeueLogMessages{
 			scheduleFailure: "failed to schedule retry",
@@ -56,44 +56,27 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 	}
 
 	errMsg = transition.errMsg
-	errClass = transition.errClass
 	fields := transition.fields
 	run.FinishedAt = &now
-	targetStatus := domain.StatusDeadLetter
+	targetStatus := e.deadLetterTarget(ctx, run, fields)
 	eventType := EventDeadLettered
-	sentryErrorClass := errClass
-	if e.dlqCapEnforcer != nil {
-		proceed, enforceErr := e.dlqCapEnforcer.EnforceBeforeTransition(ctx, job.ProjectID, job.ID)
-		if enforceErr == nil && proceed {
-			// Under cap; keep the normal dead-letter transition.
-		} else if errors.Is(enforceErr, ErrDLQOverflow) {
-			targetStatus = domain.StatusSystemFailed
-			eventType = EventSystemFailed
-			sentryErrorClass = "dlq_overflow"
-			fields["error"] = fmt.Sprintf("dlq overflow: cap reached before dead-lettering run: %s", errMsg)
-			fields["error_class"] = "dlq_overflow"
-		} else {
-			e.logger.Warn("dlq cap check failed; allowing dead-letter transition",
-				"run_id", run.ID,
-				"job_id", run.JobID,
-				"project_id", run.ProjectID,
-				"error", enforceErr,
-			)
-		}
+	if targetStatus != domain.RunStateDeadLetter {
+		eventType = EventSystemFailed
 	}
 	e.addExecutionTraceField(fields, targetStatus, execTrace)
 	run.Status = targetStatus
+	run.FailureReason = reason
 
 	sentry.WithScope(func(scope *sentry.Scope) {
-		e.applyWorkerSentryScope(scope, run, map[string]any{"error_class": sentryErrorClass})
+		e.applyWorkerSentryScope(scope, run, map[string]any{"failure_reason": string(reason)})
 		scope.SetLevel(sentry.LevelWarning)
 		scope.SetContext("failure", map[string]any{
-			"error_message": errMsg,
-			"error_class":   errClass,
-			"max_attempts":  policy.maxAttempts,
-			"final_status":  string(targetStatus),
+			"error_message":  errMsg,
+			"failure_reason": string(reason),
+			"max_attempts":   policy.maxAttempts,
+			"final_status":   string(targetStatus),
 		})
-		if targetStatus == domain.StatusDeadLetter {
+		if targetStatus == domain.RunStateDeadLetter {
 			scope.SetFingerprint([]string{"run_dead_lettered", run.JobID})
 			sentry.CaptureMessage(fmt.Sprintf("run dead-lettered: %s", errMsg))
 		} else {
@@ -121,4 +104,30 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, errMsg)
 	}
 	return true
+}
+
+// deadLetterTarget returns the state of a run that has no attempt left. The
+// dead-letter cap decides it: under the reject policy a full dead-letter queue
+// ends the run failed instead, with the same failure reason and the overflow
+// stated in its error. A cap check that fails lets the run be dead-lettered.
+func (e *Executor) deadLetterTarget(ctx context.Context, run *domain.JobRun, fields map[string]any) domain.RunStateName {
+	if e.dlqCapEnforcer == nil {
+		return domain.RunStateDeadLetter
+	}
+	_, err := e.dlqCapEnforcer.EnforceBeforeTransition(ctx, run.ProjectID, run.JobID)
+	switch {
+	case err == nil:
+		return domain.RunStateDeadLetter
+	case errors.Is(err, ErrDLQOverflow):
+		fields["error"] = fmt.Sprintf("dlq overflow: cap reached before dead-lettering run: %v", fields["error"])
+		return domain.RunStateFailed
+	default:
+		e.logger.Warn("dlq cap check failed; allowing dead-letter transition",
+			"run_id", run.ID,
+			"job_id", run.JobID,
+			"project_id", run.ProjectID,
+			"error", err,
+		)
+		return domain.RunStateDeadLetter
+	}
 }

@@ -15,10 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// untaggedDomainErrors are the errors of the run status model, which carry no
-// tag. The list only shrinks: a new error type in this package needs a tag.
+// untaggedDomainErrors carry no tag. The list only shrinks: a new error type in
+// this package needs a tag.
 var untaggedDomainErrors = []string{
-	"ConfigError", "EndpointError", "FieldError", "TransitionError", "UnknownStatusError",
+	"ConfigError", "EndpointError", "FieldError",
 }
 
 type declaredMethod struct {

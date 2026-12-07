@@ -219,7 +219,7 @@ func BenchmarkExecutorPoll(b *testing.B) {
 					ID:        fmt.Sprintf("run-%d", i),
 					JobID:     "job-1",
 					ProjectID: "proj-1",
-					Status:    domain.StatusDequeued,
+					Status:    domain.RunStateRunning,
 					Attempt:   1,
 				})
 			}

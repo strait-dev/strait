@@ -120,7 +120,7 @@ func TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 
 		run.Status)
 	require.Nil(t, run.StartedAt)
@@ -194,7 +194,7 @@ func TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns(t *testing
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 	require.Equal(t,
@@ -283,7 +283,7 @@ func TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 
@@ -412,7 +412,7 @@ func TestIntegration_CleanupRegistration_StaleReconnectDoesNotRequeue(t *testing
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 

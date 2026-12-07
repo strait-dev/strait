@@ -18,14 +18,14 @@ func TestCompletedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 	run := &domain.JobRun{
 		ID:        "run-1",
 		JobID:     "job-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   2,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
 	}
 	job := &domain.Job{ID: "job-1"}
 	transition := successfulRunTransition{
-		to:      domain.StatusCompleted,
+		to:      domain.RunStateCompleted,
 		execDur: 1500 * time.Millisecond,
 	}
 
@@ -42,12 +42,12 @@ func TestCompletedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 			Job)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 		event.FromStatus,
 	)
 	require.Equal(t,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 		event.ToStatus,
 	)
 	require.Equal(t,
@@ -76,14 +76,14 @@ func TestTerminalRunEvent_UsesTerminalStatusAndRunState(t *testing.T) {
 	run := &domain.JobRun{
 		ID:        "run-1",
 		JobID:     "job-1",
-		Status:    domain.StatusTimedOut,
+		Status:    domain.RunStateTimedOut,
 		Attempt:   3,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
 	}
 	job := &domain.Job{ID: "job-1"}
 
-	event := newTerminalRunEvent(EventTimedOut, run, job, domain.StatusTimedOut, trace)
+	event := newTerminalRunEvent(EventTimedOut, run, job, domain.RunStateTimedOut, trace)
 	require.Equal(t,
 		EventTimedOut,
 
@@ -96,12 +96,12 @@ func TestTerminalRunEvent_UsesTerminalStatusAndRunState(t *testing.T) {
 			Job)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 		event.FromStatus,
 	)
 	require.Equal(t,
 		domain.
-			StatusTimedOut,
+			RunStateTimedOut,
 		event.ToStatus,
 	)
 	require.Equal(t,
@@ -124,19 +124,19 @@ func TestTerminalRunEvent_DeadLettered(t *testing.T) {
 	run := &domain.JobRun{
 		ID:      "run-1",
 		JobID:   "job-1",
-		Status:  domain.StatusDeadLetter,
+		Status:  domain.RunStateDeadLetter,
 		Attempt: 4,
 	}
 	job := &domain.Job{ID: "job-1"}
 
-	event := newTerminalRunEvent(EventDeadLettered, run, job, domain.StatusDeadLetter, nil)
+	event := newTerminalRunEvent(EventDeadLettered, run, job, domain.RunStateDeadLetter, nil)
 	require.Equal(t,
 		EventDeadLettered,
 
 		event.Type)
 	require.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		event.ToStatus,
 	)
 	require.Equal(t, 4, event.
@@ -154,7 +154,7 @@ func TestRetriedRunEvent_UsesNextAttemptAndRunState(t *testing.T) {
 	run := &domain.JobRun{
 		ID:        "run-1",
 		JobID:     "job-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		Attempt:   2,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
@@ -174,12 +174,12 @@ func TestRetriedRunEvent_UsesNextAttemptAndRunState(t *testing.T) {
 			Job)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 		event.FromStatus,
 	)
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		event.ToStatus,
 	)
 	require.Equal(t,
@@ -204,14 +204,14 @@ func TestSystemFailedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 	run := &domain.JobRun{
 		ID:        "run-1",
 		JobID:     "job-1",
-		Status:    domain.StatusSystemFailed,
+		Status:    domain.RunStateDeadLetter,
 		Attempt:   5,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
 	}
 	transition := systemFailureTransition{
-		from: domain.StatusQueued,
-		to:   domain.StatusSystemFailed,
+		from: domain.RunStateQueued,
+		to:   domain.RunStateDeadLetter,
 	}
 
 	event := newSystemFailedRunEvent(run, transition)
@@ -226,12 +226,12 @@ func TestSystemFailedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 		Job)
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		event.FromStatus,
 	)
 	require.Equal(t,
 		domain.
-			StatusSystemFailed,
+			RunStateDeadLetter,
 		event.ToStatus,
 	)
 	require.Equal(t, 5, event.

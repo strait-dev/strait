@@ -74,7 +74,7 @@ func TestHeartbeatGC_DeletesOrphansPreservesLive(t *testing.T) {
 	for _, id := range []string{liveID, orphanID} {
 		_, err := tdb.Pool.Exec(ctx, `
 			INSERT INTO job_runs (id, job_id, project_id, status, attempt, triggered_by, created_at, started_at)
-			VALUES ($1, $2, $3, 'executing', 1, 'manual', NOW(), NOW())
+			VALUES ($1, $2, $3, 'running', 1, 'manual', NOW(), NOW())
 		`, id, job.ID, job.ProjectID)
 		require.NoError(t, err)
 

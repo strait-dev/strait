@@ -221,7 +221,7 @@ func TestFinalizeWorkerRunResult_SuccessUsesExecutorCompletionPath(t *testing.T)
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		Attempt:   1,
 		StartedAt: &startedAt,
 	}
@@ -251,7 +251,7 @@ func TestFinalizeWorkerRunResult_SuccessUsesExecutorCompletionPath(t *testing.T)
 		taskStatus,
 	)
 
-	call := requireOnlyStatusTransition(t, ms.statusUpdates(), domain.StatusExecuting, domain.StatusCompleted)
+	call := requireOnlyStatusTransition(t, ms.statusUpdates(), domain.RunStateRunning, domain.RunStateCompleted)
 	require.Equal(t,
 		`{"ok":true}`, string(call.
 			fields["result"].(json.
@@ -266,7 +266,7 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		Attempt:   1,
 		StartedAt: &startedAt,
 	}
@@ -290,7 +290,7 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 		taskStatus,
 	)
 
-	call := requireOnlyStatusTransition(t, ms.statusUpdates(), domain.StatusExecuting, domain.StatusQueued)
+	call := requireOnlyStatusTransition(t, ms.statusUpdates(), domain.RunStateRunning, domain.RunStateQueued)
 	require.EqualValues(t, 2, call.fields["attempt"])
 	require.Equal(t,
 		"boom", call.fields["error"])
@@ -318,7 +318,7 @@ func TestExecuteWorkerMode_SuccessRoutesToHandleSuccess(t *testing.T) {
 
 	waitForCondition(t, 2*time.Second, func() bool { return cb.calls.Load() >= 1 }, "callback")
 
-	requireStatusUpdateTo(t, ms.statusUpdates(), domain.StatusCompleted)
+	requireStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
 func TestExecuteWorkerMode_TimesOutWorkerDispatchUsingExecutionPolicy(t *testing.T) {
@@ -386,9 +386,9 @@ func TestExecuteWorkerMode_ParentCancellationRequeuesWithoutTimeout(t *testing.T
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil
 		},
-		updateRunStatusFn: func(ctx context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(ctx context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
 			require.False(t,
-				to == domain.StatusQueued &&
+				to == domain.RunStateQueued &&
 					ctx.Err() != nil)
 
 			return nil
@@ -451,7 +451,7 @@ func TestExecuteWorkerMode_SuccessPersistsWorkerOutput(t *testing.T) {
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
-	completed := waitForStatusUpdate(t, ms, domain.StatusCompleted)
+	completed := waitForStatusUpdate(t, ms, domain.RunStateCompleted)
 	got, ok := completed.fields["result"].(json.RawMessage)
 	require.True(t,
 		ok)
@@ -472,8 +472,8 @@ func TestExecuteWorkerMode_CompletesWorkerTaskAfterRunResultPersists(t *testing.
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, fields map[string]any) error {
-			if to == domain.StatusCompleted {
+		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, fields map[string]any) error {
+			if to == domain.RunStateCompleted {
 				require.EqualValues(t, 0, dispatcher.completeCalls.
 					Load())
 
@@ -515,8 +515,8 @@ func TestExecuteWorkerMode_DoesNotCompleteWorkerTaskWhenRunPersistenceFails(t *t
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
-			if to == domain.StatusCompleted {
+		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
+			if to == domain.RunStateCompleted {
 				return fmt.Errorf("persist failed")
 			}
 			return nil
@@ -558,8 +558,8 @@ func TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool { return cb.calls.Load() >= 1 }, "callback")
 
 	updates := ms.statusUpdates()
-	requireNoStatusUpdateTo(t, updates, domain.StatusCompleted)
-	deadLetter := requireStatusUpdateTo(t, updates, domain.StatusDeadLetter)
+	requireNoStatusUpdateTo(t, updates, domain.RunStateCompleted)
+	deadLetter := requireStatusUpdateTo(t, updates, domain.RunStateDeadLetter)
 	if msg, ok := deadLetter.fields["error"].(string); !ok || msg == "" {
 		require.Failf(t, "test failure",
 
@@ -589,7 +589,7 @@ func TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault(t *testing.T) {
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
 
-	deadLetter := waitForStatusUpdate(t, ms, domain.StatusDeadLetter)
+	deadLetter := waitForStatusUpdate(t, ms, domain.RunStateDeadLetter)
 	msg, _ := deadLetter.fields["error"].(string)
 	require.NotEmpty(t, msg)
 }
@@ -613,9 +613,9 @@ func TestExecuteWorkerMode_NilResultTreatedAsFailure(t *testing.T) {
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
 
-	waitForStatusUpdate(t, ms, domain.StatusDeadLetter)
+	waitForStatusUpdate(t, ms, domain.RunStateDeadLetter)
 
-	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.StatusCompleted)
+	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
 // TestExecuteWorkerMode_UnknownStatusTreatedAsFailure asserts an unrecognized
@@ -640,9 +640,9 @@ func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure(t *testing.T) {
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
 
-	waitForStatusUpdate(t, ms, domain.StatusDeadLetter)
+	waitForStatusUpdate(t, ms, domain.RunStateDeadLetter)
 
-	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.StatusCompleted)
+	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
 // TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker asserts that the
@@ -661,7 +661,7 @@ func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker(t *testing.T) {
 	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
 	requeue := requireRetryTransition(t, ms.statusUpdates())
@@ -720,7 +720,7 @@ func TestExecuteWorkerMode_NilDispatcherRequeuesWithCleanQueuedFields(t *testing
 	exec, _, _ := newWorkerModeExecutor(t, ms, nil)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
 	requeue := requireRetryTransition(t, ms.statusUpdates())
@@ -734,10 +734,10 @@ func TestExecuteWorkerMode_NilDispatcherRequeuesDequeuedRun(t *testing.T) {
 	exec, _, _ := newWorkerModeExecutor(t, ms, nil)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
-	requeue := requireStatusTransition(t, ms.statusUpdates(), domain.StatusDequeued, domain.StatusQueued)
+	requeue := requireStatusTransition(t, ms.statusUpdates(), domain.RunStateRunning, domain.RunStateQueued)
 	assertQueuedResetFields(t, requeue.fields)
 }
 
@@ -766,10 +766,10 @@ func TestExecuteWorkerMode_TrustsExplicitFailureOverErrorField(t *testing.T) {
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
-	waitForStatusUpdate(t, ms, domain.StatusCompleted)
+	waitForStatusUpdate(t, ms, domain.RunStateCompleted)
 }
 
-func waitForStatusUpdate(t *testing.T, store *mockExecutorStore, status domain.RunStatus) statusUpdateCall {
+func waitForStatusUpdate(t *testing.T, store *mockExecutorStore, status domain.RunStateName) statusUpdateCall {
 	t.Helper()
 
 	waitForCondition(t, 2*time.Second, func() bool {
@@ -791,7 +791,6 @@ func assertQueuedResetFields(t *testing.T, fields map[string]any) {
 
 	wantNil := []string{
 		"error",
-		"error_class",
 		"finished_at",
 		"heartbeat_at",
 		"next_retry_at",
@@ -820,7 +819,7 @@ func TestExecuteWorkerMode_DisconnectRequeueLeavesRunAlone(t *testing.T) {
 	t.Run("DUR-045 a run the disconnect cleanup requeued gets no second transition or lost attempt", func(t *testing.T) {
 		updates := ms.statusUpdates()
 		require.Len(t, updates, 1, "only the move to executing; the cleanup owns the requeue")
-		require.Equal(t, domain.StatusExecuting, updates[0].to)
+		require.Equal(t, domain.RunStateRunning, updates[0].to)
 		require.Empty(t, ms.scheduleRetries())
 	})
 }

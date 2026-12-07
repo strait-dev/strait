@@ -45,7 +45,7 @@ type pgQueClaimRunRequest struct {
 	HasConcurrencyLimit bool
 }
 
-const pgQueClaimDequeueColumns = `u.run_id, u.job_id, u.project_id, u.status, u.attempt, u.payload, u.result, u.metadata, u.error, u.error_class,
+const pgQueClaimDequeueColumns = `u.run_id, u.job_id, u.project_id, u.status, u.attempt, u.payload, u.result, u.metadata, u.error, u.failure_reason,
 		          u.triggered_by, u.scheduled_at, u.started_at, u.finished_at, u.heartbeat_at,
 		          u.next_retry_at, u.expires_at, u.parent_run_id, u.priority, u.idempotency_key, u.job_version, u.created_at, u.workflow_step_run_id, u.execution_trace, u.debug_mode, u.continuation_of, u.lineage_depth, u.tags, u.job_version_id, u.created_by, u.batch_id, u.concurrency_key, u.execution_mode, u.is_rollback, u.replayed_run_id`
 
@@ -192,7 +192,7 @@ func (q *PgQueQueue) claimRunsUnconstrained(ctx context.Context, req pgQueClaimR
 			       jr.result,
 			       jr.metadata,
 			       jr.error,
-			       jr.error_class,
+			       s.failure_reason,
 			       jr.triggered_by,
 			       jr.parent_run_id,
 			       jr.idempotency_key,
@@ -234,8 +234,8 @@ func (q *PgQueQueue) claimRunsUnconstrained(ctx context.Context, req pgQueClaimR
 				WHERE s.run_id = input.id
 				  AND (
 				      s.status = $4
-				      OR (s.status = 'delayed' AND ready.reason = 'delayed_due')
-				      OR (s.status = 'delayed' AND ready.reason = 'worker_recovered')
+				      OR (s.status = 'scheduled' AND ready.reason = 'delayed_due')
+				      OR (s.status = 'scheduled' AND ready.reason = 'worker_recovered')
 				      OR (s.status = 'paused' AND ready.reason = 'paused_resume')
 				  )
 				  AND s.ready_generation = input.generation
@@ -297,7 +297,7 @@ func (q *PgQueQueue) claimRunsUnconstrained(ctx context.Context, req pgQueClaimR
 			FROM job_run_state s
 			JOIN candidates ON candidates.run_id = s.run_id
 			WHERE (
-			      s.status IN ($4, 'delayed')
+			      s.status IN ($4, 'scheduled')
 			      OR (
 			          s.status = 'paused'
 			          AND candidates.ready_reason = 'paused_resume'
@@ -318,7 +318,7 @@ func (q *PgQueQueue) claimRunsUnconstrained(ctx context.Context, req pgQueClaimR
 			       candidates.result,
 			       candidates.metadata,
 			       candidates.error,
-			       candidates.error_class,
+			       candidates.failure_reason,
 			       candidates.triggered_by,
 			       s.scheduled_at,
 			       i.started_at,
@@ -359,8 +359,8 @@ func (q *PgQueQueue) claimRunsUnconstrained(ctx context.Context, req pgQueClaimR
 		req.RunIDs,
 		req.Generations,
 		req.Limit,
-		domain.StatusQueued,
-		domain.StatusExecuting,
+		domain.RunStateQueued,
+		domain.RunStateRunning,
 		req.Filter.ExecutionMode,
 		req.Filter.ProjectID,
 		workerArgs.ProjectIDs,
@@ -451,7 +451,7 @@ func (q *PgQueQueue) claimRunsWithConcurrencyOn(ctx context.Context, db store.DB
 			       jr.result,
 			       jr.metadata,
 			       jr.error,
-			       jr.error_class,
+			       s.failure_reason,
 			       jr.triggered_by,
 			       jr.parent_run_id,
 			       jr.idempotency_key,
@@ -493,8 +493,8 @@ func (q *PgQueQueue) claimRunsWithConcurrencyOn(ctx context.Context, db store.DB
 				WHERE s.run_id = input.id
 				  AND (
 				      s.status = $4
-				      OR (s.status = 'delayed' AND ready.reason = 'delayed_due')
-				      OR (s.status = 'delayed' AND ready.reason = 'worker_recovered')
+				      OR (s.status = 'scheduled' AND ready.reason = 'delayed_due')
+				      OR (s.status = 'scheduled' AND ready.reason = 'worker_recovered')
 				      OR (s.status = 'paused' AND ready.reason = 'paused_resume')
 				  )
 				  AND s.ready_generation = input.generation
@@ -562,7 +562,7 @@ func (q *PgQueQueue) claimRunsWithConcurrencyOn(ctx context.Context, db store.DB
 			LEFT JOIN job_run_terminal_state terminal ON terminal.run_id = active.run_id
 			CROSS JOIN lock_barrier
 			WHERE (
-			      active.status IN ($4, 'delayed')
+			      active.status IN ($4, 'scheduled')
 			      OR (
 			          active.status = 'paused'
 			          AND EXISTS (
@@ -622,7 +622,7 @@ func (q *PgQueQueue) claimRunsWithConcurrencyOn(ctx context.Context, db store.DB
 			FROM job_run_state s
 			JOIN candidates ON candidates.run_id = s.run_id
 			WHERE (
-			      s.status IN ($4, 'delayed')
+			      s.status IN ($4, 'scheduled')
 			      OR (
 			          s.status = 'paused'
 			          AND candidates.ready_reason = 'paused_resume'
@@ -643,7 +643,7 @@ func (q *PgQueQueue) claimRunsWithConcurrencyOn(ctx context.Context, db store.DB
 			       candidates.result,
 			       candidates.metadata,
 			       candidates.error,
-			       candidates.error_class,
+			       candidates.failure_reason,
 			       candidates.triggered_by,
 			       s.scheduled_at,
 			       i.started_at,
@@ -684,8 +684,8 @@ func (q *PgQueQueue) claimRunsWithConcurrencyOn(ctx context.Context, db store.DB
 		req.RunIDs,
 		req.Generations,
 		req.Limit,
-		domain.StatusQueued,
-		domain.StatusExecuting,
+		domain.RunStateQueued,
+		domain.RunStateRunning,
 		req.Filter.ExecutionMode,
 		req.Filter.ProjectID,
 		workerArgs.ProjectIDs,

@@ -90,7 +90,7 @@ func checkBar(t *testing.T, id string, measured, bound time.Duration, what strin
 func notCompleted(wakes []TimerWake) []string {
 	var out []string
 	for _, w := range wakes {
-		if w.Status == domain.StatusCompleted {
+		if w.Status == domain.RunStateCompleted {
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s key=%s status=%s due=%s woke=%s started=%s",
@@ -185,7 +185,7 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, wakes, runs)
 	for _, w := range wakes {
-		require.Equal(t, domain.StatusDelayed, w.Status, "run %s before the simulated wait passed", w.RunID)
+		require.Equal(t, domain.RunStateScheduled, w.Status, "run %s before the simulated wait passed", w.RunID)
 		require.Zero(t, w.Wakes, "run %s woke before the simulated wait passed", w.RunID)
 	}
 
@@ -196,7 +196,7 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 			UPDATE job_run_state
 			SET scheduled_at = NOW() + $2::interval,
 			    expires_at = expires_at - (scheduled_at - (NOW() + $2::interval))
-			WHERE project_id = $1 AND status = 'delayed'
+			WHERE project_id = $1 AND status = 'scheduled'
 			RETURNING scheduled_at
 		)
 		SELECT count(*), max(scheduled_at) FROM moved`, s.ProjectID(), dueAfter.String()).Scan(&shifted, &dueAt))
@@ -215,7 +215,7 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 		assert.Empty(t, unwoken, "runs that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "runs that woke more than once")
 		assert.Less(t, samplePercentile(t, late, runs, 100, "simulated wait wake"), timerWakeBound, "latest wake after the simulated due time")
-		assert.Equal(t, runs, rep.ByStatus[domain.StatusCompleted], rep.String())
+		assert.Equal(t, runs, rep.ByStatus[domain.RunStateCompleted], rep.String())
 		assert.Empty(t, rep.RepeatedCallKeys, "runs dispatched again after a successful call: %s", rep)
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
@@ -395,7 +395,7 @@ func TestP0BarStalledEngineProcess(t *testing.T) {
 		res := stall(ctx, t, s, ep, jobID, "inside", perStall, victim, survivor, 30*time.Second, 5*time.Second, false)
 		for _, id := range res.ids {
 			assert.Len(t, res.calls[id], 1, "calls for run %s: %+v", id, res.calls[id])
-			assert.Equal(t, domain.StatusCompleted, res.runs[id].Status, "run %s", id)
+			assert.Equal(t, domain.RunStateCompleted, res.runs[id].Status, "run %s", id)
 			assert.Equal(t, 1, res.runs[id].Attempt, "run %s", id)
 		}
 		assert.Empty(t, res.takenOverBeforeResume(), "runs taken over inside the lease")
@@ -422,7 +422,7 @@ func TestP0BarStalledEngineProcess(t *testing.T) {
 			if len(res.calls[id]) > 2 {
 				extra = append(extra, id)
 			}
-			assert.True(t, res.runs[id].Status.IsTerminal(), "run %s ends %s", id, res.runs[id].Status)
+			assert.True(t, res.runs[id].Status.IsFinal(), "run %s ends %s", id, res.runs[id].Status)
 		}
 		checkFinding(t, "DUR-010", len(extra) == 0,
 			fmt.Sprintf("%d of %d runs were called more than once per lease (the old attempt and its takeover): %v", len(extra), len(res.ids), extra))

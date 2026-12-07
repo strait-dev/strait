@@ -271,7 +271,7 @@ type StepRunState struct {
 	// step or a step that never started.
 	JobRunID string
 	// JobRunStatus is that job run's state, empty when there is none.
-	JobRunStatus domain.RunStatus
+	JobRunStatus domain.RunStateName
 	// JobRunAttempt is that job run's attempt.
 	JobRunAttempt int
 	// JobRuns counts every job run created for this step run. More than one
@@ -347,7 +347,7 @@ func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 			return nil, fmt.Errorf("scan pipeline step run: %w", err)
 		}
 		st.Status = domain.StepRunStatus(status)
-		st.JobRunStatus = domain.RunStatus(jobStatus)
+		st.JobRunStatus = domain.RunStateName(jobStatus)
 		if r, ok := byID[runID]; ok {
 			r.Steps[st.Ref] = st
 		}
@@ -553,8 +553,8 @@ func (s *Stack) checkPipelines(pipes []PipelineRunState, accepted map[string]str
 				continue
 			}
 			stepDone := st.Status == domain.StepCompleted
-			jobDone := st.JobRunStatus == domain.StatusCompleted
-			if stepDone != jobDone && st.JobRunStatus.IsTerminal() {
+			jobDone := st.JobRunStatus == domain.RunStateCompleted
+			if stepDone != jobDone && st.JobRunStatus.IsFinal() {
 				rep.StepJobMismatch = append(rep.StepJobMismatch, fmt.Sprintf("%s/%s step=%s job=%s", p.ID, st.Ref, st.Status, st.JobRunStatus))
 			}
 		}

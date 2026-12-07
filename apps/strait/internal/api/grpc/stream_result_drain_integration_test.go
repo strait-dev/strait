@@ -100,7 +100,7 @@ func TestIntegration_StreamTasks_ResultReadAfterStreamEnd(t *testing.T) {
 	seedGRPCAPIKey(t, ctx, q, projectID, testutil.ID("key-"+projectID), rawKey)
 
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
-	executing := domain.StatusExecuting
+	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{ID: &runID, Status: &executing})
 	run.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx, run))
@@ -171,6 +171,6 @@ func TestIntegration_StreamTasks_ResultReadAfterStreamEnd(t *testing.T) {
 		assert.Equal(t, domain.WorkerTaskStatusResultReceived, task.Status)
 		got, err := q.GetRun(ctx, runID)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusExecuting, got.Status, "the run was requeued after its result arrived")
+		assert.Equal(t, domain.RunStateRunning, got.Status, "the run was requeued after its result arrived")
 	})
 }

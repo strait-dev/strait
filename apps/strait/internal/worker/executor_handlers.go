@@ -26,7 +26,7 @@ func (e *Executor) handleSuccessWithStats(
 	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleSuccess")
 	defer span.End()
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run completed", run, job, map[string]any{
-		"to_status": string(domain.StatusCompleted),
+		"to_status": string(domain.RunStateCompleted),
 	})
 
 	transition := e.newSuccessfulRunTransition(run, result, execTrace, time.Now())

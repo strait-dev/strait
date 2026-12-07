@@ -149,7 +149,7 @@ func TestTryReleaseDependencyRuns_NonTerminalRun(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	// Non-terminal status should be a no-op.
-	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.RunStateRunning}
 	cb.tryReleaseDependencyRuns(context.Background(), run)
 }
 
@@ -161,7 +161,7 @@ func TestTryReleaseDependencyRuns_NoDependencies(t *testing.T) {
 		},
 	}
 	cb := newTestCallback(ms)
-	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.RunStateCompleted}
 	// Should complete without error (no dependents to release).
 	cb.tryReleaseDependencyRuns(context.Background(), run)
 }
@@ -178,18 +178,18 @@ func TestTryReleaseDependencyRuns_AllSatisfied(t *testing.T) {
 		},
 		listWaitingRunsByJobIDsFn: func(_ context.Context, _ []string, _ int) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "wr-1", JobID: "dep-j1", Status: domain.StatusWaiting},
-				{ID: "wr-2", JobID: "dep-j2", Status: domain.StatusWaiting},
+				{ID: "wr-1", JobID: "dep-j1", Status: domain.RunStateWaiting},
+				{ID: "wr-2", JobID: "dep-j2", Status: domain.RunStateWaiting},
 			}, nil
 		},
 		areJobDependenciesSatisfiedFn: func(_ context.Context, _ *domain.JobRun) (bool, error) {
 			return true, nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
 			assert.False(t, from !=
-				domain.StatusWaiting ||
+				domain.RunStateWaiting ||
 				to != domain.
-					StatusQueued,
+					RunStateQueued,
 			)
 
 			queuedIDs = append(queuedIDs, id)
@@ -197,7 +197,7 @@ func TestTryReleaseDependencyRuns_AllSatisfied(t *testing.T) {
 		},
 	}
 	cb := newTestCallback(ms)
-	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.RunStateCompleted}
 	cb.tryReleaseDependencyRuns(context.Background(), run)
 	require.Len(t, queuedIDs,
 		2)
@@ -215,21 +215,21 @@ func TestTryReleaseDependencyRuns_SomePending(t *testing.T) {
 		},
 		listWaitingRunsByJobIDsFn: func(_ context.Context, _ []string, _ int) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "wr-1", JobID: "dep-j1", Status: domain.StatusWaiting},
-				{ID: "wr-2", JobID: "dep-j2", Status: domain.StatusWaiting},
+				{ID: "wr-1", JobID: "dep-j1", Status: domain.RunStateWaiting},
+				{ID: "wr-2", JobID: "dep-j2", Status: domain.RunStateWaiting},
 			}, nil
 		},
 		areJobDependenciesSatisfiedFn: func(_ context.Context, run *domain.JobRun) (bool, error) {
 			// Only wr-1 is satisfied.
 			return run.ID == "wr-1", nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStateName, _ map[string]any) error {
 			queuedIDs = append(queuedIDs, id)
 			return nil
 		},
 	}
 	cb := newTestCallback(ms)
-	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.RunStateCompleted}
 	cb.tryReleaseDependencyRuns(context.Background(), run)
 	require.False(t, len(queuedIDs) !=
 		1 || queuedIDs[0] != "wr-1",
@@ -247,21 +247,21 @@ func TestTryReleaseDependencyRuns_FailedDependencyNotReleased(t *testing.T) {
 		},
 		listWaitingRunsByJobIDsFn: func(_ context.Context, _ []string, _ int) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "wr-1", JobID: "dep-j1", Status: domain.StatusWaiting},
+				{ID: "wr-1", JobID: "dep-j1", Status: domain.RunStateWaiting},
 			}, nil
 		},
 		areJobDependenciesSatisfiedFn: func(_ context.Context, _ *domain.JobRun) (bool, error) {
 			// The dependency check says not satisfied (e.g., dependency failed).
 			return false, nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStateName, _ map[string]any) error {
 			queuedIDs = append(queuedIDs, id)
 			return nil
 		},
 	}
 	cb := newTestCallback(ms)
 	// The completing run itself is failed.
-	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.StatusFailed}
+	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.RunStateFailed}
 	cb.tryReleaseDependencyRuns(context.Background(), run)
 	require.Empty(t, queuedIDs)
 }
@@ -284,7 +284,7 @@ func TestTryReleaseDependencyRuns_DuplicateDependentJobIDs(t *testing.T) {
 		},
 	}
 	cb := newTestCallback(ms)
-	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.RunStateCompleted}
 	cb.tryReleaseDependencyRuns(context.Background(), run)
 	require.Len(t, requestedJobIDs,
 		1)
@@ -300,7 +300,7 @@ func TestTryReleaseDependencyRuns_ListDependentsError(t *testing.T) {
 		},
 	}
 	cb := newTestCallback(ms)
-	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.RunStateCompleted}
 	// Should not panic; error is logged internally.
 	cb.tryReleaseDependencyRuns(context.Background(), run)
 }
@@ -317,8 +317,8 @@ func TestTryReleaseDependencyRuns_DependencyCheckError(t *testing.T) {
 		},
 		listWaitingRunsByJobIDsFn: func(_ context.Context, _ []string, _ int) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "wr-1", JobID: "dep-j1", Status: domain.StatusWaiting},
-				{ID: "wr-2", JobID: "dep-j2", Status: domain.StatusWaiting},
+				{ID: "wr-1", JobID: "dep-j1", Status: domain.RunStateWaiting},
+				{ID: "wr-2", JobID: "dep-j2", Status: domain.RunStateWaiting},
 			}, nil
 		},
 		areJobDependenciesSatisfiedFn: func(_ context.Context, run *domain.JobRun) (bool, error) {
@@ -327,13 +327,13 @@ func TestTryReleaseDependencyRuns_DependencyCheckError(t *testing.T) {
 			}
 			return true, nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			queuedCount++
 			return nil
 		},
 	}
 	cb := newTestCallback(ms)
-	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.RunStateCompleted}
 	cb.tryReleaseDependencyRuns(context.Background(), run)
 	require.Equal(t, 1,
 		queuedCount)
@@ -352,13 +352,13 @@ func TestTryReleaseDependencyRuns_ConcurrentAttempts(t *testing.T) {
 		},
 		listWaitingRunsByJobIDsFn: func(_ context.Context, _ []string, _ int) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "wr-1", JobID: "dep-j1", Status: domain.StatusWaiting},
+				{ID: "wr-1", JobID: "dep-j1", Status: domain.RunStateWaiting},
 			}, nil
 		},
 		areJobDependenciesSatisfiedFn: func(_ context.Context, _ *domain.JobRun) (bool, error) {
 			return true, nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			queuedCount.Add(1)
 			return nil
 		},
@@ -368,7 +368,7 @@ func TestTryReleaseDependencyRuns_ConcurrentAttempts(t *testing.T) {
 	var wg conc.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.StatusCompleted}
+			run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.RunStateCompleted}
 			cb.tryReleaseDependencyRuns(context.Background(), run)
 		})
 	}
@@ -886,21 +886,21 @@ func TestMapRunStatusToStepStatus_AllTerminalStatuses(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		runStatus  domain.RunStatus
+		runStatus  domain.RunStateName
 		wantStep   domain.StepRunStatus
 		wantError  bool
 		wantOutput bool
 	}{
-		{domain.StatusCompleted, domain.StepCompleted, false, true},
-		{domain.StatusCanceled, domain.StepCanceled, false, false},
-		{domain.StatusFailed, domain.StepFailed, true, false},
-		{domain.StatusDeadLetter, domain.StepFailed, true, false},
-		{domain.StatusTimedOut, domain.StepFailed, true, false},
-		{domain.StatusCrashed, domain.StepFailed, true, false},
-		{domain.StatusSystemFailed, domain.StepFailed, true, false},
-		{domain.StatusExpired, domain.StepFailed, true, false},
+		{domain.RunStateCompleted, domain.StepCompleted, false, true},
+		{domain.RunStateCanceled, domain.StepCanceled, false, false},
+		{domain.RunStateFailed, domain.StepFailed, true, false},
+		{domain.RunStateDeadLetter, domain.StepFailed, true, false},
+		{domain.RunStateTimedOut, domain.StepFailed, true, false},
+		{domain.RunStateDeadLetter, domain.StepFailed, true, false},
+		{domain.RunStateDeadLetter, domain.StepFailed, true, false},
+		{domain.RunStateExpired, domain.StepFailed, true, false},
 		// Unexpected status should also map to failed.
-		{domain.RunStatus("something_weird"), domain.StepFailed, true, false},
+		{domain.RunStateName("something_weird"), domain.StepFailed, true, false},
 	}
 
 	for _, tt := range tests {
@@ -917,7 +917,7 @@ func TestMapRunStatusToStepStatus_AllTerminalStatuses(t *testing.T) {
 				tt.wantError &&
 				tt.runStatus !=
 					domain.
-						StatusCanceled,
+						RunStateCanceled,
 			)
 		})
 	}
@@ -925,7 +925,7 @@ func TestMapRunStatusToStepStatus_AllTerminalStatuses(t *testing.T) {
 
 func TestMapRunStatusToStepStatus_CompletedNoResult(t *testing.T) {
 	t.Parallel()
-	run := &domain.JobRun{Status: domain.StatusCompleted, Result: nil}
+	run := &domain.JobRun{Status: domain.RunStateCompleted, Result: nil}
 	stepStatus, fields := mapRunStatusToStepStatus(run)
 	require.Equal(t, domain.
 		StepCompleted,
@@ -941,7 +941,7 @@ func TestMapRunStatusToStepStatus_CompletedNoResult(t *testing.T) {
 
 func TestMapRunStatusToStepStatus_FailedNoError(t *testing.T) {
 	t.Parallel()
-	run := &domain.JobRun{Status: domain.StatusFailed, Error: ""}
+	run := &domain.JobRun{Status: domain.RunStateFailed, Error: ""}
 	stepStatus, fields := mapRunStatusToStepStatus(run)
 	require.Equal(t, domain.
 		StepFailed,
@@ -1065,7 +1065,7 @@ func TestCheckStepRetry_MaxAttemptsZero(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	stepRun := &domain.WorkflowStepRun{ID: "sr-1", StepRef: "a", Attempt: 1}
-	jobRun := &domain.JobRun{ID: "jr-1", Status: domain.StatusFailed}
+	jobRun := &domain.JobRun{ID: "jr-1", Status: domain.RunStateFailed}
 	wc := testWfCtx(
 		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"},
 		[]domain.WorkflowStep{{StepRef: "a", RetryMaxAttempts: 0}},
@@ -1081,7 +1081,7 @@ func TestCheckStepRetry_MaxAttemptsNegative(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	stepRun := &domain.WorkflowStepRun{ID: "sr-1", StepRef: "a", Attempt: 1}
-	jobRun := &domain.JobRun{ID: "jr-1", Status: domain.StatusFailed}
+	jobRun := &domain.JobRun{ID: "jr-1", Status: domain.RunStateFailed}
 	wc := testWfCtx(
 		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"},
 		[]domain.WorkflowStep{{StepRef: "a", RetryMaxAttempts: -1}},
@@ -1097,7 +1097,7 @@ func TestCheckStepRetry_AttemptEqualsMax(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	stepRun := &domain.WorkflowStepRun{ID: "sr-1", StepRef: "a", Attempt: 3}
-	jobRun := &domain.JobRun{ID: "jr-1", Status: domain.StatusFailed}
+	jobRun := &domain.JobRun{ID: "jr-1", Status: domain.RunStateFailed}
 	wc := testWfCtx(
 		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"},
 		[]domain.WorkflowStep{{StepRef: "a", RetryMaxAttempts: 3}},
@@ -1113,7 +1113,7 @@ func TestCheckStepRetry_AttemptBelowMax(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	stepRun := &domain.WorkflowStepRun{ID: "sr-1", StepRef: "a", Attempt: 2}
-	jobRun := &domain.JobRun{ID: "jr-1", Status: domain.StatusFailed}
+	jobRun := &domain.JobRun{ID: "jr-1", Status: domain.RunStateFailed}
 	wc := testWfCtx(
 		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"},
 		[]domain.WorkflowStep{{StepRef: "a", RetryMaxAttempts: 3}},
@@ -1131,7 +1131,7 @@ func TestCheckStepRetry_StepNotFound(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	stepRun := &domain.WorkflowStepRun{ID: "sr-1", StepRef: "missing", Attempt: 1}
-	jobRun := &domain.JobRun{ID: "jr-1", Status: domain.StatusFailed}
+	jobRun := &domain.JobRun{ID: "jr-1", Status: domain.RunStateFailed}
 	wc := testWfCtx(
 		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"},
 		[]domain.WorkflowStep{{StepRef: "a", RetryMaxAttempts: 3}},
@@ -1193,7 +1193,7 @@ func TestOnJobRunTerminal_OutputTransformApplied(t *testing.T) {
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:                "jr-1",
 		WorkflowStepRunID: "sr-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		Result:            json.RawMessage(`{"result":"value","extra":"data"}`),
 	})
 	require.NoError(t,
@@ -1262,7 +1262,7 @@ func TestOnJobRunTerminal_NoOutputTransform(t *testing.T) {
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:                "jr-1",
 		WorkflowStepRunID: "sr-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		Result:            json.RawMessage(`{"result":"value"}`),
 	})
 	require.NoError(t,
@@ -1326,7 +1326,7 @@ func TestOnJobRunTerminal_EmptyResult_NoTransform(t *testing.T) {
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:                "jr-1",
 		WorkflowStepRunID: "sr-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		Result:            nil,
 	})
 	require.NoError(t,
@@ -1357,8 +1357,8 @@ func TestEmitEventIfConfigured_JobRunSourceType(t *testing.T) {
 		updateEventTriggerStatusFn: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStatus, _ map[string]any) error {
-			if id == "jr-waiting" && from == domain.StatusWaiting && to == domain.StatusQueued {
+		updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
+			if id == "jr-waiting" && from == domain.RunStateWaiting && to == domain.RunStateQueued {
 				requeued = true
 			}
 			return nil
@@ -1390,7 +1390,7 @@ func TestEmitEventIfConfigured_JobRunSourceType_EmptyJobRunID(t *testing.T) {
 		updateEventTriggerStatusFn: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateRunCalled = true
 			return nil
 		},

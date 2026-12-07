@@ -40,7 +40,7 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 		return
 	}
 
-	if !e.transitionRunToExecuting(ctx, run) {
+	if !e.transitionRunToRunning(ctx, run) {
 		dispatchOutcome = workerDispatchOutcomeError
 		return
 	}

@@ -16,7 +16,7 @@ func TestDefaultWatchedQueries_PinQueuedStatusClauses(t *testing.T) {
 		queriesByName[watched.Name] = watched
 	}
 
-	queuedStatusClause := "s.status = '" + string(domain.StatusQueued) + "'"
+	queuedStatusClause := "s.status = '" + string(domain.RunStateQueued) + "'"
 	for _, name := range []string{"DequeueN", "PgQueClaimCandidates"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

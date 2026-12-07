@@ -89,7 +89,7 @@ func (s *limitedRunSet) active(t *testing.T) int {
 
 func (s *limitedRunSet) finish(t *testing.T, runID string) {
 	t.Helper()
-	require.NoError(t, s.st.UpdateRunStatus(s.ctx, runID, domain.StatusExecuting, domain.StatusCompleted,
+	require.NoError(t, s.st.UpdateRunStatus(s.ctx, runID, domain.RunStateRunning, domain.RunStateCompleted,
 		map[string]any{"finished_at": time.Now()}))
 }
 

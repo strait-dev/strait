@@ -46,7 +46,7 @@ func TestFindRecentDeduplicatedRunUsesDedupWindow(t *testing.T) {
 				After(cutoff.Add(2*time.Second)),
 			)
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
 	}}
 
@@ -63,7 +63,7 @@ func TestTriggerDedupOutputReturnsExistingRunShape(t *testing.T) {
 
 	srv := &Server{store: &APIStoreMock{
 		FindRecentRunByPayloadFunc: func(context.Context, string, json.RawMessage, time.Time) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateRunning}, nil
 		},
 	}}
 	state := &triggerRequestState{
@@ -81,7 +81,7 @@ func TestTriggerDedupOutputReturnsExistingRunShape(t *testing.T) {
 		t, ok)
 	require.Equal(t, "run-existing",
 		body.ID)
-	require.Equal(t, domain.StatusExecuting,
+	require.Equal(t, domain.RunStateRunning,
 
 		body.Status)
 	require.Equal(t, "payload-hash",

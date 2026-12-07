@@ -215,8 +215,8 @@ func TestDISP059_060_RedirectsAreNeverFollowed(t *testing.T) {
 			assert.Zero(t, fx.followed.Load(), "the redirect target must receive no request")
 			assert.NotContains(t, err.Error(), "secret", "the Location is not logged")
 			assert.NotContains(t, err.Error(), "token=abc")
-			assert.Equal(t, domain.ErrorClassClient, classifyError(err), "every 3xx is a rejection that is not retried")
-			assert.False(t, shouldRetryForClass(classifyError(err)))
+			assert.Equal(t, domain.FailureReasonNonRetryable, runFailureReason(err), "every 3xx is a rejection that is not retried")
+			assert.True(t, runFailureReason(err).NeverRetry())
 		})
 	}
 
@@ -373,7 +373,7 @@ func TestDISP069_UnopenableSigningSecret(t *testing.T) {
 		assert.Zero(t, hits.Load(), "no request may leave when the secret does not open")
 		var systemFailed bool
 		for _, call := range store.statusUpdates() {
-			if call.to == domain.StatusSystemFailed {
+			if call.to == domain.RunStateDeadLetter {
 				systemFailed = true
 				assert.NotContains(t, fmt.Sprint(call.fields), "sealed-signing-material")
 			}
@@ -625,7 +625,7 @@ func TestDISP084_085_AttemptTimeoutBoundary(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, result, "a late 200 is not delivered")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Equal(t, domain.ErrorClassTimeout, classifyError(err))
+		assert.Equal(t, domain.FailureReasonJobError, runFailureReason(err))
 		require.Eventually(t, closed.Load, 2*time.Second, 10*time.Millisecond, "the server must see the connection closed")
 	})
 }
@@ -654,7 +654,7 @@ func TestDISP086_TimeoutPhases(t *testing.T) {
 		}}
 		err := run(t, client, "http://203.0.113.1:81/")
 		require.Error(t, err)
-		assert.Equal(t, domain.ErrorClassTimeout, classifyError(err))
+		assert.Equal(t, domain.FailureReasonJobError, runFailureReason(err))
 	})
 
 	t.Run("DISP-086 a server that never sends headers times out", func(t *testing.T) {
@@ -663,7 +663,7 @@ func TestDISP086_TimeoutPhases(t *testing.T) {
 		t.Cleanup(srv.Close)
 		err := run(t, srv.Client(), srv.URL)
 		require.Error(t, err)
-		assert.Equal(t, domain.ErrorClassTimeout, classifyError(err))
+		assert.Equal(t, domain.FailureReasonJobError, runFailureReason(err))
 	})
 
 	t.Run("DISP-086 a slow trickle of body bytes times out while streaming", func(t *testing.T) {
@@ -685,7 +685,7 @@ func TestDISP086_TimeoutPhases(t *testing.T) {
 		err := run(t, srv.Client(), srv.URL)
 		require.Error(t, err)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Equal(t, domain.ErrorClassTimeout, classifyError(err))
+		assert.Equal(t, domain.FailureReasonJobError, runFailureReason(err))
 	})
 }
 
@@ -875,8 +875,8 @@ func TestDISP102_103_104_NetworkFailures(t *testing.T) {
 
 	retried := func(t *testing.T, err error) {
 		t.Helper()
-		assert.Equal(t, domain.ErrorClassConnection, classifyError(err), "an unreachable target is the connection class")
-		assert.True(t, shouldRetryForClass(classifyError(err)), "and it is retried")
+		assert.Equal(t, domain.FailureReasonUnreachable, runFailureReason(err), "an unreachable target is recorded as unreachable")
+		assert.False(t, runFailureReason(err).NeverRetry(), "and it is retried")
 	}
 
 	t.Run("DISP-102 a name that does not exist is unreachable and retried", func(t *testing.T) {
@@ -984,8 +984,8 @@ func TestDISP104_TLSFailures(t *testing.T) {
 		e := &Executor{httpClient: client, logger: noopLogger()}
 		_, err := e.dispatchToEndpoint(context.Background(), url, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
 		require.Error(t, err)
-		assert.Equal(t, domain.ErrorClassConnection, classifyError(err), "a TLS failure is the connection class: %v", err)
-		assert.True(t, shouldRetryForClass(classifyError(err)))
+		assert.Equal(t, domain.FailureReasonUnreachable, runFailureReason(err), "a TLS failure means the target is unreachable: %v", err)
+		assert.False(t, runFailureReason(err).NeverRetry())
 		assert.Equal(t, before, hits.Load(), "no request is made over a failed handshake")
 	}
 

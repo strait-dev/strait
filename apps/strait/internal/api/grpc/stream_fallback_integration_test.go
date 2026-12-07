@@ -43,7 +43,7 @@ func seedRunWithTask(t *testing.T, ctx context.Context, q *store.Queries, env *t
 
 	// Insert a run in StatusExecuting (matches the precondition for
 	// UpdateRunStatus from executing -> terminal).
-	executing := domain.StatusExecuting
+	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{
 		ID:     &runID,
 		Status: &executing,
@@ -54,7 +54,7 @@ func seedRunWithTask(t *testing.T, ctx context.Context, q *store.Queries, env *t
 		q.CreateRun(ctx, run))
 
 	// CreateRun may set its own initial status — force executing for the test.
-	if err := q.UpdateRunStatus(ctx, runID, run.Status, domain.StatusExecuting, map[string]any{
+	if err := q.UpdateRunStatus(ctx, runID, run.Status, domain.RunStateRunning, map[string]any{
 		"started_at": time.Now(),
 	}); err != nil {
 		// Already-executing or matching state is fine.
@@ -208,7 +208,7 @@ func TestIntegration_HandleTaskResult_Fallback_DoesNotCompleteTaskWhenRunUpdateF
 		UPDATE job_runs
 		SET status = $1, finished_at = NOW(), result = $2::jsonb
 		WHERE id = $3
-	`, domain.StatusCanceled, json.RawMessage(`{"already":true}`), runID); err != nil {
+	`, domain.RunStateCanceled, json.RawMessage(`{"already":true}`), runID); err != nil {
 		require.Failf(t, "test failure",
 
 			"force run terminal: %v", err)
@@ -285,7 +285,7 @@ func TestIntegration_HandleTaskResult_Fallback_UsesRunFinalizerForSuccess(t *tes
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 
@@ -539,7 +539,7 @@ func TestIntegration_HandleTaskResult_Fallback_ClosedAssignmentRejects(t *testin
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 

@@ -78,7 +78,7 @@ func TestCallback_StepOutputInjection(t *testing.T) {
 			run := &domain.JobRun{
 				ID:                "jr-1",
 				JobID:             "job-1",
-				Status:            domain.StatusCompleted,
+				Status:            domain.RunStateCompleted,
 				Result:            json.RawMessage(payload),
 				WorkflowStepRunID: "sr-1",
 			}
@@ -143,7 +143,7 @@ func TestCallback_ConcurrentCallbacks(t *testing.T) {
 			run := &domain.JobRun{
 				ID:                id,
 				JobID:             "job-1",
-				Status:            domain.StatusCompleted,
+				Status:            domain.RunStateCompleted,
 				Result:            json.RawMessage(`{"ok":true}`),
 				WorkflowStepRunID: "sr-" + id,
 			}
@@ -179,7 +179,7 @@ func TestCallback_OrphanedCallback(t *testing.T) {
 	run := &domain.JobRun{
 		ID:                "jr-1",
 		JobID:             "job-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		WorkflowStepRunID: "sr-1",
 	}
 	err := cb.OnJobRunTerminal(context.Background(), run)
@@ -208,7 +208,7 @@ func TestCallback_TerminalWorkflowCallback(t *testing.T) {
 	run := &domain.JobRun{
 		ID:                "jr-1",
 		JobID:             "job-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		WorkflowStepRunID: "sr-1",
 	}
 	require.NoError(t,
@@ -252,7 +252,7 @@ func TestEmitEventIfConfigured_DoesNotResolveForeignProjectEventKey(t *testing.T
 			updateCalled.Store(true)
 			return nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateCalled.Store(true)
 			return nil
 		},
@@ -323,7 +323,7 @@ func TestCallback_HugeStepOutput(t *testing.T) {
 	run := &domain.JobRun{
 		ID:                "jr-1",
 		JobID:             "job-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		Result:            json.RawMessage(hugeJSON),
 		WorkflowStepRunID: "sr-1",
 	}
@@ -381,7 +381,7 @@ func FuzzCallbackOutput(f *testing.F) {
 		run := &domain.JobRun{
 			ID:                "jr-1",
 			JobID:             "job-1",
-			Status:            domain.StatusCompleted,
+			Status:            domain.RunStateCompleted,
 			Result:            json.RawMessage(data),
 			WorkflowStepRunID: "sr-1",
 		}

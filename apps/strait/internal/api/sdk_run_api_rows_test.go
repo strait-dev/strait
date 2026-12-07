@@ -39,7 +39,7 @@ func TestSDKRunTokenOnEveryCall(t *testing.T) {
 	cases := []struct {
 		name       string
 		token      string
-		runStatus  domain.RunStatus
+		runStatus  domain.RunStateName
 		runAttempt int
 		wantStatus int
 		wantRuns   bool
@@ -47,7 +47,7 @@ func TestSDKRunTokenOnEveryCall(t *testing.T) {
 		{
 			name:       "a valid token for the executing attempt is accepted",
 			token:      validToken,
-			runStatus:  domain.StatusExecuting,
+			runStatus:  domain.RunStateRunning,
 			runAttempt: 1,
 			wantStatus: http.StatusOK,
 			wantRuns:   true,
@@ -55,28 +55,28 @@ func TestSDKRunTokenOnEveryCall(t *testing.T) {
 		{
 			name:       "an expired token is rejected",
 			token:      expiredToken,
-			runStatus:  domain.StatusExecuting,
+			runStatus:  domain.RunStateRunning,
 			runAttempt: 1,
 			wantStatus: http.StatusUnauthorized,
 		},
 		{
 			name:       "a token issued for another run is rejected",
 			token:      otherRunToken,
-			runStatus:  domain.StatusExecuting,
+			runStatus:  domain.RunStateRunning,
 			runAttempt: 1,
 			wantStatus: http.StatusForbidden,
 		},
 		{
 			name:       "a token for a terminal run is rejected",
 			token:      validToken,
-			runStatus:  domain.StatusCompleted,
+			runStatus:  domain.RunStateCompleted,
 			runAttempt: 1,
 			wantStatus: http.StatusGone,
 		},
 		{
 			name:       "a token from a stale attempt is rejected",
 			token:      validToken,
-			runStatus:  domain.StatusExecuting,
+			runStatus:  domain.RunStateRunning,
 			runAttempt: 2,
 			wantStatus: http.StatusUnauthorized,
 		},
@@ -92,7 +92,7 @@ func TestSDKRunTokenOnEveryCall(t *testing.T) {
 					return nil
 				},
 			}
-			ms.SetRunTokenStateFunc(func(context.Context, string) (domain.RunStatus, int, string, error) {
+			ms.SetRunTokenStateFunc(func(context.Context, string) (domain.RunStateName, int, string, error) {
 				return tc.runStatus, tc.runAttempt, "proj-1", nil
 			})
 			srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
@@ -163,18 +163,18 @@ func TestSDKHeartbeatRenewsTheLease(t *testing.T) {
 type statefulRunStore struct {
 	*APIStoreMock
 	mu          sync.Mutex
-	status      domain.RunStatus
-	transitions []domain.RunStatus
+	status      domain.RunStateName
+	transitions []domain.RunStateName
 }
 
 func newStatefulRunStore() *statefulRunStore {
-	s := &statefulRunStore{APIStoreMock: &APIStoreMock{}, status: domain.StatusExecuting}
+	s := &statefulRunStore{APIStoreMock: &APIStoreMock{}, status: domain.RunStateRunning}
 	s.GetRunFunc = func(_ context.Context, id string) (*domain.JobRun, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return &domain.JobRun{ID: id, Status: s.status, ProjectID: "proj-1", Attempt: 1}, nil
 	}
-	s.UpdateRunStatusFunc = func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
+	s.UpdateRunStatusFunc = func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.status != from {
@@ -184,7 +184,7 @@ func newStatefulRunStore() *statefulRunStore {
 		s.transitions = append(s.transitions, to)
 		return nil
 	}
-	s.SetRunTokenStateFunc(func(context.Context, string) (domain.RunStatus, int, string, error) {
+	s.SetRunTokenStateFunc(func(context.Context, string) (domain.RunStateName, int, string, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return s.status, 1, "proj-1", nil
@@ -207,7 +207,7 @@ func TestSDKCompleteAndFail(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, first.Code)
 		assert.Equal(t, http.StatusGone, second.Code, "the run is terminal, so its token no longer works")
-		assert.Equal(t, []domain.RunStatus{domain.StatusCompleted}, ms.transitions, "one transition, written once")
+		assert.Equal(t, []domain.RunStateName{domain.RunStateCompleted}, ms.transitions, "one transition, written once")
 	})
 
 	t.Run("SDK-088 fail records the error once and a repeat is refused", func(t *testing.T) {
@@ -222,7 +222,7 @@ func TestSDKCompleteAndFail(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, first.Code)
 		assert.Equal(t, http.StatusGone, second.Code)
-		assert.Equal(t, []domain.RunStatus{domain.StatusFailed}, ms.transitions)
+		assert.Equal(t, []domain.RunStateName{domain.RunStateFailed}, ms.transitions)
 	})
 
 	t.Run("SDK-088 a lost race for the final state is a 409 and a missing run is a 404", func(t *testing.T) {
@@ -235,9 +235,9 @@ func TestSDKCompleteAndFail(t *testing.T) {
 
 			conflict := &APIStoreMock{
 				GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-					return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+					return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 				},
-				UpdateRunStatusFunc: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+				UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 					return store.ErrRunConflict
 				},
 			}
@@ -256,12 +256,12 @@ func TestSDKCompleteAndFail(t *testing.T) {
 
 	t.Run("SDK-088 a child finishing with every sibling terminal resumes the waiting parent", func(t *testing.T) {
 		t.Parallel()
-		var parentTransition [2]domain.RunStatus
+		var parentTransition [2]domain.RunStateName
 		ms := newStatefulRunStore()
 		inner := ms.GetRunFunc
 		ms.GetRunFunc = func(ctx context.Context, id string) (*domain.JobRun, error) {
 			if id == "run-parent" {
-				return &domain.JobRun{ID: id, Status: domain.StatusWaiting, ProjectID: "proj-1"}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateWaiting, ProjectID: "proj-1"}, nil
 			}
 			run, err := inner(ctx, id)
 			if run != nil {
@@ -270,9 +270,9 @@ func TestSDKCompleteAndFail(t *testing.T) {
 			return run, err
 		}
 		innerUpdate := ms.UpdateRunStatusFunc
-		ms.UpdateRunStatusFunc = func(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+		ms.UpdateRunStatusFunc = func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 			if id == "run-parent" {
-				parentTransition = [2]domain.RunStatus{from, to}
+				parentTransition = [2]domain.RunStateName{from, to}
 				return nil
 			}
 			return innerUpdate(ctx, id, from, to, fields)
@@ -284,7 +284,7 @@ func TestSDKCompleteAndFail(t *testing.T) {
 		srv.ServeHTTP(rec, sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-child/complete", "run-child", `{}`))
 
 		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Equal(t, [2]domain.RunStatus{domain.StatusWaiting, domain.StatusQueued}, parentTransition)
+		assert.Equal(t, [2]domain.RunStateName{domain.RunStateWaiting, domain.RunStateQueued}, parentTransition)
 	})
 }
 
@@ -368,12 +368,12 @@ func TestSDKWaitForEvent(t *testing.T) {
 	t.Run("SDK-093 a wait parks the run and registers an event trigger for it", func(t *testing.T) {
 		t.Parallel()
 		var created *domain.EventTrigger
-		var from, to domain.RunStatus
+		var from, to domain.RunStateName
 		ms := &APIStoreMock{
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 			},
-			UpdateRunStatusFunc: func(_ context.Context, _ string, f, tt domain.RunStatus, _ map[string]any) error {
+			UpdateRunStatusFunc: func(_ context.Context, _ string, f, tt domain.RunStateName, _ map[string]any) error {
 				from, to = f, tt
 				return nil
 			},
@@ -388,8 +388,8 @@ func TestSDKWaitForEvent(t *testing.T) {
 		srv.ServeHTTP(rec, waitRequest(t, `{"event_key":"order:42","timeout_secs":600}`))
 
 		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Equal(t, domain.StatusExecuting, from)
-		assert.Equal(t, domain.StatusWaiting, to)
+		assert.Equal(t, domain.RunStateRunning, from)
+		assert.Equal(t, domain.RunStateWaiting, to)
 		require.NotNil(t, created)
 		assert.Equal(t, "order:42", created.EventKey)
 		assert.Equal(t, "run-1", created.JobRunID)
@@ -403,7 +403,7 @@ func TestSDKWaitForEvent(t *testing.T) {
 				require.Fail(t, "an over-limit timeout must not create a trigger")
 				return nil
 			},
-			UpdateRunStatusFunc: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 				require.Fail(t, "an over-limit timeout must not park the run")
 				return nil
 			},
@@ -421,9 +421,9 @@ func TestSDKWaitForEvent(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 			},
-			UpdateRunStatusFunc: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 				return nil
 			},
 			CreateEventTriggerFunc: func(context.Context, *domain.EventTrigger) error { return nil },

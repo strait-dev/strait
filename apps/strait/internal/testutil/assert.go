@@ -17,7 +17,7 @@ import (
 	"github.com/samber/lo"
 )
 
-func AssertRunStatus(t testing.TB, ctx context.Context, s store.Store, runID string, expected domain.RunStatus) {
+func AssertRunStatus(t testing.TB, ctx context.Context, s store.Store, runID string, expected domain.RunStateName) {
 	t.Helper()
 
 	run, err := s.GetRun(ctx, runID)
@@ -32,15 +32,15 @@ func AssertRunStatus(t testing.TB, ctx context.Context, s store.Store, runID str
 
 func AssertRunCompleted(t testing.TB, ctx context.Context, s store.Store, runID string) {
 	t.Helper()
-	AssertRunStatus(t, ctx, s, runID, domain.StatusCompleted)
+	AssertRunStatus(t, ctx, s, runID, domain.RunStateCompleted)
 }
 
 func AssertRunFailed(t testing.TB, ctx context.Context, s store.Store, runID string) {
 	t.Helper()
-	AssertRunStatus(t, ctx, s, runID, domain.StatusFailed)
+	AssertRunStatus(t, ctx, s, runID, domain.RunStateFailed)
 }
 
-func WaitForStatus(t testing.TB, ctx context.Context, s store.Store, runID string, status domain.RunStatus, timeout time.Duration) *domain.JobRun {
+func WaitForStatus(t testing.TB, ctx context.Context, s store.Store, runID string, status domain.RunStateName, timeout time.Duration) *domain.JobRun {
 	t.Helper()
 
 	deadline := time.NewTimer(timeout)

@@ -81,7 +81,7 @@ func TestGetDebugBundle(t *testing.T) {
 			*dest[0].(*string) = "run-1"
 			*dest[1].(*string) = "job-1"
 			*dest[2].(*string) = "proj-1"
-			*dest[3].(*domain.RunStatus) = domain.StatusCompleted
+			*dest[3].(*domain.RunStateName) = domain.RunStateCompleted
 			*dest[4].(*int) = 1
 			*dest[5].(*[]byte) = json.RawMessage(`{"input":true}`)
 			*dest[6].(*[]byte) = json.RawMessage(`{"ok":true}`)

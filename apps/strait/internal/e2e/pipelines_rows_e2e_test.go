@@ -68,20 +68,20 @@ func pipelineServer(t *testing.T, engine *workflow.WorkflowEngine, cb *workflow.
 
 // finishJobStep moves the step's job run to completed and hands it to the
 // callback, as the worker does when the endpoint replies.
-func (r *pipelineRig) finishJobStep(t *testing.T, runID, stepRef string, status domain.RunStatus) {
+func (r *pipelineRig) finishJobStep(t *testing.T, runID, stepRef string, status domain.RunStateName) {
 	t.Helper()
 	ctx := context.Background()
 	sr := stepRunByRef(t, runID, stepRef)
 	require.NotEmpty(t, sr.JobRunID, "step %s has no job run", stepRef)
-	require.NoError(t, testStore.UpdateRunStatus(ctx, sr.JobRunID, domain.StatusQueued, domain.StatusDequeued, map[string]any{"started_at": time.Now().UTC()}))
-	require.NoError(t, testStore.UpdateRunStatus(ctx, sr.JobRunID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{"started_at": time.Now().UTC()}))
+	require.NoError(t, testStore.UpdateRunStatus(ctx, sr.JobRunID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now().UTC()}))
 	fields := map[string]any{"finished_at": time.Now().UTC()}
-	if status == domain.StatusCompleted {
+	if status == domain.RunStateCompleted {
 		fields["result"] = []byte(`{"ok":true}`)
 	} else {
 		fields["error"] = "forced failure"
+		fields["failure_reason"] = testutil.FailureReasonFor(status)
 	}
-	require.NoError(t, testStore.UpdateRunStatus(ctx, sr.JobRunID, domain.StatusExecuting, status, fields))
+	require.NoError(t, testStore.UpdateRunStatus(ctx, sr.JobRunID, domain.RunStateRunning, status, fields))
 	jobRun, err := testStore.GetRun(ctx, sr.JobRunID)
 	require.NoError(t, err)
 	require.NoError(t, r.cb.OnJobRunTerminal(ctx, jobRun))
@@ -140,7 +140,7 @@ func TestPipelineRowsE2E(t *testing.T) {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					rig.finishJobStep(t, id, ref, domain.StatusCompleted)
+					rig.finishJobStep(t, id, ref, domain.RunStateCompleted)
 				}()
 			}
 		}

@@ -842,7 +842,7 @@ func TestPgQueDequeueFromRouteReturnsClaimedRunsWhenCandidatesRemain(t *testing.
 					ID:        "run-1",
 					JobID:     "job-1",
 					ProjectID: "project-a",
-					Status:    domain.StatusExecuting,
+					Status:    domain.RunStateRunning,
 				}}}, nil
 			default:
 				t.Fatalf("unexpected query SQL = %s", sql)
@@ -894,7 +894,7 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenFillStops(t *testing.T) {
 					ID:        "run-1",
 					JobID:     "job-1",
 					ProjectID: "project-a",
-					Status:    domain.StatusExecuting,
+					Status:    domain.RunStateRunning,
 				}}}, nil
 			case strings.Contains(sql, "pgque.receive"):
 				return nil, receiveErr
@@ -945,7 +945,7 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenEmptyBatchFinishFails(t *te
 					ID:        "run-1",
 					JobID:     "job-1",
 					ProjectID: "project-a",
-					Status:    domain.StatusExecuting,
+					Status:    domain.RunStateRunning,
 				}}}, nil
 			case strings.Contains(sql, "pgque.receive"):
 				receiveCalls++
@@ -2605,9 +2605,9 @@ func TestPgQueSendReadyEventsFetchesGenerationsSetBased(t *testing.T) {
 	q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 
 	runs := []*domain.JobRun{
-		{ID: "run-a", Status: domain.StatusQueued, Priority: 9},
-		{ID: "run-delayed", Status: domain.StatusDelayed, Priority: 8},
-		{ID: "run-b", Status: domain.StatusQueued, Priority: 7},
+		{ID: "run-a", Status: domain.RunStateQueued, Priority: 9},
+		{ID: "run-delayed", Status: domain.RunStateScheduled, Priority: 8},
+		{ID: "run-b", Status: domain.RunStateQueued, Priority: 7},
 	}
 	require.NoError(t, q.sendReadyEvents(ctx,
 		db, runs),
@@ -2683,9 +2683,9 @@ func TestPgQueSendFreshReadyEventsUsesInitialGenerationWithoutLookup(t *testing.
 	q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 
 	runs := []*domain.JobRun{
-		{ID: "run-a", Status: domain.StatusQueued, Priority: 9},
-		{ID: "run-delayed", Status: domain.StatusDelayed, Priority: 8},
-		{ID: "run-b", Status: domain.StatusQueued, Priority: 7},
+		{ID: "run-a", Status: domain.RunStateQueued, Priority: 9},
+		{ID: "run-delayed", Status: domain.RunStateScheduled, Priority: 8},
+		{ID: "run-b", Status: domain.RunStateQueued, Priority: 7},
 	}
 	require.NoError(t, q.sendFreshReadyEvents(ctx, db, runs))
 	require.Equal(t, 0, queryCalls)
@@ -2723,7 +2723,7 @@ func TestPgQueSendReadyEventWrapsRouteSetupError(t *testing.T) {
 	}
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
-	err := q.sendReadyEvent(ctx, db, &domain.JobRun{ID: "run-a", Status: domain.StatusQueued})
+	err := q.sendReadyEvent(ctx, db, &domain.JobRun{ID: "run-a", Status: domain.RunStateQueued})
 
 	require.ErrorIs(t, err, wantErr)
 }
@@ -2745,7 +2745,7 @@ func TestPgQueSendFreshReadyEventWrapsRouteLookupSetupSendAndRecordErrors(t *tes
 			ID:            "run-a",
 			JobID:         "job-a",
 			ProjectID:     "project-a",
-			Status:        domain.StatusQueued,
+			Status:        domain.RunStateQueued,
 			ExecutionMode: domain.ExecutionModeWorker,
 		})
 
@@ -2763,7 +2763,7 @@ func TestPgQueSendFreshReadyEventWrapsRouteLookupSetupSendAndRecordErrors(t *tes
 		}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
-		err := q.sendFreshReadyEvent(ctx, db, &domain.JobRun{ID: "run-a", Status: domain.StatusQueued})
+		err := q.sendFreshReadyEvent(ctx, db, &domain.JobRun{ID: "run-a", Status: domain.RunStateQueued})
 
 		require.ErrorIs(t, err, wantErr)
 	})
@@ -2779,7 +2779,7 @@ func TestPgQueSendFreshReadyEventWrapsRouteLookupSetupSendAndRecordErrors(t *tes
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 		q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 
-		err := q.sendFreshReadyEvent(ctx, db, &domain.JobRun{ID: "run-a", Status: domain.StatusQueued})
+		err := q.sendFreshReadyEvent(ctx, db, &domain.JobRun{ID: "run-a", Status: domain.RunStateQueued})
 
 		require.ErrorContains(t, err, "pgque send ready event")
 		require.ErrorIs(t, err, wantErr)
@@ -2799,7 +2799,7 @@ func TestPgQueSendFreshReadyEventWrapsRouteLookupSetupSendAndRecordErrors(t *tes
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 		q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 
-		err := q.sendFreshReadyEvent(ctx, db, &domain.JobRun{ID: "run-a", Status: domain.StatusQueued})
+		err := q.sendFreshReadyEvent(ctx, db, &domain.JobRun{ID: "run-a", Status: domain.RunStateQueued})
 
 		require.ErrorContains(t, err, "pgque record ready emits")
 		require.ErrorIs(t, err, wantErr)
@@ -2925,9 +2925,9 @@ func TestPgQueSendReadyEventsFetchesWorkerRoutesSetBased(t *testing.T) {
 	q.routeState(pgQueWorkerRouteKey("project-b", "bulk", "")).configured.Store(true)
 
 	runs := []*domain.JobRun{
-		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, Priority: 9, ExecutionMode: domain.ExecutionModeWorker},
-		{ID: "run-b", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, Priority: 8, ExecutionMode: domain.ExecutionModeWorker, QueueName: "critical"},
-		{ID: "run-c", JobID: "job-b", ProjectID: "project-b", Status: domain.StatusQueued, Priority: 7, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, Priority: 9, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-b", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, Priority: 8, ExecutionMode: domain.ExecutionModeWorker, QueueName: "critical"},
+		{ID: "run-c", JobID: "job-b", ProjectID: "project-b", Status: domain.RunStateQueued, Priority: 7, ExecutionMode: domain.ExecutionModeWorker},
 	}
 	require.NoError(t, q.sendReadyEvents(ctx,
 		db, runs),
@@ -2977,10 +2977,10 @@ func BenchmarkPgQueSendReadyEventsHTTPBatch(b *testing.B) {
 	q := NewPgQueQueue(db, nil, PgQueConfig{})
 	q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 	runs := []*domain.JobRun{
-		{ID: "run-a", Status: domain.StatusQueued, Priority: 9},
-		{ID: "run-b", Status: domain.StatusQueued, Priority: 8},
-		{ID: "run-c", Status: domain.StatusQueued, Priority: 7},
-		{ID: "run-d", Status: domain.StatusQueued, Priority: 6},
+		{ID: "run-a", Status: domain.RunStateQueued, Priority: 9},
+		{ID: "run-b", Status: domain.RunStateQueued, Priority: 8},
+		{ID: "run-c", Status: domain.RunStateQueued, Priority: 7},
+		{ID: "run-d", Status: domain.RunStateQueued, Priority: 6},
 	}
 
 	b.ReportAllocs()
@@ -3035,10 +3035,10 @@ func TestPgQueEnsureRunRoutesCachedFetchesWorkerRoutesSetBased(t *testing.T) {
 	q.routeState(pgQueWorkerRouteKey("project-b", "bulk", "")).configured.Store(true)
 
 	runs := []*domain.JobRun{
-		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeWorker},
-		{ID: "run-delayed", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusDelayed, ExecutionMode: domain.ExecutionModeWorker},
-		{ID: "run-b", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeWorker, QueueName: "critical"},
-		{ID: "run-c", JobID: "job-b", ProjectID: "project-b", Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-delayed", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateScheduled, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-b", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeWorker, QueueName: "critical"},
+		{ID: "run-c", JobID: "job-b", ProjectID: "project-b", Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeWorker},
 	}
 	require.NoError(t, q.ensureRunRoutesCached(ctx, runs))
 	require.Equal(t, 1, jobRouteQueries)
@@ -3066,8 +3066,8 @@ func TestPgQueEnsureRunRoutesCachedFailsWhenWorkerJobMissing(t *testing.T) {
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
 	err := q.ensureRunRoutesCached(ctx, []*domain.JobRun{
-		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeWorker},
-		{ID: "run-b", JobID: "job-b", ProjectID: "project-a", Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-b", JobID: "job-b", ProjectID: "project-a", Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeWorker},
 	})
 	require.Error(t, err)
 	require.Contains(
@@ -3100,8 +3100,8 @@ func TestPgQueSendReadyEventsSkipsNoQueuedRuns(t *testing.T) {
 
 	err := q.sendReadyEvents(ctx, db, []*domain.JobRun{
 		nil,
-		{ID: "run-delayed", Status: domain.StatusDelayed, ExecutionMode: domain.ExecutionModeWorker, JobID: "job-a"},
-		{ID: "run-complete", Status: domain.StatusCompleted},
+		{ID: "run-delayed", Status: domain.RunStateScheduled, ExecutionMode: domain.ExecutionModeWorker, JobID: "job-a"},
+		{ID: "run-complete", Status: domain.RunStateCompleted},
 	})
 	require.NoError(t, err)
 }
@@ -3131,8 +3131,8 @@ func TestPgQueEnsureRunRoutesCachedSkipsNoQueuedRuns(t *testing.T) {
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
 	err := q.ensureRunRoutesCached(ctx, []*domain.JobRun{
-		{ID: "run-delayed", Status: domain.StatusDelayed, ExecutionMode: domain.ExecutionModeWorker, JobID: "job-a"},
-		{ID: "run-complete", Status: domain.StatusCompleted},
+		{ID: "run-delayed", Status: domain.RunStateScheduled, ExecutionMode: domain.ExecutionModeWorker, JobID: "job-a"},
+		{ID: "run-complete", Status: domain.RunStateCompleted},
 	})
 	require.NoError(t, err)
 }
@@ -3141,10 +3141,10 @@ func BenchmarkPgQueEnsureRunRoutesCachedHTTPBatch(b *testing.B) {
 	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 	q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 	runs := []*domain.JobRun{
-		{ID: "run-a", Status: domain.StatusQueued},
-		{ID: "run-b", Status: domain.StatusQueued},
-		{ID: "run-c", Status: domain.StatusQueued},
-		{ID: "run-d", Status: domain.StatusQueued},
+		{ID: "run-a", Status: domain.RunStateQueued},
+		{ID: "run-b", Status: domain.RunStateQueued},
+		{ID: "run-c", Status: domain.RunStateQueued},
+		{ID: "run-d", Status: domain.RunStateQueued},
 	}
 
 	b.ReportAllocs()
@@ -3157,10 +3157,10 @@ func BenchmarkPgQueReadyRunsForEventsNoQueuedRuns(b *testing.B) {
 	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 	runs := []*domain.JobRun{
 		nil,
-		{ID: "run-delayed-a", Status: domain.StatusDelayed, ExecutionMode: domain.ExecutionModeWorker, JobID: "job-a"},
-		{ID: "run-completed-a", Status: domain.StatusCompleted, ExecutionMode: domain.ExecutionModeHTTP},
-		{ID: "run-delayed-b", Status: domain.StatusDelayed, ExecutionMode: domain.ExecutionModeWorker, JobID: "job-b"},
-		{ID: "run-failed-a", Status: domain.StatusFailed, ExecutionMode: domain.ExecutionModeHTTP},
+		{ID: "run-delayed-a", Status: domain.RunStateScheduled, ExecutionMode: domain.ExecutionModeWorker, JobID: "job-a"},
+		{ID: "run-completed-a", Status: domain.RunStateCompleted, ExecutionMode: domain.ExecutionModeHTTP},
+		{ID: "run-delayed-b", Status: domain.RunStateScheduled, ExecutionMode: domain.ExecutionModeWorker, JobID: "job-b"},
+		{ID: "run-failed-a", Status: domain.RunStateFailed, ExecutionMode: domain.ExecutionModeHTTP},
 	}
 
 	b.ReportAllocs()
@@ -3193,21 +3193,21 @@ func BenchmarkPgQueReadyRunsForEventsSingleWorkerJob(b *testing.B) {
 			ID:            "run-a",
 			JobID:         "job-a",
 			ProjectID:     "project-a",
-			Status:        domain.StatusQueued,
+			Status:        domain.RunStateQueued,
 			ExecutionMode: domain.ExecutionModeWorker,
 		},
 		{
 			ID:            "run-b",
 			JobID:         "job-a",
 			ProjectID:     "project-a",
-			Status:        domain.StatusQueued,
+			Status:        domain.RunStateQueued,
 			ExecutionMode: domain.ExecutionModeWorker,
 		},
 		{
 			ID:            "run-c",
 			JobID:         "job-a",
 			ProjectID:     "project-a",
-			Status:        domain.StatusQueued,
+			Status:        domain.RunStateQueued,
 			ExecutionMode: domain.ExecutionModeWorker,
 		},
 	}
@@ -3281,9 +3281,9 @@ func TestPgQueSendFreshReadyEventsFetchesWorkerRoutesButNotGenerations(t *testin
 	q.routeState(pgQueWorkerRouteKey("project-b", "bulk", "")).configured.Store(true)
 
 	runs := []*domain.JobRun{
-		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, Priority: 9, ExecutionMode: domain.ExecutionModeWorker},
-		{ID: "run-b", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, Priority: 8, ExecutionMode: domain.ExecutionModeWorker, QueueName: "critical"},
-		{ID: "run-c", JobID: "job-b", ProjectID: "project-b", Status: domain.StatusQueued, Priority: 7, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, Priority: 9, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-b", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, Priority: 8, ExecutionMode: domain.ExecutionModeWorker, QueueName: "critical"},
+		{ID: "run-c", JobID: "job-b", ProjectID: "project-b", Status: domain.RunStateQueued, Priority: 7, ExecutionMode: domain.ExecutionModeWorker},
 	}
 	require.NoError(t, q.sendFreshReadyEvents(ctx, db, runs))
 	require.Equal(t, 1, jobRouteQueries)
@@ -3320,8 +3320,8 @@ func TestPgQueReadyRunsForEventsFailsWhenWorkerJobMissing(t *testing.T) {
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
 	_, _, err := q.readyRunsForEvents(ctx, db, []*domain.JobRun{
-		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeWorker},
-		{ID: "run-b", JobID: "job-b", ProjectID: "project-b", Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-b", JobID: "job-b", ProjectID: "project-b", Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeWorker},
 	})
 	require.Error(t, err)
 	require.Contains(
@@ -3343,9 +3343,9 @@ func TestPgQueReadyRunsForEventsKeepsDistinctWorkerRouteOverrides(t *testing.T) 
 	q := NewPgQueQueue(db, nil, PgQueConfig{})
 
 	readyRuns, runIDs, err := q.readyRunsForEvents(ctx, db, []*domain.JobRun{
-		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeWorker},
-		{ID: "run-b", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeWorker, QueueName: "critical"},
-		{ID: "run-c", JobID: "job-a", ProjectID: "project-a", Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-a", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeWorker},
+		{ID: "run-b", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeWorker, QueueName: "critical"},
+		{ID: "run-c", JobID: "job-a", ProjectID: "project-a", Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeWorker},
 	})
 	require.NoError(t, err)
 	require.True(t, slices.Equal(runIDs, []string{"run-a", "run-b", "run-c"}))
@@ -3379,8 +3379,8 @@ func TestPgQueSendReadyEventsFailsWhenGenerationMissing(t *testing.T) {
 	q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 
 	err := q.sendReadyEvents(ctx, db, []*domain.JobRun{
-		{ID: "run-a", Status: domain.StatusQueued},
-		{ID: "run-b", Status: domain.StatusQueued},
+		{ID: "run-a", Status: domain.RunStateQueued},
+		{ID: "run-b", Status: domain.RunStateQueued},
 	})
 	require.Error(t, err)
 	require.Contains(
@@ -3540,7 +3540,7 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 							ID:            "run-a",
 							JobID:         "job-a",
 							ProjectID:     "project-a",
-							Status:        domain.StatusQueued,
+							Status:        domain.RunStateQueued,
 							Attempt:       1,
 							Priority:      5,
 							ExecutionMode: domain.ExecutionModeHTTP,
@@ -3703,7 +3703,7 @@ func TestPgQueActivateDueRunsSendsReadyEventsAndHandlesNotifyAndCommitErrors(t *
 							ID:            "run-a",
 							JobID:         "job-a",
 							ProjectID:     "project-a",
-							Status:        domain.StatusQueued,
+							Status:        domain.RunStateQueued,
 							Attempt:       1,
 							Priority:      6,
 							ExecutionMode: domain.ExecutionModeHTTP,
@@ -3870,7 +3870,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 							ID:            "run-a",
 							JobID:         "job-a",
 							ProjectID:     "project-a",
-							Status:        domain.StatusQueued,
+							Status:        domain.RunStateQueued,
 							Attempt:       1,
 							Priority:      4,
 							ExecutionMode: domain.ExecutionModeHTTP,
@@ -3973,12 +3973,12 @@ func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
 
 	t.Run("future scheduled run", func(t *testing.T) {
 		future := time.Now().Add(time.Hour)
-		var insertedStatus domain.RunStatus
+		var insertedStatus domain.RunStateName
 		var execCalls int
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "INSERT INTO job_runs")
-				insertedStatus = args[3].(domain.RunStatus)
+				insertedStatus = args[3].(domain.RunStateName)
 				return &mockRow{scanFn: func(dest ...any) error {
 					return assignTimeDest(dest[0], time.Now())
 				}}
@@ -4000,8 +4000,8 @@ func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
 		err := q.Enqueue(ctx, run)
 
 		require.NoError(t, err)
-		require.Equal(t, domain.StatusDelayed, run.Status)
-		require.Equal(t, domain.StatusDelayed, insertedStatus)
+		require.Equal(t, domain.RunStateScheduled, run.Status)
+		require.Equal(t, domain.RunStateScheduled, insertedStatus)
 		require.Zero(t, execCalls)
 	})
 }
@@ -4146,7 +4146,7 @@ func TestPgQueEnqueueInTxHandlesMarkWriterAndNonReadyPaths(t *testing.T) {
 
 		require.NoError(t, err)
 		require.True(t, inserted)
-		require.Equal(t, domain.StatusDelayed, run.Status)
+		require.Equal(t, domain.RunStateScheduled, run.Status)
 		require.Zero(t, sendCalls)
 	})
 }
@@ -4354,17 +4354,17 @@ func TestNormalizePgQueEnqueueStatus(t *testing.T) {
 	})
 
 	t.Run("terminal run is not ready", func(t *testing.T) {
-		run := &domain.JobRun{Status: domain.StatusCompleted}
+		run := &domain.JobRun{Status: domain.RunStateCompleted}
 
 		require.False(t, normalizePgQueEnqueueStatus(run))
-		require.Equal(t, domain.StatusCompleted, run.Status)
+		require.Equal(t, domain.RunStateCompleted, run.Status)
 	})
 
 	t.Run("blank status becomes queued", func(t *testing.T) {
 		run := &domain.JobRun{}
 
 		require.True(t, normalizePgQueEnqueueStatus(run))
-		require.Equal(t, domain.StatusQueued, run.Status)
+		require.Equal(t, domain.RunStateQueued, run.Status)
 	})
 
 	t.Run("future schedule becomes delayed", func(t *testing.T) {
@@ -4372,7 +4372,7 @@ func TestNormalizePgQueEnqueueStatus(t *testing.T) {
 		run := &domain.JobRun{ScheduledAt: &future}
 
 		require.False(t, normalizePgQueEnqueueStatus(run))
-		require.Equal(t, domain.StatusDelayed, run.Status)
+		require.Equal(t, domain.RunStateScheduled, run.Status)
 	})
 
 	t.Run("past schedule stays queued", func(t *testing.T) {
@@ -4380,7 +4380,7 @@ func TestNormalizePgQueEnqueueStatus(t *testing.T) {
 		run := &domain.JobRun{ScheduledAt: &past}
 
 		require.True(t, normalizePgQueEnqueueStatus(run))
-		require.Equal(t, domain.StatusQueued, run.Status)
+		require.Equal(t, domain.RunStateQueued, run.Status)
 	})
 }
 
@@ -4471,7 +4471,7 @@ func TestPgQueEnqueueExistingSendsReadyEventForQueuedRun(t *testing.T) {
 
 	run := &domain.JobRun{
 		ID:       "run-queued",
-		Status:   domain.StatusQueued,
+		Status:   domain.RunStateQueued,
 		Priority: 9,
 	}
 	require.NoError(t, q.EnqueueExisting(ctx,
@@ -4516,7 +4516,7 @@ func TestPgQueEnqueueExistingIgnoresNonQueuedRun(t *testing.T) {
 		&domain.JobRun{ID: "run-done",
 
 			Status: domain.
-				StatusCompleted,
+				RunStateCompleted,
 		},
 	))
 }
@@ -4720,10 +4720,10 @@ func assignStringDest(dest any, value string) error {
 	return nil
 }
 
-func assignRunStatusDest(dest any, value domain.RunStatus) error {
-	ptr, ok := dest.(*domain.RunStatus)
+func assignRunStatusDest(dest any, value domain.RunStateName) error {
+	ptr, ok := dest.(*domain.RunStateName)
 	if !ok {
-		return fmt.Errorf("destination %T is not *domain.RunStatus", dest)
+		return fmt.Errorf("destination %T is not *domain.RunStateName", dest)
 	}
 	*ptr = value
 	return nil

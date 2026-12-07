@@ -20,9 +20,9 @@ type bulkTriggerRunRequest struct {
 }
 
 func newBulkTriggerRun(ctx context.Context, request bulkTriggerRunRequest) *domain.JobRun {
-	status := domain.StatusQueued
+	status := domain.RunStateQueued
 	if request.scheduledAt != nil && request.scheduledAt.After(request.now) {
-		status = domain.StatusDelayed
+		status = domain.RunStateScheduled
 	}
 
 	expiresAt := bulkTriggerExpiresAt(request.job, request.item, request.now)

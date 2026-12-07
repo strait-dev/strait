@@ -13,75 +13,75 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// classifyError edge cases.
+// runFailureReason edge cases.
 
 func TestClassifyError_Nil(t *testing.T) {
 	t.Parallel()
 	require.Equal(t,
-		"unknown",
-		classifyError(nil))
+		domain.FailureReasonJobError,
+		runFailureReason(nil))
 }
 
 func TestClassifyError_RateLimited(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 429, Body: "rate limited"}
 	require.Equal(t,
-		"rate_limited",
+		domain.FailureReasonJobError,
 
-		classifyError(err))
+		runFailureReason(err))
 }
 
 func TestClassifyError_AuthUnauthorized(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 401, Body: "unauthorized"}
 	require.Equal(t,
-		"auth", classifyError(err))
+		domain.FailureReasonNonRetryable, runFailureReason(err))
 }
 
 func TestClassifyError_AuthForbidden(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 403, Body: "forbidden"}
 	require.Equal(t,
-		"auth", classifyError(err))
+		domain.FailureReasonNonRetryable, runFailureReason(err))
 }
 
 func TestClassifyError_ClientError(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 400, Body: "bad request"}
 	require.Equal(t,
-		"client",
-		classifyError(err))
+		domain.FailureReasonNonRetryable,
+		runFailureReason(err))
 }
 
 func TestClassifyError_ClientError422(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 422, Body: "unprocessable"}
 	require.Equal(t,
-		"client",
-		classifyError(err))
+		domain.FailureReasonNonRetryable,
+		runFailureReason(err))
 }
 
 func TestClassifyError_ServerError(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 500, Body: "internal"}
 	require.Equal(t,
-		"server",
-		classifyError(err))
+		domain.FailureReasonJobError,
+		runFailureReason(err))
 }
 
 func TestClassifyError_ServerError502(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 502, Body: "bad gateway"}
 	require.Equal(t,
-		"server",
-		classifyError(err))
+		domain.FailureReasonJobError,
+		runFailureReason(err))
 }
 
 func TestClassifyError_DeadlineExceeded(t *testing.T) {
 	t.Parallel()
 	require.Equal(t,
-		"timeout",
-		classifyError(context.
+		domain.FailureReasonJobError,
+		runFailureReason(context.
 			DeadlineExceeded,
 		))
 }
@@ -89,8 +89,8 @@ func TestClassifyError_DeadlineExceeded(t *testing.T) {
 func TestClassifyError_ContextCanceled(t *testing.T) {
 	t.Parallel()
 	require.Equal(t,
-		"transient",
-		classifyError(
+		domain.FailureReasonSystemError,
+		runFailureReason(
 			context.
 				Canceled,
 		))
@@ -100,65 +100,16 @@ func TestClassifyError_NetworkError(t *testing.T) {
 	t.Parallel()
 	err := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
 	require.Equal(t,
-		"connection",
-		classifyError(err))
+		domain.FailureReasonUnreachable,
+		runFailureReason(err))
 }
 
 func TestClassifyError_GenericError(t *testing.T) {
 	t.Parallel()
 	require.Equal(t,
-		"unknown",
-		classifyError(errors.New(
+		domain.FailureReasonJobError,
+		runFailureReason(errors.New(
 			"something went wrong")))
-}
-
-// shouldRetryForClass and shouldUseFallbackForClass edge cases.
-
-func TestShouldRetryForClass(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		class string
-		want  bool
-	}{
-		{"client", false},
-		{"auth", false},
-		{"budget", false},
-		{"oom", false},
-		{"server", true},
-		{"transient", true},
-		{"rate_limited", true},
-		{"timeout", true},
-		{"connection", true},
-		{"unknown", true},
-	}
-	for _, tt := range tests {
-		assert.Equal(t,
-			tt.want, shouldRetryForClass(tt.class))
-	}
-}
-
-func TestShouldUseFallbackForClass(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		class string
-		want  bool
-	}{
-		{"transient", true},
-		{"rate_limited", true},
-		{"connection", true},
-		{"timeout", true},
-		{"server", false},
-		{"client", false},
-		{"auth", false},
-		{"budget", false},
-		{"oom", false},
-		{"unknown", false},
-	}
-	for _, tt := range tests {
-		assert.Equal(t,
-			tt.want, shouldUseFallbackForClass(tt.
-				class))
-	}
 }
 
 // NextRetryDelayWithPolicy edge cases.

@@ -210,7 +210,7 @@ func TestRetry_ClearOnTerminal(t *testing.T) {
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status == domain.StatusCompleted {
+		if got.Status == domain.RunStateCompleted {
 			return
 		}
 		require.False(t, got.Status.

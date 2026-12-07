@@ -211,7 +211,7 @@ func TestHandleListRuns_PayloadContainsFilter(t *testing.T) {
 	var capturedPayload json.RawMessage
 
 	srv := newTestServer(t, &APIStoreMock{
-		ListRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.RunStatus, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 			capturedPayload = payloadContains
 			return []domain.JobRun{}, nil
 		},

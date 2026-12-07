@@ -137,24 +137,17 @@ func TestE2E_BulkDLQReplay_RequeuesRuns(t *testing.T) {
 		require.NoError(t, testStore.
 			UpdateRunStatus(context.
 				Background(), runID,
-				domain.StatusQueued,
-				domain.StatusDequeued,
+				domain.RunStateQueued,
+				domain.RunStateRunning,
 				nil,
 			))
 		require.NoError(t, testStore.
 			UpdateRunStatus(context.
 				Background(), runID,
-				domain.StatusDequeued,
-				domain.StatusExecuting,
+				domain.RunStateRunning,
+				domain.RunStateDeadLetter,
 
-				nil))
-		require.NoError(t, testStore.
-			UpdateRunStatus(context.
-				Background(), runID,
-				domain.StatusExecuting,
-				domain.StatusDeadLetter,
-
-				nil))
+				map[string]any{"failure_reason": domain.FailureReasonJobError}))
 
 	}
 
@@ -168,7 +161,7 @@ func TestE2E_BulkDLQReplay_RequeuesRuns(t *testing.T) {
 		run, err := testStore.GetRun(context.Background(), runID)
 		require.NoError(t, err)
 		require.Equal(t, domain.
-			StatusQueued,
+			RunStateQueued,
 			run.
 				Status)
 		require.EqualValues(t, 1, run.

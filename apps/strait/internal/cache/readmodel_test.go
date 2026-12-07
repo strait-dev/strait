@@ -76,7 +76,7 @@ func TestStatusReadModel_SetIfColdVersionRejectsOlderCDCOverwrite(t *testing.T) 
 	})
 	require.NoError(t, model.
 		SetIfColdVersion(t.Context(), "run-1",
-			"executing", 10))
+			"running", 10))
 
 	ok, err := model.CompareAndSet(t.Context(), "run-1", "queued", 7)
 	require.NoError(t, err)
@@ -87,6 +87,6 @@ func TestStatusReadModel_SetIfColdVersionRejectsOlderCDCOverwrite(t *testing.T) 
 	require.NoError(t, err)
 	require.False(t,
 		got.Version !=
-			10 || got.Value != "executing",
+			10 || got.Value != "running",
 	)
 }

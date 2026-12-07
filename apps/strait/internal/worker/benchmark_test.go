@@ -85,7 +85,7 @@ func TestRunStatusChangePayloadAndChannel(t *testing.T) {
 		"run-1",
 		"job-1",
 		"proj-1",
-		map[string]any{"from": "queued", "to": "executing"},
+		map[string]any{"from": "queued", "to": "running"},
 		timestamp,
 	)
 	if err != nil {
@@ -101,7 +101,7 @@ func TestRunStatusChangePayloadAndChannel(t *testing.T) {
 		got["job_id"] != "job-1" ||
 		got["project_id"] != "proj-1" ||
 		got["from"] != "queued" ||
-		got["to"] != "executing" ||
+		got["to"] != "running" ||
 		got["timestamp"] != timestamp.Format(time.RFC3339) {
 		t.Fatalf("unexpected status payload: %v", got)
 	}
@@ -144,7 +144,7 @@ func TestRunStatusChangePayloadPreservesNanosecondTimestamp(t *testing.T) {
 		"run-1",
 		"job-1",
 		"proj-1",
-		map[string]any{"from": "queued", "to": "executing"},
+		map[string]any{"from": "queued", "to": "running"},
 		timestamp,
 	)
 	require.NoError(t, err)
@@ -156,7 +156,7 @@ func TestRunStatusChangePayloadPreservesNanosecondTimestamp(t *testing.T) {
 
 func BenchmarkRunStatusChangePayloadAndChannel(b *testing.B) {
 	timestamp := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-	data := map[string]any{"from": "queued", "to": "executing"}
+	data := map[string]any{"from": "queued", "to": "running"}
 
 	b.Run("payload", func(b *testing.B) {
 		b.ReportAllocs()

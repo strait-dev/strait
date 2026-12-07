@@ -158,7 +158,7 @@ func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, runI
 			WHERE jr.id = $1
 			  AND jr.job_id = $2
 			  AND COALESCE(s.attempt, jr.attempt) = $3
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 			FOR UPDATE OF jr`, runID, mem.JobID, attempt).Scan(&active); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, runID, attempt)
@@ -235,7 +235,7 @@ func (q *Queries) GetJobMemoryForActiveRun(ctx context.Context, runID, jobID, ke
 			WHERE jr.id = $1
 			  AND COALESCE(s.attempt, jr.attempt) = $2
 			  AND jr.job_id = $3
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 		)`, runID, attempt, jobID).Scan(&active); err != nil {
 		return nil, fmt.Errorf("check run active for attempt: %w", err)
 	}
@@ -260,7 +260,7 @@ func (q *Queries) ListJobMemoryForActiveRun(ctx context.Context, runID, jobID st
 			WHERE jr.id = $1
 			  AND COALESCE(s.attempt, jr.attempt) = $2
 			  AND jr.job_id = $3
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 		)`, runID, attempt, jobID).Scan(&active); err != nil {
 		return nil, fmt.Errorf("check run active for attempt: %w", err)
 	}
@@ -326,7 +326,7 @@ func (q *Queries) DeleteJobMemoryForActiveRun(ctx context.Context, runID, jobID,
 			WHERE jr.id = $1
 			  AND jr.job_id = $2
 			  AND COALESCE(s.attempt, jr.attempt) = $4
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 			FOR UPDATE OF jr
 		),
 		deleted AS (

@@ -27,7 +27,7 @@ func (q *supersedeDispatchQueries) RequeueOpenWorkerTask(_ context.Context, _, _
 func (q *supersedeDispatchQueries) GetRunsByIDs(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
 	runs := make(map[string]*domain.JobRun, len(ids))
 	for _, id := range ids {
-		runs[id] = &domain.JobRun{ID: id, ProjectID: "proj-a", Status: domain.StatusQueued}
+		runs[id] = &domain.JobRun{ID: id, ProjectID: "proj-a", Status: domain.RunStateQueued}
 	}
 	return runs, nil
 }

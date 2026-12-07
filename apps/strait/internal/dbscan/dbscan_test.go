@@ -156,7 +156,6 @@ func TestScanRun_AllFields(t *testing.T) {
 	now := time.Now().Truncate(time.Microsecond)
 	started := now.Add(-time.Minute)
 	errMsg := "partial failure"
-	errorClass := "timeout"
 	parentRunID := "parent-001"
 	idempotencyKey := "idem-abc"
 	workflowStepRunID := "step-run-001"
@@ -171,29 +170,29 @@ func TestScanRun_AllFields(t *testing.T) {
 
 	s := &mockScanner{
 		values: []any{
-			"run-001",                     // ID
-			"job-001",                     // JobID
-			"proj-001",                    // ProjectID
-			domain.RunStatus("executing"), // Status
-			2,                             // Attempt
-			[]byte(`{"input":"data"}`),    // Payload
-			[]byte(`{"output":"ok"}`),     // Result
+			"run-001",                  // ID
+			"job-001",                  // JobID
+			"proj-001",                 // ProjectID
+			domain.RunStateRunning,     // Status
+			2,                          // Attempt
+			[]byte(`{"input":"data"}`), // Payload
+			[]byte(`{"output":"ok"}`),  // Result
 			metadata,
-			&errMsg,            // Error
-			&errorClass,        // ErrorClass
-			"cron",             // TriggeredBy
-			&started,           // ScheduledAt
-			&started,           // StartedAt
-			(*time.Time)(nil),  // FinishedAt
-			&now,               // HeartbeatAt
-			(*time.Time)(nil),  // NextRetryAt
-			(*time.Time)(nil),  // ExpiresAt
-			&parentRunID,       // ParentRunID
-			5,                  // Priority
-			&idempotencyKey,    // IdempotencyKey
-			3,                  // JobVersion
-			now,                // CreatedAt
-			&workflowStepRunID, // WorkflowStepRunID
+			&errMsg,                      // Error
+			domain.FailureReasonJobError, // FailureReason
+			"cron",                       // TriggeredBy
+			&started,                     // ScheduledAt
+			&started,                     // StartedAt
+			(*time.Time)(nil),            // FinishedAt
+			&now,                         // HeartbeatAt
+			(*time.Time)(nil),            // NextRetryAt
+			(*time.Time)(nil),            // ExpiresAt
+			&parentRunID,                 // ParentRunID
+			5,                            // Priority
+			&idempotencyKey,              // IdempotencyKey
+			3,                            // JobVersion
+			now,                          // CreatedAt
+			&workflowStepRunID,           // WorkflowStepRunID
 			[]byte(`{"queue_wait_ms":10,"total_ms":500}`), // ExecutionTrace
 			true,                     // DebugMode
 			&continuationOf,          // ContinuationOf
@@ -215,12 +214,12 @@ func TestScanRun_AllFields(t *testing.T) {
 	assert.Equal(t, "run-001", run.ID)
 	assert.Equal(t, "job-001", run.JobID)
 	assert.Equal(t, "proj-001", run.ProjectID)
-	assert.Equal(t, domain.RunStatus("executing"), run.Status)
+	assert.Equal(t, domain.RunStateRunning, run.Status)
 	assert.Equal(t, 2, run.Attempt)
 	assert.JSONEq(t, `{"input":"data"}`, string(run.Payload))
 	assert.JSONEq(t, `{"output":"ok"}`, string(run.Result))
 	assert.Equal(t, "partial failure", run.Error)
-	assert.Equal(t, "timeout", run.ErrorClass)
+	assert.Equal(t, domain.FailureReasonJobError, run.FailureReason)
 	assert.Equal(t, map[string]string{"env": "prod", "region": "eu"}, run.Metadata)
 	assert.Equal(t, "cron", run.TriggeredBy)
 	assert.Equal(t, "parent-001", run.ParentRunID)
@@ -251,41 +250,41 @@ func TestScanRun_NilOptionals(t *testing.T) {
 
 	s := &mockScanner{
 		values: []any{
-			"run-002",                  // ID
-			"job-002",                  // JobID
-			"proj-002",                 // ProjectID
-			domain.RunStatus("queued"), // Status
-			1,                          // Attempt
-			nil,                        // Payload (nil bytes)
-			nil,                        // Result (nil bytes)
+			"run-002",                     // ID
+			"job-002",                     // JobID
+			"proj-002",                    // ProjectID
+			domain.RunStateName("queued"), // Status
+			1,                             // Attempt
+			nil,                           // Payload (nil bytes)
+			nil,                           // Result (nil bytes)
 			nil,
-			(*string)(nil),    // Error
-			(*string)(nil),    // ErrorClass
-			"manual",          // TriggeredBy
-			(*time.Time)(nil), // ScheduledAt
-			(*time.Time)(nil), // StartedAt
-			(*time.Time)(nil), // FinishedAt
-			(*time.Time)(nil), // HeartbeatAt
-			(*time.Time)(nil), // NextRetryAt
-			(*time.Time)(nil), // ExpiresAt
-			(*string)(nil),    // ParentRunID
-			0,                 // Priority
-			(*string)(nil),    // IdempotencyKey
-			0,                 // JobVersion
-			now,               // CreatedAt
-			(*string)(nil),    // WorkflowStepRunID
-			nil,               // ExecutionTrace
-			false,             // DebugMode
-			(*string)(nil),    // ContinuationOf
-			0,                 // LineageDepth
-			nil,               // Tags
-			(*string)(nil),    // JobVersionID
-			(*string)(nil),    // CreatedBy
-			(*string)(nil),    // BatchID
-			(*string)(nil),    // ConcurrencyKey
-			(*string)(nil),    // ExecutionMode
-			false,             // IsRollback
-			(*string)(nil),    // ReplayedRunID
+			(*string)(nil),           // Error
+			domain.FailureReasonNone, // FailureReason
+			"manual",                 // TriggeredBy
+			(*time.Time)(nil),        // ScheduledAt
+			(*time.Time)(nil),        // StartedAt
+			(*time.Time)(nil),        // FinishedAt
+			(*time.Time)(nil),        // HeartbeatAt
+			(*time.Time)(nil),        // NextRetryAt
+			(*time.Time)(nil),        // ExpiresAt
+			(*string)(nil),           // ParentRunID
+			0,                        // Priority
+			(*string)(nil),           // IdempotencyKey
+			0,                        // JobVersion
+			now,                      // CreatedAt
+			(*string)(nil),           // WorkflowStepRunID
+			nil,                      // ExecutionTrace
+			false,                    // DebugMode
+			(*string)(nil),           // ContinuationOf
+			0,                        // LineageDepth
+			nil,                      // Tags
+			(*string)(nil),           // JobVersionID
+			(*string)(nil),           // CreatedBy
+			(*string)(nil),           // BatchID
+			(*string)(nil),           // ConcurrencyKey
+			(*string)(nil),           // ExecutionMode
+			false,                    // IsRollback
+			(*string)(nil),           // ReplayedRunID
 		},
 	}
 
@@ -295,7 +294,7 @@ func TestScanRun_NilOptionals(t *testing.T) {
 	assert.Nil(t, run.Payload)
 	assert.Nil(t, run.Result)
 	assert.Empty(t, run.Error)
-	assert.Empty(t, run.ErrorClass)
+	assert.Empty(t, run.FailureReason)
 	assert.Empty(t, run.ParentRunID)
 	assert.Empty(t, run.IdempotencyKey)
 	assert.Empty(t, run.WorkflowStepRunID)
@@ -395,40 +394,40 @@ func scanRunBaseValues(now time.Time, mutate func(*scanRunValues)) []any {
 		mutate(v)
 	}
 	return []any{
-		"run-test",                 // ID
-		"job-test",                 // JobID
-		"proj-test",                // ProjectID
-		domain.RunStatus("queued"), // Status
-		1,                          // Attempt
-		nil,                        // Payload
-		nil,                        // Result
-		v.metadata,                 // Metadata
-		(*string)(nil),             // Error
-		(*string)(nil),             // ErrorClass
-		"manual",                   // TriggeredBy
-		(*time.Time)(nil),          // ScheduledAt
-		(*time.Time)(nil),          // StartedAt
-		(*time.Time)(nil),          // FinishedAt
-		(*time.Time)(nil),          // HeartbeatAt
-		(*time.Time)(nil),          // NextRetryAt
-		(*time.Time)(nil),          // ExpiresAt
-		(*string)(nil),             // ParentRunID
-		0,                          // Priority
-		(*string)(nil),             // IdempotencyKey
-		0,                          // JobVersion
-		now,                        // CreatedAt
-		(*string)(nil),             // WorkflowStepRunID
-		v.executionTrace,           // ExecutionTrace
-		false,                      // DebugMode
-		(*string)(nil),             // ContinuationOf
-		0,                          // LineageDepth
-		v.tags,                     // Tags
-		(*string)(nil),             // JobVersionID
-		(*string)(nil),             // CreatedBy
-		(*string)(nil),             // BatchID
-		(*string)(nil),             // ConcurrencyKey
-		(*string)(nil),             // ExecutionMode
-		false,                      // IsRollback
-		(*string)(nil),             // ReplayedRunID
+		"run-test",                    // ID
+		"job-test",                    // JobID
+		"proj-test",                   // ProjectID
+		domain.RunStateName("queued"), // Status
+		1,                             // Attempt
+		nil,                           // Payload
+		nil,                           // Result
+		v.metadata,                    // Metadata
+		(*string)(nil),                // Error
+		domain.FailureReasonNone,      // FailureReason
+		"manual",                      // TriggeredBy
+		(*time.Time)(nil),             // ScheduledAt
+		(*time.Time)(nil),             // StartedAt
+		(*time.Time)(nil),             // FinishedAt
+		(*time.Time)(nil),             // HeartbeatAt
+		(*time.Time)(nil),             // NextRetryAt
+		(*time.Time)(nil),             // ExpiresAt
+		(*string)(nil),                // ParentRunID
+		0,                             // Priority
+		(*string)(nil),                // IdempotencyKey
+		0,                             // JobVersion
+		now,                           // CreatedAt
+		(*string)(nil),                // WorkflowStepRunID
+		v.executionTrace,              // ExecutionTrace
+		false,                         // DebugMode
+		(*string)(nil),                // ContinuationOf
+		0,                             // LineageDepth
+		v.tags,                        // Tags
+		(*string)(nil),                // JobVersionID
+		(*string)(nil),                // CreatedBy
+		(*string)(nil),                // BatchID
+		(*string)(nil),                // ConcurrencyKey
+		(*string)(nil),                // ExecutionMode
+		false,                         // IsRollback
+		(*string)(nil),                // ReplayedRunID
 	}
 }

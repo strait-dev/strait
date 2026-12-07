@@ -171,7 +171,7 @@ func TestAdversarial_CronOverlapSkipConcurrent(t *testing.T) {
 	jobObj, err := testStore.GetJob(ctx, jobID)
 	require.NoError(t, err)
 
-	status := domain.StatusExecuting
+	status := domain.RunStateRunning
 	_ = testutil.MustCreateRun(t, ctx, testStore, jobObj, &testutil.RunOpts{
 		Status: &status,
 	})
@@ -200,7 +200,7 @@ func TestAdversarial_EventTriggerAdversarialKeys(t *testing.T) {
 	job := testutil.MustCreateJob(t, ctx, testStore, &testutil.JobOpts{
 		ProjectID: &projectID,
 	})
-	status := domain.StatusWaiting
+	status := domain.RunStateWaiting
 	run := testutil.MustCreateRun(t, ctx, testStore, job, &testutil.RunOpts{
 		Status: &status,
 	})

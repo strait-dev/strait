@@ -26,14 +26,9 @@ func seedExecutingRun(t *testing.T, jobID string) (runID, runToken string) {
 	runID, runToken = seedRun(t, jobID)
 	ctx := context.Background()
 
-	err := testStore.UpdateRunStatus(ctx, runID, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+	err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 		"started_at": time.Now().UTC(),
 	})
-	require.NoError(t,
-
-		err)
-
-	err = testStore.UpdateRunStatus(ctx, runID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
 	require.NoError(t,
 
 		err)

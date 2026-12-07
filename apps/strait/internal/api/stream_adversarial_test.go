@@ -22,7 +22,7 @@ func streamTestStore() *APIStoreMock {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 				Attempt:   1,
 			}, nil
 		},

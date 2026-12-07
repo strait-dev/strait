@@ -40,7 +40,7 @@ func TestIntegration_GetRunTokenState_ReturnsStatusAttemptAndProject(t *testing.
 		ID:        testutil.ID("run-token-state"),
 		JobID:     job.ID,
 		ProjectID: projectID,
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		Attempt:   2,
 		Payload:   []byte(`{"ok":true}`),
 	}
@@ -50,7 +50,7 @@ func TestIntegration_GetRunTokenState_ReturnsStatusAttemptAndProject(t *testing.
 	status, attempt, gotProjectID, err := q.GetRunTokenState(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		status,
 	)
 	require.EqualValues(t, 2, attempt)
@@ -88,7 +88,7 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 		ID:        testutil.ID("run-token-state-split"),
 		JobID:     job.ID,
 		ProjectID: projectID,
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 		Attempt:   1,
 		Payload:   []byte(`{"ok":true}`),
 	}
@@ -96,14 +96,14 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 		run))
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
 		ID, domain.
-		StatusQueued, domain.StatusExecuting,
+		RunStateQueued, domain.RunStateRunning,
 		map[string]any{
 			"attempt": 2}))
 
 	status, attempt, gotProjectID, err := q.GetRunTokenState(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		status,
 	)
 	require.EqualValues(t, 2, attempt)

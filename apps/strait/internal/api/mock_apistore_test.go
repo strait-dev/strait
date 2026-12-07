@@ -437,7 +437,7 @@ var _ APIStore = &APIStoreMock{}
 //			GetRunStateFunc: func(ctx context.Context, runID string, key string) (*domain.RunState, error) {
 //				panic("mock out the GetRunState method")
 //			},
-//			GetRunStatusFunc: func(ctx context.Context, id string) (domain.RunStatus, error) {
+//			GetRunStatusFunc: func(ctx context.Context, id string) (domain.RunStateName, error) {
 //				panic("mock out the GetRunStatus method")
 //			},
 //			GetRunsByIDsFunc: func(ctx context.Context, ids []string) (map[string]*domain.JobRun, error) {
@@ -611,7 +611,7 @@ var _ APIStore = &APIStoreMock{}
 //			ListRunsByOrgFunc: func(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 //				panic("mock out the ListRunsByOrg method")
 //			},
-//			ListRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.RunStatus, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, errorClass *string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+//			ListRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 //				panic("mock out the ListRunsByProject method")
 //			},
 //			ListRunsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
@@ -827,7 +827,7 @@ var _ APIStore = &APIStoreMock{}
 //			UpdateRunMetadataFunc: func(ctx context.Context, id string, annotations map[string]string) error {
 //				panic("mock out the UpdateRunMetadata method")
 //			},
-//			UpdateRunStatusFunc: func(ctx context.Context, id string, from domain.RunStatus, to domain.RunStatus, fields map[string]any) error {
+//			UpdateRunStatusFunc: func(ctx context.Context, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any) error {
 //				panic("mock out the UpdateRunStatus method")
 //			},
 //			UpdateStepRunStatusFunc: func(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error {
@@ -1294,7 +1294,7 @@ type APIStoreMock struct {
 	GetRunStateFunc func(ctx context.Context, runID string, key string) (*domain.RunState, error)
 
 	// GetRunStatusFunc mocks the GetRunStatus method.
-	GetRunStatusFunc func(ctx context.Context, id string) (domain.RunStatus, error)
+	GetRunStatusFunc func(ctx context.Context, id string) (domain.RunStateName, error)
 
 	// GetRunsByIDsFunc mocks the GetRunsByIDs method.
 	GetRunsByIDsFunc func(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
@@ -1468,7 +1468,7 @@ type APIStoreMock struct {
 	ListRunsByOrgFunc func(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
 
 	// ListRunsByProjectFunc mocks the ListRunsByProject method.
-	ListRunsByProjectFunc func(ctx context.Context, projectID string, status *domain.RunStatus, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, errorClass *string, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListRunsByProjectFunc func(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error)
 
 	// ListRunsByTagFunc mocks the ListRunsByTag method.
 	ListRunsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *time.Time) ([]domain.JobRun, error)
@@ -1684,7 +1684,7 @@ type APIStoreMock struct {
 	UpdateRunMetadataFunc func(ctx context.Context, id string, annotations map[string]string) error
 
 	// UpdateRunStatusFunc mocks the UpdateRunStatus method.
-	UpdateRunStatusFunc func(ctx context.Context, id string, from domain.RunStatus, to domain.RunStatus, fields map[string]any) error
+	UpdateRunStatusFunc func(ctx context.Context, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any) error
 
 	// UpdateStepRunStatusFunc mocks the UpdateStepRunStatus method.
 	UpdateStepRunStatusFunc func(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
@@ -3495,7 +3495,7 @@ type APIStoreMock struct {
 			// ProjectID is the projectID argument value.
 			ProjectID string
 			// Status is the status argument value.
-			Status *domain.RunStatus
+			Status *domain.RunStateName
 			// MetadataKey is the metadataKey argument value.
 			MetadataKey *string
 			// MetadataValue is the metadataValue argument value.
@@ -3508,8 +3508,8 @@ type APIStoreMock struct {
 			PayloadContains json.RawMessage
 			// ExecutionMode is the executionMode argument value.
 			ExecutionMode *domain.ExecutionMode
-			// ErrorClass is the errorClass argument value.
-			ErrorClass *string
+			// FailureReason is the failureReason argument value.
+			FailureReason *domain.FailureReason
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
@@ -4219,9 +4219,9 @@ type APIStoreMock struct {
 			// ID is the id argument value.
 			ID string
 			// From is the from argument value.
-			From domain.RunStatus
+			From domain.RunStateName
 			// To is the to argument value.
-			To domain.RunStatus
+			To domain.RunStateName
 			// Fields is the fields argument value.
 			Fields map[string]any
 		}
@@ -10499,7 +10499,7 @@ func (mock *APIStoreMock) GetRunStateCalls() []struct {
 }
 
 // GetRunStatus calls GetRunStatusFunc.
-func (mock *APIStoreMock) GetRunStatus(ctx context.Context, id string) (domain.RunStatus, error) {
+func (mock *APIStoreMock) GetRunStatus(ctx context.Context, id string) (domain.RunStateName, error) {
 	callInfo := struct {
 		Ctx context.Context
 		ID  string
@@ -10512,7 +10512,7 @@ func (mock *APIStoreMock) GetRunStatus(ctx context.Context, id string) (domain.R
 	mock.lockGetRunStatus.Unlock()
 	if mock.GetRunStatusFunc == nil {
 		var (
-			runStatusOut domain.RunStatus
+			runStatusOut domain.RunStateName
 			errOut       error
 		)
 		return runStatusOut, errOut
@@ -13205,18 +13205,18 @@ func (mock *APIStoreMock) ListRunsByOrgCalls() []struct {
 }
 
 // ListRunsByProject calls ListRunsByProjectFunc.
-func (mock *APIStoreMock) ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStatus, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, errorClass *string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (mock *APIStoreMock) ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey *string, metadataValue *string, triggeredBy *string, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 	callInfo := struct {
 		Ctx             context.Context
 		ProjectID       string
-		Status          *domain.RunStatus
+		Status          *domain.RunStateName
 		MetadataKey     *string
 		MetadataValue   *string
 		TriggeredBy     *string
 		BatchID         *string
 		PayloadContains json.RawMessage
 		ExecutionMode   *domain.ExecutionMode
-		ErrorClass      *string
+		FailureReason   *domain.FailureReason
 		Limit           int
 		Cursor          *time.Time
 	}{
@@ -13229,7 +13229,7 @@ func (mock *APIStoreMock) ListRunsByProject(ctx context.Context, projectID strin
 		BatchID:         batchID,
 		PayloadContains: payloadContains,
 		ExecutionMode:   executionMode,
-		ErrorClass:      errorClass,
+		FailureReason:   failureReason,
 		Limit:           limit,
 		Cursor:          cursor,
 	}
@@ -13243,7 +13243,7 @@ func (mock *APIStoreMock) ListRunsByProject(ctx context.Context, projectID strin
 		)
 		return jobRunsOut, errOut
 	}
-	return mock.ListRunsByProjectFunc(ctx, projectID, status, metadataKey, metadataValue, triggeredBy, batchID, payloadContains, executionMode, errorClass, limit, cursor)
+	return mock.ListRunsByProjectFunc(ctx, projectID, status, metadataKey, metadataValue, triggeredBy, batchID, payloadContains, executionMode, failureReason, limit, cursor)
 }
 
 // ListRunsByProjectCalls gets all the calls that were made to ListRunsByProject.
@@ -13253,28 +13253,28 @@ func (mock *APIStoreMock) ListRunsByProject(ctx context.Context, projectID strin
 func (mock *APIStoreMock) ListRunsByProjectCalls() []struct {
 	Ctx             context.Context
 	ProjectID       string
-	Status          *domain.RunStatus
+	Status          *domain.RunStateName
 	MetadataKey     *string
 	MetadataValue   *string
 	TriggeredBy     *string
 	BatchID         *string
 	PayloadContains json.RawMessage
 	ExecutionMode   *domain.ExecutionMode
-	ErrorClass      *string
+	FailureReason   *domain.FailureReason
 	Limit           int
 	Cursor          *time.Time
 } {
 	var calls []struct {
 		Ctx             context.Context
 		ProjectID       string
-		Status          *domain.RunStatus
+		Status          *domain.RunStateName
 		MetadataKey     *string
 		MetadataValue   *string
 		TriggeredBy     *string
 		BatchID         *string
 		PayloadContains json.RawMessage
 		ExecutionMode   *domain.ExecutionMode
-		ErrorClass      *string
+		FailureReason   *domain.FailureReason
 		Limit           int
 		Cursor          *time.Time
 	}
@@ -16488,12 +16488,12 @@ func (mock *APIStoreMock) UpdateRunMetadataCalls() []struct {
 }
 
 // UpdateRunStatus calls UpdateRunStatusFunc.
-func (mock *APIStoreMock) UpdateRunStatus(ctx context.Context, id string, from domain.RunStatus, to domain.RunStatus, fields map[string]any) error {
+func (mock *APIStoreMock) UpdateRunStatus(ctx context.Context, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any) error {
 	callInfo := struct {
 		Ctx    context.Context
 		ID     string
-		From   domain.RunStatus
-		To     domain.RunStatus
+		From   domain.RunStateName
+		To     domain.RunStateName
 		Fields map[string]any
 	}{
 		Ctx:    ctx,
@@ -16521,15 +16521,15 @@ func (mock *APIStoreMock) UpdateRunStatus(ctx context.Context, id string, from d
 func (mock *APIStoreMock) UpdateRunStatusCalls() []struct {
 	Ctx    context.Context
 	ID     string
-	From   domain.RunStatus
-	To     domain.RunStatus
+	From   domain.RunStateName
+	To     domain.RunStateName
 	Fields map[string]any
 } {
 	var calls []struct {
 		Ctx    context.Context
 		ID     string
-		From   domain.RunStatus
-		To     domain.RunStatus
+		From   domain.RunStateName
+		To     domain.RunStateName
 		Fields map[string]any
 	}
 	mock.lockUpdateRunStatus.RLock()

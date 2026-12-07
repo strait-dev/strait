@@ -114,9 +114,9 @@ func (q *PostgresRunWriter) prepareEnqueue(run *domain.JobRun) (string, []any, e
 		run.TriggeredBy = domain.TriggerManual
 	}
 
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	if run.ScheduledAt != nil && run.ScheduledAt.After(time.Now()) {
-		run.Status = domain.StatusDelayed
+		run.Status = domain.RunStateScheduled
 	}
 
 	tagsJSON := []byte("{}")
@@ -216,7 +216,7 @@ func enqueueRunInsertSQL(withIdempotency bool) string {
 			WHERE job_id = $2
 			  AND idempotency_key = $18
 			  AND idempotency_key IS NOT NULL
-			  AND status IN ('delayed', 'queued', 'dequeued', 'executing', 'waiting')
+			  AND status IN ('scheduled', 'queued', 'running', 'waiting')
 			LIMIT 1
 		)
 		INSERT INTO job_runs (
@@ -418,9 +418,9 @@ func (q *PostgresRunWriter) EnqueueBatch(ctx context.Context, runs []*domain.Job
 		if run.ExecutionMode == "" {
 			run.ExecutionMode = domain.ExecutionModeHTTP
 		}
-		run.Status = domain.StatusQueued
+		run.Status = domain.RunStateQueued
 		if run.ScheduledAt != nil && run.ScheduledAt.After(now) {
-			run.Status = domain.StatusDelayed
+			run.Status = domain.RunStateScheduled
 		}
 	}
 

@@ -20,7 +20,7 @@ type failureRunTransition struct {
 	retry      bool
 	retryAt    time.Time
 	errMsg     string
-	errClass   string
+	reason     domain.FailureReason
 	fields     map[string]any
 	poisonPill *failurePoisonPillDetection
 }
@@ -31,13 +31,10 @@ func newFailureRunTransition(
 	policy executionPolicy,
 	err error,
 	errMsg string,
-	errClass string,
+	reason domain.FailureReason,
 	finishedAt time.Time,
 ) failureRunTransition {
-	shouldRetry := run.Attempt < policy.maxAttempts
-	if shouldRetry && !shouldRetryForClass(errClass) {
-		shouldRetry = false
-	}
+	shouldRetry := run.Attempt < policy.maxAttempts && !reason.NeverRetry()
 
 	var metadataModified bool
 	var poisonPill *failurePoisonPillDetection
@@ -72,26 +69,26 @@ func newFailureRunTransition(
 	}
 
 	if shouldRetry {
-		fields := retryStatusFields(run, job, errMsg, errClass)
+		fields := retryStatusFields(run, job, errMsg)
 		if metadataModified {
 			fields["metadata"] = run.Metadata
 		}
 		return failureRunTransition{
-			retry:    true,
-			retryAt:  retryNoSoonerThanAsked(policy.nextRetryAt(run.Attempt), err, finishedAt, policy.retryMaxSecs),
-			errMsg:   errMsg,
-			errClass: errClass,
-			fields:   fields,
+			retry:   true,
+			retryAt: retryNoSoonerThanAsked(policy.nextRetryAt(run.Attempt), err, finishedAt, policy.retryMaxSecs),
+			errMsg:  errMsg,
+			reason:  reason,
+			fields:  fields,
 		}
 	}
 
-	fields := terminalStatusFields(finishedAt, errMsg, errClass)
+	fields := terminalStatusFields(finishedAt, errMsg, reason)
 	if metadataModified {
 		fields["metadata"] = run.Metadata
 	}
 	return failureRunTransition{
 		errMsg:     errMsg,
-		errClass:   errClass,
+		reason:     reason,
 		fields:     fields,
 		poisonPill: poisonPill,
 	}

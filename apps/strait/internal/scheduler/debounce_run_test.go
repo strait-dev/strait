@@ -41,7 +41,7 @@ func TestNewDebounceRun_MapsPendingAndJobFields(t *testing.T) {
 	require.Equal(t, pending.ProjectID, run.ProjectID)
 	require.Equal(t, string(pending.Payload), string(run.Payload))
 	require.Equal(t, "acme", run.Tags["tenant"])
-	require.Equal(t, domain.StatusQueued, run.Status)
+	require.Equal(t, domain.RunStateQueued, run.Status)
 	require.Equal(t, 1, run.Attempt)
 	require.Equal(t, domain.TriggerDebounce, run.TriggeredBy)
 	require.Equal(t, pending.Priority, run.Priority)

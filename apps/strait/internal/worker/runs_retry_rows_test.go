@@ -33,13 +33,13 @@ func TestRunsRetryRows(t *testing.T) {
 				exec := newSnoozeTestExecutor(t, store, 0)
 
 				run := testRun(1)
-				run.Status = domain.StatusExecuting
+				run.Status = domain.RunStateRunning
 				job := testJob("http://localhost", 1, 30)
 				exec.handleFailure(context.Background(), run, job, executionPolicy{maxAttempts: 1, timeoutSecs: 30}, errInput, nil)
 
 				calls := store.statusUpdates()
-				requireNoStatusUpdateTo(t, calls, domain.StatusQueued)
-				requireStatusUpdateTo(t, calls, domain.StatusDeadLetter)
+				requireNoStatusUpdateTo(t, calls, domain.RunStateQueued)
+				requireStatusUpdateTo(t, calls, domain.RunStateDeadLetter)
 				assert.Empty(t, store.scheduleRetries(), "no retry is scheduled")
 			})
 		}
@@ -50,13 +50,13 @@ func TestRunsRetryRows(t *testing.T) {
 			exec := newSnoozeTestExecutor(t, store, 0)
 
 			run := testRun(1)
-			run.Status = domain.StatusExecuting
+			run.Status = domain.RunStateRunning
 			job := testJob("http://localhost", 1, 30)
 			exec.handleTimeout(context.Background(), run, job, executionPolicy{maxAttempts: 1, timeoutSecs: 30}, nil)
 
 			calls := store.statusUpdates()
-			requireNoStatusUpdateTo(t, calls, domain.StatusQueued)
-			requireStatusUpdateTo(t, calls, domain.StatusTimedOut)
+			requireNoStatusUpdateTo(t, calls, domain.RunStateQueued)
+			requireStatusUpdateTo(t, calls, domain.RunStateDeadLetter)
 			assert.Empty(t, store.scheduleRetries())
 		})
 	})
@@ -67,7 +67,7 @@ func TestRunsRetryRows(t *testing.T) {
 		exec := newSnoozeTestExecutor(t, store, 0)
 
 		run := testRun(1)
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		job := testJob("http://localhost", 3, 30)
 		policy := executionPolicy{
 			maxAttempts: 3, timeoutSecs: 30,
@@ -77,9 +77,9 @@ func TestRunsRetryRows(t *testing.T) {
 		exec.handleFailure(context.Background(), run, job, policy,
 			&domain.EndpointError{StatusCode: 429, Body: "rate limited"}, nil)
 
-		queued := requireStatusUpdateTo(t, store.statusUpdates(), domain.StatusQueued)
+		queued := requireStatusUpdateTo(t, store.statusUpdates(), domain.RunStateQueued)
 		assert.EqualValues(t, 2, queued.fields["attempt"])
-		assert.Equal(t, domain.ErrorClassRateLimited, queued.fields["error_class"])
+		assert.NotContains(t, queued.fields, "failure_reason")
 
 		scheduled := store.scheduleRetries()
 		require.Len(t, scheduled, 1)
@@ -101,18 +101,18 @@ func TestRunsRetryRows(t *testing.T) {
 		policy := executionPolicy{maxAttempts: 10, timeoutSecs: 30}
 
 		run := testRun(1)
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		for attempt := 1; attempt <= 2; attempt++ {
 			run.Attempt = attempt
 			exec.handleFailure(context.Background(), run, job, policy, serverError(), nil)
 			last := store.statusUpdates()[len(store.statusUpdates())-1]
-			require.Equal(t, domain.StatusQueued, last.to, "attempt %d is retried", attempt)
+			require.Equal(t, domain.RunStateQueued, last.to, "attempt %d is retried", attempt)
 			run.Metadata = last.fields["metadata"].(map[string]string)
 		}
 
 		run.Attempt = 3
 		exec.handleFailure(context.Background(), run, job, policy, serverError(), nil)
-		last := requireLastStatusUpdateTo(t, store.statusUpdates(), domain.StatusDeadLetter)
+		last := requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateDeadLetter)
 		assert.Contains(t, last.fields["error"], "poison pill detected (same error 3 times)")
 	})
 
@@ -126,13 +126,13 @@ func TestRunsRetryRows(t *testing.T) {
 		policy := executionPolicy{maxAttempts: 10, timeoutSecs: 30}
 
 		run := testRun(1)
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		exec.handleFailure(context.Background(), run, job, policy, serverError(), nil)
 		run.Metadata = store.statusUpdates()[0].fields["metadata"].(map[string]string)
 
 		run.Attempt = 2
 		exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 502, Body: "bad gateway"}, nil)
-		last := requireLastStatusUpdateTo(t, store.statusUpdates(), domain.StatusQueued)
+		last := requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateQueued)
 		assert.Equal(t, "1", last.fields["metadata"].(map[string]string)["_error_hash_count"])
 	})
 
@@ -157,7 +157,7 @@ func TestRunsRetryRows(t *testing.T) {
 				store := &mockExecutorStore{}
 				exec := newSnoozeTestExecutor(t, store, 0)
 				run := testRun(tc.attempt)
-				run.Status = domain.StatusExecuting
+				run.Status = domain.RunStateRunning
 				run.Priority = tc.priority
 				job := testJob("http://localhost", 3, 30)
 				job.RetryPriorityBoost = tc.boost
@@ -186,7 +186,7 @@ func TestRunsRetryRows(t *testing.T) {
 		t.Cleanup(func() { close(exec.eventCh) })
 
 		run := testRun(1)
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		job := testJob("http://localhost", 3, 30)
 		handled := exec.handleFailure(context.Background(), run, job, executionPolicy{maxAttempts: 3, timeoutSecs: 30}, serverError(), nil)
 
@@ -201,7 +201,7 @@ func TestRunsRetryRows(t *testing.T) {
 	t.Run("RUNS-123 a requeue that fails after the schedule is saved emits no retry and no terminal move", func(t *testing.T) {
 		t.Parallel()
 		store := &mockExecutorStore{
-			updateRunStatusFn: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+			updateRunStatusFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 				return errors.New("db down")
 			},
 		}
@@ -210,14 +210,14 @@ func TestRunsRetryRows(t *testing.T) {
 		t.Cleanup(func() { close(exec.eventCh) })
 
 		run := testRun(1)
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		job := testJob("http://localhost", 3, 30)
 		handled := exec.handleFailure(context.Background(), run, job, executionPolicy{maxAttempts: 3, timeoutSecs: 30}, serverError(), nil)
 
 		assert.False(t, handled)
 		calls := store.statusUpdates()
 		require.Len(t, calls, 1, "one requeue attempt and no fallback terminal move")
-		assert.Equal(t, domain.StatusQueued, calls[0].to)
+		assert.Equal(t, domain.RunStateQueued, calls[0].to)
 		for _, ev := range getEvents() {
 			assert.NotEqual(t, EventRetried, ev.Type)
 			assert.NotEqual(t, EventDeadLettered, ev.Type)
@@ -234,17 +234,18 @@ func TestRunsRetryRows(t *testing.T) {
 
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
 			run := testRun(attempt)
-			run.Status = domain.StatusExecuting
+			run.Status = domain.RunStateRunning
 			exec.handleTimeout(context.Background(), run, job, policy, nil)
 		}
 
 		calls := store.statusUpdates()
 		require.Len(t, calls, maxAttempts)
 		for i := 0; i < maxAttempts-1; i++ {
-			assert.Equal(t, domain.StatusQueued, calls[i].to, "attempt %d is retried", i+1)
+			assert.Equal(t, domain.RunStateQueued, calls[i].to, "attempt %d is retried", i+1)
 			assert.EqualValues(t, i+2, calls[i].fields["attempt"])
 		}
-		assert.Equal(t, domain.StatusTimedOut, calls[maxAttempts-1].to)
+		assert.Equal(t, domain.RunStateDeadLetter, calls[maxAttempts-1].to)
+		assert.Equal(t, domain.FailureReasonJobError, calls[maxAttempts-1].fields["failure_reason"])
 		assert.Len(t, store.scheduleRetries(), maxAttempts-1, "the last attempt schedules no retry")
 	})
 }
@@ -271,16 +272,16 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		t.Parallel()
 		exec, enqueuer := newChainedExecutor(t, &mockExecutorStore{})
 		run := testRun(2)
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		exec.handleFailure(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
 		assert.Len(t, enqueuer.calls, 1)
 	})
 
-	t.Run("RUNS-147 the on-failure chain starts once when a run ends timed_out", func(t *testing.T) {
+	t.Run("RUNS-147 the on-failure chain starts once when the last attempt times out", func(t *testing.T) {
 		t.Parallel()
 		exec, enqueuer := newChainedExecutor(t, &mockExecutorStore{})
 		run := testRun(2)
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		exec.handleTimeout(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, nil)
 		assert.Len(t, enqueuer.calls, 1)
 	})
@@ -290,11 +291,11 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		exec, enqueuer := newChainedExecutor(t, &mockExecutorStore{})
 
 		retried := testRun(1)
-		retried.Status = domain.StatusExecuting
+		retried.Status = domain.RunStateRunning
 		exec.handleFailure(context.Background(), retried, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
 
 		ok := testRun(1)
-		ok.Status = domain.StatusExecuting
+		ok.Status = domain.RunStateRunning
 		exec.handleSuccess(context.Background(), ok, chainedJob(), nil)
 
 		assert.Empty(t, enqueuer.calls)
@@ -302,7 +303,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 
 	t.Run("RUNS-147 every failing final status starts the chain exactly once", func(t *testing.T) {
 		t.Parallel()
-		for _, status := range []domain.RunStatus{domain.StatusDeadLetter, domain.StatusTimedOut, domain.StatusCrashed, domain.StatusSystemFailed} {
+		for _, status := range []domain.RunStateName{domain.RunStateFailed, domain.RunStateTimedOut, domain.RunStateDeadLetter} {
 			enqueuer := &mockJobEnqueuer{}
 			lookup := &mockJobLookup{jobs: map[string]*domain.Job{"p/handler": {ID: "job-handler"}}}
 			oct := NewOnCompleteTrigger(nil, nil, lookup, enqueuer, nil)
@@ -319,13 +320,13 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		exec.runCostRecorder = recorder
 
 		retried := testRun(1)
-		retried.Status = domain.StatusExecuting
+		retried.Status = domain.RunStateRunning
 		exec.handleFailure(context.Background(), retried, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
 		exec.costRecordWG.Wait()
 		assert.EqualValues(t, 0, recorder.calls.Load(), "a retried attempt records no run cost")
 
 		final := testRun(2)
-		final.Status = domain.StatusExecuting
+		final.Status = domain.RunStateRunning
 		exec.handleFailure(context.Background(), final, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
 		exec.costRecordWG.Wait()
 		assert.EqualValues(t, 1, recorder.calls.Load(), "the terminal move records run cost once")
@@ -335,7 +336,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		t.Parallel()
 		recorder := &countingRunCostRecorder{}
 		store := &mockExecutorStore{
-			updateRunStatusFn: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+			updateRunStatusFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 				return errors.New("db down")
 			},
 		}
@@ -344,7 +345,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		exec.terminalRetryTimeout = 50 * time.Millisecond
 
 		final := testRun(2)
-		final.Status = domain.StatusExecuting
+		final.Status = domain.RunStateRunning
 		handled := exec.handleFailure(context.Background(), final, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
 		exec.costRecordWG.Wait()
 
@@ -386,7 +387,7 @@ func TestRunsGateRequeueRows(t *testing.T) {
 		assert.EqualValues(t, 0, called.Load(), "the endpoint is not called")
 		calls := store.statusUpdates()
 		require.Len(t, calls, 1)
-		assert.Equal(t, domain.StatusQueued, calls[0].to)
+		assert.Equal(t, domain.RunStateQueued, calls[0].to)
 		_, advanced := calls[0].fields["attempt"]
 		assert.False(t, advanced, "the attempt number does not advance")
 		scheduled := store.scheduleRetries()
@@ -417,7 +418,7 @@ func TestRunsGateRequeueRows(t *testing.T) {
 		assert.EqualValues(t, 0, called.Load())
 		calls := store.statusUpdates()
 		require.NotEmpty(t, calls)
-		assert.Equal(t, domain.StatusQueued, calls[0].to)
+		assert.Equal(t, domain.RunStateQueued, calls[0].to)
 		_, advanced := calls[0].fields["attempt"]
 		assert.False(t, advanced)
 	})

@@ -71,7 +71,7 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	}
 	defer readiness.releaseBulkhead()
 
-	if !e.transitionRunToExecuting(ctx, run) {
+	if !e.transitionRunToRunning(ctx, run) {
 		return
 	}
 
@@ -131,32 +131,31 @@ func (e *Executor) handleDispatchSetupFailure(ctx context.Context, run *domain.J
 		return
 	}
 	retryAt := NextRetryAt(run.Attempt)
-	e.snoozeRunFromExecuting(ctx, run, "dispatch inputs unavailable", &retryAt)
+	e.snoozeRunAfterStart(ctx, run, "dispatch inputs unavailable", &retryAt)
 }
 
-func (e *Executor) transitionRunToExecuting(ctx context.Context, run *domain.JobRun) bool {
-	startFrom := run.Status
-	if startFrom == "" {
-		startFrom = domain.StatusDequeued
+// transitionRunToRunning records the start of a run handed over in another
+// state. A claimed run is running already, so only the event is published.
+func (e *Executor) transitionRunToRunning(ctx context.Context, run *domain.JobRun) bool {
+	from := run.Status
+	if from == "" {
+		from = domain.RunStateRunning
 	}
-	publishFrom := startFrom
-	if run.Status != domain.StatusExecuting {
-		if err := e.store.UpdateRunStatus(ctx, run.ID, startFrom, domain.StatusExecuting, map[string]any{
+	if from != domain.RunStateRunning {
+		if err := e.store.UpdateRunStatus(ctx, run.ID, from, domain.RunStateRunning, map[string]any{
 			"started_at": time.Now(),
 		}); err != nil {
 			e.logger.Error(
-				"failed to transition to executing",
+				"failed to transition to running",
 				"run_id", run.ID,
 				"job_id", run.JobID,
 				"error", err,
 			)
 			return false
 		}
-		run.Status = domain.StatusExecuting
-	} else {
-		publishFrom = domain.StatusDequeued
 	}
-	e.publishEvent(ctx, run, map[string]any{"from": string(publishFrom), "to": "executing"})
+	run.Status = domain.RunStateRunning
+	e.publishEvent(ctx, run, map[string]any{"from": string(from), "to": string(domain.RunStateRunning)})
 	return true
 }
 
@@ -180,7 +179,7 @@ func (e *Executor) tryFallbackDispatch(
 	primaryErr error,
 	timeout time.Duration,
 ) fallbackAttempt {
-	if job.FallbackEndpointURL == "" || !shouldUseFallbackForClass(classifyError(primaryErr)) || ctx.Err() != nil {
+	if job.FallbackEndpointURL == "" || !fallbackWorthTrying(primaryErr) || ctx.Err() != nil {
 		return fallbackAttempt{}
 	}
 	fallbackCtx, cancel := context.WithTimeout(ctx, timeout)

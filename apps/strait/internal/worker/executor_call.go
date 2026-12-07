@@ -94,7 +94,7 @@ func (e *Executor) recordHTTPCall(ctx context.Context, result dispatch.Result, e
 		recordDispatchResponseStatus(ctx, dispatchModeHTTP, result.StatusCode)
 	}
 	if err != nil {
-		recordDispatchAttemptWithClass(ctx, dispatchModeHTTP, dispatchOutcomeError, classifyError(err))
+		recordDispatchAttemptWithReason(ctx, dispatchModeHTTP, dispatchOutcomeError, runFailureReason(err))
 		return
 	}
 	recordDispatchAttempt(ctx, dispatchModeHTTP, dispatchOutcomeSuccess)

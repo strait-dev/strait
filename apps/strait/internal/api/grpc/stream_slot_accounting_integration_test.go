@@ -142,7 +142,7 @@ func TestIntegration_Fallback_RepeatedLateResultsStaySlot(t *testing.T) {
 		got)
 	require.Equal(t,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		getRunStatus(t, ctx, q, runID))
 
@@ -150,7 +150,7 @@ func TestIntegration_Fallback_RepeatedLateResultsStaySlot(t *testing.T) {
 
 // getRunStatus is a tiny inline helper kept here to avoid touching
 // stream_fallback_integration_test.go for an unrelated change.
-func getRunStatus(t *testing.T, ctx context.Context, q *store.Queries, runID string) domain.RunStatus {
+func getRunStatus(t *testing.T, ctx context.Context, q *store.Queries, runID string) domain.RunStateName {
 	t.Helper()
 	r, err := q.GetRun(ctx, runID)
 	require.NoError(t,

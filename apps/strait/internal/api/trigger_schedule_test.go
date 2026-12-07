@@ -17,11 +17,11 @@ func TestTriggerInitialStatus(t *testing.T) {
 	future := now.Add(time.Minute)
 	past := now.Add(-time.Minute)
 	require.Equal(t, domain.
-		StatusDelayed, triggerInitialStatus(&future, now))
+		RunStateScheduled, triggerInitialStatus(&future, now))
 	require.Equal(t, domain.
-		StatusQueued, triggerInitialStatus(&past, now))
+		RunStateQueued, triggerInitialStatus(&past, now))
 	require.Equal(t, domain.
-		StatusQueued, triggerInitialStatus(nil, now))
+		RunStateQueued, triggerInitialStatus(nil, now))
 }
 
 func TestTriggerExpiryBaseUsesFutureSchedule(t *testing.T) {

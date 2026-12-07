@@ -17,85 +17,62 @@ import (
 	"strait/internal/domain"
 )
 
-func classifyError(err error) string {
-	if err == nil {
-		return domain.ErrorClassUnknown
-	}
-
-	// Budget errors take highest priority.
-	if isBudgetError(err) {
-		return domain.ErrorClassBudget
-	}
-
-	// Deadline / timeout.
-	if errors.Is(err, context.DeadlineExceeded) {
-		return domain.ErrorClassTimeout
-	}
-
-	// OOM signals.
-	if isOOMError(err) {
-		return domain.ErrorClassOOM
-	}
-
-	// An answer refused for itself (too large) would be refused again.
+// runFailureReason maps a failed call to the reason the run records. Which
+// answers are worth another attempt is decided by
+// dispatch.TargetRejectedError.Retryable.
+func runFailureReason(err error) domain.FailureReason {
 	var rejected *dispatch.TargetRejectedError
-	if errors.As(err, &rejected) && rejected.Reason != nil {
-		return domain.ErrorClassClient
-	}
-
-	// Endpoint HTTP status classification.
-	var endpointErr *domain.EndpointError
-	if errors.As(err, &endpointErr) {
-		if class, ok := classifyStatus(endpointErr.StatusCode); ok {
-			return class
-		}
-	}
-
-	// Connection errors.
-	if isConnectionError(err) {
-		return domain.ErrorClassConnection
-	}
-
-	// Generic network errors.
-	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return domain.ErrorClassTransient
-	}
-
-	// Context canceled (not deadline) is transient.
-	if errors.Is(err, context.Canceled) {
-		return domain.ErrorClassTransient
-	}
-
-	return domain.ErrorClassUnknown
-}
-
-// classifyStatus maps a non-2xx status to its error class. Which statuses are
-// worth another attempt is decided by dispatch.TargetRejectedError.Retryable.
-func classifyStatus(status int) (string, bool) {
-	answer := dispatch.TargetRejectedError{Status: status}
+	var answered *domain.EndpointError
+	var setupErr *dispatch.SetupError
 	switch {
-	case status == http.StatusTooManyRequests:
-		return domain.ErrorClassRateLimited, true
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return domain.ErrorClassAuth, true
-	case !answer.Retryable():
-		return domain.ErrorClassClient, true
-	case status >= http.StatusInternalServerError:
-		return domain.ErrorClassServer, true
-	case status >= http.StatusBadRequest:
-		return domain.ErrorClassTransient, true
+	case errors.Is(err, dispatch.ErrTargetBlocked):
+		return domain.FailureReasonNonRetryable
+	case errors.Is(err, dispatch.ErrTargetUnreachable), errors.Is(err, dispatch.ErrNoWorkerAvailable):
+		return domain.FailureReasonUnreachable
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, dispatch.ErrCallTimedOut):
+		return domain.FailureReasonJobError
+	case errors.As(err, &rejected):
+		return answerFailureReason(*rejected)
+	case errors.As(err, &answered):
+		return answerFailureReason(dispatch.TargetRejectedError{Status: answered.StatusCode})
+	case errors.Is(err, dispatch.ErrBadResult):
+		return domain.FailureReasonJobError
+	case errors.As(err, &setupErr), errors.Is(err, context.Canceled):
+		return domain.FailureReasonSystemError
+	case err != nil && isConnectionError(err):
+		return domain.FailureReasonUnreachable
 	default:
-		return "", false
+		return domain.FailureReasonJobError
 	}
 }
 
-func isOOMError(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "out of memory") ||
-		strings.Contains(msg, "OOM") ||
-		strings.Contains(msg, "memory limit exceeded") ||
-		strings.Contains(msg, "ENOMEM")
+func answerFailureReason(answer dispatch.TargetRejectedError) domain.FailureReason {
+	if !answer.Retryable() {
+		return domain.FailureReasonNonRetryable
+	}
+	return domain.FailureReasonJobError
+}
+
+// fallbackWorthTrying reports whether the fallback endpoint is called after the
+// primary failed: the primary could not be reached, ran out of time, or asked
+// to be tried again later. A server error or a refused answer is the job's own
+// failure and gets no second target.
+func fallbackWorthTrying(err error) bool {
+	var rejected *dispatch.TargetRejectedError
+	var answered *domain.EndpointError
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return true
+	case errors.As(err, &rejected) && rejected.Reason != nil:
+		return false
+	case errors.As(err, &answered):
+		answer := dispatch.TargetRejectedError{Status: answered.StatusCode}
+		return answered.StatusCode >= http.StatusBadRequest &&
+			answered.StatusCode < http.StatusInternalServerError && answer.Retryable()
+	default:
+		return err != nil && (isConnectionError(err) || errors.As(err, &netErr))
+	}
 }
 
 func isConnectionError(err error) bool {
@@ -130,12 +107,6 @@ func isConnectionError(err error) bool {
 	return errors.As(err, &opErr)
 }
 
-func isBudgetError(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "budget exceeded") ||
-		strings.Contains(msg, "cost limit")
-}
-
 // errorHash returns a 16-char hex digest of the first 200 runes of an error
 // message. Used for poison pill detection to identify identical errors across
 // retry attempts without storing the full error string in metadata. Truncates
@@ -162,16 +133,4 @@ func errorHashForError(err error) string {
 		return errorHash(fmt.Sprintf("endpoint returned %d", endpointErr.StatusCode))
 	}
 	return errorHash(err.Error())
-}
-
-// shouldRetryForClass and shouldUseFallbackForClass delegate to the canonical
-// domain.ErrorClassEnum methods so the retry/fallback policy lives in exactly one
-// place. Re-deriving the switch here previously risked silent divergence when a
-// new error class was added on only one side.
-func shouldRetryForClass(errClass string) bool {
-	return domain.ErrorClassEnum(errClass).IsRetryable()
-}
-
-func shouldUseFallbackForClass(errClass string) bool {
-	return domain.ErrorClassEnum(errClass).IsTransient()
 }

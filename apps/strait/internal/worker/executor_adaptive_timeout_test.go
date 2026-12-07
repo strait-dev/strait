@@ -41,11 +41,11 @@ func TestExecutor_AdaptiveTimeout_UsesP95WhenHigherThanStatic(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 	require.NotEqual(t, domain.
-		StatusTimedOut,
+		RunStateTimedOut,
 		calls[1].to)
 }
 
@@ -76,7 +76,7 @@ func TestExecutor_AdaptiveTimeout_FallsBackToStaticWhenP95Lower(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 }
@@ -108,7 +108,7 @@ func TestExecutor_AdaptiveTimeout_FallsBackOnError(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 }
@@ -137,5 +137,5 @@ func TestExecutor_AdaptiveTimeout_DisabledDoesNotLoadHealthStats(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls, 2)
-	require.Equal(t, domain.StatusCompleted, calls[1].to)
+	require.Equal(t, domain.RunStateCompleted, calls[1].to)
 }

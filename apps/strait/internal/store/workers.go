@@ -269,7 +269,7 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 				  ON c.run_id = s.run_id
 				 AND c.ready_generation = s.ready_generation
 				WHERE NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-				  AND (s.status = 'executing' OR (s.status IN ('queued', 'delayed') AND c.run_id IS NOT NULL))
+				  AND (s.status = 'running' OR (s.status IN ('queued', 'scheduled') AND c.run_id IS NOT NULL))
 				FOR UPDATE OF s SKIP LOCKED
 			),
 			requeued_runs AS (
@@ -310,7 +310,7 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 			lifecycle_events AS (
 				INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
 				SELECT run_id, from_status, 'queued', attempt,
-				       jsonb_build_object('error', $2::text, 'error_class', 'transient')
+				       jsonb_build_object('error', $2::text)
 				FROM requeued_runs
 				RETURNING 1
 			),
@@ -376,7 +376,7 @@ func (q *Queries) ListRecoverableStaleWorkerTaskRunIDs(ctx context.Context, cuto
 		  ON c.run_id = s.run_id
 		 AND c.ready_generation = s.ready_generation
 		WHERE NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-		  AND (s.status = 'executing' OR (s.status IN ('queued', 'delayed') AND c.run_id IS NOT NULL))`,
+		  AND (s.status = 'running' OR (s.status IN ('queued', 'scheduled') AND c.run_id IS NOT NULL))`,
 		cutoff,
 		activeWorkerIDs,
 		activeProjectIDs,
@@ -601,7 +601,7 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 			  AND wt.result_status IS NOT NULL
 			  AND wt.result_received_at IS NOT NULL
 			  AND wt.result_received_at < $2
-			  AND COALESCE(s.status, jr.status) = 'executing'
+			  AND COALESCE(s.status, jr.status) = 'running'
 			ORDER BY wt.result_received_at ASC
 			LIMIT $3
 			FOR UPDATE OF wt SKIP LOCKED
@@ -888,7 +888,7 @@ func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 				  ON c.run_id = s.run_id
 				 AND c.ready_generation = s.ready_generation
 				WHERE NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-				  AND (s.status = 'executing' OR (s.status IN ('queued', 'delayed') AND c.run_id IS NOT NULL))
+				  AND (s.status = 'running' OR (s.status IN ('queued', 'scheduled') AND c.run_id IS NOT NULL))
 				FOR UPDATE OF s SKIP LOCKED
 			),
 			requeued_runs AS (
@@ -930,7 +930,7 @@ func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 			lifecycle_events AS (
 				INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
 				SELECT run_id, from_status, 'queued', attempt,
-				       jsonb_build_object('error', $3::text, 'error_class', 'transient')
+				       jsonb_build_object('error', $3::text)
 				FROM requeued_runs
 				RETURNING 1
 			),

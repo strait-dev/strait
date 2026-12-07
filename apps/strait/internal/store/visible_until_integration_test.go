@@ -37,7 +37,7 @@ func TestMaskRunsByOrgOlderThan_RowsPhysicallyRemain(t *testing.T) {
 		job))
 
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -95,7 +95,7 @@ func TestMaskRunsByOrgOlderThan_IdempotentWithinSameCutoff(t *testing.T) {
 		job))
 
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -134,7 +134,7 @@ func TestMaskRunsByOrgOlderThan_DoesNotUpdateLedger(t *testing.T) {
 	// Enqueue a batch and mark them all as old terminal.
 	for range 50 {
 		r := baseRun(job, newID())
-		r.Status = domain.StatusCompleted
+		r.Status = domain.RunStateCompleted
 		require.NoError(t, q.CreateRun(ctx,
 			r))
 

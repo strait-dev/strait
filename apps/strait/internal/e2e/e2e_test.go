@@ -518,7 +518,7 @@ func TestE2E_TriggerJob(t *testing.T) {
 		asString(t, resp,
 			"id"))
 	require.Equal(t, string(domain.
-		StatusQueued,
+		RunStateQueued,
 	), asString(t, resp,
 		"status",
 	),
@@ -548,7 +548,7 @@ func TestE2E_TriggerAndVerifyRun(t *testing.T) {
 
 	run := mustDecodeObject(t, w)
 	require.Equal(t, string(domain.
-		StatusQueued,
+		RunStateQueued,
 	), asString(t, run,
 		"status",
 	))
@@ -584,7 +584,7 @@ func TestE2E_FullLifecycle(t *testing.T) {
 
 	run := mustDecodeObject(t, w)
 	require.Equal(t, string(domain.
-		StatusQueued,
+		RunStateQueued,
 	), asString(t, run,
 		"status",
 	))
@@ -653,7 +653,7 @@ func TestE2E_DelayedRun(t *testing.T) {
 	body := fmt.Sprintf(`{"payload":{"kind":"delayed"},"scheduled_at":"%s"}`, scheduledAt.Format(time.RFC3339))
 	triggerResp := triggerJob(t, jobID, body, "")
 	require.Equal(t, string(domain.
-		StatusDelayed,
+		RunStateScheduled,
 	), asString(t,
 		triggerResp,
 		"status",
@@ -736,13 +736,13 @@ func TestE2E_ListRunsFilterByStatus(t *testing.T) {
 	cancelRun := triggerJob(t, jobID, `{"payload":{"run":2}}`, "")
 	cancelRunID := asString(t, cancelRun, "id")
 
-	err := testStore.UpdateRunStatus(context.Background(), cancelRunID, domain.StatusQueued, domain.StatusCanceled, map[string]any{
+	err := testStore.UpdateRunStatus(context.Background(), cancelRunID, domain.RunStateQueued, domain.RunStateCanceled, map[string]any{
 		"finished_at": time.Now().UTC(),
 		"error":       "canceled in e2e",
 	})
 	require.NoError(t, err)
 
-	w := doRequest(t, http.MethodGet, "/v1/runs/?status="+string(domain.StatusCanceled), "", projectID)
+	w := doRequest(t, http.MethodGet, "/v1/runs/?status="+string(domain.RunStateCanceled), "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -768,17 +768,12 @@ func TestE2E_ReplayRun(t *testing.T) {
 	original := triggerJob(t, jobID, `{"payload":{"replay":true}}`, idempotencyKey)
 	originalRunID := asString(t, original, "id")
 
-	err := testStore.UpdateRunStatus(context.Background(), originalRunID, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+	err := testStore.UpdateRunStatus(context.Background(), originalRunID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 		"started_at": time.Now().UTC(),
 	})
 	require.NoError(t, err)
 
-	err = testStore.UpdateRunStatus(context.Background(), originalRunID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{
-		"started_at": time.Now().UTC(),
-	})
-	require.NoError(t, err)
-
-	err = testStore.UpdateRunStatus(context.Background(), originalRunID, domain.StatusExecuting, domain.StatusFailed, map[string]any{
+	err = testStore.UpdateRunStatus(context.Background(), originalRunID, domain.RunStateRunning, domain.RunStateFailed, map[string]any{"failure_reason": domain.FailureReasonJobError,
 		"finished_at": time.Now().UTC(),
 		"error":       "forced failure for replay",
 	})
@@ -798,7 +793,7 @@ func TestE2E_ReplayRun(t *testing.T) {
 		originalRunID,
 	)
 	require.Equal(t, string(domain.
-		StatusQueued,
+		RunStateQueued,
 	), asString(t, replay,
 
 		"status",
@@ -1031,10 +1026,10 @@ func TestE2E_Stats(t *testing.T) {
 		"queued",
 	))
 	require.EqualValues(t, 1, asInt(t, stats,
-		"delayed",
+		"scheduled",
 	))
 	require.EqualValues(t, 0, asInt(t, stats,
-		"executing",
+		"running",
 	))
 
 }
@@ -1467,25 +1462,17 @@ func TestE2E_IdempotencyKeyReusableAfterTerminal(t *testing.T) {
 	require.NoError(t, testStore.
 		UpdateRunStatus(context.Background(),
 			firstID,
-			domain.StatusQueued,
-			domain.StatusDequeued,
+			domain.RunStateQueued,
+			domain.RunStateRunning,
 
 			map[string]any{"started_at": time.
 				Now().UTC()}))
 	require.NoError(t, testStore.
 		UpdateRunStatus(context.Background(),
 			firstID,
-			domain.StatusDequeued,
+			domain.RunStateRunning,
 			domain.
-				StatusExecuting,
-
-			map[string]any{}))
-	require.NoError(t, testStore.
-		UpdateRunStatus(context.Background(),
-			firstID,
-			domain.StatusExecuting,
-			domain.
-				StatusCompleted,
+				RunStateCompleted,
 
 			map[string]any{"finished_at": time.Now().UTC()}))
 
@@ -1601,16 +1588,10 @@ func TestAnalyticsEndpoint_ReturnsMetrics(t *testing.T) {
 	startedAt := time.Now().UTC()
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx, runID, domain.
-			StatusDequeued,
+			RunStateRunning,
 
 			domain.
-				StatusExecuting, map[string]any{"started_at": startedAt}))
-	require.NoError(t, testStore.
-		UpdateRunStatus(ctx, runID, domain.
-			StatusExecuting,
-
-			domain.
-				StatusCompleted, map[string]any{"finished_at": startedAt.
+				RunStateCompleted, map[string]any{"finished_at": startedAt.
 				Add(2 *
 					time.
 						Second)}))
@@ -1752,17 +1733,8 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 		parentTokens = append(parentTokens, makeE2ERunToken(t, parentRunID))
 	}
 
-	ctx := context.Background()
 	for range 3 {
-		dequeued := dequeueRunEventually(t, q)
-		require.NoError(t, testStore.
-			UpdateRunStatus(ctx, dequeued.
-				ID, domain.
-				StatusDequeued,
-
-				domain.StatusExecuting,
-				map[string]any{"started_at": time.Now().UTC()}))
-
+		dequeueRunEventually(t, q)
 	}
 
 	childRunIDs := make([]string, 0, 3)
@@ -1794,7 +1766,7 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 			StatusOK,
 			gw.Code)
 		require.Equal(t, string(domain.
-			StatusCanceled,
+			RunStateCanceled,
 		), asString(t,
 			mustDecodeObject(t, gw),
 			"status"))
@@ -1807,7 +1779,7 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 			StatusOK,
 			gw.Code)
 		require.Equal(t, string(domain.
-			StatusCanceled,
+			RunStateCanceled,
 		), asString(t,
 			mustDecodeObject(t, gw),
 			"status"))
@@ -1915,17 +1887,10 @@ func TestDebugMode_CapturesTrace(t *testing.T) {
 			ID)
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx, runID, domain.
-			StatusDequeued,
+			RunStateRunning,
 
 			domain.
-				StatusExecuting, map[string]any{"started_at": time.
-				Now().UTC()}))
-	require.NoError(t, testStore.
-		UpdateRunStatus(ctx, runID, domain.
-			StatusExecuting,
-
-			domain.
-				StatusCompleted, map[string]any{"finished_at": time.Now().
+				RunStateCompleted, map[string]any{"finished_at": time.Now().
 				UTC(),
 				"execution_trace": &domain.
 					ExecutionTrace{TotalMs: 150, DispatchMs: 100}}))

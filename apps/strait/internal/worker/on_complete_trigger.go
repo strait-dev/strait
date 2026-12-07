@@ -38,7 +38,7 @@ func (t *OnCompleteTrigger) MaybeTrigger(ctx context.Context, run *domain.JobRun
 	if run == nil || job == nil {
 		return
 	}
-	if run.Status != domain.StatusCompleted {
+	if run.Status != domain.RunStateCompleted {
 		return
 	}
 
@@ -111,13 +111,8 @@ func (t *OnCompleteTrigger) MaybeTriggerOnFailure(ctx context.Context, run *doma
 	}
 }
 
-func isTerminalFailureStatus(status domain.RunStatus) bool {
-	switch status {
-	case domain.StatusDeadLetter, domain.StatusTimedOut, domain.StatusCrashed, domain.StatusSystemFailed:
-		return true
-	default:
-		return false
-	}
+func isTerminalFailureStatus(status domain.RunStateName) bool {
+	return status.IsFailure()
 }
 
 func marshalOnFailurePayload(job *domain.Job, run *domain.JobRun, errMsg string) ([]byte, error) {
@@ -129,7 +124,7 @@ func marshalOnFailurePayload(job *domain.Job, run *domain.JobRun, errMsg string)
 			SourceJobID:   job.ID,
 			SourceRunID:   run.ID,
 			Error:         errMsg,
-			ErrorClass:    run.ErrorClass,
+			FailureReason: string(run.FailureReason),
 			Status:        string(run.Status),
 			Attempt:       run.Attempt,
 			OriginalInput: run.Payload,
@@ -141,15 +136,15 @@ func marshalOnFailurePayload(job *domain.Job, run *domain.JobRun, errMsg string)
 		maxIntDecimalBytes         = 20
 	)
 	payload := make([]byte, 0,
-		onFailurePayloadFixedBytes+maxIntDecimalBytes+len(job.ID)+len(run.ID)+len(errMsg)+len(run.ErrorClass)+len(run.Status)+len(originalInput))
+		onFailurePayloadFixedBytes+maxIntDecimalBytes+len(job.ID)+len(run.ID)+len(errMsg)+len(run.FailureReason)+len(run.Status)+len(originalInput))
 	payload = append(payload, `{"source_job_id":`...)
 	payload = strconv.AppendQuote(payload, job.ID)
 	payload = append(payload, `,"source_run_id":`...)
 	payload = strconv.AppendQuote(payload, run.ID)
 	payload = append(payload, `,"error":`...)
 	payload = strconv.AppendQuote(payload, errMsg)
-	payload = append(payload, `,"error_class":`...)
-	payload = strconv.AppendQuote(payload, run.ErrorClass)
+	payload = append(payload, `,"failure_reason":`...)
+	payload = strconv.AppendQuote(payload, string(run.FailureReason))
 	payload = append(payload, `,"status":`...)
 	payload = strconv.AppendQuote(payload, string(run.Status))
 	payload = append(payload, `,"attempt":`...)
@@ -164,7 +159,7 @@ type onFailurePayload struct {
 	SourceJobID   string          `json:"source_job_id"`
 	SourceRunID   string          `json:"source_run_id"`
 	Error         string          `json:"error"`
-	ErrorClass    string          `json:"error_class"`
+	FailureReason string          `json:"failure_reason"`
 	Status        string          `json:"status"`
 	Attempt       int             `json:"attempt"`
 	OriginalInput json.RawMessage `json:"original_input"`

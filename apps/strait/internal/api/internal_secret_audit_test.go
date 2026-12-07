@@ -450,7 +450,7 @@ func TestStreamSSE_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
 
 	cap := &auditCapture{}
-	run := &domain.JobRun{ID: "run-stream", JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-stream", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateCompleted}
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return run, nil

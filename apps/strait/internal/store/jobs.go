@@ -520,7 +520,7 @@ func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
 		 FROM job_runs jr
 		 LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 		 WHERE jr.job_id = $1
-		   AND COALESCE(s.status, jr.status) IN ('queued','delayed','dequeued','executing','waiting')`,
+		   AND COALESCE(s.status, jr.status) IN ('queued','scheduled','running','waiting')`,
 		id,
 	).Scan(&activeCount)
 	if err != nil {
@@ -759,7 +759,7 @@ func (q *Queries) CountProjectQueuedRuns(ctx context.Context, projectID string) 
 		FROM job_runs jr
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 		WHERE jr.project_id = $1
-		  AND COALESCE(s.status, jr.status) IN ('queued', 'delayed')`
+		  AND COALESCE(s.status, jr.status) IN ('queued', 'scheduled')`
 
 	var count int
 	if err := q.db.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
@@ -778,7 +778,7 @@ func (q *Queries) CountProjectActiveRuns(ctx context.Context, projectID string) 
 		FROM job_runs jr
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 		WHERE jr.project_id = $1
-		  AND COALESCE(s.status, jr.status) IN ('dequeued', 'executing')`
+		  AND COALESCE(s.status, jr.status) = 'running'`
 
 	var count int
 	if err := q.db.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
@@ -798,7 +798,7 @@ func (q *Queries) CountExecutingRunsByOrg(ctx context.Context, orgID string) (in
 		FROM job_runs jr
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 		WHERE jr.project_id IN (SELECT id FROM projects WHERE org_id = $1)
-		  AND COALESCE(s.status, jr.status) = 'executing'`
+		  AND COALESCE(s.status, jr.status) = 'running'`
 
 	var count int
 	if err := q.db.QueryRow(ctx, query, orgID).Scan(&count); err != nil {
@@ -824,7 +824,7 @@ func (q *Queries) BulkCountExecutingRunsByOrg(ctx context.Context, orgIDs []stri
 		JOIN projects p ON p.id = jr.project_id
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 		WHERE p.org_id = ANY($1)
-		  AND COALESCE(s.status, jr.status) = 'executing'
+		  AND COALESCE(s.status, jr.status) = 'running'
 		GROUP BY p.org_id
 	`, orgIDs)
 	if err != nil {
@@ -854,7 +854,7 @@ func (q *Queries) ListOrgsWithExecutingRuns(ctx context.Context) ([]string, erro
 		FROM job_runs jr
 		JOIN projects p ON p.id = jr.project_id
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE COALESCE(s.status, jr.status) = 'executing'
+		WHERE COALESCE(s.status, jr.status) = 'running'
 		  AND p.org_id IS NOT NULL`
 
 	rows, err := q.db.Query(ctx, query)

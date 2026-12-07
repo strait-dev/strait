@@ -8,8 +8,8 @@ import (
 
 type QueueStatsResponse struct {
 	Queued    int `json:"queued"`
-	Executing int `json:"executing"`
-	Delayed   int `json:"delayed"`
+	Running   int `json:"running"`
+	Scheduled int `json:"scheduled"`
 }
 
 type StatsInput struct{}

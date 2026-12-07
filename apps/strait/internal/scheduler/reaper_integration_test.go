@@ -32,9 +32,6 @@ func (baseReaperStore) ListStaleRuns(_ context.Context, _ time.Duration) ([]doma
 func (baseReaperStore) ListExpiredRuns(_ context.Context) ([]domain.JobRun, error) {
 	return nil, nil
 }
-func (baseReaperStore) ListStaleDequeued(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
-	return nil, nil
-}
 func (baseReaperStore) ListTimedOutWorkflowRuns(_ context.Context) ([]domain.WorkflowRun, error) {
 	return nil, nil
 }
@@ -68,7 +65,7 @@ func (baseReaperStore) DeleteRunsByOrgOlderThan(_ context.Context, _ string, _ t
 func (baseReaperStore) DeleteWorkflowRunsByOrgOlderThan(_ context.Context, _ string, _ time.Duration) (int64, error) {
 	return 0, nil
 }
-func (baseReaperStore) UpdateRunStatus(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+func (baseReaperStore) UpdateRunStatus(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 	return nil
 }
 func (baseReaperStore) DeleteWorkflowRunsFinishedBefore(_ context.Context, _ time.Time, _ int) (int64, error) {
@@ -304,7 +301,7 @@ func TestIntegration_ReapOrphanedStepRuns_CompletedParent(t *testing.T) {
 	wfCallback := &intMockWorkflowCallback{
 		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
 			assert.Equal(t, testutil.ID("jr-1"), run.ID)
-			assert.Equal(t, domain.StatusCompleted, run.Status)
+			assert.Equal(t, domain.RunStateCompleted, run.Status)
 			completedCalls.Add(1)
 			return nil
 		},
@@ -318,7 +315,7 @@ func TestIntegration_ReapOrphanedStepRuns_CompletedParent(t *testing.T) {
 					StepRef:       "step-a",
 					WorkflowRunID: testutil.ID("wfr-1"),
 					JobRunID:      testutil.ID("jr-1"),
-					JobStatus:     domain.StatusCompleted,
+					JobStatus:     domain.RunStateCompleted,
 				},
 			}, nil
 		},
@@ -337,7 +334,7 @@ func TestIntegration_ReapOrphanedStepRuns_FailedParent(t *testing.T) {
 	wfCallback := &intMockWorkflowCallback{
 		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
 			assert.Equal(t, testutil.ID("jr-2"), run.ID)
-			assert.Equal(t, domain.StatusFailed, run.Status)
+			assert.Equal(t, domain.RunStateFailed, run.Status)
 			failedCalls.Add(1)
 			return nil
 		},
@@ -351,7 +348,7 @@ func TestIntegration_ReapOrphanedStepRuns_FailedParent(t *testing.T) {
 					StepRef:       "step-b",
 					WorkflowRunID: testutil.ID("wfr-2"),
 					JobRunID:      testutil.ID("jr-2"),
-					JobStatus:     domain.StatusFailed,
+					JobStatus:     domain.RunStateFailed,
 				},
 			}, nil
 		},

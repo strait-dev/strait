@@ -17,8 +17,8 @@ import (
 //     same (project, job) via MaskOldestDLQRow, then let the new failure
 //     enter the DLQ normally.
 //   - reject: the caller should not transition to dead_letter; the
-//     enforcer reports ErrDLQOverflow and the executor moves the run to
-//     system_failed with error_class="dlq_overflow".
+//     enforcer reports ErrDLQOverflow and the executor ends the run failed,
+//     with its failure reason and the overflow stated in its error.
 
 // DLQOverflowPolicy selects the behavior when a DLQ cap is reached.
 type DLQOverflowPolicy string

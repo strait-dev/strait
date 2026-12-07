@@ -32,7 +32,7 @@ func TestPgQue_RequeueOfAPromotedTimerClaimedByADeadWorker(t *testing.T) {
 			ID:          newID(),
 			JobID:       job.ID,
 			ProjectID:   job.ProjectID,
-			Status:      domain.StatusDelayed,
+			Status:      domain.RunStateScheduled,
 			Attempt:     1,
 			TriggeredBy: domain.TriggerManual,
 			ScheduledAt: &past,
@@ -47,13 +47,13 @@ func TestPgQue_RequeueOfAPromotedTimerClaimedByADeadWorker(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, claimed, 1, "the promoted timer must be claimable")
 
-		var stateStatus domain.RunStatus
+		var stateStatus domain.RunStateName
 		var generationBefore int64
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
 			`SELECT status, ready_generation FROM job_run_state WHERE run_id = $1`, run.ID).Scan(&stateStatus, &generationBefore))
-		require.Equal(t, domain.StatusDelayed, stateStatus, "the state row still says delayed while the claim holds the run")
+		require.Equal(t, domain.RunStateScheduled, stateStatus, "the state row still says delayed while the claim holds the run")
 
-		err = st.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusQueued, map[string]any{
+		err = st.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
 			"attempt":      2,
 			"started_at":   nil,
 			"finished_at":  nil,
@@ -61,7 +61,7 @@ func TestPgQue_RequeueOfAPromotedTimerClaimedByADeadWorker(t *testing.T) {
 		})
 		require.NoError(t, err, "the requeue of a claimed promoted timer must not conflict")
 
-		var readStatus domain.RunStatus
+		var readStatus domain.RunStateName
 		var generationAfter int64
 		var claims int
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `
@@ -69,7 +69,7 @@ func TestPgQue_RequeueOfAPromotedTimerClaimedByADeadWorker(t *testing.T) {
 			       (SELECT COUNT(*) FROM job_run_active_claims c WHERE c.run_id = s.run_id AND c.ready_generation = s.ready_generation)
 			FROM job_run_state s JOIN job_run_read_state rs ON rs.run_id = s.run_id
 			WHERE s.run_id = $1`, run.ID).Scan(&readStatus, &generationAfter, &claims))
-		assert.Equal(t, domain.StatusQueued, readStatus)
+		assert.Equal(t, domain.RunStateQueued, readStatus)
 		assert.Greater(t, generationAfter, generationBefore, "the requeue must start a new ready generation")
 		assert.Zero(t, claims, "the dead worker's claim must not hold the new generation")
 	})

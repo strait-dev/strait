@@ -246,7 +246,7 @@ func TestGetJobGroupStats(t *testing.T) {
 		job))
 
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 

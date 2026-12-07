@@ -145,7 +145,7 @@ func TestListWaitingRunsByJobIDs(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	run := baseRun(job, newID())
-	run.Status = domain.StatusWaiting
+	run.Status = domain.RunStateWaiting
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 

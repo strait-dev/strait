@@ -292,7 +292,7 @@ func TestSummarizeOutcomes(t *testing.T) {
 		accepted := []string{"done", "missing", "stuck"}
 		outcomes := map[string]RunOutcome{
 			"done":  {Status: "completed", FinishedAt: at(40 * time.Second)},
-			"stuck": {Status: "executing"},
+			"stuck": {Status: "running"},
 		}
 		s := summarizeOutcomes(accepted, outcomes, nil, faultStart, faultCleared)
 		assert.EqualValues(t, 2, s.Lost)
@@ -315,19 +315,19 @@ func TestSummarizeOutcomes(t *testing.T) {
 
 	t.Run("DUR-099 progress is measured from the fault window", func(t *testing.T) {
 		t.Parallel()
-		accepted := []string{"before", "during", "after1", "after2", "crashed"}
+		accepted := []string{"before", "during", "after1", "after2", "dead"}
 		outcomes := map[string]RunOutcome{
-			"before":  {Status: "completed", FinishedAt: at(-time.Second)},
-			"during":  {Status: "completed", FinishedAt: at(10 * time.Second)},
-			"after1":  {Status: "completed", FinishedAt: at(37 * time.Second)},
-			"after2":  {Status: "completed", FinishedAt: at(34 * time.Second)},
-			"crashed": {Status: "crashed", FinishedAt: at(90 * time.Second)},
+			"before": {Status: "completed", FinishedAt: at(-time.Second)},
+			"during": {Status: "completed", FinishedAt: at(10 * time.Second)},
+			"after1": {Status: "completed", FinishedAt: at(37 * time.Second)},
+			"after2": {Status: "completed", FinishedAt: at(34 * time.Second)},
+			"dead":   {Status: "dead_letter", FinishedAt: at(90 * time.Second)},
 		}
 		s := summarizeOutcomes(accepted, outcomes, nil, faultStart, faultCleared)
 		assert.Zero(t, s.Lost)
 		assert.EqualValues(t, 4, s.Completed)
 		assert.EqualValues(t, 1, s.EndedNotCompleted)
-		assert.Equal(t, map[string]int64{"completed": 4, "crashed": 1}, s.EndedBy)
+		assert.Equal(t, map[string]int64{"completed": 4, "dead_letter": 1}, s.EndedBy)
 		assert.EqualValues(t, 1, s.ProgressDuringFault)
 		assert.True(t, s.ProgressAfterClear)
 		assert.Equal(t, 4*time.Second, s.FirstProgressAfterClear)

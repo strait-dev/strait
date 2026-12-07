@@ -96,7 +96,7 @@ func TestSecurityRunLineageLimits(t *testing.T) {
 		var enqueued int
 		ms := &APIStoreMock{
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting, LineageDepth: capDepth}, nil
+				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning, LineageDepth: capDepth}, nil
 			},
 			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 				return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true}, nil

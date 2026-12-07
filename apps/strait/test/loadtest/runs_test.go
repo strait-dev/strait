@@ -158,7 +158,7 @@ func TestRuns_ReplayRun(t *testing.T) {
 
 	failedIDs := make([]string, 50)
 	for i := range 50 {
-		failedIDs[i] = seedRunTerminal(t, jobID, domain.StatusFailed)
+		failedIDs[i] = seedRunTerminal(t, jobID, domain.RunStateFailed)
 	}
 
 	var idx atomic.Int64
@@ -197,11 +197,10 @@ func TestRuns_ListDLQ(t *testing.T) {
 
 	for range 20 {
 		id, _ := seedRun(t, jobID)
-		_ = testStore.UpdateRunStatus(ctx, id, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+		_ = testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 			"started_at": time.Now().UTC(),
 		})
-		_ = testStore.UpdateRunStatus(ctx, id, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-		_ = testStore.UpdateRunStatus(ctx, id, domain.StatusExecuting, domain.StatusDeadLetter, map[string]any{
+		_ = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{"failure_reason": domain.FailureReasonJobError,
 			"finished_at": time.Now().UTC(),
 			"error":       "max attempts exceeded",
 		})
@@ -513,9 +512,9 @@ func TestRuns_BulkDLQReplay(t *testing.T) {
 			testStore.
 				UpdateRunStatus(ctx,
 					runID, domain.
-						StatusQueued,
+						RunStateQueued,
 					domain.
-						StatusDequeued,
+						RunStateRunning,
 					map[string]any{"started_at": time.
 						Now().UTC()}))
 		require.NoError(t,
@@ -523,21 +522,11 @@ func TestRuns_BulkDLQReplay(t *testing.T) {
 			testStore.
 				UpdateRunStatus(ctx,
 					runID, domain.
-						StatusDequeued,
+						RunStateRunning,
 					domain.
-						StatusExecuting,
+						RunStateDeadLetter,
 
-					map[string]any{}))
-		require.NoError(t,
-
-			testStore.
-				UpdateRunStatus(ctx,
-					runID, domain.
-						StatusExecuting,
-					domain.
-						StatusDeadLetter,
-
-					map[string]any{"finished_at": time.Now().UTC(), "error": "dead letter for load test"}))
+					map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC(), "error": "dead letter for load test"}))
 
 		deadLetterRunIDs[i] = runID
 	}

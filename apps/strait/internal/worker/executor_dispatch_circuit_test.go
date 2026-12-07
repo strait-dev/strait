@@ -52,9 +52,9 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 		1)
 	require.False(t,
 		calls[0].from !=
-			domain.StatusDequeued ||
+			domain.RunStateRunning ||
 			calls[0].to != domain.
-				StatusQueued,
+				RunStateQueued,
 	)
 
 	if _, ok := calls[0].fields["next_retry_at"]; ok {
@@ -149,7 +149,7 @@ func TestExecutor_TimeoutFailureUsesProjectScopedEndpointKey(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://timeout.test", 3, 30)
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 

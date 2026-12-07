@@ -122,7 +122,7 @@ func excludeClockExpired(t *testing.T, s *Stack, rep *Report, bug string) {
 	t.Helper()
 	var ids []string
 	for _, r := range rep.NotCompleted {
-		if r.Status == domain.StatusExpired {
+		if r.Status == domain.RunStateExpired {
 			ids = append(ids, r.ID)
 		}
 	}
@@ -382,14 +382,14 @@ func TestEngineProcessClocks(t *testing.T) {
 		assert.Empty(t, inside.takenOverBeforeResume(), "runs of a +5 s process taken over inside the lease")
 		for _, id := range inside.ids {
 			assert.Len(t, inside.calls[id], 1, "calls for run %s inside the lease", id)
-			assert.Equal(t, domain.StatusCompleted, inside.runs[id].Status, "run %s", id)
+			assert.Equal(t, domain.RunStateCompleted, inside.runs[id].Status, "run %s", id)
 		}
 		assert.Empty(t, inside.report.Problems(), inside.report.String())
 		past := stall(ctx, t, s, p.okEP, p.okJob, "skew5-past", 5, w2, w1, clockPausePast, 3*time.Second, false)
 		assert.Len(t, past.takenOverBeforeResume(), 5, "runs of a -5 s process taken over past the lease")
 		for _, id := range past.ids {
 			assert.LessOrEqual(t, len(past.calls[id]), 2, "calls for run %s past the lease", id)
-			assert.True(t, past.runs[id].Status.IsTerminal(), "run %s ends %s", id, past.runs[id].Status)
+			assert.True(t, past.runs[id].Status.IsFinal(), "run %s ends %s", id, past.runs[id].Status)
 		}
 		// A process paused past its lease answers the call it made and the next
 		// owner calls again, so the endpoint legitimately has two effects for each

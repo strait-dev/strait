@@ -79,7 +79,7 @@ func TestHandleBulkTrigger_Success(t *testing.T) {
 		assert.NotEmpty(t, r.ID)
 		assert.Equal(
 			t, string(domain.
-				StatusQueued,
+				RunStateQueued,
 			), r.Status,
 		)
 	}
@@ -230,11 +230,11 @@ func TestHandleBulkTrigger_WithScheduledAt(t *testing.T) {
 		resp.Results, 2,
 	)
 	require.Equal(t, string(domain.
-		StatusDelayed,
+		RunStateScheduled,
 	), resp.
 		Results[0].Status)
 	require.Equal(t, string(domain.
-		StatusQueued,
+		RunStateQueued,
 	), resp.
 		Results[1].Status)
 }
@@ -424,7 +424,7 @@ func TestHandleBulkTrigger_SingleItem(t *testing.T) {
 		Created !=
 		1 || len(resp.Results) != 1)
 	require.Equal(t, string(domain.
-		StatusQueued,
+		RunStateQueued,
 	), resp.
 		Results[0].Status)
 }
@@ -432,9 +432,9 @@ func TestHandleBulkTrigger_SingleItem(t *testing.T) {
 func TestHandleBulkCancel_Success(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-1": {ID: "run-1", Status: domain.StatusExecuting},
-		"run-2": {ID: "run-2", Status: domain.StatusExecuting},
-		"run-3": {ID: "run-3", Status: domain.StatusExecuting},
+		"run-1": {ID: "run-1", Status: domain.RunStateRunning},
+		"run-2": {ID: "run-2", Status: domain.RunStateRunning},
+		"run-3": {ID: "run-3", Status: domain.RunStateRunning},
 	}
 	ms := &APIStoreMock{
 		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
@@ -479,8 +479,8 @@ func TestHandleBulkCancel_Success(t *testing.T) {
 func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-1": {ID: "run-1", Status: domain.StatusExecuting},
-		"run-3": {ID: "run-3", Status: domain.StatusCompleted},
+		"run-1": {ID: "run-1", Status: domain.RunStateRunning},
+		"run-3": {ID: "run-3", Status: domain.RunStateCompleted},
 	}
 	ms := &APIStoreMock{
 		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
@@ -578,9 +578,9 @@ func TestHandleBulkCancel_InvalidBody(t *testing.T) {
 func TestHandleBulkCancel_AllTerminal(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-1": {ID: "run-1", Status: domain.StatusCompleted},
-		"run-2": {ID: "run-2", Status: domain.StatusFailed},
-		"run-3": {ID: "run-3", Status: domain.StatusCanceled},
+		"run-1": {ID: "run-1", Status: domain.RunStateCompleted},
+		"run-2": {ID: "run-2", Status: domain.RunStateFailed},
+		"run-3": {ID: "run-3", Status: domain.RunStateCanceled},
 	}
 	ms := &APIStoreMock{
 		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
@@ -614,7 +614,7 @@ func TestHandleBulkCancel_AllTerminal(t *testing.T) {
 func TestHandleBulkCancel_WithChildren(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-parent": {ID: "run-parent", Status: domain.StatusExecuting},
+		"run-parent": {ID: "run-parent", Status: domain.RunStateRunning},
 	}
 	var childCancelCalled bool
 	ms := &APIStoreMock{

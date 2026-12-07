@@ -11,8 +11,8 @@ import (
 
 type QueueStats struct {
 	Queued    int `json:"queued"`
-	Executing int `json:"executing"`
-	Delayed   int `json:"delayed"`
+	Running   int `json:"running"`
+	Scheduled int `json:"scheduled"`
 }
 
 func (q *Queries) QueueStats(ctx context.Context) (*QueueStats, error) {
@@ -22,15 +22,15 @@ func (q *Queries) QueueStats(ctx context.Context) (*QueueStats, error) {
 	query := fmt.Sprintf(`
 		SELECT
 			COALESCE(SUM(CASE WHEN status = '%s' THEN 1 ELSE 0 END), 0) AS queued,
-			COALESCE(SUM(CASE WHEN status = '%s' THEN 1 ELSE 0 END), 0) AS executing,
-			COALESCE(SUM(CASE WHEN status = '%s' THEN 1 ELSE 0 END), 0) AS delayed
+			COALESCE(SUM(CASE WHEN status = '%s' THEN 1 ELSE 0 END), 0) AS running,
+			COALESCE(SUM(CASE WHEN status = '%s' THEN 1 ELSE 0 END), 0) AS scheduled
 		FROM job_run_read_state
 		WHERE status IN ('%s', '%s', '%s')`,
-		domain.StatusQueued, domain.StatusExecuting, domain.StatusDelayed,
-		domain.StatusQueued, domain.StatusExecuting, domain.StatusDelayed)
+		domain.RunStateQueued, domain.RunStateRunning, domain.RunStateScheduled,
+		domain.RunStateQueued, domain.RunStateRunning, domain.RunStateScheduled)
 
 	var stats QueueStats
-	err := q.db.QueryRow(ctx, query).Scan(&stats.Queued, &stats.Executing, &stats.Delayed)
+	err := q.db.QueryRow(ctx, query).Scan(&stats.Queued, &stats.Running, &stats.Scheduled)
 	if err != nil {
 		return nil, fmt.Errorf("queue stats: %w", err)
 	}

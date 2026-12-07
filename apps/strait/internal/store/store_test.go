@@ -339,8 +339,8 @@ func TestUpdateRunStatus_IdempotentSameTarget(t *testing.T) {
 			return &mockRow{
 				scanFn: func(dest ...any) error {
 					// Re-read finds run already in target state
-					if p, ok := dest[0].(*domain.RunStatus); ok {
-						*p = domain.StatusCompleted
+					if p, ok := dest[0].(*domain.RunStateName); ok {
+						*p = domain.RunStateCompleted
 					}
 					return nil
 				},
@@ -349,7 +349,7 @@ func TestUpdateRunStatus_IdempotentSameTarget(t *testing.T) {
 	}
 
 	q := New(db)
-	err := q.UpdateRunStatus(context.Background(), "run-1", domain.StatusExecuting, domain.StatusCompleted, nil)
+	err := q.UpdateRunStatus(context.Background(), "run-1", domain.RunStateRunning, domain.RunStateCompleted, nil)
 	require.NoError(t, err)
 }
 
@@ -363,8 +363,8 @@ func TestUpdateRunStatus_ConflictDifferentTarget(t *testing.T) {
 		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 			return &mockRow{
 				scanFn: func(dest ...any) error {
-					if p, ok := dest[0].(*domain.RunStatus); ok {
-						*p = domain.StatusFailed // different from target (completed)
+					if p, ok := dest[0].(*domain.RunStateName); ok {
+						*p = domain.RunStateFailed // different from target (completed)
 					}
 					return nil
 				},
@@ -373,7 +373,7 @@ func TestUpdateRunStatus_ConflictDifferentTarget(t *testing.T) {
 	}
 
 	q := New(db)
-	err := q.UpdateRunStatus(context.Background(), "run-1", domain.StatusExecuting, domain.StatusCompleted, nil)
+	err := q.UpdateRunStatus(context.Background(), "run-1", domain.RunStateRunning, domain.RunStateCompleted, nil)
 	require.ErrorIs(t,
 		err, ErrRunConflict)
 }
@@ -395,7 +395,7 @@ func TestUpdateRunStatus_NotFound(t *testing.T) {
 	}
 
 	q := New(db)
-	err := q.UpdateRunStatus(context.Background(), "run-nonexistent", domain.StatusExecuting, domain.StatusCompleted, nil)
+	err := q.UpdateRunStatus(context.Background(), "run-nonexistent", domain.RunStateRunning, domain.RunStateCompleted, nil)
 	require.Error(t,
 		err)
 }
@@ -410,7 +410,7 @@ func TestUpdateRunStatus_NormalTransition(t *testing.T) {
 	}
 
 	q := New(db)
-	err := q.UpdateRunStatus(context.Background(), "run-1", domain.StatusExecuting, domain.StatusCompleted, nil)
+	err := q.UpdateRunStatus(context.Background(), "run-1", domain.RunStateRunning, domain.RunStateCompleted, nil)
 	require.NoError(t, err)
 }
 
@@ -419,15 +419,14 @@ func TestActiveClaimRunStateShouldRequeue(t *testing.T) {
 
 	tests := []struct {
 		name string
-		from domain.RunStatus
-		to   domain.RunStatus
+		from domain.RunStateName
+		to   domain.RunStateName
 		want bool
 	}{
-		{name: "executing to queued", from: domain.StatusExecuting, to: domain.StatusQueued, want: true},
-		{name: "dequeued to queued", from: domain.StatusDequeued, to: domain.StatusQueued, want: true},
-		{name: "queued to queued", from: domain.StatusQueued, to: domain.StatusQueued, want: false},
-		{name: "executing to completed", from: domain.StatusExecuting, to: domain.StatusCompleted, want: false},
-		{name: "failed to queued", from: domain.StatusFailed, to: domain.StatusQueued, want: false},
+		{name: "running to queued", from: domain.RunStateRunning, to: domain.RunStateQueued, want: true},
+		{name: "queued to queued", from: domain.RunStateQueued, to: domain.RunStateQueued, want: false},
+		{name: "running to completed", from: domain.RunStateRunning, to: domain.RunStateCompleted, want: false},
+		{name: "failed to queued", from: domain.RunStateFailed, to: domain.RunStateQueued, want: false},
 	}
 
 	for _, tt := range tests {
@@ -439,26 +438,26 @@ func TestActiveClaimRunStateShouldRequeue(t *testing.T) {
 	}
 }
 
-func TestIsActiveClaimRunStateStatus(t *testing.T) {
+func TestActiveClaimRequeueByStatus(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name   string
-		status domain.RunStatus
+		status domain.RunStateName
 		want   bool
 	}{
-		{name: "executing", status: domain.StatusExecuting, want: true},
-		{name: "dequeued", status: domain.StatusDequeued, want: true},
-		{name: "queued", status: domain.StatusQueued, want: false},
-		{name: "completed", status: domain.StatusCompleted, want: false},
-		{name: "failed", status: domain.StatusFailed, want: false},
+		{name: "running", status: domain.RunStateRunning, want: true},
+		{name: "waiting", status: domain.RunStateWaiting, want: false},
+		{name: "queued", status: domain.RunStateQueued, want: false},
+		{name: "completed", status: domain.RunStateCompleted, want: false},
+		{name: "failed", status: domain.RunStateFailed, want: false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			require.Equal(t, tt.want, isActiveClaimRunStateStatus(tt.status))
+			require.Equal(t, tt.want, activeClaimRunStateShouldRequeue(tt.status, domain.RunStateQueued))
 		})
 	}
 }
@@ -486,10 +485,10 @@ func TestQueueStats_Success(t *testing.T) {
 	assert.Equal(t, 5, stats.
 		Queued)
 	assert.Equal(t, 3, stats.
-		Executing,
+		Running,
 	)
 	assert.Equal(t, 2, stats.
-		Delayed,
+		Scheduled,
 	)
 }
 
@@ -514,9 +513,9 @@ func TestQueueStats_ZeroValues(t *testing.T) {
 	assert.False(t,
 		stats.Queued !=
 			0 || stats.
-			Executing !=
+			Running !=
 			0 ||
-			stats.Delayed !=
+			stats.Scheduled !=
 				0,
 	)
 }
@@ -553,8 +552,8 @@ func TestReplayDeadLetterRun_CASConflict(t *testing.T) {
 			calls++
 			return &mockRow{
 				scanFn: func(dest ...any) error {
-					if p, ok := dest[0].(*domain.RunStatus); ok {
-						*p = domain.StatusCompleted
+					if p, ok := dest[0].(*domain.RunStateName); ok {
+						*p = domain.RunStateCompleted
 					}
 					return nil
 				},

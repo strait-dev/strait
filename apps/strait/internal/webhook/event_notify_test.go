@@ -130,7 +130,7 @@ func TestEnqueueRunWebhook_EnqueuesTerminalRunDelivery(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   2,
 		Result:    json.RawMessage(`{"ok":true}`),
 	}
@@ -1089,7 +1089,7 @@ func TestWebhookDeliveryPayloadMarshalers(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   2,
 		Result:    json.RawMessage(`{"ok":true}`),
 	}, ts)
@@ -1120,7 +1120,7 @@ func TestWebhookDeliveryPayloadMarshalersEscapeFields(t *testing.T) {
 		ID:        "run-\"1",
 		JobID:     "job-\\1",
 		ProjectID: "project\n1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   2,
 		Result:    json.RawMessage(`[1,2,3]`),
 		Error:     "boom <&>",
@@ -1143,7 +1143,7 @@ func TestMarshalRunWebhookPayloadHandlesResultEdges(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   1,
 	}, ts)
 	require.NoError(t, err)
@@ -1153,7 +1153,7 @@ func TestMarshalRunWebhookPayloadHandlesResultEdges(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   1,
 		Result:    json.RawMessage(`{"broken"`),
 	}, ts)
@@ -1188,7 +1188,7 @@ func BenchmarkWebhookDeliveryPayloadMarshalers(b *testing.B) {
 			ID:        "run-1",
 			JobID:     "job-1",
 			ProjectID: "project-1",
-			Status:    domain.StatusCompleted,
+			Status:    domain.RunStateCompleted,
 			Attempt:   2,
 			Result:    json.RawMessage(`{"ok":true}`),
 		}
@@ -4158,7 +4158,7 @@ func TestEnqueueRunWebhook_EmptyWebhookURL(t *testing.T) {
 	worker := NewDeliveryWorker(ms, slog.Default())
 
 	job := &domain.Job{ID: "job-empty-url", WebhookURL: ""}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 
 	err := worker.EnqueueRunWebhook(context.Background(), job, run)
 	require.NoError(t, err)
@@ -4173,7 +4173,7 @@ func TestEnqueueRunWebhook_NonTerminalStatus(t *testing.T) {
 	worker := NewDeliveryWorker(ms, slog.Default())
 
 	job := &domain.Job{ID: "job-nonterminal", WebhookURL: "http://example.com/hook"}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 
 	err := worker.EnqueueRunWebhook(context.Background(), job, run)
 	require.NoError(t, err)
@@ -4192,7 +4192,7 @@ func TestEnqueueRunWebhook_FailedStatus(t *testing.T) {
 		ID:        "run-failed",
 		JobID:     "job-failed",
 		ProjectID: "proj-1",
-		Status:    domain.StatusFailed,
+		Status:    domain.RunStateFailed,
 		Error:     "something went wrong",
 	}
 
@@ -4222,7 +4222,7 @@ func TestEnqueueRunWebhook_UsesDefaultRetryPolicy(t *testing.T) {
 		ID:        "run-policy",
 		JobID:     "job-policy",
 		ProjectID: "proj-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 	}
 	require.NoError(t, worker.
 		EnqueueRunWebhook(context.Background(), job, run))

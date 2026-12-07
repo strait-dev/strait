@@ -325,7 +325,7 @@ func TestIntegration_ReaperStaleRunDetection_RetriesWhenAttemptsRemain(t *testin
 		UPDATE job_run_state
 		SET status = $2, started_at = $3, heartbeat_at = $4, finished_at = NULL, updated_at = NOW()
 		WHERE run_id = $1
-	`, run.ID, domain.StatusExecuting, startedAt, staleHeartbeat); err != nil {
+	`, run.ID, domain.RunStateRunning, startedAt, staleHeartbeat); err != nil {
 		require.Failf(t, "test failure",
 
 			"seed stale executing state: %v", err)
@@ -346,7 +346,7 @@ func TestIntegration_ReaperStaleRunDetection_RetriesWhenAttemptsRemain(t *testin
 	// Verify the stale execution was requeued instead of terminally crashed.
 	got, err := st.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, domain.StatusQueued,
+	require.Equal(t, domain.RunStateQueued,
 
 		got.Status,
 	)
@@ -399,7 +399,7 @@ func TestIntegration_ReaperStaleRunDetection_CrashesWhenAttemptsExhausted(t *tes
 		UPDATE job_run_state
 		SET status = $2, started_at = $3, heartbeat_at = $4, finished_at = NULL, updated_at = NOW()
 		WHERE run_id = $1
-	`, run.ID, domain.StatusExecuting, startedAt, staleHeartbeat); err != nil {
+	`, run.ID, domain.RunStateRunning, startedAt, staleHeartbeat); err != nil {
 		require.Failf(t, "test failure",
 
 			"seed stale executing state: %v", err)
@@ -418,7 +418,7 @@ func TestIntegration_ReaperStaleRunDetection_CrashesWhenAttemptsExhausted(t *tes
 
 	got, err := st.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, domain.StatusCrashed,
+	require.Equal(t, domain.RunStateDeadLetter,
 
 		got.Status,
 	)
@@ -494,16 +494,17 @@ func TestIntegration_SLOEvaluation(t *testing.T) {
 		finishedAt := startedAt.Add(time.Duration(i+1) * time.Second)
 
 		// Make 8 out of 10 complete, 2 fail.
-		targetStatus := domain.StatusCompleted
+		targetStatus := domain.RunStateCompleted
 		if i >= 8 {
-			targetStatus = domain.StatusFailed
+			targetStatus = domain.RunStateFailed
 		}
 		run.Status = targetStatus
 		run.StartedAt = &startedAt
 		run.HeartbeatAt = &startedAt
 		run.FinishedAt = &finishedAt
-		if targetStatus == domain.StatusFailed {
+		if targetStatus == domain.RunStateFailed {
 			run.Error = "simulated failure"
+			run.FailureReason = domain.FailureReasonJobError
 		}
 		require.NoError(t, st.CreateRun(ctx,
 			run))

@@ -349,7 +349,7 @@ func TestE2E_BulkTrigger(t *testing.T) {
 		require.False(t, !ok ||
 			status !=
 				string(domain.
-					StatusQueued,
+					RunStateQueued,
 				))
 
 		if _, ok := item["run_token"]; ok {
@@ -405,7 +405,7 @@ func TestE2E_BulkCancel(t *testing.T) {
 			StatusOK,
 			rw.Code)
 		require.Equal(t, string(domain.
-			StatusCanceled,
+			RunStateCanceled,
 		), advDecodeMap(t, rw)["status"].(string))
 
 	}
@@ -469,7 +469,7 @@ func TestE2E_CancelPropagation(t *testing.T) {
 		StatusOK,
 		pw.Code)
 	require.Equal(t, string(domain.
-		StatusCanceled,
+		RunStateCanceled,
 	), advDecodeMap(t, pw)["status"].(string))
 
 	chw := advDoReq(t, http.MethodGet, "/v1/runs/"+childRunID, "")
@@ -477,7 +477,7 @@ func TestE2E_CancelPropagation(t *testing.T) {
 		StatusOK,
 		chw.Code)
 	require.Equal(t, string(domain.
-		StatusCanceled,
+		RunStateCanceled,
 	), advDecodeMap(t, chw)["status"].(string))
 
 }
@@ -673,15 +673,9 @@ func TestE2E_CancelTerminalRun(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx, runID, domain.
-			StatusQueued,
+			RunStateQueued,
 
-			domain.StatusDequeued,
-			map[string]any{"started_at": time.Now()}))
-	require.NoError(t, testStore.
-		UpdateRunStatus(ctx, runID, domain.
-			StatusDequeued,
-
-			domain.StatusExecuting,
+			domain.RunStateRunning,
 			map[string]any{"started_at": time.Now()}))
 
 	cw := advDoSDKReq(t, http.MethodPost, "/sdk/v1/runs/"+runID+"/complete", runToken, `{}`)

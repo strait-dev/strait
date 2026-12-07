@@ -137,17 +137,13 @@ func TestLoadStore_RunStatusTransitions(t *testing.T) {
 		if id == "" {
 			continue
 		}
-		err := testStore.UpdateRunStatus(ctx, id, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+		err := testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 			"started_at": time.Now().UTC(),
 		})
 		if err != nil {
 			continue
 		}
-		err = testStore.UpdateRunStatus(ctx, id, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-		if err != nil {
-			continue
-		}
-		err = testStore.UpdateRunStatus(ctx, id, domain.StatusExecuting, domain.StatusCompleted, map[string]any{
+		err = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
 			"finished_at": time.Now().UTC(),
 		})
 		if err == nil {
@@ -202,12 +198,9 @@ func TestLoadStore_ConcurrentStatusTransitions(t *testing.T) {
 				if id == "" {
 					continue
 				}
-				err := testStore.UpdateRunStatus(ctx, id, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+				err := testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 					"started_at": time.Now().UTC(),
 				})
-				if err == nil {
-					err = testStore.UpdateRunStatus(ctx, id, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-				}
 				if err == nil {
 					successes.Add(1)
 				} else {

@@ -293,7 +293,7 @@ func (s *Server) resumeEventSource(ctx context.Context, trigger *domain.EventTri
 		if trigger.JobRunID == "" {
 			return nil
 		}
-		return s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.StatusWaiting, domain.StatusQueued, map[string]any{"checkpoint_data": trigger.ResponsePayload})
+		return s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateQueued, map[string]any{"checkpoint_data": trigger.ResponsePayload})
 	}
 	return nil
 }
@@ -390,7 +390,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 		}
 	case domain.EventSourceJobRun:
 		if trigger.JobRunID != "" {
-			if runErr := s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.StatusWaiting, domain.StatusCanceled, nil); runErr != nil {
+			if runErr := s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateCanceled, nil); runErr != nil {
 				slog.Error("failed to cancel job run after trigger cancel", "job_run_id", trigger.JobRunID, "error", runErr)
 			}
 		}

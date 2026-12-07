@@ -74,7 +74,7 @@ func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *dom
 			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 			WHERE jr.id = $1
 			  AND COALESCE(s.attempt, jr.attempt) = $2
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 			FOR UPDATE OF jr`
 		args = append(args, attempt)
 	}
@@ -248,7 +248,7 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domai
 			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 			WHERE jr.id = $2
 			  AND COALESCE(s.attempt, jr.attempt) = $6
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 		),
 		inserted AS (
 			INSERT INTO run_outputs (id, run_id, output_key, schema, value)

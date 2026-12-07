@@ -190,7 +190,7 @@ func TestRunsTriggerHostilePayloads(t *testing.T) {
 func TestRunsTriggerIdempotencyAndDedupOrder(t *testing.T) {
 	t.Parallel()
 
-	first := &domain.JobRun{ID: "run-first", Status: domain.StatusExecuting, Payload: json.RawMessage(`{"n":1}`)}
+	first := &domain.JobRun{ID: "run-first", Status: domain.RunStateRunning, Payload: json.RawMessage(`{"n":1}`)}
 
 	t.Run("RUNS-029 a repeated key with a different payload returns the first run and makes no second run", func(t *testing.T) {
 		t.Parallel()
@@ -218,7 +218,7 @@ func TestRunsTriggerIdempotencyAndDedupOrder(t *testing.T) {
 			job:         domain.Job{DedupWindowSecs: 300},
 			existingKey: func(string) *domain.JobRun { return nil },
 			recentByHash: func(time.Time, json.RawMessage) *domain.JobRun {
-				return &domain.JobRun{ID: "run-earlier", Status: domain.StatusQueued}
+				return &domain.JobRun{ID: "run-earlier", Status: domain.RunStateQueued}
 			},
 		})
 
@@ -251,7 +251,7 @@ func TestRunsTriggerIdempotencyAndDedupOrder(t *testing.T) {
 			job:         domain.Job{DedupWindowSecs: 300, DebounceWindowSecs: 30},
 			existingKey: func(string) *domain.JobRun { return nil },
 			recentByHash: func(time.Time, json.RawMessage) *domain.JobRun {
-				return &domain.JobRun{ID: "run-earlier", Status: domain.StatusQueued}
+				return &domain.JobRun{ID: "run-earlier", Status: domain.RunStateQueued}
 			},
 		})
 
@@ -294,7 +294,7 @@ func TestRunsTriggerDedupWindowEdge(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			earlier := &domain.JobRun{ID: "run-earlier", Status: domain.StatusQueued, CreatedAt: time.Now().Add(-tc.age)}
+			earlier := &domain.JobRun{ID: "run-earlier", Status: domain.RunStateQueued, CreatedAt: time.Now().Add(-tc.age)}
 			h := newRunsTriggerHarness(t, runsTriggerOptions{
 				job: domain.Job{DedupWindowSecs: window},
 				recentByHash: func(since time.Time, _ json.RawMessage) *domain.JobRun {

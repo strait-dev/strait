@@ -165,7 +165,7 @@ func TestPrepareTriggerRequestReturnsIdempotencyHitBeforeQuota(t *testing.T) {
 			require.Equal(t, "job-1", jobID)
 			require.Equal(t, "idem-hit", key)
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
 		GetProjectQuotaFunc: func(context.Context, string) (*store.ProjectQuota, error) {
 			require.Fail(t,
@@ -181,5 +181,5 @@ func TestPrepareTriggerRequestReturnsIdempotencyHitBeforeQuota(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, state)
 
-	assertIdempotencyResponse(t, idempotencyHit, "run-existing", domain.StatusQueued)
+	assertIdempotencyResponse(t, idempotencyHit, "run-existing", domain.RunStateQueued)
 }

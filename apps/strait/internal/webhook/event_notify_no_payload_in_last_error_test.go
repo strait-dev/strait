@@ -31,7 +31,7 @@ func TestEnqueueRunWebhook_DoesNotStashPayloadInLastError(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   1,
 		Result:    json.RawMessage(`{"ok":true}`),
 	}

@@ -938,7 +938,7 @@ type OrphanedStepRun struct {
 	StepRef       string
 	WorkflowRunID string
 	JobRunID      string
-	JobStatus     domain.RunStatus
+	JobStatus     domain.RunStateName
 }
 
 func (q *Queries) ListOrphanedStepRuns(ctx context.Context) ([]OrphanedStepRun, error) {
@@ -951,7 +951,7 @@ func (q *Queries) ListOrphanedStepRuns(ctx context.Context) ([]OrphanedStepRun, 
 		JOIN job_runs jr ON jr.workflow_step_run_id = wsr.id AND jr.id = wsr.job_run_id
 		JOIN job_run_read_state rs ON rs.run_id = jr.id
 		WHERE wsr.status = 'running'
-		  AND rs.status IN ('completed','failed','timed_out','crashed','system_failed','canceled','dead_letter','expired')
+		  AND rs.status IN ('completed','failed','timed_out','canceled','dead_letter','expired')
 		  AND rs.finished_at < NOW() - interval '30 seconds'
 		ORDER BY rs.finished_at ASC
 		LIMIT 100`

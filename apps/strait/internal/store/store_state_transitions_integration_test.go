@@ -219,7 +219,7 @@ func TestWorkflowRunStatus_InvalidTransition_CompletedToRunning(t *testing.T) {
 	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusCompleted, domain.WfStatusRunning, nil)
 	require.Error(t, err)
 
-	var te *domain.TransitionError
+	var te *domain.InvalidTransitionError
 	require.True(t, errors.As(err, &te))
 
 }
@@ -244,7 +244,7 @@ func TestWorkflowRunStatus_InvalidTransition_FailedToPending(t *testing.T) {
 	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusFailed, domain.WfStatusPending, nil)
 	require.Error(t, err)
 
-	var te *domain.TransitionError
+	var te *domain.InvalidTransitionError
 	require.True(t, errors.As(err, &te))
 
 }

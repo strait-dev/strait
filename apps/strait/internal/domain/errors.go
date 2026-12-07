@@ -18,25 +18,6 @@ var (
 	ErrCanaryNotFound = errors.New("no active canary deployment found")
 )
 
-// TransitionError is returned when an FSM state transition is invalid.
-type TransitionError struct {
-	From RunStatus
-	To   RunStatus
-}
-
-func (e *TransitionError) Error() string {
-	return fmt.Sprintf("invalid transition: %s -> %s", e.From, e.To)
-}
-
-// UnknownStatusError is returned for an unrecognized run status.
-type UnknownStatusError struct {
-	Status RunStatus
-}
-
-func (e *UnknownStatusError) Error() string {
-	return fmt.Sprintf("unknown status: %s", e.Status)
-}
-
 // EndpointError is returned when a job endpoint responds with a non-2xx status.
 type EndpointError struct {
 	StatusCode int

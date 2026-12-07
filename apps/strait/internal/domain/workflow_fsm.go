@@ -37,9 +37,9 @@ func ValidateWorkflowTransition(from, to WorkflowRunStatus) error {
 			return nil
 		}
 	default:
-		return &UnknownStatusError{Status: RunStatus(from)}
+		return &UnknownValueError{Subject: "workflow_run_status"}
 	}
-	return &TransitionError{From: RunStatus(from), To: RunStatus(to)}
+	return &InvalidTransitionError{Subject: "workflow run", From: string(from), To: string(to)}
 }
 
 var validStepTransitions = map[StepRunStatus][]StepRunStatus{
@@ -68,7 +68,7 @@ func ValidateStepTransition(from, to StepRunStatus) error {
 		}
 	case StepCompleted, StepFailed, StepSkipped, StepCanceled:
 	default:
-		return &UnknownStatusError{Status: RunStatus(from)}
+		return &UnknownValueError{Subject: "step_run_status"}
 	}
-	return &TransitionError{From: RunStatus(from), To: RunStatus(to)}
+	return &InvalidTransitionError{Subject: "step run", From: string(from), To: string(to)}
 }

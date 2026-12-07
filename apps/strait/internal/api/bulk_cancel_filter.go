@@ -12,10 +12,10 @@ import (
 )
 
 type BulkCancelAllRequest struct {
-	JobID       string           `json:"job_id,omitempty"`
-	BatchID     string           `json:"batch_id,omitempty"`
-	TriggeredBy string           `json:"triggered_by,omitempty"`
-	Status      domain.RunStatus `json:"status,omitempty"`
+	JobID       string              `json:"job_id,omitempty"`
+	BatchID     string              `json:"batch_id,omitempty"`
+	TriggeredBy string              `json:"triggered_by,omitempty"`
+	Status      domain.RunStateName `json:"status,omitempty"`
 }
 
 type BulkCancelAllInput struct {

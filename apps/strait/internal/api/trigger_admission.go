@@ -287,7 +287,7 @@ func countProjectQueuedRuns(ctx context.Context, tx store.DBTX, projectID string
 	const query = `
 		SELECT COUNT(*)
 		FROM job_runs
-		WHERE project_id = $1 AND status IN ('queued', 'delayed')`
+		WHERE project_id = $1 AND status IN ('queued', 'scheduled')`
 
 	var count int
 	if err := tx.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
@@ -300,7 +300,7 @@ func countProjectActiveRuns(ctx context.Context, tx store.DBTX, projectID string
 	const query = `
 		SELECT COUNT(*)
 		FROM job_runs
-		WHERE project_id = $1 AND status IN ('dequeued', 'executing')`
+		WHERE project_id = $1 AND status = 'running'`
 
 	var count int
 	if err := tx.QueryRow(ctx, query, projectID).Scan(&count); err != nil {

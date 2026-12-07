@@ -35,7 +35,8 @@ func TestDLQCounts_TriggerMaintainsCounter(t *testing.T) {
 	var ids []string
 	for range 3 {
 		r := baseRun(job, newID())
-		r.Status = domain.StatusDeadLetter
+		r.Status = domain.RunStateDeadLetter
+		r.FailureReason = domain.FailureReasonJobError
 		require.NoError(t, q.CreateRun(ctx,
 			r))
 
@@ -67,19 +68,19 @@ func TestDLQCounts_SplitStateTransitionsMaintainCounter(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("proj-dlq-split-counter"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
 		ID, domain.
-		StatusExecuting,
+		RunStateRunning,
 
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 
-		map[string]any{"finished_at": time.Now().UTC().Truncate(time.
+		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC().Truncate(time.
 			Microsecond)}))
 
-	var ledgerStatus, readStatus domain.RunStatus
+	var ledgerStatus, readStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`
@@ -90,11 +91,11 @@ func TestDLQCounts_SplitStateTransitionsMaintainCounter(t *testing.T) {
 
 		run.ID).Scan(&ledgerStatus, &readStatus))
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		ledgerStatus,
 	)
 	require.Equal(t, domain.
-		StatusDeadLetter,
+		RunStateDeadLetter,
 		readStatus,
 	)
 
@@ -105,7 +106,7 @@ func TestDLQCounts_SplitStateTransitionsMaintainCounter(t *testing.T) {
 	replayed, err := q.ReplayDeadLetterRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		replayed.
 			Status)
 
@@ -137,7 +138,8 @@ func TestMaskOldestDLQRow_PicksOldest(t *testing.T) {
 		run.ID = newID()
 		run.JobID = job.ID
 		run.ProjectID = projectID
-		run.Status = domain.StatusDeadLetter
+		run.Status = domain.RunStateDeadLetter
+		run.FailureReason = domain.FailureReasonJobError
 		run.TriggeredBy = domain.TriggerManual
 		run.Attempt = 1
 		require.NoError(t, q.CreateRun(ctx,

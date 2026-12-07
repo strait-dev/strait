@@ -10,7 +10,7 @@ import (
 func (e *Executor) requeueWorkerModeRun(ctx context.Context, run *domain.JobRun, reason string) {
 	from := run.Status
 	if from == "" {
-		from = domain.StatusExecuting
+		from = domain.RunStateRunning
 	}
 	requeueCtx := ctx
 	var cancel context.CancelFunc
@@ -18,7 +18,7 @@ func (e *Executor) requeueWorkerModeRun(ctx context.Context, run *domain.JobRun,
 		requeueCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 	}
-	if err := e.store.UpdateRunStatus(requeueCtx, run.ID, from, domain.StatusQueued, queuedRunResetFields()); err != nil {
+	if err := e.store.UpdateRunStatus(requeueCtx, run.ID, from, domain.RunStateQueued, queuedRunResetFields()); err != nil {
 		e.logger.Warn("executeWorkerMode: requeue failed",
 			"run_id", run.ID,
 			"from", from,
@@ -27,14 +27,13 @@ func (e *Executor) requeueWorkerModeRun(ctx context.Context, run *domain.JobRun,
 		)
 		return
 	}
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	e.enqueueExistingRunIfReady(requeueCtx, run, reason)
 }
 
 func queuedRunResetFields() map[string]any {
 	return map[string]any{
 		"error":         nil,
-		"error_class":   nil,
 		"finished_at":   nil,
 		"heartbeat_at":  nil,
 		"next_retry_at": nil,
@@ -51,7 +50,7 @@ func (e *Executor) enqueueExistingRunIfReady(ctx context.Context, run *domain.Jo
 		return
 	}
 	readyRun := *run
-	readyRun.Status = domain.StatusQueued
+	readyRun.Status = domain.RunStateQueued
 	if err := enqueuer.EnqueueExisting(ctx, &readyRun); err != nil {
 		e.logger.Warn("failed to emit ready event for requeued run",
 			"run_id", run.ID,

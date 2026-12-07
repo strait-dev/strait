@@ -59,7 +59,7 @@ func TestNewBulkTriggerRun_BuildsDelayedRun(t *testing.T) {
 			Tags, map[string]string{"team": "platform", "tier": "override",
 
 			"region": "eu"}))
-	require.Equal(t, domain.StatusDelayed,
+	require.Equal(t, domain.RunStateScheduled,
 
 		run.Status,
 	)
@@ -128,7 +128,7 @@ func TestNewBulkTriggerRun_BuildsQueuedRun(t *testing.T) {
 		batchID: "batch-1",
 		now:     now,
 	})
-	require.Equal(t, domain.StatusQueued,
+	require.Equal(t, domain.RunStateQueued,
 
 		run.Status)
 	require.Nil(t, run.ScheduledAt)

@@ -79,8 +79,8 @@ func TestSweepOnce_RecoversRequeuesEvictsAndDeletes(t *testing.T) {
 		evictedCount:      3,
 		deletedCount:      4,
 		runsByID: map[string]*domain.JobRun{
-			"run-queued":    {ID: "run-queued", ProjectID: "project-1", Status: domain.StatusQueued},
-			"run-executing": {ID: "run-executing", ProjectID: "project-1", Status: domain.StatusExecuting},
+			"run-queued":    {ID: "run-queued", ProjectID: "project-1", Status: domain.RunStateQueued},
+			"run-executing": {ID: "run-executing", ProjectID: "project-1", Status: domain.RunStateRunning},
 		},
 	}
 	readyQueue := &fakeReadyRunQueue{}

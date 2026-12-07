@@ -45,7 +45,7 @@ func TestOnJobRunTerminal_CompensationCompletionMarksWorkflowCompensated(t *test
 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:     "jr-comp",
-		Status: domain.StatusCompleted,
+		Status: domain.RunStateCompleted,
 		Result: json.RawMessage(`{"refunded":true}`),
 		Metadata: map[string]string{
 			domain.RunMetadataCompensationRunID:         "cr-1",
@@ -84,7 +84,7 @@ func TestOnJobRunTerminal_CompensationFailureMarksWorkflowFailed(t *testing.T) {
 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:     "jr-comp",
-		Status: domain.StatusFailed,
+		Status: domain.RunStateFailed,
 		Error:  "refund failed",
 		Metadata: map[string]string{
 			domain.RunMetadataCompensationRunID:         "cr-1",

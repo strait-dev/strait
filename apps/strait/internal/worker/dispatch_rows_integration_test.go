@@ -44,22 +44,22 @@ func newDispatchNode(t *testing.T, env *testutil.TestEnv, client *http.Client) *
 	return exec
 }
 
-// dequeuedRun enqueues a run for job and moves it to dequeued, the state the
-// executor expects when it is handed a run.
+// dequeuedRun enqueues a run for job and moves it to running, the state the
+// executor expects when it is handed a claimed run.
 func dequeuedRun(t *testing.T, env *testutil.TestEnv, job *domain.Job) *domain.JobRun {
 	t.Helper()
 	ctx := context.Background()
 	q := newWorkerQueue(t, env)
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx, run))
-	_, err := env.DB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'dequeued' WHERE id = $1`, run.ID)
+	_, err := env.DB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'running' WHERE id = $1`, run.ID)
 	require.NoError(t, err)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	run.Attempt = 1
 	return run
 }
 
-func runStatus(t *testing.T, st *store.Queries, id string) domain.RunStatus {
+func runStatus(t *testing.T, st *store.Queries, id string) domain.RunStateName {
 	t.Helper()
 	got, err := st.GetRun(context.Background(), id)
 	require.NoError(t, err)
@@ -108,7 +108,7 @@ func TestDISP123_CircuitStateIsSharedAcrossEngineNodes(t *testing.T) {
 		nodeTwo.ExecuteForTest(ctx, run)
 
 		assert.EqualValues(t, 5, hits.Load(), "node 2 must not call the endpoint")
-		assert.Equal(t, domain.StatusQueued, runStatus(t, st, run.ID), "the run waits for the circuit instead of failing")
+		assert.Equal(t, domain.RunStateQueued, runStatus(t, st, run.ID), "the run waits for the circuit instead of failing")
 	})
 
 	t.Run("DISP-154 a circuit opened for project A does not block project B on the same URL", func(t *testing.T) {
@@ -152,7 +152,7 @@ func TestStraitV2Plan14_UnhealthyEndpointRecovers(t *testing.T) {
 		node.ExecuteForTest(ctx, run)
 
 		assert.Zero(t, hits.Load())
-		assert.Equal(t, domain.StatusQueued, runStatus(t, st, run.ID))
+		assert.Equal(t, domain.RunStateQueued, runStatus(t, st, run.ID))
 	})
 
 	t.Run("strait-v2-plan#14 after the cooldown one probe reaches the endpoint across nodes", func(t *testing.T) {
@@ -178,7 +178,7 @@ func TestStraitV2Plan14_UnhealthyEndpointRecovers(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, allowed, "the endpoint is open again")
 		assert.Equal(t, before+1, hits.Load(), "the next run is dispatched, not snoozed")
-		assert.Equal(t, domain.StatusCompleted, runStatus(t, st, run.ID))
+		assert.Equal(t, domain.RunStateCompleted, runStatus(t, st, run.ID))
 	})
 }
 

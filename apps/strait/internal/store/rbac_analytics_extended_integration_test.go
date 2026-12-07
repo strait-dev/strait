@@ -92,16 +92,16 @@ func TestAnalytics_AggregateHourlyStats_HappyPath(t *testing.T) {
 
 	// Create a completed run.
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
 	finishedAt := time.Now().UTC()
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
 		domain.
-			StatusCompleted, map[string]any{"started_at": time.
+			RunStateCompleted, map[string]any{"started_at": time.
 			Now().UTC().Add(-5 * time.Second), "finished_at": finishedAt,
 		}))
 

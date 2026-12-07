@@ -191,9 +191,9 @@ func TestReapOrphanedStepRuns_DispatchesTerminalCallbacks(t *testing.T) {
 
 	mock := &mockReaperStore{
 		getRunFn: func(_ context.Context, id string) (*domain.JobRun, error) {
-			status := domain.StatusCompleted
+			status := domain.RunStateCompleted
 			if id == "run-2" {
-				status = domain.StatusFailed
+				status = domain.RunStateFailed
 			}
 			return &domain.JobRun{ID: id, Status: status}, nil
 		},

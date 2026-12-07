@@ -62,7 +62,7 @@ func TestSecurityCSVExports(t *testing.T) {
 	t.Run("SEC-042 the runs export escapes formula cells", func(t *testing.T) {
 		st.StreamRunsFunc = func(_ context.Context, _ string, _, _ time.Time, fn func(*domain.JobRun) error) error {
 			for _, f := range secCSVFormulas {
-				if err := fn(&domain.JobRun{ID: f, JobID: f, Status: domain.RunStatus(f), TriggeredBy: f, Error: f, CreatedAt: time.Now()}); err != nil {
+				if err := fn(&domain.JobRun{ID: f, JobID: f, Status: domain.RunStateName(f), TriggeredBy: f, Error: f, CreatedAt: time.Now()}); err != nil {
 					return err
 				}
 			}

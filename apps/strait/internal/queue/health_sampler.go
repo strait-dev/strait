@@ -137,7 +137,7 @@ WHERE relname = 'job_runs_history'
 func (h *HealthSampler) sampleQueueDepthByStatus(ctx context.Context) {
 	const q = `
 SELECT status, COUNT(*) FROM job_run_read_state
-WHERE status IN ('queued', 'delayed', 'dequeued', 'executing', 'waiting', 'dead_letter')
+WHERE status IN ('queued', 'scheduled', 'running', 'waiting', 'dead_letter')
 GROUP BY status
 `
 	rows, err := h.db.Query(ctx, q)
@@ -163,7 +163,7 @@ func (h *HealthSampler) sampleStrandedTerminal(ctx context.Context) {
 SELECT COUNT(*) FROM job_runs
 WHERE finished_at IS NOT NULL
   AND finished_at < NOW() - INTERVAL '48 hours'
-  AND status IN ('completed', 'failed', 'canceled', 'expired', 'timed_out', 'crashed', 'system_failed')
+  AND status IN ('completed', 'failed', 'canceled', 'expired', 'timed_out')
 `
 	var count int64
 	if err := h.db.QueryRow(ctx, q).Scan(&count); err != nil {

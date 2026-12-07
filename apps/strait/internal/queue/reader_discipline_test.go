@@ -69,13 +69,13 @@ func TestReaderDiscipline_JobRunsSelectsFilterVisibility(t *testing.T) {
 			if !selectFromJobRuns.MatchString(s) {
 				continue
 			}
-			// Status-scoped queries (queued/delayed/executing) are
+			// Status-scoped queries (queued/scheduled/running) are
 			// exempt because those statuses can never have a past
 			// visible_until.
 			if containsAny(s, []string{
 				"status = 'queued'", "status IN ('queued'",
-				"status = 'delayed'", "status = 'executing'",
-				"status IN ('dequeued'", "status IN ('executing'",
+				"status = 'scheduled'", "status = 'running'",
+				"status IN ('running'",
 			}) {
 				continue
 			}

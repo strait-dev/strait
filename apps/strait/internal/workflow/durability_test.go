@@ -71,7 +71,7 @@ func TestStepDurability(t *testing.T) {
 		cb := NewStepCallback(st, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 
 		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
-			ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusCompleted, Result: json.RawMessage(`{"ok":true}`),
+			ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted, Result: json.RawMessage(`{"ok":true}`),
 		})
 
 		require.NoError(t, err)
@@ -97,7 +97,7 @@ func TestStepDurability(t *testing.T) {
 		st := &atomicCompletionStore{mockCallbackStore: base, err: boom}
 		cb := NewStepCallback(st, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 
-		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusCompleted})
+		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted})
 
 		require.ErrorIs(t, err, boom)
 	})

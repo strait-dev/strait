@@ -17,16 +17,14 @@ import (
 )
 
 // chaosRunStatuses lists the run statuses that end a run. It mirrors
-// domain.RunStatus.IsTerminal so the verdict does not depend on the API.
+// domain.RunStateName.IsFinal so the verdict does not depend on the API.
 var chaosRunStatuses = map[string]bool{
-	"completed":     true,
-	"failed":        true,
-	"timed_out":     true,
-	"crashed":       true,
-	"system_failed": true,
-	"canceled":      true,
-	"expired":       true,
-	"dead_letter":   true,
+	"completed":   true,
+	"failed":      true,
+	"timed_out":   true,
+	"canceled":    true,
+	"expired":     true,
+	"dead_letter": true,
 }
 
 // chaosLedger records every trigger a chaos scenario sends: the run IDs the

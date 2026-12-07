@@ -105,8 +105,8 @@ func TestDOM068_StepFailureReason(t *testing.T) {
 func TestDOM069_RetiredErrorClassesAreNotReasons(t *testing.T) {
 	t.Parallel()
 	for _, class := range []string{
-		ErrorClassRateLimited, ErrorClassAuth, ErrorClassClient, ErrorClassServer, ErrorClassTransient,
-		ErrorClassTimeout, ErrorClassOOM, ErrorClassConnection, ErrorClassBudget, ErrorClassUnknown,
+		"rate_limited", "auth", "client", "server", "transient",
+		"timeout", "oom", "connection", "budget", "unknown",
 	} {
 		_, err := ParseFailureReason(class)
 		requireUnknownValue(t, err, "failure_reason")

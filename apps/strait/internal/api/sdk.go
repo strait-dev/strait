@@ -39,7 +39,7 @@ type runTokenClaims struct {
 }
 
 type runTokenStateGetter interface {
-	GetRunTokenState(context.Context, string) (domain.RunStatus, int, string, error)
+	GetRunTokenState(context.Context, string) (domain.RunStateName, int, string, error)
 }
 
 // errRunTokenStateUnsupported is returned when the configured store does not
@@ -64,7 +64,7 @@ type activeRunMutationStore interface {
 	ListJobMemoryForActiveRun(context.Context, string, string, int) ([]domain.JobMemory, error)
 	DeleteJobMemoryForActiveRun(context.Context, string, string, string, int) error
 	CreateRunResourceSnapshotForActiveRun(context.Context, *domain.RunResourceSnapshot, int) error
-	UpdateRunStatusForActiveRun(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any, int) error
+	UpdateRunStatusForActiveRun(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error
 }
 
 func runTokenAttemptFromContext(ctx context.Context) int {
@@ -81,6 +81,11 @@ func (s *Server) guardedSDKMutationError(ctx context.Context, err error) error {
 	}
 	if errors.Is(err, store.ErrRunNotFound) {
 		return huma.Error404NotFound("run not found")
+	}
+	// A waiting run cannot complete or fail until it runs again.
+	var transitionErr *domain.InvalidTransitionError
+	if errors.As(err, &transitionErr) {
+		return huma.Error409Conflict("run status conflict")
 	}
 	return nil
 }
@@ -237,7 +242,7 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 			respondError(w, r, http.StatusInternalServerError, "failed to verify run status")
 			return
 		}
-		if status.IsTerminal() {
+		if status.IsFinal() {
 			recordAuthDecision(r.Context(), "jwt", "failure")
 			s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "terminal_run", issuerPresent)
 			respondError(w, r, http.StatusGone, "run has reached a terminal state")
@@ -307,7 +312,7 @@ func (s *Server) revalidateRunTokenState(ctx context.Context) error {
 		}
 		return huma.Error500InternalServerError("failed to verify run status")
 	}
-	if status.IsTerminal() {
+	if status.IsFinal() {
 		return huma.Error410Gone("run has reached a terminal state")
 	}
 	tokenAttempt, _ := ctx.Value(ctxRunAttemptKey).(int)
@@ -317,7 +322,7 @@ func (s *Server) revalidateRunTokenState(ctx context.Context) error {
 	return nil
 }
 
-func (s *Server) getRunTokenState(ctx context.Context, runID string) (domain.RunStatus, int, string, error) {
+func (s *Server) getRunTokenState(ctx context.Context, runID string) (domain.RunStateName, int, string, error) {
 	if getter, ok := s.store.(runTokenStateGetter); ok {
 		return getter.GetRunTokenState(ctx, runID)
 	}

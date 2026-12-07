@@ -19,7 +19,7 @@ func DefaultWatchedQueries() []WatchedQuery {
 			SQL: `SELECT jr.id FROM job_run_state s
 				JOIN job_runs jr ON jr.id = s.run_id
 				JOIN jobs j ON j.id = jr.job_id
-				WHERE s.status = '` + string(domain.StatusQueued) + `'
+				WHERE s.status = '` + string(domain.RunStateQueued) + `'
 				  AND j.enabled = true AND NOT j.paused
 				ORDER BY s.priority DESC, jr.created_at ASC
 				LIMIT 10`,
@@ -36,7 +36,7 @@ func DefaultWatchedQueries() []WatchedQuery {
 					ORDER BY e.id DESC
 					LIMIT 1
 				) priority ON true
-				WHERE s.status = '` + string(domain.StatusQueued) + `'
+				WHERE s.status = '` + string(domain.RunStateQueued) + `'
 				  AND s.job_enabled = true
 				  AND s.job_paused = false
 				ORDER BY COALESCE(priority.priority, s.priority) DESC, jr.created_at ASC
@@ -51,7 +51,7 @@ func DefaultWatchedQueries() []WatchedQuery {
 				    SELECT 1 FROM job_run_heartbeats newer
 				    WHERE newer.run_id = h.run_id AND newer.id > h.id
 				  )
-				  AND (s.run_id IS NULL OR s.status <> 'executing')
+				  AND (s.run_id IS NULL OR s.status <> 'running')
 				LIMIT 500`,
 		},
 		{

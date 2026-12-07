@@ -28,13 +28,13 @@ func TestSDKPayloadMarshalers(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"memory_mb":920,"memory_limit_mb":1000,"usage_percent":92}`, string(oomRisk))
 
-	status, err := marshalSDKStatusChangePayload("run-1", "executing", "completed", ts)
+	status, err := marshalSDKStatusChangePayload("run-1", "running", "completed", ts)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"type":"status_change","run_id":"run-1","from":"executing","to":"completed","timestamp":"2026-06-07T12:00:00Z"}`, string(status))
+	require.JSONEq(t, `{"type":"status_change","run_id":"run-1","from":"running","to":"completed","timestamp":"2026-06-07T12:00:00Z"}`, string(status))
 
-	failed, err := marshalSDKFailedStatusChangePayload("run-1", "executing", "failed", "boom", ts)
+	failed, err := marshalSDKFailedStatusChangePayload("run-1", "running", "failed", "boom", ts)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"type":"status_change","run_id":"run-1","from":"executing","to":"failed","error":"boom","timestamp":"2026-06-07T12:00:00Z"}`, string(failed))
+	require.JSONEq(t, `{"type":"status_change","run_id":"run-1","from":"running","to":"failed","error":"boom","timestamp":"2026-06-07T12:00:00Z"}`, string(failed))
 
 	event, err := marshalSDKRunEventPayload(domain.EventLog, "run-1", "info", "hello", json.RawMessage(`{"ok":true}`), ts)
 	require.NoError(t, err)
@@ -61,9 +61,9 @@ func TestSDKStatusChangePayloadPreservesNanosecondTimestamp(t *testing.T) {
 	t.Parallel()
 
 	ts := time.Date(2026, 6, 7, 12, 0, 0, 123456789, time.UTC)
-	payload, err := marshalSDKStatusChangePayload("run-1", "executing", "completed", ts)
+	payload, err := marshalSDKStatusChangePayload("run-1", "running", "completed", ts)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"type":"status_change","run_id":"run-1","from":"executing","to":"completed","timestamp":"2026-06-07T12:00:00.123456789Z"}`, string(payload))
+	require.JSONEq(t, `{"type":"status_change","run_id":"run-1","from":"running","to":"completed","timestamp":"2026-06-07T12:00:00.123456789Z"}`, string(payload))
 }
 
 func TestSDKPayloadMarshalersEscapeEventFields(t *testing.T) {
@@ -169,7 +169,7 @@ func BenchmarkSDKPayloadMarshalers(b *testing.B) {
 	b.Run("status_completed", func(b *testing.B) {
 		b.ReportAllocs()
 		for range b.N {
-			payload, err := marshalSDKStatusChangePayload("run-1", "executing", "completed", ts)
+			payload, err := marshalSDKStatusChangePayload("run-1", "running", "completed", ts)
 			if err != nil {
 				b.Fatalf("marshalSDKStatusChangePayload() error = %v", err)
 			}
@@ -182,7 +182,7 @@ func BenchmarkSDKPayloadMarshalers(b *testing.B) {
 	b.Run("status_failed", func(b *testing.B) {
 		b.ReportAllocs()
 		for range b.N {
-			payload, err := marshalSDKFailedStatusChangePayload("run-1", "executing", "failed", "boom", ts)
+			payload, err := marshalSDKFailedStatusChangePayload("run-1", "running", "failed", "boom", ts)
 			if err != nil {
 				b.Fatalf("marshalSDKFailedStatusChangePayload() error = %v", err)
 			}

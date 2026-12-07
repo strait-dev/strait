@@ -12,7 +12,7 @@ import (
 )
 
 type snoozeTransitionConfig struct {
-	from          domain.RunStatus
+	from          domain.RunStateName
 	enqueueReason string
 }
 
@@ -47,7 +47,6 @@ func (s snoozeTransitionState) exceeds(maxSnoozeCount int) bool {
 func (s snoozeTransitionState) fields() map[string]any {
 	return map[string]any{
 		"error":       s.reason,
-		"error_class": domain.ErrorClassTransient,
 		"started_at":  nil,
 		"finished_at": nil,
 		"metadata":    map[string]string{"snooze_count": strconv.Itoa(s.count)},
@@ -55,12 +54,8 @@ func (s snoozeTransitionState) fields() map[string]any {
 }
 
 func (e *Executor) snoozeRun(ctx context.Context, run *domain.JobRun, reason string, retryAt *time.Time) {
-	from := domain.StatusDequeued
-	if run.Status == domain.StatusExecuting {
-		from = domain.StatusExecuting
-	}
 	e.snoozeRunFromStatus(ctx, run, reason, retryAt, snoozeTransitionConfig{
-		from:          from,
+		from:          domain.RunStateRunning,
 		enqueueReason: "snooze",
 	})
 }
@@ -69,7 +64,7 @@ func (e *Executor) snoozeRunFromStatus(ctx context.Context, run *domain.JobRun, 
 	state := newSnoozeTransitionState(run, reason)
 
 	if state.exceeds(e.maxSnoozeCount) {
-		e.logger.Warn("max snooze count exceeded, marking system_failed",
+		e.logger.Warn("max snooze count exceeded, ending run as a system error",
 			"run_id", run.ID, "job_id", run.JobID, "snooze_count", state.count)
 		e.handleSystemFailure(ctx, run, fmt.Sprintf("max snooze count (%d) exceeded: %s", e.maxSnoozeCount, reason))
 		return
@@ -84,7 +79,7 @@ func (e *Executor) snoozeRunFromStatus(ctx context.Context, run *domain.JobRun, 
 	} else if err := e.store.ClearRetry(ctx, run.ID); err != nil {
 		e.logger.Warn("failed to clear retry on snooze", "run_id", run.ID, "job_id", run.JobID, "from", cfg.from, "error", err)
 	}
-	if err := e.store.SnoozeRunWithLock(ctx, run.ID, cfg.from, domain.StatusQueued, fields); err != nil {
+	if err := e.store.SnoozeRunWithLock(ctx, run.ID, cfg.from, domain.RunStateQueued, fields); err != nil {
 		if errors.Is(err, store.ErrRunLocked) {
 			recordSnoozeSkipped(ctx, string(cfg.from), snoozeSkippedReasonLocked)
 			e.logger.Warn("snooze skipped: run row locked by another transaction",
@@ -101,25 +96,24 @@ func (e *Executor) snoozeRunFromStatus(ctx context.Context, run *domain.JobRun, 
 		return
 	}
 	if retryAt == nil {
-		run.Status = domain.StatusQueued
+		run.Status = domain.RunStateQueued
 		e.enqueueExistingRunIfReady(ctx, run, cfg.enqueueReason)
 	}
 
 	e.emit(ctx, RunLifecycleEvent{
 		Type: EventSnoozed, Run: run,
-		FromStatus: cfg.from, ToStatus: domain.StatusQueued,
+		FromStatus: cfg.from, ToStatus: domain.RunStateQueued,
 		Attempt: run.Attempt,
 	})
 }
 
-// snoozeRunFromExecuting re-queues a run that is currently in the Executing
-// state. This differs from snoozeRun which expects StatusDequeued as the
-// source state.
+// snoozeRunAfterStart re-queues a run whose attempt already started. It differs
+// from snoozeRun only in the reason its ready event records.
 //
 //nolint:unparam // retryAt is nil in current callers but retained for symmetry with snoozeRun.
-func (e *Executor) snoozeRunFromExecuting(ctx context.Context, run *domain.JobRun, reason string, retryAt *time.Time) {
+func (e *Executor) snoozeRunAfterStart(ctx context.Context, run *domain.JobRun, reason string, retryAt *time.Time) {
 	e.snoozeRunFromStatus(ctx, run, reason, retryAt, snoozeTransitionConfig{
-		from:          domain.StatusExecuting,
-		enqueueReason: "snooze_from_executing",
+		from:          domain.RunStateRunning,
+		enqueueReason: "snooze_after_start",
 	})
 }

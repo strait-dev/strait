@@ -102,7 +102,7 @@ func TestRegression_RunStatusAllowlist(t *testing.T) {
 			err := q.UpdateRunStatus(
 				t.Context(),
 				"run-1",
-				domain.StatusQueued, domain.StatusDequeued,
+				domain.RunStateQueued, domain.RunStateRunning,
 				map[string]any{col: "injected"},
 			)
 			assertFieldError(t, err, col)
@@ -241,7 +241,7 @@ func TestRegression_NoRawSQLInterpolation(t *testing.T) {
 			// Reject %s in SQL context. Parameterized queries use $1, $2, etc.
 			// Allow %s for known safe patterns:
 			//   - SET %s = $%d (column from allowlist)
-			//   - '%s' (SQL string literal from typed constant, e.g. domain.StatusQueued)
+			//   - '%s' (SQL string literal from typed constant, e.g. domain.RunStateQueued)
 			//   - %s WHERE / SET %s (dynamic column building)
 			if strings.Contains(format, "%s") {
 				pos := fset.Position(call.Pos())

@@ -50,7 +50,7 @@ func TestRunsSensitiveFieldsStayOutOfLogsAndErrors(t *testing.T) {
 
 	t.Run("RUNS-287 the idempotency key reaches logs only as a hash", func(t *testing.T) {
 		logs := captureRunsLogs(t)
-		existing := &domain.JobRun{ID: "run-existing", JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusQueued, IdempotencyKey: rawKey}
+		existing := &domain.JobRun{ID: "run-existing", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateQueued, IdempotencyKey: rawKey}
 		h := newRunsTriggerHarness(t, runsTriggerOptions{
 			existingKey: func(key string) *domain.JobRun {
 				if key == rawKey {

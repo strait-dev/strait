@@ -23,7 +23,7 @@ func TestTenantIso_AdminDLQ_Unmask_UsesScopedFetch(t *testing.T) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getCalls++
-			return &domain.JobRun{ID: id, ProjectID: "proj-other", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-other", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
 		UnmaskDLQRunFunc: func(_ context.Context, _ string) error {
 			unmaskCalled = true
@@ -51,7 +51,7 @@ func TestTenantIso_AdminDLQ_Purge_UsesScopedFetch(t *testing.T) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getCalls++
-			return &domain.JobRun{ID: id, ProjectID: "proj-other", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-other", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
 		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
 			purgeCalled = true

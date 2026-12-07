@@ -56,7 +56,7 @@ type CallbackStore interface {
 	GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
-	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error
+	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	ScheduleRetry(ctx context.Context, runID string, at time.Time, attempt int) error
 	ListDependentsByDependencyJob(ctx context.Context, dependsOnJobID string) ([]domain.JobDependency, error)
 	ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, limit int) ([]domain.JobRun, error)
@@ -416,7 +416,7 @@ func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *d
 
 	status := domain.CompensationCompleted
 	errMsg := run.Error
-	if run.Status != domain.StatusCompleted {
+	if run.Status != domain.RunStateCompleted {
 		status = domain.CompensationFailed
 		if errMsg == "" {
 			errMsg = fmt.Sprintf("compensation job ended with status %s", run.Status)
@@ -594,14 +594,14 @@ func mapRunStatusToStepStatus(run *domain.JobRun) (domain.StepRunStatus, map[str
 	fields := make(map[string]any)
 
 	switch run.Status {
-	case domain.StatusCompleted:
+	case domain.RunStateCompleted:
 		if len(run.Result) > 0 {
 			fields["output"] = run.Result
 		}
 		return domain.StepCompleted, fields
-	case domain.StatusCanceled:
+	case domain.RunStateCanceled:
 		return domain.StepCanceled, fields
-	case domain.StatusFailed, domain.StatusDeadLetter, domain.StatusTimedOut, domain.StatusCrashed, domain.StatusSystemFailed, domain.StatusExpired:
+	case domain.RunStateFailed, domain.RunStateDeadLetter, domain.RunStateTimedOut, domain.RunStateExpired:
 		if run.Error != "" {
 			fields["error"] = run.Error
 		} else {
@@ -674,7 +674,7 @@ func (s *StepCallback) emitEventIfConfigured(ctx context.Context, stepRun *domai
 		}
 	case domain.EventSourceJobRun:
 		if trigger.JobRunID != "" {
-			if err := s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.StatusWaiting, domain.StatusQueued, nil); err != nil {
+			if err := s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateQueued, nil); err != nil {
 				s.logger.Error("emit event: failed to re-queue job run", "event_key", emitKey, "job_run_id", trigger.JobRunID, "error", err)
 			}
 		}
@@ -739,7 +739,7 @@ func (s *StepCallback) enqueueStepAnalytics(stepRun *domain.WorkflowStepRun, wc 
 }
 
 func (s *StepCallback) tryReleaseDependencyRuns(ctx context.Context, run *domain.JobRun) {
-	if run == nil || !run.Status.IsTerminal() {
+	if run == nil || !run.Status.IsFinal() {
 		return
 	}
 
@@ -778,7 +778,7 @@ func (s *StepCallback) tryReleaseDependencyRuns(ctx context.Context, run *domain
 		if !satisfied {
 			continue
 		}
-		if err := s.store.UpdateRunStatus(ctx, candidate.ID, domain.StatusWaiting, domain.StatusQueued, nil); err != nil {
+		if err := s.store.UpdateRunStatus(ctx, candidate.ID, domain.RunStateWaiting, domain.RunStateQueued, nil); err != nil {
 			s.logger.Error("dependency release: failed to queue waiting run", "run_id", candidate.ID, "error", err)
 		}
 	}

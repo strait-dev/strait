@@ -23,7 +23,7 @@ func TestRunTokenBoundaryP2(t *testing.T) {
 		exp := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 		ms := &workerTaskAPIStoreMock{
 			APIStoreMock: &APIStoreMock{},
-			status:       domain.StatusExecuting,
+			status:       domain.RunStateRunning,
 			attempt:      1,
 			projectID:    "proj-1",
 		}

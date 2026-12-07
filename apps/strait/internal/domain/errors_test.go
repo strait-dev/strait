@@ -8,33 +8,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTransitionError_Error(t *testing.T) {
+func TestInvalidTransitionError_Error(t *testing.T) {
 	t.Parallel()
-	err := &TransitionError{From: StatusQueued, To: StatusCompleted}
+	err := &InvalidTransitionError{Subject: "run", From: "queued", To: "completed"}
 	got := err.Error()
-	assert.Contains(t,
-		got, "queued")
-	assert.Contains(t,
-		got, "completed")
-	assert.Contains(t,
-		got, "invalid transition")
+	assert.Contains(t, got, "queued")
+	assert.Contains(t, got, "completed")
+	assert.Contains(t, got, "run")
 }
 
-func TestTransitionError_ImplementsError(t *testing.T) {
+func TestUnknownValueError_Error(t *testing.T) {
 	t.Parallel()
-	_, ok := any(&TransitionError{From: StatusQueued, To: StatusCompleted}).(error)
-	require.True(t,
-		ok)
-}
-
-func TestUnknownStatusError_Error(t *testing.T) {
-	t.Parallel()
-	err := &UnknownStatusError{Status: RunStatus("bogus")}
-	got := err.Error()
-	assert.Contains(t,
-		got, "bogus")
-	assert.Contains(t,
-		got, "unknown status")
+	err := &UnknownValueError{Subject: "run_state"}
+	assert.Contains(t, err.Error(), "run_state")
 }
 
 func TestEndpointError_Error(t *testing.T) {
@@ -93,60 +79,33 @@ func TestErrJobDisabled_IsComparable(t *testing.T) {
 	_ = ErrJobDisabled
 }
 
-func TestValidateTransition_ReturnsTransitionError(t *testing.T) {
+func TestCheckRunMove_ReturnsInvalidTransitionError(t *testing.T) {
 	t.Parallel()
-	err := ValidateTransition(StatusQueued, StatusCompleted)
-	require.Error(t,
-		err)
+	err := CheckRunMove(RunStateQueued, RunStateCompleted)
 
-	var te *TransitionError
-	require.ErrorAs(t,
-		err, &te)
-	assert.Equal(t,
-		StatusQueued,
-		te.From,
-	)
-	assert.Equal(t,
-		StatusCompleted,
-		te.To,
-	)
+	var te *InvalidTransitionError
+	require.ErrorAs(t, err, &te)
+	assert.Equal(t, "queued", te.From)
+	assert.Equal(t, "completed", te.To)
 }
 
-func TestValidateTransition_ReturnsUnknownStatusError(t *testing.T) {
+func TestCheckRunMove_ReturnsUnknownValueError(t *testing.T) {
 	t.Parallel()
-	err := ValidateTransition(RunStatus("invalid"), StatusQueued)
-	require.Error(t,
-		err)
+	err := CheckRunMove(RunStateName("invalid"), RunStateQueued)
 
-	var ue *UnknownStatusError
-	require.ErrorAs(t,
-		err, &ue)
-	assert.Equal(t,
-		RunStatus(
-			"invalid"),
-		ue.
-			Status)
+	var ue *UnknownValueError
+	require.ErrorAs(t, err, &ue)
+	assert.Equal(t, "run_state", ue.Subject)
 }
 
-func TestTransition_ValidReturnsNil(t *testing.T) {
+func TestCheckRunMove_ValidReturnsNil(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, Transition(StatusQueued,
-
-		StatusDequeued))
+	require.NoError(t, CheckRunMove(RunStateQueued, RunStateRunning))
 }
 
-func TestTransition_InvalidReturnsError(t *testing.T) {
+func TestCheckRunMove_ErrorNamesTheStates(t *testing.T) {
 	t.Parallel()
-	err := Transition(StatusCompleted, StatusExecuting)
-	require.Error(t,
-		err)
-}
-
-func TestTransition_ErrorContainsStatus(t *testing.T) {
-	t.Parallel()
-	err := Transition(StatusCompleted, StatusQueued)
-	require.Error(t,
-		err)
-	assert.Contains(t,
-		err.Error(), "completed")
+	err := CheckRunMove(RunStateCompleted, RunStateQueued)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "completed")
 }

@@ -293,12 +293,12 @@ func TestLoadQueue_FSMTransitionThroughput(t *testing.T) {
 		if id == "" {
 			continue
 		}
-		err := testStore.UpdateRunStatus(ctx, id, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
+		err := testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now().UTC()})
 		if err == nil {
 			transitioned++
 		}
 	}
 	elapsed := time.Since(start)
-	t.Logf("FSM transitions (dequeued->executing): %d/%d in %v (%.0f/sec)",
+	t.Logf("FSM transitions (running->completed): %d/%d in %v (%.0f/sec)",
 		transitioned, len(runIDs), elapsed, float64(transitioned)/elapsed.Seconds())
 }

@@ -16,7 +16,7 @@ import (
 func dlqRunScanFn(now time.Time, includeOptional bool) func(dest ...any) error {
 	return func(dest ...any) error {
 		fillRunScanDest(dest, now, includeOptional)
-		*(dest[3].(*domain.RunStatus)) = domain.StatusDeadLetter
+		*(dest[3].(*domain.RunStateName)) = domain.RunStateDeadLetter
 		return nil
 	}
 }
@@ -41,7 +41,7 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 		got, err := New(db).ListDeadLetterRuns(context.Background(), "project-1", 0, &cursor)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		require.Equal(t, domain.StatusDeadLetter, got[0].Status)
+		require.Equal(t, domain.RunStateDeadLetter, got[0].Status)
 		require.Equal(t, "replay-1", got[0].ReplayedRunID)
 	})
 
@@ -198,15 +198,15 @@ func TestDLQUnmaskPurgeAndMarkUnit(t *testing.T) {
 		tests := []struct {
 			name       string
 			purge      bool
-			loadStatus domain.RunStatus
+			loadStatus domain.RunStateName
 			loadErr    error
 			wantErr    error
 			wantString string
 		}{
 			{name: "unmask not found", loadErr: pgx.ErrNoRows, wantErr: ErrRunNotFound},
-			{name: "unmask conflict", loadStatus: domain.StatusCompleted, wantErr: ErrRunConflict, wantString: "expected dead_letter"},
+			{name: "unmask conflict", loadStatus: domain.RunStateCompleted, wantErr: ErrRunConflict, wantString: "expected dead_letter"},
 			{name: "purge not found", purge: true, loadErr: pgx.ErrNoRows, wantErr: ErrRunNotFound},
-			{name: "purge conflict", purge: true, loadStatus: domain.StatusQueued, wantErr: ErrRunConflict, wantString: "expected dead_letter"},
+			{name: "purge conflict", purge: true, loadStatus: domain.RunStateQueued, wantErr: ErrRunConflict, wantString: "expected dead_letter"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -223,7 +223,7 @@ func TestDLQUnmaskPurgeAndMarkUnit(t *testing.T) {
 							if tt.loadErr != nil {
 								return tt.loadErr
 							}
-							*(dest[0].(*domain.RunStatus)) = tt.loadStatus
+							*(dest[0].(*domain.RunStateName)) = tt.loadStatus
 							*(dest[1].(*int)) = 2
 							return nil
 						}}

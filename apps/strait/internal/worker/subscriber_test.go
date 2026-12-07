@@ -191,8 +191,8 @@ func TestMetricsSubscriber_RunTransitions(t *testing.T) {
 	// Should not panic.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 		Run:        &domain.JobRun{ID: "run-1"},
 	})
 }
@@ -205,8 +205,8 @@ func TestMetricsSubscriber_SnoozeEvent_IncrementsSnoozeTotal(t *testing.T) {
 	// Should not panic and should increment snooze counter.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventSnoozed,
-		FromStatus: domain.StatusDequeued,
-		ToStatus:   domain.StatusQueued,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateQueued,
 		Run:        &domain.JobRun{ID: "run-1"},
 	})
 }
@@ -219,8 +219,8 @@ func TestMetricsSubscriber_NonSnooze_NoSnoozeTotal(t *testing.T) {
 	// EventCompleted should not touch snooze counter. Should not panic.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 		Run:        &domain.JobRun{ID: "run-1"},
 	})
 }
@@ -232,8 +232,8 @@ func TestMetricsSubscriber_ExecTrace_RecordsHistograms(t *testing.T) {
 
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 		Run:        &domain.JobRun{ID: "run-1"},
 		ExecTrace:  &domain.ExecutionTrace{DispatchMs: 42, QueueWaitMs: 100},
 	})
@@ -247,8 +247,8 @@ func TestMetricsSubscriber_NilExecTrace_Skipped(t *testing.T) {
 	// Should not panic with nil ExecTrace.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 		Run:        &domain.JobRun{ID: "run-1"},
 		ExecTrace:  nil,
 	})
@@ -263,8 +263,8 @@ func TestMetricsSubscriber_TerminalEvent_RecordsRunDuration(t *testing.T) {
 	end := time.Now()
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 		Run: &domain.JobRun{
 			ID:         "run-1",
 			StartedAt:  &start,
@@ -283,8 +283,8 @@ func TestMetricsSubscriber_NonTerminal_NoRunDuration(t *testing.T) {
 	// EventRetried is non-terminal — should not record RunDuration.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventRetried,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusQueued,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateQueued,
 		Run: &domain.JobRun{
 			ID:         "run-1",
 			StartedAt:  &start,
@@ -302,8 +302,8 @@ func TestMetricsSubscriber_Terminal_NilStartedAt_NoRunDuration(t *testing.T) {
 	// Terminal but StartedAt is nil — should not panic or record duration.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 		Run: &domain.JobRun{
 			ID:         "run-1",
 			StartedAt:  nil,
@@ -359,8 +359,8 @@ func TestPubSubSubscriber_PublishesStatusChange(t *testing.T) {
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
 		Run:        &domain.JobRun{ID: "run-42", JobID: "job-7", ProjectID: "proj-3"},
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 	})
 
 	calls := pub.publishCalls()
@@ -386,9 +386,9 @@ func TestPubSubSubscriber_PublishesStatusChange(t *testing.T) {
 	require.Equal(t,
 		"proj-3", payload["project_id"])
 	require.Equal(t,
-		string(domain.StatusExecuting), payload["from"])
+		string(domain.RunStateRunning), payload["from"])
 	require.Equal(t,
-		string(domain.StatusCompleted), payload["to"])
+		string(domain.RunStateCompleted), payload["to"])
 
 	if _, ok := payload["timestamp"]; !ok {
 		require.Fail(t,
@@ -422,8 +422,8 @@ func TestPubSubSubscriber_PublishError_NoPanic(t *testing.T) {
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
 		Run:        &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"},
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 	})
 }
 
@@ -439,8 +439,8 @@ func TestPubSubSubscriber_ErrorCounter_Incremented(t *testing.T) {
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
 		Run:        &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"},
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 	})
 
 	// Counter was called — we can't easily read the value from OTel counters,
@@ -459,8 +459,8 @@ func TestPubSubSubscriber_NoErrorCounter_NoPanic(t *testing.T) {
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
 		Run:        &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"},
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 	})
 }
 
@@ -475,15 +475,15 @@ func TestMetricsSubscriber_RecordsPositiveEndToEndLatency(t *testing.T) {
 	require.NotPanics(t, func() {
 		sub(context.Background(), RunLifecycleEvent{
 			Type:       EventCompleted,
-			FromStatus: domain.StatusExecuting,
-			ToStatus:   domain.StatusCompleted,
+			FromStatus: domain.RunStateRunning,
+			ToStatus:   domain.RunStateCompleted,
 			QueueWait:  time.Second,
 			Job:        &domain.Job{ExecutionMode: domain.ExecutionModeHTTP},
 			Run: &domain.JobRun{
 				ID:         "run-e2e",
 				JobID:      "job-e2e",
 				ProjectID:  "project-e2e",
-				Status:     domain.StatusCompleted,
+				Status:     domain.RunStateCompleted,
 				CreatedAt:  created,
 				StartedAt:  &created,
 				FinishedAt: &finished,
@@ -500,8 +500,8 @@ func TestPubSubSubscriber_ChannelFormat(t *testing.T) {
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
 		Run:        &domain.JobRun{ID: "abc-123-def", JobID: "j1", ProjectID: "p1"},
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 	})
 
 	calls := pub.publishCalls()
@@ -515,23 +515,23 @@ func TestPubSubSubscriber_ChannelFormat(t *testing.T) {
 func TestIsTerminalStatus_AllCases(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		status   domain.RunStatus
+		status   domain.RunStateName
 		terminal bool
 	}{
-		{domain.StatusCompleted, true},
-		{domain.StatusFailed, true},
-		{domain.StatusTimedOut, true},
-		{domain.StatusCrashed, true},
-		{domain.StatusSystemFailed, true},
-		{domain.StatusCanceled, true},
-		{domain.StatusExpired, true},
-		{domain.StatusQueued, false},
-		{domain.StatusDequeued, false},
-		{domain.StatusExecuting, false},
-		{domain.StatusDeadLetter, true},
-		{domain.StatusDelayed, false},
-		{domain.StatusWaiting, false},
-		{domain.StatusPaused, false},
+		{domain.RunStateCompleted, true},
+		{domain.RunStateFailed, true},
+		{domain.RunStateTimedOut, true},
+		{domain.RunStateDeadLetter, true},
+		{domain.RunStateDeadLetter, true},
+		{domain.RunStateCanceled, true},
+		{domain.RunStateExpired, true},
+		{domain.RunStateQueued, false},
+		{domain.RunStateRunning, false},
+		{domain.RunStateRunning, false},
+		{domain.RunStateDeadLetter, true},
+		{domain.RunStateScheduled, false},
+		{domain.RunStateWaiting, false},
+		{domain.RunStatePaused, false},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.status), func(t *testing.T) {

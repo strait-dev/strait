@@ -195,7 +195,7 @@ func (q *Queries) ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, 
 	}
 
 	rows, err := q.db.Query(ctx, `
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, error_class,
+		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
 		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at, next_retry_at,
 		       expires_at, parent_run_id, priority, idempotency_key, job_version, created_at,
 		       workflow_step_run_id, execution_trace,
@@ -252,7 +252,7 @@ func (q *Queries) AreJobDependenciesSatisfied(ctx context.Context, run *domain.J
 
 		switch dep.Condition {
 		case "completed":
-			if matchedRun.Status != domain.StatusCompleted {
+			if matchedRun.Status != domain.RunStateCompleted {
 				return false, nil
 			}
 		case "failed":
@@ -260,7 +260,7 @@ func (q *Queries) AreJobDependenciesSatisfied(ctx context.Context, run *domain.J
 				return false, nil
 			}
 		case "any":
-			if !matchedRun.Status.IsTerminal() {
+			if !matchedRun.Status.IsFinal() {
 				return false, nil
 			}
 		default:
@@ -273,7 +273,7 @@ func (q *Queries) AreJobDependenciesSatisfied(ctx context.Context, run *domain.J
 
 func (q *Queries) findLatestTerminalDependencyRun(ctx context.Context, jobID, idempotencyKey, dependencyKey string) (*domain.JobRun, error) {
 	baseQuery := `
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, error_class,
+		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
 		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at, next_retry_at,
 		       expires_at, parent_run_id, priority, idempotency_key, job_version, created_at,
 		       workflow_step_run_id, execution_trace,
@@ -281,7 +281,7 @@ func (q *Queries) findLatestTerminalDependencyRun(ctx context.Context, jobID, id
 		       job_version_id, created_by, batch_id, concurrency_key, execution_mode, is_rollback, replayed_run_id
 		FROM job_runs
 		WHERE job_id = $1
-		  AND status IN ('completed', 'failed', 'timed_out', 'crashed', 'system_failed', 'canceled', 'expired', 'dead_letter')`
+		  AND status IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
 
 	args := []any{jobID}
 	param := 2
@@ -305,11 +305,6 @@ func (q *Queries) findLatestTerminalDependencyRun(ctx context.Context, jobID, id
 	return run, nil
 }
 
-func isFailureTerminalStatus(status domain.RunStatus) bool {
-	switch status {
-	case domain.StatusFailed, domain.StatusTimedOut, domain.StatusCrashed, domain.StatusSystemFailed, domain.StatusExpired, domain.StatusDeadLetter:
-		return true
-	default:
-		return false
-	}
+func isFailureTerminalStatus(status domain.RunStateName) bool {
+	return status.IsFailure() || status == domain.RunStateExpired
 }

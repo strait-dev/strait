@@ -75,12 +75,12 @@ func (s *Server) getWorkflowRunFromStatusReadModel(ctx context.Context, id strin
 
 func (s *Server) getRunWithStatusReadModel(ctx context.Context, id string) (*domain.JobRun, error) {
 	if run, cachedVersion, ok := s.getRunFromStatusReadModel(ctx, id); ok {
-		if run.Status.IsTerminal() {
+		if run.Status.IsFinal() {
 			return run, nil
 		}
 		fresh, version, loadErr := s.loadRunForStatusReadModel(ctx, id)
 		if loadErr == nil {
-			if fresh != nil && (version > cachedVersion || fresh.Status.IsTerminal()) {
+			if fresh != nil && (version > cachedVersion || fresh.Status.IsFinal()) {
 				if s.runStatusReadModel != nil {
 					_, _ = s.runStatusReadModel.CompareAndSet(ctx, id, fresh, version)
 				}

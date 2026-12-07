@@ -50,7 +50,7 @@ func TestIntegration_ResultThenDrop(t *testing.T) {
 
 		run, err := q.GetRun(ctx, runID)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusExecuting, run.Status, "the run was requeued after its result arrived")
+		assert.Equal(t, domain.RunStateRunning, run.Status, "the run was requeued after its result arrived")
 		task, err := q.GetWorkerTask(ctx, taskID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.WorkerTaskStatusResultReceived, task.Status)

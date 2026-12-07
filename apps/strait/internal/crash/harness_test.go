@@ -43,7 +43,7 @@ func TestHarness(t *testing.T) {
 		rep, err := s.WaitFinished(ctx, accepted, time.Minute)
 		require.NoError(t, err)
 		assert.Empty(t, rep.Problems(), rep.String())
-		assert.Equal(t, 3, rep.ByStatus[domain.StatusCompleted], rep.String())
+		assert.Equal(t, 3, rep.ByStatus[domain.RunStateCompleted], rep.String())
 		effects := s.Endpoint.Effects()
 		calls := ByKey(s.Endpoint.Calls())
 		for _, runID := range accepted {
@@ -99,7 +99,7 @@ func TestHarness(t *testing.T) {
 	t.Run("a run that never finishes reports ErrRunNotFinished", func(t *testing.T) {
 		wctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		defer cancel()
-		_, err := s.WaitRunStatus(wctx, testutil.ID("no-such-run"), func(domain.RunStatus) bool { return false })
+		_, err := s.WaitRunStatus(wctx, testutil.ID("no-such-run"), func(domain.RunStateName) bool { return false })
 		require.ErrorIs(t, err, ErrRunNotFinished)
 	})
 

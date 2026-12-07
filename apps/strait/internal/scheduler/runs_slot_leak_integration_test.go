@@ -47,7 +47,7 @@ func TestIntegration_RunsSlotOfADeadWorkerIsReleased(t *testing.T) {
 		_, err = pool.Exec(ctx, `
 			UPDATE job_run_state
 			SET status = $2, started_at = $3, heartbeat_at = $4, finished_at = NULL, updated_at = NOW()
-			WHERE run_id = $1`, held.ID, domain.StatusExecuting, stale.Add(-5*time.Minute), stale)
+			WHERE run_id = $1`, held.ID, domain.RunStateRunning, stale.Add(-5*time.Minute), stale)
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, `INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared) VALUES ($1, $2, FALSE)`, held.ID, stale)
 		require.NoError(t, err)

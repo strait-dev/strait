@@ -55,7 +55,7 @@ func TestValidateWorkflowTransition_UnknownStatus(t *testing.T) {
 	require.Error(t,
 		err)
 
-	var unknownErr *UnknownStatusError
+	var unknownErr *UnknownValueError
 	require.ErrorAs(t,
 		err, &unknownErr)
 }
@@ -159,32 +159,29 @@ func TestValidateWorkflowTransition_ErrorTypes(t *testing.T) {
 	t.Run("transition_error_from_terminal", func(t *testing.T) {
 		t.Parallel()
 		err := ValidateWorkflowTransition(WfStatusCompleted, WfStatusRunning)
-		var te *TransitionError
+		var te *InvalidTransitionError
 		require.ErrorAs(t,
 			err, &te,
 		)
 		require.False(t,
-			te.From !=
-				RunStatus(WfStatusCompleted) || te.To != RunStatus(WfStatusRunning))
+			te.From != string(WfStatusCompleted) || te.To != string(WfStatusRunning))
 	})
 
 	t.Run("unknown_status_error", func(t *testing.T) {
 		t.Parallel()
 		err := ValidateWorkflowTransition(WorkflowRunStatus("bogus"), WfStatusRunning)
-		var ue *UnknownStatusError
+		var ue *UnknownValueError
 		require.ErrorAs(t,
 			err, &ue,
 		)
 		require.Equal(t,
-			RunStatus("bogus"),
-
-			ue.Status)
+			"workflow_run_status", ue.Subject)
 	})
 
 	t.Run("self_transition_running", func(t *testing.T) {
 		t.Parallel()
 		err := ValidateWorkflowTransition(WfStatusRunning, WfStatusRunning)
-		var te *TransitionError
+		var te *InvalidTransitionError
 		require.ErrorAs(t,
 			err, &te,
 		)
@@ -247,7 +244,7 @@ func TestValidateStepTransition_UnknownStatus(t *testing.T) {
 	require.Error(t,
 		err)
 
-	var unknownErr *UnknownStatusError
+	var unknownErr *UnknownValueError
 	require.ErrorAs(t,
 		err, &unknownErr)
 }
@@ -293,32 +290,29 @@ func TestValidateStepTransition_ErrorTypes(t *testing.T) {
 	t.Run("transition_error_from_terminal", func(t *testing.T) {
 		t.Parallel()
 		err := ValidateStepTransition(StepCompleted, StepRunning)
-		var te *TransitionError
+		var te *InvalidTransitionError
 		require.ErrorAs(t,
 			err, &te,
 		)
 		require.False(t,
-			te.From !=
-				RunStatus(StepCompleted) || te.To != RunStatus(StepRunning))
+			te.From != string(StepCompleted) || te.To != string(StepRunning))
 	})
 
 	t.Run("unknown_status_error", func(t *testing.T) {
 		t.Parallel()
 		err := ValidateStepTransition(StepRunStatus("bogus"), StepRunning)
-		var ue *UnknownStatusError
+		var ue *UnknownValueError
 		require.ErrorAs(t,
 			err, &ue,
 		)
 		require.Equal(t,
-			RunStatus("bogus"),
-
-			ue.Status)
+			"step_run_status", ue.Subject)
 	})
 
 	t.Run("self_transition_running", func(t *testing.T) {
 		t.Parallel()
 		err := ValidateStepTransition(StepRunning, StepRunning)
-		var te *TransitionError
+		var te *InvalidTransitionError
 		require.ErrorAs(t,
 			err, &te,
 		)

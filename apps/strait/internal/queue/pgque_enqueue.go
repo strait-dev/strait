@@ -142,14 +142,14 @@ func normalizePgQueEnqueueStatus(run *domain.JobRun) bool {
 	if run == nil {
 		return false
 	}
-	if run.Status != "" && run.Status != domain.StatusQueued {
+	if run.Status != "" && run.Status != domain.RunStateQueued {
 		return false
 	}
 	if run.ScheduledAt != nil && run.ScheduledAt.After(time.Now()) {
-		run.Status = domain.StatusDelayed
+		run.Status = domain.RunStateScheduled
 		return false
 	}
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	return true
 }
 
@@ -160,7 +160,7 @@ func normalizePgQueEnqueueStatuses(runs []*domain.JobRun) {
 }
 
 func (q *PgQueQueue) EnqueueExisting(ctx context.Context, run *domain.JobRun) error {
-	if run == nil || run.Status != domain.StatusQueued {
+	if run == nil || run.Status != domain.RunStateQueued {
 		return nil
 	}
 	if err := q.ensureRunRouteCached(ctx, run); err != nil {

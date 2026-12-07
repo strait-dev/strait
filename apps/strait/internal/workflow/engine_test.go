@@ -1256,7 +1256,7 @@ type mockCallbackStore struct {
 	getWorkflowStepApprovalFn           func(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
 	updateWorkflowStepApprovalFn        func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	createAuditEventFn                  func(ctx context.Context, ev *domain.AuditEvent) error
-	updateRunStatusFn                   func(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error
+	updateRunStatusFn                   func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	listDependentsByDependencyJobFn     func(ctx context.Context, dependsOnJobID string) ([]domain.JobDependency, error)
 	listWaitingRunsByJobIDsFn           func(ctx context.Context, jobIDs []string, limit int) ([]domain.JobRun, error)
 	areJobDependenciesSatisfiedFn       func(ctx context.Context, run *domain.JobRun) (bool, error)
@@ -1687,7 +1687,7 @@ func (m *mockCallbackStore) IncrementStepRunAttempt(ctx context.Context, id stri
 	return nil
 }
 
-func (m *mockCallbackStore) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+func (m *mockCallbackStore) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 	if m.updateRunStatusFn != nil {
 		return m.updateRunStatusFn(ctx, id, from, to, fields)
 	}
@@ -1754,7 +1754,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 	t.Run("missing workflow step run id no-op", func(t *testing.T) {
 		t.Parallel()
 		cb := NewStepCallback(&mockCallbackStore{}, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted})
+		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted})
 		require.NoError(
 			t, err)
 	})
@@ -1769,7 +1769,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 			},
 		}
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusCompleted})
+		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted})
 		require.NoError(
 			t, err)
 		require.Equal(t, 1, getCalled)
@@ -1828,7 +1828,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 		}
 
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusCompleted, Result: json.RawMessage(`{"ok":true}`)})
+		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted, Result: json.RawMessage(`{"ok":true}`)})
 		require.NoError(
 			t, err)
 		require.False(t,
@@ -1887,7 +1887,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 		}
 
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-fail", Status: domain.StatusFailed, Error: "boom"})
+		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-fail", Status: domain.RunStateFailed, Error: "boom"})
 		require.NoError(
 			t, err)
 		require.True(t,
@@ -1922,7 +1922,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 		}
 
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusCanceled})
+		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCanceled})
 		require.NoError(
 			t, err)
 		require.Equal(t,
@@ -1971,7 +1971,7 @@ func TestStepCallback_OnJobRunTerminal_PausedWorkflowDoesNotScheduleChildren(t *
 	}}
 
 	cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, mq, slog.Default()), slog.Default())
-	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-parent", Status: domain.StatusCompleted})
+	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-parent", Status: domain.RunStateCompleted})
 	require.NoError(
 		t, err)
 	require.False(t,
@@ -1983,17 +1983,16 @@ func TestMapRunStatusToStepStatus(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
-		runStatus domain.RunStatus
+		runStatus domain.RunStateName
 		want      domain.StepRunStatus
 	}{
-		{name: "completed", runStatus: domain.StatusCompleted, want: domain.StepCompleted},
-		{name: "canceled", runStatus: domain.StatusCanceled, want: domain.StepCanceled},
-		{name: "failed", runStatus: domain.StatusFailed, want: domain.StepFailed},
-		{name: "timed_out", runStatus: domain.StatusTimedOut, want: domain.StepFailed},
-		{name: "crashed", runStatus: domain.StatusCrashed, want: domain.StepFailed},
-		{name: "system_failed", runStatus: domain.StatusSystemFailed, want: domain.StepFailed},
-		{name: "expired", runStatus: domain.StatusExpired, want: domain.StepFailed},
-		{name: "unexpected queued", runStatus: domain.StatusQueued, want: domain.StepFailed},
+		{name: "completed", runStatus: domain.RunStateCompleted, want: domain.StepCompleted},
+		{name: "canceled", runStatus: domain.RunStateCanceled, want: domain.StepCanceled},
+		{name: "failed", runStatus: domain.RunStateFailed, want: domain.StepFailed},
+		{name: "timed_out", runStatus: domain.RunStateTimedOut, want: domain.StepFailed},
+		{name: "dead_letter", runStatus: domain.RunStateDeadLetter, want: domain.StepFailed},
+		{name: "expired", runStatus: domain.RunStateExpired, want: domain.StepFailed},
+		{name: "unexpected queued", runStatus: domain.RunStateQueued, want: domain.StepFailed},
 	}
 
 	for i := range tests {
@@ -2013,7 +2012,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 	t.Run("StatusCompleted includes output when result present", func(t *testing.T) {
 		t.Parallel()
 		status, fields := mapRunStatusToStepStatus(&domain.JobRun{
-			Status: domain.StatusCompleted,
+			Status: domain.RunStateCompleted,
 			Result: json.RawMessage(`{"ok":true}`),
 		})
 		require.Equal(t,
@@ -2033,7 +2032,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 
 	t.Run("StatusCompleted with empty result has no output", func(t *testing.T) {
 		t.Parallel()
-		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.StatusCompleted})
+		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStateCompleted})
 		require.Equal(t,
 			domain.StepCompleted,
 			status,
@@ -2048,7 +2047,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 
 	t.Run("StatusCanceled maps to StepCanceled", func(t *testing.T) {
 		t.Parallel()
-		status, _ := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.StatusCanceled})
+		status, _ := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStateCanceled})
 		require.Equal(t,
 			domain.StepCanceled,
 			status,
@@ -2057,7 +2056,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 
 	t.Run("StatusFailed maps to StepFailed and sets error", func(t *testing.T) {
 		t.Parallel()
-		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.StatusFailed})
+		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStateFailed})
 		require.Equal(t,
 			domain.StepFailed,
 			status)
@@ -2071,7 +2070,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 
 	t.Run("StatusTimedOut maps to StepFailed and sets error", func(t *testing.T) {
 		t.Parallel()
-		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.StatusTimedOut})
+		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStateTimedOut})
 		require.Equal(t,
 			domain.StepFailed,
 			status)
@@ -2085,7 +2084,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 
 	t.Run("StatusCrashed maps to StepFailed and sets error", func(t *testing.T) {
 		t.Parallel()
-		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.StatusCrashed})
+		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStateDeadLetter})
 		require.Equal(t,
 			domain.StepFailed,
 			status)
@@ -2099,7 +2098,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 
 	t.Run("StatusSystemFailed maps to StepFailed and sets error", func(t *testing.T) {
 		t.Parallel()
-		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.StatusSystemFailed})
+		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStateDeadLetter})
 		require.Equal(t,
 			domain.StepFailed,
 			status)
@@ -2113,7 +2112,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 
 	t.Run("StatusExpired maps to StepFailed and sets error", func(t *testing.T) {
 		t.Parallel()
-		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.StatusExpired})
+		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStateExpired})
 		require.Equal(t,
 			domain.StepFailed,
 			status)
@@ -2127,7 +2126,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 
 	t.Run("StatusFailed with explicit Error uses that string", func(t *testing.T) {
 		t.Parallel()
-		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.StatusFailed, Error: "boom"})
+		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStateFailed, Error: "boom"})
 		require.Equal(t,
 			domain.StepFailed,
 			status)
@@ -2137,7 +2136,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 
 	t.Run("StatusFailed with empty Error uses fallback message", func(t *testing.T) {
 		t.Parallel()
-		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.StatusFailed})
+		status, fields := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStateFailed})
 		require.Equal(t,
 			domain.StepFailed,
 			status)
@@ -2151,7 +2150,7 @@ func TestMapRunStatusToStepStatus_Exhaustive(t *testing.T) {
 
 	t.Run("unknown status defaults to StepFailed", func(t *testing.T) {
 		t.Parallel()
-		status, _ := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStatus("bogus")})
+		status, _ := mapRunStatusToStepStatus(&domain.JobRun{Status: domain.RunStateName("bogus")})
 		require.Equal(t,
 			domain.StepFailed,
 			status)
@@ -2263,7 +2262,7 @@ func TestStepCallback_OnJobRunTerminal_GetStepRunError(t *testing.T) {
 		},
 	}
 	cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusCompleted})
+	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted})
 	require.Error(t,
 		err)
 	assert.Contains(
@@ -2290,7 +2289,7 @@ func TestStepCallback_OnJobRunTerminal_UpdateStepRunStatusErrorWrapped(t *testin
 	}
 
 	cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusCompleted})
+	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted})
 	require.Error(t,
 		err)
 	assert.Contains(t, err.Error(), "update step run terminal status")
@@ -2313,7 +2312,7 @@ func TestStepCallback_OnJobRunTerminal_CheckStepRetryErrorWrapped(t *testing.T) 
 	}
 
 	cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusFailed, Error: "boom"})
+	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateFailed, Error: "boom"})
 	require.Error(t,
 		err)
 	assert.Contains(t, err.Error(), "load workflow context")
@@ -2342,7 +2341,7 @@ func TestStepCallback_OnJobRunTerminal_ProcessCompletedStepErrorWrapped(t *testi
 	}
 
 	cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusCompleted})
+	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted})
 	require.Error(t,
 		err)
 	assert.Contains(t, err.Error(), "create workflow progression event")
@@ -2371,7 +2370,7 @@ func TestStepCallback_OnJobRunTerminal_ProcessFailedStepErrorWrapped(t *testing.
 	}
 
 	cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusFailed, Error: "boom"})
+	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateFailed, Error: "boom"})
 	require.Error(t,
 		err)
 	assert.Contains(t, err.Error(), "process failed step s1")
@@ -2439,7 +2438,7 @@ func TestStepCallback_OnJobRunTerminal_FanInStartsChildren(t *testing.T) {
 	engine := NewWorkflowEngine(&mockEngineStore{}, mq, slog.Default())
 	cb := NewStepCallback(ms, engine, slog.Default())
 
-	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-a", WorkflowStepRunID: "sr-a", Status: domain.StatusCompleted})
+	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-a", WorkflowStepRunID: "sr-a", Status: domain.RunStateCompleted})
 	require.NoError(
 		t, err)
 	require.True(t,
@@ -2689,17 +2688,17 @@ func TestStepCallback_scheduleStepRetry(t *testing.T) {
 
 					return tt.incrementErr
 				},
-				updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+				updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 					updateRunCalled++
 					require.Equal(t,
 						"run-1", id,
 					)
 					require.False(t,
 						from != domain.
-							StatusFailed ||
+							RunStateFailed ||
 							to !=
 								domain.
-									StatusDelayed,
+									RunStateScheduled,
 					)
 					require.EqualValues(t, 2, fields["attempt"])
 
@@ -2715,7 +2714,7 @@ func TestStepCallback_scheduleStepRetry(t *testing.T) {
 			cb := NewStepCallback(store, nil, slog.Default())
 			err := cb.scheduleStepRetry(
 				context.Background(),
-				&domain.JobRun{ID: "run-1", Status: domain.StatusFailed},
+				&domain.JobRun{ID: "run-1", Status: domain.RunStateFailed},
 				&domain.WorkflowStepRun{ID: "sr-1"},
 				time.Now().Add(2*time.Second),
 				2,
@@ -2764,7 +2763,7 @@ func TestScheduleStepRetry_AtomicOnSuccess(t *testing.T) {
 			callOrder = append(callOrder, "schedule")
 			return nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			callOrder = append(callOrder, "updateStatus")
 			return nil
 		},
@@ -2773,7 +2772,7 @@ func TestScheduleStepRetry_AtomicOnSuccess(t *testing.T) {
 	cb := NewStepCallback(ms, nil, slog.Default())
 	err := cb.scheduleStepRetry(
 		context.Background(),
-		&domain.JobRun{ID: "run-1", Status: domain.StatusFailed},
+		&domain.JobRun{ID: "run-1", Status: domain.RunStateFailed},
 		&domain.WorkflowStepRun{ID: "sr-1"},
 		time.Now().Add(5*time.Second),
 		2,
@@ -2794,7 +2793,7 @@ func TestScheduleStepRetry_IncrementFailure_ScheduleRetryNotCalled(t *testing.T)
 			scheduleCalled = true
 			return nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -2802,7 +2801,7 @@ func TestScheduleStepRetry_IncrementFailure_ScheduleRetryNotCalled(t *testing.T)
 	cb := NewStepCallback(ms, nil, slog.Default())
 	err := cb.scheduleStepRetry(
 		context.Background(),
-		&domain.JobRun{ID: "run-1", Status: domain.StatusFailed},
+		&domain.JobRun{ID: "run-1", Status: domain.RunStateFailed},
 		&domain.WorkflowStepRun{ID: "sr-1"},
 		time.Now().Add(5*time.Second),
 		2,
@@ -2823,7 +2822,7 @@ func TestScheduleStepRetry_ScheduleRetryFailure_UpdateRunStatusNotCalled(t *test
 		scheduleRetryFn: func(_ context.Context, _ string, _ time.Time, _ int) error {
 			return errors.New("db gone")
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateCalled = true
 			return nil
 		},
@@ -2832,7 +2831,7 @@ func TestScheduleStepRetry_ScheduleRetryFailure_UpdateRunStatusNotCalled(t *test
 	cb := NewStepCallback(ms, nil, slog.Default())
 	err := cb.scheduleStepRetry(
 		context.Background(),
-		&domain.JobRun{ID: "run-1", Status: domain.StatusFailed},
+		&domain.JobRun{ID: "run-1", Status: domain.RunStateFailed},
 		&domain.WorkflowStepRun{ID: "sr-1"},
 		time.Now().Add(5*time.Second),
 		2,
@@ -2890,14 +2889,14 @@ func TestStepCallback_OnJobRunTerminal_RetryIntegration(t *testing.T) {
 
 				return nil
 			},
-			updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+			updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 				updateRunCalled++
 				require.False(t,
 					id != "run-1" ||
 						from != domain.
-							StatusFailed ||
+							RunStateFailed ||
 						to != domain.
-							StatusDelayed,
+							RunStateScheduled,
 				)
 				require.EqualValues(t, 2, fields["attempt"])
 
@@ -2923,7 +2922,7 @@ func TestStepCallback_OnJobRunTerminal_RetryIntegration(t *testing.T) {
 		}
 
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusFailed, Error: "boom"})
+		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateFailed, Error: "boom"})
 		require.NoError(
 			t, err)
 		require.Equal(t, 1, incrementCalled)
@@ -2973,7 +2972,7 @@ func TestStepCallback_OnJobRunTerminal_RetryIntegration(t *testing.T) {
 					"IncrementStepRunAttempt should not be called when retry is disabled")
 				return nil
 			},
-			updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+			updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 				require.Fail(t,
 
 					"UpdateRunStatus should not be called when retry is disabled")
@@ -3000,7 +2999,7 @@ func TestStepCallback_OnJobRunTerminal_RetryIntegration(t *testing.T) {
 		}
 
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-fail", Status: domain.StatusFailed, Error: "boom"})
+		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-fail", Status: domain.RunStateFailed, Error: "boom"})
 		require.NoError(
 			t, err)
 		require.Equal(t, 1, workflowFailed)
@@ -6199,7 +6198,7 @@ func TestPropagateToParent_ChildCompleted(t *testing.T) {
 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:                "jr-child-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		Result:            json.RawMessage(`{"result":"ok"}`),
 		WorkflowStepRunID: "sr-child-root",
 	})
@@ -6316,7 +6315,7 @@ func TestPropagateToParent_ChildFailed(t *testing.T) {
 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:                "jr-child-1",
-		Status:            domain.StatusFailed,
+		Status:            domain.RunStateFailed,
 		Error:             "job failed",
 		WorkflowStepRunID: "sr-child-root",
 	})
@@ -6392,7 +6391,7 @@ func TestPropagateToParent_NoParent(t *testing.T) {
 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:                "jr-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		Result:            json.RawMessage(`{"ok":true}`),
 		WorkflowStepRunID: "sr-1",
 	})
@@ -6471,7 +6470,7 @@ func TestPropagateToParent_ParentAlreadyTerminal(t *testing.T) {
 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:                "jr-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		Result:            json.RawMessage(`{"ok":true}`),
 		WorkflowStepRunID: "sr-1",
 	})

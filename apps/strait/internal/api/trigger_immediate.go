@@ -46,7 +46,7 @@ func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobIn
 type immediateTriggerRunConfig struct {
 	scheduledAt *time.Time
 	expiresAt   time.Time
-	status      domain.RunStatus
+	status      domain.RunStateName
 }
 
 var (
@@ -127,13 +127,13 @@ func (s *Server) enqueueImmediateTriggerRun(
 				return nil
 			}
 		}
-		if initialStatus == domain.StatusQueued {
+		if initialStatus == domain.RunStateQueued {
 			satisfied, depErr := s.triggerDependenciesSatisfied(guardCtx, run)
 			if depErr != nil {
 				return fmt.Errorf("evaluate job dependencies: %w", depErr)
 			}
 			if !satisfied {
-				run.Status = domain.StatusWaiting
+				run.Status = domain.RunStateWaiting
 				result.waitingRun = true
 				if s.metrics != nil {
 					attrs := otelmetric.WithAttributes(
@@ -269,10 +269,10 @@ func immediateTriggerAuditDetails(
 }
 
 type triggerRunResponse struct {
-	ID             string           `json:"id"`
-	Status         domain.RunStatus `json:"status"`
-	PayloadHash    string           `json:"payload_hash"`
-	IdempotencyHit bool             `json:"idempotency_hit"`
+	ID             string              `json:"id"`
+	Status         domain.RunStateName `json:"status,omitempty" required:"true"`
+	PayloadHash    string              `json:"payload_hash"`
+	IdempotencyHit bool                `json:"idempotency_hit"`
 }
 
 func triggerRunOutput(run *domain.JobRun, payloadHash string, idempotencyHit bool) *TriggerJobOutput {

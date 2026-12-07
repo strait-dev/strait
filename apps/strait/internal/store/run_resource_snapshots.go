@@ -58,7 +58,7 @@ func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, sna
 			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 			WHERE jr.id = $2
 			  AND COALESCE(s.attempt, jr.attempt) = $8
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 			FOR UPDATE OF jr
 		)
 		INSERT INTO run_resource_snapshots (id, run_id, cpu_percent, memory_mb, memory_limit_mb, network_rx_bytes, network_tx_bytes)

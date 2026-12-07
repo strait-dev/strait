@@ -28,7 +28,7 @@ func newEnvScopedRunServer(t *testing.T) *Server {
 				ID:        runID,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -88,7 +88,7 @@ func TestRunEnvironmentScope_MutatingHandlersRejectEnvironmentMismatch(t *testin
 			call: func(s *Server, ctx context.Context) error {
 				ms := s.store.(*APIStoreMock)
 				ms.GetRunFunc = func(_ context.Context, runID string) (*domain.JobRun, error) {
-					return &domain.JobRun{ID: runID, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusPaused}, nil
+					return &domain.JobRun{ID: runID, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStatePaused}, nil
 				}
 				_, err := s.handleResumeRun(ctx, &ResumeRunInput{RunID: "run-1"})
 				return err
@@ -139,7 +139,7 @@ func TestHandleListRuns_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			return []domain.JobRun{
 				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", CreatedAt: time.Now().Add(-time.Minute)},
 				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", CreatedAt: time.Now().Add(-2 * time.Minute)},

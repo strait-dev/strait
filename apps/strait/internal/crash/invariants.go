@@ -16,7 +16,7 @@ import (
 // RunState is one run row as the invariant checker sees it.
 type RunState struct {
 	ID         string
-	Status     domain.RunStatus
+	Status     domain.RunStateName
 	Attempt    int
 	TriggerKey string
 }
@@ -32,14 +32,14 @@ type Report struct {
 	// Finished is how many run rows reached a terminal state.
 	Finished int
 	// ByStatus counts run rows per state.
-	ByStatus map[domain.RunStatus]int
+	ByStatus map[domain.RunStateName]int
 	// Missing lists accepted run IDs that have no row: lost runs.
 	Missing []string
 	// NotFinished lists runs that never reached a terminal state.
 	NotFinished []RunState
 	// NotCompleted lists runs that reached a terminal state other than the
 	// ones the check allows: completed by default (see AllowStatuses and
-	// AllowAnyTerminal). A run that failed, expired, timed out, crashed, or
+	// AllowAnyTerminal). A run that failed, expired, timed out, or
 	// went to the dead letter queue is finished, but it is not what a scenario
 	// that says its runs complete expects.
 	NotCompleted []RunState
@@ -137,12 +137,12 @@ func head(ids []string) []string {
 type CheckOption func(*checkOptions)
 
 type checkOptions struct {
-	allowed     map[domain.RunStatus]bool
+	allowed     map[domain.RunStateName]bool
 	anyTerminal bool
 }
 
 func newCheckOptions(opts []CheckOption) checkOptions {
-	o := checkOptions{allowed: map[domain.RunStatus]bool{domain.StatusCompleted: true}}
+	o := checkOptions{allowed: map[domain.RunStateName]bool{domain.RunStateCompleted: true}}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -151,14 +151,14 @@ func newCheckOptions(opts []CheckOption) checkOptions {
 
 // accepts reports whether a run that finished in status is what the check
 // expects.
-func (o checkOptions) accepts(status domain.RunStatus) bool {
+func (o checkOptions) accepts(status domain.RunStateName) bool {
 	return o.anyTerminal || o.allowed[status]
 }
 
 // AllowStatuses accepts runs that finish in these states as well as completed.
 // A scenario that expects some runs to fail, such as a job whose calls always
 // fail into the dead letter queue, names them.
-func AllowStatuses(statuses ...domain.RunStatus) CheckOption {
+func AllowStatuses(statuses ...domain.RunStateName) CheckOption {
 	return func(o *checkOptions) {
 		for _, st := range statuses {
 			o.allowed[st] = true
@@ -174,7 +174,7 @@ func AllowAnyTerminal() CheckOption {
 }
 
 func allTerminal(runs []RunState) bool {
-	return !slices.ContainsFunc(runs, func(r RunState) bool { return !r.Status.IsTerminal() })
+	return !slices.ContainsFunc(runs, func(r RunState) bool { return !r.Status.IsFinal() })
 }
 
 // WaitFinished polls until every run of the project is terminal or timeout
@@ -209,7 +209,7 @@ func (s *Stack) Runs(ctx context.Context) ([]RunState, error) {
 		if err := rows.Scan(&st.ID, &status, &st.Attempt, &st.TriggerKey); err != nil {
 			return nil, fmt.Errorf("scan run: %w", err)
 		}
-		st.Status = domain.RunStatus(status)
+		st.Status = domain.RunStateName(status)
 		out = append(out, st)
 	}
 	if err := rows.Err(); err != nil {
@@ -223,7 +223,7 @@ func (s *Stack) check(runs []RunState, accepted map[string]string, opts checkOpt
 	rep := Report{
 		Accepted:          len(accepted),
 		Created:           len(runs),
-		ByStatus:          make(map[domain.RunStatus]int),
+		ByStatus:          make(map[domain.RunStateName]int),
 		DuplicateTriggers: make(map[string]int),
 		RepeatedEffects:   make(map[string]int),
 		RepeatedCallKeys:  make(map[string]int),
@@ -235,7 +235,7 @@ func (s *Stack) check(runs []RunState, accepted map[string]string, opts checkOpt
 		rep.ByStatus[r.Status]++
 		rep.MaxAttempt = max(rep.MaxAttempt, r.Attempt)
 		switch {
-		case !r.Status.IsTerminal():
+		case !r.Status.IsFinal():
 			rep.NotFinished = append(rep.NotFinished, r)
 		case opts.accepts(r.Status):
 			rep.Finished++
@@ -279,7 +279,7 @@ func (s *Stack) check(runs []RunState, accepted map[string]string, opts checkOpt
 	}
 	slices.Sort(rep.UnknownEffects)
 	for _, r := range runs {
-		if r.Status == domain.StatusCompleted && effects[r.ID] == 0 {
+		if r.Status == domain.RunStateCompleted && effects[r.ID] == 0 {
 			rep.CompletedWithoutEffect = append(rep.CompletedWithoutEffect, r.ID)
 		}
 	}

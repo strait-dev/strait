@@ -182,12 +182,12 @@ func TestWorkflowStepDurability(t *testing.T) {
 		mustClean(t, ctx)
 		_, _, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-durable-orphan"), domain.StepRunning)
 		job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(testutil.ID("project-durable-orphan"))})
-		run := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: new(domain.StatusExecuting)})
+		run := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: new(domain.RunStateRunning)})
 		_, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET workflow_step_run_id = $1 WHERE id = $2`, stepRun.ID, run.ID)
 		require.NoError(t, err)
 		_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_step_runs SET job_run_id = $1 WHERE id = $2`, run.ID, stepRun.ID)
 		require.NoError(t, err)
-		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted,
+		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
 			map[string]any{"finished_at": time.Now().Add(-5 * time.Minute)}))
 
 		orphans, err := q.ListOrphanedStepRuns(ctx)

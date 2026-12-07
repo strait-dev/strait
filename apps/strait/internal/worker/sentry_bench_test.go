@@ -14,7 +14,7 @@ func benchmarkSentryBreadcrumbRun() *domain.JobRun {
 		JobID:         "job-1",
 		ProjectID:     "proj-1",
 		Attempt:       2,
-		Status:        domain.StatusExecuting,
+		Status:        domain.RunStateRunning,
 		ExecutionMode: domain.ExecutionModeHTTP,
 	}
 }

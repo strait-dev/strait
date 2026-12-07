@@ -58,7 +58,7 @@ func TestTriggerWaitingRunUsage(t *testing.T) {
 
 		require.Equal(t, http.StatusCreated, w.Code)
 		require.Len(t, admitted, 1)
-		assert.Equal(t, domain.StatusWaiting, admitted[0].Status)
+		assert.Equal(t, domain.RunStateWaiting, admitted[0].Status)
 		assert.Equal(t, "proj-1", admitted[0].ProjectID)
 		assert.Equal(t, 1, created)
 	})

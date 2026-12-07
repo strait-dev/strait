@@ -95,7 +95,7 @@ func (q *Queries) StreamRuns(ctx context.Context, projectID string, from, to tim
 	defer span.End()
 
 	query := `
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, error_class,
+		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
 		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at,
 		       next_retry_at, expires_at, parent_run_id, priority, idempotency_key, job_version, created_at,
 		       workflow_step_run_id, execution_trace, debug_mode, continuation_of, lineage_depth, tags,

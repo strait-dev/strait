@@ -85,7 +85,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionJobGroupResumedAll:              {"name": "g1"},
 	domain.AuditActionJobDependencyCreated:            {"job_id": "job-1", "depends_on_job_id": "job-2", "condition": "completed"},
 	domain.AuditActionJobDependencyDeleted:            {"job_id": "job-1", "depends_on_job_id": "job-2"},
-	domain.AuditActionRunCancelled:                    {"job_id": "job-1", "previous_status": "executing", "children_canceled": int64(0)},
+	domain.AuditActionRunCancelled:                    {"job_id": "job-1", "previous_status": "running", "children_canceled": int64(0)},
 	domain.AuditActionRunReplayed:                     {"original_run_id": "run-old", "job_id": "job-1"},
 	domain.AuditActionRunReplayedDeadletter:           {"original_run_id": "run-old", "job_id": "job-1"},
 	domain.AuditActionRunBulkReplayedDeadletter:       {"count": 5, "project_id": "proj-1"},

@@ -26,13 +26,13 @@ func TestHandleSDKSpawn_AwaitCompletion_TransitionsParent(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
-			if from == domain.StatusExecuting && to == domain.StatusWaiting {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
+			if from == domain.RunStateRunning && to == domain.RunStateWaiting {
 				statusUpdated.Store(true)
 			}
 			return nil
@@ -82,12 +82,12 @@ func TestHandleSDKSpawn_AwaitCompletion_RejectsTimeoutAboveMaximum(t *testing.T)
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
-		UpdateRunStatusFunc: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+		UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 			statusUpdated.Store(true)
 			return nil
 		},
@@ -123,12 +123,12 @@ func TestHandleSDKSpawn_NoAwait_DoesNotTransitionParent(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			statusUpdated.Store(true)
 			return nil
 		},
@@ -157,12 +157,12 @@ func TestHandleSDKSpawn_AwaitCompletion_ParentNotExecuting(t *testing.T) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			// Parent is already waiting (e.g., from a previous spawn).
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusWaiting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateWaiting}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			assert.Fail(t,
 
 				"should not update status when parent is not executing")
@@ -204,7 +204,7 @@ func TestHandleSDKSpawn_JobLookupUnavailableReturnsNotFound(t *testing.T) {
 
 			ms := &APIStoreMock{
 				GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 				},
 				GetJobBySlugFunc: func(_ context.Context, projectID, slug string) (*domain.Job, error) {
 					require.Equal(t, "proj-1", projectID)
@@ -237,7 +237,7 @@ func TestHandleSDKSpawn_CrossProject_RequiresTargetKey(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -257,7 +257,7 @@ func TestHandleSDKSpawn_CrossProject_InvalidKey(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			return nil, errors.New("key not found")
@@ -280,7 +280,7 @@ func TestHandleSDKSpawn_CrossProject_RevokedKey(t *testing.T) {
 	revokedAt := time.Now().Add(-time.Hour)
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: "key-1", ProjectID: "proj-target", RevokedAt: &revokedAt}, nil
@@ -303,7 +303,7 @@ func TestHandleSDKSpawn_CrossProject_ExpiredKey(t *testing.T) {
 	expiredAt := time.Now().Add(-time.Hour)
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: "key-1", ProjectID: "proj-target", ExpiresAt: &expiredAt}, nil
@@ -325,7 +325,7 @@ func TestHandleSDKSpawn_CrossProject_WrongProject(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			// Key belongs to a different project than specified.
@@ -348,7 +348,7 @@ func TestHandleSDKSpawn_CrossProject_TargetKeyRequiresTriggerScope(t *testing.T)
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: "key-1", ProjectID: "proj-target", Scopes: []string{domain.ScopeJobsRead}}, nil
@@ -376,7 +376,7 @@ func TestHandleSDKSpawn_CrossProject_TargetKeyEnvironmentMustMatchJob(t *testing
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			return &domain.APIKey{
@@ -415,7 +415,7 @@ func TestHandleSDKSpawn_CrossProject_ValidKey(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: "key-1", ProjectID: "proj-target"}, nil
@@ -456,7 +456,7 @@ func TestHandleSDKSpawn_CrossProject_TargetKeyUsesAuthCache(t *testing.T) {
 	var keyLookups atomic.Int64
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			keyLookups.Add(1)
@@ -493,7 +493,7 @@ func TestHandleSDKSpawn_SameProject_NoKeyNeeded(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-1", ProjectID: projectID, Slug: "child"}, nil

@@ -36,10 +36,10 @@ func (q *Queries) CreateRun(ctx context.Context, run *domain.JobRun) error {
 		run.TriggeredBy = domain.TriggerManual
 	}
 
-	if run.Status == "" || run.Status == domain.StatusQueued {
-		run.Status = domain.StatusQueued
+	if run.Status == "" || run.Status == domain.RunStateQueued {
+		run.Status = domain.RunStateQueued
 		if run.ScheduledAt != nil && run.ScheduledAt.After(time.Now()) {
-			run.Status = domain.StatusDelayed
+			run.Status = domain.RunStateScheduled
 		}
 	}
 
@@ -102,6 +102,7 @@ func (q *Queries) CreateRun(ctx context.Context, run *domain.JobRun) error {
 		run.JobMaxConcurrencyPerKey,
 		metadataJSON,
 		run.IsRollback,
+		run.FailureReason,
 	).Scan(&run.CreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) && run.IdempotencyKey != "" {
@@ -122,7 +123,7 @@ func createRunInsertQuery(withIdempotency bool) string {
 			debug_mode, continuation_of, lineage_depth,
 			tags, job_version_id, created_by, concurrency_key, batch_id,
 			execution_mode, queue_name, job_enabled, job_paused, job_max_concurrency, job_max_concurrency_per_key, metadata,
-			is_rollback
+			is_rollback, failure_reason
 		)`
 	const values = `
 		VALUES (
@@ -130,7 +131,7 @@ func createRunInsertQuery(withIdempotency bool) string {
 			$9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
 			$21, $22, $23,
 			$24::jsonb, $25, $26, $27, $28,
-			$29, $30, $31, $32, $33, $34, $35::jsonb, $36
+			$29, $30, $31, $32, $33, $34, $35::jsonb, $36, $37
 		)
 		RETURNING created_at`
 	if !withIdempotency {
@@ -144,7 +145,7 @@ func createRunInsertQuery(withIdempotency bool) string {
 			WHERE jr.job_id = $2
 			  AND jr.idempotency_key = $18
 			  AND jr.idempotency_key IS NOT NULL
-			  AND COALESCE(s.status, jr.status) IN ('delayed', 'queued', 'dequeued', 'executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('scheduled', 'queued', 'running', 'waiting')
 			LIMIT 1
 		)` + columns + `
 		SELECT
@@ -152,16 +153,16 @@ func createRunInsertQuery(withIdempotency bool) string {
 			$9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
 			$21, $22, $23,
 			$24::jsonb, $25, $26, $27, $28,
-			$29, $30, $31, $32, $33, $34, $35::jsonb, $36
+			$29, $30, $31, $32, $33, $34, $35::jsonb, $36, $37
 		WHERE NOT EXISTS (SELECT 1 FROM idempotency_check)
 		RETURNING created_at`
 }
 
-func (q *Queries) GetRunStatus(ctx context.Context, id string) (domain.RunStatus, error) {
+func (q *Queries) GetRunStatus(ctx context.Context, id string) (domain.RunStateName, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunStatus")
 	defer span.End()
 
-	var status domain.RunStatus
+	var status domain.RunStateName
 	err := q.db.QueryRow(ctx, `
 		SELECT COALESCE(s.status, jr.status)
 		FROM job_runs jr
@@ -184,11 +185,11 @@ func (q *Queries) GetRunStatus(ctx context.Context, id string) (domain.RunStatus
 	return status, nil
 }
 
-func (q *Queries) GetRunTokenState(ctx context.Context, id string) (domain.RunStatus, int, string, error) {
+func (q *Queries) GetRunTokenState(ctx context.Context, id string) (domain.RunStateName, int, string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunTokenState")
 	defer span.End()
 
-	var status domain.RunStatus
+	var status domain.RunStateName
 	var attempt int
 	var projectID string
 	err := q.db.QueryRow(ctx, `
@@ -226,7 +227,7 @@ func (q *Queries) EnsureRunActiveForAttempt(ctx context.Context, id string, atte
 			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 			WHERE jr.id = $1
 			  AND COALESCE(s.attempt, jr.attempt) = $2
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 		 )`, id, attempt).Scan(&exists)
 	if err != nil {
 		return fmt.Errorf("ensure active run: %w", err)
@@ -246,7 +247,7 @@ func (q *Queries) GetRun(ctx context.Context, id string) (*domain.JobRun, error)
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -265,7 +266,7 @@ func (q *Queries) GetRun(ctx context.Context, id string) (*domain.JobRun, error)
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		) terminal ON true
@@ -305,7 +306,7 @@ func (q *Queries) GetRunWithCacheVersion(ctx context.Context, id string) (*domai
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -331,7 +332,7 @@ func (q *Queries) GetRunWithCacheVersion(ctx context.Context, id string) (*domai
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		) terminal ON true
@@ -375,7 +376,7 @@ func (q *Queries) GetRunByIdempotencyKey(ctx context.Context, jobID, idempotency
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -394,7 +395,7 @@ func (q *Queries) GetRunByIdempotencyKey(ctx context.Context, jobID, idempotency
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		) terminal ON true
@@ -408,8 +409,8 @@ func (q *Queries) GetRunByIdempotencyKey(ctx context.Context, jobID, idempotency
 		WHERE jr.job_id = $1
 		  AND jr.idempotency_key = $2
 		  AND (
-		    COALESCE(s.status, jr.status) IN ('delayed', 'queued', 'dequeued', 'executing', 'waiting')
-		    OR (COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'crashed', 'system_failed', 'canceled', 'dead_letter') AND COALESCE(s.finished_at, jr.finished_at) > NOW() - INTERVAL '24 hours')
+		    COALESCE(s.status, jr.status) IN ('scheduled', 'queued', 'running', 'waiting')
+		    OR (COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'canceled', 'dead_letter') AND COALESCE(s.finished_at, jr.finished_at) > NOW() - INTERVAL '24 hours')
 		  )
 		ORDER BY jr.created_at DESC
 		LIMIT 1`
@@ -431,7 +432,7 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 	defer span.End()
 
 	query := `
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, error_class,
+		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
 		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at,
 		       next_retry_at, expires_at, parent_run_id, priority, idempotency_key, job_version, created_at, workflow_step_run_id, execution_trace, debug_mode, continuation_of, lineage_depth, tags, job_version_id, created_by, batch_id, concurrency_key, execution_mode, is_rollback, replayed_run_id
 		FROM job_runs
@@ -490,7 +491,7 @@ func (q *Queries) AreAllDescendantsTerminal(ctx context.Context, parentRunID str
 		)
 		SELECT COUNT(*)
 		FROM descendants
-		WHERE status NOT IN ('completed', 'failed', 'timed_out', 'crashed', 'system_failed', 'canceled', 'expired')`
+		WHERE status NOT IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
 
 	var nonTerminalCount int
 	if err := q.db.QueryRow(ctx, query, parentRunID).Scan(&nonTerminalCount); err != nil {
@@ -549,7 +550,7 @@ func (q *Queries) ListRunsByJob(ctx context.Context, jobID string, limit, offset
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -568,7 +569,7 @@ func (q *Queries) ListRunsByJob(ctx context.Context, jobID string, limit, offset
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		) terminal ON true
@@ -605,7 +606,7 @@ func (q *Queries) ListRunsByJob(ctx context.Context, jobID string, limit, offset
 	return runs, nil
 }
 
-func (q *Queries) ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStatus, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, errorClass *string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProject")
 	defer span.End()
 
@@ -614,7 +615,7 @@ func (q *Queries) ListRunsByProject(ctx context.Context, projectID string, statu
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -633,7 +634,7 @@ func (q *Queries) ListRunsByProject(ctx context.Context, projectID string, statu
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		) terminal ON true
@@ -691,9 +692,9 @@ func (q *Queries) ListRunsByProject(ctx context.Context, projectID string, statu
 		param++
 	}
 
-	if errorClass != nil {
-		baseQuery += fmt.Sprintf(" AND CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END = $%d", param)
-		args = append(args, *errorClass)
+	if failureReason != nil {
+		baseQuery += fmt.Sprintf(" AND CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END = $%d", param)
+		args = append(args, *failureReason)
 		param++
 	}
 
@@ -731,7 +732,7 @@ func (q *Queries) ListRunsByProject(ctx context.Context, projectID string, statu
 // ListRunsByProjectFiltered applies the full /runs filter set in SQL. This
 // avoids page-by-page post-filtering and per-job environment lookups in the API
 // layer for real stores.
-func (q *Queries) ListRunsByProjectFiltered(ctx context.Context, projectID string, status *domain.RunStatus, statuses []domain.RunStatus, tagKey, tagValue string, environmentID *string, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, errorClass *string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsByProjectFiltered(ctx context.Context, projectID string, status *domain.RunStateName, statuses []domain.RunStateName, tagKey, tagValue string, environmentID *string, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectFiltered")
 	defer span.End()
 
@@ -740,7 +741,7 @@ func (q *Queries) ListRunsByProjectFiltered(ctx context.Context, projectID strin
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -768,7 +769,7 @@ func (q *Queries) ListRunsByProjectFiltered(ctx context.Context, projectID strin
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		) terminal ON true
@@ -850,9 +851,9 @@ func (q *Queries) ListRunsByProjectFiltered(ctx context.Context, projectID strin
 		param++
 	}
 
-	if errorClass != nil {
-		baseQuery += fmt.Sprintf(" AND CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END = $%d", param)
-		args = append(args, *errorClass)
+	if failureReason != nil {
+		baseQuery += fmt.Sprintf(" AND CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END = $%d", param)
+		args = append(args, *failureReason)
 		param++
 	}
 
@@ -900,7 +901,7 @@ func (q *Queries) ListFinishedRunsSince(ctx context.Context, projectID string, s
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -919,7 +920,7 @@ func (q *Queries) ListFinishedRunsSince(ctx context.Context, projectID string, s
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		) terminal ON true
@@ -931,7 +932,7 @@ func (q *Queries) ListFinishedRunsSince(ctx context.Context, projectID string, s
 			  AND e.fields ? 'metadata'
 		) metadata_delta ON true
 		WHERE jr.project_id = $1
-		  AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'crashed', 'system_failed', 'canceled', 'expired')
+		  AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')
 		  AND (COALESCE(s.finished_at, jr.finished_at) > $2 OR (COALESCE(s.finished_at, jr.finished_at) = $2 AND jr.id > COALESCE(NULLIF($3::text, '')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)))
 		ORDER BY COALESCE(s.finished_at, jr.finished_at) ASC, jr.id ASC
 		LIMIT $4
@@ -966,7 +967,7 @@ func (q *Queries) ListFinishedRunsSince(ctx context.Context, projectID string, s
 //   - ErrRunConflict: row exists but is no longer in `from`.
 //   - ErrRunNotFound: row does not exist.
 //   - any other error: genuine DB failure.
-func (q *Queries) SnoozeRunWithLock(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+func (q *Queries) SnoozeRunWithLock(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SnoozeRunWithLock")
 	defer span.End()
 
@@ -983,7 +984,7 @@ func (q *Queries) SnoozeRunWithLock(ctx context.Context, id string, from, to dom
 			FOR UPDATE SKIP LOCKED`, id, from).Scan(&locked)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				var actual domain.RunStatus
+				var actual domain.RunStateName
 				statusErr := txQ.db.QueryRow(ctx, `
 					SELECT COALESCE(s.status, jr.status)
 					FROM job_runs jr
@@ -1017,15 +1018,14 @@ func (q *Queries) SnoozeRunWithLock(ctx context.Context, id string, from, to dom
 	})
 }
 
-func (q *Queries) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+func (q *Queries) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatus")
 	defer span.End()
 
-	if err := domain.ValidateTransition(from, to); err != nil {
-		return fmt.Errorf("invalid status transition: %w", err)
-	}
-
 	if err := validateRunStatusFields(fields); err != nil {
+		return err
+	}
+	if err := checkRunStatusMove(from, to, fields); err != nil {
 		return err
 	}
 
@@ -1047,7 +1047,7 @@ func (q *Queries) UpdateRunStatus(ctx context.Context, id string, from, to domai
 	return fmt.Errorf("%w: id %s from %s", ErrRunConflict, id, from)
 }
 
-func (q *Queries) tryUpdateRunStateStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any, attempt *int) (bool, error) {
+func (q *Queries) tryUpdateRunStateStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt *int) (bool, error) {
 	if terminalRunStateShouldReactivate(from, to) {
 		if _, ok := q.db.(TxBeginner); ok {
 			moved := false
@@ -1058,7 +1058,7 @@ func (q *Queries) tryUpdateRunStateStatus(ctx context.Context, id string, from, 
 				if reactivateErr != nil || !moved {
 					return reactivateErr
 				}
-				if from == domain.StatusDeadLetter {
+				if from == domain.RunStateDeadLetter {
 					if err := txQ.decrementVisibleDLQCountForRun(ctx, id); err != nil {
 						return err
 					}
@@ -1090,7 +1090,7 @@ func (q *Queries) tryUpdateRunStateStatus(ctx context.Context, id string, from, 
 				if appendErr != nil || !moved {
 					return appendErr
 				}
-				if to == domain.StatusDeadLetter {
+				if to == domain.RunStateDeadLetter {
 					if err := txQ.incrementVisibleDLQCountForRun(ctx, id); err != nil {
 						return err
 					}
@@ -1149,15 +1149,15 @@ func (q *Queries) tryUpdateRunStateStatus(ctx context.Context, id string, from, 
 		"lineage_depth":        {},
 	}
 
-	stateSet := []string{"status = $1", "updated_at = NOW()"}
-	if from == domain.StatusWaiting && to == domain.StatusQueued {
+	stateSet := []string{"status = $1", "updated_at = NOW()", "failure_reason = $4"}
+	if from == domain.RunStateWaiting && to == domain.RunStateQueued {
 		stateSet = append(stateSet, "ready_generation = ready_generation + 1")
 	}
 	if activeClaimRunStateShouldRequeue(from, to) {
 		stateSet = append(stateSet, "ready_generation = ready_generation + 1")
 	}
-	stateArgs := []any{to, id, from}
-	stateParam := 4
+	stateArgs := []any{to, id, from, fieldValue(fields, "failure_reason")}
+	stateParam := 5
 	ledgerFields := make(map[string]any)
 
 	keys := lo.Keys(fields)
@@ -1186,7 +1186,7 @@ func (q *Queries) tryUpdateRunStateStatus(ctx context.Context, id string, from, 
 	// stale status, report success, and write its fields over the run's final
 	// state.
 	notTerminal := " AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = job_run_state.run_id)"
-	if to == domain.StatusExpired {
+	if to == domain.RunStateExpired {
 		// A start deadline expiry never applies to a run a worker already claimed.
 		notTerminal += " AND NOT EXISTS (SELECT 1 FROM job_run_active_claims c WHERE c.run_id = job_run_state.run_id AND c.ready_generation = job_run_state.ready_generation)"
 	}
@@ -1219,23 +1219,14 @@ func (q *Queries) tryUpdateRunStateStatus(ctx context.Context, id string, from, 
 	return true, nil
 }
 
-func activeClaimRunStateShouldRequeue(from, to domain.RunStatus) bool {
-	return to == domain.StatusQueued && isActiveClaimRunStateStatus(from)
-}
-
-func isActiveClaimRunStateStatus(status domain.RunStatus) bool {
-	switch status {
-	case domain.StatusExecuting, domain.StatusDequeued:
-		return true
-	default:
-		return false
-	}
+func activeClaimRunStateShouldRequeue(from, to domain.RunStateName) bool {
+	return from == domain.RunStateRunning && to == domain.RunStateQueued
 }
 
 func (q *Queries) tryRequeueActiveClaimRunState(
 	ctx context.Context,
 	id string,
-	from, to domain.RunStatus,
+	from, to domain.RunStateName,
 	fields map[string]any,
 	attempt *int,
 ) (bool, error) {
@@ -1261,7 +1252,7 @@ func (q *Queries) tryRequeueActiveClaimRunState(
 func (q *Queries) requeueActiveClaimRunState(
 	ctx context.Context,
 	id string,
-	from, to domain.RunStatus,
+	from, to domain.RunStateName,
 	fields map[string]any,
 	attempt *int,
 ) (bool, error) {
@@ -1316,7 +1307,7 @@ func (q *Queries) requeueActiveClaimRunState(
 			  ON c.run_id = s.run_id
 			 AND c.ready_generation = s.ready_generation
 			WHERE s.run_id = $2
-				  AND s.status IN ('queued', 'delayed')
+				  AND s.status IN ('queued', 'scheduled')
 				  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
 				  AND ($3::int IS NULL OR c.attempt = $3)
 				FOR UPDATE OF s
@@ -1365,12 +1356,12 @@ func (q *Queries) bumpRunCacheVersion(ctx context.Context, id string) error {
 	return nil
 }
 
-func terminalRunStateShouldMove(status domain.RunStatus) bool {
-	return status.IsTerminal()
+func terminalRunStateShouldMove(status domain.RunStateName) bool {
+	return status.IsFinal()
 }
 
-func terminalRunStateShouldReactivate(from, to domain.RunStatus) bool {
-	return from == domain.StatusDeadLetter && !to.IsTerminal()
+func terminalRunStateShouldReactivate(from, to domain.RunStateName) bool {
+	return from == domain.RunStateDeadLetter && !to.IsFinal()
 }
 
 func runLedgerFields(fields map[string]any) map[string]any {
@@ -1391,7 +1382,7 @@ func runLedgerFields(fields map[string]any) map[string]any {
 	return ledgerFields
 }
 
-func (q *Queries) appendRunTerminalState(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any, attempt *int) (bool, int, error) {
+func (q *Queries) appendRunTerminalState(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt *int) (bool, int, error) {
 	query := appendRunTerminalStateQuery
 	args := []any{
 		id,
@@ -1406,13 +1397,14 @@ func (q *Queries) appendRunTerminalState(ctx context.Context, id string, from, t
 		fieldValue(fields, "expires_at"),
 		normalizedTextField(fields, "concurrency_key"),
 		normalizedTextField(fields, "execution_mode"),
+		fieldValue(fields, "failure_reason"),
 	}
 	if attempt != nil {
 		args = append(args, *attempt)
 		query = appendRunTerminalStateForAttemptQuery
 	}
 
-	if to == domain.StatusExpired && attempt == nil {
+	if to == domain.RunStateExpired && attempt == nil {
 		// A claim holds this row lock while it records its active claim, and
 		// its candidate check cannot see a terminal row added after its
 		// statement began. Each step below is a statement of its own so it reads
@@ -1457,7 +1449,7 @@ func (q *Queries) appendRunTerminalState(ctx context.Context, id string, from, t
 	return true, eventAttempt, nil
 }
 
-func (q *Queries) reactivateRunTerminalState(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any, attempt *int) (bool, int, error) {
+func (q *Queries) reactivateRunTerminalState(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt *int) (bool, int, error) {
 	var eventAttempt int
 	deleteQuery := `DELETE FROM job_run_terminal_state WHERE run_id = $1 AND status = $2 RETURNING attempt`
 	args := []any{id, from}
@@ -1472,7 +1464,7 @@ func (q *Queries) reactivateRunTerminalState(ctx context.Context, id string, fro
 		return false, 0, fmt.Errorf("reactivate terminal run state: %w", err)
 	}
 
-	stateSet := []string{"status = $1", "updated_at = NOW()", "ready_generation = ready_generation + 1"}
+	stateSet := []string{"status = $1", "updated_at = NOW()", "ready_generation = ready_generation + 1", "failure_reason = NULL"}
 	stateArgs := []any{to, id}
 	stateParam := 3
 	stateColumns := map[string]struct{}{
@@ -1522,9 +1514,9 @@ const appendRunTerminalStateQuery = `
 			s.project_id,
 			s.job_id,
 			CASE
-				WHEN c.run_id IS NOT NULL AND s.status IN ('queued', 'delayed') THEN 'executing'
-				WHEN c.run_id IS NOT NULL AND s.status = 'paused' AND ready.reason = 'paused_resume' THEN 'executing'
-				WHEN ready.reason IN ('delayed_due', 'worker_recovered') AND s.status = 'delayed' THEN 'queued'
+				WHEN c.run_id IS NOT NULL AND s.status IN ('queued', 'scheduled') THEN 'running'
+				WHEN c.run_id IS NOT NULL AND s.status = 'paused' AND ready.reason = 'paused_resume' THEN 'running'
+				WHEN ready.reason IN ('delayed_due', 'worker_recovered') AND s.status = 'scheduled' THEN 'queued'
 				ELSE s.status
 			END AS previous_status,
 			COALESCE(c.attempt, ready.attempt, s.attempt) AS attempt,
@@ -1559,9 +1551,9 @@ const appendRunTerminalStateQuery = `
 		WHERE s.run_id = $1
 		  AND (
 		      s.status = $2
-		      OR ($2 = 'executing' AND s.status IN ('queued', 'delayed') AND c.run_id IS NOT NULL)
-		      OR ($2 = 'executing' AND s.status = 'paused' AND c.run_id IS NOT NULL AND ready.reason = 'paused_resume')
-		      OR ($2 = 'queued' AND s.status = 'delayed' AND ready.reason IN ('delayed_due', 'worker_recovered'))
+		      OR ($2 = 'running' AND s.status IN ('queued', 'scheduled') AND c.run_id IS NOT NULL)
+		      OR ($2 = 'running' AND s.status = 'paused' AND c.run_id IS NOT NULL AND ready.reason = 'paused_resume')
+		      OR ($2 = 'queued' AND s.status = 'scheduled' AND ready.reason IN ('delayed_due', 'worker_recovered'))
 		  )
 		  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
 		  -- A start deadline expiry never applies to a run a worker already claimed.
@@ -1574,6 +1566,7 @@ const appendRunTerminalStateQuery = `
 			project_id,
 			job_id,
 			status,
+			failure_reason,
 			attempt,
 			priority,
 			scheduled_at,
@@ -1597,6 +1590,7 @@ const appendRunTerminalStateQuery = `
 			project_id,
 			job_id,
 			$3,
+			$13::TEXT,
 			attempt,
 			COALESCE($4::INT, priority),
 			COALESCE($5::TIMESTAMPTZ, scheduled_at),
@@ -1624,7 +1618,7 @@ const appendRunTerminalStateQuery = `
 		    updated_at = NOW()
 		FROM selected s
 		JOIN inserted i ON i.run_id = s.run_id
-		WHERE s.previous_status IN ('dequeued', 'executing')
+		WHERE s.previous_status = 'running'
 		  AND NOT s.uses_active_claim
 		  AND (COALESCE(s.job_max_concurrency, 0) > 0 OR COALESCE(s.job_max_concurrency_per_key, 0) > 0)
 		  AND c.job_id = s.job_id
@@ -1641,9 +1635,9 @@ const appendRunTerminalStateForAttemptQuery = `
 			s.project_id,
 			s.job_id,
 			CASE
-				WHEN c.run_id IS NOT NULL AND s.status IN ('queued', 'delayed') THEN 'executing'
-				WHEN c.run_id IS NOT NULL AND s.status = 'paused' AND ready.reason = 'paused_resume' THEN 'executing'
-				WHEN ready.reason IN ('delayed_due', 'worker_recovered') AND s.status = 'delayed' THEN 'queued'
+				WHEN c.run_id IS NOT NULL AND s.status IN ('queued', 'scheduled') THEN 'running'
+				WHEN c.run_id IS NOT NULL AND s.status = 'paused' AND ready.reason = 'paused_resume' THEN 'running'
+				WHEN ready.reason IN ('delayed_due', 'worker_recovered') AND s.status = 'scheduled' THEN 'queued'
 				ELSE s.status
 			END AS previous_status,
 			COALESCE(c.attempt, ready.attempt, s.attempt) AS attempt,
@@ -1676,12 +1670,12 @@ const appendRunTerminalStateForAttemptQuery = `
 			LIMIT 1
 		) ready ON true
 		WHERE s.run_id = $1
-		  AND COALESCE(c.attempt, ready.attempt, s.attempt) = $13
+		  AND COALESCE(c.attempt, ready.attempt, s.attempt) = $14
 		  AND (
 		      s.status = $2
-		      OR ($2 = 'executing' AND s.status IN ('queued', 'delayed') AND c.run_id IS NOT NULL)
-		      OR ($2 = 'executing' AND s.status = 'paused' AND c.run_id IS NOT NULL AND ready.reason = 'paused_resume')
-		      OR ($2 = 'queued' AND s.status = 'delayed' AND ready.reason IN ('delayed_due', 'worker_recovered'))
+		      OR ($2 = 'running' AND s.status IN ('queued', 'scheduled') AND c.run_id IS NOT NULL)
+		      OR ($2 = 'running' AND s.status = 'paused' AND c.run_id IS NOT NULL AND ready.reason = 'paused_resume')
+		      OR ($2 = 'queued' AND s.status = 'scheduled' AND ready.reason IN ('delayed_due', 'worker_recovered'))
 		  )
 		  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
 		  -- A start deadline expiry never applies to a run a worker already claimed.
@@ -1694,6 +1688,7 @@ const appendRunTerminalStateForAttemptQuery = `
 			project_id,
 			job_id,
 			status,
+			failure_reason,
 			attempt,
 			priority,
 			scheduled_at,
@@ -1717,6 +1712,7 @@ const appendRunTerminalStateForAttemptQuery = `
 			project_id,
 			job_id,
 			$3,
+			$13::TEXT,
 			attempt,
 			COALESCE($4::INT, priority),
 			COALESCE($5::TIMESTAMPTZ, scheduled_at),
@@ -1744,7 +1740,7 @@ const appendRunTerminalStateForAttemptQuery = `
 		    updated_at = NOW()
 		FROM selected s
 		JOIN inserted i ON i.run_id = s.run_id
-		WHERE s.previous_status IN ('dequeued', 'executing')
+		WHERE s.previous_status = 'running'
 		  AND NOT s.uses_active_claim
 		  AND (COALESCE(s.job_max_concurrency, 0) > 0 OR COALESCE(s.job_max_concurrency_per_key, 0) > 0)
 		  AND c.job_id = s.job_id
@@ -1773,13 +1769,30 @@ func normalizedTextField(fields map[string]any, key string) any {
 	return dbscan.NilIfEmptyString(text)
 }
 
+// checkRunStatusMove checks a move against the move table together with the
+// failure reason the caller records on it.
+func checkRunStatusMove(from, to domain.RunStateName, fields map[string]any) error {
+	reason := domain.FailureReasonNone
+	if value, present := fields["failure_reason"]; present {
+		typed, ok := value.(domain.FailureReason)
+		if !ok {
+			return fmt.Errorf("invalid status transition: failure_reason must be a domain.FailureReason, got %T", value)
+		}
+		reason = typed
+	}
+	if _, err := domain.TransitionRun(from, to, reason); err != nil {
+		return fmt.Errorf("invalid status transition: %w", err)
+	}
+	return nil
+}
+
 func validateRunStatusFields(fields map[string]any) error {
 	allowedColumns := map[string]struct{}{
 		"attempt":              {},
 		"payload":              {},
 		"result":               {},
 		"error":                {},
-		"error_class":          {},
+		"failure_reason":       {},
 		"triggered_by":         {},
 		"scheduled_at":         {},
 		"started_at":           {},
@@ -1806,8 +1819,8 @@ func validateRunStatusFields(fields map[string]any) error {
 	return nil
 }
 
-func (q *Queries) currentRunMutableState(ctx context.Context, id string) (domain.RunStatus, int, error) {
-	var status domain.RunStatus
+func (q *Queries) currentRunMutableState(ctx context.Context, id string) (domain.RunStateName, int, error) {
+	var status domain.RunStateName
 	var attempt int
 	err := q.db.QueryRow(ctx, `
 		SELECT COALESCE(s.status, jr.status), COALESCE(s.attempt, jr.attempt)
@@ -1822,7 +1835,7 @@ func (q *Queries) currentRunMutableState(ctx context.Context, id string) (domain
 	return status, attempt, nil
 }
 
-func (q *Queries) appendRunLifecycleEvent(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any, attempt *int) error {
+func (q *Queries) appendRunLifecycleEvent(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt *int) error {
 	eventFields, err := json.Marshal(normalizeRunLifecycleFields(fields))
 	if err != nil {
 		return fmt.Errorf("marshal run lifecycle fields: %w", err)
@@ -1937,15 +1950,14 @@ func (q *Queries) updateRunLedgerFields(ctx context.Context, id string, fields m
 // route through this so a stale token (run retried, attempt advanced) cannot
 // flip a fresh run's status. When zero rows are affected because the attempt
 // no longer matches, the call is translated to ErrRunConflict.
-func (q *Queries) UpdateRunStatusForActiveRun(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any, attempt int) error {
+func (q *Queries) UpdateRunStatusForActiveRun(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatusForActiveRun")
 	defer span.End()
 
-	if err := domain.ValidateTransition(from, to); err != nil {
-		return fmt.Errorf("invalid status transition: %w", err)
-	}
-
 	if err := validateRunStatusFields(fields); err != nil {
+		return err
+	}
+	if err := checkRunStatusMove(from, to, fields); err != nil {
 		return err
 	}
 
@@ -2034,7 +2046,7 @@ func (q *Queries) UpdateRunMetadataForActiveRun(ctx context.Context, id string, 
 			) metadata_delta ON true
 			WHERE jr.id = $2
 			  AND COALESCE(s.attempt, jr.attempt) = $3
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 		),
 		lifecycle_event AS (
 			INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
@@ -2098,7 +2110,7 @@ func (q *Queries) UpdateHeartbeatForActiveRun(ctx context.Context, id string, at
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 		WHERE jr.id = $1
 		  AND COALESCE(s.attempt, jr.attempt) = $2
-		  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+		  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 		RETURNING run_id`
 
 	var runID string
@@ -2124,7 +2136,7 @@ func (q *Queries) ListStaleRuns(ctx context.Context, threshold time.Duration) ([
 	// exists yet — the window between claim and the first worker tick —
 	// we fall back to started_at to avoid flagging a fresh run as stale.
 	query := "/* action=reaper */ " + fmt.Sprintf(`
-		SELECT r.id, r.job_id, r.project_id, rs.status, rs.attempt, r.payload, r.result, r.metadata, r.error, r.error_class,
+		SELECT r.id, r.job_id, r.project_id, rs.status, rs.attempt, r.payload, r.result, r.metadata, r.error, rs.failure_reason,
 		       r.triggered_by, rs.scheduled_at, rs.started_at, rs.finished_at, COALESCE(hb.last_hb, rs.heartbeat_at),
 		       rs.next_retry_at, rs.expires_at, r.parent_run_id, rs.priority, r.idempotency_key, r.job_version, r.created_at, r.workflow_step_run_id, r.execution_trace, r.debug_mode, r.continuation_of, r.lineage_depth, r.tags, r.job_version_id, r.created_by, r.batch_id, rs.concurrency_key, rs.execution_mode, r.is_rollback, r.replayed_run_id
 		FROM job_runs r
@@ -2144,7 +2156,7 @@ func (q *Queries) ListStaleRuns(ctx context.Context, threshold time.Duration) ([
 		  AND rs.finished_at IS NULL
 		  AND rs.started_at IS NOT NULL
 		ORDER BY COALESCE(hb.last_hb, rs.heartbeat_at, rs.started_at) ASC
-		LIMIT 1000`, domain.StatusExecuting)
+		LIMIT 1000`, domain.RunStateRunning)
 
 	rows, err := q.db.Query(ctx, query, threshold.String())
 	if err != nil {
@@ -2173,13 +2185,13 @@ func (q *Queries) ListDueRuns(ctx context.Context) ([]domain.JobRun, error) {
 	defer span.End()
 
 	query := fmt.Sprintf(`
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, error_class,
+		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
 		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at,
 		       next_retry_at, expires_at, parent_run_id, priority, idempotency_key, job_version, created_at, workflow_step_run_id, execution_trace, debug_mode, continuation_of, lineage_depth, tags, job_version_id, created_by, batch_id, concurrency_key, execution_mode, is_rollback, replayed_run_id
 		FROM job_runs
 		WHERE status = '%s' AND scheduled_at <= NOW()
 		ORDER BY scheduled_at ASC
-		LIMIT 1000`, domain.StatusDelayed)
+		LIMIT 1000`, domain.RunStateScheduled)
 
 	rows, err := q.db.Query(ctx, query)
 	if err != nil {
@@ -2208,7 +2220,7 @@ func (q *Queries) ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error) 
 	defer span.End()
 
 	query := fmt.Sprintf(`
-		SELECT r.id, r.job_id, r.project_id, rs.status, rs.attempt, r.payload, r.result, r.metadata, r.error, r.error_class,
+		SELECT r.id, r.job_id, r.project_id, rs.status, rs.attempt, r.payload, r.result, r.metadata, r.error, rs.failure_reason,
 		       r.triggered_by, rs.scheduled_at, rs.started_at, rs.finished_at, rs.heartbeat_at,
 		       rs.next_retry_at, rs.expires_at, r.parent_run_id, rs.priority, r.idempotency_key, r.job_version, r.created_at, r.workflow_step_run_id, r.execution_trace, r.debug_mode, r.continuation_of, r.lineage_depth, r.tags, r.job_version_id, r.created_by, r.batch_id, rs.concurrency_key, rs.execution_mode, r.is_rollback, r.replayed_run_id
 		FROM job_runs r
@@ -2217,7 +2229,7 @@ func (q *Queries) ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error) 
 		  AND rs.expires_at IS NOT NULL
 		  AND rs.expires_at <= NOW()
 		ORDER BY rs.expires_at ASC
-		LIMIT 1000`, domain.StatusDelayed, domain.StatusQueued)
+		LIMIT 1000`, domain.RunStateScheduled, domain.RunStateQueued)
 
 	rows, err := q.db.Query(ctx, query)
 	if err != nil {
@@ -2246,7 +2258,7 @@ func (q *Queries) ListChildRuns(ctx context.Context, parentRunID string, limit i
 	defer span.End()
 
 	query := `
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, error_class,
+		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
 		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at,
 		       next_retry_at, expires_at, parent_run_id, priority, idempotency_key, job_version, created_at, workflow_step_run_id, execution_trace, debug_mode, continuation_of, lineage_depth, tags, job_version_id, created_by, batch_id, concurrency_key, execution_mode, is_rollback, replayed_run_id
 		FROM job_runs
@@ -2286,46 +2298,6 @@ func (q *Queries) ListChildRuns(ctx context.Context, parentRunID string, limit i
 	return runs, nil
 }
 
-func (q *Queries) ListStaleDequeued(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStaleDequeued")
-	defer span.End()
-
-	query := "/* action=reaper */ " + fmt.Sprintf(`
-		SELECT r.id, r.job_id, r.project_id, s.status, s.attempt, r.payload, r.result, r.metadata, r.error, r.error_class,
-		       r.triggered_by, s.scheduled_at, s.started_at, s.finished_at, s.heartbeat_at,
-		       s.next_retry_at, s.expires_at, r.parent_run_id, s.priority, r.idempotency_key, r.job_version, r.created_at, r.workflow_step_run_id, r.execution_trace, r.debug_mode, r.continuation_of, r.lineage_depth, r.tags, r.job_version_id, r.created_by, r.batch_id, s.concurrency_key, s.execution_mode, r.is_rollback, r.replayed_run_id
-		FROM job_runs r
-		JOIN job_run_state s ON s.run_id = r.id
-		WHERE s.status = '%s'
-		  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-		  AND s.started_at < NOW() - $1::interval
-		  AND s.finished_at IS NULL
-		  AND s.started_at IS NOT NULL
-		ORDER BY s.started_at ASC
-		LIMIT 1000`, domain.StatusDequeued)
-
-	rows, err := q.db.Query(ctx, query, threshold.String())
-	if err != nil {
-		return nil, fmt.Errorf("list stale dequeued runs: %w", err)
-	}
-	defer rows.Close()
-
-	runs := make([]domain.JobRun, 0, 16)
-	for rows.Next() {
-		run, err := dbscan.ScanRun(rows)
-		if err != nil {
-			return nil, fmt.Errorf("list stale dequeued runs scan: %w", err)
-		}
-		runs = append(runs, *run)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list stale dequeued runs rows: %w", err)
-	}
-
-	return runs, nil
-}
-
 func (q *Queries) DeleteTerminalRunsPastRetention(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteTerminalRunsPastRetention")
 	defer span.End()
@@ -2348,7 +2320,7 @@ func (q *Queries) DeleteTerminalRunsPastRetention(ctx context.Context, shortRete
 			  AND (
 				(COALESCE(s.status, jr.status) IN ('completed', 'failed', 'canceled', 'expired') AND COALESCE(s.finished_at, jr.finished_at) <= $1)
 				OR
-				(COALESCE(s.status, jr.status) IN ('timed_out', 'crashed', 'system_failed') AND COALESCE(s.finished_at, jr.finished_at) <= $2)
+				(COALESCE(s.status, jr.status) = 'timed_out' AND COALESCE(s.finished_at, jr.finished_at) <= $2)
 			  )
 			LIMIT 5000
 			FOR UPDATE OF jr SKIP LOCKED
@@ -2581,7 +2553,7 @@ func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, _
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -2601,7 +2573,7 @@ func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, _
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		) terminal ON true
@@ -2642,7 +2614,7 @@ func (q *Queries) ListRunsByTag(ctx context.Context, projectID, tagKey, tagValue
 	defer span.End()
 
 	base := `
-		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, error_class,
+		SELECT id, job_id, project_id, status, attempt, payload, result, metadata, error, failure_reason,
 		       triggered_by, scheduled_at, started_at, finished_at, heartbeat_at,
 		       next_retry_at, expires_at, parent_run_id, priority, idempotency_key, job_version, created_at, workflow_step_run_id, execution_trace, debug_mode, continuation_of, lineage_depth, tags, job_version_id, created_by, batch_id, concurrency_key, execution_mode, is_rollback, replayed_run_id
 		FROM job_runs
@@ -2731,7 +2703,7 @@ func (q *Queries) MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRu
 				COALESCE(s.concurrency_key, '') AS concurrency_key,
 				s.attempt,
 				CASE
-					WHEN c.run_id IS NOT NULL AND s.status IN ('queued', 'delayed') THEN 'executing'
+					WHEN c.run_id IS NOT NULL AND s.status IN ('queued', 'scheduled') THEN 'running'
 					ELSE s.status
 				END AS previous_status,
 				c.started_at AS claim_started_at,
@@ -2745,7 +2717,7 @@ func (q *Queries) MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRu
 			 AND c.ready_generation = s.ready_generation
 			WHERE wsr.workflow_run_id = $1
 			  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-			  AND (s.status = 'executing' OR (s.status IN ('queued', 'delayed') AND c.run_id IS NOT NULL))
+			  AND (s.status = 'running' OR (s.status IN ('queued', 'scheduled') AND c.run_id IS NOT NULL))
 			FOR UPDATE OF s SKIP LOCKED
 		),
 		updated AS (
@@ -2765,7 +2737,7 @@ func (q *Queries) MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRu
 			SET count = GREATEST(c.count - 1, 0),
 			    updated_at = NOW()
 			FROM updated u
-			WHERE u.previous_status IN ('dequeued', 'executing')
+			WHERE u.previous_status = 'running'
 			  AND NOT u.uses_active_claim
 			  AND (COALESCE(u.job_max_concurrency, 0) > 0 OR COALESCE(u.job_max_concurrency_per_key, 0) > 0)
 			  AND c.job_id = u.job_id
@@ -2852,7 +2824,7 @@ func (q *Queries) ActivateDueRuns(ctx context.Context, limit int) (int64, error)
 		WITH candidates AS MATERIALIZED (
 			SELECT s.run_id, s.ready_generation, s.attempt
 			FROM job_run_state s
-			WHERE s.status = 'delayed'
+			WHERE s.status = 'scheduled'
 			  AND s.scheduled_at <= NOW()
 			  AND NOT EXISTS (
 			      SELECT 1
@@ -2879,7 +2851,7 @@ func (q *Queries) ActivateDueRuns(ctx context.Context, limit int) (int64, error)
 		),
 		lifecycle_events AS (
 			INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-			SELECT run_id, 'delayed', 'queued', attempt, '{"ready_event": true}'::jsonb
+			SELECT run_id, 'scheduled', 'queued', attempt, '{"ready_event": true}'::jsonb
 			FROM inserted_ready
 			RETURNING 1
 		),
@@ -2901,7 +2873,7 @@ func (q *Queries) ActivateDueRuns(ctx context.Context, limit int) (int64, error)
 // BulkCancelResult holds the per-run outcome of a bulk cancel.
 type BulkCancelResult struct {
 	ID             string
-	PreviousStatus domain.RunStatus
+	PreviousStatus domain.RunStateName
 	Canceled       bool
 	Error          string
 }
@@ -2915,7 +2887,7 @@ func bulkCancelTerminalQuery(extraJoins, whereClause, orderLimit, selectClause s
 				s.project_id,
 				s.job_id,
 				CASE
-					WHEN c.run_id IS NOT NULL AND s.status IN ('queued', 'delayed') THEN 'executing'
+					WHEN c.run_id IS NOT NULL AND s.status IN ('queued', 'scheduled') THEN 'running'
 					ELSE s.status
 				END AS previous_status,
 				COALESCE(c.attempt, s.attempt) AS attempt,
@@ -2948,7 +2920,7 @@ func bulkCancelTerminalQuery(extraJoins, whereClause, orderLimit, selectClause s
 	}
 	query.WriteString(`
 			WHERE NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-			  AND s.status IN ('delayed', 'queued', 'dequeued', 'executing', 'waiting')
+			  AND s.status IN ('scheduled', 'queued', 'running', 'waiting')
 			  AND (`)
 	query.WriteString(whereClause)
 	query.WriteString(`)`)
@@ -3017,7 +2989,7 @@ func bulkCancelTerminalQuery(extraJoins, whereClause, orderLimit, selectClause s
 			    updated_at = NOW()
 			FROM candidates s
 			JOIN inserted i ON i.run_id = s.run_id
-			WHERE s.previous_status IN ('dequeued', 'executing')
+			WHERE s.previous_status = 'running'
 			  AND NOT s.uses_active_claim
 			  AND (COALESCE(s.job_max_concurrency, 0) > 0 OR COALESCE(s.job_max_concurrency_per_key, 0) > 0)
 			  AND c.job_id = s.job_id
@@ -3063,7 +3035,7 @@ func (q *Queries) GetRunsByIDs(ctx context.Context, ids []string) (map[string]*d
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -3082,7 +3054,7 @@ func (q *Queries) GetRunsByIDs(ctx context.Context, ids []string) (map[string]*d
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		 ) terminal ON true
@@ -3129,10 +3101,10 @@ func (q *Queries) BulkCancelRuns(ctx context.Context, ids []string, finishedAt t
 		return nil, fmt.Errorf("bulk cancel runs: %w", err)
 	}
 	defer rows.Close()
-	canceled := make(map[string]domain.RunStatus, len(ids))
+	canceled := make(map[string]domain.RunStateName, len(ids))
 	for rows.Next() {
 		var id string
-		var previousStatus domain.RunStatus
+		var previousStatus domain.RunStateName
 		if err := rows.Scan(&id, &previousStatus); err != nil {
 			return nil, fmt.Errorf("scan canceled id: %w", err)
 		}
@@ -3173,15 +3145,14 @@ func (q *Queries) CancelChildRunsByParentIDs(ctx context.Context, parentIDs []st
 	return count, nil
 }
 
-func (q *Queries) UpdateRunStatusReturningOld(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) (domain.RunStatus, error) {
+func (q *Queries) UpdateRunStatusReturningOld(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) (domain.RunStateName, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatus")
 	defer span.End()
 
-	if err := domain.ValidateTransition(from, to); err != nil {
-		return "", fmt.Errorf("invalid status transition: %w", err)
-	}
-
 	if err := validateRunStatusFields(fields); err != nil {
+		return "", err
+	}
+	if err := checkRunStatusMove(from, to, fields); err != nil {
 		return "", err
 	}
 
@@ -3241,7 +3212,7 @@ func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, runID string) erro
 			SELECT idempotency_key, job_id, created_at
 			FROM job_runs
 			WHERE id = $1
-			  AND status NOT IN ('dequeued', 'executing', 'waiting')`,
+			  AND status NOT IN ('running', 'waiting')`,
 			runID,
 		).Scan(&idempotencyKey, &jobID, &createdAt)
 		if err != nil {
@@ -3319,14 +3290,14 @@ func (q *Queries) RescheduleRun(ctx context.Context, runID string, scheduledAt t
 			SELECT
 				$2::timestamptz AS scheduled_at,
 				$3::jsonb AS payload,
-				CASE WHEN $2 <= NOW() THEN 'queued' ELSE 'delayed' END AS target_status
+				CASE WHEN $2 <= NOW() THEN 'queued' ELSE 'scheduled' END AS target_status
 		),
 		candidates AS MATERIALIZED (
 			SELECT s.run_id, s.status AS previous_status, p.scheduled_at, p.payload, p.target_status
 			FROM job_run_state s
 			CROSS JOIN params p
 			WHERE s.run_id = $1
-			  AND s.status IN ('delayed', 'queued')
+			  AND s.status IN ('scheduled', 'queued')
 			  AND s.started_at IS NULL
 			  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
 			FOR UPDATE OF s
@@ -3381,7 +3352,7 @@ type BulkCancelFilter struct {
 	JobID       string
 	BatchID     string
 	TriggeredBy string
-	Status      domain.RunStatus
+	Status      domain.RunStateName
 }
 
 func (q *Queries) BulkCancelByFilter(ctx context.Context, projectID string, f BulkCancelFilter, now time.Time, reason string) ([]string, error) {
@@ -3391,7 +3362,7 @@ func (q *Queries) BulkCancelByFilter(ctx context.Context, projectID string, f Bu
 	// A LIMIT 10000 cap prevents locking millions of rows in one statement.
 	filterConditions := []string{
 		"s.project_id = $3",
-		"s.status IN ('delayed', 'queued')",
+		"s.status IN ('scheduled', 'queued')",
 		"s.started_at IS NULL",
 	}
 
@@ -3445,32 +3416,13 @@ func (q *Queries) BulkCancelByFilter(ctx context.Context, projectID string, f Bu
 	return ids, rows.Err()
 }
 
-func (q *Queries) GetRunErrorClass(ctx context.Context, runID string) (string, error) {
-	var errorClass string
-	err := q.db.QueryRow(ctx, `
-		SELECT COALESCE(terminal.fields->>'error_class', jr.error_class, '')
-		FROM job_runs jr
-		LEFT JOIN LATERAL (
-			SELECT fields
-			FROM job_run_lifecycle_events e
-			WHERE e.run_id = jr.id
-			  AND e.fields ? 'error_class'
-			ORDER BY e.created_at DESC, e.id DESC
-			LIMIT 1
-		) terminal ON true
-		WHERE jr.id = $1`,
-		runID,
-	).Scan(&errorClass)
-	return errorClass, err
-}
-
 func (q *Queries) CountActiveRunsForJob(ctx context.Context, jobID string) (int, error) {
 	query := `
 		SELECT COUNT(*)
 		FROM job_runs jr
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 		WHERE jr.job_id = $1
-		  AND COALESCE(s.status, jr.status) IN ('queued','dequeued','executing','waiting','delayed')`
+		  AND COALESCE(s.status, jr.status) IN ('queued','running','waiting','scheduled')`
 	var count int
 	err := q.db.QueryRow(ctx, query, jobID).Scan(&count)
 	return count, err
@@ -3585,7 +3537,7 @@ func (q *Queries) CreateRunIterationForActiveRun(ctx context.Context, iter *doma
 			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 			WHERE jr.id = $2
 			  AND COALESCE(s.attempt, jr.attempt) = $5
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND COALESCE(s.status, jr.status) IN ('running', 'waiting')
 			FOR UPDATE OF jr
 		)
 		INSERT INTO run_iterations (id, run_id, iteration, description)

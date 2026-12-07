@@ -60,7 +60,7 @@ func TestAdv_ConcurrentStatusTransitions(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-concurrent-status"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -72,7 +72,7 @@ func TestAdv_ConcurrentStatusTransitions(t *testing.T) {
 	for range n {
 		wg.Go(func() {
 			<-start
-			results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted, nil)
+			results <- q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil)
 		})
 	}
 
@@ -89,7 +89,7 @@ func TestAdv_ConcurrentStatusTransitions(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		got.
 			Status)
 
@@ -103,7 +103,7 @@ func TestAdv_DeleteJobWhileRunsExist(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-delete-active"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -123,12 +123,12 @@ func TestAdv_UpdateRunStatus_InvalidTransition(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-invalid-transition"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
 	// completed -> executing is not valid in practice, but depends on store implementation.
-	err := q.UpdateRunStatus(ctx, run.ID, domain.StatusCompleted, domain.StatusExecuting, nil)
+	err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateCompleted, domain.RunStateRunning, nil)
 	// Should either error or return a conflict-type error because completed is terminal.
 	if err == nil {
 		// Check if it actually changed.
@@ -137,7 +137,7 @@ func TestAdv_UpdateRunStatus_InvalidTransition(t *testing.T) {
 
 			nil && got.
 			Status ==
-			domain.StatusExecuting,
+			domain.RunStateRunning,
 		)
 
 	}
@@ -151,7 +151,7 @@ func TestAdv_GetRunAfterJobDelete(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-run-after-delete"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.DeleteJob(ctx,

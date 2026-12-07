@@ -26,11 +26,11 @@ func TestCompleteRunWithWebhook_NoTxPool_NoWebhook(t *testing.T) {
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0) // txPool is nil by default
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.StatusCompleted, map[string]any{"result": "ok"})
+		domain.RunStateCompleted, map[string]any{"result": "ok"})
 	require.NoError(
 		t, err)
 
@@ -38,7 +38,7 @@ func TestCompleteRunWithWebhook_NoTxPool_NoWebhook(t *testing.T) {
 	require.Len(t, calls,
 		1)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		calls[0].to)
 }
 
@@ -47,11 +47,11 @@ func TestCompleteRunWithWebhook_NoTxPool_WithWebhook(t *testing.T) {
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0) // txPool is nil
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/hook"}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.StatusCompleted, map[string]any{"result": "ok"})
+		domain.RunStateCompleted, map[string]any{"result": "ok"})
 	require.NoError(
 		t, err)
 
@@ -69,11 +69,11 @@ func TestCompleteRunWithWebhook_WithTxPool_NoWebhookUsesTransaction(t *testing.T
 	txPool := &mockTxBeginner{tx: &mockPgxTx{scanAttempt: 1}}
 	exec := newCompletionTestExecutor(t, store, txPool)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.StatusCompleted, map[string]any{"result": "ok"})
+		domain.RunStateCompleted, map[string]any{"result": "ok"})
 	require.NoError(
 		t, err)
 	require.True(t,
@@ -92,14 +92,14 @@ func TestCompleteRunWithWebhook_WithTxPool_WithWebhook(t *testing.T) {
 	}
 	exec := newCompletionTestExecutor(t, store, txPool)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/hook"}
 
 	// The tx path will call store.New(tx).UpdateRunStatus which runs real SQL
 	// against our mock tx. This will fail, but that's expected — we're testing
 	// that the transaction path is entered.
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.StatusCompleted, map[string]any{"result": "ok"})
+		domain.RunStateCompleted, map[string]any{"result": "ok"})
 	require.True(t,
 		txPool.beginCalled,
 	)
@@ -122,11 +122,11 @@ func TestCompleteRunWithWebhook_TxBeginError(t *testing.T) {
 	}
 	exec := newCompletionTestExecutor(t, store, txPool)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/hook"}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.StatusCompleted, map[string]any{})
+		domain.RunStateCompleted, map[string]any{})
 	require.Error(t,
 		err)
 	require.True(t,
@@ -144,7 +144,7 @@ func TestCompleteRunWithWebhook_WithTxPool_RecordsEndpointSuccess(t *testing.T) 
 		ID:        "run-endpoint-success",
 		JobID:     "job-endpoint-success",
 		ProjectID: "project-endpoint-success",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	job := &domain.Job{
 		ID:          run.JobID,
@@ -152,7 +152,7 @@ func TestCompleteRunWithWebhook_WithTxPool_RecordsEndpointSuccess(t *testing.T) 
 		EndpointURL: "https://example.com/run",
 	}
 
-	err := exec.completeRunWithWebhook(context.Background(), run, job, domain.StatusCompleted, map[string]any{})
+	err := exec.completeRunWithWebhook(context.Background(), run, job, domain.RunStateCompleted, map[string]any{})
 	require.NoError(t, err)
 	require.Equal(t, 1, tx.circuitSuccessCalls)
 }
@@ -170,7 +170,7 @@ func TestCompleteRunWithWebhook_WithTxPool_EndpointSuccessError(t *testing.T) {
 		ID:        "run-endpoint-success-error",
 		JobID:     "job-endpoint-success-error",
 		ProjectID: "project-endpoint-success-error",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	job := &domain.Job{
 		ID:          run.JobID,
@@ -178,7 +178,7 @@ func TestCompleteRunWithWebhook_WithTxPool_EndpointSuccessError(t *testing.T) {
 		EndpointURL: "https://example.com/run",
 	}
 
-	err := exec.completeRunWithWebhook(context.Background(), run, job, domain.StatusCompleted, map[string]any{})
+	err := exec.completeRunWithWebhook(context.Background(), run, job, domain.RunStateCompleted, map[string]any{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "record endpoint circuit success")
 	require.Equal(t, 1, tx.circuitSuccessCalls)
@@ -197,7 +197,7 @@ func TestCompleteRunWithWebhook_WithTxPool_RunWebhookEnqueueError(t *testing.T) 
 		ID:        "run-webhook-error",
 		JobID:     "job-webhook-error",
 		ProjectID: "project-webhook-error",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	job := &domain.Job{
 		ID:         run.JobID,
@@ -205,7 +205,7 @@ func TestCompleteRunWithWebhook_WithTxPool_RunWebhookEnqueueError(t *testing.T) 
 		WebhookURL: "https://example.com/run-webhook",
 	}
 
-	err := exec.completeRunWithWebhook(context.Background(), run, job, domain.StatusCompleted, map[string]any{})
+	err := exec.completeRunWithWebhook(context.Background(), run, job, domain.RunStateCompleted, map[string]any{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "enqueue run webhook")
 }
@@ -223,11 +223,11 @@ func TestCompleteRunWithWebhook_WithTxPool_RunSubscriptionListError(t *testing.T
 		ID:        "run-subscription-list-error",
 		JobID:     "job-subscription-list-error",
 		ProjectID: "project-subscription-list-error",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	job := &domain.Job{ID: run.JobID, ProjectID: run.ProjectID}
 
-	err := exec.completeRunWithWebhook(context.Background(), run, job, domain.StatusCompleted, map[string]any{})
+	err := exec.completeRunWithWebhook(context.Background(), run, job, domain.RunStateCompleted, map[string]any{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "list run webhook subscriptions")
 }
@@ -242,7 +242,7 @@ func TestCompleteRunWithWebhook_WithTxPool_RunSubscriptionPayloadError(t *testin
 		ID:        "run-subscription-payload-error",
 		JobID:     "job-subscription-payload-error",
 		ProjectID: "project-subscription-payload-error",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	job := &domain.Job{ID: run.JobID, ProjectID: run.ProjectID}
 
@@ -251,10 +251,10 @@ func TestCompleteRunWithWebhook_WithTxPool_RunSubscriptionPayloadError(t *testin
 		run,
 		job,
 		terminalRunCompletion{
-			from:       domain.StatusExecuting,
-			to:         domain.StatusCompleted,
+			from:       domain.RunStateRunning,
+			to:         domain.RunStateCompleted,
 			fields:     map[string]any{},
-			webhookRun: &domain.JobRun{ID: run.ID, JobID: run.JobID, ProjectID: run.ProjectID, Status: domain.StatusCompleted, Result: json.RawMessage(`{`)},
+			webhookRun: &domain.JobRun{ID: run.ID, JobID: run.JobID, ProjectID: run.ProjectID, Status: domain.RunStateCompleted, Result: json.RawMessage(`{`)},
 		},
 	)
 	require.Error(t, err)
@@ -282,11 +282,11 @@ func TestCompleteRunWithWebhook_WithTxPool_RunSubscriptionDeliveryError(t *testi
 		ID:        "run-subscription-delivery-error",
 		JobID:     "job-subscription-delivery-error",
 		ProjectID: "project-subscription-delivery-error",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	job := &domain.Job{ID: run.JobID, ProjectID: run.ProjectID}
 
-	err := exec.completeRunWithWebhook(context.Background(), run, job, domain.StatusCompleted, map[string]any{})
+	err := exec.completeRunWithWebhook(context.Background(), run, job, domain.RunStateCompleted, map[string]any{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "create run subscription webhook delivery")
 }
@@ -294,17 +294,17 @@ func TestCompleteRunWithWebhook_WithTxPool_RunSubscriptionDeliveryError(t *testi
 func TestCompleteRunWithWebhook_StoreError_Propagated(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return errors.New("db write failed")
 		},
 	}
 	exec := newSnoozeTestExecutor(t, store, 0)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.StatusCompleted, map[string]any{})
+		domain.RunStateCompleted, map[string]any{})
 	require.Error(t,
 		err)
 	require.Equal(t,
@@ -317,7 +317,7 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorRetries(t *testing.T) {
 
 	var attempts atomic.Int32
 	store := &mockExecutorStore{
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			if attempts.Add(1) < 3 {
 				return fmt.Errorf("update run status: %w", retryableCompletionErr{})
 			}
@@ -329,11 +329,11 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorRetries(t *testing.T) {
 	exec.terminalRetryInitial = time.Millisecond
 	exec.terminalRetryMax = time.Millisecond
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.StatusCompleted, map[string]any{})
+		domain.RunStateCompleted, map[string]any{})
 	require.NoError(t, err)
 	require.EqualValues(t, 3, attempts.Load())
 	require.Len(t, store.statusUpdates(), 3)
@@ -343,7 +343,7 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorStopsOnContextCancel(t *testi
 	t.Parallel()
 
 	store := &mockExecutorStore{
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return fmt.Errorf("update run status: %w", retryableCompletionErr{})
 		},
 	}
@@ -355,11 +355,11 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorStopsOnContextCancel(t *testi
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(ctx, run, job,
-		domain.StatusCompleted, map[string]any{})
+		domain.RunStateCompleted, map[string]any{})
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Len(t, store.statusUpdates(), 1)
@@ -373,7 +373,7 @@ func TestTerminalRunCompletion_CompletedEndpointWebhook(t *testing.T) {
 	run := &domain.JobRun{
 		ID:     "run-1",
 		JobID:  "job-1",
-		Status: domain.StatusExecuting,
+		Status: domain.RunStateRunning,
 	}
 	job := &domain.Job{
 		ID:          "job-1",
@@ -386,14 +386,14 @@ func TestTerminalRunCompletion_CompletedEndpointWebhook(t *testing.T) {
 		"result":      result,
 	}
 
-	completion := newTerminalRunCompletion(run, job, domain.StatusCompleted, fields)
+	completion := newTerminalRunCompletion(run, job, domain.RunStateCompleted, fields)
 	require.Equal(t,
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 		completion.
 			from,
 	)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		completion.
 			to,
 	)
@@ -408,7 +408,7 @@ func TestTerminalRunCompletion_CompletedEndpointWebhook(t *testing.T) {
 		completion.enqueueWebhook,
 	)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		completion.
 			webhookRun.
 			Status)
@@ -434,7 +434,7 @@ func TestTerminalRunCompletion_FailedRunSkipsEndpointSuccess(t *testing.T) {
 	run := &domain.JobRun{
 		ID:     "run-1",
 		JobID:  "job-1",
-		Status: domain.StatusExecuting,
+		Status: domain.RunStateRunning,
 	}
 	job := &domain.Job{
 		ID:          "job-1",
@@ -446,7 +446,7 @@ func TestTerminalRunCompletion_FailedRunSkipsEndpointSuccess(t *testing.T) {
 		"error":       "failed",
 	}
 
-	completion := newTerminalRunCompletion(run, job, domain.StatusDeadLetter, fields)
+	completion := newTerminalRunCompletion(run, job, domain.RunStateDeadLetter, fields)
 	require.False(t,
 		completion.recordEndpointSuccess,
 	)
@@ -454,7 +454,7 @@ func TestTerminalRunCompletion_FailedRunSkipsEndpointSuccess(t *testing.T) {
 		completion.enqueueWebhook,
 	)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		completion.
 			webhookRun.
 			Status)
@@ -476,15 +476,15 @@ func TestRunWebhookEventType(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		status domain.RunStatus
+		status domain.RunStateName
 		want   string
 		ok     bool
 	}{
-		{status: domain.StatusCompleted, want: domain.WebhookEventRunCompleted, ok: true},
-		{status: domain.StatusFailed, want: domain.WebhookEventRunFailed, ok: true},
-		{status: domain.StatusTimedOut, want: domain.WebhookEventRunTimedOut, ok: true},
-		{status: domain.StatusCanceled, want: domain.WebhookEventRunCanceled, ok: true},
-		{status: domain.StatusQueued, ok: false},
+		{status: domain.RunStateCompleted, want: domain.WebhookEventRunCompleted, ok: true},
+		{status: domain.RunStateFailed, want: domain.WebhookEventRunFailed, ok: true},
+		{status: domain.RunStateTimedOut, want: domain.WebhookEventRunTimedOut, ok: true},
+		{status: domain.RunStateCanceled, want: domain.WebhookEventRunCanceled, ok: true},
+		{status: domain.RunStateQueued, ok: false},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.status), func(t *testing.T) {
@@ -502,7 +502,7 @@ func TestRunSubscriptionWebhookPayload(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   2,
 		Result:    json.RawMessage(`{"ok":true}`),
 	}
@@ -535,7 +535,7 @@ func TestHandleSuccess_EmitsCompletedEvent(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
 	exec.handleSuccess(context.Background(), run, job, nil)
@@ -545,7 +545,7 @@ func TestHandleSuccess_EmitsCompletedEvent(t *testing.T) {
 
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusCompleted {
+		if c.to == domain.RunStateCompleted {
 			found = true
 			break
 		}
@@ -569,7 +569,7 @@ func TestHandleFailure_DeadLetter_AtMaxAttempts(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(3) // At max attempts.
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30) // MaxAttempts=3.
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
@@ -578,7 +578,7 @@ func TestHandleFailure_DeadLetter_AtMaxAttempts(t *testing.T) {
 	calls := store.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusDeadLetter {
+		if c.to == domain.RunStateDeadLetter {
 			found = true
 			break
 		}
@@ -611,7 +611,7 @@ func TestHandleFailure_DLQCapUnderCapDeadLetters(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(3)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
@@ -619,7 +619,7 @@ func TestHandleFailure_DLQCapUnderCapDeadLetters(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
-	require.Equal(t, domain.StatusDeadLetter, calls[len(calls)-1].to)
+	require.Equal(t, domain.RunStateDeadLetter, calls[len(calls)-1].to)
 
 	events := getEvents()
 	require.NotEmpty(t, events)
@@ -634,7 +634,7 @@ func TestHandleTimeout_Terminal_AtMaxAttempts(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(3)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
@@ -643,7 +643,7 @@ func TestHandleTimeout_Terminal_AtMaxAttempts(t *testing.T) {
 	calls := store.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusTimedOut {
+		if c.to == domain.RunStateDeadLetter {
 			found = true
 			break
 		}

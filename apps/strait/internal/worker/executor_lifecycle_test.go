@@ -45,7 +45,7 @@ func TestExecutor_GracefulShutdown(t *testing.T) {
 			TimeoutSecs: 30,
 		}, nil
 	}
-	store.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
+	store.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
 		transitionsMu.Lock()
 		transitions = append(transitions, fmt.Sprintf("%s->%s", from, to))
 		transitionsMu.Unlock()
@@ -59,7 +59,7 @@ func TestExecutor_GracefulShutdown(t *testing.T) {
 				return []domain.JobRun{{
 					ID:      "run-shutdown-1",
 					JobID:   "job-1",
-					Status:  domain.StatusDequeued,
+					Status:  domain.RunStateRunning,
 					Attempt: 1,
 				}}, nil
 			}

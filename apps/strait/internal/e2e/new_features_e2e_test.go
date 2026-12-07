@@ -37,13 +37,10 @@ func TestE2E_DLQ_ListDeadLetterRuns(t *testing.T) {
 	runID := asString(t, triggerResp, "id")
 
 	// Move run to dead_letter via store (simulating executor DLQ)
-	err := testStore.UpdateRunStatus(context.Background(), runID, domain.StatusQueued, domain.StatusDequeued, nil)
+	err := testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 	require.NoError(t, err)
 
-	err = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusDequeued, domain.StatusExecuting, nil)
-	require.NoError(t, err)
-
-	err = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusExecuting, domain.StatusDeadLetter, nil)
+	err = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{"failure_reason": domain.FailureReasonJobError})
 	require.NoError(t, err)
 
 	// List DLQ runs
@@ -79,9 +76,8 @@ func TestE2E_DLQ_ReplayDeadLetterRun(t *testing.T) {
 	runID := asString(t, mustDecodeObject(t, w), "id")
 
 	// Move to dead_letter
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusQueued, domain.StatusDequeued, nil)
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusDequeued, domain.StatusExecuting, nil)
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusExecuting, domain.StatusDeadLetter, nil)
+	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
+	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{"failure_reason": domain.FailureReasonJobError})
 
 	// Replay from DLQ
 	w = doRequest(t, http.MethodPost, fmt.Sprintf("/v1/runs/%s/dlq-replay", runID), "")
@@ -239,8 +235,7 @@ func TestE2E_RunContinuation_SDKContinue(t *testing.T) {
 	runToken := makeE2ERunToken(t, runID)
 
 	// Move run to executing
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusQueued, domain.StatusDequeued, nil)
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{"started_at": time.Now()})
+	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 
 	// SDK continue
 	w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken,
@@ -288,8 +283,7 @@ func TestE2E_RunContinuation_InheritsPayload(t *testing.T) {
 	runID := asString(t, triggerResp, "id")
 	runToken := makeE2ERunToken(t, runID)
 
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusQueued, domain.StatusDequeued, nil)
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{"started_at": time.Now()})
+	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 
 	// Continue WITHOUT payload — should inherit parent's
 	w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken, `{}`)
@@ -357,8 +351,7 @@ func TestE2E_RunContinuation_Lineage(t *testing.T) {
 	runID := asString(t, triggerResp, "id")
 	runToken := makeE2ERunToken(t, runID)
 
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusQueued, domain.StatusDequeued, nil)
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{"started_at": time.Now()})
+	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 
 	// Create continuation
 	w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken,
@@ -400,9 +393,8 @@ func TestE2E_AdaptiveTimeout_FeatureFlagEnabled(t *testing.T) {
 	runID := asString(t, triggerResp, "id")
 
 	// Move to completed to populate health stats.
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusQueued, domain.StatusDequeued, nil)
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{"started_at": time.Now()})
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.StatusExecuting, domain.StatusCompleted, map[string]any{"finished_at": time.Now()})
+	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
+	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()})
 
 	// Verify job health stats via the stats endpoint. The adaptive timeout
 	// feature reads GetJobHealthStats from the store — we can only validate

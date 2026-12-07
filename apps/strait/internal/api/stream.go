@@ -74,7 +74,7 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 		return
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(r.Context(), run.ProjectID, "stream_sse.project_match", "streamSSE", "run", run.ID)
-	if opts.rejectIfTerminal && run.Status.IsTerminal() {
+	if opts.rejectIfTerminal && run.Status.IsFinal() {
 		respondError(w, r, http.StatusGone, "run already in terminal state")
 		return
 	}

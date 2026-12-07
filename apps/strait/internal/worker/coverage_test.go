@@ -76,7 +76,7 @@ func TestPublishEvent_NilPublisher(t *testing.T) {
 	e := &Executor{publisher: nil}
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"}
 	// Should not panic.
-	e.publishEvent(context.Background(), run, map[string]any{"from": "executing", "to": "completed"})
+	e.publishEvent(context.Background(), run, map[string]any{"from": "running", "to": "completed"})
 }
 
 func TestPublishEvent_Success(t *testing.T) {
@@ -93,7 +93,7 @@ func TestPublishEvent_Success(t *testing.T) {
 	e := &Executor{publisher: pub, logger: noopLogger()}
 	run := &domain.JobRun{ID: "run-42", JobID: "job-1", ProjectID: "proj-1"}
 
-	e.publishEvent(context.Background(), run, map[string]any{"from": "executing", "to": "completed"})
+	e.publishEvent(context.Background(), run, map[string]any{"from": "running", "to": "completed"})
 	require.EqualValues(t, 1, pub.calls.Load())
 	require.Equal(t,
 		"run:run-42", capturedChannel,
@@ -111,7 +111,7 @@ func TestPublishEvent_Success(t *testing.T) {
 		"run-42", event["run_id"])
 	require.False(t,
 		event["from"] !=
-			"executing" ||
+			"running" ||
 			event["to"] !=
 				"completed",
 	)
@@ -128,7 +128,7 @@ func TestPublishEvent_PublishError(t *testing.T) {
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"}
 
 	// Should not panic, should log error.
-	e.publishEvent(context.Background(), run, map[string]any{"from": "executing", "to": "failed"})
+	e.publishEvent(context.Background(), run, map[string]any{"from": "running", "to": "failed"})
 	require.EqualValues(t, 1, pub.calls.Load())
 }
 
@@ -454,7 +454,7 @@ func TestSendWebhookWithClient_SuccessFirstAttempt(t *testing.T) {
 	defer srv.Close()
 
 	job := &domain.Job{ID: "job-1", WebhookURL: srv.URL}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusCompleted, Attempt: 1}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateCompleted, Attempt: 1}
 
 	result := sendWebhookWithClientForTest(context.Background(), srv.Client(), job, run, 3)
 	require.True(t,
@@ -557,7 +557,7 @@ func TestSendWebhookWithClient_HMACSignature(t *testing.T) {
 	defer srv.Close()
 
 	job := &domain.Job{ID: "job-1", WebhookURL: srv.URL, WebhookSecret: "test-secret-key"}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateCompleted}
 
 	result := sendWebhookWithClientForTest(context.Background(), srv.Client(), job, run, 1)
 	require.True(t,
@@ -604,7 +604,7 @@ func TestSendWebhookWithClient_PayloadContent(t *testing.T) {
 		ID:        "run-42",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   3,
 		Result:    json.RawMessage(`{"output":"done"}`),
 		Error:     "some error",
@@ -817,7 +817,7 @@ func TestExecutor_HandleSuccess_PublishesAndCallsBack(t *testing.T) {
 	updates := ms.statusUpdates()
 	found := false
 	for _, u := range updates {
-		if u.to == domain.StatusCompleted {
+		if u.to == domain.RunStateCompleted {
 			found = true
 		}
 	}
@@ -873,7 +873,7 @@ func TestExecutor_HandleFailure_PublishesAndCallsBack(t *testing.T) {
 	updates := ms.statusUpdates()
 	found := false
 	for _, u := range updates {
-		if u.to == domain.StatusDeadLetter {
+		if u.to == domain.RunStateDeadLetter {
 			found = true
 		}
 	}
@@ -932,7 +932,7 @@ func TestExecutor_Execute_WithWorkflowPolicyOverride(t *testing.T) {
 	updates := ms.statusUpdates()
 	found := false
 	for _, u := range updates {
-		if u.to == domain.StatusCompleted {
+		if u.to == domain.RunStateCompleted {
 			found = true
 		}
 	}

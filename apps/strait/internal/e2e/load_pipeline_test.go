@@ -56,11 +56,7 @@ func TestLoadPipeline_TriggerDequeueComplete(t *testing.T) {
 	completeStart := time.Now()
 	completed := 0
 	for _, id := range runIDs {
-		err := testStore.UpdateRunStatus(ctx, id, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-		if err != nil {
-			continue
-		}
-		err = testStore.UpdateRunStatus(ctx, id, domain.StatusExecuting, domain.StatusCompleted, map[string]any{
+		err := testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
 			"finished_at": time.Now().UTC(),
 		})
 		if err == nil {
@@ -109,17 +105,13 @@ func TestLoadPipeline_ConcurrentFullLifecycle(t *testing.T) {
 				triggered.Add(1)
 				runID := asString(t, mustDecodeObject(t, resp), "id")
 
-				err := testStore.UpdateRunStatus(ctx, runID, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+				err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 					"started_at": time.Now().UTC(),
 				})
 				if err != nil {
 					continue
 				}
-				err = testStore.UpdateRunStatus(ctx, runID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-				if err != nil {
-					continue
-				}
-				err = testStore.UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusCompleted, map[string]any{
+				err = testStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
 					"finished_at": time.Now().UTC(),
 				})
 				if err == nil {
@@ -173,17 +165,13 @@ func TestLoadPipeline_MultiJobParallel(t *testing.T) {
 				totalTriggered.Add(1)
 				runID := asString(t, mustDecodeObject(t, resp), "id")
 
-				err := testStore.UpdateRunStatus(ctx, runID, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+				err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 					"started_at": time.Now().UTC(),
 				})
 				if err != nil {
 					continue
 				}
-				err = testStore.UpdateRunStatus(ctx, runID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-				if err != nil {
-					continue
-				}
-				err = testStore.UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusCompleted, map[string]any{
+				err = testStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
 					"finished_at": time.Now().UTC(),
 				})
 				if err == nil {
@@ -228,13 +216,12 @@ func TestLoadPipeline_FailureRecovery(t *testing.T) {
 		}
 		runID := asString(t, mustDecodeObject(t, resp), "id")
 
-		_ = testStore.UpdateRunStatus(ctx, runID, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+		_ = testStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 			"started_at": time.Now().UTC(),
 		})
-		_ = testStore.UpdateRunStatus(ctx, runID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
 
 		if i%3 == 0 {
-			err := testStore.UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusFailed, map[string]any{
+			err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateFailed, map[string]any{"failure_reason": domain.FailureReasonJobError,
 				"finished_at": time.Now().UTC(),
 				"error":       "simulated failure",
 			})
@@ -242,7 +229,7 @@ func TestLoadPipeline_FailureRecovery(t *testing.T) {
 				failed++
 			}
 		} else {
-			err := testStore.UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusCompleted, map[string]any{
+			err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
 				"finished_at": time.Now().UTC(),
 			})
 			if err == nil {

@@ -435,19 +435,19 @@ func TestAreJobDependenciesSatisfiedUnit(t *testing.T) {
 		tests := []struct {
 			name       string
 			condition  string
-			runStatus  domain.RunStatus
+			runStatus  domain.RunStateName
 			wantOK     bool
 			wantErr    string
 			wantFilter string
 			runMeta    map[string]string
 			runIDKey   string
 		}{
-			{name: "completed satisfied", condition: "completed", runStatus: domain.StatusCompleted, wantOK: true, wantFilter: "idempotency_key = $2", runIDKey: "idem-1"},
-			{name: "completed not satisfied", condition: "completed", runStatus: domain.StatusFailed, wantOK: false, wantFilter: "metadata->>'dependency_key' = $2", runMeta: map[string]string{"dependency_key": "batch-1"}},
-			{name: "failed satisfied", condition: "failed", runStatus: domain.StatusTimedOut, wantOK: true},
-			{name: "failed not satisfied by canceled", condition: "failed", runStatus: domain.StatusCanceled, wantOK: false},
-			{name: "any satisfied by terminal", condition: "any", runStatus: domain.StatusDeadLetter, wantOK: true},
-			{name: "unknown condition", condition: "mystery", runStatus: domain.StatusCompleted, wantErr: `unknown dependency condition "mystery"`},
+			{name: "completed satisfied", condition: "completed", runStatus: domain.RunStateCompleted, wantOK: true, wantFilter: "idempotency_key = $2", runIDKey: "idem-1"},
+			{name: "completed not satisfied", condition: "completed", runStatus: domain.RunStateFailed, wantOK: false, wantFilter: "metadata->>'dependency_key' = $2", runMeta: map[string]string{"dependency_key": "batch-1"}},
+			{name: "failed satisfied", condition: "failed", runStatus: domain.RunStateTimedOut, wantOK: true},
+			{name: "failed not satisfied by canceled", condition: "failed", runStatus: domain.RunStateCanceled, wantOK: false},
+			{name: "any satisfied by terminal", condition: "any", runStatus: domain.RunStateDeadLetter, wantOK: true},
+			{name: "unknown condition", condition: "mystery", runStatus: domain.RunStateCompleted, wantErr: `unknown dependency condition "mystery"`},
 		}
 
 		for _, tt := range tests {
@@ -475,7 +475,7 @@ func TestAreJobDependenciesSatisfiedUnit(t *testing.T) {
 					return &mockRow{scanFn: func(dest ...any) error {
 						fillRunScanDest(dest, now, true)
 						*(dest[1].(*string)) = "job-2"
-						*(dest[3].(*domain.RunStatus)) = tt.runStatus
+						*(dest[3].(*domain.RunStateName)) = tt.runStatus
 						return nil
 					}}
 				}
@@ -544,17 +544,17 @@ func TestIsFailureTerminalStatusUnit(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		status domain.RunStatus
+		status domain.RunStateName
 		want   bool
 	}{
-		{name: "failed", status: domain.StatusFailed, want: true},
-		{name: "timed out", status: domain.StatusTimedOut, want: true},
-		{name: "crashed", status: domain.StatusCrashed, want: true},
-		{name: "system failed", status: domain.StatusSystemFailed, want: true},
-		{name: "expired", status: domain.StatusExpired, want: true},
-		{name: "dead letter", status: domain.StatusDeadLetter, want: true},
-		{name: "canceled", status: domain.StatusCanceled, want: false},
-		{name: "completed", status: domain.StatusCompleted, want: false},
+		{name: "failed", status: domain.RunStateFailed, want: true},
+		{name: "timed out", status: domain.RunStateTimedOut, want: true},
+		{name: "dead_letter", status: domain.RunStateDeadLetter, want: true},
+		{name: "system failed", status: domain.RunStateDeadLetter, want: true},
+		{name: "expired", status: domain.RunStateExpired, want: true},
+		{name: "dead letter", status: domain.RunStateDeadLetter, want: true},
+		{name: "canceled", status: domain.RunStateCanceled, want: false},
+		{name: "completed", status: domain.RunStateCompleted, want: false},
 	}
 
 	for _, tt := range tests {

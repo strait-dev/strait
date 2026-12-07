@@ -18,8 +18,8 @@ import (
 
 type statusUpdateCall struct {
 	id     string
-	from   domain.RunStatus
-	to     domain.RunStatus
+	from   domain.RunStateName
+	to     domain.RunStateName
 	fields map[string]any
 }
 
@@ -30,8 +30,8 @@ type mockExecutorStore struct {
 	getWorkflowStepRunFn     func(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
 	getWorkflowRunFn         func(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	listStepsByWorkflowVerFn func(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
-	updateRunStatusFn        func(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error
-	snoozeRunWithLockFn      func(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error
+	updateRunStatusFn        func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	snoozeRunWithLockFn      func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	updateHeartbeatFn        func(ctx context.Context, id string) error
 	batchUpdateHeartbeatFn   func(ctx context.Context, ids []string) error
 	scheduleRetryFn          func(ctx context.Context, runID string, at time.Time, attempt int) error
@@ -78,7 +78,7 @@ func (m *mockExecutorStore) GetJobAtVersion(ctx context.Context, jobID string, v
 	return m.GetJob(ctx, jobID)
 }
 
-func (m *mockExecutorStore) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+func (m *mockExecutorStore) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 	m.mu.Lock()
 	m.statusCalls = append(m.statusCalls, statusUpdateCall{
 		id:     id,
@@ -94,7 +94,7 @@ func (m *mockExecutorStore) UpdateRunStatus(ctx context.Context, id string, from
 	return m.updateRunStatusFn(ctx, id, from, to, fields)
 }
 
-func (m *mockExecutorStore) SnoozeRunWithLock(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+func (m *mockExecutorStore) SnoozeRunWithLock(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 	m.mu.Lock()
 	m.statusCalls = append(m.statusCalls, statusUpdateCall{
 		id:     id,
@@ -328,10 +328,10 @@ func (m *mockExecutorStore) statusUpdates() []statusUpdateCall {
 func requireRetryTransition(t *testing.T, calls []statusUpdateCall) statusUpdateCall {
 	t.Helper()
 
-	return requireStatusTransition(t, calls, domain.StatusExecuting, domain.StatusQueued)
+	return requireStatusTransition(t, calls, domain.RunStateRunning, domain.RunStateQueued)
 }
 
-func requireStatusTransition(t *testing.T, calls []statusUpdateCall, from, to domain.RunStatus) statusUpdateCall {
+func requireStatusTransition(t *testing.T, calls []statusUpdateCall, from, to domain.RunStateName) statusUpdateCall {
 	t.Helper()
 
 	for _, call := range calls {
@@ -345,7 +345,7 @@ func requireStatusTransition(t *testing.T, calls []statusUpdateCall, from, to do
 	return statusUpdateCall{}
 }
 
-func requireOnlyStatusTransition(t *testing.T, calls []statusUpdateCall, from, to domain.RunStatus) statusUpdateCall {
+func requireOnlyStatusTransition(t *testing.T, calls []statusUpdateCall, from, to domain.RunStateName) statusUpdateCall {
 	t.Helper()
 	require.Len(t, calls,
 		1)
@@ -375,7 +375,7 @@ func requireRetryWithoutPriority(t *testing.T, calls []statusUpdateCall) {
 	}
 }
 
-func requireStatusUpdateTo(t *testing.T, calls []statusUpdateCall, to domain.RunStatus) statusUpdateCall {
+func requireStatusUpdateTo(t *testing.T, calls []statusUpdateCall, to domain.RunStateName) statusUpdateCall {
 	t.Helper()
 
 	for _, call := range calls {
@@ -389,7 +389,7 @@ func requireStatusUpdateTo(t *testing.T, calls []statusUpdateCall, to domain.Run
 	return statusUpdateCall{}
 }
 
-func requireNoStatusUpdateTo(t *testing.T, calls []statusUpdateCall, to domain.RunStatus) {
+func requireNoStatusUpdateTo(t *testing.T, calls []statusUpdateCall, to domain.RunStateName) {
 	t.Helper()
 
 	for _, call := range calls {
@@ -397,7 +397,7 @@ func requireNoStatusUpdateTo(t *testing.T, calls []statusUpdateCall, to domain.R
 	}
 }
 
-func requireLastStatusUpdateTo(t *testing.T, calls []statusUpdateCall, to domain.RunStatus) statusUpdateCall {
+func requireLastStatusUpdateTo(t *testing.T, calls []statusUpdateCall, to domain.RunStateName) statusUpdateCall {
 	t.Helper()
 	require.NotEmpty(t, calls)
 
@@ -472,7 +472,7 @@ func testRun(attempt int) *domain.JobRun {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusDequeued,
+		Status:    domain.RunStateRunning,
 		Attempt:   attempt,
 		Payload:   json.RawMessage(`{"hello":"world"}`),
 	}

@@ -39,7 +39,7 @@ func TestHandleRunStream_CrossProjectReturns404(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-victim",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 	}
@@ -63,7 +63,7 @@ func TestHandleRunLogStream_CrossProjectReturns404(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-victim",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 	}
@@ -82,7 +82,7 @@ func TestHandleRunStream_EnvironmentScopedCallerCannotStreamForeignEnvironment(t
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-staging", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -117,7 +117,7 @@ func TestHandleRunLogStream_EnvironmentScopedCallerCannotStreamForeignEnvironmen
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-staging", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -183,7 +183,7 @@ func TestHandleRunStream_TerminalRun(t *testing.T) {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusCompleted,
+				Status:    domain.RunStateCompleted,
 				Attempt:   1,
 			}, nil
 		},
@@ -205,7 +205,7 @@ func TestHandleRunStream_NoPubSub(t *testing.T) {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 				Attempt:   1,
 			}, nil
 		},
@@ -237,7 +237,7 @@ func TestHandleRunStream_RejectsWhenProjectSSELimitExceeded(t *testing.T) {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 				Attempt:   1,
 			}, nil
 		},
@@ -275,7 +275,7 @@ func TestHandleRunLogStream_RejectsWhenProjectSSELimitExceeded(t *testing.T) {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 				Attempt:   1,
 			}, nil
 		},
@@ -313,7 +313,7 @@ func TestHandleRunStream_SubscribeError(t *testing.T) {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 				Attempt:   1,
 			}, nil
 		},
@@ -346,7 +346,7 @@ func TestHandleRunStream_ReceivesMessage(t *testing.T) {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 				Attempt:   1,
 			}, nil
 		},
@@ -385,7 +385,7 @@ func TestHandleRunStream_ClientDisconnect(t *testing.T) {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 				Attempt:   1,
 			}, nil
 		},
@@ -420,12 +420,12 @@ func TestHandleRunStream_ClientDisconnect(t *testing.T) {
 func TestHandleRunStream_TerminalStatuses(t *testing.T) {
 	t.Parallel()
 
-	terminalStatuses := []domain.RunStatus{
-		domain.StatusCompleted,
-		domain.StatusFailed,
-		domain.StatusTimedOut,
-		domain.StatusCanceled,
-		domain.StatusExpired,
+	terminalStatuses := []domain.RunStateName{
+		domain.RunStateCompleted,
+		domain.RunStateFailed,
+		domain.RunStateTimedOut,
+		domain.RunStateCanceled,
+		domain.RunStateExpired,
 	}
 
 	for _, status := range terminalStatuses {
@@ -461,7 +461,7 @@ func TestHandleRunStream_SSEHeaders(t *testing.T) {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 				Attempt:   1,
 			}, nil
 		},
@@ -497,11 +497,11 @@ func TestHandleRunStream_NonTerminalStatuses(t *testing.T) {
 	t.Parallel()
 
 	// These are non-terminal statuses that should allow streaming
-	nonTerminalStatuses := []domain.RunStatus{
-		domain.StatusQueued,
-		domain.StatusDequeued,
-		domain.StatusExecuting,
-		domain.StatusDelayed,
+	nonTerminalStatuses := []domain.RunStateName{
+		domain.RunStateQueued,
+		domain.RunStateRunning,
+		domain.RunStateRunning,
+		domain.RunStateScheduled,
 	}
 
 	for _, status := range nonTerminalStatuses {

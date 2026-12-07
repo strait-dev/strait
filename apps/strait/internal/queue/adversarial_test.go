@@ -64,7 +64,7 @@ func TestEnqueue_AdversarialIdempotencyKey(t *testing.T) {
 	err := q.Enqueue(context.Background(), run)
 	require.NoError(t, err)
 	assert.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 		run.Status,
 	)
 }

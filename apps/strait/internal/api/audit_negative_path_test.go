@@ -123,9 +123,9 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			body:   "",
 			setup: func(ms *APIStoreMock) {
 				ms.GetRunFunc = func(_ context.Context, id string) (*domain.JobRun, error) {
-					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusQueued}, nil
+					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateQueued}, nil
 				}
-				ms.UpdateRunStatusFunc = func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+				ms.UpdateRunStatusFunc = func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 					return forcedErr
 				}
 			},

@@ -25,7 +25,7 @@ func TestSnoozeRun_IntMaxSnoozeCount_NoOverflow(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0) // unlimited
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	run.Metadata = map[string]string{"snooze_count": strconv.Itoa(math.MaxInt)}
 
 	exec.snoozeRun(context.Background(), run, "circuit breaker open", nil)
@@ -51,7 +51,7 @@ func TestSnoozeRun_NegativeSnoozeCount_TreatsAsZero(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	run.Metadata = map[string]string{"snooze_count": "-5"}
 
 	exec.snoozeRun(context.Background(), run, "circuit breaker open", nil)
@@ -69,7 +69,7 @@ func TestSnoozeRun_EmptyMetadataMap(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	run.Metadata = map[string]string{} // empty, not nil
 
 	exec.snoozeRun(context.Background(), run, "bulkhead full", nil)
@@ -86,7 +86,7 @@ func TestSnoozeRun_EmptyReason(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	exec.snoozeRun(context.Background(), run, "", nil)
 
 	calls := store.statusUpdates()
@@ -98,9 +98,9 @@ func TestSnoozeRun_MaxExceeded_HandleSystemFailureFails(t *testing.T) {
 	t.Parallel()
 	callCount := 0
 	store := &mockExecutorStore{
-		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
 			callCount++
-			if to == domain.StatusSystemFailed {
+			if to == domain.RunStateDeadLetter {
 				return errors.New("db connection lost")
 			}
 			return nil
@@ -109,7 +109,7 @@ func TestSnoozeRun_MaxExceeded_HandleSystemFailureFails(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 1)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	run.Metadata = map[string]string{"snooze_count": "1"} // increment to 2, exceeds max=1
 
 	// Should not panic even when handleSystemFailure fails.
@@ -128,7 +128,7 @@ func TestSnoozeRun_CancelledContext(t *testing.T) {
 	cancel() // already cancelled
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	// Should not panic with cancelled context.
 	exec.snoozeRun(ctx, run, "circuit breaker open", nil)
 }
@@ -139,7 +139,7 @@ func TestSnoozeRun_SequentialSnoozes_CountIncrementsMonotonically(t *testing.T) 
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 
 	for i := range 5 {
 		run.Metadata = map[string]string{"snooze_count": strconv.Itoa(i)}
@@ -165,8 +165,8 @@ func TestSnoozeRunFromExecuting_EmptyReason(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
-	exec.snoozeRunFromExecuting(context.Background(), run, "", nil)
+	run.Status = domain.RunStateRunning
+	exec.snoozeRunAfterStart(context.Background(), run, "", nil)
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
@@ -185,7 +185,7 @@ func TestHandleFailure_Retry_NotAtMaxAttempts(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 5, 30)
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 
@@ -194,7 +194,7 @@ func TestHandleFailure_Retry_NotAtMaxAttempts(t *testing.T) {
 	calls := store.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.from == domain.StatusExecuting && c.to == domain.StatusQueued {
+		if c.from == domain.RunStateRunning && c.to == domain.RunStateQueued {
 			found = true
 			require.EqualValues(t, 2, c.fields["attempt"])
 
@@ -225,7 +225,7 @@ func TestHandleFailure_ZeroAttempt(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(0) // Attempt = 0, abnormal state.
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
@@ -237,7 +237,7 @@ func TestHandleFailure_ZeroAttempt(t *testing.T) {
 
 	// attempt 0 < maxAttempts 3, so it should retry with attempt=1.
 	for _, c := range calls {
-		if c.to == domain.StatusQueued {
+		if c.to == domain.RunStateQueued {
 			require.EqualValues(t, 1, c.fields["attempt"])
 
 			return
@@ -254,7 +254,7 @@ func TestHandleFailure_ClientError_NoRetry(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 5, 30)
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 
@@ -265,12 +265,12 @@ func TestHandleFailure_ClientError_NoRetry(t *testing.T) {
 	// Client errors should NOT retry — should go straight to dead letter.
 	for _, c := range calls {
 		require.NotEqual(t, domain.
-			StatusQueued,
+			RunStateQueued,
 			c.to)
 	}
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusDeadLetter {
+		if c.to == domain.RunStateDeadLetter {
 			found = true
 			break
 		}
@@ -287,7 +287,7 @@ func TestHandleTimeout_Retry_NotAtMaxAttempts(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 5, 30)
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 
@@ -296,7 +296,7 @@ func TestHandleTimeout_Retry_NotAtMaxAttempts(t *testing.T) {
 	calls := store.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.from == domain.StatusExecuting && c.to == domain.StatusQueued {
+		if c.from == domain.RunStateRunning && c.to == domain.RunStateQueued {
 			found = true
 			break
 		}
@@ -330,7 +330,7 @@ func TestHandleSuccess_CircuitBreakerFailure_StillCompletes(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
 	exec.handleSuccess(context.Background(), run, job, nil)
@@ -338,7 +338,7 @@ func TestHandleSuccess_CircuitBreakerFailure_StillCompletes(t *testing.T) {
 	calls := store.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusCompleted {
+		if c.to == domain.RunStateCompleted {
 			found = true
 			break
 		}
@@ -350,7 +350,7 @@ func TestHandleSuccess_CircuitBreakerFailure_StillCompletes(t *testing.T) {
 func TestHandleSuccess_CompleteRunFails_NoEvent(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return errors.New("db write failed")
 		},
 		getJobHealthStatsFn: func(_ context.Context, _ string, _ time.Time) (*orcstore.JobHealthStats, error) {
@@ -362,7 +362,7 @@ func TestHandleSuccess_CompleteRunFails_NoEvent(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
 	exec.handleSuccess(context.Background(), run, job, nil)
@@ -503,30 +503,12 @@ func TestEmit_ConcurrentEmits_NoRace(t *testing.T) {
 
 func TestIsTerminalStatus_MatchesDomainIsTerminal(t *testing.T) {
 	t.Parallel()
-	// Every status that domain.IsTerminal() considers terminal must also
-	// be terminal in our local isTerminalStatus.
-	allStatuses := []domain.RunStatus{
-		domain.StatusDelayed,
-		domain.StatusQueued,
-		domain.StatusDequeued,
-		domain.StatusExecuting,
-		domain.StatusWaiting,
-		domain.StatusCompleted,
-		domain.StatusFailed,
-		domain.StatusTimedOut,
-		domain.StatusCrashed,
-		domain.StatusSystemFailed,
-		domain.StatusCanceled,
-		domain.StatusExpired,
-		domain.StatusDeadLetter,
-		domain.StatusReplayStaged,
-		domain.StatusPaused,
-	}
-
-	for _, s := range allStatuses {
+	// Every state the domain calls final must also be terminal in the local
+	// isTerminalStatus.
+	for _, s := range domain.RunStates() {
 		t.Run(string(s), func(t *testing.T) {
 			got := isTerminalStatus(s)
-			want := s.IsTerminal()
+			want := s.IsFinal()
 			require.Equal(t,
 				want, got,
 			)
@@ -544,8 +526,8 @@ func TestMetricsSubscriber_NilRun_TerminalEvent_NoPanic(t *testing.T) {
 	// Terminal event with nil Run — should not panic.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 		Run:        nil,
 	})
 }
@@ -559,8 +541,8 @@ func TestMetricsSubscriber_ZeroDuration_NotRecorded(t *testing.T) {
 	// StartedAt == FinishedAt -> duration = 0 -> should not record.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 		Run: &domain.JobRun{
 			ID:         "run-1",
 			StartedAt:  &now,
@@ -578,8 +560,8 @@ func TestMetricsSubscriber_NegativeDuration_NotRecorded(t *testing.T) {
 	finish := start.Add(-5 * time.Second) // Finish before start.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 		Run: &domain.JobRun{
 			ID:         "run-1",
 			StartedAt:  &start,
@@ -598,8 +580,8 @@ func TestMetricsSubscriber_CrashedStatus_RecordsDuration(t *testing.T) {
 	// StatusCrashed is terminal — should record RunDuration (this was previously broken).
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventSystemFailed,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCrashed,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateDeadLetter,
 		Run: &domain.JobRun{
 			ID:         "run-1",
 			StartedAt:  &start,
@@ -617,8 +599,8 @@ func TestMetricsSubscriber_CanceledStatus_RecordsDuration(t *testing.T) {
 	end := time.Now()
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventSystemFailed,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCanceled,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCanceled,
 		Run: &domain.JobRun{
 			ID:         "run-1",
 			StartedAt:  &start,
@@ -636,8 +618,8 @@ func TestMetricsSubscriber_ExpiredStatus_RecordsDuration(t *testing.T) {
 	end := time.Now()
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventSystemFailed,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusExpired,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateExpired,
 		Run: &domain.JobRun{
 			ID:         "run-1",
 			StartedAt:  &start,
@@ -656,8 +638,8 @@ func TestPubSubSubscriber_EmptyRunID(t *testing.T) {
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
 		Run:        &domain.JobRun{ID: "", JobID: "j1", ProjectID: "p1"},
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusCompleted,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateCompleted,
 	})
 
 	calls := pub.publishCalls()
@@ -680,12 +662,12 @@ func TestCompleteRunWithWebhook_CancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	// Should not panic with cancelled context. The store mock will still succeed.
 	err := exec.completeRunWithWebhook(ctx, run, job,
-		domain.StatusCompleted, map[string]any{})
+		domain.RunStateCompleted, map[string]any{})
 	require.NoError(
 		t, err)
 }
@@ -695,12 +677,12 @@ func TestCompleteRunWithWebhook_NilFields(t *testing.T) {
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	// nil fields map should not panic.
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.StatusCompleted, nil)
+		domain.RunStateCompleted, nil)
 	require.NoError(
 		t, err)
 }

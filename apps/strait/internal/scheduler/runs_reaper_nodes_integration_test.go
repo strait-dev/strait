@@ -40,7 +40,7 @@ func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
 			_, err := pool.Exec(ctx, `
 				UPDATE job_run_state
 				SET status = $2, started_at = $3, heartbeat_at = $4, finished_at = NULL, updated_at = NOW()
-				WHERE run_id = $1`, id, domain.StatusExecuting, stale.Add(-5*time.Minute), stale)
+				WHERE run_id = $1`, id, domain.RunStateRunning, stale.Add(-5*time.Minute), stale)
 			require.NoError(t, err)
 			_, err = pool.Exec(ctx, `INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared) VALUES ($1, $2, FALSE)`, id, stale)
 			require.NoError(t, err)
@@ -64,7 +64,7 @@ func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
 		for _, id := range ids {
 			got, err := st.GetRun(ctx, id)
 			require.NoError(t, err)
-			assert.Equal(t, domain.StatusQueued, got.Status, "run %s is requeued for its retry", id)
+			assert.Equal(t, domain.RunStateQueued, got.Status, "run %s is requeued for its retry", id)
 			assert.EqualValues(t, 2, got.Attempt, "run %s moved exactly once", id)
 
 			var retries int

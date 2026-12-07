@@ -63,7 +63,7 @@ func (q *Queries) AggregateHourlyStats(ctx context.Context, hour time.Time) erro
 			FROM job_runs jr
 			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 			WHERE jr.created_at >= $1 AND jr.created_at < $2
-			  AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'canceled')
+			  AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'dead_letter', 'timed_out', 'canceled')
 		)
 		INSERT INTO job_stats_hourly (job_id, project_id, hour, total, completed, failed, timed_out, canceled, avg_duration_ms, p95_duration_ms, total_cost_microusd)
 		SELECT
@@ -72,7 +72,7 @@ func (q *Queries) AggregateHourlyStats(ctx context.Context, hour time.Time) erro
 			$1 AS hour,
 			COUNT(*) AS total,
 			COUNT(*) FILTER (WHERE tr.status = 'completed') AS completed,
-			COUNT(*) FILTER (WHERE tr.status = 'failed') AS failed,
+			COUNT(*) FILTER (WHERE tr.status IN ('failed', 'dead_letter')) AS failed,
 			COUNT(*) FILTER (WHERE tr.status = 'timed_out') AS timed_out,
 			COUNT(*) FILTER (WHERE tr.status = 'canceled') AS canceled,
 			COALESCE(AVG(EXTRACT(EPOCH FROM (tr.finished_at - tr.started_at)) * 1000)::BIGINT, 0) AS avg_duration_ms,
@@ -129,7 +129,7 @@ func (q *Queries) GetPerformanceAnalytics(ctx context.Context, projectID string,
 			COALESCE(AVG(EXTRACT(EPOCH FROM (r.finished_at - r.started_at))), 0) as avg_duration,
 			COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (r.finished_at - r.started_at))), 0) as p95_duration,
 			COUNT(*) as total_runs,
-			COUNT(*) FILTER (WHERE r.status = 'failed') as failed_runs
+			COUNT(*) FILTER (WHERE r.status IN ('failed', 'dead_letter')) as failed_runs
 		FROM runs r
 		JOIN jobs j ON j.id = r.job_id
 		WHERE r.finished_at IS NOT NULL
@@ -165,7 +165,7 @@ func (q *Queries) GetPerformanceAnalytics(ctx context.Context, projectID string,
 		)
 		SELECT
 			COUNT(*) FILTER (WHERE status = 'completed') as completed,
-			COUNT(*) FILTER (WHERE status = 'failed') as failed,
+			COUNT(*) FILTER (WHERE status IN ('failed', 'dead_letter')) as failed,
 			COUNT(*) FILTER (WHERE status = 'timed_out') as timed_out,
 			COUNT(*) FILTER (WHERE status = 'canceled') as canceled
 		FROM runs`

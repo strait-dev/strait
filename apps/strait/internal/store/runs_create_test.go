@@ -59,7 +59,7 @@ func TestCreateRunPassesJobConfigSnapshot(t *testing.T) {
 		ID:                      "run-1",
 		JobID:                   "job-1",
 		ProjectID:               "project-1",
-		Status:                  domain.StatusQueued,
+		Status:                  domain.RunStateQueued,
 		Attempt:                 1,
 		TriggeredBy:             domain.TriggerManual,
 		JobEnabled:              &enabled,

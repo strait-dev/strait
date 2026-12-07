@@ -88,11 +88,11 @@ func TestDispatch_ConnectionRefused_Fails(t *testing.T) {
 	last := calls[len(calls)-1]
 	require.False(t,
 		last.to != domain.
-			StatusDeadLetter &&
+			RunStateDeadLetter &&
 			last.to !=
-				domain.StatusSystemFailed &&
+				domain.RunStateDeadLetter &&
 			last.to !=
-				domain.StatusFailed,
+				domain.RunStateFailed,
 	)
 }
 
@@ -112,7 +112,7 @@ func TestDispatch_NilJobLookup_SystemFails(t *testing.T) {
 
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
-	require.Equal(t, domain.StatusSystemFailed, calls[0].to)
+	require.Equal(t, domain.RunStateDeadLetter, calls[0].to)
 }
 
 func TestDispatch_JobLookupError_SystemFails(t *testing.T) {
@@ -131,7 +131,7 @@ func TestDispatch_JobLookupError_SystemFails(t *testing.T) {
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
 	require.Equal(t,
-		domain.StatusSystemFailed,
+		domain.RunStateDeadLetter,
 
 		calls[0].to)
 }
@@ -164,7 +164,7 @@ func TestDispatch_ZeroMaxAttempts_ExecutesOnce(t *testing.T) {
 	// Should go directly to dead_letter.
 	last := calls[len(calls)-1]
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		last.
 			to)
 }
@@ -202,8 +202,8 @@ func TestDispatch_ContextCancellation_HandledGracefully(t *testing.T) {
 	require.NotEmpty(t, calls)
 	require.False(t,
 		calls[0].from !=
-			domain.StatusDequeued ||
-			calls[0].to != domain.StatusExecuting,
+			domain.RunStateRunning ||
+			calls[0].to != domain.RunStateRunning,
 	)
 	require.GreaterOrEqual(t, len(calls), 2)
 
@@ -232,8 +232,8 @@ func TestDispatch_ConcurrentSameRunID_OnlyOneExecutes(t *testing.T) {
 	st.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
 		return testJob(srv.URL, 1, 5), nil
 	}
-	st.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
-		if from == domain.StatusDequeued && to == domain.StatusExecuting {
+	st.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
+		if from == domain.RunStateRunning && to == domain.RunStateRunning {
 			n := updateCount.Add(1)
 			if n > 1 {
 				// Second caller loses the status transition race.
@@ -304,7 +304,7 @@ func TestDispatch_LargePayload_NoOOMPanic(t *testing.T) {
 	calls := st.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusCompleted {
+		if c.to == domain.RunStateCompleted {
 			found = true
 			break
 		}
@@ -342,7 +342,7 @@ func TestDispatch_RetryStrategy_Exponential_RetriesOnFailure(t *testing.T) {
 	// Should transition to executing then to queued (retry) since attempt < maxAttempts.
 	hasRetry := false
 	for _, c := range calls {
-		if c.to == domain.StatusQueued {
+		if c.to == domain.RunStateQueued {
 			hasRetry = true
 			break
 		}
@@ -400,7 +400,7 @@ func TestDispatch_RetryStrategy_Fixed_RetriesOnFailure(t *testing.T) {
 	calls := st.statusUpdates()
 	hasRetry := false
 	for _, c := range calls {
-		if c.to == domain.StatusQueued {
+		if c.to == domain.RunStateQueued {
 			hasRetry = true
 			break
 		}
@@ -434,7 +434,7 @@ func TestDispatch_NonJSONResponse_Completes(t *testing.T) {
 	calls := st.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusCompleted {
+		if c.to == domain.RunStateCompleted {
 			found = true
 			break
 		}
@@ -465,7 +465,7 @@ func TestDispatch_CircuitBreakerOpen_Snoozes(t *testing.T) {
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
 	require.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 		calls[0].to)
 
 	// Should snooze back to queued.
@@ -492,7 +492,7 @@ func TestDispatch_CircuitBreakerCheckError_SystemFails(t *testing.T) {
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
 	require.Equal(t,
-		domain.StatusSystemFailed,
+		domain.RunStateDeadLetter,
 
 		calls[0].to)
 }
@@ -517,7 +517,7 @@ func TestDispatch_EmptyEndpointURL_Fails(t *testing.T) {
 
 	// Should fail because empty URL causes HTTP dispatch error.
 	last := calls[len(calls)-1]
-	require.NotEqual(t, domain.StatusCompleted,
+	require.NotEqual(t, domain.RunStateCompleted,
 
 		last.to,
 	)
@@ -547,7 +547,7 @@ func TestDispatch_Endpoint429_Retries(t *testing.T) {
 	calls := st.statusUpdates()
 	hasRetry := false
 	for _, c := range calls {
-		if c.to == domain.StatusQueued {
+		if c.to == domain.RunStateQueued {
 			hasRetry = true
 			break
 		}
@@ -579,7 +579,7 @@ func TestDispatch_EmptyResponseBody_Completes(t *testing.T) {
 	calls := st.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusCompleted {
+		if c.to == domain.RunStateCompleted {
 			found = true
 			break
 		}
@@ -608,7 +608,7 @@ func TestDispatch_UnknownExecutionMode_SystemFails(t *testing.T) {
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
 	require.Equal(t,
-		domain.StatusSystemFailed,
+		domain.RunStateDeadLetter,
 
 		calls[0].to)
 }
@@ -629,8 +629,8 @@ func TestDispatch_StatusUpdateFails_StopsProcessing(t *testing.T) {
 	st.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
 		return testJob(srv.URL, 1, 5), nil
 	}
-	st.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
-		if from == domain.StatusDequeued && to == domain.StatusExecuting {
+	st.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
+		if from == domain.RunStateRunning && to == domain.RunStateRunning {
 			return errors.New("concurrent modification")
 		}
 		return nil
@@ -676,7 +676,7 @@ func TestDispatch_BulkheadFull_Snoozes(t *testing.T) {
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
 	require.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 		calls[0].to)
 
 	// Release the slot.
@@ -707,7 +707,7 @@ func TestDispatch_Endpoint503_RetriesWithAttemptsRemaining(t *testing.T) {
 	calls := st.statusUpdates()
 	hasRetry := false
 	for _, c := range calls {
-		if c.to == domain.StatusQueued {
+		if c.to == domain.RunStateQueued {
 			hasRetry = true
 			break
 		}
@@ -751,7 +751,7 @@ func TestDispatch_AdaptiveTimeout_CompletesWithP95Stats(t *testing.T) {
 	calls := st.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusCompleted {
+		if c.to == domain.RunStateCompleted {
 			found = true
 			break
 		}

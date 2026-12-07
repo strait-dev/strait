@@ -53,7 +53,7 @@ const (
 	TagDrainID        SentryTag = "drain_id"
 	TagBatchID        SentryTag = "batch_id"
 	TagAttempt        SentryTag = "attempt"
-	TagErrorClass     SentryTag = "error_class"
+	TagFailureReason  SentryTag = "failure_reason"
 )
 
 const (
@@ -128,7 +128,7 @@ var knownSentryTags = map[string]SentryTag{
 	string(TagDrainID):        TagDrainID,
 	string(TagBatchID):        TagBatchID,
 	string(TagAttempt):        TagAttempt,
-	string(TagErrorClass):     TagErrorClass,
+	string(TagFailureReason):  TagFailureReason,
 
 	// Backward-compatible aliases already emitted by older capture paths.
 	"workflow_run_id": TagWorkflowID,

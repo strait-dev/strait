@@ -76,9 +76,9 @@ func (s *Server) resolveTriggerIdempotencyConflict(ctx context.Context, job *dom
 }
 
 type triggerIdempotencyResponse struct {
-	ID             string           `json:"id"`
-	Status         domain.RunStatus `json:"status"`
-	IdempotencyHit bool             `json:"idempotency_hit"`
+	ID             string              `json:"id"`
+	Status         domain.RunStateName `json:"status,omitempty" required:"true"`
+	IdempotencyHit bool                `json:"idempotency_hit"`
 }
 
 func idempotencyResponse(run *domain.JobRun) *rawStatusError {

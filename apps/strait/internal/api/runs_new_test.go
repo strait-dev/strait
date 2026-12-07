@@ -63,7 +63,7 @@ func TestHandleRescheduleRun_Success(t *testing.T) {
 				ID:          id,
 				JobID:       "job-1",
 				ProjectID:   "proj-1",
-				Status:      domain.StatusDelayed,
+				Status:      domain.RunStateScheduled,
 				ScheduledAt: &scheduledAt,
 			}, nil
 		},
@@ -161,7 +161,7 @@ func TestHandleListRuns_TriggeredByFilter(t *testing.T) {
 
 	var capturedTriggeredBy *string
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, triggeredBy, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, triggeredBy, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			capturedTriggeredBy = triggeredBy
 			return []domain.JobRun{}, nil
 		},
@@ -180,7 +180,7 @@ func TestHandleListRuns_ExecutionModeFilter_HTTP(t *testing.T) {
 
 	var capturedMode *domain.ExecutionMode
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, em *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, em *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			capturedMode = em
 			return []domain.JobRun{}, nil
 		},
@@ -214,7 +214,7 @@ func TestHandleListRuns_ExecutionModeFilter_NoFilter(t *testing.T) {
 
 	var capturedMode *domain.ExecutionMode
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, em *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, em *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			capturedMode = em
 			return []domain.JobRun{}, nil
 		},
@@ -230,14 +230,14 @@ func TestHandleListRuns_ExecutionModeFilter_NoFilter(t *testing.T) {
 func TestHandleListRuns_StatusesMultiValueFiltersResults_Unit(t *testing.T) {
 	t.Parallel()
 
-	var capturedStatus *domain.RunStatus
+	var capturedStatus *domain.RunStateName
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, status *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, status *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			capturedStatus = status
 			return []domain.JobRun{
-				{ID: "run-failed", Status: domain.StatusFailed, CreatedAt: time.Now().Add(-time.Minute)},
-				{ID: "run-timed-out", Status: domain.StatusTimedOut, CreatedAt: time.Now().Add(-2 * time.Minute)},
-				{ID: "run-completed", Status: domain.StatusCompleted, CreatedAt: time.Now().Add(-3 * time.Minute)},
+				{ID: "run-failed", Status: domain.RunStateFailed, CreatedAt: time.Now().Add(-time.Minute)},
+				{ID: "run-timed-out", Status: domain.RunStateTimedOut, CreatedAt: time.Now().Add(-2 * time.Minute)},
+				{ID: "run-completed", Status: domain.RunStateCompleted, CreatedAt: time.Now().Add(-3 * time.Minute)},
 			}, nil
 		},
 	}
@@ -268,11 +268,11 @@ func TestHandleListRuns_TagFilterComposesWithExecutionMode(t *testing.T) {
 
 	var capturedMode *domain.ExecutionMode
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, executionMode *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, executionMode *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			capturedMode = executionMode
 			return []domain.JobRun{
-				{ID: "run-infra", Status: domain.StatusFailed, Tags: map[string]string{"team": "infra"}, CreatedAt: time.Now().Add(-time.Minute)},
-				{ID: "run-app", Status: domain.StatusFailed, Tags: map[string]string{"team": "app"}, CreatedAt: time.Now().Add(-2 * time.Minute)},
+				{ID: "run-infra", Status: domain.RunStateFailed, Tags: map[string]string{"team": "infra"}, CreatedAt: time.Now().Add(-time.Minute)},
+				{ID: "run-app", Status: domain.RunStateFailed, Tags: map[string]string{"team": "app"}, CreatedAt: time.Now().Add(-2 * time.Minute)},
 			}, nil
 		},
 	}
@@ -482,11 +482,11 @@ func TestHandlePauseRun_HTTPRun_CanBePaused(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getCalls++
 			if getCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting, ExecutionMode: domain.ExecutionModeHTTP}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateRunning, ExecutionMode: domain.ExecutionModeHTTP}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusPaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStatePaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -503,7 +503,7 @@ func TestHandlePauseRun_AlreadyPaused(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusPaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStatePaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
 		},
 	}
 
@@ -519,7 +519,7 @@ func TestHandlePauseRun_TerminalRun(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusCompleted, ExecutionMode: domain.ExecutionModeHTTP}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateCompleted, ExecutionMode: domain.ExecutionModeHTTP}, nil
 		},
 	}
 
@@ -539,13 +539,13 @@ func TestHandleResumeRun_RequeuesRun(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getCalls++
 			if getCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusPaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStatePaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusQueued, ExecutionMode: domain.ExecutionModeHTTP}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeHTTP}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
-			require.Equal(t, domain.StatusPaused, from)
-			require.Equal(t, domain.StatusQueued, to)
+		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
+			require.Equal(t, domain.RunStatePaused, from)
+			require.Equal(t, domain.RunStateQueued, to)
 
 			return nil
 		},
@@ -563,7 +563,7 @@ func TestHandleResumeRun_NotPaused(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting, ExecutionMode: domain.ExecutionModeHTTP}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning, ExecutionMode: domain.ExecutionModeHTTP}, nil
 		},
 	}
 
@@ -580,7 +580,7 @@ func TestHandleRestartRun_WrongStatus_Rejected(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusCompleted, ExecutionMode: domain.ExecutionModeHTTP}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateCompleted, ExecutionMode: domain.ExecutionModeHTTP}, nil
 		},
 	}
 
@@ -597,14 +597,14 @@ func TestIsRestartableRunStatus(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		status domain.RunStatus
+		status domain.RunStateName
 		want   bool
 	}{
-		{name: "executing", status: domain.StatusExecuting, want: true},
-		{name: "paused", status: domain.StatusPaused, want: true},
-		{name: "completed", status: domain.StatusCompleted, want: false},
-		{name: "failed", status: domain.StatusFailed, want: false},
-		{name: "queued", status: domain.StatusQueued, want: false},
+		{name: "running", status: domain.RunStateRunning, want: true},
+		{name: "paused", status: domain.RunStatePaused, want: true},
+		{name: "completed", status: domain.RunStateCompleted, want: false},
+		{name: "failed", status: domain.RunStateFailed, want: false},
+		{name: "queued", status: domain.RunStateQueued, want: false},
 	}
 
 	for _, tt := range tests {
@@ -635,7 +635,7 @@ func TestHandleResumeRun_AlreadyQueued(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateQueued}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
@@ -661,33 +661,30 @@ func TestHandlePauseRun_NotFound(t *testing.T) {
 	)
 }
 
-func TestHandleListRuns_ErrorClassFilter(t *testing.T) {
+func TestHandleListRuns_FailureReasonFilter(t *testing.T) {
 	t.Parallel()
-	var capturedErrorClass *string
+	var captured *domain.FailureReason
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, errorClass *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
-			capturedErrorClass = errorClass
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, failureReason *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+			captured = failureReason
 			return []domain.JobRun{}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs?error_class=timeout", "", "proj-1"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs?failure_reason=unreachable", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.False(t, capturedErrorClass ==
-		nil ||
-		*capturedErrorClass !=
-			"timeout",
-	)
+	require.NotNil(t, captured)
+	require.Equal(t, domain.FailureReasonUnreachable, *captured)
 }
 
-func TestHandleListRuns_ErrorClassFilterEmpty(t *testing.T) {
+func TestHandleListRuns_FailureReasonFilterEmpty(t *testing.T) {
 	t.Parallel()
-	var capturedErrorClass *string
+	var captured *domain.FailureReason
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, errorClass *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
-			capturedErrorClass = errorClass
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, failureReason *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
+			captured = failureReason
 			return []domain.JobRun{}, nil
 		},
 	}
@@ -696,14 +693,14 @@ func TestHandleListRuns_ErrorClassFilterEmpty(t *testing.T) {
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.Nil(t, capturedErrorClass)
+	require.Nil(t, captured)
 }
 
-func TestHandleListRuns_ErrorClassFilterInvalid(t *testing.T) {
+func TestHandleListRuns_FailureReasonFilterInvalid(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs?error_class=invalid_class", "", "proj-1"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs?failure_reason=timeout", "", "proj-1"))
 	require.Equal(t, http.StatusBadRequest,
 		w.
 			Code)

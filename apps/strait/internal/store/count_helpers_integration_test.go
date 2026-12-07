@@ -199,7 +199,7 @@ func TestDeleteRunsByOrgOlderThan(t *testing.T) {
 
 	// Create a completed run with finished_at in the past.
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -213,7 +213,7 @@ func TestDeleteRunsByOrgOlderThan(t *testing.T) {
 
 	// Create a recent completed run (should not be deleted).
 	recentRun := baseRun(job, newID())
-	recentRun.Status = domain.StatusCompleted
+	recentRun.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		recentRun,
 	))

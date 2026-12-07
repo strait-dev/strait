@@ -21,7 +21,7 @@ func executingRun(t *testing.T, ctx context.Context, q *store.Queries, projectID
 	t.Helper()
 	job := mustCreateJob(t, ctx, q, projectID)
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx, run))
 	return run
 }
@@ -34,17 +34,17 @@ func TestRunsTerminalMoves(t *testing.T) {
 		mustClean(t, ctx)
 		run := executingRun(t, ctx, q, testutil.ID("project-runs-152"))
 
-		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCanceled,
+		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCanceled,
 			map[string]any{"finished_at": time.Now(), "error": "canceled by user"}))
 
-		err := q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted,
+		err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
 			map[string]any{"finished_at": time.Now(), "result": []byte(`{"late":true}`)})
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, store.ErrRunConflict), "the late move is a conflict, got %v", err)
 
 		got, err := q.GetRun(ctx, run.ID)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusCanceled, got.Status)
+		assert.Equal(t, domain.RunStateCanceled, got.Status)
 		assert.Equal(t, "canceled by user", got.Error)
 		assert.Empty(t, got.Result, "the late result is not stored")
 	})
@@ -59,12 +59,12 @@ func TestRunsTerminalMoves(t *testing.T) {
 			var wg conc.WaitGroup
 			wg.Go(func() {
 				<-start
-				results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCanceled,
+				results <- q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCanceled,
 					map[string]any{"finished_at": time.Now(), "error": "canceled by user"})
 			})
 			wg.Go(func() {
 				<-start
-				results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted,
+				results <- q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
 					map[string]any{"finished_at": time.Now(), "result": []byte(`{"ok":true}`)})
 			})
 			close(start)
@@ -87,8 +87,8 @@ func TestRunsTerminalMoves(t *testing.T) {
 
 			got, err := q.GetRun(ctx, run.ID)
 			require.NoError(t, err)
-			require.Contains(t, []domain.RunStatus{domain.StatusCanceled, domain.StatusCompleted}, got.Status)
-			if got.Status == domain.StatusCanceled {
+			require.Contains(t, []domain.RunStateName{domain.RunStateCanceled, domain.RunStateCompleted}, got.Status)
+			if got.Status == domain.RunStateCanceled {
 				assert.Empty(t, got.Result, "round %d: a canceled run carries no result", round)
 			} else {
 				assert.Empty(t, got.Error, "round %d: a completed run carries no cancel error", round)
@@ -106,17 +106,17 @@ func TestRunsTerminalMoves(t *testing.T) {
 			var wg conc.WaitGroup
 			wg.Go(func() {
 				<-start
-				results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusTimedOut,
+				results <- q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateTimedOut,
 					map[string]any{"finished_at": time.Now(), "error": "execution timed out"})
 			})
 			wg.Go(func() {
 				<-start
-				results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted,
+				results <- q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
 					map[string]any{"finished_at": time.Now(), "result": []byte(`{"ok":true}`)})
 			})
 			wg.Go(func() {
 				<-start
-				results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCanceled,
+				results <- q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCanceled,
 					map[string]any{"finished_at": time.Now(), "error": "canceled by user"})
 			})
 			close(start)
@@ -137,12 +137,12 @@ func TestRunsTerminalMoves(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, got.Status.IsTerminal(), "round %d: status %s", round, got.Status)
 			switch got.Status {
-			case domain.StatusCompleted:
+			case domain.RunStateCompleted:
 				assert.Empty(t, got.Error)
-			case domain.StatusTimedOut:
+			case domain.RunStateTimedOut:
 				assert.Equal(t, "execution timed out", got.Error)
 				assert.Empty(t, got.Result)
-			case domain.StatusCanceled:
+			case domain.RunStateCanceled:
 				assert.Equal(t, "canceled by user", got.Error)
 				assert.Empty(t, got.Result)
 			default:

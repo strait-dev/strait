@@ -85,11 +85,11 @@ func (s *Server) triggerExpiresAt(job *domain.Job, req TriggerRequest, scheduled
 	return expiresBase.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
 }
 
-func triggerInitialStatus(scheduledAt *time.Time, now time.Time) domain.RunStatus {
+func triggerInitialStatus(scheduledAt *time.Time, now time.Time) domain.RunStateName {
 	if scheduledAt != nil && scheduledAt.After(now) {
-		return domain.StatusDelayed
+		return domain.RunStateScheduled
 	}
-	return domain.StatusQueued
+	return domain.RunStateQueued
 }
 
 func triggerExpiryBase(now time.Time, scheduledAt *time.Time) time.Time {

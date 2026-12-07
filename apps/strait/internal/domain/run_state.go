@@ -52,6 +52,11 @@ var runStates = []RunStateName{
 // RunStates returns every run state.
 func RunStates() []RunStateName { return slices.Clone(runStates) }
 
+// FinalRunStates returns every state a run never leaves.
+func FinalRunStates() []RunStateName {
+	return slices.DeleteFunc(RunStates(), func(s RunStateName) bool { return !s.IsFinal() })
+}
+
 // ParseRunState reads a run state. The empty string is not a state.
 func ParseRunState(raw string) (RunStateName, error) {
 	state := RunStateName(raw)

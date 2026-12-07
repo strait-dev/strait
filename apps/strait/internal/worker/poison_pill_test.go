@@ -134,7 +134,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 		prevHash       string
 		prevCount      string
 		errInput       error
-		expectStatus   domain.RunStatus
+		expectStatus   domain.RunStateName
 		expectPoisoned bool   // expect "poison pill detected" in error field
 		expectCount    string // expected _error_hash_count after processing
 	}{
@@ -146,7 +146,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:       endpointErrHash(500, "500 internal server error"),
 			prevCount:      "2",
 			errInput:       &domain.EndpointError{StatusCode: 500, Body: "500 internal server error"},
-			expectStatus:   domain.StatusDeadLetter,
+			expectStatus:   domain.RunStateDeadLetter,
 			expectPoisoned: true,
 			expectCount:    "3",
 		},
@@ -158,7 +158,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "500 err"),
 			prevCount:    "1",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "500 err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 			expectCount:  "2",
 		},
 		{
@@ -169,7 +169,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:       endpointErrHash(500, "500 err"),
 			prevCount:      "2",
 			errInput:       &domain.EndpointError{StatusCode: 500, Body: "connection refused"},
-			expectStatus:   domain.StatusDeadLetter,
+			expectStatus:   domain.RunStateDeadLetter,
 			expectPoisoned: true,
 			expectCount:    "3",
 		},
@@ -181,7 +181,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "err"),
 			prevCount:    "4",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 		},
 		{
 			name:         "threshold 0 (disabled)",
@@ -191,7 +191,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "err"),
 			prevCount:    "4",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 		},
 		{
 			name:           "threshold=1 first failure DLQs immediately",
@@ -201,7 +201,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:       "",
 			prevCount:      "",
 			errInput:       &domain.EndpointError{StatusCode: 500, Body: "any error"},
-			expectStatus:   domain.StatusDeadLetter,
+			expectStatus:   domain.RunStateDeadLetter,
 			expectPoisoned: true,
 			expectCount:    "1",
 		},
@@ -213,7 +213,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     "",
 			prevCount:    "",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 			expectCount:  "1",
 		},
 		{
@@ -224,7 +224,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "err"),
 			prevCount:    "2",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusDeadLetter,
+			expectStatus: domain.RunStateDeadLetter,
 			// DLQ'd via max attempts (shouldRetry=false before poison pill runs),
 			// metadata is not modified so not included in update fields
 			expectPoisoned: false,
@@ -237,7 +237,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     "",
 			prevCount:    "",
 			errInput:     &domain.EndpointError{StatusCode: 400, Body: "bad request"},
-			expectStatus: domain.StatusDeadLetter,
+			expectStatus: domain.RunStateDeadLetter,
 			// DLQ'd via class, not poison pill
 			expectPoisoned: false,
 		},
@@ -249,7 +249,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:       endpointErrHash(500, longError),
 			prevCount:      "2",
 			errInput:       &domain.EndpointError{StatusCode: 500, Body: longError},
-			expectStatus:   domain.StatusDeadLetter,
+			expectStatus:   domain.RunStateDeadLetter,
 			expectPoisoned: true,
 			expectCount:    "3",
 		},
@@ -261,7 +261,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:       endpointErrHash(500, "err"),
 			prevCount:      "2",
 			errInput:       &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus:   domain.StatusDeadLetter,
+			expectStatus:   domain.RunStateDeadLetter,
 			expectPoisoned: true,
 			expectCount:    "3",
 		},
@@ -273,7 +273,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "err"),
 			prevCount:    "1",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 			expectCount:  "2",
 		},
 		{
@@ -284,7 +284,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "err"),
 			prevCount:    "1",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 			expectCount:  "2",
 		},
 	}
@@ -371,7 +371,7 @@ func TestHandleFailure_PoisonPillDetected(t *testing.T) {
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 	exec.handleFailure(context.Background(), run, job, policy, endpointErr, nil)
 
-	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.StatusDeadLetter)
+	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateDeadLetter)
 }
 
 func TestHandleFailure_PoisonPillNotTriggeredOnDifferentError(t *testing.T) {
@@ -393,7 +393,7 @@ func TestHandleFailure_PoisonPillNotTriggeredOnDifferentError(t *testing.T) {
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 	exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: "fail"}, nil)
 
-	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.StatusQueued)
+	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateQueued)
 }
 
 func TestHandleFailure_PoisonPillNotTriggeredWhenDisabled(t *testing.T) {
@@ -415,7 +415,7 @@ func TestHandleFailure_PoisonPillNotTriggeredWhenDisabled(t *testing.T) {
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 	exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: errMsg}, nil)
 
-	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.StatusQueued)
+	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateQueued)
 }
 
 // Adversarial / edge case tests
@@ -441,7 +441,7 @@ func TestPoisonPill_DisabledDoesNotWriteMetadata(t *testing.T) {
 	last := calls[len(calls)-1]
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -501,7 +501,7 @@ func TestPoisonPill_DLQWithoutPoisonPillDoesNotWriteMetadata(t *testing.T) {
 	last := calls[len(calls)-1]
 	require.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 
 		last.to)
 
@@ -538,7 +538,7 @@ func TestPoisonPill_CorruptMetadataCount(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -573,7 +573,7 @@ func TestPoisonPill_NegativeCount(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -608,7 +608,7 @@ func TestPoisonPill_VeryLargeCount(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		last.
 			to)
 
@@ -641,7 +641,7 @@ func TestPoisonPill_EmptyErrorString(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		last.
 			to)
 }
@@ -668,7 +668,7 @@ func TestPoisonPill_NilMetadataMap(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -774,7 +774,7 @@ func TestPoisonPill_SameClassDifferentMessage(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		last.
 			to)
 
@@ -809,12 +809,12 @@ func TestPoisonPill_DLQFieldsCorrect(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 		last.
 			from)
 	assert.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		last.
 			to)
 
@@ -824,12 +824,7 @@ func TestPoisonPill_DLQFieldsCorrect(t *testing.T) {
 	assert.NotContains(t,
 		errField, errBody)
 
-	errClass, _ := last.fields["error_class"].(string)
-	assert.Equal(t,
-		domain.
-			ErrorClassServer,
-		errClass,
-	)
+	assert.Equal(t, domain.FailureReasonJobError, last.fields["failure_reason"])
 
 	if _, ok := last.fields["finished_at"]; !ok {
 		assert.Fail(t,
@@ -875,7 +870,7 @@ func TestPoisonPill_DoesNotInterfereWithCircuitBreaker(t *testing.T) {
 	calls := st.statusUpdates()
 	assert.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		calls[len(calls)-1].
 			to,
 	)
@@ -907,7 +902,7 @@ func TestPoisonPill_TimeoutBypassesPoisonPill(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -941,7 +936,7 @@ func TestPoisonPill_RetryPriorityBoostPreserved(t *testing.T) {
 	last := calls[len(calls)-1]
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -986,7 +981,7 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 	calls := st.statusUpdates()
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		calls[0].to)
 
 	meta1, _ := calls[0].fields["metadata"].(map[string]string)
@@ -1005,7 +1000,7 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 	calls = st.statusUpdates()
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		calls[1].to)
 
 	meta2, _ := calls[1].fields["metadata"].(map[string]string)
@@ -1024,7 +1019,7 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 	calls = st.statusUpdates()
 	require.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 
 		calls[2].to,
 	)
@@ -1058,9 +1053,9 @@ func TestPoisonPill_Integration_VaryingEndpointBodiesCannotBypassThreshold(t *te
 
 		calls := st.statusUpdates()
 		last := calls[len(calls)-1]
-		wantStatus := domain.StatusQueued
+		wantStatus := domain.RunStateQueued
 		if i == 3 {
-			wantStatus = domain.StatusDeadLetter
+			wantStatus = domain.RunStateDeadLetter
 		}
 		require.Equal(t,
 			wantStatus,
@@ -1111,7 +1106,7 @@ func TestPoisonPill_Integration_ErrorThenRecoveryThenSameError(t *testing.T) {
 		last := calls[len(calls)-1]
 		require.Equal(t,
 			domain.
-				StatusQueued,
+				RunStateQueued,
 			last.
 				to)
 

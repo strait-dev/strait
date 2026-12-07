@@ -37,7 +37,7 @@ func newBatchFlushRun(ctx context.Context, request batchFlushRunRequest) *domain
 		ID:            uuid.Must(uuid.NewV7()).String(),
 		JobID:         request.job.ID,
 		ProjectID:     request.job.ProjectID,
-		Status:        domain.StatusQueued,
+		Status:        domain.RunStateQueued,
 		Attempt:       1,
 		Payload:       batchPayload,
 		TriggeredBy:   "batch",

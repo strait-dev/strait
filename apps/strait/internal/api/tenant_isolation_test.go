@@ -36,12 +36,12 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			if projectID == projectA {
-				return []domain.JobRun{{ID: "run-a", ProjectID: projectA, JobID: "job-a", Status: domain.StatusCompleted, CreatedAt: now}}, nil
+				return []domain.JobRun{{ID: "run-a", ProjectID: projectA, JobID: "job-a", Status: domain.RunStateCompleted, CreatedAt: now}}, nil
 			}
 			if projectID == projectB {
-				return []domain.JobRun{{ID: "run-b", ProjectID: projectB, JobID: "job-b", Status: domain.StatusCompleted, CreatedAt: now}}, nil
+				return []domain.JobRun{{ID: "run-b", ProjectID: projectB, JobID: "job-b", Status: domain.RunStateCompleted, CreatedAt: now}}, nil
 			}
 			return nil, nil
 		},
@@ -110,10 +110,10 @@ func newIsolationStore() *APIStoreMock {
 		},
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			if id == "run-a" {
-				return &domain.JobRun{ID: "run-a", ProjectID: projectA, JobID: "job-a", Status: domain.StatusCompleted, CreatedAt: now}, nil
+				return &domain.JobRun{ID: "run-a", ProjectID: projectA, JobID: "job-a", Status: domain.RunStateCompleted, CreatedAt: now}, nil
 			}
 			if id == "run-b" {
-				return &domain.JobRun{ID: "run-b", ProjectID: projectB, JobID: "job-b", Status: domain.StatusCompleted, CreatedAt: now}, nil
+				return &domain.JobRun{ID: "run-b", ProjectID: projectB, JobID: "job-b", Status: domain.RunStateCompleted, CreatedAt: now}, nil
 			}
 			return nil, nil
 		},

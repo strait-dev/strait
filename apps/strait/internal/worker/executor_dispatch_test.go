@@ -239,7 +239,7 @@ func TestDispatch_NoCheckpointGraceful(t *testing.T) {
 	require.Empty(t,
 		headers.Get("X-Last-Checkpoint"))
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		run.Status)
 }
 

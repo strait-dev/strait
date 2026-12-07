@@ -68,7 +68,7 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 	if run == nil {
 		return nil, huma.Error404NotFound("run not found")
 	}
-	if run.Status != domain.StatusExecuting {
+	if run.Status != domain.RunStateRunning {
 		return nil, huma.Error409Conflict(fmt.Sprintf("run must be executing to wait for event, current status: %s", run.Status))
 	}
 	now := time.Now()
@@ -76,7 +76,7 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 	trigger := &domain.EventTrigger{ID: uuid.Must(uuid.NewV7()).String(), EventKey: req.EventKey, ProjectID: run.ProjectID, EnvironmentID: environmentIDFromContext(ctx), SourceType: domain.EventSourceJobRun, JobRunID: run.ID, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: timeoutSecs, RequestedAt: now, ExpiresAt: expiresAt, NotifyURL: req.NotifyURL}
 	var quotaErr *quotaExceededError
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusWaiting, nil); err != nil {
+		if err := txStore.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil); err != nil {
 			return fmt.Errorf("update run status: %w", err)
 		}
 		quota, qErr := txStore.GetProjectQuota(ctx, run.ProjectID)

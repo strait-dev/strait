@@ -443,30 +443,25 @@ func seedManyRuns(t *testing.T, jobID string, n int) []string {
 }
 
 // seedRunTerminal creates a run and transitions it to a terminal state.
-func seedRunTerminal(t *testing.T, jobID string, status domain.RunStatus) string {
+func seedRunTerminal(t *testing.T, jobID string, status domain.RunStateName) string {
 	t.Helper()
 	id, _ := seedRun(t, jobID)
 	ctx := context.Background()
 
-	err := testStore.UpdateRunStatus(ctx, id, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+	err := testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 		"started_at": time.Now().UTC(),
 	})
 	require.NoError(t,
 
 		err)
 
-	err = testStore.UpdateRunStatus(ctx, id, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-	require.NoError(t,
-
-		err)
-
 	switch status {
-	case domain.StatusCompleted:
-		err = testStore.UpdateRunStatus(ctx, id, domain.StatusExecuting, domain.StatusCompleted, map[string]any{
+	case domain.RunStateCompleted:
+		err = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
 			"finished_at": time.Now().UTC(),
 		})
-	case domain.StatusFailed:
-		err = testStore.UpdateRunStatus(ctx, id, domain.StatusExecuting, domain.StatusFailed, map[string]any{
+	case domain.RunStateFailed:
+		err = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateFailed, map[string]any{"failure_reason": domain.FailureReasonJobError,
 			"finished_at": time.Now().UTC(),
 			"error":       "load test failure",
 		})

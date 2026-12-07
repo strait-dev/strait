@@ -15,17 +15,18 @@ func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleSystemFailure")
 	defer span.End()
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run system failure", run, nil, map[string]any{
-		"error_class": domain.ErrorClassServer,
+		"failure_reason": string(domain.FailureReasonSystemError),
 	})
 
 	sentry.WithScope(func(scope *sentry.Scope) {
-		e.applyWorkerSentryScope(scope, run, map[string]any{"error_class": domain.ErrorClassServer})
+		e.applyWorkerSentryScope(scope, run, map[string]any{"failure_reason": string(domain.FailureReasonSystemError)})
 		scope.SetLevel(sentry.LevelError)
 		scope.SetFingerprint([]string{"system_failure", reason})
 		sentry.CaptureMessage(fmt.Sprintf("system failure: %s", reason))
 	})
 
 	transition := newSystemFailureTransition(run, reason, time.Now())
+	transition.to = e.deadLetterTarget(ctx, run, transition.fields)
 	err := e.store.UpdateRunStatus(ctx, run.ID, transition.from, transition.to, transition.fields)
 	run.FinishedAt = &transition.finished
 	if err != nil {
@@ -38,6 +39,7 @@ func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, 
 		return
 	}
 	run.Status = transition.to
+	run.FailureReason = domain.FailureReasonSystemError
 	e.emit(ctx, newSystemFailedRunEvent(run, transition))
 	e.notifyWorkflowCallback(ctx, run)
 	// No webhook for system failures - job may not be available.

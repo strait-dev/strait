@@ -393,7 +393,7 @@ func (s *Server) handleAdminPurgeDLQ(ctx context.Context, input *AdminDLQRunInpu
 	span.SetAttributes(attribute.String("project.id", original.ProjectID))
 
 	audit, err := newDLQAuditEvent(ctx, original.ProjectID, "dlq.purge", input.RunID,
-		map[string]any{"status": original.Status, "job_id": original.JobID},
+		map[string]any{"status": string(original.Status), "job_id": original.JobID},
 		map[string]any{"deleted": true},
 	)
 	if err != nil {

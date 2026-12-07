@@ -181,25 +181,20 @@ func mustHealthBenchQueue(t *testing.T, ctx context.Context, cfg benchConfig) he
 func completeHealthBenchRun(ctx context.Context, st *store.Queries, run domain.JobRun) error {
 	from := run.Status
 	if from == "" {
-		from = domain.StatusDequeued
+		from = domain.RunStateRunning
 	}
 	switch from {
-	case domain.StatusQueued:
-		if err := st.UpdateRunStatus(ctx, run.ID, domain.StatusQueued, domain.StatusExecuting, map[string]any{
+	case domain.RunStateQueued:
+		if err := st.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 			"started_at": time.Now(),
 		}); err != nil {
 			return err
 		}
-		from = domain.StatusExecuting
-	case domain.StatusDequeued:
-		if err := st.UpdateRunStatus(ctx, run.ID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{
-			"started_at": time.Now(),
-		}); err != nil {
-			return err
-		}
-		from = domain.StatusExecuting
+		from = domain.RunStateRunning
+	case domain.RunStateRunning:
+		from = domain.RunStateRunning
 	}
-	return st.UpdateRunStatus(ctx, run.ID, from, domain.StatusCompleted, map[string]any{
+	return st.UpdateRunStatus(ctx, run.ID, from, domain.RunStateCompleted, map[string]any{
 		"finished_at": time.Now(),
 	})
 }

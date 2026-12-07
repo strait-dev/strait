@@ -454,15 +454,15 @@ type JobConfig struct {
 // QueueStats represents queue statistics from the API.
 type QueueStats struct {
 	Queued    int64 `json:"queued"`
-	Executing int64 `json:"executing"`
-	Delayed   int64 `json:"delayed"`
+	Running   int64 `json:"running"`
+	Scheduled int64 `json:"scheduled"`
 	Failed    int64 `json:"failed"`
 	Completed int64 `json:"completed"`
 }
 
 // QueueDepth returns the total number of items waiting in the queue.
 func (qs *QueueStats) QueueDepth() int64 {
-	return qs.Queued + qs.Delayed
+	return qs.Queued + qs.Scheduled
 }
 
 // SetupLoadTestJobs creates the standard HTTP load test jobs and returns their IDs.
@@ -564,13 +564,11 @@ func (h *Harness) createJobs(ctx context.Context, projectID string, configs []Jo
 
 // terminalStatuses contains all run statuses that indicate a run has finished.
 var terminalStatuses = map[string]bool{
-	"completed":     true,
-	"failed":        true,
-	"dead_letter":   true,
-	"timed_out":     true,
-	"crashed":       true,
-	"system_failed": true,
-	"canceled":      true,
+	"completed":   true,
+	"failed":      true,
+	"dead_letter": true,
+	"timed_out":   true,
+	"canceled":    true,
 }
 
 // TriggerAndWait triggers a job and polls until the run reaches a terminal state.

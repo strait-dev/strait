@@ -271,7 +271,7 @@ func (q *PgQueQueue) readyRunsForEvents(ctx context.Context, db store.DBTX, runs
 	var workerJobIDs []string
 	var seenWorkerJobs map[string]struct{}
 	for _, run := range runs {
-		if run == nil || run.Status != domain.StatusQueued {
+		if run == nil || run.Status != domain.RunStateQueued {
 			continue
 		}
 		if readyRuns == nil {
@@ -588,7 +588,7 @@ func (q *PgQueQueue) promoteDueRunsInTx(ctx context.Context, tx store.DBTX, limi
 				s.execution_mode,
 				s.ready_generation
 			FROM job_run_state s
-			WHERE s.status = 'delayed'
+			WHERE s.status = 'scheduled'
 			  AND s.scheduled_at <= NOW()
 			  AND NOT EXISTS (
 			      SELECT 1
@@ -618,7 +618,7 @@ func (q *PgQueQueue) promoteDueRunsInTx(ctx context.Context, tx store.DBTX, limi
 		),
 		lifecycle_events AS (
 			INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-			SELECT run_id, 'delayed', 'queued', attempt, '{"ready_event": true}'::jsonb
+			SELECT run_id, 'scheduled', 'queued', attempt, '{"ready_event": true}'::jsonb
 			FROM inserted_ready
 			RETURNING 1
 		),
@@ -638,7 +638,7 @@ func (q *PgQueQueue) promoteDueRunsInTx(ctx context.Context, tx store.DBTX, limi
 			jr.result,
 			jr.metadata,
 			jr.error,
-			jr.error_class,
+			NULL::text AS failure_reason,
 			jr.triggered_by,
 			c.scheduled_at,
 			c.started_at,
@@ -754,7 +754,7 @@ func (q *PgQueQueue) promoteReadyRetriesInTx(ctx context.Context, tx store.DBTX,
 			jr.result,
 			jr.metadata,
 			jr.error,
-			jr.error_class,
+			NULL::text AS failure_reason,
 			jr.triggered_by,
 			c.scheduled_at,
 			NULL::timestamptz AS started_at,
@@ -869,7 +869,7 @@ func (q *PgQueQueue) requeuePausedJobRunsInTx(ctx context.Context, tx store.DBTX
 			jr.result,
 			jr.metadata,
 			jr.error,
-			jr.error_class,
+			NULL::text AS failure_reason,
 			jr.triggered_by,
 			u.scheduled_at,
 			u.started_at,

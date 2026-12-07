@@ -15,11 +15,11 @@ func TestMarshalOnFailurePayload(t *testing.T) {
 	payload, err := marshalOnFailurePayload(
 		&domain.Job{ID: "job-1"},
 		&domain.JobRun{
-			ID:         "run-1",
-			Status:     domain.StatusCrashed,
-			ErrorClass: "server",
-			Attempt:    2,
-			Payload:    json.RawMessage(`{"input":"data"}`),
+			ID:            "run-1",
+			Status:        domain.RunStateDeadLetter,
+			FailureReason: domain.FailureReasonJobError,
+			Attempt:       2,
+			Payload:       json.RawMessage(`{"input":"data"}`),
 		},
 		"segfault",
 	)
@@ -28,8 +28,8 @@ func TestMarshalOnFailurePayload(t *testing.T) {
 		"source_job_id":"job-1",
 		"source_run_id":"run-1",
 		"error":"segfault",
-		"error_class":"server",
-		"status":"crashed",
+		"failure_reason":"job_error",
+		"status":"dead_letter",
 		"attempt":2,
 		"original_input":{"input":"data"}
 	}`, string(payload))
@@ -42,7 +42,7 @@ func TestMarshalOnFailurePayloadNilOriginalInput(t *testing.T) {
 		&domain.Job{ID: "job-1"},
 		&domain.JobRun{
 			ID:      "run-1",
-			Status:  domain.StatusDeadLetter,
+			Status:  domain.RunStateDeadLetter,
 			Attempt: 1,
 		},
 		"failed",
@@ -52,7 +52,7 @@ func TestMarshalOnFailurePayloadNilOriginalInput(t *testing.T) {
 		"source_job_id":"job-1",
 		"source_run_id":"run-1",
 		"error":"failed",
-		"error_class":"",
+		"failure_reason":"",
 		"status":"dead_letter",
 		"attempt":1,
 		"original_input":null
@@ -66,7 +66,7 @@ func TestMarshalOnFailurePayloadInvalidOriginalInput(t *testing.T) {
 		&domain.Job{ID: "job-1"},
 		&domain.JobRun{
 			ID:      "run-1",
-			Status:  domain.StatusDeadLetter,
+			Status:  domain.RunStateDeadLetter,
 			Attempt: 1,
 			Payload: json.RawMessage(`{`),
 		},
@@ -78,11 +78,11 @@ func TestMarshalOnFailurePayloadInvalidOriginalInput(t *testing.T) {
 func BenchmarkMarshalOnFailurePayload(b *testing.B) {
 	job := &domain.Job{ID: "job-1"}
 	run := &domain.JobRun{
-		ID:         "run-1",
-		Status:     domain.StatusDeadLetter,
-		ErrorClass: "server",
-		Attempt:    3,
-		Payload:    json.RawMessage(`{"order_id":"123","nested":{"amount":42}}`),
+		ID:            "run-1",
+		Status:        domain.RunStateDeadLetter,
+		FailureReason: domain.FailureReasonJobError,
+		Attempt:       3,
+		Payload:       json.RawMessage(`{"order_id":"123","nested":{"amount":42}}`),
 	}
 
 	b.ReportAllocs()

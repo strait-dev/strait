@@ -54,13 +54,13 @@ func TestHandleSDKWaitForEvent_Success(t *testing.T) {
 	t.Parallel()
 
 	var createdTrigger *domain.EventTrigger
-	var statusFrom, statusTo domain.RunStatus
+	var statusFrom, statusTo domain.RunStateName
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
 			statusFrom = from
 			statusTo = to
 			return nil
@@ -83,10 +83,10 @@ func TestHandleSDKWaitForEvent_Success(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		rr.Code)
 	require.False(t, statusFrom !=
-		domain.StatusExecuting ||
+		domain.RunStateRunning ||
 		statusTo !=
 			domain.
-				StatusWaiting,
+				RunStateWaiting,
 	)
 	require.NotNil(t, createdTrigger)
 	require.Equal(t, "aml:app-123",
@@ -113,7 +113,7 @@ func TestHandleSDKWaitForEvent_RunNotExecuting(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Status: domain.StatusCompleted}, nil
+			return &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Status: domain.RunStateCompleted}, nil
 		},
 	}
 
@@ -155,9 +155,9 @@ func TestHandleSDKWaitForEvent_DefaultTimeout(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 		CreateEventTriggerFunc: func(_ context.Context, trigger *domain.EventTrigger) error {

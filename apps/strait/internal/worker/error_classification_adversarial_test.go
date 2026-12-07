@@ -16,7 +16,7 @@ import (
 func TestClassifyError_HTTP399(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 399, Body: "not found"}
-	require.Equal(t, domain.ErrorClassClient, classifyError(err))
+	require.Equal(t, domain.FailureReasonNonRetryable, runFailureReason(err))
 }
 
 // TestClassifyError_RetryableClientStatuses holds that 408 and 425 ask to be
@@ -24,147 +24,147 @@ func TestClassifyError_HTTP399(t *testing.T) {
 func TestClassifyError_RetryableClientStatuses(t *testing.T) {
 	t.Parallel()
 	for status, retried := range map[int]bool{408: true, 425: true, 429: true, 404: false, 409: false, 422: false} {
-		class := classifyError(&domain.EndpointError{StatusCode: status})
-		require.Equal(t, retried, shouldRetryForClass(class), "status %d classified %s", status, class)
+		reason := runFailureReason(&domain.EndpointError{StatusCode: status})
+		require.Equal(t, retried, !reason.NeverRetry(), "status %d mapped to %s", status, reason)
 	}
 }
 
-// TestClassifyError_HTTP400 verifies that status 400 is classified as client.
+// TestClassifyError_HTTP400 verifies that status 400 is non_retryable.
 func TestClassifyError_HTTP400(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 400, Body: "bad request"}
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassClient,
+			FailureReasonNonRetryable,
 		got,
 	)
 }
 
-// TestClassifyError_HTTP401 verifies that status 401 is classified as auth.
+// TestClassifyError_HTTP401 verifies that status 401 is non_retryable.
 func TestClassifyError_HTTP401(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 401, Body: "unauthorized"}
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassAuth,
+			FailureReasonNonRetryable,
 		got)
 }
 
-// TestClassifyError_HTTP403 verifies that status 403 is classified as auth.
+// TestClassifyError_HTTP403 verifies that status 403 is non_retryable.
 func TestClassifyError_HTTP403(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 403, Body: "forbidden"}
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassAuth,
+			FailureReasonNonRetryable,
 		got)
 }
 
-// TestClassifyError_HTTP429 verifies that status 429 is classified as rate_limited.
+// TestClassifyError_HTTP429 verifies that status 429 is a job error.
 func TestClassifyError_HTTP429(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 429, Body: "too many requests"}
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassRateLimited,
+			FailureReasonJobError,
 
 		got)
 }
 
-// TestClassifyError_HTTP499 verifies that status 499 is classified as client.
+// TestClassifyError_HTTP499 verifies that status 499 is non_retryable.
 func TestClassifyError_HTTP499(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 499, Body: "client closed"}
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassClient,
+			FailureReasonNonRetryable,
 		got,
 	)
 }
 
-// TestClassifyError_HTTP500 verifies that status 500 is classified as server.
+// TestClassifyError_HTTP500 verifies that status 500 is a job error.
 func TestClassifyError_HTTP500(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 500, Body: "internal server error"}
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassServer,
+			FailureReasonJobError,
 		got,
 	)
 }
 
-// TestClassifyError_HTTP600 verifies that status 600 is classified as server.
+// TestClassifyError_HTTP600 verifies that status 600 is a job error.
 func TestClassifyError_HTTP600(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 600, Body: "non-standard"}
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassServer,
+			FailureReasonJobError,
 		got,
 	)
 }
 
-// TestClassifyError_ContextDeadline verifies that context.DeadlineExceeded is classified as timeout.
+// TestClassifyError_ContextDeadline verifies that context.DeadlineExceeded is a job error.
 func TestClassifyError_ContextDeadline(t *testing.T) {
 	t.Parallel()
-	got := classifyError(context.DeadlineExceeded)
+	got := runFailureReason(context.DeadlineExceeded)
 	require.Equal(t,
 		domain.
-			ErrorClassTimeout,
+			FailureReasonJobError,
 		got,
 	)
 }
 
-// TestClassifyError_ContextCanceledAdversarial verifies that context.Canceled is classified as transient.
+// TestClassifyError_ContextCanceledAdversarial verifies that context.Canceled is a system error.
 func TestClassifyError_ContextCanceledAdversarial(t *testing.T) {
 	t.Parallel()
-	got := classifyError(context.Canceled)
+	got := runFailureReason(context.Canceled)
 	require.Equal(t,
 		domain.
-			ErrorClassTransient,
+			FailureReasonSystemError,
 
 		got,
 	)
 }
 
-// TestClassifyError_ConnectionRefused verifies that connection refused errors are classified as connection.
+// TestClassifyError_ConnectionRefused verifies that connection refused errors mean unreachable.
 func TestClassifyError_ConnectionRefused(t *testing.T) {
 	t.Parallel()
 	err := fmt.Errorf("dial tcp 127.0.0.1:8080: connection refused")
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassConnection,
+			FailureReasonUnreachable,
 
 		got)
 }
 
-// TestClassifyError_OOM verifies that out of memory errors are classified as oom.
+// TestClassifyError_OOM verifies that out of memory errors are job errors.
 func TestClassifyError_OOM(t *testing.T) {
 	t.Parallel()
 	err := fmt.Errorf("process killed: out of memory")
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassOOM,
+			FailureReasonJobError,
 		got)
 }
 
-// TestClassifyError_BudgetExceeded verifies that budget exceeded errors are classified as budget.
+// TestClassifyError_BudgetExceeded verifies that budget exceeded errors are job errors.
 func TestClassifyError_BudgetExceeded(t *testing.T) {
 	t.Parallel()
 	err := fmt.Errorf("operation failed: budget exceeded for project xyz")
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassBudget,
+			FailureReasonJobError,
 		got,
 	)
 }
@@ -176,26 +176,26 @@ func TestClassifyError_DeeplyWrapped(t *testing.T) {
 	for i := range 10 {
 		err = fmt.Errorf("wrap level %d: %w", i, err)
 	}
-	got := classifyError(err)
+	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			ErrorClassRateLimited,
+			FailureReasonJobError,
 
 		got)
 }
 
-// TestClassifyError_NilError verifies that nil errors return unknown.
+// TestClassifyError_NilError verifies that nil errors are job errors.
 func TestClassifyError_NilError(t *testing.T) {
 	t.Parallel()
-	got := classifyError(nil)
+	got := runFailureReason(nil)
 	require.Equal(t,
 		domain.
-			ErrorClassUnknown,
+			FailureReasonJobError,
 		got,
 	)
 }
 
-// FuzzClassifyError fuzz-tests classifyError with arbitrary error messages.
+// FuzzClassifyError holds that every error maps to a known failure reason.
 func FuzzClassifyError(f *testing.F) {
 	f.Add("connection refused")
 	f.Add("out of memory")
@@ -205,68 +205,34 @@ func FuzzClassifyError(f *testing.F) {
 	f.Add("endpoint returned 500: internal server error")
 	f.Fuzz(func(t *testing.T, msg string) {
 		err := fmt.Errorf("%s", msg)
-		got := classifyError(err)
-		require.True(t,
-			domain.
-				ValidErrorClasses[got],
-		)
+		require.True(t, runFailureReason(err).Valid())
 	})
 }
 
-// TestShouldRetryForClass_AllClasses is a table-driven test covering all error classes.
-func TestShouldRetryForClass_AllClasses(t *testing.T) {
+// TestFallbackWorthTrying_Errors holds which primary failures reach the
+// fallback endpoint.
+func TestFallbackWorthTrying_Errors(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		class string
-		want  bool
+		name string
+		err  error
+		want bool
 	}{
-		{domain.ErrorClassClient, false},
-		{domain.ErrorClassAuth, false},
-		{domain.ErrorClassBudget, false},
-		{domain.ErrorClassOOM, false},
-		{domain.ErrorClassServer, true},
-		{domain.ErrorClassTransient, true},
-		{domain.ErrorClassTimeout, true},
-		{domain.ErrorClassRateLimited, true},
-		{domain.ErrorClassConnection, true},
-		{domain.ErrorClassUnknown, true},
+		{name: "nil", err: nil, want: false},
+		{name: "deadline", err: context.DeadlineExceeded, want: true},
+		{name: "canceled", err: context.Canceled, want: true},
+		{name: "connection refused", err: fmt.Errorf("dial tcp: connection refused"), want: true},
+		{name: "rate limited", err: &domain.EndpointError{StatusCode: 429}, want: true},
+		{name: "request timeout", err: &domain.EndpointError{StatusCode: 408}, want: true},
+		{name: "client error", err: &domain.EndpointError{StatusCode: 400}, want: false},
+		{name: "unauthorized", err: &domain.EndpointError{StatusCode: 401}, want: false},
+		{name: "server error", err: &domain.EndpointError{StatusCode: 500}, want: false},
+		{name: "other", err: fmt.Errorf("something else"), want: false},
 	}
 	for _, tc := range cases {
-		t.Run(tc.class, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := shouldRetryForClass(tc.class)
-			require.Equal(t,
-				tc.want,
-				got)
-		})
-	}
-}
-
-// TestShouldUseFallbackForClass_AllClasses is a table-driven test covering all error classes.
-func TestShouldUseFallbackForClass_AllClasses(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		class string
-		want  bool
-	}{
-		{domain.ErrorClassTransient, true},
-		{domain.ErrorClassRateLimited, true},
-		{domain.ErrorClassConnection, true},
-		{domain.ErrorClassTimeout, true},
-		{domain.ErrorClassClient, false},
-		{domain.ErrorClassAuth, false},
-		{domain.ErrorClassBudget, false},
-		{domain.ErrorClassOOM, false},
-		{domain.ErrorClassServer, false},
-		{domain.ErrorClassUnknown, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.class, func(t *testing.T) {
-			t.Parallel()
-			got := shouldUseFallbackForClass(tc.class)
-			require.Equal(t,
-				tc.want,
-				got)
+			require.Equal(t, tc.want, fallbackWorthTrying(tc.err))
 		})
 	}
 }

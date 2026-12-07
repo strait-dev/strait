@@ -801,7 +801,7 @@ func TestOnJobRunTerminal_UpdateStepStatusError(t *testing.T) {
 	}
 
 	cb := newTestCallback(ms)
-	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusCompleted})
+	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted})
 	require.Error(t, err)
 }
 
@@ -982,7 +982,7 @@ func TestOnJobRunTerminal_ReleasesWaitingDependencyRuns(t *testing.T) {
 				jobIDs[0] != "job-downstream",
 			)
 
-			return []domain.JobRun{{ID: "run-waiting", JobID: "job-downstream", Status: domain.StatusWaiting}}, nil
+			return []domain.JobRun{{ID: "run-waiting", JobID: "job-downstream", Status: domain.RunStateWaiting}}, nil
 		},
 		areJobDependenciesSatisfiedFn: func(_ context.Context, run *domain.JobRun) (bool, error) {
 			require.Equal(t, "run-waiting",
@@ -991,11 +991,11 @@ func TestOnJobRunTerminal_ReleasesWaitingDependencyRuns(t *testing.T) {
 
 			return true, nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
 			require.False(t, from !=
-				domain.StatusWaiting ||
+				domain.RunStateWaiting ||
 				to !=
-					domain.StatusQueued,
+					domain.RunStateQueued,
 			)
 
 			queuedRunID = id
@@ -1004,7 +1004,7 @@ func TestOnJobRunTerminal_ReleasesWaitingDependencyRuns(t *testing.T) {
 	}
 
 	cb := newTestCallback(ms)
-	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-upstream", JobID: "job-upstream", Status: domain.StatusCompleted})
+	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-upstream", JobID: "job-upstream", Status: domain.RunStateCompleted})
 	require.NoError(t,
 		err)
 	require.Equal(t, "run-waiting",
@@ -1143,7 +1143,7 @@ func TestEmitEventIfConfigured_JobRunSource(t *testing.T) {
 		updateEventTriggerStatusFn: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStateName, _ map[string]any) error {
 			requeuedRunID = id
 			return nil
 		},

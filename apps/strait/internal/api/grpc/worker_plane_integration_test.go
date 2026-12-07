@@ -135,13 +135,13 @@ func TestIntegration_WorkerPlane_HeartbeatWindow(t *testing.T) {
 		assert.Equal(t, domain.WorkerTaskStatusAssigned, domain.WorkerTaskStatus(workerTaskRowStatus(t, ctx, env, inTask)))
 		inRunRow, err := q.GetRun(ctx, inRun)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusExecuting, inRunRow.Status, "an attempt inside the window is not lost")
+		assert.Equal(t, domain.RunStateRunning, inRunRow.Status, "an attempt inside the window is not lost")
 
 		assert.Equal(t, "offline", workerRowStatus(t, ctx, env, outProject, outWorker), "31 s of silence is outside the window")
 		assert.Equal(t, domain.WorkerTaskStatusFailed, domain.WorkerTaskStatus(workerTaskRowStatus(t, ctx, env, outTask)))
 		outRunRow, err := q.GetRun(ctx, outRun)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusQueued, outRunRow.Status, "the lost attempt goes back to queued to retry")
+		assert.Equal(t, domain.RunStateQueued, outRunRow.Status, "the lost attempt goes back to queued to retry")
 	})
 
 	t.Run("WRK-067 a connected stream that sent a message inside the window stays and a silent one is closed", func(t *testing.T) {
@@ -196,7 +196,7 @@ func TestIntegration_WorkerPlane_HeartbeatWindow(t *testing.T) {
 		// An unrelated project's executing run and its open task are untouched.
 		run, err := q.GetRun(ctx, otherRun)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusExecuting, run.Status)
+		assert.Equal(t, domain.RunStateRunning, run.Status)
 		assert.Equal(t, domain.WorkerTaskStatusAssigned, domain.WorkerTaskStatus(workerTaskRowStatus(t, ctx, env, otherTask)))
 		assert.Equal(t, "active", workerRowStatus(t, ctx, env, projectID, otherWorker))
 	})
@@ -213,7 +213,7 @@ func TestIntegration_WorkerPlane_CancelIgnoredByWorker(t *testing.T) {
 
 		// The run is canceled while the worker holds it. The dispatcher closes
 		// the task before it sends the cancel.
-		require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusCanceled,
+		require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCanceled,
 			map[string]any{"finished_at": time.Now()}))
 		d := &WorkerDispatcher{queries: q}
 		d.markWorkerTaskFailedAfterAbort(ctx, taskID, runID)
@@ -225,7 +225,7 @@ func TestIntegration_WorkerPlane_CancelIgnoredByWorker(t *testing.T) {
 
 		run, err := q.GetRun(ctx, runID)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusCanceled, run.Status, "the late result does not revive or complete a canceled run")
+		assert.Equal(t, domain.RunStateCanceled, run.Status, "the late result does not revive or complete a canceled run")
 		assert.Empty(t, run.Result, "the late output is not stored")
 		assert.Equal(t, domain.WorkerTaskStatusFailed, domain.WorkerTaskStatus(workerTaskRowStatus(t, ctx, env, taskID)),
 			"the task stays closed")

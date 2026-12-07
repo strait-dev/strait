@@ -109,7 +109,7 @@ func newReceiveEventTx(t *testing.T, payload json.RawMessage, failStep string, f
 				}
 				return pgconn.NewCommandTag("UPDATE 1"), nil
 			case strings.Contains(sql, "UPDATE job_run_state"):
-				require.Equal(t, []any{domain.StatusQueued, "run-1", domain.StatusWaiting}, args)
+				require.Equal(t, []any{domain.RunStateQueued, "run-1", domain.RunStateWaiting}, args)
 				if failStep == "run-state-error" {
 					return pgconn.CommandTag{}, failErr
 				}
@@ -122,8 +122,8 @@ func newReceiveEventTx(t *testing.T, payload json.RawMessage, failStep string, f
 				return pgconn.NewCommandTag("INSERT 0 1"), nil
 			case strings.Contains(sql, "INSERT INTO job_run_lifecycle_events"):
 				require.Equal(t, "run-1", args[0])
-				require.Equal(t, domain.StatusWaiting, args[1])
-				require.Equal(t, domain.StatusQueued, args[2])
+				require.Equal(t, domain.RunStateWaiting, args[1])
+				require.Equal(t, domain.RunStateQueued, args[2])
 				require.Equal(t, 2, args[3])
 				return pgconn.NewCommandTag("INSERT 0 1"), nil
 			default:

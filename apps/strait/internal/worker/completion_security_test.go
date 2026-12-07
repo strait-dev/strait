@@ -31,7 +31,7 @@ func TestCompletion_HugeResultPayload(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
 	// Build a ~10MB result payload.
@@ -61,7 +61,7 @@ func TestCompletion_NullResultPayload(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
 	exec.handleSuccess(context.Background(), run, job, nil)
@@ -91,7 +91,7 @@ func TestCompletion_ResultWithNullBytes(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
 	result := json.RawMessage(`{"data":"hello\u0000world"}`)
@@ -126,13 +126,13 @@ func TestCompletion_ConcurrentCompletionAndTimeout(t *testing.T) {
 
 	wg.Go(func() {
 		run := testRun(1)
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		exec.handleSuccess(context.Background(), run, job, nil)
 	})
 
 	wg.Go(func() {
 		run := testRun(1)
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		exec.handleTimeout(context.Background(), run, job, policy, nil)
 	})
 
@@ -155,11 +155,11 @@ func TestCompletion_WebhookCallbackFailure(t *testing.T) {
 	}
 	exec := newCompletionTestExecutor(t, store, txPool)
 
-	run := &domain.JobRun{ID: "run-wh-fail", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ID: "run-wh-fail", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/hook"}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.StatusCompleted, map[string]any{"finished_at": time.Now()})
+		domain.RunStateCompleted, map[string]any{"finished_at": time.Now()})
 	require.Error(t,
 		err)
 
@@ -183,7 +183,7 @@ func TestCompletion_MetricsOverflow(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	// Set StartedAt to a very old time to produce a huge duration.
 	old := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
 	run.StartedAt = &old
@@ -207,7 +207,7 @@ func TestSnooze_NegativeDuration(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	pastTime := time.Now().Add(-1 * time.Hour)
 	exec.snoozeRun(context.Background(), run, "negative duration test", &pastTime)
 
@@ -217,10 +217,10 @@ func TestSnooze_NegativeDuration(t *testing.T) {
 	require.False(t,
 		calls[0].from !=
 			domain.
-				StatusDequeued ||
+				RunStateRunning ||
 			calls[0].to !=
 				domain.
-					StatusQueued)
+					RunStateQueued)
 }
 
 // TestSnooze_PastTimestamp verifies that a snooze with an explicitly past
@@ -232,7 +232,7 @@ func TestSnooze_PastTimestamp(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	pastTime := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	exec.snoozeRun(context.Background(), run, "past timestamp test", &pastTime)
 
@@ -250,7 +250,7 @@ func TestSnooze_MaxTimestamp(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	farFuture := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 	exec.snoozeRun(context.Background(), run, "max timestamp test", &farFuture)
 
@@ -283,7 +283,7 @@ func TestSnooze_ConcurrentSnoozeAndResume(t *testing.T) {
 		wg.Go(func() {
 			run := testRun(1)
 			run.ID = "run-" + string(rune('A'+i%26))
-			run.Status = domain.StatusDequeued
+			run.Status = domain.RunStateRunning
 			retryAt := time.Now().Add(time.Duration(i) * time.Second)
 			exec.snoozeRun(context.Background(), run, "concurrent test", &retryAt)
 		})

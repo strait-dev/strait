@@ -137,8 +137,8 @@ func TestDISP139_SecretsLoadFailure(t *testing.T) {
 	t.Run("DISP-139 the run is snoozed for a later retry without spending an attempt", func(t *testing.T) {
 		calls := store.statusUpdates()
 		require.Len(t, calls, 2, "executing, then queued again")
-		assert.Equal(t, domain.StatusExecuting, calls[1].from)
-		assert.Equal(t, domain.StatusQueued, calls[1].to)
+		assert.Equal(t, domain.RunStateRunning, calls[1].from)
+		assert.Equal(t, domain.RunStateQueued, calls[1].to)
 		assert.NotEmpty(t, store.scheduleRetries())
 	})
 	t.Run("DISP-139 the build error is a typed setup error that names the job, not the store", func(t *testing.T) {
@@ -335,16 +335,16 @@ func TestDISP158_DispatchMetricsAndBoundedLabels(t *testing.T) {
 
 	points := collectDispatchMetrics(t, reader)
 
-	t.Run("DISP-158 every attempt is counted by outcome and error class", func(t *testing.T) {
+	t.Run("DISP-158 every attempt is counted by outcome and failure reason", func(t *testing.T) {
 		got := map[string]int64{}
 		for _, dp := range points["strait_dispatch_attempts_total"] {
 			outcome, _ := dp.Attributes.Value("outcome")
-			class, _ := dp.Attributes.Value("error_class")
-			got[outcome.AsString()+"/"+class.AsString()] += dp.Value
+			reason, _ := dp.Attributes.Value("failure_reason")
+			got[outcome.AsString()+"/"+reason.AsString()] += dp.Value
 		}
 		assert.Equal(t, int64(1), got["success/none"])
-		assert.Equal(t, int64(1), got["error/server"], "a 500 is the server class")
-		assert.Equal(t, int64(1), got["error/connection"], "a refused connection is the connection class")
+		assert.Equal(t, int64(1), got["error/job_error"], "a 500 is a job error")
+		assert.Equal(t, int64(1), got["error/unreachable"], "a refused connection is unreachable")
 	})
 
 	t.Run("DISP-158 every response is counted by status class", func(t *testing.T) {
@@ -357,7 +357,7 @@ func TestDISP158_DispatchMetricsAndBoundedLabels(t *testing.T) {
 	})
 
 	t.Run("DISP-158 labels are bounded: only fixed keys, and no URL or message as a value", func(t *testing.T) {
-		allowed := map[string]bool{"mode": true, "outcome": true, "error_class": true, "status_class": true}
+		allowed := map[string]bool{"mode": true, "outcome": true, "failure_reason": true, "status_class": true}
 		for name, dps := range points {
 			if !strings.HasPrefix(name, "strait_dispatch_") {
 				continue

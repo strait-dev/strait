@@ -38,7 +38,7 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 
 		Status: domain.WorkerStatusActive}))
 
-	executing := domain.StatusExecuting
+	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{
 		ID:     new(testutil.ID("run-disconnect-recovery")),
 		Status: &executing,
@@ -60,7 +60,7 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 	gotRun, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		gotRun.
 			Status)
 	// DUR-047: the attempt that the disconnected worker lost counts, so the
@@ -77,7 +77,7 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 			nil || gotRun.HeartbeatAt !=
 		nil)
 
-	var ledgerStatus, stateStatus domain.RunStatus
+	var ledgerStatus, stateStatus domain.RunStateName
 	require.NoError(t, env.
 		DB.
 		Pool.QueryRow(ctx,
@@ -89,11 +89,11 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 
 		run.ID).Scan(&ledgerStatus, &stateStatus))
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		ledgerStatus,
 	)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		stateStatus,
 	)
 
@@ -135,7 +135,7 @@ func TestIntegration_RequeueOpenWorkerTasks_PgQueDelayedActiveClaimBumpsGenerati
 	assertPgQueWorkerRecoveryReleasedClaimOnly(t, ctx, env, fixture)
 	assertPgQueWorkerRecoveryBumpedGeneration(t, ctx, env, fixture.runID, beforeGeneration)
 	assertPgQueWorkerRecoveryPreservedDelayedState(t, ctx, env, fixture.runID)
-	assertLatestWorkerRecoveryLifecycleEvent(t, ctx, env, fixture.runID, domain.StatusDelayed, domain.StatusQueued)
+	assertLatestWorkerRecoveryLifecycleEvent(t, ctx, env, fixture.runID, domain.RunStateScheduled, domain.RunStateQueued)
 }
 
 func TestIntegration_RecoverStaleWorkerTasks_PgQueActiveClaimDoesNotTouchActiveCounter(t *testing.T) {
@@ -178,7 +178,7 @@ func TestIntegration_RecoverStaleWorkerTasks_PgQueDelayedActiveClaimIsListedForR
 	assertPgQueWorkerRecoveryReleasedClaimOnly(t, ctx, env, fixture)
 	assertPgQueWorkerRecoveryBumpedGeneration(t, ctx, env, fixture.runID, beforeGeneration)
 	assertPgQueWorkerRecoveryPreservedDelayedState(t, ctx, env, fixture.runID)
-	assertLatestWorkerRecoveryLifecycleEvent(t, ctx, env, fixture.runID, domain.StatusDelayed, domain.StatusQueued)
+	assertLatestWorkerRecoveryLifecycleEvent(t, ctx, env, fixture.runID, domain.RunStateScheduled, domain.RunStateQueued)
 }
 
 func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T) {
@@ -205,7 +205,7 @@ func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T
 
 		Status: domain.WorkerStatusActive}))
 
-	executing := domain.StatusExecuting
+	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{
 		ID:     new(testutil.ID("run-disconnect-result-received")),
 		Status: &executing,
@@ -228,7 +228,7 @@ func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T
 	gotRun, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		gotRun.
 			Status)
 	require.Equal(t, "", gotRun.
@@ -277,7 +277,7 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_RequeuesExecutingRuns(t *tes
 			"age worker: %v", err)
 	}
 
-	executing := domain.StatusExecuting
+	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{ID: new(testutil.ID("run-stale-recovery")), Status: &executing})
 	run.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
@@ -298,11 +298,11 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_RequeuesExecutingRuns(t *tes
 	gotRun, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		gotRun.
 			Status)
 
-	var ledgerStatus, stateStatus domain.RunStatus
+	var ledgerStatus, stateStatus domain.RunStateName
 	require.NoError(t, env.
 		DB.
 		Pool.QueryRow(ctx,
@@ -314,11 +314,11 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_RequeuesExecutingRuns(t *tes
 
 		run.ID).Scan(&ledgerStatus, &stateStatus))
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		ledgerStatus,
 	)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		stateStatus,
 	)
 
@@ -370,7 +370,7 @@ func seedPgQueClaimedWorkerTask(
 
 		Status: domain.WorkerStatusActive}))
 
-	queued := domain.StatusQueued
+	queued := domain.RunStateQueued
 	run := testutil.BuildRun(job, &testutil.RunOpts{
 		ID:     &runID,
 		Status: &queued,
@@ -438,7 +438,7 @@ func markPgQueClaimedWorkerRunDelayed(
 		Pool.QueryRow(ctx,
 		`
 		UPDATE job_run_state
-		SET status = 'delayed',
+		SET status = 'scheduled',
 		    scheduled_at = NOW() + INTERVAL '5 minutes',
 		    next_retry_at = NOW() + INTERVAL '5 minutes'
 		WHERE run_id = $1
@@ -460,7 +460,7 @@ func assertPgQueWorkerRecoveryReleasedClaimOnly(
 	run, err := fixture.q.GetRun(ctx, fixture.runID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		run.Status,
 	)
 
@@ -547,7 +547,7 @@ func assertPgQueWorkerRecoveryPreservedDelayedState(
 ) {
 	t.Helper()
 
-	var stateStatus, readStatus domain.RunStatus
+	var stateStatus, readStatus domain.RunStateName
 	var readyEvents int
 	require.NoError(t, env.
 		DB.
@@ -567,11 +567,11 @@ func assertPgQueWorkerRecoveryPreservedDelayedState(
 
 		&readStatus, &readyEvents))
 	require.Equal(t, domain.
-		StatusDelayed,
+		RunStateScheduled,
 		stateStatus,
 	)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		readStatus,
 	)
 	require.EqualValues(t, 1, readyEvents)
@@ -583,12 +583,12 @@ func assertLatestWorkerRecoveryLifecycleEvent(
 	ctx context.Context,
 	env *testutil.TestEnv,
 	runID string,
-	wantFrom domain.RunStatus,
-	wantTo domain.RunStatus,
+	wantFrom domain.RunStateName,
+	wantTo domain.RunStateName,
 ) {
 	t.Helper()
 
-	var fromStatus, toStatus domain.RunStatus
+	var fromStatus, toStatus domain.RunStateName
 	require.NoError(t, env.
 		DB.
 		Pool.QueryRow(ctx,
@@ -636,7 +636,7 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasksExcept_SkipsConnectedWorker(t
 			"age worker: %v", err)
 	}
 
-	executing := domain.StatusExecuting
+	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{ID: new(testutil.ID("run-stale-connected-recovery")), Status: &executing})
 	run.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
@@ -660,7 +660,7 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasksExcept_SkipsConnectedWorker(t
 	gotRun, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		gotRun.
 			Status)
 
@@ -718,7 +718,7 @@ func TestIntegration_RecoverStaleWorkerTasksExceptRefs_DoesNotCrossTenantByWorke
 	}
 
 	jobB := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectB})
-	executing := domain.StatusExecuting
+	executing := domain.RunStateRunning
 	runB := testutil.BuildRun(jobB, &testutil.RunOpts{ID: new(testutil.ID("run-cross-tenant-stale-worker")), Status: &executing})
 	runB.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
@@ -735,7 +735,7 @@ func TestIntegration_RecoverStaleWorkerTasksExceptRefs_DoesNotCrossTenantByWorke
 	gotRun, err := q.GetRun(ctx, runB.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		gotRun.
 			Status)
 
@@ -796,7 +796,7 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *te
 		time.Now().Add(5*time.
 			Minute)))
 
-	executing := domain.StatusExecuting
+	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{ID: new(testutil.ID("run-stale-leased-recovery")), Status: &executing})
 	run.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,

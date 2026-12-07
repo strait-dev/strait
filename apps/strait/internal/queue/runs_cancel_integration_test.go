@@ -24,7 +24,7 @@ func (s *limitedRunSet) backoffRun(t *testing.T) string {
 	require.Equal(t, runID, claimed[0].ID)
 
 	require.NoError(t, s.st.ScheduleRetry(s.ctx, runID, time.Now().Add(-time.Second), 2))
-	require.NoError(t, s.st.UpdateRunStatus(s.ctx, runID, domain.StatusExecuting, domain.StatusQueued,
+	require.NoError(t, s.st.UpdateRunStatus(s.ctx, runID, domain.RunStateRunning, domain.RunStateQueued,
 		map[string]any{"attempt": 2}))
 	return runID
 }
@@ -35,7 +35,7 @@ func TestRunsCancelDuringRetryBackoff(t *testing.T) {
 		canceled := set.backoffRun(t)
 		kept := set.backoffRun(t)
 
-		require.NoError(t, set.st.UpdateRunStatus(set.ctx, canceled, domain.StatusQueued, domain.StatusCanceled,
+		require.NoError(t, set.st.UpdateRunStatus(set.ctx, canceled, domain.RunStateQueued, domain.RunStateCanceled,
 			map[string]any{"finished_at": time.Now(), "error": "canceled by user"}))
 
 		promoted, err := set.q.ActivateDueRuns(set.ctx, 10)
@@ -48,7 +48,7 @@ func TestRunsCancelDuringRetryBackoff(t *testing.T) {
 
 		got, err := set.st.GetRun(set.ctx, canceled)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusCanceled, got.Status)
+		assert.Equal(t, domain.RunStateCanceled, got.Status)
 		assert.Equal(t, "canceled by user", got.Error)
 
 		_, err = testDB.Pool.Exec(set.ctx, `UPDATE strait_pgque_ready_events SET emitted_at = emitted_at - interval '1 minute'`)
@@ -78,7 +78,7 @@ func TestRunsExpireRacesClaim(t *testing.T) {
 			wg.Go(func() {
 				<-start
 				time.Sleep(time.Duration(round) * 3 * time.Millisecond)
-				expireErr = set.st.UpdateRunStatus(set.ctx, runID, domain.StatusQueued, domain.StatusExpired,
+				expireErr = set.st.UpdateRunStatus(set.ctx, runID, domain.RunStateQueued, domain.RunStateExpired,
 					map[string]any{"finished_at": time.Now(), "error": "run expired"})
 			})
 			close(start)
@@ -90,10 +90,10 @@ func TestRunsExpireRacesClaim(t *testing.T) {
 			switch {
 			case len(claimed) == 1:
 				assert.Error(t, expireErr, "round %d: a claimed run cannot also expire", round)
-				assert.NotEqual(t, domain.StatusExpired, got.Status, "round %d", round)
+				assert.NotEqual(t, domain.RunStateExpired, got.Status, "round %d", round)
 			default:
 				require.NoError(t, expireErr, "round %d: nothing claimed the run, so the expiry stands", round)
-				assert.Equal(t, domain.StatusExpired, got.Status, "round %d", round)
+				assert.Equal(t, domain.RunStateExpired, got.Status, "round %d", round)
 				assert.Empty(t, set.claim(t, 1), "round %d: an expired run is never claimed later", round)
 			}
 		}
@@ -108,12 +108,12 @@ func TestRunsExpireAfterClaim(t *testing.T) {
 		require.Len(t, claimed, 1)
 		require.Equal(t, runID, claimed[0].ID)
 
-		err := set.st.UpdateRunStatus(set.ctx, runID, domain.StatusQueued, domain.StatusExpired,
+		err := set.st.UpdateRunStatus(set.ctx, runID, domain.RunStateQueued, domain.RunStateExpired,
 			map[string]any{"finished_at": time.Now(), "error": "run expired"})
 		assert.Error(t, err, "the claim owns the run, so the start deadline no longer applies")
 
 		got, err := set.st.GetRun(set.ctx, runID)
 		require.NoError(t, err)
-		assert.NotEqual(t, domain.StatusExpired, got.Status)
+		assert.NotEqual(t, domain.RunStateExpired, got.Status)
 	})
 }

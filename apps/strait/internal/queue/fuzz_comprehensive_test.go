@@ -161,14 +161,14 @@ func FuzzPartitionNameFormat(f *testing.F) {
 // RunStatus Scan round-trip.
 
 func FuzzRunStatusScanRoundTrip(f *testing.F) {
-	for _, s := range []string{"queued", "dequeued", "executing", "completed", "dead_letter"} {
+	for _, s := range []string{"queued", "running", "completed", "dead_letter"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
 		if len(raw) > 64 {
 			return
 		}
-		var s domain.RunStatus
+		var s domain.RunStateName
 		err := s.Scan(raw)
 		if err != nil {
 			return // invalid input, skip
@@ -180,7 +180,7 @@ func FuzzRunStatusScanRoundTrip(f *testing.F) {
 				"")
 
 		if v != nil {
-			var s2 domain.RunStatus
+			var s2 domain.RunStateName
 			require.NoError(t, s2.Scan(v))
 			assert.Equal(t,
 				s2, s)
@@ -188,29 +188,27 @@ func FuzzRunStatusScanRoundTrip(f *testing.F) {
 	})
 }
 
-// ErrorClass round-trip.
+// FailureReason round-trip.
 
-func FuzzErrorClassRoundTrip(f *testing.F) {
-	for _, s := range []string{"timeout", "auth", "client", "server", "unknown"} {
+func FuzzFailureReasonRoundTrip(f *testing.F) {
+	for _, s := range []string{"job_error", "crash", "non_retryable", "unreachable", "timeout"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
 		if len(raw) > 64 {
 			return
 		}
-		var e domain.ErrorClassEnum
-		err := e.Scan(raw)
-		if err != nil {
+		var reason domain.FailureReason
+		if err := reason.Scan(raw); err != nil {
 			return
 		}
-		v, err := e.Value()
+		v, err := reason.Value()
 		require.NoError(t, err)
 
 		if v != nil {
-			var e2 domain.ErrorClassEnum
-			require.NoError(t, e2.Scan(v))
-			assert.Equal(t,
-				e2, e)
+			var again domain.FailureReason
+			require.NoError(t, again.Scan(v))
+			assert.Equal(t, reason, again)
 		}
 	})
 }

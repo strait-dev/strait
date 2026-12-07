@@ -13,7 +13,7 @@ BEGIN
         WITH bounded AS (
             SELECT id FROM job_runs
             WHERE job_id = NEW.id
-              AND status IN ('queued', 'delayed')
+              AND status IN ('queued', 'scheduled')
             LIMIT 10000
         )
         UPDATE job_runs

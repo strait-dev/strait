@@ -539,26 +539,17 @@ func TestE2E_JobHealth_GetStats(t *testing.T) {
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx,
 			run1ID, domain.
-				StatusQueued,
+				RunStateQueued,
 			domain.
-				StatusDequeued,
+				RunStateRunning,
 
 			map[string]any{"started_at": now}))
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx,
 			run1ID, domain.
-				StatusDequeued,
+				RunStateRunning,
 			domain.
-				StatusExecuting,
-
-			map[string]any{
-				"started_at": now}))
-	require.NoError(t, testStore.
-		UpdateRunStatus(ctx,
-			run1ID, domain.
-				StatusExecuting,
-			domain.
-				StatusCompleted,
+				RunStateCompleted,
 
 			map[string]any{
 				"finished_at": now.Add(2 * time.Second)}))
@@ -567,28 +558,19 @@ func TestE2E_JobHealth_GetStats(t *testing.T) {
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx,
 			run2ID, domain.
-				StatusQueued,
+				RunStateQueued,
 			domain.
-				StatusDequeued,
+				RunStateRunning,
 
 			map[string]any{"started_at": now}))
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx,
 			run2ID, domain.
-				StatusDequeued,
+				RunStateRunning,
 			domain.
-				StatusExecuting,
+				RunStateFailed,
 
-			map[string]any{
-				"started_at": now}))
-	require.NoError(t, testStore.
-		UpdateRunStatus(ctx,
-			run2ID, domain.
-				StatusExecuting,
-			domain.
-				StatusFailed,
-
-			map[string]any{
+			map[string]any{"failure_reason": domain.FailureReasonJobError,
 				"finished_at": now.Add(3 * time.Second), "error": "boom",
 			}))
 
@@ -596,9 +578,9 @@ func TestE2E_JobHealth_GetStats(t *testing.T) {
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx,
 			run3ID, domain.
-				StatusQueued,
+				RunStateQueued,
 			domain.
-				StatusCanceled,
+				RunStateCanceled,
 
 			map[string]any{"finished_at": now.Add(1 * time.Second), "error": "canceled"}))
 

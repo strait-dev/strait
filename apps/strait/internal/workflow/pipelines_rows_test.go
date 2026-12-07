@@ -259,7 +259,7 @@ func TestPipelineHiddenOutput(t *testing.T) {
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, logger), logger)
 
 		require.NoError(t, cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
-			ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.StatusCompleted, Result: output,
+			ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted, Result: output,
 		}))
 
 		assert.JSONEq(t, string(output), string(storedOutput), "the output is stored in full")

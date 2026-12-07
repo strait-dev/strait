@@ -23,7 +23,7 @@ func BenchmarkNewImmediateTriggerRun_Minimal(b *testing.B) {
 	expiresAt := time.Date(2026, 6, 9, 12, 5, 0, 0, time.UTC)
 	cfg := immediateTriggerRunConfig{
 		expiresAt: expiresAt,
-		status:    domain.StatusQueued,
+		status:    domain.RunStateQueued,
 	}
 
 	ctx := context.Background()
@@ -55,7 +55,7 @@ func BenchmarkNewImmediateTriggerRun_WithRequestMetadata(b *testing.B) {
 	expiresAt := time.Date(2026, 6, 9, 12, 5, 0, 0, time.UTC)
 	cfg := immediateTriggerRunConfig{
 		expiresAt: expiresAt,
-		status:    domain.StatusQueued,
+		status:    domain.RunStateQueued,
 	}
 
 	ctx := context.Background()

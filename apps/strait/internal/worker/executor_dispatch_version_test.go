@@ -61,7 +61,7 @@ func TestExecute_UsesVersionedJobConfig(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 }
@@ -98,7 +98,7 @@ func TestExecute_FallsBackToLiveJob(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 }
@@ -136,7 +136,7 @@ func TestExecute_VersionedConfig_PreservesTimeout(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 }
@@ -158,7 +158,7 @@ func TestResolveJobForRun_Pin(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -181,7 +181,7 @@ func TestResolveJobForRun_Latest(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -209,7 +209,7 @@ func TestResolveJobForRun_Minor_Compatible(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -278,7 +278,7 @@ func TestResolveJobForRun_Minor_Incompatible(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -301,7 +301,7 @@ func TestResolveJobForRun_SameVersion(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -332,7 +332,7 @@ func TestResolveJobForRun_EmptyPolicyFallsToPin(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -360,7 +360,7 @@ func TestResolveJobForRun_Latest_UpdatesVersionID(t *testing.T) {
 	run := &domain.JobRun{
 		ID: "run-1", JobID: "job-1",
 		JobVersion: 1, JobVersionID: "ver_v1",
-		Status: domain.StatusDequeued,
+		Status: domain.RunStateRunning,
 	}
 
 	_, err := e.resolveJobForRun(context.Background(), run)
@@ -390,7 +390,7 @@ func TestResolveJobForRun_Minor_Compatible_UpdatesVersionID(t *testing.T) {
 	run := &domain.JobRun{
 		ID: "run-1", JobID: "job-1",
 		JobVersion: 1, JobVersionID: "ver_v1",
-		Status: domain.StatusDequeued,
+		Status: domain.RunStateRunning,
 	}
 
 	_, err := e.resolveJobForRun(context.Background(), run)
@@ -411,7 +411,7 @@ func TestResolveJobForRun_GetJobError(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	_, err := e.resolveJobForRun(context.Background(), run)
 	require.Error(t,
@@ -426,7 +426,7 @@ func TestResolveJobForRun_GetJobNil(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	_, err := e.resolveJobForRun(context.Background(), run)
 	require.ErrorIs(t, err, store.ErrJobNotFound)
@@ -448,7 +448,7 @@ func TestResolveJobForRun_GetJobAtVersionError(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
 
 	_, err := e.resolveJobForRun(context.Background(), run)
 	require.Error(t,
@@ -471,7 +471,7 @@ func TestResolveJobForRun_GetJobAtVersionNil(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
 
 	_, err := e.resolveJobForRun(context.Background(), run)
 	require.ErrorIs(t, err, store.ErrJobNotFound)
@@ -500,7 +500,7 @@ func TestResolveJobForRun_Pin_MultipleVersionGap(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -536,7 +536,7 @@ func TestResolveJobForRun_Minor_NotBackwardsCompatible_FallsToPin(t *testing.T) 
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.StatusDequeued}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(

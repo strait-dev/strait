@@ -131,14 +131,14 @@ func TestCrossTenant_CountProjectQueuedRuns_CrossProjectIsolation(t *testing.T) 
 	// Two queued runs in A.
 	for range 2 {
 		r := baseRun(jobA, newID())
-		r.Status = domain.StatusQueued
+		r.Status = domain.RunStateQueued
 		require.NoError(t, q.CreateRun(ctx,
 			r))
 
 	}
 	// One queued run in B.
 	r := baseRun(jobB, newID())
-	r.Status = domain.StatusQueued
+	r.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 

@@ -179,7 +179,7 @@ func TestUpdateEventSource_RejectsUnknownColumn(t *testing.T) {
 func TestUpdateRunStatus_AllowlistRejectsUnknown(t *testing.T) {
 	t.Parallel()
 	q := &Queries{}
-	err := q.UpdateRunStatus(t.Context(), "run-1", domain.StatusQueued, domain.StatusDequeued, map[string]any{
+	err := q.UpdateRunStatus(t.Context(), "run-1", domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 		"admin_column": "hack",
 	})
 	require.Error(
@@ -198,7 +198,7 @@ func TestUpdateRunStatus_AllowlistRejectsUnknown(t *testing.T) {
 func TestUpdateRunStatus_AllowlistAcceptsAllKnown(t *testing.T) {
 	t.Parallel()
 	knownCols := []string{
-		"attempt", "payload", "result", "error", "error_class",
+		"attempt", "payload", "result", "error", "failure_reason",
 		"triggered_by", "scheduled_at", "started_at", "finished_at",
 		"heartbeat_at", "next_retry_at", "expires_at", "execution_trace",
 		"workflow_step_run_id", "debug_mode", "continuation_of",
@@ -212,7 +212,7 @@ func TestUpdateRunStatus_AllowlistAcceptsAllKnown(t *testing.T) {
 			func() {
 				defer func() { _ = recover() }()
 				q := &Queries{}
-				err := q.UpdateRunStatus(t.Context(), "run-1", domain.StatusQueued, domain.StatusDequeued, map[string]any{
+				err := q.UpdateRunStatus(t.Context(), "run-1", domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 					col: "val",
 				})
 				if err == nil {

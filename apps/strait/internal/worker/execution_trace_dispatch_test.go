@@ -77,7 +77,7 @@ func TestExecutor_ExecutionTracing_OnFailure_CapturesTrace(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		calls[1].to)
 
 	traceValue, ok := calls[1].fields["execution_trace"]
@@ -120,7 +120,7 @@ func TestExecutor_ExecutionTracing_OnTimeout_CapturesTrace(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusTimedOut,
+		domain.RunStateDeadLetter,
 		calls[1].
 			to)
 

@@ -50,7 +50,7 @@ func TestNewBatchFlushRun_BuildsQueuedRun(t *testing.T) {
 		job.ID || run.
 		ProjectID !=
 		job.ProjectID)
-	require.Equal(t, domain.StatusQueued,
+	require.Equal(t, domain.RunStateQueued,
 		run.
 			Status)
 	require.Equal(t, "batch", run.

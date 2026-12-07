@@ -308,7 +308,7 @@ func seedWorkerTaskForBinding(t *testing.T, ctx context.Context, q *store.Querie
 	}))
 
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
-	executing := domain.StatusExecuting
+	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{ID: &runID, Status: &executing})
 	run.Attempt = attempt
 	run.ExecutionMode = domain.ExecutionModeWorker

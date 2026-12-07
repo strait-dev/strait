@@ -22,8 +22,8 @@ func TestReaper_ReapStale_RetriesWhenAttemptsRemain(t *testing.T) {
 	ms := &mockReaperStore{
 		listStaleRunsFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting, Attempt: 1},
-				{ID: "run-2", JobID: "job-2", Status: domain.StatusExecuting, Attempt: 1},
+				{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 1},
+				{ID: "run-2", JobID: "job-2", Status: domain.RunStateRunning, Attempt: 1},
 			}, nil
 		},
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -41,15 +41,12 @@ func TestReaper_ReapStale_RetriesWhenAttemptsRemain(t *testing.T) {
 		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
 			return nil, nil
 		},
-		listStaleDequeuedFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
-			return nil, nil
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, from, to domain.RunStatus, fields map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, from, to domain.RunStateName, fields map[string]any) error {
 			assert.Equal(t, domain.
-				StatusExecuting,
+				RunStateRunning,
 				from)
 			assert.Equal(t, domain.
-				StatusQueued,
+				RunStateQueued,
 				to)
 			assert.EqualValues(t, 2,
 				fields["attempt"],
@@ -76,7 +73,7 @@ func TestReaper_ReapStale_CrashesWhenAttemptsExhausted(t *testing.T) {
 		runs[i] = domain.JobRun{
 			ID:      fmt.Sprintf("run-%03d", i),
 			JobID:   "job-1",
-			Status:  domain.StatusExecuting,
+			Status:  domain.RunStateRunning,
 			Attempt: 3,
 		}
 	}
@@ -92,15 +89,12 @@ func TestReaper_ReapStale_CrashesWhenAttemptsExhausted(t *testing.T) {
 		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
 			return nil, nil
 		},
-		listStaleDequeuedFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
-			return nil, nil
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
 			require.Equal(t, domain.
-				StatusExecuting,
+				RunStateRunning,
 				from)
 			require.Equal(t, domain.
-				StatusCrashed,
+				RunStateDeadLetter,
 				to)
 
 			transitioned.Add(1)
@@ -123,15 +117,12 @@ func TestReaper_ReapExpired(t *testing.T) {
 		},
 		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "run-1", JobID: "job-1", Status: domain.StatusQueued},
+				{ID: "run-1", JobID: "job-1", Status: domain.RunStateQueued},
 			}, nil
 		},
-		listStaleDequeuedFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
-			return nil, nil
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, _ domain.RunStatus, to domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _ domain.RunStateName, to domain.RunStateName, _ map[string]any) error {
 			assert.Equal(t, domain.
-				StatusExpired,
+				RunStateExpired,
 				to)
 
 			transitioned.Add(1)
@@ -141,40 +132,6 @@ func TestReaper_ReapExpired(t *testing.T) {
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
 	r.reapExpired(context.Background())
-	require.EqualValues(t, 1,
-		transitioned.Load())
-}
-
-func TestReaper_ReapStaleDequeued(t *testing.T) {
-	t.Parallel()
-	var transitioned atomic.Int32
-	ms := &mockReaperStore{
-		listStaleRunsFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
-			return nil, nil
-		},
-		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
-			return nil, nil
-		},
-		listStaleDequeuedFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
-			return []domain.JobRun{
-				{ID: "run-1", JobID: "job-1", Status: domain.StatusDequeued},
-			}, nil
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
-			assert.Equal(t, domain.
-				StatusDequeued,
-				from)
-			assert.Equal(t, domain.
-				StatusQueued,
-				to)
-
-			transitioned.Add(1)
-			return nil
-		},
-	}
-
-	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.reapStaleDequeued(context.Background())
 	require.EqualValues(t, 1,
 		transitioned.Load())
 }
@@ -189,10 +146,7 @@ func TestReaper_NoStaleRuns(t *testing.T) {
 		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
 			return nil, nil
 		},
-		listStaleDequeuedFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
-			return nil, nil
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			transitioned.Add(1)
 			return nil
 		},
@@ -201,7 +155,6 @@ func TestReaper_NoStaleRuns(t *testing.T) {
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
 	r.reapStale(context.Background())
 	r.reapExpired(context.Background())
-	r.reapStaleDequeued(context.Background())
 	require.EqualValues(t, 0,
 		transitioned.Load())
 }
@@ -215,9 +168,6 @@ func TestReaper_RunLoop(t *testing.T) {
 			return nil, nil
 		},
 		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
-			return nil, nil
-		},
-		listStaleDequeuedFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
 			return nil, nil
 		},
 	}
@@ -308,7 +258,7 @@ func TestReaper_ReapStale_ListError(t *testing.T) {
 		listStaleRunsFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
 			return nil, errors.New("list stale failed")
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			transitioned.Add(1)
 			return nil
 		},
@@ -327,11 +277,11 @@ func TestReaper_ReapStale_UpdateError(t *testing.T) {
 	ms := &mockReaperStore{
 		listStaleRunsFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting},
-				{ID: "run-2", JobID: "job-2", Status: domain.StatusExecuting},
+				{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning},
+				{ID: "run-2", JobID: "job-2", Status: domain.RunStateRunning},
 			}, nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateCalls.Add(1)
 			if id == "run-1" {
 				return errors.New("update failed")
@@ -356,7 +306,7 @@ func TestReaper_ReapExpired_ListError(t *testing.T) {
 		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
 			return nil, errors.New("list expired failed")
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			transitioned.Add(1)
 			return nil
 		},
@@ -375,11 +325,11 @@ func TestReaper_ReapExpired_UpdateError(t *testing.T) {
 	ms := &mockReaperStore{
 		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "run-1", JobID: "job-1", Status: domain.StatusQueued},
-				{ID: "run-2", JobID: "job-2", Status: domain.StatusExecuting},
+				{ID: "run-1", JobID: "job-1", Status: domain.RunStateQueued},
+				{ID: "run-2", JobID: "job-2", Status: domain.RunStateRunning},
 			}, nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateCalls.Add(1)
 			if id == "run-1" {
 				return errors.New("update failed")
@@ -391,54 +341,6 @@ func TestReaper_ReapExpired_UpdateError(t *testing.T) {
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
 	r.reapExpired(context.Background())
-	require.EqualValues(t, 2,
-		updateCalls.Load())
-	require.EqualValues(t, 1,
-		transitioned.Load())
-}
-
-func TestReaper_ReapStaleDequeued_ListError(t *testing.T) {
-	t.Parallel()
-	var transitioned atomic.Int32
-	ms := &mockReaperStore{
-		listStaleDequeuedFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
-			return nil, errors.New("list stale dequeued failed")
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
-			transitioned.Add(1)
-			return nil
-		},
-	}
-
-	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.reapStaleDequeued(context.Background())
-	require.EqualValues(t, 0,
-		transitioned.Load())
-}
-
-func TestReaper_ReapStaleDequeued_UpdateError(t *testing.T) {
-	t.Parallel()
-	var transitioned atomic.Int32
-	var updateCalls atomic.Int32
-	ms := &mockReaperStore{
-		listStaleDequeuedFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
-			return []domain.JobRun{
-				{ID: "run-1", JobID: "job-1", Status: domain.StatusDequeued},
-				{ID: "run-2", JobID: "job-2", Status: domain.StatusDequeued},
-			}, nil
-		},
-		updateRunStatusFn: func(_ context.Context, id string, _, _ domain.RunStatus, _ map[string]any) error {
-			updateCalls.Add(1)
-			if id == "run-1" {
-				return errors.New("update failed")
-			}
-			transitioned.Add(1)
-			return nil
-		},
-	}
-
-	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.reapStaleDequeued(context.Background())
 	require.EqualValues(t, 2,
 		updateCalls.Load())
 	require.EqualValues(t, 1,
@@ -1076,9 +978,6 @@ func TestReaper_RetentionDisabled_SkipsRetention(t *testing.T) {
 		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
 			return nil, nil
 		},
-		listStaleDequeuedFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
-			return nil, nil
-		},
 		deleteRetentionFn: func(_ context.Context, _, _ time.Duration) (int64, error) {
 			called.Add(1)
 			return 0, nil
@@ -1102,9 +1001,6 @@ func TestReaper_RetentionEnabled_CallsRetention(t *testing.T) {
 			return nil, nil
 		},
 		listExpiredRunsFn: func(_ context.Context) ([]domain.JobRun, error) {
-			return nil, nil
-		},
-		listStaleDequeuedFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
 			return nil, nil
 		},
 		deleteRetentionFn: func(_ context.Context, _, _ time.Duration) (int64, error) {
@@ -1241,12 +1137,12 @@ func TestReapExpiredEventTriggers_JobRun_TimesOut(t *testing.T) {
 		},
 		getRunFn: func(_ context.Context, id string) (*domain.JobRun, error) {
 			if id == "run-1" {
-				return &domain.JobRun{ID: "run-1", Status: domain.StatusWaiting}, nil
+				return &domain.JobRun{ID: "run-1", Status: domain.RunStateWaiting}, nil
 			}
 			return nil, nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, _, to domain.RunStatus, _ map[string]any) error {
-			if id == "run-1" && to == domain.StatusTimedOut {
+		updateRunStatusFn: func(_ context.Context, id string, _, to domain.RunStateName, _ map[string]any) error {
+			if id == "run-1" && to == domain.RunStateTimedOut {
 				runTimedOut = true
 			}
 			return nil
@@ -1306,9 +1202,9 @@ func TestReapExpiredEventTriggers_JobRunAlreadyTerminal(t *testing.T) {
 			return nil
 		},
 		getRunFn: func(_ context.Context, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}, nil
+			return &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}, nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateRunCalled = true
 			return nil
 		},
@@ -1625,7 +1521,7 @@ func TestReapInconsistentEventTriggers_JobRunReconciled(t *testing.T) {
 				},
 			}, nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, id string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			requeuedRunID = id
 			return nil
 		},
@@ -1824,7 +1720,7 @@ func TestReapInconsistentEventTriggers_EventReceivedError(t *testing.T) {
 				},
 			}, nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, id string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			requeuedRunID = id
 			return nil
 		},
@@ -1861,7 +1757,7 @@ func TestReapInconsistentEventTriggers_EmptyJobRunID(t *testing.T) {
 				},
 			}, nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			updateCalled = true
 			return nil
 		},

@@ -47,7 +47,7 @@ type ListRunsInput struct {
 	BatchID         string   `query:"batch_id"`
 	PayloadContains string   `query:"payload_contains"`
 	ExecutionMode   string   `query:"execution_mode"`
-	ErrorClass      string   `query:"error_class"`
+	FailureReason   string   `query:"failure_reason"`
 	Limit           string   `query:"limit"`
 	Cursor          string   `query:"cursor"`
 }
@@ -86,12 +86,12 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 			query.batchID,
 			query.payloadContains,
 			query.executionMode,
-			query.errorClass,
+			query.failureReason,
 			query.limit+1,
 			query.cursor,
 		)
 	} else {
-		runs, listErr = s.store.ListRunsByProject(ctx, projectID, query.statusQuery, query.metadataKey, query.metadataValue, query.triggeredBy, query.batchID, query.payloadContains, query.executionMode, query.errorClass, query.limit+1, query.cursor)
+		runs, listErr = s.store.ListRunsByProject(ctx, projectID, query.statusQuery, query.metadataKey, query.metadataValue, query.triggeredBy, query.batchID, query.payloadContains, query.executionMode, query.failureReason, query.limit+1, query.cursor)
 	}
 	if listErr != nil {
 		return nil, huma.Error500InternalServerError("failed to list runs")
@@ -104,15 +104,15 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 	}, nil
 }
 
-func buildRunStatusFilter(status string, statuses []string) (map[domain.RunStatus]struct{}, *domain.RunStatus, error) {
+func buildRunStatusFilter(status string, statuses []string) (map[domain.RunStateName]struct{}, *domain.RunStateName, error) {
 	if status == "" && len(statuses) == 0 {
 		return nil, nil, nil
 	}
 
-	filter := make(map[domain.RunStatus]struct{}, 1+len(statuses))
+	filter := make(map[domain.RunStateName]struct{}, 1+len(statuses))
 	addStatus := func(raw string) error {
-		parsed := domain.RunStatus(raw)
-		if !parsed.IsValid() {
+		parsed, err := domain.ParseRunState(raw)
+		if err != nil {
 			return huma.Error400BadRequest("status is invalid")
 		}
 		filter[parsed] = struct{}{}
@@ -156,11 +156,11 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		return nil, err
 	}
 
-	if run.Status.IsTerminal() {
+	if run.Status.IsFinal() {
 		return nil, huma.Error400BadRequest("run already in terminal state")
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.StatusCanceled, map[string]any{
+	if err := s.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateCanceled, map[string]any{
 		"finished_at": time.Now(),
 		"error":       "canceled by user",
 	}); err != nil {
@@ -169,7 +169,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 
 	if s.workflowCallback != nil {
 		canceledRun := *run
-		canceledRun.Status = domain.StatusCanceled
+		canceledRun.Status = domain.RunStateCanceled
 		canceledRun.Error = "canceled by user"
 		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &canceledRun); cbErr != nil {
 			slog.Error("workflow callback failed", "error", cbErr)
@@ -224,7 +224,7 @@ func (s *Server) handleGetRunDependencyStatus(ctx context.Context, input *GetRun
 	return &GetRunDependencyStatusOutput{Body: map[string]any{
 		"run_id":                 run.ID,
 		"job_id":                 run.JobID,
-		"status":                 run.Status,
+		"status":                 string(run.Status),
 		"dependencies":           deps,
 		"dependencies_satisfied": satisfied,
 	}}, nil
@@ -395,7 +395,7 @@ type existingRunEnqueuer interface {
 }
 
 func (s *Server) enqueueExistingRunIfSupported(ctx context.Context, run *domain.JobRun) error {
-	if run == nil || run.Status != domain.StatusQueued {
+	if run == nil || run.Status != domain.RunStateQueued {
 		return nil
 	}
 	enqueuer, ok := s.queue.(existingRunEnqueuer)
@@ -553,13 +553,8 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 	return &BulkReplayDeadLetterRunsOutput{Body: map[string]any{"replayed": runs, "count": len(runs)}}, nil
 }
 
-func isReplayableRunStatus(status domain.RunStatus) bool {
-	switch status {
-	case domain.StatusFailed, domain.StatusTimedOut, domain.StatusCrashed, domain.StatusSystemFailed:
-		return true
-	default:
-		return false
-	}
+func isReplayableRunStatus(status domain.RunStateName) bool {
+	return status.IsFailure()
 }
 
 // ListChildRunsInput is the typed input for listing child runs.
@@ -882,14 +877,14 @@ func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*Pau
 		return nil, err
 	}
 
-	if run.Status == domain.StatusPaused {
+	if run.Status == domain.RunStatePaused {
 		return &PauseRunOutput{Body: run}, nil
 	}
-	if run.Status != domain.StatusExecuting {
-		return nil, huma.Error400BadRequest("run must be in executing state to pause")
+	if run.Status != domain.RunStateRunning {
+		return nil, huma.Error400BadRequest("run must be running to pause")
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusPaused, map[string]any{
+	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStatePaused, map[string]any{
 		"metadata": map[string]string{},
 	}); err != nil {
 		return nil, huma.Error409Conflict("failed to pause run")
@@ -923,11 +918,11 @@ func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*R
 		return nil, err
 	}
 
-	if run.Status != domain.StatusPaused {
+	if run.Status != domain.RunStatePaused {
 		return nil, huma.Error400BadRequest("run is not paused")
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.StatusPaused, domain.StatusQueued, map[string]any{
+	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.RunStatePaused, domain.RunStateQueued, map[string]any{
 		"started_at":  nil,
 		"finished_at": nil,
 		"metadata":    map[string]string{},
@@ -967,10 +962,10 @@ func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (
 	}
 
 	if !isRestartableRunStatus(run.Status) {
-		return nil, huma.Error400BadRequest("run must be executing or paused to restart")
+		return nil, huma.Error400BadRequest("run must be running or paused to restart")
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.StatusQueued, map[string]any{
+	if err := s.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateQueued, map[string]any{
 		"started_at":  nil,
 		"finished_at": nil,
 		"metadata":    map[string]string{},
@@ -990,9 +985,9 @@ func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (
 	return &RestartRunOutput{Body: updatedRun}, nil
 }
 
-func isRestartableRunStatus(status domain.RunStatus) bool {
+func isRestartableRunStatus(status domain.RunStateName) bool {
 	switch status {
-	case domain.StatusExecuting, domain.StatusPaused:
+	case domain.RunStateRunning, domain.RunStatePaused:
 		return true
 	default:
 		return false
@@ -1015,20 +1010,20 @@ func parseBracketParam(param, prefix string) (string, bool) {
 func (s *Server) listRunsWithFilters(
 	ctx context.Context,
 	projectID string,
-	statusQuery *domain.RunStatus,
-	statuses map[domain.RunStatus]struct{},
+	statusQuery *domain.RunStateName,
+	statuses map[domain.RunStateName]struct{},
 	tagKey, tagValue string,
 	metadataKey, metadataValue, triggeredBy, batchID *string,
 	payloadContains json.RawMessage,
 	executionMode *domain.ExecutionMode,
-	errorClass *string,
+	failureReason *domain.FailureReason,
 	limit int,
 	cursor *time.Time,
 ) ([]domain.JobRun, error) {
 	if lister, ok := s.store.(interface {
-		ListRunsByProjectFiltered(context.Context, string, *domain.RunStatus, []domain.RunStatus, string, string, *string, *string, *string, *string, *string, json.RawMessage, *domain.ExecutionMode, *string, int, *time.Time) ([]domain.JobRun, error)
+		ListRunsByProjectFiltered(context.Context, string, *domain.RunStateName, []domain.RunStateName, string, string, *string, *string, *string, *string, *string, json.RawMessage, *domain.ExecutionMode, *domain.FailureReason, int, *time.Time) ([]domain.JobRun, error)
 	}); ok {
-		statusList := make([]domain.RunStatus, 0, len(statuses))
+		statusList := make([]domain.RunStateName, 0, len(statuses))
 		for status := range statuses {
 			statusList = append(statusList, status)
 		}
@@ -1051,7 +1046,7 @@ func (s *Server) listRunsWithFilters(
 			batchID,
 			payloadContains,
 			executionMode,
-			errorClass,
+			failureReason,
 			limit,
 			cursor,
 		)
@@ -1077,7 +1072,7 @@ func (s *Server) listRunsWithFilters(
 			batchID,
 			payloadContains,
 			executionMode,
-			errorClass,
+			failureReason,
 			fetchLimit,
 			pageCursor,
 		)
@@ -1115,7 +1110,7 @@ func (s *Server) listRunsWithFilters(
 	}
 }
 
-func runMatchesStatusFilter(run domain.JobRun, statuses map[domain.RunStatus]struct{}) bool {
+func runMatchesStatusFilter(run domain.JobRun, statuses map[domain.RunStateName]struct{}) bool {
 	if len(statuses) == 0 {
 		return true
 	}

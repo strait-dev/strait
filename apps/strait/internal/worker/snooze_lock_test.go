@@ -14,14 +14,14 @@ import (
 func TestSnoozeRun_LockedRowSkipsCleanly(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{
-		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunLocked
 		},
 	}
 	exec := newSnoozeTestExecutor(t, st, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 
 	// Must not panic, must not propagate the locked error to the caller. The
 	// only observable effect is the appended statusUpdate call from the mock.
@@ -33,14 +33,14 @@ func TestSnoozeRun_LockedRowSkipsCleanly(t *testing.T) {
 func TestSnoozeRun_ConflictRowSkipsCleanly(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{
-		snoozeRunWithLockFn: func(_ context.Context, _ string, from, _ domain.RunStatus, _ map[string]any) error {
+		snoozeRunWithLockFn: func(_ context.Context, _ string, from, _ domain.RunStateName, _ map[string]any) error {
 			return errors.Join(store.ErrRunConflict, errors.New("status moved on from "+string(from)))
 		},
 	}
 	exec := newSnoozeTestExecutor(t, st, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	exec.snoozeRun(context.Background(), run, "raced with completion", nil)
 	require.Len(t, st.
 		statusUpdates(), 1)
@@ -49,15 +49,15 @@ func TestSnoozeRun_ConflictRowSkipsCleanly(t *testing.T) {
 func TestSnoozeRunFromExecuting_LockedRowSkipsCleanly(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{
-		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunLocked
 		},
 	}
 	exec := newSnoozeTestExecutor(t, st, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
-	exec.snoozeRunFromExecuting(context.Background(), run, "watchdog tick", nil)
+	run.Status = domain.RunStateRunning
+	exec.snoozeRunAfterStart(context.Background(), run, "watchdog tick", nil)
 	require.Len(t, st.
 		statusUpdates(), 1)
 }
@@ -65,14 +65,14 @@ func TestSnoozeRunFromExecuting_LockedRowSkipsCleanly(t *testing.T) {
 func TestSnoozeRun_GenuineErrorStillLogged(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{
-		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return errors.New("db connection refused")
 		},
 	}
 	exec := newSnoozeTestExecutor(t, st, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	// Must not panic. The path logs an error and returns; no emit.
 	exec.snoozeRun(context.Background(), run, "snooze under failure", nil)
 	require.Len(t, st.
@@ -86,14 +86,14 @@ func TestDeepSecSnoozeRun_ExecutingClaimTableRunUsesExecutingSource(t *testing.T
 	exec := newSnoozeTestExecutor(t, st, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	exec.snoozeRun(context.Background(), run, "endpoint circuit breaker open", nil)
 
 	calls := st.statusUpdates()
 	require.Len(t, calls,
 		1)
 	require.Equal(t,
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 
 		calls[0].from)
 }

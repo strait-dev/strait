@@ -27,13 +27,13 @@ func TestRunStateSplit_UpdateRunStatusDoesNotTouchLedgerStateColumns(t *testing.
 
 	startedAt := time.Now().UTC().Truncate(time.Microsecond)
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusQueued,
+		ID, domain.RunStateQueued,
 
-		domain.StatusDequeued,
+		domain.RunStateRunning,
 
 		map[string]any{"started_at": startedAt}))
 
-	var ledgerStatus domain.RunStatus
+	var ledgerStatus domain.RunStateName
 	var ledgerStartedAt *time.Time
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
@@ -45,7 +45,7 @@ func TestRunStateSplit_UpdateRunStatusDoesNotTouchLedgerStateColumns(t *testing.
 		run.ID).
 		Scan(&ledgerStatus, &ledgerStartedAt))
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		ledgerStatus,
 	)
 	require.Nil(t, ledgerStartedAt)
@@ -53,7 +53,7 @@ func TestRunStateSplit_UpdateRunStatusDoesNotTouchLedgerStateColumns(t *testing.
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusDequeued,
+		RunStateRunning,
 		got.
 			Status)
 	require.False(t, got.StartedAt ==
@@ -69,20 +69,20 @@ func TestRunStateSplit_UpdateRunStatusForActiveRunKeepsLedgerStateImmutable(t *t
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-active-update"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	run.IdempotencyKey = newID()
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
 	finishedAt := time.Now().UTC().Truncate(time.Microsecond)
 	require.NoError(t, q.UpdateRunStatusForActiveRun(ctx, run.ID,
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 
 		domain.
-			StatusCompleted, map[string]any{"finished_at": finishedAt, "result": json.RawMessage(`{"ok":true}`)}, run.Attempt,
+			RunStateCompleted, map[string]any{"finished_at": finishedAt, "result": json.RawMessage(`{"ok":true}`)}, run.Attempt,
 	))
 
-	var ledgerStatus domain.RunStatus
+	var ledgerStatus domain.RunStateName
 	var ledgerFinishedAt *time.Time
 	var ledgerResult []byte
 	require.NoError(t, testDB.
@@ -95,7 +95,7 @@ func TestRunStateSplit_UpdateRunStatusForActiveRunKeepsLedgerStateImmutable(t *t
 		run.
 			ID).Scan(&ledgerStatus, &ledgerFinishedAt, &ledgerResult))
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		ledgerStatus,
 	)
 	require.Nil(t, ledgerFinishedAt)
@@ -104,7 +104,7 @@ func TestRunStateSplit_UpdateRunStatusForActiveRunKeepsLedgerStateImmutable(t *t
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		got.
 			Status)
 	require.False(t, got.FinishedAt ==
@@ -151,63 +151,60 @@ func TestRunStateSplit_TerminalErrorFieldsReadFromLifecycleEvent(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-terminal-error"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
 	finishedAt := time.Now().UTC().Truncate(time.Microsecond)
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
-		domain.StatusFailed,
+		domain.RunStateFailed,
 
-		map[string]any{"finished_at": finishedAt, "error": "worker failed", "error_class": "server"}))
+		map[string]any{"finished_at": finishedAt, "error": "worker failed", "failure_reason": domain.FailureReasonJobError}))
 
 	var ledgerError *string
-	var ledgerErrorClass *string
+	var ledgerFailureReason *string
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`
-		SELECT error, error_class
+		SELECT error, failure_reason
 		FROM job_runs
 		WHERE id = $1`,
 
 		run.ID).
-		Scan(&ledgerError, &ledgerErrorClass))
+		Scan(&ledgerError, &ledgerFailureReason))
 	require.Nil(t, ledgerError)
-	require.Nil(t, ledgerErrorClass)
+	require.Nil(t, ledgerFailureReason)
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, "worker failed",
 
 		got.Error)
-	require.Equal(t, "server",
+	require.Equal(t, domain.FailureReasonJobError, got.FailureReason)
 
-		got.ErrorClass,
-	)
-
-	status := domain.StatusFailed
-	errorClass := "server"
-	listed, err := q.ListRunsByProject(ctx, job.ProjectID, &status, nil, nil, nil, nil, nil, nil, &errorClass, 10, nil)
+	status := domain.RunStateFailed
+	reason := domain.FailureReasonJobError
+	listed, err := q.ListRunsByProject(ctx, job.ProjectID, &status, nil, nil, nil, nil, nil, nil, &reason, 10, nil)
 	require.NoError(t, err)
 	require.False(t, len(listed) != 1 ||
 		listed[0].ID != run.ID)
 	require.False(t, listed[0].Error !=
 		"worker failed" ||
-		listed[0].ErrorClass !=
-			"server",
+		listed[0].FailureReason !=
+			domain.FailureReasonJobError,
 	)
 
-	filtered, err := q.ListRunsByProjectFiltered(ctx, job.ProjectID, nil, []domain.RunStatus{domain.StatusFailed}, "", "", nil, nil, nil, nil, nil, nil, nil, &errorClass, 10, nil)
+	filtered, err := q.ListRunsByProjectFiltered(ctx, job.ProjectID, nil, []domain.RunStateName{domain.RunStateFailed}, "", "", nil, nil, nil, nil, nil, nil, nil, &reason, 10, nil)
 	require.NoError(t, err)
 	require.False(t, len(filtered) !=
 		1 || filtered[0].ID != run.
 		ID)
 	require.False(t, filtered[0].Error !=
 		"worker failed" ||
-		filtered[0].ErrorClass !=
-			"server",
+		filtered[0].FailureReason !=
+			domain.FailureReasonJobError,
 	)
 
 	finished, err := q.ListFinishedRunsSince(ctx, job.ProjectID, finishedAt.Add(-time.Minute), "", 10)
@@ -217,8 +214,8 @@ func TestRunStateSplit_TerminalErrorFieldsReadFromLifecycleEvent(t *testing.T) {
 		ID)
 	require.False(t, finished[0].Error !=
 		"worker failed" ||
-		finished[0].ErrorClass !=
-			"server",
+		finished[0].FailureReason !=
+			domain.FailureReasonJobError,
 	)
 
 }
@@ -233,14 +230,14 @@ func TestRunStateSplit_UpdateRunStatusReturningOldDoesNotTouchLedgerStateColumns
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	oldStatus, err := q.UpdateRunStatusReturningOld(ctx, run.ID, domain.StatusQueued, domain.StatusDequeued, nil)
+	oldStatus, err := q.UpdateRunStatusReturningOld(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		oldStatus,
 	)
 
-	var ledgerStatus domain.RunStatus
+	var ledgerStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`SELECT status FROM job_runs WHERE id = $1`,
@@ -249,14 +246,14 @@ func TestRunStateSplit_UpdateRunStatusReturningOldDoesNotTouchLedgerStateColumns
 			ID).Scan(&ledgerStatus),
 	)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		ledgerStatus,
 	)
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusDequeued,
+		RunStateRunning,
 		got.
 			Status)
 
@@ -269,19 +266,19 @@ func TestRunStateSplit_DeadLetterTransitionUsesColdTerminalState(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-dead-letter"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
 	finishedAt := time.Now().UTC().Truncate(time.Microsecond)
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 
-		map[string]any{"error": "worker gave up", "error_class": "terminal", "finished_at": finishedAt}))
+		map[string]any{"error": "worker gave up", "failure_reason": domain.FailureReasonCrash, "finished_at": finishedAt}))
 
-	var ledgerStatus domain.RunStatus
+	var ledgerStatus domain.RunStateName
 	var ledgerFinishedAt *time.Time
 	var ledgerError *string
 	require.NoError(t, testDB.
@@ -294,24 +291,24 @@ func TestRunStateSplit_DeadLetterTransitionUsesColdTerminalState(t *testing.T) {
 		run.
 			ID).Scan(&ledgerStatus, &ledgerFinishedAt, &ledgerError))
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		ledgerStatus,
 	)
 	require.Nil(t, ledgerFinishedAt)
 	require.Nil(t, ledgerError)
 
-	var hotStatus domain.RunStatus
+	var hotStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`SELECT status FROM job_run_state WHERE run_id = $1`,
 
 		run.ID).Scan(&hotStatus))
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		hotStatus,
 	)
 
-	var terminalStatus domain.RunStatus
+	var terminalStatus domain.RunStateName
 	var terminalFinishedAt time.Time
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
@@ -322,7 +319,7 @@ func TestRunStateSplit_DeadLetterTransitionUsesColdTerminalState(t *testing.T) {
 
 		run.ID).Scan(&terminalStatus, &terminalFinishedAt))
 	require.Equal(t, domain.
-		StatusDeadLetter,
+		RunStateDeadLetter,
 		terminalStatus,
 	)
 	require.True(t, terminalFinishedAt.
@@ -331,13 +328,13 @@ func TestRunStateSplit_DeadLetterTransitionUsesColdTerminalState(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusDeadLetter,
+		RunStateDeadLetter,
 		got.
 			Status)
 	require.False(t, got.Error !=
 		"worker gave up" ||
-		got.ErrorClass !=
-			"terminal",
+		got.FailureReason !=
+			domain.FailureReasonCrash,
 	)
 
 	deadLetters, err := q.ListDeadLetterRuns(ctx, job.ProjectID, 10, nil)
@@ -347,8 +344,8 @@ func TestRunStateSplit_DeadLetterTransitionUsesColdTerminalState(t *testing.T) {
 		run.ID)
 	require.False(t, deadLetters[0].Error !=
 		"worker gave up" ||
-		deadLetters[0].ErrorClass !=
-			"terminal",
+		deadLetters[0].FailureReason !=
+			domain.FailureReasonCrash,
 	)
 
 	visible := false
@@ -359,8 +356,8 @@ func TestRunStateSplit_DeadLetterTransitionUsesColdTerminalState(t *testing.T) {
 		ID)
 	require.False(t, filtered[0].Error !=
 		"worker gave up" ||
-		filtered[0].ErrorClass !=
-			"terminal",
+		filtered[0].FailureReason !=
+			domain.FailureReasonCrash,
 	)
 
 }
@@ -372,46 +369,42 @@ func TestRunStateSplit_NonTerminalRetryErrorFieldsReadFromLifecycleEvent(t *test
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-retry-error"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
-		domain.StatusQueued,
+		domain.RunStateQueued,
 
-		map[string]any{"attempt": 2, "error": "execution timed out", "error_class": "transient", "started_at": nil, "finished_at": nil}))
+		map[string]any{"attempt": 2, "error": "execution timed out", "started_at": nil, "finished_at": nil}))
 
 	var ledgerError *string
-	var ledgerErrorClass *string
+	var ledgerFailureReason *string
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`
-		SELECT error, error_class
+		SELECT error, failure_reason
 		FROM job_runs
 		WHERE id = $1`,
 
 		run.ID).
-		Scan(&ledgerError, &ledgerErrorClass))
+		Scan(&ledgerError, &ledgerFailureReason))
 	require.Nil(t, ledgerError)
-	require.Nil(t, ledgerErrorClass)
+	require.Nil(t, ledgerFailureReason)
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.False(t, got.Status !=
 		domain.
-			StatusQueued ||
+			RunStateQueued ||
 		got.Attempt !=
 			2)
 	require.Equal(t, "execution timed out",
 
 		got.
 			Error)
-	require.Equal(t, "transient",
-
-		got.
-			ErrorClass,
-	)
+	require.Equal(t, domain.FailureReasonNone, got.FailureReason)
 
 }
 
@@ -422,15 +415,15 @@ func TestRunStateSplit_ReplayDeadLetterReactivatesHotState(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-dead-letter-replay"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 
-		map[string]any{"error": "exhausted retries", "error_class": "retry"}))
+		map[string]any{"error": "exhausted retries", "failure_reason": domain.FailureReasonJobError}))
 
 	var beforeGeneration int64
 	require.NoError(t, testDB.
@@ -446,14 +439,11 @@ func TestRunStateSplit_ReplayDeadLetterReactivatesHotState(t *testing.T) {
 	replayed, err := q.ReplayDeadLetterRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		replayed.
 			Status)
-	require.False(t, replayed.
-		Error !=
-		"" || replayed.
-		ErrorClass !=
-		"")
+	require.Empty(t, replayed.Error)
+	require.Equal(t, domain.FailureReasonNone, replayed.FailureReason)
 
 	var terminalRows int
 	require.NoError(t, testDB.
@@ -467,8 +457,8 @@ func TestRunStateSplit_ReplayDeadLetterReactivatesHotState(t *testing.T) {
 			ID).Scan(&terminalRows))
 	require.EqualValues(t, 0, terminalRows)
 
-	var ledgerStatus domain.RunStatus
-	var stateStatus domain.RunStatus
+	var ledgerStatus domain.RunStateName
+	var stateStatus domain.RunStateName
 	var afterGeneration int64
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
@@ -482,11 +472,11 @@ func TestRunStateSplit_ReplayDeadLetterReactivatesHotState(t *testing.T) {
 		&stateStatus, &afterGeneration,
 	))
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		ledgerStatus,
 	)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		stateStatus,
 	)
 	require.Equal(t, beforeGeneration+
@@ -502,17 +492,17 @@ func TestRunStateSplit_UnmaskDLQRunUsesReadState(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-dlq-unmask"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
 	finishedAt := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Microsecond)
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 
-		map[string]any{"finished_at": finishedAt, "error": "permanent failure"}))
+		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": finishedAt, "error": "permanent failure"}))
 
 	maskedID, err := q.MaskOldestDLQRow(ctx, job.ProjectID, job.ID)
 	require.NoError(t, err)
@@ -526,7 +516,7 @@ func TestRunStateSplit_UnmaskDLQRunUsesReadState(t *testing.T) {
 	require.EqualValues(t, 0, depth)
 	require.NoError(t, q.UnmaskDLQRun(ctx, run.ID))
 
-	var ledgerStatus, readStatus domain.RunStatus
+	var ledgerStatus, readStatus domain.RunStateName
 	var visibleUntil *time.Time
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
@@ -540,11 +530,11 @@ func TestRunStateSplit_UnmaskDLQRunUsesReadState(t *testing.T) {
 		&readStatus, &visibleUntil,
 	))
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		ledgerStatus,
 	)
 	require.Equal(t, domain.
-		StatusDeadLetter,
+		RunStateDeadLetter,
 		readStatus,
 	)
 	require.Nil(t, visibleUntil)
@@ -573,15 +563,15 @@ func TestRunStateSplit_PurgeDLQRunDeletesSplitStateRows(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-dlq-purge"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 
-		map[string]any{"finished_at": time.Now().UTC().Truncate(time.Microsecond), "error": "terminal failure"}))
+		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC().Truncate(time.Microsecond), "error": "terminal failure"}))
 	require.NoError(t, q.UpdateHeartbeat(ctx, run.
 		ID))
 
@@ -714,7 +704,7 @@ func TestRunStateSplit_ActiveClaimRequeueRetainsInactiveClaimAndBumpsGeneration(
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-active-claim-requeue"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -748,7 +738,7 @@ func TestRunStateSplit_ActiveClaimRequeueRetainsInactiveClaimAndBumpsGeneration(
 	claimed, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		claimed.
 			Status)
 
@@ -765,14 +755,14 @@ func TestRunStateSplit_ActiveClaimRequeueRetainsInactiveClaimAndBumpsGeneration(
 			"seed active count row: %v", err)
 	}
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
-		domain.StatusQueued,
+		domain.RunStateQueued,
 
 		map[string]any{"error": nil,
-			"error_class": nil, "started_at": nil, "finished_at": nil, "heartbeat_at": nil}))
+			"started_at": nil, "finished_at": nil, "heartbeat_at": nil}))
 
-	var ledgerStatus, stateStatus domain.RunStatus
+	var ledgerStatus, stateStatus domain.RunStateName
 	var afterGeneration int64
 	var activeClaims int
 	require.NoError(t, testDB.
@@ -787,11 +777,11 @@ func TestRunStateSplit_ActiveClaimRequeueRetainsInactiveClaimAndBumpsGeneration(
 		run.ID).Scan(&ledgerStatus,
 		&stateStatus, &afterGeneration, &activeClaims))
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		ledgerStatus,
 	)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		stateStatus,
 	)
 	require.Equal(t, beforeGeneration+
@@ -802,7 +792,7 @@ func TestRunStateSplit_ActiveClaimRequeueRetainsInactiveClaimAndBumpsGeneration(
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		got.Status,
 	)
 
@@ -841,7 +831,7 @@ func TestRunStateSplit_ActiveClaimRequeueRetainsInactiveClaimAndBumpsGeneration(
 		SELECT COUNT(*)
 		FROM job_run_lifecycle_events
 		WHERE run_id = $1
-		  AND from_status = 'executing'
+		  AND from_status = 'running'
 		  AND to_status = 'queued'`,
 
 		run.ID).Scan(&lifecycleRows))
@@ -856,30 +846,30 @@ func TestRunStateSplit_DeleteInactiveActiveClaimsKeepsCurrentClaimAndDeletesCold
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-active-claim-cleanup"))
 	current := baseRun(job, newID())
-	current.Status = domain.StatusQueued
+	current.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		current),
 	)
 
 	staleGeneration := baseRun(job, newID())
-	staleGeneration.Status = domain.StatusQueued
+	staleGeneration.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		staleGeneration,
 	))
 
 	paused := baseRun(job, newID())
-	paused.Status = domain.StatusQueued
+	paused.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		paused))
 
 	pausedResumed := baseRun(job, newID())
-	pausedResumed.Status = domain.StatusQueued
+	pausedResumed.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		pausedResumed,
 	))
 
 	terminal := baseRun(job, newID())
-	terminal.Status = domain.StatusQueued
+	terminal.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		terminal,
 	))
@@ -940,9 +930,9 @@ func TestRunStateSplit_DeleteInactiveActiveClaimsKeepsCurrentClaimAndDeletesCold
 	}
 	require.NoError(t, q.UpdateRunStatus(ctx, terminal.
 		ID, domain.
-		StatusExecuting,
+		RunStateRunning,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		map[string]any{"finished_at": time.Now().UTC().Truncate(time.Microsecond)}))
 
@@ -990,19 +980,19 @@ func TestRunStateSplit_DeleteInactiveReadyEventsKeepsCurrentGenerationAndDeletes
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-ready-event-cleanup"))
 	current := baseRun(job, newID())
-	current.Status = domain.StatusDelayed
+	current.Status = domain.RunStateScheduled
 	require.NoError(t, q.CreateRun(ctx,
 		current),
 	)
 
 	staleGeneration := baseRun(job, newID())
-	staleGeneration.Status = domain.StatusDelayed
+	staleGeneration.Status = domain.RunStateScheduled
 	require.NoError(t, q.CreateRun(ctx,
 		staleGeneration,
 	))
 
 	terminal := baseRun(job, newID())
-	terminal.Status = domain.StatusQueued
+	terminal.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		terminal,
 	))
@@ -1043,16 +1033,16 @@ func TestRunStateSplit_DeleteInactiveReadyEventsKeepsCurrentGenerationAndDeletes
 	}
 	require.NoError(t, q.UpdateRunStatus(ctx, terminal.
 		ID, domain.
-		StatusQueued,
+		RunStateQueued,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		nil))
 	require.NoError(t, q.UpdateRunStatus(ctx, terminal.
 		ID, domain.
-		StatusExecuting,
+		RunStateRunning,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		map[string]any{"finished_at": time.Now().UTC().Truncate(time.Microsecond)}))
 
@@ -1080,7 +1070,7 @@ func TestRunStateSplit_DeleteInactiveReadyEventsKeepsCurrentGenerationAndDeletes
 	run, err := q.GetRun(ctx, current.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		run.Status,
 	)
 
@@ -1094,13 +1084,14 @@ func TestRunStateSplit_CompactSupersededRunEventsKeepsLatestRows(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-event-compaction"))
 	priorityRun := baseRun(job, newID())
 	priorityRun.Priority = 1
-	priorityRun.Status = domain.StatusQueued
+	priorityRun.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		priorityRun,
 	))
 
 	visibilityRun := baseRun(job, newID())
-	visibilityRun.Status = domain.StatusDeadLetter
+	visibilityRun.Status = domain.RunStateDeadLetter
+	visibilityRun.FailureReason = domain.FailureReasonJobError
 	finishedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 	visibilityRun.FinishedAt = &finishedAt
 	require.NoError(t, q.CreateRun(ctx,

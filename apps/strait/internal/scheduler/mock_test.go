@@ -29,7 +29,6 @@ func (m *mockPollerStore) ActivateDueRuns(ctx context.Context, limit int) (int64
 type mockReaperStore struct {
 	listStaleRunsFn                           func(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	listExpiredRunsFn                         func(ctx context.Context) ([]domain.JobRun, error)
-	listStaleDequeuedFn                       func(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	listTimedOutWfRunsFn                      func(ctx context.Context) ([]domain.WorkflowRun, error)
 	listStalledWorkflowRunsFn                 func(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error)
 	listStepRunsByWfRunFn                     func(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error)
@@ -39,7 +38,7 @@ type mockReaperStore struct {
 	listExpiredApprovalsFn                    func(ctx context.Context) ([]domain.WorkflowStepApproval, error)
 	getStepRunByRunAndRefFn                   func(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	updateWorkflowApprovalFn                  func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
-	updateRunStatusFn                         func(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error
+	updateRunStatusFn                         func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	getJobFn                                  func(ctx context.Context, id string) (*domain.Job, error)
 	scheduleRetryFn                           func(ctx context.Context, runID string, at time.Time, attempt int) error
 	deleteOldWorkflowRunsFn                   func(ctx context.Context, before time.Time, limit int) (int64, error)
@@ -228,14 +227,7 @@ func (m *mockReaperStore) ListExpiredRuns(ctx context.Context) ([]domain.JobRun,
 	return nil, nil
 }
 
-func (m *mockReaperStore) ListStaleDequeued(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error) {
-	if m.listStaleDequeuedFn != nil {
-		return m.listStaleDequeuedFn(ctx, threshold)
-	}
-	return nil, nil
-}
-
-func (m *mockReaperStore) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+func (m *mockReaperStore) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 	if m.updateRunStatusFn != nil {
 		return m.updateRunStatusFn(ctx, id, from, to, fields)
 	}

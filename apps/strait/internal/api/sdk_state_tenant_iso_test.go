@@ -22,11 +22,11 @@ import (
 // or 401 (stale attempt) based on the configured token state.
 type activeRunReadMock struct {
 	*APIStoreMock
-	tokenStatus  domain.RunStatus
+	tokenStatus  domain.RunStateName
 	tokenAttempt int
 }
 
-func (m *activeRunReadMock) GetRunTokenState(_ context.Context, _ string) (domain.RunStatus, int, string, error) {
+func (m *activeRunReadMock) GetRunTokenState(_ context.Context, _ string) (domain.RunStateName, int, string, error) {
 	return m.tokenStatus, m.tokenAttempt, "proj-1", nil
 }
 
@@ -94,7 +94,7 @@ func (m *activeRunReadMock) CreateRunIterationForActiveRun(context.Context, *dom
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpdateRunStatusForActiveRun(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any, int) error {
+func (m *activeRunReadMock) UpdateRunStatusForActiveRun(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error {
 	return store.ErrRunConflict
 }
 
@@ -158,7 +158,7 @@ func TestTenantIso_SDKGetState_RejectsTerminalRun(t *testing.T) {
 	t.Parallel()
 	ms := &activeRunReadMock{
 		APIStoreMock: &APIStoreMock{},
-		tokenStatus:  domain.StatusCompleted,
+		tokenStatus:  domain.RunStateCompleted,
 		tokenAttempt: 1,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -175,7 +175,7 @@ func TestTenantIso_SDKListState_RejectsTerminalRun(t *testing.T) {
 	t.Parallel()
 	ms := &activeRunReadMock{
 		APIStoreMock: &APIStoreMock{},
-		tokenStatus:  domain.StatusFailed,
+		tokenStatus:  domain.RunStateFailed,
 		tokenAttempt: 1,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -196,7 +196,7 @@ func TestTenantIso_SDKGetMemory_RejectsTerminalRun(t *testing.T) {
 				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1"}, nil
 			},
 		},
-		tokenStatus:  domain.StatusCanceled,
+		tokenStatus:  domain.RunStateCanceled,
 		tokenAttempt: 1,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -217,7 +217,7 @@ func TestTenantIso_SDKListMemory_RejectsTerminalRun(t *testing.T) {
 				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1"}, nil
 			},
 		},
-		tokenStatus:  domain.StatusTimedOut,
+		tokenStatus:  domain.RunStateTimedOut,
 		tokenAttempt: 1,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -235,10 +235,10 @@ func TestTenantIso_SDKComplete_RejectsStaleAttempt(t *testing.T) {
 	ms := &activeRunReadMock{
 		APIStoreMock: &APIStoreMock{
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting, Attempt: 2}, nil
+				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning, Attempt: 2}, nil
 			},
 		},
-		tokenStatus:  domain.StatusExecuting,
+		tokenStatus:  domain.RunStateRunning,
 		tokenAttempt: 2,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -257,10 +257,10 @@ func TestTenantIso_SDKFail_RejectsStaleAttempt(t *testing.T) {
 	ms := &activeRunReadMock{
 		APIStoreMock: &APIStoreMock{
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting, Attempt: 2}, nil
+				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning, Attempt: 2}, nil
 			},
 		},
-		tokenStatus:  domain.StatusExecuting,
+		tokenStatus:  domain.RunStateRunning,
 		tokenAttempt: 2,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

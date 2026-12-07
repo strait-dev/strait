@@ -58,15 +58,15 @@ func TestExecutorExecutionTraceModeFieldSelection(t *testing.T) {
 	tests := []struct {
 		name   string
 		mode   executionTraceMode
-		status domain.RunStatus
+		status domain.RunStateName
 		want   bool
 	}{
-		{name: "off success", mode: executionTraceOff, status: domain.StatusCompleted, want: false},
-		{name: "off failure", mode: executionTraceOff, status: domain.StatusDeadLetter, want: false},
-		{name: "errors success", mode: executionTraceErrors, status: domain.StatusCompleted, want: false},
-		{name: "errors failure", mode: executionTraceErrors, status: domain.StatusDeadLetter, want: true},
-		{name: "full success", mode: executionTraceFull, status: domain.StatusCompleted, want: true},
-		{name: "full failure", mode: executionTraceFull, status: domain.StatusTimedOut, want: true},
+		{name: "off success", mode: executionTraceOff, status: domain.RunStateCompleted, want: false},
+		{name: "off failure", mode: executionTraceOff, status: domain.RunStateDeadLetter, want: false},
+		{name: "errors success", mode: executionTraceErrors, status: domain.RunStateCompleted, want: false},
+		{name: "errors failure", mode: executionTraceErrors, status: domain.RunStateDeadLetter, want: true},
+		{name: "full success", mode: executionTraceFull, status: domain.RunStateCompleted, want: true},
+		{name: "full failure", mode: executionTraceFull, status: domain.RunStateTimedOut, want: true},
 	}
 
 	for _, tt := range tests {
@@ -149,11 +149,11 @@ func BenchmarkExecutionTraceModeFieldSelection(b *testing.B) {
 	benches := []struct {
 		name   string
 		mode   executionTraceMode
-		status domain.RunStatus
+		status domain.RunStateName
 	}{
-		{name: "off_success", mode: executionTraceOff, status: domain.StatusCompleted},
-		{name: "errors_failure", mode: executionTraceErrors, status: domain.StatusDeadLetter},
-		{name: "full_success", mode: executionTraceFull, status: domain.StatusCompleted},
+		{name: "off_success", mode: executionTraceOff, status: domain.RunStateCompleted},
+		{name: "errors_failure", mode: executionTraceErrors, status: domain.RunStateDeadLetter},
+		{name: "full_success", mode: executionTraceFull, status: domain.RunStateCompleted},
 	}
 
 	for _, bb := range benches {

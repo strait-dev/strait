@@ -36,7 +36,7 @@ func TestSendWebhookOnce_Success(t *testing.T) {
 	defer srv.Close()
 
 	job := &domain.Job{WebhookURL: srv.URL}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateCompleted}
 
 	result := sendWebhookOnceWith(t.Context(), webhookClient, job, run)
 	assert.True(t, result.
@@ -52,7 +52,7 @@ func TestSendWebhookOnce_ServerError(t *testing.T) {
 	defer srv.Close()
 
 	job := &domain.Job{WebhookURL: srv.URL}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusFailed}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateFailed}
 
 	result := sendWebhookOnceWith(t.Context(), webhookClient, job, run)
 	assert.False(t,
@@ -68,7 +68,7 @@ func TestSendWebhookOnce_ClientError(t *testing.T) {
 	defer srv.Close()
 
 	job := &domain.Job{WebhookURL: srv.URL}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusFailed}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateFailed}
 
 	result := sendWebhookOnceWith(t.Context(), webhookClient, job, run)
 	assert.False(t,
@@ -90,7 +90,7 @@ func TestSendWebhookOnce_WithSignature(t *testing.T) {
 	defer srv.Close()
 
 	job := &domain.Job{WebhookURL: srv.URL, WebhookSecret: "my-secret"}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 
 	result := sendWebhookOnceWith(t.Context(), webhookClient, job, run)
 	require.True(t,
@@ -128,7 +128,7 @@ func TestSendWebhookOnce_PayloadContent(t *testing.T) {
 		ID:        "run-123",
 		JobID:     "job-456",
 		ProjectID: "proj-789",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   2,
 	}
 
@@ -153,7 +153,7 @@ func TestSendWebhookOnce_PayloadContent(t *testing.T) {
 func TestSendWebhookOnce_NetworkError(t *testing.T) {
 	t.Parallel()
 	job := &domain.Job{WebhookURL: "http://localhost:59999/webhook"}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusFailed}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateFailed}
 
 	result := sendWebhookOnceWith(t.Context(), webhookClient, job, run)
 	assert.False(t,
@@ -183,7 +183,7 @@ func TestSendWebhookWithRetry_SuccessFirstAttempt(t *testing.T) {
 	defer srv.Close()
 
 	job := &domain.Job{WebhookURL: srv.URL}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 
 	result := SendWebhookWithRetry(t.Context(), job, run, 3)
 	assert.True(t, result.
@@ -201,7 +201,7 @@ func TestSendWebhookWithRetry_ClientErrorNoRetry(t *testing.T) {
 	defer srv.Close()
 
 	job := &domain.Job{WebhookURL: srv.URL}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusFailed}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateFailed}
 
 	result := SendWebhookWithRetry(t.Context(), job, run, 3)
 	assert.False(t,
@@ -234,7 +234,7 @@ func TestSendWebhookWithRetry_ContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 
 	job := &domain.Job{WebhookURL: srv.URL}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusFailed}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateFailed}
 	concWG.Go(func() {
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
@@ -267,7 +267,7 @@ func TestSendWebhookWithRetry_SuccessOnSecondAttempt(t *testing.T) {
 	defer srv.Close()
 
 	job := &domain.Job{WebhookURL: srv.URL}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 
 	result := SendWebhookWithRetry(t.Context(), job, run, 3)
 	assert.True(t, result.
@@ -285,7 +285,7 @@ func TestSendWebhookWithRetry_ExhaustsAllRetries(t *testing.T) {
 	defer srv.Close()
 
 	job := &domain.Job{WebhookURL: srv.URL}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusFailed}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateFailed}
 
 	result := SendWebhookWithRetry(t.Context(), job, run, 2)
 	assert.False(t,

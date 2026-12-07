@@ -27,7 +27,7 @@ func TestChunkStreamReturnsSSEHeadersThroughRouter(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 	}
@@ -72,7 +72,7 @@ func TestChunkStreamRouteAcceptsSSEAcceptHeader(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 	}
@@ -101,7 +101,7 @@ func TestChunkStreamPreservesTerminalGuard(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusCompleted, Attempt: 1,
+				Status: domain.RunStateCompleted, Attempt: 1,
 			}, nil
 		},
 	}

@@ -87,7 +87,7 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 		batchRunID = batchRun.ID
 		batchOutput = &TriggerJobOutput{Body: map[string]any{
 			"id":     batchRun.ID,
-			"status": batchRun.Status,
+			"status": string(batchRun.Status),
 			"batch":  true,
 		}}
 		return nil

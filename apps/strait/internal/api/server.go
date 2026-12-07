@@ -154,7 +154,7 @@ type RunStore interface {
 // operations.
 type RunLifecycleStore interface {
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
-	GetRunStatus(ctx context.Context, id string) (domain.RunStatus, error)
+	GetRunStatus(ctx context.Context, id string) (domain.RunStateName, error)
 	CreateRun(ctx context.Context, run *domain.JobRun) error
 	GetRunByIdempotencyKey(ctx context.Context, jobID, idempotencyKey string) (*domain.JobRun, error)
 	FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error)
@@ -162,11 +162,11 @@ type RunLifecycleStore interface {
 	ListRunsByProject(
 		ctx context.Context,
 		projectID string,
-		status *domain.RunStatus,
+		status *domain.RunStateName,
 		metadataKey, metadataValue, triggeredBy, batchID *string,
 		payloadContains json.RawMessage,
 		executionMode *domain.ExecutionMode,
-		errorClass *string,
+		failureReason *domain.FailureReason,
 		limit int,
 		cursor *time.Time,
 	) ([]domain.JobRun, error)
@@ -176,7 +176,7 @@ type RunLifecycleStore interface {
 	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	ListRunLineage(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	BulkReplayDeadLetterRuns(ctx context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error)
-	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error
+	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	UpdateRunMetadata(ctx context.Context, id string, annotations map[string]string) error
 	UpdateRunDebugMode(ctx context.Context, runID string, debugMode bool) error
 	ReplayDeadLetterRun(ctx context.Context, runID string) (*domain.JobRun, error)

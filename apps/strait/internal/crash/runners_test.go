@@ -36,7 +36,7 @@ func TestAllEngineProcessesKilled(t *testing.T) {
 		require.NoError(t, err)
 		open := 0
 		for _, r := range runs {
-			if !r.Status.IsTerminal() {
+			if !r.Status.IsFinal() {
 				open++
 			}
 		}

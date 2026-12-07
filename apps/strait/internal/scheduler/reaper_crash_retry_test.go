@@ -14,7 +14,7 @@ func TestReaper_RetryStaleRunUsesBackoffAndKeepsWorkflowCallbackSilent(t *testin
 	t.Parallel()
 
 	var scheduledAttempt int
-	var transitionedTo domain.RunStatus
+	var transitionedTo domain.RunStateName
 	callbackCalled := false
 	callback := &mockWorkflowCallback{
 		onJobRunTerminalFn: func(context.Context, *domain.JobRun) error {
@@ -37,21 +37,20 @@ func TestReaper_RetryStaleRunUsesBackoffAndKeepsWorkflowCallbackSilent(t *testin
 			scheduledAttempt = attempt
 			return nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, from, to domain.RunStatus, fields map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, from, to domain.RunStateName, fields map[string]any) error {
 			require.Equal(t, domain.
-				StatusExecuting,
+				RunStateRunning,
 
 				from)
-			require.Equal(t, "transient",
-
-				fields["error_class"])
+			require.NotContains(t, fields,
+				"failure_reason")
 
 			transitionedTo = to
 			return nil
 		},
 	}
 	reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, callback)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting, Attempt: 1}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 1}
 	require.Equal(t, staleRetryRequeued, reaper.
 		retryStaleRun(context.
 			Background(), run))
@@ -59,7 +58,7 @@ func TestReaper_RetryStaleRunUsesBackoffAndKeepsWorkflowCallbackSilent(t *testin
 		scheduledAttempt,
 	)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 
 		transitionedTo,
 	)
@@ -81,7 +80,7 @@ func TestReaper_RetryStaleRunStopsWhenAttemptsExhausted(t *testing.T) {
 		},
 	}
 	reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting, Attempt: 2}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 2}
 	require.Equal(t, staleRetryExhausted, reaper.
 		retryStaleRun(
 			context.
@@ -101,7 +100,7 @@ func TestReaper_RetryStaleRunStopsWhenJobMissing(t *testing.T) {
 		},
 	}
 	reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-missing", Status: domain.StatusExecuting, Attempt: 1}
+	run := &domain.JobRun{ID: "run-1", JobID: "job-missing", Status: domain.RunStateRunning, Attempt: 1}
 
 	require.Equal(t, staleRetryExhausted, reaper.retryStaleRun(context.Background(), run))
 }

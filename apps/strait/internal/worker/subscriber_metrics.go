@@ -86,6 +86,6 @@ func executionModeTier(event RunLifecycleEvent) string {
 	return "unknown"
 }
 
-func isTerminalStatus(s domain.RunStatus) bool {
-	return s.IsTerminal()
+func isTerminalStatus(s domain.RunStateName) bool {
+	return s.IsFinal()
 }

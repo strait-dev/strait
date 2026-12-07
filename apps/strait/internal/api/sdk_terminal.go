@@ -63,9 +63,9 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 		fields["result"] = req.Result
 	}
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpdateRunStatusForActiveRun(ctx, runID, run.Status, domain.StatusCompleted, fields, runTokenAttemptFromContext(ctx))
+		err = guardedStore.UpdateRunStatusForActiveRun(ctx, runID, run.Status, domain.RunStateCompleted, fields, runTokenAttemptFromContext(ctx))
 	} else {
-		err = s.store.UpdateRunStatus(ctx, runID, run.Status, domain.StatusCompleted, fields)
+		err = s.store.UpdateRunStatus(ctx, runID, run.Status, domain.RunStateCompleted, fields)
 	}
 	if err != nil {
 		slog.Error("failed to complete run", "run_id", runID, "error", err)
@@ -79,7 +79,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	}
 	if s.workflowCallback != nil {
 		completedRun := *run
-		completedRun.Status = domain.StatusCompleted
+		completedRun.Status = domain.RunStateCompleted
 		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &completedRun); cbErr != nil {
 			slog.Error("workflow callback failed", "run_id", runID, "error", cbErr)
 		}
@@ -127,11 +127,15 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		return nil, huma.Error500InternalServerError("failed to get run")
 	}
 	now := time.Now()
-	failFields := map[string]any{"finished_at": now, "error": req.Error}
+	failFields := map[string]any{
+		"finished_at":    now,
+		"error":          req.Error,
+		"failure_reason": domain.FailureReasonJobError,
+	}
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpdateRunStatusForActiveRun(ctx, runID, run.Status, domain.StatusFailed, failFields, runTokenAttemptFromContext(ctx))
+		err = guardedStore.UpdateRunStatusForActiveRun(ctx, runID, run.Status, domain.RunStateFailed, failFields, runTokenAttemptFromContext(ctx))
 	} else {
-		err = s.store.UpdateRunStatus(ctx, runID, run.Status, domain.StatusFailed, failFields)
+		err = s.store.UpdateRunStatus(ctx, runID, run.Status, domain.RunStateFailed, failFields)
 	}
 	if err != nil {
 		slog.Error("failed to fail run", "run_id", runID, "error", err)
@@ -145,8 +149,9 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 	}
 	if s.workflowCallback != nil {
 		failedRun := *run
-		failedRun.Status = domain.StatusFailed
+		failedRun.Status = domain.RunStateFailed
 		failedRun.Error = req.Error
+		failedRun.FailureReason = domain.FailureReasonJobError
 		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &failedRun); cbErr != nil {
 			slog.Error("workflow callback failed", "run_id", runID, "error", cbErr)
 		}
@@ -250,11 +255,11 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 			return nil, huma.Error400BadRequest("await_" + timeoutErr.Error())
 		}
 	}
-	if req.AwaitCompletion && parentRun.Status == domain.StatusExecuting {
+	if req.AwaitCompletion && parentRun.Status == domain.RunStateRunning {
 		if err := s.ensureSDKRunActive(ctx, parentRun.ID); err != nil {
 			return nil, err
 		}
-		if err := s.store.UpdateRunStatus(ctx, parentRun.ID, domain.StatusExecuting, domain.StatusWaiting, map[string]any{}); err != nil {
+		if err := s.store.UpdateRunStatus(ctx, parentRun.ID, domain.RunStateRunning, domain.RunStateWaiting, map[string]any{}); err != nil {
 			slog.Error("failed to transition parent run to waiting", "parent_run_id", parentRun.ID, "error", err)
 			return nil, huma.Error500InternalServerError("failed to transition parent to waiting")
 		}
@@ -303,7 +308,7 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		"id":            run.ID,
 		"job_id":        run.JobID,
 		"project_id":    run.ProjectID,
-		"status":        run.Status,
+		"status":        string(run.Status),
 		"parent_run_id": run.ParentRunID,
 		"triggered_by":  run.TriggeredBy,
 	}
@@ -347,7 +352,7 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 		return nil, huma.Error500InternalServerError("failed to get run")
 	}
 	if !canContinueSDKParentRun(parentRun.Status) {
-		return nil, huma.Error409Conflict("run must be executing or waiting to continue")
+		return nil, huma.Error409Conflict("run must be running or waiting to continue")
 	}
 	const maxLineageDepth = 10
 	if parentRun.LineageDepth >= maxLineageDepth {
@@ -390,9 +395,9 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 	return &SDKContinueOutput{Body: continuationRun}, nil
 }
 
-func canContinueSDKParentRun(status domain.RunStatus) bool {
+func canContinueSDKParentRun(status domain.RunStateName) bool {
 	switch status {
-	case domain.StatusExecuting, domain.StatusWaiting:
+	case domain.RunStateRunning, domain.RunStateWaiting:
 		return true
 	default:
 		return false
@@ -417,10 +422,10 @@ func (s *Server) resumeWaitingParentIfReady(ctx context.Context, run *domain.Job
 		}
 		return err
 	}
-	if parent.Status != domain.StatusWaiting {
+	if parent.Status != domain.RunStateWaiting {
 		return nil
 	}
-	return s.store.UpdateRunStatus(ctx, parent.ID, domain.StatusWaiting, domain.StatusQueued, map[string]any{
+	return s.store.UpdateRunStatus(ctx, parent.ID, domain.RunStateWaiting, domain.RunStateQueued, map[string]any{
 		"started_at":    nil,
 		"finished_at":   nil,
 		"next_retry_at": nil,

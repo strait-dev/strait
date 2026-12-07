@@ -18,9 +18,9 @@ func TestSelectBulkCancelableRuns_PartitionsRequestedRuns(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "project-1")
 	srv := &Server{}
 	runsMap := map[string]*domain.JobRun{
-		"run-1":        {ID: "run-1", ProjectID: "project-1", Status: domain.StatusExecuting},
-		"run-terminal": {ID: "run-terminal", ProjectID: "project-1", Status: domain.StatusCompleted},
-		"run-cross":    {ID: "run-cross", ProjectID: "project-2", Status: domain.StatusQueued},
+		"run-1":        {ID: "run-1", ProjectID: "project-1", Status: domain.RunStateRunning},
+		"run-terminal": {ID: "run-terminal", ProjectID: "project-1", Status: domain.RunStateCompleted},
+		"run-cross":    {ID: "run-cross", ProjectID: "project-2", Status: domain.RunStateQueued},
 	}
 
 	selection := srv.selectBulkCancelableRuns(ctx, []string{"run-missing", "run-1", "run-terminal", "run-cross"}, runsMap)
@@ -34,7 +34,7 @@ func TestSelectBulkCancelableRuns_PartitionsRequestedRuns(t *testing.T) {
 
 	wantResults := []BulkCancelResult{
 		{ID: "run-missing", Status: "failed", Error: "run not found"},
-		{ID: "run-terminal", Status: string(domain.StatusCompleted), Error: "run already in terminal state"},
+		{ID: "run-terminal", Status: string(domain.RunStateCompleted), Error: "run already in terminal state"},
 		{ID: "run-cross", Status: "failed", Error: "run not found"},
 	}
 	require.True(
@@ -57,7 +57,7 @@ func TestSelectBulkCancelableRuns_HidesEnvironmentMismatch(t *testing.T) {
 		},
 	}}
 	runsMap := map[string]*domain.JobRun{
-		"run-env-b": {ID: "run-env-b", JobID: "job-env-b", ProjectID: "project-1", Status: domain.StatusQueued},
+		"run-env-b": {ID: "run-env-b", JobID: "job-env-b", ProjectID: "project-1", Status: domain.RunStateQueued},
 	}
 
 	selection := srv.selectBulkCancelableRuns(ctx, []string{"run-env-b"}, runsMap)
@@ -90,7 +90,7 @@ func TestHandleBulkCancelRunsSkipsStoreCancelWhenNoRunsCancelable(t *testing.T) 
 				"run-terminal": {
 					ID:        "run-terminal",
 					ProjectID: "project-1",
-					Status:    domain.StatusCompleted,
+					Status:    domain.RunStateCompleted,
 				},
 			}, nil
 		},
@@ -121,7 +121,7 @@ func TestHandleBulkCancelRunsSkipsStoreCancelWhenNoRunsCancelable(t *testing.T) 
 	)
 
 	wantResults := []BulkCancelResult{
-		{ID: "run-terminal", Status: string(domain.StatusCompleted), Error: "run already in terminal state"},
+		{ID: "run-terminal", Status: string(domain.RunStateCompleted), Error: "run already in terminal state"},
 		{ID: "run-missing", Status: "failed", Error: "run not found"},
 	}
 	require.True(
@@ -140,8 +140,8 @@ func TestBulkCancelSelection_AppendStoreResultsReportsRaces(t *testing.T) {
 		failed:        1,
 	}
 	runsMap := map[string]*domain.JobRun{
-		"run-1": {ID: "run-1", Status: domain.StatusQueued},
-		"run-2": {ID: "run-2", Status: domain.StatusExecuting},
+		"run-1": {ID: "run-1", Status: domain.RunStateQueued},
+		"run-2": {ID: "run-2", Status: domain.RunStateRunning},
 	}
 
 	canceled := selection.appendStoreResults(runsMap, []store.BulkCancelResult{{ID: "run-2", Canceled: true}})
@@ -152,8 +152,8 @@ func TestBulkCancelSelection_AppendStoreResultsReportsRaces(t *testing.T) {
 
 	wantResults := []BulkCancelResult{
 		{ID: "run-missing", Status: "failed", Error: "run not found"},
-		{ID: "run-2", Status: string(domain.StatusCanceled)},
-		{ID: "run-1", Status: string(domain.StatusQueued), Error: "failed to cancel (status may have changed)"},
+		{ID: "run-2", Status: string(domain.RunStateCanceled)},
+		{ID: "run-1", Status: string(domain.RunStateQueued), Error: "failed to cancel (status may have changed)"},
 	}
 	require.True(
 		t, reflect.

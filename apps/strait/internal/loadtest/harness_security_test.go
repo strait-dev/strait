@@ -80,7 +80,7 @@ func TestHarnessGetQueueStats_DecodesValidStats(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "project-1", r.Header.Get("X-Project-Id"))
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"queued":2,"executing":1,"delayed":3,"failed":4,"completed":5}`))
+		_, _ = w.Write([]byte(`{"queued":2,"running":1,"scheduled":3,"failed":4,"completed":5}`))
 	}))
 	defer srv.Close()
 
@@ -91,7 +91,7 @@ func TestHarnessGetQueueStats_DecodesValidStats(t *testing.T) {
 		err)
 	require.False(t, stats.
 		QueueDepth() !=
-		5 || stats.Executing !=
+		5 || stats.Running !=
 		1 || stats.
 		Failed !=
 		4 || stats.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"strait/internal/domain"
+
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
@@ -82,19 +84,20 @@ func recordHeartbeatLag(ctx context.Context, lag time.Duration) {
 }
 
 func recordDispatchAttempt(ctx context.Context, mode dispatchMode, outcome dispatchOutcome) {
-	recordDispatchAttemptWithClass(ctx, mode, outcome, "")
+	recordDispatchAttemptWithReason(ctx, mode, outcome, domain.FailureReasonNone)
 }
 
-// recordDispatchAttemptWithClass counts one attempt. errorClass is one of the
-// bounded domain error classes (never a URL or message); a success has none.
-func recordDispatchAttemptWithClass(ctx context.Context, mode dispatchMode, outcome dispatchOutcome, errorClass string) {
-	if errorClass == "" {
-		errorClass = "none"
+// recordDispatchAttemptWithReason counts one attempt. reason is one of the
+// bounded failure reasons (never a URL or message); a success has none.
+func recordDispatchAttemptWithReason(ctx context.Context, mode dispatchMode, outcome dispatchOutcome, reason domain.FailureReason) {
+	label := string(reason)
+	if reason == domain.FailureReasonNone {
+		label = "none"
 	}
 	workerMetrics.Load().dispatchAttempts.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("mode", string(mode)),
 		attribute.String("outcome", string(outcome)),
-		attribute.String("error_class", errorClass),
+		attribute.String("failure_reason", label),
 	))
 }
 

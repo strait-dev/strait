@@ -221,7 +221,7 @@ func TestEnqueue_SetsDefaults(t *testing.T) {
 		run.TriggeredBy,
 	)
 	assert.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 
 		run.Status,
 	)
@@ -352,7 +352,7 @@ func TestEnqueue_DelayedStatus(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 	assert.Equal(t,
-		domain.StatusDelayed,
+		domain.RunStateScheduled,
 
 		run.Status,
 	)
@@ -383,7 +383,7 @@ func TestEnqueue_PastScheduleIsQueued(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 	assert.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 
 		run.Status,
 	)

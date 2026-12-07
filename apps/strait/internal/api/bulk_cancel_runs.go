@@ -113,7 +113,7 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 			selection.appendFailure(runID, "failed", "run not found")
 			continue
 		}
-		if run.Status.IsTerminal() {
+		if run.Status.IsFinal() {
 			selection.appendFailure(runID, string(run.Status), "run already in terminal state")
 			continue
 		}
@@ -146,7 +146,7 @@ func (s *bulkCancelSelection) appendStoreResults(runsMap map[string]*domain.JobR
 	canceled := 0
 	for _, result := range cancelResults {
 		canceledSet[result.ID] = struct{}{}
-		s.results = append(s.results, BulkCancelResult{ID: result.ID, Status: string(domain.StatusCanceled)})
+		s.results = append(s.results, BulkCancelResult{ID: result.ID, Status: string(domain.RunStateCanceled)})
 		canceled++
 	}
 

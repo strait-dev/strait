@@ -467,7 +467,7 @@ func TestLoadTestAPIEndpointStress(t *testing.T) {
 		{"GET", "/v1/jobs"},
 		{"GET", "/v1/runs"},
 		{"GET", "/v1/runs?status=queued"},
-		{"GET", "/v1/runs?error_class=timeout"},
+		{"GET", "/v1/runs?failure_reason=job_error"},
 		{"GET", "/v1/workflows"},
 		{"GET", "/v1/workflow-runs"},
 		{"GET", "/v1/events"},

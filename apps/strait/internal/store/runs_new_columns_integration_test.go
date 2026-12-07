@@ -181,9 +181,10 @@ func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T)
 		wrongTag,
 	))
 
-	failedStatus := domain.StatusFailed
+	failedStatus := domain.RunStateFailed
 	wrongStatus := baseRun(prodJob, newID())
 	wrongStatus.Status = failedStatus
+	wrongStatus.FailureReason = domain.FailureReasonJobError
 	wrongStatus.Tags = map[string]string{"team": "core"}
 	require.NoError(t, q.CreateRun(ctx,
 		wrongStatus,
@@ -194,7 +195,7 @@ func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T)
 		ctx,
 		projectID,
 		nil,
-		[]domain.RunStatus{domain.StatusQueued},
+		[]domain.RunStateName{domain.RunStateQueued},
 		"team",
 		"core",
 		&envID,

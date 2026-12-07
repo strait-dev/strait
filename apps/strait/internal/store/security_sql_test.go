@@ -27,11 +27,10 @@ var secSQLAllowlists = []string{"allowedColumns", "stateColumns"}
 var secSQLConstantOnly = map[string]string{
 	"ListAuditEvents":       "ORDER BY direction is the literal ASC or DESC chosen from a bool",
 	"ListExpiredRuns":       "the status is a domain status constant",
-	"ListStaleDequeued":     "the status is a domain status constant",
 	"QueueStats":            "every status is a domain status constant",
 	"updateRunLedgerFields": "private; its keys are checked against allowedColumns by validateRunStatusFields in each public entry point",
-	"ListStaleRuns":         "the status is the domain.StatusExecuting constant",
-	"ListDueRuns":           "the status is the domain.StatusDelayed constant",
+	"ListStaleRuns":         "the status is the domain.RunStateRunning constant",
+	"ListDueRuns":           "the status is the domain.RunStateScheduled constant",
 }
 
 // TestSecuritySQLInterpolation scans every statement the store builds with a

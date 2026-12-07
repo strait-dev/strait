@@ -104,7 +104,7 @@ func seedFinishedRun(t *testing.T, ctx context.Context, st *store.Queries, job *
 		ID:            newID(),
 		JobID:         job.ID,
 		ProjectID:     job.ProjectID,
-		Status:        domain.StatusQueued,
+		Status:        domain.RunStateQueued,
 		Attempt:       1,
 		Payload:       []byte(`{}`),
 		TriggeredBy:   domain.TriggerManual,
@@ -114,32 +114,21 @@ func seedFinishedRun(t *testing.T, ctx context.Context, st *store.Queries, job *
 	require.NoError(t, st.CreateRun(ctx,
 		run))
 	require.NoError(t, st.UpdateRunStatus(ctx, run.
-		ID, domain.StatusQueued,
+		ID, domain.RunStateQueued,
 
 		domain.
-			StatusDequeued,
+			RunStateRunning,
 		nil))
 
-	// Transition queued -> dequeued.
-
-	// Transition dequeued -> executing.
-	startedAt := finishedAt.Add(-10 * time.Second)
+	// Transition running -> completed.
 	require.NoError(t, st.UpdateRunStatus(ctx, run.
-		ID, domain.StatusDequeued,
+		ID, domain.RunStateRunning,
 
 		domain.
-			StatusExecuting,
-		map[string]any{"started_at": startedAt}))
-	require.NoError(t, st.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
-
-		domain.
-			StatusCompleted,
+			RunStateCompleted,
 		map[string]any{"finished_at": finishedAt}))
 
-	// Transition executing -> completed.
-
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	run.FinishedAt = &finishedAt
 	return run
 }

@@ -366,7 +366,7 @@ func TestHandleSuccess_LatencyAnomalyDetected(t *testing.T) {
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
 	assert.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[0].to)
 }
@@ -397,7 +397,7 @@ func TestHandleSuccess_LatencyNormal(t *testing.T) {
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
 	assert.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[0].to)
 }
@@ -428,7 +428,7 @@ func TestHandleSuccess_NoStatsAvailable(t *testing.T) {
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
 	assert.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[0].to)
 }

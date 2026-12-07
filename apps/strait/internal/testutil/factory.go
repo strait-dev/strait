@@ -112,7 +112,7 @@ func MustCreateJob(t testing.TB, ctx context.Context, s store.Store, opts *JobOp
 
 type RunOpts struct {
 	ID             *string
-	Status         *domain.RunStatus
+	Status         *domain.RunStateName
 	Attempt        *int
 	Payload        []byte
 	TriggeredBy    *string
@@ -120,6 +120,15 @@ type RunOpts struct {
 	Priority       *int
 	IdempotencyKey *string
 	ParentRunID    *string
+}
+
+// FailureReasonFor returns the reason a seeded run needs in the given state:
+// job_error for failed and dead_letter, none otherwise.
+func FailureReasonFor(status domain.RunStateName) domain.FailureReason {
+	if status == domain.RunStateFailed || status == domain.RunStateDeadLetter {
+		return domain.FailureReasonJobError
+	}
+	return domain.FailureReasonNone
 }
 
 func BuildRun(job *domain.Job, opts *RunOpts) *domain.JobRun {
@@ -144,6 +153,7 @@ func BuildRun(job *domain.Job, opts *RunOpts) *domain.JobRun {
 	}
 	if opts.Status != nil {
 		run.Status = *opts.Status
+		run.FailureReason = FailureReasonFor(run.Status)
 	}
 	if opts.Attempt != nil {
 		run.Attempt = *opts.Attempt

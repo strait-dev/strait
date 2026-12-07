@@ -303,7 +303,7 @@ func TestHandleBulkReplayRuns_Success(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusFailed, Payload: json.RawMessage(`{}`),
+				Status: domain.RunStateFailed, Payload: json.RawMessage(`{}`),
 				TriggeredBy: domain.TriggerManual, JobVersion: 1, JobVersionID: "jv-1",
 			}, nil
 		},
@@ -338,7 +338,7 @@ func TestHandleBulkReplayRuns_NotReplayable(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusQueued,
+				Status: domain.RunStateQueued,
 			}, nil
 		},
 	}
@@ -364,7 +364,7 @@ func TestHandleBulkReplayRuns_NilJobReturnsItemFailure(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-missing", ProjectID: "proj-1",
-				Status: domain.StatusFailed, Payload: json.RawMessage(`{}`),
+				Status: domain.RunStateFailed, Payload: json.RawMessage(`{}`),
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {

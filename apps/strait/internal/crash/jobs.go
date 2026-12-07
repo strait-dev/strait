@@ -30,7 +30,7 @@ func (s *Stack) JobRuns(ctx context.Context, jobID string) ([]RunState, error) {
 		if err := rows.Scan(&st.ID, &status, &st.Attempt, &st.TriggerKey); err != nil {
 			return nil, fmt.Errorf("scan run: %w", err)
 		}
-		st.Status = domain.RunStatus(status)
+		st.Status = domain.RunStateName(status)
 		out = append(out, st)
 	}
 	if err := rows.Err(); err != nil {
@@ -44,13 +44,13 @@ var ErrRunNotFinished = errors.New("run did not finish")
 
 // WaitRunStatus polls one run until its state satisfies done, and returns
 // the last state it read.
-func (s *Stack) WaitRunStatus(ctx context.Context, runID string, done func(domain.RunStatus) bool) (domain.RunStatus, error) {
-	var last domain.RunStatus
+func (s *Stack) WaitRunStatus(ctx context.Context, runID string, done func(domain.RunStateName) bool) (domain.RunStateName, error) {
+	var last domain.RunStateName
 	for {
 		var status string
 		err := s.DB.QueryRow(ctx, `SELECT status FROM job_run_read_state WHERE run_id = $1`, runID).Scan(&status)
 		if err == nil {
-			last = domain.RunStatus(status)
+			last = domain.RunStateName(status)
 			if done(last) {
 				return last, nil
 			}

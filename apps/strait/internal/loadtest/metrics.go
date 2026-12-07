@@ -330,7 +330,7 @@ func (mc *MetricsCollector) collectAppMetrics(ctx context.Context, now time.Time
 		QueueDepth:    stats.QueueDepth(),
 		CompletedRuns: stats.Completed,
 		FailedRuns:    stats.Failed,
-		ActiveRuns:    stats.Executing,
+		ActiveRuns:    stats.Running,
 	}
 
 	// Calculate dequeue rate as (completed_now - completed_last) / interval.

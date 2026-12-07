@@ -212,7 +212,7 @@ func TestProcessDrain_RunWithNilFinishedAt(t *testing.T) {
 
 	store := &nilFinishedAtStore{
 		runs: []domain.JobRun{
-			{ID: "run-1", ProjectID: "proj-1", FinishedAt: nil, Status: domain.StatusCompleted},
+			{ID: "run-1", ProjectID: "proj-1", FinishedAt: nil, Status: domain.RunStateCompleted},
 		},
 		events: map[string][]domain.RunEvent{
 			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
@@ -244,7 +244,7 @@ func TestProcessDrain_EmptyEventsRunWithNilFinishedAt(t *testing.T) {
 
 	store := &nilFinishedAtStore{
 		runs: []domain.JobRun{
-			{ID: "run-1", ProjectID: "proj-1", FinishedAt: nil, Status: domain.StatusCompleted},
+			{ID: "run-1", ProjectID: "proj-1", FinishedAt: nil, Status: domain.RunStateCompleted},
 		},
 		events: map[string][]domain.RunEvent{
 			"run-1": {},
@@ -277,7 +277,7 @@ func TestProcessDrain_PoisonRunWithNilFinishedAt(t *testing.T) {
 
 	store := &nilFinishedAtStore{
 		runs: []domain.JobRun{
-			{ID: "run-1", ProjectID: "proj-1", FinishedAt: nil, Status: domain.StatusCompleted},
+			{ID: "run-1", ProjectID: "proj-1", FinishedAt: nil, Status: domain.RunStateCompleted},
 		},
 		events: map[string][]domain.RunEvent{
 			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
@@ -330,8 +330,8 @@ func TestProcessDrain_ContextCancelledInInnerLoop(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted},
-				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.RunStateCompleted},
+				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -398,7 +398,7 @@ func TestProcessDrain_DrainErrorWithEventsCounter(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -443,7 +443,7 @@ func TestProcessDrain_SuccessWithEventsCounter(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{

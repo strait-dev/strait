@@ -387,7 +387,7 @@ func TestGetRun_IncludesJobVersion(t *testing.T) {
 				ID:          id,
 				JobID:       "job-1",
 				ProjectID:   "proj-1",
-				Status:      domain.StatusQueued,
+				Status:      domain.RunStateQueued,
 				Attempt:     1,
 				TriggeredBy: domain.TriggerManual,
 				JobVersion:  3,
@@ -411,10 +411,10 @@ func TestGetRun_IncludesJobVersion(t *testing.T) {
 func TestListRuns_IncludesJobVersion(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusQueued, Attempt: 1, TriggeredBy: domain.TriggerManual, JobVersion: 2},
-				{ID: "run-2", JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusQueued, Attempt: 1, TriggeredBy: domain.TriggerManual, JobVersion: 4},
+				{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateQueued, Attempt: 1, TriggeredBy: domain.TriggerManual, JobVersion: 2},
+				{ID: "run-2", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateQueued, Attempt: 1, TriggeredBy: domain.TriggerManual, JobVersion: 4},
 			}, nil
 		},
 	}

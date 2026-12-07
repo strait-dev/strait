@@ -85,7 +85,7 @@ func TestClickHouseSubscriber_TerminalEvent_EnqueuesRecord(t *testing.T) {
 			ID:           "run-1",
 			JobID:        "job-1",
 			ProjectID:    "proj-1",
-			Status:       domain.StatusCompleted,
+			Status:       domain.RunStateCompleted,
 			Attempt:      1,
 			StartedAt:    &started,
 			FinishedAt:   &now,
@@ -120,7 +120,7 @@ func TestClickHouseSubscriber_TagsAndVersionPopulated(t *testing.T) {
 			ID:           "run-tags",
 			JobID:        "job-1",
 			ProjectID:    "proj-1",
-			Status:       domain.StatusCompleted,
+			Status:       domain.RunStateCompleted,
 			StartedAt:    &started,
 			FinishedAt:   &now,
 			Tags:         map[string]string{"env": "staging"},
@@ -144,7 +144,7 @@ func TestClickHouseSubscriber_EmptyTags(t *testing.T) {
 			ID:        "run-no-tags",
 			JobID:     "job-1",
 			ProjectID: "proj-1",
-			Status:    domain.StatusCompleted,
+			Status:    domain.RunStateCompleted,
 		},
 	})
 	assert.Equal(t, 1, exporter.PendingCount())
@@ -311,7 +311,7 @@ func TestRunAnalyticsRecordFromLifecycleEvent(t *testing.T) {
 			ID:           "run-1",
 			JobID:        "job-1",
 			ProjectID:    "proj-1",
-			Status:       domain.StatusCompleted,
+			Status:       domain.RunStateCompleted,
 			Attempt:      2,
 			StartedAt:    &startedAt,
 			FinishedAt:   &finishedAt,
@@ -332,7 +332,7 @@ func TestRunAnalyticsRecordFromLifecycleEvent(t *testing.T) {
 	require.False(t,
 		record.Status !=
 			string(domain.
-				StatusCompleted,
+				RunStateCompleted,
 			) ||
 			record.
 				ExecutionMode != string(domain.

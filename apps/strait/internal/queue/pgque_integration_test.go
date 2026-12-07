@@ -139,7 +139,7 @@ func TestPgQue_EnqueueReadyRunRecordsEmitMarker(t *testing.T) {
 		ID:        newID(),
 		JobID:     job.ID,
 		ProjectID: job.ProjectID,
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 		Priority:  5,
 	}
 	require.NoError(t, q.Enqueue(ctx,
@@ -177,7 +177,7 @@ func TestPgQue_ReconcileReadyRunsReemitsUnmarkedReadyRunOnce(t *testing.T) {
 		ID:        newID(),
 		JobID:     job.ID,
 		ProjectID: job.ProjectID,
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 		Priority:  11,
 	}
 	require.NoError(t, st.CreateRun(ctx,
@@ -401,10 +401,10 @@ func TestPgQue_DoesNotCreateLegacyQueueEntries(t *testing.T) {
 			ID)
 	require.NoError(t, st.UpdateRunStatus(ctx, run.
 		ID,
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 
 		domain.
-			StatusCompleted, map[string]any{"finished_at": time.
+			RunStateCompleted, map[string]any{"finished_at": time.
 			Now()}))
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
@@ -460,23 +460,14 @@ func TestPgQue_ReplayedDeadLetterRunBecomesClaimable(t *testing.T) {
 
 	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
 
-	from := claimed[0].Status
-	if from != domain.StatusExecuting {
-		require.NoError(t, st.UpdateRunStatus(ctx, run.
-			ID,
-			from, domain.
-				StatusExecuting,
-
-			nil))
-
-	}
+	require.Equal(t, domain.RunStateRunning, claimed[0].Status)
 	require.NoError(t, st.UpdateRunStatus(ctx, run.
 		ID,
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 
 		domain.
-			StatusDeadLetter, map[string]any{"error": "manual replay regression",
-			"error_class": "test"}))
+			RunStateDeadLetter, map[string]any{"error": "manual replay regression",
+			"failure_reason": domain.FailureReasonJobError}))
 
 	replayed, err := st.ReplayDeadLetterRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -521,7 +512,7 @@ func TestPgQue_ActivateDueRunsAppendsReadyEventWithoutMutatingState(t *testing.T
 		ID:          newID(),
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
-		Status:      domain.StatusDelayed,
+		Status:      domain.RunStateScheduled,
 		Attempt:     1,
 		Priority:    7,
 		TriggeredBy: domain.TriggerManual,
@@ -544,7 +535,7 @@ func TestPgQue_ActivateDueRunsAppendsReadyEventWithoutMutatingState(t *testing.T
 	require.NoError(t, err)
 	require.EqualValues(t, 1, promoted)
 
-	var ledgerStatus, stateStatus, readStatus domain.RunStatus
+	var ledgerStatus, stateStatus, readStatus domain.RunStateName
 	var afterGeneration int64
 	var readyEvents int
 	require.NoError(t, testDB.
@@ -561,15 +552,15 @@ func TestPgQue_ActivateDueRunsAppendsReadyEventWithoutMutatingState(t *testing.T
 		&stateStatus, &readStatus, &afterGeneration,
 		&readyEvents))
 	require.Equal(t, domain.
-		StatusDelayed,
+		RunStateScheduled,
 		ledgerStatus,
 	)
 	require.Equal(t, domain.
-		StatusDelayed,
+		RunStateScheduled,
 		stateStatus,
 	)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		readStatus,
 	)
 	require.Equal(t, beforeGeneration,
@@ -600,20 +591,20 @@ func TestPgQue_ActivateDueRunsAppendsReadyEventWithoutMutatingState(t *testing.T
 		run.
 			ID)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		claimed[0].
 			Status)
 
 	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
 	require.NoError(t, st.UpdateRunStatus(ctx, run.
 		ID,
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 
 		domain.
-			StatusCompleted, map[string]any{"finished_at": time.
+			RunStateCompleted, map[string]any{"finished_at": time.
 			Now().UTC()}))
 
-	var terminalStatus domain.RunStatus
+	var terminalStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`SELECT status FROM job_run_read_state WHERE run_id = $1`,
@@ -621,7 +612,7 @@ func TestPgQue_ActivateDueRunsAppendsReadyEventWithoutMutatingState(t *testing.T
 		run.
 			ID).Scan(&terminalStatus))
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		terminalStatus,
 	)
 
@@ -639,7 +630,7 @@ func TestPgQue_WorkerRecoveredReadyEventOverridesDelayedSchedule(t *testing.T) {
 		ID:          newID(),
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
-		Status:      domain.StatusDelayed,
+		Status:      domain.RunStateScheduled,
 		Attempt:     1,
 		Priority:    4,
 		TriggeredBy: domain.TriggerManual,
@@ -664,7 +655,7 @@ func TestPgQue_WorkerRecoveredReadyEventOverridesDelayedSchedule(t *testing.T) {
 	readyRun, err := st.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		readyRun.
 			Status,
 	)
@@ -679,13 +670,13 @@ func TestPgQue_WorkerRecoveredReadyEventOverridesDelayedSchedule(t *testing.T) {
 		run.
 			ID)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		claimed[0].
 			Status)
 
 	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
 
-	var stateStatus domain.RunStatus
+	var stateStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`SELECT status FROM job_run_state WHERE run_id = $1`,
@@ -693,7 +684,7 @@ func TestPgQue_WorkerRecoveredReadyEventOverridesDelayedSchedule(t *testing.T) {
 		run.ID,
 	).Scan(&stateStatus))
 	require.Equal(t, domain.
-		StatusDelayed,
+		RunStateScheduled,
 		stateStatus,
 	)
 
@@ -716,7 +707,7 @@ func TestPgQue_RequeuePausedJobRunsAppendsReadyEventWithoutStatusFlip(t *testing
 		ID:          newID(),
 		JobID:       stepJob.ID,
 		ProjectID:   projectID,
-		Status:      domain.StatusPaused,
+		Status:      domain.RunStatePaused,
 		Attempt:     1,
 		Priority:    5,
 		TriggeredBy: domain.TriggerWorkflow,
@@ -752,7 +743,7 @@ func TestPgQue_RequeuePausedJobRunsAppendsReadyEventWithoutStatusFlip(t *testing
 	require.NoError(t, err)
 	require.EqualValues(t, 1, requeued)
 
-	var ledgerStatus, stateStatus, readStatus domain.RunStatus
+	var ledgerStatus, stateStatus, readStatus domain.RunStateName
 	var afterGeneration int64
 	var readyEvents int
 	require.NoError(t, testDB.
@@ -769,18 +760,18 @@ func TestPgQue_RequeuePausedJobRunsAppendsReadyEventWithoutStatusFlip(t *testing
 		&stateStatus, &readStatus, &afterGeneration,
 		&readyEvents))
 	require.Equal(t, domain.
-		StatusPaused,
+		RunStatePaused,
 		ledgerStatus,
 	)
 	require.Equal(t, domain.
-		StatusPaused,
+		RunStatePaused,
 		stateStatus,
 	)
 	require.Equal(t, beforeGeneration+
 		1, afterGeneration,
 	)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		readStatus,
 	)
 	require.EqualValues(t, 1, readyEvents)
@@ -847,20 +838,20 @@ func TestPgQue_RequeuePausedJobRunsAppendsReadyEventWithoutStatusFlip(t *testing
 		run.
 			ID)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		claimed[0].
 			Status)
 
 	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
 	require.NoError(t, st.UpdateRunStatus(ctx, run.
 		ID,
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 
 		domain.
-			StatusCompleted, map[string]any{"finished_at": time.
+			RunStateCompleted, map[string]any{"finished_at": time.
 			Now().UTC()}))
 
-	var terminalStatus domain.RunStatus
+	var terminalStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`SELECT status FROM job_run_read_state WHERE run_id = $1`,
@@ -868,7 +859,7 @@ func TestPgQue_RequeuePausedJobRunsAppendsReadyEventWithoutStatusFlip(t *testing
 		run.
 			ID).Scan(&terminalStatus))
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		terminalStatus,
 	)
 
@@ -885,7 +876,7 @@ func TestPgQue_ActivateDueRunsPromotesReadyRetries(t *testing.T) {
 		ID:          newID(),
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
-		Status:      domain.StatusQueued,
+		Status:      domain.RunStateQueued,
 		Attempt:     1,
 		Priority:    3,
 		TriggeredBy: domain.TriggerManual,
@@ -925,7 +916,7 @@ func TestPgQue_ActivateDueRunsPromotesReadyRetries(t *testing.T) {
 		listener,
 	))
 
-	var stateStatus, readStatus domain.RunStatus
+	var stateStatus, readStatus domain.RunStateName
 	var stateAttempt, readAttempt int
 	var afterGeneration int64
 	var rawRetryRows, pendingRetries, readyEvents int
@@ -954,12 +945,12 @@ func TestPgQue_ActivateDueRunsPromotesReadyRetries(t *testing.T) {
 
 		&latestRetryCleared, &pendingRetries, &readyEvents))
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		stateStatus,
 	)
 	require.EqualValues(t, 1, stateAttempt)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		readStatus,
 	)
 	require.EqualValues(t, 2, readAttempt)
@@ -1000,7 +991,7 @@ func TestPgQue_ActivateDueRunsPromotesRetriesWithDelayedBacklog(t *testing.T) {
 			ID:          newID(),
 			JobID:       job.ID,
 			ProjectID:   job.ProjectID,
-			Status:      domain.StatusDelayed,
+			Status:      domain.RunStateScheduled,
 			Attempt:     1,
 			Priority:    3,
 			ScheduledAt: &past,
@@ -1015,7 +1006,7 @@ func TestPgQue_ActivateDueRunsPromotesRetriesWithDelayedBacklog(t *testing.T) {
 		ID:          newID(),
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
-		Status:      domain.StatusQueued,
+		Status:      domain.RunStateQueued,
 		Attempt:     1,
 		Priority:    3,
 		TriggeredBy: domain.TriggerManual,
@@ -1358,7 +1349,7 @@ func TestPgQue_ClaimUsesRunStateNotFatLedger(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, len(claimed) !=
 		1 || claimed[0].Status !=
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 	)
 
 	var ledgerStatus, stateStatus string
@@ -1374,12 +1365,12 @@ func TestPgQue_ClaimUsesRunStateNotFatLedger(t *testing.T) {
 		run.ID,
 	).Scan(&stateStatus))
 	require.Equal(t, string(
-		domain.StatusQueued,
+		domain.RunStateQueued,
 	),
 		ledgerStatus,
 	)
 	require.Equal(t, string(
-		domain.StatusQueued,
+		domain.RunStateQueued,
 	),
 		stateStatus,
 	)
@@ -1408,7 +1399,7 @@ func TestPgQue_ClaimUsesRunStateNotFatLedger(t *testing.T) {
 
 		&readStartedAt, &readUpdatedAt))
 	require.Equal(t, string(
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 	), readStatus,
 	)
 	require.False(t, readStartedAt.
@@ -1419,7 +1410,7 @@ func TestPgQue_ClaimUsesRunStateNotFatLedger(t *testing.T) {
 	got, err := st.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		got.
 			Status,
 	)
@@ -1448,18 +1439,18 @@ func TestPgQue_TerminalTransitionCompletesActiveClaimWithoutUpdatingHotState(t *
 	require.NoError(t, err)
 	require.False(t, len(claimed) !=
 		1 || claimed[0].Status !=
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 	)
 
 	finishedAt := time.Now().UTC()
 	require.NoError(t, st.UpdateRunStatus(ctx, run.
 		ID,
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 
 		domain.
-			StatusCompleted, map[string]any{"finished_at": finishedAt}))
+			RunStateCompleted, map[string]any{"finished_at": finishedAt}))
 
-	var hotStatus, readStatus, terminalStatus domain.RunStatus
+	var hotStatus, readStatus, terminalStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`SELECT status FROM job_run_state WHERE run_id = $1`,
@@ -1467,7 +1458,7 @@ func TestPgQue_TerminalTransitionCompletesActiveClaimWithoutUpdatingHotState(t *
 		run.ID,
 	).Scan(&hotStatus))
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		hotStatus,
 	)
 	require.NoError(t, testDB.
@@ -1476,7 +1467,7 @@ func TestPgQue_TerminalTransitionCompletesActiveClaimWithoutUpdatingHotState(t *
 
 		run.ID).Scan(&terminalStatus))
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		terminalStatus,
 	)
 	require.NoError(t, testDB.
@@ -1486,7 +1477,7 @@ func TestPgQue_TerminalTransitionCompletesActiveClaimWithoutUpdatingHotState(t *
 		run.
 			ID).Scan(&readStatus))
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		readStatus,
 	)
 
@@ -1580,9 +1571,9 @@ func TestPgQue_ActiveClaimEnforcesLimitedConcurrencyWithoutCounterWrites(t *test
 			"seed active count row: %v", err)
 	}
 	require.NoError(t, st.UpdateRunStatus(ctx, claimed[0].ID, domain.
-		StatusExecuting,
+		RunStateRunning,
 
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		map[string]any{"finished_at": time.Now()}))
 
 	var afterCounterUpdatedAt time.Time
@@ -1773,7 +1764,7 @@ func TestPgQue_ReconcileReadyRunsPreservesWorkerEnvironmentRoutes(t *testing.T) 
 		ID:            newID(),
 		JobID:         prodJob.ID,
 		ProjectID:     projectID,
-		Status:        domain.StatusQueued,
+		Status:        domain.RunStateQueued,
 		ExecutionMode: domain.ExecutionModeWorker,
 		QueueName:     "priority",
 		Priority:      8,
@@ -1786,7 +1777,7 @@ func TestPgQue_ReconcileReadyRunsPreservesWorkerEnvironmentRoutes(t *testing.T) 
 		ID:            newID(),
 		JobID:         stagingJob.ID,
 		ProjectID:     projectID,
-		Status:        domain.StatusQueued,
+		Status:        domain.RunStateQueued,
 		ExecutionMode: domain.ExecutionModeWorker,
 		QueueName:     "priority",
 		Priority:      9,

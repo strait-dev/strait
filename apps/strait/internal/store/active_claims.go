@@ -28,7 +28,7 @@ func (q *Queries) DeleteInactiveActiveClaims(ctx context.Context, limit int) (in
 			   OR s.run_id IS NULL
 			   OR s.ready_generation <> c.ready_generation
 			   OR NOT (
-			       s.status IN ('queued', 'delayed')
+			       s.status IN ('queued', 'scheduled')
 			       OR (
 			           s.status = 'paused'
 			           AND EXISTS (

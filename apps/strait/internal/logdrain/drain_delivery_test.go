@@ -80,7 +80,7 @@ func drainRuns(n int, base time.Time) ([]domain.JobRun, map[string][]domain.RunE
 	for i := range n {
 		finished := base.Add(time.Duration(i) * time.Second)
 		id := fmt.Sprintf("run-%04d", i)
-		runs = append(runs, domain.JobRun{ID: id, ProjectID: "proj-1", FinishedAt: &finished, Status: domain.StatusCompleted})
+		runs = append(runs, domain.JobRun{ID: id, ProjectID: "proj-1", FinishedAt: &finished, Status: domain.RunStateCompleted})
 		events[id] = []domain.RunEvent{{ID: "evt-" + id, RunID: id, Message: "done", CreatedAt: base}}
 	}
 	return runs, events
@@ -141,7 +141,7 @@ func TestEVT195_PagingCoversEveryRunAndEventOnce(t *testing.T) {
 			t.Parallel()
 			rec, srv := newDrainReceiver(t, nil)
 			finished := base
-			runs := map[string][]domain.JobRun{"proj-1": {{ID: "run-big", ProjectID: "proj-1", FinishedAt: &finished, Status: domain.StatusCompleted}}}
+			runs := map[string][]domain.JobRun{"proj-1": {{ID: "run-big", ProjectID: "proj-1", FinishedAt: &finished, Status: domain.RunStateCompleted}}}
 			events := map[string][]domain.RunEvent{"run-big": drainEventsForOneRun(eventCount, base)}
 			w := NewWorker(newDrainStore(srv.URL, runs, events), NewService(), time.Hour)
 

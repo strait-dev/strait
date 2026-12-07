@@ -177,15 +177,15 @@ func FuzzPoisonPillDetection(f *testing.F) {
 		assert.False(t,
 			last.to !=
 				domain.
-					StatusQueued &&
+					RunStateQueued &&
 				last.
-					to != domain.StatusDeadLetter,
+					to != domain.RunStateDeadLetter,
 		)
 
 		// Invariant: status must be queued (retry) or dead_letter (terminal).
 
 		// Invariant: if retrying, attempt must be incremented.
-		if last.to == domain.StatusQueued {
+		if last.to == domain.RunStateQueued {
 			nextAttempt, ok := last.fields["attempt"].(int)
 			require.True(t,
 				ok)
@@ -209,7 +209,7 @@ func FuzzPoisonPillDetection(f *testing.F) {
 		}
 
 		// Invariant: if status is dead_letter, finished_at must be set.
-		if last.to == domain.StatusDeadLetter {
+		if last.to == domain.RunStateDeadLetter {
 			if _, ok := last.fields["finished_at"]; !ok {
 				assert.Fail(t,
 
@@ -271,7 +271,7 @@ func FuzzPoisonPillDifferentErrors(f *testing.F) {
 		if hashA == hashB {
 			assert.Equal(t,
 				domain.
-					StatusDeadLetter,
+					RunStateDeadLetter,
 				last.
 					to)
 
@@ -279,7 +279,7 @@ func FuzzPoisonPillDifferentErrors(f *testing.F) {
 		} else {
 			assert.Equal(t,
 				domain.
-					StatusQueued,
+					RunStateQueued,
 				last.to)
 
 			// Different hash: count resets to 1, should retry.

@@ -423,7 +423,7 @@ func (n *DeliveryWorker) EnqueueRunWebhook(ctx context.Context, job *domain.Job,
 	if job == nil || run == nil {
 		return fmt.Errorf("enqueue run webhook: job and run are required")
 	}
-	if job.WebhookURL == "" || !run.Status.IsTerminal() {
+	if job.WebhookURL == "" || !run.Status.IsFinal() {
 		return nil
 	}
 

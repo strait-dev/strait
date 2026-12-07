@@ -37,7 +37,6 @@ const (
 type ReaperStore interface {
 	ListStaleRuns(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error)
-	ListStaleDequeued(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	ListTimedOutWorkflowRuns(ctx context.Context) ([]domain.WorkflowRun, error)
 	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error)
 	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
@@ -47,7 +46,7 @@ type ReaperStore interface {
 	GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	DeleteTerminalRunsPastRetention(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error)
-	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error
+	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
@@ -416,7 +415,6 @@ func (r *Reaper) Run(ctx context.Context) {
 }
 
 func (r *Reaper) runMaintenanceCycle(ctx context.Context) {
-	r.reapStaleDequeued(ctx)
 	r.reapStale(ctx)
 	r.reapExpired(ctx)
 	r.reapTimedOutWorkflows(ctx)
@@ -908,10 +906,10 @@ func (r *Reaper) reapExpiredEventTriggers(ctx context.Context) {
 				slog.Error("failed to get job run for event trigger timeout", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", getErr)
 				continue
 			}
-			if jobRun == nil || jobRun.Status.IsTerminal() {
+			if jobRun == nil || jobRun.Status.IsFinal() {
 				continue
 			}
-			if err := r.store.UpdateRunStatus(ctx, jobRun.ID, jobRun.Status, domain.StatusTimedOut, map[string]any{
+			if err := r.store.UpdateRunStatus(ctx, jobRun.ID, jobRun.Status, domain.RunStateTimedOut, map[string]any{
 				"finished_at": now,
 				"error":       "event trigger timed out",
 			}); err != nil {
@@ -953,7 +951,7 @@ func (r *Reaper) reapInconsistentEventTriggers(ctx context.Context) {
 			if trigger.JobRunID == "" {
 				continue
 			}
-			if err := r.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.StatusWaiting, domain.StatusQueued, map[string]any{
+			if err := r.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateQueued, map[string]any{
 				"checkpoint_data": trigger.ResponsePayload,
 			}); err != nil {
 				slog.Error("failed to reconcile event trigger job run", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)
@@ -1071,11 +1069,11 @@ const (
 	// staleRetryRequeued means the run went back to queued for another attempt.
 	staleRetryRequeued staleRetryOutcome = iota
 	// staleRetryExhausted means no attempt is left (or the job is gone), so the
-	// run ends crashed.
+	// run ends dead_letter with reason crash.
 	staleRetryExhausted
 	// staleRetryDeferred means the retry decision could not be made or recorded
-	// because of an error. The run stays executing and the next pass decides
-	// again; crashing it here would end a run that still has attempts left.
+	// because of an error. The run stays running and the next pass decides
+	// again; ending it here would end a run that still has attempts left.
 	staleRetryDeferred
 )
 
@@ -1115,14 +1113,13 @@ func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) staleRet
 		"finished_at":  nil,
 		"heartbeat_at": nil,
 		"error":        "heartbeat lost; retry scheduled",
-		"error_class":  "transient",
 	}
-	if err := r.store.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusQueued, fields); err != nil {
+	if err := r.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, fields); err != nil {
 		if errors.Is(err, store.ErrRunConflict) {
 			// The run is not in a state the requeue can move. Retrying every
-			// pass would leave it executing forever, so end it the way a run
+			// pass would leave it running forever, so end it the way a run
 			// with no attempts left is ended.
-			slog.Warn("stale run cannot be requeued; crashing it", "run_id", run.ID, "job_id", run.JobID, "error", err)
+			slog.Warn("stale run cannot be requeued; dead lettering it", "run_id", run.ID, "job_id", run.JobID, "error", err)
 			return staleRetryExhausted
 		}
 		slog.Error("failed to requeue stale run; leaving the run for the next pass", "run_id", run.ID, "job_id", run.JobID, "error", err)
@@ -1130,25 +1127,28 @@ func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) staleRet
 	}
 
 	run.Attempt = nextAttempt
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	slog.Warn("stale run requeued after heartbeat loss", "run_id", run.ID, "job_id", run.JobID, "attempt", nextAttempt, "next_retry_at", retryAt)
 	return staleRetryRequeued
 }
 
 func (r *Reaper) crashStaleRun(ctx context.Context, run *domain.JobRun) {
-	err := r.store.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCrashed, map[string]any{
-		"finished_at": time.Now(),
-		"error":       "heartbeat lost",
+	err := r.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{
+		"finished_at":    time.Now(),
+		"error":          "heartbeat lost",
+		"failure_reason": domain.FailureReasonCrash,
 	})
 	if err != nil {
-		slog.Error("failed to crash stale run", "run_id", run.ID, "job_id", run.JobID, "error", err)
+		slog.Error("failed to dead letter stale run", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		return
 	}
-	run.Status = domain.StatusCrashed
+	run.Status = domain.RunStateDeadLetter
+	run.FailureReason = domain.FailureReasonCrash
+	run.Error = "heartbeat lost"
 
 	r.notifyWorkflowCallback(ctx, run)
 
-	slog.Warn("stale run marked crashed", "run_id", run.ID, "job_id", run.JobID)
+	slog.Warn("stale run dead lettered after heartbeat loss", "run_id", run.ID, "job_id", run.JobID)
 }
 
 func nextStaleRunRetryAt(attempt int) time.Time {
@@ -1183,7 +1183,7 @@ func (r *Reaper) reapExpired(ctx context.Context) {
 	r.recordOperation(ctx, operation, "success")
 
 	for _, run := range runs {
-		err := r.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.StatusExpired, map[string]any{
+		err := r.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateExpired, map[string]any{
 			"finished_at": time.Now(),
 			"error":       "run expired",
 		})
@@ -1191,36 +1191,10 @@ func (r *Reaper) reapExpired(ctx context.Context) {
 			slog.Error("failed to expire run", "run_id", run.ID, "job_id", run.JobID, "from_status", run.Status, "error", err)
 			continue
 		}
-		run.Status = domain.StatusExpired
+		run.Status = domain.RunStateExpired
 		r.notifyWorkflowCallback(ctx, &run)
 
 		slog.Warn("run marked expired", "run_id", run.ID, "job_id", run.JobID, "from_status", run.Status)
-	}
-}
-
-func (r *Reaper) reapStaleDequeued(ctx context.Context) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapStaleDequeued")
-	defer span.End()
-	const operation = "reap_stale_dequeued"
-
-	runs, err := r.store.ListStaleDequeued(ctx, r.staleThreshold)
-	if err != nil {
-		slog.Error("failed to list stale dequeued runs", "error", err)
-		r.recordOperation(ctx, operation, "error")
-		return
-	}
-	r.recordOperation(ctx, operation, "success")
-
-	for _, run := range runs {
-		err := r.store.UpdateRunStatus(ctx, run.ID, domain.StatusDequeued, domain.StatusQueued, map[string]any{
-			"started_at": nil,
-		})
-		if err != nil {
-			slog.Error("failed to re-queue stale dequeued run", "run_id", run.ID, "job_id", run.JobID, "error", err)
-			continue
-		}
-
-		slog.Warn("stale dequeued run re-queued", "run_id", run.ID, "job_id", run.JobID)
 	}
 }
 

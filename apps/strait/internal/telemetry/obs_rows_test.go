@@ -539,17 +539,17 @@ func TestOBS028_OversizedTextIsCutWithMarker(t *testing.T) {
 func TestOBS034_TypedErrorWrappedThreeTimesCarriesTypeAndChain(t *testing.T) {
 	t.Parallel()
 
-	typed := &domain.TransitionError{From: domain.RunStatus("queued"), To: domain.RunStatus("completed")}
+	typed := &domain.InvalidTransitionError{From: "queued", To: "completed"}
 	wrapped := fmt.Errorf("level3: %w", fmt.Errorf("level2: %w", fmt.Errorf("level1: %w", typed)))
 
 	event := &sentry.Event{}
 	got := BeforeSend(event, &sentry.EventHint{OriginalException: wrapped})
 	require.NotNil(t, got)
 
-	assert.Equal(t, "*domain.TransitionError", got.Tags[SentryTagErrorType])
+	assert.Equal(t, "*domain.InvalidTransitionError", got.Tags[SentryTagErrorType])
 	// Redaction rewrites context slices as []any, so compare the rendered values.
 	chain := fmt.Sprint(got.Contexts[SentryContextError][SentryContextErrorChain])
-	assert.Equal(t, "[*fmt.wrapError *fmt.wrapError *fmt.wrapError *domain.TransitionError]", chain)
+	assert.Equal(t, "[*fmt.wrapError *fmt.wrapError *fmt.wrapError *domain.InvalidTransitionError]", chain)
 	assert.Equal(t, []string{"domain.transition", "queued", "completed"}, got.Fingerprint, "grouping does not depend on message text")
 }
 

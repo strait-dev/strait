@@ -433,7 +433,7 @@ func TestClickHouseSubscriber_DurationCalculation_NoStartTime(t *testing.T) {
 		Run: &domain.JobRun{
 			ID:         "run-no-start",
 			ProjectID:  "proj-1",
-			Status:     domain.StatusCompleted,
+			Status:     domain.RunStateCompleted,
 			StartedAt:  nil,
 			FinishedAt: &now,
 		},
@@ -457,7 +457,7 @@ func TestClickHouseSubscriber_DurationCalculation_NoFinishTime(t *testing.T) {
 		Run: &domain.JobRun{
 			ID:        "run-no-finish",
 			ProjectID: "proj-1",
-			Status:    domain.StatusCompleted,
+			Status:    domain.RunStateCompleted,
 			StartedAt: &now,
 		},
 	})
@@ -482,7 +482,7 @@ func TestClickHouseSubscriber_NegativeDuration(t *testing.T) {
 		Run: &domain.JobRun{
 			ID:         "run-neg-dur",
 			ProjectID:  "proj-1",
-			Status:     domain.StatusCompleted,
+			Status:     domain.RunStateCompleted,
 			StartedAt:  &future,
 			FinishedAt: &now,
 		},
@@ -549,7 +549,7 @@ func TestClickHouseSubscriber_AnalyticsAndEventsEnqueued(t *testing.T) {
 			ID:         "run-all",
 			ProjectID:  "proj-1",
 			JobID:      "job-1",
-			Status:     domain.StatusCompleted,
+			Status:     domain.RunStateCompleted,
 			StartedAt:  &started,
 			FinishedAt: &now,
 		},
@@ -608,7 +608,7 @@ func TestClickHouseSubscriber_TagsMarshalSpecialChars(t *testing.T) {
 		Run: &domain.JobRun{
 			ID:        "run-special",
 			ProjectID: "proj-1",
-			Status:    domain.StatusCompleted,
+			Status:    domain.RunStateCompleted,
 			Tags:      map[string]string{"key\"with\"quotes": "val\nwith\nnewlines", "emoji": "hello"},
 		},
 	})

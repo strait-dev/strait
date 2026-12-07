@@ -367,7 +367,7 @@ func TestHandleSDKCheckpoint_Success(t *testing.T) {
 	ms := &checkpointActiveRunMock{
 		APIStoreMock: &APIStoreMock{
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 			},
 		},
 	}
@@ -389,8 +389,8 @@ type checkpointActiveRunMock struct {
 	created *domain.RunCheckpoint
 }
 
-func (m *checkpointActiveRunMock) GetRunTokenState(context.Context, string) (domain.RunStatus, int, string, error) {
-	return domain.StatusExecuting, 1, "proj-1", nil
+func (m *checkpointActiveRunMock) GetRunTokenState(context.Context, string) (domain.RunStateName, int, string, error) {
+	return domain.RunStateRunning, 1, "proj-1", nil
 }
 
 func (m *checkpointActiveRunMock) EnsureRunActiveForAttempt(context.Context, string, int) error {
@@ -454,7 +454,7 @@ func (m *checkpointActiveRunMock) CreateRunResourceSnapshotForActiveRun(context.
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) UpdateRunStatusForActiveRun(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any, int) error {
+func (m *checkpointActiveRunMock) UpdateRunStatusForActiveRun(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error {
 	return store.ErrRunConflict
 }
 
@@ -536,11 +536,11 @@ func TestSDKRunToken_RevalidatesAfterDecodeBeforeMutation(t *testing.T) {
 			return nil
 		},
 	}
-	ms.SetRunTokenStateFunc(func(context.Context, string) (domain.RunStatus, int, string, error) {
+	ms.SetRunTokenStateFunc(func(context.Context, string) (domain.RunStateName, int, string, error) {
 		if statusCalls.Add(1) == 1 {
-			return domain.StatusExecuting, 1, "proj-1", nil
+			return domain.RunStateRunning, 1, "proj-1", nil
 		}
-		return domain.StatusCompleted, 1, "proj-1", nil
+		return domain.RunStateCompleted, 1, "proj-1", nil
 	})
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
 
@@ -562,17 +562,17 @@ func TestHandleSDKComplete_Success(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusCompleted}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateCompleted}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 			updateCalled.Store(true)
 			require.Equal(t, "run-123", id)
 			require.False(t, from != domain.
-				StatusExecuting ||
+				RunStateRunning ||
 				to !=
-					domain.StatusCompleted,
+					domain.RunStateCompleted,
 			)
 
 			if _, ok := fields["finished_at"]; !ok {
@@ -603,11 +603,11 @@ func TestHandleSDKComplete_WithResult(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusCompleted, Result: json.RawMessage(`{"ok":true}`)}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateCompleted, Result: json.RawMessage(`{"ok":true}`)}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, fields map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, fields map[string]any) error {
 			result, ok := fields["result"].(json.RawMessage)
 			require.True(
 				t, ok)
@@ -649,9 +649,9 @@ func TestHandleSDKComplete_Conflict(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
 		},
 	}
@@ -674,16 +674,16 @@ func TestHandleSDKFail_Success(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusFailed, Error: "boom"}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateFailed, Error: "boom"}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStatus, fields map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStateName, fields map[string]any) error {
 			updateCalled.Store(true)
 			require.False(t, from != domain.
-				StatusExecuting ||
+				RunStateRunning ||
 				to !=
-					domain.StatusFailed,
+					domain.RunStateFailed,
 			)
 			require.Equal(t, "boom", fields["error"])
 
@@ -739,9 +739,9 @@ func TestHandleSDKFail_Conflict(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
 		},
 	}
@@ -762,7 +762,7 @@ func TestHandleSDKSpawn_Success(t *testing.T) {
 	var enqueueCalled atomic.Bool
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, slug string) (*domain.Job, error) {
 			getJobCalled.Store(true)
@@ -844,7 +844,7 @@ func TestHandleSDKSpawn_EnqueueError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-123", ProjectID: projectID}, nil
@@ -877,27 +877,27 @@ func TestHandleSDKComplete_ResumesParentWhenDescendantsTerminal(t *testing.T) {
 			if id == "run-child" {
 				getRunCalls++
 				if getRunCalls == 1 {
-					return &domain.JobRun{ID: id, Status: domain.StatusExecuting, ParentRunID: "run-parent"}, nil
+					return &domain.JobRun{ID: id, Status: domain.RunStateRunning, ParentRunID: "run-parent"}, nil
 				}
-				return &domain.JobRun{ID: id, Status: domain.StatusCompleted, ParentRunID: "run-parent"}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateCompleted, ParentRunID: "run-parent"}, nil
 			}
 			if id == "run-parent" {
-				return &domain.JobRun{ID: id, Status: domain.StatusWaiting}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateWaiting}, nil
 			}
 			return nil, store.ErrRunNotFound
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, from, to domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
 			if id == "run-parent" {
 				require.False(t, from != domain.
-					StatusWaiting ||
+					RunStateWaiting ||
 					to !=
-						domain.StatusQueued,
+						domain.RunStateQueued,
 				)
 
 				updatedParent = true
 				return nil
 			}
-			if id == "run-child" && to == domain.StatusCompleted {
+			if id == "run-child" && to == domain.RunStateCompleted {
 				return nil
 			}
 			return nil
@@ -1066,7 +1066,7 @@ func TestHandleGetRun_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -1101,7 +1101,7 @@ func TestHandleListRuns_Success(t *testing.T) {
 	t.Parallel()
 	var listCalled atomic.Bool
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStatus, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 			listCalled.Store(true)
 			require.Equal(t, "proj-1", projectID)
 			require.False(t, metadataKey !=
@@ -1110,20 +1110,20 @@ func TestHandleListRuns_Success(t *testing.T) {
 			require.False(t, status == nil ||
 				*status !=
 					domain.
-						StatusExecuting)
+						RunStateRunning)
 			require.Equal(t, 101, limit)
 			require.NotNil(t, cursor)
 
 			// handler passes limit+1 for has_more detection
 
-			return []domain.JobRun{{ID: "run-1", ProjectID: projectID, Status: domain.StatusExecuting}}, nil
+			return []domain.JobRun{{ID: "run-1", ProjectID: projectID, Status: domain.RunStateRunning}}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	cursor := time.Now().UTC().Format(time.RFC3339)
 	w := httptest.NewRecorder()
-	r := authedProjectRequest(http.MethodGet, "/v1/runs/?status=executing&limit=500&cursor="+cursor, "", "proj-1")
+	r := authedProjectRequest(http.MethodGet, "/v1/runs/?status=running&limit=500&cursor="+cursor, "", "proj-1")
 
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
@@ -1136,7 +1136,7 @@ func TestHandleListRuns_MetadataFilter(t *testing.T) {
 	t.Parallel()
 	var listCalled atomic.Bool
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStatus, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 			listCalled.Store(true)
 			require.Equal(t, "proj-1", projectID)
 			require.Nil(t, status)
@@ -1223,7 +1223,7 @@ func TestHandleListRuns_InvalidStatus(t *testing.T) {
 	t.Parallel()
 	called := false
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			called = true
 			return nil, nil
 		},
@@ -1270,7 +1270,7 @@ func TestHandleSDKContinue_Success(t *testing.T) {
 				ID:           id,
 				JobID:        "job-1",
 				ProjectID:    "proj-1",
-				Status:       domain.StatusExecuting,
+				Status:       domain.RunStateRunning,
 				LineageDepth: 2,
 				Priority:     5,
 				Payload:      json.RawMessage(`{"original":true}`),
@@ -1322,7 +1322,7 @@ func TestHandleSDKContinue_InheritsPayload(t *testing.T) {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 				Payload:   json.RawMessage(`{"inherited":true}`),
 			}, nil
 		},
@@ -1359,7 +1359,7 @@ func TestHandleSDKContinue_MaxDepthExceeded(t *testing.T) {
 				ID:           id,
 				JobID:        "job-1",
 				ProjectID:    "proj-1",
-				Status:       domain.StatusExecuting,
+				Status:       domain.RunStateRunning,
 				LineageDepth: 10,
 			}, nil
 		},
@@ -1382,7 +1382,7 @@ func TestHandleSDKContinue_InvalidStatus(t *testing.T) {
 			return &domain.JobRun{
 				ID:     id,
 				JobID:  "job-1",
-				Status: domain.StatusCompleted,
+				Status: domain.RunStateCompleted,
 			}, nil
 		},
 	}
@@ -1423,7 +1423,7 @@ func TestHandleSDKContinue_EnqueueError(t *testing.T) {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {

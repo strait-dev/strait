@@ -54,7 +54,7 @@ func TestJobs_DeleteJob_BlockedByActiveRuns(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-job-active"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -81,7 +81,7 @@ func TestJobs_BulkCountExecutingRunsByOrg_HappyPath(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, projectID)
 	for range 3 {
 		run := baseRun(job, newID())
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx,
 			run))
 
@@ -119,7 +119,7 @@ func TestJobs_BulkCountExecutingRunsByOrg_NoExecuting(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, projectID)
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -144,7 +144,7 @@ func TestJobs_ListOrgsWithExecutingRuns_HappyPath(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, projectID)
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -181,7 +181,7 @@ func TestJobs_ListOrgsWithExecutingRuns_Distinct(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, projectID)
 	for range 3 {
 		run := baseRun(job, newID())
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx,
 			run))
 

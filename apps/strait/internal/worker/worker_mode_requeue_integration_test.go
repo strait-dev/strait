@@ -150,7 +150,7 @@ func TestWorkerModePollClaimsAndDispatchesWithWorkerPlane(t *testing.T) {
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status != domain.StatusCompleted {
+		if got.Status != domain.RunStateCompleted {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
@@ -222,7 +222,7 @@ func TestWorkerModeNoWorkerAvailableRequeuesWithCleanQueuedFields(t *testing.T) 
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status != domain.StatusQueued {
+		if got.Status != domain.RunStateQueued {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
@@ -234,8 +234,7 @@ func TestWorkerModeNoWorkerAvailableRequeuesWithCleanQueuedFields(t *testing.T) 
 			nil)
 		require.False(t, got.Error !=
 			"" ||
-			got.ErrorClass !=
-				"")
+			got.FailureReason != "")
 
 		cancel()
 		return
@@ -290,7 +289,7 @@ func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
 	go exec.Run(execCtx)
 
 	deadline := time.After(8 * time.Second)
-	lastStatus := domain.RunStatus("")
+	lastStatus := domain.RunStateName("")
 	lastAttempt := 0
 	lastError := ""
 	for {
@@ -311,7 +310,7 @@ func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
 		lastStatus = got.Status
 		lastAttempt = got.Attempt
 		lastError = got.Error
-		if got.Status == domain.StatusQueued && got.Attempt == 2 {
+		if got.Status == domain.RunStateQueued && got.Attempt == 2 {
 			if got.Error != "execution timed out" {
 				time.Sleep(50 * time.Millisecond)
 				continue

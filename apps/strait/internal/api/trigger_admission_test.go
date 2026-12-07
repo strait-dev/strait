@@ -416,9 +416,9 @@ func (tx *triggerAdmissionTx) QueryRow(_ context.Context, sql string, _ ...any) 
 	}
 	normalized := strings.Join(strings.Fields(sql), " ")
 	switch {
-	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "status IN ('queued', 'delayed')"):
+	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "status IN ('queued', 'scheduled')"):
 		return triggerAdmissionRow{value: tx.counts["queued"]}
-	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "status IN ('dequeued', 'executing')"):
+	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "status = 'running'"):
 		return triggerAdmissionRow{value: tx.counts["active"]}
 	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "created_at >= $2"):
 		return triggerAdmissionRow{value: tx.counts["job"]}

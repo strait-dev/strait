@@ -219,7 +219,7 @@ func TestWebhookDeliveryRunWebhookUnit(t *testing.T) {
 		d, err := New(db).EnqueueRunWebhook(
 			context.Background(),
 			&domain.Job{WebhookURL: "https://example.com/webhook", WebhookSecret: "secret"},
-			&domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "project-1", Status: domain.StatusCompleted, Attempt: 2, Result: json.RawMessage(`{"ok":true}`)},
+			&domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "project-1", Status: domain.RunStateCompleted, Attempt: 2, Result: json.RawMessage(`{"ok":true}`)},
 			0,
 		)
 		require.NoError(t, err)

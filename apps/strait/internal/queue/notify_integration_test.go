@@ -298,7 +298,7 @@ func TestQueueNotifyTrigger_NonQueuedTransitionEmitsNoWake(t *testing.T) {
 	defer listener.Close(context.Background())
 	if _, err := testDB.Pool.Exec(ctx, `
 		UPDATE job_runs
-		SET status = 'executing', started_at = NOW()
+		SET status = 'running', started_at = NOW()
 		WHERE id = $1
 	`, run.ID); err != nil {
 		require.Failf(t, "test failure",

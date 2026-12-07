@@ -26,7 +26,7 @@ func TestIntegration_ArchiveTerminalRunRoundTrip(t *testing.T) {
 		job))
 
 	run := baseRun(job, testutil.ID("run-archive-rt"))
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	now := time.Now().UTC()
 	run.FinishedAt = &now
 	require.NoError(t, q.CreateRun(ctx,
@@ -68,7 +68,7 @@ func TestIntegration_ArchiveTerminalRunRoundTrip(t *testing.T) {
 		gotHistory.
 			ID)
 	assert.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 
 		gotHistory.
 			Status,
@@ -87,7 +87,7 @@ func TestIntegration_ArchiveIdempotent(t *testing.T) {
 		job))
 
 	run := baseRun(job, testutil.ID("run-archive-idem"))
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	now := time.Now().UTC()
 	run.FinishedAt = &now
 	require.NoError(t, q.CreateRun(ctx,
@@ -127,7 +127,7 @@ func TestIntegration_ArchiveTerminalRunsBatchAndRetention(t *testing.T) {
 	past := time.Now().UTC().Add(-45 * 24 * time.Hour) // must be in a prior month for cold-partition filter
 	for i := range 5 {
 		run := baseRun(job, testutil.ID("run-archive-batch-"+string(rune('a'+i))))
-		run.Status = domain.StatusCompleted
+		run.Status = domain.RunStateCompleted
 		finished := past.Add(time.Duration(i) * time.Minute)
 		run.FinishedAt = &finished
 		require.NoError(t, q.CreateRun(ctx,
@@ -285,7 +285,8 @@ func TestIntegration_BackfillTerminalRunsToHistory(t *testing.T) {
 	past := time.Now().UTC().Add(-72 * time.Hour)
 	for i := range 3 {
 		run := baseRun(job, testutil.ID("run-backfill-"+string(rune('a'+i))))
-		run.Status = domain.StatusFailed
+		run.Status = domain.RunStateFailed
+		run.FailureReason = domain.FailureReasonJobError
 		finished := past.Add(time.Duration(i) * time.Hour)
 		run.FinishedAt = &finished
 		require.NoError(t, q.CreateRun(ctx,
@@ -295,7 +296,7 @@ func TestIntegration_BackfillTerminalRunsToHistory(t *testing.T) {
 	}
 
 	activeRun := baseRun(job, testutil.ID("run-backfill-active"))
-	activeRun.Status = domain.StatusQueued
+	activeRun.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		activeRun,
 	))
@@ -307,7 +308,7 @@ func TestIntegration_BackfillTerminalRunsToHistory(t *testing.T) {
 	active, err := q.GetRun(ctx, activeRun.ID)
 	require.NoError(t, err)
 	assert.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 
 		active.
 			Status)
@@ -328,7 +329,7 @@ func TestIntegration_RepairOrphanedHistoryRuns(t *testing.T) {
 		job))
 
 	run := baseRun(job, testutil.ID("run-repair-dupe"))
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	now := time.Now().UTC()
 	run.FinishedAt = &now
 	require.NoError(t, q.CreateRun(ctx,
@@ -340,7 +341,7 @@ func TestIntegration_RepairOrphanedHistoryRuns(t *testing.T) {
 	_, err := testDB.Pool.Exec(ctx, `
 		INSERT INTO job_runs_history (
 			id, job_id, project_id, status, attempt, payload, result, metadata,
-			error, error_class, triggered_by, scheduled_at, started_at, finished_at,
+			error, failure_reason, triggered_by, scheduled_at, started_at, finished_at,
 			heartbeat_at, next_retry_at, expires_at, parent_run_id, priority,
 			idempotency_key, job_version, workflow_step_run_id, execution_trace,
 			debug_mode, continuation_of, lineage_depth, tags, job_version_id,
@@ -352,7 +353,7 @@ func TestIntegration_RepairOrphanedHistoryRuns(t *testing.T) {
 		)
 		SELECT
 			id, job_id, project_id, status, attempt, payload, result, metadata,
-			error, error_class, triggered_by, scheduled_at, started_at, finished_at,
+			error, failure_reason, triggered_by, scheduled_at, started_at, finished_at,
 			heartbeat_at, next_retry_at, expires_at, parent_run_id, priority,
 			idempotency_key, job_version, workflow_step_run_id, execution_trace,
 			debug_mode, continuation_of, lineage_depth, tags, job_version_id,

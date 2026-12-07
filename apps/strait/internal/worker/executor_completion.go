@@ -17,8 +17,8 @@ import (
 // completeRunWithWebhook atomically updates run status and enqueues a webhook
 // delivery within a single database transaction. If the job has no webhook URL
 // or no txPool is configured, it falls back to a plain status update.
-// The run must be in StatusExecuting when this is called.
-func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRun, job *domain.Job, to domain.RunStatus, fields map[string]any) error {
+// The run must be running when this is called.
+func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRun, job *domain.Job, to domain.RunStateName, fields map[string]any) error {
 	completion := newTerminalRunCompletion(run, job, to, fields)
 	crashpoint.Hit(crashpoint.WorkerBeforeComplete)
 	err := e.retryTerminalCompletion(ctx, run, job, func(ctx context.Context) error {
@@ -157,15 +157,15 @@ func cloneWebhookSubscriptions(subs []domain.WebhookSubscription) []domain.Webho
 	return out
 }
 
-func runWebhookEventType(status domain.RunStatus) (string, bool) {
+func runWebhookEventType(status domain.RunStateName) (string, bool) {
 	switch status {
-	case domain.StatusCompleted:
+	case domain.RunStateCompleted:
 		return domain.WebhookEventRunCompleted, true
-	case domain.StatusFailed, domain.StatusCrashed, domain.StatusSystemFailed, domain.StatusDeadLetter:
+	case domain.RunStateFailed, domain.RunStateDeadLetter:
 		return domain.WebhookEventRunFailed, true
-	case domain.StatusTimedOut:
+	case domain.RunStateTimedOut:
 		return domain.WebhookEventRunTimedOut, true
-	case domain.StatusCanceled, domain.StatusExpired:
+	case domain.RunStateCanceled, domain.RunStateExpired:
 		return domain.WebhookEventRunCanceled, true
 	default:
 		return "", false
@@ -276,26 +276,26 @@ func isRetryableTerminalCompletionError(err error) bool {
 }
 
 type terminalRunCompletion struct {
-	from                  domain.RunStatus
-	to                    domain.RunStatus
+	from                  domain.RunStateName
+	to                    domain.RunStateName
 	fields                map[string]any
 	webhookRun            *domain.JobRun
 	recordEndpointSuccess bool
 	enqueueWebhook        bool
 }
 
-func newTerminalRunCompletion(run *domain.JobRun, job *domain.Job, to domain.RunStatus, fields map[string]any) terminalRunCompletion {
+func newTerminalRunCompletion(run *domain.JobRun, job *domain.Job, to domain.RunStateName, fields map[string]any) terminalRunCompletion {
 	return terminalRunCompletion{
-		from:                  domain.StatusExecuting,
+		from:                  domain.RunStateRunning,
 		to:                    to,
 		fields:                fields,
 		webhookRun:            runForTerminalWebhook(run, to, fields),
-		recordEndpointSuccess: to == domain.StatusCompleted && job.EndpointURL != "",
+		recordEndpointSuccess: to == domain.RunStateCompleted && job.EndpointURL != "",
 		enqueueWebhook:        job.WebhookURL != "",
 	}
 }
 
-func runForTerminalWebhook(run *domain.JobRun, status domain.RunStatus, fields map[string]any) *domain.JobRun {
+func runForTerminalWebhook(run *domain.JobRun, status domain.RunStateName, fields map[string]any) *domain.JobRun {
 	webhookRun := *run
 	webhookRun.Status = status
 	if result, ok := fields["result"].(json.RawMessage); ok {
@@ -303,6 +303,9 @@ func runForTerminalWebhook(run *domain.JobRun, status domain.RunStatus, fields m
 	}
 	if errMsg, ok := fields["error"].(string); ok {
 		webhookRun.Error = errMsg
+	}
+	if reason, ok := fields["failure_reason"].(domain.FailureReason); ok {
+		webhookRun.FailureReason = reason
 	}
 	if finishedAt, ok := fields["finished_at"].(time.Time); ok {
 		webhookRun.FinishedAt = &finishedAt

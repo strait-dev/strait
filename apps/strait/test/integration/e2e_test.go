@@ -324,9 +324,9 @@ func TestEndToEndJobExecution(t *testing.T) {
 			require.NoError(t, err)
 
 			var run struct {
-				Status     string `json:"status"`
-				Error      string `json:"error"`
-				ErrorClass string `json:"error_class"`
+				Status        string `json:"status"`
+				Error         string `json:"error"`
+				FailureReason string `json:"failure_reason"`
 			}
 			_ = json.Unmarshal(body, &run)
 			_ = resp

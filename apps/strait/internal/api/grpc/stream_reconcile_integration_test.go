@@ -47,7 +47,7 @@ func TestIntegration_Reconcile_CompletedUpdatesWorkerTask(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		run.Status)
 
@@ -129,7 +129,7 @@ func TestIntegration_Reconcile_CompletedUsesRunFinalizer(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 
@@ -216,7 +216,7 @@ func TestIntegration_Reconcile_FailedUsesRunFinalizer(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 
@@ -254,7 +254,7 @@ func TestIntegration_Reconcile_OwnershipMismatchSkips(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 
@@ -309,7 +309,7 @@ func TestIntegration_Reconcile_StaleAssignmentReplaySkipsCurrentTask(t *testing.
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 

@@ -93,7 +93,7 @@ func workflowFingerprint(event *sentry.Event) []string {
 		latestBreadcrumbDataString(event, "workflow.step", "step_type"),
 	)
 	category := firstNonEmpty(
-		tagValue(event, string(TagErrorClass)),
+		tagValue(event, string(TagFailureReason)),
 		tagValue(event, string(TagOperation)),
 		latestBreadcrumbDataString(event, "workflow.step", "status"),
 		event.Message,
@@ -105,13 +105,13 @@ func domainErrorFingerprint(err error) []string {
 	if err == nil {
 		return nil
 	}
-	var transitionErr *domain.TransitionError
+	var transitionErr *domain.InvalidTransitionError
 	if errors.As(err, &transitionErr) {
-		return []string{"domain.transition", string(transitionErr.From), string(transitionErr.To)}
+		return []string{"domain.transition", transitionErr.From, transitionErr.To}
 	}
-	var statusErr *domain.UnknownStatusError
-	if errors.As(err, &statusErr) {
-		return []string{"domain.unknown_status", string(statusErr.Status)}
+	var valueErr *domain.UnknownValueError
+	if errors.As(err, &valueErr) {
+		return []string{"domain.unknown_status", fallbackFingerprintValue(valueErr.Subject)}
 	}
 	var fieldErr *domain.FieldError
 	if errors.As(err, &fieldErr) {

@@ -16,11 +16,11 @@ func TestBulkTriggerStateAppendRunResultsUpdatesCounters(t *testing.T) {
 
 	state.appendExistingRun(&domain.JobRun{
 		ID:     "run-existing",
-		Status: domain.StatusCompleted,
+		Status: domain.RunStateCompleted,
 	}, true)
 	state.appendCreatedRun(&domain.JobRun{
 		ID:     "run-new",
-		Status: domain.StatusQueued,
+		Status: domain.RunStateQueued,
 	})
 	require.Len(t,
 		state.results,
@@ -29,12 +29,12 @@ func TestBulkTriggerStateAppendRunResultsUpdatesCounters(t *testing.T) {
 
 	require.Equal(t, BulkTriggerResult{
 		ID:             "run-existing",
-		Status:         string(domain.StatusCompleted),
+		Status:         string(domain.RunStateCompleted),
 		IdempotencyHit: true,
 	}, state.results[0])
 	require.Equal(t, BulkTriggerResult{
 		ID:     "run-new",
-		Status: string(domain.StatusQueued),
+		Status: string(domain.RunStateQueued),
 	}, state.results[1])
 	require.Equal(t, 1, state.
 		created)

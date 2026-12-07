@@ -110,24 +110,24 @@ func TestMutationCoverage_ClassifyErrorDirectBranches(t *testing.T) {
 	tests := []struct {
 		name string
 		err  error
-		want string
+		want domain.FailureReason
 	}{
-		{name: "nil", err: nil, want: domain.ErrorClassUnknown},
-		{name: "too many requests", err: &domain.EndpointError{StatusCode: http.StatusTooManyRequests}, want: domain.ErrorClassRateLimited},
-		{name: "auth", err: &domain.EndpointError{StatusCode: http.StatusUnauthorized}, want: domain.ErrorClassAuth},
-		{name: "client", err: &domain.EndpointError{StatusCode: http.StatusBadRequest}, want: domain.ErrorClassClient},
-		{name: "server", err: &domain.EndpointError{StatusCode: http.StatusInternalServerError}, want: domain.ErrorClassServer},
-		{name: "oom", err: errors.New("process hit ENOMEM"), want: domain.ErrorClassOOM},
-		{name: "connection text", err: errors.New("broken pipe"), want: domain.ErrorClassConnection},
-		{name: "op error", err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("boom")}, want: domain.ErrorClassConnection},
-		{name: "net error", err: temporaryNetError{}, want: domain.ErrorClassTransient},
-		{name: "canceled", err: context.Canceled, want: domain.ErrorClassTransient},
+		{name: "nil", err: nil, want: domain.FailureReasonJobError},
+		{name: "too many requests", err: &domain.EndpointError{StatusCode: http.StatusTooManyRequests}, want: domain.FailureReasonJobError},
+		{name: "auth", err: &domain.EndpointError{StatusCode: http.StatusUnauthorized}, want: domain.FailureReasonNonRetryable},
+		{name: "client", err: &domain.EndpointError{StatusCode: http.StatusBadRequest}, want: domain.FailureReasonNonRetryable},
+		{name: "server", err: &domain.EndpointError{StatusCode: http.StatusInternalServerError}, want: domain.FailureReasonJobError},
+		{name: "oom", err: errors.New("process hit ENOMEM"), want: domain.FailureReasonJobError},
+		{name: "connection text", err: errors.New("broken pipe"), want: domain.FailureReasonUnreachable},
+		{name: "op error", err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("boom")}, want: domain.FailureReasonUnreachable},
+		{name: "net error", err: temporaryNetError{}, want: domain.FailureReasonJobError},
+		{name: "canceled", err: context.Canceled, want: domain.FailureReasonSystemError},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, classifyError(tt.err))
+			assert.Equal(t, tt.want, runFailureReason(tt.err))
 		})
 	}
 }
@@ -162,21 +162,21 @@ func TestMutationCoverage_RunSubscriptionHelpers(t *testing.T) {
 	assert.Equal(t, domain.WebhookEventRunCompleted, subs[0].EventTypes[0])
 	assert.Nil(t, cloneWebhookSubscriptions(nil))
 
-	for _, status := range []domain.RunStatus{
-		domain.StatusCompleted,
-		domain.StatusFailed,
-		domain.StatusCrashed,
-		domain.StatusSystemFailed,
-		domain.StatusDeadLetter,
-		domain.StatusTimedOut,
-		domain.StatusCanceled,
-		domain.StatusExpired,
+	for _, status := range []domain.RunStateName{
+		domain.RunStateCompleted,
+		domain.RunStateFailed,
+		domain.RunStateDeadLetter,
+		domain.RunStateDeadLetter,
+		domain.RunStateDeadLetter,
+		domain.RunStateTimedOut,
+		domain.RunStateCanceled,
+		domain.RunStateExpired,
 	} {
 		eventType, ok := runWebhookEventType(status)
 		require.True(t, ok)
 		assert.NotEmpty(t, eventType)
 	}
-	_, ok := runWebhookEventType(domain.StatusExecuting)
+	_, ok := runWebhookEventType(domain.RunStateRunning)
 	assert.False(t, ok)
 
 	assert.True(t, matchesRunSubscriptionEvent([]string{"*"}, domain.WebhookEventRunCompleted))
@@ -191,7 +191,7 @@ func TestMutationCoverage_RunSubscriptionWebhookPayload(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   2,
 		Result:    []byte(`{"ok":true}`),
 	}, domain.WebhookEventRunCompleted)
@@ -209,7 +209,7 @@ func TestMutationCoverage_RunSubscriptionWebhookDeliveries(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Result:    json.RawMessage(`{"ok":true}`),
 	}
 	subs := []domain.WebhookSubscription{

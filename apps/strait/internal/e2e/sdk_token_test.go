@@ -35,15 +35,8 @@ func activateE2ERun(t *testing.T, runID string) {
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx, runID,
 			domain.
-				StatusQueued, domain.StatusDequeued,
+				RunStateQueued, domain.RunStateRunning,
 
 			map[string]any{"started_at": time.Now().UTC()}))
-	require.NoError(t, testStore.
-		UpdateRunStatus(ctx, runID,
-			domain.
-				StatusDequeued, domain.StatusExecuting,
-
-			map[string]any{}),
-	)
 
 }

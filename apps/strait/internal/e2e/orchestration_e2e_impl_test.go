@@ -89,7 +89,7 @@ func triggerJobNoAssert(t *testing.T, jobID string) (int, map[string]any) {
 }
 
 // countRunsByStatus counts run read-state rows for a given job ID and status.
-func countRunsByStatus(t *testing.T, ctx context.Context, jobID string, status domain.RunStatus) int {
+func countRunsByStatus(t *testing.T, ctx context.Context, jobID string, status domain.RunStateName) int {
 	t.Helper()
 	var n int
 	err := testEnv.DB.Pool.QueryRow(ctx,
@@ -220,7 +220,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 		runCount)
 
 	// Verify all runs are in "queued" status.
-	queued := countRunsByStatus(t, ctx, jobID, domain.StatusQueued)
+	queued := countRunsByStatus(t, ctx, jobID, domain.RunStateQueued)
 	require.Equal(t, runCount,
 
 		queued)
@@ -281,7 +281,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 
 			// Simulate run executing -> complete: update DB status.
 			runStore := store.New(testEnv.DB.Pool)
-			if err := runStore.UpdateRunStatus(ctx, assignment.RunId, domain.StatusQueued, domain.StatusExecuting, map[string]any{"started_at": time.Now()}); err != nil {
+			if err := runStore.UpdateRunStatus(ctx, assignment.RunId, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now()}); err != nil {
 				assert.Failf(t, "test failure",
 
 					"set run %s executing: %v", assignment.RunId, err)
@@ -298,7 +298,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 			resultChannels.Send(assignment.RunId, projectID, workerID, result)
 
 			// Update run to completed.
-			if err := runStore.UpdateRunStatus(ctx, assignment.RunId, domain.StatusExecuting, domain.StatusCompleted, map[string]any{"finished_at": time.Now()}); err != nil {
+			if err := runStore.UpdateRunStatus(ctx, assignment.RunId, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()}); err != nil {
 				assert.Failf(t, "test failure",
 
 					"complete run %s: %v", assignment.RunId, err)
@@ -356,7 +356,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	// Assert: all 10 runs received by the test worker.
 
 	// Assert: all 10 runs are in completed status.
-	completed := countRunsByStatus(t, ctx, jobID, domain.StatusCompleted)
+	completed := countRunsByStatus(t, ctx, jobID, domain.RunStateCompleted)
 	assert.Equal(t, runCount,
 
 		completed)
@@ -498,9 +498,9 @@ func TestEndToEndHTTPMode(t *testing.T) {
 			StatusOK,
 			resp.StatusCode)
 		require.NoError(t, runStore.
-			UpdateRunStatus(ctx, runID, domain.StatusQueued, domain.StatusExecuting, map[string]any{"started_at": time.Now()}))
+			UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now()}))
 		require.NoError(t, runStore.
-			UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusCompleted,
+			UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted,
 				map[string]any{"finished_at": time.Now()}))
 		require.NoError(t, costRecorder.
 			RecordHTTPRunCost(ctx, orgID, projectID, runID))
@@ -518,7 +518,7 @@ func TestEndToEndHTTPMode(t *testing.T) {
 	// Assert: all HMAC signatures verified correctly.
 
 	// Assert: all 5 runs completed.
-	completed := countRunsByStatus(t, ctx, jobID, domain.StatusCompleted)
+	completed := countRunsByStatus(t, ctx, jobID, domain.RunStateCompleted)
 	assert.Equal(t, runCount,
 
 		completed)

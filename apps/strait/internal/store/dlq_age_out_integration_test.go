@@ -36,8 +36,8 @@ func TestMaskOldDLQRows_MasksOnlyStale(t *testing.T) {
 	for _, age := range ages {
 		id := newID()
 		_, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_runs (id, job_id, project_id, status, attempt, triggered_by, created_at, finished_at)
-			VALUES ($1, $2, $3, 'dead_letter', 1, 'manual', NOW(), NOW() - $4::interval)
+			INSERT INTO job_runs (id, job_id, project_id, status, failure_reason, attempt, triggered_by, created_at, finished_at)
+			VALUES ($1, $2, $3, 'dead_letter', 'job_error', 1, 'manual', NOW(), NOW() - $4::interval)
 		`, id, job.ID, projectID, age.String())
 		require.NoError(t, err)
 
@@ -84,20 +84,20 @@ func TestMaskOldDLQRows_UsesSplitTerminalState(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("proj-dlq-age-split"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
 	finishedAt := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Microsecond)
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
 		ID, domain.
-		StatusExecuting,
+		RunStateRunning,
 
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 
-		map[string]any{"finished_at": finishedAt}))
+		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": finishedAt}))
 
-	var ledgerStatus domain.RunStatus
+	var ledgerStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`SELECT status FROM job_runs WHERE id = $1`,
@@ -105,7 +105,7 @@ func TestMaskOldDLQRows_UsesSplitTerminalState(t *testing.T) {
 		run.
 			ID).Scan(&ledgerStatus))
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		ledgerStatus,
 	)
 
@@ -151,8 +151,8 @@ func TestMaskOldDLQRows_Idempotent(t *testing.T) {
 	_ = q.CreateJob(ctx, job)
 
 	_, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_runs (id, job_id, project_id, status, attempt, triggered_by, created_at, finished_at)
-		VALUES ($1, $2, $3, 'dead_letter', 1, 'manual', NOW(), NOW() - INTERVAL '48 hours')
+		INSERT INTO job_runs (id, job_id, project_id, status, failure_reason, attempt, triggered_by, created_at, finished_at)
+		VALUES ($1, $2, $3, 'dead_letter', 'job_error', 1, 'manual', NOW(), NOW() - INTERVAL '48 hours')
 	`, newID(), job.ID, projectID)
 	require.NoError(t, err)
 
@@ -176,8 +176,8 @@ func TestMaskOldDLQRows_DecrementsCounterViaTrigger(t *testing.T) {
 	_ = q.CreateJob(ctx, job)
 
 	_, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_runs (id, job_id, project_id, status, attempt, triggered_by, created_at, finished_at)
-		VALUES ($1, $2, $3, 'dead_letter', 1, 'manual', NOW(), NOW() - INTERVAL '48 hours')
+		INSERT INTO job_runs (id, job_id, project_id, status, failure_reason, attempt, triggered_by, created_at, finished_at)
+		VALUES ($1, $2, $3, 'dead_letter', 'job_error', 1, 'manual', NOW(), NOW() - INTERVAL '48 hours')
 	`, newID(), job.ID, projectID)
 	require.NoError(t, err)
 
@@ -208,8 +208,8 @@ func TestMaskOldDLQRows_RespectsLimit(t *testing.T) {
 
 	for range 10 {
 		_, _ = testDB.Pool.Exec(ctx, `
-			INSERT INTO job_runs (id, job_id, project_id, status, attempt, triggered_by, created_at, finished_at)
-			VALUES ($1, $2, $3, 'dead_letter', 1, 'manual', NOW(), NOW() - INTERVAL '48 hours')
+			INSERT INTO job_runs (id, job_id, project_id, status, failure_reason, attempt, triggered_by, created_at, finished_at)
+			VALUES ($1, $2, $3, 'dead_letter', 'job_error', 1, 'manual', NOW(), NOW() - INTERVAL '48 hours')
 		`, newID(), job.ID, projectID)
 	}
 

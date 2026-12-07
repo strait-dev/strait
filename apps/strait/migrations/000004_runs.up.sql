@@ -145,13 +145,13 @@ DECLARE
     new_key TEXT := '';
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        new_active := NEW.status IN ('dequeued', 'executing')
+        new_active := NEW.status = 'running'
             AND (NEW.job_max_concurrency IS NOT NULL OR NEW.job_max_concurrency_per_key IS NOT NULL);
         new_key := COALESCE(NEW.concurrency_key, '');
     ELSIF TG_OP = 'UPDATE' THEN
-        old_active := OLD.status IN ('dequeued', 'executing')
+        old_active := OLD.status = 'running'
             AND (OLD.job_max_concurrency IS NOT NULL OR OLD.job_max_concurrency_per_key IS NOT NULL);
-        new_active := NEW.status IN ('dequeued', 'executing')
+        new_active := NEW.status = 'running'
             AND (NEW.job_max_concurrency IS NOT NULL OR NEW.job_max_concurrency_per_key IS NOT NULL);
         old_key := COALESCE(OLD.concurrency_key, '');
         new_key := COALESCE(NEW.concurrency_key, '');
@@ -164,7 +164,7 @@ BEGIN
             RETURN NEW;
         END IF;
     ELSIF TG_OP = 'DELETE' THEN
-        old_active := OLD.status IN ('dequeued', 'executing')
+        old_active := OLD.status = 'running'
             AND (OLD.job_max_concurrency IS NOT NULL OR OLD.job_max_concurrency_per_key IS NOT NULL);
         old_key := COALESCE(OLD.concurrency_key, '');
     END IF;
@@ -297,7 +297,7 @@ CREATE FUNCTION queue_entry_ack_on_run_status() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-  IF NEW.status IN ('executing', 'completed', 'failed', 'timed_out', 'crashed', 'canceled', 'expired', 'dead_letter', 'system_failed') THEN
+  IF NEW.status IN ('running', 'completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter') THEN
     UPDATE queue_entries
     SET status = 'acked',
         acked_at = COALESCE(acked_at, NOW()),
@@ -504,6 +504,7 @@ BEGIN
         project_id,
         job_id,
         status,
+        failure_reason,
         attempt,
         priority,
         scheduled_at,
@@ -527,6 +528,7 @@ BEGIN
         NEW.project_id,
         NEW.job_id,
         NEW.status,
+        NEW.failure_reason,
         NEW.attempt,
         NEW.priority,
         NEW.scheduled_at,
@@ -549,6 +551,7 @@ BEGIN
     SET project_id = EXCLUDED.project_id,
         job_id = EXCLUDED.job_id,
         status = EXCLUDED.status,
+        failure_reason = EXCLUDED.failure_reason,
         attempt = EXCLUDED.attempt,
         priority = EXCLUDED.priority,
         scheduled_at = EXCLUDED.scheduled_at,
@@ -582,7 +585,7 @@ BEGIN
     END IF;
 
     IF TG_OP = 'INSERT' THEN
-        IF NEW.status IN ('queued', 'delayed') THEN
+        IF NEW.status IN ('queued', 'scheduled') THEN
             INSERT INTO job_run_queue (
                 run_id, job_id, project_id, priority, created_at,
                 scheduled_at, next_retry_at, concurrency_key,
@@ -601,7 +604,7 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    IF NEW.status IN ('queued', 'delayed') THEN
+    IF NEW.status IN ('queued', 'scheduled') THEN
         INSERT INTO job_run_queue (
             run_id, job_id, project_id, priority, created_at,
             scheduled_at, next_retry_at, concurrency_key,
@@ -779,7 +782,9 @@ CREATE TABLE job_run_lifecycle_events (
     to_status text NOT NULL,
     attempt integer NOT NULL,
     fields jsonb DEFAULT '{}'::jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT job_run_lifecycle_events_from_status_check CHECK ((from_status = ANY (ARRAY['scheduled'::text, 'queued'::text, 'running'::text, 'waiting'::text, 'paused'::text, 'completed'::text, 'failed'::text, 'timed_out'::text, 'expired'::text, 'canceled'::text, 'dead_letter'::text]))),
+    CONSTRAINT job_run_lifecycle_events_to_status_check CHECK ((to_status = ANY (ARRAY['scheduled'::text, 'queued'::text, 'running'::text, 'waiting'::text, 'paused'::text, 'completed'::text, 'failed'::text, 'timed_out'::text, 'expired'::text, 'canceled'::text, 'dead_letter'::text])))
 );
 
 CREATE TABLE job_run_priority_events (
@@ -821,6 +826,7 @@ CREATE TABLE job_run_state (
     project_id uuid NOT NULL,
     job_id uuid NOT NULL,
     status text NOT NULL,
+    failure_reason text,
     attempt integer DEFAULT 1 NOT NULL,
     priority integer DEFAULT 0 NOT NULL,
     scheduled_at timestamp with time zone,
@@ -840,7 +846,11 @@ CREATE TABLE job_run_state (
     lease_expires_at timestamp with time zone,
     ready_generation bigint DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    environment_id uuid
+    environment_id uuid,
+    CONSTRAINT job_run_state_status_check CHECK ((status = ANY (ARRAY['scheduled'::text, 'queued'::text, 'running'::text, 'waiting'::text, 'paused'::text, 'completed'::text, 'failed'::text, 'timed_out'::text, 'expired'::text, 'canceled'::text, 'dead_letter'::text]))),
+    CONSTRAINT job_run_state_failure_reason_check CHECK ((failure_reason = ANY (ARRAY['job_error'::text, 'system_error'::text, 'crash'::text, 'non_retryable'::text, 'unreachable'::text, 'code_changed'::text]))),
+    CONSTRAINT job_run_state_failure_reason_state_check CHECK (((status = ANY (ARRAY['failed'::text, 'dead_letter'::text])) = (failure_reason IS NOT NULL))),
+    CONSTRAINT job_run_state_code_changed_check CHECK (((failure_reason <> 'code_changed'::text) OR (status = 'dead_letter'::text)))
 )
 WITH (fillfactor='70', autovacuum_vacuum_threshold='50', autovacuum_vacuum_scale_factor='0.005', autovacuum_vacuum_cost_delay='0', autovacuum_vacuum_cost_limit='2000', autovacuum_analyze_threshold='50', autovacuum_analyze_scale_factor='0.005');
 
@@ -849,6 +859,7 @@ CREATE TABLE job_run_terminal_state (
     project_id uuid NOT NULL,
     job_id uuid NOT NULL,
     status text NOT NULL,
+    failure_reason text,
     attempt integer DEFAULT 1 NOT NULL,
     priority integer DEFAULT 0 NOT NULL,
     scheduled_at timestamp with time zone,
@@ -866,7 +877,11 @@ CREATE TABLE job_run_terminal_state (
     job_max_concurrency integer,
     job_max_concurrency_per_key integer,
     ready_generation bigint DEFAULT 0 NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT job_run_terminal_state_status_check CHECK ((status = ANY (ARRAY['scheduled'::text, 'queued'::text, 'running'::text, 'waiting'::text, 'paused'::text, 'completed'::text, 'failed'::text, 'timed_out'::text, 'expired'::text, 'canceled'::text, 'dead_letter'::text]))),
+    CONSTRAINT job_run_terminal_state_failure_reason_check CHECK ((failure_reason = ANY (ARRAY['job_error'::text, 'system_error'::text, 'crash'::text, 'non_retryable'::text, 'unreachable'::text, 'code_changed'::text]))),
+    CONSTRAINT job_run_terminal_state_failure_reason_state_check CHECK (((status = ANY (ARRAY['failed'::text, 'dead_letter'::text])) = (failure_reason IS NOT NULL))),
+    CONSTRAINT job_run_terminal_state_code_changed_check CHECK (((failure_reason <> 'code_changed'::text) OR (status = 'dead_letter'::text)))
 )
 WITH (fillfactor='100', autovacuum_vacuum_threshold='1000', autovacuum_vacuum_scale_factor='0.05', autovacuum_analyze_threshold='1000', autovacuum_analyze_scale_factor='0.02');
 
@@ -899,7 +914,7 @@ CREATE TABLE job_runs (
     idempotency_key text,
     job_version integer DEFAULT 1 CONSTRAINT job_runs_job_version_not_null1 NOT NULL,
     workflow_step_run_id uuid,
-    error_class text,
+    failure_reason text,
     metadata jsonb DEFAULT '{}'::jsonb CONSTRAINT job_runs_metadata_not_null1 NOT NULL,
     execution_trace jsonb,
     debug_mode boolean DEFAULT false CONSTRAINT job_runs_debug_mode_not_null1 NOT NULL,
@@ -926,7 +941,11 @@ CREATE TABLE job_runs (
     queue_name text DEFAULT 'default'::text NOT NULL,
     cache_version bigint DEFAULT 1 NOT NULL,
     CONSTRAINT job_runs_cache_version_nn CHECK ((cache_version IS NOT NULL)),
-    CONSTRAINT job_runs_execution_mode_check CHECK ((execution_mode = ANY (ARRAY['http'::text, 'worker'::text])))
+    CONSTRAINT job_runs_execution_mode_check CHECK ((execution_mode = ANY (ARRAY['http'::text, 'worker'::text]))),
+    CONSTRAINT job_runs_status_check CHECK ((status = ANY (ARRAY['scheduled'::text, 'queued'::text, 'running'::text, 'waiting'::text, 'paused'::text, 'completed'::text, 'failed'::text, 'timed_out'::text, 'expired'::text, 'canceled'::text, 'dead_letter'::text]))),
+    CONSTRAINT job_runs_failure_reason_check CHECK ((failure_reason = ANY (ARRAY['job_error'::text, 'system_error'::text, 'crash'::text, 'non_retryable'::text, 'unreachable'::text, 'code_changed'::text]))),
+    CONSTRAINT job_runs_failure_reason_state_check CHECK (((status = ANY (ARRAY['failed'::text, 'dead_letter'::text])) = (failure_reason IS NOT NULL))),
+    CONSTRAINT job_runs_code_changed_check CHECK (((failure_reason <> 'code_changed'::text) OR (status = 'dead_letter'::text)))
 )
 PARTITION BY RANGE (created_at);
 
@@ -943,7 +962,7 @@ CREATE TABLE job_runs_history (
     result jsonb,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
     error text,
-    error_class text,
+    failure_reason text,
     triggered_by text DEFAULT 'manual'::text NOT NULL,
     scheduled_at timestamp with time zone,
     started_at timestamp with time zone,
@@ -982,7 +1001,11 @@ CREATE TABLE job_runs_history (
     archived_at timestamp with time zone DEFAULT now() NOT NULL,
     queue_name text DEFAULT 'default'::text NOT NULL,
     cache_version bigint DEFAULT 1 NOT NULL,
-    CONSTRAINT job_runs_history_cache_version_nn CHECK ((cache_version IS NOT NULL))
+    CONSTRAINT job_runs_history_cache_version_nn CHECK ((cache_version IS NOT NULL)),
+    CONSTRAINT job_runs_history_status_check CHECK ((status = ANY (ARRAY['scheduled'::text, 'queued'::text, 'running'::text, 'waiting'::text, 'paused'::text, 'completed'::text, 'failed'::text, 'timed_out'::text, 'expired'::text, 'canceled'::text, 'dead_letter'::text]))),
+    CONSTRAINT job_runs_history_failure_reason_check CHECK ((failure_reason = ANY (ARRAY['job_error'::text, 'system_error'::text, 'crash'::text, 'non_retryable'::text, 'unreachable'::text, 'code_changed'::text]))),
+    CONSTRAINT job_runs_history_failure_reason_state_check CHECK (((status = ANY (ARRAY['failed'::text, 'dead_letter'::text])) = (failure_reason IS NOT NULL))),
+    CONSTRAINT job_runs_history_code_changed_check CHECK (((failure_reason <> 'code_changed'::text) OR (status = 'dead_letter'::text)))
 )
 WITH (fillfactor='100', autovacuum_vacuum_scale_factor='0.1');
 
@@ -1053,7 +1076,8 @@ CREATE TABLE queue_entries (
     execution_mode text DEFAULT 'http'::text,
     queue_name text DEFAULT 'default'::text,
     environment_id uuid,
-    CONSTRAINT queue_entries_status_check CHECK ((status = ANY (ARRAY['ready'::text, 'leased'::text, 'acked'::text])))
+    CONSTRAINT queue_entries_status_check CHECK ((status = ANY (ARRAY['ready'::text, 'leased'::text, 'acked'::text]))),
+    CONSTRAINT queue_entries_run_status_check CHECK ((run_status = ANY (ARRAY['scheduled'::text, 'queued'::text, 'running'::text, 'waiting'::text, 'paused'::text, 'completed'::text, 'failed'::text, 'timed_out'::text, 'expired'::text, 'canceled'::text, 'dead_letter'::text])))
 );
 
 CREATE TABLE run_checkpoints (
@@ -1428,14 +1452,6 @@ CREATE INDEX idx_job_runs_batch_id ON ONLY job_runs USING btree (batch_id) WHERE
 
 CREATE INDEX idx_job_runs_continuation_of ON ONLY job_runs USING btree (continuation_of) WHERE (continuation_of IS NOT NULL);
 
-CREATE INDEX idx_job_runs_error_class_budget ON ONLY job_runs USING btree (error_class) WHERE (error_class = 'budget'::text);
-
-CREATE INDEX idx_job_runs_error_class_connection ON ONLY job_runs USING btree (error_class) WHERE (error_class = 'connection'::text);
-
-CREATE INDEX idx_job_runs_error_class_oom ON ONLY job_runs USING btree (error_class) WHERE (error_class = 'oom'::text);
-
-CREATE INDEX idx_job_runs_error_class_timeout ON ONLY job_runs USING btree (error_class) WHERE (error_class = 'timeout'::text);
-
 CREATE INDEX idx_job_runs_execution_mode_managed ON ONLY job_runs USING btree (project_id, created_at DESC) WHERE (execution_mode = 'managed'::text);
 
 CREATE INDEX idx_job_runs_history_archived_at ON job_runs_history USING btree (archived_at);
@@ -1494,9 +1510,9 @@ CREATE INDEX idx_run_outputs_run_id ON run_outputs USING btree (run_id);
 
 CREATE INDEX idx_run_resource_snapshots_run ON run_resource_snapshots USING btree (run_id, created_at);
 
-CREATE INDEX idx_runs_expires ON ONLY job_runs USING btree (expires_at) WHERE ((expires_at IS NOT NULL) AND (status = ANY (ARRAY['delayed'::text, 'queued'::text])));
+CREATE INDEX idx_runs_expires ON ONLY job_runs USING btree (expires_at) WHERE ((expires_at IS NOT NULL) AND (status = ANY (ARRAY['scheduled'::text, 'queued'::text])));
 
-CREATE INDEX idx_runs_heartbeat ON ONLY job_runs USING btree (heartbeat_at) WHERE (status = 'executing'::text);
+CREATE INDEX idx_runs_heartbeat ON ONLY job_runs USING btree (heartbeat_at) WHERE (status = 'running'::text);
 
 CREATE INDEX idx_runs_idempotency ON ONLY job_runs USING btree (job_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
 
@@ -1504,7 +1520,7 @@ CREATE INDEX idx_runs_project_created ON ONLY job_runs USING btree (project_id, 
 
 CREATE INDEX idx_runs_project_dead ON ONLY job_runs USING btree (project_id, finished_at DESC) WHERE (status = 'dead_letter'::text);
 
-CREATE INDEX idx_runs_project_delayed ON ONLY job_runs USING btree (project_id, scheduled_at) WHERE (status = 'delayed'::text);
+CREATE INDEX idx_runs_project_scheduled ON ONLY job_runs USING btree (project_id, scheduled_at) WHERE (status = 'scheduled'::text);
 
 CREATE INDEX idx_runs_promoter ON ONLY job_runs USING btree (created_at) WHERE ((status = 'queued'::text) AND (priority < 1000));
 
@@ -1540,17 +1556,9 @@ CREATE INDEX job_runs_default_created_at_idx1 ON job_runs_default USING btree (c
 
 CREATE INDEX job_runs_default_created_at_job_id_priority_scheduled_at_ne_idx ON job_runs_default USING btree (created_at) INCLUDE (job_id, priority, scheduled_at, next_retry_at) WHERE (status = 'queued'::text);
 
-CREATE INDEX job_runs_default_error_class_idx ON job_runs_default USING btree (error_class) WHERE (error_class = 'timeout'::text);
+CREATE INDEX job_runs_default_expires_at_idx ON job_runs_default USING btree (expires_at) WHERE ((expires_at IS NOT NULL) AND (status = ANY (ARRAY['scheduled'::text, 'queued'::text])));
 
-CREATE INDEX job_runs_default_error_class_idx1 ON job_runs_default USING btree (error_class) WHERE (error_class = 'oom'::text);
-
-CREATE INDEX job_runs_default_error_class_idx2 ON job_runs_default USING btree (error_class) WHERE (error_class = 'connection'::text);
-
-CREATE INDEX job_runs_default_error_class_idx3 ON job_runs_default USING btree (error_class) WHERE (error_class = 'budget'::text);
-
-CREATE INDEX job_runs_default_expires_at_idx ON job_runs_default USING btree (expires_at) WHERE ((expires_at IS NOT NULL) AND (status = ANY (ARRAY['delayed'::text, 'queued'::text])));
-
-CREATE INDEX job_runs_default_heartbeat_at_idx ON job_runs_default USING btree (heartbeat_at) WHERE (status = 'executing'::text);
+CREATE INDEX job_runs_default_heartbeat_at_idx ON job_runs_default USING btree (heartbeat_at) WHERE (status = 'running'::text);
 
 CREATE INDEX job_runs_default_job_id_created_at_idx ON job_runs_default USING btree (job_id, created_at DESC);
 
@@ -1570,7 +1578,7 @@ CREATE INDEX job_runs_default_project_id_created_at_idx1 ON job_runs_default USI
 
 CREATE INDEX job_runs_default_project_id_finished_at_idx ON job_runs_default USING btree (project_id, finished_at DESC) WHERE (status = 'dead_letter'::text);
 
-CREATE INDEX job_runs_default_project_id_scheduled_at_idx ON job_runs_default USING btree (project_id, scheduled_at) WHERE (status = 'delayed'::text);
+CREATE INDEX job_runs_default_project_id_scheduled_at_idx ON job_runs_default USING btree (project_id, scheduled_at) WHERE (status = 'scheduled'::text);
 
 CREATE INDEX job_runs_default_project_id_status_created_at_job_id_priori_idx ON job_runs_default USING btree (project_id, status, created_at DESC) INCLUDE (job_id, priority, scheduled_at, next_retry_at);
 
@@ -1596,14 +1604,6 @@ ALTER INDEX idx_runs_promoter ATTACH PARTITION job_runs_default_created_at_idx1;
 
 ALTER INDEX idx_runs_queue_covering ATTACH PARTITION job_runs_default_created_at_job_id_priority_scheduled_at_ne_idx;
 
-ALTER INDEX idx_job_runs_error_class_timeout ATTACH PARTITION job_runs_default_error_class_idx;
-
-ALTER INDEX idx_job_runs_error_class_oom ATTACH PARTITION job_runs_default_error_class_idx1;
-
-ALTER INDEX idx_job_runs_error_class_connection ATTACH PARTITION job_runs_default_error_class_idx2;
-
-ALTER INDEX idx_job_runs_error_class_budget ATTACH PARTITION job_runs_default_error_class_idx3;
-
 ALTER INDEX idx_runs_expires ATTACH PARTITION job_runs_default_expires_at_idx;
 
 ALTER INDEX idx_runs_heartbeat ATTACH PARTITION job_runs_default_heartbeat_at_idx;
@@ -1628,7 +1628,7 @@ ALTER INDEX idx_runs_project_created ATTACH PARTITION job_runs_default_project_i
 
 ALTER INDEX idx_runs_project_dead ATTACH PARTITION job_runs_default_project_id_finished_at_idx;
 
-ALTER INDEX idx_runs_project_delayed ATTACH PARTITION job_runs_default_project_id_scheduled_at_idx;
+ALTER INDEX idx_runs_project_scheduled ATTACH PARTITION job_runs_default_project_id_scheduled_at_idx;
 
 ALTER INDEX idx_runs_status_project_covering ATTACH PARTITION job_runs_default_project_id_status_created_at_job_id_priori_idx;
 
@@ -1671,27 +1671,11 @@ BEGIN
             partition_name, partition_name || '_created_at_job_id_priority_scheduled_at_n_idx'
         );
         EXECUTE format(
-            'CREATE INDEX %2$I ON %1$I USING btree (error_class) WHERE (error_class = ''timeout''::text)',
-            partition_name, partition_name || '_error_class_idx'
-        );
-        EXECUTE format(
-            'CREATE INDEX %2$I ON %1$I USING btree (error_class) WHERE (error_class = ''oom''::text)',
-            partition_name, partition_name || '_error_class_idx1'
-        );
-        EXECUTE format(
-            'CREATE INDEX %2$I ON %1$I USING btree (error_class) WHERE (error_class = ''connection''::text)',
-            partition_name, partition_name || '_error_class_idx2'
-        );
-        EXECUTE format(
-            'CREATE INDEX %2$I ON %1$I USING btree (error_class) WHERE (error_class = ''budget''::text)',
-            partition_name, partition_name || '_error_class_idx3'
-        );
-        EXECUTE format(
-            'CREATE INDEX %2$I ON %1$I USING btree (expires_at) WHERE ((expires_at IS NOT NULL) AND (status = ANY (ARRAY[''delayed''::text, ''queued''::text])))',
+            'CREATE INDEX %2$I ON %1$I USING btree (expires_at) WHERE ((expires_at IS NOT NULL) AND (status = ANY (ARRAY[''scheduled''::text, ''queued''::text])))',
             partition_name, partition_name || '_expires_at_idx'
         );
         EXECUTE format(
-            'CREATE INDEX %2$I ON %1$I USING btree (heartbeat_at) WHERE (status = ''executing''::text)',
+            'CREATE INDEX %2$I ON %1$I USING btree (heartbeat_at) WHERE (status = ''running''::text)',
             partition_name, partition_name || '_heartbeat_at_idx'
         );
         EXECUTE format(
@@ -1731,7 +1715,7 @@ BEGIN
             partition_name, partition_name || '_project_id_finished_at_idx'
         );
         EXECUTE format(
-            'CREATE INDEX %2$I ON %1$I USING btree (project_id, scheduled_at) WHERE (status = ''delayed''::text)',
+            'CREATE INDEX %2$I ON %1$I USING btree (project_id, scheduled_at) WHERE (status = ''scheduled''::text)',
             partition_name, partition_name || '_project_id_scheduled_at_idx'
         );
         EXECUTE format(
@@ -1765,22 +1749,6 @@ BEGIN
         EXECUTE format(
             'ALTER INDEX idx_runs_queue_covering ATTACH PARTITION %2$I',
             partition_name, partition_name || '_created_at_job_id_priority_scheduled_at_n_idx'
-        );
-        EXECUTE format(
-            'ALTER INDEX idx_job_runs_error_class_timeout ATTACH PARTITION %2$I',
-            partition_name, partition_name || '_error_class_idx'
-        );
-        EXECUTE format(
-            'ALTER INDEX idx_job_runs_error_class_oom ATTACH PARTITION %2$I',
-            partition_name, partition_name || '_error_class_idx1'
-        );
-        EXECUTE format(
-            'ALTER INDEX idx_job_runs_error_class_connection ATTACH PARTITION %2$I',
-            partition_name, partition_name || '_error_class_idx2'
-        );
-        EXECUTE format(
-            'ALTER INDEX idx_job_runs_error_class_budget ATTACH PARTITION %2$I',
-            partition_name, partition_name || '_error_class_idx3'
         );
         EXECUTE format(
             'ALTER INDEX idx_runs_expires ATTACH PARTITION %2$I',
@@ -1831,7 +1799,7 @@ BEGIN
             partition_name, partition_name || '_project_id_finished_at_idx'
         );
         EXECUTE format(
-            'ALTER INDEX idx_runs_project_delayed ATTACH PARTITION %2$I',
+            'ALTER INDEX idx_runs_project_scheduled ATTACH PARTITION %2$I',
             partition_name, partition_name || '_project_id_scheduled_at_idx'
         );
         EXECUTE format(
@@ -1918,8 +1886,8 @@ CREATE VIEW job_run_read_state AS
     s.job_id,
         CASE
             WHEN (t.run_id IS NOT NULL) THEN t.status
-            WHEN ((c.run_id IS NOT NULL) AND ((s.status = ANY (ARRAY['queued'::text, 'delayed'::text])) OR ((s.status = 'paused'::text) AND (ready.reason = 'paused_resume'::text)))) THEN 'executing'::text
-            WHEN ((ready.reason = ANY (ARRAY['delayed_due'::text, 'worker_recovered'::text])) AND (s.status = 'delayed'::text)) THEN 'queued'::text
+            WHEN ((c.run_id IS NOT NULL) AND ((s.status = ANY (ARRAY['queued'::text, 'scheduled'::text])) OR ((s.status = 'paused'::text) AND (ready.reason = 'paused_resume'::text)))) THEN 'running'::text
+            WHEN ((ready.reason = ANY (ARRAY['delayed_due'::text, 'worker_recovered'::text])) AND (s.status = 'scheduled'::text)) THEN 'queued'::text
             WHEN ((ready.reason = 'paused_resume'::text) AND (s.status = 'paused'::text)) THEN 'queued'::text
             ELSE s.status
         END AS status,
@@ -2002,7 +1970,11 @@ CREATE VIEW job_run_read_state AS
         CASE
             WHEN (t.run_id IS NOT NULL) THEN t.updated_at
             ELSE GREATEST(s.updated_at, COALESCE(c.started_at, s.updated_at), COALESCE(ready.created_at, s.updated_at), COALESCE(priority.created_at, s.updated_at))
-        END AS updated_at
+        END AS updated_at,
+        CASE
+            WHEN (t.run_id IS NULL) THEN s.failure_reason
+            ELSE t.failure_reason
+        END AS failure_reason
    FROM ((((job_run_state s
      LEFT JOIN LATERAL ( SELECT e.run_id,
             e.attempt,
@@ -2044,7 +2016,8 @@ UNION ALL
     NULL::text AS lease_owner,
     NULL::timestamp with time zone AS lease_expires_at,
     t.ready_generation,
-    t.updated_at
+    t.updated_at,
+    t.failure_reason
    FROM job_run_terminal_state t
   WHERE (NOT (EXISTS ( SELECT 1
            FROM job_run_state s
@@ -2062,7 +2035,7 @@ CREATE TRIGGER job_runs_seed_job_config_trg BEFORE INSERT ON job_runs FOR EACH R
 
 CREATE TRIGGER trg_job_runs_claim_queue_sync AFTER INSERT OR DELETE ON job_runs FOR EACH ROW EXECUTE FUNCTION trg_job_runs_sync_claim_queue();
 
-CREATE TRIGGER trg_job_runs_claim_queue_sync_update AFTER UPDATE ON job_runs FOR EACH ROW WHEN ((((old.status IS DISTINCT FROM new.status) AND ((old.status = ANY (ARRAY['queued'::text, 'delayed'::text])) OR (new.status = ANY (ARRAY['queued'::text, 'delayed'::text])))) OR ((new.status = ANY (ARRAY['queued'::text, 'delayed'::text])) AND ((old.priority IS DISTINCT FROM new.priority) OR (old.scheduled_at IS DISTINCT FROM new.scheduled_at) OR (old.next_retry_at IS DISTINCT FROM new.next_retry_at) OR (old.concurrency_key IS DISTINCT FROM new.concurrency_key))))) EXECUTE FUNCTION trg_job_runs_sync_claim_queue();
+CREATE TRIGGER trg_job_runs_claim_queue_sync_update AFTER UPDATE ON job_runs FOR EACH ROW WHEN ((((old.status IS DISTINCT FROM new.status) AND ((old.status = ANY (ARRAY['queued'::text, 'scheduled'::text])) OR (new.status = ANY (ARRAY['queued'::text, 'scheduled'::text])))) OR ((new.status = ANY (ARRAY['queued'::text, 'scheduled'::text])) AND ((old.priority IS DISTINCT FROM new.priority) OR (old.scheduled_at IS DISTINCT FROM new.scheduled_at) OR (old.next_retry_at IS DISTINCT FROM new.next_retry_at) OR (old.concurrency_key IS DISTINCT FROM new.concurrency_key))))) EXECUTE FUNCTION trg_job_runs_sync_claim_queue();
 
 CREATE TRIGGER trg_job_runs_queue_wake_insert_notify AFTER INSERT ON job_runs REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION notify_queue_wake_insert_stmt();
 
@@ -2072,7 +2045,7 @@ CREATE TRIGGER trg_job_runs_state_sync_delete AFTER DELETE ON job_runs FOR EACH 
 
 CREATE TRIGGER trg_job_runs_state_sync_insert AFTER INSERT ON job_runs FOR EACH ROW EXECUTE FUNCTION sync_job_run_state_from_job_runs();
 
-CREATE TRIGGER trg_job_runs_state_sync_update AFTER UPDATE OF status, attempt, priority, scheduled_at, started_at, finished_at, heartbeat_at, next_retry_at, expires_at, concurrency_key, execution_mode, queue_name, job_enabled, job_paused, job_max_concurrency, job_max_concurrency_per_key ON job_runs FOR EACH ROW EXECUTE FUNCTION sync_job_run_state_from_job_runs();
+CREATE TRIGGER trg_job_runs_state_sync_update AFTER UPDATE OF status, failure_reason, attempt, priority, scheduled_at, started_at, finished_at, heartbeat_at, next_retry_at, expires_at, concurrency_key, execution_mode, queue_name, job_enabled, job_paused, job_max_concurrency, job_max_concurrency_per_key ON job_runs FOR EACH ROW EXECUTE FUNCTION sync_job_run_state_from_job_runs();
 
 CREATE TRIGGER trg_outbox_claim_sync_on_insert AFTER INSERT ON enqueue_outbox FOR EACH ROW EXECUTE FUNCTION outbox_claim_sync_on_insert();
 

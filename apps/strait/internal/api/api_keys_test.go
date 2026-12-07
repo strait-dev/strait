@@ -497,7 +497,7 @@ func TestAPIKeyAuth_ValidKey(t *testing.T) {
 			return nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 1, Executing: 2, Delayed: 3}, nil
+			return &store.QueueStats{Queued: 1, Running: 2, Scheduled: 3}, nil
 		},
 	}
 
@@ -550,7 +550,7 @@ func TestAPIKeyAuth_TouchUsesBoundedDetachedContext(t *testing.T) {
 			return nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 1, Executing: 0, Delayed: 0}, nil
+			return &store.QueueStats{Queued: 1, Running: 0, Scheduled: 0}, nil
 		},
 	}
 
@@ -679,7 +679,7 @@ func TestDualAuth_FallbackToInternalSecret(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 7, Executing: 0, Delayed: 0}, nil
+			return &store.QueueStats{Queued: 7, Running: 0, Scheduled: 0}, nil
 		},
 	}
 
@@ -705,7 +705,7 @@ func TestDualAuth_APIKeyTakesPrecedence(t *testing.T) {
 			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1"}, nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 1, Executing: 1, Delayed: 1}, nil
+			return &store.QueueStats{Queued: 1, Running: 1, Scheduled: 1}, nil
 		},
 	}
 

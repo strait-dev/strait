@@ -290,8 +290,8 @@ func TestTOCTOU_BulkheadAcquireReleaseTiming(t *testing.T) {
 	// Verify active count.
 }
 
-// TestTOCTOU_ErrorClassificationStability verifies that classifyError returns
-// the same error class deterministically across 1000 invocations with no
+// TestTOCTOU_ErrorClassificationStability verifies that runFailureReason returns
+// the same reason deterministically across 1000 invocations with no
 // race conditions in the classification logic.
 func TestTOCTOU_ErrorClassificationStability(t *testing.T) {
 	t.Parallel()
@@ -299,57 +299,57 @@ func TestTOCTOU_ErrorClassificationStability(t *testing.T) {
 	testCases := []struct {
 		name     string
 		err      error
-		expected string
+		expected domain.FailureReason
 	}{
 		{
 			name:     "nil error",
 			err:      nil,
-			expected: domain.ErrorClassUnknown,
+			expected: domain.FailureReasonJobError,
 		},
 		{
 			name:     "deadline exceeded",
 			err:      context.DeadlineExceeded,
-			expected: domain.ErrorClassTimeout,
+			expected: domain.FailureReasonJobError,
 		},
 		{
 			name:     "context canceled",
 			err:      context.Canceled,
-			expected: domain.ErrorClassTransient,
+			expected: domain.FailureReasonSystemError,
 		},
 		{
 			name:     "rate limited endpoint",
 			err:      &domain.EndpointError{StatusCode: 429, Body: "too many requests"},
-			expected: domain.ErrorClassRateLimited,
+			expected: domain.FailureReasonJobError,
 		},
 		{
 			name:     "server error endpoint",
 			err:      &domain.EndpointError{StatusCode: 500, Body: "internal server error"},
-			expected: domain.ErrorClassServer,
+			expected: domain.FailureReasonJobError,
 		},
 		{
 			name:     "connection refused",
 			err:      errors.New("connection refused"),
-			expected: domain.ErrorClassConnection,
+			expected: domain.FailureReasonUnreachable,
 		},
 		{
 			name:     "oom error",
 			err:      errors.New("out of memory"),
-			expected: domain.ErrorClassOOM,
+			expected: domain.FailureReasonJobError,
 		},
 		{
 			name:     "budget exceeded",
 			err:      errors.New("budget exceeded for project"),
-			expected: domain.ErrorClassBudget,
+			expected: domain.FailureReasonJobError,
 		},
 		{
 			name:     "auth error",
 			err:      &domain.EndpointError{StatusCode: 401, Body: "unauthorized"},
-			expected: domain.ErrorClassAuth,
+			expected: domain.FailureReasonNonRetryable,
 		},
 		{
 			name:     "unknown error",
 			err:      errors.New("something unexpected happened"),
-			expected: domain.ErrorClassUnknown,
+			expected: domain.FailureReasonJobError,
 		},
 	}
 
@@ -357,14 +357,14 @@ func TestTOCTOU_ErrorClassificationStability(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			first := classifyError(tc.err)
+			first := runFailureReason(tc.err)
 			require.Equal(t,
 				tc.expected,
 				first,
 			)
 
 			for range 1000 {
-				got := classifyError(tc.err)
+				got := runFailureReason(tc.err)
 				require.Equal(t,
 					first, got,
 				)

@@ -65,7 +65,7 @@ func TestExecutor_RunAdmission(t *testing.T) {
 
 		calls := st.statusUpdates()
 		require.NotEmpty(t, calls)
-		assert.Equal(t, domain.StatusSystemFailed, calls[0].to)
+		assert.Equal(t, domain.RunStateDeadLetter, calls[0].to)
 		assert.Zero(t, called.Load())
 		assert.Equal(t, int32(1), admission.admitted.Load())
 		assert.Zero(t, admission.released.Load(), "a rejected run holds nothing to release")

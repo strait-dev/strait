@@ -41,8 +41,10 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 
 	fields := transition.fields
 	run.FinishedAt = &now
-	run.Status = domain.StatusTimedOut
-	e.addExecutionTraceField(fields, domain.StatusTimedOut, execTrace)
+	targetStatus := e.deadLetterTarget(ctx, run, fields)
+	run.Status = targetStatus
+	run.FailureReason = domain.FailureReasonJobError
+	e.addExecutionTraceField(fields, targetStatus, execTrace)
 
 	sentry.WithScope(func(scope *sentry.Scope) {
 		e.applyWorkerSentryScope(scope, run, nil)
@@ -55,10 +57,10 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 		sentry.CaptureMessage("run timed out after all retries")
 	})
 
-	err := e.completeRunWithWebhook(ctx, run, job, domain.StatusTimedOut, fields)
+	err := e.completeRunWithWebhook(ctx, run, job, targetStatus, fields)
 	if err != nil {
 		e.logger.Error(
-			"failed to mark run timed_out",
+			"failed to end timed out run",
 			"run_id", run.ID,
 			"job_id", run.JobID,
 			"error", err,
@@ -66,7 +68,7 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 		return
 	}
 	e.recordTerminalRunCost(ctx, job, run)
-	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, domain.StatusTimedOut, execTrace))
+	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, targetStatus, execTrace))
 	e.notifyWorkflowCallback(ctx, run)
 
 	// Trigger on_failure job/workflow if configured.

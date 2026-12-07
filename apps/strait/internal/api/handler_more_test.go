@@ -253,7 +253,7 @@ func TestHandleCancelRun_TerminalState(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusCompleted}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateCompleted}, nil
 		},
 	}
 
@@ -269,9 +269,9 @@ func TestHandleCancelRun_UpdateError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
 		},
 	}
@@ -287,18 +287,18 @@ func TestHandleCancelRun_UpdateError(t *testing.T) {
 func TestHandleCancelRun_PropagatesChildren(t *testing.T) {
 	t.Parallel()
 	getRunCalls := 0
-	updates := make(map[string]domain.RunStatus)
+	updates := make(map[string]domain.RunStateName)
 	var bulkCancelParentIDs []string
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusCanceled}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateCanceled}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, _ domain.RunStatus, to domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, id string, _ domain.RunStateName, to domain.RunStateName, _ map[string]any) error {
 			updates[id] = to
 			return nil
 		},
@@ -315,8 +315,8 @@ func TestHandleCancelRun_PropagatesChildren(t *testing.T) {
 				return nil, nil
 			}
 			return []domain.JobRun{
-				{ID: "child-running", ParentRunID: "run-parent", Status: domain.StatusCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
-				{ID: "child-done", ParentRunID: "run-parent", Status: domain.StatusCompleted, CreatedAt: time.Date(2024, 1, 1, 0, 0, 1, 0, time.UTC)},
+				{ID: "child-running", ParentRunID: "run-parent", Status: domain.RunStateCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
+				{ID: "child-done", ParentRunID: "run-parent", Status: domain.RunStateCompleted, CreatedAt: time.Date(2024, 1, 1, 0, 0, 1, 0, time.UTC)},
 			}, nil
 		},
 	}
@@ -326,7 +326,7 @@ func TestHandleCancelRun_PropagatesChildren(t *testing.T) {
 	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-parent", ""))
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.Equal(t, domain.StatusCanceled,
+	require.Equal(t, domain.RunStateCanceled,
 
 		updates["run-parent"])
 	require.False(t, len(bulkCancelParentIDs) == 0 ||
@@ -344,11 +344,11 @@ func TestHandleCancelRun_PropagatesChildren_MultiPage(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusCanceled}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateCanceled}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
@@ -369,12 +369,12 @@ func TestHandleCancelRun_PropagatesChildren_MultiPage(t *testing.T) {
 			switch parentListCalls {
 			case 1:
 				return []domain.JobRun{
-					{ID: "child-1", Status: domain.StatusCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
-					{ID: "child-2", Status: domain.StatusCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 1, 0, time.UTC)},
+					{ID: "child-1", Status: domain.RunStateCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
+					{ID: "child-2", Status: domain.RunStateCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 1, 0, time.UTC)},
 				}, nil
 			case 2:
 				return []domain.JobRun{
-					{ID: "child-3", Status: domain.StatusCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 2, 0, time.UTC)},
+					{ID: "child-3", Status: domain.RunStateCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 2, 0, time.UTC)},
 				}, nil
 			default:
 				return nil, nil
@@ -421,7 +421,7 @@ func TestHandleTriggerJob_IdempotencyHit(t *testing.T) {
 					"same-key",
 			)
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -446,7 +446,7 @@ func TestHandleTriggerJob_IdempotencyHit(t *testing.T) {
 		Bytes(), &resp))
 	require.Equal(t, "run-existing",
 		resp["id"])
-	require.Equal(t, string(domain.StatusQueued),
+	require.Equal(t, string(domain.RunStateQueued),
 		resp["status"])
 	hit, ok := resp["idempotency_hit"].(bool)
 	require.True(t, ok)
@@ -485,7 +485,7 @@ func TestHandleTriggerJob_DelayedSchedule(t *testing.T) {
 		w.Code,
 	)
 	require.NotNil(t, enqueued)
-	require.Equal(t, domain.StatusDelayed,
+	require.Equal(t, domain.RunStateScheduled,
 		enqueued.
 			Status)
 }
@@ -940,11 +940,11 @@ func TestHandleCancelRun_GetUpdatedRunError(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 			}
 			return nil, errors.New("reload failed")
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
@@ -967,11 +967,11 @@ func TestHandleCancelRun_ListChildrenErrorStillSucceeds(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusCanceled}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateCanceled}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
@@ -1007,9 +1007,9 @@ func TestHandleSDKComplete_UpdateError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return errors.New("write failed")
 		},
 	}
@@ -1044,9 +1044,9 @@ func TestHandleSDKFail_UpdateError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return errors.New("write failed")
 		},
 	}
@@ -1231,7 +1231,7 @@ func TestHandleTriggerJob_DedupWindowReturnsExistingRun(t *testing.T) {
 			require.Equal(t, "job-123", jobID)
 			require.Equal(t, `{"a":1}`, string(payload))
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1284,7 +1284,7 @@ func TestHandleTriggerJob_DedupWindowRechecksInsideLimitGuard(t *testing.T) {
 			if findCalls == 1 {
 				return nil, nil
 			}
-			return &domain.JobRun{ID: "run-winner", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-winner", Status: domain.RunStateQueued}, nil
 		},
 	}
 	base.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) {
@@ -1374,7 +1374,7 @@ func TestHandleTriggerJob_ExecutionWindowDelaysRun(t *testing.T) {
 		w.Code,
 	)
 	require.NotNil(t, capturedRun)
-	require.Equal(t, domain.StatusDelayed,
+	require.Equal(t, domain.RunStateScheduled,
 		capturedRun.
 			Status)
 	require.NotNil(t, capturedRun.
@@ -1438,7 +1438,7 @@ func TestHealthReady_RedisDown(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 0, Executing: 0, Delayed: 0}, nil
+			return &store.QueueStats{Queued: 0, Running: 0, Scheduled: 0}, nil
 		},
 	}
 
@@ -1459,7 +1459,7 @@ func TestHealthReady_NoPinger(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 0, Executing: 0, Delayed: 0}, nil
+			return &store.QueueStats{Queued: 0, Running: 0, Scheduled: 0}, nil
 		},
 	}
 
@@ -1477,7 +1477,7 @@ func TestHealthReady_RedisOK(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 0, Executing: 0, Delayed: 0}, nil
+			return &store.QueueStats{Queued: 0, Running: 0, Scheduled: 0}, nil
 		},
 	}
 

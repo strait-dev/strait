@@ -60,7 +60,7 @@ func TestExecutor_Dispatch_Success(t *testing.T) {
 	require.Equal(t,
 		`{"ok":true}`, string(gotResult))
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		run.
 			Status,
 	)
@@ -140,7 +140,7 @@ func TestExecutor_Dispatch_NonOKStatus(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		calls[1].
 			to)
 }
@@ -151,10 +151,10 @@ func TestExecutor_Dispatch_Timeout(t *testing.T) {
 		name        string
 		attempt     int
 		maxAttempts int
-		wantStatus  domain.RunStatus
+		wantStatus  domain.RunStateName
 	}{
-		{name: "retry queued", attempt: 1, maxAttempts: 2, wantStatus: domain.StatusQueued},
-		{name: "final timed out", attempt: 2, maxAttempts: 2, wantStatus: domain.StatusTimedOut},
+		{name: "retry queued", attempt: 1, maxAttempts: 2, wantStatus: domain.RunStateQueued},
+		{name: "final dead lettered", attempt: 2, maxAttempts: 2, wantStatus: domain.RunStateDeadLetter},
 	}
 
 	timeoutTransport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -207,7 +207,7 @@ func TestExecutor_Dispatch_RetryOnFailure(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 		calls[1].to)
 
 	attempt, ok := calls[1].fields["attempt"].(int)
@@ -237,7 +237,7 @@ func TestExecutor_SmartRetry_ClientErrorSkipsRetry(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		calls[1].
 			to)
 }
@@ -263,7 +263,7 @@ func TestExecutor_SmartRetry_ServerErrorRetries(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 		calls[1].to)
 }
 
@@ -300,7 +300,7 @@ func TestExecutor_Fallback_TransientErrorUsesFallbackEndpoint(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		calls[1].
 			to)
 }
@@ -338,7 +338,7 @@ func TestExecutor_Fallback_ClientErrorDoesNotUseFallback(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		calls[1].
 			to)
 }
@@ -364,11 +364,11 @@ func TestExecutor_Dispatch_FinalFailure(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		calls[1].
 			to)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		run.
 			Status,
 	)
@@ -396,11 +396,11 @@ func TestExecutor_DLQ_TransitionsToDeadLetterOnExhaustedRetries(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		calls[1].
 			to)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		run.
 			Status,
 	)
@@ -426,7 +426,7 @@ func TestExecutor_Dispatch_EmptyResponse(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		calls[1].
 			to)
 

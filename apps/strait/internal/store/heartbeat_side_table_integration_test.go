@@ -234,22 +234,22 @@ func TestHeartbeatSideTable_DeleteOrphanedUsesSplitRunState(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-hb-gc-split-state"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.UpdateHeartbeat(ctx, run.
 		ID))
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
 		ID, domain.
-		StatusExecuting,
+		RunStateRunning,
 
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		map[string]any{"finished_at": time.Now()}))
 	require.NoError(t, q.UpdateHeartbeat(ctx, run.
 		ID))
 
-	var ledgerStatus, readStatus domain.RunStatus
+	var ledgerStatus, readStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`
@@ -260,9 +260,9 @@ func TestHeartbeatSideTable_DeleteOrphanedUsesSplitRunState(t *testing.T) {
 
 		run.ID).Scan(&ledgerStatus, &readStatus))
 	require.False(t, ledgerStatus !=
-		domain.StatusExecuting ||
+		domain.RunStateRunning ||
 		readStatus !=
-			domain.StatusCompleted,
+			domain.RunStateCompleted,
 	)
 
 	deleted, err := q.DeleteOrphanedHeartbeats(ctx, 100)
@@ -293,14 +293,14 @@ func TestHeartbeatSideTable_DeleteOrphanedKeepsWaitingRuns(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-hb-gc-waiting"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
 		ID, domain.
-		StatusExecuting,
+		RunStateRunning,
 
-		domain.StatusWaiting,
+		domain.RunStateWaiting,
 
 		nil))
 	require.NoError(t, q.UpdateHeartbeatForActiveRun(ctx, run.
@@ -363,7 +363,7 @@ func TestHeartbeatSideTable_ListStaleRunsPrefersSideTable(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-hb-side-stale-runs"))
 	old := time.Now().UTC().Add(-10 * time.Minute)
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	run.StartedAt = &old
 	run.HeartbeatAt = &old
 	require.NoError(t, q.CreateRun(ctx,
@@ -399,7 +399,7 @@ func TestHeartbeatSideTable_UpdateHeartbeatDoesNotTouchJobRuns(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-hb-update-side-table"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.UpdateHeartbeat(ctx, run.
@@ -426,7 +426,7 @@ func TestHeartbeatSideTable_UpdateHeartbeatForActiveRunUsesRunState(t *testing.T
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-hb-active-state"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -434,7 +434,7 @@ func TestHeartbeatSideTable_UpdateHeartbeatForActiveRunUsesRunState(t *testing.T
 		UPDATE job_run_state
 		SET status = $1, started_at = NOW()
 		WHERE run_id = $2`,
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 		run.ID,
 	); err != nil {
 		require.Failf(t, "test failure",
@@ -456,7 +456,7 @@ func TestHeartbeatSideTable_UpdateHeartbeatForActiveRunUsesRunState(t *testing.T
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		got.
 			Status)
 	require.NotNil(t, got.HeartbeatAt)

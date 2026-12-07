@@ -91,7 +91,7 @@ func TestCacheVersion_DefaultsBumpsAndRollback(t *testing.T) {
 		ID:        newID(),
 		JobID:     job.ID,
 		ProjectID: job.ProjectID,
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 	}
 	require.NoError(t, q.CreateRun(ctx,
 		run))
@@ -99,9 +99,9 @@ func TestCacheVersion_DefaultsBumpsAndRollback(t *testing.T) {
 	assertRunCacheVersion(t, ctx, run.ID, 1)
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
 		ID, domain.
-		StatusQueued,
+		RunStateQueued,
 
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 
 		map[string]any{}))
 
@@ -145,7 +145,7 @@ func TestCacheVersion_RunStatusReadReturnsCacheVersion(t *testing.T) {
 		ID:        newID(),
 		JobID:     job.ID,
 		ProjectID: job.ProjectID,
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 	}
 	require.NoError(t, q.CreateRun(ctx,
 		run))
@@ -154,9 +154,9 @@ func TestCacheVersion_RunStatusReadReturnsCacheVersion(t *testing.T) {
 
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
 		ID, domain.
-		StatusQueued,
+		RunStateQueued,
 
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 
 		map[string]any{}))
 
@@ -165,7 +165,7 @@ func TestCacheVersion_RunStatusReadReturnsCacheVersion(t *testing.T) {
 	require.Equal(t, got.CacheVersion, version)
 	require.Greater(t, version, initialVersion)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		got.
 			Status,
 	)
@@ -399,10 +399,10 @@ func TestCacheVersion_RunSideTableAppendsVersions(t *testing.T) {
 		run))
 
 	for i := range 3 {
-		from := domain.StatusQueued
-		to := domain.StatusExecuting
+		from := domain.RunStateQueued
+		to := domain.RunStateRunning
 		if i%2 == 1 {
-			from, to = domain.StatusExecuting, domain.StatusQueued
+			from, to = domain.RunStateRunning, domain.RunStateQueued
 		}
 		err := q.UpdateRunStatus(ctx, run.ID, from, to, map[string]any{
 			"started_at": nil,

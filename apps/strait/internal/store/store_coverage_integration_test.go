@@ -407,7 +407,7 @@ func TestListOrphanedStepRuns(t *testing.T) {
 	// Create a job run that is finished (completed) and its finished_at is old.
 	finishedAt := time.Now().UTC().Add(-5 * time.Minute)
 	jobRun := testutil.BuildRun(stepJob, &testutil.RunOpts{
-		Status: ptr(domain.StatusCompleted),
+		Status: ptr(domain.RunStateCompleted),
 	})
 	jobRun.FinishedAt = &finishedAt
 	jobRun.WorkflowStepRunID = ""
@@ -444,7 +444,7 @@ func TestListOrphanedStepRuns(t *testing.T) {
 		ID, orphaned[0].StepRunID,
 	)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		orphaned[0].JobStatus,
 	)
 

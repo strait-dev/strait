@@ -68,7 +68,7 @@ func TestOnCompleteTrigger_HappyPath(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -105,7 +105,7 @@ func TestOnCompleteTrigger_NoWorkflowConfigured(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(nil, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{ID: "job-1", ProjectID: "proj-1"}
 
 	oct.MaybeTrigger(context.Background(), run, job, nil)
@@ -126,11 +126,11 @@ func TestOnCompleteTrigger_NonCompletedStatus(t *testing.T) {
 	}, trigger, nil, nil, nil)
 
 	// Failed runs should NOT trigger.
-	for _, status := range []domain.RunStatus{
-		domain.StatusFailed,
-		domain.StatusTimedOut,
-		domain.StatusCanceled,
-		domain.StatusDeadLetter,
+	for _, status := range []domain.RunStateName{
+		domain.RunStateFailed,
+		domain.RunStateTimedOut,
+		domain.RunStateCanceled,
+		domain.RunStateDeadLetter,
 	} {
 		t.Run(string(status), func(t *testing.T) {
 			t.Parallel()
@@ -157,7 +157,7 @@ func TestOnCompleteTrigger_WorkflowNotFound(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -183,7 +183,7 @@ func TestOnCompleteTrigger_TriggerError(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{err: fmt.Errorf("trigger failed")}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -209,7 +209,7 @@ func TestOnCompleteTrigger_PayloadMapping(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -312,7 +312,7 @@ func TestOnCompleteTrigger_NilLookupAndTriggerer(t *testing.T) {
 	t.Parallel()
 	oct := NewOnCompleteTrigger(nil, nil, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",

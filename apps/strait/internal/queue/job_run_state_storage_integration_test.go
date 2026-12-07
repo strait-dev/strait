@@ -127,7 +127,7 @@ func TestJobActiveCounts_TracksJobRunStateTransitions(t *testing.T) {
 			"enable active count tracking: %v", err)
 	}
 
-	setStateStatus := func(status domain.RunStatus) {
+	setStateStatus := func(status domain.RunStateName) {
 		t.Helper()
 		if _, err := testDB.Pool.Exec(ctx,
 			`UPDATE job_run_state SET status = $1, updated_at = NOW() WHERE run_id = $2`,
@@ -155,7 +155,7 @@ func TestJobActiveCounts_TracksJobRunStateTransitions(t *testing.T) {
 	}
 
 	assertCount(0)
-	setStateStatus(domain.StatusDequeued)
+	setStateStatus(domain.RunStateRunning)
 	assertCount(1)
 
 	var activeUpdatedAt time.Time
@@ -165,7 +165,7 @@ func TestJobActiveCounts_TracksJobRunStateTransitions(t *testing.T) {
 
 		job.ID).Scan(&activeUpdatedAt))
 
-	setStateStatus(domain.StatusExecuting)
+	setStateStatus(domain.RunStateRunning)
 	assertCount(1)
 
 	var afterExecutingUpdatedAt time.Time
@@ -177,7 +177,7 @@ func TestJobActiveCounts_TracksJobRunStateTransitions(t *testing.T) {
 	require.True(t, afterExecutingUpdatedAt.
 		Equal(activeUpdatedAt))
 
-	setStateStatus(domain.StatusCompleted)
+	setStateStatus(domain.RunStateCompleted)
 	assertCount(0)
 }
 
@@ -189,7 +189,7 @@ func TestJobActiveCounts_SkipsUnconstrainedRuns(t *testing.T) {
 	q := mustQueue(t)
 	run := mustEnqueueRun(t, ctx, q, job)
 
-	for _, status := range []domain.RunStatus{domain.StatusDequeued, domain.StatusExecuting, domain.StatusCompleted} {
+	for _, status := range []domain.RunStateName{domain.RunStateRunning, domain.RunStateRunning, domain.RunStateCompleted} {
 		if _, err := testDB.Pool.Exec(ctx,
 			`UPDATE job_run_state SET status = $1, updated_at = NOW() WHERE run_id = $2`,
 			status,
@@ -221,39 +221,33 @@ func TestJobRunState_TerminalTransitionAppendsColdStateOverlay(t *testing.T) {
 	q := mustQueue(t)
 	run := mustEnqueueRun(t, ctx, q, job)
 	require.NoError(t, st.UpdateRunStatus(ctx, run.
-		ID, domain.StatusQueued,
+		ID, domain.RunStateQueued,
 
-		domain.StatusDequeued,
-
-		nil))
-	require.NoError(t, st.UpdateRunStatus(ctx, run.
-		ID, domain.StatusDequeued,
-
-		domain.StatusExecuting,
+		domain.RunStateRunning,
 
 		nil))
 
 	finishedAt := time.Now().UTC()
 	result := json.RawMessage(`{"ok":true}`)
 	require.NoError(t, st.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		map[string]any{"finished_at": finishedAt, "result": result}))
 
-	var hotStatus domain.RunStatus
+	var hotStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`SELECT status FROM job_run_state WHERE run_id = $1`,
 
 		run.ID).Scan(&hotStatus))
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		hotStatus,
 	)
 
-	var coldStatus domain.RunStatus
+	var coldStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`SELECT status FROM job_run_terminal_state WHERE run_id = $1`,
@@ -261,25 +255,25 @@ func TestJobRunState_TerminalTransitionAppendsColdStateOverlay(t *testing.T) {
 		run.ID).Scan(
 		&coldStatus))
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		coldStatus,
 	)
 
-	var readStatus domain.RunStatus
+	var readStatus domain.RunStateName
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`SELECT status FROM job_run_read_state WHERE run_id = $1`,
 
 		run.ID).Scan(&readStatus))
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		readStatus,
 	)
 
 	got, err := st.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		got.
 			Status)
 

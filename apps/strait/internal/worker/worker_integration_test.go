@@ -216,7 +216,7 @@ func waitForRunsCompleted(t *testing.T, ctx context.Context, st *store.Queries, 
 			if err != nil {
 				return false
 			}
-			if got.Status != domain.StatusCompleted {
+			if got.Status != domain.RunStateCompleted {
 				require.False(t, got.Status.IsTerminal(), "run %s reached terminal status %q", id, got.Status)
 				return false
 			}
@@ -438,7 +438,7 @@ func TestJobExecutionEndToEnd(t *testing.T) {
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status == domain.StatusCompleted {
+		if got.Status == domain.RunStateCompleted {
 			require.True(t, dispatched.
 				Load())
 			require.NotNil(t, got.FinishedAt)
@@ -479,13 +479,6 @@ func TestHeartbeatWithRealRedis(t *testing.T) {
 		dequeued ==
 			nil,
 	)
-	require.NoError(t, st.UpdateRunStatus(ctx, dequeued.
-		ID, domain.
-		StatusDequeued,
-
-		domain.StatusExecuting,
-		map[string]any{"started_at": time.Now()},
-	))
 
 	// Transition to executing.
 
@@ -564,7 +557,7 @@ func TestDispatchWithRealQueue(t *testing.T) {
 				break
 			}
 			require.Equal(t, domain.
-				StatusCompleted,
+				RunStateCompleted,
 
 				got.
 					Status)
@@ -644,7 +637,7 @@ func TestConcurrentJobExecution(t *testing.T) {
 		default:
 		}
 
-		status := domain.StatusCompleted
+		status := domain.RunStateCompleted
 		completed, err := st.ListRunsByProject(ctx, job.ProjectID, &status, nil, nil, nil, nil, nil, nil, nil, 20, nil)
 		require.NoError(t, err)
 
@@ -722,7 +715,7 @@ func TestFailedJobHandling(t *testing.T) {
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status == domain.StatusDeadLetter {
+		if got.Status == domain.RunStateDeadLetter {
 			require.NotEqual(t, "",
 				got.
 					Error)
@@ -812,7 +805,7 @@ func TestWorkerGracefulShutdown(t *testing.T) {
 	require.True(t, got.Status.
 		IsTerminal())
 
-	if got.Status == domain.StatusCompleted {
+	if got.Status == domain.RunStateCompleted {
 		// Best case: the in-flight job finished.
 		return
 	}
@@ -873,7 +866,7 @@ func TestEndToEndWithPayloadAndResult(t *testing.T) {
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status == domain.StatusCompleted {
+		if got.Status == domain.RunStateCompleted {
 			require.NotNil(t, receivedPayload)
 
 			var p map[string]any

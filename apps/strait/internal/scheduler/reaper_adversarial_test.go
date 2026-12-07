@@ -32,11 +32,11 @@ func TestReaper_ReapStale_TransientDBFailure_ContinuesOnNextTick(t *testing.T) {
 			}
 			// Second call: return a stale run so the reaper processes it.
 			return []domain.JobRun{
-				{ID: "run-stale", JobID: "job-1", Status: domain.StatusExecuting},
+				{ID: "run-stale", JobID: "job-1", Status: domain.RunStateRunning},
 			}, nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
-			if to == domain.StatusCrashed {
+		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
+			if to == domain.RunStateDeadLetter {
 				transitioned.Add(1)
 			}
 			return nil

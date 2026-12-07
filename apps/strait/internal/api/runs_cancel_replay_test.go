@@ -19,15 +19,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var runsTerminalStatuses = []domain.RunStatus{
-	domain.StatusCompleted,
-	domain.StatusFailed,
-	domain.StatusTimedOut,
-	domain.StatusCrashed,
-	domain.StatusSystemFailed,
-	domain.StatusCanceled,
-	domain.StatusExpired,
-	domain.StatusDeadLetter,
+var runsTerminalStatuses = []domain.RunStateName{
+	domain.RunStateCompleted,
+	domain.RunStateFailed,
+	domain.RunStateTimedOut,
+	domain.RunStateDeadLetter,
+	domain.RunStateDeadLetter,
+	domain.RunStateCanceled,
+	domain.RunStateExpired,
+	domain.RunStateDeadLetter,
 }
 
 func TestRunsCancelOfAnEndedRun(t *testing.T) {
@@ -41,7 +41,7 @@ func TestRunsCancelOfAnEndedRun(t *testing.T) {
 				GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: status}, nil
 				},
-				UpdateRunStatusFunc: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+				UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 					moves.Add(1)
 					return nil
 				},
@@ -64,9 +64,9 @@ func TestRunsCancelOfAnotherProjectsRun(t *testing.T) {
 	var moves atomic.Int32
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-bbb", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-bbb", Status: domain.RunStateQueued}, nil
 		},
-		UpdateRunStatusFunc: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+		UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 			moves.Add(1)
 			return nil
 		},
@@ -93,11 +93,11 @@ func TestRunsCancelReachesEveryDescendant(t *testing.T) {
 			defer mu.Unlock()
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusCanceled}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateCanceled}, nil
 		},
-		UpdateRunStatusFunc: func(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any) error {
+		UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 			return nil
 		},
 		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
@@ -143,8 +143,8 @@ func TestRunsBulkCancelRepeatChangesNothing(t *testing.T) {
 
 	var mu sync.Mutex
 	runs := map[string]*domain.JobRun{
-		"run-a": {ID: "run-a", ProjectID: "proj-1", Status: domain.StatusQueued},
-		"run-b": {ID: "run-b", ProjectID: "proj-1", Status: domain.StatusExecuting},
+		"run-a": {ID: "run-a", ProjectID: "proj-1", Status: domain.RunStateQueued},
+		"run-b": {ID: "run-b", ProjectID: "proj-1", Status: domain.RunStateRunning},
 	}
 	var bulkCalls atomic.Int32
 	ms := &APIStoreMock{
@@ -167,7 +167,7 @@ func TestRunsBulkCancelRepeatChangesNothing(t *testing.T) {
 			results := make([]store.BulkCancelResult, 0, len(ids))
 			for _, id := range ids {
 				previous := runs[id].Status
-				runs[id].Status = domain.StatusCanceled
+				runs[id].Status = domain.RunStateCanceled
 				results = append(results, store.BulkCancelResult{ID: id, PreviousStatus: previous, Canceled: true})
 			}
 			return results, nil
@@ -194,7 +194,7 @@ func TestRunsBulkCancelRepeatChangesNothing(t *testing.T) {
 	assert.Equal(t, 2, second.Failed, "RUNS-246 the repeat reports each run as not changed")
 	assert.Equal(t, int32(1), bulkCalls.Load(), "RUNS-246 the repeat makes no store move")
 	for _, result := range second.Results {
-		assert.Equal(t, string(domain.StatusCanceled), result.Status)
+		assert.Equal(t, string(domain.RunStateCanceled), result.Status)
 		assert.Equal(t, "run already in terminal state", result.Error)
 	}
 }
@@ -206,7 +206,7 @@ func TestRunsReplayCopiesPriorityTagsAndConcurrencyKey(t *testing.T) {
 		ID:             "run-orig",
 		JobID:          "job-1",
 		ProjectID:      "proj-1",
-		Status:         domain.StatusFailed,
+		Status:         domain.RunStateFailed,
 		Payload:        json.RawMessage(`{"a":1}`),
 		Priority:       7,
 		Tags:           map[string]string{"team": "billing"},
@@ -247,7 +247,7 @@ func TestRunsReplayCopiesPriorityTagsAndConcurrencyKey(t *testing.T) {
 		assert.Equal(t, "job-1", replay.JobID)
 		assert.JSONEq(t, `{"a":1}`, string(replay.Payload))
 	}
-	assert.Equal(t, domain.StatusFailed, original.Status, "RUNS-179 the original is unchanged")
+	assert.Equal(t, domain.RunStateFailed, original.Status, "RUNS-179 the original is unchanged")
 }
 
 func TestRunsErrorChainStaysOutOfResponses(t *testing.T) {

@@ -23,7 +23,7 @@ func intCreateDelayedRun(t *testing.T, ctx context.Context, st *store.Queries, j
 		ID:          intNewID(),
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
-		Status:      domain.StatusDelayed,
+		Status:      domain.RunStateScheduled,
 		ScheduledAt: &scheduledAt,
 		TriggeredBy: domain.TriggerManual,
 	}
@@ -33,7 +33,7 @@ func intCreateDelayedRun(t *testing.T, ctx context.Context, st *store.Queries, j
 	return run
 }
 
-func intCountRunsByStatus(t *testing.T, ctx context.Context, st *store.Queries, jobID string, status domain.RunStatus) int {
+func intCountRunsByStatus(t *testing.T, ctx context.Context, st *store.Queries, jobID string, status domain.RunStateName) int {
 	t.Helper()
 	var count int
 	require.NoError(t, getTestDB(t).Pool.
@@ -49,7 +49,7 @@ func intCountRunsByStatus(t *testing.T, ctx context.Context, st *store.Queries, 
 	return count
 }
 
-func intWaitForRunStatusCount(t *testing.T, ctx context.Context, st *store.Queries, jobID string, status domain.RunStatus, want int) {
+func intWaitForRunStatusCount(t *testing.T, ctx context.Context, st *store.Queries, jobID string, status domain.RunStateName, want int) {
 	t.Helper()
 	deadline := time.After(3 * time.Second)
 	tick := time.NewTicker(25 * time.Millisecond)
@@ -84,7 +84,7 @@ func TestIntegration_DelayedPoller_ImmediateActivation(t *testing.T) {
 		close(done)
 	})
 
-	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.StatusQueued, 1)
+	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.RunStateQueued, 1)
 	cancel()
 	<-done
 }
@@ -111,7 +111,7 @@ func TestIntegration_DelayedPoller_DrainsMultipleBatchesPerTick(t *testing.T) {
 		close(done)
 	})
 
-	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.StatusQueued, 7)
+	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.RunStateQueued, 7)
 	cancel()
 	<-done
 }
@@ -137,10 +137,10 @@ func TestIntegration_DelayedPoller_RespectsPerTickBound(t *testing.T) {
 		close(done)
 	})
 
-	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.StatusQueued, 6)
+	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.RunStateQueued, 6)
 	require.EqualValues(t, 2, intCountRunsByStatus(t, ctx,
 		st, job.ID,
-		domain.StatusDelayed,
+		domain.RunStateScheduled,
 	))
 
 	cancel()
@@ -171,10 +171,10 @@ func TestIntegration_DelayedPoller_KeepsFutureRunsDelayed(t *testing.T) {
 		close(done)
 	})
 
-	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.StatusQueued, 2)
+	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.RunStateQueued, 2)
 	require.EqualValues(t, 3, intCountRunsByStatus(t, ctx,
 		st, job.ID,
-		domain.StatusDelayed,
+		domain.RunStateScheduled,
 	))
 
 	cancel()
@@ -211,7 +211,7 @@ func TestIntegration_DelayedPoller_ConcurrentPollersShareBacklog(t *testing.T) {
 		close(doneB)
 	})
 
-	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.StatusQueued, 10)
+	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.RunStateQueued, 10)
 	cancel()
 	<-doneA
 	<-doneB

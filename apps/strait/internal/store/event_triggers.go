@@ -739,12 +739,12 @@ func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, triggerID strin
 		// queued. It intentionally bypasses the public FSM validator while
 		// still using the split-state transition helper for cache, lifecycle,
 		// and ready-generation updates.
-		moved, err := txQ.tryUpdateRunStateStatus(ctx, jobRunID, domain.StatusWaiting, domain.StatusQueued, nil, nil)
+		moved, err := txQ.tryUpdateRunStateStatus(ctx, jobRunID, domain.RunStateWaiting, domain.RunStateQueued, nil, nil)
 		if err != nil {
 			return fmt.Errorf("requeue run: %w", err)
 		}
 		if !moved {
-			return fmt.Errorf("%w: id %s from %s", ErrRunConflict, jobRunID, domain.StatusWaiting)
+			return fmt.Errorf("%w: id %s from %s", ErrRunConflict, jobRunID, domain.RunStateWaiting)
 		}
 		if len(payload) > 0 {
 			if err := txQ.CreateRunCheckpoint(ctx, &domain.RunCheckpoint{

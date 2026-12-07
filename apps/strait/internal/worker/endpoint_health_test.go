@@ -69,8 +69,8 @@ func TestDISP126_UnhealthyEndpointWaitsAndRecovers(t *testing.T) {
 		assert.Equal(t, before, hits.Load(), "no call may reach an unhealthy endpoint")
 		calls := store.statusUpdates()
 		require.Len(t, calls, 1)
-		assert.Equal(t, domain.StatusDequeued, calls[0].from)
-		assert.Equal(t, domain.StatusQueued, calls[0].to)
+		assert.Equal(t, domain.RunStateRunning, calls[0].from)
+		assert.Equal(t, domain.RunStateQueued, calls[0].to)
 		scheduled := store.scheduleRetries()
 		require.Len(t, scheduled, 1)
 		assert.True(t, scheduled[0].at.After(time.Now()), "the snoozed run waits for a retry time")
@@ -103,7 +103,7 @@ func TestDISP126_UnhealthyEndpointWaitsAndRecovers(t *testing.T) {
 		assert.Equal(t, before+1, hits.Load(), "the probe reaches the endpoint")
 		var completed bool
 		for _, call := range store.statusUpdates() {
-			if call.to == domain.StatusCompleted {
+			if call.to == domain.RunStateCompleted {
 				completed = true
 			}
 		}
@@ -150,7 +150,7 @@ func TestDISP125_HealthStoreFailureFailsOpen(t *testing.T) {
 
 			assert.EqualValues(t, 1, hits.Load(), "an unreadable health score must not stop the call")
 			for _, call := range store.statusUpdates() {
-				assert.NotEqual(t, domain.StatusQueued, call.to, "the run must not be snoozed")
+				assert.NotEqual(t, domain.RunStateQueued, call.to, "the run must not be snoozed")
 			}
 		})
 	}

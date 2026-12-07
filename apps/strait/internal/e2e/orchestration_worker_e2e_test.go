@@ -85,7 +85,7 @@ func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) 
 	for _, run := range claimed {
 		require.True(t, runIDs[run.ID])
 		require.Equal(t, domain.
-			StatusExecuting,
+			RunStateRunning,
 			run.
 				Status,
 		)

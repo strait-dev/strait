@@ -55,8 +55,8 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 						return &domain.Job{MaxAttempts: 10}, nil
 					},
 					scheduleRetryFn: func(context.Context, string, time.Time, int) error { return nil },
-					updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
-						if to == domain.StatusQueued {
+					updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
+						if to == domain.RunStateQueued {
 							return errTransient
 						}
 						crashed.Add(1)
@@ -74,11 +74,11 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 			var crashed atomic.Int32
 			store := tc.store(&crashed)
 			store.listStaleRunsFn = func(context.Context, time.Duration) ([]domain.JobRun, error) {
-				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting, Attempt: 1}}, nil
+				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 1}}, nil
 			}
 			if store.updateRunStatusFn == nil {
-				store.updateRunStatusFn = func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
-					if to == domain.StatusCrashed {
+				store.updateRunStatusFn = func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
+					if to == domain.RunStateDeadLetter {
 						crashed.Add(1)
 					}
 					return nil
@@ -98,7 +98,7 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 		var passes, requeued, crashed atomic.Int32
 		store := &mockReaperStore{
 			listStaleRunsFn: func(context.Context, time.Duration) ([]domain.JobRun, error) {
-				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting, Attempt: 1}}, nil
+				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 1}}, nil
 			},
 			getJobFn: func(context.Context, string) (*domain.Job, error) {
 				if passes.Add(1) == 1 {
@@ -107,11 +107,11 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 				return &domain.Job{MaxAttempts: 10}, nil
 			},
 			scheduleRetryFn: func(context.Context, string, time.Time, int) error { return nil },
-			updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
-				if to == domain.StatusQueued {
+			updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
+				if to == domain.RunStateQueued {
 					requeued.Add(1)
 				}
-				if to == domain.StatusCrashed {
+				if to == domain.RunStateDeadLetter {
 					crashed.Add(1)
 				}
 				return nil
@@ -132,17 +132,17 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 		var crashed atomic.Int32
 		store := &mockReaperStore{
 			listStaleRunsFn: func(context.Context, time.Duration) ([]domain.JobRun, error) {
-				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting, Attempt: 1}}, nil
+				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 1}}, nil
 			},
 			getJobFn: func(context.Context, string) (*domain.Job, error) {
 				return &domain.Job{MaxAttempts: 10}, nil
 			},
 			scheduleRetryFn: func(context.Context, string, time.Time, int) error { return nil },
-			updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
-				if to == domain.StatusQueued {
+			updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
+				if to == domain.RunStateQueued {
 					return fmt.Errorf("requeue: %w", storepkg.ErrRunConflict)
 				}
-				if to == domain.StatusCrashed {
+				if to == domain.RunStateDeadLetter {
 					crashed.Add(1)
 				}
 				return nil
@@ -161,13 +161,13 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 		var crashed atomic.Int32
 		store := &mockReaperStore{
 			listStaleRunsFn: func(context.Context, time.Duration) ([]domain.JobRun, error) {
-				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.StatusExecuting, Attempt: 3}}, nil
+				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 3}}, nil
 			},
 			getJobFn: func(context.Context, string) (*domain.Job, error) {
 				return &domain.Job{MaxAttempts: 3}, nil
 			},
-			updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
-				if to == domain.StatusCrashed {
+			updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
+				if to == domain.RunStateDeadLetter {
 					crashed.Add(1)
 				}
 				return nil

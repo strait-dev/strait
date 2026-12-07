@@ -50,7 +50,7 @@ func TestNewImmediateTriggerRunBuildsRunEnvelope(t *testing.T) {
 	run := srv.newImmediateTriggerRun(ctx, input, state, immediateTriggerRunConfig{
 		scheduledAt: &scheduledAt,
 		expiresAt:   expiresAt,
-		status:      domain.StatusDelayed,
+		status:      domain.RunStateScheduled,
 	})
 	require.NotEmpty(t, run.ID)
 	require.False(t, run.JobID !=
@@ -58,7 +58,7 @@ func TestNewImmediateTriggerRunBuildsRunEnvelope(t *testing.T) {
 		run.ProjectID !=
 			"project-1")
 	require.False(t, run.Status !=
-		domain.StatusDelayed ||
+		domain.RunStateScheduled ||
 		run.Attempt != 1)
 	require.Equal(t, domain.TriggerManual,
 		run.

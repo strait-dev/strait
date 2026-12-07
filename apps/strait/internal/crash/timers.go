@@ -77,7 +77,7 @@ func (s *Stack) triggerAt(ctx context.Context, jobID, key string, at time.Time) 
 type TimerWake struct {
 	RunID  string
 	Key    string
-	Status domain.RunStatus
+	Status domain.RunStateName
 	// DueAt is the run's scheduled_at.
 	DueAt time.Time
 	// WokeAt is when the first delayed-to-queued promotion committed; zero
@@ -109,7 +109,7 @@ func (s *Stack) TimerWakes(ctx context.Context) ([]TimerWake, error) {
 		LEFT JOIN LATERAL (
 			SELECT min(e.created_at) AS first_wake, count(*) AS wakes
 			FROM job_run_lifecycle_events e
-			WHERE e.run_id = r.id AND e.from_status = 'delayed' AND e.to_status = 'queued'
+			WHERE e.run_id = r.id AND e.from_status = 'scheduled' AND e.to_status = 'queued'
 		) w ON true
 		WHERE r.project_id = $1 AND st.scheduled_at IS NOT NULL`, s.projectID)
 	if err != nil {
@@ -124,7 +124,7 @@ func (s *Stack) TimerWakes(ctx context.Context) ([]TimerWake, error) {
 		if err := rows.Scan(&w.RunID, &w.Key, &status, &w.DueAt, &woke, &w.Wakes, &w.ReadyEvents, &started); err != nil {
 			return nil, fmt.Errorf("scan timer wake: %w", err)
 		}
-		w.Status = domain.RunStatus(status)
+		w.Status = domain.RunStateName(status)
 		if woke != nil {
 			w.WokeAt = *woke
 		}

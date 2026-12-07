@@ -21,7 +21,7 @@ func (q *Queries) CountStrandedTerminalRuns(ctx context.Context, shortRetention,
 		  AND (
 			(status IN ('completed', 'failed', 'canceled', 'expired') AND finished_at <= $1)
 			OR
-			(status IN ('timed_out', 'crashed', 'system_failed') AND finished_at <= $2)
+			(status = 'timed_out' AND finished_at <= $2)
 		  )`
 
 	var count int64
@@ -59,7 +59,7 @@ func (q *Queries) RepairOrphanedHistoryRuns(ctx context.Context, limit int) (int
 			SELECT jr.id FROM job_runs jr
 			INNER JOIN job_runs_history jrh ON jr.id = jrh.id
 			WHERE jr.finished_at IS NOT NULL
-			  AND jr.status IN ('completed', 'failed', 'canceled', 'expired', 'timed_out', 'crashed', 'system_failed')
+			  AND jr.status IN ('completed', 'failed', 'canceled', 'expired', 'timed_out')
 			LIMIT $1
 		),
 		deleted_active_claims AS (
@@ -117,7 +117,7 @@ func (q *Queries) BackfillTerminalRunsToHistory(ctx context.Context, finishedBef
 			SELECT id FROM job_runs
 			WHERE finished_at IS NOT NULL
 			  AND finished_at <= $1
-			  AND status IN ('completed', 'failed', 'canceled', 'expired', 'timed_out', 'crashed', 'system_failed')
+			  AND status IN ('completed', 'failed', 'canceled', 'expired', 'timed_out')
 			ORDER BY finished_at ASC
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED

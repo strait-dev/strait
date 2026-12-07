@@ -200,8 +200,8 @@ func TestCounterReconciler_TransactionalReconcileRepairsActiveAndDLQDrift(t *tes
 	}
 	for range 2 {
 		_, err := tdb.Pool.Exec(ctx, `
-			INSERT INTO job_runs (id, job_id, project_id, status, attempt, triggered_by, created_at, finished_at)
-			VALUES ($1, $2, $3, 'dead_letter', 1, 'manual', NOW(), NOW())
+			INSERT INTO job_runs (id, job_id, project_id, status, failure_reason, attempt, triggered_by, created_at, finished_at)
+			VALUES ($1, $2, $3, 'dead_letter', 'job_error', 1, 'manual', NOW(), NOW())
 		`, uuid.Must(uuid.NewV7()).String(), job.ID, job.ProjectID)
 		require.NoError(t, err)
 
@@ -270,8 +270,8 @@ func TestCounterReconciler_InducedDrift_DLQCounts(t *testing.T) {
 	// Directly insert dead_letter rows.
 	for range 3 {
 		_, err := tdb.Pool.Exec(ctx, `
-			INSERT INTO job_runs (id, job_id, project_id, status, attempt, triggered_by, created_at)
-			VALUES ($1, $2, $3, 'dead_letter', 1, 'manual', NOW())
+			INSERT INTO job_runs (id, job_id, project_id, status, failure_reason, attempt, triggered_by, created_at)
+			VALUES ($1, $2, $3, 'dead_letter', 'job_error', 1, 'manual', NOW())
 		`, uuid.Must(uuid.NewV7()).String(), job.ID, job.ProjectID)
 		require.NoError(t, err)
 
@@ -306,7 +306,7 @@ func TestCounterReconciler_BypassTriggerRepaired(t *testing.T) {
 		runID := uuid.Must(uuid.NewV7()).String()
 		_, err := tdb.Pool.Exec(ctx, `
 				INSERT INTO job_runs (id, job_id, project_id, status, attempt, triggered_by, created_at, started_at, job_max_concurrency)
-				VALUES ($1, $2, $3, 'executing', 1, 'manual', NOW(), NOW(), 1000)
+				VALUES ($1, $2, $3, 'running', 1, 'manual', NOW(), NOW(), 1000)
 			`, runID, job.ID, job.ProjectID)
 		require.NoError(t, err)
 
@@ -394,15 +394,15 @@ func TestCounterReconciler_PropertyRandomOps(t *testing.T) {
 			}
 		case 1: // dequeue
 			_, _ = q.DequeueN(ctx, 1+rng.IntN(3))
-		case 2: // complete a random dequeued run
+		case 2: // complete a random running run
 			if len(runIDs) > 0 {
 				id := runIDs[rng.IntN(len(runIDs))]
-				_, _ = tdb.Pool.Exec(ctx, `UPDATE job_runs SET status='completed', finished_at=NOW() WHERE id=$1 AND status IN ('dequeued','executing')`, id)
+				_, _ = tdb.Pool.Exec(ctx, `UPDATE job_runs SET status='completed', finished_at=NOW() WHERE id=$1 AND status = 'running'`, id)
 			}
 		case 3: // fail to dead_letter
 			if len(runIDs) > 0 {
 				id := runIDs[rng.IntN(len(runIDs))]
-				_, _ = tdb.Pool.Exec(ctx, `UPDATE job_runs SET status='dead_letter', finished_at=NOW() WHERE id=$1 AND status='queued'`, id)
+				_, _ = tdb.Pool.Exec(ctx, `UPDATE job_runs SET status='dead_letter', failure_reason='job_error', finished_at=NOW() WHERE id=$1 AND status='queued'`, id)
 			}
 		case 4: // mask a dlq row
 			_, _ = tdb.Pool.Exec(ctx, `UPDATE job_runs SET visible_until=NOW() WHERE status='dead_letter' AND visible_until IS NULL AND job_id=$1`, job.ID)

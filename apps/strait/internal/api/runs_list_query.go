@@ -10,8 +10,8 @@ import (
 )
 
 type listRunsQuery struct {
-	statuses        map[domain.RunStatus]struct{}
-	statusQuery     *domain.RunStatus
+	statuses        map[domain.RunStateName]struct{}
+	statusQuery     *domain.RunStateName
 	tagKey          string
 	tagValue        string
 	metadataKey     *string
@@ -20,7 +20,7 @@ type listRunsQuery struct {
 	batchID         *string
 	payloadContains json.RawMessage
 	executionMode   *domain.ExecutionMode
-	errorClass      *string
+	failureReason   *domain.FailureReason
 	limit           int
 	cursor          *time.Time
 }
@@ -55,7 +55,7 @@ func newListRunsQuery(input *ListRunsInput) (listRunsQuery, error) {
 	if err != nil {
 		return listRunsQuery{}, err
 	}
-	errorClass, err := parseErrorClassFilter(input.ErrorClass)
+	failureReason, err := parseFailureReasonFilter(input.FailureReason)
 	if err != nil {
 		return listRunsQuery{}, err
 	}
@@ -75,7 +75,7 @@ func newListRunsQuery(input *ListRunsInput) (listRunsQuery, error) {
 		batchID:         optionalString(input.BatchID),
 		payloadContains: payloadContains,
 		executionMode:   executionMode,
-		errorClass:      errorClass,
+		failureReason:   failureReason,
 		limit:           limit,
 		cursor:          cursor,
 	}, nil
@@ -106,14 +106,15 @@ func parseExecutionModeFilter(raw string) (*domain.ExecutionMode, error) {
 	return &parsed, nil
 }
 
-func parseErrorClassFilter(raw string) (*string, error) {
+func parseFailureReasonFilter(raw string) (*domain.FailureReason, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	if !domain.ValidErrorClasses[raw] {
-		return nil, huma.Error400BadRequest("error_class is invalid")
+	parsed, err := domain.ParseFailureReason(raw)
+	if err != nil {
+		return nil, huma.Error400BadRequest("failure_reason is invalid")
 	}
-	return &raw, nil
+	return &parsed, nil
 }
 
 func optionalString(value string) *string {

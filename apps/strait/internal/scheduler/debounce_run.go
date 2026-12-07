@@ -16,7 +16,7 @@ func newDebounceRun(d domain.DebouncePending, job *domain.Job, now time.Time) *d
 		JobID:          d.JobID,
 		ProjectID:      d.ProjectID,
 		Tags:           debounceRunTags(d),
-		Status:         domain.StatusQueued,
+		Status:         domain.RunStateQueued,
 		Attempt:        1,
 		Payload:        d.Payload,
 		TriggeredBy:    domain.TriggerDebounce,

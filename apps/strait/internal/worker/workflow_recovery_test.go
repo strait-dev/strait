@@ -37,12 +37,12 @@ func TestExecutor_WorkflowStepVisibilityRaceRequeues(t *testing.T) {
 	require.Len(t, calls,
 		1)
 	require.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 
 		calls[0].
 			to)
 	require.NotEqual(t, domain.
-		StatusSystemFailed,
+		RunStateDeadLetter,
 
 		calls[0].to)
 }

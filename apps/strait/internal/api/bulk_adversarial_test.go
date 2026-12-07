@@ -92,7 +92,7 @@ func TestBulkTrigger_DailyCostBudgetExceeded(t *testing.T) {
 func TestBulkTrigger_DailyCostBudgetAllIdempotencyHitsBypass(t *testing.T) {
 	t.Parallel()
 
-	existingRun := &domain.JobRun{ID: "existing-run", Status: domain.StatusCompleted}
+	existingRun := &domain.JobRun{ID: "existing-run", Status: domain.RunStateCompleted}
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil

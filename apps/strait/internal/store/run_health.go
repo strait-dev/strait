@@ -18,9 +18,10 @@ func (q *Queries) GetJobHealthStats(ctx context.Context, jobID string, since tim
 		SELECT
 			COUNT(*) AS total_runs,
 			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'completed') AS completed_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'failed') AS failed_runs,
+			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'failed'
+				OR (COALESCE(s.status, jr.status) = 'dead_letter' AND (CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END) NOT IN ('crash', 'system_error'))) AS failed_runs,
 			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'timed_out') AS timed_out_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) IN ('crashed', 'system_failed')) AS crashed_runs,
+			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'dead_letter' AND (CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END) IN ('crash', 'system_error')) AS crashed_runs,
 			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'canceled') AS canceled_runs,
 			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'expired') AS expired_runs,
 			COALESCE(
@@ -39,7 +40,7 @@ func (q *Queries) GetJobHealthStats(ctx context.Context, jobID string, since tim
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 		WHERE jr.job_id = $1
 			AND jr.created_at >= $2
-			AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'crashed', 'system_failed', 'canceled', 'expired')`
+			AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
 
 	stats := &JobHealthStats{}
 	err := q.db.QueryRow(ctx, query, jobID, since).Scan(
@@ -74,16 +75,17 @@ func (q *Queries) GetJobHealthCounts(ctx context.Context, jobID string, since ti
 		SELECT
 			COUNT(*) AS total_runs,
 			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'completed') AS completed_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'failed') AS failed_runs,
+			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'failed'
+				OR (COALESCE(s.status, jr.status) = 'dead_letter' AND (CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END) NOT IN ('crash', 'system_error'))) AS failed_runs,
 			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'timed_out') AS timed_out_runs,
-			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) IN ('crashed', 'system_failed')) AS crashed_runs,
+			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'dead_letter' AND (CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END) IN ('crash', 'system_error')) AS crashed_runs,
 			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'canceled') AS canceled_runs,
 			COUNT(*) FILTER (WHERE COALESCE(s.status, jr.status) = 'expired') AS expired_runs
 		FROM job_runs jr
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
 		WHERE jr.job_id = $1
 			AND jr.created_at >= $2
-			AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'crashed', 'system_failed', 'canceled', 'expired')`
+			AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
 
 	stats := &JobHealthStats{}
 	err := q.db.QueryRow(ctx, query, jobID, since).Scan(

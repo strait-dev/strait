@@ -78,7 +78,7 @@ func (q *PgQueQueue) ensureRunRoutesCached(ctx context.Context, runs []*domain.J
 	var workerJobIDs []string
 	var seenWorkerJobs map[string]struct{}
 	for _, run := range runs {
-		if run == nil || run.Status != domain.StatusQueued {
+		if run == nil || run.Status != domain.RunStateQueued {
 			continue
 		}
 		if run.ExecutionMode != domain.ExecutionModeWorker {

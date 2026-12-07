@@ -72,7 +72,7 @@ func TestExecutor_EnvironmentOverride_Success(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 	require.True(t,
@@ -137,7 +137,7 @@ func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint(t *testing
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 	require.False(t,
@@ -180,7 +180,7 @@ func TestExecutor_EnvironmentOverride_ErrorFallsBackToOriginal(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 }
@@ -215,7 +215,7 @@ func TestExecutor_EnvironmentOverride_SSRFBlocked(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 
@@ -251,7 +251,7 @@ func TestExecutor_EnvironmentOverride_EmptyValueKeepsOriginal(t *testing.T) {
 	require.Len(t, calls,
 		2)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[1].to)
 }

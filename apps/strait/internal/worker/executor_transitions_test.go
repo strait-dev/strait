@@ -17,17 +17,17 @@ func TestSystemFailureTransition_PreservesSourceStatus(t *testing.T) {
 	run := &domain.JobRun{
 		ID:     "run-1",
 		JobID:  "job-1",
-		Status: domain.StatusQueued,
+		Status: domain.RunStateQueued,
 	}
 
 	transition := newSystemFailureTransition(run, "pool unavailable", finishedAt)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		transition.
 			from,
 	)
 	require.Equal(t, domain.
-		StatusSystemFailed,
+		RunStateDeadLetter,
 
 		transition.
 			to)
@@ -42,10 +42,7 @@ func TestSystemFailureTransition_PreservesSourceStatus(t *testing.T) {
 
 		transition.
 			fields["error"])
-	require.Equal(t, domain.
-		ErrorClassServer,
-		transition.
-			fields["error_class"])
+	require.Equal(t, domain.FailureReasonSystemError, transition.fields["failure_reason"])
 }
 
 func TestSuccessfulRunTransition_WithResultTraceAndDuration(t *testing.T) {
@@ -58,14 +55,14 @@ func TestSuccessfulRunTransition_WithResultTraceAndDuration(t *testing.T) {
 	run := &domain.JobRun{
 		ID:        "run-1",
 		JobID:     "job-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		StartedAt: &startedAt,
 	}
 	exec := &Executor{executionTraceMode: executionTraceFull}
 
 	transition := exec.newSuccessfulRunTransition(run, result, trace, finishedAt)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		transition.
 			to,
 	)
@@ -99,7 +96,7 @@ func TestSuccessfulRunTransition_EmptyResultSkipsOptionalFields(t *testing.T) {
 	run := &domain.JobRun{
 		ID:     "run-1",
 		JobID:  "job-1",
-		Status: domain.StatusExecuting,
+		Status: domain.RunStateRunning,
 	}
 	exec := &Executor{executionTraceMode: executionTraceOff}
 
@@ -156,11 +153,7 @@ func TestTimeoutRunTransition_Retry(t *testing.T) {
 
 		transition.
 			fields["error"])
-	require.Equal(t, domain.
-		ErrorClassTransient,
-
-		transition.
-			fields["error_class"])
+	require.NotContains(t, transition.fields, "failure_reason")
 	require.EqualValues(t, 6, transition.
 		fields["priority"])
 	require.Nil(t, transition.
@@ -200,11 +193,7 @@ func TestTimeoutRunTransition_Terminal(t *testing.T) {
 
 		transition.
 			fields["error"])
-	require.Equal(t, domain.
-		ErrorClassTransient,
-
-		transition.
-			fields["error_class"])
+	require.Equal(t, domain.FailureReasonJobError, transition.fields["failure_reason"])
 
 	if _, ok := transition.fields["priority"]; ok {
 		require.Fail(t,
@@ -248,7 +237,7 @@ func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
 		policy,
 		errInput,
 		errInput.Error(),
-		domain.ErrorClassServer,
+		domain.FailureReasonJobError,
 		time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 	)
 	require.True(t, transition.
@@ -263,10 +252,7 @@ func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
 		transition.
 			errMsg,
 	)
-	require.Equal(t, domain.
-		ErrorClassServer,
-		transition.
-			errClass)
+	require.Equal(t, domain.FailureReasonJobError, transition.reason)
 	require.EqualValues(t, 2, transition.
 		fields["attempt"])
 	require.EqualValues(t, 6, transition.
@@ -303,7 +289,7 @@ func TestFailureRunTransition_PoisonPillTerminal(t *testing.T) {
 	}
 	policy := executionPolicy{maxAttempts: 5}
 
-	transition := newFailureRunTransition(run, job, policy, errInput, errInput.Error(), domain.ErrorClassServer, finishedAt)
+	transition := newFailureRunTransition(run, job, policy, errInput, errInput.Error(), domain.FailureReasonJobError, finishedAt)
 	require.False(t, transition.
 		retry,
 	)
@@ -358,7 +344,7 @@ func TestFailureRunTransition_NonRetryableSkipsPoisonMetadata(t *testing.T) {
 	policy := executionPolicy{maxAttempts: 3}
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-	transition := newFailureRunTransition(run, job, policy, errInput, errInput.Error(), domain.ErrorClassClient, finishedAt)
+	transition := newFailureRunTransition(run, job, policy, errInput, errInput.Error(), domain.FailureReasonNonRetryable, finishedAt)
 	require.False(t, transition.
 		retry,
 	)

@@ -52,7 +52,7 @@ func (q *Queries) ReplayDeadLetterRunWithAudit(ctx context.Context, runID string
 
 		details := map[string]any{
 			"run_id": runID,
-			"before": map[string]any{"status": domain.StatusDeadLetter},
+			"before": map[string]any{"status": domain.RunStateDeadLetter},
 			"after":  map[string]any{"status": run.Status, "replayed_run_id": run.ID},
 		}
 		raw, mErr := json.Marshal(details)
@@ -107,7 +107,7 @@ func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limi
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -126,7 +126,7 @@ func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limi
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		) terminal ON true
@@ -189,7 +189,7 @@ func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID stri
 		       CASE WHEN terminal.fields ? 'result' THEN terminal.fields->'result' ELSE jr.result END,
 		       COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb),
 		       CASE WHEN terminal.fields ? 'error' THEN terminal.fields->>'error' ELSE jr.error END,
-		       CASE WHEN terminal.fields ? 'error_class' THEN terminal.fields->>'error_class' ELSE jr.error_class END,
+		       CASE WHEN s.run_id IS NOT NULL THEN s.failure_reason ELSE jr.failure_reason END,
 		       jr.triggered_by, COALESCE(s.scheduled_at, jr.scheduled_at), COALESCE(s.started_at, jr.started_at), COALESCE(s.finished_at, jr.finished_at), COALESCE(h.heartbeat_at, s.heartbeat_at, jr.heartbeat_at),
 		       COALESCE(s.next_retry_at, jr.next_retry_at), COALESCE(s.expires_at, jr.expires_at), jr.parent_run_id, COALESCE(s.priority, jr.priority), jr.idempotency_key, jr.job_version, jr.created_at, jr.workflow_step_run_id,
 		       CASE WHEN terminal.fields ? 'execution_trace' THEN terminal.fields->'execution_trace' ELSE jr.execution_trace END,
@@ -208,7 +208,7 @@ func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID stri
 			SELECT fields
 			FROM job_run_lifecycle_events e
 			WHERE e.run_id = jr.id
-			  AND e.fields ?| ARRAY['result', 'error', 'error_class', 'execution_trace']
+			  AND e.fields ?| ARRAY['result', 'error', 'execution_trace']
 			ORDER BY e.created_at DESC, e.id DESC
 			LIMIT 1
 		) terminal ON true
@@ -280,6 +280,35 @@ func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID stri
 	return runs, nil
 }
 
+// reopenDeadLetterRun puts a dead_letter run back in the queue in place, with
+// its attempts and failure cleared. The move table has no way out of
+// dead_letter, so this replay path is the only caller that may leave it, and it
+// only applies to a run that is still dead_letter.
+func (q *Queries) reopenDeadLetterRun(ctx context.Context, runID string) error {
+	reopened, err := q.tryUpdateRunStateStatus(ctx, runID, domain.RunStateDeadLetter, domain.RunStateQueued, map[string]any{
+		"attempt":       1,
+		"error":         "",
+		"started_at":    nil,
+		"finished_at":   nil,
+		"heartbeat_at":  nil,
+		"next_retry_at": nil,
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("reopen dead letter run: %w", err)
+	}
+	if reopened {
+		return nil
+	}
+	current, _, err := q.currentRunMutableState(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("reopen dead letter run: load status: %w", err)
+	}
+	if current == domain.RunStateQueued {
+		return nil // a concurrent replay already queued it
+	}
+	return fmt.Errorf("%w: run %s has status %s, expected dead_letter", ErrRunConflict, runID, current)
+}
+
 func (q *Queries) ReplayDeadLetterRun(ctx context.Context, runID string) (*domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayDeadLetterRun")
 	defer span.End()
@@ -291,24 +320,17 @@ func (q *Queries) ReplayDeadLetterRun(ctx context.Context, runID string) (*domai
 		}
 		return nil, fmt.Errorf("replay dead letter run: load status: %w", err)
 	}
-	if current != domain.StatusDeadLetter {
+	if current != domain.RunStateDeadLetter {
 		return nil, fmt.Errorf("%w: run %s has status %s, expected dead_letter", ErrRunConflict, runID, current)
 	}
 
-	if err := q.UpdateRunStatus(ctx, runID, domain.StatusDeadLetter, domain.StatusQueued, map[string]any{
-		"attempt":       1,
-		"error":         "",
-		"started_at":    nil,
-		"finished_at":   nil,
-		"heartbeat_at":  nil,
-		"next_retry_at": nil,
-	}); err == nil {
+	if err := q.reopenDeadLetterRun(ctx, runID); err == nil {
 		return q.GetRun(ctx, runID)
 	} else if !errors.Is(err, ErrRunConflict) {
 		return nil, fmt.Errorf("replay dead letter run: %w", err)
 	}
 
-	var status domain.RunStatus
+	var status domain.RunStateName
 	loadErr := q.db.QueryRow(ctx, `
 		SELECT COALESCE(s.status, jr.status)
 		FROM job_runs jr
@@ -377,23 +399,12 @@ func (q *Queries) BulkReplayDeadLetterRuns(ctx context.Context, runIDs []string,
 				}
 				return fmt.Errorf("get run %s for bulk replay: %w", runID, err)
 			}
-			if run.Status != domain.StatusDeadLetter {
+			if run.Status != domain.RunStateDeadLetter {
 				continue
 			}
 
-			if err := runQ.UpdateRunStatus(ctx, runID, domain.StatusDeadLetter, domain.StatusReplayStaged, nil); err != nil {
-				return fmt.Errorf("stage run %s for replay: %w", runID, err)
-			}
-
-			if err := runQ.UpdateRunStatus(ctx, runID, domain.StatusReplayStaged, domain.StatusQueued, map[string]any{
-				"attempt":       1,
-				"error":         "",
-				"started_at":    nil,
-				"finished_at":   nil,
-				"heartbeat_at":  nil,
-				"next_retry_at": nil,
-			}); err != nil {
-				return fmt.Errorf("enqueue staged run %s: %w", runID, err)
+			if err := runQ.reopenDeadLetterRun(ctx, runID); err != nil {
+				return fmt.Errorf("replay run %s: %w", runID, err)
 			}
 
 			updatedRun, err := runQ.GetRun(ctx, runID)

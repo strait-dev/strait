@@ -24,7 +24,7 @@ func TestHandleReplayRun_EnqueueThrottledReturns429(t *testing.T) {
 				ID:         id,
 				JobID:      "job-1",
 				ProjectID:  "proj-1",
-				Status:     domain.StatusFailed,
+				Status:     domain.RunStateFailed,
 				CreatedAt:  now.Add(-time.Minute),
 				FinishedAt: &now,
 			}, nil

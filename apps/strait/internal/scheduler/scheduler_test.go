@@ -87,10 +87,6 @@ func (m *mockSchedulerStore) ListExpiredRuns(ctx context.Context) ([]domain.JobR
 	return m.reaper.ListExpiredRuns(ctx)
 }
 
-func (m *mockSchedulerStore) ListStaleDequeued(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error) {
-	return m.reaper.ListStaleDequeued(ctx, threshold)
-}
-
 func (m *mockSchedulerStore) ListTimedOutWorkflowRuns(ctx context.Context) ([]domain.WorkflowRun, error) {
 	return m.reaper.ListTimedOutWorkflowRuns(ctx)
 }
@@ -123,7 +119,7 @@ func (m *mockSchedulerStore) UpdateWorkflowStepApproval(ctx context.Context, id 
 	return m.reaper.UpdateWorkflowStepApproval(ctx, id, status, approvedBy, approvedAt, errMsg)
 }
 
-func (m *mockSchedulerStore) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error {
+func (m *mockSchedulerStore) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 	return m.reaper.UpdateRunStatus(ctx, id, from, to, fields)
 }
 

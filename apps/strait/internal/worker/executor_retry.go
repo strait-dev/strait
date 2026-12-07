@@ -46,7 +46,7 @@ func (e *Executor) requeueRunForRetry(
 		return false
 	}
 	crashpoint.Hit(crashpoint.WorkerAfterRetrySchedule)
-	err := e.store.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusQueued, fields)
+	err := e.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, fields)
 	if err != nil {
 		e.logger.Error(
 			logs.updateFailure,

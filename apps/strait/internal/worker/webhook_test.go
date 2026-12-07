@@ -24,7 +24,7 @@ func webhookTestRun() *domain.JobRun {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   1,
 	}
 }
@@ -158,15 +158,15 @@ func TestRunForTerminalWebhook_IncludesFinalResultAndError(t *testing.T) {
 		ID:        "run-123",
 		JobID:     "job-456",
 		ProjectID: "proj-789",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		Attempt:   2,
 	}
-	success := runForTerminalWebhook(run, domain.StatusCompleted, map[string]any{
+	success := runForTerminalWebhook(run, domain.RunStateCompleted, map[string]any{
 		"result":      json.RawMessage(`{"ok":true}`),
 		"finished_at": finishedAt,
 	})
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		success.
 			Status)
 	require.Equal(t,
@@ -182,12 +182,12 @@ func TestRunForTerminalWebhook_IncludesFinalResultAndError(t *testing.T) {
 			run.Error !=
 				"")
 
-	failed := runForTerminalWebhook(run, domain.StatusFailed, map[string]any{
+	failed := runForTerminalWebhook(run, domain.RunStateFailed, map[string]any{
 		"error":       "endpoint returned 500",
 		"finished_at": finishedAt,
 	})
 	require.Equal(t,
-		domain.StatusFailed,
+		domain.RunStateFailed,
 		failed.
 			Status)
 	require.Equal(t,

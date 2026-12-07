@@ -710,7 +710,7 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 							*(dest[1].(*string)) = "step-a"
 							*(dest[2].(*string)) = "workflow-run-1"
 							*(dest[3].(*string)) = "job-run-1"
-							*(dest[4].(*domain.RunStatus)) = domain.StatusCompleted
+							*(dest[4].(*domain.RunStateName)) = domain.RunStateCompleted
 							return nil
 						},
 					}}, nil
@@ -740,7 +740,7 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 			StepRef:       "step-a",
 			WorkflowRunID: "workflow-run-1",
 			JobRunID:      "job-run-1",
-			JobStatus:     domain.StatusCompleted,
+			JobStatus:     domain.RunStateCompleted,
 		}}, orphaned)
 	})
 

@@ -100,7 +100,7 @@ func (q *Queries) DeleteOrphanedHeartbeats(ctx context.Context, limit int) (int6
 			  )
 			  AND (
 			      r.id IS NULL
-			      OR COALESCE(s.status, r.status) NOT IN ('executing', 'waiting')
+			      OR COALESCE(s.status, r.status) NOT IN ('running', 'waiting')
 			  )
 			LIMIT $1
 		)

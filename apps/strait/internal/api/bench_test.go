@@ -214,9 +214,9 @@ func BenchmarkHandleBulkTrigger_500Items(b *testing.B) {
 func BenchmarkHandleBulkCancel(b *testing.B) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
@@ -250,7 +250,7 @@ func BenchmarkHandleBulkCancel(b *testing.B) {
 func BenchmarkHandleStats(b *testing.B) {
 	ms := &APIStoreMock{
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 10, Executing: 4, Delayed: 2}, nil
+			return &store.QueueStats{Queued: 10, Running: 4, Scheduled: 2}, nil
 		},
 	}
 	srv := NewServer(ServerDeps{
@@ -327,7 +327,7 @@ func BenchmarkAPIKeyAuth(b *testing.B) {
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 1, Executing: 1, Delayed: 1}, nil
+			return &store.QueueStats{Queued: 1, Running: 1, Scheduled: 1}, nil
 		},
 	}
 	srv := NewServer(ServerDeps{
@@ -454,7 +454,7 @@ func TestConcurrentBulkCancel(t *testing.T) {
 	runs := make(map[string]*domain.JobRun, totalRuns)
 	for i := range totalRuns {
 		id := fmt.Sprintf("run-%d", i)
-		runs[id] = &domain.JobRun{ID: id, Status: domain.StatusExecuting}
+		runs[id] = &domain.JobRun{ID: id, Status: domain.RunStateRunning}
 	}
 
 	var mu sync.Mutex
@@ -531,9 +531,9 @@ func TestConcurrentMixedOperations(t *testing.T) {
 	var reqCount atomic.Uint64
 
 	var enqueueCount atomic.Int64
-	runs := make(map[string]domain.RunStatus, bulkCancelOps*runsPerBulkCancel)
+	runs := make(map[string]domain.RunStateName, bulkCancelOps*runsPerBulkCancel)
 	for i := range bulkCancelOps * runsPerBulkCancel {
-		runs[fmt.Sprintf("mix-run-%d", i)] = domain.StatusExecuting
+		runs[fmt.Sprintf("mix-run-%d", i)] = domain.RunStateRunning
 	}
 
 	var mu sync.Mutex
@@ -553,7 +553,7 @@ func TestConcurrentMixedOperations(t *testing.T) {
 			}
 			return &domain.JobRun{ID: id, Status: st}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, _, to domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, id string, _, to domain.RunStateName, _ map[string]any) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if _, ok := runs[id]; ok {
@@ -564,15 +564,15 @@ func TestConcurrentMixedOperations(t *testing.T) {
 		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			return nil, nil
 		},
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, limit int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, _ *time.Time) ([]domain.JobRun, error) {
 			out := make([]domain.JobRun, 0, limit)
 			for i := range limit {
-				out = append(out, domain.JobRun{ID: fmt.Sprintf("list-%d", i), ProjectID: projectID, Status: domain.StatusQueued})
+				out = append(out, domain.JobRun{ID: fmt.Sprintf("list-%d", i), ProjectID: projectID, Status: domain.RunStateQueued})
 			}
 			return out, nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 5, Executing: 2, Delayed: 1}, nil
+			return &store.QueueStats{Queued: 5, Running: 2, Scheduled: 1}, nil
 		},
 	}
 	mq := &mockQueue{
@@ -743,7 +743,7 @@ func TestAPIKeyAuthConcurrent(t *testing.T) {
 			return nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 1, Executing: 1, Delayed: 1}, nil
+			return &store.QueueStats{Queued: 1, Running: 1, Scheduled: 1}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

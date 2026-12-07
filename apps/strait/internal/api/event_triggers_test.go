@@ -73,7 +73,7 @@ func TestReceiveJobRunEventTrigger_EnqueuesExistingReadyRun(t *testing.T) {
 	run := &domain.JobRun{
 		ID:        "run-ready",
 		ProjectID: "proj-ready-run",
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 	}
 	payload := json.RawMessage(`{"checkpoint":"resume"}`)
 
@@ -408,7 +408,7 @@ func TestHandleSendEvent_EmptyBody(t *testing.T) {
 
 			return nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -594,7 +594,7 @@ func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
 			batchResolvedIDs = ids
 			return ids, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -1182,7 +1182,7 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 	t.Parallel()
 
-	var canceledRunStatus domain.RunStatus
+	var canceledRunStatus domain.RunStateName
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
 			return &domain.EventTrigger{
@@ -1203,7 +1203,7 @@ func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 
 			return nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, to domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, to domain.RunStateName, _ map[string]any) error {
 			canceledRunStatus = to
 			return nil
 		},
@@ -1218,7 +1218,7 @@ func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 	srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK,
 		rr.Code)
-	require.Equal(t, domain.StatusCanceled,
+	require.Equal(t, domain.RunStateCanceled,
 
 		canceledRunStatus,
 	)

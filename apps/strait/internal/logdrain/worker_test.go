@@ -239,7 +239,7 @@ func TestWorker_Tick_DrainEventsDelivered(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -286,8 +286,8 @@ func TestWorker_Tick_MultipleRuns(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted},
-				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.StatusFailed},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.RunStateCompleted},
+				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.RunStateFailed},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -325,8 +325,8 @@ func TestWorker_Tick_CheckpointUpdated(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted},
-				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.RunStateCompleted},
+				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -378,8 +378,8 @@ func TestWorker_Tick_DeliveryErrorContinuesToNextRun(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted},
-				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.RunStateCompleted},
+				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -440,7 +440,7 @@ func TestWorker_Tick_NoEventsSkipsDelivery(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -485,7 +485,7 @@ func TestWorker_Tick_ListEventsError(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.RunStateCompleted},
 			},
 		},
 		eventsErr: fmt.Errorf("events query failed"),
@@ -515,8 +515,8 @@ func TestWorker_Tick_ContextCancelled(t *testing.T) {
 			{ID: "drain-2", ProjectID: "proj-2", EndpointURL: srv.URL, Enabled: true},
 		},
 		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted}},
-			"proj-2": {{ID: "run-2", ProjectID: "proj-2", FinishedAt: &f2, Status: domain.StatusCompleted}},
+			"proj-1": {{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.RunStateCompleted}},
+			"proj-2": {{ID: "run-2", ProjectID: "proj-2", FinishedAt: &f2, Status: domain.RunStateCompleted}},
 		},
 		events: map[string][]domain.RunEvent{
 			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
@@ -567,8 +567,8 @@ func TestWorker_Tick_ListEventsError_DoesNotAdvanceCheckpoint(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted},
-				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.RunStateCompleted},
+				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -613,7 +613,7 @@ func TestWorker_Tick_PoisonRunSkippedAfterMaxRetries(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -675,7 +675,7 @@ func TestWorker_Tick_SuccessResetsFailCount(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -734,9 +734,9 @@ func TestWorker_Tick_TimestampCollisionPagination(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-a", ProjectID: "proj-1", FinishedAt: &sameTime, Status: domain.StatusCompleted},
-				{ID: "run-b", ProjectID: "proj-1", FinishedAt: &sameTime, Status: domain.StatusCompleted},
-				{ID: "run-c", ProjectID: "proj-1", FinishedAt: &sameTime, Status: domain.StatusCompleted},
+				{ID: "run-a", ProjectID: "proj-1", FinishedAt: &sameTime, Status: domain.RunStateCompleted},
+				{ID: "run-b", ProjectID: "proj-1", FinishedAt: &sameTime, Status: domain.RunStateCompleted},
+				{ID: "run-c", ProjectID: "proj-1", FinishedAt: &sameTime, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -782,7 +782,7 @@ func TestWorker_Tick_FirstRunProcessesAllHistory(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &hoursAgo, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &hoursAgo, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -825,7 +825,7 @@ func TestWorker_Tick_PaginatesCatchUp(t *testing.T) {
 			ID:         id,
 			ProjectID:  "proj-1",
 			FinishedAt: &finishedAt,
-			Status:     domain.StatusCompleted,
+			Status:     domain.RunStateCompleted,
 		}
 		events[id] = []domain.RunEvent{
 			{ID: fmt.Sprintf("evt-%03d", i), RunID: id, Message: "done", CreatedAt: now},
@@ -894,7 +894,7 @@ func TestWorker_Tick_EventPagination(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.RunStateCompleted},
 			},
 		},
 		events: map[string][]domain.RunEvent{
@@ -937,7 +937,7 @@ func TestWorker_Tick_EventPaginationError(t *testing.T) {
 		},
 		finishedRuns: map[string][]domain.JobRun{
 			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
+				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.RunStateCompleted},
 			},
 		},
 	}

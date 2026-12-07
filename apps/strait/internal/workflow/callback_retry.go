@@ -82,7 +82,7 @@ func (s *StepCallback) scheduleStepRetryWrites(ctx context.Context, jobRun *doma
 	if err := s.store.ScheduleRetry(ctx, jobRun.ID, nextRetryAt, newAttempt); err != nil {
 		return fmt.Errorf("schedule step retry: %w", err)
 	}
-	if err := s.store.UpdateRunStatus(ctx, jobRun.ID, jobRun.Status, domain.StatusDelayed, fields); err != nil {
+	if err := s.store.UpdateRunStatus(ctx, jobRun.ID, jobRun.Status, domain.RunStateScheduled, fields); err != nil {
 		return fmt.Errorf("update job run status for retry: %w", err)
 	}
 

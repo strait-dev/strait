@@ -1226,8 +1226,8 @@ func registerWorkerMetrics(
 			return fmt.Errorf("load queue stats for queue depth metrics: %w", err)
 		}
 		observer.ObserveInt64(metrics.QueueDepth, int64(stats.Queued), metric.WithAttributes(attribute.String("status", "queued")))
-		observer.ObserveInt64(metrics.QueueDepth, int64(stats.Executing), metric.WithAttributes(attribute.String("status", "executing")))
-		observer.ObserveInt64(metrics.QueueDepth, int64(stats.Delayed), metric.WithAttributes(attribute.String("status", "delayed")))
+		observer.ObserveInt64(metrics.QueueDepth, int64(stats.Running), metric.WithAttributes(attribute.String("status", "running")))
+		observer.ObserveInt64(metrics.QueueDepth, int64(stats.Scheduled), metric.WithAttributes(attribute.String("status", "scheduled")))
 		return nil
 	}, metrics.QueueDepth); err != nil {
 		slog.Warn("failed to register queue depth metrics callback", "error", err)

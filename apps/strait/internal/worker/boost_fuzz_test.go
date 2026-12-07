@@ -211,7 +211,7 @@ func FuzzHandleFailureRetryPriority(f *testing.F) {
 
 		// Verify invariants on the status update.
 		for _, c := range store.statusUpdates() {
-			if c.from == domain.StatusExecuting && c.to == domain.StatusQueued {
+			if c.from == domain.RunStateRunning && c.to == domain.RunStateQueued {
 				if p, ok := c.fields["priority"]; ok {
 					pInt, isInt := p.(int)
 					if !isInt {

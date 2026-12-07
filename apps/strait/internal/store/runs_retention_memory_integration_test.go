@@ -19,11 +19,11 @@ import (
 func endedRun(t *testing.T, ctx context.Context, q *store.Queries, job *domain.Job, createdAgo, finishedAgo time.Duration) *domain.JobRun {
 	t.Helper()
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx, run))
 	_, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET created_at = $2 WHERE id = $1`, run.ID, time.Now().Add(-createdAgo))
 	require.NoError(t, err)
-	require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted,
+	require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
 		map[string]any{"finished_at": time.Now().Add(-finishedAgo)}))
 	return run
 }

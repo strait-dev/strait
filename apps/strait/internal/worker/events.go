@@ -24,8 +24,8 @@ type RunLifecycleEvent struct {
 	Type       RunEventType
 	Run        *domain.JobRun
 	Job        *domain.Job
-	FromStatus domain.RunStatus
-	ToStatus   domain.RunStatus
+	FromStatus domain.RunStateName
+	ToStatus   domain.RunStateName
 	ExecTrace  *domain.ExecutionTrace
 	QueueWait  time.Duration
 	ExecDur    time.Duration

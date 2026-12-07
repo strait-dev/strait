@@ -423,9 +423,9 @@ func FuzzDomainIsValid_StatusAndModes_NoPanic(f *testing.F) {
 		}()
 
 		// RunStatus.
-		rs := domain.RunStatus(s)
-		_ = rs.IsValid()
-		_ = rs.IsTerminal()
+		rs := domain.RunStateName(s)
+		_ = rs.Valid()
+		_ = rs.IsFinal()
 
 		// StepRunStatus: only IsTerminal is defined; no IsValid.
 		srs := domain.StepRunStatus(s)

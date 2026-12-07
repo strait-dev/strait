@@ -25,7 +25,7 @@ func TestHandleAdminListDLQ_OK(t *testing.T) {
 
 			return []domain.JobRun{{
 				ID: "run-1", JobID: "job-1", ProjectID: projectID,
-				Status: domain.StatusDeadLetter, CreatedAt: time.Now(),
+				Status: domain.RunStateDeadLetter, CreatedAt: time.Now(),
 			}}, nil
 		},
 	}
@@ -82,7 +82,7 @@ func TestHandleAdminReplayDLQ_OK_WritesAudit(t *testing.T) {
 	mock := &APIStoreMock{
 		ReplayDeadLetterRunWithAuditFunc: func(_ context.Context, id string, audit *domain.AuditEvent) (*domain.JobRun, error) {
 			seenAudit = audit
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateQueued}, nil
 		},
 	}
 	var enqueuedExisting string
@@ -121,7 +121,7 @@ func TestHandleAdminUnmaskDLQ_Conflict(t *testing.T) {
 	t.Parallel()
 	mock := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "p", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "p", Status: domain.RunStateDeadLetter}, nil
 		},
 		UnmaskDLQRunFunc: func(_ context.Context, _ string) error {
 			return errors.New("wrap: " + store.ErrRunConflict.Error())
@@ -145,7 +145,7 @@ func TestHandleAdminUnmaskDLQ_AuditFailureFailsRequest(t *testing.T) {
 	unmaskCalls := 0
 	mock := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
 		UnmaskDLQRunFunc: func(_ context.Context, _ string) error {
 			unmaskCalls++
@@ -174,7 +174,7 @@ func TestHandleAdminPurgeDLQ_OK(t *testing.T) {
 	purgeCalls := 0
 	mock := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
 		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
 			purgeCalls++
@@ -202,7 +202,7 @@ func TestHandleAdminPurgeDLQ_AuditFailureFailsRequest(t *testing.T) {
 	purgeCalls := 0
 	mock := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
 		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
 			purgeCalls++
@@ -274,8 +274,8 @@ func TestHandleAdminListDLQ_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
 	ms := &APIStoreMock{
 		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", Status: domain.StatusDeadLetter, CreatedAt: time.Now().Add(-time.Minute)},
-				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", Status: domain.StatusDeadLetter, CreatedAt: time.Now().Add(-2 * time.Minute)},
+				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", Status: domain.RunStateDeadLetter, CreatedAt: time.Now().Add(-time.Minute)},
+				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", Status: domain.RunStateDeadLetter, CreatedAt: time.Now().Add(-2 * time.Minute)},
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, jobID string) (*domain.Job, error) {
@@ -320,8 +320,8 @@ func TestHandleAdminListDLQ_FilteredEnvironmentScopeFiltersForeignRuns(t *testin
 				!*masked)
 
 			return []domain.JobRun{
-				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", Status: domain.StatusDeadLetter, CreatedAt: time.Now().Add(-time.Minute)},
-				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", Status: domain.StatusDeadLetter, CreatedAt: time.Now().Add(-2 * time.Minute)},
+				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", Status: domain.RunStateDeadLetter, CreatedAt: time.Now().Add(-time.Minute)},
+				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", Status: domain.RunStateDeadLetter, CreatedAt: time.Now().Add(-2 * time.Minute)},
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, jobID string) (*domain.Job, error) {
@@ -362,7 +362,7 @@ func TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed(t *testing.T) {
 
 	mock := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
 		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -405,7 +405,7 @@ func TestHandleAdminListDLQ_MaskedFilter(t *testing.T) {
 
 			return []domain.JobRun{{
 				ID: "run-masked", JobID: "job-1", ProjectID: projectID,
-				Status: domain.StatusDeadLetter, CreatedAt: time.Now(),
+				Status: domain.RunStateDeadLetter, CreatedAt: time.Now(),
 			}}, nil
 		},
 	}
