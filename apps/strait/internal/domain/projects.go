@@ -38,6 +38,13 @@ const (
 	// maxReportedCostPerRunMicroUSD is one million US dollars. A larger cap would stop
 	// catching mistakes of unit and let sums over many runs overflow.
 	maxReportedCostPerRunMicroUSD int64 = 1_000_000_000_000
+
+	// The defaults of max_child_runs and max_lineage_depth, which stop runs
+	// from starting runs without end, and how far a project may raise them.
+	DefaultMaxChildRuns    = 1000
+	DefaultMaxLineageDepth = 10
+	maxChildRunsSetting    = 10000
+	maxLineageDepthSetting = 50
 )
 
 // ErrInvalidProjectSettings marks a settings value that is out of range.
@@ -78,7 +85,12 @@ type ProjectSettings struct {
 	MaxKeyLifetimeDays int
 	// MaxReportedCostPerRunMicroUSD is the most one run may report to have spent.
 	MaxReportedCostPerRunMicroUSD int64
-	Preferences                   ProjectPreferences
+	// MaxChildRuns is the most runs one run may spawn or continue into.
+	MaxChildRuns int
+	// MaxLineageDepth is how far below the first run of its chain a run may be
+	// created.
+	MaxLineageDepth int
+	Preferences     ProjectPreferences
 }
 
 // DefaultProjectSettings are the settings of a project that has changed none.
@@ -91,6 +103,8 @@ func DefaultProjectSettings(projectID string) ProjectSettings {
 		MinScheduleIntervalSecs: DefaultMinScheduleIntervalSecs,
 
 		MaxReportedCostPerRunMicroUSD: DefaultMaxReportedCostPerRunMicroUSD,
+		MaxChildRuns:                  DefaultMaxChildRuns,
+		MaxLineageDepth:               DefaultMaxLineageDepth,
 	}
 }
 
@@ -103,6 +117,8 @@ type ProjectSettingsPatch struct {
 	RetentionRecordForever  *bool
 	MinScheduleIntervalSecs *int
 	MaxKeyLifetimeDays      *int
+	MaxChildRuns            *int
+	MaxLineageDepth         *int
 	Preferences             *ProjectPreferences
 
 	MaxReportedCostPerRunMicroUSD *int64
@@ -137,6 +153,12 @@ func (p ProjectSettingsPatch) Validate() error {
 		return err
 	}
 	if err := checkSettingRange("max_reported_cost_per_run_microusd", p.MaxReportedCostPerRunMicroUSD, 1, maxReportedCostPerRunMicroUSD); err != nil {
+		return err
+	}
+	if err := checkSettingRange("max_child_runs", p.MaxChildRuns, 1, maxChildRunsSetting); err != nil {
+		return err
+	}
+	if err := checkSettingRange("max_lineage_depth", p.MaxLineageDepth, 1, maxLineageDepthSetting); err != nil {
 		return err
 	}
 	if p.Preferences != nil {

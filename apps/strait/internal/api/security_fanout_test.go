@@ -161,7 +161,7 @@ func TestSecurityChildRunLimits(t *testing.T) {
 	}
 
 	t.Run("SEC-080 a run at the lineage depth cap cannot spawn", func(t *testing.T) {
-		srv, enqueued, moves := newServer(t, domain.MaxJobChainDepth, 0)
+		srv, enqueued, moves := newServer(t, domain.DefaultMaxLineageDepth, 0)
 		assert.Equal(t, http.StatusBadRequest, status(t, spawn(srv)))
 		assert.Empty(t, *enqueued)
 		assert.Zero(t, *moves)
@@ -176,7 +176,7 @@ func TestSecurityChildRunLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-080 a run at the child cap can neither spawn nor continue", func(t *testing.T) {
-		srv, enqueued, moves := newServer(t, 0, domain.MaxRunChildren)
+		srv, enqueued, moves := newServer(t, 0, domain.DefaultMaxChildRuns)
 		assert.Equal(t, http.StatusConflict, status(t, spawn(srv)))
 		assert.Equal(t, http.StatusConflict, status(t, cont(srv)))
 		assert.Empty(t, *enqueued)
@@ -184,7 +184,7 @@ func TestSecurityChildRunLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-080 a run one child below the cap can spawn", func(t *testing.T) {
-		srv, enqueued, _ := newServer(t, 0, domain.MaxRunChildren-1)
+		srv, enqueued, _ := newServer(t, 0, domain.DefaultMaxChildRuns-1)
 		require.NoError(t, spawn(srv))
 		assert.Len(t, *enqueued, 1)
 	})

@@ -1800,13 +1800,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-spawn", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/spawn",
-		Summary: "Spawn a child run", Description: "Spawns a child run from within the current run for fan-out patterns. The child passes the same limits as a trigger, and a disabled or paused job refuses it. A run starts at most 1000 runs, in chains of at most 10.",
+		Summary: "Spawn a child run", Description: "Spawns a child run from within the current run for fan-out patterns. The child passes the same limits as a trigger, and a disabled or paused job refuses it. The project settings max_child_runs and max_lineage_depth bound how many runs a run starts and how deep its chain goes.",
 		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500},
 	}, s.handleSDKSpawn)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-continue", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/continue",
-		Summary: "Continue execution", Description: "Signals that the run should continue with a new execution step. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward the 1000 runs a run starts, in chains of at most 10.",
+		Summary: "Continue execution", Description: "Signals that the run should continue with a new execution step. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.",
 		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleSDKContinue)
 

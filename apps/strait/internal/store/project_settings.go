@@ -78,12 +78,12 @@ func (q *Queries) GetProjectSettings(ctx context.Context, scope ProjectScope) (d
 	err = q.db.QueryRow(ctx, `
 		SELECT timezone, retention_runs_days, retention_record_days, retention_record_forever,
 		       min_schedule_interval_secs, COALESCE(max_key_lifetime_days, 0), preferences,
-		       max_reported_cost_per_run_microusd, COALESCE(retention_dead_letter_days, 0)
+		       max_reported_cost_per_run_microusd, COALESCE(retention_dead_letter_days, 0), max_child_runs, max_lineage_depth
 		FROM project_settings
 		WHERE project_id = $1 AND `+liveProject("$1"), projectID,
 	).Scan(&timezone, &settings.RetentionRunsDays, &settings.RetentionRecordDays, &settings.RetentionRecordForever,
 		&settings.MinScheduleIntervalSecs, &settings.MaxKeyLifetimeDays, &preferences,
-		&settings.MaxReportedCostPerRunMicroUSD, &settings.RetentionDeadLetterDays)
+		&settings.MaxReportedCostPerRunMicroUSD, &settings.RetentionDeadLetterDays, &settings.MaxChildRuns, &settings.MaxLineageDepth)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return settings, nil
@@ -147,11 +147,11 @@ func (q *Queries) writeProjectSettings(ctx context.Context, scope ProjectScope, 
 		INSERT INTO project_settings AS s (
 			project_id, timezone, retention_runs_days, retention_record_days, retention_record_forever,
 			min_schedule_interval_secs, max_key_lifetime_days, preferences, max_reported_cost_per_run_microusd,
-			retention_dead_letter_days)
+			retention_dead_letter_days, max_child_runs, max_lineage_depth)
 		VALUES (
 			$1, COALESCE($2, 'UTC'), COALESCE($3, $9::int), COALESCE($4, $10::int), COALESCE($5, FALSE),
 			COALESCE($6, $11::int), COALESCE($7, 0), COALESCE($8::jsonb, '{}'::jsonb), COALESCE($12::bigint, $13::bigint),
-			NULLIF($14::int, 0))
+			NULLIF($14::int, 0), COALESCE($15, $17::int), COALESCE($16, $18::int))
 		ON CONFLICT (project_id) DO UPDATE SET
 			timezone                   = COALESCE($2, s.timezone),
 			retention_runs_days        = COALESCE($3, s.retention_runs_days),
@@ -161,22 +161,26 @@ func (q *Queries) writeProjectSettings(ctx context.Context, scope ProjectScope, 
 			max_key_lifetime_days      = COALESCE($7, s.max_key_lifetime_days),
 			preferences                = COALESCE($8::jsonb, s.preferences),
 			max_reported_cost_per_run_microusd = COALESCE($12::bigint, s.max_reported_cost_per_run_microusd),
-			retention_dead_letter_days = CASE WHEN $14::int IS NULL THEN s.retention_dead_letter_days ELSE NULLIF($14::int, 0) END
+			retention_dead_letter_days = CASE WHEN $14::int IS NULL THEN s.retention_dead_letter_days ELSE NULLIF($14::int, 0) END,
+			max_child_runs             = COALESCE($15, s.max_child_runs),
+			max_lineage_depth          = COALESCE($16, s.max_lineage_depth)
 		-- A patch that changes nothing leaves the row, and so its cache version, alone.
 		WHERE ROW(s.timezone, s.retention_runs_days, s.retention_record_days, s.retention_record_forever,
 		          s.min_schedule_interval_secs, s.max_key_lifetime_days, s.preferences,
-		          s.max_reported_cost_per_run_microusd, s.retention_dead_letter_days)
+		          s.max_reported_cost_per_run_microusd, s.retention_dead_letter_days, s.max_child_runs, s.max_lineage_depth)
 		      IS DISTINCT FROM
 		      ROW(COALESCE($2, s.timezone), COALESCE($3, s.retention_runs_days), COALESCE($4, s.retention_record_days),
 		          COALESCE($5, s.retention_record_forever), COALESCE($6, s.min_schedule_interval_secs),
 		          COALESCE($7, s.max_key_lifetime_days), COALESCE($8::jsonb, s.preferences),
 		          COALESCE($12::bigint, s.max_reported_cost_per_run_microusd),
-		          CASE WHEN $14::int IS NULL THEN s.retention_dead_letter_days ELSE NULLIF($14::int, 0) END)`,
+		          CASE WHEN $14::int IS NULL THEN s.retention_dead_letter_days ELSE NULLIF($14::int, 0) END,
+		          COALESCE($15, s.max_child_runs), COALESCE($16, s.max_lineage_depth))`,
 		projectID, patch.Timezone, patch.RetentionRunsDays, patch.RetentionRecordDays, patch.RetentionRecordForever,
 		patch.MinScheduleIntervalSecs, patch.MaxKeyLifetimeDays, preferences,
 		domain.DefaultRunRetentionDays, domain.MinRecordRetentionDays, domain.DefaultMinScheduleIntervalSecs,
 		patch.MaxReportedCostPerRunMicroUSD, domain.DefaultMaxReportedCostPerRunMicroUSD,
 		patch.RetentionDeadLetterDays,
+		patch.MaxChildRuns, patch.MaxLineageDepth, domain.DefaultMaxChildRuns, domain.DefaultMaxLineageDepth,
 	)
 	if err != nil {
 		return fmt.Errorf("update project settings: %w", err)
@@ -212,7 +216,8 @@ func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*Pro
 		       (SELECT b.limit_microusd FROM cost_budgets b
 		        WHERE b.project_id = $1 AND b.scope_kind = 'project' AND b.period = 'day' AND b.on_breach = 'block'),
 		       rate_limit_requests, rate_limit_window_secs, default_region,
-		       max_memory_per_key_bytes, max_memory_per_job_bytes, max_key_lifetime_days, min_schedule_interval_secs, cache_version
+		       max_memory_per_key_bytes, max_memory_per_job_bytes, max_key_lifetime_days, min_schedule_interval_secs,
+		       max_child_runs, max_lineage_depth, cache_version
 		FROM project_settings
 		WHERE project_id = $1`
 
@@ -242,6 +247,8 @@ func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*Pro
 		&maxMemoryPerJobBytes,
 		&maxKeyLifetimeDays,
 		&quota.MinScheduleIntervalSecs,
+		&quota.MaxChildRuns,
+		&quota.MaxLineageDepth,
 		&quota.CacheVersion,
 	)
 	if err != nil {

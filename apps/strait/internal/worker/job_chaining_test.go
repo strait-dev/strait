@@ -3,12 +3,14 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -47,6 +49,51 @@ func (m *mockJobEnqueuer) Enqueue(_ context.Context, run *domain.JobRun) error {
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, enqueueCall{run: run})
 	return m.err
+}
+
+// boundedJobLookup also knows the settings of the project.
+type boundedJobLookup struct {
+	*mockJobLookup
+	maxDepth int
+	err      error
+}
+
+func (b boundedJobLookup) GetProjectSettings(context.Context, store.ProjectScope) (domain.ProjectSettings, error) {
+	return domain.ProjectSettings{MaxLineageDepth: b.maxDepth}, b.err
+}
+
+func TestOnComplete_ChainDepthFollowsTheProjectSetting(t *testing.T) {
+	t.Parallel()
+	projectID := "0197a1b2-0000-7000-8000-000000000001"
+	tests := []struct {
+		name     string
+		lookup   func(*mockJobLookup) boundedJobLookup
+		depth    int
+		enqueued int
+	}{
+		{name: "SEC-080 below the project depth the chain goes on", depth: 2, enqueued: 1,
+			lookup: func(m *mockJobLookup) boundedJobLookup { return boundedJobLookup{mockJobLookup: m, maxDepth: 3} }},
+		{name: "SEC-080 at the project depth the chain stops", depth: 3,
+			lookup: func(m *mockJobLookup) boundedJobLookup { return boundedJobLookup{mockJobLookup: m, maxDepth: 3} }},
+		{name: "SEC-080 unreadable settings chain nothing",
+			lookup: func(m *mockJobLookup) boundedJobLookup {
+				return boundedJobLookup{mockJobLookup: m, maxDepth: 3, err: errors.New("down")}
+			}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			jobs := &mockJobLookup{jobs: map[string]*domain.Job{projectID + "/process": {ID: "job-process-1"}}}
+			enqueuer := &mockJobEnqueuer{}
+			oct := NewOnCompleteTrigger(nil, nil, tc.lookup(jobs), enqueuer, nil)
+			run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted, LineageDepth: tc.depth}
+			job := &domain.Job{ID: "job-1", ProjectID: projectID, OnCompleteTriggerJob: "process"}
+
+			oct.MaybeTrigger(context.Background(), run, job, nil)
+
+			assert.Len(t, enqueuer.calls, tc.enqueued)
+		})
+	}
 }
 
 // Unit tests for on_complete job triggers.
@@ -512,7 +559,7 @@ func TestChainDepth_Enforcement(t *testing.T) {
 	run := &domain.JobRun{
 		ID:           "run-1",
 		Status:       domain.RunStateCompleted,
-		LineageDepth: domain.MaxJobChainDepth, // at limit
+		LineageDepth: domain.DefaultMaxLineageDepth, // at limit
 	}
 	job := &domain.Job{
 		ID:                   "job-1",
@@ -606,7 +653,7 @@ func TestChainDepth_ExactlyAtLimit(t *testing.T) {
 	run := &domain.JobRun{
 		ID:           "run-ok",
 		Status:       domain.RunStateCompleted,
-		LineageDepth: domain.MaxJobChainDepth - 1,
+		LineageDepth: domain.DefaultMaxLineageDepth - 1,
 	}
 	job := &domain.Job{
 		ID:                   "job-1",
@@ -625,7 +672,7 @@ func TestChainDepth_ExactlyAtLimit(t *testing.T) {
 	run2 := &domain.JobRun{
 		ID:           "run-blocked",
 		Status:       domain.RunStateCompleted,
-		LineageDepth: domain.MaxJobChainDepth,
+		LineageDepth: domain.DefaultMaxLineageDepth,
 	}
 
 	oct.MaybeTrigger(context.Background(), run2, job, json.RawMessage(`{}`))
@@ -689,14 +736,14 @@ func FuzzChainDepthOverflow(f *testing.F) {
 		enqueuer.mu.Lock()
 		defer enqueuer.mu.Unlock()
 
-		if depth >= domain.MaxJobChainDepth {
+		if depth >= domain.DefaultMaxLineageDepth {
 			assert.Empty(t, enqueuer.
 				calls)
 		} else if depth >= 0 {
 			if len(enqueuer.calls) != 1 {
 				assert.Failf(t, "test failure",
 
-					"depth %d < max %d should trigger", depth, domain.MaxJobChainDepth)
+					"depth %d < max %d should trigger", depth, domain.DefaultMaxLineageDepth)
 			} else if enqueuer.calls[0].run.LineageDepth != depth+1 {
 				assert.Failf(t, "test failure",
 

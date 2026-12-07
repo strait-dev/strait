@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"strait/internal/config"
 	"strait/internal/domain"
@@ -75,7 +76,7 @@ func TestChildRunAdmission(t *testing.T) {
 
 	t.Run("SEC-080 concurrent spawns cannot pass the child cap", func(t *testing.T) {
 		parent := newParent(t)
-		seed(t, parent.ID, "parent_run_id", domain.MaxRunChildren-2)
+		seed(t, parent.ID, "parent_run_id", domain.DefaultMaxChildRuns-2)
 		seed(t, parent.ID, "continued_from_run_id", 1)
 
 		var wg conc.WaitGroup
@@ -94,19 +95,19 @@ func TestChildRunAdmission(t *testing.T) {
 			assert.Equal(t, http.StatusConflict, status(t, err), "%v", err)
 		}
 		assert.Equal(t, 1, created)
-		assert.Equal(t, domain.MaxRunChildren, count(t,
+		assert.Equal(t, domain.DefaultMaxChildRuns, count(t,
 			`SELECT count(*) FROM runs WHERE parent_run_id = $1 OR continued_from_run_id = $1`, parent.ID))
 
 		foreign, err := store.NewProjectScope(testutil.ID("project-foreign"))
 		require.NoError(t, err)
-		seen, err := st.CountChildRunsForUpdate(ctx, foreign, parent.ID, domain.MaxRunChildren)
+		seen, err := st.CountChildRunsForUpdate(ctx, foreign, parent.ID, domain.DefaultMaxChildRuns)
 		require.NoError(t, err)
 		assert.Zero(t, seen, "another project cannot count the parent's runs")
 	})
 
 	t.Run("SEC-080 a spawn refused at the cap leaves an awaiting parent running", func(t *testing.T) {
 		parent := newParent(t)
-		seed(t, parent.ID, "parent_run_id", domain.MaxRunChildren)
+		seed(t, parent.ID, "parent_run_id", domain.DefaultMaxChildRuns)
 
 		assert.Equal(t, http.StatusConflict, status(t, spawn(parent, childJob.Slug, true)))
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE id = $1 AND state = 'running'`, parent.ID))
@@ -123,5 +124,66 @@ func TestChildRunAdmission(t *testing.T) {
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, limited.ID))
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE id = $1 AND state = 'running'`, parent.ID))
 		assert.Equal(t, 1, count(t, `SELECT lineage_depth FROM runs WHERE definition_id = $1`, limited.ID))
+	})
+
+	t.Run("SEC-080 the project settings set the child cap and the depth", func(t *testing.T) {
+		bounded := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
+		require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: bounded, OrgID: "org-child-runs", Name: "bounded runs"}))
+		job := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &bounded})
+		parent := testutil.MustCreateRun(t, ctx, st, job, &testutil.RunOpts{Status: testutil.Ptr(domain.RunStateRunning)})
+		spawnFrom := func(run *domain.JobRun) error {
+			attemptCtx := context.WithValue(ctx, ctxRunAttemptKey, run.Attempt)
+			_, err := srv.handleSDKSpawn(attemptCtx, &SDKSpawnInput{RunID: run.ID, Body: SDKSpawnRequest{
+				JobSlug: job.Slug, ProjectID: bounded,
+			}})
+			return err
+		}
+		change := func(body UpdateProjectSettingsRequest) (*UpdateProjectSettingsOutput, error) {
+			caller := context.WithValue(ctx, ctxProjectIDKey, bounded)
+			return srv.handleUpdateProjectSettings(caller, &UpdateProjectSettingsInput{ProjectID: bounded, Body: body})
+		}
+		reason := func(t *testing.T, err error) []string {
+			t.Helper()
+			var refusal *typedAPIError
+			require.ErrorAs(t, err, &refusal)
+			return refusal.apiError.Details
+		}
+		// The first spawn caches the project as one that has changed nothing.
+		require.NoError(t, spawnFrom(parent))
+
+		out, err := change(UpdateProjectSettingsRequest{MaxChildRuns: testutil.Ptr(2), MaxLineageDepth: testutil.Ptr(1)})
+		require.NoError(t, err)
+		assert.Equal(t, 2, out.Body.MaxChildRuns)
+		assert.Equal(t, 1, out.Body.MaxLineageDepth)
+
+		require.NoError(t, spawnFrom(parent))
+		over := spawnFrom(parent)
+		assert.Equal(t, http.StatusConflict, status(t, over))
+		assert.Equal(t, []string{"reason=child_limit"}, reason(t, over))
+
+		var childID string
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT id FROM runs WHERE parent_run_id = $1 LIMIT 1`, parent.ID).Scan(&childID))
+		child, err := st.GetRun(ctx, childID)
+		require.NoError(t, err)
+		tooDeep := spawnFrom(child)
+		assert.Equal(t, http.StatusBadRequest, status(t, tooDeep))
+		assert.Equal(t, []string{"reason=depth_limit"}, reason(t, tooDeep))
+
+		for name, body := range map[string]UpdateProjectSettingsRequest{
+			"max_child_runs below 1":    {MaxChildRuns: testutil.Ptr(0)},
+			"max_child_runs over 10000": {MaxChildRuns: testutil.Ptr(10001)},
+			"max_lineage_depth below 1": {MaxLineageDepth: testutil.Ptr(0)},
+			"max_lineage_depth over 50": {MaxLineageDepth: testutil.Ptr(51)},
+		} {
+			_, err := change(body)
+			require.Error(t, err, name)
+			assert.Equal(t, http.StatusBadRequest, status(t, err), name)
+		}
+		_, err = change(UpdateProjectSettingsRequest{MaxChildRuns: testutil.Ptr(10000), MaxLineageDepth: testutil.Ptr(50)})
+		require.NoError(t, err, "the bounds themselves are accepted")
+		require.NoError(t, spawnFrom(parent))
+		require.NoError(t, st.UpdateRunStatus(ctx, child.ID, domain.RunStateQueued, domain.RunStateRunning,
+			map[string]any{"started_at": time.Now().UTC()}))
+		require.NoError(t, spawnFrom(child), "the child may spawn once the project allows its depth")
 	})
 }

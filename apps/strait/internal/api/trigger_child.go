@@ -13,15 +13,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// checkChildRunDepth stops runs from starting runs without end: a child sits one
-// level below its parent and the chain has a fixed length.
-func checkChildRunDepth(parent *domain.JobRun) error {
-	if parent.LineageDepth >= domain.MaxJobChainDepth {
-		return huma.Error400BadRequest(fmt.Sprintf("max lineage depth (%d) exceeded", domain.MaxJobChainDepth))
-	}
-	return nil
-}
-
 // childRun is a run that a running run asks for.
 type childRun struct {
 	parent *domain.JobRun
@@ -37,17 +28,29 @@ type childRun struct {
 }
 
 // createChildRun creates a run on behalf of its parent. The child passes the
-// same job check and admission as a trigger, and one parent holds at most
-// domain.MaxRunChildren of them.
+// same job check and admission as a trigger. The settings of the parent's project
+// bound how many runs one run starts and how deep a chain goes, so that runs
+// cannot start runs without end.
 func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 	if err := runs.CheckJob(child.job); err != nil {
-		return s.childRunAPIError(err, child.failure)
+		return s.childRunAPIError(ctx, err, child.failure)
+	}
+	parentQuota, err := s.quotaCache.Get(ctx, child.parent.ProjectID)
+	if err != nil {
+		return huma.Error500InternalServerError("failed to load project quota")
+	}
+	maxChildren, maxDepth := parentQuota.RunLineageLimits()
+	if child.parent.LineageDepth >= maxDepth {
+		return triggerRefusal(http.StatusBadRequest, ErrorCodeBadRequest,
+			fmt.Sprintf("max lineage depth (%d) exceeded", maxDepth), "depth_limit")
 	}
 	child.run.LineageDepth = child.parent.LineageDepth + 1
 
-	quota, err := s.quotaCache.Get(ctx, child.job.ProjectID)
-	if err != nil {
-		return huma.Error500InternalServerError("failed to load project quota")
+	quota := parentQuota
+	if child.job.ProjectID != child.parent.ProjectID {
+		if quota, err = s.quotaCache.Get(ctx, child.job.ProjectID); err != nil {
+			return huma.Error500InternalServerError("failed to load project quota")
+		}
 	}
 	if err := s.checkTriggerDailyCostBudget(ctx, child.job.ProjectID, quota); err != nil {
 		return err
@@ -59,13 +62,13 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 
 	err = s.withTriggerLimitGuard(ctx, child.job, quota, func(guardCtx context.Context, guardTx store.DBTX) error {
 		return s.withTriggerTx(guardCtx, guardTx, func(txCtx context.Context, tx store.DBTX) error {
-			children, err := s.store.CountChildRunsForUpdate(txCtx, parentScope, child.parent.ID, domain.MaxRunChildren)
+			children, err := s.store.CountChildRunsForUpdate(txCtx, parentScope, child.parent.ID, maxChildren)
 			if err != nil {
 				return err
 			}
-			if children >= domain.MaxRunChildren {
+			if children >= maxChildren {
 				return triggerRefusal(http.StatusConflict, ErrorCodeConflict,
-					fmt.Sprintf("run reached its limit of %d child runs", domain.MaxRunChildren), "child_limit")
+					fmt.Sprintf("run reached its limit of %d child runs", maxChildren), "child_limit")
 			}
 			if err := s.holdParentClaim(txCtx, tx, child.parent.ID); err != nil {
 				return err

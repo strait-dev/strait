@@ -91,13 +91,17 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 	}
 
 	// Enforce max chain depth to prevent infinite loops.
-	if run.LineageDepth >= domain.MaxJobChainDepth {
+	maxDepth, ok := t.maxLineageDepth(ctx, job.ProjectID)
+	if !ok {
+		return
+	}
+	if run.LineageDepth >= maxDepth {
 		t.logger.Warn("job chain depth limit reached, skipping downstream trigger",
 			"job_id", job.ID,
 			"run_id", run.ID,
 			"target_slug", slug,
 			"lineage_depth", run.LineageDepth,
-			"max_depth", domain.MaxJobChainDepth,
+			"max_depth", maxDepth,
 		)
 		return
 	}
@@ -156,6 +160,31 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		"trigger_type", triggeredBy,
 		"lineage_depth", downstreamRun.LineageDepth,
 	)
+}
+
+// projectSettingsLookup is the part of the job lookup that knows the settings of
+// a project.
+type projectSettingsLookup interface {
+	GetProjectSettings(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
+}
+
+// maxLineageDepth is how deep a chain of the project may go. ok is false when it
+// cannot be read, and nothing is chained then.
+func (t *OnCompleteTrigger) maxLineageDepth(ctx context.Context, projectID string) (depth int, ok bool) {
+	lookup, known := t.jobLookup.(projectSettingsLookup)
+	if !known {
+		return domain.DefaultMaxLineageDepth, true
+	}
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return 0, false
+	}
+	settings, err := lookup.GetProjectSettings(ctx, scope)
+	if err != nil {
+		t.logger.Warn("chained job: project settings check failed", "project_id", projectID, "error", err)
+		return 0, false
+	}
+	return settings.MaxLineageDepth, true
 }
 
 // projectRunnableLookup is the part of the job lookup that knows whether a

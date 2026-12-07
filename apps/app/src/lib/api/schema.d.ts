@@ -115,7 +115,7 @@ export type paths = {
     put?: never;
     /**
      * Continue execution
-     * @description Signals that the run should continue with a new execution step.
+     * @description Signals that the run should continue with a new execution step. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.
      */
     post: operations["sdk-continue"];
     delete?: never;
@@ -343,7 +343,7 @@ export type paths = {
     put?: never;
     /**
      * Spawn a child run
-     * @description Spawns a child run from within the current run for fan-out patterns.
+     * @description Spawns a child run from within the current run for fan-out patterns. The child passes the same limits as a trigger, and a disabled or paused job refuses it. The project settings max_child_runs and max_lineage_depth bound how many runs a run starts and how deep its chain goes.
      */
     post: operations["sdk-spawn"];
     delete?: never;
@@ -1907,7 +1907,7 @@ export type paths = {
     put?: never;
     /**
      * Dispatch an event
-     * @description Dispatches an event that triggers matching subscriptions. A 503 means the event was not accepted for every matching subscription; send the same event again.
+     * @description Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means a target failed or the event could not be stored; send the same event again. A dedupe_key (or Idempotency-Key header) makes that redelivery retry only the targets that failed.
      */
     post: operations["dispatch-event"];
     delete?: never;
@@ -5999,6 +5999,25 @@ export type components = {
       project_id: string;
       source: string;
     };
+    DispatchEventResponse: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://api.strait.dev/schemas/DispatchEventResponse.json
+       */
+      readonly $schema?: string;
+      /**
+       * Format: int64
+       * @description Runs this delivery started
+       */
+      dispatched: number;
+      /** @description An earlier delivery stored the event */
+      duplicate: boolean;
+      event_id: string;
+      /** @description What each target did */
+      results: components["schemas"]["InboundEventOutcome"][] | null;
+      source: string;
+    };
     DropDeadletterResponse: {
       /**
        * Format: uri
@@ -6193,6 +6212,15 @@ export type components = {
        * @example ok
        */
       status: string;
+    };
+    InboundEventOutcome: {
+      reason?: string;
+      /** @enum {string} */
+      result: "started" | "woke" | "rejected" | "failed";
+      run_id?: string;
+      subscription_id?: string;
+      target_id?: string;
+      target_type: string;
     };
     Job: {
       /**
@@ -6718,10 +6746,28 @@ export type components = {
        * @example https://api.strait.dev/schemas/ProjectSettingsResponse.json
        */
       readonly $schema?: string;
+      /**
+       * Format: int64
+       * @description Most runs one run may spawn or continue into
+       */
+      max_child_runs: number;
       /** Format: int64 */
       max_key_lifetime_days: number;
-      plan_tier: string;
+      /**
+       * Format: int64
+       * @description How far below the first run of its chain a run may be created
+       */
+      max_lineage_depth: number;
+      /** Format: int64 */
+      min_schedule_interval_secs: number;
+      preferences: components["schemas"]["ProjectPreferences"];
       project_id: string;
+      /** Format: int64 */
+      retention_record_days: number;
+      retention_record_forever: boolean;
+      /** Format: int64 */
+      retention_runs_days: number;
+      timezone: string;
     };
     PurgeEventTriggersRequest: {
       /**
@@ -7499,8 +7545,27 @@ export type components = {
        * @example https://api.strait.dev/schemas/UpdateProjectSettingsRequest.json
        */
       readonly $schema?: string;
+      /**
+       * Format: int64
+       * @description 1 to 10000. Defaults to 1000
+       */
+      max_child_runs?: number;
       /** Format: int64 */
       max_key_lifetime_days?: number;
+      /**
+       * Format: int64
+       * @description 1 to 50. Defaults to 10
+       */
+      max_lineage_depth?: number;
+      /** Format: int64 */
+      min_schedule_interval_secs?: number;
+      preferences?: components["schemas"]["ProjectPreferences"];
+      /** Format: int64 */
+      retention_record_days?: number;
+      retention_record_forever?: boolean;
+      /** Format: int64 */
+      retention_runs_days?: number;
+      timezone?: string;
     };
     UpdateRoleRequest: {
       /**
@@ -12862,9 +12927,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["DispatchEventResponse"];
         };
       };
       /** @description Bad Request */
@@ -12930,13 +12993,13 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Service Unavailable */
+      /** @description A target failed: the body says what each target did, and the targets that succeeded stay done. When the event could not be stored the body is an error and nothing was started. Send the same event again in both cases. */
       503: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorResponse"];
+          "application/json": components["schemas"]["DispatchEventResponse"] | components["schemas"]["ErrorResponse"];
         };
       };
     };

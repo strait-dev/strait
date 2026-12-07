@@ -55,9 +55,11 @@ Canceling a run takes effect at once. A connected worker running it receives a c
 A running run starts further runs through the SDK: `spawn` creates a child run, and `continue`
 creates the next run of a chain.
 
-- A run starts at most 1000 runs, spawned and continued together. The next call answers `409` with
-  the reason `child_limit`.
-- A chain is at most 10 runs deep. A run at that depth answers `400` to `spawn` and `continue`.
+- A run starts at most `max_child_runs` runs (default 1000), spawned and continued together. The
+  next call answers `409` with the reason `child_limit`.
+- A chain goes at most `max_lineage_depth` runs (default 10) below its first run. A run at that depth
+  answers `400` with the reason `depth_limit` to `spawn` and `continue`.
+- Both are [settings](/concepts/projects#settings) of the calling run's project.
 - A new run passes the same limits as a trigger: the project quotas, the job rate limit and the
   dead letter cap. A refused call creates nothing and leaves the calling run as it was.
 - A disabled job answers `400` with the reason `job_disabled`, and a paused job `409` with the

@@ -251,7 +251,7 @@ func TestMaybeTriggerOnFailure_ChainDepthLimit(t *testing.T) {
 	run := &domain.JobRun{
 		ID:           "run-deep",
 		Status:       domain.RunStateDeadLetter,
-		LineageDepth: domain.MaxJobChainDepth, // already at max
+		LineageDepth: domain.DefaultMaxLineageDepth, // already at max
 	}
 	job := &domain.Job{
 		ID:                  "job-1",
