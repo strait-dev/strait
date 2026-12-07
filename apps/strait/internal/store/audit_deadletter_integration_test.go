@@ -393,7 +393,7 @@ func TestDropAuditEventDeadletterWithAudit_InsertsAuditAndDeletesRow(t *testing.
 		`
 		SELECT
 			(SELECT COUNT(*) FROM audit_events_deadletter WHERE id = $1 AND project_id = $2),
-			(SELECT COUNT(*) FROM audit_events WHERE id = $3 AND project_id = $2 AND action = $4 AND resource_id = $1)
+			(SELECT COUNT(*) FROM audit_events WHERE id = $3 AND project_id = $2 AND action = $4 AND resource_id = $1::text)
 	`,
 
 		dlqID, projectID,

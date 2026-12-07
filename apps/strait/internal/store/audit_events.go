@@ -886,14 +886,14 @@ func (q *Queries) deleteAuditEventsBefore(ctx context.Context, projectID string,
 //
 // Emits one tombstone anchor row per affected (project, shard) pair. Per
 // project the trim + tombstones run in their own transaction by calling
-// DeleteAuditEventsBefore. Chunking per project bounds the largest
+// deleteAuditEventsBefore. Chunking per project bounds the largest
 // transaction's footprint (rows held, advisory locks held, WAL volume) to a
 // single tenant's retention window — a fleet-wide reaper sweep no longer
 // produces one mega-tx that holds every project's chain lock simultaneously
 // and risks long autovacuum delays / replication lag.
 //
 // The cross-project consistency story: each project's trim is atomic with
-// its own tombstones (DeleteAuditEventsBefore wraps a single tx), and the
+// its own tombstones (deleteAuditEventsBefore wraps a single tx), and the
 // enumeration is taken in autocommit. A project that grows a row < cutoff
 // after enumeration but before we reach it will be skipped this tick and
 // picked up on the next reaper run — identical to the per-project

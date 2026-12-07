@@ -108,8 +108,8 @@ The linter reports migrations numbered above `migrationlint.BaselineCutoff`, the
 file. The baseline creates every table from zero, so rules about live tables do not apply to it.
 `TestMigrationRoundtrip_EveryMigration` rolls each migration back and forward on a real Postgres
 and requires the schema to match, so a `down` file that leaves a column default, index or
-constraint behind fails it. `TestSchemaEquivalence` requires the baseline to build the same
-database as the `v1` history.
+constraint behind fails it. `TestSchemaConformance` in `internal/store` pins the key and
+reference types of every table.
 
 Done when `migrate status` lists the new migration as applied, both files are in the commit,
 and the integration tests pass.

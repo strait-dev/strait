@@ -54,8 +54,8 @@ func TestDISP157_SecretsStayOutOfLogsRunsAndEvents(t *testing.T) {
 		jobSecret     = "disp157-job-secret"
 		urlSecret     = "disp157-url-token"
 		redirectToken = "disp157-redirect-token"
-		projectID     = "project-disp157"
 	)
+	projectID := testutil.ID("project-disp157")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

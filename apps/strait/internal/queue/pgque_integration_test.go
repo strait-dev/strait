@@ -1973,7 +1973,7 @@ func TestPgQue_WorkerEnvironmentClaimsAreUniqueAndComplete(t *testing.T) {
 		`
 		SELECT COUNT(*), COUNT(DISTINCT run_id)
 		FROM job_run_active_claims
-		WHERE run_id = ANY($1::text[])`,
+		WHERE run_id = ANY($1::uuid[])`,
 
 		allRunIDs,
 	).Scan(&claimRows, &distinctClaimedRuns))

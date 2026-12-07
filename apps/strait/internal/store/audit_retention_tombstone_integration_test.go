@@ -284,7 +284,7 @@ func TestVerifyAuditChain_RejectsDeletedPrefixWithoutTombstone(t *testing.T) {
 
 	if _, err := testDB.Pool.Exec(ctx, `
 		DELETE FROM audit_events
-		WHERE id = ANY($1::text[])
+		WHERE id = ANY($1::uuid[])
 	`, ids[:2]); err != nil {
 		require.Failf(t, "test failure",
 

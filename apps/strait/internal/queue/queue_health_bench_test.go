@@ -20,6 +20,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc"
@@ -427,7 +428,7 @@ func TestQueueHealthBench(t *testing.T) {
 
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-health-bench")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-bench"))
 	benchQ := mustHealthBenchQueue(t, ctx, cfg)
 	if maxConns := testDB.Pool.Stat().MaxConns(); maxConns < int32(cfg.Workers+2) {
 		t.Logf("warning: DB pool max connections (%d) is lower than workers plus producer/sampler (%d); set STRAIT_TEST_DB_MAX_CONNS for capacity benchmarks", maxConns, cfg.Workers+2)
@@ -579,7 +580,7 @@ func TestQueueHealthBench_WithLongTxn(t *testing.T) {
 
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-health-longtxn")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-longtxn"))
 	benchQ := mustHealthBenchQueue(t, ctx, cfg)
 
 	if _, err := testDB.Pool.Exec(ctx, "ANALYZE job_runs, job_run_state"); err != nil {
@@ -744,7 +745,7 @@ func TestQueueHealthBench_WithLogicalSlot(t *testing.T) {
 
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-health-logical-slot")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-logical-slot"))
 	benchQ := mustHealthBenchQueue(t, ctx, cfg)
 
 	var walLevel string

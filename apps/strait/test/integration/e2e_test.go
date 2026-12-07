@@ -26,7 +26,7 @@ import (
 
 const (
 	straitBase  = "http://localhost:8080"
-	projectID   = "test-project"
+	projectID   = "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f"
 	testTimeout = 120 * time.Second
 )
 
