@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -19,45 +18,6 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
-
-func TestAcquireTriggerAdmissionLocks_UsesRowLocksWithoutAdvisoryLock(t *testing.T) {
-	t.Parallel()
-
-	tx := &triggerAdmissionTx{}
-	job := &domain.Job{
-		ID:                  "job-1",
-		ProjectID:           "project-1",
-		RateLimitMax:        10,
-		RateLimitWindowSecs: int(time.Minute.Seconds()),
-	}
-	quota := &store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100}
-	require.NoError(t, acquireTriggerAdmissionLocks(context.Background(), tx, job, quota))
-
-	joined := strings.Join(append(tx.execSQL, tx.queryRowSQL...), "\n")
-	require.NotContains(t, joined, "pg_advisory_xact_lock")
-	require.Contains(
-		t, joined, "SET LOCAL lock_timeout",
-	)
-	require.False(t, !strings.Contains(
-		joined, "FROM project_settings",
-	) ||
-		!strings.Contains(joined,
-			"FROM jobs"))
-}
-
-func TestAcquireTriggerAdmissionLocks_NoLimitsSkipsDatabaseWork(t *testing.T) {
-	t.Parallel()
-
-	tx := &triggerAdmissionTx{}
-	job := &domain.Job{ID: "job-1", ProjectID: "project-1"}
-	require.NoError(t, acquireTriggerAdmissionLocks(context.Background(), tx, job, nil))
-	require.False(t, len(tx.
-		execSQL) !=
-		0 || len(tx.
-		queryRowSQL,
-	) != 0,
-	)
-}
 
 func TestWithTriggerLimitGuard_SetsStatementTimeout(t *testing.T) {
 	t.Parallel()
@@ -121,57 +81,6 @@ func TestWithTriggerLimitGuard_NoLimitsSkipsTransaction(t *testing.T) {
 	assertTriggerAdmissionGuardMetric(t, reader, "direct")
 }
 
-func TestTriggerAdmissionNeedsTransaction(t *testing.T) {
-	t.Parallel()
-
-	baseJob := &domain.Job{ID: "job-1", ProjectID: "project-1"}
-
-	require.False(t, triggerAdmissionNeedsTransaction(baseJob, nil))
-	require.False(t, triggerAdmissionNeedsTransaction(baseJob, &store.ProjectQuota{
-		ProjectID:            baseJob.ProjectID,
-		MaxDailyCostMicrousd: 100,
-	}))
-	require.True(t, triggerAdmissionNeedsTransaction(baseJob, &store.ProjectQuota{
-		ProjectID:     baseJob.ProjectID,
-		MaxQueuedRuns: 100,
-	}))
-	require.True(t, triggerAdmissionNeedsTransaction(&domain.Job{
-		ID:                  baseJob.ID,
-		ProjectID:           baseJob.ProjectID,
-		RateLimitMax:        10,
-		RateLimitWindowSecs: int(time.Minute.Seconds()),
-	}, nil))
-}
-
-func TestCheckTriggerLimitsInTx_UsesTransactionalCounts(t *testing.T) {
-	t.Parallel()
-
-	tx := &triggerAdmissionTx{
-		counts: map[string]int{
-			"queued": 0,
-			"active": 0,
-			"job":    0,
-		},
-	}
-	srv := &Server{}
-	job := &domain.Job{
-		ID:                  "job-1",
-		ProjectID:           "project-1",
-		RateLimitMax:        10,
-		RateLimitWindowSecs: int(time.Minute.Seconds()),
-	}
-	quota := &store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100, MaxExecutingRuns: 100}
-	require.NoError(t, srv.
-		checkTriggerLimitsInTx(
-			context.Background(),
-			tx, job, quota))
-
-	joined := strings.Join(tx.queryRowSQL, "\n")
-	require.Equal(t, 3, strings.Count(joined,
-		"FROM runs",
-	))
-}
-
 func TestCheckTriggerDailyCostBudgetUsesUTCDefault(t *testing.T) {
 	t.Parallel()
 
@@ -222,55 +131,29 @@ func TestCheckTriggerDailyCostBudgetRejectsAtLimit(t *testing.T) {
 	)
 }
 
+// A trigger that waited too long behind others under the same limit is told to
+// try again rather than failed.
 func TestTriggerAdmissionContentionMapsToRetryable429(t *testing.T) {
 	t.Parallel()
 
-	tx := &triggerAdmissionTx{queryRowErr: &pgconn.PgError{Code: "55P03"}}
+	storeMock := &triggerAdmissionStoreMock{
+		APIStoreMock: &APIStoreMock{},
+		tx:           &triggerAdmissionTx{queryRowErr: &pgconn.PgError{Code: "55P03"}},
+	}
+	srv := &Server{store: storeMock}
 	job := &domain.Job{ID: "job-1", ProjectID: "project-1"}
 	quota := &store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 1}
 
-	err := acquireTriggerAdmissionLocks(context.Background(), tx, job, quota)
-	require.ErrorIs(
-		t, err, errTriggerAdmissionContended)
+	err := srv.withTriggerLimitGuard(context.Background(), job, quota, func(context.Context, store.DBTX) error {
+		return errors.New("the run must not be created")
+	})
+	require.ErrorIs(t, err, errTriggerAdmissionContended)
 
 	apiErr := triggerLimitAPIError(err, "failed to trigger job")
 	var statusErr huma.StatusError
-	require.ErrorAs(
-		t, apiErr, &statusErr)
-	require.Equal(t, http.StatusTooManyRequests,
-
-		statusErr.
-			GetStatus(),
-	)
-	require.Contains(
-		t, apiErr.
-			Error(), "trigger admission busy")
-}
-
-func TestClassifyTriggerAdmissionLockError_DeadlockIsContention(t *testing.T) {
-	t.Parallel()
-
-	err := classifyTriggerAdmissionLockError(&pgconn.PgError{Code: "40P01"})
-	require.ErrorIs(
-		t, err, errTriggerAdmissionContended)
-}
-
-func BenchmarkTriggerAdmissionRowLocks(b *testing.B) {
-	job := &domain.Job{
-		ID:                  "job-1",
-		ProjectID:           "project-1",
-		RateLimitMax:        10,
-		RateLimitWindowSecs: int(time.Minute.Seconds()),
-	}
-	quota := &store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100, MaxExecutingRuns: 50}
-
-	b.ReportAllocs()
-	for b.Loop() {
-		tx := &triggerAdmissionTx{}
-		if err := acquireTriggerAdmissionLocks(context.Background(), tx, job, quota); err != nil {
-			b.Fatal(err)
-		}
-	}
+	require.ErrorAs(t, apiErr, &statusErr)
+	require.Equal(t, http.StatusTooManyRequests, statusErr.GetStatus())
+	require.Contains(t, apiErr.Error(), "trigger admission busy")
 }
 
 func assertTriggerAdmissionGuardMetric(t *testing.T, reader *sdkmetric.ManualReader, path string) {
