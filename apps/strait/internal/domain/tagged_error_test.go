@@ -25,6 +25,7 @@ func sampleTaggedErrors() []TaggedError {
 		&HeldActionRunStateError{RunState: RunStateRunning},
 		&RunDefinitionError{Kind: RunKindExternal, Missing: false},
 		&InvalidTagError{Problem: TagEmptyKey, Index: 0},
+		&TriggerWindowError{Field: "batch_window_secs", Secs: MaxTriggerWindowSecs + 1},
 		&PayloadTooLargeError{Size: MaxValueSize + 1, Limit: MaxValueSize},
 		&InvalidAmountError{Problem: AmountNegative},
 		&InvalidMetadataError{Problem: MetadataTooDeep},

@@ -43,6 +43,7 @@ var (
 	_ TaggedError = (*InvalidMetadataError)(nil)
 	_ TaggedError = (*RunNotFoundError)(nil)
 	_ TaggedError = (*UndecodableError)(nil)
+	_ TaggedError = (*TriggerWindowError)(nil)
 )
 
 // taggedErrors lists one constructor per tagged error, for DecodeError.
@@ -59,6 +60,7 @@ var taggedErrors = []func() TaggedError{
 	func() TaggedError { return &InvalidMetadataError{} },
 	func() TaggedError { return &RunNotFoundError{} },
 	func() TaggedError { return &UndecodableError{} },
+	func() TaggedError { return &TriggerWindowError{} },
 }
 
 const errorTagField = "_tag"

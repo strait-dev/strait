@@ -10,13 +10,31 @@ const MaxTriggerWindowSecs = 24 * 60 * 60
 // MaxTriggerWindowSecs.
 type TriggerWindowError struct {
 	// Field is the job setting at fault.
-	Field string
-	Secs  int
+	Field string `json:"field"`
+	Secs  int    `json:"secs"`
 }
 
 // Error implements error.
 func (e *TriggerWindowError) Error() string {
 	return fmt.Sprintf("%s must not exceed %d (24 hours), got %d", e.Field, MaxTriggerWindowSecs, e.Secs)
+}
+
+// ErrorTag implements TaggedError.
+func (e *TriggerWindowError) ErrorTag() string { return "TriggerWindowTooLong" }
+
+// ErrorKind implements TaggedError.
+func (e *TriggerWindowError) ErrorKind() ErrorKind { return ErrorKindInvalid }
+
+// MarshalJSON implements json.Marshaler.
+func (e *TriggerWindowError) MarshalJSON() ([]byte, error) {
+	type fields TriggerWindowError
+	return marshalTaggedError(e.ErrorTag(), (*fields)(e))
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (e *TriggerWindowError) UnmarshalJSON(data []byte) error {
+	type fields TriggerWindowError
+	return unmarshalTaggedError(data, e.ErrorTag(), (*fields)(e), "field", "secs")
 }
 
 // ValidateTriggerWindows checks a job's debounce and batch windows.
