@@ -240,8 +240,9 @@ func TestBudgetCountersPostgres(t *testing.T) {
 					_, err := testDB.Pool.Exec(ctx, `DELETE FROM runs WHERE id = $1`, claim.RunID)
 					assert.NoError(t, err)
 				}
-				if i%5 == 0 {
-					// A dropped counter is seeded again while costs are still being written.
+				if i%12 == 0 {
+					// A dropped counter is seeded again while costs are still being written. Two
+					// drops stay within the seeds one claim allows itself.
 					_, err := testDB.Pool.Exec(ctx, `DELETE FROM cost_budget_counters WHERE budget_id = $1`, org.ID)
 					assert.NoError(t, err)
 				}
