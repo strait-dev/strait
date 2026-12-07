@@ -6035,7 +6035,7 @@ func TestListCronWorkflows(t *testing.T) {
 
 			"set cron suspended error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE projects SET suspended = true WHERE id = $1`, suspendedProject.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE projects SET suspended_at = now() WHERE id = $1`, suspendedProject.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"suspend project error = %v", err)
