@@ -81,7 +81,7 @@ func TestProjectReadsWithoutATransaction(t *testing.T) {
 		return rec
 	}
 
-	t.Run("REST-148 a read costs one round trip per statement", func(t *testing.T) {
+	t.Run("REST-183 a read costs one round trip per statement", func(t *testing.T) {
 		require.Equal(t, http.StatusOK, get("/v1/jobs/"+jobA.ID, projectA).Code)
 		counter.Reset()
 		rec := get("/v1/jobs/"+jobA.ID, projectA)
