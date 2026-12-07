@@ -60,8 +60,8 @@ func TestTriggerLimitGuardKeepsTimeoutsInsideTheGuard(t *testing.T) {
 		name    string
 		guarded error
 	}{
-		{name: "REST-145 an admitted trigger leaves the request timeouts as they were"},
-		{name: "REST-145 a refused trigger leaves the request timeouts as they were", guarded: errGuarded},
+		{name: "REST-180 an admitted trigger leaves the request timeouts as they were"},
+		{name: "REST-180 a refused trigger leaves the request timeouts as they were", guarded: errGuarded},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

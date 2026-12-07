@@ -228,8 +228,8 @@ func TestReadScopeReportsMalformedIDs(t *testing.T) {
 		sql  string
 		arg  any
 	}{
-		{name: "REST-146 refused by the server", sql: `SELECT id::text FROM jobs WHERE id = $1`, arg: "not-a-uuid"},
-		{name: "REST-146 refused before it is sent", sql: `SELECT id::text FROM jobs WHERE id = ANY($1::uuid[])`, arg: []string{"not-a-uuid"}},
+		{name: "REST-181 refused by the server", sql: `SELECT id::text FROM jobs WHERE id = $1`, arg: "not-a-uuid"},
+		{name: "REST-181 refused before it is sent", sql: `SELECT id::text FROM jobs WHERE id = ANY($1::uuid[])`, arg: []string{"not-a-uuid"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			reporting, ids := store.ContextWithMalformedIDs(ctx)

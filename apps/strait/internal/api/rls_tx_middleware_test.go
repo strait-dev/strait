@@ -346,8 +346,8 @@ func TestRLSTxMiddleware_ResponseBufferLimit(t *testing.T) {
 		method     string
 		wantBegins int32
 	}{
-		{name: "REST-147 an oversized write response rolls back", method: http.MethodPost, wantBegins: 1},
-		{name: "REST-147 an oversized read response is refused", method: http.MethodGet},
+		{name: "REST-182 an oversized write response rolls back", method: http.MethodPost, wantBegins: 1},
+		{name: "REST-182 an oversized read response is refused", method: http.MethodGet},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -376,7 +376,7 @@ func TestRLSTxMiddleware_ReadsOpenNoTransaction(t *testing.T) {
 	t.Parallel()
 
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions} {
-		t.Run("REST-148 "+method+" opens no transaction", func(t *testing.T) {
+		t.Run("REST-183 "+method+" opens no transaction", func(t *testing.T) {
 			t.Parallel()
 			var begins atomic.Int32
 			srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
@@ -407,7 +407,7 @@ func TestRLSTxMiddleware_ReadsOpenNoTransaction(t *testing.T) {
 // A pooled buffer must never carry one response into the next, and a buffer that
 // grew past the pooled size is dropped.
 func TestBufferedResponseWriter_Release(t *testing.T) {
-	t.Run("REST-147 a released buffer starts the next response empty", func(t *testing.T) {
+	t.Run("REST-182 a released buffer starts the next response empty", func(t *testing.T) {
 		for range 100 {
 			first := newBufferedResponseWriter(maxRLSBufferedResponseBytes)
 			_, err := first.Write([]byte("secret of one tenant"))
@@ -424,7 +424,7 @@ func TestBufferedResponseWriter_Release(t *testing.T) {
 		}
 	})
 
-	t.Run("REST-147 a large buffer is not kept", func(t *testing.T) {
+	t.Run("REST-182 a large buffer is not kept", func(t *testing.T) {
 		large := newBufferedResponseWriter(maxRLSBufferedResponseBytes)
 		_, err := large.Write(make([]byte, maxPooledResponseBytes+1))
 		require.NoError(t, err)
