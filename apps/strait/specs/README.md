@@ -13,6 +13,8 @@ which function or statement each action stands for.
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
 | [record](record/README.md) | the per-project hash chain: concurrent appends, crashes, retention, verification |
 | [budgets](budgets/README.md) | one cost budget shared by runs: reservations, cost settlement, held runs and their release |
+| [retention](retention/README.md) | run retention against idempotency keys, replays and the ready-event sweep |
+| [purge](purge/README.md) | the purge of a deleted project against a revive, a run insert and a crash |
 
 ## Running
 
