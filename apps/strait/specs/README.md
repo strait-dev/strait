@@ -16,6 +16,7 @@ which function or statement each action stands for.
 | [retention](retention/README.md) | run retention against idempotency keys, replays and the ready-event sweep |
 | [debounce](debounce/README.md) | a debounce key's pending row: triggers, the poller and the sweep |
 | [purge](purge/README.md) | the purge of a deleted project against a revive, a run insert and a crash, and the delete of its Record |
+| [delete-alert](delete-alert/README.md) | the sweep that tells the operator about a project delete, against revives, a second scheduler and a crash |
 
 ## Running
 
