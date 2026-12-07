@@ -69,7 +69,8 @@ The model is `specs/logdrain/LogDrain.tla`.
 - Errors and logs never carry a drain's credentials or the query of its URL. Redirects are not
   followed, and the endpoint is checked against the SSRF guard before every request.
 - `level_filter` matches in any case, and an event with no level is `info`. It applies to the whole
-  timeline, so a filter without `info` leaves out the state changes. The API accepts only
+  timeline, state changes included: those are `error` for `failed`, `timed_out` and `dead_letter`,
+  `warn` for `canceled`, and `info` otherwise (`store.runTimelineEffect`). The API accepts only
   `domain.LogLevels`; each also matches its aliases (`domain.LogLevelSpellings`). A filter stored
   before that check may hold another name, which matches only entries spelled the same; the worker
   logs such a drain once.

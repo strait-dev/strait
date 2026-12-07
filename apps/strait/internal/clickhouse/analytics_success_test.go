@@ -568,3 +568,21 @@ func TestPgHealthAdapter_QueryErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "queue depth")
 }
+
+// A state change is not a failure reason, whatever its level: its message only
+// names the state the run moved to.
+func TestGetRunFailureReasonsLeavesOutStateChanges(t *testing.T) {
+	t.Parallel()
+
+	state := &scriptedSQLState{queries: []scriptedQuery{{
+		columns: []string{"message_class", "count", "last_seen", "example_run_id"},
+	}}}
+	s := NewAnalyticsStore(newScriptedClient(t, state), nil)
+	to := time.Now()
+
+	_, err := s.GetRunFailureReasons(context.Background(), "proj-1", to.Add(-time.Hour), to, 10)
+
+	require.NoError(t, err)
+	require.Len(t, state.statements, 1)
+	assert.Contains(t, state.statements[0].sql, "event_type != 'state_changed'")
+}

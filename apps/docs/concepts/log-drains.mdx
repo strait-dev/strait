@@ -90,7 +90,7 @@ The `level_filter` field names the levels a drain receives: `debug`, `info`, `wa
 - Names are accepted in any case and stored in lowercase, each once.
 - Any other name is refused with `400` and the code `bad_request`, when a drain is created or updated. The answer lists the names it did not know.
 - An event with no level counts as `info`. A `warn` filter also receives events logged as `warning`, `error` also `err`, and `info` also `information` and `informational`.
-- The entries Strait writes when a run changes state have the level `info`, so a filter without `info` leaves them out.
+- The entry Strait writes when a run changes state has the level of its outcome, so `["error", "warn"]` still tells you which runs did not succeed. See [State moves](#state-moves).
 
 A filter saved before names were checked keeps any name Strait does not know. Update the drain with a valid `level_filter` to clear it.
 
@@ -120,7 +120,13 @@ Fields: timestamp (ISO 8601), level (debug/info/warn/error), message, run_id, jo
 
 ### State moves
 
-A drain also receives the entry Strait writes to a run's timeline each time the run changes state, along with what the run logged. These entries have `type` `state_changed`, `level` `info`, a message such as `run moved to completed`, and `data` with `from`, `to`, and `attempt`. To keep only what your code logged, drop entries of that type at your endpoint.
+A drain also receives the entry Strait writes to a run's timeline each time the run changes state, along with what the run logged. These entries have `type` `state_changed`, a message such as `run moved to completed`, and `data` with `from`, `to`, and `attempt`. To keep only what your code logged, drop entries of that type at your endpoint.
+
+| The run moved to | Level of the entry |
+| :--- | :--- |
+| `failed`, `timed_out`, `dead_letter` | `error` |
+| `canceled` | `warn` |
+| Any other state, including `completed` and `expired` | `info` |
 
 ## Configuration
 

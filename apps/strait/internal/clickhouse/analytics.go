@@ -548,7 +548,8 @@ func (s *AnalyticsStore) GetRunDurationDistribution(ctx context.Context, project
 	return buckets, nil
 }
 
-// GetRunFailureReasons returns top failure messages from run events.
+// GetRunFailureReasons returns top failure messages from run events. A state
+// change is left out: its message only names the state the run moved to.
 func (s *AnalyticsStore) GetRunFailureReasons(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.RunFailureReason, error) {
 	query := `
 		SELECT message_class,
@@ -556,7 +557,8 @@ func (s *AnalyticsStore) GetRunFailureReasons(ctx context.Context, projectID str
 			max(created_at) AS last_seen,
 			any(run_id) AS example_run_id
 		FROM run_events
-		WHERE project_id = ? AND level = 'error' AND created_at >= ? AND created_at < ?
+		WHERE project_id = ? AND level = 'error' AND event_type != 'state_changed'
+			AND created_at >= ? AND created_at < ?
 		GROUP BY message_class
 		ORDER BY count DESC
 		LIMIT ?`
