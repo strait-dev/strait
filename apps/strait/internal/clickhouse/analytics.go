@@ -1279,16 +1279,22 @@ func (s *AnalyticsStore) GetEventVolume(ctx context.Context, projectID string, f
 
 // GetEventLatency returns aggregate event wait duration statistics.
 func (s *AnalyticsStore) GetEventLatency(ctx context.Context, projectID string, from, to time.Time) (*store.EventLatencyStats, error) {
+	// A wait's row can be written twice, so each wait is taken once. An
+	// aggregate of no rows is NaN, which a JSON response cannot carry.
 	query := `
 		SELECT
-			coalesce(avg(wait_duration_ms), 0) AS avg_ms,
-			coalesce(quantile(0.50)(wait_duration_ms), 0) AS p50_ms,
-			coalesce(quantile(0.95)(wait_duration_ms), 0) AS p95_ms,
-			coalesce(quantile(0.99)(wait_duration_ms), 0) AS p99_ms,
+			ifNotFinite(avg(waited_ms), 0) AS avg_ms,
+			ifNotFinite(quantile(0.50)(waited_ms), 0) AS p50_ms,
+			ifNotFinite(quantile(0.95)(waited_ms), 0) AS p95_ms,
+			ifNotFinite(quantile(0.99)(waited_ms), 0) AS p99_ms,
 			count() AS count
-		FROM event_trigger_events
-		WHERE project_id = ? AND created_at >= ? AND created_at < ?
-			AND status = 'received' AND wait_duration_ms > 0`
+		FROM (
+			SELECT any(wait_duration_ms) AS waited_ms
+			FROM event_trigger_events
+			WHERE project_id = ? AND created_at >= ? AND created_at < ?
+				AND status = 'received' AND wait_duration_ms > 0
+			GROUP BY trigger_id
+		)`
 
 	var stats store.EventLatencyStats
 	latencyRow, err := s.client.QueryRow(ctx, query, projectID, from, to)
