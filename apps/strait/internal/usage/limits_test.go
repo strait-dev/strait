@@ -85,7 +85,7 @@ func TestParseLimits(t *testing.T) {
 				assert.Nil(t, limits, "nothing is applied")
 				var cfgErr *ConfigError
 				require.ErrorAs(t, err, &cfgErr)
-				assert.Equal(t, tc.key, cfgErr.Key)
+				assert.Equal(t, tc.key, cfgErr.Field)
 			})
 		}
 	})

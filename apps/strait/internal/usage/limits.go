@@ -15,8 +15,8 @@ type (
 	Limits = domain.UsageLimits
 	// Mode is how limits are enforced.
 	Mode = domain.UsageMode
-	// ConfigError says a usage limit value in config is invalid.
-	ConfigError = domain.UsageConfigError
+	// ConfigError says a usage limit value in config is invalid. Field names the key.
+	ConfigError = domain.ConfigError
 )
 
 // Counted resources and value limits.
