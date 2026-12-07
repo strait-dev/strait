@@ -1,0 +1,125 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"strait/internal/access"
+	"strait/internal/config"
+	"strait/internal/httputil"
+
+	"github.com/danielgtaylor/huma/v2"
+)
+
+// selfGrantPath is the one route a signed-in organization member without a
+// project role may call.
+const selfGrantPath = "/v1/members/self-grant"
+
+func isSelfGrant(r *http.Request) bool {
+	return r.Method == http.MethodPost && strings.TrimSuffix(r.URL.Path, "/") == selfGrantPath
+}
+
+// newKeySetClient fetches signing keys. The URL is operator configuration, so
+// private addresses are allowed. A redirect could point the fetch elsewhere, so
+// none is followed.
+func newKeySetClient() *http.Client {
+	return &http.Client{
+		Timeout:       10 * time.Second,
+		Transport:     httputil.NewExternalTransport(true),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// newSessionVerifier is nil when sessions are not configured.
+func newSessionVerifier(cfg *config.Config) *access.SessionVerifier {
+	if cfg == nil || !cfg.SessionsEnabled() {
+		return nil
+	}
+	return &access.SessionVerifier{
+		Keys:     access.NewKeySet(cfg.SessionJWKSURL, newKeySetClient(), nil),
+		Issuer:   cfg.SessionIssuer,
+		Audience: cfg.SessionAudience,
+	}
+}
+
+// sessionAuth authenticates a signed-in person by their session token. The
+// X-Actor headers are never read here: the token is the identity.
+func (s *Server) sessionAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		authenticator := access.SessionAuthenticator{Verifier: *s.sessions, Store: s.store, Lockout: s.authLimiter}
+		actor, session, err := authenticator.Authenticate(r.Context(), clientIPFromRequest(r, s.trustedProxies),
+			token, strings.TrimSpace(r.Header.Get("X-Project-Id")))
+		if err != nil {
+			s.refuseSession(w, r, err)
+			return
+		}
+		if actor.RoleID == "" && !isSelfGrant(r) {
+			recordAuthDecision(r.Context(), "session", "failure")
+			respondError(w, r, http.StatusForbidden, "no access to project")
+			return
+		}
+		recordAuthDecision(r.Context(), "session", "success")
+
+		ctx := context.WithValue(r.Context(), ctxActorIDKey, actor.ID)
+		ctx = context.WithValue(ctx, ctxActorTypeKey, string(access.KindUser))
+		// Empty and not nil: a nil list reads as the management secret.
+		ctx = context.WithValue(ctx, ctxScopesKey, []string{})
+		ctx = context.WithValue(ctx, ctxProjectIDKey, actor.ProjectID)
+		s.syncKnownActor(ctx, actor.ID, session.Email, session.Name)
+
+		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+	})
+}
+
+func (s *Server) refuseSession(w http.ResponseWriter, r *http.Request, err error) {
+	decision := "failure"
+	switch {
+	case errors.Is(err, access.ErrLockedOut):
+		decision = "throttled"
+		recordAuthRateLimitThrottled(r.Context(), "session")
+	case errors.Is(err, access.ErrUnavailable):
+		slog.Warn("session authentication unavailable", "error", err)
+	}
+	recordAuthDecision(r.Context(), "session", decision)
+	respondAccessError(w, r, err)
+}
+
+// syncKnownActor keeps the name and email shown for a person, off the request
+// path.
+func (s *Server) syncKnownActor(ctx context.Context, actorID, email, name string) {
+	if s.actorSyncer == nil {
+		return
+	}
+	syncCtx := context.WithoutCancel(ctx)
+	s.bgPool.Submit(func() {
+		syncCtx2, cancel := context.WithTimeout(syncCtx, 2*time.Second)
+		defer cancel()
+		if err := s.actorSyncer.UpsertKnownActor(syncCtx2, actorID, email, name); err != nil {
+			slog.Warn("failed to sync actor", "actor_id", actorID, "error", err)
+		}
+	})
+}
+
+type revokeSessionsRequest struct {
+	SessionIDs []string `json:"session_ids" validate:"required,min=1,max=1000,dive,required,max=255"`
+}
+
+type RevokeSessionsInput struct{ Body revokeSessionsRequest }
+
+// handleRevokeSessions records sessions the sign-in service ended. Their tokens
+// stop working at once.
+func (s *Server) handleRevokeSessions(ctx context.Context, input *RevokeSessionsInput) (*struct{}, error) {
+	if !isInternalCaller(ctx) {
+		return nil, huma.Error403Forbidden("revoking sessions requires the internal secret")
+	}
+	if err := s.store.RevokeSessions(ctx, input.Body.SessionIDs, time.Now().Add(access.SessionRevocationTTL)); err != nil {
+		slog.Error("failed to revoke sessions", "count", len(input.Body.SessionIDs), "error", err)
+		return nil, huma.Error500InternalServerError("failed to revoke sessions")
+	}
+	return nil, nil
+}

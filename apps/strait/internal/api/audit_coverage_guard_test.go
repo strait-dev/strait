@@ -27,6 +27,10 @@ var auditCoverageExemptHandlers = map[string]string{
 	"handleLogin":              "pre-auth, auth-lockout path; no actor yet",
 	"handleLogout":             "session teardown; session auth already logged by middleware",
 
+	// A revocation belongs to a person's session, not to a project, so no
+	// project's record could hold it. The sign-in service records the sign-out.
+	"handleRevokeSessions": "management secret only; no project to audit under",
+
 	// Stripe billing webhooks are verified inbound events, not user mutations.
 	"handleStripeWebhook": "inbound Stripe webhook, not a user-initiated mutation",
 

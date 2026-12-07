@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"crypto/rsa"
 	"fmt"
 	"strings"
 	"time"
 
+	"strait/internal/access"
 	"strait/internal/config"
 	"strait/internal/domain"
 
@@ -54,6 +56,8 @@ type oidcVerifier struct {
 	issuer    string
 	audience  string
 	publicKey *rsa.PublicKey
+	// keys, when set, replaces publicKey and follows the issuer's rotation.
+	keys *access.KeySet
 }
 
 func newOIDCVerifier(cfg *config.Config) (*oidcVerifier, error) {
@@ -63,6 +67,11 @@ func newOIDCVerifier(cfg *config.Config) (*oidcVerifier, error) {
 		audience: cfg.OIDCAudience,
 	}
 	if !v.enabled {
+		return v, nil
+	}
+
+	if cfg.OIDCJWKSURL != "" {
+		v.keys = access.NewKeySet(cfg.OIDCJWKSURL, newKeySetClient(), nil)
 		return v, nil
 	}
 
@@ -82,11 +91,31 @@ func newOIDCVerifier(cfg *config.Config) (*oidcVerifier, error) {
 }
 
 func (v *oidcVerifier) verify(token string) (*oidcClaims, error) {
+	return v.verifyContext(context.Background(), token)
+}
+
+// verifyContext checks a bearer token. Keys that cannot be fetched are
+// access.ErrUnavailable; every other error is a token to refuse.
+func (v *oidcVerifier) verifyContext(ctx context.Context, token string) (*oidcClaims, error) {
 	if !v.enabled {
 		return nil, fmt.Errorf("oidc verifier disabled")
 	}
 	claims := &oidcClaims{}
 	_, err := jwt.ParseWithClaims(token, claims, func(t *jwt.Token) (any, error) {
+		if v.keys != nil {
+			kid, ok := t.Header["kid"].(string)
+			if !ok || kid == "" {
+				return nil, fmt.Errorf("token names no key")
+			}
+			// The key's type must match the algorithm, so no symmetric
+			// method can use a published key.
+			switch t.Method.(type) {
+			case *jwt.SigningMethodRSA, *jwt.SigningMethodECDSA, *jwt.SigningMethodEd25519:
+				return v.keys.Key(ctx, kid)
+			default:
+				return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+			}
+		}
 		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}

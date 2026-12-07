@@ -177,6 +177,17 @@ CREATE TABLE org_members (
     CONSTRAINT org_members_user_id_check CHECK ((user_id <> ''::text))
 );
 
+-- Sessions the sign-in service ended. A row outlives every token issued for its session.
+CREATE TABLE revoked_sessions (
+    session_id text NOT NULL,
+    revoked_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT revoked_sessions_pkey PRIMARY KEY (session_id),
+    CONSTRAINT revoked_sessions_session_id_check CHECK ((session_id <> ''::text))
+);
+
+CREATE INDEX idx_revoked_sessions_expires_at ON revoked_sessions USING btree (expires_at);
+
 -- The organization a caller names, and the name of an organization a row points at.
 CREATE FUNCTION org_id_of(ref text) RETURNS uuid
     LANGUAGE sql STABLE

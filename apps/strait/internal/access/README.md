@@ -8,6 +8,11 @@ the API wires to the store and its caches.
 
 - `KeyAuthenticator.Authenticate(ctx, clientIP, authorization)` verifies an API key and
   returns the `Actor` and the key row. It counts failures against a `Lockout`.
+- `SessionAuthenticator.Authenticate(ctx, clientIP, token, projectID)` verifies a dashboard
+  session token, refuses ended sessions, and admits the user to the project. An `Actor` with
+  no `RoleID` may only grant themselves a role; the caller enforces that.
+- `SessionVerifier` verifies the token alone, and `KeySet` fetches and caches an issuer's
+  signing keys.
 - `Authorize(ctx, Permissions, Actor, Request)` checks one permission in one project.
 - `CanGrant(actor, held, requested)` refuses a grant of anything the caller does not hold.
 - `Roles` assigns and removes project roles and edits custom ones. It refuses with
@@ -40,6 +45,9 @@ person's token ceiling, role, and resource policies combine.
 - `Permissions`: the API's cached and uncached role readers in production, a map in tests.
 - `RoleStore`: `store.Queries` in production, a refusing fake in tests.
 - `OrgStore`: `store.Queries` in production, a membership map in tests.
+- `SessionStore`: `store.Queries` in production, a fake in tests.
+- `KeySet`'s HTTP client and clock: the API's guarded client in production, a local issuer
+  in tests.
 
 ## Edges
 
@@ -48,7 +56,7 @@ Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `api`.
 ## Data
 
 Reads `api_keys`, `org_members`, `project_member_roles`, `project_roles`,
-`resource_policies`, and `tag_policies` through its seams.
+`resource_policies`, `revoked_sessions`, and `tag_policies` through its seams.
 
 ## How it works
 
@@ -62,6 +70,8 @@ Reads `api_keys`, `org_members`, `project_member_roles`, `project_roles`,
 - The API key hash lookup is the one read made before a project is known. The project comes
   from the row, never from the request.
 - The lockout counter is cleared by any correct key, before the scope check.
+- `ErrTokenInvalid` is the caller's fault and counts toward the lockout. `ErrUnavailable`,
+  such as an unreachable key set, does not.
 - An admin is a member whose role, or a parent of it, grants `*`. The store counts admins
   before and after each change under a per-project lock, in the change's transaction.
 

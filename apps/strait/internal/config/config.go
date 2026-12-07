@@ -51,6 +51,10 @@ type Config struct {
 	OIDCIssuer                 string        `env:"OIDC_ISSUER"`
 	OIDCAudience               string        `env:"OIDC_AUDIENCE"`
 	OIDCPublicKeyPEM           string        `env:"OIDC_PUBLIC_KEY_PEM" secret:"false"`
+	OIDCJWKSURL                string        `env:"OIDC_JWKS_URL"`
+	SessionJWKSURL             string        `env:"SESSION_JWKS_URL"`
+	SessionIssuer              string        `env:"SESSION_ISSUER"`
+	SessionAudience            string        `env:"SESSION_AUDIENCE"`
 	LogLevel                   string        `env:"LOG_LEVEL" default:"info"`
 	LogFormat                  string        `env:"LOG_FORMAT" default:"json"`
 	DeploymentEnvironment      string        `env:"STRAIT_ENV" default:"production"`
@@ -435,6 +439,7 @@ func validateLoaded(cfg *Config) error {
 		validateProfilingConfig,
 		validateProfilingSecretRequired,
 		validateAuthConfig,
+		validateSignInConfig,
 		validateRedisConfig,
 		validateMigrationConfig,
 		validateDatabaseURLShape,
@@ -474,17 +479,6 @@ func validateRequiredConfig(cfg *Config) error {
 func validateAuthConfig(cfg *Config) error {
 	if len(cfg.JWTSigningKey) < 32 {
 		return &domain.ConfigError{Field: "JWT_SIGNING_KEY", Message: "must be at least 32 characters"}
-	}
-	if cfg.OIDCEnabled {
-		if cfg.OIDCIssuer == "" {
-			return &domain.ConfigError{Field: "OIDC_ISSUER", Message: "is required when OIDC is enabled"}
-		}
-		if cfg.OIDCAudience == "" {
-			return &domain.ConfigError{Field: "OIDC_AUDIENCE", Message: "is required when OIDC is enabled"}
-		}
-		if cfg.OIDCPublicKeyPEM == "" {
-			return &domain.ConfigError{Field: "OIDC_PUBLIC_KEY_PEM", Message: "is required when OIDC is enabled"}
-		}
 	}
 	return nil
 }

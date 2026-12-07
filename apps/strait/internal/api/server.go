@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"strait/internal/access"
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
@@ -421,6 +422,8 @@ type AuthStore interface {
 	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
 	CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
 	TouchAPIKeyLastUsed(ctx context.Context, id string) error
+	IsSessionRevoked(ctx context.Context, sessionID string) (bool, error)
+	RevokeSessions(ctx context.Context, sessionIDs []string, until time.Time) error
 	ListRunsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	ListJobsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.Job, error)
 	CountCronJobsByOrg(ctx context.Context, orgID string) (int, error)
@@ -667,6 +670,7 @@ type Server struct {
 	runStatusReadModel         *straitcache.ReadModel[*domain.JobRun]
 	workflowRunStatusReadModel *straitcache.ReadModel[*domain.WorkflowRun]
 	oidcVerifier               *oidcVerifier
+	sessions                   *access.SessionVerifier
 	bgPool                     pond.Pool // bounded pool for fire-and-forget background tasks (API key touch, actor sync)
 	runInTx                    func(ctx context.Context, fn func(s APIStore) error) error
 	rateLimiter                *ratelimit.RedisRateLimiter
@@ -912,6 +916,7 @@ func NewServer(deps ServerDeps) *Server {
 		runStatusReadModel:         statusModels.run,
 		workflowRunStatusReadModel: statusModels.workflowRun,
 		oidcVerifier:               verifier,
+		sessions:                   newSessionVerifier(deps.Config),
 		bgPool:                     pond.NewPool(4),
 		rateLimiter:                ratelimit.NewRedisRateLimiter(deps.RedisClient, deps.RedisClient != nil),
 		authLimiter:                ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),

@@ -909,7 +909,8 @@ func secSweepForeignParent(t *testing.T) {
 // secSweepForeignParentSkip lists write routes whose *_id property names a
 // subject that is not a tenant resource.
 var secSweepForeignParentSkip = map[string]string{
-	"POST /v1/projects/": "org-level create, open to the internal secret only; project-scoped callers are refused (checked by SEC-005 project create is internal only)",
+	"POST /v1/sessions/revocations": "session ids belong to the sign-in service, not to a tenant; open to the internal secret only",
+	"POST /v1/projects/":            "org-level create, open to the internal secret only; project-scoped callers are refused (checked by SEC-005 project create is internal only)",
 }
 
 func TestSecuritySweepProjectCreateIsInternalOnly(t *testing.T) {

@@ -581,6 +581,12 @@ func (s *Server) apiKeyOrSecretAuth(next http.Handler) http.Handler {
 			return
 		}
 		hasBearerToken := strings.HasPrefix(authHeader, "Bearer ")
+		// A token naming the session audience goes to the session verifier and
+		// nowhere else, so a refused session never gets a second reading.
+		if hasBearerToken && s.sessions != nil && s.sessions.Claims(strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))) {
+			s.sessionAuth(next).ServeHTTP(w, r)
+			return
+		}
 		oidcEnabled := s.oidcVerifier != nil && s.oidcVerifier.enabled
 		if hasBearerToken && oidcEnabled {
 			s.oidcAuth(next).ServeHTTP(w, r)
@@ -612,7 +618,14 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		claims, err := s.oidcVerifier.verify(token)
+		claims, err := s.oidcVerifier.verifyContext(r.Context(), token)
+		if errors.Is(err, access.ErrUnavailable) {
+			// The issuer's keys could not be fetched: not the caller's failure.
+			slog.Warn("oidc signing keys unavailable", "error", err)
+			recordAuthDecision(r.Context(), "oidc", "failure")
+			respondAccessError(w, r, err)
+			return
+		}
 		if err != nil {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC)
 			recordAuthDecision(r.Context(), "oidc", "failure")

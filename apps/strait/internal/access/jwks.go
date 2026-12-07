@@ -1,0 +1,209 @@
+package access
+
+import (
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"math/big"
+	"net/http"
+	"sync"
+	"time"
+)
+
+const (
+	// jwksMaxAge is how long fetched keys are used before they are fetched
+	// again, so a key the issuer removed stops working within it.
+	jwksMaxAge = 5 * time.Minute
+	// jwksMaxStale bounds how long keys outlive their last successful fetch
+	// while the issuer cannot be reached.
+	jwksMaxStale = time.Hour
+	// jwksRetryInterval spaces fetches, so a stream of unknown key ids cannot
+	// become a stream of requests to the issuer.
+	jwksRetryInterval = 10 * time.Second
+	jwksFetchTimeout  = 5 * time.Second
+	jwksMaxBody       = 1 << 20
+	jwksMinRSABits    = 2048
+)
+
+// KeySet is the signing keys an issuer publishes as a JWK set, fetched over
+// HTTP and cached.
+type KeySet struct {
+	url    string
+	client *http.Client
+	now    func() time.Time
+
+	// refresh admits one fetch at a time and guards tried.
+	refresh sync.Mutex
+	tried   time.Time
+
+	mu      sync.RWMutex
+	keys    map[string]crypto.PublicKey
+	fetched time.Time
+}
+
+// NewKeySet reads the key set at url with client. A nil now is the wall clock.
+func NewKeySet(url string, client *http.Client, now func() time.Time) *KeySet {
+	if now == nil {
+		now = time.Now
+	}
+	return &KeySet{url: url, client: client, now: now}
+}
+
+// Key returns the key with this id. An id the issuer does not publish is
+// ErrTokenInvalid, and keys that cannot be fetched are ErrUnavailable.
+func (k *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) {
+	if key, ok, age := k.cached(kid); ok && age < jwksMaxAge {
+		return key, nil
+	}
+
+	k.refresh.Lock()
+	defer k.refresh.Unlock()
+
+	key, ok, age := k.cached(kid)
+	if ok && age < jwksMaxAge {
+		return key, nil
+	}
+	var fetchErr error
+	if now := k.now(); now.Sub(k.tried) >= jwksRetryInterval {
+		k.tried = now
+		fetchErr = k.load(ctx)
+		key, ok, age = k.cached(kid)
+	}
+	switch {
+	case age >= jwksMaxStale:
+		return nil, denyCause(ErrUnavailable, "signing keys are unavailable", fetchErr)
+	case !ok:
+		return nil, deny(ErrTokenInvalid, "token is signed with an unknown key")
+	default:
+		return key, nil
+	}
+}
+
+// cached returns a held key and how old the key set is. A set that was never
+// fetched is infinitely old.
+func (k *KeySet) cached(kid string) (crypto.PublicKey, bool, time.Duration) {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	if k.fetched.IsZero() {
+		return nil, false, time.Duration(math.MaxInt64)
+	}
+	key, ok := k.keys[kid]
+	return key, ok, k.now().Sub(k.fetched)
+}
+
+type jsonWebKey struct {
+	Kty string `json:"kty"`
+	Kid string `json:"kid"`
+	Use string `json:"use"`
+	Crv string `json:"crv"`
+	N   string `json:"n"`
+	E   string `json:"e"`
+	X   string `json:"x"`
+	Y   string `json:"y"`
+}
+
+func (k *KeySet) load(ctx context.Context) error {
+	// The keys serve every caller, so one request going away must not fail the
+	// fetch for the others.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jwksFetchTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.url, nil)
+	if err != nil {
+		return fmt.Errorf("build key set request: %w", err)
+	}
+	resp, err := k.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("fetch key set: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("fetch key set: status %d", resp.StatusCode)
+	}
+	var set struct {
+		Keys []jsonWebKey `json:"keys"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, jwksMaxBody)).Decode(&set); err != nil {
+		return fmt.Errorf("decode key set: %w", err)
+	}
+
+	keys := make(map[string]crypto.PublicKey, len(set.Keys))
+	for _, jwk := range set.Keys {
+		if jwk.Kid == "" || (jwk.Use != "" && jwk.Use != "sig") {
+			continue
+		}
+		if key, err := parseJSONWebKey(jwk); err == nil {
+			keys[jwk.Kid] = key
+		}
+	}
+	// An issuer always has a signing key. An empty set is a broken answer, and
+	// taking it would sign everyone out.
+	if len(keys) == 0 {
+		return errors.New("key set holds no usable signing key")
+	}
+
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.keys = keys
+	k.fetched = k.now()
+	return nil
+}
+
+func parseJSONWebKey(jwk jsonWebKey) (crypto.PublicKey, error) {
+	decode := base64.RawURLEncoding.DecodeString
+	switch {
+	case jwk.Kty == "RSA":
+		n, err := decode(jwk.N)
+		if err != nil {
+			return nil, fmt.Errorf("rsa modulus: %w", err)
+		}
+		e, err := decode(jwk.E)
+		if err != nil {
+			return nil, fmt.Errorf("rsa exponent: %w", err)
+		}
+		modulus := new(big.Int).SetBytes(n)
+		exponent := new(big.Int).SetBytes(e)
+		if modulus.BitLen() < jwksMinRSABits {
+			return nil, errors.New("rsa key is shorter than 2048 bits")
+		}
+		if !exponent.IsInt64() || exponent.Int64() < 3 || exponent.Int64() > math.MaxInt32 || exponent.Bit(0) == 0 {
+			return nil, errors.New("rsa exponent is out of range")
+		}
+		return &rsa.PublicKey{N: modulus, E: int(exponent.Int64())}, nil
+	case jwk.Kty == "EC" && jwk.Crv == "P-256":
+		x, err := decode(jwk.X)
+		if err != nil {
+			return nil, fmt.Errorf("ec x: %w", err)
+		}
+		y, err := decode(jwk.Y)
+		if err != nil {
+			return nil, fmt.Errorf("ec y: %w", err)
+		}
+		point := append(append([]byte{4}, x...), y...)
+		key, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
+		if err != nil {
+			return nil, fmt.Errorf("ec point: %w", err)
+		}
+		return key, nil
+	case jwk.Kty == "OKP" && jwk.Crv == "Ed25519":
+		x, err := decode(jwk.X)
+		if err != nil {
+			return nil, fmt.Errorf("ed25519 key: %w", err)
+		}
+		if len(x) != ed25519.PublicKeySize {
+			return nil, errors.New("ed25519 key has the wrong length")
+		}
+		return ed25519.PublicKey(x), nil
+	default:
+		return nil, fmt.Errorf("unsupported key type %q", jwk.Kty)
+	}
+}

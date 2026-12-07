@@ -8,6 +8,7 @@ DROP TABLE IF EXISTS
     project_settings,
     project_member_roles,
     org_members,
+    revoked_sessions,
     organizations,
     known_actors,
     secrets,

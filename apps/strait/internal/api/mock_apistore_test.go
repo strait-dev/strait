@@ -504,6 +504,9 @@ var _ APIStore = &APIStoreMock{}
 //			InsertEventFunc: func(ctx context.Context, event *domain.RunEvent) error {
 //				panic("mock out the InsertEvent method")
 //			},
+//			IsSessionRevokedFunc: func(ctx context.Context, sessionID string) (bool, error) {
+//				panic("mock out the IsSessionRevoked method")
+//			},
 //			ListAPIKeysByOrgFunc: func(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.APIKey, error) {
 //				panic("mock out the ListAPIKeysByOrg method")
 //			},
@@ -755,6 +758,9 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			RevokeAPIKeyFunc: func(ctx context.Context, scope store.ProjectScope, id string) error {
 //				panic("mock out the RevokeAPIKey method")
+//			},
+//			RevokeSessionsFunc: func(ctx context.Context, sessionIDs []string, until time.Time) error {
+//				panic("mock out the RevokeSessions method")
 //			},
 //			RollbackDeploymentVersionFunc: func(ctx context.Context, deploymentID string, projectID string, environment string, updatedBy string) (*domain.DeploymentVersion, error) {
 //				panic("mock out the RollbackDeploymentVersion method")
@@ -1393,6 +1399,9 @@ type APIStoreMock struct {
 	// InsertEventFunc mocks the InsertEvent method.
 	InsertEventFunc func(ctx context.Context, event *domain.RunEvent) error
 
+	// IsSessionRevokedFunc mocks the IsSessionRevoked method.
+	IsSessionRevokedFunc func(ctx context.Context, sessionID string) (bool, error)
+
 	// ListAPIKeysByOrgFunc mocks the ListAPIKeysByOrg method.
 	ListAPIKeysByOrgFunc func(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.APIKey, error)
 
@@ -1644,6 +1653,9 @@ type APIStoreMock struct {
 
 	// RevokeAPIKeyFunc mocks the RevokeAPIKey method.
 	RevokeAPIKeyFunc func(ctx context.Context, scope store.ProjectScope, id string) error
+
+	// RevokeSessionsFunc mocks the RevokeSessions method.
+	RevokeSessionsFunc func(ctx context.Context, sessionIDs []string, until time.Time) error
 
 	// RollbackDeploymentVersionFunc mocks the RollbackDeploymentVersion method.
 	RollbackDeploymentVersionFunc func(ctx context.Context, deploymentID string, projectID string, environment string, updatedBy string) (*domain.DeploymentVersion, error)
@@ -3161,6 +3173,13 @@ type APIStoreMock struct {
 			// Event is the event argument value.
 			Event *domain.RunEvent
 		}
+		// IsSessionRevoked holds details about calls to the IsSessionRevoked method.
+		IsSessionRevoked []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// SessionID is the sessionID argument value.
+			SessionID string
+		}
 		// ListAPIKeysByOrg holds details about calls to the ListAPIKeysByOrg method.
 		ListAPIKeysByOrg []struct {
 			// Ctx is the ctx argument value.
@@ -4067,6 +4086,15 @@ type APIStoreMock struct {
 			// ID is the id argument value.
 			ID string
 		}
+		// RevokeSessions holds details about calls to the RevokeSessions method.
+		RevokeSessions []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// SessionIDs is the sessionIDs argument value.
+			SessionIDs []string
+			// Until is the until argument value.
+			Until time.Time
+		}
 		// RollbackDeploymentVersion holds details about calls to the RollbackDeploymentVersion method.
 		RollbackDeploymentVersion []struct {
 			// Ctx is the ctx argument value.
@@ -4702,6 +4730,7 @@ type APIStoreMock struct {
 	lockGetWorkflowVersionByVersionID               sync.RWMutex
 	lockInsertBatchBufferItem                       sync.RWMutex
 	lockInsertEvent                                 sync.RWMutex
+	lockIsSessionRevoked                            sync.RWMutex
 	lockListAPIKeysByOrg                            sync.RWMutex
 	lockListAPIKeysByProject                        sync.RWMutex
 	lockListAPIKeysExpiringSoon                     sync.RWMutex
@@ -4786,6 +4815,7 @@ type APIStoreMock struct {
 	lockResumeJobsByGroup                           sync.RWMutex
 	lockRetryWebhookDelivery                        sync.RWMutex
 	lockRevokeAPIKey                                sync.RWMutex
+	lockRevokeSessions                              sync.RWMutex
 	lockRollbackDeploymentVersion                   sync.RWMutex
 	lockRotateAuditSigningKey                       sync.RWMutex
 	lockRotateWebhookSecret                         sync.RWMutex
@@ -11672,6 +11702,46 @@ func (mock *APIStoreMock) InsertEventCalls() []struct {
 	return calls
 }
 
+// IsSessionRevoked calls IsSessionRevokedFunc.
+func (mock *APIStoreMock) IsSessionRevoked(ctx context.Context, sessionID string) (bool, error) {
+	callInfo := struct {
+		Ctx       context.Context
+		SessionID string
+	}{
+		Ctx:       ctx,
+		SessionID: sessionID,
+	}
+	mock.lockIsSessionRevoked.Lock()
+	mock.calls.IsSessionRevoked = append(mock.calls.IsSessionRevoked, callInfo)
+	mock.lockIsSessionRevoked.Unlock()
+	if mock.IsSessionRevokedFunc == nil {
+		var (
+			bOut   bool
+			errOut error
+		)
+		return bOut, errOut
+	}
+	return mock.IsSessionRevokedFunc(ctx, sessionID)
+}
+
+// IsSessionRevokedCalls gets all the calls that were made to IsSessionRevoked.
+// Check the length with:
+//
+//	len(mockedAPIStore.IsSessionRevokedCalls())
+func (mock *APIStoreMock) IsSessionRevokedCalls() []struct {
+	Ctx       context.Context
+	SessionID string
+} {
+	var calls []struct {
+		Ctx       context.Context
+		SessionID string
+	}
+	mock.lockIsSessionRevoked.RLock()
+	calls = mock.calls.IsSessionRevoked
+	mock.lockIsSessionRevoked.RUnlock()
+	return calls
+}
+
 // ListAPIKeysByOrg calls ListAPIKeysByOrgFunc.
 func (mock *APIStoreMock) ListAPIKeysByOrg(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.APIKey, error) {
 	callInfo := struct {
@@ -15653,6 +15723,49 @@ func (mock *APIStoreMock) RevokeAPIKeyCalls() []struct {
 	mock.lockRevokeAPIKey.RLock()
 	calls = mock.calls.RevokeAPIKey
 	mock.lockRevokeAPIKey.RUnlock()
+	return calls
+}
+
+// RevokeSessions calls RevokeSessionsFunc.
+func (mock *APIStoreMock) RevokeSessions(ctx context.Context, sessionIDs []string, until time.Time) error {
+	callInfo := struct {
+		Ctx        context.Context
+		SessionIDs []string
+		Until      time.Time
+	}{
+		Ctx:        ctx,
+		SessionIDs: sessionIDs,
+		Until:      until,
+	}
+	mock.lockRevokeSessions.Lock()
+	mock.calls.RevokeSessions = append(mock.calls.RevokeSessions, callInfo)
+	mock.lockRevokeSessions.Unlock()
+	if mock.RevokeSessionsFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.RevokeSessionsFunc(ctx, sessionIDs, until)
+}
+
+// RevokeSessionsCalls gets all the calls that were made to RevokeSessions.
+// Check the length with:
+//
+//	len(mockedAPIStore.RevokeSessionsCalls())
+func (mock *APIStoreMock) RevokeSessionsCalls() []struct {
+	Ctx        context.Context
+	SessionIDs []string
+	Until      time.Time
+} {
+	var calls []struct {
+		Ctx        context.Context
+		SessionIDs []string
+		Until      time.Time
+	}
+	mock.lockRevokeSessions.RLock()
+	calls = mock.calls.RevokeSessions
+	mock.lockRevokeSessions.RUnlock()
 	return calls
 }
 

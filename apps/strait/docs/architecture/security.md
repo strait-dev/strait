@@ -1,7 +1,52 @@
 # Security
 
-How the server protects secrets: what is encrypted, with which keys, and which hashes and
-signatures it computes. Words come from the [glossary](../glossary.md).
+How the server decides who a caller is, and how it protects secrets: what is encrypted, with
+which keys, and which hashes and signatures it computes. Words come from the
+[glossary](../glossary.md).
+
+## Callers
+
+`internal/access` turns a credential into an actor and checks every permission against it.
+
+| Credential | Actor | Grant | Project |
+|---|---|---|---|
+| API key | the key | its scopes | the key row |
+| Session token | a person | their project role and resource policies | `X-Project-Id`, checked against their organization |
+| OIDC token | a person | their project role, capped by the token's scopes | `X-Project-Id`, checked against their role |
+| Run token | one run | the run | the run |
+| Management secret | the operator, or a person it names in `X-Actor-Id` | everything | `X-Project-Id` |
+
+A credential with no scopes grants nothing, and a check that cannot be made refuses the
+request.
+
+## Sessions
+
+The dashboard owns sign-in. For its signed-in users it issues session tokens, JWTs that
+live at most 5 minutes, and the server verifies them without calling the dashboard on each
+request.
+
+1. A bearer token whose audience is `SESSION_AUDIENCE` goes to the session verifier and to
+   no other. The audience differs from `OIDC_AUDIENCE`, so an OAuth access token signed with
+   the same key never passes as a session.
+2. The signature is checked against the key set at `SESSION_JWKS_URL` with RS256, ES256, or
+   EdDSA. The token must carry the issuer, the audience, a subject, a session id, an issue
+   time, an expiry no more than 5 minutes after it, and `token_use=session`.
+3. The session id is looked up in `revoked_sessions`. The dashboard pushes ended sessions
+   with `POST /v1/sessions/revocations`, which only the management secret may call. A row is
+   kept 10 minutes, longer than any token issued before the session ended.
+4. The user must belong to the organization of the project in `X-Project-Id`, so removing a
+   member ends their access on the next request. A member with no project role may only call
+   `POST /v1/members/self-grant`, which admits organization owners.
+
+The server sets no session cookie. Cookie flags belong to the dashboard.
+
+## Signing keys of issuers
+
+Fetched key sets are cached for 5 minutes, so a key the issuer removes stops working within
+that time. A token naming an unknown key triggers one fetch, at most once every 10 seconds.
+While an issuer cannot be reached, its last keys keep working for up to an hour; after that,
+requests are refused. A key set URL is `https`, or `http` to a loopback address or a host
+name without a dot: whoever can rewrite the answer can sign anyone in.
 
 ## Secrets at rest
 

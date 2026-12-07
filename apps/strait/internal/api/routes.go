@@ -514,6 +514,9 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeRBACManage), rateLimit(20, time.Minute)).Delete("/{roleID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteRole))
 		})
 
+		// The sign-in service ends sessions here; their tokens stop at once.
+		r.With(s.requireInternalSecretMiddleware).Post("/sessions/revocations", TypedHandler(s, http.StatusNoContent, s.handleRevokeSessions))
+
 		r.Route("/members", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware, rateLimit(40, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleAssignMember))
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware, rateLimit(20, time.Minute)).Post("/bulk", TypedHandler(s, http.StatusOK, s.handleBulkAssignMembers))

@@ -186,7 +186,11 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `OIDC_ENABLED` | `false` | Enable OIDC bearer-token authentication. |
 | `OIDC_ISSUER` | - | Expected OIDC issuer. |
 | `OIDC_AUDIENCE` | - | Expected OIDC audience. |
-| `OIDC_PUBLIC_KEY_PEM` | - | Public key used to verify OIDC tokens. |
+| `OIDC_PUBLIC_KEY_PEM` | - | Static public key used to verify OIDC tokens. Set this or `OIDC_JWKS_URL`. |
+| `OIDC_JWKS_URL` | - | Key set of the OIDC issuer. Keys are fetched again every 5 minutes, and when a token names an unknown one, so the issuer can rotate them. |
+| `SESSION_JWKS_URL` | - | Key set of the dashboard, for the session tokens of signed-in users. Set with `SESSION_ISSUER` and `SESSION_AUDIENCE`, or leave all three empty. |
+| `SESSION_ISSUER` | - | Expected issuer of session tokens. |
+| `SESSION_AUDIENCE` | - | Expected audience of session tokens. Must differ from `OIDC_AUDIENCE`. |
 | `ENCRYPTION_KEY_OLD` | - | Comma-separated old encryption keys used during key rotation. |
 | `KEY_PROVIDER` | `local` | Key provider for envelope encryption: `local`, a key derived from `SECRET_ENCRYPTION_KEY` (or `ENCRYPTION_KEY` when it is unset), or `aws-kms`. It wraps the data key of every stored secret, environment variable, and connection token. With `local`, the server does not start when that key is shorter than 32 bytes. |
 | `KMS_REQUIRED` | `false` | When `true`, the server does not start unless `KEY_PROVIDER` is `aws-kms`. |

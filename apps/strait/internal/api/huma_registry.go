@@ -1085,6 +1085,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleDeleteRole)
 
+	// -- Sessions --
+	RegisterTypedOp(api, OpMeta{
+		ID: "revoke-sessions", Method: http.MethodPost, Path: "/v1/sessions/revocations",
+		Summary: "Revoke dashboard sessions", Description: "Records sessions the sign-in service ended, by sign-out or by an administrator. Their session tokens are refused from then on. Requires the internal secret.",
+		Tags: []string{"Sessions"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+	}, s.handleRevokeSessions)
+
 	// -- RBAC: Members --
 	RegisterTypedOp(api, OpMeta{
 		ID: "assign-member", Method: http.MethodPost, Path: "/v1/members",

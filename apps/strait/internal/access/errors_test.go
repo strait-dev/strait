@@ -83,6 +83,15 @@ func TestEachRefusalIsTyped(t *testing.T) {
 			},
 			want: []error{access.ErrLockedOut},
 		},
+		{
+			name: "TokenInvalid",
+			err: func() error {
+				_, err := access.SessionVerifier{Issuer: testIssuerName, Audience: testSessionAudience}.
+					Verify(context.Background(), "not-a-token")
+				return err
+			},
+			want: []error{access.ErrTokenInvalid, access.ErrUnauthenticated},
+		},
 	}
 	for _, tc := range cases {
 		t.Run("ACC-147 "+tc.name, func(t *testing.T) {
