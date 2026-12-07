@@ -205,7 +205,7 @@ type successfulPgHealthQuerier struct {
 	active int
 	depth  int
 
-	reported    int64
+	reported    []store.ReportedCostPoint
 	reportedErr error
 }
 
@@ -217,7 +217,7 @@ func (q successfulPgHealthQuerier) QueueDepth(context.Context, string) (int, err
 	return q.depth, nil
 }
 
-func (q successfulPgHealthQuerier) ReportedCost(context.Context, string, time.Time, time.Time) (int64, error) {
+func (q successfulPgHealthQuerier) ReportedCostByPeriod(context.Context, string, time.Time, time.Time, bool) ([]store.ReportedCostPoint, error) {
 	return q.reported, q.reportedErr
 }
 
@@ -299,13 +299,39 @@ func TestAnalyticsStore_GetCostAnalyticsReportedCost(t *testing.T) {
 		return NewAnalyticsStore(newScriptedClient(t, state), fallback).GetCostAnalytics(context.Background(), "proj-1", from, to)
 	}
 
-	got, err := costs(successfulPgHealthQuerier{reported: 55})
+	got, err := costs(successfulPgHealthQuerier{reported: []store.ReportedCostPoint{{MicroUSD: 50}, {MicroUSD: 5}}})
 	require.NoError(t, err)
 	assert.Equal(t, int64(55), got.ReportedCostMicrousd)
 	assert.Equal(t, int64(1200), got.TotalSpendMicrousd)
 
 	boom := errors.New("boom")
 	_, err = costs(successfulPgHealthQuerier{reportedErr: boom})
+	require.ErrorIs(t, err, boom)
+}
+
+// A trend adds reported cost to its period and keeps a period that has nothing else, in
+// time order. USE-061.
+func TestAnalyticsStore_GetCostTrendsReportedCost(t *testing.T) {
+	t.Parallel()
+	from, to := longRange()
+	day := time.Date(2025, 2, 3, 0, 0, 0, 0, time.UTC)
+	trends := func(fallback successfulPgHealthQuerier) ([]store.CostTrendPoint, error) {
+		state := &scriptedSQLState{queries: []scriptedQuery{qRows(row(day, int64(100), int64(2)))}}
+		return NewAnalyticsStore(newScriptedClient(t, state), fallback).GetCostTrends(context.Background(), "proj-1", from, to)
+	}
+
+	got, err := trends(successfulPgHealthQuerier{reported: []store.ReportedCostPoint{
+		{Period: day.AddDate(0, 0, -1), MicroUSD: 7},
+		{Period: day, MicroUSD: 9},
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, []store.CostTrendPoint{
+		{Period: "2025-02-02T00:00:00Z", ReportedCostMicrousd: 7},
+		{Period: "2025-02-03T00:00:00Z", SpendMicrousd: 100, RunCount: 2, ReportedCostMicrousd: 9},
+	}, got)
+
+	boom := errors.New("boom")
+	_, err = trends(successfulPgHealthQuerier{reportedErr: boom})
 	require.ErrorIs(t, err, boom)
 }
 

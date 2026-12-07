@@ -43,7 +43,7 @@ type CostTrendsInput struct {
 	From string `query:"from"`
 	To   string `query:"to"`
 }
-type CostTrendsOutput struct{ Body any }
+type CostTrendsOutput struct{ Body []store.CostTrendPoint }
 
 func (s *Server) handleGetCostTrends(ctx context.Context, input *CostTrendsInput) (*CostTrendsOutput, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "api.GetCostTrends")
