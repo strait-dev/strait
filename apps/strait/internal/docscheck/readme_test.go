@@ -33,7 +33,6 @@ var undocumented = []string{
 	"migrationlint",
 	"notification",
 	"pubsub",
-	"queue",
 	"ratelimit",
 	"scheduler",
 	"store",

@@ -43,7 +43,7 @@ func (c pgQueClient) sendTextBatch(ctx context.Context, queueName, eventType str
 
 func (c pgQueClient) receive(ctx context.Context, queueName string, maxReturn int) ([]pgQueMessage, error) {
 	rows, err := c.db.Query(ctx, `
-		SELECT msg_id, batch_id, type, payload, retry_count, created_at, extra1, extra2, extra3, extra4
+		SELECT msg_id, batch_id, payload
 		FROM pgque.receive($1, $2, $3)`, queueName, c.consumerName, maxReturn)
 	if err != nil {
 		return nil, fmt.Errorf("pgque receive: %w", err)
@@ -53,18 +53,7 @@ func (c pgQueClient) receive(ctx context.Context, queueName string, maxReturn in
 	var messages []pgQueMessage
 	for rows.Next() {
 		var msg pgQueMessage
-		if err := rows.Scan(
-			&msg.ID,
-			&msg.BatchID,
-			&msg.Type,
-			&msg.Payload,
-			&msg.RetryCount,
-			&msg.CreatedAt,
-			&msg.Extra1,
-			&msg.Extra2,
-			&msg.Extra3,
-			&msg.Extra4,
-		); err != nil {
+		if err := rows.Scan(&msg.ID, &msg.BatchID, &msg.Payload); err != nil {
 			return nil, fmt.Errorf("pgque receive scan: %w", err)
 		}
 		messages = append(messages, msg)
@@ -106,31 +95,12 @@ func (c pgQueClient) ack(ctx context.Context, batchID int64) error {
 	return nil
 }
 
-func (c pgQueClient) nack(ctx context.Context, msg pgQueMessage, delay time.Duration, reason string) error {
-	retryCount := int32(0)
-	if msg.RetryCount != nil {
-		retryCount = *msg.RetryCount
-	}
+// nackMany returns events of one batch for redelivery after delay. pgque.nack
+// takes one event a call; nack_many is Strait's addition to the vendored SQL.
+func (c pgQueClient) nackMany(ctx context.Context, batchID int64, msgIDs []int64, delay time.Duration, reason string) error {
 	interval := pgtype.Interval{Microseconds: delay.Microseconds(), Valid: true}
-	if _, err := c.db.Exec(ctx, `
-		SELECT pgque.nack(
-			$1,
-			ROW($2, $1, $3, $4, $5, $6, $7, $8, $9, $10)::pgque.message,
-			$11::interval,
-			$12
-		)`,
-		msg.BatchID,
-		msg.ID,
-		msg.Type,
-		msg.Payload,
-		retryCount,
-		msg.CreatedAt,
-		msg.Extra1,
-		msg.Extra2,
-		msg.Extra3,
-		msg.Extra4,
-		interval,
-		reason,
+	if _, err := c.db.Exec(ctx, `SELECT pgque.nack_many($1, $2::bigint[], $3::interval, $4)`,
+		batchID, msgIDs, interval, reason,
 	); err != nil {
 		return fmt.Errorf("pgque nack: %w", err)
 	}
