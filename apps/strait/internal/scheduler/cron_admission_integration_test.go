@@ -64,7 +64,7 @@ func TestCronScheduler_TriggerJob_ProjectQueuedQuotaPreventsInsert(t *testing.T)
 			existing,
 		))
 
-	cs := NewCronScheduler(ctx, st, pq, nil)
+	cs := NewCronScheduler(st, pq, nil)
 	cs.triggerJob(ctx, *job)
 
 	count, err := st.CountProjectQueuedRuns(ctx, project.ID)
@@ -111,10 +111,18 @@ func TestCronScheduler_LoadJobs_SkipsInvalidStoredJobTimezone(t *testing.T) {
 
 	}
 
-	cs := NewCronScheduler(ctx, st, &mockQueue{}, nil)
-	require.NoError(t, cs.
-		LoadJobs(ctx))
-	require.EqualValues(t, 1, len(cs.cron.
-		Entries()))
+	// Both are due from an hour ago, so both have a missed time to fire.
+	_, err := tdb.Pool.Exec(ctx, `UPDATE jobs SET updated_at = now() - interval '2 hours'`)
+	require.NoError(t, err)
+	_, err = tdb.Pool.Exec(ctx, `UPDATE schedules SET next_fire_at = now() - interval '1 hour'`)
+	require.NoError(t, err)
 
+	sink := &trigRunSink{}
+	fireDue(t, NewCronScheduler(store.NewWithContextRouting(tdb.Pool), sink.queue(), nil))
+
+	require.Equal(t, 1, sink.count())
+	var parked int
+	require.NoError(t, tdb.Pool.QueryRow(ctx,
+		`SELECT count(*) FROM schedules WHERE next_fire_at > now() + interval '100 years'`).Scan(&parked))
+	require.Equal(t, 1, parked, "the schedule with the unknown time zone is parked")
 }

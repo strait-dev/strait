@@ -38,12 +38,12 @@ func missedJobStore(t *testing.T, change func(*domain.Job)) *trigJobStore {
 	return st
 }
 
-// restartScheduler is a fresh process that loads its schedules at now.
+// restartScheduler is a fresh process that leads one pass at now.
 func restartScheduler(t *testing.T, st CronStore, sink *trigRunSink, now time.Time) *CronScheduler {
 	t.Helper()
-	cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-	cs.now = trigFixedClock(now)
-	require.NoError(t, cs.LoadJobs(context.Background()))
+	cs := NewCronScheduler(st, sink.queue(), nil)
+	setClock(cs, now)
+	fireDue(t, cs)
 	return cs
 }
 
@@ -56,7 +56,7 @@ func TestTRIG029_OneRunForSeveralMissedTimes(t *testing.T) {
 		sink := &trigRunSink{}
 
 		cs := restartScheduler(t, st, sink, missedNine.Add(35*time.Minute))
-		require.NoError(t, cs.LoadJobs(context.Background()))
+		fireDue(t, cs)
 		restartScheduler(t, st, sink, missedNine.Add(36*time.Minute))
 
 		runs := sink.snapshot()
@@ -70,10 +70,8 @@ func TestTRIG029_OneRunForSeveralMissedTimes(t *testing.T) {
 		sink := &trigRunSink{}
 		cs := restartScheduler(t, st, sink, missedNine.Add(35*time.Minute))
 
-		cs.now = trigFixedClock(missedNine.Add(40 * time.Minute))
-		for _, entry := range cs.cron.Entries() {
-			entry.Job.Run()
-		}
+		setClock(cs, missedNine.Add(40*time.Minute))
+		fireDue(t, cs)
 
 		runs := sink.snapshot()
 		require.Len(t, runs, 2)
@@ -93,11 +91,11 @@ func TestTRIG029_OneRunForSeveralMissedTimes(t *testing.T) {
 			triggered++
 			return &domain.WorkflowRun{}, nil
 		}}
-		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, trigger)
-		cs.now = trigFixedClock(missedNine.Add(35 * time.Minute))
+		cs := NewCronScheduler(st, &mockQueue{}, trigger)
+		setClock(cs, missedNine.Add(35*time.Minute))
 
-		require.NoError(t, cs.LoadJobs(context.Background()))
-		require.NoError(t, cs.LoadJobs(context.Background()))
+		fireDue(t, cs)
+		fireDue(t, cs)
 
 		assert.Equal(t, 1, triggered)
 	})
@@ -165,7 +163,7 @@ func TestTRIG031_CatchUpIsMarkedOnTheRun(t *testing.T) {
 		assert.Equal(t, map[string]string{"_scheduled_at": "2026-06-01T09:30:00Z", "_catch_up": "true"}, runs[0].Metadata)
 	})
 
-	t.Run("TRIG-031 a load that arrives with the timer is not a catch-up", func(t *testing.T) {
+	t.Run("TRIG-031 a leader that arrives within seconds is not a catch-up", func(t *testing.T) {
 		t.Parallel()
 		sink := &trigRunSink{}
 		restartScheduler(t, missedJobStore(t, nil), sink, missedNine.Add(10*time.Minute+2*time.Second))
@@ -270,9 +268,9 @@ func TestTRIG033_CatchUpIsAnOrdinaryFire(t *testing.T) {
 			return overLimit()
 		}}
 		for i := range 2 {
-			cs := NewCronScheduler(context.Background(), st, q, nil)
-			cs.now = trigFixedClock(back.Add(time.Duration(i) * time.Minute))
-			require.NoError(t, cs.LoadJobs(context.Background()))
+			cs := NewCronScheduler(st, q, nil)
+			setClock(cs, back.Add(time.Duration(i)*time.Minute))
+			fireDue(t, cs)
 		}
 		assert.Equal(t, 1, attempts)
 	})
@@ -281,24 +279,24 @@ func TestTRIG033_CatchUpIsAnOrdinaryFire(t *testing.T) {
 		t.Parallel()
 		sink := &trigRunSink{}
 		st := missedJobStore(t, nil)
-		st.getJobErr = store.ErrJobNotFound
+		st.remove()
 		restartScheduler(t, st, sink, back)
 		assert.Zero(t, sink.count())
 	})
 
-	t.Run("TRIG-033 a failed workflow trigger count leaves the fire for the next load", func(t *testing.T) {
+	t.Run("TRIG-033 a failed workflow trigger count leaves the fire for a later pass", func(t *testing.T) {
 		t.Parallel()
 		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}}
 		countErr := errors.New("count failed")
 		st.countRunningWfRunsFn = func(context.Context, string) (int, error) { return 0, countErr }
 		triggered := 0
-		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, &mockWorkflowTrigger{
+		cs := NewCronScheduler(st, &mockQueue{}, &mockWorkflowTrigger{
 			triggerWorkflowFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.WorkflowRun, error) {
 				triggered++
 				return &domain.WorkflowRun{}, nil
 			},
 		})
-		cs.now = trigFixedClock(missedNine)
+		cs.now = fixedClock(missedNine)
 		cs.triggerWorkflow(context.Background(), domain.Workflow{ID: "wf-1", ProjectID: "proj-1", SkipIfRunning: true})
 
 		assert.Zero(t, triggered)

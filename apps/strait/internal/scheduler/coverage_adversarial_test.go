@@ -28,31 +28,7 @@ import (
 
 // Concurrent reconciler: Run loop
 
-// Cron: recordCronDrift, concurrent trigger races
-
-func TestCronScheduler_RecordCronDrift_EmptyExpr(t *testing.T) {
-	t.Parallel()
-
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, &mockQueue{}, nil)
-	// Empty cron expression should be a no-op.
-	cs.recordCronDrift(context.Background(), "")
-}
-
-func TestCronScheduler_RecordCronDrift_InvalidExpr(t *testing.T) {
-	t.Parallel()
-
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, &mockQueue{}, nil)
-	// Invalid expression should not panic.
-	cs.recordCronDrift(context.Background(), "INVALID_EXPR")
-}
-
-func TestCronScheduler_RecordCronDrift_NilMetrics(t *testing.T) {
-	t.Parallel()
-
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, &mockQueue{}, nil)
-	// Nil metrics should be a no-op.
-	cs.recordCronDrift(context.Background(), "* * * * *")
-}
+// Cron: concurrent trigger races
 
 func TestCronScheduler_ConcurrentTriggerSameJob(t *testing.T) {
 	t.Parallel()
@@ -65,7 +41,7 @@ func TestCronScheduler_ConcurrentTriggerSameJob(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-race",
@@ -98,8 +74,8 @@ func TestCronScheduler_DurableFireKeySkipsWorkflowAfterLockRelease(t *testing.T)
 	}
 
 	wf := domain.Workflow{ID: "wf-race", ProjectID: "p1", Cron: "* * * * *"}
-	NewCronScheduler(context.Background(), ms, &mockQueue{}, wt).triggerWorkflow(context.Background(), wf)
-	NewCronScheduler(context.Background(), ms, &mockQueue{}, wt).triggerWorkflow(context.Background(), wf)
+	NewCronScheduler(ms, &mockQueue{}, wt).triggerWorkflow(context.Background(), wf)
+	NewCronScheduler(ms, &mockQueue{}, wt).triggerWorkflow(context.Background(), wf)
 	require.EqualValues(t, 1,
 		triggered.Load(),
 	)
@@ -116,7 +92,7 @@ func TestCronScheduler_TriggerJob_NoTTL_NilExpiresAt(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:         "job-no-ttl",
@@ -146,10 +122,15 @@ func TestCronScheduler_TriggerWorkflow_WithTimezone(t *testing.T) {
 			}, nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, wt)
-	err := cs.LoadJobs(context.Background())
-	require.NoError(t,
-		err)
+	cs := NewCronScheduler(ms, &mockQueue{}, wt)
+	nineInNewYork := time.Date(2026, time.June, 1, 13, 0, 0, 0, time.UTC)
+	setClock(cs, nineInNewYork.Add(-time.Minute))
+	fireDue(t, cs)
+	require.Zero(t, triggered.Load())
+
+	setClock(cs, nineInNewYork)
+	fireDue(t, cs)
+	require.EqualValues(t, 1, triggered.Load())
 }
 
 func TestCronScheduler_TriggerWorkflow_SkipIfRunning_ActiveRuns(t *testing.T) {
@@ -167,7 +148,7 @@ func TestCronScheduler_TriggerWorkflow_SkipIfRunning_ActiveRuns(t *testing.T) {
 			return 2, nil // 2 running
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, wt)
+	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
 	wf := domain.Workflow{
 		ID:            "wf-skip-active",
@@ -179,19 +160,6 @@ func TestCronScheduler_TriggerWorkflow_SkipIfRunning_ActiveRuns(t *testing.T) {
 	require.EqualValues(t, 0,
 		triggered.Load(),
 	)
-}
-
-func TestCronScheduler_LoadJobs_ListJobsError(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockCronStore{
-		listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {
-			return nil, errors.New("job list failed")
-		},
-	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, nil)
-	err := cs.LoadJobs(context.Background())
-	require.Error(t, err)
 }
 
 // Batch flusher: GetJob error, enqueue error during flush, advisory lock races

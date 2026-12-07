@@ -90,31 +90,31 @@ func TestReaper_ReapExpiredEventTriggers_ListError(t *testing.T) {
 // Cron scheduler extended tests.
 // Section separator.
 
-func TestCronScheduler_LoadJobs_WorkflowsAndJobs(t *testing.T) {
+func TestTRIG014_JobAndWorkflowSchedulesFireTogether(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
-	s := &mockCronStore{
+	st := &mockCronStore{
 		listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {
-			return []domain.Job{
-				{ID: "j-1", ProjectID: "proj-1", Cron: "*/5 * * * *"},
-			}, nil
+			return []domain.Job{{ID: "j-1", ProjectID: "proj-1", Cron: "*/5 * * * *"}}, nil
 		},
 		listCronWorkflowsFn: func(_ context.Context) ([]domain.Workflow, error) {
-			return []domain.Workflow{
-				{ID: "wf-1", ProjectID: "proj-1", Cron: "*/10 * * * *"},
-			}, nil
+			return []domain.Workflow{{ID: "wf-1", ProjectID: "proj-1", Cron: "*/10 * * * *"}}, nil
 		},
 	}
+	var triggered atomic.Int32
+	sink := &trigRunSink{}
+	cs := NewCronScheduler(st, sink.queue(), &extMockWorkflowTrigger{
+		triggerFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride, map[string]string) (*domain.WorkflowRun, error) {
+			triggered.Add(1)
+			return &domain.WorkflowRun{}, nil
+		},
+	})
+	setClock(cs, time.Date(2026, time.June, 1, 9, 10, 0, 0, time.UTC))
 
-	wt := &extMockWorkflowTrigger{}
-	cs := NewCronScheduler(ctx, s, &mockQueue{}, wt)
-	require.NoError(t,
-		cs.LoadJobs(ctx))
+	fireDue(t, cs)
 
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
+	require.Equal(t, 1, sink.count())
+	require.EqualValues(t, 1, triggered.Load())
 }
 
 func TestCronScheduler_TriggerJob_DefaultRunTTL(t *testing.T) {
@@ -129,7 +129,7 @@ func TestCronScheduler_TriggerJob_DefaultRunTTL(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	cs := NewCronScheduler(ctx, &mockCronStore{}, q, nil).
+	cs := NewCronScheduler(&mockCronStore{}, q, nil).
 		WithDefaultRunTTLSecs(3600)
 
 	job := domain.Job{
@@ -161,7 +161,7 @@ func TestCronScheduler_TriggerJob_JobTTLOverridesDefault(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	cs := NewCronScheduler(ctx, &mockCronStore{}, q, nil).
+	cs := NewCronScheduler(&mockCronStore{}, q, nil).
 		WithDefaultRunTTLSecs(3600)
 
 	job := domain.Job{
@@ -202,7 +202,7 @@ func TestCronScheduler_TriggerWorkflow_AlreadyRunning_Skips(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	cs := NewCronScheduler(ctx, s, &mockQueue{}, wt)
+	cs := NewCronScheduler(s, &mockQueue{}, wt)
 
 	wf := domain.Workflow{
 		ID:            "wf-skip",
@@ -233,7 +233,7 @@ func TestCronScheduler_TriggerWorkflow_CountError_Aborts(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	cs := NewCronScheduler(ctx, s, &mockQueue{}, wt)
+	cs := NewCronScheduler(s, &mockQueue{}, wt)
 
 	wf := domain.Workflow{
 		ID:            "wf-count-err",
@@ -262,7 +262,7 @@ func TestCronScheduler_TriggerWorkflow_TriggerError_NoPanic(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	cs := NewCronScheduler(ctx, s, &mockQueue{}, wt)
+	cs := NewCronScheduler(s, &mockQueue{}, wt)
 
 	wf := domain.Workflow{
 		ID:            "wf-fail",
@@ -283,7 +283,7 @@ func TestCronScheduler_TriggerJob_EnqueueError_NoPanic(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	cs := NewCronScheduler(ctx, &mockCronStore{}, q, nil)
+	cs := NewCronScheduler(&mockCronStore{}, q, nil)
 
 	job := domain.Job{
 		ID:        "j-enqueue-err",
@@ -291,39 +291,6 @@ func TestCronScheduler_TriggerJob_EnqueueError_NoPanic(t *testing.T) {
 		Cron:      "* * * * *",
 	}
 	cs.triggerJob(ctx, job) // should not panic
-}
-
-func TestCronScheduler_TriggerWorkflow_WithTimezone_Ext(t *testing.T) {
-	t.Parallel()
-
-	var triggerCalled atomic.Bool
-	s := &mockCronStore{
-		listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {
-			return nil, nil
-		},
-		listCronWorkflowsFn: func(_ context.Context) ([]domain.Workflow, error) {
-			return []domain.Workflow{
-				{ID: "wf-tz", ProjectID: "proj-1", Cron: "0 9 * * *", CronTimezone: "America/New_York"},
-			}, nil
-		},
-	}
-
-	wt := &extMockWorkflowTrigger{
-		triggerFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
-			triggerCalled.Store(true)
-			return &domain.WorkflowRun{}, nil
-		},
-	}
-
-	ctx := context.Background()
-	cs := NewCronScheduler(ctx, s, &mockQueue{}, wt)
-	require.NoError(t,
-		cs.LoadJobs(ctx))
-
-	// Just verify it loads without error; timezone processing is handled by the cron library.
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
 }
 
 // Section separator.

@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 
 	"github.com/sourcegraph/conc"
@@ -51,13 +50,12 @@ type Scheduler struct {
 	wg                       conc.WaitGroup
 	tracker                  componentTracker
 	componentShutdownTimeout time.Duration
-	cronReloadInterval       time.Duration
 }
 
 // New creates a new scheduler that runs the cron, poller, and reaper.
 func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queue, wfCallback WorkflowCallback, wfTrigger WorkflowTrigger, opts ...SchedulerOption) *Scheduler {
 	sched := &Scheduler{
-		cron: NewCronScheduler(ctx, s, q, wfTrigger).
+		cron: NewCronScheduler(s, q, wfTrigger).
 			WithDefaultRunTTLSecs(cfg.DefaultRunTTLSecs).
 			WithWorkflowCallback(wfCallback),
 		poller: delayedPollerForQueue(s, q, cfg.PollerInterval),
@@ -83,7 +81,9 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queu
 			checkInMonitorPrefix: cfg.SentrySchedulerCheckInPrefix,
 		}},
 		componentShutdownTimeout: cfg.SchedulerComponentShutdownTimeout,
-		cronReloadInterval:       time.Minute,
+	}
+	if locker, ok := s.(AdvisoryLocker); ok {
+		sched.cron.WithAdvisoryLocker(locker)
 	}
 	for _, opt := range opts {
 		opt(sched)
@@ -124,16 +124,12 @@ func WithSentryCheckIns(enabled bool, monitorPrefix string) SchedulerOption {
 	}
 }
 
-// WithSchedulerMetrics attaches telemetry metrics to the reaper.
+// WithSchedulerMetrics attaches telemetry metrics to the reaper and the
+// schedule leader.
 func WithSchedulerMetrics(m *telemetry.Metrics) SchedulerOption {
 	return func(s *Scheduler) {
 		s.reaper.WithMetrics(m)
-	}
-}
-
-func WithCronReloadInterval(interval time.Duration) SchedulerOption {
-	return func(s *Scheduler) {
-		s.cronReloadInterval = interval
+		s.cron.WithMetrics(m)
 	}
 }
 
@@ -260,36 +256,13 @@ func WithReaperAdvisoryLocker(locker AdvisoryLocker) SchedulerOption {
 }
 
 func (s *Scheduler) Start(ctx context.Context) error {
-	if err := s.cron.LoadJobs(ctx); err != nil {
-		return fmt.Errorf("load cron jobs: %w", err)
-	}
-
-	s.cron.Start()
 	s.trackComponents(ctx, s.components())
 
 	slog.Info("scheduler started")
 	return nil
 }
 
-func (s *Scheduler) runCronReloader(ctx context.Context) {
-	ticker := time.NewTicker(s.cronReloadInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := s.cron.LoadJobs(ctx); err != nil {
-				slog.Warn("cron reload failed", "error", err)
-			}
-		}
-	}
-}
-
 func (s *Scheduler) Stop() {
-	stopCtx := s.cron.Stop()
-	<-stopCtx.Done()
-
 	timeout := s.componentShutdownTimeout
 	if timeout <= 0 {
 		timeout = defaultComponentShutdownTimeout()

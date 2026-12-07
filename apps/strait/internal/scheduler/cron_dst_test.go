@@ -89,19 +89,20 @@ func TestTRIG016_SpringForwardGap(t *testing.T) {
 		assert.Equal(t, "2026-03-09 02:30", next.In(ny).Format("2006-01-02 15:04"))
 	})
 
-	t.Run("TRIG-016 the scheduler registers entries that follow the same rule", func(t *testing.T) {
+	t.Run("TRIG-016 the leader arms the next fire by the same rule", func(t *testing.T) {
 		t.Parallel()
 		s := &mockCronStore{
 			listCronJobsFn: func(context.Context) ([]domain.Job, error) {
 				return []domain.Job{{ID: "job-gap", ProjectID: "proj-1", Cron: "30 2 * * *", Timezone: "America/New_York"}}, nil
 			},
 		}
-		cs := NewCronScheduler(context.Background(), s, &mockQueue{}, nil)
-		require.NoError(t, cs.LoadJobs(context.Background()))
-		entries := cs.cron.Entries()
-		require.Len(t, entries, 1)
-		next := entries[0].Schedule.Next(beforeGapDay)
-		assert.Equal(t, "2026-03-08 03:00", next.In(ny).Format("2006-01-02 15:04"))
+		cs := NewCronScheduler(s, &mockQueue{}, nil)
+		setClock(cs, beforeGapDay)
+		fireDue(t, cs)
+
+		row, ok := s.schedule("job-gap")
+		require.True(t, ok)
+		assert.Equal(t, "2026-03-08 03:00", row.next.In(ny).Format("2006-01-02 15:04"))
 	})
 }
 
@@ -151,21 +152,28 @@ func TestTRIG017_FallBackAmbiguousHour(t *testing.T) {
 		assert.Len(t, trigUniqueInstants(fires), 4)
 	})
 
-	t.Run("TRIG-017 the scheduler registers entries that follow the same rule", func(t *testing.T) {
+	t.Run("TRIG-017 the leader fires the ambiguous time once", func(t *testing.T) {
 		t.Parallel()
 		s := &mockCronStore{
 			listCronJobsFn: func(context.Context) ([]domain.Job, error) {
 				return []domain.Job{{ID: "job-fallback", ProjectID: "proj-1", Cron: "30 1 * * *", Timezone: "America/New_York"}}, nil
 			},
 		}
-		cs := NewCronScheduler(context.Background(), s, &mockQueue{}, nil)
-		require.NoError(t, cs.LoadJobs(context.Background()))
-		entries := cs.cron.Entries()
-		require.Len(t, entries, 1)
-		first := entries[0].Schedule.Next(beforeFallBack)
-		second := entries[0].Schedule.Next(first)
-		assert.Equal(t, "2026-11-01 01:30", first.In(ny).Format("2006-01-02 15:04"))
-		assert.Equal(t, "2026-11-02 01:30", second.In(ny).Format("2006-01-02 15:04"))
+		sink := &trigRunSink{}
+		cs := NewCronScheduler(s, sink.queue(), nil)
+		setClock(cs, beforeFallBack)
+		fireDue(t, cs)
+
+		row, ok := s.schedule("job-fallback")
+		require.True(t, ok)
+		assert.Equal(t, "2026-11-01 01:30", row.next.In(ny).Format("2006-01-02 15:04"))
+
+		setClock(cs, row.next)
+		fireDue(t, cs)
+		require.Equal(t, 1, sink.count())
+		row, ok = s.schedule("job-fallback")
+		require.True(t, ok)
+		assert.Equal(t, "2026-11-02 01:30", row.next.In(ny).Format("2006-01-02 15:04"))
 	})
 }
 

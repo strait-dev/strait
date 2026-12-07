@@ -114,26 +114,9 @@ func TestCron_EmptyExpression(t *testing.T) {
 	}
 }
 
-// CronScheduler.LoadJobs edge cases
+// Schedule reads
 
-func TestCronScheduler_LoadJobs_InvalidCronExpression(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockCronStore{
-		listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {
-			return []domain.Job{
-				{ID: "job-bad", Cron: "NOT_A_CRON", ProjectID: "p1"},
-			}, nil
-		},
-	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, nil)
-	err := cs.LoadJobs(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "register cron job")
-}
-
-func TestCronScheduler_LoadJobs_WorkflowListError(t *testing.T) {
+func TestTRIG014_WorkflowScheduleReadErrorIsReported(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockCronStore{
@@ -141,29 +124,9 @@ func TestCronScheduler_LoadJobs_WorkflowListError(t *testing.T) {
 			return nil, errors.New("workflow table missing")
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, nil)
-	err := cs.LoadJobs(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "list cron workflows")
-}
-
-func TestCronScheduler_LoadJobs_InvalidWorkflowCron(t *testing.T) {
-	t.Parallel()
-
-	wt := &mockWorkflowTrigger{}
-	ms := &mockCronStore{
-		listCronWorkflowsFn: func(_ context.Context) ([]domain.Workflow, error) {
-			return []domain.Workflow{
-				{ID: "wf-bad", Cron: "INVALID", CronTimezone: "", ProjectID: "p1"},
-			}, nil
-		},
-	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, wt)
-	err := cs.LoadJobs(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "register cron workflow")
+	cs := NewCronScheduler(ms, &mockQueue{}, nil)
+	_, err := cs.FireDue(context.Background())
+	require.ErrorContains(t, err, "workflow table missing")
 }
 
 // Overlapping schedules / cron overlap policies
@@ -183,7 +146,7 @@ func TestCronScheduler_TriggerJob_SkipPolicy_ActiveRuns(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-skip",
@@ -211,7 +174,7 @@ func TestCronScheduler_TriggerJob_SkipPolicy_CountError(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-skip-err",
@@ -239,7 +202,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_CancelErrorAfterEnqueue(t *testi
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-cancel-err",
@@ -275,7 +238,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_WorkflowCallback(t *testing.T) {
 		},
 	}
 	q := &mockQueue{}
-	cs := NewCronScheduler(context.Background(), ms, q, nil).
+	cs := NewCronScheduler(ms, q, nil).
 		WithWorkflowCallback(cb)
 
 	job := domain.Job{
@@ -307,7 +270,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_CallbackError(t *testing.T) {
 		},
 	}
 	q := &mockQueue{}
-	cs := NewCronScheduler(context.Background(), ms, q, nil).
+	cs := NewCronScheduler(ms, q, nil).
 		WithWorkflowCallback(cb)
 
 	job := domain.Job{
@@ -331,7 +294,7 @@ func TestCronScheduler_TriggerJob_AllowPolicy(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-allow",
@@ -355,7 +318,7 @@ func TestCronScheduler_TriggerJob_UnknownPolicy(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-unknown",
@@ -376,7 +339,7 @@ func TestCronScheduler_TriggerJob_EnqueueError(t *testing.T) {
 			return errors.New("queue full")
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:        "job-enq-err",
@@ -398,7 +361,7 @@ func TestCronScheduler_TriggerJob_TTLFromJob(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:         "job-ttl",
@@ -433,7 +396,7 @@ func TestCronScheduler_TriggerJob_TTLFromDefault(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil).
+	cs := NewCronScheduler(ms, q, nil).
 		WithDefaultRunTTLSecs(600)
 
 	job := domain.Job{
@@ -474,7 +437,7 @@ func TestCronScheduler_TriggerWorkflow_CountRunningError(t *testing.T) {
 			return 0, errors.New("db error")
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, wt)
+	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
 	wf := domain.Workflow{
 		ID:            "wf-count-err",
@@ -497,7 +460,7 @@ func TestCronScheduler_TriggerWorkflow_TriggerError(t *testing.T) {
 		},
 	}
 	ms := &mockCronStore{}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, wt)
+	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
 	wf := domain.Workflow{
 		ID:        "wf-trigger-err",
@@ -519,7 +482,7 @@ func TestCronScheduler_TriggerWorkflow_NoSkipPolicy(t *testing.T) {
 		},
 	}
 	ms := &mockCronStore{}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, wt)
+	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
 	wf := domain.Workflow{
 		ID:            "wf-no-skip",
@@ -932,33 +895,22 @@ func TestIndexMaintainer_NegativeInterval_Clamped(t *testing.T) {
 
 // Stale subscription checker edge cases
 
-// Concurrent schedule/unschedule of same job
+// Leader loop shutdown
 
-func TestCronScheduler_ConcurrentLoadAndStop(t *testing.T) {
+func TestCronScheduler_RunStopsOnCancel(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockCronStore{
 		listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {
-			return []domain.Job{
-				{ID: "job-1", Cron: "* * * * *", ProjectID: "p1"},
-			}, nil
+			return []domain.Job{{ID: "job-1", Cron: "* * * * *", ProjectID: "p1"}}, nil
 		},
 	}
-	q := &mockQueue{}
+	cs := NewCronScheduler(ms, &mockQueue{}, nil)
 
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
-
-	var wg conc.WaitGroup
-	for range 5 {
-		wg.Go(func() {
-			_ = cs.LoadJobs(context.Background())
-		})
-	}
-	wg.Wait()
-
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	cs.Run(ctx)
+	require.Error(t, ctx.Err())
 }
 
 // Downgrade applier edge cases

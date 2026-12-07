@@ -450,40 +450,19 @@ func TestIntegration_StatsAggregator_ContextCancellation(t *testing.T) {
 
 // 6. recordCronDrift
 
-func TestIntegration_RecordCronDrift_NilMetrics(t *testing.T) {
-	ctx := context.Background()
-	st := intTestStore(t)
-	q := intTestQueue(t)
-
-	// CronScheduler with nil metrics should not panic when recording drift.
-	cs := scheduler.NewCronScheduler(ctx, st, q, nil)
-	// Create a cron job and trigger it; recordCronDrift is called inside triggerJob,
-	// which runs when the cron fires. For a no-panic test, just load + start + stop.
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
-}
-
-func TestIntegration_RecordCronDrift_ValidCronExpr(t *testing.T) {
+func TestIntegration_CronFireDueWithoutMetrics(t *testing.T) {
 	ctx := context.Background()
 	st := intTestStore(t)
 	intTestClean(t, ctx)
 	q := intTestQueue(t)
 
-	// Create a cron job so LoadJobs picks it up.
 	_ = intCreateJob(t, ctx, st, testutil.ID("proj-drift"), func(j *domain.Job) {
 		j.Cron = "* * * * *"
 	})
 
-	cs := scheduler.NewCronScheduler(ctx, st, q, nil)
-	require.NoError(t, cs.LoadJobs(ctx))
-
-	// Start and stop without waiting for a full minute --
-	// the point is that LoadJobs + Start/Stop with a valid cron expr does not panic
-	// even when metrics are nil.
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
+	cs := scheduler.NewCronScheduler(st, q, nil)
+	_, err := cs.FireDue(ctx)
+	require.NoError(t, err)
 }
 
 // Shared helpers and mocks

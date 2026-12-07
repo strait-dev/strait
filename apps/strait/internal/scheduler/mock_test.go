@@ -67,6 +67,10 @@ type mockCronStore struct {
 	tryAcquireCronFireFn        func(ctx context.Context, projectID string, key string, ttl time.Duration) (bool, error)
 	cronFireMu                  sync.Mutex
 	cronFireKeys                map[string]struct{}
+
+	scheduleMu sync.Mutex
+	schedules  map[store.ScheduleKey]*mockSchedule
+	nowFn      func() time.Time
 }
 
 func (m *mockCronStore) ListCronJobs(ctx context.Context, _ store.SystemScope) ([]domain.Job, error) {

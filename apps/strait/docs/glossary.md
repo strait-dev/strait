@@ -74,7 +74,8 @@ _In code today_: `Job.EndpointURL`, execution mode `http`.
 **Schedule**:
 A repeating time rule that starts runs, such as every weekday at 9.
 _Avoid_: Cron (in product text), timer
-_In code today_: the `cron` fields on a job, run by `internal/scheduler/cron.go`.
+_In code today_: the `cron` fields on a job or workflow and its `schedules` row (the next time
+to look at it), fired by the schedule leader (`internal/scheduler/cron_leader.go`).
 
 **Job**:
 A named piece of customer code that Strait calls, through an HTTP endpoint or a connected

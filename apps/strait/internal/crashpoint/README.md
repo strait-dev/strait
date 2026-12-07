@@ -1,8 +1,8 @@
 # crashpoint
 
-Named kill points on the run, trigger, requeue, recovery, and wait timeout paths. The worker,
-the queue, the API, the scheduler, and the store call `Hit(point)` at each point; the crash
-harness in `internal/crash` arms points to kill a process there.
+Named kill points on the run, trigger, requeue, recovery, wait timeout, and schedule fire paths.
+The worker, the queue, the API, the scheduler, and the store call `Hit(point)` at each point; the
+crash harness in `internal/crash` arms points to kill a process there.
 
 ## Interface
 
@@ -34,6 +34,8 @@ harness in `internal/crash` arms points to kill a process there.
 | `SchedulerBeforeStaleMoves` | `scheduler.before_stale_moves` | the reaper decided where its stale runs go, statement not sent |
 | `SchedulerAfterStaleMoves` | `scheduler.after_stale_moves` | stale runs moved; dead-letter trim and workflow callbacks not done |
 | `StoreBeforeWaitedRunTimeout` | `store.before_waited_run_timeout` | inside the timeout of an event wait: wait marked `timed_out`, run not ended |
+| `SchedulerAfterScheduleAdvance` | `scheduler.after_schedule_advance` | inside the schedule fire transaction: schedules moved to their next times, no fire claimed or admitted |
+| `SchedulerBeforeFireCommit` | `scheduler.before_fire_commit` | inside the schedule fire transaction: fires claimed and runs written, not committed |
 
 - `Parse(spec) (map[Point]float64, error)` (crash build): reads the spec. Entries are comma separated `name=probability`
   with probability in [0, 1]; a bare name means 1; `*` sets every point; a later entry
@@ -51,9 +53,9 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 ## Edges
 
 Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event),
-`internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass), and
-`internal/store` (the timeout of an event wait). Read by `internal/crash` for the names and the
-hit marker.
+`internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
+fire transaction), and `internal/store` (the timeout of an event wait). Read by `internal/crash`
+for the names and the hit marker.
 Imports only the standard library.
 
 ## Data

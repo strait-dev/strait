@@ -283,23 +283,22 @@ func TestDebouncePoller_SubMillisecond(t *testing.T) {
 	p.Run(ctx)
 }
 
-// TRIG-024: a malformed cron expression makes LoadJobs return an error and
-// never panic.
-func TestCronScheduler_MalformedCronExpressionReturnsError(t *testing.T) {
+// TRIG-024: a malformed cron expression parks its schedule and never panics.
+func TestCronScheduler_MalformedCronExpressionIsParked(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
-	s := &mockCronStore{
+	st := &mockCronStore{
 		listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {
 			return []domain.Job{
 				{ID: "j-bad-cron", ProjectID: "proj-1", Cron: "not a valid cron * * *"},
 			}, nil
 		},
-		listCronWorkflowsFn: func(_ context.Context) ([]domain.Workflow, error) {
-			return nil, nil
-		},
 	}
+	cs := NewCronScheduler(st, &mockQueue{}, nil)
 
-	cs := NewCronScheduler(ctx, s, &mockQueue{}, nil)
-	require.Error(t, cs.LoadJobs(ctx))
+	fireDue(t, cs)
+
+	row, ok := st.schedule("j-bad-cron")
+	require.True(t, ok)
+	require.Equal(t, cronNever, row.next)
 }

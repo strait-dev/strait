@@ -54,6 +54,15 @@ func newTrigCronFixture(t *testing.T, ctx context.Context) trigCronFixture {
 	return trigCronFixture{pool: tdb.Pool, st: st, pq: pq, job: job}
 }
 
+// setOverlapPolicy changes the policy of the job, in the row and in the copy the
+// tests fire.
+func (f trigCronFixture) setOverlapPolicy(t *testing.T, ctx context.Context, policy domain.CronOverlapPolicy) {
+	t.Helper()
+	_, err := f.pool.Exec(ctx, `UPDATE jobs SET cron_overlap_policy = $2 WHERE id = $1`, f.job.ID, policy)
+	require.NoError(t, err)
+	f.job.CronOverlapPolicy = policy
+}
+
 func (f trigCronFixture) activeRuns(t *testing.T, ctx context.Context) int {
 	t.Helper()
 	n, err := f.st.CountActiveRunsForJob(ctx, f.job.ID)
@@ -61,11 +70,41 @@ func (f trigCronFixture) activeRuns(t *testing.T, ctx context.Context) int {
 	return n
 }
 
-func (f trigCronFixture) fire(ctx context.Context, at time.Time) {
-	cs := NewCronScheduler(ctx, f.st, f.pq, nil)
-	cs.now = trigFixedClock(at)
-	// The entry carries the snapshot taken at the last reload, not the live row.
-	cs.triggerJob(ctx, *f.job)
+// currentMinute is the latest time of an every-minute schedule. Near the end of
+// a minute it waits for the next one, so the time stays the latest for the test.
+func (f trigCronFixture) currentMinute(t *testing.T) time.Time {
+	t.Helper()
+	if now := time.Now(); now.Second() >= 45 {
+		time.Sleep(time.Until(now.Truncate(time.Minute).Add(time.Minute + time.Second)))
+	}
+	return time.Now().UTC().Truncate(time.Minute)
+}
+
+// makeDue puts a schedule back to since, as if no leader had looked at it from
+// then on. A schedule without a row stays without one.
+func (f trigCronFixture) makeDue(t *testing.T, ctx context.Context, targetID string, since time.Time) {
+	t.Helper()
+	_, err := f.pool.Exec(ctx,
+		`UPDATE schedules SET next_fire_at = $2, pending_since = NULL, attempts = 0 WHERE target_id = $1`, targetID, since)
+	require.NoError(t, err)
+}
+
+// lead makes the job schedule due and runs one leader pass. It returns the
+// scheduled time the pass stood for. The definition is aged first, so that time
+// is not older than the last change.
+func (f trigCronFixture) lead(t *testing.T, ctx context.Context) time.Time {
+	t.Helper()
+	at := f.currentMinute(t)
+	_, err := f.pool.Exec(ctx, `UPDATE jobs SET updated_at = now() - interval '1 hour' WHERE id = $1`, f.job.ID)
+	require.NoError(t, err)
+	f.makeDue(t, ctx, f.job.ID, at)
+	fireDue(t, f.scheduler(ctx, f.pq, time.Now()))
+	return at
+}
+
+func (f trigCronFixture) armed(t *testing.T, ctx context.Context) bool {
+	t.Helper()
+	return f.count(t, ctx, `SELECT count(*) FROM schedules WHERE target_id = $1`, f.job.ID) == 1
 }
 
 func (f trigCronFixture) fireKeyClaimed(t *testing.T, ctx context.Context, at time.Time) bool {
@@ -78,18 +117,15 @@ func (f trigCronFixture) fireKeyClaimed(t *testing.T, ctx context.Context, at ti
 func TestTRIG009_PauseStopsFiresAgainstTheRealStore(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
-	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 
-	t.Run("TRIG-009 a stale entry does not fire after the pause and claims no fire key", func(t *testing.T) {
+	t.Run("TRIG-009 a paused schedule has no row, does not fire and claims no fire key", func(t *testing.T) {
 		require.NoError(t, f.st.PauseJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID, "maintenance"))
-		for i := range 3 {
-			f.fire(ctx, at.Add(time.Duration(i)*time.Minute))
-		}
+		assert.False(t, f.armed(t, ctx))
+		at := f.lead(t, ctx)
 		assert.Zero(t, f.activeRuns(t, ctx))
-		for i := range 3 {
-			assert.False(t, f.fireKeyClaimed(t, ctx, at.Add(time.Duration(i)*time.Minute)),
-				"a paused schedule must leave its fire keys unclaimed")
-		}
+		assert.False(t, f.fireKeyClaimed(t, ctx, at.Add(time.Minute)),
+			"a paused schedule must leave its fire keys unclaimed")
+		assert.Zero(t, f.claims(t, ctx, at))
 	})
 
 	t.Run("TRIG-009 pausing again keeps the first pause time", func(t *testing.T) {
@@ -103,14 +139,16 @@ func TestTRIG009_PauseStopsFiresAgainstTheRealStore(t *testing.T) {
 		assert.Equal(t, first.PausedAt, second.PausedAt)
 	})
 
-	t.Run("TRIG-010 resuming schedules the next fire and replays none of the missed ones", func(t *testing.T) {
+	t.Run("TRIG-010 resuming arms the next fire and replays none of the missed ones", func(t *testing.T) {
+		f.currentMinute(t)
 		require.NoError(t, f.st.ResumeJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID))
-		cs := NewCronScheduler(ctx, f.st, f.pq, nil)
-		require.NoError(t, cs.LoadJobs(ctx))
-		require.Len(t, cs.cron.Entries(), 1)
-		assert.Zero(t, f.activeRuns(t, ctx), "loading a resumed schedule starts no catch-up run")
+		require.True(t, f.armed(t, ctx))
+		fireDue(t, f.scheduler(ctx, f.pq, time.Now()))
+		assert.Zero(t, f.activeRuns(t, ctx), "arming a resumed schedule starts no catch-up run")
+		assert.Equal(t, 1, f.count(t, ctx,
+			`SELECT count(*) FROM schedules WHERE target_id = $1 AND next_fire_at > now()`, f.job.ID))
 
-		f.fire(ctx, at.Add(10*time.Minute))
+		f.lead(t, ctx)
 		assert.Equal(t, 1, f.activeRuns(t, ctx))
 	})
 }
@@ -118,7 +156,6 @@ func TestTRIG009_PauseStopsFiresAgainstTheRealStore(t *testing.T) {
 func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
-	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 
 	existing := &domain.JobRun{
 		ID:        uuid.Must(uuid.NewV7()).String(),
@@ -128,23 +165,25 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 	}
 	require.NoError(t, f.pq.Enqueue(ctx, existing))
 	require.Equal(t, 1, f.activeRuns(t, ctx))
-
-	t.Run("TRIG-011 pausing leaves the in-flight run and starts no new run", func(t *testing.T) {
-		require.NoError(t, f.st.PauseJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID, "pause with a run in flight"))
-		f.fire(ctx, at)
-		assert.Equal(t, 1, f.activeRuns(t, ctx))
+	untouched := func(t *testing.T) {
+		t.Helper()
 		got, err := f.st.GetRun(ctx, existing.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.RunStateQueued, got.Status)
+	}
+
+	t.Run("TRIG-011 pausing leaves the in-flight run and starts no new run", func(t *testing.T) {
+		require.NoError(t, f.st.PauseJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID, "pause with a run in flight"))
+		f.lead(t, ctx)
+		assert.Equal(t, 1, f.activeRuns(t, ctx))
+		untouched(t)
 	})
 
 	t.Run("TRIG-011 resuming starts new fires and leaves the in-flight run", func(t *testing.T) {
 		require.NoError(t, f.st.ResumeJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID))
-		f.fire(ctx, at.Add(time.Minute))
+		f.lead(t, ctx)
 		assert.Equal(t, 2, f.activeRuns(t, ctx))
-		got, err := f.st.GetRun(ctx, existing.ID)
-		require.NoError(t, err)
-		assert.Equal(t, domain.RunStateQueued, got.Status)
+		untouched(t)
 	})
 
 	t.Run("TRIG-012 deleting the job is refused while runs are in flight", func(t *testing.T) {
@@ -160,7 +199,8 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 		current.Cron = ""
 		require.NoError(t, f.st.UpdateJob(ctx, testutil.AccessProjectScope(current.ProjectID), current))
 
-		f.fire(ctx, at.Add(2*time.Minute))
+		assert.False(t, f.armed(t, ctx))
+		f.lead(t, ctx)
 		assert.Equal(t, 2, f.activeRuns(t, ctx))
 
 		jobs, err := f.st.ListCronJobs(ctx, store.NewSystemScope("test"))
@@ -174,10 +214,10 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 func TestTRIG012_DeletedJobDoesNotFireAgainstTheRealStore(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
-	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 
 	require.NoError(t, f.st.DeleteJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID))
-	f.fire(ctx, at)
+	assert.False(t, f.armed(t, ctx))
+	at := f.lead(t, ctx)
 
 	runs, err := f.st.CountRunsForJobSince(ctx, f.job.ID, time.Now().Add(-time.Hour))
 	require.NoError(t, err)

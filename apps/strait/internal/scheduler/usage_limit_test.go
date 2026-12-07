@@ -38,7 +38,7 @@ func TestUsageLimit_Cron(t *testing.T) {
 			attempts++
 			return overLimit()
 		}}
-		cs := NewCronScheduler(context.Background(), &mockCronStore{}, q, nil)
+		cs := NewCronScheduler(&mockCronStore{}, q, nil)
 		cs.triggerJob(context.Background(), domain.Job{ID: "job-1", ProjectID: "proj-1"})
 		assert.Equal(t, 1, attempts)
 	})

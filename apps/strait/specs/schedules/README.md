@@ -94,6 +94,6 @@ a time before the last definition change is not replayed; pause, disable or dele
 rate limits and throttled enqueues (each is a decision that claims the time); execution windows; the
 expiry and cleanup of kept claims (25 hours or more); manual triggers beside a fire; root steps of a
 workflow run starting after the run is written; several schedules in one batch, which share a
-transaction and fall back to one transaction each when it fails; `max_concurrent_runs` above one,
+transaction that is split into halves until the failing fire stands alone; `max_concurrent_runs` above one,
 which takes the same lock and count as `skip_if_running`. The model treats a count made after the
 lock as seeing every run committed under it, which is PostgreSQL at read committed.

@@ -16,8 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// rollbackCronStore gives the in-memory claims transaction semantics: an error
-// from the fire takes its claim back, as a Postgres rollback would.
+// rollbackCronStore gives the in-memory claims and schedules transaction
+// semantics: an error from the fire takes both back, as a Postgres rollback
+// would.
 type rollbackCronStore struct {
 	*trigJobStore
 }
@@ -26,11 +27,13 @@ func (s *rollbackCronStore) WithTx(ctx context.Context, fn func(context.Context,
 	s.cronFireMu.Lock()
 	before := maps.Clone(s.cronFireKeys)
 	s.cronFireMu.Unlock()
+	rows := s.snapshotSchedules()
 
 	if err := fn(ctx, &cronFakeTx{}); err != nil {
 		s.cronFireMu.Lock()
 		s.cronFireKeys = before
 		s.cronFireMu.Unlock()
+		s.restoreSchedules(rows)
 		return err
 	}
 	return nil
@@ -41,6 +44,10 @@ type replayWorkflowStore struct {
 	*mockCronStore
 	runExists bool
 	kept      []time.Duration
+}
+
+func (s *replayWorkflowStore) CronFireKept(context.Context, string, string, time.Duration) (bool, error) {
+	return len(s.kept) > 0, nil
 }
 
 func (s *replayWorkflowStore) KeepCronFire(_ context.Context, _, _ string, ttl time.Duration) error {
@@ -73,13 +80,13 @@ func TestTRIG048_FireKeyComesFromScheduleAndScheduledTime(t *testing.T) {
 		assert.Equal(t, cronFireKey(job.ID, nine), cronFireKey(job.ID, nine.In(time.FixedZone("x", 3600))))
 	})
 
-	t.Run("TRIG-048 a late timer and another scheduler derive the same key", func(t *testing.T) {
+	t.Run("TRIG-048 a late leader and another leader derive the same key", func(t *testing.T) {
 		t.Parallel()
 		st := trigNewJobStore(job)
 		sink := &trigRunSink{}
-		for _, delay := range []time.Duration{-200 * time.Millisecond, 0, 7 * time.Second, 3 * time.Minute} {
-			cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-			cs.now = trigFixedClock(nine.Add(delay))
+		for _, delay := range []time.Duration{0, 7 * time.Second, 3 * time.Minute} {
+			cs := NewCronScheduler(st, sink.queue(), nil)
+			cs.now = fixedClock(nine.Add(delay))
 			cs.triggerJob(context.Background(), job)
 		}
 		runs := sink.snapshot()
@@ -101,16 +108,21 @@ func TestTRIG048_FireKeyComesFromScheduleAndScheduledTime(t *testing.T) {
 			}
 			return nil
 		}}
-		cs := NewCronScheduler(context.Background(), st, q, nil)
-		cs.now = trigFixedClock(nine)
-		cs.triggerJob(context.Background(), defined)
+		cs := NewCronScheduler(st, q, nil)
+		setClock(cs, nine.Add(-time.Minute))
+		fireDue(t, cs)
+		setClock(cs, nine)
+		fireDue(t, cs)
 		require.Empty(t, st.cronFireKeys, "the claim rolls back with the run")
+		row, ok := st.schedule(job.ID)
+		require.True(t, ok)
+		require.Equal(t, nine.Add(cronRetryBase), row.next, "the schedule is put off, not moved on")
 
 		fail = false
 		keys = nil
-		cs.now = trigFixedClock(nine.Add(time.Minute))
-		require.NoError(t, cs.LoadJobs(context.Background()))
-		require.NoError(t, cs.LoadJobs(context.Background()))
+		setClock(cs, nine.Add(time.Minute))
+		fireDue(t, cs)
+		fireDue(t, cs)
 
 		assert.Equal(t, []string{cronFireKey(job.ID, nine)}, keys)
 	})
@@ -137,8 +149,8 @@ func TestTRIG026_FireKeyLifetime(t *testing.T) {
 				ttl = got
 				return true, nil
 			}}
-			cs := NewCronScheduler(context.Background(), st, &mockQueue{}, nil)
-			cs.now = trigFixedClock(nine) // 2026-06-01 is a Monday.
+			cs := NewCronScheduler(st, &mockQueue{}, nil)
+			cs.now = fixedClock(nine) // 2026-06-01 is a Monday.
 			cs.triggerJob(context.Background(), domain.Job{ID: "job-ttl", ProjectID: "proj-1", Cron: tc.cron, Timezone: "UTC"})
 			assert.Equal(t, tc.want, ttl)
 		})
@@ -214,8 +226,8 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 			},
 		}}
 		trigger := &taggingWorkflowTrigger{}
-		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, trigger)
-		cs.now = trigFixedClock(nine)
+		cs := NewCronScheduler(st, &mockQueue{}, trigger)
+		cs.now = fixedClock(nine)
 		cs.triggerWorkflow(context.Background(), workflow)
 
 		assert.Equal(t, cronWorkflowFireLease, claimed)
@@ -230,8 +242,8 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 		t.Parallel()
 		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}, runExists: true}
 		trigger := &taggingWorkflowTrigger{}
-		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, trigger)
-		cs.now = trigFixedClock(nine)
+		cs := NewCronScheduler(st, &mockQueue{}, trigger)
+		cs.now = fixedClock(nine)
 		cs.triggerWorkflow(context.Background(), workflow)
 
 		assert.Empty(t, trigger.tags)
@@ -241,8 +253,8 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 	t.Run("TRIG-048 a failed trigger keeps only the short claim", func(t *testing.T) {
 		t.Parallel()
 		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}}
-		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, &taggingWorkflowTrigger{err: errors.New("db down")})
-		cs.now = trigFixedClock(nine)
+		cs := NewCronScheduler(st, &mockQueue{}, &taggingWorkflowTrigger{err: errors.New("db down")})
+		cs.now = fixedClock(nine)
 		cs.triggerWorkflow(context.Background(), workflow)
 
 		assert.Empty(t, st.kept)
@@ -252,20 +264,19 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 		t.Parallel()
 		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}}
 		trigger := &taggingWorkflowTrigger{err: fmt.Errorf("create workflow bootstrap: %w", domain.ErrCronFireAlreadyRun)}
-		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, trigger)
-		cs.now = trigFixedClock(nine)
-		cs.triggerWorkflow(context.Background(), workflow)
+		cs := NewCronScheduler(st, &mockQueue{}, trigger)
+		decided := cs.startCronWorkflowRun(context.Background(), workflow, cronFire{scheduledAt: nine}, nine)
 
 		assert.Equal(t, []time.Duration{25 * time.Hour}, st.kept)
-		assert.True(t, nine.Equal(cs.handledThrough(workflow.ID)))
+		assert.True(t, decided)
 	})
 
 	t.Run("S3 TRIG-042 a run that lost the last place is a skip, not a retry", func(t *testing.T) {
 		t.Parallel()
 		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}}
 		trigger := &taggingWorkflowTrigger{err: fmt.Errorf("create workflow bootstrap: %w", domain.WorkflowRunLimitReached("wf-1", 1))}
-		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, trigger)
-		cs.now = trigFixedClock(nine)
+		cs := NewCronScheduler(st, &mockQueue{}, trigger)
+		cs.now = fixedClock(nine)
 		cs.triggerWorkflow(context.Background(), workflow)
 
 		assert.Equal(t, []time.Duration{25 * time.Hour}, st.kept)
@@ -277,8 +288,8 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 			countRunningWfRunsFn: func(context.Context, string) (int, error) { return 2, nil },
 		}}
 		trigger := &taggingWorkflowTrigger{}
-		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, trigger)
-		cs.now = trigFixedClock(nine)
+		cs := NewCronScheduler(st, &mockQueue{}, trigger)
+		cs.now = fixedClock(nine)
 		limited := workflow
 		limited.MaxConcurrentRuns = 2
 		cs.triggerWorkflow(context.Background(), limited)
@@ -288,7 +299,7 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 	})
 }
 
-// A workflow fire holds a short lease until its run is known to exist. A load
+// A workflow fire holds a short lease until its run is known to exist. A pass
 // that the lease refuses must not take that as proof of a run.
 func TestCronWorkflowRefusedFire(t *testing.T) {
 	t.Parallel()
@@ -319,15 +330,15 @@ func TestCronWorkflowRefusedFire(t *testing.T) {
 	}
 	load := func(t *testing.T, cs *CronScheduler, at time.Time) {
 		t.Helper()
-		cs.now = trigFixedClock(at)
-		require.NoError(t, cs.LoadJobs(context.Background()))
+		setClock(cs, at)
+		fireDue(t, cs)
 	}
 
 	t.Run("S1 TRIG-029 a catch-up that failed once is run when its lease ends", func(t *testing.T) {
 		t.Parallel()
 		l := &lease{}
 		trigger := &taggingWorkflowTrigger{err: errors.New("db down")}
-		cs := NewCronScheduler(context.Background(), setup(l), &mockQueue{}, trigger)
+		cs := NewCronScheduler(setup(l), &mockQueue{}, trigger)
 
 		load(t, cs, nine.Add(10*time.Minute))
 		require.Len(t, trigger.tags, 1)
@@ -347,7 +358,7 @@ func TestCronWorkflowRefusedFire(t *testing.T) {
 		st := setup(l)
 		st.runExists = true
 		trigger := &taggingWorkflowTrigger{}
-		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, trigger)
+		cs := NewCronScheduler(st, &mockQueue{}, trigger)
 
 		load(t, cs, nine.Add(10*time.Minute))
 		load(t, cs, nine.Add(11*time.Minute))

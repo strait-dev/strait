@@ -72,9 +72,14 @@ and queue samplers.
 The scheduler loops recover what the path above can drop: the reaper retries or fails runs
 whose executor went stale and expires old ones (`reaper.go`), the ready-run reconciler re-emits
 missing or stale PgQue ready events every 10 seconds and releases parked runs left behind, and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
-The cron scheduler runs in every worker: a job fire commits its claim and its run in one
-transaction, and each schedule load replays the latest due time that has no claim
-(`internal/scheduler/cron_fire.go`).
+Schedules are fired by one worker, the holder of the schedule lock
+(`internal/scheduler/cron_leader.go`). Each schedule has a row in `schedules` with the next time
+to look at it; triggers on `jobs` and `workflows` keep the rows. The leader takes due rows in
+batches and, in one transaction per batch, moves them on, claims each fire's key and writes the
+job runs (`internal/scheduler/cron_batch.go`). It sleeps until the earliest row is due, at most
+one second. A workflow run is written by the engine in transactions of its own, so a workflow
+row moves only after its fire is decided. The next leader finds whatever was not committed still
+due.
 
 ## The monorepo
 

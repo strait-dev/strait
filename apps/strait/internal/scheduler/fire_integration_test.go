@@ -99,8 +99,8 @@ func TestTRIG025_SlowWorkflowFireCreatesOneRun(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Minute)
 	key := cronFireKey(wf.ID, at)
 	fire := func(trigger trigStoreWorkflowTrigger) {
-		cs := NewCronScheduler(ctx, f.st, f.pq, trigger)
-		cs.now = trigFixedClock(at)
+		cs := NewCronScheduler(f.st, f.pq, trigger)
+		cs.now = fixedClock(at)
 		cs.triggerWorkflow(ctx, *wf)
 	}
 
@@ -162,8 +162,7 @@ func TestTRIG042_WorkflowRunLimitHoldsAcrossCreations(t *testing.T) {
 func TestTRIG038_SkipHoldsAcrossFires(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
-	_, err := f.pool.Exec(ctx, `UPDATE jobs SET cron_overlap_policy = 'skip' WHERE id = $1`, f.job.ID)
-	require.NoError(t, err)
+	f.setOverlapPolicy(t, ctx, domain.OverlapPolicySkip)
 	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 	next := at.Add(time.Minute)
 
@@ -186,8 +185,8 @@ func TestTRIG038_SkipHoldsAcrossFires(t *testing.T) {
 // scheduler builds a scheduler over the store the server uses, whose reads join
 // the fire transaction instead of taking another pool connection.
 func (f trigCronFixture) scheduler(ctx context.Context, q queue.Queue, at time.Time) *CronScheduler {
-	cs := NewCronScheduler(ctx, store.NewWithContextRouting(f.pool), q, nil)
-	cs.now = trigFixedClock(at)
+	cs := NewCronScheduler(store.NewWithContextRouting(f.pool), q, nil)
+	cs.now = fixedClock(at)
 	return cs
 }
 
@@ -215,7 +214,7 @@ func TestTRIG048_FireClaimAndRunCommitTogether(t *testing.T) {
 	f := newTrigCronFixture(t, ctx)
 	_, err := f.pool.Exec(ctx, `UPDATE jobs SET updated_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, f.job.ID)
 	require.NoError(t, err)
-	at := time.Now().UTC().Truncate(time.Minute)
+	at := f.currentMinute(t)
 
 	t.Run("TRIG-048 a fire that dies before commit leaves neither claim nor run", func(t *testing.T) {
 		f.scheduler(ctx, trigDiesBeforeCommit{Queue: f.pq}, at).triggerJob(ctx, *f.job)
@@ -224,13 +223,15 @@ func TestTRIG048_FireClaimAndRunCommitTogether(t *testing.T) {
 		assert.Zero(t, f.runsFor(t, ctx, at))
 	})
 
-	t.Run("TRIG-048 the next load repeats the fire once under the same key", func(t *testing.T) {
+	t.Run("TRIG-048 the next leader repeats the fire once under the same key", func(t *testing.T) {
+		f.makeDue(t, ctx, f.job.ID, at)
 		var wg conc.WaitGroup
-		// One fewer than the test pool holds, so a waiting claim never starves
-		// the fire it waits for.
+		// One fewer than the test pool holds, so a leader waiting on a row never
+		// starves the one it waits for.
 		for range 3 {
 			wg.Go(func() {
-				assert.NoError(t, f.scheduler(ctx, f.pq, at.Add(59*time.Second)).LoadJobs(ctx))
+				_, err := f.scheduler(ctx, f.pq, time.Now()).FireDue(ctx)
+				assert.NoError(t, err)
 			})
 		}
 		wg.Wait()
@@ -244,8 +245,7 @@ func TestTRIG048_FireClaimAndRunCommitTogether(t *testing.T) {
 func TestTRIG032_CancelRunningReplacesTheActiveRun(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
-	_, err := f.pool.Exec(ctx, `UPDATE jobs SET cron_overlap_policy = 'cancel_running' WHERE id = $1`, f.job.ID)
-	require.NoError(t, err)
+	f.setOverlapPolicy(t, ctx, domain.OverlapPolicyCancelRunning)
 
 	existing := &domain.JobRun{
 		ID:        uuid.Must(uuid.NewV7()).String(),
@@ -345,8 +345,7 @@ func (trigDiesAfterCommit) CancelChildRunsByParentIDs(context.Context, []string,
 func TestCronCancelRunningCancelsDescendantsWithTheFire(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
-	_, err := f.pool.Exec(ctx, `UPDATE jobs SET cron_overlap_policy = 'cancel_running' WHERE id = $1`, f.job.ID)
-	require.NoError(t, err)
+	f.setOverlapPolicy(t, ctx, domain.OverlapPolicyCancelRunning)
 
 	// Children belong to another job, so only the parent link reaches them.
 	childJob := *f.job
@@ -376,8 +375,8 @@ func TestCronCancelRunningCancelsDescendantsWithTheFire(t *testing.T) {
 	}
 	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 	fire := func(at time.Time) {
-		cs := NewCronScheduler(ctx, trigDiesAfterCommit{f.st}, f.pq, nil)
-		cs.now = trigFixedClock(at)
+		cs := NewCronScheduler(trigDiesAfterCommit{f.st}, f.pq, nil)
+		cs.now = fixedClock(at)
 		cs.triggerJob(ctx, *f.job)
 	}
 

@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -15,7 +13,6 @@ import (
 	"strait/internal/store"
 
 	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,12 +40,20 @@ type mockSchedulerStore struct {
 	index  *mockIndexMaintenanceStore
 }
 
-func (m *mockSchedulerStore) ListCronJobs(ctx context.Context, system store.SystemScope) ([]domain.Job, error) {
-	return m.cron.ListCronJobs(ctx, system)
+func (m *mockSchedulerStore) TakeDueSchedules(ctx context.Context, system store.SystemScope, limit int) (store.DueSchedules, error) {
+	return m.cron.TakeDueSchedules(ctx, system, limit)
 }
 
-func (m *mockSchedulerStore) ListCronWorkflows(ctx context.Context) ([]domain.Workflow, error) {
-	return m.cron.ListCronWorkflows(ctx)
+func (m *mockSchedulerStore) TakeSchedules(ctx context.Context, system store.SystemScope, keys []store.ScheduleKey) (store.DueSchedules, error) {
+	return m.cron.TakeSchedules(ctx, system, keys)
+}
+
+func (m *mockSchedulerStore) MoveSchedules(ctx context.Context, moves []store.ScheduleMove) error {
+	return m.cron.MoveSchedules(ctx, moves)
+}
+
+func (m *mockSchedulerStore) NextScheduleDelay(ctx context.Context) (time.Duration, bool, error) {
+	return m.cron.NextScheduleDelay(ctx)
 }
 
 func (m *mockSchedulerStore) CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error) {
@@ -315,7 +320,7 @@ func TestScheduler_Components_RegistersRequiredLoops(t *testing.T) {
 	components := s.components()
 	names := schedulerComponentNames(components)
 	required := []string{
-		"cron_reloader",
+		"cron_leader",
 		"poller",
 		"reaper",
 		"index_maintainer",
@@ -446,84 +451,6 @@ func TestScheduler_Start_Success(t *testing.T) {
 	s.Stop()
 }
 
-func TestScheduler_Start_LoadJobsError(t *testing.T) {
-	t.Parallel()
-	storeErr := errors.New("list failed")
-	store := &mockSchedulerStore{
-		cron: &mockCronStore{
-			listCronJobsFn: func(context.Context) ([]domain.Job, error) { return nil, storeErr },
-		},
-		poller: &mockPollerStore{},
-		reaper: &mockReaperStore{},
-		index:  &mockIndexMaintenanceStore{},
-	}
-
-	s := New(context.Background(), testSchedulerConfig(), store, &mockQueue{}, nil, nil)
-	err := s.Start(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "load cron jobs")
-}
-
-func TestScheduler_RunCronReloader_LogsReloadError(t *testing.T) {
-	var logs lockedTestBuffer
-	prevLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
-	t.Cleanup(func() {
-		slog.SetDefault(prevLogger)
-	})
-
-	reloadErr := errors.New("reload failed")
-	reloadCalls := make(chan struct{}, 1)
-	store := &mockSchedulerStore{
-		cron: &mockCronStore{
-			listCronJobsFn: func(context.Context) ([]domain.Job, error) {
-				select {
-				case reloadCalls <- struct{}{}:
-				default:
-				}
-				return nil, reloadErr
-			},
-		},
-		poller: &mockPollerStore{},
-		reaper: &mockReaperStore{},
-		index:  &mockIndexMaintenanceStore{},
-	}
-
-	s := New(
-		context.Background(),
-		testSchedulerConfig(),
-		store,
-		&mockQueue{},
-		nil,
-		nil,
-		WithCronReloadInterval(time.Millisecond),
-	)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		s.runCronReloader(ctx)
-		close(done)
-	}()
-
-	select {
-	case <-reloadCalls:
-	case <-time.After(time.Second):
-		cancel()
-		require.Fail(t, "cron reloader did not attempt reload")
-	}
-	require.Eventually(t, func() bool {
-		return logs.Contains("cron reload failed")
-	}, time.Second, time.Millisecond)
-
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		require.Fail(t, "cron reloader did not stop after context cancellation")
-	}
-}
-
 func TestScheduler_Stop(t *testing.T) {
 	t.Parallel()
 	store := &mockSchedulerStore{
@@ -598,26 +525,6 @@ func TestScheduler_Stop_CalledTwice_NoPanic(t *testing.T) {
 	s.Stop()
 	// Second Stop should not panic.
 	s.Stop()
-}
-
-func TestScheduler_Start_LoadJobsError_Wrapped(t *testing.T) {
-	t.Parallel()
-	storeErr := errors.New("connection refused")
-	store := &mockSchedulerStore{
-		cron: &mockCronStore{
-			listCronJobsFn: func(context.Context) ([]domain.Job, error) { return nil, storeErr },
-		},
-		poller: &mockPollerStore{},
-		reaper: &mockReaperStore{},
-		index:  &mockIndexMaintenanceStore{},
-	}
-
-	s := New(context.Background(), testSchedulerConfig(), store, &mockQueue{}, nil, nil)
-	err := s.Start(context.Background())
-	require.Error(t, err)
-	assert.Contains(t, err.
-		Error(), "load cron jobs")
-	assert.ErrorIs(t, err, storeErr)
 }
 
 func (m *mockSchedulerStore) TimeOutEventWait(context.Context, string, string) (bool, error) {

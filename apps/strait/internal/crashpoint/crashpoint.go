@@ -88,6 +88,16 @@ const (
 	StoreBeforeWaitedRunTimeout Point = "store.before_waited_run_timeout"
 )
 
+// Kill points on the schedule fire path, both inside the fire transaction.
+const (
+	// SchedulerAfterScheduleAdvance fires after a batch with job fires moved its
+	// schedules to their next times and before any fire is claimed or admitted.
+	SchedulerAfterScheduleAdvance Point = "scheduler.after_schedule_advance"
+	// SchedulerBeforeFireCommit fires after a batch claimed its fires and wrote
+	// their runs, before the transaction commits.
+	SchedulerBeforeFireCommit Point = "scheduler.before_fire_commit"
+)
+
 // Names returns every kill point, in run path order.
 func Names() []Point {
 	return []Point{
@@ -107,5 +117,7 @@ func Names() []Point {
 		SchedulerBeforeStaleMoves,
 		SchedulerAfterStaleMoves,
 		StoreBeforeWaitedRunTimeout,
+		SchedulerAfterScheduleAdvance,
+		SchedulerBeforeFireCommit,
 	}
 }

@@ -98,9 +98,9 @@ func FuzzCronScheduler_NextSchedule(f *testing.F) {
 			},
 		}
 
-		cs := NewCronScheduler(ctx, s, &mockQueue{}, nil)
+		cs := NewCronScheduler(s, &mockQueue{}, nil)
 		// Must not panic. Error is acceptable for invalid expressions.
-		_ = cs.LoadJobs(ctx)
+		_, _ = cs.FireDue(ctx)
 	})
 }
 

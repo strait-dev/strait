@@ -52,7 +52,7 @@ Zones with half-hour or 45-minute offsets use the time zone database in the runn
 
 ### Pausing, resuming, and deleting
 
-A paused job does not fire. Resuming schedules the next matching time; times that passed while the job was paused are not run. Runs that are already in flight are not changed by pausing, resuming, or clearing the schedule. A schedule change or delete takes effect for the next fire, even before the scheduler's own minute-by-minute reload.
+A paused job does not fire. Resuming schedules the next matching time; times that passed while the job was paused are not run. Runs that are already in flight are not changed by pausing, resuming, or clearing the schedule. A schedule change or delete takes effect at once: it is saved together with the next time the schedule fires.
 
 <Note>
   A disabled job does not create scheduled runs.
@@ -64,9 +64,11 @@ If Strait was not running when a schedule was due, it starts **one** run for the
 
 This catch-up run is treated like any other scheduled run: the overlap policy, the execution window, and your project limits apply to it. If one of them skips it, Strait does not try that time again. Times missed before you last changed the job or workflow, including pausing or resuming it, are not run.
 
-Each scheduled time creates at most one run, even when several Strait processes run the scheduler or one of them restarts in the middle of a fire.
+Each scheduled time creates at most one run, even when several Strait processes run the scheduler or one of them restarts in the middle of a fire. One process fires schedules at a time. When it stops, another takes over within a few seconds; if its database connection is lost without closing, the takeover waits for the database to notice.
 
-A fire that fails, or whose process stops before the run exists, is tried again for as long as it is the schedule's most recent time. A job fire is retried on the next reload, about a minute later. A workflow fire is retried once its two minute claim ends. A workflow fire that stalls for longer than that and finishes after another process retried it adds no second run: Strait stores one cron run per workflow and `tags.cron_fire_key`.
+While a project is suspended its schedules do not fire. When it is active again, the most recent missed time of each schedule is run once, as above.
+
+A fire that fails, or whose process stops before the run exists, is tried again for as long as it is the schedule's most recent time. A job fire is retried after two seconds, then at longer intervals up to a minute apart. A workflow fire is retried the same way, and one whose process stopped is retried once its two minute claim ends. A workflow fire that stalls for longer than that and finishes after another process retried it adds no second run: Strait stores one cron run per workflow and `tags.cron_fire_key`.
 
 To see which time a run stands for:
 
@@ -118,7 +120,7 @@ Use `cron_overlap_policy` to choose what happens when a scheduled job fires whil
 | `skip` | Skip this tick if another run is still active. |
 | `cancel_running` | Cancel the job's unfinished runs and their child runs, and create the new one. |
 
-Strait decides one scheduled run of a project at a time, so two scheduled times that fire together cannot both pass `skip`.
+Strait decides the scheduled runs of a project one batch at a time, so two scheduled times that fire together cannot both pass `skip`.
 
 ```json
 {

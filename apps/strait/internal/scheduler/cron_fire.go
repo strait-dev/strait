@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"log/slog"
 	"strconv"
 	"time"
 
@@ -12,23 +11,18 @@ import (
 )
 
 // A fire is one scheduled time of one schedule. Its key is claimed in Postgres
-// in the same transaction that creates its run, so a process that dies mid-fire
-// leaves either both or neither. Every load then replays the latest scheduled
-// time of each schedule: a claimed key makes that a no-op, and an unclaimed one
-// starts the one run that stands for every time that was missed.
+// in the same transaction that creates its run and moves the schedule on, so a
+// process that dies mid-fire leaves either all of it or none. A schedule that is
+// still due is fired by whoever leads next: a claimed key makes that a no-op,
+// and an unclaimed one starts the one run that stands for every missed time.
 
 const (
 	// cronOnTimeWindow is how late a fire may be and still count as on time.
-	// A load that runs next to the timer of the same fire time, in this process
-	// or another, therefore marks the run the same way the timer would.
 	cronOnTimeWindow = 15 * time.Second
-
-	// cronTimerSlack covers a timer that wakes just before its scheduled time.
-	cronTimerSlack = time.Second
 
 	// cronWorkflowFireLease is how long a workflow fire holds its key before
 	// the run is known to exist. A workflow run is not created in the claiming
-	// transaction, so a dead process must release the key for the replay.
+	// transaction, so a dead process must release the key for the retry.
 	cronWorkflowFireLease = 2 * time.Minute
 )
 
@@ -64,8 +58,8 @@ func cronFireDedupeTTL() time.Duration {
 }
 
 // cronFireTTL keeps a claim for the dedupe window, and longer when the next
-// fire time is further away: a load replays the latest scheduled time, so that
-// time must stay claimed for as long as it is the latest.
+// fire time is further away: a schedule armed from an older definition plans the
+// latest scheduled time again, so that time stays claimed while it is the latest.
 func cronFireTTL(schedule cron.Schedule, scheduledAt, now time.Time) time.Duration {
 	ttl := cronFireDedupeTTL()
 	if schedule == nil {
@@ -119,8 +113,8 @@ func cronLastDue(schedule cron.Schedule, now time.Time) time.Time {
 	return time.Time{}
 }
 
-// parseCronSchedule returns the schedule an entry registers for the expression,
-// or nil when the expression or time zone is invalid.
+// parseCronSchedule returns the schedule of the expression, or nil when the
+// expression or time zone is invalid.
 func parseCronSchedule(expr, timezone string) cron.Schedule {
 	spec, err := cronExpressionWithValidatedTimezone(expr, timezone)
 	if err != nil || spec == "" {
@@ -131,72 +125,6 @@ func parseCronSchedule(expr, timezone string) cron.Schedule {
 		return nil
 	}
 	return schedule
-}
-
-// timerFire is the fire that the cron timer is running now.
-func (cs *CronScheduler) timerFire(schedule cron.Schedule) cronFire {
-	now := cs.now()
-	if schedule != nil {
-		if due := cronLastDue(schedule, now.Add(cronTimerSlack)); !due.IsZero() {
-			return cronFire{scheduledAt: due}
-		}
-	}
-	return cronFire{scheduledAt: now.Truncate(time.Minute)}
-}
-
-// missedFire returns the fire a load has to replay for a schedule, if any.
-// activeSince is the last change to the schedule's definition: a time before it
-// belongs to an older expression, or to a paused or disabled period, and is
-// never replayed.
-func (cs *CronScheduler) missedFire(scheduleID string, schedule cron.Schedule, activeSince time.Time) (cronFire, bool) {
-	if schedule == nil || activeSince.IsZero() {
-		return cronFire{}, false
-	}
-	now := cs.now()
-	due := cronLastDue(schedule, now)
-	if due.IsZero() || !due.After(activeSince) || !due.After(cs.handledThrough(scheduleID)) {
-		return cronFire{}, false
-	}
-	return cronFire{scheduledAt: due, catchUp: now.Sub(due) > cronOnTimeWindow}, true
-}
-
-// replayMissedFires starts one run for the latest unclaimed fire time of every
-// loaded schedule.
-func (cs *CronScheduler) replayMissedFires(ctx context.Context, jobs []domain.Job, workflows []domain.Workflow) {
-	for _, job := range jobs {
-		if ctx.Err() != nil {
-			return
-		}
-		schedule := parseCronSchedule(job.Cron, job.Timezone)
-		if fire, ok := cs.missedFire(job.ID, schedule, job.UpdatedAt); ok {
-			cs.fireJob(ctx, job, fire)
-		}
-	}
-	for _, workflow := range workflows {
-		if ctx.Err() != nil {
-			return
-		}
-		schedule := parseCronSchedule(workflow.Cron, workflow.CronTimezone)
-		if fire, ok := cs.missedFire(workflow.ID, schedule, workflow.UpdatedAt); ok {
-			cs.fireWorkflow(ctx, workflow, fire)
-		}
-	}
-}
-
-// handledThrough is the latest fire time of a schedule that this process has
-// seen claimed. It only saves a claim attempt; Postgres holds the truth.
-func (cs *CronScheduler) handledThrough(scheduleID string) time.Time {
-	cs.handledMu.Lock()
-	defer cs.handledMu.Unlock()
-	return cs.handled[scheduleID]
-}
-
-func (cs *CronScheduler) markHandled(scheduleID string, scheduledAt time.Time) {
-	cs.handledMu.Lock()
-	defer cs.handledMu.Unlock()
-	if scheduledAt.After(cs.handled[scheduleID]) {
-		cs.handled[scheduleID] = scheduledAt
-	}
 }
 
 // cronRunMetadata records which scheduled time a run stands for.
@@ -219,10 +147,9 @@ func cronWorkflowTags(fireKey string, fire cronFire) map[string]string {
 	return tags
 }
 
-// recordCronClaim claims a fire that was decided without a run, so no load
-// replays it.
-func (cs *CronScheduler) recordCronClaim(ctx context.Context, projectID, fireKey string, ttl time.Duration) {
-	if _, err := cs.store.TryAcquireCronFire(ctx, projectID, fireKey, ttl); err != nil {
-		slog.Warn("failed to record skipped cron fire", "project_id", projectID, "fire_key", fireKey, "error", err)
-	}
+// recordCronClaim claims a fire that was decided without a run, so it is not
+// fired later.
+func (cs *CronScheduler) recordCronClaim(ctx context.Context, projectID, fireKey string, ttl time.Duration) error {
+	_, err := cs.store.TryAcquireCronFire(ctx, projectID, fireKey, ttl)
+	return err
 }

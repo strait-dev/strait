@@ -29,14 +29,8 @@ func (s *Scheduler) trackComponents(ctx context.Context, components []schedulerC
 
 func (s *Scheduler) components() []schedulerComponent {
 	var components []schedulerComponent
-	if s.cronReloadInterval > 0 {
-		components = append(components, schedulerComponent{
-			name: "cron_reloader",
-			run:  s.runCronReloader,
-		})
-	}
-
 	components = append(components,
+		component("cron_leader", s.cron.Run),
 		component("poller", s.poller.Run),
 		component("reaper", s.reaper.Run),
 		component("index_maintainer", s.indexMaintainer.Run),

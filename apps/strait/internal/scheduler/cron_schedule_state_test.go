@@ -21,12 +21,10 @@ import (
 // production filter: enabled, not paused, and a non-empty cron.
 type trigJobStore struct {
 	*mockCronStore
-
-	mu         sync.Mutex
-	job        domain.Job
-	deleted    bool
-	getJobErr  error
-	getJobHits int
+	mu      sync.Mutex
+	job     domain.Job
+	deleted bool
+	listErr error
 }
 
 func (s *trigJobStore) set(fn func(*domain.Job)) {
@@ -41,27 +39,17 @@ func (s *trigJobStore) remove() {
 	s.deleted = true
 }
 
-func (s *trigJobStore) ListCronJobs(context.Context, store.SystemScope) ([]domain.Job, error) {
+// list returns the job while its schedule is active, as the schedules table does.
+func (s *trigJobStore) list(context.Context) ([]domain.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
 	if s.deleted || !s.job.Enabled || s.job.Paused || s.job.Cron == "" {
 		return nil, nil
 	}
 	return []domain.Job{s.job}, nil
-}
-
-func (s *trigJobStore) GetJob(_ context.Context, _ string) (*domain.Job, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.getJobHits++
-	if s.getJobErr != nil {
-		return nil, s.getJobErr
-	}
-	if s.deleted {
-		return nil, store.ErrJobNotFound
-	}
-	current := s.job
-	return &current, nil
 }
 
 type trigRunSink struct {
@@ -92,11 +80,9 @@ func (r *trigRunSink) snapshot() []domain.JobRun {
 
 func trigNewJobStore(job domain.Job) *trigJobStore {
 	job.Enabled = true
-	return &trigJobStore{mockCronStore: &mockCronStore{}, job: job}
-}
-
-func trigFixedClock(at time.Time) func() time.Time {
-	return func() time.Time { return at }
+	st := &trigJobStore{mockCronStore: &mockCronStore{}, job: job}
+	st.listCronJobsFn = st.list
+	return st
 }
 
 func TestTRIG008_UpdateRacesFire(t *testing.T) {
@@ -109,16 +95,16 @@ func TestTRIG008_UpdateRacesFire(t *testing.T) {
 		t.Parallel()
 		st := trigNewJobStore(oldDef)
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(fireAt)
-		require.NoError(t, cs.LoadJobs(context.Background()))
+		cs := NewCronScheduler(st, sink.queue(), nil)
+		setClock(cs, fireAt)
 
-		// Eight fires from entries loaded before the update, eight from entries
-		// loaded after it, while the definition flips and the reloader runs.
+		// Sixteen leader passes, as after a handover, while the definition flips.
 		wg := conc.NewWaitGroup()
-		for range 8 {
-			wg.Go(func() { cs.triggerJob(context.Background(), oldDef) })
-			wg.Go(func() { cs.triggerJob(context.Background(), newDef) })
+		for range 16 {
+			wg.Go(func() {
+				_, err := cs.FireDue(context.Background())
+				assert.NoError(t, err)
+			})
 		}
 		wg.Go(func() {
 			for i := range 20 {
@@ -130,7 +116,6 @@ func TestTRIG008_UpdateRacesFire(t *testing.T) {
 					}
 					j.Enabled = true
 				})
-				assert.NoError(t, cs.LoadJobs(context.Background()))
 			}
 		})
 		wg.Wait()
@@ -145,11 +130,17 @@ func TestTRIG008_UpdateRacesFire(t *testing.T) {
 		t.Parallel()
 		st := trigNewJobStore(newDef)
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(fireAt)
+		cs := NewCronScheduler(st, sink.queue(), nil)
+		setClock(cs, fireAt)
 
-		// The entry still carries the old definition; the store holds the new one.
-		cs.triggerJob(context.Background(), oldDef)
+		// The row is armed with the old definition; the update lands before the
+		// leader takes it.
+		st.set(func(j *domain.Job) { *j = oldDef; j.Enabled = true })
+		setClock(cs, fireAt.Add(-time.Hour))
+		fireDue(t, cs)
+		st.set(func(j *domain.Job) { *j = newDef; j.Enabled = true })
+		setClock(cs, fireAt)
+		fireDue(t, cs)
 
 		runs := sink.snapshot()
 		require.Len(t, runs, 1)
@@ -157,12 +148,12 @@ func TestTRIG008_UpdateRacesFire(t *testing.T) {
 		assert.Equal(t, map[string]string{"edition": "new"}, runs[0].Tags)
 	})
 
-	t.Run("TRIG-008 the old entry and the new entry of one job share a fire key", func(t *testing.T) {
+	t.Run("TRIG-008 the old and the new definition of one job share a fire key", func(t *testing.T) {
 		t.Parallel()
 		st := trigNewJobStore(newDef)
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(fireAt)
+		cs := NewCronScheduler(st, sink.queue(), nil)
+		setClock(cs, fireAt)
 
 		cs.triggerJob(context.Background(), oldDef)
 		cs.triggerJob(context.Background(), newDef)
@@ -171,16 +162,12 @@ func TestTRIG008_UpdateRacesFire(t *testing.T) {
 	})
 }
 
-// trigDueTicks simulates the reload loop and the due entries for several
-// minutes: each tick reloads the schedule and then runs every registered entry.
+// trigDueTicks runs one leader pass at each of several minutes.
 func trigDueTicks(t *testing.T, cs *CronScheduler, start time.Time, ticks int) {
 	t.Helper()
 	for i := range ticks {
-		cs.now = trigFixedClock(start.Add(time.Duration(i) * time.Minute))
-		require.NoError(t, cs.LoadJobs(context.Background()))
-		for _, entry := range cs.cron.Entries() {
-			entry.Job.Run()
-		}
+		setClock(cs, start.Add(time.Duration(i)*time.Minute))
+		fireDue(t, cs)
 	}
 }
 
@@ -194,28 +181,28 @@ func TestTRIG009_PausedScheduleDoesNotFire(t *testing.T) {
 		st := trigNewJobStore(base)
 		st.set(func(j *domain.Job) { j.Paused = true })
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
+		cs := NewCronScheduler(st, sink.queue(), nil)
 
 		trigDueTicks(t, cs, start, 6)
 
 		assert.Zero(t, sink.count())
-		assert.Empty(t, cs.cron.Entries(), "a paused schedule has no entry to fire")
+		_, armed := st.schedule("job-paused")
+		assert.False(t, armed, "a paused schedule has no row to fire")
 		assert.Empty(t, st.cronFireKeys, "no fire key is claimed, so the schedule's last fire is unchanged")
 	})
 
-	t.Run("TRIG-009 an entry loaded before the pause does not fire after it", func(t *testing.T) {
+	t.Run("TRIG-009 a schedule armed before the pause does not fire after it", func(t *testing.T) {
 		t.Parallel()
 		st := trigNewJobStore(base)
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(start)
-		require.NoError(t, cs.LoadJobs(context.Background()))
-		require.Len(t, cs.cron.Entries(), 1)
+		cs := NewCronScheduler(st, sink.queue(), nil)
+		setClock(cs, start.Add(-30*time.Second))
+		fireDue(t, cs)
+		_, armed := st.schedule("job-paused")
+		require.True(t, armed)
 
 		st.set(func(j *domain.Job) { j.Paused = true })
-		for _, entry := range cs.cron.Entries() {
-			entry.Job.Run()
-		}
+		trigDueTicks(t, cs, start, 2)
 
 		assert.Zero(t, sink.count())
 		assert.Empty(t, st.cronFireKeys)
@@ -225,7 +212,7 @@ func TestTRIG009_PausedScheduleDoesNotFire(t *testing.T) {
 		t.Parallel()
 		st := trigNewJobStore(base)
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
+		cs := NewCronScheduler(st, sink.queue(), nil)
 
 		for range 2 {
 			st.set(func(j *domain.Job) { j.Paused = true })
@@ -243,31 +230,28 @@ func TestTRIG010_ResumeDoesNotReplayMissedFires(t *testing.T) {
 	st := trigNewJobStore(domain.Job{ID: "job-resume", ProjectID: "proj-1", Cron: "*/5 * * * *"})
 	st.set(func(j *domain.Job) { j.Paused = true })
 	sink := &trigRunSink{}
-	cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
+	cs := NewCronScheduler(st, sink.queue(), nil)
 
 	// Several due times pass while paused.
 	trigDueTicks(t, cs, start, 12)
 	require.Zero(t, sink.count())
 
-	t.Run("TRIG-010 resume registers the next match after now and replays nothing", func(t *testing.T) {
+	t.Run("TRIG-010 resume arms the next match after now and replays nothing", func(t *testing.T) {
 		resumeAt := start.Add(13 * time.Minute) // 09:13
 		st.set(func(j *domain.Job) { j.Paused = false })
-		cs.now = trigFixedClock(resumeAt)
-		require.NoError(t, cs.LoadJobs(context.Background()))
+		setClock(cs, resumeAt)
+		fireDue(t, cs)
 
-		entries := cs.cron.Entries()
-		require.Len(t, entries, 1)
-		next := entries[0].Schedule.Next(resumeAt)
-		assert.Equal(t, time.Date(2026, time.June, 1, 9, 15, 0, 0, time.UTC), next.UTC(),
+		row, armed := st.schedule("job-resume")
+		require.True(t, armed)
+		assert.Equal(t, time.Date(2026, time.June, 1, 9, 15, 0, 0, time.UTC), row.next.UTC(),
 			"the next fire is the next match after resume, not a missed one")
-		assert.Zero(t, sink.count(), "loading the resumed schedule starts no catch-up run")
+		assert.Zero(t, sink.count(), "arming the resumed schedule starts no catch-up run")
 	})
 
 	t.Run("TRIG-010 the first fire after resume is a single normal run", func(t *testing.T) {
-		cs.now = trigFixedClock(time.Date(2026, time.June, 1, 9, 15, 0, 0, time.UTC))
-		for _, entry := range cs.cron.Entries() {
-			entry.Job.Run()
-		}
+		setClock(cs, time.Date(2026, time.June, 1, 9, 15, 0, 0, time.UTC))
+		fireDue(t, cs)
 		runs := sink.snapshot()
 		require.Len(t, runs, 1)
 		assert.Equal(t, domain.TriggerCron, runs[0].TriggeredBy)
@@ -288,7 +272,7 @@ func TestTRIG011_PauseWithRunInFlight(t *testing.T) {
 		}
 		st.countActiveRunsForJobFn = func(context.Context, string) (int, error) { return 1, nil }
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
+		cs := NewCronScheduler(st, sink.queue(), nil)
 		return cs, st, sink, &canceled
 	}
 
@@ -329,63 +313,55 @@ func TestTRIG012_DeleteWithRunsInFlight(t *testing.T) {
 			return nil, nil
 		}
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(start)
-		require.NoError(t, cs.LoadJobs(context.Background()))
-		stale := cs.cron.Entries()
-		require.Len(t, stale, 1)
+		cs := NewCronScheduler(st, sink.queue(), nil)
+		setClock(cs, start.Add(-30*time.Second))
+		fireDue(t, cs)
 
 		st.remove()
-		stale[0].Job.Run() // the entry loaded before the delete
+		trigDueTicks(t, cs, start, 3)
 
 		assert.Zero(t, sink.count())
 		assert.Zero(t, canceled, "existing runs continue")
 		assert.Empty(t, st.cronFireKeys)
-
-		trigDueTicks(t, cs, start.Add(time.Minute), 3)
-		assert.Zero(t, sink.count())
-		assert.Empty(t, cs.cron.Entries(), "the next reload drops the deleted schedule")
+		_, armed := st.schedule("job-del")
+		assert.False(t, armed, "a deleted schedule has no row")
 	})
 
-	t.Run("TRIG-012 clearing the cron stops fires without touching running runs", func(t *testing.T) {
-		t.Parallel()
-		st := trigNewJobStore(domain.Job{ID: "job-clear", ProjectID: "proj-1", Cron: "* * * * *"})
-		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(start)
-		require.NoError(t, cs.LoadJobs(context.Background()))
-		stale := cs.cron.Entries()
+	for name, change := range map[string]func(*domain.Job){
+		"TRIG-012 clearing the cron stops fires without touching running runs": func(j *domain.Job) { j.Cron = "" },
+		"TRIG-012 a job disabled after its schedule was armed does not fire":   func(j *domain.Job) { j.Enabled = false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := trigNewJobStore(domain.Job{ID: "job-off", ProjectID: "proj-1", Cron: "* * * * *"})
+			sink := &trigRunSink{}
+			cs := NewCronScheduler(st, sink.queue(), nil)
+			setClock(cs, start.Add(-30*time.Second))
+			fireDue(t, cs)
 
-		st.set(func(j *domain.Job) { j.Cron = "" })
-		stale[0].Job.Run()
+			st.set(change)
+			trigDueTicks(t, cs, start, 2)
 
-		assert.Zero(t, sink.count())
-	})
+			assert.Zero(t, sink.count())
+		})
+	}
 
-	t.Run("TRIG-012 a disabled job does not fire from an entry loaded earlier", func(t *testing.T) {
-		t.Parallel()
-		st := trigNewJobStore(domain.Job{ID: "job-off", ProjectID: "proj-1", Cron: "* * * * *"})
-		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(start)
-		require.NoError(t, cs.LoadJobs(context.Background()))
-		stale := cs.cron.Entries()
-
-		st.set(func(j *domain.Job) { j.Enabled = false })
-		stale[0].Job.Run()
-
-		assert.Zero(t, sink.count())
-	})
-
-	t.Run("TRIG-012 a failed definition lookup keeps the due fire", func(t *testing.T) {
+	t.Run("TRIG-013 a failed read of the due schedules keeps the due fire", func(t *testing.T) {
 		t.Parallel()
 		st := trigNewJobStore(domain.Job{ID: "job-blip", ProjectID: "proj-1", Cron: "* * * * *"})
-		st.getJobErr = errors.New("connection reset")
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(start)
+		cs := NewCronScheduler(st, sink.queue(), nil)
+		setClock(cs, start.Add(-30*time.Second))
+		fireDue(t, cs)
 
-		cs.triggerJob(context.Background(), st.job)
+		st.listErr = errors.New("connection reset")
+		setClock(cs, start)
+		_, err := cs.FireDue(context.Background())
+		require.ErrorContains(t, err, "connection reset")
+
+		st.listErr = nil
+		setClock(cs, start.Add(time.Second))
+		fireDue(t, cs)
 
 		assert.Equal(t, 1, sink.count(), "a store blip must not drop a due fire")
 	})
@@ -393,34 +369,31 @@ func TestTRIG012_DeleteWithRunsInFlight(t *testing.T) {
 
 func TestTRIG012_DeletedWorkflowScheduleDoesNotFire(t *testing.T) {
 	t.Parallel()
-	t.Run("TRIG-012 a workflow deleted after the last reload does not fire", func(t *testing.T) {
+	t.Run("TRIG-012 a workflow deleted after its schedule was armed does not fire", func(t *testing.T) {
 		t.Parallel()
-		base := &mockCronStore{}
-		st := &trigWorkflowStore{mockCronStore: base, deleted: true}
+		start := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
+		deleted := false
+		st := &mockCronStore{listCronWorkflowsFn: func(context.Context) ([]domain.Workflow, error) {
+			if deleted {
+				return nil, nil
+			}
+			return []domain.Workflow{{ID: "wf-del", ProjectID: "proj-1", Cron: "* * * * *"}}, nil
+		}}
 		triggered := 0
 		trigger := &mockWorkflowTrigger{triggerWorkflowFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.WorkflowRun, error) {
 			triggered++
 			return nil, nil
 		}}
-		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, nil)
-		cs.workflowTrigger = trigger
-		cs.triggerWorkflow(context.Background(), domain.Workflow{ID: "wf-del", ProjectID: "proj-1", Cron: "* * * * *", Enabled: true})
+		cs := NewCronScheduler(st, &mockQueue{}, trigger)
+		setClock(cs, start.Add(-30*time.Second))
+		fireDue(t, cs)
+
+		deleted = true
+		trigDueTicks(t, cs, start, 2)
 
 		assert.Zero(t, triggered)
-		assert.Empty(t, base.cronFireKeys)
+		assert.Empty(t, st.cronFireKeys)
 	})
-}
-
-type trigWorkflowStore struct {
-	*mockCronStore
-	deleted bool
-}
-
-func (s *trigWorkflowStore) GetWorkflow(context.Context, string) (*domain.Workflow, error) {
-	if s.deleted {
-		return nil, store.ErrWorkflowNotFound
-	}
-	return &domain.Workflow{Enabled: true, Cron: "* * * * *"}, nil
 }
 
 func TestTRIG015_FiresStayInTheOwnerProject(t *testing.T) {
@@ -431,8 +404,8 @@ func TestTRIG015_FiresStayInTheOwnerProject(t *testing.T) {
 		t.Parallel()
 		st := trigNewJobStore(domain.Job{ID: "job-own", ProjectID: "proj-owner", Cron: "* * * * *"})
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(start)
+		cs := NewCronScheduler(st, sink.queue(), nil)
+		setClock(cs, start)
 
 		cs.triggerJob(context.Background(), st.job)
 
@@ -446,8 +419,8 @@ func TestTRIG015_FiresStayInTheOwnerProject(t *testing.T) {
 		t.Parallel()
 		st := &mockCronStore{}
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(start)
+		cs := NewCronScheduler(st, sink.queue(), nil)
+		setClock(cs, start)
 
 		cs.triggerJob(context.Background(), domain.Job{ID: "job-shared", ProjectID: "proj-a", Cron: "* * * * *"})
 		cs.triggerJob(context.Background(), domain.Job{ID: "job-shared", ProjectID: "proj-b", Cron: "* * * * *"})
@@ -466,8 +439,8 @@ func TestTRIG038_SkipPolicyCountFailure(t *testing.T) {
 	run := func(active int, countErr error, minute int) int {
 		st := &mockCronStore{countActiveRunsForJobFn: func(context.Context, string) (int, error) { return active, countErr }}
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-		cs.now = trigFixedClock(start.Add(time.Duration(minute) * time.Minute))
+		cs := NewCronScheduler(st, sink.queue(), nil)
+		setClock(cs, start.Add(time.Duration(minute)*time.Minute))
 		cs.triggerJob(context.Background(), job)
 		return sink.count()
 	}
@@ -493,14 +466,14 @@ func TestTRIG038_SkipPolicyCountFailure(t *testing.T) {
 			return 0, nil
 		}
 		sink := &trigRunSink{}
-		cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
+		cs := NewCronScheduler(st, sink.queue(), nil)
 
-		cs.now = trigFixedClock(start)
+		setClock(cs, start)
 		cs.triggerJob(context.Background(), job)
 		require.Zero(t, sink.count(), "the skip policy fails closed: no run when the count is unknown")
 
 		failing = false
-		cs.now = trigFixedClock(start.Add(time.Minute))
+		setClock(cs, start.Add(time.Minute))
 		cs.triggerJob(context.Background(), job)
 		require.Equal(t, 1, sink.count())
 	})

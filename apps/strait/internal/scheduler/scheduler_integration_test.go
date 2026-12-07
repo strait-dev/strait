@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -133,37 +134,6 @@ func intClaimRuns(t *testing.T, ctx context.Context, q *queue.PgQueQueue, want i
 	return claimed
 }
 
-// 1. Cron job scheduling with real Postgres: create a cron job, verify
-//    LoadJobs reads it and the scheduler registers the entry.
-
-func TestIntegration_CronLoadJobs(t *testing.T) {
-	ctx := context.Background()
-	st := intTestStore(t)
-	intTestClean(t, ctx)
-	q := intTestQueue(t)
-
-	// Create a cron job (every minute).
-	_ = intCreateJob(t, ctx, st, testutil.ID("proj-cron-load"), func(j *domain.Job) {
-		cron := "* * * * *"
-		j.Cron = cron
-	})
-
-	// Also create a disabled cron job -- should not be loaded.
-	_ = intCreateJob(t, ctx, st, testutil.ID("proj-cron-load"), func(j *domain.Job) {
-		cron := "*/5 * * * *"
-		j.Cron = cron
-		j.Enabled = false
-	})
-
-	cs := scheduler.NewCronScheduler(ctx, st, q, nil)
-	require.NoError(t, cs.LoadJobs(ctx))
-
-	// Start and immediately stop to verify no panic.
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
-}
-
 // 2. Cron job triggers enqueue into real DB.
 
 func TestIntegration_CronTriggerEnqueuesRun(t *testing.T) {
@@ -180,13 +150,13 @@ func TestIntegration_CronTriggerEnqueuesRun(t *testing.T) {
 		j.Cron = cron
 	})
 
-	cs := scheduler.NewCronScheduler(ctx, st, q, nil)
-	require.NoError(t, cs.LoadJobs(ctx))
-
-	cs.Start()
+	cs := scheduler.NewCronScheduler(st, q, nil).WithAdvisoryLocker(st)
+	leadCtx, cancel := context.WithCancel(ctx)
+	var leader conc.WaitGroup
+	leader.Go(func() { cs.Run(leadCtx) })
 	defer func() {
-		stopCtx := cs.Stop()
-		<-stopCtx.Done()
+		cancel()
+		leader.Wait()
 	}()
 
 	// Wait for the cron to fire (up to 70s for next minute boundary).

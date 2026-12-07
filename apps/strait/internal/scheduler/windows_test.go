@@ -16,8 +16,8 @@ import (
 func windowFire(t *testing.T, st *mockCronStore, job domain.Job, at time.Time) domain.JobRun {
 	t.Helper()
 	sink := &trigRunSink{}
-	cs := NewCronScheduler(context.Background(), st, sink.queue(), nil)
-	cs.now = trigFixedClock(at)
+	cs := NewCronScheduler(st, sink.queue(), nil)
+	cs.now = fixedClock(at)
 	cs.triggerJob(context.Background(), job)
 	runs := sink.snapshot()
 	require.Len(t, runs, 1)

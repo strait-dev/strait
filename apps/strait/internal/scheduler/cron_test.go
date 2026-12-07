@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,7 +67,7 @@ func (tx *cronFakeTx) QueryRow(context.Context, string, ...any) pgx.Row {
 
 func TestNewCronScheduler(t *testing.T) {
 	t.Parallel()
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, &mockQueue{}, nil)
+	cs := NewCronScheduler(&mockCronStore{}, &mockQueue{}, nil)
 	require.NotNil(t, cs)
 }
 
@@ -132,226 +133,75 @@ func TestTRIG028_ClaimErrorStartsNoRun(t *testing.T) {
 		enqueued = true
 		return nil
 	}}
-	cs := NewCronScheduler(context.Background(), store, q, nil)
+	cs := NewCronScheduler(store, q, nil)
 
 	cs.triggerJob(context.Background(), domain.Job{ID: "job-1", ProjectID: "proj-1"})
 
 	require.False(t, enqueued)
 }
 
-func TestCronScheduler_LoadJobs_Success(t *testing.T) {
+func TestTRIG013_FailedReadOfDueSchedulesIsReported(t *testing.T) {
 	t.Parallel()
-	store := &mockCronStore{
+	st := &mockCronStore{
 		listCronJobsFn: func(context.Context) ([]domain.Job, error) {
-			return []domain.Job{
-				{ID: "job-1", ProjectID: "proj-1", Cron: "* * * * *"},
-				{ID: "job-2", ProjectID: "proj-2", Cron: "* * * * *"},
-			}, nil
+			return nil, errors.New("store error")
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), store, &mockQueue{}, nil)
-	err := cs.LoadJobs(context.Background())
-	require.NoError(t,
-		err)
+	cs := NewCronScheduler(st, &mockQueue{}, nil)
+	taken, err := cs.FireDue(context.Background())
+
+	require.ErrorContains(t, err, "store error")
+	require.Zero(t, taken)
 }
 
-func TestCronScheduler_LoadJobs_NoJobs(t *testing.T) {
+// A schedule that cannot be read is parked, and the others still fire.
+func TestTRIG003_UnreadableScheduleIsParked(t *testing.T) {
 	t.Parallel()
-	store := &mockCronStore{
-		listCronJobsFn: func(context.Context) ([]domain.Job, error) {
-			return []domain.Job{}, nil
-		},
+	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
+
+	for name, bad := range map[string]domain.Job{
+		"TRIG-002 an invalid expression": {ID: "job-bad", ProjectID: "proj-1", Cron: "bad"},
+		"TRIG-003 an invalid time zone":  {ID: "job-bad", ProjectID: "proj-1", Cron: "* * * * *", Timezone: "Mars/Olympus"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := &mockCronStore{listCronJobsFn: func(context.Context) ([]domain.Job, error) {
+				return []domain.Job{bad, {ID: "job-good", ProjectID: "proj-1", Cron: "* * * * *", Timezone: "UTC"}}, nil
+			}}
+			sink := &trigRunSink{}
+			cs := NewCronScheduler(st, sink.queue(), nil)
+			setClock(cs, at)
+
+			fireDue(t, cs)
+
+			runs := sink.snapshot()
+			require.Len(t, runs, 1)
+			assert.Equal(t, "job-good", runs[0].JobID)
+			row, ok := st.schedule("job-bad")
+			require.True(t, ok)
+			assert.Equal(t, cronNever, row.next)
+		})
 	}
 
-	cs := NewCronScheduler(context.Background(), store, &mockQueue{}, nil)
-	err := cs.LoadJobs(context.Background())
-	require.NoError(t,
-		err)
-}
+	t.Run("TRIG-003 a workflow with an invalid time zone does not fire", func(t *testing.T) {
+		t.Parallel()
+		st := &mockCronStore{listCronWorkflowsFn: func(context.Context) ([]domain.Workflow, error) {
+			return []domain.Workflow{{ID: "wf-bad", ProjectID: "proj-1", Cron: "* * * * *", CronTimezone: "Mars/Olympus"}}, nil
+		}}
+		var triggered atomic.Int32
+		cs := NewCronScheduler(st, &mockQueue{}, &mockWorkflowTrigger{
+			triggerWorkflowFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.WorkflowRun, error) {
+				triggered.Add(1)
+				return &domain.WorkflowRun{}, nil
+			},
+		})
+		setClock(cs, at)
 
-func TestCronScheduler_LoadJobs_CachesDriftSchedules(t *testing.T) {
-	t.Parallel()
-	store := &mockCronStore{
-		listCronJobsFn: func(context.Context) ([]domain.Job, error) {
-			return []domain.Job{{ID: "job-1", ProjectID: "proj-1", Cron: "*/5 * * * *"}}, nil
-		},
-		listCronWorkflowsFn: func(context.Context) ([]domain.Workflow, error) {
-			return []domain.Workflow{{ID: "workflow-1", ProjectID: "proj-1", Cron: "0 * * * *"}}, nil
-		},
-	}
+		fireDue(t, cs)
 
-	cs := NewCronScheduler(context.Background(), store, &mockQueue{}, &mockWorkflowTrigger{})
-	require.NoError(t,
-		cs.LoadJobs(context.
-			Background()))
-
-	cs.driftMu.RLock()
-	defer cs.driftMu.RUnlock()
-	require.NotNil(t, cs.
-		driftSchedules["*/5 * * * *"])
-	require.NotNil(t, cs.
-		driftSchedules["0 * * * *"])
-}
-
-func TestCronScheduler_GetDriftSchedule_CachesFallbackParse(t *testing.T) {
-	t.Parallel()
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, &mockQueue{}, nil)
-	require.NotNil(t,
-		cs.getDriftSchedule("*/10 * * * *"))
-	require.Nil(t, cs.getDriftSchedule("not a cron"))
-
-	cs.driftMu.RLock()
-	defer cs.driftMu.RUnlock()
-	require.NotNil(t, cs.
-		driftSchedules["*/10 * * * *"])
-	require.Nil(t, cs.driftSchedules["not a cron"])
-}
-
-func TestParseDriftSchedule_UTCExpression(t *testing.T) {
-	t.Parallel()
-	schedule := parseDriftSchedule("0 9 * * 1-5")
-	require.NotNil(t, schedule)
-}
-
-func TestParseDriftSchedule_TimezonePrefix(t *testing.T) {
-	t.Parallel()
-	schedule := parseDriftSchedule("CRON_TZ=America/New_York 0 9 * * 1-5")
-	require.NotNil(t, schedule)
-}
-
-func TestParseDriftSchedule_InvalidExpression(t *testing.T) {
-	t.Parallel()
-	schedule := parseDriftSchedule("not a valid cron")
-	require.Nil(t, schedule)
-}
-
-func TestCacheDriftSchedule_TimezonePrefix_StoresUnderPrefixedKey(t *testing.T) {
-	t.Parallel()
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, &mockQueue{}, nil)
-	prefixed := "CRON_TZ=America/New_York 0 9 * * 1-5"
-	bare := "0 9 * * 1-5"
-
-	cs.cacheDriftSchedule(prefixed)
-
-	cs.driftMu.RLock()
-	defer cs.driftMu.RUnlock()
-	assert.NotNil(t, cs.driftSchedules[prefixed], "prefixed key should be present in the cache")
-	assert.Nil(t, cs.driftSchedules[bare], "bare key should not be present in the cache when only the prefixed expression was stored")
-}
-
-func TestDeepSecCronScheduler_LoadJobsReplacesStaleEntries(t *testing.T) {
-	t.Parallel()
-
-	var jobs []domain.Job
-	store := &mockCronStore{
-		listCronJobsFn: func(context.Context) ([]domain.Job, error) {
-			return jobs, nil
-		},
-	}
-	cs := NewCronScheduler(context.Background(), store, &mockQueue{}, nil)
-
-	jobs = []domain.Job{
-		{ID: "job-1", ProjectID: "proj-1", Cron: "* * * * *"},
-		{ID: "job-2", ProjectID: "proj-1", Cron: "*/5 * * * *"},
-	}
-	require.NoError(t,
-		cs.LoadJobs(context.
-			Background()))
-	require.Len(t, cs.cron.Entries(), 2)
-
-	jobs = []domain.Job{
-		{ID: "job-2", ProjectID: "proj-1", Cron: "*/10 * * * *"},
-	}
-	require.NoError(t,
-		cs.LoadJobs(context.
-			Background()))
-	require.Len(t, cs.cron.Entries(), 1)
-}
-
-func TestCronScheduler_LoadJobs_StoreError(t *testing.T) {
-	t.Parallel()
-	storeErr := errors.New("store error")
-	store := &mockCronStore{
-		listCronJobsFn: func(context.Context) ([]domain.Job, error) {
-			return nil, storeErr
-		},
-	}
-
-	cs := NewCronScheduler(context.Background(), store, &mockQueue{}, nil)
-	err := cs.LoadJobs(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "list cron jobs")
-}
-
-func TestCronScheduler_LoadJobs_InvalidCron(t *testing.T) {
-	t.Parallel()
-	store := &mockCronStore{
-		listCronJobsFn: func(context.Context) ([]domain.Job, error) {
-			return []domain.Job{{ID: "job-1", ProjectID: "proj-1", Cron: "bad"}}, nil
-		},
-	}
-
-	cs := NewCronScheduler(context.Background(), store, &mockQueue{}, nil)
-	err := cs.LoadJobs(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "register cron job job-1")
-}
-
-func TestCronScheduler_LoadJobs_SkipsInvalidJobTimezone(t *testing.T) {
-	t.Parallel()
-	store := &mockCronStore{
-		listCronJobsFn: func(context.Context) ([]domain.Job, error) {
-			return []domain.Job{
-				{ID: "job-invalid-tz", ProjectID: "proj-1", Cron: "* * * * *", Timezone: "Mars/Olympus"},
-				{ID: "job-valid-tz", ProjectID: "proj-1", Cron: "* * * * *", Timezone: "UTC"},
-			}, nil
-		},
-	}
-
-	cs := NewCronScheduler(context.Background(), store, &mockQueue{}, nil)
-	require.NoError(t,
-		cs.LoadJobs(context.
-			Background()))
-	require.Len(t, cs.cron.Entries(), 1)
-}
-
-func TestCronScheduler_LoadJobs_SkipsInvalidWorkflowTimezone(t *testing.T) {
-	t.Parallel()
-	store := &mockCronStore{
-		listCronWorkflowsFn: func(context.Context) ([]domain.Workflow, error) {
-			return []domain.Workflow{
-				{ID: "wf-invalid-tz", ProjectID: "proj-1", Cron: "* * * * *", CronTimezone: "Mars/Olympus"},
-				{ID: "wf-valid-tz", ProjectID: "proj-1", Cron: "* * * * *", CronTimezone: "UTC"},
-			}, nil
-		},
-	}
-
-	cs := NewCronScheduler(context.Background(), store, &mockQueue{}, &mockWorkflowTrigger{})
-	require.NoError(t,
-		cs.LoadJobs(context.
-			Background()))
-	require.Len(t, cs.cron.Entries(), 1)
-}
-
-func TestCronScheduler_StartStop(t *testing.T) {
-	t.Parallel()
-	store := &mockCronStore{
-		listCronJobsFn: func(context.Context) ([]domain.Job, error) {
-			return []domain.Job{{ID: "job-1", ProjectID: "proj-1", Cron: "* * * * *"}}, nil
-		},
-	}
-
-	cs := NewCronScheduler(context.Background(), store, &mockQueue{}, nil)
-	require.NoError(t,
-		cs.LoadJobs(context.
-			Background()))
-
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
+		assert.Zero(t, triggered.Load())
+	})
 }
 
 func TestCronScheduler_TriggerJob(t *testing.T) {
@@ -364,7 +214,7 @@ func TestCronScheduler_TriggerJob(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, q, nil)
+	cs := NewCronScheduler(&mockCronStore{}, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", ExecutionMode: domain.ExecutionModeWorker, Queue: "priority"}
 	cs.triggerJob(context.Background(), job)
 	require.Equal(t, job.
@@ -397,7 +247,7 @@ func TestCronScheduler_TriggerJob_WithTTL(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, mq, nil)
+	cs := NewCronScheduler(&mockCronStore{}, mq, nil)
 
 	job := domain.Job{
 		ID:         "job-ttl",
@@ -428,7 +278,7 @@ func TestCronScheduler_TriggerJob_NoTTL(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, mq, nil)
+	cs := NewCronScheduler(&mockCronStore{}, mq, nil)
 
 	job := domain.Job{
 		ID:         "job-no-ttl",
@@ -443,7 +293,7 @@ func TestCronScheduler_TriggerJob_NoTTL(t *testing.T) {
 func TestCronScheduler_TriggerWorkflow_SkipIfRunning(t *testing.T) {
 	t.Parallel()
 	triggered := false
-	cs := NewCronScheduler(context.Background(), &mockCronStore{
+	cs := NewCronScheduler(&mockCronStore{
 		countRunningWfRunsFn: func(_ context.Context, workflowID string) (int, error) {
 			require.Equal(t, "wf-1",
 				workflowID)
@@ -464,7 +314,7 @@ func TestCronScheduler_TriggerWorkflow_SkipIfRunning(t *testing.T) {
 func TestCronScheduler_TriggerWorkflow_Success(t *testing.T) {
 	t.Parallel()
 	triggered := false
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, &mockQueue{}, &mockWorkflowTrigger{
+	cs := NewCronScheduler(&mockCronStore{}, &mockQueue{}, &mockWorkflowTrigger{
 		triggerWorkflowFn: func(_ context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
 			require.False(t, workflowID !=
 				"wf-1" ||
@@ -502,7 +352,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicyAllow(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), store, q, nil)
+	cs := NewCronScheduler(store, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyAllow}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -526,7 +376,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicySkip_ActiveRuns(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), store, q, nil)
+	cs := NewCronScheduler(store, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicySkip}
 	cs.triggerJob(context.Background(), job)
 	require.False(t, enqueued)
@@ -547,7 +397,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicySkip_NoActive(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), store, q, nil)
+	cs := NewCronScheduler(store, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicySkip}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -568,7 +418,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicySkip_CountError(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), store, q, nil)
+	cs := NewCronScheduler(store, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicySkip}
 	cs.triggerJob(context.Background(), job)
 	require.False(t, enqueued)
@@ -615,7 +465,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicyCancelRunning(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil).
+	cs := NewCronScheduler(s, q, nil).
 		WithWorkflowCallback(wfCb)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
 	cs.triggerJob(context.Background(), job)
@@ -641,7 +491,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicyCancelRunning_CancelError(t *test
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -659,7 +509,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicyDefault(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, q, nil)
+	cs := NewCronScheduler(&mockCronStore{}, q, nil)
 	// Empty CronOverlapPolicy should behave like allow.
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1"}
 	cs.triggerJob(context.Background(), job)
@@ -680,7 +530,7 @@ func TestCronScheduler_TriggerJob_DuplicateFireIsSkipped(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, q, nil)
+	cs := NewCronScheduler(&mockCronStore{}, q, nil)
 	cs.triggerJob(context.Background(), domain.Job{ID: "job-1", ProjectID: "proj-1"})
 }
 
@@ -703,53 +553,37 @@ func TestCronScheduler_TriggerJob_ProjectQueuedQuotaSkipsEnqueue(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	cs.triggerJob(context.Background(), domain.Job{ID: "job-quota", ProjectID: "proj-quota"})
 	require.False(t, enqueued)
 }
 
-func TestCronScheduler_CheckProjectExecutingQuota(t *testing.T) {
+func TestTRIG043_ExecutingQuota(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name       string
-		activeRuns int
-		countErr   error
-		wantErr    error
+	for name, tt := range map[string]struct {
+		active   int
+		countErr error
+		want     int
 	}{
-		{
-			name:     "active count error",
-			countErr: errors.New("count failed"),
-			wantErr:  errors.New("evaluate cron project active quota"),
-		},
-		{
-			name:       "active quota exceeded",
-			activeRuns: 2,
-			wantErr:    errCronProjectExecutingQuotaExceeded,
-		},
-		{
-			name:       "active quota available",
-			activeRuns: 1,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		"TRIG-043 the quota is full":            {active: 2, want: 0},
+		"TRIG-043 the quota has room":           {active: 1, want: 1},
+		"TRIG-043 a failed count starts no run": {countErr: errors.New("count failed"), want: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-
-			s := &mockCronStore{
-				countProjectActiveRunsFn: func(context.Context, string) (int, error) {
-					return tt.activeRuns, tt.countErr
+			st := &mockCronStore{
+				getProjectQuotaFn: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+					return &store.ProjectQuota{ProjectID: projectID, MaxExecutingRuns: 2}, nil
 				},
+				countProjectActiveRunsFn: func(context.Context, string) (int, error) { return tt.active, tt.countErr },
 			}
+			sink := &trigRunSink{}
+			cs := NewCronScheduler(st, sink.queue(), nil)
 
-			err := checkCronProjectExecutingQuota(context.Background(), s, "proj-active", 2)
-			if tt.wantErr != nil {
-				require.Error(t, err)
-				require.Contains(t, err.Error(), tt.wantErr.Error())
-				return
-			}
-			require.NoError(t, err)
+			cs.triggerJob(context.Background(), domain.Job{ID: "job-executing", ProjectID: "proj-executing"})
+
+			assert.Equal(t, tt.want, sink.count())
 		})
 	}
 }
@@ -766,7 +600,7 @@ func TestCronScheduler_TriggerJob_AdmissionGuardUsesTransactionLock(t *testing.T
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	cs.triggerJob(context.Background(), domain.Job{ID: "job-tx", ProjectID: "proj-tx"})
 
 	require.True(t, enqueued)
@@ -785,7 +619,7 @@ func TestCronScheduler_TriggerJob_OverlapCountRunsUnderTheAdmissionLock(t *testi
 			return 0, nil
 		}
 
-		cs := NewCronScheduler(context.Background(), s, &mockQueue{}, nil)
+		cs := NewCronScheduler(s, &mockQueue{}, nil)
 		cs.triggerJob(context.Background(), domain.Job{ID: "job-tx", ProjectID: "proj-tx", CronOverlapPolicy: domain.OverlapPolicySkip})
 
 		require.Equal(t, []int64{cronAdmissionLockID("proj-tx")}, heldAtCount)
@@ -805,11 +639,11 @@ func TestCronScheduler_RecordCronDrift_WithMetrics(t *testing.T) {
 	cronDrift, err := meter.Float64Histogram("cron.drift")
 	require.NoError(t, err)
 
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, &mockQueue{}, nil).
+	cs := NewCronScheduler(&mockCronStore{}, &mockQueue{}, nil).
 		WithMetrics(&telemetry.Metrics{CronDrift: cronDrift})
 
-	cs.recordCronDrift(context.Background(), "invalid")
-	cs.recordCronDrift(context.Background(), "* * * * *")
+	cs.recordCronDrift(context.Background(), cronFire{scheduledAt: time.Now().Add(-time.Second)})
+	cs.recordCronDrift(context.Background(), cronFire{scheduledAt: time.Now().Add(-time.Hour), catchUp: true})
 }
 
 func TestCronScheduler_TriggerJob_JobRateLimitSkipsEnqueue(t *testing.T) {
@@ -834,7 +668,7 @@ func TestCronScheduler_TriggerJob_JobRateLimitSkipsEnqueue(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	cs.triggerJob(context.Background(), domain.Job{
 		ID:                  "job-rate",
 		ProjectID:           "proj-rate",
@@ -848,7 +682,7 @@ func TestCronScheduler_ProcessCanceledRuns_PassesWorkflowStepRunID(t *testing.T)
 	t.Parallel()
 
 	var callbackRun *domain.JobRun
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, &mockQueue{}, nil).
+	cs := NewCronScheduler(&mockCronStore{}, &mockQueue{}, nil).
 		WithWorkflowCallback(&mockWorkflowCallback{
 			onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
 				callbackRun = run
@@ -893,7 +727,7 @@ func TestTRIG041_UnknownOverlapPolicyStartsNoRun(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), &mockCronStore{}, q, nil)
+	cs := NewCronScheduler(&mockCronStore{}, q, nil)
 	job := domain.Job{
 		ID:                "job-1",
 		ProjectID:         "proj-1",
@@ -920,7 +754,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_EmptyResultStillEnqueues(t *test
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -942,7 +776,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_NilResultStillEnqueues(t *testin
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -969,7 +803,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_ChildCancelErrorDoesNotPreventEn
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -1007,7 +841,7 @@ func TestCronScheduler_TriggerJob_DailyCostQuotaPreventsEnqueue(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	cs.triggerJob(context.Background(), domain.Job{
 		ID:        "job-1",
 		ProjectID: "proj-1",
@@ -1039,7 +873,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_WorkflowCallbackErrorDoesNotPrev
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil).WithWorkflowCallback(wfCb)
+	cs := NewCronScheduler(s, q, nil).WithWorkflowCallback(wfCb)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -1064,7 +898,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_NilDependenciesAreGraceful(t *te
 	}
 
 	// Intentionally no WithWorkflowCallback.
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -1084,7 +918,7 @@ func TestCronScheduler_TriggerJob_Skip_EnqueueError(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicySkip}
 	// Should not panic.
 	cs.triggerJob(context.Background(), job)
@@ -1107,7 +941,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_EnqueueError(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
 	// Should not panic. Runs are already canceled but new run fails to enqueue.
 	cs.triggerJob(context.Background(), job)
@@ -1135,7 +969,7 @@ func TestDeepSecCronScheduler_CancelRunningCancelsOnlyAfterReplacementEnqueue(t 
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
 	cs.triggerJob(context.Background(), job)
 	require.Equal(t, "enqueue,cancel",
@@ -1187,7 +1021,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_CorrectRunFields(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	job := domain.Job{
 		ID:                "job-1",
 		ProjectID:         "proj-1",
@@ -1252,7 +1086,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_ChildCancelReceivesCorrectParent
 		},
 	}
 
-	cs := NewCronScheduler(context.Background(), s, q, nil)
+	cs := NewCronScheduler(s, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -1274,15 +1108,15 @@ func FuzzCronExpression(f *testing.F) {
 	f.Add("* * * * * *")
 
 	f.Fuzz(func(t *testing.T, expr string) {
-		cs := NewCronScheduler(context.Background(), nil, nil, nil)
-		_, _ = cs.cron.AddFunc(expr, func() {})
+		if schedule := parseCronSchedule(expr, ""); schedule != nil {
+			_ = schedule.Next(time.Date(2026, time.June, 1, 0, 0, 0, 0, time.UTC))
+		}
 	})
 }
 
 func BenchmarkCronParse(b *testing.B) {
-	cs := NewCronScheduler(context.Background(), nil, nil, nil)
 	for b.Loop() {
-		_, _ = cs.cron.AddFunc("*/5 * * * *", func() {})
+		_ = parseCronSchedule("*/5 * * * *", "")
 	}
 }
 
