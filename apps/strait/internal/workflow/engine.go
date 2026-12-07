@@ -154,7 +154,20 @@ func (e *WorkflowEngine) TriggerWorkflow(
 	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
 ) (*domain.WorkflowRun, error) {
-	return e.triggerWorkflowInternal(ctx, workflowID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags)
+	return e.triggerWorkflowInternal(ctx, workflowID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags, "")
+}
+
+// TriggerWorkflowOnce starts a workflow run that holds idempotencyKey, which is
+// claimed by the transaction that creates the run. A key that already answers
+// with a run is a *store.TriggerKeyHeldError, and nothing is started.
+func (e *WorkflowEngine) TriggerWorkflowOnce(
+	ctx context.Context,
+	workflowID, projectID string,
+	payload json.RawMessage,
+	triggeredBy, idempotencyKey string,
+	extraTags map[string]string,
+) (*domain.WorkflowRun, error) {
+	return e.triggerWorkflowInternal(ctx, workflowID, projectID, payload, triggeredBy, "", "", nil, extraTags, idempotencyKey)
 }
 
 // TriggerSubWorkflow triggers a workflow as a child of another workflow run.
@@ -166,7 +179,7 @@ func (e *WorkflowEngine) TriggerSubWorkflow(
 	parentWorkflowRunID string,
 	parentStepRunID string,
 ) (*domain.WorkflowRun, error) {
-	return e.triggerWorkflowInternal(ctx, workflowID, projectID, payload, triggeredBy, parentWorkflowRunID, parentStepRunID, nil, nil)
+	return e.triggerWorkflowInternal(ctx, workflowID, projectID, payload, triggeredBy, parentWorkflowRunID, parentStepRunID, nil, nil, "")
 }
 
 func (e *WorkflowEngine) listStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
@@ -193,6 +206,7 @@ func (e *WorkflowEngine) triggerWorkflowInternal(
 	parentStepRunID string,
 	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
+	idempotencyKey string,
 ) (*domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.TriggerWorkflow")
 	defer span.End()
@@ -232,9 +246,14 @@ func (e *WorkflowEngine) triggerWorkflowInternal(
 		parentStepRunID,
 		extraTags,
 		workflowRunLimit(wf, triggeredBy, skipIfRunning),
+		idempotencyKey,
 	)
 	if err != nil {
 		triggerStatus = "error"
+		var held *store.TriggerKeyHeldError
+		if errors.As(err, &held) {
+			triggerStatus = "duplicate"
+		}
 		return nil, err
 	}
 
@@ -319,6 +338,7 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 	parentStepRunID string,
 	extraTags map[string]string,
 	maxRunning int,
+	idempotencyKey string,
 ) (*domain.WorkflowRun, []rootStepStart, error) {
 	if triggeredBy == "" {
 		triggeredBy = domain.TriggerManual
@@ -335,6 +355,7 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 		prepared.snapshot,
 		extraTags,
 	)
+	wfRun.IdempotencyKey = idempotencyKey
 	now := time.Now()
 	stepRuns := initialWorkflowStepRuns(wfRun.ID, prepared.steps)
 	if err := e.bootstrapWorkflowRun(ctx, wfRun, stepRuns, now, maxRunning); err != nil {
@@ -534,6 +555,9 @@ func startWorkflowRun(
 			return fmt.Errorf("create workflow bootstrap: %w", err)
 		}
 		return nil
+	}
+	if wfRun.IdempotencyKey != "" {
+		return errors.New("create workflow run: the store cannot claim an idempotency key")
 	}
 	if err := runStore.CreateWorkflowRun(ctx, wfRun); err != nil {
 		return fmt.Errorf("create workflow run: %w", err)

@@ -79,6 +79,16 @@ func triggerKeyTakeOverSQL(runs, state, heldStates string) string {
 			  AND (k.expires_at > NOW() OR r.` + state + ` IN ` + heldStates + `))`
 }
 
+// TriggerKeyHeldError means an idempotency key already answers with another run,
+// so no run was created.
+type TriggerKeyHeldError struct {
+	RunID string
+}
+
+func (e *TriggerKeyHeldError) Error() string {
+	return "idempotency key is held by run " + e.RunID
+}
+
 // ClaimTriggerKey gives key to runID inside db's transaction. When the key
 // already answers with another run, it changes nothing and returns that run's
 // id. A concurrent claim of the same key waits for this transaction to end.

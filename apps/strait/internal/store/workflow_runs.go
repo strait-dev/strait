@@ -484,7 +484,8 @@ func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 }
 
 // CreateWorkflowRunBootstrap writes a running workflow run and its step runs in
-// one transaction. With maxRunning above 0 it refuses the run with
+// one transaction. A run with an IdempotencyKey claims it there, and is refused
+// with a *TriggerKeyHeldError when the key answers with another run. With maxRunning above 0 it refuses the run with
 // domain.ErrWorkflowRunLimit when the workflow already has that many running:
 // the count and the insert are made under one lock, so two callers cannot both
 // take the last place.
@@ -494,8 +495,8 @@ func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.Wo
 
 	_, ok := q.db.(TxBeginner)
 	if !ok {
-		if maxRunning > 0 {
-			return noTxSupportError("create workflow run with a run limit")
+		if maxRunning > 0 || run.IdempotencyKey != "" {
+			return noTxSupportError("create workflow run with a run limit or a key")
 		}
 		if err := q.CreateWorkflowRun(ctx, run); err != nil {
 			return err
@@ -513,6 +514,9 @@ func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.Wo
 	}
 
 	return q.withTx(ctx, func(txQ *Queries) error {
+		if err := txQ.claimWorkflowRunKey(ctx, run); err != nil {
+			return err
+		}
 		if maxRunning > 0 {
 			if err := txQ.takeWorkflowRunPlace(ctx, run, maxRunning); err != nil {
 				return err
@@ -532,6 +536,26 @@ func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.Wo
 		}
 		return nil
 	})
+}
+
+// claimWorkflowRunKey gives the run's key to it for the rest of the transaction.
+func (q *Queries) claimWorkflowRunKey(ctx context.Context, run *domain.WorkflowRun) error {
+	if run.IdempotencyKey == "" {
+		return nil
+	}
+	heldBy, err := ClaimTriggerKey(ctx, q.db, TriggerKey{
+		ProjectID:    run.ProjectID,
+		Kind:         TriggerKeyWorkflow,
+		DefinitionID: run.WorkflowID,
+		Key:          run.IdempotencyKey,
+	}, run.ID)
+	if err != nil {
+		return fmt.Errorf("create workflow run bootstrap: %w", err)
+	}
+	if heldBy != "" {
+		return &TriggerKeyHeldError{RunID: heldBy}
+	}
+	return nil
 }
 
 // takeWorkflowRunPlace holds the workflow's run-limit lock until the

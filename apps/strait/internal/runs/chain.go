@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"time"
 
@@ -30,10 +29,12 @@ type ChainStore interface {
 
 var _ ChainStore = (*store.Queries)(nil)
 
-// WorkflowStarter starts a workflow run.
+// WorkflowStarter starts a workflow run that holds an idempotency key, claimed
+// by the transaction that creates the run. A key that already answers with a run
+// is a *store.TriggerKeyHeldError.
 type WorkflowStarter interface {
-	TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage,
-		triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error)
+	TriggerWorkflowOnce(ctx context.Context, workflowID, projectID string, payload json.RawMessage,
+		triggeredBy, idempotencyKey string, extraTags map[string]string) (*domain.WorkflowRun, error)
 }
 
 // Chain starts what a finished run chains to. A chained job passes the same job
@@ -148,55 +149,29 @@ func (c *Chain) fillRun(run *domain.JobRun, job *domain.Job, now time.Time) {
 
 // TriggerWorkflow starts a chained workflow once per run that finished, which
 // extraTags names under domain.ChainTagSourceRun. A repeat starts nothing and returns a
-// workflow run with only its ids set.
+// workflow run with only its ids set. Step overrides are not part of a chain.
 func (c *Chain) TriggerWorkflow(
 	ctx context.Context,
 	workflowID, projectID string,
 	payload json.RawMessage,
 	triggeredBy string,
-	stepOverrides []domain.StepOverride,
+	_ []domain.StepOverride,
 	extraTags map[string]string,
 ) (*domain.WorkflowRun, error) {
 	if c.workflows == nil {
 		return nil, errors.New("chain workflow: workflows are not available")
 	}
-	txStore, ok := c.store.(triggerTxStore)
 	source := extraTags[domain.ChainTagSourceRun]
-	if !ok || source == "" {
-		return c.workflows.TriggerWorkflow(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides, extraTags)
+	if source == "" {
+		return nil, errors.New("chain workflow: the run that finished is not named")
 	}
-
-	key := store.TriggerKey{
-		ProjectID:    projectID,
-		Kind:         store.TriggerKeyWorkflow,
-		DefinitionID: workflowID,
-		Key:          chainKeyPrefix + source,
+	run, err := c.workflows.TriggerWorkflowOnce(ctx, workflowID, projectID, payload, triggeredBy, chainKeyPrefix+source, extraTags)
+	var held *store.TriggerKeyHeldError
+	if errors.As(err, &held) {
+		return &domain.WorkflowRun{ID: held.RunID, WorkflowID: workflowID, ProjectID: projectID}, nil
 	}
-	// The claim commits before the engine starts the run, so that no connection
-	// is held while the engine takes its own.
-	claim := uuid.Must(uuid.NewV7()).String()
-	var heldBy string
-	err := txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) (err error) {
-		heldBy, err = store.ClaimTriggerKey(txCtx, tx, key, claim)
-		return err
-	})
 	if err != nil {
 		return nil, fmt.Errorf("chain workflow: %w", err)
-	}
-	if heldBy != "" {
-		return &domain.WorkflowRun{ID: heldBy, WorkflowID: workflowID, ProjectID: projectID}, nil
-	}
-
-	run, err := c.workflows.TriggerWorkflow(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides, extraTags)
-	if err != nil {
-		return nil, fmt.Errorf("chain workflow: %w", err)
-	}
-	if err := txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
-		return store.SetTriggerKeyRun(txCtx, tx, key, claim, run.ID)
-	}); err != nil {
-		// The run has started and the key still blocks a second one.
-		slog.WarnContext(ctx, "chain workflow: trigger key does not name its run",
-			"workflow_run_id", run.ID, "source_run_id", source, "error", err)
 	}
 	return run, nil
 }

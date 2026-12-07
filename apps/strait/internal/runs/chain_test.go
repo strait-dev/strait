@@ -2,6 +2,8 @@ package runs_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -165,4 +167,49 @@ func TestChainEnqueue(t *testing.T) {
 			assert.Empty(t, q.enqueued)
 		})
 	}
+}
+
+type fakeWorkflowStarter struct {
+	key  string
+	held string
+}
+
+func (s *fakeWorkflowStarter) TriggerWorkflowOnce(_ context.Context, workflowID, projectID string,
+	_ json.RawMessage, _, key string, _ map[string]string,
+) (*domain.WorkflowRun, error) {
+	s.key = key
+	if s.held != "" {
+		return nil, fmt.Errorf("create workflow run: %w", &store.TriggerKeyHeldError{RunID: s.held})
+	}
+	return &domain.WorkflowRun{ID: "started", WorkflowID: workflowID, ProjectID: projectID}, nil
+}
+
+func TestChainTriggerWorkflow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tags := map[string]string{domain.ChainTagSourceRun: "source-run"}
+	chain := func(s *fakeWorkflowStarter) (*domain.WorkflowRun, error) {
+		return runs.NewChain(&fakeChainStore{}, &fakeQueue{}, s, runs.ChainConfig{}).
+			TriggerWorkflow(ctx, "wf", "project", nil, domain.TriggerJobCompletion, nil, tags)
+	}
+
+	t.Run("RUNS-266 the workflow run is started under the key of the run that finished", func(t *testing.T) {
+		t.Parallel()
+		starter := &fakeWorkflowStarter{}
+
+		run, err := chain(starter)
+
+		require.NoError(t, err)
+		assert.Equal(t, "started", run.ID)
+		assert.Equal(t, "chain:source-run", starter.key)
+	})
+
+	t.Run("RUNS-266 a held key answers with the run that holds it", func(t *testing.T) {
+		t.Parallel()
+
+		run, err := chain(&fakeWorkflowStarter{held: "first"})
+
+		require.NoError(t, err)
+		assert.Equal(t, "first", run.ID)
+	})
 }

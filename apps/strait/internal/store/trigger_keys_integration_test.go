@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -82,4 +83,69 @@ func TestRunInsertRefusesAHeldKey(t *testing.T) {
 			require.ErrorIs(t, err, domain.ErrIdempotencyConflict)
 		})
 	}
+}
+
+// A workflow run's key is claimed by the transaction that creates the run, so a
+// start that does not finish leaves the key free.
+func TestWorkflowRunBootstrapClaimsItsKey(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testDB.Pool)
+
+	type fixture struct {
+		workflowID, projectID, stepID string
+	}
+	setup := func(t *testing.T) fixture {
+		t.Helper()
+		mustClean(t, ctx)
+		projectID := testutil.ID("project-workflow-key-" + newID())
+		wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &projectID})
+		job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
+		step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
+			JobID: &job.ID, StepRef: testutil.Ptr("only"),
+		})
+		return fixture{workflowID: wf.ID, projectID: projectID, stepID: step.ID}
+	}
+	// copies is how often the one step run is written: twice breaks its primary
+	// key, which fails the start after the run and its key were written.
+	start := func(f fixture, copies int) (*domain.WorkflowRun, error) {
+		run := testutil.BuildWorkflowRun(f.workflowID, &testutil.WorkflowRunOpts{ProjectID: &f.projectID})
+		run.IdempotencyKey = "chain:source"
+		step := domain.WorkflowStepRun{
+			ID: newID(), WorkflowRunID: run.ID, WorkflowStepID: f.stepID, StepRef: "only", Status: domain.StepPending,
+		}
+		return run, q.CreateWorkflowRunBootstrap(ctx, run, slices.Repeat([]domain.WorkflowStepRun{step}, copies), time.Now().UTC(), 1)
+	}
+	count := func(t *testing.T, f fixture) int {
+		t.Helper()
+		var n int
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, f.workflowID).Scan(&n))
+		return n
+	}
+
+	t.Run("RUNS-266 a second start under the key creates nothing and names the first run", func(t *testing.T) {
+		f := setup(t)
+		first, err := start(f, 1)
+		require.NoError(t, err)
+
+		// The workflow is at its limit of one, and the key still answers first.
+		_, err = start(f, 1)
+
+		var held *store.TriggerKeyHeldError
+		require.ErrorAs(t, err, &held)
+		require.Equal(t, first.ID, held.RunID)
+		require.Equal(t, 1, count(t, f))
+	})
+
+	t.Run("RUNS-266 a start that fails leaves the key free", func(t *testing.T) {
+		f := setup(t)
+		_, err := start(f, 2)
+		require.Error(t, err)
+		require.Zero(t, count(t, f))
+
+		_, err = start(f, 1)
+
+		require.NoError(t, err)
+		require.Equal(t, 1, count(t, f))
+	})
 }

@@ -48,8 +48,8 @@ A caller must know:
 - `Trigger` checks no counted limit. A caller that creates a run when asked wraps it in
   `Admission.Guard` and passes the guard's transaction on as `TriggerRequest.Tx`.
 - `Chain` does not wait for job dependencies and applies no payload schema or buffering window.
-- `Chain` claims a chained workflow's key before the engine starts it. A start that fails leaves
-  the key held, so that run's end does not start the workflow later.
+- A chained workflow's key is claimed by the transaction that creates the workflow run, so a start
+  that does not reach it leaves the key free and may be tried again.
 
 ## Hides
 

@@ -1451,6 +1451,9 @@ type WorkflowRun struct {
 	TraceContext         map[string]string `json:"trace_context,omitempty"`
 	CreatedAt            time.Time         `json:"created_at"`
 	CacheVersion         int64             `json:"-"`
+	// IdempotencyKey is claimed by the transaction that creates the run and is
+	// not read back with it.
+	IdempotencyKey string `json:"-"`
 }
 
 // WorkflowStepRun represents execution of a single step within a workflow run.
