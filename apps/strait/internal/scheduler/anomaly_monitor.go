@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -110,17 +111,10 @@ func (am *AnomalyMonitor) checkLocked(ctx context.Context) error {
 	}
 
 	for _, orgID := range orgIDs {
-		// Check cooldown before doing expensive anomaly detection.
-		if am.cooldown != nil {
-			cooled, cdErr := am.cooldown.InCooldown(ctx, orgID)
-			if cdErr != nil {
-				am.logger.Warn("anomaly monitor: cooldown check failed",
-					"org_id", orgID, "error", cdErr)
-				continue
-			}
-			if cooled {
-				continue
-			}
+		// Check cooldowns before doing expensive anomaly detection.
+		due := am.dueKinds(ctx, orgID)
+		if len(due) == 0 {
+			continue
 		}
 
 		// Load org-specific thresholds. A lookup failure keeps the defaults so a
@@ -143,30 +137,56 @@ func (am *AnomalyMonitor) checkLocked(ctx context.Context) error {
 			continue
 		}
 
-		if len(alerts) == 0 {
-			continue
-		}
-
-		// Set cooldown after successful detection.
-		if am.cooldown != nil {
-			if cdErr := am.cooldown.SetCooldown(ctx, orgID); cdErr != nil {
-				am.logger.Warn("anomaly monitor: failed to set cooldown",
-					"org_id", orgID, "error", cdErr)
-			}
-		}
-
-		// Send notifications for each alert.
 		for _, alert := range alerts {
+			if !slices.Contains(due, alert.Kind) {
+				continue
+			}
+			// Set cooldown after successful detection.
+			if am.cooldown != nil {
+				if cdErr := am.cooldown.SetCooldown(ctx, cooldownSubject(orgID, alert.Kind)); cdErr != nil {
+					am.logger.Warn("anomaly monitor: failed to set cooldown",
+						"org_id", orgID, "error", cdErr)
+				}
+			}
 			am.sendAnomalyNotification(ctx, orgID, alert)
+			am.logger.Warn("cost anomaly detected",
+				"org_id", orgID,
+				"kind", alert.Kind,
+				"spike_ratio", alert.SpikeRatio,
+				"severity", alert.Severity,
+			)
 		}
-
-		am.logger.Warn("cost anomaly detected",
-			"org_id", orgID,
-			"spike_ratio", alerts[0].SpikeRatio,
-			"severity", alerts[0].Severity,
-		)
 	}
 	return nil
+}
+
+// dueKinds are the kinds of alert the organization is not in cooldown for. A kind whose
+// cooldown cannot be read is left out, so that an alert is not repeated on every tick.
+func (am *AnomalyMonitor) dueKinds(ctx context.Context, orgID string) []insights.AnomalyKind {
+	var due []insights.AnomalyKind
+	for _, kind := range insights.AnomalyKinds() {
+		if am.cooldown != nil {
+			cooled, err := am.cooldown.InCooldown(ctx, cooldownSubject(orgID, kind))
+			if err != nil {
+				am.logger.Warn("anomaly monitor: cooldown check failed", "org_id", orgID, "kind", kind, "error", err)
+				continue
+			}
+			if cooled {
+				continue
+			}
+		}
+		due = append(due, kind)
+	}
+	return due
+}
+
+// cooldownSubject keeps the cooldowns of the kinds apart: runs decide what they report, so
+// an alert about it must not silence one about spend.
+func cooldownSubject(orgID string, kind insights.AnomalyKind) string {
+	if kind == insights.AnomalyKindSpend {
+		return orgID
+	}
+	return orgID + ":" + string(kind)
 }
 
 func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID string, alert insights.AnomalyAlert) {
@@ -224,6 +244,7 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 func projectScopedAnomalyPayload(projectID string, alert insights.AnomalyAlert) json.RawMessage {
 	payload, _ := json.Marshal(map[string]any{
 		"event":              domain.NotificationEventCostAnomaly,
+		"kind":               alert.Kind,
 		"project_id":         projectID,
 		"severity":           alert.Severity,
 		"is_top_contributor": projectID != "" && projectID == alert.TopContributor,

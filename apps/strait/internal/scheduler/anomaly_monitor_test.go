@@ -876,7 +876,10 @@ func TestAnomalyMonitor_WebhookPayload_RedactsOrgWideAnomalyData(t *testing.T) {
 		require.Equal(t, d.
 			ProjectID, payload["project_id"])
 
-		for _, key := range []string{"org_id", "today_spend", "avg_7d_spend", "top_contributor", "spike_ratio"} {
+		for _, key := range []string{
+			"org_id", "today_spend", "avg_7d_spend", "top_contributor", "spike_ratio",
+			"reported_cost_microusd", "avg_7d_reported_cost_microusd",
+		} {
 			if _, ok := payload[key]; ok {
 				require.Failf(t, "test failure",
 
@@ -884,6 +887,55 @@ func TestAnomalyMonitor_WebhookPayload_RedactsOrgWideAnomalyData(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A reported cost spike is its own alert with its own cooldown, and the notification to a
+// project holds no organization amounts. INS-070 USE-061.
+func TestAnomalyMonitor_ReportedCostSpike(t *testing.T) {
+	t.Parallel()
+
+	var (
+		deliveries []*domain.NotificationDelivery
+		todaySpend int64 = 1000
+	)
+	s := &mockAnomalyMonitorStore{
+		listOrgIDsWithCostFn: func(context.Context) ([]string, error) { return []string{"org-1"}, nil },
+		getOrgUsageForPeriodFn: func(_ context.Context, orgID string, _, _ time.Time) ([]usage.CostRecord, error) {
+			records := buildSpikeUsage(orgID, "proj-1", 1000, todaySpend)
+			for i := range records {
+				records[i].ReportedCostMicro = 100
+			}
+			records[len(records)-1].ReportedCostMicro = 5000
+			return records, nil
+		},
+		listProjectsByOrgFn: func(context.Context, string) ([]string, error) { return []string{"proj-1"}, nil },
+		listEnabledNotificationChannelsFn: func(context.Context, string) ([]domain.NotificationChannel, error) {
+			return []domain.NotificationChannel{{ID: "ch-1", ProjectID: "proj-1", ChannelType: domain.ChannelTypeWebhook}}, nil
+		},
+		createNotificationDeliveryFn: func(_ context.Context, d *domain.NotificationDelivery) error {
+			deliveries = append(deliveries, d)
+			return nil
+		},
+	}
+	am := NewAnomalyMonitor(s, time.Minute).WithCooldown(newMockCooldown())
+	kind := func(d *domain.NotificationDelivery) string {
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal(d.Payload, &payload))
+		assert.NotContains(t, payload, "reported_cost_microusd")
+		assert.NotContains(t, payload, "today_spend")
+		got, _ := payload["kind"].(string)
+		return got
+	}
+
+	am.check(context.Background())
+	am.check(context.Background())
+	require.Len(t, deliveries, 1, "one alert until the cooldown ends")
+	assert.Equal(t, "reported_cost", kind(deliveries[0]))
+
+	todaySpend = 50_000
+	am.check(context.Background())
+	require.Len(t, deliveries, 2, "a reported cost alert does not silence a spend alert")
+	assert.Equal(t, "spend", kind(deliveries[1]))
 }
 
 func TestAnomalyMonitor_NoChannels_StillLogs(t *testing.T) {

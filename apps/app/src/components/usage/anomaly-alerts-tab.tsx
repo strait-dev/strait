@@ -11,7 +11,10 @@ import { NoticeBanner } from "@strait/ui/components/notice-banner";
 import { NumberInputWithChevrons } from "@strait/ui/components/number-input-with-chevrons";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { anomalyAlertsQueryOptions } from "@/hooks/usage/use-anomaly-alerts";
+import {
+  type AnomalyAlert,
+  anomalyAlertsQueryOptions,
+} from "@/hooks/usage/use-anomaly-alerts";
 import {
   anomalyConfigQueryOptions,
   useSetAnomalyConfig,
@@ -25,6 +28,15 @@ const SEVERITY_VARIANT: Record<
   warning: "secondary",
   high: "default",
   critical: "destructive",
+};
+
+/** Today's amount against its average, for the amount the alert is about. */
+const amounts = (alert: AnomalyAlert) => {
+  const [today, average] =
+    alert.kind === "reported_cost"
+      ? [alert.reported_cost_microusd, alert.avg_7d_reported_cost_microusd]
+      : [alert.today_spend, alert.avg_7d_spend];
+  return `Today: ${formatMicroUsd(today ?? 0)} vs 7d avg: ${formatMicroUsd(average ?? 0)}`;
 };
 
 const AnomalyAlertsTab = () => {
@@ -46,9 +58,7 @@ const AnomalyAlertsTab = () => {
           ) : (
             <div className="space-y-3">
               {alerts.map((alert) => (
-                <Card
-                  key={`${alert.severity}-${alert.top_contributor}-${alert.spike_ratio}-${alert.today_spend}`}
-                >
+                <Card key={`${alert.org_id}-${alert.kind}`}>
                   <CardContent className="p-4">
                     <div className="flex items-start justify-between">
                       <div className="space-y-1">
@@ -62,12 +72,12 @@ const AnomalyAlertsTab = () => {
                           </Badge>
                           <span className="text-muted-foreground text-xs">
                             {(alert.spike_ratio ?? 0).toFixed(1)}x spike
+                            {alert.kind === "reported_cost"
+                              ? " in reported cost"
+                              : ""}
                           </span>
                         </div>
-                        <p className="text-sm">
-                          Today: {formatMicroUsd(alert.today_spend ?? 0)} vs 7d
-                          avg: {formatMicroUsd(alert.avg_7d_spend ?? 0)}
-                        </p>
+                        <p className="text-sm">{amounts(alert)}</p>
                         <p className="text-muted-foreground text-xs">
                           Top contributor: {alert.top_contributor}
                         </p>

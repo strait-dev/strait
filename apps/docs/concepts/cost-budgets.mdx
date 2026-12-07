@@ -67,11 +67,13 @@ Cost reads show reported cost in a field of its own, never added to the priced t
 | Read | Field |
 | :--- | :--- |
 | `GET /v1/analytics/costs` | `reported_cost_microusd`, next to `total_spend_microusd` |
+| `GET /v1/analytics/costs/trends` | `reported_cost_microusd` per period, next to `spend_microusd` |
+| `GET /v1/usage/history` | `reported_cost_microusd` per day, next to `spend_microusd` |
 | `GET /v1/usage/projects` | `reported_cost_microusd` per project, next to `total_microusd` |
 | `GET /v1/usage/export` | the `reported_cost_usd` column, after `total_usd` |
-| `GET /v1/usage/anomalies` | `reported_cost_microusd`, what the organization's runs reported today |
+| `GET /v1/usage/anomalies` | `reported_cost_microusd` and `avg_7d_reported_cost_microusd` |
 
-Anomaly alerts are still raised by priced spend only: a spike in reported cost alone raises none.
+A spike in reported cost raises [its own anomaly alert](/concepts/slos#anomaly-detection), with `kind` `reported_cost`.
 
 When `stop` is true, stop working: Strait ignores the result of an execution whose run it ended or paused. A run that is waiting is not moved by a report; it is checked again before it is next called. Day and month budgets never stop a run that is already working; they apply to the next run.
 

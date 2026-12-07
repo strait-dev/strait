@@ -88,7 +88,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Usage cost, budgets, and anomalies --
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-usage-history", Method: http.MethodGet, Path: "/v1/usage/history",
-		Summary: "Get usage history", Description: "Returns the daily run cost for an organization over a date range.",
+		Summary: "Get usage history", Description: "Returns the daily run cost for an organization over a date range. reported_cost_microusd is what runs reported they spent themselves, kept apart from the run cost.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetUsageHistory)
 
@@ -100,7 +100,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-anomaly-alerts", Method: http.MethodGet, Path: "/v1/usage/anomalies",
-		Summary: "Get anomaly alerts", Description: "Returns cost spike alerts for an organization based on its configured thresholds.",
+		Summary: "Get anomaly alerts", Description: "Returns cost spike alerts for an organization based on its configured thresholds. An alert of kind spend is about the run cost; one of kind reported_cost is about what runs reported they spent themselves. The two are judged separately and can both be present.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetAnomalyAlerts)
 

@@ -19,7 +19,7 @@ type SettingsStore interface {
 	// ok is false when the org has no custom thresholds.
 	GetAnomalyThresholds(ctx context.Context, orgID string) (warning, critical float64, ok bool, err error)
 	SetAnomalyThresholds(ctx context.Context, orgID string, warning, critical float64) error
-	// ListOrgIDsWithCost returns the orgs that recorded run cost on or after since.
+	// ListOrgIDsWithCost returns the orgs that recorded run or reported cost on or after since.
 	ListOrgIDsWithCost(ctx context.Context, since time.Time) ([]string, error)
 }
 
@@ -86,7 +86,7 @@ func (s *PgStore) ListOrgIDsWithCost(ctx context.Context, since time.Time) ([]st
 		FROM usage_daily ud
 		JOIN projects p ON p.id = ud.project_id
 		WHERE ud.day >= $1
-		  AND ud.meter IN ('compute_cost', 'token_cost')
+		  AND ud.meter IN ('compute_cost', 'token_cost', 'reported_cost')
 		  AND p.org_id IS NOT NULL
 		ORDER BY 1
 	`, since)

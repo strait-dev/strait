@@ -1239,6 +1239,26 @@ func TestEmailSender_XSSInPayloadFields(t *testing.T) {
 	assert.Contains(t, mock.calls[0].Text, `Organization: <script>alert("xss")</script>`)
 }
 
+// The project-scoped email names a reported cost anomaly as such and holds no amounts.
+// INS-070 USE-061.
+func TestEmailSender_ReportedCostAnomaly(t *testing.T) {
+	t.Parallel()
+
+	mock := &mockNotificationEmailClient{}
+	sender := NewEmailSenderWithClient(mock, "alerts@strait.dev")
+	channel := &domain.NotificationChannel{Config: json.RawMessage(`{"to":"user@example.com"}`)}
+	delivery := &domain.NotificationDelivery{
+		EventType: domain.NotificationEventCostAnomaly,
+		Payload:   json.RawMessage(`{"kind":"reported_cost","project_id":"proj-1","severity":"high","is_top_contributor":true}`),
+	}
+
+	require.NoError(t, sender.Send(context.Background(), channel, delivery))
+
+	require.Len(t, mock.calls, 1)
+	assert.Equal(t, "Reported cost anomaly detected (high)", mock.calls[0].Subject)
+	assert.Contains(t, mock.calls[0].Text, "A reported cost anomaly with high severity was detected.")
+}
+
 func TestEmailSender_InvalidPayloadJSON(t *testing.T) {
 	t.Parallel()
 
