@@ -396,9 +396,6 @@ func TestJobGracefulDrain(t *testing.T) {
 // overlap policy, whose calls the gate holds so each run stays active across
 // fire times, and kills a worker just after each fire time.
 func TestJobCronOverlapUnderCrash(t *testing.T) {
-	// cronFireLostBug names the miss behind a fire time that made no
-	// run after a worker kill 50 ms past it (DUR-057).
-	const cronFireLostBug = "strait-v2-plan#23"
 	const fires = 3
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -419,8 +416,10 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 	// Kill one worker just after each fire time, while the schedulers fire,
 	// then restart it. The other worker keeps its scheduler up.
 	victims := []*Process{s.Process("worker-1"), s.Process("worker-2")}
+	fireTimes := make([]time.Time, 0, fires)
 	for i := range fires {
 		next := time.Now().Truncate(time.Minute).Add(time.Minute)
+		fireTimes = append(fireTimes, next)
 		time.Sleep(time.Until(next) + 50*time.Millisecond)
 		victim := victims[i%len(victims)]
 		require.NoError(t, victim.Kill())
@@ -439,39 +438,34 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 	t.Logf("allow: %+v", allow)
 	t.Logf("cancel_running: %+v", cancelRunning)
 
-	// skipIfFiresLost skips a policy row that cannot observe an overlap because
-	// the kill at its fire times lost all but one fire: the lost fires are the
-	// engine miss DUR-057 describes below, asserted only in strict mode.
-	skipIfFiresLost := func(t *testing.T, runs []RunState) {
-		t.Helper()
-		if len(runs) < 2 && !knownMiss(t, cronFireLostBug) {
-			t.Skipf("%d of %d fires made a run, too few to observe the overlap policy", len(runs), fires)
+	t.Run("DUR-057 every fire time makes exactly one run when a worker dies right after the fire", func(t *testing.T) {
+		for policy, runs := range map[domain.CronOverlapPolicy][]RunState{domain.OverlapPolicyAllow: allow, domain.OverlapPolicyCancelRunning: cancelRunning} {
+			made := make(map[string]int)
+			for _, r := range runs {
+				made[r.TriggerKey]++
+			}
+			for _, at := range fireTimes {
+				key := "schedule:" + jobs[policy] + ":" + at.UTC().Format(time.RFC3339)
+				assert.Equal(t, 1, made[key], "%s: runs for fire %s", policy, key)
+			}
 		}
-	}
-
-	// A fire time that made no run was lost to the kill at that fire time.
-	// That is DUR-057's failure, so it is recorded here and not held against
-	// the overlap policy. claimed counts the lost fires whose durable fire key
-	// committed anyway.
-	claimedFires := func(policy domain.CronOverlapPolicy) int {
-		var n int
-		require.NoError(t, s.DB.QueryRow(ctx, `SELECT count(*)::int FROM idempotency_keys WHERE project_id = $1 AND key LIKE $2`,
-			s.ProjectID(), "cron:job:"+jobs[policy]+":%").Scan(&n))
-		return n
-	}
-	for policy, runs := range map[domain.CronOverlapPolicy][]RunState{domain.OverlapPolicyAllow: allow, domain.OverlapPolicyCancelRunning: cancelRunning} {
-		if missing := fires - len(runs); missing > 0 {
-			t.Logf("DUR-057 finding: %s: %d of %d fire times with a worker killed 50 ms after the fire made no run; fire keys claimed: %d, runs: %d",
-				policy, missing, fires, claimedFires(policy), len(runs))
+		// Every fire time was decided, the skipped ones of the skip schedule
+		// included, so a later load replays none of them.
+		for policy, jobID := range jobs {
+			for _, at := range fireTimes {
+				var claims int
+				require.NoError(t, s.DB.QueryRow(ctx, `SELECT count(*)::int FROM idempotency_keys WHERE project_id = $1 AND key = $2`,
+					s.ProjectID(), "schedule:"+jobID+":"+at.UTC().Format(time.RFC3339)).Scan(&claims))
+				assert.Equal(t, 1, claims, "%s: claim for fire %s", policy, at.UTC())
+			}
 		}
-	}
+	})
 
 	t.Run("DUR-059 skip makes no second run while one is active, across crashes mid-fire", func(t *testing.T) {
 		assert.Len(t, skip, 1, "runs of the skip schedule")
 	})
 
 	t.Run("DUR-059 allow runs overlapping fires and makes no fire time twice, across crashes mid-fire", func(t *testing.T) {
-		skipIfFiresLost(t, allow)
 		require.GreaterOrEqual(t, len(allow), 2, "runs of the allow schedule")
 		active := 0
 		seen := make(map[string]int)
@@ -488,7 +482,6 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 	})
 
 	t.Run("DUR-059 cancel_running keeps one active run and cancels the older ones, across crashes mid-fire", func(t *testing.T) {
-		skipIfFiresLost(t, cancelRunning)
 		require.GreaterOrEqual(t, len(cancelRunning), 2, "runs of the cancel_running schedule")
 		active := 0
 		for _, r := range cancelRunning[:len(cancelRunning)-1] {

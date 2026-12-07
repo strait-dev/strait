@@ -63,18 +63,6 @@ func (tx *cronFakeTx) QueryRow(context.Context, string, ...any) pgx.Row {
 	return nil
 }
 
-type cronLockErrorStore struct {
-	*mockCronStore
-}
-
-func (s *cronLockErrorStore) TryAdvisoryLock(context.Context, int64) (bool, error) {
-	return false, errors.New("lock unavailable")
-}
-
-func (s *cronLockErrorStore) ReleaseAdvisoryLock(context.Context, int64) error {
-	return nil
-}
-
 func TestNewCronScheduler(t *testing.T) {
 	t.Parallel()
 	cs := NewCronScheduler(context.Background(), &mockCronStore{}, &mockQueue{}, nil)
@@ -94,37 +82,43 @@ func TestCronExpressionWithTimezone(t *testing.T) {
 func TestCronFireKey_TruncatesToMinute(t *testing.T) {
 	t.Parallel()
 
-	a := cronFireKey("job", "job-1", time.Date(2026, 5, 16, 7, 35, 1, 0, time.UTC))
-	b := cronFireKey("job", "job-1", time.Date(2026, 5, 16, 7, 35, 59, 0, time.UTC))
-	c := cronFireKey("job", "job-1", time.Date(2026, 5, 16, 7, 36, 0, 0, time.UTC))
-	require.Equal(t, "cron:job:job-1:1778916900", a)
+	a := cronFireKey("job-1", time.Date(2026, 5, 16, 7, 35, 1, 0, time.UTC))
+	b := cronFireKey("job-1", time.Date(2026, 5, 16, 7, 35, 59, 0, time.UTC))
+	c := cronFireKey("job-1", time.Date(2026, 5, 16, 7, 36, 0, 0, time.UTC))
+	require.Equal(t, "schedule:job-1:2026-05-16T07:35:00Z", a)
 	require.Equal(t, b,
 		a)
 	require.NotEqual(t,
 		c, a)
 }
 
-func TestCronFireKey_UsesHeapBufferForLongKeys(t *testing.T) {
+func TestCronFireKey_KeepsLongIDsWhole(t *testing.T) {
 	t.Parallel()
 
 	id := strings.Repeat("x", 120)
-	key := cronFireKey("workflow", id, time.Date(2026, 5, 16, 7, 35, 1, 0, time.UTC))
+	key := cronFireKey(id, time.Date(2026, 5, 16, 7, 35, 1, 0, time.UTC))
 
-	require.Equal(t, "cron:workflow:"+id+":1778916900", key)
+	require.Equal(t, "schedule:"+id+":2026-05-16T07:35:00Z", key)
 }
 
-func TestCronScheduler_WithCronFireLock_AdvisoryLockErrorSkipsFire(t *testing.T) {
+func TestTRIG028_ClaimErrorStartsNoRun(t *testing.T) {
 	t.Parallel()
 
-	called := false
-	store := &cronLockErrorStore{mockCronStore: &mockCronStore{}}
-	cs := NewCronScheduler(context.Background(), store, &mockQueue{}, nil)
+	enqueued := false
+	store := &mockCronStore{
+		tryAcquireCronFireFn: func(context.Context, string, string, time.Duration) (bool, error) {
+			return false, errors.New("claim unavailable")
+		},
+	}
+	q := &mockQueue{enqueueFn: func(context.Context, *domain.JobRun) error {
+		enqueued = true
+		return nil
+	}}
+	cs := NewCronScheduler(context.Background(), store, q, nil)
 
-	cs.withCronFireLock(context.Background(), "proj-1", "job", "job-1", func(context.Context, string) {
-		called = true
-	})
+	cs.triggerJob(context.Background(), domain.Job{ID: "job-1", ProjectID: "proj-1"})
 
-	require.False(t, called)
+	require.False(t, enqueued)
 }
 
 func TestCronScheduler_LoadJobs_Success(t *testing.T) {
@@ -654,7 +648,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicyDefault(t *testing.T) {
 	require.True(t, enqueued)
 	require.True(t, strings.HasPrefix(idempotencyKey,
 
-		"cron:job:job-1:",
+		"schedule:job-1:",
 	),
 	)
 }
@@ -853,7 +847,7 @@ func TestCronScheduler_ProcessCanceledRuns_PassesWorkflowStepRunID(t *testing.T)
 
 // Adversarial and edge-case tests for cron overlap policy.
 
-func TestCronScheduler_TriggerJob_UnknownPolicyBehavesLikeAllow(t *testing.T) {
+func TestTRIG041_UnknownOverlapPolicyStartsNoRun(t *testing.T) {
 	t.Parallel()
 	enqueued := false
 	q := &mockQueue{
@@ -862,8 +856,6 @@ func TestCronScheduler_TriggerJob_UnknownPolicyBehavesLikeAllow(t *testing.T) {
 			return nil
 		},
 	}
-	// A garbage policy value that doesn't match any constant should fall
-	// through the default case and behave like allow.
 	cs := NewCronScheduler(context.Background(), &mockCronStore{}, q, nil)
 	job := domain.Job{
 		ID:                "job-1",
@@ -871,7 +863,7 @@ func TestCronScheduler_TriggerJob_UnknownPolicyBehavesLikeAllow(t *testing.T) {
 		CronOverlapPolicy: domain.CronOverlapPolicy("bogus_value"),
 	}
 	cs.triggerJob(context.Background(), job)
-	require.True(t, enqueued)
+	require.False(t, enqueued)
 }
 
 func TestCronScheduler_TriggerJob_CancelRunning_EmptyResultStillEnqueues(t *testing.T) {
@@ -1264,7 +1256,7 @@ func BenchmarkCronFireKey(b *testing.B) {
 	b.ResetTimer()
 
 	for range b.N {
-		key := cronFireKey("workflow", "wf_0123456789abcdef", now)
+		key := cronFireKey("wf_0123456789abcdef", now)
 		if key == "" {
 			b.Fatal("cronFireKey() returned empty key")
 		}

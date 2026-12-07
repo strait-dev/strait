@@ -68,7 +68,7 @@ func (f trigCronFixture) fire(ctx context.Context, at time.Time) {
 
 func (f trigCronFixture) fireKeyClaimed(t *testing.T, ctx context.Context, at time.Time) bool {
 	t.Helper()
-	acquired, err := f.st.TryAcquireCronFire(ctx, f.job.ProjectID, cronFireKey("job", f.job.ID, at), time.Minute)
+	acquired, err := f.st.TryAcquireCronFire(ctx, f.job.ProjectID, cronFireKey(f.job.ID, at), time.Minute)
 	require.NoError(t, err)
 	return !acquired
 }

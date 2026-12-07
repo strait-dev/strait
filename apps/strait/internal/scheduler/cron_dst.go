@@ -3,14 +3,17 @@ package scheduler
 import (
 	"time"
 
+	"strait/internal/domain"
+
 	"github.com/robfig/cron/v3"
 )
 
 // trigDSTMaxSearch bounds how many wall-clock candidates one Next call
-// inspects. Each candidate is strictly later than the previous one and only a
-// transition hour can make a candidate map to an instant at or before the
-// reference time, so a handful of iterations always suffices.
-const trigDSTMaxSearch = 16
+// inspects. Each candidate is strictly later than the previous one, and only
+// the second pass through a repeated interval maps candidates to instants at or
+// before the reference time. Candidates are whole minutes and no zone repeats
+// more than a few hours, so this covers a schedule that matches every minute.
+const trigDSTMaxSearch = 256
 
 // trigDSTParser parses standard cron expressions and wraps schedules whose hour
 // field is fixed so that daylight-saving transitions follow one stated rule:
@@ -23,6 +26,9 @@ const trigDSTMaxSearch = 16
 // Schedules whose hour field matches every hour (for example "0 * * * *" or
 // "*/15 * * * *") keep the plain instant-based cadence, so an hourly schedule
 // produces every UTC hour exactly once across a transition.
+//
+// An "@every" schedule fires on a fixed grid, so every process and every
+// reload computes the same fire times.
 type trigDSTParser struct {
 	inner cron.Parser
 }
@@ -39,11 +45,26 @@ func (p trigDSTParser) Parse(spec string) (cron.Schedule, error) {
 	if err != nil {
 		return nil, err
 	}
+	if every, ok := schedule.(cron.ConstantDelaySchedule); ok {
+		minimum := time.Duration(domain.DefaultMinScheduleIntervalSecs) * time.Second
+		return trigEverySchedule{period: max(every.Delay, minimum)}, nil
+	}
 	specSchedule, ok := schedule.(*cron.SpecSchedule)
 	if !ok || specSchedule.Location == time.UTC || trigHourFieldMatchesAll(specSchedule) {
 		return schedule, nil
 	}
 	return trigDSTSchedule{spec: specSchedule}, nil
+}
+
+// trigEverySchedule is an "@every" schedule anchored to the clock instead of to
+// the moment it was registered.
+type trigEverySchedule struct {
+	period time.Duration
+}
+
+// Next implements cron.Schedule.
+func (s trigEverySchedule) Next(t time.Time) time.Time {
+	return t.Truncate(s.period).Add(s.period)
 }
 
 // trigHourFieldMatchesAll reports whether every hour of the day matches. The

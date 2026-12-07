@@ -182,18 +182,6 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 	return "", 0, nil, nil, fmt.Errorf("idempotency acquire: retries exhausted: %w", lastErr)
 }
 
-func (q *Queries) TryAcquireCronFire(ctx context.Context, projectID, key string, ttl time.Duration) (bool, error) {
-	scope, err := NewProjectScope(projectID)
-	if err != nil {
-		return false, fmt.Errorf("acquire cron fire: %w", err)
-	}
-	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scope, key, ttl)
-	if err != nil {
-		return false, err
-	}
-	return status == IdempotencyAcquired, nil
-}
-
 func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeginner, advisoryKey int64, projectID, key string, expiresAt time.Time) (string, int, http.Header, []byte, error) {
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
