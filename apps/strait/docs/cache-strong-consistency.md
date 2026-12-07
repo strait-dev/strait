@@ -15,6 +15,26 @@ invalidation again.
 | `worker_job` | `job_id` | `jobs.cache_version` | job create/update/delete and dispatch-config mutations | Strong write-through for create/update; barrier for delete | update/invalidate `worker_job` | `cache.job` | Fail open to DB | `TestStrongWorkerJobCache*` |
 | `api_job_dependencies` | `job_id + limit + cursor` | parent `jobs.cache_version` | dependency create/delete | Strong refresh or barrier after dependency-list version bump | update/invalidate `api_job_dependencies` | `cache.job_dependency` | Fail open to DB | `TestStrongJobDependencyCache*` |
 
+## Project state gate
+
+The API refuses writes to a suspended or deleted project from an in-process cache of project
+states (`internal/api/project_state_cache.go`, namespace `project_state`). It is not one of the
+tiers above, because it never relies on an invalidation arriving:
+
+- An answer is used for at most 2 seconds after the read that produced it began. That bounds how
+  long any node can admit a write after a suspension or delete commits, with Redis and the outbox
+  relay down.
+- The node that makes a change drops its answer when the request commits and publishes an
+  invalidation on the cache bus. The outbox relay publishes one again for `project.suspended`,
+  `project.resumed`, `project.deleted` and `project.revived`.
+- An invalidation also keeps a read that is in flight from caching the old state
+  (`specs/project-state`).
+
+Handlers that change the project itself (delete, settings, audit retention) read the database,
+and the statement that inserts a run still checks that its project is not deleted.
+
+## Other caches
+
 Immutable caches such as versioned job definitions and workflow definitions are
 not listed here because the version is part of the key and stale overwrites are
 not possible.

@@ -1143,6 +1143,22 @@ func TestRelayCacheInvalidation(t *testing.T) {
 		assert.Empty(t, sinks.messages)
 	})
 
+	t.Run("PROJ-014 a change of a project's state reaches the invalidation bus", func(t *testing.T) {
+		memory := newRelayMemory()
+		for _, topic := range []string{"project.suspended", "project.resumed", "project.deleted", "project.revived", "project.updated"} {
+			memory.events = append(memory.events, store.OutboxEvent{
+				ID: uuid.Must(uuid.NewV7()).String(), ProjectID: project, Topic: topic,
+				AggregateType: "project", AggregateID: project, Payload: json.RawMessage(`{}`), CreatedAt: time.Now(),
+			})
+		}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		want := "project_state/" + project
+		assert.Equal(t, []string{want, want, want, want}, sinks.invalidations)
+	})
+
 	t.Run("EVT-036 a row with no addressable key is skipped", func(t *testing.T) {
 		memory := newRelayMemory()
 		memory.events = []store.OutboxEvent{

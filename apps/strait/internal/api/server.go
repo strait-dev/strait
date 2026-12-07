@@ -673,6 +673,7 @@ type Server struct {
 	apiKeyCache                *apiKeyCache
 	apiJobCache                *apiJobCache
 	jobDependencyCache         *jobDependencyCache
+	projectStates              *projectStateCache
 	cacheBus                   *straitcache.Bus
 	workerJobBarrier           *straitcache.Tier[string, struct{}]
 	runStatusReadModel         *straitcache.ReadModel[*domain.JobRun]
@@ -940,6 +941,11 @@ func NewServer(deps ServerDeps) *Server {
 		version:                    deps.Version,
 		startedAt:                  time.Now(),
 	}
+
+	srv.projectStates = newProjectStateCache(func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
+		return srv.store.GetProjectState(ctx, scope)
+	})
+	srv.projectStates.register(deps.CacheRegistry)
 
 	globalAllowPrivateEndpoints.Store(deps.Config != nil && deps.Config.AllowPrivateEndpoints)
 

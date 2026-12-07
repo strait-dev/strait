@@ -394,10 +394,17 @@ var cacheKeys = map[string]struct {
 	}},
 }
 
-// InvalidatedNamespaces returns the cache namespaces that cache events
-// invalidate, keyed by topic.
+// projectStateTopics are the project changes that alter what the API's project
+// state gate answers.
+var projectStateTopics = []string{"project.suspended", "project.resumed", "project.deleted", "project.revived"}
+
+// InvalidatedNamespaces returns the cache namespaces that events invalidate,
+// keyed by topic.
 func InvalidatedNamespaces() map[string]string {
-	out := make(map[string]string, len(cacheKeys))
+	out := make(map[string]string, len(cacheKeys)+len(projectStateTopics))
+	for _, topic := range projectStateTopics {
+		out[topic] = domain.ProjectStateCacheNamespace
+	}
 	for aggregate, target := range cacheKeys {
 		out[cacheTopicPrefix+aggregate] = target.namespace
 	}
@@ -407,6 +414,9 @@ func InvalidatedNamespaces() map[string]string {
 // invalidation returns the cache entry an event makes stale. An event whose row
 // has no addressable key has none.
 func invalidation(event store.OutboxEvent) (namespace, key string, version int64, ok bool) {
+	if slices.Contains(projectStateTopics, event.Topic) {
+		return domain.ProjectStateCacheNamespace, event.ProjectID, event.CreatedAt.UnixNano(), event.ProjectID != ""
+	}
 	aggregate, isCache := strings.CutPrefix(event.Topic, cacheTopicPrefix)
 	target, known := cacheKeys[aggregate]
 	if !isCache || !known {
