@@ -157,13 +157,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-projects", Method: http.MethodGet, Path: "/v1/projects",
-		Summary: "List projects", Description: "Returns all projects accessible by the current API key.",
+		Summary: "List projects", Description: "Returns the projects of an organization. Requires projects:read on an organization key that is not bound to an environment, or the management secret.",
 		Tags: []string{"Projects"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleListProjects)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-project", Method: http.MethodGet, Path: "/v1/projects/{projectID}",
-		Summary: "Get a project", Description: "Returns details of a specific project.",
+		Summary: "Get a project", Description: "Returns a project. A key reads its own project; an organization key that is not bound to an environment also reads the others of its organization.",
 		Tags: []string{"Projects"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleGetProject)
 

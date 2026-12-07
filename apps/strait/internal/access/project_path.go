@@ -41,7 +41,7 @@ type projectRule struct {
 }
 
 var projectRules = map[ProjectAction]projectRule{
-	ProjectRead:          {secretNeedsNoProject: true},
+	ProjectRead:          {secretNeedsNoProject: true, organizationKeys: true},
 	ProjectDelete:        {secretNeedsNoProject: true, projectWide: true},
 	ProjectSuspend:       {secretNeedsNoProject: true, projectWide: true, secretOnly: true},
 	ProjectSettingsRead:  {organizationKeys: true, liveProject: true},

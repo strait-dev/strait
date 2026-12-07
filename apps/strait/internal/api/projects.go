@@ -114,11 +114,10 @@ type ListProjectsOutput struct {
 }
 
 func (s *Server) handleListProjects(ctx context.Context, input *ListProjectsInput) (*ListProjectsOutput, error) {
-	// Project listing is an org-level operation; API keys are project-scoped.
-	if scopesFromContext(ctx) != nil {
-		return nil, huma.Error403Forbidden("project listing requires internal secret")
+	actor := accessActor(ctx)
+	if err := access.CanReadOrg(actor, input.OrgID); err != nil {
+		return nil, accessError(err)
 	}
-
 	if input.OrgID == "" {
 		return nil, huma.Error400BadRequest("org_id query parameter is required")
 	}
@@ -126,6 +125,12 @@ func (s *Server) handleListProjects(ctx context.Context, input *ListProjectsInpu
 	org, err := s.requestOrgScope(ctx, input.OrgID)
 	if err != nil {
 		return nil, err
+	}
+	// A key whose own project has left the organization lists nothing of it.
+	if actor.Kind != access.KindInternal {
+		if err := requireCallerProjectInOrg(ctx, org); err != nil {
+			return nil, err
+		}
 	}
 	list, err := s.projectService().ListProjects(ctx, org)
 	if err != nil {

@@ -66,7 +66,7 @@ func TestProjectPathScope(t *testing.T) {
 		},
 		"the secret in a project":      {"own": every, "sibling": every},
 		"a project key":                {"own": anyOwner},
-		"an organization key":          {"own": anyOwner, "sibling": shared},
+		"an organization key":          {"own": anyOwner, "sibling": append([]ProjectAction{ProjectRead}, shared...)},
 		"an environment key":           {"own": reads},
 		"an environment bound org key": {"own": reads},
 		"a person":                     {"own": anyOwner},

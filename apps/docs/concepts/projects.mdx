@@ -61,9 +61,12 @@ A new project comes with the `development`, `staging`, and `production` environm
 
 | Request | Own project | Another project of the same organization |
 | :--- | :--- | :--- |
-| Read or delete the project | Key or user | Management secret |
+| Read the project | Key or user | Organization key or management secret |
+| Delete the project | Key or user | Management secret |
 | Read or change settings, read usage meters, read or change [cost budgets](/concepts/cost-budgets) | Key or user | Organization key or management secret |
 | Suspend or resume | Management secret | Management secret |
+
+`GET /v1/projects?org_id=` lists an organization's projects for an organization key or the management secret.
 
 Nobody reaches a project of another organization. A key bound to one environment names only its own project, and cannot delete it, change its settings, or read or change its budgets.
 

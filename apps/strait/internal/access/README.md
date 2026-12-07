@@ -42,11 +42,13 @@ the API wires to the store and its caches.
 - `ProjectPaths.Scope(ctx, actor, action, target)` is the one rule for a request that names
   a project, and returns the store scope of it. A caller names the project it acts in; the
   management secret also names others of that project's organization, and an organization key
-  names them for settings, usage, and budgets. Delete, settings changes, budgets, and
-  suspension need a caller bound to no environment. The routes still check the permission.
-  Get, delete, suspension, settings, usage meters, and project budgets call it.
-- `CanReadOrg(actor, orgID)` admits a read across an organization's projects: a key of that
-  organization that is bound to no environment, or the management secret.
+  names them for get, settings, usage, and budgets; it deletes only its own. Delete, settings
+  changes, budgets, and suspension need a caller bound to no environment. The routes still
+  check the permission. Get, delete, suspension, settings, usage meters, and project budgets
+  call it.
+- `CanReadOrg(actor, orgID)` admits a read across an organization's projects (its project,
+  run, and job lists): a key of that organization that is bound to no environment, or the
+  management secret.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.
 - Errors, matched with `errors.Is`: `ErrUnauthenticated`, `ErrForbidden`, `ErrKeyExpired`,
   `ErrKeyRevoked`, `ErrGraceExpired`, `ErrLockedOut`, `ErrTokenInvalid`, `ErrUnavailable`.
