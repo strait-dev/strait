@@ -49,13 +49,13 @@ How a key is claimed, and that a waiting run is inserted without a ready event.
 ## Seams
 
 - `Queue`: the PgQue queue in production, fakes in tests. Real.
-- `TriggerStore`, `RunStore`, `DeadLetterStore`, `AdmissionStore`, `ChainStore`: `*store.Queries`
+- `TriggerStore`, `RunStore`, `deadletter.Counter`, `AdmissionStore`, `ChainStore`: `*store.Queries`
   in production, fakes in tests. Real.
 - `WorkflowStarter`: the workflow engine, handed in by `cmd/strait`. Real.
 
 ## Edges
 
-Imports `domain` and `store`. Imported by `api`, `scheduler` and `cmd/strait`.
+Imports `deadletter`, `domain` and `store`. Imported by `api`, `scheduler` and `cmd/strait`.
 
 ## Data
 
@@ -74,8 +74,8 @@ counts, the day's cost and project quotas.
 
 - The key row and the run commit together. A rolled back trigger leaves no key behind.
 - The model of the key claim is in `specs/triggers`.
-- The dead-letter cap refuses triggers only under `DLQ_OVERFLOW_POLICY=reject`. The wiring leaves
-  the limit unset under `drop_oldest`.
+- The dead-letter cap refuses triggers only under `DLQ_OVERFLOW_POLICY=reject`.
+  `deadletter.Limits.RefusesTrigger` decides it, and under `drop_oldest` nothing is counted.
 
 ## Testing
 

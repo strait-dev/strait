@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/runs"
 	"strait/internal/store"
@@ -176,8 +177,8 @@ func TestTriggerDeadLetterLimit(t *testing.T) {
 	ctx := context.Background()
 	full := func(perJob, perProject int) runs.Option {
 		return runs.WithDeadLetterLimit(runs.DeadLetterLimit{
-			Store:     fakeDeadLetters{perJob: perJob, perProject: perProject},
-			MaxPerJob: 2, MaxPerProject: 5,
+			Store:  fakeDeadLetters{perJob: perJob, perProject: perProject},
+			Limits: deadletter.Limits{MaxPerJob: 2, MaxPerProject: 5, Policy: deadletter.Reject},
 		})
 	}
 

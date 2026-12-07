@@ -17,6 +17,10 @@ import (
 // is never written again.
 const dlqNotReplayed = "NOT EXISTS (SELECT 1 FROM runs replay WHERE replay.replay_of_run_id = r.id)"
 
+// DeadLetterQueuedSQL selects, from runs r, the dead letters still in the queue:
+// not hidden and not replayed. Every depth that is counted uses it.
+const DeadLetterQueuedSQL = "r.state = 'dead_letter' AND r.visible_until IS NULL AND " + dlqNotReplayed
+
 // ErrRunAlreadyReplayed refuses to replay a dead letter that has left the queue.
 var ErrRunAlreadyReplayed = fmt.Errorf("%w: run was already replayed", ErrRunConflict)
 
@@ -178,8 +182,7 @@ func (q *Queries) ListDLQDepthByJob(ctx context.Context) ([]DLQJobDepth, error) 
 		SELECT r.definition_id, COALESCE(j.webhook_url, ''), count(*) AS dlq_count, j.dlq_alert_threshold
 		FROM runs r
 		JOIN jobs j ON j.id = r.definition_id
-		WHERE r.state = 'dead_letter'
-		  AND ` + dlqNotReplayed + `
+		WHERE ` + DeadLetterQueuedSQL + `
 		  AND j.dlq_alert_threshold IS NOT NULL
 		GROUP BY r.definition_id, j.webhook_url, j.dlq_alert_threshold
 		HAVING count(*) >= j.dlq_alert_threshold`

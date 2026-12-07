@@ -7,13 +7,15 @@ import (
 	"math"
 	"time"
 
+	"strait/internal/domain"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
-// A dead_letter run is visible while visible_until is NULL; masking sets it. The depth caps count
-// visible runs, which idx_runs_dead_letter covers.
+// A dead_letter run is visible while visible_until is NULL; masking sets it. idx_runs_dead_letter
+// covers the visible runs that DeadLetterQueuedSQL counts.
 
 // DLQDepth returns the count of visible dead_letter runs for (projectID, jobID).
 func (q *Queries) DLQDepth(ctx context.Context, projectID, jobID string) (int, error) {
@@ -23,8 +25,7 @@ func (q *Queries) DLQDepth(ctx context.Context, projectID, jobID string) (int, e
 	var count int
 	err := q.db.QueryRow(ctx, `
 		SELECT count(*) FROM runs r
-		WHERE r.project_id = $1 AND r.definition_id = $2 AND r.state = 'dead_letter' AND r.visible_until IS NULL
-		  AND `+dlqNotReplayed,
+		WHERE r.project_id = $1 AND r.definition_id = $2 AND `+DeadLetterQueuedSQL,
 		projectID, jobID,
 	).Scan(&count)
 	if err != nil {
@@ -41,8 +42,7 @@ func (q *Queries) DLQDepthByProject(ctx context.Context, projectID string) (int,
 	var count int
 	err := q.db.QueryRow(ctx, `
 		SELECT count(*) FROM runs r
-		WHERE r.project_id = $1 AND r.state = 'dead_letter' AND r.visible_until IS NULL
-		  AND `+dlqNotReplayed,
+		WHERE r.project_id = $1 AND `+DeadLetterQueuedSQL,
 		projectID,
 	).Scan(&count)
 	if err != nil {
@@ -90,7 +90,7 @@ func (q *Queries) OldestUnmaskedDLQAge(ctx context.Context) (float64, error) {
 	err := q.db.QueryRow(ctx, `
 		SELECT COALESCE(extract(epoch FROM now() - min(finished_at)), 0)
 		FROM runs r
-		WHERE r.state = 'dead_letter' AND r.visible_until IS NULL AND `+dlqNotReplayed).Scan(&age)
+		WHERE `+DeadLetterQueuedSQL).Scan(&age)
 	if err != nil {
 		return 0, fmt.Errorf("oldest unmasked dlq age: %w", err)
 	}
@@ -110,8 +110,7 @@ func (q *Queries) MaskOldestDLQRow(ctx context.Context, projectID, jobID string)
 		UPDATE runs SET visible_until = now()
 		WHERE id = (
 			SELECT r.id FROM runs r
-			WHERE r.project_id = $1 AND r.definition_id = $2 AND r.state = 'dead_letter' AND r.visible_until IS NULL
-			  AND `+dlqNotReplayed+`
+			WHERE r.project_id = $1 AND r.definition_id = $2 AND `+DeadLetterQueuedSQL+`
 			ORDER BY r.finished_at
 			LIMIT 1
 			FOR UPDATE
@@ -126,17 +125,12 @@ func (q *Queries) MaskOldestDLQRow(ctx context.Context, projectID, jobID string)
 	return id, nil
 }
 
-// DLQScope names the dead-letter queue a run enters: its job's, inside its project's.
-type DLQScope struct {
-	ProjectID string
-	JobID     string
-}
-
-// DLQCounts holds the visible dead_letter runs of a set of jobs and of their projects.
-type DLQCounts struct {
-	Jobs     map[DLQScope]int
-	Projects map[string]int
-}
+// DLQScope and DLQCounts are the domain's, so the cap in internal/deadletter reads them
+// without importing the store.
+type (
+	DLQScope  = domain.DLQScope
+	DLQCounts = domain.DLQCounts
+)
 
 // DLQDepths is DLQDepth and DLQDepthByProject for many scopes in one statement.
 func (q *Queries) DLQDepths(ctx context.Context, scopes []DLQScope) (DLQCounts, error) {
@@ -160,14 +154,12 @@ func (q *Queries) DLQDepths(ctx context.Context, scopes []DLQScope) (DLQCounts, 
 		)
 		SELECT s.project, s.job, (
 			SELECT count(*) FROM runs r
-			WHERE r.project_id = s.project_id AND r.definition_id = s.job_id AND r.state = 'dead_letter' AND r.visible_until IS NULL
-			  AND `+dlqNotReplayed+`)
+			WHERE r.project_id = s.project_id AND r.definition_id = s.job_id AND `+DeadLetterQueuedSQL+`)
 		FROM scopes s
 		UNION ALL
 		SELECT p.project, NULL, (
 			SELECT count(*) FROM runs r
-			WHERE r.project_id = p.project_id AND r.state = 'dead_letter' AND r.visible_until IS NULL
-			  AND `+dlqNotReplayed+`)
+			WHERE r.project_id = p.project_id AND `+DeadLetterQueuedSQL+`)
 		FROM (SELECT DISTINCT project, project_id FROM scopes) p`,
 		projects, jobs,
 	)
@@ -218,7 +210,7 @@ func (q *Queries) MaskDLQOverflow(ctx context.Context, drop map[DLQScope]int) (i
 			CROSS JOIN LATERAL (
 				SELECT r.id FROM runs r
 				WHERE r.project_id = NULLIF(s.project, '')::uuid AND r.definition_id = NULLIF(s.job, '')::uuid
-				  AND r.state = 'dead_letter' AND r.visible_until IS NULL AND `+dlqNotReplayed+`
+				  AND `+DeadLetterQueuedSQL+`
 				ORDER BY r.finished_at, r.id
 				LIMIT s.n
 				FOR UPDATE OF r

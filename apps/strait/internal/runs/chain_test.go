@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/runs"
 	"strait/internal/store"
@@ -139,7 +140,10 @@ func TestChainEnqueue(t *testing.T) {
 		{
 			name: "RUNS-236 a full dead-letter queue starts no chained run",
 			setup: func(_ *fakeChainStore, c *runs.ChainConfig) {
-				c.DeadLetter = runs.DeadLetterLimit{Store: fakeDeadLetters{perJob: 2}, MaxPerJob: 2}
+				c.DeadLetter = runs.DeadLetterLimit{
+					Store:  fakeDeadLetters{perJob: 2},
+					Limits: deadletter.Limits{MaxPerJob: 2, Policy: deadletter.Reject},
+				}
 			},
 			want: runs.ErrDeadLetterFull,
 		},

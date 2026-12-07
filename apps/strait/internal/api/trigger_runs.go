@@ -5,33 +5,32 @@ import (
 	"errors"
 	"net/http"
 
+	"strait/internal/deadletter"
 	"strait/internal/runs"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 )
 
-var _ runs.DeadLetterStore = (*store.Queries)(nil)
+var _ deadletter.Store = (*store.Queries)(nil)
 
 // runTriggerer creates the runs this server triggers.
 func (s *Server) runTriggerer() *runs.Triggerer {
 	return runs.NewTriggerer(s.store, s.queue, s.triggerDeadLetterOptions()...)
 }
 
-// triggerDeadLetterOptions applies the dead-letter cap to new triggers under the
-// reject overflow policy.
+// triggerDeadLetterOptions applies the dead-letter cap to new triggers.
 func (s *Server) triggerDeadLetterOptions() []runs.Option {
-	if s.config == nil || s.config.DLQOverflowPolicy != "reject" {
+	if s.config == nil {
 		return nil
 	}
-	counts, ok := s.store.(runs.DeadLetterStore)
+	counts, ok := s.store.(deadletter.Counter)
 	if !ok {
 		return nil
 	}
 	return []runs.Option{runs.WithDeadLetterLimit(runs.DeadLetterLimit{
-		Store:         counts,
-		MaxPerJob:     s.config.DLQMaxPerJob,
-		MaxPerProject: s.config.DLQMaxPerProject,
+		Store:  counts,
+		Limits: s.config.DeadLetterLimits(),
 	})}
 }
 

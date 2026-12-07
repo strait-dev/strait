@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 
@@ -37,7 +38,6 @@ const (
 	siemMaxRetryAttempts         = 3
 	siemBreakerFailureThreshold  = 5
 	siemBreakerHalfOpenSuccesses = 1
-	siemSubDLQCapacity           = 1024
 )
 
 const (
@@ -165,7 +165,7 @@ type FailedForward struct {
 
 func newFailureRingBuffer(capacity int) *failureRingBuffer {
 	if capacity <= 0 {
-		capacity = siemSubDLQCapacity
+		capacity = deadletter.SIEMFailureCapacity
 	}
 	return &failureRingBuffer{items: make([]FailedForward, capacity), cap: capacity}
 }
@@ -226,7 +226,7 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 		logger:        slog.Default(),
 		batchSize:     batchSize,
 		flushInterval: flushInterval,
-		subDLQ:        newFailureRingBuffer(siemSubDLQCapacity),
+		subDLQ:        newFailureRingBuffer(deadletter.SIEMFailureCapacity),
 	}
 	d.retryPolicy = retrypolicy.NewBuilder[*http.Response]().
 		WithMaxRetries(siemMaxRetryAttempts-1).

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-	"strait/internal/worker"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,8 +26,8 @@ func TestReaperPassRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	traced := store.New(pool)
-	limit := func(policy worker.DLQOverflowPolicy, perJob int) *worker.DLQCapEnforcer {
-		return worker.NewDLQCapEnforcer(traced, worker.DLQCapConfig{MaxPerJob: perJob, MaxPerProject: 10000, Policy: policy}, nil)
+	limit := func(policy deadletter.Policy, perJob int) *deadletter.Cap {
+		return deadletter.NewCap(traced, deadletter.Limits{MaxPerJob: perJob, MaxPerProject: 10000, Policy: policy}, nil)
 	}
 
 	states := func(t *testing.T) map[string]int {
@@ -73,19 +73,19 @@ func TestReaperPassRoundTrips(t *testing.T) {
 		want        func(count int) map[string]int
 	}{
 		{
-			name: "RUNS-268 requeues stale runs", maxAttempts: 3, cap: limit(worker.DLQOverflowDropOldest, 1000), run: stale,
+			name: "RUNS-268 requeues stale runs", maxAttempts: 3, cap: limit(deadletter.DropOldest, 1000), run: stale,
 			// List, jobs, moves.
 			trips: 3,
 			want:  func(n int) map[string]int { return map[string]int{string(domain.RunStateQueued): n} },
 		},
 		{
-			name: "RUNS-269 dead-letters stale runs under the cap", maxAttempts: 1, cap: limit(worker.DLQOverflowDropOldest, 1000), run: stale,
+			name: "RUNS-269 dead-letters stale runs under the cap", maxAttempts: 1, cap: limit(deadletter.DropOldest, 1000), run: stale,
 			// List, jobs, moves, depths.
 			trips: 4,
 			want:  func(n int) map[string]int { return map[string]int{string(domain.RunStateDeadLetter): n} },
 		},
 		{
-			name: "RUNS-142 drops the oldest past the cap", maxAttempts: 1, cap: limit(worker.DLQOverflowDropOldest, 2), run: stale,
+			name: "RUNS-142 drops the oldest past the cap", maxAttempts: 1, cap: limit(deadletter.DropOldest, 2), run: stale,
 			// List, jobs, moves, depths, mask.
 			trips: 5,
 			want: func(n int) map[string]int {
@@ -93,7 +93,7 @@ func TestReaperPassRoundTrips(t *testing.T) {
 			},
 		},
 		{
-			name: "RUNS-142 turns runs away past the cap", maxAttempts: 1, cap: limit(worker.DLQOverflowReject, 2), run: stale,
+			name: "RUNS-142 turns runs away past the cap", maxAttempts: 1, cap: limit(deadletter.Reject, 2), run: stale,
 			// List, jobs, depths, moves.
 			trips: 4,
 			want:  func(n int) map[string]int { return map[string]int{"dead_letter": 4, "failed": n - 4} },

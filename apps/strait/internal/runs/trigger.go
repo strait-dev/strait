@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -28,19 +29,11 @@ type triggerTxStore interface {
 	WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error
 }
 
-// DeadLetterStore counts dead-lettered runs.
-type DeadLetterStore interface {
-	DLQDepth(ctx context.Context, projectID, jobID string) (int, error)
-	DLQDepthByProject(ctx context.Context, projectID string) (int, error)
-}
-
-// DeadLetterLimit refuses new runs while a dead-letter cap is full. It applies
-// under the reject overflow policy only; drop_oldest never refuses a trigger.
-// A zero maximum means no cap.
+// DeadLetterLimit refuses new runs while a dead-letter cap is full. A nil store
+// refuses none.
 type DeadLetterLimit struct {
-	Store         DeadLetterStore
-	MaxPerJob     int
-	MaxPerProject int
+	Store  deadletter.Counter
+	Limits deadletter.Limits
 }
 
 // Triggerer creates runs.
@@ -179,31 +172,19 @@ func (t *Triggerer) Existing(ctx context.Context, jobID, idempotencyKey string) 
 	return run, nil
 }
 
-// CheckDeadLetterLimit returns ErrDeadLetterFull while the job or its project
-// holds as many dead-lettered runs as the cap allows. Sources that accept a
-// trigger now and create its run later call it when they accept.
+// CheckDeadLetterLimit returns ErrDeadLetterFull while the dead-letter cap refuses
+// new runs of the job. Sources that accept a trigger now and create its run later
+// call it when they accept.
 func (t *Triggerer) CheckDeadLetterLimit(ctx context.Context, projectID, jobID string) error {
-	limit := t.deadLetter
-	if limit.Store == nil {
+	if t.deadLetter.Store == nil {
 		return nil
 	}
-	if limit.MaxPerJob > 0 {
-		depth, err := limit.Store.DLQDepth(ctx, projectID, jobID)
-		if err != nil {
-			return fmt.Errorf("count job dead letters: %w", err)
-		}
-		if depth >= limit.MaxPerJob {
-			return ErrDeadLetterFull
-		}
+	refused, err := t.deadLetter.Limits.RefusesTrigger(ctx, t.deadLetter.Store, projectID, jobID)
+	if err != nil {
+		return err
 	}
-	if limit.MaxPerProject > 0 {
-		depth, err := limit.Store.DLQDepthByProject(ctx, projectID)
-		if err != nil {
-			return fmt.Errorf("count project dead letters: %w", err)
-		}
-		if depth >= limit.MaxPerProject {
-			return ErrDeadLetterFull
-		}
+	if refused {
+		return ErrDeadLetterFull
 	}
 	return nil
 }

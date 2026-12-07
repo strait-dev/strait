@@ -96,6 +96,7 @@ var sharedDirs = []string{
 	"internal/config",
 	"internal/crashpoint",
 	"internal/crypto",
+	"internal/deadletter",
 	"internal/domain",
 	"internal/errors",
 	"internal/redisadapter",
@@ -184,9 +185,10 @@ func moduleUnits() []Unit {
 func sharedUnits() []Unit {
 	return []Unit{
 		{Name: "cache", Dir: "internal/cache", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors", "internal/redisadapter", "internal/telemetry"}},
-		{Name: "config", Dir: "internal/config", Kind: KindShared, Imports: []string{"internal/crypto", "internal/domain", "internal/errors"}},
+		{Name: "config", Dir: "internal/config", Kind: KindShared, Imports: []string{"internal/crypto", "internal/deadletter", "internal/domain", "internal/errors"}},
 		{Name: "crashpoint", Dir: "internal/crashpoint", Kind: KindShared},
 		{Name: "crypto", Dir: "internal/crypto", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors"}},
+		{Name: "deadletter", Dir: "internal/deadletter", Kind: KindShared, Imports: []string{"internal/domain"}},
 		{Name: "domain", Dir: "internal/domain", Kind: KindShared},
 		{Name: "errors", Dir: "internal/errors", Kind: KindShared, Imports: []string{"internal/domain"}},
 		{Name: "httputil", Dir: "internal/httputil", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors"}},

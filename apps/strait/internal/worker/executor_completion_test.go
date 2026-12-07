@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
@@ -405,9 +406,9 @@ func TestHandleFailure_DLQCapUnderCapDeadLetters(t *testing.T) {
 
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0)
-	exec.dlqCapEnforcer = NewDLQCapEnforcer(newFakeDLQStore(), DLQCapConfig{
+	exec.deadLetterCap = deadletter.NewCap(newFakeDLQStore(), deadletter.Limits{
 		MaxPerJob: 10,
-		Policy:    DLQOverflowReject,
+		Policy:    deadletter.Reject,
 	}, nil)
 	getEvents := collectEvents(exec)
 	t.Cleanup(func() { close(exec.eventCh) })

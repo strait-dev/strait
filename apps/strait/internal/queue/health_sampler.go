@@ -133,8 +133,7 @@ func (h *HealthSampler) sampleQueueDepthByStatus(ctx context.Context) {
 	const q = `
 SELECT r.state, COUNT(*) FROM runs r
 WHERE r.state IN ('queued', 'scheduled', 'running', 'waiting')
-   OR (r.state = 'dead_letter' AND r.visible_until IS NULL
-       AND NOT EXISTS (SELECT 1 FROM runs replay WHERE replay.replay_of_run_id = r.id))
+   OR (` + store.DeadLetterQueuedSQL + `)
 GROUP BY r.state
 `
 	rows, err := h.db.Query(ctx, q)

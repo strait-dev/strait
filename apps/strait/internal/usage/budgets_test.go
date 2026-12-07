@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -470,6 +472,29 @@ func TestBudgetPerRun(t *testing.T) {
 		assert.Contains(t, data.runs["run-1"].failure["error"], "b1")
 		assert.Len(t, data.charges, 2, "what the run did stays recorded")
 		assert.Len(t, data.breaches, 1)
+	})
+
+	t.Run("RUNS-142 a block applies the dead-letter cap", func(t *testing.T) {
+		t.Parallel()
+		for policy, want := range map[deadletter.Policy]domain.RunStateName{
+			deadletter.Reject:     domain.RunStateFailed,
+			deadletter.DropOldest: domain.RunStateDeadLetter,
+		} {
+			data, budgets := setup(perRun(domain.CostBudgetBlock))
+			data.deadLetters = 1
+			budgets.WithDeadLetterCap(deadletter.NewCap(nil, deadletter.Limits{MaxPerJob: 1, Policy: policy}, nil))
+
+			result, err := report(budgets, 101)
+
+			require.ErrorIs(t, err, ErrBudgetExhausted, policy)
+			assert.Equal(t, want, result.State, policy)
+			assert.Equal(t, want, data.state("run-1"), policy)
+			assert.Equal(t, domain.FailureReasonNonRetryable, data.runs["run-1"].failure["failure_reason"], policy)
+			assert.Contains(t, data.runs["run-1"].failure["error"], "b1", policy)
+			assert.Equal(t, policy == deadletter.Reject,
+				strings.Contains(data.runs["run-1"].failure["error"].(string), "dlq overflow"), policy)
+			assert.Equal(t, policy == deadletter.DropOldest, data.masked == 1, policy)
+		}
 	})
 
 	t.Run("USE-061 a warn budget only announces", func(t *testing.T) {

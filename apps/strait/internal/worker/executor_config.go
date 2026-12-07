@@ -6,6 +6,7 @@ import (
 	"time"
 
 	straitcache "strait/internal/cache"
+	"strait/internal/deadletter"
 	"strait/internal/dispatch"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -67,7 +68,7 @@ type ExecutorConfig struct {
 	RunAdmission RunAdmission
 	// RunCostRecorder, when set, records the cost of each completed run; see RunCostRecorder.
 	RunCostRecorder RunCostRecorder
-	DLQCapEnforcer  *DLQCapEnforcer // Optional: enforces DLQ caps before terminal dead-letter transitions.
+	DeadLetterCap   *deadletter.Cap // Optional: the cap on terminal dead-letter transitions.
 	SecretDecryptor SecretDecryptor // Optional: decrypts encrypted endpoint signing secrets.
 	// QueueSnapshotter provides the set of queue names with active workers on
 	// this replica. When set, the poll loop performs a second dequeue pass
@@ -205,7 +206,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		version:                 cfg.Version,
 		runAdmission:            cfg.RunAdmission,
 		runCostRecorder:         cfg.RunCostRecorder,
-		dlqCapEnforcer:          cfg.DLQCapEnforcer,
+		deadLetterCap:           cfg.DeadLetterCap,
 		secretDecryptor:         cfg.SecretDecryptor,
 		healthScorer: NewHealthScorer(
 			cfg.Store,

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -172,10 +173,12 @@ func (b *Budgets) stopRunning(ctx context.Context, tx BudgetTx, scope store.Proj
 	}
 	switch decision.action() {
 	case domain.CostBudgetBlock:
-		return domain.RunStateDeadLetter, tx.UpdateRunStatus(store.WithRunClaim(ctx, claim.RunID, claim.Generation),
-			claim.RunID, claim.State, domain.RunStateDeadLetter, map[string]any{
+		target, runError := b.deadLetter.In(tx).Target(ctx,
+			deadletter.Run{ProjectID: claim.ProjectID, JobID: claim.JobID, RunID: claim.RunID}, decision.err().Error())
+		return target, tx.UpdateRunStatus(store.WithRunClaim(ctx, claim.RunID, claim.Generation),
+			claim.RunID, claim.State, target, map[string]any{
 				"finished_at":    b.now(),
-				"error":          decision.err().Error(),
+				"error":          runError,
 				"failure_reason": domain.FailureReasonNonRetryable,
 			})
 	case domain.CostBudgetHold:

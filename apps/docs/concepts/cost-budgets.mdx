@@ -58,7 +58,7 @@ Reported cost counts against every budget that applies to the run and shows unde
 
 | `on_breach` | Effect of the report |
 | :--- | :--- |
-| `block` | A running run ends as `dead_letter` with `failure_reason` `non_retryable`. The response has `stop: true`. |
+| `block` | A running run ends as `dead_letter` with `failure_reason` `non_retryable`. The response has `stop: true`. When the dead letter queue is full and the server rejects overflow, it ends as `failed` instead. |
 | `hold` | A running run is `paused` for approval. The response has `stop: true`. When it is released, Strait calls your job again from the start. |
 | `warn` | The run goes on, and `budget.breached` is published. |
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -236,7 +237,7 @@ func TestAuditSIEMDrain_TunableConstants(t *testing.T) {
 		siemBreakerHalfOpenSuccesses,
 	)
 	assert.Equal(t, 1024,
-		siemSubDLQCapacity,
+		deadletter.SIEMFailureCapacity,
 	)
 	assert.Equal(t, 100*
 		time.Millisecond,

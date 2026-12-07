@@ -72,7 +72,8 @@ Existing connections are never evicted.
   the run was moved to `paused` for a person.
 - `ReportRunCost(ctx, scope, CostReport) (CostReportResult, error)`: record the total a running
   run says it has cost and apply its per-run budgets to everything it spent: `block` ends the run
-  in `dead_letter` as `non_retryable`, `hold` pauses it, `warn` only announces. `internal/api`
+  in `dead_letter` as `non_retryable`, `hold` pauses it, `warn` only announces. A `block` stop
+  applies the dead-letter cap given to `WithDeadLetterCap`, inside the same transaction. `internal/api`
   serves it as `POST /sdk/v1/runs/{runID}/cost`. A report for another attempt, or for a run that
   is not running, waiting, or paused, is `store.ErrRunConflict`.
 - `SetProjectBudget`, `ListProjectBudgets`, `DeleteProjectBudget`, `ProjectMonth`: project and
@@ -134,7 +135,7 @@ reported), the shape of the tables, the count cache and its barrier, and how con
 
 ## Edges
 
-Imports `store`, `domain`, `pgx`, `go-redis`, and OpenTelemetry. `internal/queue` calls it through
+Imports `store`, `domain`, `deadletter`, `pgx`, `go-redis`, and OpenTelemetry. `internal/queue` calls it through
 `UsageRunAdmission`; `internal/api` calls it through its `UsageReader`, `ResourceLimit`,
 `ProjectCreateLimit`, `MemberAssignLimit`, and `DispatchPriorityLimit` seams and serves the cost
 routes through `CostService` and the budget routes through its `BudgetService` seam;

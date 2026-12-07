@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"strait/internal/deadletter"
 )
 
 // Config invariants.
@@ -149,7 +151,8 @@ func (c Config) Validate() error {
 	if c.DLQMaxPerJob > 0 && c.DLQMaxPerProject > 0 && c.DLQMaxPerJob > c.DLQMaxPerProject {
 		errs = append(errs, fmt.Errorf("DLQ_MAX_PER_JOB (%d) must be <= DLQ_MAX_PER_PROJECT (%d)", c.DLQMaxPerJob, c.DLQMaxPerProject))
 	}
-	if c.DLQOverflowPolicy != "" && c.DLQOverflowPolicy != "drop_oldest" && c.DLQOverflowPolicy != "reject" {
+	if policy := deadletter.Policy(c.DLQOverflowPolicy); policy != "" &&
+		policy != deadletter.DropOldest && policy != deadletter.Reject {
 		errs = append(errs, fmt.Errorf("DLQ_OVERFLOW_POLICY must be drop_oldest or reject, got %q", c.DLQOverflowPolicy))
 	}
 

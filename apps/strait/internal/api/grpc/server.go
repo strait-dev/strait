@@ -15,6 +15,7 @@ import (
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/config"
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
@@ -49,7 +50,7 @@ type Server struct {
 	secretDecryptor SecretDecryptor
 	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
-	deadLetterCap   DeadLetterCap
+	deadLetterCap   *deadletter.Cap
 	gs              *grpc.Server
 	version         string
 }
@@ -115,16 +116,9 @@ func WithReadyRunEnqueuer(enqueuer ReadyRunEnqueuer) ServerOption {
 	}
 }
 
-// DeadLetterCap bounds the dead-letter queue. proceed=false means the queue is
-// full and the run must end in another terminal state. With proceed=true an
-// error is a failed depth check, which does not block the move.
-type DeadLetterCap interface {
-	EnforceBeforeTransition(ctx context.Context, projectID, jobID string) (proceed bool, err error)
-}
-
 // WithDeadLetterCap applies the dead-letter queue cap to runs a reconnecting
 // worker reports as out of attempts.
-func WithDeadLetterCap(limit DeadLetterCap) ServerOption {
+func WithDeadLetterCap(limit *deadletter.Cap) ServerOption {
 	return func(s *Server) {
 		s.deadLetterCap = limit
 	}

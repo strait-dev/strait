@@ -16,6 +16,7 @@ import (
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
+	"strait/internal/deadletter"
 	"strait/internal/debug"
 	"strait/internal/domain"
 	"strait/internal/events"
@@ -626,7 +627,7 @@ func startAPIServer(deps apiServerDeps) {
 		ProjectLimit:         usageProjectLimit(deps.usage),
 		PriorityLimit:        usagePriorityLimit(deps.usage),
 		CostService:          nilSafeCostService(costService),
-		BudgetService:        budgetServiceFor(queries),
+		BudgetService:        budgetServiceFor(cfg, queries),
 		AnomalyService:       nilSafeAnomalyService(anomalyService),
 		CHExporter:           deps.clickHouseExporter,
 		Version:              version,
@@ -1071,13 +1072,7 @@ func newRunChain(cfg *config.Config, queries *store.Queries, q queue.Queue, engi
 		workflows = engine
 	}
 	chainCfg := runs.ChainConfig{DefaultRunTTL: time.Duration(cfg.DefaultRunTTLSecs) * time.Second}
-	if worker.DLQOverflowPolicy(cfg.DLQOverflowPolicy) == worker.DLQOverflowReject {
-		chainCfg.DeadLetter = runs.DeadLetterLimit{
-			Store:         queries,
-			MaxPerJob:     cfg.DLQMaxPerJob,
-			MaxPerProject: cfg.DLQMaxPerProject,
-		}
-	}
+	chainCfg.DeadLetter = runs.DeadLetterLimit{Store: queries, Limits: cfg.DeadLetterLimits()}
 	return runs.NewChain(queries, q, workflows, chainCfg)
 }
 
@@ -1114,12 +1109,8 @@ func (c chainingStepCallback) OnJobRunTerminal(ctx context.Context, run *domain.
 }
 
 // newDeadLetterCap builds the cap every path that dead-letters a run applies.
-func newDeadLetterCap(cfg *config.Config, queries *store.Queries) *worker.DLQCapEnforcer {
-	return worker.NewDLQCapEnforcer(queries, worker.DLQCapConfig{
-		MaxPerJob:     cfg.DLQMaxPerJob,
-		MaxPerProject: cfg.DLQMaxPerProject,
-		Policy:        worker.DLQOverflowPolicy(cfg.DLQOverflowPolicy),
-	}, slog.Default())
+func newDeadLetterCap(cfg *config.Config, queries *store.Queries) *deadletter.Cap {
+	return deadletter.NewCap(queries, cfg.DeadLetterLimits(), slog.Default())
 }
 
 func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
@@ -1300,7 +1291,7 @@ func buildExecutorConfig(
 		Version:                  version,
 		EventChannelSize:         cfg.WorkerEventChannelSize,
 		SecretDecryptor:          deps.encryptor,
-		DLQCapEnforcer:           newDeadLetterCap(cfg, deps.dispatch.queries),
+		DeadLetterCap:            newDeadLetterCap(cfg, deps.dispatch.queries),
 	}
 	applyUsageToExecutorConfig(&execCfg, deps)
 	applyWorkerPlaneToExecutorConfig(&execCfg, deps.workerPlane, cfg.JWTSigningKey)
@@ -1534,11 +1525,13 @@ func nilSafeAnomalyService(a *insights.Service) api.AnomalyService {
 }
 
 // budgetServiceFor returns the cost budgets the API manages, or a nil interface.
-func budgetServiceFor(queries *store.Queries) api.BudgetService {
+func budgetServiceFor(cfg *config.Config, queries *store.Queries) api.BudgetService {
 	if queries == nil {
 		return nil
 	}
-	return usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default()).WithEstimator(queries)
+	return usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default()).
+		WithEstimator(queries).
+		WithDeadLetterCap(newDeadLetterCap(cfg, queries))
 }
 
 // budgetAdmission adapts the cost budgets to the executor's RunAdmission seam.

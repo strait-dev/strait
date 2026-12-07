@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -87,7 +88,7 @@ func TestFailureRingBuffer_MultipleLaps(t *testing.T) {
 func TestFailureRingBuffer_ZeroCapacity_UsesDefault(t *testing.T) {
 	t.Parallel()
 	rb := newFailureRingBuffer(0)
-	assert.Equal(t, siemSubDLQCapacity,
+	assert.Equal(t, deadletter.SIEMFailureCapacity,
 
 		rb.cap,
 	)

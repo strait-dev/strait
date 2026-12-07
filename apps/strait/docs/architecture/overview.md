@@ -113,6 +113,7 @@ itself; check there first.
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |
 | `store/` | Raw `pgx/v5` data access, one file per table area |
 | `domain/` | Types, run and pipeline FSMs, execution modes |
+| `deadletter/` | When work is dead-lettered and how many dead letters are kept |
 | `clickhouse/` | Optional analytics export, schema, exporter |
 | `webhook/` | HMAC delivery, retry, circuit breaker, review queue |
 | `events/` | Transactional event outbox and its relay |
@@ -180,8 +181,8 @@ by [`internal/depguardcheck`](../../internal/depguardcheck/README.md).
 Around the table:
 
 - Every module may use the shared packages: `domain`, `store`, the generated worker protocol
-  types, `crypto`, `config`, `telemetry`, `testutil`, `errors`, `redisadapter`, `crashpoint`, and
-  `wake`. `rules`
+  types, `crypto`, `config`, `deadletter`, `telemetry`, `testutil`, `errors`, `redisadapter`,
+  `crashpoint`, and `wake`. `rules`
   keeps only `domain` and `errors`, and may not read the clock, the network, or the process.
 - `domain`, `crypto`, and `errors` import no module.
 - Only `internal/store` imports the database driver (`pgx`), and `internal/wake`, which hooks

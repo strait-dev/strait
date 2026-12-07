@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -45,42 +44,6 @@ func FuzzAdaptivePollBounds(f *testing.F) {
 			d < minD ||
 				d > maxD,
 		)
-	})
-}
-
-func FuzzDLQCapInvariant(f *testing.F) {
-	f.Add(5, 10, uint8(0b10110101))
-	f.Add(0, 0, uint8(0))
-	f.Fuzz(func(t *testing.T, perJob, perProject int, ops uint8) {
-		if perJob < 0 || perProject < 0 || perJob > 1000 || perProject > 1000 {
-			return
-		}
-		s := newFakeDLQStore()
-		cfg := DLQCapConfig{MaxPerJob: perJob, MaxPerProject: perProject, Policy: DLQOverflowReject}
-		e := NewDLQCapEnforcer(s, cfg, nil)
-		var depth int
-		for i := range uint8(8) {
-			if ops&(1<<i) != 0 {
-				proceed, _ := e.EnforceBeforeTransition(context.Background(), "p", "j")
-				if proceed {
-					depth++
-					s.perJob["p:j"] = depth
-					s.perProject["p"] = depth
-				}
-			} else if depth > 0 {
-				depth--
-				s.perJob["p:j"] = depth
-				s.perProject["p"] = depth
-			}
-		}
-		assert.False(t,
-			perJob > 0 &&
-				depth >
-					perJob)
-		assert.False(t,
-			perProject >
-				0 && depth >
-				perProject)
 	})
 }
 

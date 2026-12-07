@@ -108,6 +108,38 @@ func TestRuns_ListDLQDepthByJob_HappyPath(t *testing.T) {
 
 }
 
+func TestRuns_ListDLQDepthByJob_CountsWhatTheCapCounts(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	t.Run("RUNS-142 a hidden dead letter counts toward neither the cap nor the alert", func(t *testing.T) {
+		projectID := testutil.ID("project-dlq-masked")
+		job := baseJob(newID(), projectID)
+		threshold := 2
+		job.DLQAlertThreshold = &threshold
+		require.NoError(t, q.CreateJob(ctx, job))
+		for range threshold {
+			r := baseRun(job, newID())
+			r.Status = domain.RunStateRunning
+			require.NoError(t, q.CreateRun(ctx, r))
+			require.NoError(t, q.UpdateRunStatus(ctx, r.ID, domain.RunStateRunning, domain.RunStateDeadLetter,
+				map[string]any{"failure_reason": domain.FailureReasonJobError}))
+		}
+
+		masked, err := q.MaskOldestDLQRow(ctx, projectID, job.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, masked)
+
+		depth, err := q.DLQDepth(ctx, projectID, job.ID)
+		require.NoError(t, err)
+		require.Equal(t, threshold-1, depth)
+		depths, err := q.ListDLQDepthByJob(ctx)
+		require.NoError(t, err)
+		require.Empty(t, depths)
+	})
+}
+
 func TestRuns_ListDLQDepthByJob_Empty(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)

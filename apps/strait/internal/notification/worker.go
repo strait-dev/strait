@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -184,7 +185,7 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 
 	if sendErr != nil {
 		d.LastError = sanitizeDeliveryError(sendErr)
-		if d.Attempts >= d.MaxAttempts {
+		if deadletter.Exhausted(d.Attempts, d.MaxAttempts) {
 			d.Status = "failed"
 			d.NextRetryAt = nil
 		} else {

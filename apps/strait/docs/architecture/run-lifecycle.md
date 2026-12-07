@@ -246,12 +246,14 @@ change it.
 
 ### Dead-letter cap
 
-The executor, the reaper, and the gRPC worker plane apply the cap when they dead-letter a run
-(`internal/worker/dlq_cap.go`). Under `drop_oldest` the oldest visible dead letter of the job is
-hidden to make room. Under `reject` the run ends `failed` with the same reason, and its error
-starts with `dlq overflow`. A cap check that errors lets the run be dead-lettered. The reaper
-applies it to a whole pass: `reject` is decided before the move, and `drop_oldest` hides the
-letters right after it, so the queue can be over its cap if the process stops between the two.
+The executor, the reaper, the gRPC worker plane, and a cost budget that stops a running run apply
+the cap when they dead-letter it ([`internal/deadletter`](../../internal/deadletter/README.md)).
+The cap counts the dead letters still in the queue, which is also what the job's
+`dlq_alert_threshold` counts. Under `drop_oldest` the job's oldest dead letter is hidden to
+make room. Under `reject` the run ends `failed` with the same reason, and its error starts with
+`dlq overflow`. A cap check that errors lets the run be dead-lettered. The reaper applies the cap
+to a whole pass: `reject` is decided before the move, and `drop_oldest` hides the letters right
+after it, so the queue can be over its cap if the process stops between the two.
 
 Under `reject` a full cap also refuses new triggers of the job with 409 and `reason=dead_letter_full`
 (`runs.Triggerer`). A repeated idempotency key still answers with its run, and a schedule, debounce

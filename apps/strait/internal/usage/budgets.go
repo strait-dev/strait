@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -60,6 +61,8 @@ type BudgetTx interface {
 	GetCostHold(ctx context.Context, scope store.ProjectScope, runID string) (domain.CostHold, error)
 	ApprovedCostBudgets(ctx context.Context, scope store.ProjectScope, runID string) ([]string, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	// The dead-letter cap counts and hides in the transaction that stops a run.
+	deadletter.Store
 }
 
 // BudgetData is the budget storage seam. NewPGBudgetStore is the Postgres adapter.
@@ -102,6 +105,7 @@ type Budgets struct {
 	logger     *slog.Logger
 	estimator  JobCostEstimator
 	thresholds *ThresholdNotifier
+	deadLetter *deadletter.Cap
 	now        func() time.Time
 }
 
@@ -122,6 +126,14 @@ func NewBudgets(data BudgetData, logger *slog.Logger) *Budgets {
 func (b *Budgets) WithThresholds(n *ThresholdNotifier) *Budgets {
 	if b != nil {
 		b.thresholds = n
+	}
+	return b
+}
+
+// WithDeadLetterCap applies the dead-letter cap to runs a block budget ends.
+func (b *Budgets) WithDeadLetterCap(limit *deadletter.Cap) *Budgets {
+	if b != nil {
+		b.deadLetter = limit
 	}
 	return b
 }

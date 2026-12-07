@@ -15,6 +15,7 @@ import (
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/config"
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
@@ -140,7 +141,7 @@ type workerService struct {
 	apiKeyResolver  apiKeyResolver
 	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
-	deadLetterCap   DeadLetterCap
+	deadLetterCap   *deadletter.Cap
 	// apiKeyByID replaces the database read that follows a gap in the control
 	// channels. It bypasses the auth cache, which may predate a revocation.
 	apiKeyByID func(ctx context.Context, projectID, apiKeyID string) (*domain.APIKey, error)
@@ -1767,19 +1768,10 @@ func reconcileFailureReason(t *workerv1.InFlightTask) domain.FailureReason {
 func (s *workerService) reconcileMarkFailed(ctx context.Context, t *workerv1.InFlightTask, run *domain.JobRun) {
 	reason := reconcileFailureReason(t)
 	fields := map[string]any{"finished_at": time.Now(), "failure_reason": reason}
-	if t.ErrorMessage != "" {
-		fields["error"] = t.ErrorMessage
-	}
-	target := domain.RunStateDeadLetter
-	if s.deadLetterCap != nil {
-		proceed, err := s.deadLetterCap.EnforceBeforeTransition(ctx, run.ProjectID, run.JobID)
-		switch {
-		case !proceed:
-			target = domain.RunStateFailed
-			fields["error"] = "dlq overflow: cap reached before dead-lettering run: " + t.ErrorMessage
-		case err != nil:
-			slog.Warn("grpc reconcile: dlq cap check failed; allowing dead-letter transition", "run_id", t.RunId, "error", err)
-		}
+	target, runError := s.deadLetterCap.Target(ctx,
+		deadletter.Run{ProjectID: run.ProjectID, JobID: run.JobID, RunID: t.RunId}, t.ErrorMessage)
+	if runError != "" {
+		fields["error"] = runError
 	}
 	if err := s.queries.UpdateRunStatusForActiveRun(ctx, t.RunId, domain.RunStateRunning, target, fields, int(t.Attempt)); err != nil {
 		slog.Warn("grpc reconcile: mark failed",

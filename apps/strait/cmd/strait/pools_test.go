@@ -50,6 +50,6 @@ func TestExecutorRunsOnTheDispatchPath(t *testing.T) {
 		assert.Same(t, dispatchCallback, got.WorkflowCallback)
 		assert.NotNil(t, got.RunCostRecorder)
 		assert.NotNil(t, got.RunAdmission)
-		assert.NotNil(t, got.DLQCapEnforcer)
+		assert.NotNil(t, got.DeadLetterCap)
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -30,9 +31,7 @@ const (
 	// defaultExportInterval spaces the analytics inserts, so the store takes a
 	// few larger batches and not many small ones.
 	defaultExportInterval = 2 * time.Second
-	// defaultMaxAttempts is how often one event is tried before it is given up on.
-	defaultMaxAttempts = 10
-	maxBackoff         = 5 * time.Minute
+	maxBackoff            = 5 * time.Minute
 
 	// lagAlertAfter is the age of the oldest unpublished event that means the
 	// relay is behind or gone.
@@ -111,7 +110,7 @@ func NewRelay(cfg Config) (*Relay, error) {
 		cfg.ExportInterval = defaultExportInterval
 	}
 	if cfg.MaxAttempts <= 0 {
-		cfg.MaxAttempts = defaultMaxAttempts
+		cfg.MaxAttempts = deadletter.OutboxAttempts
 	}
 	if cfg.WebhookMaxAttempts <= 0 {
 		cfg.WebhookMaxAttempts = 3
@@ -465,7 +464,7 @@ func (r *Relay) failure(ctx context.Context, event store.OutboxEvent, cause erro
 	if errors.As(cause, &failed) {
 		recordSinkError(ctx, failed.sink)
 	}
-	if outcome.Attempts >= r.cfg.MaxAttempts {
+	if deadletter.Exhausted(outcome.Attempts, r.cfg.MaxAttempts) {
 		outcome.Failed = true
 		r.cfg.Logger.Error("outbox event given up on", "event_id", event.ID, "topic", event.Topic,
 			"project_id", event.ProjectID, "attempts", outcome.Attempts, "error", outcome.Error)

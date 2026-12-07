@@ -166,7 +166,7 @@ loop:
 // TestAuditLoad_SIEMDown drives the harness with a working store but a
 // SIEM endpoint that returns 500 indefinitely. Asserts the circuit
 // breaker opens, chain persistence remains unaffected, and the SIEM
-// sub-DLQ grows bounded (<= siemSubDLQCapacity = 1024).
+// sub-DLQ grows bounded (<= deadletter.SIEMFailureCapacity = 1024).
 func TestAuditLoad_SIEMDown(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping audit SIEM-down chaos test in -short mode")
@@ -219,7 +219,7 @@ func TestAuditLoad_SIEMDown(t *testing.T) {
 	assert.Equal(t, int64(n), c.Persisted)
 	assert.EqualValues(t, 0, c.Deadlettered)
 
-	// SIEM sub-DLQ should be populated but bounded. siemSubDLQCapacity = 1024
+	// SIEM sub-DLQ should be populated but bounded. deadletter.SIEMFailureCapacity = 1024
 	// is the internal cap. We don't import that constant here so we assert
 	// with the concrete bound.
 	subDLQ := drain.DrainedFailureCount()

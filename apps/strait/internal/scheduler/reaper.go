@@ -17,6 +17,7 @@ import (
 
 	"strait/internal/crashpoint"
 	straitcrypto "strait/internal/crypto"
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
@@ -1188,7 +1189,7 @@ func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun) []s
 	for i, run := range runs {
 		target, errMsg := domain.RunStateDeadLetter, "heartbeat lost"
 		if i < len(admitted) && !admitted[i] {
-			target, errMsg = domain.RunStateFailed, "dlq overflow: cap reached before dead-lettering run: "+errMsg
+			target, errMsg = deadletter.TurnedAway(errMsg)
 		}
 		moves[i] = staleRunMove(run, target, map[string]any{
 			"finished_at":    now,

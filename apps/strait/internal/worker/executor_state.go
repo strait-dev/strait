@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -68,7 +69,7 @@ type Executor struct {
 	runAdmission                 RunAdmission
 	runCostRecorder              RunCostRecorder
 	costRecordWG                 conc.WaitGroup // tracks in-flight run cost records
-	dlqCapEnforcer               *DLQCapEnforcer
+	deadLetterCap                *deadletter.Cap
 	secretDecryptor              SecretDecryptor
 	stop                         chan struct{}
 	done                         chan struct{}

@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
-	"strait/internal/worker"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -42,10 +42,10 @@ func benchmarkReapStale(b *testing.B, maxAttempts int) {
 	slog.SetDefault(quiet)
 	b.Cleanup(func() { slog.SetDefault(previous) })
 	reaper := NewReaper(traced, time.Hour, 5*time.Minute, 0, 0, false, nil).
-		WithDeadLetterCap(worker.NewDLQCapEnforcer(traced, worker.DLQCapConfig{
+		WithDeadLetterCap(deadletter.NewCap(traced, deadletter.Limits{
 			MaxPerJob:     1000,
 			MaxPerProject: 10000,
-			Policy:        worker.DLQOverflowDropOldest,
+			Policy:        deadletter.DropOldest,
 		}, quiet))
 
 	var trips int64

@@ -43,6 +43,10 @@ type fakeBudgetData struct {
 	// reportCap is the project's max_reported_cost_per_run_microusd. Zero is the default.
 	reportCap int64
 
+	// deadLetters is how many dead letters the job and the project hold, and masked how
+	// many of them were hidden to make room.
+	deadLetters, masked int
+
 	runs         map[string]*fakeBudgetRun
 	reservations map[string]domain.CostReservation
 	charges      map[string]domain.CostCharge
@@ -350,6 +354,34 @@ func (f *fakeBudgetData) UpdateRunStatus(_ context.Context, id string, from, to 
 		run.generation++
 	}
 	return nil
+}
+
+func (f *fakeBudgetData) DLQDepth(context.Context, string, string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.deadLetters, nil
+}
+
+func (f *fakeBudgetData) DLQDepthByProject(context.Context, string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.deadLetters, nil
+}
+
+func (f *fakeBudgetData) MaskOldestDLQRow(context.Context, string, string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.masked++
+	return "oldest", nil
+}
+
+// A budget stop ends one run at a time, so the batch reads and writes of the cap are not used.
+func (f *fakeBudgetData) DLQDepths(context.Context, []domain.DLQScope) (domain.DLQCounts, error) {
+	return domain.DLQCounts{}, nil
+}
+
+func (f *fakeBudgetData) MaskDLQOverflow(context.Context, map[domain.DLQScope]int) (int64, error) {
+	return 0, nil
 }
 
 func (f *fakeBudgetData) ListOpenCostHolds(_ context.Context, _ store.SystemScope, after string, limit int) ([]domain.CostHold, error) {

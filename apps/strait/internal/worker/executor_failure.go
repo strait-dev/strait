@@ -2,10 +2,10 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 
 	"github.com/getsentry/sentry-go"
@@ -106,28 +106,14 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 	return true
 }
 
-// deadLetterTarget returns the state of a run that has no attempt left. The
-// dead-letter cap decides it: under the reject policy a full dead-letter queue
-// ends the run failed instead, with the same failure reason and the overflow
-// stated in its error. A cap check that fails lets the run be dead-lettered.
+// deadLetterTarget returns the state of a run that has no attempt left, and states
+// in fields why when the dead-letter cap ends it failed instead.
 func (e *Executor) deadLetterTarget(ctx context.Context, run *domain.JobRun, fields map[string]any) domain.RunStateName {
-	if e.dlqCapEnforcer == nil {
-		return domain.RunStateDeadLetter
+	runError, _ := fields["error"].(string)
+	state, runError := e.deadLetterCap.Target(ctx,
+		deadletter.Run{ProjectID: run.ProjectID, JobID: run.JobID, RunID: run.ID}, runError)
+	if state != domain.RunStateDeadLetter {
+		fields["error"] = runError
 	}
-	_, err := e.dlqCapEnforcer.EnforceBeforeTransition(ctx, run.ProjectID, run.JobID)
-	switch {
-	case err == nil:
-		return domain.RunStateDeadLetter
-	case errors.Is(err, ErrDLQOverflow):
-		fields["error"] = fmt.Sprintf("dlq overflow: cap reached before dead-lettering run: %v", fields["error"])
-		return domain.RunStateFailed
-	default:
-		e.logger.Warn("dlq cap check failed; allowing dead-letter transition",
-			"run_id", run.ID,
-			"job_id", run.JobID,
-			"project_id", run.ProjectID,
-			"error", err,
-		)
-		return domain.RunStateDeadLetter
-	}
+	return state
 }

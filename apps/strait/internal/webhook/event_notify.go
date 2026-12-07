@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"strait/internal/clickhouse"
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/telemetry"
@@ -1191,8 +1192,9 @@ func (n *DeliveryWorker) recordFailure(ctx context.Context, d *domain.WebhookDel
 func (n *DeliveryWorker) recordFailureAfter(ctx context.Context, d *domain.WebhookDelivery, now time.Time, retryable bool, errMsg string, minDelay time.Duration) {
 	d.LastError = errMsg
 	retryPolicy := retryPolicyForDelivery(d)
+	dead := !retryable || deadletter.Exhausted(d.Attempts, d.MaxAttempts)
 	metricStatus := "failed"
-	if !retryable || d.Attempts >= d.MaxAttempts {
+	if dead {
 		metricStatus = "dead"
 	}
 	if n.metrics != nil {
@@ -1203,7 +1205,7 @@ func (n *DeliveryWorker) recordFailureAfter(ctx context.Context, d *domain.Webho
 	}
 
 	// Non-retryable or exhausted → dead letter.
-	if !retryable || d.Attempts >= d.MaxAttempts {
+	if dead {
 		d.Status = domain.WebhookStatusDead
 		captureWebhookDeadLetter(ctx, d, retryable, errMsg)
 		updated, err := n.updateWebhookDelivery(ctx, d)

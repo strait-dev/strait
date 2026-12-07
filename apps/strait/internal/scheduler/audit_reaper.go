@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 
 	"github.com/google/uuid"
@@ -15,12 +16,6 @@ import (
 // defaultAuditDLQReclaimBatch bounds a single reclaimer tick when no
 // explicit batch is configured via WithAuditDLQReclaimBatch.
 const defaultAuditDLQReclaimBatch = 200
-
-// defaultAuditDLQMaxReclaimAttempts is the per-row reclaim attempt cap
-// applied when WithAuditDLQMaxReclaimAttempts has not configured one.
-// Beyond this many failed attempts, a row is skipped each tick and
-// surfaced via the strait_audit_reclaimer_abandoned_total metric.
-const defaultAuditDLQMaxReclaimAttempts = 10
 
 // auditDLQPerEventReclaimTimeout bounds a single reclaim attempt so a
 // wedged AppendAuditEvents (pgx connection hang, contended advisory
@@ -222,11 +217,6 @@ func (r *Reaper) reclaimAuditDeadletter(ctx context.Context) {
 	}
 	span.SetAttributes(attribute.Int("reclaim.batch_size", batch))
 
-	maxAttempts := r.auditDLQMaxReclaimAttempts
-	if maxAttempts < 0 {
-		maxAttempts = defaultAuditDLQMaxReclaimAttempts
-	}
-
 	events, ids, attempts, err := r.store.ListAuditEventsDeadletterWithAttempts(ctx, batch)
 	if err != nil {
 		r.logger.Error("failed to list audit deadletter", "error", err)
@@ -264,10 +254,10 @@ func (r *Reaper) reclaimAuditDeadletter(ctx context.Context) {
 		}
 
 		// (2) Max-attempts gate: skip the row this tick.
-		if maxAttempts > 0 && info.AttemptCount >= maxAttempts {
+		if deadletter.ReclaimAbandoned(info.AttemptCount, r.auditDLQMaxReclaimAttempts) {
 			r.logger.Warn("audit deadletter row hit max reclaim attempts; skipping",
 				"deadletter_id", dlqID, "attempt_count", info.AttemptCount,
-				"max", maxAttempts, "action", ev.Action)
+				"max", r.auditDLQMaxReclaimAttempts, "action", ev.Action)
 			abandoned++
 			continue
 		}

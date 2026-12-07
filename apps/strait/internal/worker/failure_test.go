@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"strait/internal/deadletter"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 
@@ -164,11 +165,44 @@ func TestRunFailureRows(t *testing.T) {
 	})
 }
 
+// fakeDLQStore holds the dead-letter depths the cap reads.
+type fakeDLQStore struct {
+	perJob     map[string]int
+	perProject map[string]int
+	masked     []string
+}
+
+func newFakeDLQStore() *fakeDLQStore {
+	return &fakeDLQStore{perJob: map[string]int{}, perProject: map[string]int{}}
+}
+
+func (f *fakeDLQStore) DLQDepth(_ context.Context, projectID, jobID string) (int, error) {
+	return f.perJob[projectID+":"+jobID], nil
+}
+
+func (f *fakeDLQStore) DLQDepthByProject(_ context.Context, projectID string) (int, error) {
+	return f.perProject[projectID], nil
+}
+
+func (f *fakeDLQStore) MaskOldestDLQRow(_ context.Context, projectID, jobID string) (string, error) {
+	id := "victim-" + projectID + ":" + jobID
+	f.masked = append(f.masked, id)
+	return id, nil
+}
+
+func (f *fakeDLQStore) DLQDepths(context.Context, []domain.DLQScope) (domain.DLQCounts, error) {
+	return domain.DLQCounts{Jobs: map[domain.DLQScope]int{}, Projects: map[string]int{}}, nil
+}
+
+func (f *fakeDLQStore) MaskDLQOverflow(context.Context, map[domain.DLQScope]int) (int64, error) {
+	return 0, nil
+}
+
 func TestRunFailureRows_DeadLetterCap(t *testing.T) {
 	t.Parallel()
 
 	const atCap = 2
-	run := func(t *testing.T, policy DLQOverflowPolicy) (statusUpdateCall, *fakeDLQStore) {
+	run := func(t *testing.T, policy deadletter.Policy) (statusUpdateCall, *fakeDLQStore) {
 		t.Helper()
 		job := testJob("http://localhost", failureRowsMaxAttempts, 30)
 		dlq := newFakeDLQStore()
@@ -176,7 +210,7 @@ func TestRunFailureRows_DeadLetterCap(t *testing.T) {
 
 		store := &mockExecutorStore{}
 		exec := newSnoozeTestExecutor(t, store, 0)
-		exec.dlqCapEnforcer = NewDLQCapEnforcer(dlq, DLQCapConfig{MaxPerJob: atCap, Policy: policy}, nil)
+		exec.deadLetterCap = deadletter.NewCap(dlq, deadletter.Limits{MaxPerJob: atCap, Policy: policy}, nil)
 
 		call := failureRowsDrive(t, exec, store, failureRowsMaxAttempts, failureRowsFail(&dispatch.TargetRejectedError{Status: 500}))
 		return call, dlq
@@ -184,7 +218,7 @@ func TestRunFailureRows_DeadLetterCap(t *testing.T) {
 
 	t.Run("RUNS-142 drop_oldest masks the oldest dead letter and dead letters the run", func(t *testing.T) {
 		t.Parallel()
-		call, dlq := run(t, DLQOverflowDropOldest)
+		call, dlq := run(t, deadletter.DropOldest)
 
 		assertFailureRowsDeadLettered(t, call, domain.FailureReasonJobError)
 		assert.Len(t, dlq.masked, 1)
@@ -192,7 +226,7 @@ func TestRunFailureRows_DeadLetterCap(t *testing.T) {
 
 	t.Run("RUNS-142 reject ends the run failed with the overflow in its error", func(t *testing.T) {
 		t.Parallel()
-		call, dlq := run(t, DLQOverflowReject)
+		call, dlq := run(t, deadletter.Reject)
 
 		assert.Equal(t, domain.RunStateFailed, call.to)
 		assert.Equal(t, domain.FailureReasonJobError, call.fields["failure_reason"])
