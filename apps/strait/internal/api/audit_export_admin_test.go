@@ -11,6 +11,8 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/record"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -199,7 +201,8 @@ func TestExportAuditEvents_PerProjectCap(t *testing.T) {
 	var streamedCount atomic.Int64
 	ms := &APIStoreMock{
 		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) { return cap, nil },
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc:        auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			for range seeded {
 				ev := &domain.AuditEvent{
 					ID:        "ev",
@@ -223,18 +226,14 @@ func TestExportAuditEvents_PerProjectCap(t *testing.T) {
 	// Exercise the stream helper directly to avoid wiring the full HTTP
 	// path. 0 flusher/canFlush: buffer to in-memory writer.
 	var buf strings.Builder
-	exported, capped, err := srv.streamAuditNDJSON(
+	page, err := srv.streamAuditNDJSON(
 		context.Background(), &buf, nil, false,
-		"proj-a", "", "",
-		time.Unix(0, 0), time.Now().Add(time.Hour),
-		cap,
+		"proj-a",
+		record.ExportRequest{From: time.Unix(0, 0), To: time.Now().Add(time.Hour), Limit: cap},
 	)
 	require.NoError(t, err)
-	require.True(
-		t, capped)
-	assert.Equal(
-		t, int(cap), exported,
-	)
+	require.NotEmpty(t, page.Next)
+	assert.Equal(t, int(cap), page.Count)
 
 	body := buf.String()
 	assert.Contains(t,
@@ -243,6 +242,4 @@ func TestExportAuditEvents_PerProjectCap(t *testing.T) {
 		t, cap, streamedCount.
 			Load(),
 	)
-
-	// StreamAuditEvents short-circuits via errExportCapReached after cap rows.
 }

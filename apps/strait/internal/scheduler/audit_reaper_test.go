@@ -108,18 +108,6 @@ func (f *fakeAuditReclaimerStore) DeleteAuditEventDeadletter(ctx context.Context
 	return nil
 }
 
-func (f *fakeAuditReclaimerStore) DeleteAuditEventsBefore(_ context.Context, _ string, _ time.Time) (int64, error) {
-	return 0, nil
-}
-
-func (f *fakeAuditReclaimerStore) DeleteAuditEventsBeforeExcluding(_ context.Context, _ time.Time, _ []string) (int64, error) {
-	return 0, nil
-}
-
-func (f *fakeAuditReclaimerStore) ListAuditRetentionOverrides(_ context.Context) ([]store.AuditRetentionOverride, error) {
-	return nil, nil
-}
-
 func newFakeDLQEvents(n int) ([]domain.AuditEvent, []string) {
 	events := make([]domain.AuditEvent, n)
 	ids := make([]string, n)
@@ -375,120 +363,36 @@ func TestReapDeadletter_DisabledByZero(t *testing.T) {
 			Load())
 }
 
-// fakeAuditRetentionStore captures DeleteAuditEventsBefore calls per project
-// so we can assert the reaper honors per-project overrides from
-// project_settings.audit_retention_days.
-type fakeAuditRetentionStore struct {
-	mockReaperStore
+// fakeRecordRetention counts the retention runs the reaper makes.
+type fakeRecordRetention struct {
+	runs    int
+	removed int64
+	err     error
+}
 
-	overrides []store.AuditRetentionOverride
+func (f *fakeRecordRetention) Run(context.Context) (int64, error) {
+	f.runs++
+	return f.removed, f.err
+}
 
-	perProjectCalls map[string]int
-	excludingCalls  []struct {
-		excluded []string
+func TestReapAuditEvents_RunsRecordRetention(t *testing.T) {
+	ctx := context.Background()
+	for name, retention := range map[string]*fakeRecordRetention{
+		"entries removed": {removed: 3},
+		"one chain fails": {removed: 1, err: errors.New("trim failed")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := NewReaper(&mockReaperStore{}, time.Second, time.Minute, 0, 0, false, nil).
+				WithRecordRetention(retention)
+			r.reapAuditEvents(ctx)
+			assert.Equal(t, 1, retention.runs)
+		})
 	}
 }
 
-func newFakeAuditRetentionStore(overrides []store.AuditRetentionOverride) *fakeAuditRetentionStore {
-	return &fakeAuditRetentionStore{
-		overrides:       overrides,
-		perProjectCalls: map[string]int{},
-	}
-}
-
-func (f *fakeAuditRetentionStore) ListAuditRetentionOverrides(_ context.Context) ([]store.AuditRetentionOverride, error) {
-	return f.overrides, nil
-}
-
-func (f *fakeAuditRetentionStore) DeleteAuditEventsBefore(_ context.Context, projectID string, _ time.Time) (int64, error) {
-	f.perProjectCalls[projectID]++
-	return 0, nil
-}
-
-func (f *fakeAuditRetentionStore) DeleteAuditEventsBeforeExcluding(_ context.Context, _ time.Time, excluded []string) (int64, error) {
-	cp := append([]string(nil), excluded...)
-	f.excludingCalls = append(f.excludingCalls, struct{ excluded []string }{excluded: cp})
-	return 0, nil
-}
-
-func TestReapAuditEvents_CallsPerProjectOverrides(t *testing.T) {
-	ctx := context.Background()
-	fake := newFakeAuditRetentionStore([]store.AuditRetentionOverride{
-		{ProjectID: "proj-a", Days: 30},
-		{ProjectID: "proj-b", Days: 7},
-	})
-
-	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).
-		WithAuditRetention(365)
-	r.reapAuditEvents(ctx)
-	assert.Equal(t, 1,
-		fake.perProjectCalls["proj-a"])
-	assert.Equal(t, 1,
-		fake.perProjectCalls["proj-b"])
-	require.Len(t, fake.
-		excludingCalls,
-		1)
-
-	excluded := fake.excludingCalls[0].excluded
-	require.Len(t, excluded,
-		2)
-}
-
-func TestReapAuditEvents_ZeroDaysSkipsTrim(t *testing.T) {
-	ctx := context.Background()
-	fake := newFakeAuditRetentionStore([]store.AuditRetentionOverride{
-		{ProjectID: "proj-disabled", Days: 0},
-		{ProjectID: "proj-active", Days: 14},
-	})
-
-	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).
-		WithAuditRetention(365)
-	r.reapAuditEvents(ctx)
-	assert.Equal(t, 0,
-		fake.perProjectCalls["proj-disabled"])
-	assert.Equal(t, 1,
-		fake.perProjectCalls["proj-active"])
-	require.Len(t, fake.
-		excludingCalls,
-		1)
-
-	// The disabled project must still be excluded from the default sweep so
-	// it is not silently trimmed by the global default.
-	excluded := fake.excludingCalls[0].excluded
-	var seenDisabled bool
-	for _, p := range excluded {
-		if p == "proj-disabled" {
-			seenDisabled = true
-		}
-	}
-	assert.True(t, seenDisabled)
-}
-
-func TestReapAuditEvents_RejectsOverflowRetentionDays(t *testing.T) {
-	ctx := context.Background()
-	fake := newFakeAuditRetentionStore([]store.AuditRetentionOverride{
-		{ProjectID: "proj-overflow", Days: domain.MaxAuditRetentionDays + 1},
-	})
-
-	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).
-		WithAuditRetention(365)
-	r.reapAuditEvents(ctx)
-	assert.Equal(t, 0,
-		fake.perProjectCalls["proj-overflow"])
-	require.Len(t, fake.
-		excludingCalls,
-		1)
-}
-
-func TestReapAuditEvents_RejectsOverflowDefaultRetentionDays(t *testing.T) {
-	ctx := context.Background()
-	fake := newFakeAuditRetentionStore(nil)
-
-	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).
-		WithAuditRetention(domain.MaxAuditRetentionDays + 1)
-	r.reapAuditEvents(ctx)
-	require.Empty(t, fake.
-		excludingCalls)
+func TestReapAuditEvents_WithoutRetentionDoesNothing(t *testing.T) {
+	r := NewReaper(&mockReaperStore{}, time.Second, time.Minute, 0, 0, false, nil)
+	require.NotPanics(t, func() { r.reapAuditEvents(context.Background()) })
 }
 
 func TestRecordAuditRetentionDeleted_GuardsMetricInputs(t *testing.T) {
@@ -499,14 +403,14 @@ func TestRecordAuditRetentionDeleted_GuardsMetricInputs(t *testing.T) {
 
 	r := NewReaper(&mockReaperStore{}, time.Second, time.Minute, 0, 0, false, nil)
 	require.NotPanics(t, func() {
-		r.recordAuditRetentionDeleted(ctx, "project-without-metrics", 1)
+		r.recordAuditRetentionDeleted(ctx, 1)
 	})
 
 	r.metrics = &telemetry.Metrics{AuditRetentionDeleted: counter}
 	require.NotPanics(t, func() {
-		r.recordAuditRetentionDeleted(ctx, "project-zero", 0)
-		r.recordAuditRetentionDeleted(ctx, "project-negative", -1)
-		r.recordAuditRetentionDeleted(ctx, "project-positive", 2)
+		r.recordAuditRetentionDeleted(ctx, 0)
+		r.recordAuditRetentionDeleted(ctx, -1)
+		r.recordAuditRetentionDeleted(ctx, 2)
 	})
 }
 

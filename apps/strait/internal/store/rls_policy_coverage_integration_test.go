@@ -20,7 +20,10 @@ import (
 // key order. {p} is the project id; the other markers are ids derived from it.
 var rlsSeeds = []struct{ table, insert string }{
 	{"api_keys", `INSERT INTO api_keys (project_id, name, key_hash, key_prefix) VALUES ('{p}', 'k', '{p}', 'pre')`},
-	{"audit_events", `INSERT INTO audit_events (project_id, action, resource_type) VALUES ('{p}', 'a', 'job')`},
+	{"record_entries", `INSERT INTO record_entries (project_id, seq, action, data_hash, prev_hash, entry_hash) VALUES ('{p}', 1, 'a', 'd', 'p', 'e')`},
+	{"record_heads", `INSERT INTO record_heads (project_id, last_hash) VALUES ('{p}', 'h')`},
+	{"record_checkpoints", `INSERT INTO record_checkpoints (project_id, seq, entry_hash, kind) VALUES ('{p}', 1, 'e', 'verified')`},
+	{"record_legal_holds", `INSERT INTO record_legal_holds (project_id, reason) VALUES ('{p}', 'r')`},
 	{"environments", `INSERT INTO environments (id, project_id, name, slug) VALUES ('{env}', '{p}', 'e', 'e')`},
 	{"secrets", `INSERT INTO secrets (project_id, environment_id, scope_kind, name, value_sealed, key_version) VALUES ('{p}', '{env}', 'environment', 'k', '\x00', 'v')`},
 	{"connections", `INSERT INTO connections (project_id, environment_id, provider, external_account_id, tokens_sealed, key_version) VALUES ('{p}', '{env}', 'slack', 'a', '\x00', 'v')`},

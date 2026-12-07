@@ -597,6 +597,12 @@ func validateAuditConfig(cfg *Config) error {
 	if cfg.AuditRetentionDefaultDays < 0 {
 		return &domain.ConfigError{Field: "AUDIT_RETENTION_DEFAULT_DAYS", Message: "must be >= 0"}
 	}
+	if cfg.AuditRetentionDefaultDays > 0 && cfg.AuditRetentionDefaultDays < domain.MinAuditRetentionDays {
+		return &domain.ConfigError{
+			Field:   "AUDIT_RETENTION_DEFAULT_DAYS",
+			Message: fmt.Sprintf("must be 0 (disabled) or >= %d", domain.MinAuditRetentionDays),
+		}
+	}
 	if cfg.AuditRetentionDefaultDays > domain.MaxAuditRetentionDays {
 		return &domain.ConfigError{
 			Field:   "AUDIT_RETENTION_DEFAULT_DAYS",

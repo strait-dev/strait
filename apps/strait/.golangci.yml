@@ -184,6 +184,7 @@ linters:
             - "strait/internal/pubsub$"
             - "strait/internal/queue$"
             - "strait/internal/ratelimit$"
+            - "strait/internal/record$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
@@ -194,7 +195,7 @@ linters:
             - "strait/schemas$"
           deny:
             - pkg: "strait/"
-              desc: "api may import projects, schemas and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
+              desc: "api may import projects, record, schemas and config, crashpoint, crypto, domain, errors, store, telemetry, testutil; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         api-grpc:

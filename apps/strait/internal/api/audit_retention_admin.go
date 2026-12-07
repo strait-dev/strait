@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"strait/internal/domain"
+	"strait/internal/record"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -19,11 +20,10 @@ import (
 // Semantics:
 //   - No row (or NULL) = inherit config.AuditRetentionDefaultDays. GET
 //     returns inherited_from_default = true and the default days value.
-//   - days > 0       = retain for that many days, overriding default.
-//   - days == 0      = explicit "disable trim" — the reaper skips this
-//     project entirely. GET reports this as an explicit
+//   - days >= 365    = keep entries that many days, overriding the default.
+//   - days == 0      = keep every entry. GET reports this as an explicit
 //     override (inherited_from_default = false).
-//   - days < 0       = 400 from the PUT handler.
+//   - anything else  = 400 from the PUT handler.
 //
 // Every mutation emits an audit.retention_updated event with old/new.
 
@@ -122,11 +122,8 @@ func (s *Server) handleSetAuditRetention(ctx context.Context, input *UpdateAudit
 		return nil, huma.Error404NotFound("retention override not found")
 	}
 
-	if input.Body.Days < 0 {
-		return nil, huma.Error400BadRequest("days must be >= 0 (0 disables retention trimming for this project)")
-	}
-	if input.Body.Days > domain.MaxAuditRetentionDays {
-		return nil, huma.Error400BadRequest("days exceeds maximum audit retention")
+	if err := record.ValidateRetentionDays(input.Body.Days); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
 	}
 
 	// Capture the previous value for the self-audit payload. If no

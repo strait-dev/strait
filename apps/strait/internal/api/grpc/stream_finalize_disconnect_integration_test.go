@@ -80,8 +80,8 @@ func TestIntegration_FinalizeDisconnect_MarksOfflineAndAudits(t *testing.T) {
 	require.NoError(t,
 
 		env.DB.Pool.
-			QueryRow(ctx, `SELECT COUNT(*) FROM audit_events
-		 WHERE resource_type = 'worker' AND resource_id = $1 AND action = $2`,
+			QueryRow(ctx, `SELECT COUNT(*) FROM record_entries
+		 WHERE subject_type = 'worker' AND subject_id = $1 AND action = $2`,
 
 				workerID, domain.AuditActionWorkerDisconnected,
 			).Scan(&auditCount),

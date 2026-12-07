@@ -110,9 +110,12 @@ func (f outboxFixture) run(t *testing.T, relay *events.Relay) {
 	})
 }
 
+// pending counts unpublished events. The run audit entries a pass writes
+// announce themselves with events of their own, which the next pass publishes,
+// so those are left out.
 func (f outboxFixture) pending(t *testing.T) int {
 	t.Helper()
-	return f.count(t, `SELECT count(*) FROM event_outbox WHERE published_at IS NULL`)
+	return f.count(t, `SELECT count(*) FROM event_outbox WHERE published_at IS NULL AND topic <> 'record.appended'`)
 }
 
 func (f outboxFixture) waitPublished(t *testing.T, within time.Duration) {
@@ -361,7 +364,7 @@ func TestRelaySinksOnPostgres(t *testing.T) {
 		require.NoError(t, relay.Drain(f.ctx))
 
 		rows, err := eventsDB.Pool.Query(f.ctx, `
-			SELECT action FROM audit_events WHERE resource_type = 'run' AND resource_id = $1 AND project_id = $2
+			SELECT action FROM record_entries WHERE subject_type = 'run' AND subject_id = $1 AND project_id = $2
 			ORDER BY action`, run.ID, f.project)
 		require.NoError(t, err)
 		actions, err := pgx.CollectRows(rows, pgx.RowTo[string])

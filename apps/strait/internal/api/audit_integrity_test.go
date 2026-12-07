@@ -9,7 +9,6 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/ratelimit"
-	"strait/internal/store"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -258,27 +257,4 @@ func TestVerifyAuditChain_RateLimit_InternalSecretBypass(t *testing.T) {
 		require.Equal(t, http.StatusOK,
 			w.Code)
 	}
-}
-
-func TestComputeAuditSignature_ConsistentWithStore(t *testing.T) {
-	t.Parallel()
-
-	key, err := store.DeriveAuditSigningKey("consistency-test")
-	require.NoError(t, err)
-
-	ev := &domain.AuditEvent{
-		ID:           "ev-1",
-		ProjectID:    "proj-1",
-		ActorID:      "actor-1",
-		ActorType:    "api_key",
-		Action:       "create",
-		ResourceType: "role",
-		ResourceID:   "role-1",
-		Details:      json.RawMessage(`{}`),
-		PreviousHash: store.ZeroHash,
-	}
-
-	sig := store.ComputeAuditSignature(ev, key)
-	assert.Len(t,
-		sig, 64)
 }

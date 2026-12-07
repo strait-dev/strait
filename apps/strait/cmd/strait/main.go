@@ -623,13 +623,10 @@ func setupLogging(level, format, service, stage string) {
 	slog.SetDefault(slog.New(handler))
 }
 
-// logAuditDMLGuardStartup runs once at boot to surface the migration
-// 000187 enforcement posture. On self-hosted installs that never
-// provisioned the strait_app role the migration silently no-ops —
-// without this check that condition is invisible in logs until the
-// next chain verification. The guard probe reports the same state on
-// every health scrape; this function is the boot-time analogue so the
-// first log line already calls out the gap.
+// logAuditDMLGuardStartup reports once at boot whether the database role can
+// change Record entries. An install that connects as an owner or superuser has
+// no database-level protection, and only this line and the health probe say so
+// before a chain verification would.
 func logAuditDMLGuardStartup(ctx context.Context, checker health.AuditDMLPrivilegeChecker, metrics *telemetry.Metrics) {
 	if checker == nil {
 		return
@@ -645,17 +642,17 @@ func logAuditDMLGuardStartup(ctx context.Context, checker health.AuditDMLPrivile
 	if err != nil {
 		slog.Warn("audit DML restriction probe failed at startup",
 			"error", err,
-			"hint", "self-hosted installs must run against the strait_app role for migration 000187 to enforce UPDATE restrictions; see SELFHOST.md")
+			"hint", "connect the app as the strait_app role, which cannot update or delete record_entries")
 		recordStatus("degraded")
 		return
 	}
 	if !restricted {
-		slog.Warn("audit_events UPDATE is not restricted for current role; migration 000187 DML guardrail is a no-op",
+		slog.Warn("the database role can change record_entries",
 			"status", "degraded",
-			"hint", "connect the app as the strait_app role (or an equivalent least-privilege role) so the REVOKE UPDATE / GRANT UPDATE (signature) migration takes effect")
+			"hint", "connect the app as the strait_app role, or grant another role with record_restrict_role")
 		recordStatus("degraded")
 		return
 	}
-	slog.Info("audit_events DML restriction enforced at database role level", "status", "enforced")
+	slog.Info("record_entries is append-only for the database role", "status", "enforced")
 	recordStatus("enforced")
 }

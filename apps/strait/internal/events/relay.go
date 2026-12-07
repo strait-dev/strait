@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/sourcegraph/conc"
@@ -51,6 +52,7 @@ type Config struct {
 	Cache     CacheInvalidator
 	SLO       SLOWaker
 	Analytics Analytics
+	Drain     LogDrain
 
 	// WebhookMaxAttempts is the attempt limit written on webhook deliveries.
 	WebhookMaxAttempts int
@@ -65,8 +67,9 @@ type Config struct {
 // a time holds the leader lock and publishes.
 //
 // Delivery is at least once. A pass that fails after reaching a sink repeats it,
-// and consumers drop repeats by event id. The relay only writes rows and
-// publishes to Redis and ClickHouse; it never calls a customer endpoint.
+// and consumers drop repeats by event id. The relay writes rows, publishes to
+// Redis and ClickHouse and queues Record entries for the log drain; it never
+// calls a customer endpoint.
 type Relay struct {
 	cfg Config
 	// fence is the one this node leads with, and 0 while it does not lead.
@@ -239,6 +242,7 @@ func (r *Relay) pass(ctx context.Context, fence int64) (int, error) {
 	var (
 		scanned   int
 		delivered []store.OutboxEvent
+		entries   []domain.AuditEvent
 	)
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
 		if err := tx.ClearProjectContext(ctx); err != nil {
@@ -277,6 +281,10 @@ func (r *Relay) pass(ctx context.Context, fence int64) (int, error) {
 			delivered = append(delivered, event)
 		}
 		r.broadcast(ctx, delivered)
+		entries, err = r.announcedEntries(ctx, tx, delivered)
+		if err != nil {
+			return err
+		}
 		return tx.MarkOutboxEvents(ctx, relayScope, outcomes, r.cfg.Analytics == nil)
 	})
 	if err != nil {
@@ -285,6 +293,9 @@ func (r *Relay) pass(ctx context.Context, fence int64) (int, error) {
 	if len(delivered) > 0 {
 		outboxMetrics().published.Add(ctx, int64(len(delivered)))
 		r.wakeSLOs(delivered)
+	}
+	for _, entry := range entries {
+		r.cfg.Drain.Enqueue(entry)
 	}
 	return scanned, nil
 }

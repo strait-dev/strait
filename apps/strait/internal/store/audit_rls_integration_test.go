@@ -51,11 +51,11 @@ func TestAuditRLS_CrossTenantBlocked(t *testing.T) {
 	require.NoError(t, q.CreateAuditEvent(ctx, evB))
 
 	count := countAsProject(t, ctx, testDB.Pool, projA,
-		"SELECT COUNT(*) FROM audit_events WHERE project_id = $1", projB)
+		"SELECT COUNT(*) FROM record_entries WHERE project_id = $1", projB)
 	require.EqualValues(t, 0, count)
 
 	countOwn := countAsProject(t, ctx, testDB.Pool, projB,
-		"SELECT COUNT(*) FROM audit_events WHERE project_id = $1", projB)
+		"SELECT COUNT(*) FROM record_entries WHERE project_id = $1", projB)
 	require.EqualValues(t, 1, countOwn)
 
 }
@@ -87,7 +87,7 @@ func TestAuditRLS_SameProjectAllowed(t *testing.T) {
 	}
 
 	count := countAsProject(t, ctx, testDB.Pool, projA,
-		"SELECT COUNT(*) FROM audit_events WHERE project_id = $1", projA)
+		"SELECT COUNT(*) FROM record_entries WHERE project_id = $1", projA)
 	require.EqualValues(t, 3, count)
 
 }

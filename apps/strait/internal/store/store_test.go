@@ -234,7 +234,6 @@ func TestQueriesWithTx_InheritsConfiguration(t *testing.T) {
 	q.oldSecretEncryptionKeys = []string{"old-secret-key"}
 	q.auditSigningKey = []byte("audit-signing-key")
 	q.maxSLOWindowHours = 72
-	q.tombstoneInsertHook = func(context.Context) error { return nil }
 	q.auditEventPostInsertHook = func(context.Context) error { return nil }
 
 	err := q.withTx(context.Background(), func(txQ *Queries) error {
@@ -266,11 +265,7 @@ func TestQueriesWithTx_InheritsConfiguration(t *testing.T) {
 
 			txQ.maxSLOWindowHours,
 		)
-		require.False(t,
-			txQ.tombstoneInsertHook ==
-				nil ||
-				txQ.auditEventPostInsertHook ==
-					nil)
+		require.NotNil(t, txQ.auditEventPostInsertHook)
 
 		return nil
 	})

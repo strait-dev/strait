@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -210,7 +211,7 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 			Action:       domain.AuditActionJobCreated,
 			ResourceType: "job",
 			ResourceID:   testutil.ID("job-" + project),
-			Details:      json.RawMessage(`{"i":` + itoaBench(i) + `}`),
+			Details:      json.RawMessage(`{"i":` + strconv.Itoa(i) + `}`),
 		}
 	}
 
@@ -251,7 +252,7 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 		require.NoError(t, <-firstDone)
 		require.NoError(t, <-secondDone)
 
-		assert.Equal(t, first.Signature, second.PreviousHash, "the second entry chains from the head the first one wrote")
+		assert.Equal(t, first.EntryHash, second.PreviousHash, "the second entry chains from the head the first one wrote")
 		verified, err := q.VerifyAuditChain(ctx, project)
 		require.NoError(t, err)
 		assert.True(t, verified.Valid)
@@ -316,8 +317,8 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 		}()
 		<-holding
 
-		// The append retries the head lock a bounded number of times and then
-		// gives up with a typed lock timeout instead of waiting forever.
+		// This pool sets no lock_timeout, so the append bounds its own wait and
+		// gives up with a typed error.
 		started := time.Now()
 		appendErr := q.CreateAuditEvent(ctx, newEvent(project, 2))
 		elapsed := time.Since(started)

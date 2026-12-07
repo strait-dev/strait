@@ -18,6 +18,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 	xhkdf "golang.org/x/crypto/hkdf"
@@ -27,7 +28,8 @@ func TestAuditExport_JSON_IncludesSignature(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			ev := &domain.AuditEvent{
 				ID: "ev-1", ProjectID: "proj-1", ActorID: "user-1", ActorType: "user",
 				Action: "job.created", ResourceType: "job", ResourceID: "job-1",
@@ -55,7 +57,8 @@ func TestAuditExport_JSON_IncludesSignature(t *testing.T) {
 func TestAuditExport_NoSigningKey_SkipsSignature(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{ID: "ev-1", ProjectID: "proj-1", CreatedAt: time.Now()})
 		},
 		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
@@ -98,7 +101,8 @@ func TestAuditExport_EnvironmentScopedKeyRejected(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(context.Context, string, string, string, time.Time, time.Time, func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(context.Context, string, store.AuditStreamFilter, func(*domain.AuditEvent) error) error {
 			require.Fail(t,
 
 				"environment-scoped audit export must be rejected before streaming")
@@ -140,7 +144,8 @@ func TestAuditExport_CreatesDurableAuditEventBeforeStreaming(t *testing.T) {
 			auditCreated.Store(true)
 			return nil
 		},
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			require.True(
 				t, auditCreated.
 					Load())
@@ -168,7 +173,8 @@ func TestAuditExport_AuditWriteFailurePreventsStreaming(t *testing.T) {
 		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
 			return errors.New("audit store unavailable")
 		},
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, _ func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, _ func(*domain.AuditEvent) error) error {
 			streamCalled.Store(true)
 			return nil
 		},
@@ -190,7 +196,8 @@ func TestAuditExportCSV_EscapesFormulaCells(t *testing.T) {
 
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{
 				ID:           "=ev-1",
 				ProjectID:    "+proj-1",
@@ -289,7 +296,8 @@ func TestAuditExport_SignatureVerifies(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{
 				ID: "ev-1", ProjectID: "proj-1", ActorID: "user-1", ActorType: "user",
 				Action: "job.created", ResourceType: "job", ResourceID: "job-1",

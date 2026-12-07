@@ -71,7 +71,6 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queu
 			WithDeleteBatchSize(cfg.ReaperDeleteBatchSize).
 			WithStalledThreshold(cfg.StalledWorkflowThreshold).
 			WithStalledAction(cfg.StalledWorkflowAction).
-			WithAuditRetention(cfg.AuditRetentionDefaultDays).
 			WithAuditDLQReclaimBatch(cfg.AuditDLQReclaimBatch).
 			WithAuditDLQMaxAgeDays(cfg.AuditDLQMaxAgeDays).
 			WithAuditDLQMaxReclaimAttempts(cfg.AuditDLQMaxReclaimAttempts).
@@ -107,6 +106,11 @@ func delayedPollerForQueue(s SchedulerStore, q queue.Queue, interval time.Durati
 
 // SchedulerOption configures a Scheduler.
 type SchedulerOption func(*Scheduler)
+
+// WithRecordRetention makes the reaper run Record retention.
+func WithRecordRetention(retention RecordRetention) SchedulerOption {
+	return func(s *Scheduler) { s.reaper.WithRecordRetention(retention) }
+}
 
 // WithSentryRuntime attaches low-cardinality runtime tags to scheduler panic events.
 func WithSentryRuntime(mode, region, version string) SchedulerOption {

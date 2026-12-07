@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,7 +83,8 @@ func TestSecurityCSVExports(t *testing.T) {
 	})
 
 	t.Run("SEC-042 the audit export escapes formula cells", func(t *testing.T) {
-		st.StreamAuditEventsFunc = func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		st.GetRecordHeadFunc = auditTestRecordHead
+		st.StreamAuditEventsFunc = func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			for _, f := range secCSVFormulas {
 				if err := fn(&domain.AuditEvent{ID: f, ProjectID: secSweepOwner, ActorID: f, ActorType: f, Action: f, ResourceType: f, ResourceID: f, RemoteIP: f, UserAgent: f, RequestID: f, TraceID: f, CreatedAt: time.Now()}); err != nil {
 					return err

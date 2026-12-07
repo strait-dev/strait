@@ -249,15 +249,6 @@ func (m *mockSchedulerStore) DeleteExpiredJobMemory(_ context.Context) (int64, e
 func (m *mockSchedulerStore) ListStalledWorkflowRuns(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
 	return nil, nil
 }
-func (m *mockSchedulerStore) DeleteAuditEventsBefore(_ context.Context, _ string, _ time.Time) (int64, error) {
-	return 0, nil
-}
-func (m *mockSchedulerStore) DeleteAuditEventsBeforeExcluding(_ context.Context, _ time.Time, _ []string) (int64, error) {
-	return 0, nil
-}
-func (m *mockSchedulerStore) ListAuditRetentionOverrides(_ context.Context) ([]store.AuditRetentionOverride, error) {
-	return nil, nil
-}
 func (m *mockSchedulerStore) ListAuditEventsDeadletter(_ context.Context, _ int) ([]domain.AuditEvent, []string, error) {
 	return nil, nil, nil
 }

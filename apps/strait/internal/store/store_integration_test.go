@@ -9055,17 +9055,17 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 	require.NoError(t, q.CreateAuditEvent(ctx,
 		evOther))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE audit_events SET created_at = $2 WHERE id = $1`, ev1.ID, base.Add(1*time.Minute)); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE record_entries SET created_at = $2 WHERE id = $1`, ev1.ID, base.Add(1*time.Minute)); err != nil {
 		require.Failf(t, "test failure",
 
 			"set created_at ev1 error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE audit_events SET created_at = $2 WHERE id = $1`, ev2.ID, base.Add(2*time.Minute)); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE record_entries SET created_at = $2 WHERE id = $1`, ev2.ID, base.Add(2*time.Minute)); err != nil {
 		require.Failf(t, "test failure",
 
 			"set created_at ev2 error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE audit_events SET created_at = $2 WHERE id = $1`, ev3.ID, base.Add(3*time.Minute)); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE record_entries SET created_at = $2 WHERE id = $1`, ev3.ID, base.Add(3*time.Minute)); err != nil {
 		require.Failf(t, "test failure",
 
 			"set created_at ev3 error = %v", err)
@@ -9131,7 +9131,7 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 			ev))
 
 		ids = append(ids, ev.ID)
-		if _, err := testDB.Pool.Exec(ctx, `UPDATE audit_events SET created_at = $2 WHERE id = $1`, ev.ID, base.Add(time.Duration(i+1)*time.Minute)); err != nil {
+		if _, err := testDB.Pool.Exec(ctx, `UPDATE record_entries SET created_at = $2 WHERE id = $1`, ev.ID, base.Add(time.Duration(i+1)*time.Minute)); err != nil {
 			require.Failf(t, "test failure",
 
 				"set created_at(%d) error = %v", i, err)

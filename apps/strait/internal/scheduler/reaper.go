@@ -57,9 +57,6 @@ type ReaperStore interface {
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	DeleteRunsByOrgOlderThan(ctx context.Context, orgID string, retention time.Duration) (int64, error)
 	DeleteWorkflowRunsByOrgOlderThan(ctx context.Context, orgID string, retention time.Duration) (int64, error)
-	DeleteAuditEventsBefore(ctx context.Context, projectID string, cutoff time.Time) (int64, error)
-	DeleteAuditEventsBeforeExcluding(ctx context.Context, cutoff time.Time, excludeProjectIDs []string) (int64, error)
-	ListAuditRetentionOverrides(ctx context.Context) ([]store.AuditRetentionOverride, error)
 	ListAuditEventsDeadletter(ctx context.Context, limit int) ([]domain.AuditEvent, []string, error)
 	ListAuditEventsDeadletterWithAttempts(ctx context.Context, limit int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error)
 	IncrementAuditDeadletterAttempt(ctx context.Context, id string) error
@@ -190,7 +187,7 @@ type Reaper struct {
 	queueAlertCooldown         map[string]time.Time
 	reminderSent               map[string]time.Time
 	orgRetention               OrgRetentionResolver
-	auditRetentionDefaultDays  int
+	recordRetention            RecordRetention
 	auditDLQReclaimBatch       int
 	auditDLQMaxAgeDays         int
 	auditDLQMaxReclaimAttempts int

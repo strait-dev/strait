@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -85,7 +86,8 @@ func TestAuditExport_CrossTenantIsolation(t *testing.T) {
 	var streamProject atomic.Value
 	streamProject.Store("")
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, projectID, _, _ string, _, _ time.Time, _ func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, projectID string, _ store.AuditStreamFilter, _ func(*domain.AuditEvent) error) error {
 			streamProject.Store(projectID)
 			return nil
 		},

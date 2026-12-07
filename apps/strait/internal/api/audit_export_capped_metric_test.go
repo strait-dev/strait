@@ -14,6 +14,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 )
 
@@ -95,7 +96,8 @@ func TestAuditExport_CapHit_IncrementsExportCappedCounter(t *testing.T) {
 
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			for i := range 5 {
 				ev := &domain.AuditEvent{
 					ID:        "ev-" + itoaBench(i),
@@ -149,7 +151,8 @@ func TestAuditExport_NoCap_DoesNotIncrementExportCappedCounter(t *testing.T) {
 
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{
 				ID: "ev-1", ProjectID: "proj-nocap", Action: "job.created", CreatedAt: now,
 			})

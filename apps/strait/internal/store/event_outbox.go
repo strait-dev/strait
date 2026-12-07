@@ -20,6 +20,10 @@ import (
 // OutboxTx is the transaction an event is published in.
 type OutboxTx = pgx.Tx
 
+type outboxExecutor interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
 // OutboxEvent is one row of event_outbox.
 type OutboxEvent struct {
 	Seq           int64
@@ -108,6 +112,12 @@ func OutboxScope(ctx context.Context, tx OutboxTx) (string, error) {
 // PostgreSQL apply the read policy to the new row, which a writer that is not
 // scoped to a project does not pass.
 func InsertOutboxEvents(ctx context.Context, tx OutboxTx, events []OutboxEvent) error {
+	return insertOutboxEvents(ctx, tx, events)
+}
+
+// insertOutboxEvents is InsertOutboxEvents for the store's own writes, which
+// hold a connection that is a transaction but not typed as one.
+func insertOutboxEvents(ctx context.Context, tx outboxExecutor, events []OutboxEvent) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertOutboxEvents")
 	defer span.End()
 

@@ -596,7 +596,7 @@ func TestStreamAuditEvents(t *testing.T) {
 	from := now.Add(-1 * time.Minute)
 	to := now.Add(1 * time.Minute)
 	var streamed []domain.AuditEvent
-	err := q.StreamAuditEvents(ctx, projectID, "", "", from, to, func(ev *domain.AuditEvent) error {
+	err := q.StreamAuditEvents(ctx, projectID, store.AuditStreamFilter{From: from, To: to}, func(ev *domain.AuditEvent) error {
 		streamed = append(streamed, *ev)
 		return nil
 	})
@@ -607,7 +607,7 @@ func TestStreamAuditEvents(t *testing.T) {
 
 	// Filter by actorID.
 	var filtered []domain.AuditEvent
-	err = q.StreamAuditEvents(ctx, projectID, "user-1", "", from, to, func(ev *domain.AuditEvent) error {
+	err = q.StreamAuditEvents(ctx, projectID, store.AuditStreamFilter{ActorID: "user-1", From: from, To: to}, func(ev *domain.AuditEvent) error {
 		filtered = append(filtered, *ev)
 		return nil
 	})
@@ -618,7 +618,7 @@ func TestStreamAuditEvents(t *testing.T) {
 
 	// Callback error propagates.
 	wantErr := errors.New("stop early")
-	err = q.StreamAuditEvents(ctx, projectID, "", "", from, to, func(_ *domain.AuditEvent) error {
+	err = q.StreamAuditEvents(ctx, projectID, store.AuditStreamFilter{From: from, To: to}, func(_ *domain.AuditEvent) error {
 		return wantErr
 	})
 	require.True(t, errors.Is(err, wantErr))

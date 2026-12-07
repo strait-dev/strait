@@ -11,13 +11,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	mrand "math/rand/v2"
-	"time"
 
 	"strait/internal/domain"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 	"golang.org/x/crypto/hkdf"
 )
@@ -58,11 +55,8 @@ func DeriveAuditSigningKeyForEpochFromRoot(root []byte, projectID string, epoch 
 	return key, nil
 }
 
-// GetAuditSigningKey decrypts and returns the per-epoch HMAC signing key
-// for (projectID, epoch). Returns (nil, nil) when no row exists — the
-// caller is expected to fall back to the global signing key for the
-// pre-rotation epoch (epoch 0) to preserve backwards compatibility with
-// installations that existed before per-epoch keys.
+// GetAuditSigningKey decrypts and returns the per-epoch HMAC signing key for
+// (projectID, epoch). It returns (nil, nil) when no row exists.
 func (q *Queries) GetAuditSigningKey(ctx context.Context, projectID string, epoch int) ([]byte, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetAuditSigningKey")
 	defer span.End()
@@ -79,7 +73,12 @@ func (q *Queries) GetAuditSigningKey(ctx context.Context, projectID string, epoc
 		}
 		return nil, fmt.Errorf("get audit signing key: %w", err)
 	}
+	return q.openAuditSigningKey(ciphertext, projectID, epoch)
+}
 
+// openAuditSigningKey decrypts a stored signing key with the current or an old
+// encryption key.
+func (q *Queries) openAuditSigningKey(ciphertext []byte, projectID string, epoch int) ([]byte, error) {
 	var firstErr error
 	for i, candidate := range q.secretEncryptionKeyCandidates() {
 		envelopeKey, keyErr := deriveSecretKey(candidate)
@@ -89,12 +88,12 @@ func (q *Queries) GetAuditSigningKey(ctx context.Context, projectID string, epoc
 			}
 			continue
 		}
-		plaintextHex, decryptErr := decryptAuditKey(ciphertext, envelopeKey)
+		plaintext, decryptErr := decryptAuditKey(ciphertext, envelopeKey)
 		if decryptErr == nil {
 			if i > 0 {
 				slog.Warn("decrypted audit signing key using old encryption key; rotate audit key to re-encrypt", "project_id", projectID, "epoch", epoch)
 			}
-			return plaintextHex, nil
+			return plaintext, nil
 		}
 		if firstErr == nil {
 			firstErr = decryptErr
@@ -177,21 +176,10 @@ func decryptAuditKey(ciphertext, envelopeKey []byte) ([]byte, error) {
 	return plaintext, nil
 }
 
-// RotateAuditSigningKey derives a new per-epoch HMAC signing key for the
-// project, stores it encrypted in audit_signing_keys, and emits an
-// is_anchor=TRUE audit event signed under that new key. The entire
-// sequence (advisory lock → read max epoch → store key → emit anchor)
-// runs inside one transaction so a second-loser rotation either observes
-// the first rotation's committed state (and advances past it) or aborts
-// without effect.
-//
-// Serialization: a per-project pg_advisory_xact_lock is taken at the
-// head of the transaction. Even so, a torn race between two rotations
-// that read the same max(rotation_epoch) is structurally impossible:
-// the unique partial index idx_audit_events_anchor_unique on
-// (project_id, rotation_epoch) WHERE is_anchor rejects duplicate
-// anchors with 23505; the loser's transaction aborts and retries under
-// a fresh advisory lock, observing the winner's anchor and advancing.
+// RotateAuditSigningKey gives the project's chain a new signing key and appends
+// an audit.key_rotated entry signed with it. Entries written before keep the key
+// of their own epoch. The head lock orders rotations with appends, so one
+// transaction changes the epoch at a time.
 func (q *Queries) RotateAuditSigningKey(ctx context.Context, projectID, actorID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RotateAuditSigningKey")
 	defer span.End()
@@ -203,194 +191,47 @@ func (q *Queries) RotateAuditSigningKey(ctx context.Context, projectID, actorID 
 		return 0, fmt.Errorf("rotate audit signing key: secret encryption key is not configured")
 	}
 
-	// Retry budget: a bounded number of unique-violation retries handles
-	// genuine contention without masking a permanent schema fault.
-	// Between attempts we sleep with exponential backoff + full jitter
-	// so a burst of contended rotations does not lock-step retry against
-	// the same anchor row and force every retry through the same hot
-	// advisory key. Without the sleep a busy-loop on 23505 would also
-	// hammer the database under contention.
-	const (
-		maxAttempts = 8
-		baseDelay   = 10 * time.Millisecond
-		maxDelay    = 200 * time.Millisecond
-	)
-	var lastErr error
-	for attempt := range maxAttempts {
-		if err := ctx.Err(); err != nil {
-			if lastErr != nil {
-				return 0, fmt.Errorf("rotate audit signing key: %w", errors.Join(err, lastErr))
-			}
-			return 0, fmt.Errorf("rotate audit signing key: %w", err)
-		}
-		newEpoch, err := q.rotateAuditSigningKeyOnce(ctx, projectID, actorID)
-		if err == nil {
-			return newEpoch, nil
-		}
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			// Lost the anchor-uniqueness race. Another rotation committed
-			// a new epoch between our max-epoch read and our insert.
-			// Retry — the advisory lock is transaction-scoped so the
-			// next attempt takes a fresh one and will read the new max.
-			lastErr = err
-			if attempt == maxAttempts-1 {
-				break
-			}
-			shift := min(attempt, 4)
-			delay := min(baseDelay<<shift, maxDelay)
-			half := delay / 2
-			jitter := time.Duration(mrand.Int64N(int64(half) + 1)) //nolint:gosec // jitter only; not used for any security boundary
-			sleep := half + jitter
-			t := time.NewTimer(sleep)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return 0, fmt.Errorf("rotate audit signing key: %w", errors.Join(ctx.Err(), lastErr))
-			case <-t.C:
-			}
-			continue
-		}
-		return 0, err
-	}
-	return 0, fmt.Errorf("rotate audit signing key: exhausted retries: %w", lastErr)
-}
-
-func (q *Queries) rotateAuditSigningKeyOnce(ctx context.Context, projectID, actorID string) (int, error) {
 	var newEpoch int
-	err := q.withTxInheritKeys(ctx, func(txQ *Queries) error {
-		// Serialize per-project rotations and tombstone anchors for the
-		// duration of the tx via the shared advisory lock helper. See
-		// acquireProjectRotationLock for rationale.
-		if err := acquireProjectRotationLock(ctx, txQ, projectID); err != nil {
+	err := q.withTxInheritKeys(ctx, func(tx *Queries) error {
+		head, _, err := tx.lockRecordHead(ctx, projectID, `{}`)
+		if err != nil {
 			return err
 		}
+		newEpoch = head.keyEpoch + 1
 
-		var currentEpoch int
-		if err := txQ.db.QueryRow(ctx, `
-			SELECT COALESCE(MAX(rotation_epoch), 0)
-			FROM audit_events
-			WHERE project_id = $1
-		`, projectID).Scan(&currentEpoch); err != nil {
-			return fmt.Errorf("read max epoch: %w", err)
-		}
-		newEpoch = currentEpoch + 1
-
-		// Derive and store the new per-epoch HMAC key from the audit
-		// signing root. secretEncryptionKey is only the envelope key for
-		// the encrypted row and must not be able to derive signatures.
-		newKey, err := DeriveAuditSigningKeyForEpochFromRoot(txQ.auditSigningKey, projectID, newEpoch)
+		// Derived from the signing root: the encryption key only seals the stored
+		// row and cannot produce signatures.
+		newKey, err := DeriveAuditSigningKeyForEpochFromRoot(tx.auditSigningKey, projectID, newEpoch)
 		if err != nil {
 			return fmt.Errorf("derive new epoch key: %w", err)
 		}
-		if err := txQ.storeAuditSigningKey(ctx, projectID, newEpoch, newKey, actorID); err != nil {
+		if err := tx.storeAuditSigningKey(ctx, projectID, newEpoch, newKey, actorID); err != nil {
 			return err
 		}
-
-		// Enumerate the shards that exist for this project at the moment
-		// of rotation. Each shard chain transitions to the new epoch via
-		// its own anchor; without a per-shard anchor a shard with prior
-		// rows would have no row carrying the new epoch and the chain
-		// would silently stall at the boundary. If no rows exist yet we
-		// still emit a single legacy-shard anchor so the rotation is
-		// recorded forensically and any future event in any shard can
-		// chain from a verified anchor.
-		//
-		// The query is split so the non-empty shard scan can ride the
-		// partial index idx_audit_events_shard_chain (WHERE shard_id != '')
-		// instead of forcing a sequential scan over the entire project's
-		// audit_events history. The empty-shard probe is a cheap EXISTS
-		// over the same project_id, served by the project_id+created_at
-		// integrity index that exists for the legacy chain.
-		rows, qErr := txQ.db.Query(ctx, `
-			SELECT shard_id FROM (
-				SELECT DISTINCT shard_id
-				FROM audit_events
-				WHERE project_id = $1 AND shard_id != ''
-				UNION ALL
-				SELECT '' AS shard_id
-				WHERE EXISTS (
-					SELECT 1 FROM audit_events
-					WHERE project_id = $1 AND shard_id = ''
-				)
-			) s
-		`, projectID)
-		if qErr != nil {
-			return fmt.Errorf("read shards: %w", qErr)
+		if _, err := tx.db.Exec(ctx, `UPDATE record_heads SET key_epoch = $2, updated_at = now() WHERE project_id = $1::uuid`,
+			projectID, newEpoch); err != nil {
+			return fmt.Errorf("move record head to the new epoch: %w", err)
 		}
-		var shards []string
-		for rows.Next() {
-			var sid string
-			if scanErr := rows.Scan(&sid); scanErr != nil {
-				rows.Close()
-				return fmt.Errorf("scan shard: %w", scanErr)
-			}
-			shards = append(shards, sid)
+		details, err := json.Marshal(map[string]any{
+			"previous_epoch": head.keyEpoch,
+			"new_epoch":      newEpoch,
+			"rotated_by":     actorID,
+		})
+		if err != nil {
+			return fmt.Errorf("marshal details: %w", err)
 		}
-		rows.Close()
-		if rowsErr := rows.Err(); rowsErr != nil {
-			return fmt.Errorf("rows err: %w", rowsErr)
-		}
-		if len(shards) == 0 {
-			shards = []string{""}
-		}
-
-		// Sign the anchors under the new key by swapping the tx Queries'
-		// signing key for the duration of the CreateAuditEvent calls.
-		// The tx Queries is already a fresh instance produced by WithTx,
-		// so the swap is confined to this tx.
-		prevKey := txQ.auditSigningKey
-		txQ.auditSigningKey = newKey
-		defer func() { txQ.auditSigningKey = prevKey }()
-
-		for _, shardID := range shards {
-			// Emit the anchor signed under the NEW epoch's key. Post-
-			// rotation events in this shard chain from this anchor and
-			// verify under the same key, so the anchor's own signature
-			// must also be bound to the new epoch — otherwise a
-			// compromise of the old key would let an attacker forge
-			// the anchor itself.
-			details, err := json.Marshal(map[string]any{
-				"previous_epoch": currentEpoch,
-				"new_epoch":      newEpoch,
-				"rotated_by":     actorID,
-				"shard_id":       shardID,
-			})
-			if err != nil {
-				return fmt.Errorf("marshal details: %w", err)
-			}
-			resourceID := fmt.Sprintf("epoch-%d", newEpoch)
-			if shardID != "" {
-				resourceID = fmt.Sprintf("epoch-%d-%s", newEpoch, shardID)
-			}
-			ev := &domain.AuditEvent{
-				ProjectID:     projectID,
-				ShardID:       shardID,
-				ActorID:       actorID,
-				ActorType:     "user",
-				Action:        domain.AuditActionKeyRotated,
-				ResourceType:  "audit_signing_key",
-				ResourceID:    resourceID,
-				Details:       json.RawMessage(details),
-				IsAnchor:      true,
-				RotationEpoch: newEpoch,
-			}
-			// Fail closed if a future edit drops IsAnchor: the auto-
-			// derivation in CreateAuditEvent would otherwise route the
-			// rotation anchor into a shard literally named after its
-			// resource_type ("audit_signing_key") and orphan it from the
-			// shard whose chain it is supposed to anchor.
-			if !ev.IsAnchor {
-				return fmt.Errorf("rotate audit signing key: refusing to emit non-anchor row (project %s, shard %q)", projectID, shardID)
-			}
-			if err := txQ.CreateAuditEvent(ctx, ev); err != nil {
-				return fmt.Errorf("write anchor (shard %q): %w", shardID, err)
-			}
-		}
-		return nil
+		return tx.appendRecordEntry(ctx, &domain.AuditEvent{
+			ProjectID:    projectID,
+			ActorID:      actorID,
+			ActorType:    "user",
+			Action:       domain.AuditActionKeyRotated,
+			ResourceType: "audit_signing_key",
+			ResourceID:   fmt.Sprintf("epoch-%d", newEpoch),
+			Details:      details,
+		})
 	})
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("rotate audit signing key: %w", err)
 	}
 	return newEpoch, nil
 }

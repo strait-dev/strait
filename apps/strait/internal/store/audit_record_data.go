@@ -1,0 +1,223 @@
+package store
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// RecordDataCapBytes is the largest data one Record entry stores. Larger data is
+// replaced by a marker, and the entry keeps the hash of the full data.
+const RecordDataCapBytes = 64 * 1024
+
+const (
+	// recordRedactedKey lists the secret shapes that were removed from the data.
+	recordRedactedKey = "_redacted"
+	// recordHiddenPrefix marks a hidden value that was replaced by its keyed hash.
+	recordHiddenPrefix = "hmac-sha256:"
+	// recordHiddenOpaque replaces a hidden value when there is no key to hash it.
+	recordHiddenOpaque = "[hidden]"
+)
+
+// SecretShape is a known secret format. Redaction works on the value, not on the
+// key: a provider key stored under "note" is removed all the same. The patterns
+// anchor on a prefix and a minimum length so ids and hashes do not match.
+type SecretShape struct {
+	Name    string
+	Pattern *regexp.Regexp
+}
+
+var recordSecretShapes = []SecretShape{
+	{Name: "stripe_secret_key", Pattern: regexp.MustCompile(`\bsk_(live|test)_[A-Za-z0-9]{16,}\b`)},
+	{Name: "webhook_signing_secret", Pattern: regexp.MustCompile(`\bwhsec_[A-Za-z0-9]{16,}\b`)},
+	{Name: "github_personal_token", Pattern: regexp.MustCompile(`\bghp_[A-Za-z0-9]{20,}\b`)},
+	{Name: "slack_bot_token", Pattern: regexp.MustCompile(`\bxox[bpas]-[A-Za-z0-9-]{20,}\b`)},
+	{Name: "jwt_like", Pattern: regexp.MustCompile(`\bey[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)},
+	{Name: "aws_access_key", Pattern: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
+	{Name: "google_api_key", Pattern: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
+	{Name: "bearer_token", Pattern: regexp.MustCompile(`(?i)\bBearer [A-Za-z0-9._~+/=-]{16,}\b`)},
+	{Name: "private_key_block", Pattern: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
+	{Name: "strait_api_key_raw", Pattern: regexp.MustCompile(`\bstrait_[a-f0-9]{40,}\b`)},
+}
+
+// SecretShapes returns the formats RedactSecretShapes removes.
+func SecretShapes() []SecretShape { return slices.Clone(recordSecretShapes) }
+
+// RedactSecretShapes replaces every secret-shaped part of every string in a
+// decoded JSON value with "[redacted:<shape>]", and returns the sorted names of
+// the shapes it found. The value passed in is not changed; keys are not scanned.
+func RedactSecretShapes(value any) (any, []string) {
+	found := map[string]struct{}{}
+	redacted, changed := redactValue(value, found)
+	if !changed {
+		return value, nil
+	}
+	return redacted, slices.Sorted(maps.Keys(found))
+}
+
+func redactValue(value any, found map[string]struct{}) (any, bool) {
+	switch v := value.(type) {
+	case string:
+		out := v
+		for _, shape := range recordSecretShapes {
+			if shape.Pattern.MatchString(out) {
+				found[shape.Name] = struct{}{}
+				out = shape.Pattern.ReplaceAllString(out, "[redacted:"+shape.Name+"]")
+			}
+		}
+		return out, out != v
+	case map[string]any:
+		var out map[string]any
+		for key, child := range v {
+			redacted, changed := redactValue(child, found)
+			if !changed {
+				continue
+			}
+			if out == nil {
+				out = maps.Clone(v)
+			}
+			out[key] = redacted
+		}
+		if out == nil {
+			return v, false
+		}
+		return out, true
+	case []any:
+		var out []any
+		for i, child := range v {
+			redacted, changed := redactValue(child, found)
+			if !changed {
+				continue
+			}
+			if out == nil {
+				out = slices.Clone(v)
+			}
+			out[i] = redacted
+		}
+		if out == nil {
+			return v, false
+		}
+		return out, true
+	default:
+		return v, false
+	}
+}
+
+// RecordData is entry data ready to be stored.
+type RecordData struct {
+	// Stored is the data the entry keeps.
+	Stored json.RawMessage
+	// FullHash is the SHA-256 of the full data, set when Stored is only the
+	// truncation marker.
+	FullHash string
+}
+
+// PrepareRecordData makes entry data safe to store, before it is hashed. It
+// replaces each hidden field, named as a dot-separated path of object keys, with
+// a keyed hash from hash (or an opaque marker when hash is nil), removes
+// secret-shaped values, and applies the size cap. details is not changed.
+func PrepareRecordData(action string, details json.RawMessage, hidden []string, hash func([]byte) string) (RecordData, error) {
+	if len(details) == 0 {
+		details = json.RawMessage(`{}`)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(details))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return RecordData{}, fmt.Errorf("record data is not JSON: %w", err)
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return RecordData{}, errors.New("record data is not one JSON value")
+	}
+
+	changed := false
+	for _, path := range hidden {
+		hid, err := hideField(value, strings.Split(path, "."), hash)
+		if err != nil {
+			return RecordData{}, fmt.Errorf("hide record field %q: %w", path, err)
+		}
+		changed = changed || hid
+	}
+	redacted, shapes := RedactSecretShapes(value)
+	if len(shapes) > 0 {
+		value, changed = redacted, true
+		if object, ok := value.(map[string]any); ok {
+			object[recordRedactedKey] = shapes
+		}
+	}
+
+	stored := details
+	if changed {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return RecordData{}, fmt.Errorf("encode record data: %w", err)
+		}
+		stored = encoded
+	}
+	if len(stored) <= RecordDataCapBytes {
+		return RecordData{Stored: stored}, nil
+	}
+
+	sum := sha256.Sum256(stored)
+	fullHash := hex.EncodeToString(sum[:])
+	marker := map[string]any{
+		"_truncated":     true,
+		"original_bytes": len(stored),
+		"cap_bytes":      RecordDataCapBytes,
+		"full_sha256":    fullHash,
+		"action":         action,
+	}
+	if len(shapes) > 0 {
+		marker[recordRedactedKey] = shapes
+	}
+	encoded, err := json.Marshal(marker)
+	if err != nil {
+		return RecordData{}, fmt.Errorf("encode record truncation marker: %w", err)
+	}
+	return RecordData{Stored: encoded, FullHash: fullHash}, nil
+}
+
+// hideField replaces the value at path, and reports whether the data had one.
+// Objects inside arrays along the path are all visited.
+func hideField(value any, path []string, hash func([]byte) string) (bool, error) {
+	switch v := value.(type) {
+	case []any:
+		hid := false
+		for _, item := range v {
+			found, err := hideField(item, path, hash)
+			if err != nil {
+				return false, err
+			}
+			hid = hid || found
+		}
+		return hid, nil
+	case map[string]any:
+		child, ok := v[path[0]]
+		if !ok {
+			return false, nil
+		}
+		if len(path) > 1 {
+			return hideField(child, path[1:], hash)
+		}
+		if hash == nil {
+			v[path[0]] = recordHiddenOpaque
+			return true, nil
+		}
+		encoded, err := json.Marshal(child)
+		if err != nil {
+			return false, err
+		}
+		v[path[0]] = recordHiddenPrefix + hash(encoded)
+		return true, nil
+	default:
+		return false, nil
+	}
+}

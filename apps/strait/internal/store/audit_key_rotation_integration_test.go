@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -21,9 +20,8 @@ import (
 
 const testEncKey = "test-encryption-key-32bytes!!!!"
 
-// TestRotateAuditSigningKey_EmitsAnchor asserts that rotation writes a
-// single anchor row with action=audit.key_rotated, is_anchor=true, and
-// monotonically-increasing rotation_epoch, with the correct details shape.
+// TestRotateAuditSigningKey_EmitsAnchor asserts that rotation appends one
+// audit.key_rotated entry under the new epoch that names the key it brought in.
 func TestRotateAuditSigningKey_EmitsAnchor(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -54,7 +52,8 @@ func TestRotateAuditSigningKey_EmitsAnchor(t *testing.T) {
 		1)
 
 	a := anchors[0]
-	assert.True(t, a.IsAnchor)
+	assert.Equal(t, "audit_signing_key", a.ResourceType)
+	assert.Equal(t, "epoch-1", a.ResourceID)
 	assert.EqualValues(t, 1, a.RotationEpoch)
 
 	var details map[string]any
@@ -163,19 +162,15 @@ func TestVerifyAuditChain_MissingNonzeroEpochKeyFailsClosed(t *testing.T) {
 	_, err := q.VerifyAuditChain(ctx, projectID)
 	require.Error(t, err)
 
-	if got := err.Error(); !strings.Contains(got, "no stored key for epoch 1") {
+	if got := err.Error(); !strings.Contains(got, "no stored signing key for epoch 1") {
 		require.Failf(t, "test failure",
 
 			"VerifyAuditChain error = %v, want missing epoch key", err)
 	}
 }
 
-// TestVerifyAuditChain_ForgedAnchor_Fails asserts that tampering with an
-// anchor row's HMAC signature is detected. Flipping the is_anchor flag
-// alone is not enough to forge — the row's canonical signature is bound
-// to action/previous_hash etc., so a forger must either produce a valid
-// HMAC (impossible without the secret) or corrupt an existing anchor's
-// signature (detected here).
+// TestVerifyAuditChain_ForgedAnchor_Fails asserts that a rotation entry written
+// without the signing key is detected by its signature.
 func TestVerifyAuditChain_ForgedAnchor_Fails(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -194,12 +189,11 @@ func TestVerifyAuditChain_ForgedAnchor_Fails(t *testing.T) {
 			"RotateAuditSigningKey: %v", err)
 	}
 
-	// Tamper: rewrite the anchor's signature. This simulates an attacker
-	// who fabricates an anchor without access to the signing key.
+	// Rewrite the rotation entry's signature, as a writer without the key would.
 	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE audit_events
+		UPDATE record_entries
 		SET signature = '00000000000000000000000000000000000000000000000000000000deadbeef'
-		WHERE project_id = $1 AND is_anchor = TRUE
+		WHERE project_id = $1 AND action = 'audit.key_rotated'
 	`, projectID); err != nil {
 		require.Failf(t, "test failure",
 
@@ -269,11 +263,8 @@ func TestRotateAuditSigningKey_SerializedUnderContention(t *testing.T) {
 }
 
 // TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration drives 50
-// concurrent rotations against a single project. The advisory lock plus
-// the unique partial index on (project_id, rotation_epoch) WHERE is_anchor
-// must guarantee that every rotation receives a distinct, monotonically
-// increasing epoch and that no second-loser unique-violation leaks to
-// callers — retries happen transparently inside RotateAuditSigningKey.
+// concurrent rotations against one project. The head row lock serializes them,
+// so every rotation gets its own epoch and none fails.
 func TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -334,8 +325,7 @@ func TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration(t *testing.T) {
 		maxEpoch !=
 			n)
 
-	// Verify the chain is still intact — every rotation's anchor verifies
-	// under its own epoch's stored key.
+	// Every rotation entry verifies under its own epoch's stored key.
 	result, err := q.VerifyAuditChain(ctx, projectID)
 	require.NoError(t, err)
 	require.True(t, result.
@@ -344,64 +334,35 @@ func TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration(t *testing.T) {
 
 }
 
-// TestVerifyAuditChain_RealPerEpochKeys asserts that post-rotation events
-// verify under the NEW epoch's stored key — not the global fallback.
-// Swapping the global key after rotation still permits verification of
-// the post-rotation segment, which is only possible if VerifyAuditChain
-// is loading epoch-specific keys from audit_signing_keys.
+// TestVerifyAuditChain_RealPerEpochKeys asserts that entries verify under the
+// key stored for their epoch: changing the configured root afterwards does not
+// affect a chain whose keys are stored.
 func TestVerifyAuditChain_RealPerEpochKeys(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
 	q := mustStore(t)
 	q.SetSecretEncryptionKey(testEncKey)
-	globalKey, _ := store.DeriveAuditSigningKey("per-epoch-secret")
-	q.SetAuditSigningKey(globalKey)
+	rootKey, err := store.DeriveAuditSigningKey("per-epoch-secret")
+	require.NoError(t, err)
+	q.SetAuditSigningKey(rootKey)
 
 	projectID := testutil.ID("proj-per-epoch")
 	insertTestChain(ctx, t, q, projectID, 3)
-
-	if _, err := q.RotateAuditSigningKey(ctx, projectID, "actor"); err != nil {
-		require.Failf(t, "test failure",
-
-			"rotate: %v", err)
-	}
-
-	// Emit post-rotation events under epoch 1. CreateAuditEvent signs
-	// with q.auditSigningKey (still the global key here) — but the
-	// verify path looks up epoch 1's stored key. For the post-rotation
-	// events to verify, we need to emit them signed under the epoch-1
-	// key. Do that by fetching the stored key and switching it in.
-	epochKey, err := q.GetAuditSigningKey(ctx, projectID, 1)
+	_, err = q.RotateAuditSigningKey(ctx, projectID, "actor")
 	require.NoError(t, err)
-	require.NotNil(t, epochKey)
+	insertTestChain(ctx, t, q, projectID, 3)
 
-	q.SetAuditSigningKey(epochKey)
-
-	for range 3 {
-		ev := &domain.AuditEvent{
-			ProjectID:     projectID,
-			ActorID:       "actor",
-			ActorType:     "user",
-			Action:        domain.AuditActionJobCreated,
-			ResourceType:  "job",
-			ResourceID:    testutil.ID("post"),
-			Details:       json.RawMessage(`{"i":0}`),
-			RotationEpoch: 1,
-		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
-
-	}
-
-	result, err := q.VerifyAuditChain(ctx, projectID)
+	otherRoot, err := store.DeriveAuditSigningKey("another-secret")
 	require.NoError(t, err)
-	require.True(t, result.
-		Valid,
-	)
-	assert.EqualValues(t, 7, result.
-		EventsChecked,
-	)
+	verifier := mustStore(t)
+	verifier.SetSecretEncryptionKey(testEncKey)
+	verifier.SetAuditSigningKey(otherRoot)
 
+	result, err := verifier.VerifyAuditChain(ctx, projectID)
+	require.NoError(t, err)
+	require.True(t, result.Valid, result.Error)
+	assert.EqualValues(t, 7, result.EventsChecked)
 }
 
 // TestVerifyAuditChain_WrongEpochKey_Fails corrupts the stored key
@@ -647,124 +608,8 @@ func TestAuditSigningKeyDecryptsWithOldEnvelopeKey(t *testing.T) {
 	}
 }
 
-func TestVerifyAuditChain_EpochZeroBootstrapPreservesLegacyRows(t *testing.T) {
-	ctx := context.Background()
-	mustClean(t, ctx)
-
-	q := mustStore(t)
-	q.SetSecretEncryptionKey(testEncKey)
-	globalKey, _ := store.DeriveAuditSigningKey("legacy-epoch-zero-secret")
-	q.SetAuditSigningKey(globalKey)
-
-	projectID := testutil.ID("proj-legacy-epoch-zero")
-	_ = insertLegacyEpochZeroAuditEvent(ctx, t, projectID, globalKey)
-
-	ev := &domain.AuditEvent{
-		ProjectID:    projectID,
-		ActorID:      "actor-new",
-		ActorType:    "user",
-		Action:       domain.AuditActionJobCreated,
-		ResourceType: "job",
-		ResourceID:   testutil.ID("job-new"),
-		Details:      json.RawMessage(`{"new":true}`),
-	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev))
-	require.EqualValues(t, 0, ev.
-		RotationEpoch,
-	)
-	require.Equal(t, "job",
-
-		ev.ShardID,
-	)
-	require.Equal(t, store.
-		ZeroHash,
-
-		ev.PreviousHash,
-	)
-
-	// Auto-shard-derivation: the new event with ResourceType "job" lands in
-	// shard "job" while the legacy row carries the migration-default ''
-	// shard. Each is the head of its own sub-chain; the legacy row no
-	// longer serves as a chain ancestor for new writes.
-
-	epochKey, err := q.GetAuditSigningKey(ctx, projectID, 0)
-	require.NoError(t, err)
-	require.NotNil(t, epochKey)
-	require.NotEqual(t, string(globalKey), string(epochKey))
-
-	result, err := q.VerifyAuditChain(ctx, projectID)
-	require.NoError(t, err)
-	require.True(t, result.
-		Valid,
-	)
-	require.EqualValues(t, 2, result.
-		EventsChecked,
-	)
-
-}
-
-func insertLegacyEpochZeroAuditEvent(ctx context.Context, t *testing.T, projectID string, key []byte) domain.AuditEvent {
-	t.Helper()
-
-	ev := domain.AuditEvent{
-		ID:            testutil.ID("legacy-epoch-zero-" + newID()),
-		ProjectID:     projectID,
-		ActorID:       "actor-legacy",
-		ActorType:     "user",
-		Action:        domain.AuditActionJobCreated,
-		ResourceType:  "job",
-		ResourceID:    testutil.ID("job-legacy"),
-		Details:       json.RawMessage(`{"legacy":true}`),
-		PreviousHash:  store.ZeroHash,
-		CreatedAt:     time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond),
-		SchemaVersion: domain.AuditEventSchemaVersionCurrent,
-		RotationEpoch: 0,
-	}
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		INSERT INTO audit_events (
-			id, project_id, actor_id, actor_type, action, resource_type, resource_id,
-			details, signature, previous_hash, created_at,
-			remote_ip, user_agent, request_id, trace_id, schema_version,
-			is_anchor, rotation_epoch
-		)
-		VALUES (
-			$1, $2, $3, $4, $5, $6, $7,
-			$8::jsonb, '', $9, $10,
-			$11, $12, $13, $14, $15,
-			$16, $17
-		)
-		RETURNING details
-	`,
-
-		ev.ID, ev.ProjectID, ev.
-			ActorID, ev.ActorType, ev.Action, ev.ResourceType, ev.ResourceID,
-		ev.Details, ev.PreviousHash,
-		ev.CreatedAt,
-
-		ev.RemoteIP, ev.UserAgent,
-		ev.RequestID, ev.TraceID, ev.SchemaVersion, ev.IsAnchor,
-		ev.RotationEpoch).Scan(&ev.Details))
-
-	ev.Signature = store.ComputeAuditSignature(&ev, key)
-	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE audit_events
-		SET signature = $1
-		WHERE id = $2
-	`, ev.Signature, ev.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"sign legacy audit event: %v", err)
-	}
-	return ev
-}
-
-// TestRotateAuditSigningKey_WritesCreatedBy asserts migration 000194's
-// created_by column is populated from the actorID passed to rotation.
-// The forensic trail now lives on both the chain event (audit.key_rotated
-// details.rotated_by) AND the key row itself — mirrored redundantly so a
-// lost chain event still leaves audit_signing_keys.created_by as evidence.
+// TestRotateAuditSigningKey_WritesCreatedBy asserts that the key row names the
+// actor too, so the evidence survives a trimmed rotation entry.
 func TestRotateAuditSigningKey_WritesCreatedBy(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -801,11 +646,9 @@ func TestRotateAuditSigningKey_WritesCreatedBy(t *testing.T) {
 
 }
 
-// TestStoreAuditSigningKey_RejectsTooShortMaterial exercises migration
-// 000194's octet_length(key_material) >= 28 CHECK. A key shorter than
-// the AES-GCM minimum (12-byte nonce + 16-byte tag) could only come from
-// a write path that skipped encryption — the CHECK prevents that
-// misconfiguration from persisting.
+// TestStoreAuditSigningKey_RejectsTooShortMaterial: material shorter than an
+// AES-GCM nonce and tag can only come from a write that skipped encryption, and
+// the database refuses it.
 func TestStoreAuditSigningKey_RejectsTooShortMaterial(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)

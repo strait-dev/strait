@@ -3,12 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -40,12 +40,6 @@ var auditRetryDelays = []time.Duration{
 	200 * time.Millisecond,
 	1 * time.Second,
 }
-
-// auditMaxDetailsBytes caps the marshaled details payload. Oversize
-// payloads are replaced with a truncation marker before being handed to
-// the chain writer — the HMAC canonical form stays bounded and the DB
-// row size is predictable.
-const auditMaxDetailsBytes = 16 * 1024
 
 // startAuditAsyncDrain initializes the async audit-emit infrastructure:
 // a buffered channel and a single background goroutine that writes events
@@ -150,9 +144,6 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 			if s.metrics != nil && s.metrics.AuditEventsEmitted != nil {
 				s.metrics.AuditEventsEmitted.Add(context.Background(), 1,
 					metric.WithAttributes(attribute.String("mode", "async")))
-			}
-			if s.siemDrain != nil {
-				s.siemDrain.Enqueue(*ev)
 			}
 			return
 		}
@@ -304,18 +295,12 @@ func (s *Server) stopAuditAsyncDrain() {
 	}
 }
 
-// marshalAndCapDetails marshals details to JSON and replaces the payload
-// with a truncation marker if it exceeds auditMaxDetailsBytes. This keeps
-// the HMAC chain input bounded and prevents a misbehaving handler from
-// ballooning the DB row.
+// marshalAndCapDetails redacts secret-shaped values and marshals details.
+// The Record stores at most store.RecordDataCapBytes and keeps the hash of the
+// full data, so an oversize payload is passed on whole and only counted here.
+// Redacting before the payload is queued keeps a leaked secret out of the dead
+// letter table too.
 func (s *Server) marshalAndCapDetails(ctx context.Context, action string, details map[string]any) (json.RawMessage, error) {
-	// Scan for known secret shapes in value positions and redact before
-	// marshalling. A handler that accidentally stuffs a Stripe key, JWT,
-	// AWS key, bearer token, or PEM block into details would otherwise
-	// land the raw value in audit_events.details (GIN-indexed) and be
-	// forwarded verbatim to SIEM. Redacted values are replaced with
-	// "[redacted:<shape>]" and a "_redacted" key lists the shapes so
-	// auditors know redaction happened without ever seeing the original.
 	if redacted, shapes := scanAndRedact(details); len(shapes) > 0 {
 		if m, ok := redacted.(map[string]any); ok {
 			details = m
@@ -336,28 +321,17 @@ func (s *Server) marshalAndCapDetails(ctx context.Context, action string, detail
 	if err != nil {
 		return nil, err
 	}
-	if len(detailsJSON) <= auditMaxDetailsBytes {
-		return detailsJSON, nil
+	if len(detailsJSON) > store.RecordDataCapBytes {
+		slog.Warn("audit event details exceeded size cap; the entry will be truncated",
+			"action", action,
+			"original_bytes", len(detailsJSON),
+			"cap_bytes", store.RecordDataCapBytes)
+		if s.metrics != nil && s.metrics.AuditEventsTruncated != nil {
+			s.metrics.AuditEventsTruncated.Add(ctx, 1,
+				metric.WithAttributes(attribute.String("action", action)))
+		}
 	}
-	slog.Warn("audit event details exceeded size cap; truncating",
-		"action", action,
-		"original_bytes", len(detailsJSON),
-		"cap_bytes", auditMaxDetailsBytes)
-	if s.metrics != nil && s.metrics.AuditEventsTruncated != nil {
-		s.metrics.AuditEventsTruncated.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("action", action)))
-	}
-	marker := map[string]any{
-		"_truncated":     true,
-		"original_bytes": len(detailsJSON),
-		"cap_bytes":      auditMaxDetailsBytes,
-		"action":         action,
-	}
-	out, mErr := json.Marshal(marker)
-	if mErr != nil {
-		return nil, fmt.Errorf("marshal truncation marker: %w", mErr)
-	}
-	return out, nil
+	return detailsJSON, nil
 }
 
 // validateActorForEmit rejects events with no actor when the context
@@ -494,7 +468,7 @@ func (s *Server) emitAuditEventRawAsync(
 	resourceID string,
 	detailsJSON json.RawMessage,
 ) bool {
-	if len(detailsJSON) > auditMaxDetailsBytes {
+	if len(detailsJSON) > store.RecordDataCapBytes {
 		return false
 	}
 	if !domain.IsKnownAuditAction(action) {

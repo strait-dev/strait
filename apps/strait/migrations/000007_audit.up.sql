@@ -1,34 +1,97 @@
--- The audit chain, its signing keys, checkpoints, and dead letter table.
+-- The Record (one hash chain per project), its signing keys, and the audit dead letter table.
 
-CREATE TABLE audit_chain_checkpoints (
-    project_id uuid NOT NULL,
-    last_verified_event_id uuid NOT NULL,
-    last_verified_at timestamp with time zone NOT NULL
-);
-
-CREATE TABLE audit_events (
+-- One entry in a project's chain. seq is dense per project, and entry_hash covers the entry and
+-- the entry before it. Rows are never updated.
+CREATE TABLE record_entries (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
-    actor_id text,
-    actor_type text,
+    environment_id uuid,
+    seq bigint NOT NULL,
+    kind text DEFAULT 'audit_event'::text NOT NULL,
     action text NOT NULL,
-    resource_type text NOT NULL,
-    resource_id text,
-    details jsonb DEFAULT '{}'::jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    changes jsonb,
-    ip_address text,
-    user_agent text,
+    run_id uuid,
+    action_id uuid,
+    subject_type text DEFAULT ''::text NOT NULL,
+    subject_id text DEFAULT ''::text NOT NULL,
+    actor_type text DEFAULT ''::text NOT NULL,
+    actor_id text DEFAULT ''::text NOT NULL,
+    reason_code text DEFAULT ''::text NOT NULL,
+    data jsonb DEFAULT '{}'::jsonb NOT NULL,
+    data_hash text NOT NULL,
+    prev_hash text NOT NULL,
+    entry_hash text NOT NULL,
     signature text DEFAULT ''::text NOT NULL,
-    previous_hash text DEFAULT ''::text NOT NULL,
+    key_epoch integer DEFAULT 0 NOT NULL,
+    schema_version smallint DEFAULT 1 NOT NULL,
     remote_ip text DEFAULT ''::text NOT NULL,
+    user_agent text DEFAULT ''::text NOT NULL,
     request_id text DEFAULT ''::text NOT NULL,
     trace_id text DEFAULT ''::text NOT NULL,
-    schema_version smallint DEFAULT 1 NOT NULL,
-    is_anchor boolean DEFAULT false NOT NULL,
-    rotation_epoch integer DEFAULT 0 NOT NULL,
-    shard_id text DEFAULT ''::text NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT record_entries_pkey PRIMARY KEY (id),
+    CONSTRAINT record_entries_seq_positive CHECK ((seq > 0)),
+    CONSTRAINT record_entries_kind_check CHECK ((kind = ANY (ARRAY['audit_event'::text, 'action'::text, 'decision'::text, 'approval'::text])))
 );
+
+CREATE UNIQUE INDEX record_entries_project_seq ON record_entries USING btree (project_id, seq);
+
+CREATE INDEX record_entries_project_action_id ON record_entries USING btree (project_id, action_id) WHERE (action_id IS NOT NULL);
+
+CREATE INDEX record_entries_project_run_seq ON record_entries USING btree (project_id, run_id, seq) WHERE (run_id IS NOT NULL);
+
+CREATE INDEX record_entries_project_kind_seq ON record_entries USING btree (project_id, kind, seq);
+
+CREATE INDEX record_entries_project_created ON record_entries USING btree (project_id, created_at, id);
+
+CREATE INDEX record_entries_project_actor_created ON record_entries USING btree (project_id, actor_id, created_at);
+
+CREATE INDEX record_entries_project_subject_created ON record_entries USING btree (project_id, subject_type, subject_id, created_at);
+
+-- The latest seq and entry_hash of each project's chain. An append locks this row, so appends in
+-- one project are serialized and appends in different projects are not.
+CREATE TABLE record_heads (
+    project_id uuid NOT NULL,
+    last_seq bigint DEFAULT 0 NOT NULL,
+    last_hash text NOT NULL,
+    key_epoch integer DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT record_heads_pkey PRIMARY KEY (project_id)
+) WITH (fillfactor = 70);
+
+-- A signed anchor of the chain at one seq. A retention_anchor holds the hash of the last entry a
+-- trim deleted, and verification of the surviving chain starts there.
+CREATE TABLE record_checkpoints (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    entry_hash text NOT NULL,
+    signature text DEFAULT ''::text NOT NULL,
+    key_epoch integer DEFAULT 0 NOT NULL,
+    signing_key_id uuid,
+    kind text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT record_checkpoints_pkey PRIMARY KEY (id),
+    CONSTRAINT record_checkpoints_kind_check CHECK ((kind = ANY (ARRAY['verified'::text, 'retention_anchor'::text])))
+);
+
+CREATE UNIQUE INDEX record_checkpoints_project_seq_kind ON record_checkpoints USING btree (project_id, seq, kind);
+
+-- Stops retention from deleting a project's Record from from_seq on. A hold with no from_seq
+-- covers the whole chain.
+CREATE TABLE record_legal_holds (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    reason text NOT NULL,
+    from_seq bigint,
+    to_seq bigint,
+    created_by text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    released_at timestamp with time zone,
+    CONSTRAINT record_legal_holds_pkey PRIMARY KEY (id),
+    CONSTRAINT record_legal_holds_range_check CHECK (((from_seq IS NULL) OR (to_seq IS NULL) OR (to_seq >= from_seq)))
+);
+
+CREATE INDEX record_legal_holds_project_active ON record_legal_holds USING btree (project_id) WHERE (released_at IS NULL);
 
 CREATE TABLE audit_events_deadletter (
     id uuid DEFAULT uuidv7() NOT NULL,
@@ -64,47 +127,85 @@ CREATE TABLE audit_signing_keys (
     CONSTRAINT audit_signing_keys_key_material_length CHECK ((octet_length(key_material) >= 28))
 );
 
-ALTER TABLE ONLY audit_chain_checkpoints
-    ADD CONSTRAINT audit_chain_checkpoints_pkey PRIMARY KEY (project_id);
-
 ALTER TABLE ONLY audit_events_deadletter
     ADD CONSTRAINT audit_events_deadletter_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY audit_events
-    ADD CONSTRAINT audit_events_pkey PRIMARY KEY (id);
-
 ALTER TABLE ONLY audit_signing_keys
     ADD CONSTRAINT audit_signing_keys_pkey PRIMARY KEY (project_id, rotation_epoch);
-
-CREATE INDEX idx_audit_events_actor_created_at ON audit_events USING btree (actor_id, created_at DESC);
-
-CREATE UNIQUE INDEX idx_audit_events_anchor_unique ON audit_events USING btree (project_id, shard_id, rotation_epoch, action) WHERE (is_anchor = true);
 
 CREATE INDEX idx_audit_events_deadletter_project_created ON audit_events_deadletter USING btree (project_id, created_at);
 
 CREATE INDEX idx_audit_events_deadletter_project_queued ON audit_events_deadletter USING btree (project_id, queued_at);
 
-CREATE INDEX idx_audit_events_details_gin ON audit_events USING gin (details jsonb_path_ops);
+-- The only way the application role removes entries: the oldest part of one chain, up to and
+-- including p_through_seq. It refuses a range with no retention anchor, with an entry younger than
+-- the one year minimum (one day of clock difference allowed), or under a legal hold, and a caller
+-- scoped to another project.
+CREATE FUNCTION record_trim(p_project_id uuid, p_through_seq bigint) RETURNS bigint
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = public, pg_temp
+    AS $$
+DECLARE
+    removed bigint;
+BEGIN
+    IF COALESCE(current_setting('app.current_project_id', true), '') <> ''
+        AND p_project_id IS DISTINCT FROM rls_project_id() THEN
+        RAISE EXCEPTION 'record trim: project is outside the transaction scope'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+        FROM record_checkpoints c
+        JOIN record_entries e ON e.project_id = c.project_id AND e.seq = c.seq AND e.entry_hash = c.entry_hash
+        WHERE c.project_id = p_project_id AND c.seq = p_through_seq AND c.kind = 'retention_anchor'
+    ) THEN
+        RAISE EXCEPTION 'record trim: no retention anchor for seq %', p_through_seq
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM record_entries
+        WHERE project_id = p_project_id AND seq <= p_through_seq
+          AND created_at > now() - interval '364 days'
+    ) THEN
+        RAISE EXCEPTION 'record trim: an entry up to seq % is younger than the minimum retention', p_through_seq
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM record_legal_holds
+        WHERE project_id = p_project_id AND released_at IS NULL
+          AND COALESCE(from_seq, 1) <= p_through_seq
+    ) THEN
+        RAISE EXCEPTION 'record trim: seq % is under a legal hold', p_through_seq
+            USING ERRCODE = 'check_violation';
+    END IF;
 
-CREATE INDEX idx_audit_events_project_created_at ON audit_events USING btree (project_id, created_at DESC);
+    DELETE FROM record_entries WHERE project_id = p_project_id AND seq <= p_through_seq;
+    GET DIAGNOSTICS removed = ROW_COUNT;
+    RETURN removed;
+END;
+$$;
 
-CREATE INDEX idx_audit_events_project_epoch_created ON audit_events USING btree (project_id, rotation_epoch, created_at DESC);
+REVOKE ALL ON FUNCTION record_trim(uuid, bigint) FROM PUBLIC;
 
-CREATE INDEX idx_audit_events_project_integrity ON audit_events USING btree (project_id, created_at);
+-- Gives an application role what the Record needs and nothing more: it appends and reads entries
+-- and checkpoints, moves the head, manages legal holds, and trims only through record_trim. Run it
+-- again after any broad GRANT on all tables.
+CREATE FUNCTION record_restrict_role(p_role name) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    EXECUTE format('REVOKE ALL ON record_entries, record_heads, record_checkpoints, record_legal_holds FROM %I', p_role);
+    EXECUTE format('GRANT SELECT, INSERT ON record_entries, record_checkpoints TO %I', p_role);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE ON record_heads, record_legal_holds TO %I', p_role);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION record_trim(uuid, bigint) TO %I', p_role);
+END;
+$$;
 
-CREATE INDEX idx_audit_events_request_id ON audit_events USING btree (request_id) WHERE (request_id <> ''::text);
+REVOKE ALL ON FUNCTION record_restrict_role(name) FROM PUBLIC;
 
-CREATE INDEX idx_audit_events_resource_created_at ON audit_events USING btree (resource_type, resource_id, created_at DESC);
-
-CREATE INDEX idx_audit_events_shard_chain ON audit_events USING btree (project_id, shard_id, rotation_epoch DESC, created_at DESC, id DESC) WHERE (shard_id <> ''::text);
-
--- The application role may read and append audit events and set only the chain signature, so a
--- compromised application process cannot rewrite or delete history. Deletes belong to the owner
--- role that runs retention. Installs without the strait_app role get no restriction.
+-- Installs without the strait_app role get no restriction.
 DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'strait_app') THEN
-        REVOKE UPDATE, DELETE ON audit_events FROM strait_app;
-        GRANT INSERT, SELECT ON audit_events TO strait_app;
-        GRANT UPDATE (signature) ON audit_events TO strait_app;
+        PERFORM record_restrict_role('strait_app');
     END IF;
 END $$;

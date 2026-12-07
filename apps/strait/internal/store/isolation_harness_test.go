@@ -49,6 +49,10 @@ var isolationScoped = map[string]isolationCase{
 	"job_groups":       isolationJobGroup,
 	"project_settings": isolationProjectSettings,
 	"secrets":          isolationSecret,
+
+	"record_entries":     isolationRecordEntry,
+	"record_heads":       isolationRecordHead,
+	"record_checkpoints": isolationRecordCheckpoint,
 }
 
 var isolationUnscoped = map[string]string{
@@ -62,10 +66,11 @@ var isolationUnscoped = map[string]string{
 	"enqueue_outbox_history": "P3-13",
 	"dlq_counts":             "P3-13",
 
-	"audit_events":            "P3-15",
-	"audit_chain_checkpoints": "P3-15",
 	"audit_events_deadletter": "phase G",
 	"audit_signing_keys":      "phase G",
+	// No store query reads or writes a hold. The retention trim reads the holds
+	// of the chain it trims.
+	"record_legal_holds": "phase G",
 
 	"jobs":               "P3-17",
 	"job_versions":       "P3-17",
@@ -378,6 +383,77 @@ func isolationProjectSettings(t *testing.T, ctx context.Context, q *store.Querie
 		update: func(ctx context.Context, scope store.ProjectScope) error {
 			days := 1
 			return q.UpdateProjectSettings(ctx, scope, domain.ProjectSettingsPatch{RetentionRunsDays: &days})
+		},
+		where: `project_id = $1`,
+		args:  []any{owner.ProjectID()},
+	}
+}
+
+// isolationRecord appends one entry to the owner's chain and returns a store
+// that can sign.
+func isolationRecord(t *testing.T, ctx context.Context, owner store.ProjectScope) (*store.Queries, string) {
+	t.Helper()
+	q := mustStore(t)
+	key, err := store.DeriveAuditSigningKey("isolation-harness")
+	require.NoError(t, err)
+	q.SetAuditSigningKey(key)
+	return q, insertTestChain(ctx, t, q, owner.ProjectID(), 1)[0]
+}
+
+func isolationRecordEntry(t *testing.T, ctx context.Context, _ *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	q, id := isolationRecord(t, ctx, owner)
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetAuditEvent(ctx, scope.ProjectID(), id)
+			return isolationSeen(err, store.ErrAuditEventNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListAuditEvents(ctx, scope.ProjectID(), "", "", "", 10, nil, nil, nil, true)
+			return slices.ContainsFunc(listed, func(e domain.AuditEvent) bool { return e.ID == id }), err
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			chain, err := store.ProjectRecordChain(ctx, scope)
+			if err != nil {
+				return err
+			}
+			_, err = q.TrimRecordChain(ctx, chain, time.Now().Add(time.Hour))
+			return err
+		},
+		where: `id = $1`,
+		args:  []any{id},
+	}
+}
+
+// An append under another project moves that project's head only.
+func isolationRecordHead(t *testing.T, ctx context.Context, _ *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	q, _ := isolationRecord(t, ctx, owner)
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			head, err := q.GetRecordHead(ctx, scope)
+			return head.Seq > 0, err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			return q.CreateAuditEvent(ctx, &domain.AuditEvent{
+				ProjectID: scope.ProjectID(), Action: domain.AuditActionJobCreated, ResourceType: "job",
+			})
+		},
+		where: `project_id = $1`,
+		args:  []any{owner.ProjectID()},
+	}
+}
+
+func isolationRecordCheckpoint(t *testing.T, ctx context.Context, _ *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	q, _ := isolationRecord(t, ctx, owner)
+	verified, err := q.VerifyAuditChainIncremental(ctx, owner.ProjectID())
+	require.NoError(t, err)
+	require.True(t, verified.Valid, verified.Error)
+	return isolationRow{
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			_, err := q.VerifyAuditChainIncremental(ctx, scope.ProjectID())
+			return err
 		},
 		where: `project_id = $1`,
 		args:  []any{owner.ProjectID()},

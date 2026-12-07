@@ -317,6 +317,19 @@ func TestValidate_AuditRetentionTooLarge(t *testing.T) {
 			Error(), "AUDIT_RETENTION_DEFAULT_DAYS")
 }
 
+func TestValidate_AuditRetentionBelowFloor(t *testing.T) {
+	for _, days := range []string{"1", "90", "364"} {
+		t.Run("REC-085 "+days+" days is refused", func(t *testing.T) {
+			setRequiredAuditEnv(t)
+			t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", days)
+
+			_, err := Load()
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "AUDIT_RETENTION_DEFAULT_DAYS")
+		})
+	}
+}
+
 func TestValidate_AuditBufferTooSmall(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_ASYNC_BUFFER_SIZE", "100")

@@ -472,7 +472,7 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 		}
 
 		rows, err := env.DB.Pool.Query(ctx,
-			`SELECT action, details::text FROM audit_events WHERE project_id = $1`, projectID)
+			`SELECT action, data::text FROM record_entries WHERE project_id = $1`, projectID)
 		require.NoError(t, err)
 		defer rows.Close()
 		actions := map[string]string{}

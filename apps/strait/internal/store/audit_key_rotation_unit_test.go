@@ -7,7 +7,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 
@@ -20,16 +19,13 @@ const auditKeyRotationUnitEnvelope = "audit-key-rotation-unit-envelope"
 
 type auditKeyRotationFakeDB struct {
 	keys           map[int][]byte
-	shards         []string
-	maxEpoch       int
-	queryErr       error
-	shardScanErr   error
-	shardRowsErr   error
+	headEpoch      int
 	insertKeyErr   error
 	insertEventErr error
-	updateSigErr   error
+	moveHeadErr    error
 	lockErr        error
-	anchors        []domain.AuditEvent
+	entries        []recordEntry
+	published      int
 }
 
 func (db *auditKeyRotationFakeDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
@@ -50,53 +46,52 @@ func (db *auditKeyRotationFakeDB) Exec(_ context.Context, sql string, args ...an
 			return pgconn.CommandTag{}, errors.New("fake audit key db: key material arg is not []byte")
 		}
 		db.keys[epoch] = append([]byte(nil), ciphertext...)
-		return pgconn.NewCommandTag("INSERT 1"), nil
-	case strings.Contains(sql, "UPDATE audit_events SET signature"):
-		if db.updateSigErr != nil {
-			return pgconn.CommandTag{}, db.updateSigErr
+	case strings.Contains(sql, "UPDATE record_heads SET key_epoch"):
+		if db.moveHeadErr != nil {
+			return pgconn.CommandTag{}, db.moveHeadErr
 		}
-		if len(db.anchors) == 0 {
-			return pgconn.CommandTag{}, errors.New("fake audit key db: update before insert")
-		}
-		signature, ok := args[0].(string)
+		epoch, ok := args[1].(int)
 		if !ok {
-			return pgconn.CommandTag{}, errors.New("fake audit key db: signature arg is not string")
+			return pgconn.CommandTag{}, errors.New("fake audit key db: head epoch arg is not int")
 		}
-		db.anchors[len(db.anchors)-1].Signature = signature
-		return pgconn.NewCommandTag("UPDATE 1"), nil
-	default:
-		return pgconn.NewCommandTag("SELECT 1"), nil
+		db.headEpoch = epoch
+	case strings.Contains(sql, "INSERT INTO record_entries"):
+		if db.insertEventErr != nil {
+			return pgconn.CommandTag{}, db.insertEventErr
+		}
+		if len(args) != 25 {
+			return pgconn.CommandTag{}, errors.New("fake audit key db: entry insert wrong arity")
+		}
+		db.entries = append(db.entries, recordEntry{
+			Action:    args[5].(string),
+			SubjectID: args[9].(string),
+			Data:      args[13].(string),
+			Signature: args[17].(string),
+			KeyEpoch:  args[18].(int),
+		})
+	case strings.Contains(sql, "INSERT INTO event_outbox"):
+		db.published++
 	}
+	return pgconn.NewCommandTag("INSERT 1"), nil
 }
 
-func (db *auditKeyRotationFakeDB) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-	if db.queryErr != nil {
-		return nil, db.queryErr
-	}
-	if !strings.Contains(sql, "SELECT shard_id") {
-		return nil, errors.New("fake audit key db: unexpected query")
-	}
-	scans := make([]func(dest ...any) error, 0, len(db.shards))
-	for _, shard := range db.shards {
-		scans = append(scans, func(dest ...any) error {
-			if db.shardScanErr != nil {
-				return db.shardScanErr
-			}
-			*(dest[0].(*string)) = shard
-			return nil
-		})
-	}
-	return &mockRows{scanFns: scans, err: db.shardRowsErr}, nil
+func (db *auditKeyRotationFakeDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("fake audit key db: unexpected query")
 }
 
 func (db *auditKeyRotationFakeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	switch {
-	case strings.Contains(sql, "pg_try_advisory_xact_lock"):
+	case strings.Contains(sql, "FOR UPDATE OF h"):
 		return &mockRow{scanFn: func(dest ...any) error {
 			if db.lockErr != nil {
 				return db.lockErr
 			}
-			*(dest[0].(*bool)) = true
+			_, stored := db.keys[db.headEpoch]
+			*(dest[0].(*int64)) = int64(len(db.entries))
+			*(dest[1].(*string)) = ZeroHash
+			*(dest[2].(*int)) = db.headEpoch
+			*(dest[3].(*bool)) = stored
+			*(dest[4].(*string)) = args[1].(string)
 			return nil
 		}}
 	case strings.Contains(sql, "SELECT key_material") && strings.Contains(sql, "FROM audit_signing_keys"):
@@ -107,51 +102,6 @@ func (db *auditKeyRotationFakeDB) QueryRow(_ context.Context, sql string, args .
 				return pgx.ErrNoRows
 			}
 			*(dest[0].(*[]byte)) = append([]byte(nil), ciphertext...)
-			return nil
-		}}
-	case strings.Contains(sql, "SELECT COALESCE(MAX(rotation_epoch), 0)") && strings.Contains(sql, "FROM audit_events"):
-		return &mockRow{scanFn: func(dest ...any) error {
-			if db.queryErr != nil {
-				return db.queryErr
-			}
-			*(dest[0].(*int)) = db.maxEpoch
-			return nil
-		}}
-	case strings.Contains(sql, "SELECT COALESCE(") && strings.Contains(sql, "FROM audit_events"):
-		return &mockRow{scanFn: func(dest ...any) error {
-			*(dest[0].(*string)) = ZeroHash
-			return nil
-		}}
-	case strings.Contains(sql, "INSERT INTO audit_events") && strings.Contains(sql, "RETURNING details"):
-		return &mockRow{scanFn: func(dest ...any) error {
-			if db.insertEventErr != nil {
-				return db.insertEventErr
-			}
-			if len(args) < 18 {
-				return errors.New("fake audit key db: audit insert wrong arity")
-			}
-			details, ok := args[7].(json.RawMessage)
-			if !ok {
-				return errors.New("fake audit key db: details arg is not json.RawMessage")
-			}
-			ev := domain.AuditEvent{
-				ID:            args[0].(string),
-				ProjectID:     args[1].(string),
-				ActorID:       args[2].(string),
-				ActorType:     args[3].(string),
-				Action:        args[4].(string),
-				ResourceType:  args[5].(string),
-				ResourceID:    args[6].(string),
-				Details:       append(json.RawMessage(nil), details...),
-				PreviousHash:  args[8].(string),
-				CreatedAt:     args[9].(time.Time),
-				SchemaVersion: args[14].(uint16),
-				IsAnchor:      args[15].(bool),
-				RotationEpoch: args[16].(int),
-				ShardID:       args[17].(string),
-			}
-			db.anchors = append(db.anchors, ev)
-			*(dest[0].(*json.RawMessage)) = append(json.RawMessage(nil), details...)
 			return nil
 		}}
 	default:
@@ -333,81 +283,36 @@ func TestRotateAuditSigningKeyUnit(t *testing.T) {
 		require.Zero(t, epoch)
 	})
 
-	t.Run("returns context cancellation before attempting rotation", func(t *testing.T) {
-		t.Parallel()
-
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		q := New(&auditKeyRotationFakeDB{})
-		q.SetSecretEncryptionKey(auditKeyRotationUnitEnvelope)
-		epoch, err := q.RotateAuditSigningKey(ctx, "project-1", "actor-1")
-		require.ErrorIs(t, err, context.Canceled)
-		require.Zero(t, epoch)
-	})
-
-	t.Run("exhausts unique violation retry budget", func(t *testing.T) {
-		t.Parallel()
-
-		db := &auditKeyRotationFakeDB{lockErr: &pgconn.PgError{Code: "23505", Message: "duplicate anchor"}}
+	newRotator := func(t *testing.T, db *auditKeyRotationFakeDB) *Queries {
+		t.Helper()
 		q := New(db)
 		q.SetSecretEncryptionKey(auditKeyRotationUnitEnvelope)
 		root, err := DeriveAuditSigningKey("audit-root")
 		require.NoError(t, err)
 		q.SetAuditSigningKey(root)
+		return q
+	}
 
-		epoch, err := q.RotateAuditSigningKey(context.Background(), "project-1", "actor-1")
-		require.ErrorContains(t, err, "exhausted retries")
-		require.ErrorContains(t, err, "duplicate anchor")
-		require.Zero(t, epoch)
-	})
-
-	t.Run("emits anchors for existing shards", func(t *testing.T) {
+	t.Run("appends one signed entry under the new epoch", func(t *testing.T) {
 		t.Parallel()
 
-		db := &auditKeyRotationFakeDB{maxEpoch: 2, shards: []string{"", "tenant-a"}}
-		q := New(db)
-		q.SetSecretEncryptionKey(auditKeyRotationUnitEnvelope)
-		root, err := DeriveAuditSigningKey("audit-root")
-		require.NoError(t, err)
-		q.SetAuditSigningKey(root)
-
-		epoch, err := q.RotateAuditSigningKey(context.Background(), "project-1", "actor-1")
+		db := &auditKeyRotationFakeDB{headEpoch: 2}
+		epoch, err := newRotator(t, db).RotateAuditSigningKey(context.Background(), "project-1", "actor-1")
 		require.NoError(t, err)
 		require.Equal(t, 3, epoch)
-		require.Len(t, db.anchors, 2)
-		require.Equal(t, "epoch-3", db.anchors[0].ResourceID)
-		require.Equal(t, "epoch-3-tenant-a", db.anchors[1].ResourceID)
-		require.Equal(t, domain.AuditActionKeyRotated, db.anchors[1].Action)
-		require.True(t, db.anchors[1].IsAnchor)
-		require.Equal(t, 3, db.anchors[1].RotationEpoch)
+		require.Equal(t, 3, db.headEpoch)
+		require.Len(t, db.entries, 1)
+		require.Equal(t, domain.AuditActionKeyRotated, db.entries[0].Action)
+		require.Equal(t, "epoch-3", db.entries[0].SubjectID)
+		require.Equal(t, 3, db.entries[0].KeyEpoch)
+		require.NotEmpty(t, db.entries[0].Signature)
+		require.Equal(t, 1, db.published)
 
 		var details map[string]any
-		require.NoError(t, json.Unmarshal(db.anchors[1].Details, &details))
-		previousEpoch, ok := details["previous_epoch"].(float64)
-		require.True(t, ok)
-		require.Equal(t, 2, int(previousEpoch))
-		newEpoch, ok := details["new_epoch"].(float64)
-		require.True(t, ok)
-		require.Equal(t, 3, int(newEpoch))
+		require.NoError(t, json.Unmarshal([]byte(db.entries[0].Data), &details))
+		require.InDelta(t, 2, details["previous_epoch"], 0)
+		require.InDelta(t, 3, details["new_epoch"], 0)
 		require.Equal(t, "actor-1", details["rotated_by"])
-		require.Equal(t, "tenant-a", details["shard_id"])
-	})
-
-	t.Run("defaults to legacy shard when project has no shards", func(t *testing.T) {
-		t.Parallel()
-
-		db := &auditKeyRotationFakeDB{}
-		q := New(db)
-		q.SetSecretEncryptionKey(auditKeyRotationUnitEnvelope)
-		root, err := DeriveAuditSigningKey("audit-root")
-		require.NoError(t, err)
-		q.SetAuditSigningKey(root)
-
-		epoch, err := q.RotateAuditSigningKey(context.Background(), "project-1", "actor-1")
-		require.NoError(t, err)
-		require.Equal(t, 1, epoch)
-		require.Len(t, db.anchors, 1)
-		require.Empty(t, db.anchors[0].ShardID)
 	})
 
 	t.Run("wraps rotation step errors", func(t *testing.T) {
@@ -418,27 +323,17 @@ func TestRotateAuditSigningKeyUnit(t *testing.T) {
 			db         *auditKeyRotationFakeDB
 			wantString string
 		}{
-			{name: "lock", db: &auditKeyRotationFakeDB{lockErr: errors.New("lock failed")}, wantString: "acquire project rotation lock"},
-			{name: "max epoch", db: &auditKeyRotationFakeDB{queryErr: errors.New("max failed")}, wantString: "read max epoch"},
+			{name: "lock", db: &auditKeyRotationFakeDB{lockErr: errors.New("lock failed")}, wantString: "lock record head"},
 			{name: "store key", db: &auditKeyRotationFakeDB{insertKeyErr: errors.New("insert key failed")}, wantString: "store audit signing key: insert"},
-			{name: "read shards", db: &auditKeyRotationFakeDB{queryErr: errors.New("query failed")}, wantString: "read max epoch"},
-			{name: "scan shard", db: &auditKeyRotationFakeDB{shards: []string{"tenant-a"}, shardScanErr: errors.New("scan failed")}, wantString: "scan shard"},
-			{name: "rows shard", db: &auditKeyRotationFakeDB{shards: []string{"tenant-a"}, shardRowsErr: errors.New("rows failed")}, wantString: "rows err"},
-			{name: "insert anchor", db: &auditKeyRotationFakeDB{insertEventErr: errors.New("insert event failed")}, wantString: "write anchor"},
-			{name: "update anchor signature", db: &auditKeyRotationFakeDB{updateSigErr: errors.New("signature failed")}, wantString: "write anchor"},
+			{name: "move head", db: &auditKeyRotationFakeDB{moveHeadErr: errors.New("update failed")}, wantString: "move record head to the new epoch"},
+			{name: "insert entry", db: &auditKeyRotationFakeDB{insertEventErr: errors.New("insert event failed")}, wantString: "insert record entry"},
 		}
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 
-				q := New(tt.db)
-				q.SetSecretEncryptionKey(auditKeyRotationUnitEnvelope)
-				root, err := DeriveAuditSigningKey("audit-root")
-				require.NoError(t, err)
-				q.SetAuditSigningKey(root)
-				epoch, err := q.RotateAuditSigningKey(context.Background(), "project-1", "actor-1")
-				require.Error(t, err)
+				epoch, err := newRotator(t, tt.db).RotateAuditSigningKey(context.Background(), "project-1", "actor-1")
 				require.ErrorContains(t, err, tt.wantString)
 				require.Zero(t, epoch)
 			})

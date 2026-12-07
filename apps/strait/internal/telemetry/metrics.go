@@ -169,13 +169,9 @@ type Metrics struct {
 	AuditChainVerifyTotal  metric.Int64Counter
 	AuditChainVerifyFailed metric.Int64Counter
 
-	// AuditDMLRestrictionStatus is a startup counter incremented exactly
-	// once per process boot with the current migration 000187 enforcement
-	// posture. status=enforced means UPDATE on audit_events is restricted
-	// to the signature column for the database role; status=degraded
-	// means the migration is a no-op (strait_app role missing or the
-	// current role has full UPDATE). Alerts fire when degraded > 0 on
-	// any deployment that is supposed to be SOC 2 evidence-gating.
+	// AuditDMLRestrictionStatus is incremented once per process boot.
+	// status=enforced means the database role cannot change record_entries;
+	// status=degraded means it can, or the check failed.
 	AuditRetryAttempts        metric.Int64Counter
 	AuditDMLRestrictionStatus metric.Int64Counter
 }
@@ -860,7 +856,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	auditDMLRestrictionStatus, _ := meter.Int64Counter(
 		"strait_audit_dml_restriction_status",
-		metric.WithDescription("Startup posture of migration 000187 audit_events DML restrictions, labeled by status (enforced|degraded)"),
+		metric.WithDescription("Whether the database role can change record_entries, counted at startup, labeled by status (enforced|degraded)"),
 		metric.WithUnit("1"),
 	)
 

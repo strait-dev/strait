@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -21,7 +22,8 @@ func TestAuditExport_StreamError_OmitsSignatureAndBody(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			// Emit one event successfully, then return an error to simulate
 			// a mid-stream DB failure.
 			ev := &domain.AuditEvent{
@@ -56,7 +58,8 @@ func TestAuditExport_CleanStream_DeliversSignatureHeader(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{
 				ID: "ev-1", ProjectID: "proj-1", ActorID: "user-1", ActorType: "user",
 				Action: "job.created", ResourceType: "job", ResourceID: "job-1",

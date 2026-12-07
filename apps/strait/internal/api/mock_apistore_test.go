@@ -435,6 +435,9 @@ var _ APIStore = &APIStoreMock{}
 //			GetProjectStateFunc: func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
 //				panic("mock out the GetProjectState method")
 //			},
+//			GetRecordHeadFunc: func(ctx context.Context, scope store.ProjectScope) (store.RecordHead, error) {
+//				panic("mock out the GetRecordHead method")
+//			},
 //			GetResolvedEnvironmentVariablesFunc: func(ctx context.Context, scope store.TenantScope, id string) (map[string]string, error) {
 //				panic("mock out the GetResolvedEnvironmentVariables method")
 //			},
@@ -780,7 +783,7 @@ var _ APIStore = &APIStoreMock{}
 //			SetProjectSuspendedFunc: func(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error) {
 //				panic("mock out the SetProjectSuspended method")
 //			},
-//			StreamAuditEventsFunc: func(ctx context.Context, projectID string, actorID string, resourceType string, from time.Time, to time.Time, fn func(*domain.AuditEvent) error) error {
+//			StreamAuditEventsFunc: func(ctx context.Context, projectID string, filter store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 //				panic("mock out the StreamAuditEvents method")
 //			},
 //			StreamJobsFunc: func(ctx context.Context, projectID string, fn func(*domain.Job) error) error {
@@ -1324,6 +1327,9 @@ type APIStoreMock struct {
 	// GetProjectStateFunc mocks the GetProjectState method.
 	GetProjectStateFunc func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error)
 
+	// GetRecordHeadFunc mocks the GetRecordHead method.
+	GetRecordHeadFunc func(ctx context.Context, scope store.ProjectScope) (store.RecordHead, error)
+
 	// GetResolvedEnvironmentVariablesFunc mocks the GetResolvedEnvironmentVariables method.
 	GetResolvedEnvironmentVariablesFunc func(ctx context.Context, scope store.TenantScope, id string) (map[string]string, error)
 
@@ -1670,7 +1676,7 @@ type APIStoreMock struct {
 	SetProjectSuspendedFunc func(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error)
 
 	// StreamAuditEventsFunc mocks the StreamAuditEvents method.
-	StreamAuditEventsFunc func(ctx context.Context, projectID string, actorID string, resourceType string, from time.Time, to time.Time, fn func(*domain.AuditEvent) error) error
+	StreamAuditEventsFunc func(ctx context.Context, projectID string, filter store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error
 
 	// StreamJobsFunc mocks the StreamJobs method.
 	StreamJobsFunc func(ctx context.Context, projectID string, fn func(*domain.Job) error) error
@@ -2950,6 +2956,13 @@ type APIStoreMock struct {
 			// Scope is the scope argument value.
 			Scope store.ProjectScope
 		}
+		// GetRecordHead holds details about calls to the GetRecordHead method.
+		GetRecordHead []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+		}
 		// GetResolvedEnvironmentVariables holds details about calls to the GetResolvedEnvironmentVariables method.
 		GetResolvedEnvironmentVariables []struct {
 			// Ctx is the ctx argument value.
@@ -4133,14 +4146,8 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
 			ProjectID string
-			// ActorID is the actorID argument value.
-			ActorID string
-			// ResourceType is the resourceType argument value.
-			ResourceType string
-			// From is the from argument value.
-			From time.Time
-			// To is the to argument value.
-			To time.Time
+			// Filter is the filter argument value.
+			Filter store.AuditStreamFilter
 			// Fn is the fn argument value.
 			Fn func(*domain.AuditEvent) error
 		}
@@ -4675,6 +4682,7 @@ type APIStoreMock struct {
 	lockGetProjectRole                              sync.RWMutex
 	lockGetProjectSettings                          sync.RWMutex
 	lockGetProjectState                             sync.RWMutex
+	lockGetRecordHead                               sync.RWMutex
 	lockGetResolvedEnvironmentVariables             sync.RWMutex
 	lockGetResourcePolicies                         sync.RWMutex
 	lockGetRun                                      sync.RWMutex
@@ -10618,6 +10626,46 @@ func (mock *APIStoreMock) GetProjectStateCalls() []struct {
 	return calls
 }
 
+// GetRecordHead calls GetRecordHeadFunc.
+func (mock *APIStoreMock) GetRecordHead(ctx context.Context, scope store.ProjectScope) (store.RecordHead, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+	}
+	mock.lockGetRecordHead.Lock()
+	mock.calls.GetRecordHead = append(mock.calls.GetRecordHead, callInfo)
+	mock.lockGetRecordHead.Unlock()
+	if mock.GetRecordHeadFunc == nil {
+		var (
+			recordHeadOut store.RecordHead
+			errOut        error
+		)
+		return recordHeadOut, errOut
+	}
+	return mock.GetRecordHeadFunc(ctx, scope)
+}
+
+// GetRecordHeadCalls gets all the calls that were made to GetRecordHead.
+// Check the length with:
+//
+//	len(mockedAPIStore.GetRecordHeadCalls())
+func (mock *APIStoreMock) GetRecordHeadCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+	}
+	mock.lockGetRecordHead.RLock()
+	calls = mock.calls.GetRecordHead
+	mock.lockGetRecordHead.RUnlock()
+	return calls
+}
+
 // GetResolvedEnvironmentVariables calls GetResolvedEnvironmentVariablesFunc.
 func (mock *APIStoreMock) GetResolvedEnvironmentVariables(ctx context.Context, scope store.TenantScope, id string) (map[string]string, error) {
 	callInfo := struct {
@@ -15946,23 +15994,17 @@ func (mock *APIStoreMock) SetProjectSuspendedCalls() []struct {
 }
 
 // StreamAuditEvents calls StreamAuditEventsFunc.
-func (mock *APIStoreMock) StreamAuditEvents(ctx context.Context, projectID string, actorID string, resourceType string, from time.Time, to time.Time, fn func(*domain.AuditEvent) error) error {
+func (mock *APIStoreMock) StreamAuditEvents(ctx context.Context, projectID string, filter store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 	callInfo := struct {
-		Ctx          context.Context
-		ProjectID    string
-		ActorID      string
-		ResourceType string
-		From         time.Time
-		To           time.Time
-		Fn           func(*domain.AuditEvent) error
+		Ctx       context.Context
+		ProjectID string
+		Filter    store.AuditStreamFilter
+		Fn        func(*domain.AuditEvent) error
 	}{
-		Ctx:          ctx,
-		ProjectID:    projectID,
-		ActorID:      actorID,
-		ResourceType: resourceType,
-		From:         from,
-		To:           to,
-		Fn:           fn,
+		Ctx:       ctx,
+		ProjectID: projectID,
+		Filter:    filter,
+		Fn:        fn,
 	}
 	mock.lockStreamAuditEvents.Lock()
 	mock.calls.StreamAuditEvents = append(mock.calls.StreamAuditEvents, callInfo)
@@ -15973,7 +16015,7 @@ func (mock *APIStoreMock) StreamAuditEvents(ctx context.Context, projectID strin
 		)
 		return errOut
 	}
-	return mock.StreamAuditEventsFunc(ctx, projectID, actorID, resourceType, from, to, fn)
+	return mock.StreamAuditEventsFunc(ctx, projectID, filter, fn)
 }
 
 // StreamAuditEventsCalls gets all the calls that were made to StreamAuditEvents.
@@ -15981,22 +16023,16 @@ func (mock *APIStoreMock) StreamAuditEvents(ctx context.Context, projectID strin
 //
 //	len(mockedAPIStore.StreamAuditEventsCalls())
 func (mock *APIStoreMock) StreamAuditEventsCalls() []struct {
-	Ctx          context.Context
-	ProjectID    string
-	ActorID      string
-	ResourceType string
-	From         time.Time
-	To           time.Time
-	Fn           func(*domain.AuditEvent) error
+	Ctx       context.Context
+	ProjectID string
+	Filter    store.AuditStreamFilter
+	Fn        func(*domain.AuditEvent) error
 } {
 	var calls []struct {
-		Ctx          context.Context
-		ProjectID    string
-		ActorID      string
-		ResourceType string
-		From         time.Time
-		To           time.Time
-		Fn           func(*domain.AuditEvent) error
+		Ctx       context.Context
+		ProjectID string
+		Filter    store.AuditStreamFilter
+		Fn        func(*domain.AuditEvent) error
 	}
 	mock.lockStreamAuditEvents.RLock()
 	calls = mock.calls.StreamAuditEvents

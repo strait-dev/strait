@@ -21,7 +21,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/health"
 	"strait/internal/httputil"
-	"strait/internal/logdrain"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/ratelimit"
@@ -478,7 +477,8 @@ type RBACStore interface {
 		ascending bool,
 	) ([]domain.AuditEvent, error)
 	GetAuditEvent(ctx context.Context, projectID, id string) (*domain.AuditEvent, error)
-	StreamAuditEvents(ctx context.Context, projectID, actorID, resourceType string, from, to time.Time, fn func(*domain.AuditEvent) error) error
+	StreamAuditEvents(ctx context.Context, projectID string, filter store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error
+	GetRecordHead(ctx context.Context, scope store.ProjectScope) (store.RecordHead, error)
 	VerifyAuditChain(ctx context.Context, projectID string) (*domain.AuditChainVerification, error)
 	VerifyAuditChainIncremental(ctx context.Context, projectID string) (*domain.AuditChainVerification, error)
 	GetAuditExportRowCap(ctx context.Context, projectID string) (int64, error)
@@ -715,11 +715,6 @@ type Server struct {
 	auditAsyncBufferSize int // 0 means use the package-level constant default
 	drainCtx             context.Context
 	drainCancel          context.CancelFunc
-
-	// Optional SIEM forwarder. When non-nil, every successfully persisted
-	// audit event is also enqueued for async batched forwarding to the
-	// configured external SIEM endpoint.
-	siemDrain *logdrain.AuditSIEMDrain
 }
 
 // acquireSSEConn attempts to reserve an SSE connection slot for the given project.
@@ -814,23 +809,22 @@ type ServerDeps struct {
 	Metrics              *telemetry.Metrics
 	TxPool               store.TxBeginner // Optional: enables transactional event trigger sends.
 	ActorSyncer          ActorSyncer
-	PoolStatter          PoolStatter              // Optional: enables DB pool backpressure middleware.
-	RedisClient          *redis.Client            // Required in production startup; enables rate limiting.
-	CacheBus             *straitcache.Bus         // Optional: enables cross-replica cache update/invalidation publishing.
-	CacheRegistry        *straitcache.Registry    // Optional: registers API cache namespaces for cachebus fanout.
-	Encryptor            Encryptor                // Optional: enables event source signature encryption.
-	ProjectLimit         ProjectCreateLimit       // Optional: limit seam consulted before a project is created.
-	CostService          CostService              // Optional: run cost history, exports, and project budgets.
-	UsageReader          UsageReader              // Optional: per-project usage meters and limit standing.
-	ResourceLimit        ResourceLimit            // Optional: limit seam consulted before a counted resource is created.
-	RetentionLimit       RetentionLimit           // Optional: configured retention a project setting cannot exceed.
-	RunAdmission         queue.RunAdmission       // Optional: meters a run the API stores without the queue (a run waiting on dependencies).
-	AnomalyService       AnomalyService           // Optional: cost spike detection and thresholds.
-	PriorityLimit        DispatchPriorityLimit    // Optional: limit seam consulted for non-zero dispatch priorities.
-	CHExporter           *clickhouse.Exporter     // Optional: enables ClickHouse analytics export from API handlers.
-	Version              string                   // Build version (injected via ldflags).
-	AuditAsyncBufferSize int                      // Optional: overrides the audit async channel capacity (default 16384, minimum 256).
-	SIEMDrain            *logdrain.AuditSIEMDrain // Optional: forwards successfully persisted audit events to an external SIEM endpoint.
+	PoolStatter          PoolStatter           // Optional: enables DB pool backpressure middleware.
+	RedisClient          *redis.Client         // Required in production startup; enables rate limiting.
+	CacheBus             *straitcache.Bus      // Optional: enables cross-replica cache update/invalidation publishing.
+	CacheRegistry        *straitcache.Registry // Optional: registers API cache namespaces for cachebus fanout.
+	Encryptor            Encryptor             // Optional: enables event source signature encryption.
+	ProjectLimit         ProjectCreateLimit    // Optional: limit seam consulted before a project is created.
+	CostService          CostService           // Optional: run cost history, exports, and project budgets.
+	UsageReader          UsageReader           // Optional: per-project usage meters and limit standing.
+	ResourceLimit        ResourceLimit         // Optional: limit seam consulted before a counted resource is created.
+	RetentionLimit       RetentionLimit        // Optional: configured retention a project setting cannot exceed.
+	RunAdmission         queue.RunAdmission    // Optional: meters a run the API stores without the queue (a run waiting on dependencies).
+	AnomalyService       AnomalyService        // Optional: cost spike detection and thresholds.
+	PriorityLimit        DispatchPriorityLimit // Optional: limit seam consulted for non-zero dispatch priorities.
+	CHExporter           *clickhouse.Exporter  // Optional: enables ClickHouse analytics export from API handlers.
+	Version              string                // Build version (injected via ldflags).
+	AuditAsyncBufferSize int                   // Optional: overrides the audit async channel capacity (default 16384, minimum 256).
 }
 
 // PoolStatter provides connection pool statistics for backpressure.
@@ -929,16 +923,6 @@ func NewServer(deps ServerDeps) *Server {
 		chExporter:                 deps.CHExporter,
 		version:                    deps.Version,
 		startedAt:                  time.Now(),
-		siemDrain:                  deps.SIEMDrain,
-	}
-	if srv.siemDrain != nil && deps.Metrics != nil {
-		srv.siemDrain.SetDroppedCounter(deps.Metrics.AuditSIEMDropped)
-		srv.siemDrain.SetMetrics(
-			deps.Metrics.AuditSIEMForwarded,
-			deps.Metrics.AuditSIEMFailed,
-			deps.Metrics.AuditSIEMCircuitOpen,
-			deps.Metrics.AuditSIEMBatchSize,
-		)
 	}
 
 	globalAllowPrivateEndpoints.Store(deps.Config != nil && deps.Config.AllowPrivateEndpoints)
@@ -990,9 +974,6 @@ func NewServer(deps ServerDeps) *Server {
 
 	srv.router = srv.routes()
 	srv.startAuditAsyncDrain()
-	if srv.siemDrain != nil {
-		srv.siemDrain.Start(context.Background())
-	}
 	return srv
 }
 
@@ -1114,13 +1095,6 @@ func statusReadModelTTL(cfg *config.Config) time.Duration {
 
 // Close releases resources held by the server (e.g. background goroutines).
 // Call this when shutting down.
-//
-// Audit shutdown ordering is load-bearing: the primary async drainer must
-// stop FIRST so it stops feeding new events into siemDrain. We then call
-// FlushNow synchronously to push whatever the drainer just enqueued and
-// finally Stop the SIEM drain. Without the explicit FlushNow, late-drained
-// events would have to wait for the SIEM ticker to fire (default 10s) but
-// Stop's budget is only 5s — they would be dropped on the floor.
 func (s *Server) Close() {
 	if s.permCache != nil {
 		s.permCache.Stop()
@@ -1147,16 +1121,6 @@ func (s *Server) Close() {
 		s.bgPool.StopAndWait()
 	}
 	s.stopAuditAsyncDrain()
-	if s.siemDrain != nil {
-		flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := s.siemDrain.FlushNow(flushCtx); err != nil {
-			slog.Warn("audit SIEM drain final flush failed", "error", err)
-		}
-		flushCancel()
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		s.siemDrain.Stop(stopCtx)
-		stopCancel()
-	}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

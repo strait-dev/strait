@@ -27,12 +27,17 @@ func TestAuditEventsWithoutProject(t *testing.T) {
 	require.NoError(t, err)
 	q.SetAuditSigningKey(key)
 
-	base := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Hour)
-	ids := seedDatedChain(ctx, t, q, "", 4, base, key)
+	base := time.Now().UTC().Add(-400 * 24 * time.Hour).Truncate(time.Hour)
+	var ids []string
+	for i := range 4 {
+		q.SetRecordClock(func() time.Time { return base.Add(time.Duration(i) * time.Hour) })
+		ids = append(ids, insertTestChain(ctx, t, q, "", 1)...)
+	}
+	q.SetRecordClock(nil)
 
 	var stored int
 	require.NoError(t, testDB.Pool.QueryRow(ctx,
-		`SELECT count(*) FROM audit_events WHERE project_id = $1`, uuid.Nil.String()).Scan(&stored))
+		`SELECT count(*) FROM record_entries WHERE project_id = $1`, uuid.Nil.String()).Scan(&stored))
 	assert.Equal(t, len(ids), stored)
 
 	got, err := q.GetAuditEvent(ctx, "", ids[0])
@@ -44,15 +49,19 @@ func TestAuditEventsWithoutProject(t *testing.T) {
 	assert.True(t, verification.Valid, verification.Error)
 	assert.Equal(t, len(ids), verification.EventsChecked)
 
-	const count = "SELECT count(*) FROM audit_events"
+	const count = "SELECT count(*) FROM record_entries"
 	assert.Zero(t, countAsProject(t, ctx, testDB.Pool, testutil.ID("projectless-audit-tenant"), count))
 	assert.Zero(t, countAsProject(t, ctx, testDB.Pool, uuid.Nil.String(), count))
 
-	deleted, err := q.DeleteAuditEventsBeforeExcluding(ctx, base.Add(90*time.Minute), nil)
+	chains, err := q.ListRecordChains(ctx, store.NewSystemScope("record-retention"))
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, deleted)
+	require.Len(t, chains, 1)
+	assert.Empty(t, chains[0].ProjectID())
+	trim, err := q.TrimRecordChain(ctx, chains[0], base.Add(90*time.Minute))
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, trim.Deleted)
 
-	// Two survivors and the retention tombstone.
+	// Two survivors and the retention entry.
 	verification, err = q.VerifyAuditChain(ctx, "")
 	require.NoError(t, err)
 	assert.True(t, verification.Valid, verification.Error)

@@ -51,7 +51,9 @@ func stClean(t *testing.T, ctx context.Context) {
 		"job_slos",
 		"run_state",
 		"job_memory",
-		"audit_events",
+		"record_entries",
+		"record_heads",
+		"record_checkpoints",
 	} {
 		if _, err := testDB.Pool.Exec(ctx, "DELETE FROM "+tbl); err != nil {
 			require.Failf(t, "test failure",
@@ -990,7 +992,7 @@ func TestAuditEvent_StreamAuditEvents(t *testing.T) {
 	to := time.Now().UTC().Add(1 * time.Hour)
 
 	var streamed []domain.AuditEvent
-	err := q.StreamAuditEvents(ctx, projectID, "", "", from, to, func(ev *domain.AuditEvent) error {
+	err := q.StreamAuditEvents(ctx, projectID, store.AuditStreamFilter{From: from, To: to}, func(ev *domain.AuditEvent) error {
 		streamed = append(streamed, *ev)
 		return nil
 	})
@@ -1031,7 +1033,7 @@ func TestAuditEvent_StreamFiltersByActor(t *testing.T) {
 	to := time.Now().UTC().Add(1 * time.Hour)
 
 	var streamed []domain.AuditEvent
-	err := q.StreamAuditEvents(ctx, projectID, "actor-a", "", from, to, func(ev *domain.AuditEvent) error {
+	err := q.StreamAuditEvents(ctx, projectID, store.AuditStreamFilter{ActorID: "actor-a", From: from, To: to}, func(ev *domain.AuditEvent) error {
 		streamed = append(streamed, *ev)
 		return nil
 	})

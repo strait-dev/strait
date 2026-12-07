@@ -29,10 +29,15 @@ const defaultAuditDLQMaxReclaimAttempts = 10
 // through each per-event child context.
 var auditDLQPerEventReclaimTimeout = 10 * time.Second
 
-// WithAuditRetention enables audit event retention enforcement.
-// defaultDays is the server-wide default; a value <= 0 disables the task.
-func (r *Reaper) WithAuditRetention(defaultDays int) *Reaper {
-	r.auditRetentionDefaultDays = defaultDays
+// RecordRetention trims the oldest Record entries past each project's
+// retention and returns how many it removed.
+type RecordRetention interface {
+	Run(ctx context.Context) (int64, error)
+}
+
+// WithRecordRetention enables Record retention. Nil leaves it off.
+func (r *Reaper) WithRecordRetention(retention RecordRetention) *Reaper {
+	r.recordRetention = retention
 	return r
 }
 
@@ -69,84 +74,30 @@ func (r *Reaper) WithAuditDLQMaxReclaimAttempts(n int) *Reaper {
 	return r
 }
 
-// reapAuditEvents deletes audit events older than the configured retention
-// window. Per-project overrides in project_settings.audit_retention_days take
-// precedence over the server-wide default. A project-level override of 0
-// disables retention trimming for that project entirely.
-//
-// For projects without an override, a single sweep applies the default,
-// skipping the projects that have an override row (whether positive or 0)
-// so the per-project decision is final.
+// reapAuditEvents runs Record retention.
 func (r *Reaper) reapAuditEvents(ctx context.Context) {
+	if r.recordRetention == nil {
+		return
+	}
 	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.reapAuditEvents")
 	defer span.End()
 
-	if r.auditRetentionDefaultDays <= 0 {
-		return
-	}
-
-	overrides, err := r.store.ListAuditRetentionOverrides(ctx)
-	if err != nil {
-		r.logger.Error("failed to list audit retention overrides", "error", err)
-		r.recordOperation(ctx, "audit_retention", "error")
-		return
-	}
-
-	now := time.Now()
-	excluded := make([]string, 0, len(overrides))
-	for _, ov := range overrides {
-		excluded = append(excluded, ov.ProjectID)
-		if ov.Days <= 0 {
-			// Disabled — skip trimming for this project.
-			continue
-		}
-		cutoff, ok := auditRetentionCutoff(now, ov.Days)
-		if !ok {
-			r.logger.Error("invalid audit retention override days",
-				"project_id", ov.ProjectID, "days", ov.Days, "max_days", domain.MaxAuditRetentionDays)
-			r.recordOperation(ctx, "audit_retention", "error")
-			continue
-		}
-		deleted, err := r.store.DeleteAuditEventsBefore(ctx, ov.ProjectID, cutoff)
-		if err != nil {
-			r.logger.Error("failed to reap audit events for project",
-				"project_id", ov.ProjectID, "error", err)
-			r.recordOperation(ctx, "audit_retention", "error")
-			continue
-		}
-		if deleted > 0 {
-			r.logger.Info("reaped old audit events (override)",
-				"project_id", ov.ProjectID, "deleted", deleted, "cutoff", cutoff)
-			r.recordDeleted(ctx, "audit_events", deleted)
-			r.recordAuditRetentionDeleted(ctx, ov.ProjectID, deleted)
-		}
-	}
-
-	// Default sweep across every project without an override.
-	defaultCutoff, ok := auditRetentionCutoff(now, r.auditRetentionDefaultDays)
-	if !ok {
-		r.logger.Error("invalid audit retention default days",
-			"days", r.auditRetentionDefaultDays, "max_days", domain.MaxAuditRetentionDays)
-		r.recordOperation(ctx, "audit_retention", "error")
-		return
-	}
-	deleted, err := r.store.DeleteAuditEventsBeforeExcluding(ctx, defaultCutoff, excluded)
-	if err != nil {
-		r.logger.Error("failed to reap audit events (default)", "error", err)
-		r.recordOperation(ctx, "audit_retention", "error")
-		return
-	}
+	// A failed chain does not undo the others, so count what was removed first.
+	deleted, err := r.recordRetention.Run(ctx)
 	if deleted > 0 {
-		r.logger.Info("reaped old audit events", "deleted", deleted, "cutoff", defaultCutoff)
 		r.recordDeleted(ctx, "audit_events", deleted)
-		r.recordAuditRetentionDeleted(ctx, "", deleted)
+		r.recordAuditRetentionDeleted(ctx, deleted)
+	}
+	if err != nil {
+		r.logger.Error("failed to reap audit events", "error", err)
+		r.recordOperation(ctx, "audit_retention", "error")
+		return
 	}
 	r.recordOperation(ctx, "audit_retention", "ok")
 }
 
-// recordAuditRetentionDeleted increments the retention deletion counter with
-// a project_id attribute (empty string identifies the default global sweep).
-func (r *Reaper) recordAuditRetentionDeleted(ctx context.Context, projectID string, n int64) {
+// recordAuditRetentionDeleted increments the retention deletion counter.
+func (r *Reaper) recordAuditRetentionDeleted(ctx context.Context, n int64) {
 	if r.metrics == nil || n <= 0 {
 		return
 	}

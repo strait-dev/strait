@@ -231,7 +231,7 @@ func TestRLS_AuditEvents_CrossTenantIsolation(t *testing.T) {
 
 	})
 
-	got := countAsProject(t, ctx, testDB.Pool, projA, `SELECT COUNT(*) FROM audit_events`)
+	got := countAsProject(t, ctx, testDB.Pool, projA, `SELECT COUNT(*) FROM record_entries`)
 	require.EqualValues(t, 1, got)
 
 }

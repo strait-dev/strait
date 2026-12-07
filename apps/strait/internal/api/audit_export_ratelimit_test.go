@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/ratelimit"
+	"strait/internal/store"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -24,7 +25,8 @@ func TestAuditExportRateLimit_BlocksAfterThreshold(t *testing.T) {
 	t.Cleanup(func() { _ = rdb.Close() })
 
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{
 				ID:        "ev-1",
 				ProjectID: "proj-1",
@@ -84,7 +86,8 @@ func TestAuditExportRateLimit_DifferentProjectsIndependent(t *testing.T) {
 	t.Cleanup(func() { _ = rdb.Close() })
 
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{
 				ID:        "ev-1",
 				Action:    domain.AuditActionJobCreated,

@@ -27,6 +27,7 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/ratelimit"
+	"strait/internal/record"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -265,6 +266,9 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	if deps.clickHouseExporter != nil {
 		relayCfg.Analytics = deps.clickHouseExporter
 	}
+	if deps.auditDrain != nil {
+		relayCfg.Drain = deps.auditDrain
+	}
 	return events.NewRelay(relayCfg)
 }
 
@@ -279,7 +283,12 @@ func outboxListenURL(cfg *config.Config) string {
 }
 
 func startOutboxRelay(deps workerRuntimeDeps) {
+	deps.auditDrain = buildAuditSIEMDrain(deps.config, deps.metrics)
 	deps.group.Go(func(ctx context.Context) error {
+		// The drain outlives the relay's context: it is flushed once the relay
+		// has stopped feeding it.
+		deps.auditDrain.Start(context.WithoutCancel(ctx))
+		defer stopAuditSIEMDrain(context.WithoutCancel(ctx), deps.auditDrain)
 		relay, err := newOutboxRelay(deps)
 		if err != nil {
 			return fmt.Errorf("start outbox relay: %w", err)
@@ -464,7 +473,6 @@ func startAPIServer(deps apiServerDeps) {
 
 	costService := usage.NewCostService(usage.NewCostPGStore(deps.dbPool), usage.NewCostPGStore(deps.dbPool))
 	anomalyService := insights.NewService(insights.NewPgStore(deps.dbPool))
-	siemDrain := buildAuditSIEMDrain(cfg)
 
 	srv := api.NewServer(api.ServerDeps{
 		Config:               cfg,
@@ -495,9 +503,8 @@ func startAPIServer(deps apiServerDeps) {
 		CHExporter:           deps.clickHouseExporter,
 		Version:              version,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
-		SIEMDrain:            siemDrain,
 	})
-	registerAPIMetrics(deps.metrics, srv, siemDrain)
+	registerAPIMetrics(deps.metrics, srv)
 
 	httpServer := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
@@ -534,34 +541,57 @@ func pingerFromPublisher(pub pubsub.Publisher) api.Pinger {
 	return redisPub
 }
 
-func buildAuditSIEMDrain(cfg *config.Config) *logdrain.AuditSIEMDrain {
+// buildAuditSIEMDrain returns the forwarder of Record entries to the SIEM
+// endpoint, or nil when none is configured.
+func buildAuditSIEMDrain(cfg *config.Config, metrics *telemetry.Metrics) *logdrain.AuditSIEMDrain {
 	siemDrain := logdrain.NewAuditSIEMDrain(
 		cfg.AuditSIEMEndpoint,
 		cfg.AuditSIEMAuthToken,
 		cfg.AuditSIEMBatchSize,
 		cfg.AuditSIEMFlushInterval,
 	)
-	if siemDrain != nil {
-		slog.Info("audit SIEM drain enabled",
-			"endpoint", httputil.RedactURLForLog(cfg.AuditSIEMEndpoint),
-			"batch_size", cfg.AuditSIEMBatchSize,
-			"flush_interval", cfg.AuditSIEMFlushInterval)
+	if siemDrain == nil {
+		return nil
+	}
+	slog.Info("audit SIEM drain enabled",
+		"endpoint", httputil.RedactURLForLog(cfg.AuditSIEMEndpoint),
+		"batch_size", cfg.AuditSIEMBatchSize,
+		"flush_interval", cfg.AuditSIEMFlushInterval)
+	if metrics == nil {
+		return siemDrain
+	}
+	siemDrain.SetDroppedCounter(metrics.AuditSIEMDropped)
+	siemDrain.SetMetrics(
+		metrics.AuditSIEMForwarded,
+		metrics.AuditSIEMFailed,
+		metrics.AuditSIEMCircuitOpen,
+		metrics.AuditSIEMBatchSize,
+	)
+	if err := metrics.ObserveSIEMBreakerState(otel.Meter("strait"), siemDrain); err != nil {
+		slog.Warn("failed to register SIEM breaker state metrics callback", "error", err)
 	}
 	return siemDrain
 }
 
-func registerAPIMetrics(metrics *telemetry.Metrics, srv *api.Server, siemDrain *logdrain.AuditSIEMDrain) {
+// stopAuditSIEMDrain sends what is buffered and stops the drain. The explicit
+// flush matters: Stop waits less than one flush interval.
+func stopAuditSIEMDrain(ctx context.Context, siemDrain *logdrain.AuditSIEMDrain) {
+	flushCtx, flushCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer flushCancel()
+	if err := siemDrain.FlushNow(flushCtx); err != nil {
+		slog.Warn("audit SIEM drain final flush failed", "error", err)
+	}
+	stopCtx, stopCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer stopCancel()
+	siemDrain.Stop(stopCtx)
+}
+
+func registerAPIMetrics(metrics *telemetry.Metrics, srv *api.Server) {
 	if metrics == nil {
 		return
 	}
 	if err := metrics.ObserveAuditDrainer(otel.Meter("strait"), srv); err != nil {
 		slog.Warn("failed to register audit drainer metrics callback", "error", err)
-	}
-	if siemDrain == nil {
-		return
-	}
-	if err := metrics.ObserveSIEMBreakerState(otel.Meter("strait"), siemDrain); err != nil {
-		slog.Warn("failed to register SIEM breaker state metrics callback", "error", err)
 	}
 }
 
@@ -722,6 +752,9 @@ type workerRuntimeDeps struct {
 	// sloEvaluator is shared by the scheduler, which runs it, and the outbox
 	// relay, which wakes it.
 	sloEvaluator *scheduler.SLOEvaluator
+	// auditDrain receives new Record entries from the outbox relay. It is nil
+	// when no SIEM endpoint is configured.
+	auditDrain *logdrain.AuditSIEMDrain
 }
 
 func startCacheBus(g *pool.ContextPool, pub pubsub.Publisher) (*straitcache.Registry, *straitcache.Bus) {
@@ -874,6 +907,8 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 		schedOpts = append(schedOpts, scheduler.WithRotationSecretDecryptor(deps.encryptor))
 	}
 	schedOpts = append(schedOpts, scheduler.WithSentryRuntime(cfg.Mode, cfg.DefaultRegion, version))
+	schedOpts = append(schedOpts, scheduler.WithRecordRetention(
+		record.NewRetention(queries, queries, cfg.AuditRetentionDefaultDays)))
 
 	sched := scheduler.New(ctx, cfg, queries, deps.queue, deps.stepCallback, deps.workflowEngine, schedOpts...)
 	if err := sched.Start(ctx); err != nil {

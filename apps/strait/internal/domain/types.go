@@ -183,50 +183,40 @@ type KnownActor struct {
 	SyncedAt  time.Time `json:"synced_at"`
 }
 
-// AuditEvent records sensitive control-plane actions for compliance and forensics.
-//
-// SchemaVersion controls which canonical form is used to compute the HMAC
-// signature. Version 1 includes only the original fields; version 2 extends
-// the canonical form with RemoteIP, UserAgent, RequestID, TraceID, and
-// SchemaVersion itself. The verifier branches on SchemaVersion when recomputing
-// signatures so old and new events can coexist in the same chain.
+// AuditEvent records a sensitive control-plane action. It is stored as an entry
+// of its project's Record chain.
 type AuditEvent struct {
 	ID            string          `json:"id"`
 	ProjectID     string          `json:"project_id"`
+	EnvironmentID string          `json:"environment_id,omitempty" doc:"Environment of the action; empty for project-level entries"`
+	Seq           int64           `json:"seq,omitempty" doc:"Position in the project's chain, starting at 1"`
+	Kind          string          `json:"kind,omitempty" doc:"Entry kind: audit_event, action, decision or approval"`
 	ActorID       string          `json:"actor_id"`
 	ActorType     string          `json:"actor_type"`
 	Action        string          `json:"action"`
 	ResourceType  string          `json:"resource_type"`
 	ResourceID    string          `json:"resource_id"`
 	Details       json.RawMessage `json:"details,omitempty"`
-	Signature     string          `json:"signature,omitempty" doc:"HMAC-SHA256 signature for tamper detection"`
-	PreviousHash  string          `json:"previous_hash,omitempty" doc:"Hash of the preceding event in the chain"`
+	DataHash      string          `json:"data_hash,omitempty" doc:"SHA-256 of the full details, including any part cut by the size cap"`
+	PreviousHash  string          `json:"previous_hash,omitempty" doc:"entry_hash of the entry before this one"`
+	EntryHash     string          `json:"entry_hash,omitempty" doc:"SHA-256 over the entry and previous_hash"`
+	Signature     string          `json:"signature,omitempty" doc:"HMAC-SHA256 of entry_hash under the chain's signing key"`
 	CreatedAt     time.Time       `json:"created_at"`
 	RemoteIP      string          `json:"remote_ip,omitempty" doc:"Client IP address that initiated the request"`
 	UserAgent     string          `json:"user_agent,omitempty" doc:"HTTP User-Agent header (capped at 2048 chars)"`
 	RequestID     string          `json:"request_id,omitempty" doc:"Unique request identifier for correlation"`
 	TraceID       string          `json:"trace_id,omitempty" doc:"OpenTelemetry trace ID when available"`
-	SchemaVersion uint16          `json:"schema_version,omitempty" doc:"Signature schema version (1=original, 2=with forensic fields)"`
-	// IsAnchor marks the row as a chain-boundary anchor (e.g. signing key
-	// rotation). Schema v3+ signs this value as part of the canonical HMAC
-	// form so anchor markers cannot be toggled without detection.
-	IsAnchor bool `json:"is_anchor,omitempty"`
-	// RotationEpoch is the signing key epoch under which this row was
-	// written. Epoch 0 is the initial key. Monotonically increasing per
-	// project. Schema v3+ signs this value as part of the canonical HMAC form.
+	SchemaVersion uint16          `json:"schema_version,omitempty" doc:"Version of the form entry_hash covers"`
+	// RotationEpoch is the epoch of the signing key. Epoch 0 is the first key.
 	RotationEpoch int `json:"rotation_epoch,omitempty"`
-	// ShardID partitions the audit chain within a project. Legacy rows
-	// (written before the shard column existed) carry '' and continue to
-	// verify under the per-project chain. Non-empty values key a
-	// per-(project, shard_id) sub-chain whose tail-read, signature, and
-	// retention/rotation anchors are independent of other shards in the
-	// same project. Schema v4+ binds shard_id into the canonical HMAC form.
-	ShardID string `json:"shard_id,omitempty"`
+	// HiddenFields names details fields, as dot-separated key paths, that are
+	// stored as a keyed hash instead of their value. It is input only.
+	HiddenFields []string `json:"-"`
 }
 
-// AuditEventSchemaVersionCurrent is the schema version stamped on new
-// audit events. Bump whenever the canonical form changes.
-const AuditEventSchemaVersionCurrent uint16 = 3
+// AuditEventSchemaVersionCurrent is the version of the entry form that new
+// entries are hashed in.
+const AuditEventSchemaVersionCurrent uint16 = 1
 
 // AuditChainVerification is the result of verifying the HMAC chain
 // integrity for a project's audit event log.
@@ -238,17 +228,12 @@ type AuditChainVerification struct {
 	LastEventID   string `json:"last_event_id,omitempty"`
 	BrokenAtID    string `json:"broken_at_id,omitempty"`
 	Error         string `json:"error,omitempty"`
-	// ChainStart records the previous_hash of the first surviving event.
-	// When retention has trimmed the tail, this is not the ZeroHash — it
-	// is the signature of the (now deleted) event that preceded the first
-	// surviving event. Consumers can record this to prove continuity
-	// across retention windows.
+	// ChainStart is the previous_hash of the first surviving entry. After a
+	// retention trim it is the entry_hash of the last removed entry rather than
+	// the zero hash.
 	ChainStart string `json:"chain_start,omitempty"`
-	// Incremental reports whether this verification was an incremental
-	// re-check from a stored checkpoint or a full-chain scan from the
-	// earliest surviving event. Clients can use this alongside
-	// EventsChecked to distinguish a cheap re-check from an expensive
-	// full verify.
+	// Incremental reports that the verification also recorded a checkpoint at
+	// the end of a valid chain.
 	Incremental bool `json:"incremental,omitempty"`
 }
 

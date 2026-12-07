@@ -42,9 +42,10 @@ type relayMemory struct {
 	channels      []domain.NotificationChannel
 	backlog       store.OutboxBacklog
 	details       map[string]store.OutboxRunDetail
+	entries       []domain.AuditEvent
 
-	// fail names a write that returns its error: "audit", "webhook" or
-	// "notification".
+	// fail names a call that returns its error: "audit", "webhook",
+	// "notification", "entries" or "mark".
 	fail map[string]error
 
 	// fencesRaised counts the fences raised through the store's pool.
@@ -115,6 +116,9 @@ func (m *relayMemory) ListPendingOutboxEvents(_ context.Context, _ store.SystemS
 }
 
 func (m *relayMemory) MarkOutboxEvents(_ context.Context, _ store.SystemScope, outcomes []store.OutboxOutcome, exportDone bool) error {
+	if err := m.fail["mark"]; err != nil {
+		return err
+	}
 	for _, outcome := range outcomes {
 		m.outcomes[outcome.ID] = outcome
 		if outcome.Error == "" {
@@ -203,6 +207,19 @@ func (m *relayMemory) CreateNotificationDelivery(_ context.Context, d *domain.No
 	}
 	m.notifications = append(m.notifications, *d)
 	return nil
+}
+
+func (m *relayMemory) ListRecordEntriesByID(_ context.Context, _ store.SystemScope, ids []string) ([]domain.AuditEvent, error) {
+	if err := m.fail["entries"]; err != nil {
+		return nil, err
+	}
+	var found []domain.AuditEvent
+	for _, entry := range m.entries {
+		if slices.Contains(ids, entry.ID) {
+			found = append(found, entry)
+		}
+	}
+	return found, nil
 }
 
 func (m *relayMemory) CreateAuditEvent(_ context.Context, ev *domain.AuditEvent) error {

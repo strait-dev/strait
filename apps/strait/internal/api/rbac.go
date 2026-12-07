@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/projects"
+	"strait/internal/record"
 	"strait/internal/store"
 	"strait/internal/usage"
 
@@ -1062,15 +1063,11 @@ func (s *Server) handleVerifyAuditChain(ctx context.Context, input *VerifyAuditC
 		return nil, err
 	}
 
-	var (
-		result *domain.AuditChainVerification
-		err    error
-	)
-	if input != nil && input.Incremental {
-		result, err = s.store.VerifyAuditChainIncremental(ctx, projectID)
-	} else {
-		result, err = s.store.VerifyAuditChain(ctx, projectID)
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, huma.Error400BadRequest("project_id is required")
 	}
+	result, err := record.New(s.store).Verify(ctx, scope, input != nil && input.Incremental)
 	if s.metrics != nil && s.metrics.AuditChainVerifyTotal != nil {
 		s.metrics.AuditChainVerifyTotal.Add(ctx, 1)
 	}

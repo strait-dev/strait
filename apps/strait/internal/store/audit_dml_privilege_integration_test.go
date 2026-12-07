@@ -11,15 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// The probe must see a table grant and a grant on a single column: either lets
+// the role rewrite history.
 func TestIntegration_AuditEventsDMLRestricted_DetectsUnsafeColumnUpdateGrant(t *testing.T) {
 	ctx := context.Background()
 
-	got := auditDMLRestrictedAsAppRole(t, ctx, "")
-	require.True(t, got)
-
-	got = auditDMLRestrictedAsAppRole(t, ctx, "GRANT UPDATE (details) ON audit_events TO strait_app")
-	require.False(t, got)
-
+	require.True(t, auditDMLRestrictedAsAppRole(t, ctx, ""))
+	require.False(t, auditDMLRestrictedAsAppRole(t, ctx, "GRANT UPDATE (data) ON record_entries TO strait_app"))
+	require.False(t, auditDMLRestrictedAsAppRole(t, ctx, "GRANT DELETE ON record_entries TO strait_app"))
 }
 
 func auditDMLRestrictedAsAppRole(t *testing.T, ctx context.Context, extraGrant string) bool {
@@ -27,33 +26,23 @@ func auditDMLRestrictedAsAppRole(t *testing.T, ctx context.Context, extraGrant s
 
 	tx, err := testDB.Pool.Begin(ctx)
 	require.NoError(t, err)
-
 	defer func() {
 		if err := tx.Rollback(ctx); err != nil {
 			t.Logf("rollback audit privilege test tx: %v", err)
 		}
 	}()
 
-	stmts := []string{
-		"REVOKE UPDATE, DELETE, TRUNCATE ON audit_events FROM strait_app",
-		"REVOKE UPDATE (details) ON audit_events FROM strait_app",
-		"GRANT SELECT, INSERT ON audit_events TO strait_app",
-		"GRANT UPDATE (signature) ON audit_events TO strait_app",
-	}
+	stmts := []string{"SELECT record_restrict_role('strait_app')"}
 	if extraGrant != "" {
 		stmts = append(stmts, extraGrant)
 	}
 	stmts = append(stmts, "SET LOCAL ROLE strait_app")
 	for _, stmt := range stmts {
-		if _, err := tx.Exec(ctx, stmt); err != nil {
-			require.Failf(t, "test failure",
-
-				"exec %q: %v", stmt, err)
-		}
+		_, err := tx.Exec(ctx, stmt)
+		require.NoError(t, err, stmt)
 	}
 
 	got, err := store.New(tx).AuditEventsDMLRestricted(ctx)
 	require.NoError(t, err)
-
 	return got
 }

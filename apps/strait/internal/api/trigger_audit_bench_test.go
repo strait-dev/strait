@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -200,25 +199,4 @@ func BenchmarkMarshalAndCapDetails_OverCap(b *testing.B) {
 	for range b.N {
 		_, _ = srv.marshalAndCapDetails(context.Background(), domain.AuditActionJobCreated, big)
 	}
-}
-
-// BenchmarkComputeAuditSignature measures the HMAC compute cost per event.
-// Mirrors the bench that would normally live in internal/store/ but uses
-// the api package for local visibility into the hot path.
-func BenchmarkComputeAuditSignature(b *testing.B) {
-	details := json.RawMessage(`{"run_id":"r1","priority":5}`)
-	ev := &domain.AuditEvent{
-		ID:           "ev-1",
-		ProjectID:    "proj-1",
-		ActorID:      "actor-1",
-		ActorType:    "user",
-		Action:       domain.AuditActionJobTriggered,
-		ResourceType: "job",
-		ResourceID:   "job-1",
-		Details:      details,
-		PreviousHash: "0000000000000000000000000000000000000000000000000000000000000000",
-	}
-	_ = ev // placeholder: storing the sig bench in the store package is cleaner
-	// but we keep a doc marker here.
-	b.Skip("see internal/store benchmarks for HMAC compute cost")
 }

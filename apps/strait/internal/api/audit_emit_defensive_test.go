@@ -10,14 +10,15 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestEmitAuditEvent_DetailsSizeCap verifies that oversize details are
-// replaced with a truncation marker and the captured event is well-formed.
-func TestEmitAuditEvent_DetailsSizeCap(t *testing.T) {
+// TestEmitAuditEvent_PassesOversizedDetailsWhole keeps the full payload for the
+// Record, which applies the size cap.
+func TestEmitAuditEvent_PassesOversizedDetailsWhole(t *testing.T) {
 	t.Parallel()
 
 	var captured *domain.AuditEvent
@@ -37,13 +38,12 @@ func TestEmitAuditEvent_DetailsSizeCap(t *testing.T) {
 	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 
-	// Build a payload that serializes to ~32 KiB.
-	bigValue := strings.Repeat("X", 32*1024)
+	// The Record truncates at its cap and keeps the hash of the full data, so
+	// the handler side must hand the whole payload on.
+	bigValue := strings.Repeat("X", store.RecordDataCapBytes+1)
 	srv.emitAuditEvent(ctx, domain.AuditActionJobCreated, "job", "job-1", map[string]any{
-		"name":           "job",
-		"slug":           "job",
-		"execution_mode": "http",
-		"bloat":          bigValue,
+		"name":  "job",
+		"bloat": bigValue,
 	})
 
 	mu.Lock()
@@ -51,23 +51,8 @@ func TestEmitAuditEvent_DetailsSizeCap(t *testing.T) {
 	require.NotNil(t, captured)
 
 	var details map[string]any
-	require.NoError(t, json.Unmarshal(captured.
-		Details,
-		&details))
-
-	if truncated, _ := details["_truncated"].(bool); !truncated {
-		assert.Failf(t, "test failure",
-
-			"expected _truncated=true, got %v", details)
-	}
-	origBytes, _ := details["original_bytes"].(float64)
-	assert.GreaterOrEqual(t, int(origBytes),
-		32*1024,
-	)
-	assert.LessOrEqual(t, len(captured.
-		Details,
-	), auditMaxDetailsBytes,
-	)
+	require.NoError(t, json.Unmarshal(captured.Details, &details))
+	assert.Equal(t, bigValue, details["bloat"])
 }
 
 // TestEmitAuditEvent_RejectsMissingActorOnUserRequest verifies emit is

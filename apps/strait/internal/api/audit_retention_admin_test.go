@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -68,7 +69,7 @@ func TestGetAuditRetention_ProjectOverride(t *testing.T) {
 
 	out, err := srv.handleGetAuditRetention(adminCtx("proj-a"), &GetAuditRetentionInput{ID: "proj-a"})
 	require.NoError(t, err)
-	assert.Equal(t, 30, out.Body.Days)
+	assert.Equal(t, 400, out.Body.Days)
 	assert.False(
 		t, out.Body.InheritedFromDefault,
 	)
@@ -141,7 +142,7 @@ func TestPutAuditRetention_PersistsAndEmitsAudit(t *testing.T) {
 	srv := newTestServerWithRetentionConfig(t, ms, 365)
 
 	in := &UpdateAuditRetentionInput{ID: "proj-a"}
-	in.Body.Days = 30
+	in.Body.Days = 400
 	out, err := srv.handleSetAuditRetention(adminCtx("proj-a"), in)
 	require.NoError(t, err)
 	require.False(t, out == nil ||
@@ -149,18 +150,18 @@ func TestPutAuditRetention_PersistsAndEmitsAudit(t *testing.T) {
 			ProjectID !=
 			"proj-a" ||
 		out.Body.
-			Days != 30)
+			Days != 400)
 
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(
 		t, "proj-a", storedProject,
 	)
-	assert.Equal(t, 30, storedDays)
+	assert.Equal(t, 400, storedDays)
 	require.True(
 		t, selfAuditHit)
 	assert.InDelta(t, 90, seenOldDays, 1e-9)
-	assert.InDelta(t, 30, seenNewDays, 1e-9)
+	assert.InDelta(t, 400, seenNewDays, 1e-9)
 }
 
 func TestPutAuditRetention_RejectsNegative(t *testing.T) {
@@ -180,7 +181,30 @@ func TestPutAuditRetention_RejectsNegative(t *testing.T) {
 	_, err := srv.handleSetAuditRetention(adminCtx("proj-a"), in)
 	require.Error(t, err)
 	assert.Contains(t,
-		err.Error(), ">= 0")
+		err.Error(), "keep forever")
+}
+
+// REC-085: a retention shorter than one year is refused; zero keeps every entry.
+func TestPutAuditRetention_RejectsBelowFloor(t *testing.T) {
+	t.Parallel()
+	for _, days := range []int{1, 30, 364} {
+		t.Run(fmt.Sprintf("REC-085 %d days", days), func(t *testing.T) {
+			t.Parallel()
+			ms := &APIStoreMock{
+				SetAuditRetentionDaysFunc: func(context.Context, string, int) error {
+					assert.Fail(t, "Set must not be called below the retention floor")
+					return nil
+				},
+			}
+			srv := newTestServer(t, ms, nil, nil)
+
+			in := &UpdateAuditRetentionInput{ID: "proj-a"}
+			in.Body.Days = days
+			_, err := srv.handleSetAuditRetention(adminCtx("proj-a"), in)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "between 365")
+		})
+	}
 }
 
 func TestPutAuditRetention_RejectsOverflowDays(t *testing.T) {
@@ -200,7 +224,7 @@ func TestPutAuditRetention_RejectsOverflowDays(t *testing.T) {
 	_, err := srv.handleSetAuditRetention(adminCtx("proj-a"), in)
 	require.Error(t, err)
 	assert.Contains(t,
-		err.Error(), "maximum")
+		err.Error(), "36500")
 }
 
 func TestPutAuditRetention_AuditFailureFailsRequest(t *testing.T) {
@@ -214,7 +238,7 @@ func TestPutAuditRetention_AuditFailureFailsRequest(t *testing.T) {
 		SetAuditRetentionDaysFunc: func(_ context.Context, projectID string, days int) error {
 			require.False(t, projectID !=
 				"proj-a" ||
-				days != 30,
+				days != 400,
 			)
 
 			setCalls.Add(1)
@@ -232,7 +256,7 @@ func TestPutAuditRetention_AuditFailureFailsRequest(t *testing.T) {
 	srv := newTestServerWithRetentionConfig(t, ms, 365)
 
 	in := &UpdateAuditRetentionInput{ID: "proj-a"}
-	in.Body.Days = 30
+	in.Body.Days = 400
 	_, err := srv.handleSetAuditRetention(adminCtx("proj-a"), in)
 	require.True(
 		t, isHumaStatusError(err, 500))
@@ -291,7 +315,7 @@ func TestPutAuditRetention_RequiresAdmin(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
 	in := &UpdateAuditRetentionInput{ID: "proj-a"}
-	in.Body.Days = 30
+	in.Body.Days = 400
 	_, err := srv.handleSetAuditRetention(nonAdminCtx("proj-a"), in)
 	require.Error(t, err)
 	assert.Contains(t,
@@ -303,7 +327,7 @@ func TestPutAuditRetention_RejectsCrossTenant(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
 	in := &UpdateAuditRetentionInput{ID: "proj-b"}
-	in.Body.Days = 30
+	in.Body.Days = 400
 	_, err := srv.handleSetAuditRetention(adminCtx("proj-a"), in)
 	require.Error(t, err)
 	assert.Contains(t,

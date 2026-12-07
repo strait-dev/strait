@@ -1,7 +1,6 @@
 -- Row level security: which tables enforce it and the tenant isolation policies.
 
 ALTER TABLE api_keys ENABLE ROW LEVEL SECURITY;
-ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE batch_operations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cost_stats_hourly ENABLE ROW LEVEL SECURITY;
 ALTER TABLE environments ENABLE ROW LEVEL SECURITY;
@@ -19,6 +18,10 @@ ALTER TABLE jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE log_drains ENABLE ROW LEVEL SECURITY;
 ALTER TABLE notification_channels ENABLE ROW LEVEL SECURITY;
 ALTER TABLE notification_deliveries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE record_checkpoints ENABLE ROW LEVEL SECURITY;
+ALTER TABLE record_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE record_heads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE record_legal_holds ENABLE ROW LEVEL SECURITY;
 ALTER TABLE resource_policies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tag_policies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE webhook_deliveries ENABLE ROW LEVEL SECURITY;
@@ -31,7 +34,6 @@ ALTER TABLE workflow_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workflows ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE api_keys FORCE ROW LEVEL SECURITY;
-ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
 ALTER TABLE batch_operations FORCE ROW LEVEL SECURITY;
 ALTER TABLE cost_stats_hourly FORCE ROW LEVEL SECURITY;
 ALTER TABLE environments FORCE ROW LEVEL SECURITY;
@@ -49,6 +51,10 @@ ALTER TABLE jobs FORCE ROW LEVEL SECURITY;
 ALTER TABLE log_drains FORCE ROW LEVEL SECURITY;
 ALTER TABLE notification_channels FORCE ROW LEVEL SECURITY;
 ALTER TABLE notification_deliveries FORCE ROW LEVEL SECURITY;
+ALTER TABLE record_checkpoints FORCE ROW LEVEL SECURITY;
+ALTER TABLE record_entries FORCE ROW LEVEL SECURITY;
+ALTER TABLE record_heads FORCE ROW LEVEL SECURITY;
+ALTER TABLE record_legal_holds FORCE ROW LEVEL SECURITY;
 ALTER TABLE resource_policies FORCE ROW LEVEL SECURITY;
 ALTER TABLE tag_policies FORCE ROW LEVEL SECURITY;
 ALTER TABLE webhook_deliveries FORCE ROW LEVEL SECURITY;
@@ -71,8 +77,6 @@ CREATE FUNCTION rls_project_id() RETURNS uuid
     END;
 
 CREATE POLICY tenant_isolation ON api_keys USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
-
-CREATE POLICY tenant_isolation ON audit_events USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON batch_operations USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
@@ -111,6 +115,14 @@ CREATE POLICY tenant_isolation ON log_drains USING (((project_id = rls_project_i
 CREATE POLICY tenant_isolation ON notification_channels USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON notification_deliveries USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+
+CREATE POLICY tenant_isolation ON record_checkpoints USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+
+CREATE POLICY tenant_isolation ON record_entries USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+
+CREATE POLICY tenant_isolation ON record_heads USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+
+CREATE POLICY tenant_isolation ON record_legal_holds USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
 CREATE POLICY tenant_isolation ON resource_policies USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
 
