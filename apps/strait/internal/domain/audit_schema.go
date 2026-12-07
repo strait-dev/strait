@@ -653,6 +653,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"project_id"},
 		Description: "Run held by a cost budget approved.",
 	},
+	AuditActionCostBudgetTimezoneUpdated: {
+		Required:    []string{"timezone"},
+		Description: "Time zone of an organization's cost budgets changed.",
+	},
 	AuditActionAnomalyConfigUpdated: {
 		Required:    []string{"warning_threshold", "critical_threshold"},
 		Description: "Anomaly detection thresholds updated.",

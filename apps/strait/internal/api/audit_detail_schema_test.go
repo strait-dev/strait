@@ -175,6 +175,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionCostBudgetUpdated:               {"period": "day", "limit_microusd": int64(5000000), "on_breach": "hold"},
 	domain.AuditActionCostBudgetDeleted:               {"scope": "project"},
 	domain.AuditActionCostHoldApproved:                {"project_id": "proj-1"},
+	domain.AuditActionCostBudgetTimezoneUpdated:       {"timezone": "Asia/Tokyo"},
 	domain.AuditActionAnomalyConfigUpdated:            {"warning_threshold": 1.5, "critical_threshold": 2.0},
 	domain.AuditActionWorkerConnected:                 {"worker_id": "wkr-1", "hostname": "host-a"},
 	domain.AuditActionWorkerDisconnected:              {"worker_id": "wkr-1"},

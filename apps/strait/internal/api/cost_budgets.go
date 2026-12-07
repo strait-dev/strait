@@ -507,6 +507,9 @@ func (s *Server) handlePutOrgCostTimezone(ctx context.Context, input *PutOrgCost
 	if err := s.budgetService.SetOrgTimezone(ctx, scope, input.Body.Timezone); err != nil {
 		return nil, budgetAPIError(err, "set organization timezone")
 	}
+	s.emitAuditEvent(auditContextInOrg(ctx, scope), domain.AuditActionCostBudgetTimezoneUpdated, "organization", input.OrgID, map[string]any{
+		"timezone": input.Body.Timezone,
+	})
 	return &OrgCostTimezoneOutput{Body: input.Body}, nil
 }
 

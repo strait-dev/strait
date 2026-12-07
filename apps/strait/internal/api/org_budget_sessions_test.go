@@ -122,6 +122,23 @@ func TestSessionOrganizationBudgets(t *testing.T) {
 		assert.Equal(t, sessTestUser, event.ActorID)
 	})
 
+	t.Run("a time zone change is audited with the organization and the new zone", func(t *testing.T) {
+		t.Parallel()
+		w, budgets, ms := serve(t, "org-1", domain.OrgRoleOwner, false,
+			sessRequest(issuer.token(t, time.Now()), http.MethodPut, base+"cost-budget-timezone", `{"timezone":"Asia/Tokyo"}`))
+
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Equal(t, []string{"Asia/Tokyo"}, budgets.timezones)
+		require.NotEmpty(t, ms.AppendAuditEventsCalls())
+		event := ms.AppendAuditEventsCalls()[0].Events[0]
+		assert.Equal(t, domain.AuditActionCostBudgetTimezoneUpdated, event.Action)
+		assert.Equal(t, sessTestProject, event.ProjectID)
+		assert.Equal(t, sessTestUser, event.ActorID)
+		assert.Equal(t, "organization", event.ResourceType)
+		assert.Equal(t, "org-1", event.ResourceID)
+		assert.Contains(t, string(event.Details), `"timezone":"Asia/Tokyo"`)
+	})
+
 	t.Run("SEC-004 the management secret acting in another organization's project reads none", func(t *testing.T) {
 		t.Parallel()
 		request := authedRequest(http.MethodPut, "/v1/organizations/org-2/cost-budgets", `{"period":"day","limit_microusd":5,"on_breach":"block"}`)

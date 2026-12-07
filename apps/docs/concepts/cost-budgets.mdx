@@ -110,7 +110,7 @@ An organization budget counts the spend of every project in the organization. Re
 | `GET /v1/organizations/{orgID}/cost-budgets` | Lists the budgets and the timezone. |
 | `PUT /v1/organizations/{orgID}/cost-budgets` | Sets the budget of a `period`. |
 | `DELETE /v1/organizations/{orgID}/cost-budgets/{budgetID}` | Removes a budget. |
-| `PUT /v1/organizations/{orgID}/cost-budget-timezone` | Sets the timezone, as an IANA name such as `Europe/Berlin`. |
+| `PUT /v1/organizations/{orgID}/cost-budget-timezone` | Sets the timezone, as an IANA name such as `Europe/Berlin`. The change is written to the audit log. |
 
 ## When several budgets apply
 

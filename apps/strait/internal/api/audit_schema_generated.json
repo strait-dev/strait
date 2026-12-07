@@ -746,6 +746,31 @@
         "bearer"
       ]
     },
+    "cost_budget.timezone_updated": {
+      "type": "object",
+      "description": "Time zone of an organization's cost budgets changed.",
+      "properties": {
+        "timezone": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["timezone"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "cost_budget.updated": {
       "type": "object",
       "description": "Cost budget created or changed.",

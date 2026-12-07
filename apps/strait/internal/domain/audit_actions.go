@@ -209,7 +209,9 @@ const (
 	AuditActionCostBudgetUpdated    = "cost_budget.updated"
 	AuditActionCostBudgetDeleted    = "cost_budget.deleted"
 	AuditActionCostHoldApproved     = "cost_hold.approved"
-	AuditActionAnomalyConfigUpdated = "anomaly_config.updated"
+	// An organization's day and month budgets reset in its time zone.
+	AuditActionCostBudgetTimezoneUpdated = "cost_budget.timezone_updated"
+	AuditActionAnomalyConfigUpdated      = "anomaly_config.updated"
 
 	// Worker connections (gRPC streaming).
 	AuditActionWorkerConnected         = "worker.connected"
@@ -375,6 +377,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionCostBudgetUpdated:               {},
 	AuditActionCostBudgetDeleted:               {},
 	AuditActionCostHoldApproved:                {},
+	AuditActionCostBudgetTimezoneUpdated:       {},
 	AuditActionAnomalyConfigUpdated:            {},
 	AuditActionWorkerConnected:                 {},
 	AuditActionWorkerDisconnected:              {},
