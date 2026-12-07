@@ -20,7 +20,8 @@ import (
 type Config struct {
 	DatabaseURL string `env:"DATABASE_URL" secret:"true"`
 	// DatabaseDirectURL reaches PostgreSQL without a transaction-mode pooler, for
-	// the session the outbox relay holds. Empty means DatabaseURL is direct.
+	// the sessions that listen for wakes: the outbox relay's and the executors'.
+	// Empty means DatabaseURL is direct.
 	DatabaseDirectURL string `env:"DATABASE_DIRECT_URL" secret:"true"`
 	// DatabasePurgeURL connects as the strait_purge role, the only one that may
 	// delete a purged project's Record. Empty means the Record is kept.

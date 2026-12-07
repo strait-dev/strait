@@ -22,6 +22,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/telemetry"
 	"strait/internal/usage"
+	"strait/internal/wake"
 	"strait/internal/webhook"
 	"strait/internal/workflow"
 
@@ -200,7 +201,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	// DB pool must be deferred before the exporter so LIFO order ensures:
 	// exporter.Stop() (flush + goroutine drain) runs before dbPool.Close().
-	dbPool, err := connectDatabase(ctx, cfg)
+	waker := wake.New(slog.Default())
+	dbPool, err := connectDatabase(ctx, cfg, waker.Instrument)
 	if err != nil {
 		if chClient != nil {
 			_ = chClient.Close()
@@ -208,6 +210,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return err
 	}
 	defer dbPool.Close()
+	defer startWaker(ctx, waker, dbPool)()
 	if chClient != nil {
 		defer chClient.Close()
 	}

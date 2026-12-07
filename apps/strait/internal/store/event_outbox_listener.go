@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"time"
 
+	"strait/internal/wake"
+
 	"github.com/jackc/pgx/v5"
 )
 
 const (
-	// outboxChannel is notified by the insert trigger of event_outbox.
-	outboxChannel = "strait_outbox"
+	// outboxChannel is notified after a transaction that wrote events commits.
+	outboxChannel = wake.Outbox
 	// outboxRelayLockID is the session advisory lock that makes one relay the
 	// leader.
 	outboxRelayLockID int64 = 900_100_040

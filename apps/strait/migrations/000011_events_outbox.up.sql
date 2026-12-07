@@ -108,14 +108,16 @@ CREATE TABLE event_outbox_relay (
 
 INSERT INTO event_outbox_relay DEFAULT VALUES;
 
--- Wakes the relay. PostgreSQL delivers the notification only when the transaction commits, and
--- folds repeats within one transaction into one.
+-- Tells the writing session that its transaction owes the relay a wake. The transaction sends
+-- no NOTIFY itself, which would make every such commit queue on one database-wide lock: the
+-- server sends one after the commit (internal/wake). The relay polls too.
 CREATE FUNCTION notify_event_outbox() RETURNS trigger
     LANGUAGE plpgsql
+    SET client_min_messages = notice
     AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM inserted) THEN
-        PERFORM pg_notify('strait_outbox', '');
+        RAISE NOTICE USING ERRCODE = 'SW001', MESSAGE = 'strait_outbox';
     END IF;
     RETURN NULL;
 END;

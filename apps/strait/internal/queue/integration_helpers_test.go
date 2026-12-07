@@ -15,6 +15,7 @@ import (
 	"strait/internal/testutil"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,13 +41,14 @@ func TestMain(m *testing.M) {
 
 func mustQueue(t *testing.T) *queue.PgQueQueue {
 	t.Helper()
-	require.False(t, testDB ==
-		nil ||
-		testDB.Pool ==
-			nil,
-	)
+	require.NotNil(t, testDB)
+	return queueOn(t, testDB.Pool)
+}
 
-	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
+// queueOn is a queue that writes through pool.
+func queueOn(t *testing.T, pool *pgxpool.Pool) *queue.PgQueQueue {
+	t.Helper()
+	q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "queue-" + newID(),
 		ReceiveWindow: 100,

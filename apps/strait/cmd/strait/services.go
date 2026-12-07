@@ -126,7 +126,7 @@ func logProfilingStartup(logger *slog.Logger, cfg *config.Config) {
 
 // connectDatabase creates and verifies a Postgres connection pool.
 // It retries with exponential backoff up to 5 times on transient failures.
-func connectDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
+func connectDatabase(ctx context.Context, cfg *config.Config, instrument ...func(*pgxpool.Config)) (*pgxpool.Pool, error) {
 	poolConfig, err := store.NewPoolConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -137,6 +137,9 @@ func connectDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, er
 		tracers = append(tracers, otelpgx.NewTracer(), telemetry.SentryPGXTracer{})
 	}
 	poolConfig.ConnConfig.Tracer = multitracer.New(tracers...)
+	for _, hook := range instrument {
+		hook(poolConfig)
+	}
 
 	const maxRetries = 5
 	var pool *pgxpool.Pool
@@ -287,7 +290,7 @@ func retrySleep(ctx context.Context, attempt int) error {
 // left nil: a typed nil in an interface would read as configured.
 func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	cfg := deps.config
-	directURL := outboxListenURL(cfg)
+	directURL := listenURL(cfg)
 	relayCfg := events.Config{
 		Store: events.NewStore(deps.queries),
 		Dial: func(ctx context.Context) (events.Listener, error) {
@@ -318,10 +321,11 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	return events.NewRelay(relayCfg)
 }
 
-// outboxListenURL is where the relay's own session connects. The leader lock and
-// LISTEN belong to one server session, which a transaction-mode pooler does not
-// keep, so the direct URL wins when one is set.
-func outboxListenURL(cfg *config.Config) string {
+// listenURL is where the sessions that listen for wakes connect: the relay's and
+// the executors'. LISTEN, like the relay's leader lock, belongs to one server
+// session, which a transaction-mode pooler does not keep, so the direct URL wins
+// when one is set.
+func listenURL(cfg *config.Config) string {
 	if cfg.DatabaseDirectURL != "" {
 		return cfg.DatabaseDirectURL
 	}
@@ -851,7 +855,7 @@ func startWorker(deps workerRuntimeDeps) {
 	)
 
 	p := worker.NewPool(poolConcurrency, poolOpts...)
-	notifier := queue.NewQueueNotifier(cfg.DatabaseURL, slog.Default())
+	notifier := queue.NewQueueNotifier(listenURL(cfg), slog.Default())
 	wake := notifier.Wake()
 	g.Go(func(ctx context.Context) error {
 		notifier.Run(ctx)

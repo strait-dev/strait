@@ -101,6 +101,7 @@ var sharedDirs = []string{
 	"internal/store",
 	"internal/telemetry",
 	"internal/testutil",
+	"internal/wake",
 }
 
 // workersCurrentDir holds the workers module's code, so an edge to workers is
@@ -191,7 +192,7 @@ func sharedUnits() []Unit {
 		{Name: "ratelimit", Dir: "internal/ratelimit", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors", "internal/telemetry"}},
 		{
 			Name: "store", Dir: "internal/store", Kind: KindShared, Driver: true,
-			Imports: []string{"internal/config", "internal/crashpoint", "internal/crypto", "internal/domain", "internal/errors", "internal/telemetry", "migrations"},
+			Imports: []string{"internal/config", "internal/crashpoint", "internal/crypto", "internal/domain", "internal/errors", "internal/telemetry", "internal/wake", "migrations"},
 		},
 		{
 			Name: "telemetry", Dir: "internal/telemetry", Kind: KindShared,
@@ -199,6 +200,8 @@ func sharedUnits() []Unit {
 		},
 		// testutil starts real databases for tests and is not in the binary.
 		{Name: "testutil", Dir: "internal/testutil", Kind: KindShared, Driver: true, Imports: append(slices.Clone(sharedDirs), "migrations")},
+		// wake is the pool hook that sends a node's wakes after its commits.
+		{Name: "wake", Dir: "internal/wake", Kind: KindShared, Driver: true},
 	}
 }
 

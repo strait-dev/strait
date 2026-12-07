@@ -199,7 +199,9 @@ func TestQueueNotifyTrigger_SingleEnqueueEmitsOneWake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	q := mustQueue(t)
+	// Wakes are sent after the commit, by the pool that made it.
+	pool := testutil.WakingPool(t, testDB.ConnStr)
+	q := queueOn(t, pool)
 	st := mustStore(t)
 	mustClean(t, ctx)
 	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-single"))
@@ -219,7 +221,9 @@ func TestQueueNotifyTrigger_BatchEnqueueEmitsOneWake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	q := mustQueue(t)
+	// Wakes are sent after the commit, by the pool that made it.
+	pool := testutil.WakingPool(t, testDB.ConnStr)
+	q := queueOn(t, pool)
 	st := mustStore(t)
 	mustClean(t, ctx)
 	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-batch"))
@@ -245,7 +249,9 @@ func TestQueueNotifyTrigger_StatusUpdateQueuedEmitsOneWakePerStatement(t *testin
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	q := mustQueue(t)
+	// Wakes are sent after the commit, by the pool that made it.
+	pool := testutil.WakingPool(t, testDB.ConnStr)
+	q := queueOn(t, pool)
 	st := mustStore(t)
 	mustClean(t, ctx)
 	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-update-queued"))
@@ -267,7 +273,7 @@ func TestQueueNotifyTrigger_StatusUpdateQueuedEmitsOneWakePerStatement(t *testin
 
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
-	if _, err := testDB.Pool.Exec(ctx, `
+	if _, err := pool.Exec(ctx, `
 		UPDATE runs
 		SET state = 'queued', scheduled_at = NULL
 		WHERE id = ANY($1)
@@ -286,7 +292,9 @@ func TestQueueNotifyTrigger_NonQueuedTransitionEmitsNoWake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	q := mustQueue(t)
+	// Wakes are sent after the commit, by the pool that made it.
+	pool := testutil.WakingPool(t, testDB.ConnStr)
+	q := queueOn(t, pool)
 	st := mustStore(t)
 	mustClean(t, ctx)
 	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-nonqueued"))
@@ -296,7 +304,7 @@ func TestQueueNotifyTrigger_NonQueuedTransitionEmitsNoWake(t *testing.T) {
 
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
-	if _, err := testDB.Pool.Exec(ctx, `
+	if _, err := pool.Exec(ctx, `
 		UPDATE runs
 		SET state = 'running', started_at = NOW()
 		WHERE id = $1

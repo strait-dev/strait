@@ -95,8 +95,9 @@ entries in the `seq` ranges that `record.appended` events name.
 
 ## How it works
 
-1. A change and its event commit together. A statement trigger on `event_outbox` sends
-   `NOTIFY strait_outbox`.
+1. A change and its event commit together. After the commit the writing node notifies
+   `strait_outbox`, at most once every few milliseconds ([wake](../wake/README.md)). The writing
+   transaction sends nothing itself.
 2. Each node dials a listener and tries the advisory lock. The one that gets it listens, raises
    the fence on that same session, and drains, running passes for as long as they find events.
    Then it waits for a notification, at most the poll interval (250 ms). A notification can be

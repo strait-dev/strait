@@ -552,7 +552,7 @@ func TestPgQue_ActivateDueRunsPromotesReadyRetries(t *testing.T) {
 	defer cancel()
 	mustClean(t, ctx)
 	st := mustStore(t)
-	q := mustPgQueQueue(t)
+	q := queueOn(t, testutil.WakingPool(t, testDB.ConnStr))
 	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-ready-retry"))
 	run := &domain.JobRun{
 		ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, Status: domain.RunStateQueued,

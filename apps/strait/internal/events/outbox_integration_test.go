@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
@@ -49,6 +50,8 @@ func TestMain(m *testing.M) {
 type outboxFixture struct {
 	ctx     context.Context
 	queries *store.Queries
+	// writer wakes the relay after its commits, as the server's pool does.
+	writer  *pgxpool.Pool
 	project string
 	job     *domain.Job
 }
@@ -64,7 +67,7 @@ func newOutboxFixture(t *testing.T) outboxFixture {
 	require.NoError(t, err)
 	queries.SetAuditSigningKey(key)
 
-	f := outboxFixture{ctx: ctx, queries: queries}
+	f := outboxFixture{ctx: ctx, queries: queries, writer: testutil.WakingPool(t, eventsDB.ConnStr)}
 	f.project, f.job = f.newProject(t, "a")
 	// Creating the project and job publishes cache events no test asks about.
 	f.clearOutbox(t)
@@ -105,7 +108,7 @@ func (f outboxFixture) event(aggregate string) events.Event {
 // publish commits the events in one transaction.
 func (f outboxFixture) publish(t *testing.T, published ...events.Event) {
 	t.Helper()
-	require.NoError(t, pgx.BeginFunc(f.ctx, eventsDB.Pool, func(tx pgx.Tx) error {
+	require.NoError(t, pgx.BeginFunc(f.ctx, f.writer, func(tx pgx.Tx) error {
 		return events.Publish(f.ctx, tx, published...)
 	}))
 }
@@ -141,7 +144,7 @@ func TestOutboxPublishTransaction(t *testing.T) {
 		notifications := f.listen(t)
 		span := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{7}, SpanID: trace.SpanID{8}, TraceFlags: trace.FlagsSampled})
 
-		tx, err := eventsDB.Pool.Begin(f.ctx)
+		tx, err := f.writer.Begin(f.ctx)
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback(f.ctx) }()
 		require.NoError(t, events.Publish(trace.ContextWithSpanContext(f.ctx, span), tx, f.event("run-1")))
@@ -168,7 +171,7 @@ func TestOutboxPublishTransaction(t *testing.T) {
 		f := newOutboxFixture(t)
 		notifications := f.listen(t)
 
-		tx, err := eventsDB.Pool.Begin(f.ctx)
+		tx, err := f.writer.Begin(f.ctx)
 		require.NoError(t, err)
 		require.NoError(t, events.Publish(f.ctx, tx, f.event("run-1")))
 		require.NoError(t, tx.Rollback(f.ctx))
@@ -213,7 +216,7 @@ func TestOutboxPublishTransaction(t *testing.T) {
 		f := newOutboxFixture(t)
 		notifications := f.listen(t)
 
-		tx, err := eventsDB.Pool.Begin(f.ctx)
+		tx, err := f.writer.Begin(f.ctx)
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback(f.ctx) }()
 		require.NoError(t, events.Publish(f.ctx, tx, f.event("run-1"), f.event("run-2"), f.event("run-3")))

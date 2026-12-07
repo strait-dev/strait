@@ -51,8 +51,9 @@ and queue samplers.
    transaction) writes the `runs` row and, when the run is ready, a PgQue ready event in
    the same transaction (`internal/queue/pgque_enqueue.go`). Future enqueues go through the
    enqueue outbox (`internal/queue/outbox.go`).
-3. **Wake and claim.** In `worker` mode the executor wakes on Postgres LISTEN/NOTIFY
-   (`queue.NewQueueNotifier`) or its poll interval, then claims up to its free capacity
+3. **Wake and claim.** After the commit the writing node notifies `strait_queue_wake`
+   ([`internal/wake`](../../internal/wake/README.md)). In `worker` mode the executor wakes on it
+   (`queue.NewQueueNotifier`) or on its poll interval, then claims up to its free capacity
    (`internal/worker/executor_dequeue.go`): HTTP runs first, then runs for worker queues that
    have a connected worker on this replica. Fair-share mode round-robins across partitions.
 4. **Dispatch.** The claimed run is `running`; the executor checks the endpoint guards
@@ -102,13 +103,14 @@ itself; check there first.
 | `worker/` | Dequeue loop, executor pool, endpoint guards, retries, graceful drain |
 | `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
 | `workflow/` | Pipeline engine: step progression, conditions, undo (compensation), durable waits |
-| `queue/` | PgQue enqueue and claim, the enqueue outbox, backpressure, LISTEN/NOTIFY |
+| `queue/` | PgQue enqueue and claim, the enqueue outbox, backpressure, the executors' listener |
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |
 | `store/` | Raw `pgx/v5` data access, one file per table area |
 | `domain/` | Types, run and pipeline FSMs, execution modes |
 | `clickhouse/` | Optional analytics export, schema, exporter |
 | `webhook/` | HMAC delivery, retry, circuit breaker, review queue |
 | `events/` | Transactional event outbox and its relay |
+| `wake/` | The notification a node sends after its commits, to wake the relay and the executors |
 | `record/` | The Record: one hash chain of audit events per project, its verification, export and retention |
 | `pubsub/` | Redis (production) and in-memory (tests) pub/sub for SSE |
 | `logdrain/` | Datadog, Splunk, and HTTP log forwarding |
@@ -171,10 +173,11 @@ by [`internal/depguardcheck`](../../internal/depguardcheck/README.md).
 Around the table:
 
 - Every module may use the shared packages: `domain`, `store`, the generated worker protocol
-  types, `crypto`, `config`, `telemetry`, `testutil`, `errors`, and `crashpoint`. `rules`
+  types, `crypto`, `config`, `telemetry`, `testutil`, `errors`, `crashpoint`, and `wake`. `rules`
   keeps only `domain` and `errors`, and may not read the clock, the network, or the process.
 - `domain`, `crypto`, and `errors` import no module.
-- Only `internal/store` imports the database driver (`pgx`).
+- Only `internal/store` imports the database driver (`pgx`), and `internal/wake`, which hooks
+  the pool's connections.
 - `httputil`, the SSRF-guarded client, is imported only by `dispatch` and the sinks.
   `cache` and `ratelimit` are imported by `runs`, `rest`, and `access`.
 - `cmd/strait` may import anything, but only its wiring files use the store and the driver.

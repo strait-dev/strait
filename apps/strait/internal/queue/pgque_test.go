@@ -2639,29 +2639,6 @@ func TestPgQueRecordReadyEmitBatchSkipsEmptyAndWrapsExecError(t *testing.T) {
 	require.Equal(t, 1, execCalls)
 }
 
-func TestNotifyExecutorQueueWakeSkipsEmptyAndWrapsExecError(t *testing.T) {
-	ctx := context.Background()
-	var execCalls int
-	wantErr := errors.New("notify failed")
-	db := &mockDBTX{
-		execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-			execCalls++
-			require.Contains(t, sql, "pg_notify")
-			require.Equal(t, QueueWakeChannel, args[0])
-			require.Equal(t, "reason:2", args[1])
-			return pgconn.CommandTag{}, wantErr
-		},
-	}
-
-	require.NoError(t, notifyExecutorQueueWake(ctx, db, "reason", 0))
-	require.Equal(t, 0, execCalls)
-
-	err := notifyExecutorQueueWake(ctx, db, "reason", 2)
-	require.ErrorContains(t, err, "pgque notify executor wake")
-	require.ErrorIs(t, err, wantErr)
-	require.Equal(t, 1, execCalls)
-}
-
 func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 	ctx := context.Background()
 
@@ -2891,7 +2868,7 @@ func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testi
 	})
 }
 
-func TestPgQueActivateDueRunsSendsReadyEventsAndHandlesNotifyAndCommitErrors(t *testing.T) {
+func TestPgQueActivateDueRunsSendsReadyEventsAndHandlesCommitErrors(t *testing.T) {
 	ctx := context.Background()
 
 	newTx := func(t *testing.T, execErr func(string) error, commitErr error) *readyMockTx {
@@ -2942,30 +2919,6 @@ func TestPgQueActivateDueRunsSendsReadyEventsAndHandlesNotifyAndCommitErrors(t *
 			},
 		}
 	}
-
-	t.Run("notify error", func(t *testing.T) {
-		wantErr := errors.New("notify failed")
-		tx := newTx(t, func(sql string) error {
-			if strings.Contains(sql, "pg_notify") {
-				return wantErr
-			}
-			return nil
-		}, nil)
-		db := &mockTxDBTX{
-			beginFn: func(context.Context) (pgx.Tx, error) {
-				return tx, nil
-			},
-		}
-		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
-		q.routeState(pgQueHTTPRouteKey).configured.Store(true)
-
-		count, err := q.ActivateDueRuns(ctx, 2)
-
-		require.ErrorContains(t, err, "pgque notify executor wake")
-		require.ErrorIs(t, err, wantErr)
-		require.Zero(t, count)
-		require.Zero(t, tx.commitCalls)
-	})
 
 	t.Run("commit error", func(t *testing.T) {
 		wantErr := errors.New("commit failed")

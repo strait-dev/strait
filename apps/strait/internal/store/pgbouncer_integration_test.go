@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"strings"
@@ -15,8 +16,10 @@ import (
 	"strait/internal/config"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/wake"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -129,6 +132,27 @@ func pgbouncerPool(t *testing.T, cfg *config.Config) *pgxpool.Pool {
 	pool, err := pgxpool.NewWithConfig(context.Background(), poolConfig)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
+	return pool
+}
+
+// wakingPgbouncerPool is a pooled server pool that sends the wakes its commits
+// owe.
+func wakingPgbouncerPool(t *testing.T, cfg *config.Config) *pgxpool.Pool {
+	t.Helper()
+	poolConfig, err := store.NewPoolConfig(cfg)
+	require.NoError(t, err)
+	waker := wake.New(slog.New(slog.DiscardHandler))
+	waker.Instrument(poolConfig)
+	pool, err := pgxpool.NewWithConfig(context.Background(), poolConfig)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg conc.WaitGroup
+	wg.Go(func() { waker.Run(ctx, pool) })
+	t.Cleanup(func() {
+		cancel()
+		wg.Wait()
+		pool.Close()
+	})
 	return pool
 }
 
@@ -288,15 +312,16 @@ func TestDB075TimeoutsThroughTransactionModePooler(t *testing.T) {
 	})
 }
 
-// The relay listens on its own direct session while writers use the pooler. A
-// notification is sent at commit, whichever connection committed.
+// The relay listens on its own direct session while writers use the pooler. The
+// writer's node learns from a notice, which the pooler forwards, that its commit
+// owes a wake, and sends it through the pooler.
 func TestPgBouncerOutboxNotifyReachesTheListener(t *testing.T) {
 	t.Run("EVT-023 EVT-024 a pooled writer wakes a direct listener", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		upstreamDB, endpoint := pgbouncerEndpoint(t, 2)
 		cfg := pgbouncerServerConfig(t, endpoint)
-		pooled := pgbouncerPool(t, cfg)
+		pooled := wakingPgbouncerPool(t, cfg)
 
 		direct, err := upstreamDB.Pool.Acquire(ctx)
 		require.NoError(t, err)

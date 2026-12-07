@@ -667,11 +667,13 @@ CREATE TRIGGER trg_runs_touch BEFORE UPDATE ON runs
           OR (OLD.timeline_events = NEW.timeline_events AND OLD.timeline_dropped = NEW.timeline_dropped))
     EXECUTE FUNCTION touch_run_updated_at();
 
--- Wakes idle executors when runs become queued. The notification is a hint; executors poll too.
--- The payload names only the transaction, so PostgreSQL sends one wake for a transaction that
--- queues many runs one statement at a time.
+-- Tells the writing session that its transaction owes idle executors a wake. The transaction
+-- sends no NOTIFY itself, which would make every such commit queue on one database-wide lock:
+-- the server sends one after the commit (internal/wake). The notice has SQLSTATE SW001 and
+-- names the channel. It is a hint; executors poll too.
 CREATE FUNCTION notify_queue_wake_insert_stmt() RETURNS trigger
     LANGUAGE plpgsql
+    SET client_min_messages = notice
     AS $$
 DECLARE
   queued_count bigint;
@@ -681,10 +683,7 @@ BEGIN
   WHERE state = 'queued';
 
   IF queued_count > 0 THEN
-    PERFORM pg_notify(
-      'strait_queue_wake',
-      format('insert:%s', txid_current())
-    );
+    RAISE NOTICE USING ERRCODE = 'SW001', MESSAGE = 'strait_queue_wake';
   END IF;
 
   RETURN NULL;
@@ -693,21 +692,22 @@ $$;
 
 CREATE FUNCTION notify_queue_wake_update_stmt() RETURNS trigger
     LANGUAGE plpgsql
+    SET client_min_messages = notice
     AS $$
 DECLARE
   queued_count bigint;
 BEGIN
+  -- A run becomes claimable when it is queued, or when the retry time of a queued run is
+  -- cleared, which changes no state.
   SELECT COUNT(*) INTO queued_count
   FROM new_rows n
   JOIN old_rows o ON o.id = n.id
   WHERE n.state = 'queued'
-    AND o.state IS DISTINCT FROM n.state;
+    AND (o.state IS DISTINCT FROM n.state
+         OR (o.next_retry_at IS NOT NULL AND n.next_retry_at IS NULL));
 
   IF queued_count > 0 THEN
-    PERFORM pg_notify(
-      'strait_queue_wake',
-      format('update:%s', txid_current())
-    );
+    RAISE NOTICE USING ERRCODE = 'SW001', MESSAGE = 'strait_queue_wake';
   END IF;
 
   RETURN NULL;

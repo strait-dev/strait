@@ -10,11 +10,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"strait/internal/wake"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const QueueWakeChannel = "strait_queue_wake"
+// QueueWakeChannel is notified after a transaction that queued runs commits.
+const QueueWakeChannel = wake.RunQueue
 
 // reconnectBackoff defaults.
 const defaultInitialDelay = time.Second
