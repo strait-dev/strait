@@ -147,9 +147,9 @@ func (r *Relay) session(ctx context.Context) error {
 	if err := listener.Listen(ctx); err != nil {
 		return err
 	}
-	fence, err := r.takeFence(ctx)
+	fence, err := listener.TakeFence(ctx, relayScope)
 	if err != nil {
-		return err
+		return fmt.Errorf("take outbox relay fence: %w", err)
 	}
 	r.leader.Store(true)
 	r.cfg.Logger.Info("outbox relay is the leader", "fence", fence)

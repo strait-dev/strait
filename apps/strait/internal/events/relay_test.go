@@ -47,6 +47,9 @@ type relayMemory struct {
 	// "notification".
 	fail map[string]error
 
+	// fencesRaised counts the fences raised through the store's pool.
+	fencesRaised int
+
 	// batches is the size of every batch a pass read.
 	batches []int
 }
@@ -75,6 +78,7 @@ func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 
 func (m *relayMemory) ClearProjectContext(context.Context) error { return nil }
 func (m *relayMemory) AcquireOutboxFence(context.Context, store.SystemScope) (int64, error) {
+	m.fencesRaised++
 	return 1, nil
 }
 
@@ -821,4 +825,34 @@ func TestRelayWebhookEventType(t *testing.T) {
 			assert.Equal(t, tc.want, subscribedType(tc.types, tc.state))
 		})
 	}
+}
+
+// relayEndedSession leads and listens, and is gone before it can take the fence.
+type relayEndedSession struct {
+	Listener
+	err error
+}
+
+func (relayEndedSession) TryLead(context.Context) (bool, error) { return true, nil }
+func (relayEndedSession) Listen(context.Context) error          { return nil }
+func (relayEndedSession) Close(context.Context) error           { return nil }
+
+func (s relayEndedSession) TakeFence(context.Context, store.SystemScope) (int64, error) {
+	return 0, s.err
+}
+
+func TestRelayTakesTheFenceThroughItsSession(t *testing.T) {
+	t.Parallel()
+
+	t.Run("O1 EVT-047 a leader whose session ended raises no fence", func(t *testing.T) {
+		t.Parallel()
+		memory := &relayMemory{}
+		session := relayEndedSession{err: errors.New("session ended")}
+		relay, _ := newTestRelay(t, memory, func(c *Config) {
+			c.Dial = func(context.Context) (Listener, error) { return session, nil }
+		})
+
+		require.ErrorIs(t, relay.session(t.Context()), session.err)
+		assert.Zero(t, memory.fencesRaised)
+	})
 }

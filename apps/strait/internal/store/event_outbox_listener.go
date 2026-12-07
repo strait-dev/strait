@@ -74,6 +74,19 @@ func (l *OutboxListener) TryLead(ctx context.Context) (bool, error) {
 	return leader, nil
 }
 
+// TakeFence raises the relay fence on this session and returns the new value. It
+// waits for a pass in progress to finish. The leader lock is the session's, so a
+// session that has ended can raise nothing and a replaced leader cannot fence off
+// its successor.
+func (l *OutboxListener) TakeFence(ctx context.Context, system SystemScope) (int64, error) {
+	fence, err := New(l.conn).AcquireOutboxFence(ctx, system)
+	if err != nil {
+		return 0, err
+	}
+	l.lastSent = time.Now()
+	return fence, nil
+}
+
 // Listen subscribes the session to outbox notifications.
 func (l *OutboxListener) Listen(ctx context.Context) error {
 	if _, err := l.conn.Exec(ctx, "LISTEN "+outboxChannel); err != nil {

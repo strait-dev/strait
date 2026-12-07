@@ -31,7 +31,8 @@ Exported interfaces:
 - `Store`: the outbox, delivery, and audit queries the relay uses. `InTx` is a savepoint when
   already in a transaction. Build it with `NewStore`, from queries that carry the audit signing
   key.
-- `Listener`: `TryLead`, `Listen`, `Wait`, `Keepalive`, `Close`. One database session of its own.
+- `Listener`: `TryLead`, `Listen`, `TakeFence`, `Wait`, `Keepalive`, `Close`. One database session
+  of its own.
 - `Realtime`: `PublishBatch`.
 - `CacheInvalidator`: `PublishInvalidate`.
 - `SLOWaker`: `Wake`. It must not block.
@@ -80,7 +81,7 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
 
 1. A change and its event commit together. A statement trigger sends `NOTIFY strait_outbox`.
 2. Each node dials a listener and tries the advisory lock. The one that gets it listens, raises
-   the fence, and drains. It wakes on a notification or after the poll interval (2 s). The
+   the fence on that same session, and drains. It wakes on a notification or after the poll interval (2 s). The
    database ends a listener session that sends nothing for 30 s; a running relay sends at least
    every 5 s, between batches too.
 3. A pass is one transaction: hold the fence, read up to 500 due events in `seq` order, write
@@ -100,6 +101,8 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
   connection stays open (a frozen host, a network cut) loses it after 30 s, and the database ends
   a pass it left open after `DB_IDLE_IN_TRANSACTION_TIMEOUT`. The fence keeps it from writing
   when it runs again.
+- The leader raises the fence through the listener session, never through the pool. A relay whose
+  session is gone has lost the lock, and a raise made another way would fence off its successor.
 - The relay writes rows and publishes to Redis and ClickHouse. It never calls a customer URL.
 - Order holds per aggregate only: an event in backoff holds back later events of its aggregate.
 - The scan is by `published_at IS NULL`, not a high-water mark, so a lower `seq` that commits

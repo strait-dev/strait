@@ -250,6 +250,39 @@ func TestRelayWake(t *testing.T) {
 		}, 5*time.Second, 20*time.Millisecond)
 	})
 
+	t.Run("O1 EVT-047 a session that lost the lock cannot fence off its successor", func(t *testing.T) {
+		f := newOutboxFixture(t)
+		system := store.NewSystemScope("test")
+		first, err := store.DialOutboxListener(f.ctx, eventsDB.ConnStr)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = first.Close(context.Background()) })
+		leads, err := first.TryLead(f.ctx)
+		require.NoError(t, err)
+		require.True(t, leads)
+		require.NoError(t, first.Listen(f.ctx))
+
+		f.exec(t, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+			WHERE application_name = 'strait-outbox-relay' AND datname = current_database()`)
+
+		second, err := store.DialOutboxListener(f.ctx, eventsDB.ConnStr)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = second.Close(context.Background()) })
+		require.Eventually(t, func() bool {
+			leads, err := second.TryLead(f.ctx)
+			return err == nil && leads
+		}, 5*time.Second, 20*time.Millisecond)
+		successor, err := second.TakeFence(f.ctx, system)
+		require.NoError(t, err)
+
+		_, err = first.TakeFence(f.ctx, system)
+		require.Error(t, err)
+		require.NoError(t, f.queries.WithTxQueries(f.ctx, func(q *store.Queries) error {
+			held, err := q.HoldOutboxFence(f.ctx, system, successor)
+			assert.True(t, held)
+			return err
+		}))
+	})
+
 	t.Run("EVT-025 a replaced relay writes nothing", func(t *testing.T) {
 		f := newOutboxFixture(t)
 		var stale int64

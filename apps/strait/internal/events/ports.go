@@ -61,6 +61,9 @@ func (s queriesStore) InTx(ctx context.Context, fn func(Store) error) error {
 type Listener interface {
 	TryLead(ctx context.Context) (bool, error)
 	Listen(ctx context.Context) error
+	// TakeFence raises the relay fence through the session that holds the lock,
+	// so a leader whose session is gone cannot raise it.
+	TakeFence(ctx context.Context, system store.SystemScope) (int64, error)
 	Wait(ctx context.Context, timeout time.Duration) error
 	// Keepalive keeps the session while the leader is too busy to Wait. An error
 	// means the session, and the lock, are gone.
