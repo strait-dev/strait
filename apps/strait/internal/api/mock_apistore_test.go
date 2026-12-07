@@ -192,6 +192,9 @@ var _ APIStore = &APIStoreMock{}
 //			CreateNotificationDeliveryFunc: func(ctx context.Context, d *domain.NotificationDelivery) error {
 //				panic("mock out the CreateNotificationDelivery method")
 //			},
+//			CreateOIDCClaimMappingFunc: func(ctx context.Context, scope store.ProjectScope, mapping *domain.OIDCClaimMapping) error {
+//				panic("mock out the CreateOIDCClaimMapping method")
+//			},
 //			CreateProjectRoleFunc: func(ctx context.Context, role *domain.ProjectRole) error {
 //				panic("mock out the CreateProjectRole method")
 //			},
@@ -269,6 +272,9 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			DeleteNotificationChannelFunc: func(ctx context.Context, id string, projectID string) error {
 //				panic("mock out the DeleteNotificationChannel method")
+//			},
+//			DeleteOIDCClaimMappingFunc: func(ctx context.Context, scope store.ProjectScope, id string) error {
+//				panic("mock out the DeleteOIDCClaimMapping method")
 //			},
 //			DeleteProjectFunc: func(ctx context.Context, scope store.ProjectScope) error {
 //				panic("mock out the DeleteProject method")
@@ -599,6 +605,9 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			ListNotificationDeliveriesFunc: func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error) {
 //				panic("mock out the ListNotificationDeliveries method")
+//			},
+//			ListOIDCClaimMappingsFunc: func(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error) {
+//				panic("mock out the ListOIDCClaimMappings method")
 //			},
 //			ListProjectMembersFunc: func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectMemberRole, error) {
 //				panic("mock out the ListProjectMembers method")
@@ -1090,6 +1099,9 @@ type APIStoreMock struct {
 	// CreateNotificationDeliveryFunc mocks the CreateNotificationDelivery method.
 	CreateNotificationDeliveryFunc func(ctx context.Context, d *domain.NotificationDelivery) error
 
+	// CreateOIDCClaimMappingFunc mocks the CreateOIDCClaimMapping method.
+	CreateOIDCClaimMappingFunc func(ctx context.Context, scope store.ProjectScope, mapping *domain.OIDCClaimMapping) error
+
 	// CreateProjectRoleFunc mocks the CreateProjectRole method.
 	CreateProjectRoleFunc func(ctx context.Context, role *domain.ProjectRole) error
 
@@ -1167,6 +1179,9 @@ type APIStoreMock struct {
 
 	// DeleteNotificationChannelFunc mocks the DeleteNotificationChannel method.
 	DeleteNotificationChannelFunc func(ctx context.Context, id string, projectID string) error
+
+	// DeleteOIDCClaimMappingFunc mocks the DeleteOIDCClaimMapping method.
+	DeleteOIDCClaimMappingFunc func(ctx context.Context, scope store.ProjectScope, id string) error
 
 	// DeleteProjectFunc mocks the DeleteProject method.
 	DeleteProjectFunc func(ctx context.Context, scope store.ProjectScope) error
@@ -1497,6 +1512,9 @@ type APIStoreMock struct {
 
 	// ListNotificationDeliveriesFunc mocks the ListNotificationDeliveries method.
 	ListNotificationDeliveriesFunc func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error)
+
+	// ListOIDCClaimMappingsFunc mocks the ListOIDCClaimMappings method.
+	ListOIDCClaimMappingsFunc func(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error)
 
 	// ListProjectMembersFunc mocks the ListProjectMembers method.
 	ListProjectMembersFunc func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.ProjectMemberRole, error)
@@ -2303,6 +2321,15 @@ type APIStoreMock struct {
 			// D is the d argument value.
 			D *domain.NotificationDelivery
 		}
+		// CreateOIDCClaimMapping holds details about calls to the CreateOIDCClaimMapping method.
+		CreateOIDCClaimMapping []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// Mapping is the mapping argument value.
+			Mapping *domain.OIDCClaimMapping
+		}
 		// CreateProjectRole holds details about calls to the CreateProjectRole method.
 		CreateProjectRole []struct {
 			// Ctx is the ctx argument value.
@@ -2512,6 +2539,15 @@ type APIStoreMock struct {
 			ID string
 			// ProjectID is the projectID argument value.
 			ProjectID string
+		}
+		// DeleteOIDCClaimMapping holds details about calls to the DeleteOIDCClaimMapping method.
+		DeleteOIDCClaimMapping []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// ID is the id argument value.
+			ID string
 		}
 		// DeleteProject holds details about calls to the DeleteProject method.
 		DeleteProject []struct {
@@ -3538,6 +3574,13 @@ type APIStoreMock struct {
 			Limit int
 			// Cursor is the cursor argument value.
 			Cursor *time.Time
+		}
+		// ListOIDCClaimMappings holds details about calls to the ListOIDCClaimMappings method.
+		ListOIDCClaimMappings []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
 		}
 		// ListProjectMembers holds details about calls to the ListProjectMembers method.
 		ListProjectMembers []struct {
@@ -4641,6 +4684,7 @@ type APIStoreMock struct {
 	lockCreateLogDrain                              sync.RWMutex
 	lockCreateNotificationChannel                   sync.RWMutex
 	lockCreateNotificationDelivery                  sync.RWMutex
+	lockCreateOIDCClaimMapping                      sync.RWMutex
 	lockCreateProjectRole                           sync.RWMutex
 	lockCreateResourcePolicy                        sync.RWMutex
 	lockCreateRun                                   sync.RWMutex
@@ -4667,6 +4711,7 @@ type APIStoreMock struct {
 	lockDeleteJobSecret                             sync.RWMutex
 	lockDeleteLogDrain                              sync.RWMutex
 	lockDeleteNotificationChannel                   sync.RWMutex
+	lockDeleteOIDCClaimMapping                      sync.RWMutex
 	lockDeleteProject                               sync.RWMutex
 	lockDeleteProjectRole                           sync.RWMutex
 	lockDeleteResourcePolicy                        sync.RWMutex
@@ -4777,6 +4822,7 @@ type APIStoreMock struct {
 	lockListLogDrains                               sync.RWMutex
 	lockListNotificationChannels                    sync.RWMutex
 	lockListNotificationDeliveries                  sync.RWMutex
+	lockListOIDCClaimMappings                       sync.RWMutex
 	lockListProjectMembers                          sync.RWMutex
 	lockListProjectRoles                            sync.RWMutex
 	lockListProjectsByOrg                           sync.RWMutex
@@ -7291,6 +7337,49 @@ func (mock *APIStoreMock) CreateNotificationDeliveryCalls() []struct {
 	return calls
 }
 
+// CreateOIDCClaimMapping calls CreateOIDCClaimMappingFunc.
+func (mock *APIStoreMock) CreateOIDCClaimMapping(ctx context.Context, scope store.ProjectScope, mapping *domain.OIDCClaimMapping) error {
+	callInfo := struct {
+		Ctx     context.Context
+		Scope   store.ProjectScope
+		Mapping *domain.OIDCClaimMapping
+	}{
+		Ctx:     ctx,
+		Scope:   scope,
+		Mapping: mapping,
+	}
+	mock.lockCreateOIDCClaimMapping.Lock()
+	mock.calls.CreateOIDCClaimMapping = append(mock.calls.CreateOIDCClaimMapping, callInfo)
+	mock.lockCreateOIDCClaimMapping.Unlock()
+	if mock.CreateOIDCClaimMappingFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.CreateOIDCClaimMappingFunc(ctx, scope, mapping)
+}
+
+// CreateOIDCClaimMappingCalls gets all the calls that were made to CreateOIDCClaimMapping.
+// Check the length with:
+//
+//	len(mockedAPIStore.CreateOIDCClaimMappingCalls())
+func (mock *APIStoreMock) CreateOIDCClaimMappingCalls() []struct {
+	Ctx     context.Context
+	Scope   store.ProjectScope
+	Mapping *domain.OIDCClaimMapping
+} {
+	var calls []struct {
+		Ctx     context.Context
+		Scope   store.ProjectScope
+		Mapping *domain.OIDCClaimMapping
+	}
+	mock.lockCreateOIDCClaimMapping.RLock()
+	calls = mock.calls.CreateOIDCClaimMapping
+	mock.lockCreateOIDCClaimMapping.RUnlock()
+	return calls
+}
+
 // CreateProjectRole calls CreateProjectRoleFunc.
 func (mock *APIStoreMock) CreateProjectRole(ctx context.Context, role *domain.ProjectRole) error {
 	callInfo := struct {
@@ -8360,6 +8449,49 @@ func (mock *APIStoreMock) DeleteNotificationChannelCalls() []struct {
 	mock.lockDeleteNotificationChannel.RLock()
 	calls = mock.calls.DeleteNotificationChannel
 	mock.lockDeleteNotificationChannel.RUnlock()
+	return calls
+}
+
+// DeleteOIDCClaimMapping calls DeleteOIDCClaimMappingFunc.
+func (mock *APIStoreMock) DeleteOIDCClaimMapping(ctx context.Context, scope store.ProjectScope, id string) error {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		ID    string
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
+	}
+	mock.lockDeleteOIDCClaimMapping.Lock()
+	mock.calls.DeleteOIDCClaimMapping = append(mock.calls.DeleteOIDCClaimMapping, callInfo)
+	mock.lockDeleteOIDCClaimMapping.Unlock()
+	if mock.DeleteOIDCClaimMappingFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.DeleteOIDCClaimMappingFunc(ctx, scope, id)
+}
+
+// DeleteOIDCClaimMappingCalls gets all the calls that were made to DeleteOIDCClaimMapping.
+// Check the length with:
+//
+//	len(mockedAPIStore.DeleteOIDCClaimMappingCalls())
+func (mock *APIStoreMock) DeleteOIDCClaimMappingCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+	ID    string
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		ID    string
+	}
+	mock.lockDeleteOIDCClaimMapping.RLock()
+	calls = mock.calls.DeleteOIDCClaimMapping
+	mock.lockDeleteOIDCClaimMapping.RUnlock()
 	return calls
 }
 
@@ -13269,6 +13401,46 @@ func (mock *APIStoreMock) ListNotificationDeliveriesCalls() []struct {
 	mock.lockListNotificationDeliveries.RLock()
 	calls = mock.calls.ListNotificationDeliveries
 	mock.lockListNotificationDeliveries.RUnlock()
+	return calls
+}
+
+// ListOIDCClaimMappings calls ListOIDCClaimMappingsFunc.
+func (mock *APIStoreMock) ListOIDCClaimMappings(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+	}
+	mock.lockListOIDCClaimMappings.Lock()
+	mock.calls.ListOIDCClaimMappings = append(mock.calls.ListOIDCClaimMappings, callInfo)
+	mock.lockListOIDCClaimMappings.Unlock()
+	if mock.ListOIDCClaimMappingsFunc == nil {
+		var (
+			oIDCClaimMappingsOut []domain.OIDCClaimMapping
+			errOut               error
+		)
+		return oIDCClaimMappingsOut, errOut
+	}
+	return mock.ListOIDCClaimMappingsFunc(ctx, scope)
+}
+
+// ListOIDCClaimMappingsCalls gets all the calls that were made to ListOIDCClaimMappings.
+// Check the length with:
+//
+//	len(mockedAPIStore.ListOIDCClaimMappingsCalls())
+func (mock *APIStoreMock) ListOIDCClaimMappingsCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+	}
+	mock.lockListOIDCClaimMappings.RLock()
+	calls = mock.calls.ListOIDCClaimMappings
+	mock.lockListOIDCClaimMappings.RUnlock()
 	return calls
 }
 

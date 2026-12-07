@@ -62,6 +62,8 @@ var isolationScoped = map[string]isolationCase{
 	"cost_reservations":   isolationCostReservation,
 	"cost_stats_hourly":   isolationCostStats,
 	"usage_daily":         isolationUsageDaily,
+
+	"oidc_claim_mappings": isolationOIDCClaimMapping,
 }
 
 var isolationUnscoped = map[string]string{
@@ -265,6 +267,25 @@ func isolationEnvironment(t *testing.T, ctx context.Context, q *store.Queries, o
 		},
 		where: `id = $1`,
 		args:  []any{env.ID},
+	}
+}
+
+func isolationOIDCClaimMapping(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	role := &domain.ProjectRole{ProjectID: owner.ProjectID(), Name: "isolated-" + newID(), Permissions: []string{domain.ScopeJobsRead}}
+	require.NoError(t, q.CreateProjectRole(ctx, role))
+	mapping := &domain.OIDCClaimMapping{ClaimName: "azp", ClaimValue: "isolated", RoleID: role.ID}
+	require.NoError(t, q.CreateOIDCClaimMapping(ctx, owner, mapping))
+	return isolationRow{
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListOIDCClaimMappings(ctx, scope)
+			return slices.ContainsFunc(listed, func(m domain.OIDCClaimMapping) bool { return m.ID == mapping.ID }), err
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.DeleteOIDCClaimMapping(ctx, scope, mapping.ID), store.ErrOIDCMappingNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{mapping.ID},
 	}
 }
 

@@ -665,7 +665,8 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 				return
 			}
 			if !hasAccess {
-				respondError(w, r, http.StatusForbidden, "no access to project")
+				// No project role: this is a machine, if the project maps it.
+				s.serveMachine(next, w, r.WithContext(ctx), token, claims, projectID)
 				return
 			}
 			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
@@ -684,6 +685,32 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 
 		s.serveWithSentryScope(next, w, r.WithContext(ctx))
 	})
+}
+
+// serveMachine serves a verified token that holds no role in the project with
+// what the project's claim mappings give it. Machines are not recorded as known
+// actors: they are not people.
+func (s *Server) serveMachine(next http.Handler, w http.ResponseWriter, r *http.Request, token string, claims *oidcClaims, projectID string) {
+	raw, err := oidcRawClaims(token)
+	if err != nil {
+		respondError(w, r, http.StatusUnauthorized, "invalid bearer token")
+		return
+	}
+	actor, err := access.AuthenticateMachine(r.Context(), s.store, access.MachineToken{
+		Subject: claims.Subject, Claims: raw, Scopes: claims.Scopes(),
+	}, projectID)
+	if err != nil {
+		if errors.Is(err, access.ErrUnavailable) {
+			slog.Warn("failed to read claim mappings", "project", projectID, "error", err)
+		}
+		respondAccessError(w, r, err)
+		return
+	}
+	ctx := context.WithValue(r.Context(), ctxActorIDKey, actor.ID)
+	ctx = context.WithValue(ctx, ctxActorTypeKey, string(actor.Kind))
+	ctx = context.WithValue(ctx, ctxScopesKey, actor.Scopes)
+	ctx = context.WithValue(ctx, ctxProjectIDKey, actor.ProjectID)
+	s.serveWithSentryScope(next, w, r.WithContext(ctx))
 }
 
 func (s *Server) internalSecretAuth(next http.Handler) http.Handler {

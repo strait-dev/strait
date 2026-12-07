@@ -1118,6 +1118,24 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleSelfGrantRole)
 
 	RegisterTypedOp(api, OpMeta{
+		ID: "create-oidc-mapping", Method: http.MethodPost, Path: "/v1/oidc-mappings",
+		Summary: "Create an OIDC claim mapping", Description: "Lets machine tokens of the trusted OIDC issuer that carry a claim value into the current project, with the permissions of a role. Requires rbac:manage.",
+		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 422, 429, 500},
+	}, s.handleCreateOIDCMapping)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-oidc-mappings", Method: http.MethodGet, Path: "/v1/oidc-mappings",
+		Summary: "List OIDC claim mappings", Description: "Lists the claim mappings of the current project. Requires rbac:manage.",
+		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+	}, s.handleListOIDCMappings)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "delete-oidc-mapping", Method: http.MethodDelete, Path: "/v1/oidc-mappings/{mappingID}",
+		Summary: "Delete an OIDC claim mapping", Description: "Removes a claim mapping. The tokens it admitted are refused on their next request. Requires rbac:manage.",
+		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleDeleteOIDCMapping)
+
+	RegisterTypedOp(api, OpMeta{
 		ID: "list-members", Method: http.MethodGet, Path: "/v1/members",
 		Summary: "List members", Description: "Returns all members and their roles in the current project.",
 		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},

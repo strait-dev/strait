@@ -12,7 +12,8 @@ which keys, and which hashes and signatures it computes. Words come from the
 |---|---|---|---|
 | API key | the key | its scopes | the key row |
 | Session token | a person | their project role and resource policies | `X-Project-Id`, checked against their organization |
-| OIDC token | a person | their project role, capped by the token's scopes | `X-Project-Id`, checked against their role |
+| OIDC token of a user with a role | a person | their project role, capped by the token's scopes | `X-Project-Id`, checked against their role |
+| OIDC token matching a claim mapping | a machine, `oidc:<subject>` | the mapping's role and scopes, capped by the token's scopes; never `*`, `api-keys:manage`, or `rbac:manage` | `X-Project-Id`, checked against `oidc_claim_mappings` |
 | Run token | one run | the run | the run |
 | Management secret | the operator, or a person it names in `X-Actor-Id` | everything | `X-Project-Id` |
 

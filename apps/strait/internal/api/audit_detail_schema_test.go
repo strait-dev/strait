@@ -182,6 +182,8 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionWorkerTaskRouted:                {"run_id": "run-1", "worker_id": "wkr-1", "queue": "default", "project_id": "proj-1"},
 	domain.AuditActionWorkerDeleteAcked:               {"worker_id": "wkr-1"},
 	domain.AuditActionWorkerDeleteTimeout:             {"worker_id": "wkr-1", "timeout_ms": float64(5000)},
+	domain.AuditActionOIDCMappingCreated:              {"claim_name": "azp", "claim_value": "deploy-bot", "role_id": "role-1", "scopes": []string{"jobs:read"}},
+	domain.AuditActionOIDCMappingDeleted:              nil,
 	domain.AuditActionInternalSecretBypass:            {"gate": "batch_enable_jobs.project_match", "caller": "internal_secret", "handler": "handleBatchEnableJobs"},
 	domain.AuditActionJobCanaryCreated:                {"job_id": "job-1", "source_version": 1, "target_version": 2, "traffic_pct": 10},
 	domain.AuditActionJobCanaryUpdated:                {"job_id": "job-1", "traffic_pct": 50},

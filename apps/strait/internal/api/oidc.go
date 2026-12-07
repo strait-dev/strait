@@ -51,6 +51,16 @@ func (c *oidcClaims) Scopes() []string {
 	return valid
 }
 
+// oidcRawClaims reads every claim of a token whose signature verifyContext has
+// already checked.
+func oidcRawClaims(token string) (map[string]any, error) {
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(token, claims); err != nil {
+		return nil, fmt.Errorf("read token claims: %w", err)
+	}
+	return claims, nil
+}
+
 type oidcVerifier struct {
 	enabled   bool
 	issuer    string

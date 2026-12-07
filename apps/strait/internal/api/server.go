@@ -423,6 +423,9 @@ type AuthStore interface {
 	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
 	CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
 	TouchAPIKeyLastUsed(ctx context.Context, id string) error
+	CreateOIDCClaimMapping(ctx context.Context, scope store.ProjectScope, mapping *domain.OIDCClaimMapping) error
+	ListOIDCClaimMappings(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error)
+	DeleteOIDCClaimMapping(ctx context.Context, scope store.ProjectScope, id string) error
 	IsSessionRevoked(ctx context.Context, sessionID string) (bool, error)
 	RevokeSessions(ctx context.Context, sessionIDs []string, until time.Time) error
 	ListRunsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error)

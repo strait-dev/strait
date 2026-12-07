@@ -9,6 +9,7 @@ DROP TABLE IF EXISTS
     project_member_roles,
     org_members,
     revoked_sessions,
+    oidc_claim_mappings,
     organizations,
     known_actors,
     secrets,

@@ -14,7 +14,7 @@ OIDC bearer-token verification is operator-configured API authentication. It is 
 |---|---|---|
 | Server Secret | Trusted backend calls | `Authorization: Bearer YOUR_SECRET` |
 | API Key | Applications and integrations | `Authorization: Bearer strait_sk_...` |
-| OIDC bearer token | User API requests from your identity provider | `Authorization: Bearer eyJ...` |
+| OIDC bearer token | User or machine API requests from your identity provider | `Authorization: Bearer eyJ...` |
 
 ---
 
@@ -177,12 +177,28 @@ Turn on OIDC by configuring your server with:
 
 ### Context Mapping
 
-On successful verification, Strait maps token claims into:
+The request names its project with `X-Project-Id`. When the token's subject holds a role in that project, the request is that user's: the role and resource policies decide, narrowed by the token's `scope` claim when it has one.
 
-- **Actor identity**: the authenticated user (used for audit and RBAC)
-- **Project context**: when provided by claim or header mapping
+### Machine tokens
 
-Authorization still flows through RBAC policies and permission checks.
+A token whose subject holds no role in the project, such as a client-credentials token, is admitted only through a claim mapping of that project. Without a matching mapping it gets `403`.
+
+```bash
+curl -X POST "$STRAIT_BASE_URL/v1/oidc-mappings" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"claim_name": "azp", "claim_value": "deploy-bot", "role_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f", "scopes": ["jobs:read", "jobs:trigger"]}'
+```
+
+- A token matches when the claim is that string, or a list that contains it.
+- It gets the role's permissions, narrowed to `scopes` when you list them, and to the token's `scope` claim when it has one. Several matching mappings add up.
+- A machine token can never hold `*`, `api-keys:manage`, or `rbac:manage`.
+- Claims every token carries (`iss`, `aud`, `exp`, `iat`, `nbf`, `jti`, `scope`) cannot be mapped.
+- Mappings need `rbac:manage`, and you cannot map a permission you do not hold. List them with `GET /v1/oidc-mappings` and remove one with `DELETE /v1/oidc-mappings/{mappingID}`.
+
+<Warning>
+  A mapping admits every token of your issuer that matches it, whoever it was issued to. Map claims that only the identity provider's administrators control, such as a client id.
+</Warning>
 
 <Tip>
   Run OIDC and server-secret user identity in parallel during migration. Once user traffic carries OIDC tokens, stop sending actor headers for those requests.

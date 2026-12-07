@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 
+	"strait/internal/access"
 	"strait/internal/domain"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -29,7 +30,7 @@ func (s *Server) handleUpsertWorkflowPolicy(ctx context.Context, input *UpsertWo
 	if err := requireProjectMatch(ctx, input.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("not found")
 	}
-	if actorTypeFromContext(ctx) == "api_key" && !isInternalCaller(ctx) {
+	if actorType := actorTypeFromContext(ctx); (actorType == "api_key" || actorType == string(access.KindMachine)) && !isInternalCaller(ctx) {
 		return nil, huma.Error403Forbidden("workflow policy changes require an operator or user context")
 	}
 	if !isInternalCaller(ctx) && !s.hasProjectPermission(ctx, domain.ScopeRBACManage) {

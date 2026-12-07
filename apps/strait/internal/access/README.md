@@ -11,6 +11,10 @@ the API wires to the store and its caches.
 - `SessionAuthenticator.Authenticate(ctx, clientIP, token, projectID)` verifies a dashboard
   session token, refuses ended sessions, and admits the user to the project. An `Actor` with
   no `RoleID` may only grant themselves a role; the caller enforces that.
+- `AuthenticateMachine(ctx, mappings, token, projectID)` admits a verified OIDC token that
+  holds no project role, with the scopes its claim mappings give. `MappingScopes`,
+  `MachineClaimAllowed`, and `MachineScopeAllowed` are the rules a new mapping is checked
+  against.
 - `SessionVerifier` verifies the token alone, and `KeySet` fetches and caches an issuer's
   signing keys.
 - `Authorize(ctx, Permissions, Actor, Request)` checks one permission in one project.
@@ -46,6 +50,7 @@ person's token ceiling, role, and resource policies combine.
 - `RoleStore`: `store.Queries` in production, a refusing fake in tests.
 - `OrgStore`: `store.Queries` in production, a membership map in tests.
 - `SessionStore`: `store.Queries` in production, a fake in tests.
+- `MachineMappingStore`: `store.Queries` in production, a fake in tests.
 - `KeySet`'s HTTP client and clock: the API's guarded client in production, a local issuer
   in tests.
 
@@ -55,8 +60,9 @@ Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `api`.
 
 ## Data
 
-Reads `api_keys`, `org_members`, `project_member_roles`, `project_roles`,
-`resource_policies`, `revoked_sessions`, and `tag_policies` through its seams.
+Reads `api_keys`, `oidc_claim_mappings`, `org_members`, `project_member_roles`,
+`project_roles`, `resource_policies`, `revoked_sessions`, and `tag_policies` through its
+seams.
 
 ## How it works
 

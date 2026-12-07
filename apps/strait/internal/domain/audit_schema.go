@@ -359,6 +359,13 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"user_id", "project_id"},
 		Description: "Role removed from a member (permission revocation).",
 	},
+	AuditActionOIDCMappingCreated: {
+		Required:    []string{"claim_name", "claim_value", "role_id", "scopes"},
+		Description: "Machine tokens carrying a claim value were let into a project.",
+	},
+	AuditActionOIDCMappingDeleted: {
+		Description: "A claim mapping for machine tokens was removed.",
+	},
 	AuditActionResourcePolicyCreated: {
 		Required:    []string{"resource_type", "resource_id", "user_id", "actions"},
 		Description: "Resource-level policy created.",

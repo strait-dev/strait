@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"strait/internal/access"
+	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,5 +82,49 @@ func TestIssuerKeyRotation(t *testing.T) {
 		clock.advance(31 * time.Minute)
 		_, err = keys.Key(ctx, "key-1")
 		assert.ErrorIs(t, err, access.ErrUnavailable)
+	})
+}
+
+func TestStoredClaimMappings(t *testing.T) {
+	f := newAccessFixture(t)
+	ctx := t.Context()
+	project, scope := f.project(t, "org-machines")
+	other, otherScope := f.project(t, "org-machines")
+	viewer := f.roleID(t, project.ID, "viewer")
+	child := &domain.ProjectRole{ProjectID: project.ID, Name: "deployer", Permissions: []string{domain.ScopeJobsWrite}, ParentRoleID: viewer}
+	require.NoError(t, f.q.CreateProjectRole(ctx, child))
+
+	mapping := &domain.OIDCClaimMapping{ClaimName: "azp", ClaimValue: "deploy-bot", RoleID: child.ID}
+	require.NoError(t, f.q.CreateOIDCClaimMapping(ctx, scope, mapping))
+	token := access.MachineToken{Subject: "client-1", Claims: map[string]any{"azp": "deploy-bot"}}
+
+	t.Run("ACC-082 a mapped token gets the role with what it inherits, in that project only", func(t *testing.T) {
+		actor, err := access.AuthenticateMachine(ctx, f.q, token, project.ID)
+
+		require.NoError(t, err)
+		assert.Contains(t, actor.Scopes, domain.ScopeJobsWrite)
+		assert.Contains(t, actor.Scopes, domain.ScopeJobsRead)
+		_, err = access.AuthenticateMachine(ctx, f.q, token, other.ID)
+		require.ErrorIs(t, err, access.ErrForbidden)
+	})
+
+	t.Run("a role of another project cannot be mapped", func(t *testing.T) {
+		err := f.q.CreateOIDCClaimMapping(ctx, otherScope, &domain.OIDCClaimMapping{ClaimName: "azp", ClaimValue: "x", RoleID: child.ID})
+
+		require.ErrorIs(t, err, store.ErrRoleNotFound)
+	})
+
+	t.Run("one claim value is mapped once", func(t *testing.T) {
+		err := f.q.CreateOIDCClaimMapping(ctx, scope, &domain.OIDCClaimMapping{ClaimName: "azp", ClaimValue: "deploy-bot", RoleID: viewer})
+
+		require.ErrorIs(t, err, store.ErrOIDCMappingExists)
+	})
+
+	t.Run("ACC-082 deleting the role ends the mapping", func(t *testing.T) {
+		require.NoError(t, f.q.DeleteProjectRole(ctx, scope, child.ID))
+
+		_, err := access.AuthenticateMachine(ctx, f.q, token, project.ID)
+
+		require.ErrorIs(t, err, access.ErrForbidden)
 	})
 }

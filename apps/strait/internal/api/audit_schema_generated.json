@@ -2046,6 +2046,61 @@
         "bearer"
       ]
     },
+    "oidc_mapping.created": {
+      "type": "object",
+      "description": "Machine tokens carrying a claim value were let into a project.",
+      "properties": {
+        "claim_name": {
+          "type": "string",
+          "description": "required"
+        },
+        "claim_value": {
+          "type": "string",
+          "description": "required"
+        },
+        "role_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "scopes": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["claim_name", "claim_value", "role_id", "scopes"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "oidc_mapping.deleted": {
+      "type": "object",
+      "description": "A claim mapping for machine tokens was removed.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "permission.granted": {
       "type": "object",
       "description": "Role assigned to a member (permission grant).",

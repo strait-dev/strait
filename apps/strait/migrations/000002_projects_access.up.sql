@@ -188,6 +188,22 @@ CREATE TABLE revoked_sessions (
 
 CREATE INDEX idx_revoked_sessions_expires_at ON revoked_sessions USING btree (expires_at);
 
+-- Which machine tokens of the trusted issuer reach a project. A token matches a row when the
+-- named claim holds the value; it gets the role's permissions, narrowed by scopes when set.
+CREATE TABLE oidc_claim_mappings (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    claim_name text NOT NULL,
+    claim_value text NOT NULL,
+    role_id uuid NOT NULL,
+    scopes text[] DEFAULT '{}'::text[] NOT NULL,
+    created_by text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT oidc_claim_mappings_pkey PRIMARY KEY (id),
+    CONSTRAINT oidc_claim_mappings_claim_key UNIQUE (project_id, claim_name, claim_value),
+    CONSTRAINT oidc_claim_mappings_claim_check CHECK (((claim_name <> ''::text) AND (claim_value <> ''::text)))
+);
+
 -- The organization a caller names, and the name of an organization a row points at.
 CREATE FUNCTION org_id_of(ref text) RETURNS uuid
     LANGUAGE sql STABLE
@@ -427,5 +443,10 @@ ALTER TABLE ONLY project_member_roles
 
 ALTER TABLE ONLY project_roles
     ADD CONSTRAINT project_roles_parent_role_id_fkey FOREIGN KEY (parent_role_id) REFERENCES project_roles(id) ON DELETE SET NULL;
+
+CREATE INDEX idx_oidc_claim_mappings_role_id ON oidc_claim_mappings USING btree (role_id);
+
+ALTER TABLE ONLY oidc_claim_mappings
+    ADD CONSTRAINT oidc_claim_mappings_role_id_fkey FOREIGN KEY (role_id) REFERENCES project_roles(id) ON DELETE CASCADE;
 
 COMMENT ON COLUMN api_keys.rotation_webhook_secret IS 'HMAC signing secret for rotation_webhook_url notifications. Encrypted at rest via crypto.Encryptor.';

@@ -120,6 +120,8 @@ const (
 	AuditActionRoleSystemSeeded      = "role.system_seeded"
 	AuditActionPermissionGranted     = "permission.granted"
 	AuditActionPermissionRevoked     = "permission.revoked"
+	AuditActionOIDCMappingCreated    = "oidc_mapping.created"
+	AuditActionOIDCMappingDeleted    = "oidc_mapping.deleted"
 	AuditActionResourcePolicyCreated = "resource_policy.created"
 	AuditActionResourcePolicyDeleted = "resource_policy.deleted"
 	AuditActionTagPolicyCreated      = "tag_policy.created"
@@ -305,6 +307,8 @@ var allAuditActions = map[string]struct{}{
 	AuditActionRoleSystemSeeded:                {},
 	AuditActionPermissionGranted:               {},
 	AuditActionPermissionRevoked:               {},
+	AuditActionOIDCMappingCreated:              {},
+	AuditActionOIDCMappingDeleted:              {},
 	AuditActionResourcePolicyCreated:           {},
 	AuditActionResourcePolicyDeleted:           {},
 	AuditActionTagPolicyCreated:                {},
