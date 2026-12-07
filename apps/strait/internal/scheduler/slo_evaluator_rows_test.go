@@ -16,25 +16,26 @@ import (
 func TestINS061_BudgetUnderTwentyPercentPublishesWarningOnce(t *testing.T) {
 	t.Parallel()
 
-	// A p95 target of 10 s makes the remaining budget 1 - current/10.
+	// A success rate target of 0.9 makes the remaining budget
+	// 1 - (1 - current) / 0.1.
 	for _, tc := range []struct {
 		name        string
-		p95Secs     float64
+		successPct  float64
 		wantBudget  float64
 		wantWarning bool
 	}{
-		{name: "INS-061 a budget of 0.19 publishes the warning", p95Secs: 8.1, wantBudget: 0.19, wantWarning: true},
-		{name: "INS-061 a budget of exactly 0.2 does not publish it", p95Secs: 8.0, wantBudget: 0.2, wantWarning: false},
-		{name: "INS-061 a budget of 0.21 does not publish it", p95Secs: 7.9, wantBudget: 0.21, wantWarning: false},
+		{name: "INS-061 a budget of 0.19 publishes the warning", successPct: 91.9, wantBudget: 0.19, wantWarning: true},
+		{name: "INS-061 a budget of exactly 0.2 does not publish it", successPct: 92.0, wantBudget: 0.2, wantWarning: false},
+		{name: "INS-061 a budget of 0.21 does not publish it", successPct: 92.1, wantBudget: 0.21, wantWarning: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			st := &mockSLOEvaluationStore{
 				slos: []domain.JobSLO{{
 					ID: "slo-1", JobID: "job-1", ProjectID: "proj-1",
-					Metric: domain.SLOMetricP95LatencySecs, Target: 10, WindowHours: 1,
+					Metric: domain.SLOMetricSuccessRate, Target: 0.9, WindowHours: 1,
 				}},
-				stats: &store.JobHealthStats{TotalRuns: 20, P95DurationSecs: tc.p95Secs},
+				stats: &store.JobHealthStats{TotalRuns: 1000, SuccessRate: tc.successPct},
 			}
 			notifier := &mockSLOWebhookNotifier{}
 			evaluator := NewSLOEvaluator(st, nil, WithSLOWebhookNotifier(notifier))

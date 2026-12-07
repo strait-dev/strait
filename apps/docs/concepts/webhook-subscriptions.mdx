@@ -73,7 +73,7 @@ A `secret` field in the request body is ignored. Server-side generation guarante
 | `run.dead_letter` | A job run moves to the dead letter queue. |
 | `workflow.completed` | A workflow finishes successfully. |
 | `workflow.failed` | A workflow ends `failed`, `timed_out`, `canceled`, `compensated`, or `compensation_failed`. |
-| `slo.budget_warning` | A job's [service level objective](/concepts/slos) has under 20% of its error budget left. |
+| `slo.budget_warning` | A job's success rate [objective](/concepts/slos) has under 20% of its error budget left. |
 
 A subscription must name at least one of these types. Any other value is rejected with `400`, and an empty list with `422`.
 
