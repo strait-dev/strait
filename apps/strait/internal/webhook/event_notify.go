@@ -47,7 +47,7 @@ import (
 type DeliveryStore interface {
 	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
-	ListPendingWebhookRetries(ctx context.Context) ([]domain.WebhookDelivery, error)
+	ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error)
 	UpdateEventTriggerNotifyStatus(ctx context.Context, id string, notifyStatus string) error
 	GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)
 }
@@ -64,8 +64,6 @@ const (
 	defaultDeliveryConcurrency    = 50
 	defaultWebhookMaxPayloadBytes = 1 << 20 // 1 MB
 	defaultMaxBatchSize           = 50
-	defaultDeliveryClaimLimit     = 100
-	defaultDeliveryClaimLease     = 120_000_000_000
 	maxResponseBodyDrainBytes     = 1 << 20 // 1 MB — cap response body drain to prevent memory exhaustion
 )
 
@@ -89,14 +87,6 @@ var webhookRand = func() *rand.Rand {
 var webhookRandMu sync.Mutex
 var newDefaultDeliveryTransport = httputil.NewExternalTransport
 
-type webhookDeliveryClaimer interface {
-	ClaimPendingWebhookRetries(ctx context.Context, limit int, leaseDuration time.Duration) ([]domain.WebhookDelivery, error)
-}
-
-type claimedWebhookDeliveryUpdater interface {
-	UpdateClaimedWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) (bool, error)
-}
-
 type DeliveryWorker struct {
 	client *http.Client
 	store  DeliveryStore
@@ -117,11 +107,14 @@ type DeliveryWorker struct {
 	httpMaxIdleConns      int
 	httpMaxIdleConnsHost  int
 	httpTransportTuned    bool
+	hostConcurrency       int
+	outcomes              outcomeWriter
+	wake                  chan struct{}
 	stop                  chan struct{}
+	abort                 chan struct{}
 	done                  chan struct{}
 	stopOnce              sync.Once
-	pollWG                sync.WaitGroup
-	pollInFlight          atomic.Int64
+	abortOnce             sync.Once
 	runStarted            atomic.Bool
 }
 
@@ -133,6 +126,16 @@ func WithConcurrency(n int) DeliveryWorkerOption {
 	return func(w *DeliveryWorker) {
 		if n > 0 {
 			w.concurrency = n
+		}
+	}
+}
+
+// WithHostConcurrency bounds the requests this node keeps open to one endpoint
+// host, so a slow host cannot take every slot.
+func WithHostConcurrency(n int) DeliveryWorkerOption {
+	return func(w *DeliveryWorker) {
+		if n > 0 {
+			w.hostConcurrency = n
 		}
 	}
 }
@@ -233,6 +236,9 @@ func NewDeliveryWorker(store DeliveryStore, logger *slog.Logger, opts ...Deliver
 		defaultRetryPolicy: domain.WebhookRetryPolicyExponential,
 		maxPayloadBytes:    defaultWebhookMaxPayloadBytes,
 		maxBatchSize:       defaultMaxBatchSize,
+		hostConcurrency:    defaultHostConcurrency,
+		wake:               make(chan struct{}, 1),
+		abort:              make(chan struct{}),
 		stop:               make(chan struct{}),
 		done:               make(chan struct{}),
 	}
@@ -392,37 +398,79 @@ func (n *DeliveryWorker) EnqueueRunWebhook(ctx context.Context, job *domain.Job,
 		return fmt.Errorf("enqueue run webhook: create delivery: %w", err)
 	}
 
+	n.Wake()
 	return nil
 }
 
-// RunWorker polls for pending deliveries and attempts them. Blocks until ctx is canceled.
-// Call this in a goroutine from the service startup (e.g., concpool group).
+// Wake asks the worker to claim now, for a caller that has just committed a
+// delivery. It never blocks, and calls made while the worker is busy fold into
+// one claim.
+func (n *DeliveryWorker) Wake() {
+	select {
+	case n.wake <- struct{}{}:
+	default:
+	}
+}
+
+// RunWorker claims due deliveries and sends them until ctx is canceled or
+// Shutdown is called, then waits for the requests still open. It claims when
+// woken, when a slot frees up while deliveries may be waiting, and every
+// pollInterval.
 func (n *DeliveryWorker) RunWorker(ctx context.Context, pollInterval time.Duration) error {
 	n.runStarted.Store(true)
 	defer close(n.done)
 
-	n.logger.Info("webhook delivery worker started", "poll_interval", pollInterval)
+	n.logger.Info("webhook delivery worker started",
+		"poll_interval", pollInterval, "concurrency", n.concurrency, "host_concurrency", n.hostConcurrency)
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
+	// Open requests outlive ctx so a shutdown lets them finish.
+	sendCtx, abortSends := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer abortSends(nil)
+	d := newDispatcher(n)
+	n.Wake()
+
+	var refill <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
+			d.drain(sendCtx, abortSends)
 			n.logger.Info("webhook delivery worker stopped")
 			return ctx.Err()
 		case <-n.stop:
+			d.drain(sendCtx, abortSends)
 			n.logger.Info("webhook delivery worker stopped")
 			return nil
+		case unit := <-d.finished:
+			d.release(sendCtx, unit)
+			if d.more && refill == nil {
+				refill = time.After(dispatchCoalesce)
+			}
+			continue
 		case <-ticker.C:
-			n.pollWG.Add(1)
-			n.pollInFlight.Add(1)
-			n.processBatch(ctx)
-			n.pollInFlight.Add(-1)
-			n.pollWG.Done()
+		case <-n.wake:
+		case <-refill:
+		}
+
+		refill = nil
+		if ctx.Err() == nil && !n.stopping() {
+			d.fill(ctx, sendCtx)
 		}
 	}
 }
 
+func (n *DeliveryWorker) stopping() bool {
+	select {
+	case <-n.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// Shutdown stops claiming and waits for the open requests. When ctx ends first
+// it cancels them; their claims expire and they are sent again.
 func (n *DeliveryWorker) Shutdown(ctx context.Context) error {
 	n.stopOnce.Do(func() {
 		close(n.stop)
@@ -433,92 +481,17 @@ func (n *DeliveryWorker) Shutdown(ctx context.Context) error {
 	}
 
 	select {
-	case <-ctx.Done():
-		return ctx.Err()
 	case <-n.done:
+		return nil
+	case <-ctx.Done():
 	}
 
-	n.pollWG.Wait()
-	return nil
-}
-
-// processBatch fetches and processes a batch of pending deliveries.
-func (n *DeliveryWorker) processBatch(ctx context.Context) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "webhook.ProcessBatch")
-	defer span.End()
-
-	deliveries, err := n.claimPendingDeliveries(ctx)
-	if err != nil {
-		n.logger.Error("failed to list pending webhook deliveries", "error", err)
-		return
+	n.abortOnce.Do(func() { close(n.abort) })
+	select {
+	case <-n.done:
+	case <-time.After(abortGrace):
 	}
-
-	if !n.batchByURL {
-		n.processIndividual(ctx, deliveries)
-		return
-	}
-
-	n.processBatched(ctx, deliveries)
-}
-
-func (n *DeliveryWorker) claimPendingDeliveries(ctx context.Context) ([]domain.WebhookDelivery, error) {
-	if claimer, ok := n.store.(webhookDeliveryClaimer); ok {
-		return claimer.ClaimPendingWebhookRetries(ctx, defaultDeliveryClaimLimit, defaultDeliveryClaimLease)
-	}
-	return n.store.ListPendingWebhookRetries(ctx)
-}
-
-// processIndividual dispatches each delivery as a separate HTTP request.
-func (n *DeliveryWorker) processIndividual(ctx context.Context, deliveries []domain.WebhookDelivery) {
-	p := concpool.New().WithContext(ctx).WithMaxGoroutines(n.concurrency)
-	for i := range deliveries {
-		delivery := deliveries[i]
-		p.Go(func(ctx context.Context) error {
-			n.attemptDelivery(ctx, &delivery)
-			return nil
-		})
-	}
-
-	if err := p.Wait(); err != nil && !errors.Is(err, context.Canceled) {
-		n.logger.Error("webhook batch delivery failed", "error", err)
-	}
-}
-
-// processBatched groups deliveries by URL and sends multi-event batches where possible.
-func (n *DeliveryWorker) processBatched(ctx context.Context, deliveries []domain.WebhookDelivery) {
-	groups := groupByURL(deliveries)
-
-	p := concpool.New().WithContext(ctx).WithMaxGoroutines(n.concurrency)
-	for _, group := range groups {
-		if len(group) == 1 || hasSignedDelivery(group) {
-			// Signed webhooks require per-delivery HMAC headers and replay keys,
-			// so they must stay on the individual delivery path. Batching is
-			// safe only for unsigned legacy run/event deliveries.
-			for i := range group {
-				delivery := group[i]
-				p.Go(func(ctx context.Context) error {
-					n.attemptDelivery(ctx, &delivery)
-					return nil
-				})
-			}
-			continue
-		}
-
-		// Within a group, all deliveries share the same (org_id, url) per
-		// groupByURL, so the first entry's URL is correct for the HTTP
-		// request and its OrgID is correct for circuit-breaker scoping.
-		batchURL := group[0].WebhookURL
-		for _, chunk := range chunkDeliveries(group, n.maxBatchSize) {
-			p.Go(func(ctx context.Context) error {
-				n.attemptBatchDelivery(ctx, batchURL, chunk)
-				return nil
-			})
-		}
-	}
-
-	if err := p.Wait(); err != nil && !errors.Is(err, context.Canceled) {
-		n.logger.Error("webhook batched delivery failed", "error", err)
-	}
+	return ctx.Err()
 }
 
 func hasSignedDelivery(deliveries []domain.WebhookDelivery) bool {
@@ -578,6 +551,7 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 
 	batchBody, err := json.Marshal(items)
 	if err != nil {
+		n.releaseCircuit(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		for i := range deliveries {
 			n.recordFailure(ctx, &deliveries[i], now, false, fmt.Sprintf("marshal batch: %v", err))
 		}
@@ -597,8 +571,10 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 		}
 		// Skip deferred CH events; each attemptDelivery emits its own.
 		skipDeferredCHEvents = true
-		// Fan out concurrently to avoid serializing the fallback path.
-		p := concpool.New().WithContext(ctx).WithMaxGoroutines(n.concurrency)
+		// Each attemptDelivery asks the breaker again.
+		n.releaseCircuit(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
+		// Fan out concurrently, within the bound for one host.
+		p := concpool.New().WithContext(ctx).WithMaxGoroutines(n.hostConcurrency)
 		for i := range deliveries {
 			d := &deliveries[i]
 			p.Go(func(ctx context.Context) error {
@@ -624,6 +600,7 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, webhookURL, bytes.NewReader(batchBody))
 	if err != nil {
+		n.releaseCircuit(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		errMsg := "create request: invalid webhook URL"
 		for i := range deliveries {
 			n.recordFailure(ctx, &deliveries[i], now, false, errMsg)
@@ -637,6 +614,12 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 
 	resp, err := n.client.Do(req)
 	if err != nil {
+		if aborted(ctx) {
+			skipDeferredCHEvents = true
+			n.releaseCircuit(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
+			span.SetStatus(codes.Error, errDeliveryAborted.Error())
+			return
+		}
 		if n.circuitBreaker != nil {
 			n.circuitBreaker.RecordFailure(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		}
@@ -705,6 +688,7 @@ func (n *DeliveryWorker) handleBatchResponseStatus(
 	span trace.Span,
 ) bool {
 	if statusCode < http.StatusOK {
+		n.releaseCircuit(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		errMsg := fmt.Sprintf("unexpected informational status %d", statusCode)
 		for i := range deliveries {
 			deliveries[i].LastStatusCode = &statusCode
@@ -714,6 +698,7 @@ func (n *DeliveryWorker) handleBatchResponseStatus(
 		return true
 	}
 	if statusCode == http.StatusTooManyRequests {
+		n.releaseCircuit(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		errMsg := fmt.Sprintf("rate limited: status %d", statusCode)
 		for i := range deliveries {
 			deliveries[i].LastStatusCode = &statusCode
@@ -735,6 +720,7 @@ func (n *DeliveryWorker) handleBatchResponseStatus(
 		return true
 	}
 	if statusCode >= 400 {
+		n.circuitReachable(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		errMsg := fmt.Sprintf("client error: status %d", statusCode)
 		for i := range deliveries {
 			deliveries[i].LastStatusCode = &statusCode
@@ -747,6 +733,7 @@ func (n *DeliveryWorker) handleBatchResponseStatus(
 		// 3xx: redirect. We deliberately do not follow redirects to defend
 		// against SSRF-via-redirect, so a 3xx is a configuration error on
 		// the receiver side and should not be treated as success.
+		n.circuitReachable(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		errMsg := fmt.Sprintf("redirect not followed: status %d", statusCode)
 		for i := range deliveries {
 			deliveries[i].LastStatusCode = &statusCode
@@ -1097,6 +1084,7 @@ func (n *DeliveryWorker) prepareDeliveryRequest(
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, d.WebhookURL, bytes.NewReader(body))
 	if err != nil {
 		cancel()
+		n.releaseCircuit(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 		errMsg := "create request: invalid webhook URL"
 		n.recordFailure(ctx, d, now, false, errMsg)
 		span.SetStatus(codes.Error, errMsg)
@@ -1109,6 +1097,7 @@ func (n *DeliveryWorker) prepareDeliveryRequest(
 	secrets, err := n.deliverySigningSecrets(ctx, d)
 	if err != nil {
 		cancel()
+		n.releaseCircuit(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 		errMsg := "webhook subscription signing secret unavailable"
 		n.recordFailure(ctx, d, now, true, errMsg)
 		span.SetStatus(codes.Error, errMsg)
@@ -1133,6 +1122,7 @@ func (n *DeliveryWorker) recordAndValidatePayloadSize(
 		return true
 	}
 
+	n.releaseCircuit(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 	errMsg := fmt.Sprintf("payload too large: %d bytes exceeds max %d", payloadSize, n.maxPayloadBytes)
 	n.recordFailure(ctx, d, now, false, errMsg)
 	span.SetStatus(codes.Error, errMsg)
@@ -1180,6 +1170,11 @@ func (n *DeliveryWorker) executeDeliveryRequest(
 	if err == nil {
 		return resp, true
 	}
+	if aborted(ctx) {
+		n.releaseCircuit(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
+		span.SetStatus(codes.Error, errDeliveryAborted.Error())
+		return nil, false
+	}
 	if n.circuitBreaker != nil {
 		n.circuitBreaker.RecordFailure(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 	}
@@ -1203,6 +1198,7 @@ func (n *DeliveryWorker) handleDeliveryResponse(
 
 	if statusCode < http.StatusOK {
 		// A final response below 200 is a protocol fault, not an acknowledgement.
+		n.releaseCircuit(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 		errMsg := fmt.Sprintf("unexpected informational status %d", statusCode)
 		n.recordFailure(ctx, d, now, true, errMsg)
 		span.SetStatus(codes.Error, errMsg)
@@ -1212,6 +1208,7 @@ func (n *DeliveryWorker) handleDeliveryResponse(
 		// The receiver is asking for less traffic, not reporting a fault: retry
 		// after the longer of its Retry-After and our own backoff, and keep the
 		// circuit breaker out of it.
+		n.releaseCircuit(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 		errMsg := fmt.Sprintf("rate limited: status %d", statusCode)
 		n.recordFailureAfter(ctx, d, now, true, errMsg, retryAfter)
 		span.SetStatus(codes.Error, errMsg)
@@ -1228,12 +1225,14 @@ func (n *DeliveryWorker) handleDeliveryResponse(
 		return
 	}
 	if statusCode >= 400 {
+		n.circuitReachable(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 		errMsg := fmt.Sprintf("client error: status %d", statusCode)
 		n.recordFailure(ctx, d, now, false, errMsg)
 		span.SetStatus(codes.Error, errMsg)
 		return
 	}
 	if statusCode >= 300 {
+		n.circuitReachable(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 		errMsg := fmt.Sprintf("redirect not followed: status %d", statusCode)
 		n.recordFailure(ctx, d, now, false, errMsg)
 		span.SetStatus(codes.Error, errMsg)
@@ -1348,7 +1347,14 @@ func (n *DeliveryWorker) recordFailureAfter(ctx context.Context, d *domain.Webho
 
 func (n *DeliveryWorker) deferCircuitBreakerRetry(ctx context.Context, d *domain.WebhookDelivery, now time.Time) {
 	d.LastError = "circuit breaker is open"
-	nextAttempt := now.Add(backoffForRetryPolicy(n.retryPolicyForDelivery(d), d.Attempts))
+	wait := backoffForRetryPolicy(n.retryPolicyForDelivery(d), d.Attempts)
+	if breaker, ok := n.circuitBreaker.(probingBreaker); ok {
+		if open := breaker.OpenFor(breakerKey(deliveryTenantScope(*d), d.WebhookURL)); open > 0 {
+			// Not before the breaker half-opens, and not all at that instant.
+			wait = max(wait, open+jitterBackoff(open/5))
+		}
+	}
+	nextAttempt := now.Add(wait)
 	d.NextRetryAt = &nextAttempt
 	d.Status = domain.WebhookStatusPending
 
@@ -1420,10 +1426,40 @@ func applyWebhookDeadLetterSentryScope(scope *sentry.Scope, d *domain.WebhookDel
 	scope.SetFingerprint([]string{"webhook_dead_lettered"})
 }
 
+// syncCircuits reads the shared breaker state of a claim's endpoints before any
+// of them is called.
+func (n *DeliveryWorker) syncCircuits(ctx context.Context, deliveries []domain.WebhookDelivery) {
+	breaker, ok := n.circuitBreaker.(syncingBreaker)
+	if !ok {
+		return
+	}
+	keys := make([]string, len(deliveries))
+	for i := range deliveries {
+		keys[i] = breakerKey(deliveryTenantScope(deliveries[i]), deliveries[i].WebhookURL)
+	}
+	breaker.Sync(ctx, keys)
+}
+
+func (n *DeliveryWorker) releaseCircuit(ctx context.Context, key string) {
+	if breaker, ok := n.circuitBreaker.(probingBreaker); ok {
+		breaker.Release(ctx, key)
+	}
+}
+
+func (n *DeliveryWorker) circuitReachable(ctx context.Context, key string) {
+	if breaker, ok := n.circuitBreaker.(probingBreaker); ok {
+		breaker.Reachable(ctx, key)
+	}
+}
+
+func aborted(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errDeliveryAborted)
+}
+
 func (n *DeliveryWorker) updateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) (bool, error) {
 	if d.ClaimToken != "" {
-		if updater, ok := n.store.(claimedWebhookDeliveryUpdater); ok {
-			return updater.UpdateClaimedWebhookDelivery(ctx, d)
+		if store, ok := n.store.(batchOutcomeStore); ok {
+			return n.outcomes.write(ctx, store, d)
 		}
 	}
 	if err := n.store.UpdateWebhookDelivery(ctx, d); err != nil {

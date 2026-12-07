@@ -379,7 +379,7 @@ func newSLOEvaluator(queries *store.Queries) *scheduler.SLOEvaluator {
 
 func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *webhook.DeliveryWorker) {
 	g.Go(func(ctx context.Context) error {
-		return eventNotifier.RunWorker(ctx, 5*time.Second)
+		return eventNotifier.RunWorker(ctx, webhook.DefaultPollInterval)
 	})
 
 	g.Go(func(ctx context.Context) error {

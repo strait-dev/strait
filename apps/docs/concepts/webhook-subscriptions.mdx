@@ -112,9 +112,15 @@ While you upgrade a self-hosted deployment, instances of the earlier and the new
 
 ## Circuit Breaker
 
-If your endpoint returns 5xx errors on 5 consecutive deliveries, Strait opens the circuit and stops sending for 60 seconds. After the cooldown, Strait retries one delivery. If it succeeds, normal delivery resumes. If it fails again, the circuit stays open for another cooldown period.
+Strait opens the circuit for an endpoint after 5 failed deliveries within a minute with no success between them. A failure is a `5xx` response or a request that gets no response. While the circuit is open, deliveries to that endpoint wait and use none of their attempts.
+
+After 60 seconds Strait sends one delivery as a probe. If the endpoint answers it with anything but a `5xx` or a `429`, normal delivery resumes. If the probe fails, the circuit opens for another 60 seconds.
 
 This prevents Strait from overwhelming a failing endpoint with retries.
+
+## Delivery Concurrency
+
+Each server node sends at most `WEBHOOK_CONCURRENCY` (default 50) requests at once, and at most `WEBHOOK_HOST_CONCURRENCY` (default 10) of them to one host. A slow host therefore cannot take every slot and hold back deliveries to other endpoints.
 
 ## Security
 

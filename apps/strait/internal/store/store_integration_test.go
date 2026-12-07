@@ -9098,7 +9098,7 @@ func TestListPendingWebhookRetries(t *testing.T) {
 
 }
 
-func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
+func TestClaimDueWebhookDeliveries_LeaseAndTokenBoundUpdate(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -9123,7 +9123,7 @@ func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWebhookDelivery(ctx, due))
 
-	claimed, err := q.ClaimPendingWebhookRetries(ctx, 10, time.Minute)
+	claimed, err := q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 10, Lease: time.Minute})
 	require.NoError(t, err)
 	require.False(t, len(claimed) !=
 		1 || claimed[0].ID !=
@@ -9137,7 +9137,7 @@ func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
 		claimed[0].WebhookSecret,
 	)
 
-	claimedAgain, err := q.ClaimPendingWebhookRetries(ctx, 10, time.Minute)
+	claimedAgain, err := q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 10, Lease: time.Minute})
 	require.NoError(t, err)
 	require.Len(t, claimedAgain,
 
@@ -9154,9 +9154,9 @@ func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
 	wrongToken.Status = domain.WebhookStatusDelivered
 	now := time.Now().UTC()
 	wrongToken.DeliveredAt = &now
-	updated, err := q.UpdateClaimedWebhookDelivery(ctx, &wrongToken)
+	written, err := q.UpdateClaimedWebhookDeliveries(ctx, []*domain.WebhookDelivery{&wrongToken})
 	require.NoError(t, err)
-	require.False(t, updated)
+	require.Empty(t, written)
 
 	if _, err := testDB.Pool.Exec(ctx, `
 		UPDATE webhook_deliveries
@@ -9167,7 +9167,7 @@ func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
 			"expire webhook claim lease: %v", err)
 	}
 
-	reclaimed, err := q.ClaimPendingWebhookRetries(ctx, 10, time.Minute)
+	reclaimed, err := q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 10, Lease: time.Minute})
 	require.NoError(t, err)
 	require.False(t, len(reclaimed) !=
 		1 || reclaimed[0].
@@ -9181,9 +9181,9 @@ func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
 	reclaimed[0].DeliveredAt = &now
 	reclaimed[0].NextRetryAt = nil
 	reclaimed[0].LastStatusCode = &statusCode
-	updated, err = q.UpdateClaimedWebhookDelivery(ctx, &reclaimed[0])
+	written, err = q.UpdateClaimedWebhookDeliveries(ctx, []*domain.WebhookDelivery{&reclaimed[0]})
 	require.NoError(t, err)
-	require.True(t, updated)
+	require.Equal(t, []string{due.ID}, written)
 
 	got, err := q.GetWebhookDelivery(ctx, projectID, due.ID)
 	require.NoError(t, err)

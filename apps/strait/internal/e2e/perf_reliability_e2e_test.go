@@ -226,7 +226,7 @@ func (m *mockDeliveryStoreE2E) UpdateWebhookDelivery(_ context.Context, d *domai
 	return nil
 }
 
-func (m *mockDeliveryStoreE2E) ListPendingWebhookRetries(context.Context) ([]domain.WebhookDelivery, error) {
+func (m *mockDeliveryStoreE2E) ClaimDueWebhookDeliveries(context.Context, domain.WebhookClaim) ([]domain.WebhookDelivery, error) {
 	var pending []domain.WebhookDelivery
 	for _, d := range m.deliveries {
 		if d.Status == domain.WebhookStatusPending {

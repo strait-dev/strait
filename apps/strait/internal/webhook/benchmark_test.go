@@ -6,12 +6,8 @@ import (
 )
 
 func BenchmarkRedisWebhookCircuitBreaker_RecordFailureThenCanDeliver(b *testing.B) {
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	b.Cleanup(func() { _ = client.Close() })
-
 	breaker := NewRedisWebhookCircuitBreaker(
-		client,
+		nil,
 		true,
 		WithWebhookCircuitBreakerThreshold(10_000_000),
 		WithWebhookCircuitBreakerWindow(time.Minute),

@@ -100,6 +100,7 @@ type mockDeliveryStore struct {
 	listPendingFn func(context.Context) ([]domain.WebhookDelivery, error)
 	subSecret     string
 	getSecretsFn  func(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)
+	claimed       map[string]bool
 }
 
 func (m *mockDeliveryStore) CreateWebhookDelivery(_ context.Context, d *domain.WebhookDelivery) error {
@@ -285,6 +286,7 @@ func TestProcessBatch_MixedEventAndRunDeliveries(t *testing.T) {
 func (m *mockDeliveryStore) UpdateWebhookDelivery(_ context.Context, d *domain.WebhookDelivery) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	delete(m.claimed, d.ID)
 	for i, existing := range m.deliveries {
 		if existing.ID == d.ID {
 			m.deliveries[i] = d
@@ -292,6 +294,19 @@ func (m *mockDeliveryStore) UpdateWebhookDelivery(_ context.Context, d *domain.W
 		}
 	}
 	return nil
+}
+
+func (m *mockDeliveryStore) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error) {
+	rows, err := m.ListPendingWebhookRetries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.claimed == nil {
+		m.claimed = make(map[string]bool)
+	}
+	return claimRows(rows, claim, m.claimed), nil
 }
 
 func (m *mockDeliveryStore) ListPendingWebhookRetries(ctx context.Context) ([]domain.WebhookDelivery, error) {
@@ -2206,11 +2221,7 @@ func TestAttemptBatchDelivery_CircuitBreakerOpen_SkipsBatch(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true,
+	breaker := NewRedisWebhookCircuitBreaker(nil, true,
 		WithWebhookCircuitBreakerThreshold(1),
 		WithWebhookCircuitBreakerWindow(time.Minute),
 	)

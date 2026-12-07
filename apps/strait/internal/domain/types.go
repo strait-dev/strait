@@ -750,8 +750,19 @@ type WebhookDelivery struct {
 	DeliveredAt    *time.Time      `json:"delivered_at,omitempty"`
 	ClaimToken     string          `json:"-"`
 	LeaseExpiresAt *time.Time      `json:"-"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	// EndpointHost is the host a claim counted this delivery against.
+	EndpointHost string    `json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// WebhookClaim bounds one claim of due deliveries to what the claiming node can
+// start at once.
+type WebhookClaim struct {
+	Limit    int            // free delivery slots
+	PerHost  int            // most deliveries the node holds for one endpoint host
+	InFlight map[string]int // deliveries the node already holds, by host
+	Lease    time.Duration
 }
 
 type WebhookSubscription struct {

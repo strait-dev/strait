@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
@@ -197,117 +198,162 @@ func (q *Queries) UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 	).Scan(&d.UpdatedAt)
 }
 
-func (q *Queries) ClaimPendingWebhookRetries(ctx context.Context, limit int, leaseDuration time.Duration) ([]domain.WebhookDelivery, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimPendingWebhookRetries")
+// webhookHostSQL is the endpoint host of a delivery, the unit of the delivery
+// bulkhead. idx_webhook_deliveries_claim_host indexes this exact expression.
+const webhookHostSQL = `lower(COALESCE(substring(wd.webhook_url FROM '^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@]*@)?([^/?#]*)'), ''))`
+
+// ClaimDueWebhookDeliveries leases due deliveries, oldest first, taking at most
+// claim.Limit in all and, for each endpoint host, no more than claim.PerHost
+// minus what the node already holds. A host with a long backlog therefore never
+// crowds out the others: the claim walks the hosts that have pending rows and
+// reads only the head of each.
+func (q *Queries) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimDueWebhookDeliveries")
 	defer span.End()
 
-	if limit <= 0 {
-		limit = 100
+	if claim.Limit <= 0 {
+		return nil, nil
 	}
-	if leaseDuration <= 0 {
-		leaseDuration = 2 * time.Minute
+	if claim.PerHost <= 0 {
+		claim.PerHost = claim.Limit
+	}
+	if claim.Lease <= 0 {
+		claim.Lease = 2 * time.Minute
+	}
+	hosts := make([]string, 0, len(claim.InFlight))
+	held := make([]int, 0, len(claim.InFlight))
+	for host, count := range claim.InFlight {
+		hosts = append(hosts, host)
+		held = append(held, count)
 	}
 
-	beginner, ok := q.db.(TxBeginner)
-	if !ok {
-		return nil, fmt.Errorf("claim pending webhook retries: db does not support transactions")
-	}
-
-	tx, err := beginner.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("claim pending webhook retries: begin tx: %w", err)
-	}
-	defer rollbackTx(ctx, tx)
-
-	claimToken := uuid.Must(uuid.NewV7()).String()
-	leaseExpiry := time.Now().UTC().Add(leaseDuration)
-	//nolint:dupword // Claimed delivery scan currently includes project_id in both base and claim columns.
+	const due = `wd.status = 'pending' AND wd.next_retry_at IS NOT NULL AND wd.next_retry_at <= NOW()
+		  AND (wd.claim_token IS NULL OR wd.lease_expires_at IS NULL OR wd.lease_expires_at <= NOW())`
 	query := `
-		WITH claimable AS (
-			SELECT wd.id
-			FROM webhook_deliveries wd
-			WHERE wd.status = 'pending'
-			  AND wd.next_retry_at IS NOT NULL
-			  AND wd.next_retry_at <= NOW()
-			  AND (
-				wd.claim_token IS NULL
-				OR wd.lease_expires_at IS NULL
-				OR wd.lease_expires_at <= NOW()
-			  )
-			ORDER BY wd.next_retry_at ASC, wd.created_at ASC
-			FOR UPDATE SKIP LOCKED
+		WITH RECURSIVE hosts(host) AS (
+			(SELECT ` + webhookHostSQL + `
+			 FROM webhook_deliveries wd
+			 WHERE wd.status = 'pending' AND wd.next_retry_at IS NOT NULL
+			 ORDER BY 1
+			 LIMIT 1)
+			UNION ALL
+			SELECT (SELECT ` + webhookHostSQL + `
+			        FROM webhook_deliveries wd
+			        WHERE wd.status = 'pending' AND wd.next_retry_at IS NOT NULL
+			          AND ` + webhookHostSQL + ` > hosts.host
+			        ORDER BY 1
+			        LIMIT 1)
+			FROM hosts
+			WHERE hosts.host IS NOT NULL
+		),
+		candidates AS (
+			SELECT head.id, hosts.host
+			FROM hosts
+			LEFT JOIN unnest($3::text[], $4::int[]) AS busy(host, held) ON busy.host = hosts.host
+			CROSS JOIN LATERAL (
+				SELECT wd.id, wd.next_retry_at, wd.created_at
+				FROM webhook_deliveries wd
+				WHERE ` + due + `
+				  AND ` + webhookHostSQL + ` = hosts.host
+				ORDER BY wd.next_retry_at, wd.created_at
+				LIMIT GREATEST($2::int - COALESCE(busy.held, 0), 0)
+			) head
+			ORDER BY head.next_retry_at, head.created_at
 			LIMIT $1
 		),
+		claimable AS (
+			SELECT wd.id, candidates.host
+			FROM webhook_deliveries wd
+			JOIN candidates ON candidates.id = wd.id
+			WHERE ` + due + `
+			FOR UPDATE OF wd SKIP LOCKED
+		),
 		claimed AS (
-		UPDATE webhook_deliveries wd
-		SET claim_token = $2,
-		    lease_expires_at = $3,
-		    updated_at = NOW()
-		FROM claimable
-		WHERE wd.id = claimable.id
-		RETURNING wd.id, wd.run_id, wd.job_id, wd.webhook_url, wd.webhook_retry_policy, wd.status, wd.attempts, wd.max_attempts,
-		          wd.last_status_code, wd.last_error, wd.next_retry_at, wd.delivered_at, wd.created_at, wd.updated_at,
-		          wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, wd.project_id,
-		          wd.claim_token, wd.lease_expires_at
+			UPDATE webhook_deliveries wd
+			SET claim_token = $5,
+			    lease_expires_at = NOW() + make_interval(secs => $6),
+			    updated_at = NOW()
+			FROM claimable
+			WHERE wd.id = claimable.id
+			RETURNING wd.id, wd.run_id, wd.job_id, wd.webhook_url, wd.webhook_retry_policy, wd.status, wd.attempts, wd.max_attempts,
+			          wd.last_status_code, wd.last_error, wd.next_retry_at, wd.delivered_at, wd.created_at, wd.updated_at,
+			          wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, wd.project_id,
+			          wd.claim_token, wd.lease_expires_at, claimable.host
 		)
 		SELECT claimed.id, claimed.run_id, claimed.job_id, claimed.webhook_url, claimed.webhook_retry_policy, claimed.status,
 		       claimed.attempts, claimed.max_attempts, claimed.last_status_code, claimed.last_error, claimed.next_retry_at,
 		       claimed.delivered_at, claimed.created_at, claimed.updated_at, claimed.event_trigger_id, claimed.subscription_id,
-		       claimed.payload, claimed.webhook_secret, claimed.project_id, claimed.project_id, COALESCE(org_ref_of(p.org_id), ''), claimed.claim_token, claimed.lease_expires_at
+		       claimed.payload, claimed.webhook_secret, claimed.project_id AS delivery_project_id, claimed.project_id AS scope_project_id,
+		       COALESCE(org_ref_of(p.org_id), ''), claimed.claim_token, claimed.lease_expires_at, claimed.host
 		FROM claimed
-		LEFT JOIN projects p ON p.id = claimed.project_id`
+		LEFT JOIN projects p ON p.id = claimed.project_id
+		ORDER BY claimed.next_retry_at, claimed.created_at`
 
-	rows, err := tx.Query(ctx, query, limit, claimToken, leaseExpiry)
+	rows, err := q.db.Query(ctx, query,
+		claim.Limit, claim.PerHost, hosts, held, uuid.Must(uuid.NewV7()).String(), claim.Lease.Seconds())
 	if err != nil {
-		return nil, fmt.Errorf("claim pending webhook retries: %w", err)
+		return nil, fmt.Errorf("claim due webhook deliveries: %w", err)
 	}
 	defer rows.Close()
 
-	deliveries := make([]domain.WebhookDelivery, 0, limit)
+	deliveries := make([]domain.WebhookDelivery, 0, claim.Limit)
 	for rows.Next() {
-		d, err := scanClaimedWebhookDeliveryWithOrg(rows)
+		d, err := scanClaimedWebhookDelivery(rows)
 		if err != nil {
-			return nil, fmt.Errorf("claim pending webhook retries scan: %w", err)
+			return nil, fmt.Errorf("claim due webhook deliveries scan: %w", err)
 		}
 		deliveries = append(deliveries, *d)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("claim pending webhook retries rows: %w", err)
+		return nil, fmt.Errorf("claim due webhook deliveries rows: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("claim pending webhook retries: commit tx: %w", err)
-	}
-
 	return deliveries, nil
 }
 
-func (q *Queries) UpdateClaimedWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) (bool, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateClaimedWebhookDelivery")
+// UpdateClaimedWebhookDeliveries writes the outcomes of claimed deliveries in
+// one statement. An outcome applies only while its claim still holds the row.
+// It returns the ids written.
+func (q *Queries) UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries []*domain.WebhookDelivery) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateClaimedWebhookDeliveries")
 	defer span.End()
 
-	query := `
-		UPDATE webhook_deliveries
-		SET webhook_retry_policy = $3, status = $4, attempts = $5, last_status_code = $6, last_error = $7,
-		    next_retry_at = $8, delivered_at = $9, claim_token = NULL, lease_expires_at = NULL, updated_at = NOW()
-		WHERE id = $1 AND claim_token = $2
-		RETURNING updated_at`
-
-	err := q.db.QueryRow(ctx, query,
-		d.ID, d.ClaimToken,
-		dbscan.NilIfEmptyString(d.RetryPolicy),
-		d.Status, d.Attempts, d.LastStatusCode, dbscan.NilIfEmptyString(d.LastError),
-		d.NextRetryAt, d.DeliveredAt,
-	).Scan(&d.UpdatedAt)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		return false, fmt.Errorf("update claimed webhook delivery: %w", err)
+	n := len(deliveries)
+	if n == 0 {
+		return nil, nil
+	}
+	var (
+		ids, tokens, statuses    = make([]string, n), make([]string, n), make([]string, n)
+		policies, lastErrors     = make([]*string, n), make([]*string, n)
+		attempts                 = make([]int, n)
+		statusCodes              = make([]*int, n)
+		nextRetries, deliveredAt = make([]*time.Time, n), make([]*time.Time, n)
+	)
+	for i, d := range deliveries {
+		ids[i], tokens[i], statuses[i], attempts[i] = d.ID, d.ClaimToken, d.Status, d.Attempts
+		policies[i] = lo.EmptyableToPtr(d.RetryPolicy)
+		lastErrors[i] = lo.EmptyableToPtr(d.LastError)
+		statusCodes[i], nextRetries[i], deliveredAt[i] = d.LastStatusCode, d.NextRetryAt, d.DeliveredAt
 	}
 
-	d.ClaimToken = ""
-	d.LeaseExpiresAt = nil
-	return true, nil
+	rows, err := q.db.Query(ctx, `
+		UPDATE webhook_deliveries wd
+		SET webhook_retry_policy = o.retry_policy, status = o.status, attempts = o.attempts,
+		    last_status_code = o.status_code, last_error = o.last_error, next_retry_at = o.next_retry_at,
+		    delivered_at = o.delivered_at, claim_token = NULL, lease_expires_at = NULL, updated_at = NOW()
+		FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::int[], $6::int[], $7::text[],
+		            $8::timestamptz[], $9::timestamptz[])
+		     AS o(id, claim_token, retry_policy, status, attempts, status_code, last_error, next_retry_at, delivered_at)
+		WHERE wd.id = o.id AND wd.claim_token = o.claim_token
+		RETURNING wd.id`,
+		ids, tokens, policies, statuses, attempts, statusCodes, lastErrors, nextRetries, deliveredAt)
+	if err != nil {
+		return nil, fmt.Errorf("update claimed webhook deliveries: %w", err)
+	}
+	written, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("update claimed webhook deliveries rows: %w", err)
+	}
+	return written, nil
 }
 
 func (q *Queries) GetWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error) {
@@ -592,15 +638,7 @@ func scanWebhookDeliveryWithOrg(scanner scanTarget) (*domain.WebhookDelivery, er
 	return &d, nil
 }
 
-func scanClaimedWebhookDeliveryWithOrg(scanner scanTarget) (*domain.WebhookDelivery, error) {
-	d, err := scanWebhookDeliveryWithOrgAndClaim(scanner)
-	if err != nil {
-		return nil, err
-	}
-	return d, nil
-}
-
-func scanWebhookDeliveryWithOrgAndClaim(scanner scanTarget) (*domain.WebhookDelivery, error) {
+func scanClaimedWebhookDelivery(scanner scanTarget) (*domain.WebhookDelivery, error) {
 	var d domain.WebhookDelivery
 	var lastError *string
 	var runID *string
@@ -617,7 +655,7 @@ func scanWebhookDeliveryWithOrgAndClaim(scanner scanTarget) (*domain.WebhookDeli
 		&d.Attempts, &d.MaxAttempts, &d.LastStatusCode, &lastError,
 		&d.NextRetryAt, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt,
 		&eventTriggerID, &subscriptionID, &payload, &webhookSecret, &d.ProjectID,
-		&d.ProjectID, &d.OrgID, &claimToken, &d.LeaseExpiresAt,
+		&d.ProjectID, &d.OrgID, &claimToken, &d.LeaseExpiresAt, &d.EndpointHost,
 	)
 	if err != nil {
 		return nil, err

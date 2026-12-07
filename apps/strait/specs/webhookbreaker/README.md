@@ -34,13 +34,15 @@ everystate -workers auto -config specs/webhookbreaker/WebhookBreaker.cfg specs/w
 
 | Action | Code |
 |---|---|
-| `Sync` | `Breaker.Sync`, `internal/webhook/circuit_breaker.go`; the shared flag is in `breaker_redis.go` |
-| `OpenElapses`, `Send` | `Breaker.CanDeliver` |
-| `Fail`, `Succeed`, `Say` | `RecordFailure`, `RecordSuccess`, `Release` |
+| `Sync` | `RedisWebhookCircuitBreaker.Sync`, `internal/webhook/circuit_breaker.go`; the shared flag is in `breaker_redis.go` |
+| `OpenElapses`, `Send` | `CanDeliver` |
+| `Fail`, `Succeed`, `Say` | `RecordFailure`; `RecordSuccess`, or `Reachable` for another answer below 500; `Release` |
 | `SharedExpires` | the expiry of the shared key |
 
 ## Left out
 
 The failure window (every counted failure is recent); the probe's deadline, which frees the slot of
 a probe that never reports and is a second guard behind `Release`; a Redis outage, in which the
-shared flag is simply never seen.
+shared flag is simply never seen. The code does not tag which request is the probe: a request still
+open from before the breaker opened that reports during half-open counts as the probe. Requests end
+within 15 seconds and the open period is a minute, so this needs an open state learned late.

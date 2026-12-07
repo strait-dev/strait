@@ -318,6 +318,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		webhook.WithMetrics(metrics),
 		webhook.WithMaxPayloadBytes(cfg.WebhookMaxPayloadBytes),
 		webhook.WithConcurrency(cfg.WebhookConcurrency),
+		webhook.WithHostConcurrency(cfg.WebhookHostConcurrency),
 		webhook.WithChExporter(chExporter),
 		webhook.WithAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
 		webhook.WithHTTPTransport(cfg.WebhookTimeout, cfg.WebhookIdleConnTimeout, cfg.WebhookMaxIdleConns, cfg.WebhookMaxIdleConnsPerHost),

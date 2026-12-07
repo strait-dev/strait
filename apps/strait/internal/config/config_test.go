@@ -472,6 +472,18 @@ func TestLoad_WebhookConcurrencyDefault(t *testing.T) {
 	assert.Equal(t, 50, cfg.WebhookConcurrency)
 }
 
+func TestEVT131_LoadWebhookHostConcurrency(t *testing.T) {
+	setRequiredEnv(t)
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.Equal(t, 10, cfg.WebhookHostConcurrency)
+
+	t.Setenv("WEBHOOK_HOST_CONCURRENCY", "3")
+	cfg, err = Load()
+	require.NoError(t, err)
+	assert.Equal(t, 3, cfg.WebhookHostConcurrency)
+}
+
 func TestLoad_WebhookConcurrencyFromEnv(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("WEBHOOK_CONCURRENCY", "100")

@@ -70,36 +70,6 @@ func webhookDeliveryScanFn(now time.Time, withOptionalFields bool) func(dest ...
 	}
 }
 
-type webhookDeliveryTx struct {
-	*fakeTx
-	commitErr error
-	commits   int
-	rollbacks int
-}
-
-func (tx *webhookDeliveryTx) Commit(context.Context) error {
-	tx.commits++
-	return tx.commitErr
-}
-
-func (tx *webhookDeliveryTx) Rollback(context.Context) error {
-	tx.rollbacks++
-	return nil
-}
-
-type webhookDeliveryBeginner struct {
-	mockDBTX
-	tx       *webhookDeliveryTx
-	beginErr error
-}
-
-func (b *webhookDeliveryBeginner) Begin(context.Context) (pgx.Tx, error) {
-	if b.beginErr != nil {
-		return nil, b.beginErr
-	}
-	return b.tx, nil
-}
-
 func TestWebhookDeliveryCreateAndPayloadUnit(t *testing.T) {
 	t.Parallel()
 
@@ -260,28 +230,37 @@ func TestWebhookDeliveryUpdateClaimAndRetryUnit(t *testing.T) {
 		d := &domain.WebhookDelivery{ID: "delivery-1", ClaimToken: "claim-token", RetryPolicy: domain.WebhookRetryPolicyFixed, Status: domain.WebhookStatusDelivered}
 
 		require.NoError(t, New(db).UpdateWebhookDelivery(context.Background(), d))
-		updated, err := New(db).UpdateClaimedWebhookDelivery(context.Background(), d)
-		require.NoError(t, err)
-		require.True(t, updated)
-		require.Empty(t, d.ClaimToken)
-		require.Nil(t, d.LeaseExpiresAt)
-
-		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
-			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
-		}
-		updated, err = New(db).UpdateClaimedWebhookDelivery(context.Background(), &domain.WebhookDelivery{ID: "delivery-1", ClaimToken: "wrong"})
-		require.NoError(t, err)
-		require.False(t, updated)
 
 		updateErr := errors.New("update failed")
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return updateErr }}
 		}
-		err = New(db).UpdateWebhookDelivery(context.Background(), d)
-		require.ErrorIs(t, err, updateErr)
-		_, err = New(db).UpdateClaimedWebhookDelivery(context.Background(), d)
-		require.ErrorContains(t, err, "update claimed webhook delivery")
-		require.ErrorIs(t, err, updateErr)
+		require.ErrorIs(t, New(db).UpdateWebhookDelivery(context.Background(), d), updateErr)
+	})
+
+	t.Run("EVT-131 writes claimed outcomes in one statement", func(t *testing.T) {
+		t.Parallel()
+
+		written, err := New(&mockDBTX{}).UpdateClaimedWebhookDeliveries(context.Background(), nil)
+		require.NoError(t, err)
+		require.Empty(t, written)
+
+		queryErr := errors.New("update failed")
+		db := &mockDBTX{
+			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+				require.Contains(t, sql, "UPDATE webhook_deliveries")
+				require.Contains(t, sql, "wd.claim_token = o.claim_token")
+				require.Equal(t, []string{"delivery-1", "delivery-2"}, args[0])
+				require.Equal(t, []string{"token-1", "token-2"}, args[1])
+				return nil, queryErr
+			},
+		}
+		_, err = New(db).UpdateClaimedWebhookDeliveries(context.Background(), []*domain.WebhookDelivery{
+			{ID: "delivery-1", ClaimToken: "token-1", Status: domain.WebhookStatusDelivered},
+			{ID: "delivery-2", ClaimToken: "token-2", Status: domain.WebhookStatusDead},
+		})
+		require.ErrorIs(t, err, queryErr)
+		require.ErrorContains(t, err, "update claimed webhook deliveries")
 	})
 
 	t.Run("retries and replays scoped deliveries", func(t *testing.T) {
@@ -316,59 +295,57 @@ func TestWebhookDeliveryUpdateClaimAndRetryUnit(t *testing.T) {
 func TestWebhookDeliveryClaimAndListUnit(t *testing.T) {
 	t.Parallel()
 
-	t.Run("claims pending retries with defaults", func(t *testing.T) {
+	t.Run("EVT-132 claims with defaults for an unset host limit and lease", func(t *testing.T) {
 		t.Parallel()
 
 		now := time.Now().UTC()
-		tx := &webhookDeliveryTx{}
-		tx.fakeTx = &fakeTx{
+		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "FOR UPDATE SKIP LOCKED")
-				require.Equal(t, 100, args[0])
-				require.NotEmpty(t, args[1])
-				require.NotZero(t, args[2])
+				require.Contains(t, sql, "FOR UPDATE OF wd SKIP LOCKED")
+				require.Equal(t, 7, args[0])
+				require.Equal(t, 7, args[1], "no host limit means the claim limit")
+				require.Equal(t, []string{"example.com"}, args[2])
+				require.Equal(t, []int{2}, args[3])
+				require.NotEmpty(t, args[4])
+				require.InDelta(t, 120, args[5], 0.001)
 				return &mockRows{scanFns: []func(dest ...any) error{webhookDeliveryScanFn(now, true)}}, nil
 			},
 		}
 
-		got, err := New(&webhookDeliveryBeginner{tx: tx}).ClaimPendingWebhookRetries(context.Background(), 0, 0)
+		got, err := New(db).ClaimDueWebhookDeliveries(context.Background(),
+			domain.WebhookClaim{Limit: 7, InFlight: map[string]int{"example.com": 2}})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "claim-token", got[0].ClaimToken)
-		require.Equal(t, 1, tx.commits)
-		require.Equal(t, 1, tx.rollbacks)
 	})
 
-	t.Run("claim pending retries maps transaction errors", func(t *testing.T) {
+	t.Run("EVT-132 a claim with no free slot asks for nothing", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := New(&mockDBTX{}).ClaimPendingWebhookRetries(context.Background(), 1, time.Second)
-		require.ErrorContains(t, err, "db does not support transactions")
+		got, err := New(&mockDBTX{}).ClaimDueWebhookDeliveries(context.Background(), domain.WebhookClaim{})
+		require.NoError(t, err)
+		require.Empty(t, got)
+	})
 
-		beginErr := errors.New("begin failed")
-		_, err = New(&webhookDeliveryBeginner{beginErr: beginErr}).ClaimPendingWebhookRetries(context.Background(), 1, time.Second)
-		require.ErrorContains(t, err, "begin tx")
-		require.ErrorIs(t, err, beginErr)
+	t.Run("EVT-132 a failed claim says where it failed", func(t *testing.T) {
+		t.Parallel()
 
 		tests := []struct {
 			name       string
 			queryErr   error
 			scanErr    error
 			rowErr     error
-			commitErr  error
 			wantString string
 		}{
-			{name: "query", queryErr: errors.New("query failed"), wantString: "claim pending webhook retries"},
-			{name: "scan", scanErr: errors.New("scan failed"), wantString: "claim pending webhook retries scan"},
-			{name: "rows", rowErr: errors.New("rows failed"), wantString: "claim pending webhook retries rows"},
-			{name: "commit", commitErr: errors.New("commit failed"), wantString: "commit tx"},
+			{name: "query", queryErr: errors.New("query failed"), wantString: "claim due webhook deliveries"},
+			{name: "scan", scanErr: errors.New("scan failed"), wantString: "claim due webhook deliveries scan"},
+			{name: "rows", rowErr: errors.New("rows failed"), wantString: "claim due webhook deliveries rows"},
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 
-				tx := &webhookDeliveryTx{commitErr: tc.commitErr}
-				tx.fakeTx = &fakeTx{
+				db := &mockDBTX{
 					queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 						if tc.queryErr != nil {
 							return nil, tc.queryErr
@@ -381,7 +358,7 @@ func TestWebhookDeliveryClaimAndListUnit(t *testing.T) {
 					},
 				}
 
-				_, err := New(&webhookDeliveryBeginner{tx: tx}).ClaimPendingWebhookRetries(context.Background(), 1, time.Second)
+				_, err := New(db).ClaimDueWebhookDeliveries(context.Background(), domain.WebhookClaim{Limit: 1})
 				require.ErrorContains(t, err, tc.wantString)
 			})
 		}
@@ -510,7 +487,7 @@ func TestWebhookDeliveryGetDeleteScanAndCountersUnit(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "org-1", got.OrgID)
 
-		got, err = scanWebhookDeliveryWithOrgAndClaim(&mockRow{scanFn: webhookDeliveryScanFn(now, true)})
+		got, err = scanClaimedWebhookDelivery(&mockRow{scanFn: webhookDeliveryScanFn(now, true)})
 		require.NoError(t, err)
 		require.Equal(t, "claim-token", got.ClaimToken)
 		require.NotNil(t, got.LeaseExpiresAt)
@@ -520,7 +497,7 @@ func TestWebhookDeliveryGetDeleteScanAndCountersUnit(t *testing.T) {
 		require.ErrorIs(t, err, scanErr)
 		_, err = scanWebhookDeliveryWithOrg(&mockRow{scanFn: func(...any) error { return scanErr }})
 		require.ErrorIs(t, err, scanErr)
-		_, err = scanClaimedWebhookDeliveryWithOrg(&mockRow{scanFn: func(...any) error { return scanErr }})
+		_, err = scanClaimedWebhookDelivery(&mockRow{scanFn: func(...any) error { return scanErr }})
 		require.ErrorIs(t, err, scanErr)
 	})
 }
