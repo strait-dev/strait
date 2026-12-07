@@ -203,7 +203,8 @@ shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefix: `DUR`.
 - `p0_bar_test.go`, `p0_bar_pipeline_test.go`: job and pipeline kill mixes (DUR-001, DUR-004,
   DUR-005).
 - `kill_matrix_jobs_test.go`, `runners_test.go`, `signing_test.go`: the job kill matrix, the
-  all-process kill (DUR-052), and the dispatch signature through the job cache.
+  all-process kill (DUR-052), schedules missed during an outage (DUR-058), and the dispatch
+  signature through the job cache.
 - `kill_matrix_pipelines_test.go`: the pipeline kill matrix (DUR-029, DUR-031 to DUR-034).
 - `p0_timers_test.go`, `waits_test.go`, `clock_test.go`: timers, failover, stalls, and clocks
   (DUR-006 to DUR-011, DUR-088, DUR-089, DUR-092 to DUR-095).
