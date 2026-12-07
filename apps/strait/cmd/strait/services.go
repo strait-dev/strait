@@ -29,6 +29,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/ratelimit"
 	"strait/internal/record"
+	"strait/internal/runs"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -529,7 +530,7 @@ func startAPIServer(deps apiServerDeps) {
 		Metrics:              deps.metrics,
 		Pinger:               pingerFromPublisher(deps.publisher),
 		HealthRegistry:       deps.healthRegistry,
-		WorkflowCallback:     deps.stepCallback,
+		WorkflowCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback),
 		WorkflowEngine:       deps.workflowEngine,
 		TxPool:               deps.txPool,
 		PoolStatter:          poolStatterFromPgxPool(deps.dbPool),
@@ -964,7 +965,8 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	defer closePurger()
 	schedOpts = append(schedOpts, scheduler.WithRetention(newRetention(deps, purger)))
 
-	sched := scheduler.New(ctx, cfg, queries, deps.queue, deps.stepCallback, deps.workflowEngine, schedOpts...)
+	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback)
+	sched := scheduler.New(ctx, cfg, queries, deps.queue, callback, deps.workflowEngine, schedOpts...)
 	if err := sched.Start(ctx); err != nil {
 		return fmt.Errorf("start scheduler: %w", err)
 	}
@@ -990,6 +992,56 @@ func newRetention(deps workerRuntimeDeps, purger scheduler.ProjectPurger) *sched
 		Metrics:      deps.metrics,
 		Logger:       slog.Default(),
 	})
+}
+
+// newRunChain builds what creates the runs and workflow runs that a finished run
+// chains to. It applies what a trigger applies.
+func newRunChain(cfg *config.Config, queries *store.Queries, q queue.Queue, engine *workflow.WorkflowEngine) *runs.Chain {
+	var workflows runs.WorkflowStarter
+	if engine != nil {
+		workflows = engine
+	}
+	chainCfg := runs.ChainConfig{DefaultRunTTL: time.Duration(cfg.DefaultRunTTLSecs) * time.Second}
+	if worker.DLQOverflowPolicy(cfg.DLQOverflowPolicy) == worker.DLQOverflowReject {
+		chainCfg.DeadLetter = runs.DeadLetterLimit{
+			Store:         queries,
+			MaxPerJob:     cfg.DLQMaxPerJob,
+			MaxPerProject: cfg.DLQMaxPerProject,
+		}
+	}
+	return runs.NewChain(queries, q, workflows, chainCfg)
+}
+
+// chainingStepCallback is the step callback of the API and the scheduler, which
+// end runs that no executor chains.
+type chainingStepCallback struct {
+	*workflow.StepCallback
+	chaining *worker.ChainingCallback
+}
+
+var (
+	_ api.WorkflowCallback       = chainingStepCallback{}
+	_ scheduler.WorkflowCallback = chainingStepCallback{}
+)
+
+func newChainingStepCallback(
+	cfg *config.Config,
+	queries *store.Queries,
+	q queue.Queue,
+	engine *workflow.WorkflowEngine,
+	steps *workflow.StepCallback,
+) chainingStepCallback {
+	chain := newRunChain(cfg, queries, q, engine)
+	trigger := worker.NewOnCompleteTrigger(queries, chain, queries, chain, slog.Default())
+	return chainingStepCallback{
+		StepCallback: steps,
+		chaining:     worker.NewChainingCallback(steps, queries, trigger),
+	}
+}
+
+// OnJobRunTerminal advances the run's workflow step and starts what it chains to.
+func (c chainingStepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
+	return c.chaining.OnJobRunTerminal(ctx, run)
 }
 
 // newDeadLetterCap builds the cap every path that dead-letters a run applies.
@@ -1131,6 +1183,7 @@ func buildExecutorConfig(
 		slog.Info("worker queue partitioning enabled", "partitions", partitions)
 	}
 
+	chain := newRunChain(cfg, deps.queries, deps.queue, deps.workflowEngine)
 	execCfg := worker.ExecutorConfig{
 		Pool:                    p,
 		Queue:                   deps.queue,
@@ -1144,6 +1197,10 @@ func buildExecutorConfig(
 		Publisher:               deps.publisher,
 		Metrics:                 deps.metrics,
 		WorkflowCallback:        deps.stepCallback,
+		WorkflowLookup:          deps.queries,
+		WorkflowTriggerer:       chain,
+		JobLookup:               deps.queries,
+		JobEnqueuer:             chain,
 		Partitions:              partitions,
 		PartitionWeights:        partitionWeights,
 		ExecutorHTTPTimeout:     cfg.ExecutorHTTPTimeout,

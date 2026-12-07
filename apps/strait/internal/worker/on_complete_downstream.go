@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -36,7 +38,7 @@ type JobEnqueuer interface {
 	Enqueue(ctx context.Context, run *domain.JobRun) error
 }
 
-func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string) {
+func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) {
 	if t.workflowLookup == nil || t.workflowTrigger == nil {
 		return
 	}
@@ -61,8 +63,9 @@ func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.Job
 		triggeredBy,
 		nil,
 		map[string]string{
-			"source_job_id": job.ID,
-			"source_run_id": run.ID,
+			domain.ChainTagSourceJob: job.ID,
+			domain.ChainTagSourceRun: run.ID,
+			domain.ChainTagDepth:     strconv.Itoa(depth),
 		},
 	)
 	if triggerErr != nil {
@@ -85,24 +88,8 @@ func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.Job
 	)
 }
 
-func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string) {
+func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) {
 	if t.jobLookup == nil || t.jobEnqueuer == nil {
-		return
-	}
-
-	// Enforce max chain depth to prevent infinite loops.
-	maxDepth, ok := t.maxLineageDepth(ctx, job.ProjectID)
-	if !ok {
-		return
-	}
-	if run.LineageDepth >= maxDepth {
-		t.logger.Warn("job chain depth limit reached, skipping downstream trigger",
-			"job_id", job.ID,
-			"run_id", run.ID,
-			"target_slug", slug,
-			"lineage_depth", run.LineageDepth,
-			"max_depth", maxDepth,
-		)
 		return
 	}
 
@@ -134,10 +121,10 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		Payload:      payload,
 		TriggeredBy:  triggeredBy,
 		ParentRunID:  run.ID,
-		LineageDepth: run.LineageDepth + 1,
+		LineageDepth: depth,
 		Tags: map[string]string{
-			"source_job_id": job.ID,
-			"source_run_id": run.ID,
+			domain.ChainTagSourceJob: job.ID,
+			domain.ChainTagSourceRun: run.ID,
 		},
 	}
 
@@ -160,6 +147,68 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		"trigger_type", triggeredBy,
 		"lineage_depth", downstreamRun.LineageDepth,
 	)
+}
+
+// nextChainDepth is the depth of what run chains to. ok is false when the
+// project's limit is reached or cannot be checked, and nothing is chained then.
+func (t *OnCompleteTrigger) nextChainDepth(ctx context.Context, run *domain.JobRun, job *domain.Job) (next int, ok bool) {
+	maxDepth, ok := t.maxLineageDepth(ctx, job.ProjectID)
+	if !ok {
+		return 0, false
+	}
+	depth, err := t.chainDepth(ctx, run)
+	if err != nil {
+		t.logger.Warn("chaining skipped: lineage depth check failed", "job_id", job.ID, "run_id", run.ID, "error", err)
+		return 0, false
+	}
+	if depth >= maxDepth {
+		t.logger.Warn("job chain depth limit reached, skipping downstream trigger",
+			"job_id", job.ID,
+			"run_id", run.ID,
+			"lineage_depth", depth,
+			"max_depth", maxDepth,
+		)
+		return 0, false
+	}
+	return depth + 1, true
+}
+
+// workflowLineageLookup is the part of the job lookup that finds the workflow
+// runs a step's run belongs to.
+type workflowLineageLookup interface {
+	GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
+	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
+}
+
+// chainNestingLimit bounds the walk up the parents of a sub-workflow run.
+const chainNestingLimit = 32
+
+// chainDepth is how deep in a chain run is. A step of a workflow takes the depth
+// of its workflow run and of the workflow runs above it, because a step's run
+// does not record one itself.
+func (t *OnCompleteTrigger) chainDepth(ctx context.Context, run *domain.JobRun) (int, error) {
+	depth := run.LineageDepth
+	lookup, ok := t.jobLookup.(workflowLineageLookup)
+	if !ok || run.WorkflowStepRunID == "" {
+		return depth, nil
+	}
+	step, err := lookup.GetWorkflowStepRun(ctx, run.WorkflowStepRunID)
+	if err != nil {
+		return 0, fmt.Errorf("chain depth: %w", err)
+	}
+	id := step.WorkflowRunID
+	for level := 0; id != "" && level < chainNestingLimit; level++ {
+		wfRun, err := lookup.GetWorkflowRun(ctx, id)
+		if err != nil {
+			return 0, fmt.Errorf("chain depth: %w", err)
+		}
+		// An absent or unreadable tag counts as the start of a chain.
+		if tagged, err := strconv.Atoi(wfRun.Tags[domain.ChainTagDepth]); err == nil {
+			depth = max(depth, tagged)
+		}
+		id = wfRun.ParentWorkflowRunID
+	}
+	return depth, nil
 }
 
 // projectSettingsLookup is the part of the job lookup that knows the settings of

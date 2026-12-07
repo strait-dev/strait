@@ -226,6 +226,23 @@ Strait derives keys for its own triggers: `schedule:<schedule_id>:<scheduled_tim
 schedule fire, `event:<event_id>:<subscription_id>` for an event, `debounce:<pending_id>` and
 `batch:...` for buffered triggers. The model of the claim is in `specs/triggers`.
 
+## Job chaining
+
+A job can name a job or a workflow to start when its run completes, or when it ends `failed`,
+`timed_out` or `dead_letter`. The executor chains the runs it ends itself
+(`worker.OnCompleteTrigger`). Runs ended by the API (a report through the SDK) or by the scheduler
+chain through `worker.ChainingCallback`, which wraps the step callback of those two. The executor
+must not be given the wrapped callback.
+
+Both create what they chain through `runs.Chain`: the job check, the quotas, the rate limit, the
+daily cost budget, the dead-letter cap and the version pin of a trigger, under the key
+`chain:<run_id>` for each target. The lineage depth limit of the project is checked before either
+target. A chained workflow run carries its depth in the tag `strait_lineage_depth`, which a step's
+run is measured by, so a loop through workflows ends too.
+
+Chaining happens after the run's end is committed and is not repeated. A process that dies between
+the two leaves the chain unstarted.
+
 ## Debounce and batch
 
 A job with a debounce window does not create a run when it is triggered. The trigger is written to
