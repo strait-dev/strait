@@ -21,6 +21,26 @@ services:
       # PostgreSQL is on the stack's own network and serves no TLS.
       DATABASE_ALLOW_INSECURE_LOCAL: "true"
 
+  # Gives the server's database roles their passwords and rights, as the owner.
+  strait-roles:
+    profiles: ["core"]
+    container_name: strait-roles
+    image: postgres:19-alpine
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGUSER: strait
+      PGPASSWORD: ${POSTGRES_PASSWORD:-strait}
+      PGDATABASE: strait
+      STRAIT_APP_DB_PASSWORD: ${STRAIT_APP_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}
+      STRAIT_PURGE_DB_PASSWORD: ${STRAIT_PURGE_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}
+    volumes:
+      - ./packages/configs/selfhost-roles.sql:/selfhost-roles.sql:ro
+    command: ["psql", "--no-psqlrc", "--set", "ON_ERROR_STOP=1", "--file", "/selfhost-roles.sql"]
+    depends_on:
+      strait-migrate:
+        condition: service_completed_successfully
+
   strait:
     container_name: strait-api
     image: ${STRAIT_IMAGE:-ghcr.io/strait-dev/strait:0.1.6} # x-release-please-version
@@ -32,9 +52,14 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
       ALLOW_PRIVATE_ENDPOINTS: "false"
       DATABASE_ALLOW_INSECURE_LOCAL: "true"
-      # Set it to delete the audit log of purged projects. See SELFHOST.md.
-      DATABASE_PURGE_URL: ${DATABASE_PURGE_URL:-}
+      # Neither role is a superuser or owns a table. Only strait_purge can delete
+      # the audit log of a purged project.
+      DATABASE_URL: postgres://strait_app:${STRAIT_APP_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
+      DATABASE_PURGE_URL: postgres://strait_purge:${STRAIT_PURGE_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
       OPERATOR_ALERT_WEBHOOK_URL: ${OPERATOR_ALERT_WEBHOOK_URL:-}
+    depends_on:
+      strait-roles:
+        condition: service_completed_successfully
 
   strait-app-migrate:
     profiles: ["dashboard"]
@@ -45,7 +70,7 @@ services:
     env_file:
       - .env.selfhost
     environment:
-      AUTH_DATABASE_URL: postgres://strait:strait@postgres:5432/strait?sslmode=disable
+      AUTH_DATABASE_URL: postgres://strait:${POSTGRES_PASSWORD:-strait}@postgres:5432/strait?sslmode=disable
       BETTER_AUTH_URL: http://localhost:3000
       RESEND_API_KEY: "re_selfhost_placeholder"
     depends_on:
@@ -63,7 +88,7 @@ services:
       - .env.selfhost
     environment:
       STRAIT_API_URL: http://strait:8080
-      AUTH_DATABASE_URL: postgres://strait:strait@postgres:5432/strait?sslmode=disable
+      AUTH_DATABASE_URL: postgres://strait:${POSTGRES_PASSWORD:-strait}@postgres:5432/strait?sslmode=disable
       BETTER_AUTH_URL: http://localhost:3000
       RESEND_API_KEY: "re_selfhost_placeholder"
       PORT: "3000"

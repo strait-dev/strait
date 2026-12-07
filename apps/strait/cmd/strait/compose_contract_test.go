@@ -31,8 +31,8 @@ func TestComposeRuntimeContract(t *testing.T) {
 	for _, name := range []string{"INTERNAL_SECRET", "JWT_SIGNING_KEY", "ENCRYPTION_KEY"} {
 		requireContains(t, selfhost, name+": ${"+name+":?run ./packages/scripts/selfhost-init.sh}")
 	}
-	requireContains(t, selfhost, "DATABASE_PURGE_URL: ${DATABASE_PURGE_URL:-}")
 	requireContains(t, selfhost, "OPERATOR_ALERT_WEBHOOK_URL: ${OPERATOR_ALERT_WEBHOOK_URL:-}")
+	requireSelfhostDatabaseRoles(t, base, selfhost)
 	// The stack runs as production on a database with no TLS.
 	for _, service := range []string{"  strait-migrate:", "  strait:"} {
 		requireContains(t, indentedBlock(selfhost, service, "  "), `DATABASE_ALLOW_INSECURE_LOCAL: "true"`)
@@ -45,6 +45,47 @@ func TestComposeRuntimeContract(t *testing.T) {
 		"STRAIT_ENV: development",
 	} {
 		requireContains(t, dev, want)
+	}
+}
+
+// The self-hosted server connects as roles that are not the database owner,
+// which only the migrations and the role setup use.
+func requireSelfhostDatabaseRoles(t *testing.T, base, selfhost string) {
+	t.Helper()
+
+	const owner = "postgres://strait:"
+	const required = "?run ./packages/scripts/selfhost-init.sh}"
+	server := indentedBlock(selfhost, "  strait:", "  ")
+	requireContains(t, server, "DATABASE_URL: postgres://strait_app:${STRAIT_APP_DB_PASSWORD:"+required)
+	requireContains(t, server, "DATABASE_PURGE_URL: postgres://strait_purge:${STRAIT_PURGE_DB_PASSWORD:"+required)
+	require.NotContains(t, server, owner)
+	requireServiceDependency(t, selfhost, "strait:", "strait-roles:", "condition: service_completed_successfully")
+
+	requireContains(t, base, "DATABASE_URL: "+owner+"${POSTGRES_PASSWORD:-strait}@postgres")
+	requireContains(t, base, "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-strait}")
+	require.NotContains(t, indentedBlock(selfhost, "  strait-migrate:", "  "), "DATABASE_URL:",
+		"migrations keep the owner")
+
+	roles := indentedBlock(selfhost, "  strait-roles:", "  ")
+	requireContains(t, roles, "PGUSER: strait\n")
+	requireContains(t, roles, "ON_ERROR_STOP=1")
+	requireContains(t, roles, "./packages/configs/selfhost-roles.sql:")
+	requireServiceDependency(t, selfhost, "strait-roles:", "strait-migrate:", "condition: service_completed_successfully")
+
+	script := readRepoFile(t, "../../../../packages/configs/selfhost-roles.sql")
+	for _, want := range []string{
+		"ALTER ROLE strait_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
+		"ALTER ROLE strait_purge LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
+		"SELECT strait_grant_app_role('strait_app');",
+		"SELECT record_grant_purge_role('strait_purge');",
+	} {
+		requireContains(t, script, want)
+	}
+	require.NotContains(t, script, "GRANT strait_purge", "the server must not inherit the delete")
+
+	initScript := readRepoFile(t, "../../../../packages/scripts/selfhost-init.sh")
+	for _, name := range []string{"POSTGRES_PASSWORD", "STRAIT_APP_DB_PASSWORD", "STRAIT_PURGE_DB_PASSWORD"} {
+		requireContains(t, initScript, name+"=$(gen_hex)")
 	}
 }
 

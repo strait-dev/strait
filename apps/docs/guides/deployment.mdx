@@ -32,6 +32,22 @@ Generate unique values per environment. Do not reuse production secrets in stagi
 
 Outside development, `DATABASE_URL`, `DATABASE_DIRECT_URL`, and `DATABASE_PURGE_URL` need `sslmode=require`, `verify-ca`, or `verify-full`. `DATABASE_ALLOW_INSECURE_LOCAL=true` allows `sslmode=disable` only for a database on the same machine or Compose network.
 
+## Database Roles
+
+Run migrations as the user that owns the database, and give the server a role that is neither a superuser nor the owner. Such a role cannot change or delete audit log entries. The Compose stack sets this up for you. Elsewhere, after `strait migrate up`, run as the owner:
+
+```sql
+CREATE ROLE strait_app LOGIN PASSWORD '<password>' NOSUPERUSER NOBYPASSRLS;
+SELECT strait_grant_app_role('strait_app');
+ALTER ROLE strait_app SET app.current_project_id = '';
+```
+
+Then point `DATABASE_URL` at `strait_app`, keep the owner for `strait migrate`, and set `MIGRATION_MODE=validate` or `manual` on the server.
+
+- `strait_grant_app_role` is safe to run again. Run it after upgrading.
+- The last statement is required: the server's background work reads across projects without naming one, and a session that never set a project sees no rows. A transaction that names a project is still held to it. On a managed database the user running it needs the right to set that parameter.
+- With `DB_PGBOUNCER_MODE=true`, also set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role.
+
 ## Purge Role
 
 A deleted project is purged 30 days after the delete. Deleting its audit log takes a second database connection, `DATABASE_PURGE_URL`, as the `strait_purge` role. Without the variable the logs are kept, and the scheduler logs how many purged projects still have one.
@@ -48,7 +64,7 @@ DATABASE_PURGE_URL="postgres://strait_purge:<password>@db.example.com:5432/strai
 
 - If the database server has no `strait_purge` role, because the migration user may not create roles or because you restored a backup onto a new server, run `CREATE ROLE strait_purge NOLOGIN;` and then, as the migration user, `SELECT record_grant_purge_role('strait_purge');`.
 - An `api` instance does not use the variable. Run `api` and `worker` apart and leave it unset on the API, so the process that serves requests never holds the credential.
-- Do not grant `strait_purge` to the role in `DATABASE_URL`. The separation holds only when that role is neither a superuser nor the owner of the tables, either of which can delete anything.
+- Do not grant `strait_purge` to the role in `DATABASE_URL`. The separation holds only when that role is [neither a superuser nor the owner](#database-roles) of the tables, either of which can delete anything.
 - With `DB_PGBOUNCER_MODE=true`, set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role with `ALTER ROLE strait_purge SET`.
 
 ## Operator Alerts

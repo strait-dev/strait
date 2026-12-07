@@ -46,6 +46,12 @@ If you pin `STRAIT_IMAGE` or `STRAIT_APP_IMAGE`, update those tags in `.env.self
 
 ## 4. Restart the Stack
 
+First add any secret this release introduced. The script keeps the ones you have:
+
+```bash
+./packages/scripts/selfhost-init.sh
+```
+
 ```bash
 docker compose --env-file .env.selfhost \
   -f docker-compose.base.yml \
@@ -55,7 +61,7 @@ docker compose --env-file .env.selfhost \
   up -d
 ```
 
-The API starts, applies embedded migrations, and then serves traffic.
+The `strait-migrate` service applies the migrations, `strait-roles` sets up the server's database roles, and then the API serves traffic.
 
 ## 5. Verify Health
 

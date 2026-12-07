@@ -108,19 +108,23 @@ Edit `.env.selfhost`, or add entries to the `environment:` block in `docker-comp
 
 The full list lives in [Environment Variables](/configuration/environment-variables).
 
+## Database roles
+
+| Role | Used by | Can do |
+|---|---|---|
+| `strait` | Migrations, role setup, and the dashboard | Everything; it owns the database. |
+| `strait_app` | The Strait server (`DATABASE_URL`) | Read and write rows. It is not a superuser, owns no table, and cannot change or delete audit log entries. |
+| `strait_purge` | The server's purge job (`DATABASE_PURGE_URL`) | Delete the audit log of a project that was purged, and nothing else. |
+
+`./packages/scripts/selfhost-init.sh` writes their passwords into `.env.selfhost`, and the `strait-roles` service applies them after the migrations on every start. A backup does not carry database roles; after restoring onto a new PostgreSQL server, that service sets them up again.
+
+The server reads across projects in its background work without naming one, so `strait_app` has `app.current_project_id` set to an empty string by default. Row level security still holds a transaction that names a project to that project.
+
+Because port `5432` is published on the host, keep it closed to other machines: anyone who reaches it can try the owner password.
+
 ## Audit logs of deleted projects
 
-A deleted project is purged 30 days after the delete. Its audit log is kept unless you give Strait a second database connection, as the `strait_purge` role. Migrations create that role with no login. With the stack running:
-
-```bash
-PASSWORD=$(openssl rand -hex 24)
-docker exec strait-postgres psql -U strait strait \
-  -c "ALTER ROLE strait_purge LOGIN PASSWORD '$PASSWORD'"
-echo "DATABASE_PURGE_URL=postgres://strait_purge:$PASSWORD@postgres:5432/strait?sslmode=disable" >> .env.selfhost
-make selfhost
-```
-
-A backup does not carry database roles. After restoring onto a new PostgreSQL server, follow [the purge role steps](/guides/deployment#purge-role) again.
+A deleted project is purged 30 days after the delete, and its audit log with it. Place a legal hold to keep a log, or set `OPERATOR_ALERT_WEBHOOK_URL` in `.env.selfhost` to be [told of every delete](/guides/deployment#operator-alerts).
 
 ## Compose profiles
 

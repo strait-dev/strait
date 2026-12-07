@@ -31,7 +31,7 @@ curl http://localhost:8080/health
 open http://localhost:3000
 ```
 
-The first run creates `.env.selfhost` with random secrets. Keep that file private and back it up with the database if you intend to keep the deployment. Do not commit it.
+The first run creates `.env.selfhost` with random secrets and database passwords. Keep that file private and back it up with the database if you intend to keep the deployment. Do not commit it.
 
 Stop or reset:
 
@@ -42,19 +42,23 @@ make selfhost-reset   # stop and wipe data and secrets
 
 Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, or `ENCRYPTION_KEY` is not set. If Strait reaches PostgreSQL through a transaction-mode pooler, also set `DATABASE_DIRECT_URL` to a direct connection for the event relay.
 
-## Audit logs of deleted projects
+## Database roles
 
-A deleted project is purged 30 days after the delete. Its audit log is kept unless you give Strait
-a second database connection, as the `strait_purge` role. Migrations create that role with no
-login. With the stack running:
+The stack uses three database roles:
 
-```bash
-PASSWORD=$(openssl rand -hex 24)
-docker exec strait-postgres psql -U strait strait \
-  -c "ALTER ROLE strait_purge LOGIN PASSWORD '$PASSWORD'"
-echo "DATABASE_PURGE_URL=postgres://strait_purge:$PASSWORD@postgres:5432/strait?sslmode=disable" >> .env.selfhost
-make selfhost
-```
+| Role | Used by | Can do |
+|---|---|---|
+| `strait` | Migrations, role setup, and the dashboard | Everything; it owns the database. |
+| `strait_app` | The Strait server (`DATABASE_URL`) | Read and write rows. It is not a superuser, owns no table, and cannot change or delete audit log entries. |
+| `strait_purge` | The server's purge job (`DATABASE_PURGE_URL`) | Delete the audit log of a project that was purged, and nothing else. |
+
+`packages/scripts/selfhost-init.sh` writes a password for each into `.env.selfhost`, and the
+`strait-roles` service applies them after the migrations on every start. On an installation created
+without them, run the script once before starting: it adds the two server passwords and leaves the
+others as they are. The owner password of an existing database stays what it was.
+
+A deleted project is purged 30 days after the delete, and its audit log with it. Place a legal hold
+to keep the log, or set `OPERATOR_ALERT_WEBHOOK_URL` to be told of every delete.
 
 ## Operations
 
