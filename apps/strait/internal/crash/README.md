@@ -102,6 +102,21 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
   fake worker over gRPC with `Hold`, `Release`, `DropAfterNextResult`, `DropConnection`, `Kill`,
   `Stop`, `Tasks()`, `WaitTasks`, `WaitStreams`, `Streams()`, and `Gateway()`.
 
+**Event outbox and relay** (`outbox_relay.go`): drives the processes that publish `event_outbox`.
+
+- `RelayProcesses(env)` (`api`, `relay-a`, `relay-b`), `Stack.RelayLeader`, `RelayFence`,
+  `ElectRelay(ctx, leader, followers...)`, `KillRelayLeader`, `WaitRelayTakeover` (bounded by
+  `RelayFailoverBound`, 45 s), `TerminateBackend`, and `WaitBackendGone`.
+- `HoldRelayAt(ctx, point)` stops a pass inside the database at `RelayAfterDeliveryRows(runID)`
+  or `RelayBeforeMark()`, with `RelayGate.WaitHeld`, `Release`, and `Remove`.
+  `FailRelayDelivery(ctx, runID)` makes one run's delivery fail until repaired.
+  `LockRelayFence` and `RelayStandIn.TakeOver` move the fence as a successor would, and
+  `Process.LogsStaleFenceBesides` reads the log line of the relay that lost it.
+- `NewRelayProject` or `RelayProjectFor` give a project with a webhook subscription and a
+  notification channel: `Publish`, `Completed`, `Sinks`, and `WaitPublished` read what each sink
+  holds. `WatchRuns` collects the live updates from Redis, and `StartStream` publishes at a
+  steady rate. `ProxyRedis(ctx)` cuts the path to Redis, as `ProxyPostgres` does for Postgres.
+
 ## Hides
 
 How the binary is built and configured: the environment (short lease timings, private endpoints
@@ -120,14 +135,16 @@ scanning for readiness and kill point hits.
 ## Edges
 
 Calls `internal/testutil` (shared containers), `internal/crashpoint` (point names and the hit
-marker), `internal/domain` (run states), and `internal/api/grpc/proto/workerv1` (the gRPC worker
-plane, for the fake worker). It talks to the binary through its HTTP API, its gRPC worker plane,
+marker), `internal/domain` (run states), `internal/events` (publishing and the live update
+channels), and `internal/api/grpc/proto/workerv1` (the gRPC worker plane, for the fake worker),
+and reads Redis for live updates. It talks to the binary through its HTTP API, its gRPC worker plane,
 its environment, signals, and its logs. Nothing imports it.
 
 ## Data
 
-Owns no table. Each stack creates and drops its own database and reads `job_runs`, the
-`job_run_read_state` view, and the workflow tables for the project it created.
+Owns no table of the engine. Each stack creates and drops its own database and reads `job_runs`,
+the `job_run_read_state` view, the workflow tables, and the outbox and its sinks for the projects
+it created. The relay gates add the table `crash_relay_gates` and triggers to that database.
 
 ## How it works
 
@@ -197,7 +214,7 @@ Owns no table. Each stack creates and drops its own database and reads `job_runs
 
 How to run, kill counts, strict mode, and `knownFailure` are in
 [testing.md](../../docs/testing.md#crash-tests). Default runs use the short lease; the nightly
-shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefix: `DUR`.
+shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefixes: `DUR`, and `EVT` for the outbox.
 
 - `harness_test.go`, `kills_test.go`, `clock_overlay_test.go`: the harness itself and its unit tests.
 - `p0_bar_test.go`, `p0_bar_pipeline_test.go`: job and pipeline kill mixes (DUR-001, DUR-004,
@@ -208,6 +225,9 @@ shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefix: `DUR`.
 - `kill_matrix_pipelines_test.go`: the pipeline kill matrix (DUR-029, DUR-031 to DUR-034).
 - `p0_timers_test.go`, `waits_test.go`, `clock_test.go`: timers, failover, stalls, and clocks
   (DUR-006 to DUR-011, DUR-088, DUR-089, DUR-092 to DUR-095).
+- `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
+  per run order, and write to dashboard latency (DUR-063 to DUR-067, EVT-039 to EVT-044,
+  EVT-047 to EVT-049, EVT-051, EVT-056).
 
 ## Changing it
 
