@@ -13,18 +13,13 @@ import (
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/samber/lo"
 )
 
 // validWebhookEventTypes is the allowed set of event types for webhook subscriptions.
-var validWebhookEventTypes = map[string]bool{
-	domain.WebhookEventRunCompleted:      true,
-	domain.WebhookEventRunFailed:         true,
-	domain.WebhookEventRunTimedOut:       true,
-	domain.WebhookEventRunCanceled:       true,
-	domain.WebhookEventWorkflowCompleted: true,
-	domain.WebhookEventWorkflowFailed:    true,
-	domain.WebhookEventSLOBudgetWarning:  true,
-}
+var validWebhookEventTypes = lo.SliceToMap(domain.SubscribableWebhookEventTypes(), func(eventType string) (string, bool) {
+	return eventType, true
+})
 
 type CreateWebhookSubscriptionRequest struct {
 	ProjectID  string   `json:"project_id" validate:"required"`

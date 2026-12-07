@@ -99,8 +99,8 @@ const RUN_STATE_GO = readFileSync(
   join(REPO, "apps", "strait", "internal", "domain", "run_state.go"),
   "utf8"
 );
-const WEBHOOK_SUBSCRIPTIONS_GO = readFileSync(
-  join(REPO, "apps", "strait", "internal", "api", "webhook_subscriptions.go"),
+const DOMAIN_EVENT_NAMES_GO = readFileSync(
+  join(REPO, "apps", "strait", "internal", "domain", "event_names.go"),
   "utf8"
 );
 const errors = [];
@@ -936,12 +936,18 @@ function checkRunStateDocs() {
   }
 }
 
+// Mirrors domain.SubscribableWebhookEventTypes: one event per run state, then
+// the constants it appends.
 function validWebhookEvents() {
   const events = new Set();
-  for (const match of WEBHOOK_SUBSCRIPTIONS_GO.matchAll(
-    /domain\.(WebhookEvent[A-Za-z0-9_]+):\s+true/g
+  for (const match of RUN_STATE_GO.matchAll(
+    /RunStateName = "([a-z_]+)"/g
   )) {
-    const value = domainConstants.get(match[1]);
+    events.add(`run.${match[1]}`);
+  }
+  const appended = /return append\(types,([^)]*)\)/.exec(DOMAIN_EVENT_NAMES_GO);
+  for (const name of appended?.[1].split(",") ?? []) {
+    const value = domainConstants.get(name.trim());
     if (value) {
       events.add(value);
     }
