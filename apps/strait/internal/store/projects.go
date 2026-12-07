@@ -353,8 +353,12 @@ func (q *Queries) DeleteProject(ctx context.Context, scope ProjectScope) error {
 	if err != nil {
 		return fmt.Errorf("delete project: %w", err)
 	}
+	// The runs, keys, jobs, and workflows are the target's rows, which row level
+	// security hides from a request transaction that names another project.
 	return q.atomically(ctx, func(ctx context.Context, tq *Queries) error {
-		return tq.deleteProjectRows(ctx, id)
+		return tq.inProjectContext(ctx, id, func() error {
+			return tq.deleteProjectRows(ctx, id)
+		})
 	})
 }
 
@@ -397,14 +401,12 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 		`UPDATE workflows SET enabled = false WHERE project_id = $1`,
 		`UPDATE projects SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1`,
 	}
-	return q.inProjectContext(ctx, id, func() error {
-		for _, query := range cleanupQueries {
-			if _, err := q.db.Exec(ctx, query, id); err != nil {
-				return fmt.Errorf("delete project cleanup: %w", err)
-			}
+	for _, query := range cleanupQueries {
+		if _, err := q.db.Exec(ctx, query, id); err != nil {
+			return fmt.Errorf("delete project cleanup: %w", err)
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // SetProjectSuspended suspends a project, or lifts its suspension. A suspended
