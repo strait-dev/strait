@@ -139,3 +139,43 @@ func TestRunMoveOutbox(t *testing.T) {
 		assert.Less(t, widest, 1024)
 	})
 }
+
+// A state change carries the level of its outcome, so a log drain filtered to
+// errors and warnings still learns that a run did not succeed.
+func TestRunTimelineLevels(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+
+	crashed := map[string]any{"failure_reason": domain.FailureReasonCrash}
+	cases := []struct {
+		to     domain.RunStateName
+		level  string
+		fields map[string]any
+	}{
+		{to: domain.RunStateCompleted, level: "info"},
+		{to: domain.RunStateWaiting, level: "info"},
+		{to: domain.RunStateQueued, level: "info"},
+		{to: domain.RunStateFailed, level: "error", fields: crashed},
+		{to: domain.RunStateTimedOut, level: "error"},
+		{to: domain.RunStateDeadLetter, level: "error", fields: crashed},
+		{to: domain.RunStateCanceled, level: "warn"},
+	}
+	for _, c := range cases {
+		t.Run("EVT-190 a move to "+string(c.to)+" is "+c.level, func(t *testing.T) {
+			mustClean(t, ctx)
+			job := mustCreateJob(t, ctx, q, testutil.ID("project-timeline-levels"))
+			run := mustCreateRun(t, ctx, q, job)
+			require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+
+			require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, c.to, c.fields))
+
+			var running, final string
+			require.NoError(t, testDB.Pool.QueryRow(ctx, `
+				SELECT (SELECT level FROM run_events WHERE run_id = $1 AND data->>'to' = 'running'),
+				       (SELECT level FROM run_events WHERE run_id = $1 AND data->>'to' = $2)`,
+				run.ID, c.to).Scan(&running, &final))
+			assert.Equal(t, "info", running)
+			assert.Equal(t, c.level, final)
+		})
+	}
+}

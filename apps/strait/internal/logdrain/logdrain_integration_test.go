@@ -324,6 +324,27 @@ func TestWorkerOnPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("EVT-190 a filter without info still receives how a failed run ended", func(t *testing.T) {
+		mustClean(t, ctx)
+		st := mustStore(t)
+		job := newDrainProject(t, ctx, st)
+		sink := newEndpoint(t, nil)
+		seedLogDrain(t, ctx, st, job.ProjectID, sink.URL+"/alerts", "error")
+		run := testutil.MustCreateRun(t, ctx, st, job, nil)
+		require.NoError(t, st.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+		require.NoError(t, st.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateFailed,
+			map[string]any{"finished_at": time.Now(), "failure_reason": domain.FailureReasonJobError}))
+		require.NoError(t, st.CreateOutboxLogDrainRuns(ctx, store.NewSystemScope("log-drain-test"),
+			[]store.OutboxLogDrainRun{{ProjectID: job.ProjectID, RunID: run.ID}}))
+
+		startNode(t)
+		waitDelivered(t, ctx)
+
+		requests := sink.snapshot()
+		require.Len(t, requests, 1)
+		assert.Equal(t, 1, requests[0].total, "the move to failed, and not the move to running")
+	})
+
 	t.Run("EVT-195 runs with nothing a filter names are passed without a request", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)

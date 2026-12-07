@@ -33,12 +33,17 @@ const RunTimelineSet = `timeline_events = LEAST(r.timeline_events + 1, 10001),
 // age of its heartbeat alone.
 const RunNoLease = "NULL::interval"
 
+// The level of a state change follows its outcome, so a log drain that filters
+// out info still receives the runs that did not succeed.
 const runTimelineEffect = `
 run_timeline AS (
 	INSERT INTO run_events (run_id, type, level, message, data)
 	SELECT m.id,
 	       CASE WHEN m.timeline_events <= 10000 THEN 'state_changed' ELSE 'timeline_truncated' END,
-	       'info',
+	       CASE WHEN m.timeline_events > 10000 THEN 'info'
+	            WHEN m.state IN ('failed', 'timed_out', 'dead_letter') THEN 'error'
+	            WHEN m.state = 'canceled' THEN 'warn'
+	            ELSE 'info' END,
 	       CASE WHEN m.timeline_events <= 10000 THEN 'run moved to ' || m.state
 	            ELSE 'timeline is full; later events are dropped' END,
 	       jsonb_build_object('from', m.from_state, 'to', m.state, 'attempt', m.attempt,
