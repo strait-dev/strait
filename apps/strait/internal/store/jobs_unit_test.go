@@ -713,7 +713,9 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 					*(dest[10].(**int)) = &memoryPerJob
 					*(dest[11].(**int)) = &lifetimeDays
 					*(dest[12].(*int)) = 120
-					*(dest[13].(*int64)) = 7
+					*(dest[13].(*int)) = 25
+					*(dest[14].(*int)) = 4
+					*(dest[15].(*int64)) = 7
 					return nil
 				}}
 			},
@@ -725,6 +727,8 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		require.Equal(t, "UTC", got.Timezone)
 		require.Equal(t, int64(5000), got.MaxDailyCostMicrousd)
 		require.Equal(t, "iad", got.DefaultRegion)
+		require.Equal(t, 25, got.MaxChildRuns)
+		require.Equal(t, 4, got.MaxLineageDepth)
 		require.Equal(t, int64(7), got.CacheVersion)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
