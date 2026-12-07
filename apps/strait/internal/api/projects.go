@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -287,6 +288,12 @@ func (s *Server) setProjectSuspended(ctx context.Context, projectID string, susp
 	if !isInternalCaller(ctx) {
 		return nil, huma.Error403Forbidden("suspension requires the internal secret")
 	}
+	// A request that names a project acts for it, as on get and delete.
+	if caller := projectIDFromContext(ctx); caller != "" && caller != projectID {
+		if err := s.validateProjectBelongsToCallerOrg(ctx, projectID); err != nil {
+			return nil, huma.Error404NotFound("project not found")
+		}
+	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
 		return nil, err
@@ -347,5 +354,22 @@ func (s *Server) orgMemberScope(ctx context.Context, input *OrgMemberInput) (sto
 	if input.OrgID == "" || input.UserID == "" {
 		return store.OrgScope{}, huma.Error400BadRequest("org id and user id are required")
 	}
-	return s.requestOrgScope(ctx, input.OrgID)
+	org, err := s.requestOrgScope(ctx, input.OrgID)
+	if err != nil {
+		return store.OrgScope{}, err
+	}
+	if err := requireCallerProjectInOrg(ctx, org); err != nil {
+		return store.OrgScope{}, err
+	}
+	return org, nil
+}
+
+// requireCallerProjectInOrg refuses a request that names a project outside the
+// organization it changes. A request that names no project is the platform
+// acting on any organization.
+func requireCallerProjectInOrg(ctx context.Context, org store.OrgScope) error {
+	if caller := projectIDFromContext(ctx); caller != "" && !slices.Contains(org.ProjectIDs(), caller) {
+		return huma.Error404NotFound("organization not found")
+	}
+	return nil
 }
