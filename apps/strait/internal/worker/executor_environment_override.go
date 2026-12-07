@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // applyEnvironmentEndpointOverride only swaps the URL when the override passes
@@ -12,7 +13,12 @@ func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *do
 	if job.EnvironmentID == "" {
 		return
 	}
-	envVars, err := e.store.GetResolvedEnvironmentVariables(ctx, job.ProjectID, job.EnvironmentID)
+	scope, err := store.NewScope(job.ProjectID, job.EnvironmentID)
+	if err != nil {
+		e.logger.Warn("failed to resolve environment variables", "run_id", run.ID, "environment_id", job.EnvironmentID, "error", err)
+		return
+	}
+	envVars, err := e.store.GetResolvedEnvironmentVariables(ctx, scope, job.EnvironmentID)
 	if err != nil {
 		e.logger.Warn("failed to resolve environment variables", "run_id", run.ID, "environment_id", job.EnvironmentID, "error", err)
 		return

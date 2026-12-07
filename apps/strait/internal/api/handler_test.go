@@ -377,7 +377,7 @@ func TestHandleCreateJobGroup_Success(t *testing.T) {
 	t.Parallel()
 	var created atomic.Bool
 	ms := &APIStoreMock{
-		CreateJobGroupFunc: func(_ context.Context, group *domain.JobGroup) error {
+		CreateJobGroupFunc: func(_ context.Context, _ store.ProjectScope, group *domain.JobGroup) error {
 			created.Store(true)
 			group.ID = "group-123"
 			group.CreatedAt = time.Now()
@@ -431,14 +431,14 @@ func TestHandleCreateJobGroup_MissingFields(t *testing.T) {
 func TestHandleGetJobGroup_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "proj-1", Name: "Core", Slug: "core"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/job-groups/group-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/job-groups/group-1", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 }
@@ -446,14 +446,14 @@ func TestHandleGetJobGroup_Success(t *testing.T) {
 func TestHandleGetJobGroup_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, _ string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.JobGroup, error) {
 			return nil, store.ErrJobGroupNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/job-groups/missing", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/job-groups/missing", "", "proj-1"))
 	require.Equal(t, http.StatusNotFound,
 		w.
 			Code)
@@ -462,7 +462,8 @@ func TestHandleGetJobGroup_NotFound(t *testing.T) {
 func TestHandleListJobGroups_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobGroupsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.JobGroup, error) {
+		ListJobGroupsFunc: func(_ context.Context, tenant store.ProjectScope, _ int, _ *time.Time) ([]domain.JobGroup, error) {
+			projectID := tenant.ProjectID()
 			return []domain.JobGroup{
 				{ID: "group-1", ProjectID: projectID, Name: "Core", Slug: "core"},
 				{ID: "group-2", ProjectID: projectID, Name: "Ops", Slug: "ops"},
@@ -472,7 +473,7 @@ func TestHandleListJobGroups_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/job-groups/?project_id=proj-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/job-groups/?project_id=proj-1", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -486,10 +487,10 @@ func TestHandleDeleteJobGroup_Success(t *testing.T) {
 	t.Parallel()
 	var deletedID string
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "test-project"}, nil
 		},
-		DeleteJobGroupFunc: func(_ context.Context, id string) error {
+		DeleteJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) error {
 			deletedID = id
 			return nil
 		},
@@ -497,7 +498,7 @@ func TestHandleDeleteJobGroup_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/job-groups/group-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/job-groups/group-123", "", "test-project"))
 	require.Equal(t, http.StatusNoContent,
 		w.
 			Code)
@@ -508,17 +509,17 @@ func TestHandleDeleteJobGroup_Success(t *testing.T) {
 func TestHandleListJobsByGroup_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "test-project"}, nil
 		},
-		ListJobsByGroupFunc: func(_ context.Context, groupID string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, groupID string, _ int, _ *time.Time) ([]domain.Job, error) {
 			return []domain.Job{{ID: "job-1", GroupID: groupID, ProjectID: "proj-1", Name: "Job 1"}}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/job-groups/group-1/jobs", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/job-groups/group-1/jobs", "", "test-project"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -2140,7 +2141,7 @@ func TestHandleCreateEnvironment_Success(t *testing.T) {
 	t.Parallel()
 	var created atomic.Bool
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 			created.Store(true)
 			env.ID = "env-123"
 			env.CreatedAt = time.Now()
@@ -2182,7 +2183,7 @@ func TestHandleCreateEnvironment_MissingFields(t *testing.T) {
 func TestHandleGetEnvironment_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -2191,7 +2192,7 @@ func TestHandleGetEnvironment_Success(t *testing.T) {
 				Variables: map[string]string{"LOG_LEVEL": "debug"},
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ string, id string) (map[string]string, error) {
+		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, id string) (map[string]string, error) {
 			require.Equal(t, "env-1", id)
 
 			return map[string]string{"LOG_LEVEL": "debug", "REGION": "us-east-1"}, nil
@@ -2200,7 +2201,7 @@ func TestHandleGetEnvironment_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/environments/env-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments/env-1", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -2223,7 +2224,8 @@ func TestHandleGetEnvironment_Success(t *testing.T) {
 func TestHandleListEnvironments_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+			projectID := tenant.ProjectID()
 			return []domain.Environment{
 				{ID: "env-1", ProjectID: projectID, Name: "Development", Slug: "dev"},
 				{ID: "env-2", ProjectID: projectID, Name: "Production", Slug: "production"},
@@ -2233,7 +2235,7 @@ func TestHandleListEnvironments_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/environments/?project_id=proj-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments/?project_id=proj-1", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -2246,10 +2248,10 @@ func TestHandleListEnvironments_Success(t *testing.T) {
 func TestHandleGetResolvedVariables_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "test", Slug: "test"}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ string, id string) (map[string]string, error) {
+		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, id string) (map[string]string, error) {
 			require.Equal(t, "env-1", id)
 
 			return map[string]string{"API_URL": "https://api.example.com", "LOG_LEVEL": "debug"}, nil
@@ -2258,7 +2260,7 @@ func TestHandleGetResolvedVariables_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/environments/env-1/variables", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments/env-1/variables", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 

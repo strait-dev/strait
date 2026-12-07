@@ -161,7 +161,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			path:   "/v1/projects/proj-1",
 			body:   "",
 			setup: func(ms *APIStoreMock) {
-				ms.DeleteProjectFunc = func(_ context.Context, _ string) error {
+				ms.DeleteProjectFunc = func(_ context.Context, _ store.ProjectScope) error {
 					return forcedErr
 				}
 			},

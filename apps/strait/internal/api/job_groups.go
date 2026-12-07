@@ -37,8 +37,12 @@ func (s *Server) handleCreateJobGroup(ctx context.Context, input *CreateJobGroup
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
 	}
+	scope, err := requestProjectScope(req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	group := &domain.JobGroup{ProjectID: req.ProjectID, Name: req.Name, Slug: req.Slug, Description: req.Description}
-	if err := s.store.CreateJobGroup(ctx, group); err != nil {
+	if err := s.store.CreateJobGroup(ctx, scope, group); err != nil {
 		return nil, huma.Error500InternalServerError("failed to create job group")
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupCreated, "job_group", group.ID, map[string]any{
@@ -57,7 +61,11 @@ func (s *Server) handleGetJobGroup(ctx context.Context, input *GetJobGroupInput)
 	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
 		return nil, err
 	}
-	group, err := s.store.GetJobGroup(ctx, input.GroupID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
@@ -80,11 +88,15 @@ func (s *Server) handleListJobGroups(ctx context.Context, input *ListJobGroupsIn
 	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
 		return nil, err
 	}
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	groups, err := s.store.ListJobGroups(ctx, projectIDFromContext(ctx), limit+1, cursor)
+	groups, err := s.store.ListJobGroups(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list job groups")
 	}
@@ -101,7 +113,11 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
 		return nil, err
 	}
-	group, err := s.store.GetJobGroup(ctx, input.GroupID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
@@ -121,7 +137,7 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 	if req.Description != nil {
 		group.Description = *req.Description
 	}
-	if err := s.store.UpdateJobGroup(ctx, group); err != nil {
+	if err := s.store.UpdateJobGroup(ctx, scope, group); err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
@@ -142,7 +158,11 @@ func (s *Server) handleDeleteJobGroup(ctx context.Context, input *DeleteJobGroup
 	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
 		return nil, err
 	}
-	group, err := s.store.GetJobGroup(ctx, input.GroupID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
@@ -152,7 +172,7 @@ func (s *Server) handleDeleteJobGroup(ctx context.Context, input *DeleteJobGroup
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
 	}
-	if err := s.store.DeleteJobGroup(ctx, input.GroupID); err != nil {
+	if err := s.store.DeleteJobGroup(ctx, scope, input.GroupID); err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
@@ -176,7 +196,11 @@ func (s *Server) handleListJobsByGroup(ctx context.Context, input *ListJobsByGro
 	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
 		return nil, err
 	}
-	group, groupErr := s.store.GetJobGroup(ctx, input.GroupID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	group, groupErr := s.store.GetJobGroup(ctx, scope, input.GroupID)
 	if groupErr != nil && !errors.Is(groupErr, store.ErrJobGroupNotFound) {
 		return nil, huma.Error500InternalServerError("failed to get job group")
 	}
@@ -191,7 +215,7 @@ func (s *Server) handleListJobsByGroup(ctx context.Context, input *ListJobsByGro
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	jobs, err := s.store.ListJobsByGroup(ctx, input.GroupID, limit+1, cursor)
+	jobs, err := s.store.ListJobsByGroup(ctx, scope, input.GroupID, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list jobs by group")
 	}
@@ -207,7 +231,11 @@ func (s *Server) handlePauseAllJobsByGroup(ctx context.Context, input *PauseAllJ
 	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
 		return nil, err
 	}
-	group, err := s.store.GetJobGroup(ctx, input.GroupID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
@@ -217,7 +245,7 @@ func (s *Server) handlePauseAllJobsByGroup(ctx context.Context, input *PauseAllJ
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
 	}
-	if err := s.store.PauseJobsByGroup(ctx, input.GroupID); err != nil {
+	if err := s.store.PauseJobsByGroup(ctx, scope, input.GroupID); err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
@@ -238,7 +266,11 @@ func (s *Server) handleResumeAllJobsByGroup(ctx context.Context, input *ResumeAl
 	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
 		return nil, err
 	}
-	group, err := s.store.GetJobGroup(ctx, input.GroupID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
@@ -248,7 +280,7 @@ func (s *Server) handleResumeAllJobsByGroup(ctx context.Context, input *ResumeAl
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
 	}
-	if err := s.store.ResumeJobsByGroup(ctx, input.GroupID); err != nil {
+	if err := s.store.ResumeJobsByGroup(ctx, scope, input.GroupID); err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
@@ -269,7 +301,11 @@ func (s *Server) handleGetJobGroupStats(ctx context.Context, input *GetJobGroupS
 	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
 		return nil, err
 	}
-	group, err := s.store.GetJobGroup(ctx, input.GroupID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
@@ -279,7 +315,7 @@ func (s *Server) handleGetJobGroupStats(ctx context.Context, input *GetJobGroupS
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
 	}
-	stats, err := s.store.GetJobGroupStats(ctx, input.GroupID)
+	stats, err := s.store.GetJobGroupStats(ctx, scope, input.GroupID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")

@@ -133,7 +133,8 @@ func TestHandleGetProject_Success(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	ms := &APIStoreMock{
-		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+			id := tenant.ProjectID()
 			return &domain.Project{
 				ID: id, OrgID: "org-1", Name: "Test",
 				CreatedAt: now, UpdatedAt: now,
@@ -158,7 +159,7 @@ func TestHandleGetProject_Success(t *testing.T) {
 func TestHandleGetProject_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetProjectFunc: func(_ context.Context, _ string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, _ store.ProjectScope) (*domain.Project, error) {
 			return nil, store.ErrProjectNotFound
 		},
 	}
@@ -174,7 +175,7 @@ func TestHandleGetProject_NotFound(t *testing.T) {
 func TestHandleGetProject_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetProjectFunc: func(_ context.Context, _ string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, _ store.ProjectScope) (*domain.Project, error) {
 			return nil, fmt.Errorf("db error")
 		},
 	}
@@ -191,7 +192,9 @@ func TestHandleListProjects_Success(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	ms := &APIStoreMock{
-		ListProjectsByOrgFunc: func(_ context.Context, orgID string) ([]domain.Project, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListProjectsByOrgFunc: func(_ context.Context, org store.OrgScope) ([]domain.Project, error) {
+			orgID := org.OrgID()
 			return []domain.Project{
 				{ID: "p1", OrgID: orgID, Name: "Project 1", CreatedAt: now, UpdatedAt: now},
 				{ID: "p2", OrgID: orgID, Name: "Project 2", CreatedAt: now, UpdatedAt: now},
@@ -228,7 +231,8 @@ func TestHandleListProjects_MissingOrgID(t *testing.T) {
 func TestHandleListProjects_Empty(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListProjectsByOrgFunc: func(_ context.Context, _ string) ([]domain.Project, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListProjectsByOrgFunc: func(_ context.Context, _ store.OrgScope) ([]domain.Project, error) {
 			return nil, nil
 		},
 	}
@@ -252,7 +256,8 @@ func TestHandleDeleteProject_Success(t *testing.T) {
 	t.Parallel()
 	var deleted atomic.Bool
 	ms := &APIStoreMock{
-		DeleteProjectFunc: func(_ context.Context, id string) error {
+		DeleteProjectFunc: func(_ context.Context, tenant store.ProjectScope) error {
+			id := tenant.ProjectID()
 			if id != "proj-1" {
 				return fmt.Errorf("unexpected id: %s", id)
 			}
@@ -275,7 +280,7 @@ func TestHandleDeleteProject_Success(t *testing.T) {
 func TestHandleDeleteProject_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		DeleteProjectFunc: func(_ context.Context, _ string) error {
+		DeleteProjectFunc: func(_ context.Context, _ store.ProjectScope) error {
 			return store.ErrProjectNotFound
 		},
 	}
@@ -291,7 +296,7 @@ func TestHandleDeleteProject_NotFound(t *testing.T) {
 func TestHandleDeleteProject_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		DeleteProjectFunc: func(_ context.Context, _ string) error {
+		DeleteProjectFunc: func(_ context.Context, _ store.ProjectScope) error {
 			return fmt.Errorf("db error")
 		},
 	}
@@ -393,7 +398,8 @@ func TestProjectEndpoints_APIKey_GetOwnProject(t *testing.T) {
 			}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
-		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+			id := tenant.ProjectID()
 			return &domain.Project{ID: id, OrgID: "org-1", Name: "Test", CreatedAt: now, UpdatedAt: now}, nil
 		},
 	}
@@ -465,13 +471,15 @@ func TestProjectEndpoints_InternalSecret(t *testing.T) {
 			p.UpdatedAt = now
 			return nil
 		},
-		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+			id := tenant.ProjectID()
 			return &domain.Project{ID: id, OrgID: "org-1", Name: "Test", CreatedAt: now, UpdatedAt: now}, nil
 		},
-		ListProjectsByOrgFunc: func(_ context.Context, _ string) ([]domain.Project, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListProjectsByOrgFunc: func(_ context.Context, _ store.OrgScope) ([]domain.Project, error) {
 			return []domain.Project{}, nil
 		},
-		DeleteProjectFunc: func(_ context.Context, _ string) error {
+		DeleteProjectFunc: func(_ context.Context, _ store.ProjectScope) error {
 			return nil
 		},
 	}
@@ -513,7 +521,8 @@ func TestGetProject_InternalSecret_CrossOrgForbidden(t *testing.T) {
 		"proj-B": "org-B",
 	}
 	ms := &APIStoreMock{
-		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+			id := tenant.ProjectID()
 			return &domain.Project{ID: id, OrgID: "org-B", Name: "Test"}, nil
 		},
 	}
@@ -536,7 +545,8 @@ func TestGetProject_InternalSecret_SameOrgAllowed(t *testing.T) {
 		"proj-A2": "org-A",
 	}
 	ms := &APIStoreMock{
-		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+			id := tenant.ProjectID()
 			return &domain.Project{ID: id, OrgID: "org-A", Name: "Test", CreatedAt: now, UpdatedAt: now}, nil
 		},
 	}
@@ -558,7 +568,7 @@ func TestDeleteProject_InternalSecret_CrossOrgForbidden(t *testing.T) {
 		"proj-B": "org-B",
 	}
 	ms := &APIStoreMock{
-		DeleteProjectFunc: func(_ context.Context, _ string) error {
+		DeleteProjectFunc: func(_ context.Context, _ store.ProjectScope) error {
 			require.Fail(t,
 
 				"delete should not be called for cross-org access")
@@ -583,7 +593,7 @@ func TestDeleteProject_InternalSecret_SameOrgAllowed(t *testing.T) {
 		"proj-A2": "org-A",
 	}
 	ms := &APIStoreMock{
-		DeleteProjectFunc: func(_ context.Context, _ string) error {
+		DeleteProjectFunc: func(_ context.Context, _ store.ProjectScope) error {
 			return nil
 		},
 	}

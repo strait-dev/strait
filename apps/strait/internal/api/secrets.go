@@ -245,7 +245,14 @@ func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, reques
 		requested = "production"
 	}
 
-	envs, err := s.store.ListEnvironments(ctx, projectID, 1000, nil)
+	// The whole project is searched so a caller can name an environment by
+	// slug; requireEnvironmentMatch below holds an environment-bound caller to
+	// its own.
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return "", err
+	}
+	envs, err := s.store.ListEnvironments(ctx, scope, 1000, nil)
 	if err != nil {
 		return "", huma.Error500InternalServerError("failed to verify environment")
 	}

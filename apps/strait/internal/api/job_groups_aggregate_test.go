@@ -18,10 +18,10 @@ func TestHandlePauseAllJobsByGroup_Success(t *testing.T) {
 
 	called := false
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "test-project"}, nil
 		},
-		PauseJobsByGroupFunc: func(_ context.Context, groupID string) error {
+		PauseJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, groupID string) error {
 			called = true
 			require.Equal(t, "group-1", groupID)
 
@@ -32,7 +32,7 @@ func TestHandlePauseAllJobsByGroup_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/job-groups/group-1/pause-all", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/job-groups/group-1/pause-all", "", "test-project"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.True(
@@ -44,10 +44,10 @@ func TestHandleResumeAllJobsByGroup_Success(t *testing.T) {
 
 	called := false
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "test-project"}, nil
 		},
-		ResumeJobsByGroupFunc: func(_ context.Context, groupID string) error {
+		ResumeJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, groupID string) error {
 			called = true
 			require.Equal(t, "group-1", groupID)
 
@@ -58,7 +58,7 @@ func TestHandleResumeAllJobsByGroup_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/job-groups/group-1/resume-all", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/job-groups/group-1/resume-all", "", "test-project"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.True(
@@ -69,10 +69,10 @@ func TestHandleGetJobGroupStats_Success(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "test-project"}, nil
 		},
-		GetJobGroupStatsFunc: func(_ context.Context, groupID string) (*store.JobGroupStats, error) {
+		GetJobGroupStatsFunc: func(_ context.Context, _ store.ProjectScope, groupID string) (*store.JobGroupStats, error) {
 			return &store.JobGroupStats{GroupID: groupID, RunCounts: map[string]int{"completed": 4, "failed": 1}}, nil
 		},
 	}
@@ -80,7 +80,7 @@ func TestHandleGetJobGroupStats_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/job-groups/group-1/stats", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/job-groups/group-1/stats", "", "test-project"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 

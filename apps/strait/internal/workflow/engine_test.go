@@ -69,9 +69,9 @@ func (m *mockEngineStore) GetWorkflowVersion(ctx context.Context, workflowID str
 	return nil, nil
 }
 
-func (m *mockEngineStore) IsProjectRunnable(ctx context.Context, projectID string) (bool, error) {
+func (m *mockEngineStore) IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error) {
 	if m.isProjectRunnableFn != nil {
-		return m.isProjectRunnableFn(ctx, projectID)
+		return m.isProjectRunnableFn(ctx, scope.ProjectID())
 	}
 	return true, nil
 }

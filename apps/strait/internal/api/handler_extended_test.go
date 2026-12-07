@@ -21,7 +21,7 @@ func TestHandleUpdateEnvironment_Success(t *testing.T) {
 	t.Parallel()
 	var updatedName string
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -30,7 +30,7 @@ func TestHandleUpdateEnvironment_Success(t *testing.T) {
 				Variables: map[string]string{"FOO": "bar"},
 			}, nil
 		},
-		UpdateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		UpdateEnvironmentFunc: func(_ context.Context, _ store.TenantScope, env *domain.Environment) error {
 			updatedName = env.Name
 			return nil
 		},
@@ -38,7 +38,7 @@ func TestHandleUpdateEnvironment_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/environments/env-1", `{"name":"production"}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/environments/env-1", `{"name":"production"}`, "proj-1"))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -50,14 +50,14 @@ func TestHandleUpdateEnvironment_Success(t *testing.T) {
 func TestHandleUpdateEnvironment_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, _ string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.Environment, error) {
 			return nil, store.ErrEnvironmentNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/environments/missing", `{"name":"x"}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/environments/missing", `{"name":"x"}`, "proj-1"))
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code)
@@ -67,7 +67,7 @@ func TestHandleUpdateEnvironment_UpdateVariables(t *testing.T) {
 	t.Parallel()
 	var updatedVars map[string]string
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -76,7 +76,7 @@ func TestHandleUpdateEnvironment_UpdateVariables(t *testing.T) {
 				Variables: map[string]string{"OLD": "val"},
 			}, nil
 		},
-		UpdateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		UpdateEnvironmentFunc: func(_ context.Context, _ store.TenantScope, env *domain.Environment) error {
 			updatedVars = env.Variables
 			return nil
 		},
@@ -84,7 +84,7 @@ func TestHandleUpdateEnvironment_UpdateVariables(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/environments/env-1", `{"variables":{"NEW":"val2"}}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/environments/env-1", `{"variables":{"NEW":"val2"}}`, "proj-1"))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -95,14 +95,14 @@ func TestHandleUpdateEnvironment_UpdateVariables(t *testing.T) {
 func TestHandleUpdateEnvironment_InvalidBody(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "staging", Slug: "staging"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/environments/env-1", `{invalid`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/environments/env-1", `{invalid`, "proj-1"))
 	require.Equal(t, http.
 		StatusBadRequest,
 		w.Code)
@@ -112,10 +112,10 @@ func TestHandleDeleteEnvironment_Success(t *testing.T) {
 	t.Parallel()
 	var deletedID string
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "test", Slug: "test"}, nil
 		},
-		DeleteEnvironmentFunc: func(_ context.Context, id string, _ string) error {
+		DeleteEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) error {
 			deletedID = id
 			return nil
 		},
@@ -123,7 +123,7 @@ func TestHandleDeleteEnvironment_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/environments/env-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/environments/env-1", "", "proj-1"))
 	require.Equal(t, http.
 		StatusNoContent,
 		w.Code)
@@ -135,17 +135,17 @@ func TestHandleDeleteEnvironment_Success(t *testing.T) {
 func TestHandleDeleteEnvironment_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, _ string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.Environment, error) {
 			return nil, store.ErrEnvironmentNotFound
 		},
-		DeleteEnvironmentFunc: func(_ context.Context, _ string, _ string) error {
+		DeleteEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return store.ErrEnvironmentNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/environments/missing", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/environments/missing", "", "proj-1"))
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code)
@@ -155,10 +155,10 @@ func TestHandleUpdateJobGroup_Success(t *testing.T) {
 	t.Parallel()
 	var updatedName string
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "proj-1", Name: "Core", Slug: "core"}, nil
 		},
-		UpdateJobGroupFunc: func(_ context.Context, group *domain.JobGroup) error {
+		UpdateJobGroupFunc: func(_ context.Context, _ store.ProjectScope, group *domain.JobGroup) error {
 			updatedName = group.Name
 			return nil
 		},
@@ -166,7 +166,7 @@ func TestHandleUpdateJobGroup_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/job-groups/group-1", `{"name":"Updated"}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/job-groups/group-1", `{"name":"Updated"}`, "proj-1"))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -178,14 +178,14 @@ func TestHandleUpdateJobGroup_Success(t *testing.T) {
 func TestHandleUpdateJobGroup_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, _ string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.JobGroup, error) {
 			return nil, store.ErrJobGroupNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/job-groups/missing", `{"name":"x"}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/job-groups/missing", `{"name":"x"}`, "proj-1"))
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code)
@@ -195,10 +195,10 @@ func TestHandleUpdateJobGroup_UpdateDescription(t *testing.T) {
 	t.Parallel()
 	var updatedDesc string
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "proj-1", Name: "Core", Slug: "core"}, nil
 		},
-		UpdateJobGroupFunc: func(_ context.Context, group *domain.JobGroup) error {
+		UpdateJobGroupFunc: func(_ context.Context, _ store.ProjectScope, group *domain.JobGroup) error {
 			updatedDesc = group.Description
 			return nil
 		},
@@ -206,7 +206,7 @@ func TestHandleUpdateJobGroup_UpdateDescription(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/job-groups/group-1", `{"description":"A group of core jobs"}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/job-groups/group-1", `{"description":"A group of core jobs"}`, "proj-1"))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -219,14 +219,14 @@ func TestHandleUpdateJobGroup_UpdateDescription(t *testing.T) {
 func TestHandleUpdateJobGroup_InvalidBody(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "proj-1", Name: "Core", Slug: "core"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/job-groups/group-1", `{not valid json`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/job-groups/group-1", `{not valid json`, "proj-1"))
 	require.Equal(t, http.
 		StatusBadRequest,
 		w.Code)

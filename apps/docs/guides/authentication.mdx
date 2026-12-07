@@ -29,6 +29,8 @@ curl -H "Authorization: Bearer $INTERNAL_SECRET" \
 
 The server secret grants full access to all endpoints. Do not use it from browsers or mobile apps.
 
+Job group and environment endpoints always act inside one project. With the server secret, send `X-Project-Id` when you list, read, update, or delete them; without it the request answers `400`. Creating one takes `project_id` in the body.
+
 Your application uses this path to pass user identity to Strait via headers:
 
 ```bash

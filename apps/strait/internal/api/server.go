@@ -84,9 +84,10 @@ type WorkerStore interface {
 // ProjectStore handles project CRUD operations.
 type ProjectStore interface {
 	CreateProject(ctx context.Context, project *domain.Project) error
-	GetProject(ctx context.Context, id string) (*domain.Project, error)
-	ListProjectsByOrg(ctx context.Context, orgID string) ([]domain.Project, error)
-	DeleteProject(ctx context.Context, id string) error
+	GetProject(ctx context.Context, scope store.ProjectScope) (*domain.Project, error)
+	ListProjectsByOrg(ctx context.Context, org store.OrgScope) ([]domain.Project, error)
+	ResolveOrgScope(ctx context.Context, orgID string) (store.OrgScope, error)
+	DeleteProject(ctx context.Context, scope store.ProjectScope) error
 }
 
 // JobStore handles job CRUD, groups, environments, secrets, and dependencies.
@@ -102,21 +103,21 @@ type JobStore interface {
 	ListJobVersionsByJob(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
 	GetJobVersionByVersionID(ctx context.Context, versionID string) (*domain.JobVersion, error)
 	GetJobHealthStats(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
-	CreateJobGroup(ctx context.Context, group *domain.JobGroup) error
-	GetJobGroup(ctx context.Context, id string) (*domain.JobGroup, error)
-	ListJobGroups(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobGroup, error)
-	UpdateJobGroup(ctx context.Context, group *domain.JobGroup) error
-	DeleteJobGroup(ctx context.Context, id string) error
-	ListJobsByGroup(ctx context.Context, groupID string, limit int, cursor *time.Time) ([]domain.Job, error)
-	PauseJobsByGroup(ctx context.Context, groupID string) error
-	ResumeJobsByGroup(ctx context.Context, groupID string) error
-	GetJobGroupStats(ctx context.Context, groupID string) (*store.JobGroupStats, error)
-	CreateEnvironment(ctx context.Context, env *domain.Environment) error
-	GetEnvironment(ctx context.Context, id, projectID string) (*domain.Environment, error)
-	ListEnvironments(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Environment, error)
-	UpdateEnvironment(ctx context.Context, env *domain.Environment) error
-	DeleteEnvironment(ctx context.Context, id, projectID string) error
-	GetResolvedEnvironmentVariables(ctx context.Context, projectID, id string) (map[string]string, error)
+	CreateJobGroup(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
+	GetJobGroup(ctx context.Context, scope store.ProjectScope, id string) (*domain.JobGroup, error)
+	ListJobGroups(ctx context.Context, scope store.ProjectScope, limit int, cursor *time.Time) ([]domain.JobGroup, error)
+	UpdateJobGroup(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
+	DeleteJobGroup(ctx context.Context, scope store.ProjectScope, id string) error
+	ListJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string, limit int, cursor *time.Time) ([]domain.Job, error)
+	PauseJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string) error
+	ResumeJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string) error
+	GetJobGroupStats(ctx context.Context, scope store.ProjectScope, groupID string) (*store.JobGroupStats, error)
+	CreateEnvironment(ctx context.Context, scope store.ProjectScope, env *domain.Environment) error
+	GetEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
+	ListEnvironments(ctx context.Context, scope store.TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error)
+	UpdateEnvironment(ctx context.Context, scope store.TenantScope, env *domain.Environment) error
+	DeleteEnvironment(ctx context.Context, scope store.TenantScope, id string) error
+	GetResolvedEnvironmentVariables(ctx context.Context, scope store.TenantScope, id string) (map[string]string, error)
 	CreateJobSecret(ctx context.Context, secret *domain.JobSecret) error
 	ListJobSecrets(ctx context.Context, projectID, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
 	GetJobSecret(ctx context.Context, id, projectID string) (*domain.JobSecret, error)
@@ -241,9 +242,9 @@ type RunAnalyticsStore interface {
 // RunIdempotencyStore handles general-purpose idempotency keys that are not
 // tied to a specific run row.
 type RunIdempotencyStore interface {
-	TryAcquireIdempotencyKey(ctx context.Context, projectID, key string, ttl time.Duration) (string, int, http.Header, []byte, error)
-	CompleteIdempotencyKey(ctx context.Context, projectID, key string, responseStatus int, responseHeaders http.Header, responseBody []byte) error
-	DeleteIdempotencyKey(ctx context.Context, projectID, key string) (int64, error)
+	TryAcquireIdempotencyKey(ctx context.Context, scope store.ProjectScope, key string, ttl time.Duration) (string, int, http.Header, []byte, error)
+	CompleteIdempotencyKey(ctx context.Context, scope store.ProjectScope, key string, responseStatus int, responseHeaders http.Header, responseBody []byte) error
+	DeleteIdempotencyKey(ctx context.Context, scope store.ProjectScope, key string) (int64, error)
 }
 
 // RunBatchStore handles batch operations, debouncing, and bulk cancellation.
@@ -412,8 +413,8 @@ type AuthStore interface {
 	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
 	CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
 	TouchAPIKeyLastUsed(ctx context.Context, id string) error
-	ListRunsByOrg(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListJobsByOrg(ctx context.Context, orgID string, limit int, cursor *time.Time) ([]domain.Job, error)
+	ListRunsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	ListJobsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *time.Time) ([]domain.Job, error)
 	CountCronJobsByOrg(ctx context.Context, orgID string) (int, error)
 	CountEnvironmentsByProject(ctx context.Context, projectID string) (int, error)
 	CountEnvironmentsByOrg(ctx context.Context, orgID string) (int, error)

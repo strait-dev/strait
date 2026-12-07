@@ -63,7 +63,7 @@ func newSecSigHarness(t *testing.T, src *domain.EventSource, withEncryptor bool)
 		h.mu.Unlock()
 		return nil, nil
 	}
-	h.st.TryAcquireIdempotencyKeyFunc = func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+	h.st.TryAcquireIdempotencyKeyFunc = func(_ context.Context, _ store.ProjectScope, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.claimCalls++
@@ -73,7 +73,7 @@ func newSecSigHarness(t *testing.T, src *domain.EventSource, withEncryptor bool)
 		h.claimed[key] = true
 		return store.IdempotencyAcquired, 0, nil, nil, nil
 	}
-	h.st.DeleteIdempotencyKeyFunc = func(_ context.Context, _, key string) (int64, error) {
+	h.st.DeleteIdempotencyKeyFunc = func(_ context.Context, _ store.ProjectScope, key string) (int64, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		delete(h.claimed, key)
@@ -212,7 +212,7 @@ func TestSecurityInboundSignatures(t *testing.T) {
 
 			t.Run("SEC-055 a replay guard that is down refuses the event", func(t *testing.T) {
 				h := newSecSigHarness(t, src, true)
-				h.st.TryAcquireIdempotencyKeyFunc = func(context.Context, string, string, time.Duration) (string, int, http.Header, []byte, error) {
+				h.st.TryAcquireIdempotencyKeyFunc = func(context.Context, store.ProjectScope, string, time.Duration) (string, int, http.Header, []byte, error) {
 					return "", 0, nil, nil, context.DeadlineExceeded
 				}
 				w := h.dispatch(algo.header, algo.sign(secSigSecret, secSigPayload, time.Now()), secSigPayload)

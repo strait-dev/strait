@@ -84,10 +84,14 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvir
 		Variables: req.Variables,
 	}
 
+	scope, err := requestProjectScope(req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.admitCreate(ctx, req.ProjectID, usage.LimitEnvironments); err != nil {
 		return nil, err
 	}
-	if err := s.store.CreateEnvironment(ctx, env); err != nil {
+	if err := s.store.CreateEnvironment(ctx, scope, env); err != nil {
 		if errors.Is(err, store.ErrEnvironmentSlugTaken) {
 			return nil, huma.Error409Conflict("environment slug already in use in this project")
 		}
@@ -115,8 +119,11 @@ type GetEnvironmentOutput struct {
 }
 
 func (s *Server) handleGetEnvironment(ctx context.Context, input *GetEnvironmentInput) (*GetEnvironmentOutput, error) {
-	projectID := projectIDFromContext(ctx)
-	env, err := s.store.GetEnvironment(ctx, input.EnvID, projectID)
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	env, err := s.store.GetEnvironment(ctx, scope, input.EnvID)
 	if err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
@@ -131,7 +138,7 @@ func (s *Server) handleGetEnvironment(ctx context.Context, input *GetEnvironment
 		return nil, huma.Error404NotFound("environment not found")
 	}
 
-	resolvedVariables, err := s.store.GetResolvedEnvironmentVariables(ctx, projectID, input.EnvID)
+	resolvedVariables, err := s.store.GetResolvedEnvironmentVariables(ctx, scope, input.EnvID)
 	if err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
@@ -154,14 +161,17 @@ type ListEnvironmentsOutput struct {
 }
 
 func (s *Server) handleListEnvironments(ctx context.Context, input *ListEnvironmentsInput) (*ListEnvironmentsOutput, error) {
-	projectID := projectIDFromContext(ctx)
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	envs, err := s.store.ListEnvironments(ctx, projectID, limit+1, cursor)
+	envs, err := s.store.ListEnvironments(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list environments")
 	}
@@ -197,8 +207,11 @@ type UpdateEnvironmentOutput struct {
 }
 
 func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvironmentInput) (*UpdateEnvironmentOutput, error) {
-	projectID := projectIDFromContext(ctx)
-	env, err := s.store.GetEnvironment(ctx, input.EnvID, projectID)
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	env, err := s.store.GetEnvironment(ctx, scope, input.EnvID)
 	if err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
@@ -236,7 +249,7 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 		env.Variables = *req.Variables
 	}
 
-	if err := s.store.UpdateEnvironment(ctx, env); err != nil {
+	if err := s.store.UpdateEnvironment(ctx, scope, env); err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
 		}
@@ -330,8 +343,11 @@ type DeleteEnvironmentInput struct {
 }
 
 func (s *Server) handleDeleteEnvironment(ctx context.Context, input *DeleteEnvironmentInput) (*struct{}, error) {
-	projectID := projectIDFromContext(ctx)
-	env, err := s.store.GetEnvironment(ctx, input.EnvID, projectID)
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	env, err := s.store.GetEnvironment(ctx, scope, input.EnvID)
 	if err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
@@ -346,7 +362,7 @@ func (s *Server) handleDeleteEnvironment(ctx context.Context, input *DeleteEnvir
 		return nil, huma.Error404NotFound("environment not found")
 	}
 
-	if err := s.store.DeleteEnvironment(ctx, input.EnvID, projectID); err != nil {
+	if err := s.store.DeleteEnvironment(ctx, scope, input.EnvID); err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
 		}
@@ -375,8 +391,11 @@ type GetResolvedVariablesOutput struct {
 }
 
 func (s *Server) handleGetResolvedVariables(ctx context.Context, input *GetResolvedVariablesInput) (*GetResolvedVariablesOutput, error) {
-	projectID := projectIDFromContext(ctx)
-	env, err := s.store.GetEnvironment(ctx, input.EnvID, projectID)
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	env, err := s.store.GetEnvironment(ctx, scope, input.EnvID)
 	if err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
@@ -391,7 +410,7 @@ func (s *Server) handleGetResolvedVariables(ctx context.Context, input *GetResol
 		return nil, huma.Error404NotFound("environment not found")
 	}
 
-	resolvedVariables, err := s.store.GetResolvedEnvironmentVariables(ctx, projectID, input.EnvID)
+	resolvedVariables, err := s.store.GetResolvedEnvironmentVariables(ctx, scope, input.EnvID)
 	if err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
@@ -412,7 +431,11 @@ func (s *Server) validateEnvironmentParent(ctx context.Context, projectID, envID
 	if callerEnvID := environmentIDFromContext(ctx); callerEnvID != "" && parentID != callerEnvID {
 		return huma.Error404NotFound("parent environment not found")
 	}
-	parent, err := s.store.GetEnvironment(ctx, parentID, projectID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return err
+	}
+	parent, err := s.store.GetEnvironment(ctx, scope, parentID)
 	if err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return huma.Error404NotFound("parent environment not found")

@@ -28,7 +28,7 @@ func TestIdempotency_TryAcquire_NewKey_Acquired(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	status, code, _, body, err := q.TryAcquireIdempotencyKey(ctx, testutil.ID("proj-idem-"+newID()), "key-"+newID(), time.Hour)
+	status, code, _, body, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(testutil.ID("proj-idem-"+newID())), "key-"+newID(), time.Hour)
 	require.NoError(t, err)
 	require.Equal(t, store.
 		IdempotencyAcquired,
@@ -50,7 +50,7 @@ func TestIdempotency_TryAcquire_Pending_ReturnsPending(t *testing.T) {
 	key := "key-" + newID()
 
 	// First call wins and acquires.
-	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
+	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour)
 	require.NoError(t, err)
 	require.Equal(t, store.
 		IdempotencyAcquired,
@@ -58,7 +58,7 @@ func TestIdempotency_TryAcquire_Pending_ReturnsPending(t *testing.T) {
 		status)
 
 	// Second call sees a pending row.
-	status, _, _, _, err = q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
+	status, _, _, _, err = q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour)
 	require.NoError(t, err)
 	require.Equal(t, store.
 		IdempotencyPending,
@@ -77,18 +77,18 @@ func TestIdempotency_TryAcquire_Completed_ReturnsCachedResponse(t *testing.T) {
 	projectID := testutil.ID("proj-idem-" + newID())
 	key := "key-" + newID()
 
-	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour); err != nil {
+	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour); err != nil {
 		require.Failf(t, "test failure",
 
 			"acquire: %v", err)
 	}
 	wantBody := []byte(`{"id":"abc"}`)
 	require.NoError(t, q.CompleteIdempotencyKey(
-		ctx, projectID, key,
+		ctx, scopedProject(projectID), key,
 		201, nil,
 		wantBody))
 
-	status, code, _, body, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
+	status, code, _, body, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour)
 	require.NoError(t, err)
 	require.Equal(t, store.
 		IdempotencyComplete,
@@ -122,14 +122,14 @@ func TestIdempotency_TryAcquire_ExpiredReacquire(t *testing.T) {
 	// Acquire with a TTL that's already in the past by the time the row
 	// is committed — the expires_at check in the SELECT will trigger
 	// the stale-row cleanup and retry path.
-	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, -time.Second); err != nil {
+	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, -time.Second); err != nil {
 		require.Failf(t, "test failure",
 
 			"first acquire: %v", err)
 	}
 
 	// Second call should delete the expired row and reacquire.
-	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
+	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour)
 	require.NoError(t, err)
 	require.Equal(t, store.
 		IdempotencyAcquired,
@@ -159,7 +159,7 @@ func TestIdempotency_TryAcquire_RaceBetweenGoroutines(t *testing.T) {
 	for range goroutines {
 		wg.Go(func() {
 			<-start
-			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
+			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour)
 			if err != nil {
 				errors.Add(1)
 				msg := err.Error()
@@ -203,18 +203,18 @@ func TestIdempotency_Complete_UpdatesRow(t *testing.T) {
 	projectID := testutil.ID("proj-idem-" + newID())
 	key := "key-" + newID()
 
-	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour); err != nil {
+	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour); err != nil {
 		require.Failf(t, "test failure",
 
 			"acquire: %v", err)
 	}
 	require.NoError(t, q.CompleteIdempotencyKey(
-		ctx, projectID, key,
+		ctx, scopedProject(projectID), key,
 		200, nil,
 		[]byte(`"ok"`)))
 
 	// Read back directly via TryAcquire's completed branch.
-	status, code, _, body, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
+	status, code, _, body, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour)
 	require.NoError(t, err)
 	require.Equal(t, store.
 		IdempotencyComplete,
@@ -241,7 +241,7 @@ func TestIdempotency_Complete_NotFound_NoError(t *testing.T) {
 	// rows). The function does not differentiate this from "row with
 	// status != pending" — both are silently ignored, which is the
 	// correct behavior for an idempotent retry path.
-	err := q.CompleteIdempotencyKey(ctx, testutil.ID("proj-missing-"+newID()), "key-missing", 200, nil, []byte(`"ok"`))
+	err := q.CompleteIdempotencyKey(ctx, scopedProject(testutil.ID("proj-missing-"+newID())), "key-missing", 200, nil, []byte(`"ok"`))
 	require.NoError(t, err)
 
 }
@@ -256,18 +256,18 @@ func TestIdempotency_Delete_RemovesRow(t *testing.T) {
 	projectID := testutil.ID("proj-idem-" + newID())
 	key := "key-" + newID()
 
-	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour); err != nil {
+	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour); err != nil {
 		require.Failf(t, "test failure",
 
 			"acquire: %v", err)
 	}
 
-	rows, err := q.DeleteIdempotencyKey(ctx, projectID, key)
+	rows, err := q.DeleteIdempotencyKey(ctx, scopedProject(projectID), key)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, rows)
 
 	// After delete, the key should be reacquirable.
-	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
+	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour)
 	require.NoError(t, err)
 	require.Equal(t, store.
 		IdempotencyAcquired,
@@ -281,7 +281,7 @@ func TestIdempotency_Delete_NotFound_Zero(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	rows, err := q.DeleteIdempotencyKey(ctx, testutil.ID("proj-missing-"+newID()), "key-missing")
+	rows, err := q.DeleteIdempotencyKey(ctx, scopedProject(testutil.ID("proj-missing-"+newID())), "key-missing")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, rows)
 
@@ -298,7 +298,7 @@ func TestIdempotency_CleanExpired_DeletesOnlyExpired(t *testing.T) {
 
 	// 25 expired rows.
 	for i := range 25 {
-		if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, "expired-"+newID(), -time.Minute); err != nil {
+		if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), "expired-"+newID(), -time.Minute); err != nil {
 			require.Failf(t, "test failure",
 
 				"insert expired %d: %v", i, err)
@@ -306,14 +306,14 @@ func TestIdempotency_CleanExpired_DeletesOnlyExpired(t *testing.T) {
 	}
 	// 10 non-expired rows.
 	for i := range 10 {
-		if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, "fresh-"+newID(), time.Hour); err != nil {
+		if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), "fresh-"+newID(), time.Hour); err != nil {
 			require.Failf(t, "test failure",
 
 				"insert fresh %d: %v", i, err)
 		}
 	}
 
-	deleted, err := q.CleanExpiredIdempotencyKeys(ctx)
+	deleted, err := q.CleanExpiredIdempotencyKeys(ctx, scopedSystem())
 	require.NoError(t, err)
 	require.GreaterOrEqual(
 		t,

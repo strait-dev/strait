@@ -28,14 +28,15 @@ import (
 // organization is overridden.
 func withProjectOrgs(ms *APIStoreMock, orgs map[string]string) *APIStoreMock {
 	inner := ms.GetProjectFunc
-	ms.GetProjectFunc = func(ctx context.Context, id string) (*domain.Project, error) {
+	ms.GetProjectFunc = func(ctx context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+		id := tenant.ProjectID()
 		org, ok := orgs[id]
 		if !ok {
 			return nil, store.ErrProjectNotFound
 		}
 		var p *domain.Project
 		if inner != nil {
-			got, err := inner(ctx, id)
+			got, err := inner(ctx, tenant)
 			if err != nil {
 				return nil, err
 			}
@@ -149,13 +150,16 @@ func newUsageTestServerFull(t *testing.T, opts usageTestServerOpts) *Server {
 	if ms == nil {
 		ms = &APIStoreMock{}
 	}
+	if ms.ResolveOrgScopeFunc == nil {
+		ms.ResolveOrgScopeFunc = orgScopeStub
+	}
 	if ms.ListProjectsByOrgFunc == nil {
-		ms.ListProjectsByOrgFunc = func(_ context.Context, _ string) ([]domain.Project, error) {
+		ms.ListProjectsByOrgFunc = func(_ context.Context, _ store.OrgScope) ([]domain.Project, error) {
 			return nil, nil
 		}
 	}
 	if ms.GetProjectFunc == nil {
-		ms.GetProjectFunc = func(_ context.Context, _ string) (*domain.Project, error) {
+		ms.GetProjectFunc = func(_ context.Context, _ store.ProjectScope) (*domain.Project, error) {
 			return nil, store.ErrProjectNotFound
 		}
 	}
@@ -720,7 +724,7 @@ func TestProjectBudget_StoreErrorFailsClosed(t *testing.T) {
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			GetProjectFunc: func(context.Context, string) (*domain.Project, error) {
+			GetProjectFunc: func(context.Context, store.ProjectScope) (*domain.Project, error) {
 				return nil, errors.New("store down")
 			},
 		}

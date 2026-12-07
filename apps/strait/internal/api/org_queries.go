@@ -65,7 +65,11 @@ func (s *Server) handleListOrgRuns(ctx context.Context, input *ListOrgRunsInput)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	runs, err := s.store.ListRunsByOrg(ctx, orgID, limit+1, cursor)
+	org, err := s.requestOrgScope(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.store.ListRunsByOrg(ctx, org, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list runs")
 	}
@@ -101,7 +105,11 @@ func (s *Server) handleListOrgJobs(ctx context.Context, input *ListOrgJobsInput)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	jobs, err := s.store.ListJobsByOrg(ctx, orgID, limit+1, cursor)
+	org, err := s.requestOrgScope(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	jobs, err := s.store.ListJobsByOrg(ctx, org, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list jobs")
 	}

@@ -68,3 +68,51 @@ The API sets it on each request's transaction, and `store.SetProjectContext` set
 transaction that other code opens. Superusers and roles with `BYPASSRLS` skip every policy.
 
 Policies are the second layer. Store queries for a tenant also filter by `project_id`.
+
+## The scoped store
+
+A converted query takes the tenant it runs for as a value, right after the context, and puts it
+in its own `WHERE` clause or inserted row. It gives the same answer with row level security on
+or off. `internal/store/scope.go` holds the types. Their fields are private and no method
+changes them, so a scope cannot be widened after it is built.
+
+| Scope | Reaches | Built by |
+|---|---|---|
+| `ProjectScope` | One project, for tables that belong to a project | `NewProjectScope` |
+| `Scope` | One environment of one project | `NewScope` |
+| `OrgScope` | The projects of one organization, listed by id | `ResolveOrgScope`, after the caller's right to the organization is checked |
+| `SystemScope` | Every project, for a named background job | `NewSystemScope`, never from request handling |
+
+Environment queries take a `TenantScope`, which is a `ProjectScope` or a `Scope`, and with a
+`Scope` they reach that one environment. Job groups, idempotency keys and projects belong to the
+whole project, so their queries take only a `ProjectScope`. `ProjectOnly` turns a `TenantScope`
+into a `ProjectScope` and refuses a `Scope` with `ErrEnvironmentNotAllowed`.
+
+- A constructor refuses an empty id, and a query refuses the zero value of a scope, with
+  `ErrMissingScope` and without sending anything.
+- A query refuses a scope's project or environment id that is not a UUID, or is the nil UUID,
+  with `domain.InvalidIDError` before sending anything. The API answers `400`.
+- A row owned by another project or environment is reported as not found, with the same error
+  as an id that does not exist.
+- An insert fills `project_id` from the scope (`Stamp`) and fails with `ErrScopeMismatch` when
+  the row already names another one.
+- Environments and job groups of a deleted project are not found, and an `OrgScope` from
+  `ResolveOrgScope` leaves deleted projects out.
+- Pause, resume and statistics of a job group touch only jobs and runs of the scope's project,
+  even if a row of another project points at the group.
+
+The scoped queries are the ones for projects, environments, job groups, idempotency keys, and
+the organization lists of runs and jobs. The other tables take plain ids and rely on their
+`project_id` filters and the policies above. `internal/store/isolation_harness_test.go` reads
+the catalog, drives each scoped table from a second project, and names every table that is not
+scoped yet. A new table with `project_id` goes into one of its two lists.
+
+## Transactions
+
+`Queries.RunInTx` runs a function in a transaction and passes it a `Queries` bound to that
+transaction. When PostgreSQL ends the transaction with a serialization failure (`40001`) or a
+deadlock (`40P01`), `RunInTx` rolls back and runs the function again, at most three more times,
+with a jittered delay. If the last attempt fails too, the error is a `TxConflictError` that
+matches `ErrTxConflict`. Any other error is returned after one attempt. A `RunInTx` inside an
+open transaction joins it and does not retry, because the outer transaction owns the retry. The
+function may run more than once, so it must have no effect outside the database.

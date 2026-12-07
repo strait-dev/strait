@@ -25,7 +25,7 @@ func TestCreateJobGroup(t *testing.T) {
 		Slug:        "test-group",
 		Description: "A test group",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 	require.NotEqual(t, "",
 
 		group.ID)
@@ -46,9 +46,9 @@ func TestGetJobGroup(t *testing.T) {
 		Slug:        "get-group",
 		Description: "Group for get test",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
-	got, err := q.GetJobGroup(ctx, group.ID)
+	got, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), group.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Get Group",
 
@@ -56,7 +56,7 @@ func TestGetJobGroup(t *testing.T) {
 			Name)
 
 	// Not found.
-	_, err = q.GetJobGroup(ctx, newID())
+	_, err = q.GetJobGroup(ctx, scopedProject(group.ProjectID), newID())
 	require.True(t, errors.Is(err, store.
 		ErrJobGroupNotFound,
 	))
@@ -75,18 +75,18 @@ func TestListJobGroups(t *testing.T) {
 			Name:      "Group " + string(rune('A'+i)),
 			Slug:      "group-" + string(rune('a'+i)),
 		}
-		require.NoError(t, q.CreateJobGroup(ctx, group))
+		require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	}
 
-	groups, err := q.ListJobGroups(ctx, projectID, 100, nil)
+	groups, err := q.ListJobGroups(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, groups,
 		3,
 	)
 
 	// Empty project.
-	empty, err := q.ListJobGroups(ctx, testutil.ID("nonexistent"), 100, nil)
+	empty, err := q.ListJobGroups(ctx, scopedProject(testutil.ID("nonexistent")), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, empty, 0)
 
@@ -102,14 +102,14 @@ func TestUpdateJobGroup(t *testing.T) {
 		Name:      "Original",
 		Slug:      "original",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	group.Name = "Updated"
 	group.Slug = "updated"
 	group.Description = "Updated description"
-	require.NoError(t, q.UpdateJobGroup(ctx, group))
+	require.NoError(t, q.UpdateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
-	got, err := q.GetJobGroup(ctx, group.ID)
+	got, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), group.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Updated",
 
@@ -118,7 +118,7 @@ func TestUpdateJobGroup(t *testing.T) {
 
 	// Not found.
 	notFound := &domain.JobGroup{ID: newID(), ProjectID: testutil.ID("x"), Name: "x", Slug: "x"}
-	if err := q.UpdateJobGroup(ctx, notFound); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if err := q.UpdateJobGroup(ctx, scopedProject(notFound.ProjectID), notFound); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"UpdateJobGroup(notfound) error = %v, want ErrJobGroupNotFound", err)
@@ -135,17 +135,16 @@ func TestDeleteJobGroup(t *testing.T) {
 		Name:      "Delete Me",
 		Slug:      "delete-me",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
-	require.NoError(t, q.DeleteJobGroup(ctx, group.
-		ID))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
+	require.NoError(t, q.DeleteJobGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
-	_, err := q.GetJobGroup(ctx, group.ID)
+	_, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), group.ID)
 	require.True(t, errors.Is(err, store.
 		ErrJobGroupNotFound,
 	))
 
 	// Not found.
-	if err := q.DeleteJobGroup(ctx, newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if err := q.DeleteJobGroup(ctx, scopedProject(group.ProjectID), newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteJobGroup(notfound) error = %v, want ErrJobGroupNotFound", err)
@@ -163,19 +162,19 @@ func TestListJobsByGroup_ReturnsOnlyGroupedJobs(t *testing.T) {
 		Name:      "Jobs Group",
 		Slug:      "jobs-group",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	job := baseJob(newID(), projectID)
 	job.GroupID = group.ID
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	jobs, err := q.ListJobsByGroup(ctx, group.ID, 100, nil)
+	jobs, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 
 	// Empty group.
-	empty, err := q.ListJobsByGroup(ctx, newID(), 100, nil)
+	empty, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), newID(), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, empty, 0)
 
@@ -192,22 +191,20 @@ func TestPauseAndResumeJobsByGroup(t *testing.T) {
 		Name:      "Pause Group",
 		Slug:      "pause-group",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	job := baseJob(newID(), projectID)
 	job.GroupID = group.ID
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NoError(t, q.PauseJobsByGroup(ctx, group.
-		ID))
+	require.NoError(t, q.PauseJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	paused, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
 	require.True(t, paused.
 		Paused,
 	)
-	require.NoError(t, q.ResumeJobsByGroup(ctx,
-		group.ID))
+	require.NoError(t, q.ResumeJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	resumed, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
@@ -215,12 +212,12 @@ func TestPauseAndResumeJobsByGroup(t *testing.T) {
 		Paused)
 
 	// Not found group.
-	if err := q.PauseJobsByGroup(ctx, newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if err := q.PauseJobsByGroup(ctx, scopedProject(group.ProjectID), newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"PauseJobsByGroup(notfound) error = %v, want ErrJobGroupNotFound", err)
 	}
-	if err := q.ResumeJobsByGroup(ctx, newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if err := q.ResumeJobsByGroup(ctx, scopedProject(group.ProjectID), newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"ResumeJobsByGroup(notfound) error = %v, want ErrJobGroupNotFound", err)
@@ -238,7 +235,7 @@ func TestGetJobGroupStats(t *testing.T) {
 		Name:      "Stats Group",
 		Slug:      "stats-group",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	job := baseJob(newID(), projectID)
 	job.GroupID = group.ID
@@ -250,7 +247,7 @@ func TestGetJobGroupStats(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	stats, err := q.GetJobGroupStats(ctx, group.ID)
+	stats, err := q.GetJobGroupStats(ctx, scopedProject(group.ProjectID), group.ID)
 	require.NoError(t, err)
 	require.Equal(t, group.
 		ID,
@@ -260,7 +257,7 @@ func TestGetJobGroupStats(t *testing.T) {
 		RunCounts["completed"])
 
 	// Not found.
-	_, err = q.GetJobGroupStats(ctx, newID())
+	_, err = q.GetJobGroupStats(ctx, scopedProject(group.ProjectID), newID())
 	require.True(t, errors.Is(err, store.
 		ErrJobGroupNotFound,
 	))

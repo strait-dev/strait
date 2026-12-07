@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +37,7 @@ func TestEnvironment_VariableKeyInjection(t *testing.T) {
 			t.Parallel()
 			var captured *domain.Environment
 			ms := &APIStoreMock{
-				CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+				CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 					captured = env
 					env.ID = fmt.Sprintf("env-%d", i)
 					env.CreatedAt = time.Now()
@@ -82,7 +83,7 @@ func TestEnvironment_VariableValueInjection(t *testing.T) {
 			t.Parallel()
 			var captured *domain.Environment
 			ms := &APIStoreMock{
-				CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+				CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 					captured = env
 					env.ID = fmt.Sprintf("env-v-%d", i)
 					env.CreatedAt = time.Now()
@@ -117,14 +118,14 @@ func TestEnvironment_CircularParentID(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID: id, ProjectID: "proj-1", Name: "circular", Slug: "circular",
 				ParentID:  id,
 				CreatedAt: time.Now(), UpdatedAt: time.Now(),
 			}, nil
 		},
-		UpdateEnvironmentFunc: func(_ context.Context, _ *domain.Environment) error {
+		UpdateEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Environment) error {
 			return nil
 		},
 	}
@@ -132,7 +133,7 @@ func TestEnvironment_CircularParentID(t *testing.T) {
 
 	body := `{"parent_id":"env-circular"}`
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/environments/env-circular", body))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/environments/env-circular", body, "proj-1"))
 	require.NotEqual(t, 0, w.Code)
 
 	// Should not panic or hang. Any response code is acceptable.
@@ -144,21 +145,21 @@ func TestEnvironment_DeepParentChain(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID: id, ProjectID: "proj-1", Name: "env-" + id, Slug: "env-" + id,
 				Variables: map[string]string{"KEY": id},
 				CreatedAt: time.Now(), UpdatedAt: time.Now(),
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ string, id string) (map[string]string, error) {
+		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, id string) (map[string]string, error) {
 			return map[string]string{"KEY": id, "ROOT": "env-99"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/environments/env-0", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments/env-0", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code,
 	)
@@ -170,7 +171,7 @@ func TestEnvironment_VariableOverrideResolution(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID: id, ProjectID: "proj-1", Name: "child", Slug: "child",
 				ParentID:  "env-parent",
@@ -178,7 +179,7 @@ func TestEnvironment_VariableOverrideResolution(t *testing.T) {
 				CreatedAt: time.Now(), UpdatedAt: time.Now(),
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ string, _ string) (map[string]string, error) {
+		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, _ string) (map[string]string, error) {
 			return map[string]string{
 				"DB_HOST": "child-db.example.com",
 				"API_KEY": "inherited-from-parent",
@@ -188,7 +189,7 @@ func TestEnvironment_VariableOverrideResolution(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/environments/env-child", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments/env-child", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code,
 	)
@@ -217,7 +218,7 @@ func TestEnvironment_MetadataResponsesDoNotLeakVariableValues(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -228,14 +229,14 @@ func TestEnvironment_MetadataResponsesDoNotLeakVariableValues(t *testing.T) {
 				UpdatedAt: time.Now(),
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ string, _ string) (map[string]string, error) {
+		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, _ string) (map[string]string, error) {
 			return map[string]string{"API_TOKEN": "secret-token-value", "DATABASE_URL": "postgres://user:pass@example/db"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/environments/env-prod", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments/env-prod", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code,
 	)
@@ -256,7 +257,8 @@ func TestEnvironment_ListDoesNotLeakVariableValues(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+			projectID := tenant.ProjectID()
 			return []domain.Environment{{
 				ID:        "env-prod",
 				ProjectID: projectID,
@@ -271,7 +273,7 @@ func TestEnvironment_ListDoesNotLeakVariableValues(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/environments", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code,
 	)
@@ -286,7 +288,7 @@ func TestEnvironment_EnvironmentScopedCallerCannotCreateEnvironment(t *testing.T
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(context.Context, *domain.Environment) error {
+		CreateEnvironmentFunc: func(context.Context, store.ProjectScope, *domain.Environment) error {
 			require.Fail(t,
 
 				"CreateEnvironment must not be called for environment-scoped credentials")
@@ -309,10 +311,10 @@ func TestEnvironment_RejectsParentOutsideProject(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-other", Name: "Other", Slug: "other"}, nil
 		},
-		CreateEnvironmentFunc: func(context.Context, *domain.Environment) error {
+		CreateEnvironmentFunc: func(context.Context, store.ProjectScope, *domain.Environment) error {
 			require.Fail(t,
 
 				"CreateEnvironment must not be called with cross-project parent")
@@ -335,13 +337,13 @@ func TestEnvironment_EnvironmentScopedCallerCannotSetOtherParent(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			if id == "env-staging" {
 				return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "Staging", Slug: "staging"}, nil
 			}
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "Prod", Slug: "prod"}, nil
 		},
-		UpdateEnvironmentFunc: func(context.Context, *domain.Environment) error {
+		UpdateEnvironmentFunc: func(context.Context, store.TenantScope, *domain.Environment) error {
 			require.Fail(t,
 
 				"UpdateEnvironment must not be called with cross-environment parent")
@@ -364,7 +366,7 @@ func TestEnvironment_VariablesRouteRequiresSecretsRead(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(context.Context, string, string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(context.Context, store.TenantScope, string) (*domain.Environment, error) {
 			require.Fail(t,
 
 				"GetEnvironment must not be called without secrets:read")
@@ -385,7 +387,7 @@ func TestEnvironment_CreateVariablesRequiresSecretsWrite(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(context.Context, *domain.Environment) error {
+		CreateEnvironmentFunc: func(context.Context, store.ProjectScope, *domain.Environment) error {
 			require.Fail(t,
 
 				"CreateEnvironment must not be called without secrets:write when variables are present")
@@ -415,10 +417,10 @@ func TestEnvironment_UpdateVariablesRequiresSecretsWrite(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(context.Context, string, string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(context.Context, store.TenantScope, string) (*domain.Environment, error) {
 			return &domain.Environment{ID: "env-prod", ProjectID: "proj-1", Name: "Production", Slug: "production"}, nil
 		},
-		UpdateEnvironmentFunc: func(context.Context, *domain.Environment) error {
+		UpdateEnvironmentFunc: func(context.Context, store.TenantScope, *domain.Environment) error {
 			require.Fail(t,
 
 				"UpdateEnvironment must not be called without secrets:write when variables are present")
@@ -448,10 +450,10 @@ func TestEnvironment_UpdateVariablesAllowsSecretsWrite(t *testing.T) {
 
 	updated := false
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(context.Context, string, string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(context.Context, store.TenantScope, string) (*domain.Environment, error) {
 			return &domain.Environment{ID: "env-prod", ProjectID: "proj-1", Name: "Production", Slug: "production"}, nil
 		},
-		UpdateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		UpdateEnvironmentFunc: func(_ context.Context, _ store.TenantScope, env *domain.Environment) error {
 			updated = true
 			require.Equal(t, "secret-token",
 				env.
@@ -484,7 +486,7 @@ func TestEnvironment_NullBytesInVariables(t *testing.T) {
 
 	var captured *domain.Environment
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 			captured = env
 			env.ID = "env-null"
 			env.CreatedAt = time.Now()
@@ -520,7 +522,7 @@ func TestEnvironment_EmptyVariableName(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 			env.ID = "env-empty-key"
 			env.CreatedAt = time.Now()
 			env.UpdatedAt = time.Now()
@@ -544,7 +546,7 @@ func TestEnvironment_DuplicateVariableKeys(t *testing.T) {
 
 	var captured *domain.Environment
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 			captured = env
 			env.ID = "env-dup"
 			env.CreatedAt = time.Now()
@@ -712,7 +714,8 @@ func TestSecret_EnvironmentScopedCallerCannotCreateSecretInOtherEnvironment(t *t
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+			projectID := tenant.ProjectID()
 			return []domain.Environment{
 				{ID: "env-staging", ProjectID: projectID, Slug: "staging", Name: "Staging"},
 				{ID: "env-prod", ProjectID: projectID, Slug: "production", Name: "Production"},
@@ -742,7 +745,8 @@ func TestSecret_JobSecretMustMatchJobEnvironment(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *time.Time) ([]domain.Environment, error) {
+			projectID := tenant.ProjectID()
 			return []domain.Environment{
 				{ID: "env-staging", ProjectID: projectID, Slug: "staging", Name: "Staging"},
 				{ID: "env-prod", ProjectID: projectID, Slug: "production", Name: "Production"},
@@ -870,7 +874,7 @@ func FuzzEnvironmentVariables(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, key, value string) {
 		ms := &APIStoreMock{
-			CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+			CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 				env.ID = "env-fuzz"
 				env.CreatedAt = time.Now()
 				env.UpdatedAt = time.Now()

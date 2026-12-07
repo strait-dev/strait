@@ -43,7 +43,7 @@ func TestIdempotency_HotKey_ExactlyOneWinner(t *testing.T) {
 	var wg conc.WaitGroup
 	for range n {
 		wg.Go(func() {
-			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Minute)
+			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Minute)
 			assert.NoError(t, err)
 
 			switch status {
@@ -89,7 +89,7 @@ func TestIdempotency_HotKey_BoundedLockTimeout(t *testing.T) {
 	start := time.Now()
 	for range n {
 		wg.Go(func() {
-			if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Minute); err != nil {
+			if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Minute); err != nil {
 				atomic.AddInt64(&errs, 1)
 				assert.Failf(t, "test failure",
 
@@ -121,7 +121,7 @@ func TestIdempotency_DifferentKeys_NoSerialization(t *testing.T) {
 		i := i
 		wg.Go(func() {
 			key := fmt.Sprintf("key-%d", i)
-			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Minute)
+			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Minute)
 			assert.NoError(t, err)
 			assert.Equal(t, store.IdempotencyAcquired,
 
@@ -162,7 +162,7 @@ func TestIdempotency_ExpiredKeyContention(t *testing.T) {
 	var wg conc.WaitGroup
 	for range n {
 		wg.Go(func() {
-			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Minute)
+			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Minute)
 			assert.NoError(t, err)
 
 			switch status {
@@ -191,12 +191,12 @@ func TestIdempotency_CompletedReplayReturnsCachedResponse(t *testing.T) {
 
 	projectID := testutil.ID("proj-replay-" + newID())
 	key := "key-replay-" + newID()
-	if status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour); err != nil || status != store.IdempotencyAcquired {
+	if status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour); err != nil || status != store.IdempotencyAcquired {
 		require.Failf(t, "test failure",
 
 			"first acquire: status=%q err=%v", status, err)
 	}
-	require.NoError(t, q.CompleteIdempotencyKey(ctx, projectID,
+	require.NoError(t, q.CompleteIdempotencyKey(ctx, scopedProject(projectID),
 
 		key, 201, nil,
 		[]byte(`{"ok":true}`)))
@@ -206,7 +206,7 @@ func TestIdempotency_CompletedReplayReturnsCachedResponse(t *testing.T) {
 	var wg conc.WaitGroup
 	for range n {
 		wg.Go(func() {
-			status, rs, _, body, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
+			status, rs, _, body, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, time.Hour)
 			assert.NoError(t, err)
 
 			if status == store.IdempotencyComplete {

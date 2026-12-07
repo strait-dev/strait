@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/insights"
+	"strait/internal/store"
 	"strait/internal/usage"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -26,7 +27,11 @@ func (s *Server) validateCallerOrgAccess(ctx context.Context, orgID string) erro
 	if projectID == "" {
 		return fmt.Errorf("cannot determine caller organization from project context")
 	}
-	project, err := s.store.GetProject(ctx, projectID)
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return fmt.Errorf("resolve active project org: %w", err)
+	}
+	project, err := s.store.GetProject(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("resolve active project org: %w", err)
 	}

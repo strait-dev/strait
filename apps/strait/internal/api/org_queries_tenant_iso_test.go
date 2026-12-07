@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -23,11 +24,12 @@ func TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID(t *testing.T) {
 
 	called := false
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			called = true
 			return nil, nil
 		},
-		ListJobsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *time.Time) ([]domain.Job, error) {
 			called = true
 			return nil, nil
 		},
@@ -64,10 +66,11 @@ func TestTenantIso_OrgQueries_InternalSecret_AuditEmitted(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *time.Time) ([]domain.JobRun, error) {
 			return []domain.JobRun{}, nil
 		},
-		ListJobsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *time.Time) ([]domain.Job, error) {
 			return []domain.Job{}, nil
 		},
 	}

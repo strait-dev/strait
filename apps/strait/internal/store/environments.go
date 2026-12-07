@@ -18,9 +18,18 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-func (q *Queries) CreateEnvironment(ctx context.Context, env *domain.Environment) error {
+// CreateEnvironment adds an environment to the scope's project. A caller bound
+// to one environment cannot make another, so it takes a ProjectScope.
+func (q *Queries) CreateEnvironment(ctx context.Context, scope ProjectScope, env *domain.Environment) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEnvironment")
 	defer span.End()
+
+	if _, _, err := bindScope(ctx, scope); err != nil {
+		return fmt.Errorf("create environment: %w", err)
+	}
+	if err := scope.Stamp(&env.ProjectID); err != nil {
+		return fmt.Errorf("create environment: %w", err)
+	}
 
 	if env.ID == "" {
 		env.ID = uuid.Must(uuid.NewV7()).String()
@@ -60,30 +69,30 @@ func (q *Queries) CreateEnvironment(ctx context.Context, env *domain.Environment
 
 // CreateEnvironmentWithOrgLimit serializes org-wide environment quota
 // enforcement with row creation.
-func (q *Queries) CreateEnvironmentWithOrgLimit(ctx context.Context, env *domain.Environment, orgID string, maxEnvironments int) error {
+func (q *Queries) CreateEnvironmentWithOrgLimit(ctx context.Context, scope ProjectScope, env *domain.Environment, orgID string, maxEnvironments int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEnvironmentWithOrgLimit")
 	defer span.End()
 
 	if maxEnvironments < 0 || orgID == "" {
-		return q.CreateEnvironment(ctx, env)
+		return q.CreateEnvironment(ctx, scope, env)
 	}
 
 	if _, ok := TxFromContext(ctx); ok {
-		return q.createEnvironmentWithOrgLimitLocked(ctx, env, orgID, maxEnvironments)
+		return q.createEnvironmentWithOrgLimitLocked(ctx, scope, env, orgID, maxEnvironments)
 	}
 	if _, ok := q.db.(pgx.Tx); ok {
-		return q.createEnvironmentWithOrgLimitLocked(ctx, env, orgID, maxEnvironments)
+		return q.createEnvironmentWithOrgLimitLocked(ctx, scope, env, orgID, maxEnvironments)
 	}
 	if _, ok := q.db.(TxBeginner); !ok {
-		return q.createEnvironmentWithOrgLimitLocked(ctx, env, orgID, maxEnvironments)
+		return q.createEnvironmentWithOrgLimitLocked(ctx, scope, env, orgID, maxEnvironments)
 	}
 
 	return q.withTx(ctx, func(txq *Queries) error {
-		return txq.createEnvironmentWithOrgLimitLocked(ctx, env, orgID, maxEnvironments)
+		return txq.createEnvironmentWithOrgLimitLocked(ctx, scope, env, orgID, maxEnvironments)
 	})
 }
 
-func (q *Queries) createEnvironmentWithOrgLimitLocked(ctx context.Context, env *domain.Environment, orgID string, maxEnvironments int) error {
+func (q *Queries) createEnvironmentWithOrgLimitLocked(ctx context.Context, scope ProjectScope, env *domain.Environment, orgID string, maxEnvironments int) error {
 	if err := q.acquirePlanLimitLock(ctx, "environment_limit:"+orgID); err != nil {
 		return err
 	}
@@ -96,19 +105,33 @@ func (q *Queries) createEnvironmentWithOrgLimitLocked(ctx context.Context, env *
 		return ErrEnvironmentLimitExceeded
 	}
 
-	return q.CreateEnvironment(ctx, env)
+	return q.CreateEnvironment(ctx, scope, env)
 }
 
-func (q *Queries) GetEnvironment(ctx context.Context, id, projectID string) (*domain.Environment, error) {
+// environmentInScope is the filter every environment statement carries: the
+// scope's project ($2), and for an environment-bound scope only that
+// environment's own row ($3).
+func environmentInScope() string {
+	return `project_id = $2
+		  AND ($3::text = '' OR id = NULLIF($3::text, '')::uuid)
+		  AND ` + liveProject("$2")
+}
+
+func (q *Queries) GetEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEnvironment")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get environment: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, name, slug, parent_id, variables, variables_encrypted, is_standard, created_at, updated_at
 		FROM environments
-		WHERE id = $1 AND project_id = $2`
+		WHERE id = $1 AND ` + environmentInScope()
 
-	env, err := q.scanEnvironment(q.db.QueryRow(ctx, query, id, projectID))
+	env, err := q.scanEnvironment(q.db.QueryRow(ctx, query, id, projectID, environmentID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrEnvironmentNotFound
@@ -119,17 +142,24 @@ func (q *Queries) GetEnvironment(ctx context.Context, id, projectID string) (*do
 	return env, nil
 }
 
-func (q *Queries) ListEnvironments(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Environment, error) {
+func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEnvironments")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list environments: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, name, slug, parent_id, variables, variables_encrypted, is_standard, created_at, updated_at
 		FROM environments
-		WHERE project_id = $1`
+		WHERE project_id = $1
+		  AND ($2::text = '' OR id = NULLIF($2::text, '')::uuid)
+		  AND ` + liveProject("$1")
 
-	args := []any{projectID}
-	param := 2
+	args := []any{projectID, environmentID}
+	param := 3
 
 	if cursor != nil {
 		query += fmt.Sprintf(" AND created_at < $%d", param)
@@ -173,9 +203,17 @@ func isEnvironmentSlugConflict(err error) bool {
 	return pgErr.ConstraintName == "" || strings.Contains(pgErr.ConstraintName, "slug")
 }
 
-func (q *Queries) UpdateEnvironment(ctx context.Context, env *domain.Environment) error {
+func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env *domain.Environment) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEnvironment")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update environment: %w", err)
+	}
+	if err := checkStamp("project_id", env.ProjectID, projectID); err != nil {
+		return fmt.Errorf("update environment: %w", err)
+	}
 
 	variablesJSON, variablesEncrypted, err := q.prepareEnvironmentVariables(env.ID, env.Variables)
 	if err != nil {
@@ -184,25 +222,26 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, env *domain.Environment
 
 	query := `
 		UPDATE environments
-		SET name = $1,
-		    slug = $2,
-		    parent_id = $3,
-		    variables = $4,
-		    variables_encrypted = $5,
+		SET name = $4,
+		    slug = $5,
+		    parent_id = $6,
+		    variables = $7,
+		    variables_encrypted = $8,
 		    updated_at = NOW()
-		WHERE id = $6 AND project_id = $7
+		WHERE id = $1 AND ` + environmentInScope() + `
 		RETURNING updated_at`
 
 	err = q.db.QueryRow(
 		ctx,
 		query,
+		env.ID,
+		projectID,
+		environmentID,
 		env.Name,
 		env.Slug,
 		dbscan.NilIfEmptyString(env.ParentID),
 		variablesJSON,
 		variablesEncrypted,
-		env.ID,
-		env.ProjectID,
 	).Scan(&env.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -224,20 +263,28 @@ var ErrStandardEnvironment = errors.New("cannot modify standard environment")
 // persist environment variables without configuring at-rest secret encryption.
 var ErrEnvironmentVariableEncryptionRequired = errors.New("environment variable encryption key is required")
 
-func (q *Queries) DeleteEnvironment(ctx context.Context, id, projectID string) error {
+func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteEnvironment")
 	defer span.End()
 
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete environment: %w", err)
+	}
+
 	// Prevent deletion of standard environments.
-	query := `DELETE FROM environments WHERE id = $1 AND project_id = $2 AND is_standard = FALSE`
-	tag, err := q.db.Exec(ctx, query, id, projectID)
+	query := `DELETE FROM environments WHERE id = $1 AND ` + environmentInScope() + ` AND is_standard = FALSE`
+	tag, err := q.db.Exec(ctx, query, id, projectID, environmentID)
 	if err != nil {
 		return fmt.Errorf("delete environment: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		// Check if the environment exists but is standard.
 		var isStandard bool
-		checkErr := q.db.QueryRow(ctx, `SELECT is_standard FROM environments WHERE id = $1 AND project_id = $2`, id, projectID).Scan(&isStandard)
+		checkErr := q.db.QueryRow(ctx,
+			`SELECT is_standard FROM environments WHERE id = $1 AND `+environmentInScope(),
+			id, projectID, environmentID,
+		).Scan(&isStandard)
 		if checkErr != nil {
 			return ErrEnvironmentNotFound
 		}
@@ -254,19 +301,18 @@ func (q *Queries) DeleteEnvironment(ctx context.Context, id, projectID string) e
 // (development, staging, production) for callers that explicitly request them.
 // Launch project creation does not call this helper because active environments
 // are plan-capped and created on demand.
-func (q *Queries) CreateStandardEnvironments(ctx context.Context, projectID string) error {
+func (q *Queries) CreateStandardEnvironments(ctx context.Context, scope ProjectScope) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateStandardEnvironments")
 	defer span.End()
 
 	for _, slug := range domain.StandardEnvironmentSlugs {
 		name := domain.StandardEnvironmentNames[slug]
 		env := &domain.Environment{
-			ProjectID:  projectID,
 			Name:       name,
 			Slug:       slug,
 			IsStandard: true,
 		}
-		if err := q.CreateEnvironment(ctx, env); err != nil {
+		if err := q.CreateEnvironment(ctx, scope, env); err != nil {
 			return fmt.Errorf("create standard environment %s: %w", slug, err)
 		}
 	}
@@ -274,22 +320,31 @@ func (q *Queries) CreateStandardEnvironments(ctx context.Context, projectID stri
 	return nil
 }
 
-func (q *Queries) GetResolvedEnvironmentVariables(ctx context.Context, projectID, id string) (map[string]string, error) {
+func (q *Queries) GetResolvedEnvironmentVariables(ctx context.Context, scope TenantScope, id string) (map[string]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetResolvedEnvironmentVariables")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("resolve environment variables: %w", err)
+	}
 
 	const maxDepth = 10
 
 	// Use a recursive CTE to fetch the entire parent chain in a single query.
 	// The chain is returned root-first so we can overlay child variables on top.
-	// The seed row is scoped by project_id (in addition to RLS) so a snapshot
-	// lookup by id from one tenant cannot resolve and decrypt another tenant's
-	// secret values; the recursive step already stays within the same project.
+	// The seed row carries the scope (in addition to RLS) so a snapshot lookup by
+	// id from one tenant cannot resolve and decrypt another tenant's secret
+	// values. The recursive step stays within the same project; the parents of
+	// the scope's environment are inherited values, not a wider scope.
 	query := `
 		WITH RECURSIVE chain AS (
 			SELECT id, project_id, parent_id, variables, variables_encrypted, 1 AS depth
 			FROM environments
-			WHERE id = $1 AND project_id = $3
+			WHERE id = $1
+			  AND project_id = $3
+			  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)
+			  AND ` + liveProject("$3") + `
 			UNION ALL
 			SELECT e.id, e.project_id, e.parent_id, e.variables, e.variables_encrypted, c.depth + 1
 			FROM environments e
@@ -300,7 +355,7 @@ func (q *Queries) GetResolvedEnvironmentVariables(ctx context.Context, projectID
 			SELECT id, project_id, parent_id, variables, variables_encrypted, depth FROM chain
 			ORDER BY depth DESC`
 
-	rows, err := q.db.Query(ctx, query, id, maxDepth, projectID)
+	rows, err := q.db.Query(ctx, query, id, maxDepth, projectID, environmentID)
 	if err != nil {
 		return nil, fmt.Errorf("resolve environment variables: %w", err)
 	}

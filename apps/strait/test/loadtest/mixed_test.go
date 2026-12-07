@@ -44,6 +44,7 @@ func TestMixed_ReadHeavyWorkload(t *testing.T) {
 		tgt.URL = baseURL + path
 		tgt.Header = http.Header{
 			"X-Internal-Secret": []string{"test-secret-value"},
+			"X-Project-Id":      []string{projectID},
 		}
 		return nil
 	}
@@ -220,6 +221,7 @@ func TestMixed_CrossModuleWorkload(t *testing.T) {
 		tgt.URL = baseURL + ep.path
 		tgt.Header = http.Header{
 			"X-Internal-Secret": []string{"test-secret-value"},
+			"X-Project-Id":      []string{projectID},
 			"Content-Type":      []string{"application/json"},
 		}
 		if ep.body != "" {

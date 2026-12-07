@@ -32,7 +32,7 @@ func TestIntegration_PROJ010_DeleteProjectKeepsTombstoneAndStopsWork(t *testing.
 		ProjectID: p.ID, Name: "k", KeyHash: "hash-" + newID(), KeyPrefix: "strait_abcd", Scopes: []string{domain.ScopeAll},
 	}))
 
-	require.NoError(t, st.DeleteProject(ctx, p.ID))
+	require.NoError(t, st.DeleteProject(ctx, scopedProject(p.ID)))
 
 	var jobEnabled, wfEnabled bool
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT enabled FROM jobs WHERE id = $1`, job.ID).Scan(&jobEnabled))
@@ -49,7 +49,7 @@ func TestIntegration_PROJ010_DeleteProjectKeepsTombstoneAndStopsWork(t *testing.
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM api_keys WHERE project_id = $1`, p.ID).Scan(&keys))
 	assert.Zero(t, keys, "the project's keys are removed")
 
-	_, err := st.GetProject(ctx, p.ID)
+	_, err := st.GetProject(ctx, scopedProject(p.ID))
 	assert.ErrorIs(t, err, store.ErrProjectNotFound)
 }
 
@@ -60,20 +60,20 @@ func TestIntegration_PROJ024_EnvironmentSlugIsUniquePerProject(t *testing.T) {
 
 	projectID := testutil.ID("proj-024-" + newID())
 	first := &domain.Environment{ProjectID: projectID, Name: "Staging", Slug: "staging"}
-	require.NoError(t, q.CreateEnvironment(ctx, first))
+	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(first.ProjectID), first))
 
 	dup := &domain.Environment{ProjectID: projectID, Name: "Staging again", Slug: "staging"}
-	err := q.CreateEnvironment(ctx, dup)
+	err := q.CreateEnvironment(ctx, scopedProject(dup.ProjectID), dup)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, store.ErrEnvironmentSlugTaken), "got %v", err)
 
 	other := &domain.Environment{ProjectID: testutil.ID("proj-024-other-" + newID()), Name: "Staging", Slug: "staging"}
-	assert.NoError(t, q.CreateEnvironment(ctx, other), "the same slug in another project is allowed")
+	assert.NoError(t, q.CreateEnvironment(ctx, scopedProject(other.ProjectID), other), "the same slug in another project is allowed")
 
 	second := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
-	require.NoError(t, q.CreateEnvironment(ctx, second))
+	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(second.ProjectID), second))
 	second.Slug = "staging"
-	err = q.UpdateEnvironment(ctx, second)
+	err = q.UpdateEnvironment(ctx, scopedProject(second.ProjectID), second)
 	assert.True(t, errors.Is(err, store.ErrEnvironmentSlugTaken), "renaming onto a taken slug: %v", err)
 }
 
@@ -85,7 +85,7 @@ func TestIntegration_PROJ047_DuplicateSecretNameInOneScope(t *testing.T) {
 
 	projectID := testutil.ID("proj-047-" + newID())
 	env := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
-	require.NoError(t, q.CreateEnvironment(ctx, env))
+	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(env.ProjectID), env))
 	jobA := mustCreateJob(t, ctx, q, projectID)
 	jobB := mustCreateJob(t, ctx, q, projectID)
 

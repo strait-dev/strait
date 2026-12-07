@@ -19,6 +19,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -234,7 +235,8 @@ func TestProject_SettingsUnknownField(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+			id := tenant.ProjectID()
 			return &domain.Project{ID: id, OrgID: "org-1", Name: "Test"}, nil
 		},
 	}
@@ -254,7 +256,8 @@ func TestProject_SettingsArbitraryJSON(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+			id := tenant.ProjectID()
 			return &domain.Project{ID: id, OrgID: "org-1", Name: "Test"}, nil
 		},
 	}
@@ -277,7 +280,8 @@ func TestProject_DeleteWithActiveResources(t *testing.T) {
 
 	var deletedID string
 	ms := &APIStoreMock{
-		DeleteProjectFunc: func(_ context.Context, id string) error {
+		DeleteProjectFunc: func(_ context.Context, tenant store.ProjectScope) error {
+			id := tenant.ProjectID()
 			deletedID = id
 			return nil
 		},
@@ -349,7 +353,8 @@ func FuzzProjectSettings(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, settings string) {
 		ms := &APIStoreMock{
-			GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+			GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+				id := tenant.ProjectID()
 				return &domain.Project{ID: id, OrgID: "org-1", Name: "Test"}, nil
 			},
 		}

@@ -15,7 +15,7 @@ import (
 
 func newJobGroupMock(ownerProject string) *APIStoreMock {
 	return &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			if id == "grp_exists" {
 				return &domain.JobGroup{
 					ID:        id,
@@ -27,26 +27,26 @@ func newJobGroupMock(ownerProject string) *APIStoreMock {
 			}
 			return nil, store.ErrJobGroupNotFound
 		},
-		CreateJobGroupFunc: func(_ context.Context, g *domain.JobGroup) error {
+		CreateJobGroupFunc: func(_ context.Context, _ store.ProjectScope, g *domain.JobGroup) error {
 			g.ID = "grp_new"
 			return nil
 		},
-		UpdateJobGroupFunc: func(_ context.Context, _ *domain.JobGroup) error {
+		UpdateJobGroupFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.JobGroup) error {
 			return nil
 		},
-		DeleteJobGroupFunc: func(_ context.Context, _ string) error {
+		DeleteJobGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
-		ListJobsByGroupFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
 			return []domain.Job{}, nil
 		},
-		PauseJobsByGroupFunc: func(_ context.Context, _ string) error {
+		PauseJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
-		ResumeJobsByGroupFunc: func(_ context.Context, _ string) error {
+		ResumeJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
-		GetJobGroupStatsFunc: func(_ context.Context, _ string) (*store.JobGroupStats, error) {
+		GetJobGroupStatsFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*store.JobGroupStats, error) {
 			return &store.JobGroupStats{}, nil
 		},
 	}
@@ -93,7 +93,7 @@ func TestHandleDeleteJobGroup_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 	deleteCalled := false
 	ms := newJobGroupMock("proj-other")
-	ms.DeleteJobGroupFunc = func(_ context.Context, _ string) error {
+	ms.DeleteJobGroupFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 		deleteCalled = true
 		return nil
 	}
@@ -126,7 +126,7 @@ func TestHandlePauseAllJobsByGroup_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 	pauseCalled := false
 	ms := newJobGroupMock("proj-other")
-	ms.PauseJobsByGroupFunc = func(_ context.Context, _ string) error {
+	ms.PauseJobsByGroupFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 		pauseCalled = true
 		return nil
 	}
@@ -144,7 +144,7 @@ func TestHandleResumeAllJobsByGroup_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 	resumeCalled := false
 	ms := newJobGroupMock("proj-other")
-	ms.ResumeJobsByGroupFunc = func(_ context.Context, _ string) error {
+	ms.ResumeJobsByGroupFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 		resumeCalled = true
 		return nil
 	}
@@ -174,7 +174,7 @@ func TestHandleCreateJobGroup_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 	createCalled := false
 	ms := newJobGroupMock("proj-other")
-	ms.CreateJobGroupFunc = func(_ context.Context, _ *domain.JobGroup) error {
+	ms.CreateJobGroupFunc = func(_ context.Context, _ store.ProjectScope, _ *domain.JobGroup) error {
 		createCalled = true
 		return nil
 	}
