@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -46,8 +47,8 @@ type UpdateJobRequest struct {
 	DefaultRunMetadata        *map[string]string  `json:"default_run_metadata,omitempty"`
 	ResultSchema              *json.RawMessage    `json:"result_schema,omitempty"`
 	CronOverlapPolicy         *string             `json:"cron_overlap_policy,omitempty" validate:"omitempty,oneof=allow skip cancel_running"`
-	DebounceWindowSecs        *int                `json:"debounce_window_secs,omitempty" validate:"omitempty,min=0"`
-	BatchWindowSecs           *int                `json:"batch_window_secs,omitempty" validate:"omitempty,min=0"`
+	DebounceWindowSecs        *int                `json:"debounce_window_secs,omitempty" validate:"omitempty,min=0" doc:"Seconds a trigger waits for a newer one with the same debounce key. At most 86400."`
+	BatchWindowSecs           *int                `json:"batch_window_secs,omitempty" validate:"omitempty,min=0" doc:"Seconds triggers are collected into one batch run. At most 86400."`
 	BatchMaxSize              *int                `json:"batch_max_size,omitempty" validate:"omitempty,min=0"`
 	ExecutionMode             *string             `json:"execution_mode,omitempty" validate:"omitempty,oneof=http worker"`
 	QueueName                 *string             `json:"queue_name,omitempty"`
@@ -375,6 +376,9 @@ func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.
 		if err := validateRetryConfig("", *req.RetryDelaysSecs); err != nil {
 			return huma.Error400BadRequest(err.Error())
 		}
+	}
+	if err := domain.ValidateTriggerWindows(lo.FromPtr(req.DebounceWindowSecs), lo.FromPtr(req.BatchWindowSecs)); err != nil {
+		return huma.Error400BadRequest(err.Error())
 	}
 	rateLimitWindowSecs := current.RateLimitWindowSecs
 	if req.RateLimitWindowSecs != nil {

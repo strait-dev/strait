@@ -154,7 +154,7 @@ write the others. The relay in
 
 ## Retention and purge
 
-The scheduler runs five background deletes (`internal/scheduler/retention.go`). Each holds an
+The scheduler runs six background deletes (`internal/scheduler/retention.go`). Each holds an
 advisory lock, works in short transactions, and lists what is due before it takes one project at a
 time.
 
@@ -163,6 +163,7 @@ time.
 | `retention_runs` | 5 minutes | Finished runs past their project's retention, with their child rows, 500 runs in a transaction |
 | `sweep_keys` | 5 minutes | Expired idempotency keys, job memory, and CLI device codes |
 | `sweep_engine` | 15 minutes | Ready-event rows of runs that ended more than 7 days ago |
+| `sweep_buffers` | 15 minutes | Debounce rows and batch items more than 24 hours past their fire time |
 | `purge_project` | 1 hour | Projects deleted more than 30 days ago, 1000 rows in a transaction |
 | `purge_connections` | 1 hour | Connections revoked more than 30 days ago |
 
@@ -173,6 +174,11 @@ The deployment's `run_retention_days` limit caps both. Whatever those say, a run
 - it still answers its idempotency key (24 hours after it finished),
 - its job's `dedup_window_secs` or rate limit window still counts it,
 - the pipeline run it belongs to is unfinished.
+
+A debounce or batch window is at most 24 hours, so a buffered trigger is due within a day of
+arriving. One still buffered a day after that was never going to start (its job is disabled, its
+project is over a limit, or its poller keeps failing); the sweep drops it and logs a warning.
+`specs/debounce` models the sweep against new triggers and the poller.
 
 Run retention waits when an event older than 6 hours is still to be exported to analytics, because
 the export reads parts of a run from its row. The runs of a deleted project are kept until the

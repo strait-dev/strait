@@ -45,8 +45,8 @@ type CreateJobRequest struct {
 	DefaultRunMetadata        map[string]string   `json:"default_run_metadata,omitempty"`
 	ResultSchema              json.RawMessage     `json:"result_schema,omitempty"`
 	CronOverlapPolicy         string              `json:"cron_overlap_policy,omitempty" validate:"omitempty,oneof=allow skip cancel_running"`
-	DebounceWindowSecs        int                 `json:"debounce_window_secs,omitempty" validate:"omitempty,min=0"`
-	BatchWindowSecs           int                 `json:"batch_window_secs,omitempty" validate:"omitempty,min=0"`
+	DebounceWindowSecs        int                 `json:"debounce_window_secs,omitempty" validate:"omitempty,min=0" doc:"Seconds a trigger waits for a newer one with the same debounce key. At most 86400."`
+	BatchWindowSecs           int                 `json:"batch_window_secs,omitempty" validate:"omitempty,min=0" doc:"Seconds triggers are collected into one batch run. At most 86400."`
 	BatchMaxSize              int                 `json:"batch_max_size,omitempty" validate:"omitempty,min=0"`
 	ExecutionMode             string              `json:"execution_mode,omitempty" validate:"omitempty,oneof=http worker"`
 	Enabled                   *bool               `json:"enabled,omitempty"`
@@ -249,6 +249,9 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 	}
 	if req.DebounceWindowSecs > 0 && req.BatchWindowSecs > 0 {
 		return huma.Error400BadRequest("debounce_window_secs and batch_window_secs are mutually exclusive")
+	}
+	if err := domain.ValidateTriggerWindows(req.DebounceWindowSecs, req.BatchWindowSecs); err != nil {
+		return huma.Error400BadRequest(err.Error())
 	}
 	if err := s.validateWindowsAgainstRetention(req.RateLimitWindowSecs, req.DedupWindowSecs); err != nil {
 		return huma.Error400BadRequest(err.Error())

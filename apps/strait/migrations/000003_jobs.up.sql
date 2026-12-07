@@ -210,7 +210,9 @@ CREATE TABLE jobs (
     CONSTRAINT jobs_cron_overlap_policy_check CHECK ((cron_overlap_policy = ANY (ARRAY['allow'::text, 'skip'::text, 'cancel_running'::text]))),
     CONSTRAINT jobs_execution_mode_check CHECK ((execution_mode = ANY (ARRAY['http'::text, 'worker'::text]))),
     retry_policy jsonb,
-    run_timeout_secs integer
+    run_timeout_secs integer,
+    -- A buffered trigger fires within a day, which is what lets the sweep drop one a day late.
+    CONSTRAINT jobs_trigger_window_check CHECK ((debounce_window_secs <= 86400) AND (batch_window_secs <= 86400))
 );
 
 ALTER TABLE ONLY canary_deployments

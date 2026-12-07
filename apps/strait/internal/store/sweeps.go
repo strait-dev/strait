@@ -23,6 +23,9 @@ const (
 	// SweepEngineWindow is how long the rows that deduplicate a run's ready
 	// events are kept after the run ends.
 	SweepEngineWindow = 7 * 24 * time.Hour
+	// SweepBufferGrace is how long past its fire time a buffered trigger is kept
+	// for its poller before it is dropped.
+	SweepBufferGrace = 24 * time.Hour
 )
 
 const (
@@ -275,6 +278,55 @@ func (q *Queries) SweepReadyEvents(ctx context.Context, system SystemScope, limi
 	})
 	if err != nil {
 		return 0, fmt.Errorf("sweep ready events: %w", err)
+	}
+	return deleted, nil
+}
+
+// SweepStaleBuffers deletes up to limit debounce rows, and up to limit batch
+// items, whose fire time is more than SweepBufferGrace past. Their triggers never
+// start. It returns how many rows it dropped.
+func (q *Queries) SweepStaleBuffers(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepStaleBuffers")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep stale buffers: %w", err)
+	}
+	var deleted int64
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		// The delete tests the fire time itself, so a trigger that moves it while
+		// the statement waits keeps its row.
+		debounced, err := tq.db.Exec(ctx, `
+			DELETE FROM debounce_pending
+			WHERE fire_at < now() - make_interval(secs => $1)
+			  AND id IN (
+				SELECT id FROM debounce_pending
+				WHERE fire_at < now() - make_interval(secs => $1)
+				ORDER BY fire_at
+				LIMIT $2)`, SweepBufferGrace.Seconds(), limit)
+		if err != nil {
+			return fmt.Errorf("debounce rows: %w", err)
+		}
+		// A batch item is due its job's window after it arrived. Items are never
+		// updated, so nothing can move one while this runs.
+		batched, err := tq.db.Exec(ctx, `
+			DELETE FROM batch_buffer
+			WHERE id IN (
+				SELECT b.id FROM batch_buffer b
+				LEFT JOIN jobs j ON j.id = b.job_id
+				WHERE b.created_at < now() - make_interval(secs => $1)
+				  AND b.created_at + make_interval(secs => COALESCE(j.batch_window_secs, 0))
+				      < now() - make_interval(secs => $1)
+				ORDER BY b.created_at
+				LIMIT $2)`, SweepBufferGrace.Seconds(), limit)
+		if err != nil {
+			return fmt.Errorf("batch items: %w", err)
+		}
+		deleted = debounced.RowsAffected() + batched.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep stale buffers: %w", err)
 	}
 	return deleted, nil
 }

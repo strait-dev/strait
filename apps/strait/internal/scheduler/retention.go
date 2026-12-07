@@ -16,7 +16,8 @@ import (
 )
 
 // The background deletes: finished runs past their project's retention, expired
-// keys, old ready-event rows, deleted projects and revoked connections. Each job
+// keys, old ready-event rows, buffered triggers long past their fire time,
+// deleted projects and revoked connections. Each job
 // holds an advisory lock, so one scheduler does it at a time, and works in short
 // transactions: it lists what is due outside them and then takes one project at a
 // time.
@@ -27,6 +28,7 @@ const (
 	retentionEngineLockID      int64 = 900_100_052
 	retentionPurgeLockID       int64 = 900_100_053
 	retentionConnectionsLockID int64 = 900_100_054
+	retentionBuffersLockID     int64 = 900_100_055
 )
 
 const (
@@ -40,13 +42,15 @@ const (
 	retentionExportLag = 6 * time.Hour
 )
 
-// RetentionStore is what the run, key and engine sweeps need from the database.
+// RetentionStore is what the run, key, engine and buffer sweeps need from the
+// database.
 type RetentionStore interface {
 	ListRetentionProjects(ctx context.Context, system store.SystemScope) ([]store.RetentionProject, error)
 	DeleteRetainedRuns(ctx context.Context, scope store.ProjectScope, cutoffs store.RunRetentionCutoffs, limit int) (int64, error)
 	AnalyticsExportLagging(ctx context.Context, system store.SystemScope, before time.Time) (bool, error)
 	SweepExpiredKeys(ctx context.Context, system store.SystemScope) (int64, error)
 	SweepReadyEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
+	SweepStaleBuffers(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 }
 
 var _ RetentionStore = (*store.Queries)(nil)
@@ -110,6 +114,7 @@ func (r *Retention) jobs() []retentionJob {
 		{name: "retention_runs", lockID: retentionRunsLockID, interval: 5 * time.Minute, pass: r.deleteRuns},
 		{name: "sweep_keys", lockID: retentionKeysLockID, interval: 5 * time.Minute, pass: r.sweepKeys},
 		{name: "sweep_engine", lockID: retentionEngineLockID, interval: 15 * time.Minute, pass: r.sweepEngine},
+		{name: "sweep_buffers", lockID: retentionBuffersLockID, interval: 15 * time.Minute, pass: r.sweepBuffers},
 		{name: "purge_project", lockID: retentionPurgeLockID, interval: time.Hour, pass: r.purgeProjects},
 		{name: "purge_connections", lockID: retentionConnectionsLockID, interval: time.Hour, pass: r.purgeConnections},
 	}
@@ -273,6 +278,27 @@ func (r *Retention) sweepEngine(ctx context.Context, _ time.Time) (int64, error)
 		if n < retentionEngineBatch {
 			break
 		}
+	}
+	return deleted, nil
+}
+
+// sweepBuffers drops buffered triggers their poller never fired. Each is a
+// trigger the caller was told would run, so a pass that drops any says so.
+func (r *Retention) sweepBuffers(ctx context.Context, _ time.Time) (int64, error) {
+	system := store.NewSystemScope("buffer_sweep")
+	var deleted int64
+	for within := r.deadline(ctx); within(); {
+		n, err := r.cfg.Store.SweepStaleBuffers(ctx, system, retentionEngineBatch)
+		deleted += n
+		if err != nil {
+			return deleted, err
+		}
+		if n < retentionEngineBatch {
+			break
+		}
+	}
+	if deleted > 0 {
+		r.logger.Warn("dropped buffered triggers long past their fire time", "dropped", deleted)
 	}
 	return deleted, nil
 }

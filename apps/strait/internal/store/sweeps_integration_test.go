@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -225,5 +226,87 @@ func TestSweepWindows(t *testing.T) {
 		assert.ErrorIs(t, err, store.ErrMissingScope)
 		_, err = q.ListPurgeableProjects(ctx, store.SystemScope{}, time.Now())
 		assert.ErrorIs(t, err, store.ErrMissingScope)
+	})
+}
+
+func TestSweepBuffers(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	system := store.NewSystemScope("sweep_test")
+	pending := func(job *domain.Job, key, payload string) *domain.DebouncePending {
+		return &domain.DebouncePending{
+			JobID: job.ID, ProjectID: job.ProjectID, DebounceKey: key, Payload: json.RawMessage(payload),
+			TriggeredBy: domain.TriggerDebounce, FireAt: time.Now().Add(time.Hour),
+		}
+	}
+
+	t.Run("a debounce row is dropped a day after its fire time and not before", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-buffers-debounce"))
+		late, due := pending(job, "late", `{}`), pending(job, "due", `{}`)
+		require.NoError(t, q.UpsertDebouncePending(ctx, late))
+		require.NoError(t, q.UpsertDebouncePending(ctx, due))
+		sweepExec(t, ctx, `UPDATE debounce_pending SET fire_at = now() - interval '25 hours' WHERE id = $1`, late.ID)
+		sweepExec(t, ctx, `UPDATE debounce_pending SET fire_at = now() - interval '23 hours' WHERE id = $1`, due.ID)
+
+		deleted, err := q.SweepStaleBuffers(ctx, system, 100)
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, deleted)
+		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM debounce_pending WHERE id = $1`, due.ID))
+	})
+
+	t.Run("a batch item is dropped a day after its job's window ends", func(t *testing.T) {
+		mustClean(t, ctx)
+		project := testutil.ID("project-buffers-batch")
+		hourly, off := mustCreateJob(t, ctx, q, project), mustCreateJob(t, ctx, q, project)
+		sweepExec(t, ctx, `UPDATE jobs SET batch_window_secs = 3600 WHERE id = $1`, hourly.ID)
+		item := func(job *domain.Job, ago string) string {
+			id := newID()
+			sweepExec(t, ctx, `INSERT INTO batch_buffer (id, job_id, project_id, payload, created_at)
+				VALUES ($1, $2, $3, '{}', now() - $4::interval)`, id, job.ID, job.ProjectID, ago)
+			return id
+		}
+		kept := item(hourly, "24 hours 30 minutes")
+		item(hourly, "26 hours")
+		// A job whose batching was turned off leaves items due when they arrived.
+		item(off, "25 hours")
+
+		deleted, err := q.SweepStaleBuffers(ctx, system, 100)
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, deleted)
+		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM batch_buffer WHERE id = $1`, kept))
+	})
+
+	t.Run("a trigger whose pending row is deleted while it is written is not lost", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-buffers-race"))
+		first := pending(job, "key", `{"n":1}`)
+		require.NoError(t, q.UpsertDebouncePending(ctx, first))
+		tx, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		// The lock lets the upsert find the row and then holds it there, so the
+		// delete lands between its conflict and its write.
+		_, err = tx.Exec(ctx, `SELECT 1 FROM debounce_pending WHERE id = $1 FOR UPDATE`, first.ID)
+		require.NoError(t, err)
+
+		written := make(chan error, 1)
+		go func() { written <- q.UpsertDebouncePending(ctx, pending(job, "key", `{"n":2}`)) }()
+		require.Eventually(t, func() bool {
+			var waiting bool
+			err := testDB.Pool.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%INSERT INTO debounce_pending%')`).Scan(&waiting)
+			return err == nil && waiting
+		}, 5*time.Second, 10*time.Millisecond, "the upsert never waited on the pending row")
+		_, err = tx.Exec(ctx, `DELETE FROM debounce_pending WHERE id = $1`, first.ID)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+		require.NoError(t, <-written)
+
+		assert.Equal(t, 1, sweepCount(t, ctx,
+			`SELECT count(*) FROM debounce_pending WHERE job_id = $1 AND payload->>'n' = '2'`, job.ID))
 	})
 }

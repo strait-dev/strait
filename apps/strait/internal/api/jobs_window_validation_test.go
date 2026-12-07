@@ -1,12 +1,17 @@
 package api
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"strait/internal/config"
+	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestValidateWindowsAgainstRetention(t *testing.T) {
@@ -53,4 +58,36 @@ func TestValidateWindowsAgainstRetention_NilConfig(t *testing.T) {
 	srv := &Server{config: nil}
 	assert.NoError(t, srv.
 		validateWindowsAgainstRetention(999999999, 999999999))
+}
+
+func TestHandleJobTriggerWindowCap(t *testing.T) {
+	t.Parallel()
+
+	store := &APIStoreMock{
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return &domain.Job{ID: id, Name: "job", Slug: "job", EndpointURL: "https://example.com", Enabled: true}, nil
+		},
+		UpdateJobFunc: func(context.Context, *domain.Job) error { return nil },
+	}
+	srv := newTestServer(t, store, &mockQueue{}, nil)
+	serve := func(method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(method, path, body))
+		return w
+	}
+
+	for _, field := range []string{"debounce_window_secs", "batch_window_secs"} {
+		created := serve(http.MethodPost, "/v1/jobs/", `{"project_id":"project-1","name":"job","slug":"job",`+
+			`"endpoint_url":"https://example.com","`+field+`":86401}`)
+		require.Equal(t, http.StatusBadRequest, created.Code, created.Body.String())
+		assert.Contains(t, created.Body.String(), field+" must not exceed 86400")
+
+		changed := serve(http.MethodPatch, "/v1/jobs/job-1", `{"`+field+`":86401}`)
+		require.Equal(t, http.StatusBadRequest, changed.Code, changed.Body.String())
+		assert.Contains(t, changed.Body.String(), field+" must not exceed 86400")
+		assert.Empty(t, store.UpdateJobCalls(), "a refused change reached the store")
+	}
+
+	atCap := serve(http.MethodPatch, "/v1/jobs/job-1", `{"debounce_window_secs":86400}`)
+	assert.Equal(t, http.StatusOK, atCap.Code, atCap.Body.String())
 }

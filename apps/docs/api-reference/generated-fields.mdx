@@ -22,10 +22,10 @@ bun run generate:api-fields
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `batch_max_size` | integer | No |  |
-| `batch_window_secs` | integer | No |  |
+| `batch_window_secs` | integer | No | Seconds triggers are collected into one batch run. At most 86400. |
 | `cron` | string | No |  |
 | `cron_overlap_policy` | string | No |  |
-| `debounce_window_secs` | integer | No |  |
+| `debounce_window_secs` | integer | No | Seconds a trigger waits for a newer one with the same debounce key. At most 86400. |
 | `dedup_window_secs` | integer | No |  |
 | `default_run_metadata` | object<string, string> | No |  |
 | `description` | string | No |  |
@@ -103,10 +103,10 @@ bun run generate:api-fields
 |---|---|---|---|
 | `backwards_compatible` | boolean | No |  |
 | `batch_max_size` | integer | No |  |
-| `batch_window_secs` | integer | No |  |
+| `batch_window_secs` | integer | No | Seconds triggers are collected into one batch run. At most 86400. |
 | `cron` | string | No |  |
 | `cron_overlap_policy` | string | No |  |
-| `debounce_window_secs` | integer | No |  |
+| `debounce_window_secs` | integer | No | Seconds a trigger waits for a newer one with the same debounce key. At most 86400. |
 | `dedup_window_secs` | integer | No |  |
 | `default_run_metadata` | object<string, string> | No |  |
 | `description` | string | No |  |

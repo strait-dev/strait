@@ -21,51 +21,35 @@ func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebounceP
 		d.ID = uuid.Must(uuid.NewV7()).String()
 	}
 
+	// One INSERT ... ON CONFLICT, so a pending row the poller or the sweep deletes
+	// while this runs is inserted again rather than lost (specs/debounce). A
+	// trigger identical to the pending one leaves the row as it is.
 	query := `
-		WITH inserted AS (
-			INSERT INTO debounce_pending (id, job_id, project_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at)
+		WITH upserted AS (
+			INSERT INTO debounce_pending AS p (id, job_id, project_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at)
 			VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12)
-			ON CONFLICT (job_id, debounce_key) DO NOTHING
+			ON CONFLICT (job_id, debounce_key) DO UPDATE
+			SET payload = EXCLUDED.payload,
+			    tags = EXCLUDED.tags,
+			    priority = EXCLUDED.priority,
+			    concurrency_key = EXCLUDED.concurrency_key,
+			    ttl_secs = EXCLUDED.ttl_secs,
+			    triggered_by = EXCLUDED.triggered_by,
+			    created_by = EXCLUDED.created_by,
+			    fire_at = EXCLUDED.fire_at
+			WHERE ROW(p.payload, p.tags, p.priority, p.concurrency_key, p.ttl_secs, p.triggered_by, p.created_by, p.fire_at)
+			      IS DISTINCT FROM
+			      ROW(EXCLUDED.payload, EXCLUDED.tags, EXCLUDED.priority, EXCLUDED.concurrency_key, EXCLUDED.ttl_secs, EXCLUDED.triggered_by, EXCLUDED.created_by, EXCLUDED.fire_at)
 			RETURNING id, created_at
-		),
-		updated AS (
-			UPDATE debounce_pending
-			SET payload = $5::jsonb,
-			    tags = $6::jsonb,
-			    priority = $7,
-			    concurrency_key = $8,
-			    ttl_secs = $9,
-			    triggered_by = $10,
-			    created_by = $11,
-			    fire_at = $12
-			WHERE job_id = $2
-			  AND debounce_key = $4
-			  AND NOT EXISTS (SELECT 1 FROM inserted)
-			  AND (
-			      payload IS DISTINCT FROM $5::jsonb
-			      OR tags IS DISTINCT FROM $6::jsonb
-			      OR priority IS DISTINCT FROM $7
-			      OR concurrency_key IS DISTINCT FROM $8
-			      OR ttl_secs IS DISTINCT FROM $9
-			      OR triggered_by IS DISTINCT FROM $10
-			      OR created_by IS DISTINCT FROM $11
-			      OR fire_at IS DISTINCT FROM $12
-			  )
-			RETURNING id, created_at
-		),
-		selected AS (
-			SELECT id, created_at FROM inserted
-			UNION ALL
-			SELECT id, created_at FROM updated
-			UNION ALL
-			SELECT id, created_at
-			FROM debounce_pending
-			WHERE job_id = $2
-			  AND debounce_key = $4
-			  AND NOT EXISTS (SELECT 1 FROM inserted)
-			  AND NOT EXISTS (SELECT 1 FROM updated)
 		)
-		SELECT id, created_at FROM selected LIMIT 1`
+		SELECT id, created_at FROM upserted
+		UNION ALL
+		SELECT id, created_at
+		FROM debounce_pending
+		WHERE job_id = $2
+		  AND debounce_key = $4
+		  AND NOT EXISTS (SELECT 1 FROM upserted)
+		LIMIT 1`
 
 	err := q.db.QueryRow(ctx, query,
 		d.ID, d.JobID, d.ProjectID, d.DebounceKey, d.Payload, d.Tags,
