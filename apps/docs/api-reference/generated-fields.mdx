@@ -55,8 +55,10 @@ bun run generate:api-fields
 | `rate_limit_window_secs` | integer | No |  |
 | `result_schema` | any | No |  |
 | `retry_delays_secs` | array | No |  |
+| `retry_policy` | RetryPolicy | No |  |
 | `retry_priority_boost` | integer | No |  |
 | `retry_strategy` | string | No |  |
+| `run_timeout_secs` | integer | No |  |
 | `run_ttl_secs` | integer | No |  |
 | `slug` | string | Yes |  |
 | `tags` | object<string, string> | No |  |
@@ -131,8 +133,10 @@ bun run generate:api-fields
 | `rate_limit_window_secs` | integer | No |  |
 | `result_schema` | any | No |  |
 | `retry_delays_secs` | integer[] | No |  |
+| `retry_policy` | RetryPolicy | No |  |
 | `retry_priority_boost` | integer | No |  |
 | `retry_strategy` | string | No |  |
+| `run_timeout_secs` | integer | No |  |
 | `run_ttl_secs` | integer | No |  |
 | `slug` | string | No |  |
 | `tags` | object<string, string> | No |  |

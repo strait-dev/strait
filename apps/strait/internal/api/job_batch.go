@@ -94,6 +94,8 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 			RunTTLSecs:            jobReq.RunTTLSecs,
 			RetryStrategy:         jobReq.RetryStrategy,
 			RetryDelaysSecs:       jobReq.RetryDelaysSecs,
+			RetryPolicy:           jobReq.RetryPolicy,
+			RunTimeoutSecs:        jobReq.RunTimeoutSecs,
 			RetryPriorityBoost:    jobReq.RetryPriorityBoost,
 			EnvironmentID:         jobReq.EnvironmentID,
 			Enabled:               true,

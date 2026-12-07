@@ -166,7 +166,7 @@ func (q *Queries) GetJobAtVersion(ctx context.Context, jobID string, version int
 		       jv.on_failure_trigger_workflow,
 		       jv.on_failure_payload_mapping,
 		       jv.paused, jv.paused_at, jv.pause_reason,
-		       jv.endpoint_signing_secret, jv.version::bigint
+		       jv.endpoint_signing_secret, jv.version::bigint, jv.retry_policy, jv.run_timeout_secs
 		FROM job_versions jv
 		JOIN jobs j ON j.id = jv.job_id
 		WHERE jv.job_id = $1 AND jv.version = $2`

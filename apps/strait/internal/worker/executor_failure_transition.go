@@ -34,7 +34,7 @@ func newFailureRunTransition(
 	reason domain.FailureReason,
 	finishedAt time.Time,
 ) failureRunTransition {
-	shouldRetry := run.Attempt < policy.maxAttempts && !reason.NeverRetry()
+	shouldRetry := run.Attempt < policy.maxAttempts && policy.retryRules().Allows(reason)
 
 	var metadataModified bool
 	var poisonPill *failurePoisonPillDetection

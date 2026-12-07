@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/domain"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,21 +46,17 @@ func TestProperty_RetryDelay_Bounded(t *testing.T) {
 }
 
 // TestProperty_Backoff_MonotonicallyNonDecreasing verifies that for exponential
-// strategy, the base delay (before jitter) is non-decreasing as attempts grow.
-// Because jitter adds randomness, we check that the exponentialDelay helper
-// itself is monotonic.
+// backoff the delay before jitter never shrinks as attempts grow.
 func TestProperty_Backoff_MonotonicallyNonDecreasing(t *testing.T) {
 	t.Parallel()
 
-	base := 1 * time.Second
-	maxDelay := 1 * time.Hour
-
+	policy := domain.RetryPolicy{}
 	for range 1000 {
 		startAttempt := rand.IntN(50) + 1
-		prev := exponentialDelay(startAttempt, base, maxDelay)
+		prev := policy.Delay(startAttempt, 0.5)
 
 		for attempt := startAttempt + 1; attempt <= startAttempt+20; attempt++ {
-			curr := exponentialDelay(attempt, base, maxDelay)
+			curr := policy.Delay(attempt, 0.5)
 			require.GreaterOrEqual(t, curr, prev)
 
 			prev = curr

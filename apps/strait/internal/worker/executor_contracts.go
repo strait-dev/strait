@@ -58,20 +58,25 @@ type executionPolicy struct {
 	retryBackoff     domain.RetryBackoffPolicy
 	retryInitialSecs int
 	retryMaxSecs     int
-	// retryStrategy and retryDelaysSecs carry the job's configured retry shape
-	// (job.retry_strategy, job.retry_delays_secs). A workflow step that sets its
-	// own backoff clears them so the step wins.
-	retryStrategy   string
-	retryDelaysSecs []int
+	retryDelaysSecs  []int
+	retryJitterPct   *int
+	retryOn          []domain.FailureReason
 }
 
-// nextRetryAt returns when the retry after the given failed attempt is due. A
-// job-level strategy applies unless a workflow step overrode the backoff.
-func (p executionPolicy) nextRetryAt(attempt int) time.Time {
-	if p.retryStrategy != "" {
-		return NextRetryAtWithStrategy(attempt, p.retryStrategy, p.retryDelaysSecs)
+func (p executionPolicy) retryRules() domain.RetryPolicy {
+	return domain.RetryPolicy{
+		Backoff:          p.retryBackoff,
+		InitialDelaySecs: p.retryInitialSecs,
+		MaxDelaySecs:     p.retryMaxSecs,
+		DelaysSecs:       p.retryDelaysSecs,
+		JitterPct:        p.retryJitterPct,
+		RetryOn:          p.retryOn,
 	}
-	return NextRetryAtWithPolicy(attempt, p.retryBackoff, p.retryInitialSecs, p.retryMaxSecs)
+}
+
+// nextRetryAt returns when the retry after the given failed attempt is due.
+func (p executionPolicy) nextRetryAt(attempt int) time.Time {
+	return time.Now().Add(retryDelay(p.retryRules(), attempt))
 }
 
 // WorkflowCallback is called after a job run reaches a terminal state.

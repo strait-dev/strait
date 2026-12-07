@@ -80,6 +80,8 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 		RunTTLSecs:                source.RunTTLSecs,
 		RetryStrategy:             source.RetryStrategy,
 		RetryDelaysSecs:           source.RetryDelaysSecs,
+		RetryPolicy:               domain.CloneRetryPolicy(source.RetryPolicy),
+		RunTimeoutSecs:            source.RunTimeoutSecs,
 		RetryPriorityBoost:        source.RetryPriorityBoost,
 		DLQAlertThreshold:         source.DLQAlertThreshold,
 		QueueDepthAlertThreshold:  source.QueueDepthAlertThreshold,

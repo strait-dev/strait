@@ -140,31 +140,6 @@ func TestReaper_LostHeartbeat(t *testing.T) {
 	})
 }
 
-func FuzzNextStaleRunRetryAt(f *testing.F) {
-	for _, seed := range []int{-10, 0, 1, 2, 8, 64} {
-		f.Add(seed)
-	}
-
-	f.Fuzz(func(t *testing.T, attempt int) {
-		before := time.Now()
-		got := nextStaleRunRetryAt(attempt)
-		require.False(t, got.
-			Before(before))
-		require.False(t, got.
-			After(before.
-				Add(
-					time.
-						Hour+time.Second)))
-	})
-}
-
-func BenchmarkNextStaleRunRetryAt(b *testing.B) {
-	b.ReportAllocs()
-	for b.Loop() {
-		_ = nextStaleRunRetryAt(3)
-	}
-}
-
 // The reaper spends the budget stored on the run, so editing the job does not change how many
 // attempts a run already created may make.
 func TestReaper_RetryStaleRunUsesTheRunsAttemptBudget(t *testing.T) {

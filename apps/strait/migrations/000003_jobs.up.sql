@@ -137,7 +137,9 @@ CREATE TABLE job_versions (
     paused boolean DEFAULT false NOT NULL,
     paused_at timestamp with time zone,
     pause_reason text,
-    endpoint_signing_secret text DEFAULT ''::text NOT NULL
+    endpoint_signing_secret text DEFAULT ''::text NOT NULL,
+    retry_policy jsonb,
+    run_timeout_secs integer
 );
 
 CREATE TABLE jobs (
@@ -203,7 +205,9 @@ CREATE TABLE jobs (
     cache_version bigint DEFAULT 1 NOT NULL,
     CONSTRAINT jobs_cache_version_nn CHECK ((cache_version IS NOT NULL)),
     CONSTRAINT jobs_cron_overlap_policy_check CHECK ((cron_overlap_policy = ANY (ARRAY['allow'::text, 'skip'::text, 'cancel_running'::text]))),
-    CONSTRAINT jobs_execution_mode_check CHECK ((execution_mode = ANY (ARRAY['http'::text, 'worker'::text])))
+    CONSTRAINT jobs_execution_mode_check CHECK ((execution_mode = ANY (ARRAY['http'::text, 'worker'::text]))),
+    retry_policy jsonb,
+    run_timeout_secs integer
 );
 
 ALTER TABLE ONLY canary_deployments

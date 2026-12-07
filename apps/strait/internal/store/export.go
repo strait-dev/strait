@@ -34,7 +34,7 @@ func (q *Queries) StreamJobs(ctx context.Context, projectID string, fn func(*dom
 			       execution_mode, preferred_regions, queue_name,
 			       on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
 			       on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 			FROM jobs
 		WHERE project_id = $1
 		ORDER BY created_at ASC

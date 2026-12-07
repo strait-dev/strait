@@ -54,17 +54,21 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 			debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name,
 			on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
 			on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			paused, paused_at, pause_reason, endpoint_signing_secret
+			paused, paused_at, pause_reason, endpoint_signing_secret, retry_policy, run_timeout_secs
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, 1,
 			$27, $28, $29, $30, $31,
 			$32, $33::jsonb, $34::jsonb, $35, $36, $37, $38, $39,
 			$40, $41, $42, $43, $44, $45,
 			$46, $47, $48, $49, $50, $51,
-			$52, $53, $54, $55, $56)
+			$52, $53, $54, $55, $56, $57::jsonb, $58)
 			RETURNING created_at, updated_at, version, cache_version`
 
 	tagsJSON, err := marshalTags(job.Tags)
+	if err != nil {
+		return fmt.Errorf("create job: %w", err)
+	}
+	retryPolicy, err := marshalRetryPolicy(job.RetryPolicy)
 	if err != nil {
 		return fmt.Errorf("create job: %w", err)
 	}
@@ -133,6 +137,8 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 		job.PausedAt,
 		dbscan.NilIfEmptyString(job.PauseReason),
 		job.EndpointSigningSecret,
+		retryPolicy,
+		dbscan.NilIfZeroInt(job.RunTimeoutSecs),
 	).Scan(&job.CreatedAt, &job.UpdatedAt, &job.Version, &job.CacheVersion)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -187,7 +193,7 @@ func (q *Queries) GetJob(ctx context.Context, id string) (*domain.Job, error) {
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
 		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
 		WHERE id = $1`
 
@@ -212,7 +218,7 @@ func (q *Queries) GetJobBySlug(ctx context.Context, projectID, slug string) (*do
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
 		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
 		WHERE project_id = $1 AND slug = $2`
 
@@ -237,7 +243,7 @@ func (q *Queries) ListJobs(ctx context.Context, projectID string, limit int, cur
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
 		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
 		WHERE project_id = $1`
 
@@ -300,7 +306,7 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 				execution_mode, preferred_regions, queue_name,
 				on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
 				on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-				paused, paused_at, pause_reason, endpoint_signing_secret)
+				paused, paused_at, pause_reason, endpoint_signing_secret, retry_policy, run_timeout_secs)
 			SELECT $29, id, version, version_id, name, slug, description, cron, payload_schema,
 				tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
 				rate_limit_max, rate_limit_window_secs, dedup_window_secs, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id,
@@ -310,7 +316,7 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 				COALESCE(execution_mode, 'http'), COALESCE(preferred_regions, '{}'), COALESCE(NULLIF(queue_name, ''), 'default'),
 				on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
 				on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-				COALESCE(paused, false), paused_at, pause_reason, COALESCE(endpoint_signing_secret, '')
+				COALESCE(paused, false), paused_at, pause_reason, COALESCE(endpoint_signing_secret, ''), retry_policy, run_timeout_secs
 			FROM current_job
 		)
 		UPDATE jobs AS j
@@ -365,12 +371,18 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		    on_failure_trigger_workflow = $50,
 		    on_failure_payload_mapping = $51,
 		    endpoint_signing_secret = $53,
+		    retry_policy = $54::jsonb,
+		    run_timeout_secs = $55,
 		    updated_at = NOW()
 		FROM current_job
 		WHERE j.id = current_job.id
 			RETURNING j.updated_at, j.version, j.version_id, j.cache_version`
 
 	tagsJSON, err := marshalTags(job.Tags)
+	if err != nil {
+		return fmt.Errorf("update job: %w", err)
+	}
+	retryPolicy, err := marshalRetryPolicy(job.RetryPolicy)
 	if err != nil {
 		return fmt.Errorf("update job: %w", err)
 	}
@@ -436,6 +448,8 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		dbscan.NilIfEmptyRawMessage(job.OnFailurePayloadMapping),
 		job.Version,
 		job.EndpointSigningSecret,
+		retryPolicy,
+		dbscan.NilIfZeroInt(job.RunTimeoutSecs),
 	).Scan(&job.UpdatedAt, &job.Version, &job.VersionID, &job.CacheVersion)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -595,7 +609,7 @@ func (q *Queries) ListCronJobs(ctx context.Context) ([]domain.Job, error) {
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
 		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
 		WHERE enabled = TRUE AND NOT paused AND cron IS NOT NULL AND cron <> ''
 		  AND NOT EXISTS (
@@ -749,6 +763,17 @@ type scanTarget interface {
 	Scan(dest ...any) error
 }
 
+func marshalRetryPolicy(policy *domain.RetryPolicy) ([]byte, error) {
+	if policy == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(policy)
+	if err != nil {
+		return nil, fmt.Errorf("marshal retry_policy: %w", err)
+	}
+	return encoded, nil
+}
+
 func scanJob(scanner scanTarget) (*domain.Job, error) {
 	var job domain.Job
 	var description *string
@@ -792,6 +817,8 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 	var onFailurePayloadMapping []byte
 	var pausedAt *time.Time
 	var pauseReason *string
+	var retryPolicyJSON []byte
+	var runTimeoutSecs *int
 
 	err := scanner.Scan(
 		&job.ID,
@@ -854,9 +881,19 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 		&pauseReason,
 		&job.EndpointSigningSecret,
 		&job.CacheVersion,
+		&retryPolicyJSON,
+		&runTimeoutSecs,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if len(retryPolicyJSON) > 0 {
+		if err := json.Unmarshal(retryPolicyJSON, &job.RetryPolicy); err != nil {
+			return nil, fmt.Errorf("unmarshal retry_policy: %w", err)
+		}
+	}
+	if runTimeoutSecs != nil {
+		job.RunTimeoutSecs = *runTimeoutSecs
 	}
 
 	return applyScannedJobNullables(&job, scannedJobNullables{
@@ -1097,7 +1134,7 @@ func (q *Queries) ListJobsByTag(ctx context.Context, projectID, tagKey, tagValue
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
 		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
 		WHERE project_id = $1`
 

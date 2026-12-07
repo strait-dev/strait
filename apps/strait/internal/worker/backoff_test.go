@@ -166,20 +166,6 @@ func TestNextRetryDelayWithStrategy_DefaultIsExponential(t *testing.T) {
 	)
 }
 
-func TestNextRetryAtWithStrategy(t *testing.T) {
-	t.Parallel()
-	before := time.Now()
-	retryAt := NextRetryAtWithStrategy(1, RetryFixed, nil)
-	after := time.Now()
-
-	minExpected := before.Add(800 * time.Millisecond)
-	maxExpected := after.Add(1200 * time.Millisecond)
-	assert.False(t, retryAt.
-		Before(
-			minExpected,
-		) || retryAt.After(maxExpected))
-}
-
 func TestNextRetryDelayWithStrategy_LinearCap(t *testing.T) {
 	t.Parallel()
 	// Very high attempt should be capped at maxDelay (1 hour)

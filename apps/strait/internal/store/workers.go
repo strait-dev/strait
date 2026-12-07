@@ -213,7 +213,9 @@ func requeueLostWorkerRunsSQL(openTasks, reason string) string {
 WITH open_tasks AS (` + openTasks + `),
 candidates AS (
 	SELECT r.id FROM runs r
+	JOIN jobs j ON j.id = r.definition_id AND j.project_id = r.project_id
 	WHERE r.id IN (SELECT run_id FROM open_tasks) AND r.state = 'running' AND r.attempt < r.max_attempts
+	  AND COALESCE(j.retry_policy -> 'retry_on' ? 'crash', true)
 	ORDER BY r.id
 	FOR UPDATE OF r
 ),

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -1634,10 +1635,11 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 		return
 	}
 
-	if run.Attempt < run.AttemptBudget(job.MaxAttempts) {
+	rules := job.RetryRules()
+	if run.Attempt < run.AttemptBudget(job.MaxAttempts) && rules.Allows(reconcileFailureReason(t)) {
 		// One write requeues the run and sets its retry time, fenced on the
 		// attempt the worker held.
-		retryAt := time.Now().Add(retryBackoffDuration(run.Attempt))
+		retryAt := time.Now().Add(rules.Delay(run.Attempt, rand.Float64()))
 		fields := map[string]any{
 			"attempt":       run.Attempt + 1,
 			"started_at":    nil,
@@ -1666,13 +1668,18 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 	s.reconcileMarkFailed(ctx, t, run)
 }
 
-// reconcileMarkFailed ends a run with no attempt left as dead_letter. A task the
-// worker reports as abandoned never produced an answer, so it counts as a crash.
-func (s *workerService) reconcileMarkFailed(ctx context.Context, t *workerv1.InFlightTask, run *domain.JobRun) {
-	reason := domain.FailureReasonJobError
+// reconcileFailureReason is why a task the worker no longer runs failed. An abandoned task never
+// produced an answer, so it counts as a crash.
+func reconcileFailureReason(t *workerv1.InFlightTask) domain.FailureReason {
 	if t.Status == "abandoned" {
-		reason = domain.FailureReasonCrash
+		return domain.FailureReasonCrash
 	}
+	return domain.FailureReasonJobError
+}
+
+// reconcileMarkFailed ends a run with no attempt left as dead_letter.
+func (s *workerService) reconcileMarkFailed(ctx context.Context, t *workerv1.InFlightTask, run *domain.JobRun) {
+	reason := reconcileFailureReason(t)
 	fields := map[string]any{"finished_at": time.Now(), "failure_reason": reason}
 	if t.ErrorMessage != "" {
 		fields["error"] = t.ErrorMessage
@@ -1781,14 +1788,6 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 		return status.Errorf(codes.InvalidArgument, "name exceeds %d bytes", maxNameBytes)
 	}
 	return nil
-}
-
-// retryBackoffDuration returns an exponential backoff delay for a given attempt
-// (1-indexed). Matches the default policy in internal/worker/backoff.go:
-// delay = min(2^(attempt-1), 3600) seconds.
-func retryBackoffDuration(attempt int) time.Duration {
-	secs := min(1<<(attempt-1), 3600) // 2^(attempt-1), capped at 3600
-	return time.Duration(secs) * time.Second
 }
 
 // dbUpsertWorker immediately upserts the worker into the DB on registration,

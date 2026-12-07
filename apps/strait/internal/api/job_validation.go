@@ -125,6 +125,16 @@ func validateTags(tags map[string]string) error {
 }
 
 // validateRetryConfig validates retry_strategy and retry_delays_secs values.
+func validateJobRetryPolicy(policy *domain.RetryPolicy) error {
+	if policy == nil {
+		return nil
+	}
+	if err := policy.Validate(); err != nil {
+		return fmt.Errorf("invalid retry_policy: %w", err)
+	}
+	return nil
+}
+
 func validateRetryConfig(strategy string, delays []int) error {
 	if strategy != "" {
 		switch strategy {

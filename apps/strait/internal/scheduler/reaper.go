@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	mathrand "math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
@@ -1102,12 +1103,13 @@ func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) staleRet
 		return staleRetryExhausted
 	}
 
-	if run.Attempt >= run.AttemptBudget(job.MaxAttempts) {
+	rules := job.RetryRules()
+	if run.Attempt >= run.AttemptBudget(job.MaxAttempts) || !rules.Allows(domain.FailureReasonCrash) {
 		return staleRetryExhausted
 	}
 
 	nextAttempt := run.Attempt + 1
-	retryAt := nextStaleRunRetryAt(run.Attempt)
+	retryAt := time.Now().Add(rules.Delay(run.Attempt, mathrand.Float64()))
 	// One write requeues the run and sets its retry time, so a crash cannot
 	// leave one without the other.
 	fields := map[string]any{
@@ -1171,24 +1173,6 @@ func (r *Reaper) deadLetterTarget(ctx context.Context, run *domain.JobRun, errMs
 		slog.Warn("dlq cap check failed; allowing dead-letter transition", "run_id", run.ID, "job_id", run.JobID, "error", err)
 	}
 	return domain.RunStateDeadLetter, errMsg
-}
-
-func nextStaleRunRetryAt(attempt int) time.Time {
-	if attempt < 1 {
-		attempt = 1
-	}
-	delay := time.Second
-	for range attempt - 1 {
-		if delay >= time.Hour/2 {
-			delay = time.Hour
-			break
-		}
-		delay *= 2
-	}
-	if delay > time.Hour {
-		delay = time.Hour
-	}
-	return time.Now().Add(delay)
 }
 
 func (r *Reaper) reapExpired(ctx context.Context) {

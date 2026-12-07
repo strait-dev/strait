@@ -1,22 +1,30 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 )
 
 func defaultExecutionPolicy(job *domain.Job) executionPolicy {
+	rules := job.RetryRules()
+	// A custom list states its own delays, so only an explicit max_delay_secs caps it.
+	if rules.MaxDelaySecs == 0 && rules.Backoff != domain.RetryBackoffCustom {
+		rules.MaxDelaySecs = int(time.Hour / time.Second)
+	}
 	return executionPolicy{
 		maxAttempts:      job.MaxAttempts,
 		timeoutSecs:      job.TimeoutSecs,
-		retryBackoff:     domain.RetryBackoffExponential,
-		retryInitialSecs: 1,
-		retryMaxSecs:     3600,
-		retryStrategy:    job.RetryStrategy,
-		retryDelaysSecs:  job.RetryDelaysSecs,
+		retryBackoff:     rules.Backoff,
+		retryInitialSecs: cmp.Or(rules.InitialDelaySecs, 1),
+		retryMaxSecs:     rules.MaxDelaySecs,
+		retryDelaysSecs:  rules.DelaysSecs,
+		retryJitterPct:   rules.JitterPct,
+		retryOn:          rules.RetryOn,
 	}
 }
 
@@ -60,17 +68,16 @@ func (e *Executor) resolveExecutionPolicy(ctx context.Context, run *domain.JobRu
 		if step.RetryMaxAttempts > 0 {
 			fallback.maxAttempts = step.RetryMaxAttempts
 		}
-		if step.RetryBackoff != "" {
-			fallback.retryBackoff = step.RetryBackoff
-			fallback.retryStrategy, fallback.retryDelaysSecs = "", nil
+		// A step that sets any delay setting replaces the job's delay shape.
+		if step.RetryBackoff != "" || step.RetryInitialDelaySecs > 0 || step.RetryMaxDelaySecs > 0 {
+			fallback.retryBackoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
+			fallback.retryDelaysSecs = nil
 		}
 		if step.RetryInitialDelaySecs > 0 {
 			fallback.retryInitialSecs = step.RetryInitialDelaySecs
-			fallback.retryStrategy, fallback.retryDelaysSecs = "", nil
 		}
 		if step.RetryMaxDelaySecs > 0 {
 			fallback.retryMaxSecs = step.RetryMaxDelaySecs
-			fallback.retryStrategy, fallback.retryDelaysSecs = "", nil
 		}
 		if step.TimeoutSecsOverride > 0 {
 			fallback.timeoutSecs = step.TimeoutSecsOverride
