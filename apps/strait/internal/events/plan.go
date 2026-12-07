@@ -34,6 +34,8 @@ type batchEvent struct {
 	webhooks      []store.OutboxWebhookDelivery
 	notifications []domain.NotificationDelivery
 	entry         *domain.AuditEvent
+	// sample is set for a run that finished.
+	sample *store.JobRunSample
 	// err is why the rows could not be built.
 	err error
 }
@@ -86,7 +88,7 @@ func (e *batchEvent) mayDeliver() bool {
 
 // writes reports whether the event has rows.
 func (e *batchEvent) writes() bool {
-	return len(e.webhooks) > 0 || len(e.notifications) > 0 || e.entry != nil
+	return len(e.webhooks) > 0 || len(e.notifications) > 0 || e.entry != nil || e.sample != nil
 }
 
 // admit decodes the batch and sets aside for the next pass what would take the
@@ -140,7 +142,9 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 		}
 		if e.err != nil {
 			held[e.aggregate()] = true
+			return false
 		}
+		e.sample = jobRunSample(e)
 		return false
 	}), nil
 }

@@ -311,6 +311,7 @@ func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 	}
 	if len(done.delivered) > 0 {
 		outboxMetrics().published.Add(ctx, int64(len(done.delivered)))
+		recordCounted(ctx, done.delivered)
 		r.wakeSLOs(done.delivered)
 	}
 	for _, entry := range forward {
@@ -378,12 +379,16 @@ func writeRows(ctx context.Context, tx Store, events ...*batchEvent) error {
 		webhooks      []store.OutboxWebhookDelivery
 		notifications []domain.NotificationDelivery
 		entries       []*domain.AuditEvent
+		samples       []store.JobRunSample
 	)
 	for _, e := range events {
 		webhooks = append(webhooks, e.webhooks...)
 		notifications = append(notifications, e.notifications...)
 		if e.entry != nil {
 			entries = append(entries, e.entry)
+		}
+		if e.sample != nil {
+			samples = append(samples, *e.sample)
 		}
 	}
 	if len(webhooks) > 0 {
@@ -394,6 +399,11 @@ func writeRows(ctx context.Context, tx Store, events ...*batchEvent) error {
 	if len(notifications) > 0 {
 		if err := tx.CreateOutboxNotificationDeliveries(ctx, relayScope, notifications); err != nil {
 			return &sinkError{sink: sinkNotification, err: err}
+		}
+	}
+	if len(samples) > 0 {
+		if err := tx.FoldJobRunStats(ctx, relayScope, samples); err != nil {
+			return &sinkError{sink: sinkJobStats, err: err}
 		}
 	}
 	if len(entries) > 0 {

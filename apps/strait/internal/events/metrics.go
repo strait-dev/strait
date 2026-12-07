@@ -13,6 +13,7 @@ import (
 
 type outboxInstruments struct {
 	published  metric.Int64Counter
+	counted    metric.Int64Counter
 	sinkErrors metric.Int64Counter
 	oldestAge  metric.Float64Gauge
 	pending    metric.Int64Gauge
@@ -29,6 +30,8 @@ func outboxMetrics() *outboxInstruments {
 		meter := otel.Meter("strait/events")
 		instruments.published, _ = meter.Int64Counter("strait_events_outbox_published_total",
 			metric.WithDescription("Events the relay published"))
+		instruments.counted, _ = meter.Int64Counter("strait_events_job_stats_runs_total",
+			metric.WithDescription("Finished runs the relay added to the job health rollup"))
 		instruments.sinkErrors, _ = meter.Int64Counter("strait_events_outbox_sink_errors_total",
 			metric.WithDescription("Failed deliveries to a sink, by sink"))
 		instruments.oldestAge, _ = meter.Float64Gauge("strait_events_outbox_oldest_unpublished_seconds",
@@ -39,6 +42,19 @@ func outboxMetrics() *outboxInstruments {
 			metric.WithDescription("Events the relay gave up on"))
 	})
 	return &instruments
+}
+
+// recordCounted counts the finished runs a committed pass added to the rollup.
+func recordCounted(ctx context.Context, delivered []*batchEvent) {
+	var runs int64
+	for _, e := range delivered {
+		if e.sample != nil {
+			runs++
+		}
+	}
+	if runs > 0 {
+		outboxMetrics().counted.Add(ctx, runs)
+	}
 }
 
 func recordSinkError(ctx context.Context, sink string) {

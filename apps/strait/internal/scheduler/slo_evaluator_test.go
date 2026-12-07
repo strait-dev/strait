@@ -206,17 +206,17 @@ func (m *mockSLOWebhookNotifier) NotifySLOBudgetWarning(_ context.Context, proje
 }
 
 type mockSLOEvaluationStore struct {
-	slos        []domain.JobSLO
-	listErr     error
-	countsStats *store.JobHealthStats
-	healthStats *store.JobHealthStats
-	statsErr    error
-	insertErr   error
-	pruneRows   int64
-	pruneErr    error
+	slos    []domain.JobSLO
+	listErr error
+	// stats answers every window asked for.
+	stats     *store.JobHealthStats
+	statsErr  error
+	insertErr error
+	pruneRows int64
+	pruneErr  error
 
-	countsCalls int
-	statsCalls  int
+	statsReads  int
+	windows     []store.JobStatsWindow
 	inserted    []*domain.JobSLOEvaluation
 	pruneCalls  int
 	pruneCutoff time.Time
@@ -229,20 +229,19 @@ func (m *mockSLOEvaluationStore) ListAllJobSLOs(context.Context) ([]domain.JobSL
 	return m.slos, nil
 }
 
-func (m *mockSLOEvaluationStore) GetJobHealthCounts(context.Context, string, time.Time) (*store.JobHealthStats, error) {
-	m.countsCalls++
+func (m *mockSLOEvaluationStore) GetJobHealthStatsForWindows(
+	_ context.Context, windows []store.JobStatsWindow,
+) ([]*store.JobHealthStats, error) {
+	m.statsReads++
+	m.windows = append(m.windows, windows...)
 	if m.statsErr != nil {
 		return nil, m.statsErr
 	}
-	return m.countsStats, nil
-}
-
-func (m *mockSLOEvaluationStore) GetJobHealthStats(context.Context, string, time.Time) (*store.JobHealthStats, error) {
-	m.statsCalls++
-	if m.statsErr != nil {
-		return nil, m.statsErr
+	out := make([]*store.JobHealthStats, len(windows))
+	for i := range out {
+		out[i] = m.stats
 	}
-	return m.healthStats, nil
+	return out, nil
 }
 
 func (m *mockSLOEvaluationStore) InsertSLOEvaluation(_ context.Context, eval *domain.JobSLOEvaluation) error {
@@ -351,8 +350,7 @@ func TestSLOEvaluator_EvaluateEmptyListSkipsPrune(t *testing.T) {
 	evaluator := NewSLOEvaluator(store, nil)
 
 	require.NoError(t, evaluator.Evaluate(context.Background()))
-	require.Equal(t, 0, store.countsCalls)
-	require.Equal(t, 0, store.statsCalls)
+	require.Equal(t, 0, store.statsReads)
 	require.Equal(t, 0, store.pruneCalls)
 }
 
@@ -375,7 +373,7 @@ func TestSLOEvaluator_EvaluateCanceledContextSkipsEvaluation(t *testing.T) {
 
 	err := evaluator.Evaluate(ctx)
 	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, 0, store.countsCalls)
+	require.Equal(t, 0, store.statsReads)
 	require.Equal(t, 0, store.pruneCalls)
 }
 
@@ -383,12 +381,9 @@ func TestSLOEvaluator_EvaluateSkipsSLOsWithoutUsableData(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name        string
-		slo         domain.JobSLO
-		countsStats *store.JobHealthStats
-		healthStats *store.JobHealthStats
-		wantCounts  int
-		wantStats   int
+		name  string
+		slo   domain.JobSLO
+		stats *store.JobHealthStats
 	}{
 		{
 			name: "nil success stats",
@@ -400,7 +395,6 @@ func TestSLOEvaluator_EvaluateSkipsSLOsWithoutUsableData(t *testing.T) {
 				Target:      0.99,
 				WindowHours: 1,
 			},
-			wantCounts: 1,
 		},
 		{
 			name: "zero run latency stats",
@@ -412,8 +406,7 @@ func TestSLOEvaluator_EvaluateSkipsSLOsWithoutUsableData(t *testing.T) {
 				Target:      1,
 				WindowHours: 1,
 			},
-			healthStats: &store.JobHealthStats{},
-			wantStats:   1,
+			stats: &store.JobHealthStats{},
 		},
 		{
 			name: "unknown metric",
@@ -425,8 +418,7 @@ func TestSLOEvaluator_EvaluateSkipsSLOsWithoutUsableData(t *testing.T) {
 				Target:      1,
 				WindowHours: 1,
 			},
-			healthStats: &store.JobHealthStats{TotalRuns: 1},
-			wantStats:   1,
+			stats: &store.JobHealthStats{TotalRuns: 1},
 		},
 	}
 
@@ -435,16 +427,14 @@ func TestSLOEvaluator_EvaluateSkipsSLOsWithoutUsableData(t *testing.T) {
 			t.Parallel()
 
 			store := &mockSLOEvaluationStore{
-				slos:        []domain.JobSLO{tt.slo},
-				countsStats: tt.countsStats,
-				healthStats: tt.healthStats,
+				slos:  []domain.JobSLO{tt.slo},
+				stats: tt.stats,
 			}
 			evaluator := NewSLOEvaluator(store, nil)
 
 			require.NoError(t, evaluator.Evaluate(context.Background()))
 			require.Empty(t, store.inserted)
-			require.Equal(t, tt.wantCounts, store.countsCalls)
-			require.Equal(t, tt.wantStats, store.statsCalls)
+			require.Equal(t, 1, store.statsReads)
 			require.Equal(t, 1, store.pruneCalls)
 			require.WithinDuration(t, time.Now().Add(-90*24*time.Hour), store.pruneCutoff, time.Minute)
 		})
@@ -463,7 +453,7 @@ func TestSLOEvaluator_EvaluateSuccessRateRecordsAndNotifiesLowBudget(t *testing.
 			Target:      0.99,
 			WindowHours: 24,
 		}},
-		countsStats: &store.JobHealthStats{
+		stats: &store.JobHealthStats{
 			TotalRuns:   10,
 			SuccessRate: 90,
 		},
@@ -473,8 +463,7 @@ func TestSLOEvaluator_EvaluateSuccessRateRecordsAndNotifiesLowBudget(t *testing.
 	evaluator := NewSLOEvaluator(store, nil, WithSLOWebhookNotifier(notifier))
 
 	require.NoError(t, evaluator.Evaluate(context.Background()))
-	require.Equal(t, 1, store.countsCalls)
-	require.Equal(t, 0, store.statsCalls)
+	require.Equal(t, 1, store.statsReads)
 	require.Len(t, store.inserted, 1)
 	require.Equal(t, "slo-1", store.inserted[0].SLOID)
 	require.InDelta(t, 0.90, store.inserted[0].CurrentValue, 1e-9)
@@ -503,7 +492,7 @@ func TestSLOEvaluator_EvaluateLatencyUsesHealthStatsWithoutNotification(t *testi
 			Target:      2,
 			WindowHours: 6,
 		}},
-		healthStats: &store.JobHealthStats{
+		stats: &store.JobHealthStats{
 			TotalRuns:       4,
 			P99DurationSecs: 0.5,
 		},
@@ -512,8 +501,7 @@ func TestSLOEvaluator_EvaluateLatencyUsesHealthStatsWithoutNotification(t *testi
 	evaluator := NewSLOEvaluator(store, nil, WithSLOWebhookNotifier(notifier))
 
 	require.NoError(t, evaluator.Evaluate(context.Background()))
-	require.Equal(t, 0, store.countsCalls)
-	require.Equal(t, 1, store.statsCalls)
+	require.Equal(t, 1, store.statsReads)
 	require.Len(t, store.inserted, 1)
 	require.InDelta(t, 0.5, store.inserted[0].CurrentValue, 1e-9)
 	require.InDelta(t, 0.75, store.inserted[0].BudgetRemaining, 1e-9)
@@ -534,7 +522,7 @@ func TestSLOEvaluator_EvaluateContinuesAfterEvaluationErrors(t *testing.T) {
 			Target:      0.99,
 			WindowHours: 1,
 		}},
-		countsStats: &store.JobHealthStats{
+		stats: &store.JobHealthStats{
 			TotalRuns:   1,
 			SuccessRate: 100,
 		},
@@ -544,7 +532,7 @@ func TestSLOEvaluator_EvaluateContinuesAfterEvaluationErrors(t *testing.T) {
 	evaluator := NewSLOEvaluator(store, nil)
 
 	require.NoError(t, evaluator.Evaluate(context.Background()))
-	require.Equal(t, 1, store.countsCalls)
+	require.Equal(t, 1, store.statsReads)
 	require.Empty(t, store.inserted)
 	require.Equal(t, 1, store.pruneCalls)
 }
@@ -637,4 +625,48 @@ func TestSLOEvaluator_AdvisoryLockerNotAcquiredSkipsEvaluation(t *testing.T) {
 	require.Equal(t, 0,
 		locker.releaseCalls,
 	)
+}
+
+func TestSLOEvaluator_OneReadPerPass(t *testing.T) {
+	t.Parallel()
+
+	t.Run("INS-060 a pass reads every objective's window at once and records each", func(t *testing.T) {
+		t.Parallel()
+		st := &mockSLOEvaluationStore{
+			slos: []domain.JobSLO{
+				{ID: "slo-1", JobID: "job-1", Metric: domain.SLOMetricSuccessRate, Target: 0.5, WindowHours: 24},
+				{ID: "slo-2", JobID: "job-1", Metric: domain.SLOMetricP95LatencySecs, Target: 10, WindowHours: 168},
+				{ID: "slo-3", JobID: "job-2", Metric: domain.SLOMetricP99LatencySecs, Target: 10, WindowHours: 720, EvaluationHours: 48},
+			},
+			stats: &store.JobHealthStats{TotalRuns: 4, SuccessRate: 100, P95DurationSecs: 1, P99DurationSecs: 2},
+		}
+
+		require.NoError(t, NewSLOEvaluator(st, nil).Evaluate(context.Background()))
+
+		require.Equal(t, 1, st.statsReads)
+		require.Len(t, st.windows, 3)
+		for i, hours := range []int{24, 168, 48} {
+			require.Equal(t, st.slos[i].JobID, st.windows[i].JobID)
+			require.WithinDuration(t, time.Now().Add(-time.Duration(hours)*time.Hour), st.windows[i].Since, time.Minute)
+		}
+		require.Len(t, st.inserted, 3)
+		require.InDelta(t, 1, st.inserted[0].CurrentValue, 1e-9)
+		require.InDelta(t, 1, st.inserted[1].CurrentValue, 1e-9)
+		require.InDelta(t, 2, st.inserted[2].CurrentValue, 1e-9)
+	})
+
+	t.Run("INS-064 a failed read records nothing, still prunes and reports the error", func(t *testing.T) {
+		t.Parallel()
+		wantErr := errors.New("database unavailable")
+		st := &mockSLOEvaluationStore{
+			slos:     []domain.JobSLO{{ID: "slo-1", JobID: "job-1", Metric: domain.SLOMetricSuccessRate, WindowHours: 24}},
+			statsErr: wantErr,
+		}
+
+		err := NewSLOEvaluator(st, nil).Evaluate(context.Background())
+
+		require.ErrorIs(t, err, wantErr)
+		require.Empty(t, st.inserted)
+		require.Equal(t, 1, st.pruneCalls)
+	})
 }

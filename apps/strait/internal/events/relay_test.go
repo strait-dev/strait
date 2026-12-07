@@ -44,9 +44,10 @@ type relayMemory struct {
 	backlog       store.OutboxBacklog
 	details       map[string]store.OutboxRunDetail
 	entries       []domain.AuditEvent
+	samples       []store.JobRunSample
 
 	// fail names a call that returns its error: "audit", "webhook",
-	// "notification", "entries" or "mark".
+	// "notification", "job stats", "entries" or "mark".
 	fail map[string]error
 
 	// fencesRaised counts the fences raised through the store's pool.
@@ -95,6 +96,7 @@ func newRelayMemory() *relayMemory {
 
 func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 	webhooks, notifications, audits := len(m.webhooks), len(m.notifications), len(m.audits)
+	samples := len(m.samples)
 	published, outcomes := maps.Clone(m.published), maps.Clone(m.outcomes)
 	if m.depth > 0 {
 		m.savepoints++
@@ -104,6 +106,7 @@ func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 	if err := fn(m); err != nil {
 		m.webhooks, m.notifications, m.audits = m.webhooks[:webhooks], m.notifications[:notifications], m.audits[:audits]
 		m.published, m.outcomes = published, outcomes
+		m.samples = m.samples[:samples]
 		return err
 	}
 	return nil
@@ -257,6 +260,14 @@ func (m *relayMemory) CreateOutboxNotificationDeliveries(_ context.Context, _ st
 		return err
 	}
 	m.notifications = append(m.notifications, deliveries...)
+	return nil
+}
+
+func (m *relayMemory) FoldJobRunStats(_ context.Context, _ store.SystemScope, samples []store.JobRunSample) error {
+	if err := m.fail["job stats"]; err != nil {
+		return err
+	}
+	m.samples = append(m.samples, samples...)
 	return nil
 }
 

@@ -71,7 +71,10 @@ func (e *SLOEvaluator) evaluateWoken(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	now := time.Now()
+	var (
+		slos   []domain.JobSLO
+		warned []bool
+	)
 	for _, jobID := range jobs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -82,10 +85,25 @@ func (e *SLOEvaluator) evaluateWoken(ctx context.Context) error {
 			continue
 		}
 		for _, objective := range objectives {
-			warned := objective.BudgetRemaining != nil && budgetBelowWarning(*objective.BudgetRemaining)
-			if err := e.evaluateSLO(ctx, objective.JobSLO, now, !warned); err != nil {
-				e.logger.Warn("slo evaluation failed", "slo_id", objective.ID, "job_id", jobID, "error", err)
-			}
+			slos = append(slos, objective.JobSLO)
+			warned = append(warned, objective.BudgetRemaining != nil && budgetBelowWarning(*objective.BudgetRemaining))
+		}
+	}
+	if len(slos) == 0 {
+		return nil
+	}
+
+	now := time.Now()
+	stats, err := e.readStats(ctx, slos, now)
+	if err != nil {
+		return err
+	}
+	for i, slo := range slos {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := e.evaluateSLO(ctx, slo, stats[i], now, !warned[i]); err != nil {
+			e.logger.Warn("slo evaluation failed", "slo_id", slo.ID, "job_id", slo.JobID, "error", err)
 		}
 	}
 	return nil

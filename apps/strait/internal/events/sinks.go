@@ -32,6 +32,7 @@ const (
 	sinkNotification = "notification deliveries"
 	sinkRealtime     = "realtime"
 	sinkCache        = "cache invalidation"
+	sinkJobStats     = "job stats"
 )
 
 const (
@@ -56,6 +57,7 @@ type runPayload struct {
 	ScheduledAt   *time.Time `json:"scheduled_at,omitempty"`
 	StartedAt     *time.Time `json:"started_at,omitempty"`
 	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	FailureReason string     `json:"failure_reason,omitempty"`
 }
 
 // runState reads a stored run status.

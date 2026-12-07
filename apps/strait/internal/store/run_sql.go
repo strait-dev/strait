@@ -60,7 +60,8 @@ run_outbox AS (
 	       jsonb_build_object(
 	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
 	           'state', m.state, 'attempt', m.attempt, 'execution_mode', m.execution_mode,
-	           'scheduled_at', m.scheduled_at, 'started_at', m.started_at, 'finished_at', m.finished_at)
+	           'created_at', m.created_at, 'scheduled_at', m.scheduled_at, 'started_at', m.started_at,
+	           'finished_at', m.finished_at, 'failure_reason', m.failure_reason)
 	FROM moved m
 	WHERE m.from_state IS DISTINCT FROM m.state
 )`
@@ -72,7 +73,8 @@ run_outbox AS (
 	       jsonb_build_object(
 	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
 	           'state', m.state, 'attempt', m.attempt, 'execution_mode', m.execution_mode,
-	           'created_at', m.created_at, 'scheduled_at', m.scheduled_at)
+	           'created_at', m.created_at, 'scheduled_at', m.scheduled_at, 'started_at', m.started_at,
+	           'finished_at', m.finished_at, 'failure_reason', m.failure_reason)
 	FROM moved m
 )`
 

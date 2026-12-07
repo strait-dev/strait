@@ -34,7 +34,7 @@ func TestINS061_BudgetUnderTwentyPercentPublishesWarningOnce(t *testing.T) {
 					ID: "slo-1", JobID: "job-1", ProjectID: "proj-1",
 					Metric: domain.SLOMetricP95LatencySecs, Target: 10, WindowHours: 1,
 				}},
-				healthStats: &store.JobHealthStats{TotalRuns: 20, P95DurationSecs: tc.p95Secs},
+				stats: &store.JobHealthStats{TotalRuns: 20, P95DurationSecs: tc.p95Secs},
 			}
 			notifier := &mockSLOWebhookNotifier{}
 			evaluator := NewSLOEvaluator(st, nil, WithSLOWebhookNotifier(notifier))
@@ -67,7 +67,7 @@ func TestINS066_EvaluationRetentionIsNinetyDays(t *testing.T) {
 				ID: "slo-1", JobID: "job-1", ProjectID: "proj-1",
 				Metric: domain.SLOMetricP95LatencySecs, Target: 10, WindowHours: 1,
 			}},
-			healthStats: &store.JobHealthStats{TotalRuns: 1, P95DurationSecs: 1},
+			stats: &store.JobHealthStats{TotalRuns: 1, P95DurationSecs: 1},
 		}
 		before := time.Now()
 		require.NoError(t, NewSLOEvaluator(st, nil).Evaluate(context.Background()))
