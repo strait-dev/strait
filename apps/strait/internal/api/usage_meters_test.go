@@ -65,7 +65,7 @@ func TestGetUsageMeters(t *testing.T) {
 		for _, m := range body.Meters {
 			totals[m.Meter] = m.Amount
 		}
-		assert.Equal(t, map[string]int64{"runs": 7, "turns": 0, "actions": 0, "compute_cost": 80, "token_cost": 0}, totals)
+		assert.Equal(t, map[string]int64{"runs": 7, "turns": 0, "actions": 0, "compute_cost": 80, "token_cost": 0, "reported_cost": 0}, totals)
 		assert.Len(t, body.Daily, 3)
 		assert.Empty(t, body.Limits)
 	})

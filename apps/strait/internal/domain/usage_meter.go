@@ -15,9 +15,14 @@ const (
 	UsageMeterActions     UsageMeter = "actions"
 	UsageMeterComputeCost UsageMeter = "compute_cost"
 	UsageMeterTokenCost   UsageMeter = "token_cost"
+	// UsageMeterReportedCost is what runs say they spent themselves. Budgets count it;
+	// pricing outside Strait must never charge for it.
+	UsageMeterReportedCost UsageMeter = "reported_cost"
 )
 
-var usageMeters = []UsageMeter{UsageMeterRuns, UsageMeterTurns, UsageMeterActions, UsageMeterComputeCost, UsageMeterTokenCost}
+var usageMeters = []UsageMeter{
+	UsageMeterRuns, UsageMeterTurns, UsageMeterActions, UsageMeterComputeCost, UsageMeterTokenCost, UsageMeterReportedCost,
+}
 
 // UsageMeters returns every meter in a stable order. The caller owns the slice.
 func UsageMeters() []UsageMeter {
@@ -54,7 +59,7 @@ func (m UsageMeter) Unit() string {
 		return "turns"
 	case UsageMeterActions:
 		return "actions"
-	case UsageMeterComputeCost, UsageMeterTokenCost:
+	case UsageMeterComputeCost, UsageMeterTokenCost, UsageMeterReportedCost:
 		return "microusd"
 	default:
 		return ""

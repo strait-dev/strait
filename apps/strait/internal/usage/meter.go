@@ -22,6 +22,8 @@ const (
 	MeterActions     = domain.UsageMeterActions
 	MeterComputeCost = domain.UsageMeterComputeCost
 	MeterTokenCost   = domain.UsageMeterTokenCost
+	// MeterReportedCost holds what runs reported they spent.
+	MeterReportedCost = domain.UsageMeterReportedCost
 )
 
 // The periods of a meter limit.

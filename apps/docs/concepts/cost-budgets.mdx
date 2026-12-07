@@ -52,7 +52,7 @@ curl -X POST "https://api.strait.dev/sdk/v1/runs/$RUN_ID/cost" \
 
 Because the value is a total, sending a report again or out of order records nothing twice. `run_cost_microusd` is everything recorded for the run, including earlier executions. The largest value you can send is `1000000000000` ($1,000,000).
 
-Reported cost counts against every budget that applies to the run and shows under `token_cost` in your usage. Each report applies the **per-run** budgets (`period: run`). Once the run has spent **more** than the limit:
+Reported cost counts against every budget that applies to the run and shows under the `reported_cost` meter in your [usage](/api-reference/usage). Strait never charges for it. Each report applies the **per-run** budgets (`period: run`). Once the run has spent **more** than the limit:
 
 | `on_breach` | Effect of the report |
 | :--- | :--- |

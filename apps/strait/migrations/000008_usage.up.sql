@@ -85,7 +85,8 @@ CREATE TABLE cost_stats_hourly (
     hour timestamp with time zone NOT NULL,
     usage_cost_microusd bigint DEFAULT 0 CONSTRAINT cost_stats_hourly_ai_cost_microusd_not_null NOT NULL,
     compute_cost_microusd bigint DEFAULT 0 NOT NULL,
-    run_count integer DEFAULT 0 NOT NULL
+    run_count integer DEFAULT 0 NOT NULL,
+    reported_cost_microusd bigint DEFAULT 0 NOT NULL
 );
 
 CREATE TABLE job_cost_estimates (
@@ -103,7 +104,7 @@ CREATE TABLE usage_daily (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT usage_daily_amount_check CHECK ((amount >= 0)),
-    CONSTRAINT usage_daily_meter_check CHECK ((meter = ANY (ARRAY['runs'::text, 'turns'::text, 'actions'::text, 'compute_cost'::text, 'token_cost'::text])))
+    CONSTRAINT usage_daily_meter_check CHECK ((meter = ANY (ARRAY['runs'::text, 'turns'::text, 'actions'::text, 'compute_cost'::text, 'token_cost'::text, 'reported_cost'::text])))
 );
 
 ALTER TABLE ONLY anomaly_settings

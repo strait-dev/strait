@@ -8,9 +8,11 @@ modules.
 ## What exists
 
 - **Usage meters** are counted per project per UTC day in `usage_daily`: `runs`, `turns`,
-  `actions`, `compute_cost`, `token_cost`. Cost meters are integer microusd. A run counts once
-  whatever its kind (job, pipeline, workflow, child run, replay, agent, external). Retries,
-  steps, and idempotent repeats do not count. A run that ends in dead letter still counts.
+  `actions`, `compute_cost`, `token_cost`, `reported_cost`. Cost meters are integer microusd.
+  `reported_cost` is what runs said they spent themselves: budgets count it and pricing never
+  charges for it. A run counts once whatever its kind (job, pipeline, workflow, child run,
+  replay, agent, external). Retries, steps, and idempotent repeats do not count. A run that ends
+  in dead letter still counts.
 - **Usage limits** come from the `USAGE_LIMITS` config, loaded once at start. There are no
   plans, tiers, or entitlements in Strait; pricing lives outside the repo and reads the meters
   through the API.
@@ -60,7 +62,7 @@ budget that the cost used up. Budgets sum the ledger by the time of each row. Th
 **A running run reports cost.** `POST /sdk/v1/runs/{runID}/cost`, authenticated by the run
 token, calls `usage.Budgets.ReportRunCost` with the total this execution has spent. One
 transaction takes the budget locks and the run row, records the difference to what the claim has
-reported (a ledger row with `execution_mode` `reported`, on the `token_cost` meter), announces
+reported (a ledger row with `execution_mode` `reported`, on the `reported_cost` meter), announces
 each budget used up, and applies the per-run budgets: `block` moves a running run to
 `dead_letter`, `hold` moves it to `paused`. The executor's later write for that call then finds
 the run moved and changes nothing.
