@@ -715,7 +715,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 
 	clickhouseDroppedRecords, _ := meter.Int64Counter(
 		"strait_clickhouse_dropped_records_total",
-		metric.WithDescription("Total records dropped by ClickHouse exporter after max retries"),
+		metric.WithDescription("Total records dropped by the ClickHouse exporter, by reason"),
 		metric.WithUnit("1"),
 	)
 	clickhouseFlushFailures, _ := meter.Int64Counter(

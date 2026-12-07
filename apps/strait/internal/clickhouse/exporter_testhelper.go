@@ -4,10 +4,9 @@ package clickhouse
 // It has no client or flush loop, but Enqueue will buffer records.
 func NewTestExporter() *Exporter {
 	return &Exporter{
-		config:  ExporterConfig{BatchSize: 1000, Enabled: true},
-		pending: make([]any, 0, 64),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		config: ExporterConfig{BatchSize: 1000, Enabled: true},
+		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 }
 
@@ -26,7 +25,7 @@ func (e *Exporter) PendingLen() int {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return len(e.pending)
+	return e.queue.count
 }
 
 // PendingAt returns the buffered record at index i. Test-only.
@@ -36,8 +35,8 @@ func (e *Exporter) PendingAt(i int) any {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if i < 0 || i >= len(e.pending) {
+	if i < 0 || i >= e.queue.count {
 		return nil
 	}
-	return e.pending[i]
+	return e.queue.at(i).record
 }

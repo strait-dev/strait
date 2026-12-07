@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +12,7 @@ import (
 	"strait/internal/httputil"
 
 	"github.com/sourcegraph/conc"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
 
@@ -156,6 +156,18 @@ const (
 	defaultMaxBufferBytes = 16 << 20
 )
 
+// The reasons a record is dropped, as the attribute of the drop counter. The
+// options are built once so that counting a drop allocates nothing.
+var (
+	dropOverflow    = dropReason("overflow")
+	dropOversize    = dropReason("oversize")
+	dropFlushFailed = dropReason("flush_failed")
+)
+
+func dropReason(reason string) []metric.AddOption {
+	return []metric.AddOption{metric.WithAttributeSet(attribute.NewSet(attribute.String("reason", reason)))}
+}
+
 // ExporterMetrics holds optional OTel counters for exporter observability.
 type ExporterMetrics struct {
 	DroppedRecords metric.Int64Counter
@@ -170,13 +182,14 @@ type Exporter struct {
 	metrics *ExporterMetrics
 
 	mu                  sync.Mutex
-	pending             []any // buffered records
-	pendingBytes        int
+	queue               recordRing
 	consecutiveFailures int
-	stopping            atomic.Bool
-	stopOnce            sync.Once
-	stopCh              chan struct{}
-	done                chan struct{}
+	// unreportedDrops counts drops since the last flush logged them.
+	unreportedDrops atomic.Int64
+	stopping        atomic.Bool
+	stopOnce        sync.Once
+	stopCh          chan struct{}
+	done            chan struct{}
 }
 
 // NewExporter creates a new async exporter. Returns nil if client is nil or disabled.
@@ -202,12 +215,11 @@ func NewExporter(client *Client, config ExporterConfig, logger *slog.Logger) *Ex
 	close(done)
 
 	return &Exporter{
-		client:  client,
-		config:  config,
-		logger:  logger,
-		pending: make([]any, 0, config.BatchSize),
-		stopCh:  make(chan struct{}),
-		done:    done,
+		client: client,
+		config: config,
+		logger: logger,
+		stopCh: make(chan struct{}),
+		done:   done,
 	}
 }
 
@@ -220,40 +232,53 @@ func (e *Exporter) WithMetrics(m *ExporterMetrics) *Exporter {
 	return e
 }
 
-// Enqueue adds a record to the export buffer. Safe for concurrent use.
-// Returns false if the exporter is stopping or the record is too large to
-// retain within the byte-size buffer cap.
+// Enqueue adds a record to the export buffer, dropping the oldest records when
+// the buffer is at its cap. Safe for concurrent use. Returns false if the
+// exporter is stopping or the record is too large to retain within the
+// byte-size buffer cap.
 func (e *Exporter) Enqueue(record any) bool {
 	if e == nil || e.stopping.Load() {
 		return false
 	}
-	recordBytes := estimateRecordBytes(record)
-	maxBufferBytes := e.maxBufferBytes()
-	if recordBytes > maxBufferBytes {
-		e.logger.Warn("clickhouse exporter record exceeds byte buffer cap, dropped record", "bytes", recordBytes, "max_bytes", maxBufferBytes)
-		if e.metrics != nil && e.metrics.DroppedRecords != nil {
-			e.metrics.DroppedRecords.Add(context.Background(), 1)
-		}
+	size := estimateRecordBytes(record)
+	if size > e.maxBufferBytes() {
+		e.countDropped(dropOversize, 1)
 		return false
 	}
+
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.queue.pushBack(queuedRecord{record: record, size: size})
+	dropped := 0
+	for e.overCapLocked() {
+		e.queue.popFront()
+		dropped++
+	}
+	e.mu.Unlock()
 
-	e.pending = append(e.pending, record)
-	e.pendingBytes += recordBytes
+	e.countDropped(dropOverflow, dropped)
+	return true
+}
 
-	if dropped := e.trimPendingOldestLocked(); dropped > 0 {
-		e.logger.Warn(
-			"clickhouse exporter buffer overflow, dropped oldest records",
-			"dropped", dropped,
-			"pending_bytes", e.pendingBytes,
+// countDropped counts dropped records. It does not log: while ClickHouse is
+// stalled every Enqueue drops, so the next flush reports the total once.
+func (e *Exporter) countDropped(reason []metric.AddOption, n int) {
+	if n == 0 {
+		return
+	}
+	e.unreportedDrops.Add(int64(n))
+	if e.metrics != nil && e.metrics.DroppedRecords != nil {
+		e.metrics.DroppedRecords.Add(context.Background(), int64(n), reason...)
+	}
+}
+
+func (e *Exporter) logDropped() {
+	if n := e.unreportedDrops.Swap(0); n > 0 {
+		e.logger.Warn("clickhouse exporter dropped records",
+			"dropped", n,
+			"max_records", e.maxBufferRecords(),
 			"max_bytes", e.maxBufferBytes(),
 		)
-		if e.metrics != nil && e.metrics.DroppedRecords != nil {
-			e.metrics.DroppedRecords.Add(context.Background(), int64(dropped))
-		}
 	}
-	return true
 }
 
 // Start begins the background flush loop.
@@ -305,51 +330,69 @@ func (e *Exporter) Stop() {
 }
 
 func (e *Exporter) flush(ctx context.Context) {
+	e.logDropped()
+
 	e.mu.Lock()
-	if len(e.pending) == 0 {
-		e.mu.Unlock()
+	taken := e.queue
+	if taken.count > 0 {
+		e.queue = recordRing{}
+	}
+	e.mu.Unlock()
+	if taken.count == 0 {
 		return
 	}
-	batch := e.pending
-	batchBytes := e.pendingBytes
-	e.pending = make([]any, 0, e.config.BatchSize)
-	e.pendingBytes = 0
-	e.mu.Unlock()
 
+	batch := taken.records()
 	if err := e.insertBatch(ctx, batch); err != nil {
 		e.logger.Error("clickhouse exporter flush failed", "count", len(batch), "error", err)
 		if e.metrics != nil && e.metrics.FlushFailures != nil {
 			e.metrics.FlushFailures.Add(ctx, 1)
 		}
-		e.mu.Lock()
-		e.consecutiveFailures++
-		if e.consecutiveFailures <= maxFlushRetries {
-			combined := append(batch, e.pending...) //nolint:gocritic // intentional prepend of failed batch
-			e.pendingBytes += batchBytes
-			e.pending = combined
-			dropped := e.trimPendingNewestLocked()
-			e.logger.Warn(
-				"clickhouse requeued failed batch",
-				"attempt", e.consecutiveFailures,
-				"dropped", dropped,
-				"pending_bytes", e.pendingBytes,
-				"max_bytes", e.maxBufferBytes(),
-			)
-			if dropped > 0 && e.metrics != nil && e.metrics.DroppedRecords != nil {
-				e.metrics.DroppedRecords.Add(ctx, int64(dropped))
-			}
-		} else {
-			e.logger.Error("clickhouse dropping batch after max retries", "dropped", len(batch))
-			if e.metrics != nil && e.metrics.DroppedRecords != nil {
-				e.metrics.DroppedRecords.Add(ctx, int64(len(batch)))
-			}
-		}
-		e.mu.Unlock()
+		e.retryOrDrop(taken)
 		return
 	}
 	e.mu.Lock()
 	e.consecutiveFailures = 0
 	e.mu.Unlock()
+}
+
+// retryOrDrop requeues a batch that failed to insert, until it has failed too
+// often in a row.
+func (e *Exporter) retryOrDrop(failed recordRing) {
+	e.mu.Lock()
+	e.consecutiveFailures++
+	attempt := e.consecutiveFailures
+	if attempt > maxFlushRetries {
+		e.mu.Unlock()
+		e.logger.Error("clickhouse dropping batch after max retries", "dropped", failed.count)
+		e.countDropped(dropFlushFailed, failed.count)
+		return
+	}
+	dropped := e.requeueLocked(failed)
+	e.mu.Unlock()
+
+	e.logger.Warn("clickhouse requeued failed batch", "attempt", attempt, "dropped", dropped)
+	e.countDropped(dropOverflow, dropped)
+}
+
+// requeueLocked puts a failed batch back ahead of what arrived during its
+// flush, and drops the newest records until the bounds hold, so the batch keeps
+// its place for the retry.
+func (e *Exporter) requeueLocked(failed recordRing) int {
+	for e.queue.count > 0 {
+		failed.pushBack(e.queue.popFront())
+	}
+	e.queue = failed
+	dropped := 0
+	for e.overCapLocked() {
+		e.queue.popBack()
+		dropped++
+	}
+	return dropped
+}
+
+func (e *Exporter) overCapLocked() bool {
+	return e.queue.count > 0 && (e.queue.count > e.maxBufferRecords() || e.queue.bytes > e.maxBufferBytes())
 }
 
 func (e *Exporter) maxBufferRecords() int {
@@ -364,85 +407,6 @@ func (e *Exporter) maxBufferBytes() int {
 		return defaultMaxBufferBytes
 	}
 	return e.config.MaxBufferBytes
-}
-
-func (e *Exporter) trimPendingOldestLocked() int {
-	return e.trimPendingLocked(true)
-}
-
-func (e *Exporter) trimPendingNewestLocked() int {
-	return e.trimPendingLocked(false)
-}
-
-func (e *Exporter) trimPendingLocked(dropOldest bool) int {
-	maxRecords := e.maxBufferRecords()
-	maxBytes := e.maxBufferBytes()
-	dropped := 0
-	for len(e.pending) > 0 && (len(e.pending) > maxRecords || e.pendingBytes > maxBytes) {
-		dropIndex := len(e.pending) - 1
-		if dropOldest {
-			dropIndex = 0
-		}
-		e.pendingBytes -= estimateRecordBytes(e.pending[dropIndex])
-		if e.pendingBytes < 0 {
-			e.pendingBytes = 0
-		}
-		e.pending = append(e.pending[:dropIndex], e.pending[dropIndex+1:]...)
-		dropped++
-	}
-	if dropped > 0 {
-		kept := make([]any, len(e.pending))
-		copy(kept, e.pending)
-		e.pending = kept
-	}
-	return dropped
-}
-
-func estimateRecordsBytes(records []any) int {
-	total := 0
-	for _, record := range records {
-		total += estimateRecordBytes(record)
-	}
-	return total
-}
-
-func estimateRecordBytes(record any) int {
-	return estimateRecordValueBytes(reflect.ValueOf(record)) + 64
-}
-
-func estimateRecordValueBytes(v reflect.Value) int {
-	if !v.IsValid() {
-		return 0
-	}
-	if v.Type() == reflect.TypeFor[time.Time]() {
-		return 24
-	}
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Interface:
-		if v.IsNil() {
-			return 8
-		}
-		return 8 + estimateRecordValueBytes(v.Elem())
-	case reflect.String:
-		return v.Len()
-	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return 8
-	case reflect.Struct:
-		size := 0
-		for _, field := range v.Fields() {
-			size += estimateRecordValueBytes(field)
-		}
-		return size
-	case reflect.Slice, reflect.Array:
-		size := 0
-		for i := range v.Len() {
-			size += estimateRecordValueBytes(v.Index(i))
-		}
-		return size
-	default:
-		return 16
-	}
 }
 
 // Insert writes records now, bypassing the buffer, for a caller that must know
@@ -758,7 +722,7 @@ func (e *Exporter) PendingCount() int {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return len(e.pending)
+	return e.queue.count
 }
 
 // PendingSnapshot returns a copy of queued records for diagnostics and tests.
@@ -768,7 +732,5 @@ func (e *Exporter) PendingSnapshot() []any {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := make([]any, len(e.pending))
-	copy(out, e.pending)
-	return out
+	return e.queue.records()
 }
