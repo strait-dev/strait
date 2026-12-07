@@ -16,7 +16,6 @@ import (
 type stepRepairStore struct {
 	*mockReaperStore
 
-	stalledRuns   []string
 	waitingNoWait []store.ApprovalStepMissingApproval
 	reopenable    map[string]bool
 
@@ -24,9 +23,9 @@ type stepRepairStore struct {
 	graces   []time.Duration
 }
 
-func (s *stepRepairStore) ListWorkflowRunsMissingAdvance(_ context.Context, grace time.Duration, _ int) ([]string, error) {
+func (s *stepRepairStore) ScheduleStepRepairs(_ context.Context, grace time.Duration, _ int) (int64, error) {
 	s.graces = append(s.graces, grace)
-	return s.stalledRuns, nil
+	return 1, nil
 }
 
 func (s *stepRepairStore) ListWaitingStepRunsWithoutWait(_ context.Context, grace time.Duration, _ int) ([]store.ApprovalStepMissingApproval, error) {
@@ -62,19 +61,17 @@ func (c *reconcilingCallback) ReconcileWorkflowRun(_ context.Context, workflowRu
 func TestReaperStepRepair(t *testing.T) {
 	t.Parallel()
 
-	t.Run("DUR-005 a stalled run is reconciled", func(t *testing.T) {
+	t.Run("DUR-005 stalled steps are scheduled for the timer driver", func(t *testing.T) {
 		t.Parallel()
-		st := &stepRepairStore{
-			mockReaperStore: &mockReaperStore{},
-			stalledRuns:     []string{"wr-1"},
-		}
+		st := &stepRepairStore{mockReaperStore: &mockReaperStore{}}
 		cb := &reconcilingCallback{}
 		r := NewReaper(st, time.Second, 30*time.Second, 0, 0, false, cb)
 
 		r.reapOrphanedStepRuns(context.Background())
 
-		assert.Equal(t, []string{"wr-1"}, cb.reconciled)
+		require.NotEmpty(t, st.graces)
 		assert.Equal(t, stepRepairGrace, st.graces[0], "a step that is being advanced right now is left alone")
+		assert.Empty(t, cb.reconciled, "the reaper advances nothing itself")
 	})
 
 	t.Run("DUR-031 a step waiting with no wait row is reopened and its run reconciled", func(t *testing.T) {

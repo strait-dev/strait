@@ -7,7 +7,6 @@ import (
 
 	"strait/internal/domain"
 
-	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 )
 
@@ -36,54 +35,6 @@ func (q *Queries) MarkApprovalStepWaiting(
 		return apply(q)
 	}
 	return q.withTx(ctx, apply)
-}
-
-// ListWorkflowRunsMissingAdvance returns running pipeline runs that stopped
-// moving although a step can still move them: a step that ended and was never
-// counted for its dependents, or a ready step that nobody started while nothing
-// else in the run is in flight. A step advances its run in the transaction that
-// ends it, so this only finds runs touched outside that path. grace keeps it
-// clear of a run that is being advanced right now.
-func (q *Queries) ListWorkflowRunsMissingAdvance(ctx context.Context, grace time.Duration, limit int) ([]string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsMissingAdvance")
-	defer span.End()
-
-	if limit <= 0 {
-		limit = 100
-	}
-	rows, err := q.db.Query(ctx, `
-		SELECT wsr.workflow_run_id
-		FROM workflow_step_runs wsr
-		JOIN workflow_runs wr ON wr.id = wsr.workflow_run_id
-		WHERE NOT wsr.advanced
-		  AND wsr.status IN ('completed', 'failed', 'skipped', 'canceled')
-		  AND wr.status = 'running'
-		  AND wsr.finished_at < NOW() - make_interval(secs => $1)
-		UNION
-		SELECT ready.workflow_run_id
-		FROM workflow_step_runs ready
-		JOIN workflow_runs wr ON wr.id = ready.workflow_run_id
-		WHERE ready.status IN ('pending', 'waiting')
-		  AND ready.deps_completed >= ready.deps_required
-		  AND ready.started_at IS NULL
-		  AND ready.created_at < NOW() - make_interval(secs => $1)
-		  AND wr.status = 'running'
-		  AND NOT EXISTS (
-		      SELECT 1 FROM workflow_step_runs busy
-		      WHERE busy.workflow_run_id = ready.workflow_run_id
-		        AND (busy.status = 'running'
-		             OR (busy.status = 'waiting' AND busy.started_at IS NOT NULL)
-		             OR busy.finished_at >= NOW() - make_interval(secs => $1))
-		  )
-		LIMIT $2`, grace.Seconds(), limit)
-	if err != nil {
-		return nil, fmt.Errorf("list workflow runs missing advance: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("scan workflow run missing advance: %w", err)
-	}
-	return out, nil
 }
 
 // ApprovalStepMissingApproval is a step that waits with no approval row and no

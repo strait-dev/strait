@@ -16,7 +16,10 @@
           "description": "required"
         }
       },
-      "required": ["warning_threshold", "critical_threshold"],
+      "required": [
+        "warning_threshold",
+        "critical_threshold"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -45,7 +48,10 @@
           "description": "required"
         }
       },
-      "required": ["name", "key_prefix"],
+      "required": [
+        "name",
+        "key_prefix"
+      ],
       "x-forbidden-keys": [
         "key",
         "rawKey",
@@ -108,7 +114,9 @@
           "description": "required"
         }
       },
-      "required": ["new_key_id"],
+      "required": [
+        "new_key_id"
+      ],
       "x-forbidden-keys": [
         "key",
         "rawKey",
@@ -157,7 +165,10 @@
           "description": "required"
         }
       },
-      "required": ["dropped_count", "reason"],
+      "required": [
+        "dropped_count",
+        "reason"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -186,7 +197,10 @@
           "description": "required"
         }
       },
-      "required": ["deadletter_id", "reason"],
+      "required": [
+        "deadletter_id",
+        "reason"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -211,7 +225,9 @@
           "description": "required"
         }
       },
-      "required": ["filter"],
+      "required": [
+        "filter"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -240,7 +256,10 @@
           "description": "required"
         }
       },
-      "required": ["deadletter_id", "new_event_id"],
+      "required": [
+        "deadletter_id",
+        "new_event_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -269,7 +288,10 @@
           "description": "required"
         }
       },
-      "required": ["old_cap", "new_cap"],
+      "required": [
+        "old_cap",
+        "new_cap"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -294,7 +316,9 @@
           "description": "required"
         }
       },
-      "required": ["exported"],
+      "required": [
+        "exported"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -327,7 +351,11 @@
           "description": "required"
         }
       },
-      "required": ["from", "to", "format"],
+      "required": [
+        "from",
+        "to",
+        "format"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -360,7 +388,11 @@
           "description": "required"
         }
       },
-      "required": ["previous_epoch", "new_epoch", "rotated_by"],
+      "required": [
+        "previous_epoch",
+        "new_epoch",
+        "rotated_by"
+      ],
       "x-forbidden-keys": [
         "key",
         "new_key",
@@ -414,7 +446,11 @@
           "description": "required"
         }
       },
-      "required": ["project_id", "last_seq", "last_hash"],
+      "required": [
+        "project_id",
+        "last_seq",
+        "last_hash"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -485,7 +521,10 @@
           "description": "required"
         }
       },
-      "required": ["old_days", "new_days"],
+      "required": [
+        "old_days",
+        "new_days"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -510,7 +549,9 @@
           "description": "required"
         }
       },
-      "required": ["target_id"],
+      "required": [
+        "target_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -543,7 +584,11 @@
           "description": "required"
         }
       },
-      "required": ["gate", "caller", "handler"],
+      "required": [
+        "gate",
+        "caller",
+        "handler"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -580,7 +625,12 @@
           "description": "required"
         }
       },
-      "required": ["method", "route", "path", "status"],
+      "required": [
+        "method",
+        "route",
+        "path",
+        "status"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -609,7 +659,10 @@
           "description": "required"
         }
       },
-      "required": ["reason", "run_id"],
+      "required": [
+        "reason",
+        "run_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -676,7 +729,9 @@
           "description": "required"
         }
       },
-      "required": ["workflow_id"],
+      "required": [
+        "workflow_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -705,7 +760,10 @@
           "description": "required"
         }
       },
-      "required": ["workflow_id", "traffic_pct"],
+      "required": [
+        "workflow_id",
+        "traffic_pct"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -730,7 +788,9 @@
           "description": "required"
         }
       },
-      "required": ["scope"],
+      "required": [
+        "scope"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -755,7 +815,9 @@
           "description": "required"
         }
       },
-      "required": ["timezone"],
+      "required": [
+        "timezone"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -788,7 +850,11 @@
           "description": "required"
         }
       },
-      "required": ["period", "limit_microusd", "on_breach"],
+      "required": [
+        "period",
+        "limit_microusd",
+        "on_breach"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -813,7 +879,9 @@
           "description": "required"
         }
       },
-      "required": ["project_id"],
+      "required": [
+        "project_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -838,7 +906,9 @@
           "description": "required"
         }
       },
-      "required": ["environment"],
+      "required": [
+        "environment"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -863,7 +933,9 @@
           "description": "required"
         }
       },
-      "required": ["environment"],
+      "required": [
+        "environment"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -888,7 +960,9 @@
           "description": "required"
         }
       },
-      "required": ["environment"],
+      "required": [
+        "environment"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -913,7 +987,9 @@
           "description": "required"
         }
       },
-      "required": ["environment"],
+      "required": [
+        "environment"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -942,7 +1018,10 @@
           "description": "required"
         }
       },
-      "required": ["user_code", "api_key_id"],
+      "required": [
+        "user_code",
+        "api_key_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -971,7 +1050,10 @@
           "description": "required"
         }
       },
-      "required": ["job_id", "endpoint_url_host"],
+      "required": [
+        "job_id",
+        "endpoint_url_host"
+      ],
       "x-forbidden-keys": [
         "endpoint_signing_secret",
         "signing_secret",
@@ -1006,7 +1088,11 @@
           "description": "required"
         }
       },
-      "required": ["job_id", "endpoint_url_host", "success"],
+      "required": [
+        "job_id",
+        "endpoint_url_host",
+        "success"
+      ],
       "x-forbidden-keys": [
         "endpoint_signing_secret",
         "signing_secret",
@@ -1055,7 +1141,10 @@
           "description": "required"
         }
       },
-      "required": ["name", "slug"],
+      "required": [
+        "name",
+        "slug"
+      ],
       "x-forbidden-keys": [
         "variables",
         "secret",
@@ -1117,7 +1206,9 @@
           "description": "required"
         }
       },
-      "required": ["changed_fields"],
+      "required": [
+        "changed_fields"
+      ],
       "x-forbidden-keys": [
         "variables",
         "secret",
@@ -1143,7 +1234,9 @@
           "description": "required"
         }
       },
-      "required": ["event_key"],
+      "required": [
+        "event_key"
+      ],
       "x-forbidden-keys": [
         "payload",
         "secret",
@@ -1169,7 +1262,9 @@
           "description": "required"
         }
       },
-      "required": ["prefix"],
+      "required": [
+        "prefix"
+      ],
       "x-forbidden-keys": [
         "payload",
         "secret",
@@ -1195,7 +1290,9 @@
           "description": "required"
         }
       },
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "x-forbidden-keys": [
         "signature_secret",
         "signature_secret_enc",
@@ -1244,7 +1341,10 @@
           "description": "required"
         }
       },
-      "required": ["source_name", "dispatched"],
+      "required": [
+        "source_name",
+        "dispatched"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1277,7 +1377,11 @@
           "description": "required"
         }
       },
-      "required": ["subscription_id", "target_type", "target_id"],
+      "required": [
+        "subscription_id",
+        "target_type",
+        "target_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1302,7 +1406,9 @@
           "description": "required"
         }
       },
-      "required": ["changed_fields"],
+      "required": [
+        "changed_fields"
+      ],
       "x-forbidden-keys": [
         "signature_secret",
         "signature_secret_enc",
@@ -1329,7 +1435,9 @@
           "description": "required"
         }
       },
-      "required": ["source_id"],
+      "required": [
+        "source_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1354,7 +1462,9 @@
           "description": "required"
         }
       },
-      "required": ["event_key"],
+      "required": [
+        "event_key"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1379,7 +1489,9 @@
           "description": "required"
         }
       },
-      "required": ["older_than_days"],
+      "required": [
+        "older_than_days"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1404,7 +1516,9 @@
           "description": "required"
         }
       },
-      "required": ["count"],
+      "required": [
+        "count"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1429,7 +1543,9 @@
           "description": "required"
         }
       },
-      "required": ["count"],
+      "required": [
+        "count"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1454,7 +1570,9 @@
           "description": "required"
         }
       },
-      "required": ["count"],
+      "required": [
+        "count"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1483,7 +1601,10 @@
           "description": "required"
         }
       },
-      "required": ["batch_id", "total"],
+      "required": [
+        "batch_id",
+        "total"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1516,7 +1637,11 @@
           "description": "required"
         }
       },
-      "required": ["source_job_id", "new_name", "new_slug"],
+      "required": [
+        "source_job_id",
+        "new_name",
+        "new_slug"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1549,7 +1674,11 @@
           "description": "required"
         }
       },
-      "required": ["name", "slug", "execution_mode"],
+      "required": [
+        "name",
+        "slug",
+        "execution_mode"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1628,7 +1757,9 @@
           "description": "required"
         }
       },
-      "required": ["run_id"],
+      "required": [
+        "run_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1653,7 +1784,9 @@
           "description": "required"
         }
       },
-      "required": ["changes"],
+      "required": [
+        "changes"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1690,7 +1823,12 @@
           "description": "required"
         }
       },
-      "required": ["job_id", "source_version", "target_version", "traffic_pct"],
+      "required": [
+        "job_id",
+        "source_version",
+        "target_version",
+        "traffic_pct"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1715,7 +1853,9 @@
           "description": "required"
         }
       },
-      "required": ["job_id"],
+      "required": [
+        "job_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1744,7 +1884,10 @@
           "description": "required"
         }
       },
-      "required": ["job_id", "traffic_pct"],
+      "required": [
+        "job_id",
+        "traffic_pct"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1777,7 +1920,11 @@
           "description": "required"
         }
       },
-      "required": ["job_id", "depends_on_job_id", "condition"],
+      "required": [
+        "job_id",
+        "depends_on_job_id",
+        "condition"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1802,7 +1949,9 @@
           "description": "required"
         }
       },
-      "required": ["job_id"],
+      "required": [
+        "job_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1831,7 +1980,10 @@
           "description": "required"
         }
       },
-      "required": ["name", "slug"],
+      "required": [
+        "name",
+        "slug"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1932,7 +2084,10 @@
           "description": "required"
         }
       },
-      "required": ["format", "project_id"],
+      "required": [
+        "format",
+        "project_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1961,7 +2116,10 @@
           "description": "required"
         }
       },
-      "required": ["name", "drain_type"],
+      "required": [
+        "name",
+        "drain_type"
+      ],
       "x-forbidden-keys": [
         "endpoint_url",
         "auth_config",
@@ -2011,7 +2169,10 @@
           "description": "required"
         }
       },
-      "required": ["run_count", "reason"],
+      "required": [
+        "run_count",
+        "reason"
+      ],
       "x-forbidden-keys": [
         "endpoint_url",
         "auth_config",
@@ -2039,7 +2200,9 @@
           "description": "required"
         }
       },
-      "required": ["changed_fields"],
+      "required": [
+        "changed_fields"
+      ],
       "x-forbidden-keys": [
         "endpoint_url",
         "auth_config",
@@ -2071,7 +2234,10 @@
           "description": "required"
         }
       },
-      "required": ["name", "channel_type"],
+      "required": [
+        "name",
+        "channel_type"
+      ],
       "x-forbidden-keys": [
         "config",
         "webhook_url",
@@ -2121,7 +2287,10 @@
           "description": "required"
         }
       },
-      "required": ["name", "channel_type"],
+      "required": [
+        "name",
+        "channel_type"
+      ],
       "x-forbidden-keys": [
         "config",
         "webhook_url",
@@ -2161,7 +2330,12 @@
           "description": "required"
         }
       },
-      "required": ["claim_name", "claim_value", "role_id", "scopes"],
+      "required": [
+        "claim_name",
+        "claim_value",
+        "role_id",
+        "scopes"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2208,7 +2382,10 @@
           "description": "required"
         }
       },
-      "required": ["user_id", "project_id"],
+      "required": [
+        "user_id",
+        "project_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2237,7 +2414,10 @@
           "description": "required"
         }
       },
-      "required": ["user_id", "project_id"],
+      "required": [
+        "user_id",
+        "project_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2266,7 +2446,10 @@
           "description": "required"
         }
       },
-      "required": ["name", "org_id"],
+      "required": [
+        "name",
+        "org_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2299,7 +2482,11 @@
           "description": "required"
         }
       },
-      "required": ["project_id", "deleted_at", "erase_after"],
+      "required": [
+        "project_id",
+        "deleted_at",
+        "erase_after"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2382,7 +2569,10 @@
           "description": "required"
         }
       },
-      "required": ["budget_microusd", "action"],
+      "required": [
+        "budget_microusd",
+        "action"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2407,7 +2597,9 @@
           "description": "required"
         }
       },
-      "required": ["changes"],
+      "required": [
+        "changes"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2444,7 +2636,12 @@
           "description": "required"
         }
       },
-      "required": ["resource_type", "resource_id", "user_id", "actions"],
+      "required": [
+        "resource_type",
+        "resource_id",
+        "user_id",
+        "actions"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2491,7 +2688,10 @@
           "description": "required"
         }
       },
-      "required": ["name", "permissions"],
+      "required": [
+        "name",
+        "permissions"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2534,7 +2734,9 @@
           "description": "required"
         }
       },
-      "required": ["project_id"],
+      "required": [
+        "project_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2559,7 +2761,9 @@
           "description": "required"
         }
       },
-      "required": ["changes"],
+      "required": [
+        "changes"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2584,7 +2788,9 @@
           "description": "required"
         }
       },
-      "required": ["total"],
+      "required": [
+        "total"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2609,7 +2815,9 @@
           "description": "required"
         }
       },
-      "required": ["project_id"],
+      "required": [
+        "project_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2634,7 +2842,9 @@
           "description": "required"
         }
       },
-      "required": ["count"],
+      "required": [
+        "count"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2659,7 +2869,9 @@
           "description": "required"
         }
       },
-      "required": ["count"],
+      "required": [
+        "count"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2684,7 +2896,9 @@
           "description": "required"
         }
       },
-      "required": ["job_id"],
+      "required": [
+        "job_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2709,7 +2923,9 @@
           "description": "required"
         }
       },
-      "required": ["enabled"],
+      "required": [
+        "enabled"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2752,7 +2968,9 @@
           "description": "required"
         }
       },
-      "required": ["job_id"],
+      "required": [
+        "job_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2781,7 +2999,10 @@
           "description": "required"
         }
       },
-      "required": ["original_run_id", "job_id"],
+      "required": [
+        "original_run_id",
+        "job_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2806,7 +3027,9 @@
           "description": "required"
         }
       },
-      "required": ["job_id"],
+      "required": [
+        "job_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2835,7 +3058,10 @@
           "description": "required"
         }
       },
-      "required": ["job_id", "new_scheduled_at"],
+      "required": [
+        "job_id",
+        "new_scheduled_at"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2860,7 +3086,9 @@
           "description": "required"
         }
       },
-      "required": ["job_id"],
+      "required": [
+        "job_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2885,7 +3113,9 @@
           "description": "required"
         }
       },
-      "required": ["job_id"],
+      "required": [
+        "job_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2922,7 +3152,12 @@
           "description": "required"
         }
       },
-      "required": ["format", "from", "to", "project_id"],
+      "required": [
+        "format",
+        "from",
+        "to",
+        "project_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2947,7 +3182,9 @@
           "description": "required"
         }
       },
-      "required": ["secret_key"],
+      "required": [
+        "secret_key"
+      ],
       "x-forbidden-keys": [
         "value",
         "encrypted_value",
@@ -2975,7 +3212,9 @@
           "description": "required"
         }
       },
-      "required": ["secret_key"],
+      "required": [
+        "secret_key"
+      ],
       "x-forbidden-keys": [
         "value",
         "encrypted_value",
@@ -3025,7 +3264,10 @@
           "description": "required"
         }
       },
-      "required": ["secret_id", "name"],
+      "required": [
+        "secret_id",
+        "name"
+      ],
       "x-forbidden-keys": [
         "value",
         "encrypted_value",
@@ -3055,7 +3297,9 @@
           "description": "required"
         }
       },
-      "required": ["secret_key"],
+      "required": [
+        "secret_key"
+      ],
       "x-forbidden-keys": [
         "value",
         "encrypted_value",
@@ -3083,7 +3327,9 @@
           "description": "required"
         }
       },
-      "required": ["expires_at"],
+      "required": [
+        "expires_at"
+      ],
       "x-forbidden-keys": [
         "token",
         "secret",
@@ -3121,7 +3367,12 @@
           "description": "required"
         }
       },
-      "required": ["tag_key", "resource_type", "user_id", "actions"],
+      "required": [
+        "tag_key",
+        "resource_type",
+        "user_id",
+        "actions"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3172,7 +3423,11 @@
           "description": "required"
         }
       },
-      "required": ["format", "from", "to"],
+      "required": [
+        "format",
+        "from",
+        "to"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3215,7 +3470,9 @@
           "description": "required"
         }
       },
-      "required": ["url_host"],
+      "required": [
+        "url_host"
+      ],
       "x-forbidden-keys": [
         "url",
         "secret",
@@ -3242,7 +3499,9 @@
           "description": "required"
         }
       },
-      "required": ["subscription_id"],
+      "required": [
+        "subscription_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3271,7 +3530,10 @@
           "description": "required"
         }
       },
-      "required": ["url_host", "event_types"],
+      "required": [
+        "url_host",
+        "event_types"
+      ],
       "x-forbidden-keys": [
         "url",
         "secret",
@@ -3299,7 +3561,9 @@
           "description": "required"
         }
       },
-      "required": ["url_host"],
+      "required": [
+        "url_host"
+      ],
       "x-forbidden-keys": [
         "url",
         "secret",
@@ -3330,7 +3594,10 @@
           "description": "required"
         }
       },
-      "required": ["grace_expires_at", "grace_period_minutes"],
+      "required": [
+        "grace_expires_at",
+        "grace_period_minutes"
+      ],
       "x-forbidden-keys": [
         "secret",
         "new_secret",
@@ -3361,7 +3628,10 @@
           "description": "required"
         }
       },
-      "required": ["worker_id", "hostname"],
+      "required": [
+        "worker_id",
+        "hostname"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3386,7 +3656,9 @@
           "description": "required"
         }
       },
-      "required": ["worker_id"],
+      "required": [
+        "worker_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3415,7 +3687,10 @@
           "description": "required"
         }
       },
-      "required": ["worker_id", "timeout_ms"],
+      "required": [
+        "worker_id",
+        "timeout_ms"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3440,7 +3715,9 @@
           "description": "required"
         }
       },
-      "required": ["worker_id"],
+      "required": [
+        "worker_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3469,7 +3746,10 @@
           "description": "required"
         }
       },
-      "required": ["worker_id", "reason"],
+      "required": [
+        "worker_id",
+        "reason"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3498,7 +3778,10 @@
           "description": "required"
         }
       },
-      "required": ["source_workflow_id", "new_name"],
+      "required": [
+        "source_workflow_id",
+        "new_name"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3527,7 +3810,10 @@
           "description": "required"
         }
       },
-      "required": ["name", "slug"],
+      "required": [
+        "name",
+        "slug"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3606,7 +3892,9 @@
           "description": "required"
         }
       },
-      "required": ["run_id"],
+      "required": [
+        "run_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3631,7 +3919,9 @@
           "description": "required"
         }
       },
-      "required": ["new_version"],
+      "required": [
+        "new_version"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3660,7 +3950,42 @@
           "description": "required"
         }
       },
-      "required": ["previous_version_id", "new_version"],
+      "required": [
+        "previous_version_id",
+        "new_version"
+      ],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "workflow_dead_letter.replayed": {
+      "type": "object",
+      "description": "Workflow dead letter replayed.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "required"
+        },
+        "subject_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": [
+        "kind",
+        "subject_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3685,7 +4010,9 @@
           "description": "required"
         }
       },
-      "required": ["project_id"],
+      "required": [
+        "project_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3710,7 +4037,9 @@
           "description": "required"
         }
       },
-      "required": ["total"],
+      "required": [
+        "total"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3735,7 +4064,9 @@
           "description": "required"
         }
       },
-      "required": ["total"],
+      "required": [
+        "total"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3760,7 +4091,9 @@
           "description": "required"
         }
       },
-      "required": ["workflow_id"],
+      "required": [
+        "workflow_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3785,7 +4118,9 @@
           "description": "required"
         }
       },
-      "required": ["workflow_id"],
+      "required": [
+        "workflow_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3810,7 +4145,9 @@
           "description": "required"
         }
       },
-      "required": ["workflow_id"],
+      "required": [
+        "workflow_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3835,7 +4172,9 @@
           "description": "required"
         }
       },
-      "required": ["workflow_id"],
+      "required": [
+        "workflow_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3860,7 +4199,9 @@
           "description": "required"
         }
       },
-      "required": ["original_run_id"],
+      "required": [
+        "original_run_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3885,7 +4226,9 @@
           "description": "required"
         }
       },
-      "required": ["from_step_ref"],
+      "required": [
+        "from_step_ref"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3918,7 +4261,11 @@
           "description": "required"
         }
       },
-      "required": ["workflow_run_id", "step_ref", "approver"],
+      "required": [
+        "workflow_run_id",
+        "step_ref",
+        "approver"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3947,7 +4294,10 @@
           "description": "required"
         }
       },
-      "required": ["workflow_run_id", "step_ref"],
+      "required": [
+        "workflow_run_id",
+        "step_ref"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3976,7 +4326,10 @@
           "description": "required"
         }
       },
-      "required": ["workflow_run_id", "step_ref"],
+      "required": [
+        "workflow_run_id",
+        "step_ref"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -4005,7 +4358,10 @@
           "description": "required"
         }
       },
-      "required": ["workflow_run_id", "step_ref"],
+      "required": [
+        "workflow_run_id",
+        "step_ref"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -4034,7 +4390,10 @@
           "description": "required"
         }
       },
-      "required": ["format", "project_id"],
+      "required": [
+        "format",
+        "project_id"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",

@@ -133,6 +133,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionWorkflowRunCancelled:            {"workflow_id": "wf-1"},
 	domain.AuditActionWorkflowRunPaused:               {"workflow_id": "wf-1"},
 	domain.AuditActionWorkflowRunResumed:              {"workflow_id": "wf-1"},
+	domain.AuditActionWorkflowDeadLetterReplayed:      {"kind": "sleep", "subject_id": "subject-1"},
 	domain.AuditActionWorkflowRunRetried:              {"original_run_id": "wf-run-old"},
 	domain.AuditActionWorkflowRunSubtreeReplayed:      {"from_step_ref": "step-a", "reset_steps": 3},
 	domain.AuditActionWorkflowRunBulkCancelled:        {"total": 5, "count": 5},

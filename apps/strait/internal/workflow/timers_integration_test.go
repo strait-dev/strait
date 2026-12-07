@@ -428,6 +428,39 @@ func TestTimerDriver(t *testing.T) {
 		}
 	})
 
+	// A person's approval locks the pipeline run and then the approval, so a
+	// timer that locked them the other way round would deadlock with it.
+	t.Run("APPR-029 an expiry takes the pipeline run before its approval", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.run(t, domain.WorkflowStep{
+			StepRef: "ok", StepType: domain.WorkflowStepTypeApproval,
+			ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
+		})
+		holder, err := s.db.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = holder.Rollback(ctx) }()
+		_, err = holder.Exec(ctx, `SELECT 1 FROM workflow_runs WHERE id = $1 FOR NO KEY UPDATE`, run.ID)
+		require.NoError(t, err)
+
+		var wg conc.WaitGroup
+		wg.Go(func() { assert.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout)) })
+		require.Eventually(t, func() bool {
+			var waiting bool
+			err := s.db.Pool.QueryRow(ctx, `
+				SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting)
+			return err == nil && waiting
+		}, 10*time.Second, 10*time.Millisecond, "the expiry waits for the pipeline run")
+
+		_, err = holder.Exec(ctx,
+			`SELECT 1 FROM workflow_step_approvals WHERE workflow_run_id = $1 FOR UPDATE NOWAIT`, run.ID)
+		assert.NoError(t, err, "the waiting expiry holds no approval")
+		require.NoError(t, holder.Rollback(ctx))
+		wg.Wait()
+
+		assert.Equal(t, domain.StepFailed, s.step(t, run.ID, "ok").Status)
+	})
+
 	t.Run("DUR-007 the leader sleeps until a timer is due and wakes for a sooner one", func(t *testing.T) {
 		s := newTimerStack(t)
 		runCtx, cancel := context.WithCancel(ctx)

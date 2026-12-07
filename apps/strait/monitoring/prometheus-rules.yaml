@@ -470,6 +470,22 @@ groups:
             workflow state, building the plan, or transitioning the run.
             Operators should inspect the failed run before retrying.
 
+      - alert: StraitWorkflowDeadLetter
+        expr: sum by (kind) (increase(strait_workflow_dead_letters_total[15m])) > 0
+        for: 1m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: A workflow event used up its retries
+          description: |
+            A workflow event of kind {{ $labels.kind }} failed on every
+            retry and is now a dead letter, so its pipeline run does not
+            move. Find the cause in the "moved to the dead letters" log
+            line, fix it, and replay the dead letter with
+            POST /v1/workflow-dead-letters/{id}/replay.
+
       - alert: StraitWorkflowActiveRunsSurge
         expr: sum(strait_workflow_active_runs) > 1000
         for: 15m

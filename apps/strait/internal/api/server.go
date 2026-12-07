@@ -365,6 +365,10 @@ type WorkflowStore interface {
 	CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error)
 	ListActiveWorkflowVersionsScoped(ctx context.Context, scope store.ProjectScope, workflowID string) ([]store.ActiveVersion, error)
 
+	// Workflow events that used up their retries.
+	ListWorkflowDeadLetters(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.WorkflowDeadLetter, error)
+	ReplayWorkflowDeadLetter(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowDeadLetter, error)
+
 	// Canary deployments.
 	CreateCanaryDeployment(ctx context.Context, canary *domain.CanaryDeployment) error
 	GetActiveCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)

@@ -21,9 +21,6 @@ import (
 const (
 	// timerBatchSize is how many due timers one transaction fires.
 	timerBatchSize = 500
-	// timerRetryBase and timerRetryCap bound the backoff of a firing that failed.
-	timerRetryBase = time.Second
-	timerRetryCap  = 5 * time.Minute
 	// timerReportTimeout bounds what a committed batch still has to report when
 	// the process is asked to stop.
 	timerReportTimeout = 30 * time.Second
@@ -37,7 +34,7 @@ const (
 // is added. A batch's rows are deleted by the transaction that applies their
 // effects and advances the pipelines they settle, and every effect applies only
 // to a subject still waiting, so a timer fires at least once and a second firing
-// changes nothing.
+// changes nothing. A timer that keeps failing ends as a dead letter.
 type TimerDriver struct {
 	queries    *store.Queries
 	callback   *StepCallback
@@ -151,6 +148,9 @@ func (d *TimerDriver) fire(ctx context.Context, take func(context.Context, *stor
 		if taken, err = take(ctx, q); err != nil || len(taken) == 0 {
 			return err
 		}
+		if err := q.LockWorkflowRunsOfTimers(ctx, taken); err != nil {
+			return err
+		}
 		if err := d.apply(ctx, q, taken, &fired); err != nil {
 			return err
 		}
@@ -158,7 +158,7 @@ func (d *TimerDriver) fire(ctx context.Context, take func(context.Context, *stor
 		if err != nil {
 			return err
 		}
-		return d.advance(ctx, bound, &fired)
+		return d.advance(ctx, q, bound, &fired)
 	})
 	if err != nil {
 		return err
@@ -186,22 +186,35 @@ func (d *TimerDriver) fireOne(ctx context.Context, due store.Timer) {
 	if ctx.Err() != nil {
 		return
 	}
-	d.logger.Error("firing timer failed", "kind", due.Kind, "subject_id", due.SubjectID,
-		"project_id", due.ProjectID, "attempt", due.Attempts+1, "error", err)
-	workflowMetrics.timersFired.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("kind", string(due.Kind)), attribute.String("outcome", "error")))
-	if err := d.queries.DelayTimer(ctx, due.Kind, due.SubjectID, err.Error(), retryDelay(due.Attempts+1)); err != nil {
-		d.logger.Error("delaying failed timer", "kind", due.Kind, "subject_id", due.SubjectID, "error", err)
-	}
+	d.failed(ctx, due, err)
 }
 
-// retryDelay doubles from one second per failed attempt, up to five minutes.
-func retryDelay(attempt int) time.Duration {
-	delay := timerRetryBase
-	for i := 1; i < attempt && delay < timerRetryCap; i++ {
-		delay *= 2
+// failed delays a timer that could not be applied, or makes it a dead letter
+// when its last retry is used up.
+func (d *TimerDriver) failed(ctx context.Context, due store.Timer, cause error) {
+	failures, delay := retryAfter(due.Attempts, cause)
+	d.logger.Error("firing timer failed", "kind", due.Kind, "subject_id", due.SubjectID,
+		"project_id", due.ProjectID, "attempt", due.Attempts+failures, "error", cause)
+	kind := attribute.String("kind", string(due.Kind))
+	workflowMetrics.timersFired.Add(ctx, 1, metric.WithAttributes(kind, attribute.String("outcome", "error")))
+	if due.Attempts+failures <= maxRetries {
+		if err := d.queries.DelayTimer(ctx, due.Kind, due.SubjectID, failures, cause.Error(), delay); err != nil {
+			d.logger.Error("delaying failed timer", "kind", due.Kind, "subject_id", due.SubjectID, "error", err)
+		}
+		return
 	}
-	return min(delay, timerRetryCap)
+	letter, err := d.queries.DeadLetterTimer(ctx, due.Kind, due.SubjectID, cause.Error())
+	if err != nil {
+		d.logger.Error("dead lettering failed timer", "kind", due.Kind, "subject_id", due.SubjectID, "error", err)
+		return
+	}
+	if letter == nil {
+		return
+	}
+	workflowMetrics.deadLetters.Add(ctx, 1, metric.WithAttributes(kind))
+	d.logger.Error("workflow event moved to the dead letters", "dead_letter_id", letter.ID, "kind", letter.Kind,
+		"subject_id", letter.SubjectID, "project_id", letter.ProjectID, "workflow_run_id", letter.WorkflowRunID,
+		"attempts", letter.Attempts)
 }
 
 func (d *TimerDriver) recordFired(ctx context.Context, taken []store.Timer) {
@@ -220,6 +233,7 @@ type firedTimers struct {
 	autoApprove  []store.Timer
 	runs         []domain.JobRun
 	workflows    []timedOutWorkflow
+	stepAdvances []string
 }
 
 type timedOutWorkflow struct {
@@ -242,6 +256,8 @@ func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store
 	for _, ids := range subjects {
 		slices.Sort(ids)
 	}
+
+	fired.stepAdvances = subjects[store.TimerStepAdvance]
 
 	var err error
 	if ids := subjects[store.TimerSleep]; len(ids) > 0 {
@@ -398,7 +414,7 @@ func (d *TimerDriver) timeOutWorkflow(ctx context.Context, q *store.Queries, wor
 
 // advance moves the pipelines whose steps and runs the batch ended, in the
 // batch's transaction.
-func (d *TimerDriver) advance(ctx context.Context, callback *StepCallback, fired *firedTimers) error {
+func (d *TimerDriver) advance(ctx context.Context, q *store.Queries, callback *StepCallback, fired *firedTimers) error {
 	var ended []string
 	for i := range fired.sleeps {
 		if trigger := &fired.sleeps[i]; trigger.WorkflowRunID != "" && trigger.WorkflowStepRunID != "" {
@@ -416,6 +432,11 @@ func (d *TimerDriver) advance(ctx context.Context, callback *StepCallback, fired
 	}
 	if err := callback.advanceEndedSteps(ctx, ended); err != nil {
 		return fmt.Errorf("advance ended steps: %w", err)
+	}
+	for _, stepRunID := range fired.stepAdvances {
+		if err := retryStepAdvance(ctx, q, callback, stepRunID); err != nil {
+			return fmt.Errorf("advance step again: %w", err)
+		}
 	}
 	for _, timer := range fired.autoApprove {
 		if err := approveCostGate(ctx, callback, strings.TrimPrefix(timer.SubjectID, costGateApprovalPrefix)); err != nil {

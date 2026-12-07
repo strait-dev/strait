@@ -13,6 +13,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -177,7 +178,19 @@ func TestWorkflowStepDurability(t *testing.T) {
 		assert.Equal(t, domain.StepWaiting, stepRunStatus(t, ctx, q, kept.ID))
 	})
 
-	t.Run("DUR-005 a running run with an ended step that was never counted is found", func(t *testing.T) {
+	scheduled := func(t *testing.T) []string {
+		t.Helper()
+		_, err := q.ScheduleStepRepairs(ctx, 30*time.Second, 10)
+		require.NoError(t, err)
+		rows, err := testDB.Pool.Query(ctx,
+			`DELETE FROM timers WHERE kind = 'step_advance' RETURNING subject_id`)
+		require.NoError(t, err)
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		return ids
+	}
+
+	t.Run("DUR-005 an ended step that was never counted is scheduled for repair", func(t *testing.T) {
 		mustClean(t, ctx)
 		_, wfRun, done := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-durable-uncounted"), domain.StepCompleted)
 		_, err := testDB.Pool.Exec(ctx,
@@ -186,9 +199,7 @@ func TestWorkflowStepDurability(t *testing.T) {
 		_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_runs SET status = 'running' WHERE id = $1`, wfRun.ID)
 		require.NoError(t, err)
 
-		stalled, err := q.ListWorkflowRunsMissingAdvance(ctx, 30*time.Second, 10)
-		require.NoError(t, err)
-		assert.Equal(t, []string{wfRun.ID}, stalled)
+		assert.Equal(t, []string{done.ID}, scheduled(t))
 
 		_, err = q.ResolveStepRuns(ctx, []store.StepResolution{{
 			WorkflowRunID: wfRun.ID, StepRunID: done.ID, StepRef: done.StepRef,
@@ -196,30 +207,27 @@ func TestWorkflowStepDurability(t *testing.T) {
 		}})
 		require.NoError(t, err)
 
-		stalled, err = q.ListWorkflowRunsMissingAdvance(ctx, 30*time.Second, 10)
-		require.NoError(t, err)
-		assert.Empty(t, stalled, "the step is counted now")
+		assert.Empty(t, scheduled(t), "the step is counted now")
 	})
 
-	t.Run("DUR-005 an idle run with a ready step that never started is found", func(t *testing.T) {
+	t.Run("DUR-005 a ready step of an idle run that never started is scheduled for repair", func(t *testing.T) {
 		mustClean(t, ctx)
 		_, wfRun, busy := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-durable-unstarted"), domain.StepRunning)
-		mustAddDependent(t, ctx, busy, "ready", 0)
+		ready := mustAddDependent(t, ctx, busy, "ready", 0)
 		_, err := testDB.Pool.Exec(ctx, `UPDATE workflow_runs SET status = 'running' WHERE id = $1`, wfRun.ID)
 		require.NoError(t, err)
 
-		stalled, err := q.ListWorkflowRunsMissingAdvance(ctx, 30*time.Second, 10)
-		require.NoError(t, err)
-		assert.Empty(t, stalled, "the running step will advance the run")
+		assert.Empty(t, scheduled(t), "the running step will advance the run")
 
 		_, err = testDB.Pool.Exec(ctx, `
 			UPDATE workflow_step_runs SET status = 'completed', advanced = true, finished_at = NOW() - interval '5 minutes'
 			WHERE id = $1`, busy.ID)
 		require.NoError(t, err)
 
-		stalled, err = q.ListWorkflowRunsMissingAdvance(ctx, 30*time.Second, 10)
+		_, err = testDB.Pool.Exec(ctx,
+			`UPDATE workflow_step_runs SET created_at = NOW() - interval '5 minutes' WHERE id = $1`, ready)
 		require.NoError(t, err)
-		assert.Equal(t, []string{wfRun.ID}, stalled)
+		assert.Equal(t, []string{ready}, scheduled(t))
 	})
 
 	t.Run("DUR-005 a running step whose job run is final is found", func(t *testing.T) {
@@ -283,7 +291,7 @@ func TestWorkflowStepDurability(t *testing.T) {
 				winners++
 				continue
 			}
-			assert.ErrorIs(t, err, store.ErrStepRunStarted)
+			require.ErrorIs(t, err, store.ErrStepRunStarted)
 		}
 		assert.Equal(t, 1, winners)
 		assert.Equal(t, domain.StepRunning, stepRunStatus(t, ctx, q, stepRun.ID))

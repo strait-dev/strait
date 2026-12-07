@@ -273,6 +273,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("event_sources"),
 
 	purgeOwned("timers"),
+	purgeOwned("workflow_dead_letters"),
 	purgeOwned("cost_holds"),
 	purgeOwned("cost_reservations"),
 	purgeRuns,

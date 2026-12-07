@@ -416,6 +416,12 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Workflow definitions exported as a stream.",
 	},
 
+	// Workflow dead letters.
+	AuditActionWorkflowDeadLetterReplayed: {
+		Required:    []string{"kind", "subject_id"},
+		Description: "Workflow dead letter replayed.",
+	},
+
 	// Workflow runs.
 	AuditActionWorkflowRunCancelled: {
 		Required:    []string{"workflow_id"},

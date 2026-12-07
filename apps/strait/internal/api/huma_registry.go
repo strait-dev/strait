@@ -1552,6 +1552,21 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500},
 	}, s.handleSendEvent)
 
+	// -- Workflow Dead Letters --
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-workflow-dead-letters", Method: http.MethodGet, Path: "/v1/workflow-dead-letters",
+		Summary:     "List workflow dead letters",
+		Description: "Returns the workflow events of the project that failed on the first try and on ten retries, newest first. Requires the workflows:read scope and a key that is not bound to an environment.",
+		Tags:        []string{"Workflow Dead Letters"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+	}, s.handleListWorkflowDeadLetters)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "replay-workflow-dead-letter", Method: http.MethodPost, Path: "/v1/workflow-dead-letters/{deadLetterID}/replay",
+		Summary:     "Replay a workflow dead letter",
+		Description: "Removes the dead letter and tries its event again at once, with a fresh set of retries. Requires the workflows:write scope and a key that is not bound to an environment.",
+		Tags:        []string{"Workflow Dead Letters"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleReplayWorkflowDeadLetter)
+
 	// -- Workflow Runs --
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-workflow-runs", Method: http.MethodGet, Path: "/v1/workflow-runs",

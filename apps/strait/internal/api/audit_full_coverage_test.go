@@ -97,6 +97,8 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 		"workflow_run.retried", "workflow_run.subtree_replayed",
 		"workflow_run.bulk_cancelled", "workflow_run.bulk_replayed",
 		"workflow_run.compensated",
+		// workflow dead letters
+		"workflow_dead_letter.replayed",
 		// workflow steps
 		"workflow_step.approved", "workflow_step.skipped",
 		"workflow_step.force_completed", "workflow_step.retried",

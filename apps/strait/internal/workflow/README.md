@@ -13,15 +13,16 @@ scheduler, and the API.
   `OnStepFailed` report that something ended; `ApproveStep`, `SkipStep`, `ForceCompleteStep` and
   `ResumeWorkflowRun` are a person's decisions; `ReconcileWorkflowRun` repairs a run that stopped
   moving.
-- `TimerDriver.Run` fires the `timers` table until its context ends.
+- `TimerDriver.Run` fires the `timers` table until its context ends. It also retries step
+  transitions that failed.
 - `StepCallback.ListenForJobDependencies` keeps the job dependents cache current. Without it, and
   without `WithJobDependentsCache`, every finished run looks its dependents up. Callbacks of one
   process share the cache with `ShareJobDependentsCache`, so one listener serves them all.
 
 Facts a caller must know:
 
-- `OnJobRunTerminal` is safe to repeat. When it returns an error nothing was written, so the step
-  is still `running` and the same report can be made again.
+- `OnJobRunTerminal` is safe to repeat. When it returns an error the transition wrote nothing: the
+  step is still `running`, a `step_advance` timer retries it, and the caller need not.
 - `TimerDriver` and `ListenForJobDependencies` need a PostgreSQL URL that does not go through a
   transaction-mode pooler.
 - The queue given to the engine creates job runs inside the step's transaction when it implements
@@ -30,7 +31,7 @@ Facts a caller must know:
 ## Hides
 
 How a finished step is counted toward its dependents, which statements share a transaction, the
-snapshot cache, the order locks are taken in, and the timer leader election.
+snapshot cache, the order locks are taken in, the retry backoff, and the timer leader election.
 
 ## Seams
 
@@ -47,7 +48,7 @@ Imports `cache`, `clickhouse`, `domain`, `queue`, `store`, `telemetry`. Imported
 
 Owns the pipeline tables (`workflows`, `workflow_versions`, `workflow_version_steps`,
 `workflow_snapshots`, `workflow_runs`, `workflow_step_runs`, `workflow_step_approvals`,
-`workflow_step_decisions`) and `timers`. Writes `runs` through the queue, and `event_triggers` for
+`workflow_step_decisions`), `timers` and `workflow_dead_letters`. Writes `runs` through the queue, and `event_triggers` for
 waits. Reads `job_dependencies`.
 
 `workflow_step_runs.deps_completed` is the number of dependencies counted so far.
@@ -71,7 +72,13 @@ A step transition is one transaction (`transition.go`, `advance.go`):
 Timers (`timers.go`): one process holds the leader lock. It takes the due rows in batches, and the
 same transaction deletes them, applies their effects and advances the pipeline runs they settle.
 It then sleeps until the next due time, or until an insert of a sooner timer wakes it. A batch that
-fails is fired one timer at a time, and the one that fails waits 1s, doubling to 5 minutes.
+fails is fired one timer at a time.
+
+Retries (`retry.go`): a transition that rolls back outside the driver records a `step_advance`
+timer for its step. A timer that fails waits 1s, doubling to 5 minutes. When the tenth retry fails,
+the row moves to `workflow_dead_letters`, counts in `strait_workflow_dead_letters_total`, and stays
+until `POST /v1/workflow-dead-letters/{id}/replay` makes it a due timer again. A project over its
+enqueue rate limit waits without using a retry.
 
 A pipeline definition is read from the run's snapshot, which never changes, and cached by project
 and snapshot id (`definition.go`).
@@ -80,14 +87,22 @@ and snapshot id (`definition.go`).
 
 - Every transition takes the run's row lock before it reads the step it ends. Two parents that
   finish together are serialized there, so their dependent starts once.
+- Anything that writes a run's steps, approvals or waits and then advances it locks the run row
+  first. The timer driver locks every run its batch touches before applying an effect.
 - A step is started only from `pending` or `waiting` with no `started_at`. A start that finds the
   step started fails the whole transaction.
 - A statement that fails inside a transaction aborts it. Anything that may fail without failing the
   transition goes through `after`, or through a savepoint (`attempt`).
 - `RunInTx` runs its function again after a serialization failure or a deadlock, so the function
   resets whatever it collects.
-- The repair sweep in the scheduler (`ReconcileWorkflowRun`) is a backstop for runs changed
-  outside a transition. Nothing depends on it to make progress.
+- The repair sweep in the scheduler is a backstop for processes that died and rows changed outside
+  a transition: it reports unreported job runs and gives other stalled steps a `step_advance`
+  timer. Nothing else depends on it to make progress.
+- A step with a `step_advance` timer or dead letter belongs to that row. The sweep leaves it alone,
+  so the retry count is not reset behind the driver's back.
+- A timer's effect and the transition it causes share a transaction, so a sleep or a run timeout
+  whose pipeline cannot advance is retried with it and ends as a dead letter with its effect not
+  applied. The replay applies both.
 - The job dependents cache holds only the answer "nothing depends on this job". A new dependency
   notifies every process, which then releases what waits for that job, so a run answered from the
   cache while the notification was on its way is not left behind.

@@ -1091,13 +1091,13 @@ const stepRepairGrace = 30 * time.Second
 // runs that stopped moving: a step that was never advanced, and a waiting step
 // with no wait row.
 type StepRepairStore interface {
-	ListWorkflowRunsMissingAdvance(ctx context.Context, grace time.Duration, limit int) ([]string, error)
+	ScheduleStepRepairs(ctx context.Context, grace time.Duration, limit int) (int64, error)
 	ListWaitingStepRunsWithoutWait(ctx context.Context, grace time.Duration, limit int) ([]store.ApprovalStepMissingApproval, error)
 	ReopenWaitingStepRun(ctx context.Context, id string) (bool, error)
 }
 
 // workflowReconciler is the optional callback the reaper uses to advance a
-// running pipeline run that has nothing in flight.
+// running pipeline run in place.
 type workflowReconciler interface {
 	ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error
 }
@@ -1143,27 +1143,21 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 	r.repairWaitingStepsWithoutWait(ctx)
 }
 
-// repairStalledRuns reconciles running pipeline runs that stopped moving. A
-// step advances its run in the transaction that ends it, so this is a backstop.
+// repairStalledRuns hands the steps of pipeline runs that stopped moving to the
+// timer driver, which retries them like any failed workflow event. A step
+// advances its run in the transaction that ends it, so this is a backstop.
 func (r *Reaper) repairStalledRuns(ctx context.Context) {
 	repair, ok := r.store.(StepRepairStore)
 	if !ok {
 		return
 	}
-	reconciler, ok := r.workflowCallback.(workflowReconciler)
-	if !ok {
-		return
-	}
-	runIDs, err := repair.ListWorkflowRunsMissingAdvance(ctx, stepRepairGrace, 100)
+	scheduled, err := repair.ScheduleStepRepairs(ctx, stepRepairGrace, 100)
 	if err != nil {
-		r.logger.Error("failed to list workflow runs missing advance", "error", err)
+		r.logger.Error("failed to schedule step repairs", "error", err)
 		return
 	}
-	for _, runID := range runIDs {
-		r.logger.Warn("reconciling stalled workflow run", "workflow_run_id", runID)
-		if err := reconciler.ReconcileWorkflowRun(ctx, runID); err != nil {
-			r.logger.Error("failed to reconcile stalled workflow run", "workflow_run_id", runID, "error", err)
-		}
+	if scheduled > 0 {
+		r.logger.Warn("scheduled repairs of stalled pipeline steps", "steps", scheduled)
 	}
 }
 

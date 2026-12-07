@@ -79,6 +79,8 @@ var isolationScoped = map[string]isolationCase{
 	"job_versions":       isolationJobVersion,
 	"canary_deployments": isolationCanary,
 	"batch_operations":   isolationBatchOperation,
+
+	"workflow_dead_letters": isolationWorkflowDeadLetter,
 }
 
 var isolationUnscoped = map[string]string{
@@ -548,6 +550,26 @@ func isolationIdempotencyKey(t *testing.T, ctx context.Context, q *store.Queries
 		},
 		where: `project_id = $1 AND key = $2`,
 		args:  []any{owner.ProjectID(), key},
+	}
+}
+
+func isolationWorkflowDeadLetter(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	var id string
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `
+		INSERT INTO workflow_dead_letters (project_id, kind, subject_id, attempts, last_error)
+		VALUES ($1, 'sleep', $2, 11, 'failed') RETURNING id::text`, owner.ProjectID(), newID()).Scan(&id))
+	return isolationRow{
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListWorkflowDeadLetters(ctx, scope, 10, nil)
+			return slices.ContainsFunc(listed, func(l domain.WorkflowDeadLetter) bool { return l.ID == id }), err
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			_, err := q.ReplayWorkflowDeadLetter(ctx, scope, id)
+			return isolationRefused(err, store.ErrWorkflowDeadLetterNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{id},
 	}
 }
 

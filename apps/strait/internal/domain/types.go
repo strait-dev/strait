@@ -1475,6 +1475,21 @@ type WorkflowStepRun struct {
 	Counted bool `json:"-"`
 }
 
+// WorkflowDeadLetter is a workflow event that failed on every allowed attempt
+// and waits to be replayed.
+type WorkflowDeadLetter struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	// Kind says what the event is, as the kinds of timers do.
+	Kind      string `json:"kind"`
+	SubjectID string `json:"subject_id"`
+	// WorkflowRunID is empty for a run timeout of a run outside a pipeline.
+	WorkflowRunID string    `json:"workflow_run_id,omitempty"`
+	Attempts      int       `json:"attempts"`
+	LastError     string    `json:"last_error"`
+	DeadAt        time.Time `json:"dead_at"`
+}
+
 type WorkflowStepApproval struct {
 	ID                string     `json:"id"`
 	WorkflowRunID     string     `json:"workflow_run_id"`

@@ -289,6 +289,7 @@ func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun)
 		return s.finishJobStep(ctx, run)
 	}); err != nil {
 		s.logger.Error("failed to advance workflow for job run", "job_run_id", run.ID, "error", err)
+		s.scheduleStepRetry(ctx, []string{run.WorkflowStepRunID}, err)
 		return fmt.Errorf("advance workflow for job run %s: %w", run.ID, err)
 	}
 	return nil
@@ -505,7 +506,7 @@ func (s *StepCallback) advanceEndedSteps(ctx context.Context, stepRunIDs []strin
 	if len(stepRunIDs) == 0 {
 		return nil
 	}
-	return s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
+	err := s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
 		steps, err := s.store.ListWorkflowStepRunsByIDs(ctx, stepRunIDs)
 		if err != nil {
 			return fmt.Errorf("get ended step runs: %w", err)
@@ -538,6 +539,10 @@ func (s *StepCallback) advanceEndedSteps(ctx context.Context, stepRunIDs []strin
 		}
 		return s.finishSteps(ctx, finished)
 	})
+	if err != nil {
+		s.scheduleStepRetry(ctx, stepRunIDs, err)
+	}
+	return err
 }
 
 func mapRunStatusToStepStatus(run *domain.JobRun) (domain.StepRunStatus, map[string]any) {

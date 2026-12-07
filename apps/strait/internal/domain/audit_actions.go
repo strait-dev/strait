@@ -142,6 +142,7 @@ const (
 	AuditActionWorkflowRunCancelled       = "workflow_run.cancelled"
 	AuditActionWorkflowRunPaused          = "workflow_run.paused"
 	AuditActionWorkflowRunResumed         = "workflow_run.resumed"
+	AuditActionWorkflowDeadLetterReplayed = "workflow_dead_letter.replayed"
 	AuditActionWorkflowRunRetried         = "workflow_run.retried"
 	AuditActionWorkflowRunSubtreeReplayed = "workflow_run.subtree_replayed"
 	AuditActionWorkflowRunBulkCancelled   = "workflow_run.bulk_cancelled"
@@ -329,6 +330,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionWorkflowRunCancelled:            {},
 	AuditActionWorkflowRunPaused:               {},
 	AuditActionWorkflowRunResumed:              {},
+	AuditActionWorkflowDeadLetterReplayed:      {},
 	AuditActionWorkflowRunRetried:              {},
 	AuditActionWorkflowRunSubtreeReplayed:      {},
 	AuditActionWorkflowRunBulkCancelled:        {},

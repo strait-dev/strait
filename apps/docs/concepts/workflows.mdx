@@ -190,6 +190,17 @@ Common operations:
 
 For request and response schemas, use the API reference.
 
+### Dead Letters
+
+When Strait cannot apply a workflow event, such as a finished step or a timer, it tries again up to ten times, waiting one second at first and at most five minutes between tries. After that the event becomes a dead letter. Only the run it belongs to waits; other workflows keep running.
+
+| Operation | Endpoint | Scope |
+|---|---|---|
+| List dead letters | `GET /v1/workflow-dead-letters` | `workflows:read` |
+| Replay a dead letter | `POST /v1/workflow-dead-letters/{deadLetterID}/replay` | `workflows:write` |
+
+A dead letter shows the kind of event, the workflow run, the number of attempts, and the last error. Fix the cause, then replay it: the event is tried again at once with a new set of retries. Dead letters belong to the whole project, so an API key bound to one environment cannot read or replay them.
+
 ## Related
 
 - [Build a Data Pipeline](/tutorials/data-pipeline)

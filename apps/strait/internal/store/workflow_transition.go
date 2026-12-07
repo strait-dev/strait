@@ -54,6 +54,50 @@ func (q *Queries) LockWorkflowRuns(ctx context.Context, ids []string) ([]domain.
 	return runs, nil
 }
 
+// LockWorkflowRunsOfTimers locks, in id order, the pipeline runs whose waits,
+// approvals, steps or job runs the timers are about. The transaction that applies
+// them takes these locks first, so it meets every other writer of those rows at
+// the run.
+func (q *Queries) LockWorkflowRunsOfTimers(ctx context.Context, timers []Timer) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRunsOfTimers")
+	defer span.End()
+
+	var triggers, approvals, steps, jobRuns, workflowRuns []string
+	for i := range timers {
+		switch id := timers[i].SubjectID; timers[i].Kind {
+		case TimerSleep, TimerEventTimeout:
+			triggers = append(triggers, id)
+		case TimerApprovalTimeout:
+			approvals = append(approvals, id)
+		case TimerStepAdvance:
+			steps = append(steps, id)
+		case TimerRunDeadline:
+			jobRuns = append(jobRuns, id)
+		case TimerWorkflowTimeout:
+			workflowRuns = append(workflowRuns, id)
+		}
+	}
+	_, err := q.db.Exec(ctx, `
+		SELECT 1 FROM workflow_runs WHERE id IN (
+			SELECT workflow_run_id FROM event_triggers WHERE id = ANY($1::text[])
+			UNION ALL
+			SELECT workflow_run_id FROM workflow_step_approvals WHERE id = ANY($2::text[])
+			UNION ALL
+			SELECT workflow_run_id FROM workflow_step_runs WHERE id = ANY($3::uuid[])
+			UNION ALL
+			SELECT s.workflow_run_id FROM runs r
+			JOIN workflow_step_runs s ON s.id = r.workflow_step_run_id
+			WHERE r.id = ANY($4::uuid[])
+			UNION ALL
+			SELECT unnest($5::uuid[])
+		)
+		ORDER BY id FOR NO KEY UPDATE`, triggers, approvals, steps, jobRuns, workflowRuns)
+	if err != nil {
+		return fmt.Errorf("lock workflow runs of timers: %w", err)
+	}
+	return nil
+}
+
 // LockWorkflowStep locks the run of a step and returns both, or two nils when
 // there is no such step. The step is read after the lock is held, in the same
 // round trip.

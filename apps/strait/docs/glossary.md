@@ -109,9 +109,10 @@ _In code today_: the `attempt` counter on a job run, with one `run_attempts` row
 
 **Dead letter**:
 A run that failed every attempt, or ended for a cause retries cannot fix, kept aside for a
-person to review and replay.
+person to review and replay. A workflow event that failed every retry is one too.
 _Avoid_: DLQ, poison message
-_In code today_: run status `dead_letter`; replay creates a new linked run.
+_In code today_: run status `dead_letter`, whose replay creates a new linked run; and the
+`workflow_dead_letters` table, whose replay tries the event again.
 
 **Undo**:
 The steps a pipeline runs to reverse steps that already finished, after a later step fails.

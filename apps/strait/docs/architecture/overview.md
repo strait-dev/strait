@@ -92,7 +92,8 @@ Time-based waits (sleep, event wait timeout, approval timeout, run timeout, and 
 timeout) are rows of the `timers` table, written by the statement that creates the wait. One
 worker leads (`internal/workflow/timers.go`): it fires due timers in batches, deleting each row
 in the transaction that applies its effect, then sleeps until the next due time. Adding a timer
-that is due sooner wakes it through `LISTEN`.
+that is due sooner wakes it through `LISTEN`. A step transition that fails becomes a timer too,
+and a timer that fails on every retry becomes a dead letter that the API lists and replays.
 
 ## The monorepo
 

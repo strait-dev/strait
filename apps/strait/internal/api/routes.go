@@ -661,6 +661,11 @@ func (s *Server) routes() chi.Router {
 			})
 		})
 
+		r.Route("/workflow-dead-letters", func(r chi.Router) {
+			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWorkflowDeadLetters))
+			r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/{deadLetterID}/replay", TypedHandler(s, http.StatusOK, s.handleReplayWorkflowDeadLetter))
+		})
+
 		r.Route("/workflow-runs", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWorkflowRunsByProject))
 			r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/bulk-cancel", TypedHandler(s, http.StatusOK, s.handleBulkCancelWorkflowRuns))

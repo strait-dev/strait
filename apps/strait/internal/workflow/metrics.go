@@ -24,6 +24,7 @@ type workflowRuntimeMetrics struct {
 	timerLag         metric.Float64Histogram
 	timerBatch       metric.Int64Histogram
 	timersFired      metric.Int64Counter
+	deadLetters      metric.Int64Counter
 }
 
 func newWorkflowMetrics() workflowRuntimeMetrics {
@@ -72,7 +73,13 @@ func newWorkflowMetrics() workflowRuntimeMetrics {
 		metric.WithDescription("Timers fired by kind and outcome"),
 		metric.WithUnit("1"),
 	)
+	deadLetters, _ := meter.Int64Counter(
+		"strait_workflow_dead_letters_total",
+		metric.WithDescription("Workflow events that used up their retries, by kind"),
+		metric.WithUnit("1"),
+	)
 	return workflowRuntimeMetrics{
+		deadLetters:      deadLetters,
 		timerLag:         timerLag,
 		timerBatch:       timerBatch,
 		timersFired:      timersFired,

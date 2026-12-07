@@ -761,6 +761,9 @@ func (q *Queries) ListOrphanedStepRuns(ctx context.Context) ([]OrphanedStepRun, 
 		WHERE wsr.status = 'running'
 		  AND jr.state IN ('completed','failed','timed_out','canceled','dead_letter','expired')
 		  AND jr.finished_at < NOW() - interval '30 seconds'
+		  AND NOT EXISTS (SELECT 1 FROM timers t WHERE t.kind = 'step_advance' AND t.subject_id = wsr.id::text)
+		  AND NOT EXISTS (
+		      SELECT 1 FROM workflow_dead_letters d WHERE d.kind = 'step_advance' AND d.subject_id = wsr.id::text)
 		ORDER BY jr.finished_at ASC
 		LIMIT 100`
 

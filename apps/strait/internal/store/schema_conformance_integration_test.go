@@ -95,6 +95,7 @@ var schemaTextReferences = map[string]bool{
 	"run_attempts.worker_id":              true,
 	// The subject is an event trigger or an approval, whose ids are text, or a uuid.
 	"timers.subject_id":                          true,
+	"workflow_dead_letters.subject_id":           true,
 	"workflow_snapshots.version_id":              true,
 	"workflow_versions.version_id":               true,
 	"workflows.version_id":                       true,

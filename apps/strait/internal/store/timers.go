@@ -146,11 +146,12 @@ func (q *Queries) NextTimerDelay(ctx context.Context) (time.Duration, bool, erro
 	return time.Duration(seconds * float64(time.Second)), true, nil
 }
 
-// DelayTimer records a failed firing: one more attempt, and not before delay.
-func (q *Queries) DelayTimer(ctx context.Context, kind TimerKind, subjectID, cause string, delay time.Duration) error {
+// DelayTimer records a failed firing: failures more attempts used, and not
+// before delay.
+func (q *Queries) DelayTimer(ctx context.Context, kind TimerKind, subjectID string, failures int, cause string, delay time.Duration) error {
 	_, err := q.db.Exec(ctx, `
-		UPDATE timers SET attempts = attempts + 1, last_error = $3, fire_at = now() + $4::interval
-		WHERE kind = $1 AND subject_id = $2`, kind, subjectID, cause, delay)
+		UPDATE timers SET attempts = attempts + $3, last_error = $4, fire_at = now() + $5::interval
+		WHERE kind = $1 AND subject_id = $2`, kind, subjectID, failures, cause, delay)
 	if err != nil {
 		return fmt.Errorf("delay timer: %w", err)
 	}
