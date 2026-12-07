@@ -39,13 +39,14 @@ func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 			return &domain.EventSource{ID: "src-1", ProjectID: projectID, Name: name, Enabled: true}, nil
 		},
 		ListEventSubscriptionsBySourceFunc: func(context.Context, string) ([]domain.EventSubscription, error) {
-			var subs []domain.EventSubscription
-			for _, target := range []struct{ kind, id string }{
+			targets := []struct{ kind, id string }{
 				{"job", "job-staging"},
 				{"job", "job-prod"},
 				{"workflow", "wf-staging"},
 				{"workflow", "wf-prod"},
-			} {
+			}
+			subs := make([]domain.EventSubscription, 0, len(targets))
+			for _, target := range targets {
 				subs = append(subs, domain.EventSubscription{
 					ID: "sub-" + target.id, SourceID: "src-1", TargetType: target.kind, TargetID: target.id, Enabled: true,
 				})
