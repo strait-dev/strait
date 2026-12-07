@@ -72,12 +72,27 @@ A `secret` field in the request body is ignored. Server-side generation guarante
 | `run.canceled` | A job run is canceled or expires before it starts. |
 | `run.dead_letter` | A job run moves to the dead letter queue. |
 | `workflow.completed` | A workflow finishes successfully. |
-| `workflow.failed` | A workflow fails. |
+| `workflow.failed` | A workflow ends `failed`, `timed_out`, `canceled`, `compensated`, or `compensation_failed`. |
 | `slo.budget_warning` | A project approaches an SLO error-budget threshold. |
 
 A subscription must name at least one of these types. Any other value is rejected with `400`, and an empty list with `422`.
 
 A subscription gets one delivery per state change. A `dead_letter` run is sent as `run.failed` when the subscription names `run.failed`, and as `run.dead_letter` otherwise. In the same way, an `expired` run is sent as `run.canceled` or `run.expired`.
+
+A workflow delivery carries the change of state. A workflow that fails and is then compensated is sent twice: once when it fails and once when compensation ends.
+
+```json
+{
+  "type": "workflow_status_change",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
+  "workflow_id": "019b2f6e-9a2b-7c4d-8e5f-1a2b3c4d5e6f",
+  "workflow_run_id": "019b2f6e-ab3c-7d5e-9f60-2b3c4d5e6f70",
+  "from": "running",
+  "to": "completed",
+  "reason": "",
+  "timestamp": "2026-03-15T10:00:00Z"
+}
+```
 
 ## Circuit Breaker
 

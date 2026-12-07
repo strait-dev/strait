@@ -716,7 +716,6 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 			return nil, huma.Error500InternalServerError("failed to persist workflow run labels")
 		}
 	}
-	s.publishWorkflowRunHook(ctx, run, domain.WfStatusPending, run.Status, "trigger")
 
 	s.emitAuditEventAsync(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionWorkflowTriggered, "workflow", workflowID, map[string]any{
 		"run_id":       run.ID,

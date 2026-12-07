@@ -116,6 +116,10 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
   notification channel: `Publish`, `Completed`, `Sinks`, and `WaitPublished` read what each sink
   holds. `WatchRuns` collects the live updates from Redis, and `StartStream` publishes at a
   steady rate. `ProxyRedis(ctx)` cuts the path to Redis, as `ProxyPostgres` does for Postgres.
+- `HoldRelayAt(ctx, AtWorkflowStatusWrite(status))` holds the write that moves a workflow run,
+  before it commits, and `ListenToWorkflows` gives the stack project a webhook receiver and the
+  live workflow run updates (`workflow_status.go`). Every process progresses workflows, so a test
+  that wants none of them alive at the commit kills them all.
 
 ## Hides
 
@@ -235,6 +239,8 @@ for the outbox.
 - `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
   per run order, and write to dashboard latency (DUR-063 to DUR-067, EVT-039 to EVT-044,
   EVT-047 to EVT-049, EVT-051, EVT-056).
+- `workflow_status_test.go`: what follows a workflow run's status change when every process dies
+  with the commit (PIPE-191).
 
 ## Changing it
 

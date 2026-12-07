@@ -68,7 +68,7 @@ Imported by `cmd/strait`.
 Owns `event_outbox` (partitioned by day on the time inside the UUIDv7 id), `event_outbox_relay`
 (the fence), and `event_export_dead` (events whose analytics row ClickHouse refused).
 
-Reads runs, webhook subscriptions, and notification channels. Writes `webhook_deliveries`,
+Reads runs, the errors of workflow step runs, webhook subscriptions, and notification channels. Writes `webhook_deliveries`,
 `notification_deliveries`, and run entries in the Record (`record_entries`). Reads the Record
 entries in the `seq` ranges that `record.appended` events name.
 
@@ -77,8 +77,9 @@ entries in the `seq` ranges that `record.appended` events name.
 | Topic | Written by | Sinks |
 |---|---|---|
 | `run.created`, `run.state_changed`, `run.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, audit, SLO wake, analytics |
-| `workflow_run.*`, `event_trigger.*` | triggers | realtime |
-| `workflow_step_run.*` | triggers | none |
+| `workflow_run.created`, `.state_changed`, `.deleted` | triggers on `workflow_runs` | realtime, webhooks, analytics |
+| `workflow_step_run.created`, `.state_changed`, `.deleted` | triggers on `workflow_step_runs` | analytics |
+| `event_trigger.*` | triggers | realtime |
 | `project.created`, `.updated`, `.deleted`, `.revived`, `.suspended`, `.resumed`, `.settings_updated` | triggers on `projects` and `project_settings` | none |
 | `environment.created`, `.updated`, `.archived`, `.unarchived`, `.deleted` | triggers on `environments` | none |
 | `secret.created`, `.updated`, `.deleted` | triggers on `secrets` (environment variables included) | none |
@@ -116,8 +117,9 @@ entries in the `seq` ranges that `record.appended` events name.
    doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
 5. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record
    entries the pass announced are queued on the log drain.
-6. A separate loop on the leader exports finished runs to ClickHouse every 2 s. It holds the
-   fence while it reads a batch and again while it marks it, so a replaced relay marks nothing.
+6. A separate loop on the leader exports finished runs, workflow runs, and workflow steps to
+   ClickHouse every 2 s. It holds the fence while it reads a batch and again while it marks it, so
+   a replaced relay marks nothing.
 7. Hourly, the leader creates partitions 7 days ahead and drops those whose events were published
    more than 24 hours ago. A partition with a failed event is kept 14 days. Both go through
    database functions, because the server's role owns no table.
@@ -175,6 +177,14 @@ entries in the `seq` ranges that `record.appended` events name.
   a secret, or a URL with credentials.
 - A subscription gets one delivery per state change. A `dead_letter` run is sent as
   `run.failed`, and an `expired` one as `run.canceled`, to a subscription that names those.
+- A workflow run's webhooks and analytics come from its events alone: whoever changes
+  `workflow_runs`, the change is announced by the trigger in the same transaction, while the
+  statement holds the row lock that keeps the run's events in order.
+- A final workflow state is sent as `workflow.completed` or `workflow.failed`, so a run that fails
+  and is then compensated is sent twice. Analytics has one row per workflow run, for the first
+  final state it reaches (`from` is not `compensating`).
+- A step has an analytics row only if it started. Its error is read when the row is exported, so a
+  step that has run again since may report none.
 - The executor writes some webhook deliveries in the transaction that moves the run. The relay's
   insert skips a subscription that already has a delivery of the same type from that transaction.
 - Run statements and capture triggers also write for sessions with no project context, so the

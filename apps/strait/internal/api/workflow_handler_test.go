@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -878,7 +876,6 @@ func TestHandleTriggerWorkflow(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		labelsSaved := false
-		published := map[string]int{}
 		trigger := &mockWorkflowTrigger{
 			triggerWorkflowFn: func(_ context.Context, workflowID, projectID string, _ json.RawMessage, triggeredBy string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
 				require.False(t, workflowID !=
@@ -904,10 +901,7 @@ func TestHandleTriggerWorkflow(t *testing.T) {
 			},
 		}
 
-		pub := &mockPublisher{publishFn: func(_ context.Context, channel string, _ []byte) error {
-			published[channel]++
-			return nil
-		}}
+		pub := &mockPublisher{}
 		srv := newWorkflowTestServer(t, ms, &mockQueue{}, pub, trigger)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflows/wf-1/trigger", `{"project_id":"proj-1","labels":{"env":"test"}}`))
@@ -916,8 +910,6 @@ func TestHandleTriggerWorkflow(t *testing.T) {
 		)
 		require.True(
 			t, labelsSaved)
-		require.Equal(t, 1, published["workflow-run:wr-1"])
-		require.Equal(t, 1, published["workflow:wf-1:runs"])
 	})
 
 	t.Run("workflow not found", func(t *testing.T) {
@@ -1151,7 +1143,6 @@ func TestHandlePauseWorkflowRun(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		getCalls := 0
-		published := map[string]int{}
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getCalls++
@@ -1170,17 +1161,12 @@ func TestHandlePauseWorkflowRun(t *testing.T) {
 			},
 		}
 
-		pub := &mockPublisher{publishFn: func(_ context.Context, channel string, _ []byte) error {
-			published[channel]++
-			return nil
-		}}
+		pub := &mockPublisher{}
 		srv := newWorkflowTestServer(t, ms, &mockQueue{}, pub, nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflow-runs/wr-1/pause", ""))
 		require.Equal(t, http.StatusOK,
 			w.Code)
-		require.Equal(t, 1, published["workflow-run:wr-1"])
-		require.Equal(t, 1, published["workflow:wf-1:runs"])
 	})
 }
 
@@ -1190,7 +1176,6 @@ func TestHandleResumeWorkflowRun(t *testing.T) {
 		t.Parallel()
 		resumeCalled := false
 		getCalls := 0
-		published := map[string]int{}
 		cb := &mockWorkflowTrigger{
 			resumeWorkflowFn: func(_ context.Context, workflowRunID string) error {
 				require.Equal(t, "wr-1", workflowRunID)
@@ -1209,10 +1194,7 @@ func TestHandleResumeWorkflowRun(t *testing.T) {
 			},
 		}
 
-		pub := &mockPublisher{publishFn: func(_ context.Context, channel string, _ []byte) error {
-			published[channel]++
-			return nil
-		}}
+		pub := &mockPublisher{}
 		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, pub, cb, nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflow-runs/wr-1/resume", ""))
@@ -1220,8 +1202,6 @@ func TestHandleResumeWorkflowRun(t *testing.T) {
 			w.Code)
 		require.True(
 			t, resumeCalled)
-		require.Equal(t, 1, published["workflow-run:wr-1"])
-		require.Equal(t, 1, published["workflow:wf-1:runs"])
 	})
 }
 
@@ -1385,7 +1365,6 @@ func TestHandleCancelWorkflowRun(t *testing.T) {
 		getWorkflowRunCalls := 0
 		stepsCanceled := false
 		jobsCanceled := false
-		published := map[string]int{}
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getWorkflowRunCalls++
@@ -1417,10 +1396,7 @@ func TestHandleCancelWorkflowRun(t *testing.T) {
 			},
 		}
 
-		pub := &mockPublisher{publishFn: func(_ context.Context, channel string, _ []byte) error {
-			published[channel]++
-			return nil
-		}}
+		pub := &mockPublisher{}
 		srv := newWorkflowTestServer(t, ms, &mockQueue{}, pub, nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/workflow-runs/wr-1", ""))
@@ -1430,8 +1406,6 @@ func TestHandleCancelWorkflowRun(t *testing.T) {
 			t, stepsCanceled)
 		require.True(
 			t, jobsCanceled)
-		require.Equal(t, 1, published["workflow-run:wr-1"])
-		require.Equal(t, 1, published["workflow:wf-1:runs"])
 	})
 
 	t.Run("not found", func(t *testing.T) {
@@ -1470,7 +1444,6 @@ func TestHandleApproveWorkflowStep(t *testing.T) {
 	t.Run("success publishes workflow hook on status transition", func(t *testing.T) {
 		t.Parallel()
 		approved := false
-		published := map[string]int{}
 		getWorkflowRunCalls := 0
 
 		cb := &mockWorkflowTrigger{
@@ -1511,10 +1484,7 @@ func TestHandleApproveWorkflowStep(t *testing.T) {
 			},
 		}
 
-		pub := &mockPublisher{publishFn: func(_ context.Context, channel string, _ []byte) error {
-			published[channel]++
-			return nil
-		}}
+		pub := &mockPublisher{}
 
 		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, pub, cb, nil)
 		w := httptest.NewRecorder()
@@ -1525,8 +1495,6 @@ func TestHandleApproveWorkflowStep(t *testing.T) {
 			w.Code)
 		require.True(
 			t, approved)
-		require.Equal(t, 1, published["workflow-run:wr-1"])
-		require.Equal(t, 1, published["workflow:wf-1:runs"])
 	})
 
 	t.Run("success with same project context", func(t *testing.T) {
@@ -1576,7 +1544,6 @@ func TestHandleSkipWorkflowStep(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		skipped := false
-		published := map[string]int{}
 		getWorkflowRunCalls := 0
 
 		cb := &mockWorkflowTrigger{
@@ -1612,10 +1579,7 @@ func TestHandleSkipWorkflowStep(t *testing.T) {
 			},
 		}
 
-		pub := &mockPublisher{publishFn: func(_ context.Context, channel string, _ []byte) error {
-			published[channel]++
-			return nil
-		}}
+		pub := &mockPublisher{}
 
 		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, pub, cb, nil)
 		w := httptest.NewRecorder()
@@ -1624,8 +1588,6 @@ func TestHandleSkipWorkflowStep(t *testing.T) {
 			w.Code)
 		require.True(
 			t, skipped)
-		require.Equal(t, 1, published["workflow-run:wr-1"])
-		require.Equal(t, 1, published["workflow:wf-1:runs"])
 	})
 
 	t.Run("callback unavailable", func(t *testing.T) {
@@ -1701,7 +1663,6 @@ func TestHandleForceCompleteWorkflowStep(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		forced := false
-		published := map[string]int{}
 		getWorkflowRunCalls := 0
 
 		cb := &mockWorkflowTrigger{
@@ -1738,10 +1699,7 @@ func TestHandleForceCompleteWorkflowStep(t *testing.T) {
 			},
 		}
 
-		pub := &mockPublisher{publishFn: func(_ context.Context, channel string, _ []byte) error {
-			published[channel]++
-			return nil
-		}}
+		pub := &mockPublisher{}
 
 		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, pub, cb, nil)
 		w := httptest.NewRecorder()
@@ -1750,8 +1708,6 @@ func TestHandleForceCompleteWorkflowStep(t *testing.T) {
 			w.Code)
 		require.True(
 			t, forced)
-		require.Equal(t, 1, published["workflow-run:wr-1"])
-		require.Equal(t, 1, published["workflow:wf-1:runs"])
 	})
 
 	t.Run("callback unavailable", func(t *testing.T) {
@@ -3843,113 +3799,6 @@ func TestHandlePauseWorkflowRun_TerminalState(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest,
 
 		w.Code)
-}
-
-func TestPublishWorkflowRunHook_FiresWebhook(t *testing.T) {
-	t.Parallel()
-
-	var webhookCreated atomic.Bool
-	webhookDone := make(chan struct{}, 1)
-	ms := &APIStoreMock{
-		ListWebhookSubscriptionsFunc: func(_ context.Context, projectID string) ([]domain.WebhookSubscription, error) {
-			return []domain.WebhookSubscription{
-				{ID: "sub-1", ProjectID: projectID, WebhookURL: "https://example.com/hook", EventTypes: []string{domain.WebhookEventWorkflowCompleted}, Active: true},
-			}, nil
-		},
-		CreateWebhookDeliveryFunc: func(_ context.Context, d *domain.WebhookDelivery) error {
-			webhookCreated.Store(true)
-			select {
-			case webhookDone <- struct{}{}:
-			default:
-			}
-			assert.Equal(
-				t, "https://example.com/hook",
-
-				d.WebhookURL,
-			)
-			assert.Equal(
-				t, "proj-1", d.ProjectID,
-			)
-			assert.NotEmpty(t, d.Payload)
-			assert.Empty(
-				t, d.LastError,
-			)
-
-			return nil
-		},
-	}
-
-	pub := &mockPublisher{}
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, pub, nil)
-	srv.publishWorkflowRunHook(context.Background(),
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", ProjectID: "proj-1", Status: domain.WfStatusCompleted},
-		domain.WfStatusRunning,
-		domain.WfStatusCompleted,
-		"completed",
-	)
-
-	select {
-	case <-webhookDone:
-	case <-time.After(2 * time.Second):
-		assert.Fail(t, "expected webhook delivery to be created for pause event")
-	}
-}
-
-func TestPublishWorkflowRunHook_SkipsUncreatableWorkflowRunReason(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		ListWebhookSubscriptionsFunc: func(_ context.Context, projectID string) ([]domain.WebhookSubscription, error) {
-			return []domain.WebhookSubscription{
-				{ID: "legacy-sub", ProjectID: projectID, WebhookURL: "https://example.com/hook", EventTypes: []string{"workflow_run.pause"}, Active: true},
-			}, nil
-		},
-		CreateWebhookDeliveryFunc: func(context.Context, *domain.WebhookDelivery) error {
-			require.Fail(t,
-
-				"workflow_run.pause is not creatable and must not enqueue subscription deliveries")
-			return nil
-		},
-	}
-
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, &mockPublisher{}, nil)
-	srv.publishWorkflowRunHook(context.Background(),
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", ProjectID: "proj-1", Status: domain.WfStatusPaused},
-		domain.WfStatusRunning,
-		domain.WfStatusPaused,
-		"pause",
-	)
-	time.Sleep(20 * time.Millisecond)
-}
-
-func TestPublishWorkflowRunHook_NilDelivery(t *testing.T) {
-	t.Parallel()
-
-	var getCalls atomic.Int32
-	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			n := getCalls.Add(1)
-			if n == 1 {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", ProjectID: "proj-1", Status: domain.WfStatusRunning}, nil
-			}
-			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", ProjectID: "proj-1", Status: domain.WfStatusPaused}, nil
-		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
-			return nil
-		},
-		ListWebhookSubscriptionsFunc: func(_ context.Context, _ string) ([]domain.WebhookSubscription, error) {
-			return nil, nil // No subscriptions
-		},
-	}
-
-	pub := &mockPublisher{}
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, pub, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflow-runs/wr-1/pause", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	// Should succeed without panic when no webhook subscriptions exist.
 }
 
 func TestHandleListWorkflows_MissingProjectID(t *testing.T) {

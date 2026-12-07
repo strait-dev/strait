@@ -419,8 +419,12 @@ type RelayUpdate struct {
 // WatchRuns subscribes to the live run updates of a project. It reaches Redis
 // directly, so a ProxyRedis outage does not cut it.
 func (s *Stack) WatchRuns(ctx context.Context, projectID string) (*RelayFeed, error) {
+	return s.watchLive(ctx, domain.RealtimeChannel(projectID, domain.RealtimeRuns))
+}
+
+func (s *Stack) watchLive(ctx context.Context, channel string) (*RelayFeed, error) {
 	client := redis.NewClient(&redis.Options{Addr: s.env.Redis.Addr, DB: s.env.Redis.DB})
-	sub := client.Subscribe(ctx, domain.RealtimeChannel(projectID, domain.RealtimeRuns))
+	sub := client.Subscribe(ctx, channel)
 	if _, err := sub.Receive(ctx); err != nil {
 		return nil, errors.Join(fmt.Errorf("watch live updates: %w", err), sub.Close(), client.Close())
 	}

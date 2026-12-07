@@ -67,5 +67,4 @@ internal/worker strait/internal/pubsub P6 events
 internal/worker strait/internal/queue P3 runs
 internal/worker strait/internal/webhook P6 events
 internal/workflow strait/internal/cache P5 pipelines
-internal/workflow strait/internal/clickhouse P5 pipelines
 internal/workflow strait/internal/queue P5 pipelines

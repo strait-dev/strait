@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
 	"strait/internal/telemetry"
@@ -21,14 +20,8 @@ type StepCallback struct {
 	engine     *WorkflowEngine
 	logger     *slog.Logger
 	metrics    *telemetry.Metrics
-	chExporter *clickhouse.Exporter
-	statusHook WorkflowRunStatusHook
 	stepsCache *workflowStepsVersionCache
 }
-
-// WorkflowRunStatusHook observes workflow run transitions completed by the
-// callback path. It must be best-effort and must not block workflow progression.
-type WorkflowRunStatusHook func(ctx context.Context, run *domain.WorkflowRun, from, to domain.WorkflowRunStatus, reason string)
 
 type CallbackStore interface {
 	GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.WorkflowStepRun, error)
@@ -186,35 +179,6 @@ func (s *StepCallback) WithMetrics(m *telemetry.Metrics) *StepCallback {
 	return s
 }
 
-// WithChExporter attaches the ClickHouse exporter for step analytics.
-func (s *StepCallback) WithChExporter(e *clickhouse.Exporter) *StepCallback {
-	s.chExporter = e
-	return s
-}
-
-// WithStatusHook attaches a best-effort observer for workflow run transitions
-// produced by callback-driven progression.
-func (s *StepCallback) WithStatusHook(hook WorkflowRunStatusHook) *StepCallback {
-	s.statusHook = hook
-	return s
-}
-
-func (s *StepCallback) publishWorkflowRunStatus(ctx context.Context, run *domain.WorkflowRun, from, to domain.WorkflowRunStatus, reason string) {
-	if s.statusHook == nil || run == nil {
-		return
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			s.logger.Error("panic in workflow status hook",
-				"workflow_run_id", run.ID,
-				"from", from,
-				"to", to,
-				"panic", r)
-		}
-	}()
-	s.statusHook(ctx, run, from, to, reason)
-}
-
 func approvalAuditActor(actor string) (string, string) {
 	if actor == "" {
 		return "system", "system"
@@ -357,9 +321,6 @@ func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun)
 	if stepErr, ok := fields["error"].(string); ok {
 		stepRun.Error = stepErr
 	}
-
-	// Enqueue step analytics to ClickHouse.
-	s.enqueueStepAnalytics(stepRun, wc)
 
 	switch stepStatus {
 	case domain.StepCompleted:
@@ -681,44 +642,6 @@ func (s *StepCallback) recordDecision(ctx context.Context, stepRun *domain.Workf
 	}); err != nil {
 		slog.Warn("failed to record step decision", "step_run_id", stepRun.ID, "error", err)
 	}
-}
-
-// enqueueStepAnalytics sends a WorkflowStepAnalyticsRecord to ClickHouse.
-func (s *StepCallback) enqueueStepAnalytics(stepRun *domain.WorkflowStepRun, wc *wfCtx) {
-	if s.chExporter == nil {
-		return
-	}
-	if stepRun == nil {
-		return
-	}
-	if wc == nil {
-		return
-	}
-	if wc.run == nil {
-		return
-	}
-	var durationMs uint64
-	if stepRun.StartedAt != nil {
-		finishedAt := time.Now()
-		if stepRun.FinishedAt != nil {
-			finishedAt = *stepRun.FinishedAt
-		}
-		durationMs = uint64(max(finishedAt.Sub(*stepRun.StartedAt).Milliseconds(), 0))
-	}
-	s.chExporter.Enqueue(clickhouse.WorkflowStepAnalyticsRecord{
-		StepRunID:     stepRun.ID,
-		WorkflowRunID: stepRun.WorkflowRunID,
-		WorkflowID:    wc.run.WorkflowID,
-		ProjectID:     wc.run.ProjectID,
-		StepRef:       stepRun.StepRef,
-		Status:        string(stepRun.Status),
-		DurationMs:    durationMs,
-		Attempt:       uint8(min(stepRun.Attempt, 255)), //nolint:gosec // clamped to uint8 range
-		Error:         stepRun.Error,
-		CreatedAt:     stepRun.CreatedAt,
-		StartedAt:     stepRun.StartedAt,
-		FinishedAt:    stepRun.FinishedAt,
-	})
 }
 
 func (s *StepCallback) tryReleaseDependencyRuns(ctx context.Context, run *domain.JobRun) {

@@ -192,9 +192,6 @@ func TestCancelRemainingSteps(t *testing.T) {
 func TestCheckWorkflowCompletion_AllCompleted(t *testing.T) {
 	t.Parallel()
 	wfStatus := domain.WfStatusRunning
-	var hookRunID string
-	var hookFrom domain.WorkflowRunStatus
-	var hookTo domain.WorkflowRunStatus
 	ms := &mockCallbackStore{
 		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{
@@ -217,11 +214,7 @@ func TestCheckWorkflowCompletion_AllCompleted(t *testing.T) {
 		},
 	}
 
-	cb := newTestCallback(ms).WithStatusHook(func(_ context.Context, run *domain.WorkflowRun, from, to domain.WorkflowRunStatus, _ string) {
-		hookRunID = run.ID
-		hookFrom = from
-		hookTo = to
-	})
+	cb := newTestCallback(ms)
 	wc := testWfCtx(
 		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		[]domain.WorkflowStep{{StepRef: "s1"}, {StepRef: "s2"}},
@@ -234,13 +227,6 @@ func TestCheckWorkflowCompletion_AllCompleted(t *testing.T) {
 		WfStatusCompleted,
 		wfStatus,
 	)
-	require.False(t, hookRunID !=
-		"wr-1" ||
-		hookFrom !=
-			domain.WfStatusRunning ||
-		hookTo !=
-			domain.
-				WfStatusCompleted)
 }
 
 func TestCheckWorkflowCompletion_HasNonTerminal(t *testing.T) {

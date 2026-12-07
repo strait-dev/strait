@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/clickhouse"
+	"strait/internal/domain"
 	"strait/internal/store"
 )
 
@@ -19,7 +20,7 @@ const (
 	exportRejected = "analytics store refused the row"
 )
 
-// export copies published run results to the analytics store while this node
+// export copies published results to the analytics store while this node
 // leads. It runs apart from publication, so a slow store delays nothing else.
 func (r *Relay) export(ctx context.Context) {
 	for sleep(ctx, r.cfg.ExportInterval) {
@@ -83,27 +84,11 @@ func (r *Relay) exportPass(ctx context.Context, fence int64) (int, error) {
 		if err != nil || len(batch) == 0 {
 			return err
 		}
-		var (
-			runIDs     []string
-			finishings []*batchEvent
-		)
 		for _, event := range batch {
 			ids = append(ids, event.ID)
-			if e := decodeEvent(event); e.finished() {
-				finishings = append(finishings, e)
-				runIDs = append(runIDs, e.run.RunID)
-			}
 		}
-		slices.Sort(runIDs)
-		details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), nil)
-		if err != nil {
-			return err
-		}
-		for _, e := range finishings {
-			detail := runDetail(details, e.event.ProjectID, e.run.RunID)
-			pending = append(pending, pendingExport{event: e.event, record: analyticsRecord(e.event, *e.run, detail)})
-		}
-		return nil
+		pending, err = exportRows(ctx, tx, batch)
+		return err
 	})
 	if err != nil {
 		return 0, fmt.Errorf("read events to export: %w", err)
@@ -138,6 +123,59 @@ func (r *Relay) exportPass(ctx context.Context, fence int64) (int, error) {
 		return 0, fmt.Errorf("mark events exported: %w", err)
 	}
 	return len(ids), nil
+}
+
+// exportRows builds the analytics row of every event that has one, with one read
+// each of what the run and step events do not carry.
+func exportRows(ctx context.Context, tx Store, batch []store.OutboxEvent) ([]pendingExport, error) {
+	var (
+		decoded           = make([]*batchEvent, len(batch))
+		steps             = map[string]workflowStepPayload{}
+		runIDs, unsettled []string
+	)
+	for i, event := range batch {
+		decoded[i] = decodeEvent(event)
+		if decoded[i].finished() {
+			runIDs = append(runIDs, decoded[i].run.RunID)
+		}
+		if step, ok := decodeRanStep(event); ok {
+			steps[event.ID] = step
+			if step.State != domain.StepCompleted {
+				unsettled = append(unsettled, step.StepRunID)
+			}
+		}
+	}
+	slices.Sort(runIDs)
+	details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), nil)
+	if err != nil {
+		return nil, err
+	}
+	var stepErrors map[string]store.OutboxStepError
+	if len(unsettled) > 0 {
+		slices.Sort(unsettled)
+		if stepErrors, err = tx.ListOutboxStepErrors(ctx, relayScope, slices.Compact(unsettled)); err != nil {
+			return nil, err
+		}
+	}
+
+	var pending []pendingExport
+	for _, e := range decoded {
+		var record any
+		switch {
+		case e.finished():
+			record = analyticsRecord(e.event, *e.run, runDetail(details, e.event.ProjectID, e.run.RunID))
+		case e.workflow != nil && e.workflow.firstOutcome():
+			record = workflowRunRecord(e.event, *e.workflow)
+		default:
+			step, ok := steps[e.event.ID]
+			if !ok {
+				continue
+			}
+			record = stepRecord(e.event, step, stepErrors[step.StepRunID])
+		}
+		pending = append(pending, pendingExport{event: e.event, record: record})
+	}
+	return pending, nil
 }
 
 // insertAnalytics writes the batch, and when the store is up but refuses it,
