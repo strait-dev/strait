@@ -34,7 +34,7 @@ func (l *localLimiter) allow(key string, limit int, window time.Duration) RateLi
 
 	w, held := l.windows[key]
 	if !held {
-		l.makeRoomLocked(now)
+		makeRoom(l.windows, l.maxKeys, func(w localWindow) bool { return !now.Before(w.ends) })
 	}
 	if !now.Before(w.ends) {
 		w = localWindow{ends: now.Add(window)}
@@ -48,22 +48,23 @@ func (l *localLimiter) allow(key string, limit int, window time.Duration) RateLi
 	return RateLimitResult{Allowed: true, Remaining: limit - w.count}
 }
 
-// makeRoomLocked keeps the map under its bound: ended windows go first, and a
-// full map of live ones gives up a tenth, whose keys start a new window.
-func (l *localLimiter) makeRoomLocked(now time.Time) {
-	if len(l.windows) < l.maxKeys {
+// makeRoom keeps a map of windows under its bound before a key is added: ended
+// windows go first, and a full map of live ones gives up a tenth, whose keys
+// start again.
+func makeRoom[V any](windows map[string]V, maxKeys int, ended func(V) bool) {
+	if len(windows) < maxKeys {
 		return
 	}
-	for key, w := range l.windows {
-		if !now.Before(w.ends) {
-			delete(l.windows, key)
+	for key, w := range windows {
+		if ended(w) {
+			delete(windows, key)
 		}
 	}
-	keep := l.maxKeys - max(l.maxKeys/10, 1)
-	for key := range l.windows {
-		if len(l.windows) <= keep {
+	keep := maxKeys - max(maxKeys/10, 1)
+	for key := range windows {
+		if len(windows) <= keep {
 			return
 		}
-		delete(l.windows, key)
+		delete(windows, key)
 	}
 }
