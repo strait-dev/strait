@@ -243,7 +243,7 @@ func TestRLSTxMiddleware_HappyPath_BeginsSetsConfigCommits(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -268,7 +268,7 @@ func TestRLSTxMiddleware_BeginFails_FailsClosed(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -289,7 +289,7 @@ func TestRLSTxMiddleware_SetConfigFails_RollsBackAnd500(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -310,7 +310,7 @@ func TestRLSTxMiddleware_HandlerPanic_RollsBack(t *testing.T) {
 		panic("handler blew up")
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 

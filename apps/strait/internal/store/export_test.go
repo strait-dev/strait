@@ -11,3 +11,6 @@ func SetAuditEventPostInsertHookForTest(q *Queries, fn func(ctx context.Context)
 	}
 	q.auditEventPostInsertHook = fn
 }
+
+// RoutedDBForTest is the handle q sends its statements through. Test-only.
+func RoutedDBForTest(q *Queries) DBTX { return q.db }

@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"strait/internal/config"
+	"strait/internal/store"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -336,29 +338,100 @@ func TestRLSTxMiddleware_ServerErrorResponseRollsBackWithoutCommit(t *testing.T)
 	require.Contains(t, w.Body.String(), "failed to enqueue run")
 }
 
-func TestRLSTxMiddleware_ResponseBufferLimitRollsBack(t *testing.T) {
+func TestRLSTxMiddleware_ResponseBufferLimit(t *testing.T) {
 	t.Parallel()
 
-	tx := &fakeRLSTx{}
-	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
-	srv.txPool = fakeTxBeginner{tx: tx}
-	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(strings.Repeat("x", maxRLSBufferedResponseBytes+1)))
-	}))
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
-	req = req.WithContext(ctx)
+	for _, tt := range []struct {
+		name       string
+		method     string
+		wantBegins int32
+	}{
+		{name: "REST-147 an oversized write response rolls back", method: http.MethodPost, wantBegins: 1},
+		{name: "REST-147 an oversized read response is refused", method: http.MethodGet},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tx := &fakeRLSTx{}
+			var begins atomic.Int32
+			srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+			srv.txPool = fakeTxBeginner{tx: tx, beginCount: &begins}
+			handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(strings.Repeat("x", maxRLSBufferedResponseBytes+1)))
+			}))
+			req := httptest.NewRequest(tt.method, "/", nil)
+			req = req.WithContext(context.WithValue(req.Context(), ctxProjectIDKey, "proj-1"))
 
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, req)
-	require.Equal(t, http.StatusRequestEntityTooLarge,
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
 
-		w.Code,
-	)
-	require.False(t, tx.commitCalled)
-	require.True(
-		t, tx.rollbackCalled,
-	)
+			require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+			require.Equal(t, tt.wantBegins, begins.Load())
+			require.False(t, tx.commitCalled)
+			require.Equal(t, tt.wantBegins > 0, tx.rollbackCalled)
+		})
+	}
+}
+
+func TestRLSTxMiddleware_ReadsOpenNoTransaction(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions} {
+		t.Run("REST-148 "+method+" opens no transaction", func(t *testing.T) {
+			t.Parallel()
+			var begins atomic.Int32
+			srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+			srv.txPool = fakeTxBeginner{tx: &fakeRLSTx{}, beginCount: &begins}
+			handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, inTx := store.TxFromContext(r.Context())
+				assert.False(t, inTx)
+				_, scoped := store.ContextAcrossProjects(r.Context())
+				assert.True(t, scoped, "the read carries no row level security scope")
+				w.Header().Set("X-Test-Header", "read")
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = w.Write([]byte("read body"))
+			}))
+			req := httptest.NewRequest(method, "/", nil)
+			req = req.WithContext(context.WithValue(req.Context(), ctxProjectIDKey, "proj-1"))
+
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+
+			require.Zero(t, begins.Load())
+			require.Equal(t, http.StatusAccepted, w.Code)
+			require.Equal(t, "read", w.Header().Get("X-Test-Header"))
+			require.Equal(t, "read body", w.Body.String())
+		})
+	}
+}
+
+// A pooled buffer must never carry one response into the next, and a buffer that
+// grew past the pooled size is dropped.
+func TestBufferedResponseWriter_Release(t *testing.T) {
+	t.Run("REST-147 a released buffer starts the next response empty", func(t *testing.T) {
+		for range 100 {
+			first := newBufferedResponseWriter(maxRLSBufferedResponseBytes)
+			_, err := first.Write([]byte("secret of one tenant"))
+			require.NoError(t, err)
+			first.release()
+			first.release()
+
+			second, third := newBufferedResponseWriter(maxRLSBufferedResponseBytes), newBufferedResponseWriter(maxRLSBufferedResponseBytes)
+			require.Zero(t, second.body.Len())
+			require.Zero(t, third.body.Len())
+			require.NotSame(t, second.body, third.body)
+			second.release()
+			third.release()
+		}
+	})
+
+	t.Run("REST-147 a large buffer is not kept", func(t *testing.T) {
+		large := newBufferedResponseWriter(maxRLSBufferedResponseBytes)
+		_, err := large.Write(make([]byte, maxPooledResponseBytes+1))
+		require.NoError(t, err)
+		dropped := large.body
+		large.release()
+		require.Positive(t, dropped.Len(), "a buffer that is not pooled is left alone")
+	})
 }
 
 func TestRLSTxMiddleware_AuditExportBypassesBufferedTransaction(t *testing.T) {

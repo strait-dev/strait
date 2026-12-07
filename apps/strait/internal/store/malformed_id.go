@@ -35,7 +35,10 @@ func ContextWithMalformedIDs(ctx context.Context) (context.Context, *MalformedID
 // statement, including those on a transaction.
 type MalformedIDTracer struct{}
 
-var _ pgx.QueryTracer = MalformedIDTracer{}
+var (
+	_ pgx.QueryTracer = MalformedIDTracer{}
+	_ pgx.BatchTracer = MalformedIDTracer{}
+)
 
 // TraceQueryStart implements pgx.QueryTracer.
 func (MalformedIDTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
@@ -44,11 +47,31 @@ func (MalformedIDTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx
 
 // TraceQueryEnd implements pgx.QueryTracer.
 func (MalformedIDTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if data.Err == nil {
+	recordMalformedID(ctx, data.Err)
+}
+
+// TraceBatchStart implements pgx.BatchTracer.
+func (MalformedIDTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+
+// TraceBatchQuery implements pgx.BatchTracer.
+func (MalformedIDTracer) TraceBatchQuery(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
+	recordMalformedID(ctx, data.Err)
+}
+
+// TraceBatchEnd implements pgx.BatchTracer. A value pgx cannot encode fails the
+// batch before any of its statements is traced.
+func (MalformedIDTracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchEndData) {
+	recordMalformedID(ctx, data.Err)
+}
+
+func recordMalformedID(ctx context.Context, err error) {
+	if err == nil {
 		return
 	}
 	ids, ok := ctx.Value(malformedIDsKey{}).(*MalformedIDs)
-	if ok && isMalformedID(data.Err) {
+	if ok && isMalformedID(err) {
 		ids.seen.Store(true)
 	}
 }

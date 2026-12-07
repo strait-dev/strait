@@ -8,6 +8,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -37,6 +38,11 @@ func AddSentryBreadcrumb(ctx context.Context, category, message string, data map
 
 type SentryPGXTracer struct{}
 
+var (
+	_ pgx.QueryTracer = SentryPGXTracer{}
+	_ pgx.BatchTracer = SentryPGXTracer{}
+)
+
 func (SentryPGXTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	ctx = context.WithValue(ctx, sentryBreadcrumbStartKey{}, time.Now())
 	return context.WithValue(ctx, sentryBreadcrumbSQLKey{}, data.SQL)
@@ -47,18 +53,35 @@ func (SentryPGXTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.
 	if sql == "" {
 		return
 	}
+	addSQLBreadcrumb(ctx, sql, data.CommandTag, data.Err)
+}
+
+func addSQLBreadcrumb(ctx context.Context, sql string, tag pgconn.CommandTag, err error) {
 	bcData := map[string]any{
 		"sql":     normalizeSQL(sql),
-		"command": data.CommandTag.String(),
+		"command": tag.String(),
 	}
 	if started, ok := ctx.Value(sentryBreadcrumbStartKey{}).(time.Time); ok {
 		bcData["duration_ms"] = time.Since(started).Milliseconds()
 	}
-	if data.Err != nil {
-		bcData["error"] = data.Err.Error()
+	if err != nil {
+		bcData["error"] = err.Error()
 	}
 	AddSentryBreadcrumb(ctx, "db.sql", "postgres query", bcData)
 }
+
+// TraceBatchStart implements pgx.BatchTracer.
+func (SentryPGXTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return context.WithValue(ctx, sentryBreadcrumbStartKey{}, time.Now())
+}
+
+// TraceBatchQuery implements pgx.BatchTracer.
+func (SentryPGXTracer) TraceBatchQuery(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
+	addSQLBreadcrumb(ctx, data.SQL, data.CommandTag, data.Err)
+}
+
+// TraceBatchEnd implements pgx.BatchTracer.
+func (SentryPGXTracer) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
 
 type RedisBreadcrumbHook struct{}
 

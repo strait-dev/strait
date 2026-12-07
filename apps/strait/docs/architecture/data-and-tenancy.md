@@ -64,13 +64,27 @@ policy each. The policy compares the row's project with `rls_project_id()`, whic
 | Never set | None |
 | Anything else, including the nil UUID | None |
 
-The API sets it on each request's transaction, and `store.SetProjectContext` sets it on a
-transaction that other code opens. Superusers and roles with `BYPASSRLS` skip every policy.
+The API sets it for every request that names a project, and `store.SetProjectContext` sets it on
+a transaction that other code opens. Superusers and roles with `BYPASSRLS` skip every policy.
+
+How the API sets it depends on the method:
+
+- A write (any method but `GET`, `HEAD` and `OPTIONS`) runs in one request transaction that sets
+  the project first and commits when the response is below 500.
+- A read opens no transaction. `store.ContextWithReadScope` makes each statement travel behind the
+  `set_config` in one batch, which PostgreSQL runs as one implicit transaction. The setting covers
+  that statement only, so a pooled connection never keeps a project. A statement that opens a
+  transaction under the scope sets the project on it.
+
+Under a read scope `SetProjectContext` and `ClearProjectContext` return `ErrReadScopeFixed`
+outside a transaction, because a change would not reach the next statement.
+`store.ContextAcrossProjects` widens a scope for one read of an organization, such as its API key
+list, after the caller's access has been checked.
 
 Policies are the second layer. Store queries for a tenant also filter by `project_id`.
 
 An organization key or the internal secret may act on a sibling of the project its request
-transaction names. A store call that allows this (creating, suspending, or deleting a project,
+names. A store call that allows this (creating, suspending, or deleting a project,
 and changing its settings) switches `app.current_project_id` to the target and restores it, so
 reads see the target's rows and its change events are accepted.
 
