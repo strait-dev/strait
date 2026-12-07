@@ -30,7 +30,7 @@ gen_base64() { head -c 32 /dev/urandom | base64 | tr -d '\n'; }
 # Keep existing secrets, adding the ones this release needs. The database owner's
 # password is not added: an existing database already has one.
 if [ -f "$ENV_FILE" ]; then
-    for name in STRAIT_APP_DB_PASSWORD STRAIT_PURGE_DB_PASSWORD; do
+    for name in STRAIT_APP_DB_PASSWORD STRAIT_PURGE_DB_PASSWORD STRAIT_DASHBOARD_DB_PASSWORD; do
         if ! grep -q "^${name}=" "$ENV_FILE"; then
             printf '\n%s=%s\n' "$name" "$(gen_hex)" >> "$ENV_FILE"
             echo "Added $name to $ENV_FILE"
@@ -57,6 +57,7 @@ BETTER_AUTH_SECRET=$(gen_hex)
 POSTGRES_PASSWORD=$(gen_hex)
 STRAIT_APP_DB_PASSWORD=$(gen_hex)
 STRAIT_PURGE_DB_PASSWORD=$(gen_hex)
+STRAIT_DASHBOARD_DB_PASSWORD=$(gen_hex)
 
 # The file holds every credential of the installation.
 umask 077
@@ -70,11 +71,12 @@ JWT_SIGNING_KEY=${JWT_SIGNING_KEY}
 ENCRYPTION_KEY=${ENCRYPTION_KEY}
 SECRET_ENCRYPTION_KEY=${SECRET_ENCRYPTION_KEY}
 
-# Database passwords: the owner (migrations and the dashboard), the server's
-# role, and the role that deletes the audit log of purged projects.
+# Database passwords: the owner (migrations), the server's role, the role that
+# deletes the audit log of purged projects, and the dashboard's role.
 POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 STRAIT_APP_DB_PASSWORD=${STRAIT_APP_DB_PASSWORD}
 STRAIT_PURGE_DB_PASSWORD=${STRAIT_PURGE_DB_PASSWORD}
+STRAIT_DASHBOARD_DB_PASSWORD=${STRAIT_DASHBOARD_DB_PASSWORD}
 
 # Runtime sizing. These defaults fit a small single-host install.
 WORKER_CONCURRENCY=25

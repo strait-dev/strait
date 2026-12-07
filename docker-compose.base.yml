@@ -4,7 +4,7 @@
 name: strait
 
 # DATABASE_URL here is the database owner, which migrations need. The self-host
-# override gives the running server a role of its own.
+# override gives the running server and the dashboard roles of their own.
 x-strait-env: &strait-env
   DATABASE_URL: postgres://strait:${POSTGRES_PASSWORD:-strait}@postgres:5432/strait?sslmode=disable
   REDIS_URL: redis://redis:6379

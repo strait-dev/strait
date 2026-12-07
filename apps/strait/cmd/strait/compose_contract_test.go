@@ -78,13 +78,36 @@ func requireSelfhostDatabaseRoles(t *testing.T, base, selfhost string) {
 		"ALTER ROLE strait_purge LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
 		"SELECT strait_grant_app_role('strait_app');",
 		"SELECT record_grant_purge_role('strait_purge');",
+		"ALTER ROLE strait_dashboard LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
+		"SELECT strait_setup_dashboard_role('strait_dashboard');",
 	} {
 		requireContains(t, script, want)
 	}
 	require.NotContains(t, script, "GRANT strait_purge", "the server must not inherit the delete")
 
+	// The dashboard connects as its own role and is given none of the other
+	// credentials that its env file carries.
+	dashboard := indentedBlock(selfhost, "x-dashboard-env: &dashboard-env", "")
+	requireContains(t, dashboard, "AUTH_DATABASE_URL: postgres://strait_dashboard:${STRAIT_DASHBOARD_DB_PASSWORD:"+required)
+	require.NotContains(t, selfhost, "AUTH_DATABASE_URL: "+owner)
+	for _, name := range []string{
+		"POSTGRES_PASSWORD", "STRAIT_APP_DB_PASSWORD", "STRAIT_PURGE_DB_PASSWORD", "STRAIT_DASHBOARD_DB_PASSWORD",
+		"DATABASE_URL", "DATABASE_DIRECT_URL", "DATABASE_PURGE_URL",
+		"JWT_SIGNING_KEY", "ENCRYPTION_KEY", "SECRET_ENCRYPTION_KEY",
+	} {
+		requireContains(t, dashboard, "\n  "+name+`: ""`)
+	}
+	for _, service := range []string{"  strait-app-migrate:", "  strait-app:"} {
+		block := indentedBlock(selfhost, service, "  ")
+		requireContains(t, block, "<<: *dashboard-env")
+		require.NotContains(t, block, "AUTH_DATABASE_URL:", service)
+	}
+	requireServiceDependency(t, selfhost, "strait-app-migrate:", "strait-roles:", "condition: service_completed_successfully")
+
 	initScript := readRepoFile(t, "../../../../packages/scripts/selfhost-init.sh")
-	for _, name := range []string{"POSTGRES_PASSWORD", "STRAIT_APP_DB_PASSWORD", "STRAIT_PURGE_DB_PASSWORD"} {
+	for _, name := range []string{
+		"POSTGRES_PASSWORD", "STRAIT_APP_DB_PASSWORD", "STRAIT_PURGE_DB_PASSWORD", "STRAIT_DASHBOARD_DB_PASSWORD",
+	} {
 		requireContains(t, initScript, name+"=$(gen_hex)")
 	}
 }

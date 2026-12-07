@@ -78,4 +78,5 @@ DROP FUNCTION IF EXISTS
     event_outbox_add_partition(date, uuid, uuid),
     enqueue_outbox_history_add_partition(date),
     outbox_drop_partition(text),
-    strait_grant_app_role(name);
+    strait_grant_app_role(name),
+    strait_setup_dashboard_role(name);

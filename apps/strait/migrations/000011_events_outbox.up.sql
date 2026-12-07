@@ -644,3 +644,28 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION strait_grant_app_role(name) FROM PUBLIC;
+
+-- The dashboard keeps its sign-in tables in a schema that its own role owns. That role has no
+-- grant on any Strait table, and no other role has one on its schema. The owner runs this after
+-- migrating; running it again changes nothing. A caller that is not a superuser must be a member
+-- of the role.
+CREATE FUNCTION strait_setup_dashboard_role(p_role name) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    found record;
+BEGIN
+    CREATE SCHEMA IF NOT EXISTS strait_dashboard;
+    EXECUTE format('ALTER SCHEMA strait_dashboard OWNER TO %I', p_role);
+    -- A restore into a cluster without the role leaves the tables with the database owner.
+    FOR found IN SELECT tablename FROM pg_tables
+        WHERE schemaname = 'strait_dashboard' AND tableowner <> p_role
+    LOOP
+        EXECUTE format('ALTER TABLE strait_dashboard.%I OWNER TO %I', found.tablename, p_role);
+    END LOOP;
+    -- The dashboard names no schema in its SQL.
+    EXECUTE format('ALTER ROLE %I IN DATABASE %I SET search_path = strait_dashboard',
+        p_role, current_database());
+END;
+$$;
+REVOKE ALL ON FUNCTION strait_setup_dashboard_role(name) FROM PUBLIC;

@@ -44,18 +44,19 @@ Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `I
 
 ## Database roles
 
-The stack uses three database roles:
+The stack uses four database roles:
 
 | Role | Used by | Can do |
 |---|---|---|
-| `strait` | Migrations, role setup, and the dashboard | Everything; it owns the database. |
+| `strait` | Migrations and role setup | Everything; it owns the database. |
 | `strait_app` | The Strait server (`DATABASE_URL`) | Read and write rows. It is not a superuser, owns no table, and cannot change or delete audit log entries. |
 | `strait_purge` | The server's purge job (`DATABASE_PURGE_URL`) | Delete the audit log of a project that was purged, and nothing else. |
+| `strait_dashboard` | The dashboard (`AUTH_DATABASE_URL`) | Own the `strait_dashboard` schema, where the sign-in tables live. It cannot read Strait's tables, and `strait_app` cannot read its schema. |
 
 `packages/scripts/selfhost-init.sh` writes a password for each into `.env.selfhost`, and the
 `strait-roles` service applies them after the migrations on every start. On an installation created
-without them, run the script once before starting: it adds the two server passwords and leaves the
-others as they are. The owner password of an existing database stays what it was.
+without them, run the script once before starting: it adds the missing role passwords and leaves
+the others as they are. The owner password of an existing database stays what it was.
 
 `strait_app` reads every project when a session names none, which is how background work runs. See
 [tenant isolation](apps/docs/guides/security.mdx#tenant-isolation-in-the-database).

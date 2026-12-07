@@ -208,6 +208,65 @@ func TestGrantedAppRole(t *testing.T) {
 			"a session that names no project reads every project")
 	})
 
+	t.Run("the dashboard has a schema of its own", func(t *testing.T) {
+		dashboard := "dash_probe_" + suffix
+		owner("CREATE ROLE " + dashboard + " LOGIN PASSWORD 'probe' NOSUPERUSER NOBYPASSRLS")
+		owner("SELECT strait_setup_dashboard_role($1)", dashboard)
+		dashboardURL := *ownerURL
+		dashboardURL.User = url.UserPassword(dashboard, "probe")
+		dashboardPool, err := pgxpool.New(ctx, dashboardURL.String())
+		require.NoError(t, err)
+		t.Cleanup(dashboardPool.Close)
+
+		_, err = dashboardPool.Exec(ctx, `CREATE TABLE account (id text)`)
+		require.NoError(t, err)
+		assert.True(t, exists(t, "strait_dashboard.account"), "its tables land in its schema")
+
+		// A restored table can belong to the database owner. Running it again hands it back.
+		owner(`CREATE TABLE strait_dashboard.session (id text)`)
+		owner("SELECT strait_setup_dashboard_role($1)", dashboard)
+		_, err = dashboardPool.Exec(ctx, `INSERT INTO session VALUES ('s')`)
+		require.NoError(t, err)
+
+		for _, query := range []string{
+			`SELECT id FROM strait_dashboard.account`,
+			`INSERT INTO strait_dashboard.session VALUES ('planted')`,
+			`CREATE TABLE strait_dashboard.planted (id int)`,
+			`SELECT strait_setup_dashboard_role('` + role + `')`,
+		} {
+			_, err := pool.Exec(ctx, query)
+			var pgErr *pgconn.PgError
+			if assert.ErrorAs(t, err, &pgErr, query) {
+				assert.Equal(t, "42501", pgErr.Code, "%s: %s", query, pgErr.Message)
+			}
+		}
+
+		names := func(query string) []string {
+			rows, err := ownerPool.Query(ctx, query, dashboard)
+			require.NoError(t, err)
+			found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			require.NoError(t, err)
+			return found
+		}
+		assert.Empty(t, names(`
+			SELECT c.oid::regclass::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'strait_dashboard')
+			  AND has_schema_privilege($1::name, n.oid, 'USAGE')
+			  AND CASE
+			        WHEN c.relkind = 'S' THEN has_sequence_privilege($1::name, c.oid, 'USAGE, SELECT, UPDATE')
+			        WHEN c.relkind IN ('r', 'p', 'v', 'm', 'f') THEN
+			          has_table_privilege($1::name, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
+			          OR has_any_column_privilege($1::name, c.oid, 'SELECT, INSERT, UPDATE')
+			        ELSE false
+			      END`), "relations the dashboard role can reach outside its schema")
+		assert.Empty(t, names(`
+			SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+			WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+			  AND has_schema_privilege($1::name, n.oid, 'USAGE')
+			  AND has_function_privilege($1::name, p.oid, 'EXECUTE')`),
+			"functions the dashboard role can run with their owner's rights")
+	})
+
 	t.Run("it can do nothing an owner can", func(t *testing.T) {
 		for _, query := range []string{
 			`CREATE TABLE public.planted (id int)`,

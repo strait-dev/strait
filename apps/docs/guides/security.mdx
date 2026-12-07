@@ -127,6 +127,8 @@ That second layer does not cover everything. The server's database role, `strait
 
 On those paths only the project filter of each query separates tenants. Row level security also does not protect against someone who holds the `strait_app` password, because any database session can change the setting. Guard that password as you guard the owner's, and keep the database port closed to other machines.
 
+The dashboard can connect with a role of its own that cannot read Strait's tables, as the Compose stack does; the server's role cannot read the dashboard's sign-in tables. See [Database Roles](/guides/deployment#database-roles).
+
 ## Actor Identity & Audit Trail
 
 Every mutation records which actor performed it:

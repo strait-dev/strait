@@ -73,7 +73,7 @@ make selfhost-reset   # stop and wipe data and secrets
 
 The button forks the repo and starts a Vercel import. Keep the root directory set to `apps/app` and use the build command documented in [apps/app/README.md](https://github.com/strait-dev/strait/blob/master/apps/app/README.md).
 
-The dashboard still needs a Strait API server. Run the API with Option 1, on a VPS, or on any public host Vercel can reach, then point `STRAIT_API_URL` at it in Vercel environment variables. `AUTH_DATABASE_URL` must point at a PostgreSQL database reachable from Vercel. Set `BETTER_AUTH_URL` to the final dashboard origin so cookies and OAuth callback URLs are scoped correctly.
+The dashboard still needs a Strait API server. Run the API with Option 1, on a VPS, or on any public host Vercel can reach, then point `STRAIT_API_URL` at it in Vercel environment variables. `AUTH_DATABASE_URL` must point at a PostgreSQL database reachable from Vercel. If that is Strait's database, give the dashboard a [role of its own](/guides/deployment#dashboard-role). Set `BETTER_AUTH_URL` to the final dashboard origin so cookies and OAuth callback URLs are scoped correctly.
 
 ## Dependencies
 
@@ -112,9 +112,10 @@ The full list lives in [Environment Variables](/configuration/environment-variab
 
 | Role | Used by | Can do |
 |---|---|---|
-| `strait` | Migrations, role setup, and the dashboard | Everything; it owns the database. |
+| `strait` | Migrations and role setup | Everything; it owns the database. |
 | `strait_app` | The Strait server (`DATABASE_URL`) | Read and write rows. It is not a superuser, owns no table, and cannot change or delete audit log entries. |
 | `strait_purge` | The server's purge job (`DATABASE_PURGE_URL`) | Delete the audit log of a project that was purged, and nothing else. |
+| `strait_dashboard` | The dashboard (`AUTH_DATABASE_URL`) | Own the `strait_dashboard` schema, where the sign-in tables live. It cannot read Strait's tables, and `strait_app` cannot read its schema. |
 
 `./packages/scripts/selfhost-init.sh` writes their passwords into `.env.selfhost`, and the `strait-roles` service applies them after the migrations on every start. A backup does not carry database roles; after restoring onto a new PostgreSQL server, that service sets them up again.
 

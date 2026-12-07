@@ -106,6 +106,15 @@ transaction that names a project with `store.SetProjectContext` is held to it fo
 transaction that clears it. The setting is also one any session may change, so row level security
 never protects against someone who holds the role's password.
 
+### The dashboard's role
+
+`strait_setup_dashboard_role` (migration `000011`) creates the schema `strait_dashboard`, makes the
+given role its owner and sets it as that role's `search_path`, so the dashboard's sign-in tables are
+created there. The role has no grant on a Strait table, and the application role has none on that
+schema. PgQue's schema is closed to roles outside `pgque_reader` and `pgque_writer` (`000001`);
+upstream PgQue lets every role read it. The server reads no dashboard table, and the dashboard
+reaches Strait only through the API.
+
 ## Organizations
 
 An organization is a row in `organizations`. Its `external_ref` is the id the sign-in system

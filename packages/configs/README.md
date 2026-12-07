@@ -11,7 +11,7 @@ These files are mounted by Compose. Keep operational explanations in [SELFHOST.m
 | File | Purpose |
 |------|---------|
 | `postgres-init.sql` | Postgres bootstrap script that creates the `strait_app` runtime role before migrations run. Mounted into Postgres on first boot. |
-| `selfhost-roles.sql` | Gives the self-host stack's `strait_app` and `strait_purge` roles their passwords and rights. The `strait-roles` service runs it after the migrations. |
+| `selfhost-roles.sql` | Gives the self-host stack's `strait_app`, `strait_purge` and `strait_dashboard` roles their passwords and rights. The `strait-roles` service runs it after the migrations. |
 | `prometheus.yml` | Optional Prometheus scrape config for the `observability` Compose profile. It reads the internal secret from the file created by the Prometheus container entrypoint. |
 
 ## Usage

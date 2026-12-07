@@ -7074,6 +7074,11 @@ CREATE FUNCTION queue_maint_rotate_step2() RETURNS integer
 REVOKE ALL ON FUNCTION queue_maint_retry_events(), queue_maint_rotate_step1(text),
     queue_maint_rotate_step2() FROM PUBLIC;
 
+-- Upstream PgQue lets every role of the database read its tables, ready events included. Only
+-- the owner and the members of PgQue's roles use the schema here.
+REVOKE USAGE ON SCHEMA pgque FROM PUBLIC;
+GRANT USAGE ON SCHEMA pgque TO pgque_reader, pgque_writer;
+
 -- The queue part of strait_grant_app_role. The role is not made a member of pgque_admin, which may
 -- create objects in the schema PgQue's own functions resolve names in.
 CREATE FUNCTION queue_grant_app_role(p_role name) RETURNS void
