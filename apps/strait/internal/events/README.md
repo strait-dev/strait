@@ -100,10 +100,14 @@ entries in the `seq` ranges that `record.appended` events name.
    the fence on that same session, and drains. It wakes on a notification or after the poll interval (2 s). The
    database ends a listener session that sends nothing for 30 s; a running relay sends at least
    every 5 s, between batches too.
-3. A pass is one transaction: hold the fence, read up to 500 due events in `seq` order, write
-   each event's delivery rows under a savepoint, read the announced Record entries, append the
-   audit entries of the whole pass in one batch, publish live updates and invalidations, mark the
-   events. The append is last so that a chain's head is locked for the end of the pass only.
+3. A pass is one transaction: hold the fence and read up to 500 due events in `seq` order. It
+   then plans every row in memory, from one read of the delivery targets of the batch's projects
+   and one read of the runs something is to be sent about, and reads the announced Record entries.
+   Under one savepoint it inserts the webhook deliveries in one statement, the notification
+   deliveries in one, and appends the audit entries in one batch, last, so that a chain's head is
+   locked for the end of the pass only. It publishes live updates and invalidations and marks the
+   events in one statement. The number of round trips does not grow with the batch, and an event
+   that writes nothing costs none of its own.
 4. An event that fails keeps `attempts`, `last_error`, and `next_attempt_at` (backoff from 1 s,
    doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
 5. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record
@@ -131,9 +135,16 @@ entries in the `seq` ranges that `record.appended` events name.
 - The ClickHouse insert is outside any transaction. A relay replaced while it inserts leaves its
   rows there, and the successor inserts the batch again.
 - The relay writes rows and publishes to Redis and ClickHouse. It never calls a customer URL.
-- When the batch append fails, the pass rolls its rows back and does the batch again with each
-  audit entry under its event's savepoint, so an entry the Record refuses holds back its own event
-  and no other. That second try locks chain heads for the rest of the pass.
+- When any of those writes fails, the pass rolls the savepoint back and writes the events one at
+  a time, each under its own savepoint, so a delivery the database refuses or an entry the Record
+  refuses holds back its own event and the later ones of its aggregate, and no other. That second
+  try costs a few round trips per event and locks chain heads for the rest of the pass.
+- A result is read only for a run that a webhook subscription is told about.
+- Delivery targets are read in every pass and not cached, so a subscription or channel that is
+  removed or disabled gets nothing from a pass that starts afterwards. A target removed during a
+  pass can fail that pass's insert, and the retry reads the targets again.
+- Webhook, notification and audit payloads are encoded with their keys in alphabetical order. A
+  receiver may hash the bytes, so a new field goes in its place in that order.
 - The head lock still covers the Redis publish, which gives up after 2 s.
 - With a log drain, one pass forwards at most a batch's worth of entries (500). A further
   `record.appended` event waits for the next pass, which follows at once. An event that names more
@@ -153,14 +164,15 @@ entries in the `seq` ranges that `record.appended` events name.
 - Sinks take the project from the event row, never from its payload. A run id does come out of
   the payload, so what is read about a run is used only when the run is in the event's project,
   and an id that is not a UUID is not looked up.
-- The relay's queries take a `store.SystemScope`; the ones for a single project's rows take its
+- The relay's queries take a `store.SystemScope`: a pass covers many projects, so each row
+  carries its event's project. The ones for a single project's rows take its
   `store.ProjectScope`.
 - `last_error` holds the sink and the kind of failure only. An error's text can repeat a payload,
   a secret, or a URL with credentials.
 - A subscription gets one delivery per state change. A `dead_letter` run is sent as
   `run.failed`, and an `expired` one as `run.canceled`, to a subscription that names those.
-- The executor writes some webhook deliveries in the transaction that moves the run. The relay
-  skips a subscription that already has a delivery of the same type from that transaction.
+- The executor writes some webhook deliveries in the transaction that moves the run. The relay's
+  insert skips a subscription that already has a delivery of the same type from that transaction.
 - Run statements and capture triggers also write for sessions with no project context, so the
   `event_outbox` insert policy allows a session that never set one. Reads stay scoped. A run
   statement inserts without `RETURNING` or a conflict target, which that policy requires.

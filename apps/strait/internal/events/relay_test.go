@@ -60,6 +60,19 @@ type relayMemory struct {
 	appends []int
 	// refused is the subject of an entry the Record will not take.
 	refused string
+
+	// depth is the number of transactions open, and savepoints the number of
+	// nested ones that were opened.
+	depth, savepoints int
+	// targetReads counts the reads of delivery targets.
+	targetReads int
+	// detailIDs and resultIDs are the runs each read of run details asked for,
+	// and asked for the result of.
+	detailIDs, resultIDs [][]string
+	// webhookInserts and notificationInserts are the size of every insert tried.
+	webhookInserts, notificationInserts []int
+	// poisoned is a run whose webhook deliveries cannot be inserted.
+	poisoned string
 }
 
 var _ Store = (*relayMemory)(nil)
@@ -76,6 +89,11 @@ func newRelayMemory() *relayMemory {
 func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 	webhooks, notifications, audits := len(m.webhooks), len(m.notifications), len(m.audits)
 	published, outcomes := maps.Clone(m.published), maps.Clone(m.outcomes)
+	if m.depth > 0 {
+		m.savepoints++
+	}
+	m.depth++
+	defer func() { m.depth-- }()
 	if err := fn(m); err != nil {
 		m.webhooks, m.notifications, m.audits = m.webhooks[:webhooks], m.notifications[:notifications], m.audits[:audits]
 		m.published, m.outcomes = published, outcomes
@@ -170,47 +188,61 @@ func (m *relayMemory) PruneOutbox(context.Context, store.SystemScope, time.Time,
 	return 0, nil
 }
 
-func (m *relayMemory) ListOutboxRunDetails(context.Context, store.SystemScope, []string) (map[string]store.OutboxRunDetail, error) {
-	return maps.Clone(m.details), nil
-}
-
-func (m *relayMemory) ListWebhookSubscriptions(_ context.Context, projectID string) ([]domain.WebhookSubscription, error) {
-	var out []domain.WebhookSubscription
-	for _, sub := range m.subscriptions {
-		if sub.ProjectID == projectID {
-			out = append(out, sub)
+// ListOutboxRunDetails mirrors the query: a result comes back only for the runs
+// it was asked for.
+func (m *relayMemory) ListOutboxRunDetails(_ context.Context, _ store.SystemScope, runIDs, withResult []string) (map[string]store.OutboxRunDetail, error) {
+	m.detailIDs = append(m.detailIDs, slices.Clone(runIDs))
+	m.resultIDs = append(m.resultIDs, slices.Clone(withResult))
+	details := maps.Clone(m.details)
+	for id, detail := range details {
+		if !slices.Contains(withResult, id) {
+			detail.Result = nil
+			details[id] = detail
 		}
 	}
-	return out, nil
+	return details, nil
 }
 
-func (m *relayMemory) RunWebhookDeliveryExists(context.Context, store.ProjectScope, string, string, string, time.Time) (bool, error) {
-	return false, nil
+func (m *relayMemory) ListOutboxSinkTargets(_ context.Context, _ store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error) {
+	m.targetReads++
+	var targets store.OutboxSinkTargets
+	for _, sub := range m.subscriptions {
+		if sub.Active && slices.Contains(projectIDs, sub.ProjectID) {
+			targets.Webhooks = append(targets.Webhooks, store.OutboxWebhookTarget{
+				ID: sub.ID, ProjectID: sub.ProjectID, URL: sub.WebhookURL, EventTypes: sub.EventTypes,
+			})
+		}
+	}
+	for _, channel := range m.channels {
+		if channel.Enabled && slices.Contains(projectIDs, channel.ProjectID) {
+			targets.Channels = append(targets.Channels, store.OutboxChannelTarget{ID: channel.ID, ProjectID: channel.ProjectID})
+		}
+	}
+	return targets, nil
 }
 
-func (m *relayMemory) CreateWebhookDelivery(_ context.Context, d *domain.WebhookDelivery) error {
+func (m *relayMemory) CreateOutboxWebhookDeliveries(_ context.Context, _ store.SystemScope, deliveries []store.OutboxWebhookDelivery) error {
+	m.webhookInserts = append(m.webhookInserts, len(deliveries))
 	if err := m.fail["webhook"]; err != nil {
 		return err
 	}
-	m.webhooks = append(m.webhooks, *d)
+	for _, d := range deliveries {
+		if m.poisoned != "" && d.Delivery.RunID == m.poisoned {
+			return errors.New("the delivery cannot be inserted")
+		}
+	}
+	for _, d := range deliveries {
+		m.webhooks = append(m.webhooks, d.Delivery)
+	}
 	return nil
 }
 
-func (m *relayMemory) ListEnabledNotificationChannels(_ context.Context, projectID string) ([]domain.NotificationChannel, error) {
-	var out []domain.NotificationChannel
-	for _, channel := range m.channels {
-		if channel.ProjectID == projectID {
-			out = append(out, channel)
-		}
-	}
-	return out, nil
-}
-
-func (m *relayMemory) CreateNotificationDelivery(_ context.Context, d *domain.NotificationDelivery) error {
+func (m *relayMemory) CreateOutboxNotificationDeliveries(_ context.Context, _ store.SystemScope, deliveries []domain.NotificationDelivery) error {
+	m.notificationInserts = append(m.notificationInserts, len(deliveries))
 	if err := m.fail["notification"]; err != nil {
 		return err
 	}
-	m.notifications = append(m.notifications, *d)
+	m.notifications = append(m.notifications, deliveries...)
 	return nil
 }
 
@@ -608,6 +640,169 @@ func TestRelayAppendsAPassTogether(t *testing.T) {
 		assert.Equal(t, memory.events[2].ID, memory.audits[0].ID)
 		assert.Empty(t, memory.webhooks)
 	})
+}
+
+func TestRelayWritesAPassAsSets(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-set-project")
+	runA, runB, runC := testutil.ID("relay-set-a"), testutil.ID("relay-set-b"), testutil.ID("relay-set-c")
+	newMemory := func(t *testing.T) *relayMemory {
+		t.Helper()
+		memory := newRelayMemory()
+		memory.subscriptions = []domain.WebhookSubscription{relaySubscription(project, "https://example.com/hook", "run.completed")}
+		memory.channels = []domain.NotificationChannel{relayChannel(project)}
+		return memory
+	}
+
+	t.Run("EVT-027 a pass reads its targets once and inserts once per table", func(t *testing.T) {
+		t.Parallel()
+		memory := newMemory(t)
+		for i, run := range []string{runA, runB, runC} {
+			memory.events = append(memory.events, relayRunEvent(t, i+1, project, run, topicRunStateChanged, "completed"))
+		}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, 1, memory.targetReads)
+		assert.Len(t, memory.detailIDs, 1)
+		assert.Equal(t, []int{3}, memory.webhookInserts)
+		assert.Equal(t, []int{3}, memory.notificationInserts)
+		assert.Equal(t, []int{3}, memory.appends)
+		assert.Equal(t, 1, memory.savepoints, "one savepoint holds the writes of the pass")
+	})
+
+	t.Run("EVT-028 events that write nothing take no savepoint", func(t *testing.T) {
+		t.Parallel()
+		memory := newRelayMemory()
+		for i, run := range []string{runA, runB, runC} {
+			memory.events = append(memory.events, relayRunEvent(t, i+1, project, run, topicRunStateChanged, "running"))
+		}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Zero(t, memory.savepoints)
+		assert.Empty(t, memory.detailIDs, "a run nothing is sent about is not read")
+		assert.Empty(t, memory.webhookInserts)
+		assert.Empty(t, memory.notificationInserts)
+		assert.Len(t, memory.published, 3)
+	})
+
+	t.Run("EVT-060 EVT-055 a delivery that cannot be inserted holds back its aggregate only", func(t *testing.T) {
+		t.Parallel()
+		memory := newMemory(t)
+		memory.poisoned = runA
+		before := relayRunEvent(t, 1, project, runA, topicRunCreated, "queued")
+		poison := relayRunEvent(t, 2, project, runA, topicRunStateChanged, "completed")
+		behind := relayRunEvent(t, 3, project, runA, topicRunDeleted, "completed")
+		other := relayRunEvent(t, 4, project, runB, topicRunStateChanged, "completed")
+		memory.events = []store.OutboxEvent{before, poison, behind, other}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, []string{before.ID, other.ID}, envelopeIDs(t, sinks.messages))
+		assert.ElementsMatch(t, []string{before.ID, other.ID}, slices.Collect(maps.Keys(memory.published)))
+		assert.Equal(t, "webhook deliveries: failed", memory.outcomes[poison.ID].Error)
+		assert.Equal(t, 1, memory.outcomes[poison.ID].Attempts)
+		assert.Zero(t, memory.outcomes[behind.ID].Attempts)
+		require.Len(t, memory.webhooks, 1)
+		assert.Equal(t, runB, memory.webhooks[0].RunID)
+		require.Len(t, memory.notifications, 1)
+		assert.Len(t, memory.audits, 2)
+		assert.Equal(t, []int{2, 1, 1}, memory.webhookInserts, "together, then one event at a time")
+	})
+
+	t.Run("EVT-060 a delivery that cannot be built holds back its aggregate only", func(t *testing.T) {
+		t.Parallel()
+		memory := newMemory(t)
+		memory.details = map[string]store.OutboxRunDetail{runA: {ProjectID: project, Result: json.RawMessage(`{`)}}
+		poison := relayRunEvent(t, 1, project, runA, topicRunStateChanged, "completed")
+		behind := relayRunEvent(t, 2, project, runA, topicRunDeleted, "completed")
+		other := relayRunEvent(t, 3, project, runB, topicRunStateChanged, "completed")
+		memory.events = []store.OutboxEvent{poison, behind, other}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, []string{other.ID}, slices.Collect(maps.Keys(memory.published)))
+		assert.Equal(t, "webhook deliveries: failed", memory.outcomes[poison.ID].Error)
+		assert.Zero(t, memory.outcomes[behind.ID].Attempts)
+		assert.Len(t, memory.webhooks, 1)
+		assert.Len(t, memory.audits, 1)
+	})
+
+	t.Run("EVT-027 a result is read only for a run a subscription is told about", func(t *testing.T) {
+		t.Parallel()
+		memory := newMemory(t)
+		memory.details = map[string]store.OutboxRunDetail{
+			runA: {ProjectID: project, Result: json.RawMessage(`{"n":1}`)},
+			runB: {ProjectID: project, Result: json.RawMessage(`{"n":2}`), Error: "boom"},
+		}
+		memory.events = []store.OutboxEvent{
+			relayRunEvent(t, 1, project, runA, topicRunStateChanged, "completed"),
+			relayRunEvent(t, 2, project, runB, topicRunStateChanged, "failed"),
+		}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		require.Len(t, memory.detailIDs, 1)
+		assert.ElementsMatch(t, []string{runA, runB}, memory.detailIDs[0], "channels hear of both")
+		assert.Equal(t, []string{runA}, memory.resultIDs[0])
+		require.Len(t, memory.webhooks, 1)
+		assert.Contains(t, string(memory.webhooks[0].Payload), `"result":{"n":1}`)
+	})
+}
+
+// A receiver may store or hash what it is sent, and the Record hashes an entry's
+// details, so the bytes are part of the contract.
+func TestRelayPayloadBytes(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-bytes-project")
+	runID := testutil.ID("relay-bytes-run")
+	job := testutil.ID("relay-job")
+
+	for name, detail := range map[string]store.OutboxRunDetail{
+		"EVT-027 with a result and an error": {ProjectID: project, Result: json.RawMessage(`{"b":1,"a":"<>"}`), Error: "a<b"},
+		"EVT-027 with neither":               {ProjectID: project},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			memory := newRelayMemory()
+			memory.subscriptions = []domain.WebhookSubscription{relaySubscription(project, "https://example.com", "*")}
+			memory.channels = []domain.NotificationChannel{relayChannel(project)}
+			memory.details = map[string]store.OutboxRunDetail{runID: detail}
+			event := relayRunEvent(t, 1, project, runID, topicRunStateChanged, "completed")
+			memory.events = []store.OutboxEvent{event}
+			relay, _ := newTestRelay(t, memory)
+
+			require.NoError(t, relay.Drain(t.Context()))
+
+			encoded := func(fields map[string]any) string {
+				out, err := json.Marshal(fields)
+				require.NoError(t, err)
+				return string(out)
+			}
+			require.Len(t, memory.webhooks, 1)
+			require.Len(t, memory.notifications, 1)
+			require.Len(t, memory.audits, 1)
+			assert.Equal(t, encoded(map[string]any{
+				"type": "run.completed", "run_id": runID, "job_id": job, "project_id": project, "status": "completed",
+				"attempt": 1, "result": detail.Result, "error": detail.Error, "timestamp": event.CreatedAt.UTC(),
+			}), string(memory.webhooks[0].Payload))
+			assert.Equal(t, encoded(map[string]any{
+				"event_type": "run.completed", "run_id": runID, "job_id": job, "project_id": project,
+				"status": "completed", "attempt": 1, "error": detail.Error, "timestamp": event.CreatedAt.UTC(),
+			}), string(memory.notifications[0].Payload))
+			assert.Equal(t, encoded(map[string]any{
+				"schema_version": runAuditSchema, "event_id": event.ID, "run_id": runID, "job_id": job,
+				"project_id": project, "status": "completed", "attempt": 1, "change": "state_changed",
+				"changed_at": event.CreatedAt.UTC(),
+			}), string(memory.audits[0].Details))
+		})
+	}
 }
 
 func TestRelayBackoff(t *testing.T) {

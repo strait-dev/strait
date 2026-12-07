@@ -450,7 +450,7 @@ func TestListOutboxRunDetails(t *testing.T) {
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx, run))
 
-	details, err := q.ListOutboxRunDetails(ctx, store.NewSystemScope("outbox-relay"), []string{run.ID})
+	details, err := q.ListOutboxRunDetails(ctx, store.NewSystemScope("outbox-relay"), []string{run.ID}, nil)
 
 	require.NoError(t, err)
 	require.Contains(t, details, run.ID)

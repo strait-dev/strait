@@ -83,22 +83,25 @@ func (r *Relay) exportPass(ctx context.Context, fence int64) (int, error) {
 		if err != nil || len(batch) == 0 {
 			return err
 		}
-		var runIDs []string
+		var (
+			runIDs     []string
+			finishings []*batchEvent
+		)
 		for _, event := range batch {
 			ids = append(ids, event.ID)
-			if run, ok := decodeRun(event); ok && finished(event, run) {
-				runIDs = append(runIDs, run.RunID)
+			if e := decodeEvent(event); e.finished() {
+				finishings = append(finishings, e)
+				runIDs = append(runIDs, e.run.RunID)
 			}
 		}
 		slices.Sort(runIDs)
-		details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs))
+		details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), nil)
 		if err != nil {
 			return err
 		}
-		for _, event := range batch {
-			if run, ok := decodeRun(event); ok && finished(event, run) {
-				pending = append(pending, pendingExport{event: event, record: analyticsRecord(event, run, runDetail(details, event.ProjectID, run.RunID))})
-			}
+		for _, e := range finishings {
+			detail := runDetail(details, e.event.ProjectID, e.run.RunID)
+			pending = append(pending, pendingExport{event: e.event, record: analyticsRecord(e.event, *e.run, detail)})
 		}
 		return nil
 	})

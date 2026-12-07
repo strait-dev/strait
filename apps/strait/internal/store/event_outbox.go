@@ -358,8 +358,9 @@ func (q *Queries) ReadOutboxBacklog(ctx context.Context, system SystemScope) (Ou
 
 // ListOutboxRunDetails returns what the sinks need about each run, from the live
 // table or the history table. A run that is gone, or an id that is not a uuid,
-// has no entry.
-func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, runIDs []string) (map[string]OutboxRunDetail, error) {
+// has no entry. A result can be large, so it is read only for the runs named in
+// withResult.
+func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, runIDs, withResult []string) (map[string]OutboxRunDetail, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxRunDetails")
 	defer span.End()
 
@@ -372,10 +373,11 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 		return details, nil
 	}
 	const query = `
-		SELECT id::text, project_id::text, triggered_by, COALESCE(version_id::text, ''), created_at, result, COALESCE(error, ''), tags
+		SELECT id::text, project_id::text, triggered_by, COALESCE(version_id::text, ''), created_at,
+		       CASE WHEN id = ANY($2::uuid[]) THEN result END, COALESCE(error, ''), tags
 		FROM runs
 		WHERE id = ANY($1::uuid[])`
-	rows, err := q.db.Query(ctx, query, runIDs)
+	rows, err := q.db.Query(ctx, query, runIDs, outboxRunIDs(withResult))
 	if err != nil {
 		return nil, fmt.Errorf("list outbox run details: %w", err)
 	}
@@ -399,25 +401,6 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 		return nil, fmt.Errorf("list outbox run details: %w", err)
 	}
 	return details, nil
-}
-
-// RunWebhookDeliveryExists reports whether the transaction that began at writtenAt
-// already wrote this delivery. A writer that creates deliveries with the state
-// change shares the event's transaction time.
-func (q *Queries) RunWebhookDeliveryExists(ctx context.Context, scope ProjectScope, runID, subscriptionID, eventType string, writtenAt time.Time) (bool, error) {
-	projectID, _, err := bindScope(ctx, scope)
-	if err != nil {
-		return false, fmt.Errorf("find run webhook delivery: %w", err)
-	}
-	const query = `
-		SELECT EXISTS (
-			SELECT 1 FROM webhook_deliveries
-			WHERE project_id = $5 AND run_id = $1 AND subscription_id = $2 AND created_at = $4 AND payload->>'type' = $3)`
-	var exists bool
-	if err := q.db.QueryRow(ctx, query, runID, subscriptionID, eventType, writtenAt, projectID).Scan(&exists); err != nil {
-		return false, fmt.Errorf("find run webhook delivery: %w", err)
-	}
-	return exists, nil
 }
 
 const outboxPartitionPrefix = "event_outbox_p"

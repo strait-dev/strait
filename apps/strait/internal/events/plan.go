@@ -1,0 +1,212 @@
+package events
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+
+	"github.com/google/uuid"
+	"github.com/samber/lo"
+)
+
+// A pass first builds, in memory, every row its events call for, from two reads
+// that cover all of them: where they may deliver to, and the parts of their runs
+// the events do not carry. Only then does it write.
+
+// batchEvent is one event of a pass: decoded once for every sink, then given the
+// rows it calls for.
+type batchEvent struct {
+	event store.OutboxEvent
+	// run is nil for an event that is not about a run. Its project is the
+	// event's, never one read from the payload.
+	run *runPayload
+
+	// hooks and channels are the targets the event is to be delivered to.
+	hooks    []hookMatch
+	channels []store.OutboxChannelTarget
+
+	webhooks      []store.OutboxWebhookDelivery
+	notifications []domain.NotificationDelivery
+	entry         *domain.AuditEvent
+	// err is why the rows could not be built.
+	err error
+}
+
+// hookMatch is a subscription and the event type it gets the run's new state as.
+type hookMatch struct {
+	target    store.OutboxWebhookTarget
+	eventType string
+}
+
+func decodeEvent(event store.OutboxEvent) *batchEvent {
+	e := &batchEvent{event: event}
+	if run, ok := decodeRun(event); ok {
+		run.ProjectID = event.ProjectID
+		e.run = &run
+	}
+	return e
+}
+
+func (e *batchEvent) aggregate() aggregateKey {
+	return aggregateKey{projectID: e.event.ProjectID, kind: e.event.AggregateType, id: e.event.AggregateID}
+}
+
+// fansOut reports whether the event is one the delivery sinks and the Record are
+// told about: a run event of a project.
+func (e *batchEvent) fansOut() bool {
+	return e.run != nil && e.event.ProjectID != uuid.Nil.String()
+}
+
+// finished reports whether the event is a run reaching a final state.
+func (e *batchEvent) finished() bool {
+	return e.run != nil && finished(e.event, *e.run)
+}
+
+// mayDeliver reports whether a subscription or a channel could ask for the event.
+func (e *batchEvent) mayDeliver() bool {
+	if !e.fansOut() || e.event.Topic == topicRunDeleted {
+		return false
+	}
+	_, known := runState(e.run.State)
+	return known
+}
+
+// writes reports whether the event has rows.
+func (e *batchEvent) writes() bool {
+	return len(e.webhooks) > 0 || len(e.notifications) > 0 || e.entry != nil
+}
+
+// admit decodes the batch and sets aside for the next pass what would take the
+// log drain past its bound, with everything behind it in the same aggregate. One
+// event can announce a whole batch of entries, so what a pass hands the drain is
+// bounded by entries and not by events.
+func (r *Relay) admit(batch []store.OutboxEvent) (admitted []*batchEvent, announced []store.RecordRange, deferred bool) {
+	admitted = make([]*batchEvent, 0, len(batch))
+	waiting := make(map[aggregateKey]bool)
+	var forwarded int64
+	for _, event := range batch {
+		e := decodeEvent(event)
+		if waiting[e.aggregate()] {
+			continue
+		}
+		if appended, ok := r.announces(event); ok {
+			size := appended.LastSeq - appended.FirstSeq + 1
+			if forwarded > 0 && forwarded+size > int64(r.cfg.BatchSize) {
+				waiting[e.aggregate()], deferred = true, true
+				continue
+			}
+			forwarded += size
+			announced = append(announced, appended)
+		}
+		admitted = append(admitted, e)
+	}
+	return admitted, announced, deferred
+}
+
+// plan builds the rows of the events. It leaves out the events behind one whose
+// rows cannot be built, in the same aggregate.
+func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*batchEvent, error) {
+	if err := matchTargets(ctx, tx, events); err != nil {
+		return nil, err
+	}
+	details, err := listRunDetails(ctx, tx, events)
+	if err != nil {
+		return nil, err
+	}
+	due := time.Now()
+	held := make(map[aggregateKey]bool)
+	return slices.DeleteFunc(events, func(e *batchEvent) bool {
+		if held[e.aggregate()] {
+			return true
+		}
+		if e.fansOut() {
+			if e.err = r.build(e, runDetail(details, e.event.ProjectID, e.run.RunID), due); e.err != nil {
+				held[e.aggregate()] = true
+			}
+		}
+		return false
+	}), nil
+}
+
+// matchTargets reads, once for the pass, the delivery targets of the projects
+// whose events may have one, and gives each event those that ask for it.
+func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
+	var projects []string
+	for _, e := range events {
+		if e.mayDeliver() {
+			projects = append(projects, e.event.ProjectID)
+		}
+	}
+	if len(projects) == 0 {
+		return nil
+	}
+	slices.Sort(projects)
+	targets, err := tx.ListOutboxSinkTargets(ctx, relayScope, slices.Compact(projects))
+	if err != nil {
+		return fmt.Errorf("load delivery targets: %w", err)
+	}
+	hooks := lo.GroupBy(targets.Webhooks, func(t store.OutboxWebhookTarget) string { return t.ProjectID })
+	channels := lo.GroupBy(targets.Channels, func(t store.OutboxChannelTarget) string { return t.ProjectID })
+	for _, e := range events {
+		if !e.mayDeliver() {
+			continue
+		}
+		state, _ := runState(e.run.State)
+		for _, hook := range hooks[e.event.ProjectID] {
+			if eventType := subscribedType(hook.EventTypes, state); eventType != "" {
+				e.hooks = append(e.hooks, hookMatch{target: hook, eventType: eventType})
+			}
+		}
+		if e.finished() {
+			e.channels = channels[e.event.ProjectID]
+		}
+	}
+	return nil
+}
+
+// listRunDetails reads the runs something is to be sent about, with the result of
+// those a subscription is told about.
+func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[string]store.OutboxRunDetail, error) {
+	var runIDs, withResult []string
+	for _, e := range events {
+		if len(e.hooks) > 0 {
+			withResult = append(withResult, e.run.RunID)
+		}
+		if len(e.hooks) > 0 || len(e.channels) > 0 {
+			runIDs = append(runIDs, e.run.RunID)
+		}
+	}
+	if len(runIDs) == 0 {
+		return nil, nil
+	}
+	slices.Sort(runIDs)
+	slices.Sort(withResult)
+	details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), slices.Compact(withResult))
+	if err != nil {
+		return nil, fmt.Errorf("load run details: %w", err)
+	}
+	return details, nil
+}
+
+// build turns a run event and its matches into rows. The event gets all of them
+// or, on an error, none.
+func (r *Relay) build(e *batchEvent, detail store.OutboxRunDetail, due time.Time) error {
+	entry, err := auditEntry(e.event, *e.run)
+	if err != nil {
+		return &sinkError{sink: sinkAudit, err: err}
+	}
+	webhooks, err := r.webhookRows(e, detail, due)
+	if err != nil {
+		return &sinkError{sink: sinkWebhook, err: err}
+	}
+	notifications, err := notificationRows(e, detail, due)
+	if err != nil {
+		return &sinkError{sink: sinkNotification, err: err}
+	}
+	e.entry, e.webhooks, e.notifications = entry, webhooks, notifications
+	return nil
+}

@@ -28,12 +28,10 @@ type Store interface {
 	EnsureOutboxPartitions(ctx context.Context, system store.SystemScope, from time.Time, days int) error
 	PruneOutbox(ctx context.Context, system store.SystemScope, doneBefore, failedBefore time.Time) (int, error)
 
-	ListOutboxRunDetails(ctx context.Context, system store.SystemScope, runIDs []string) (map[string]store.OutboxRunDetail, error)
-	ListWebhookSubscriptions(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
-	RunWebhookDeliveryExists(ctx context.Context, scope store.ProjectScope, runID, subscriptionID, eventType string, writtenAt time.Time) (bool, error)
-	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
-	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
-	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
+	ListOutboxSinkTargets(ctx context.Context, system store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error)
+	ListOutboxRunDetails(ctx context.Context, system store.SystemScope, runIDs, withResult []string) (map[string]store.OutboxRunDetail, error)
+	CreateOutboxWebhookDeliveries(ctx context.Context, system store.SystemScope, deliveries []store.OutboxWebhookDelivery) error
+	CreateOutboxNotificationDeliveries(ctx context.Context, system store.SystemScope, deliveries []domain.NotificationDelivery) error
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	ListRecordRanges(ctx context.Context, system store.SystemScope, ranges []store.RecordRange) ([]domain.AuditEvent, error)
 }

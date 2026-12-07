@@ -85,36 +85,6 @@ func finished(event store.OutboxEvent, run runPayload) bool {
 	return ok && state.IsFinal() && event.Topic != topicRunDeleted
 }
 
-// fanout holds what one pass has read for its sinks.
-type fanout struct {
-	relay         *Relay
-	details       map[string]store.OutboxRunDetail
-	subscriptions map[string][]domain.WebhookSubscription
-	channels      map[string][]domain.NotificationChannel
-}
-
-// newFanout reads, in one query, the parts of the batch's runs that their events
-// do not carry.
-func (r *Relay) newFanout(ctx context.Context, tx Store, batch []store.OutboxEvent) (*fanout, error) {
-	var runIDs []string
-	for _, event := range batch {
-		if run, ok := decodeRun(event); ok && event.Topic != topicRunDeleted {
-			runIDs = append(runIDs, run.RunID)
-		}
-	}
-	slices.Sort(runIDs)
-	details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs))
-	if err != nil {
-		return nil, fmt.Errorf("load run details: %w", err)
-	}
-	return &fanout{
-		relay:         r,
-		details:       details,
-		subscriptions: map[string][]domain.WebhookSubscription{},
-		channels:      map[string][]domain.NotificationChannel{},
-	}, nil
-}
-
 // runDetail returns what was read about the run, when the run is in the event's
 // project. The run id comes out of the payload, so it is not trusted to be.
 func runDetail(details map[string]store.OutboxRunDetail, projectID, runID string) store.OutboxRunDetail {
@@ -124,35 +94,42 @@ func runDetail(details map[string]store.OutboxRunDetail, projectID, runID string
 	return store.OutboxRunDetail{}
 }
 
-// writes reports whether the event may call for rows.
-func (f *fanout) writes(event store.OutboxEvent) bool {
-	_, ok := decodeRun(event)
-	return ok && event.ProjectID != uuid.Nil.String()
+// The payload types declare their fields in the order of their keys, which is the
+// order they have always been written in: a receiver may store or hash the bytes,
+// and the Record hashes an entry's details.
+type runAuditDetails struct {
+	Attempt       int       `json:"attempt"`
+	Change        string    `json:"change"`
+	ChangedAt     time.Time `json:"changed_at"`
+	EventID       string    `json:"event_id"`
+	JobID         string    `json:"job_id"`
+	ProjectID     string    `json:"project_id"`
+	RunID         string    `json:"run_id"`
+	SchemaVersion string    `json:"schema_version"`
+	Status        string    `json:"status"`
 }
 
-// write creates the webhook and notification deliveries of a run event and
-// returns its audit entry, if it has one. The project is the event's, never one
-// read from its payload.
-func (f *fanout) write(ctx context.Context, tx Store, event store.OutboxEvent) (*domain.AuditEvent, error) {
-	run, ok := decodeRun(event)
-	if !ok {
-		return nil, nil
-	}
-	run.ProjectID = event.ProjectID
-	entry, err := auditEntry(event, run)
-	if err != nil {
-		return nil, &sinkError{sink: sinkAudit, err: err}
-	}
-	if event.Topic == topicRunDeleted {
-		return entry, nil
-	}
-	if err := f.webhooks(ctx, tx, event, run); err != nil {
-		return nil, &sinkError{sink: sinkWebhook, err: err}
-	}
-	if err := f.notifications(ctx, tx, event, run); err != nil {
-		return nil, &sinkError{sink: sinkNotification, err: err}
-	}
-	return entry, nil
+type runWebhookPayload struct {
+	Attempt   int             `json:"attempt"`
+	Error     string          `json:"error"`
+	JobID     string          `json:"job_id"`
+	ProjectID string          `json:"project_id"`
+	Result    json.RawMessage `json:"result"`
+	RunID     string          `json:"run_id"`
+	Status    string          `json:"status"`
+	Timestamp time.Time       `json:"timestamp"`
+	Type      string          `json:"type"`
+}
+
+type runNotificationPayload struct {
+	Attempt   int       `json:"attempt"`
+	Error     string    `json:"error"`
+	EventType string    `json:"event_type"`
+	JobID     string    `json:"job_id"`
+	ProjectID string    `json:"project_id"`
+	RunID     string    `json:"run_id"`
+	Status    string    `json:"status"`
+	Timestamp time.Time `json:"timestamp"`
 }
 
 // auditEntry records a run's creation, final state and deletion, and is nil for
@@ -170,16 +147,16 @@ func auditEntry(event store.OutboxEvent, run runPayload) (*domain.AuditEvent, er
 	default:
 		return nil, nil
 	}
-	details, err := json.Marshal(map[string]any{
-		"schema_version": runAuditSchema,
-		"event_id":       event.ID,
-		"run_id":         run.RunID,
-		"job_id":         run.JobID,
-		"project_id":     run.ProjectID,
-		"status":         run.State,
-		"attempt":        run.Attempt,
-		"change":         change,
-		"changed_at":     event.CreatedAt.UTC(),
+	details, err := json.Marshal(runAuditDetails{
+		Attempt:       run.Attempt,
+		Change:        change,
+		ChangedAt:     event.CreatedAt.UTC(),
+		EventID:       event.ID,
+		JobID:         run.JobID,
+		ProjectID:     run.ProjectID,
+		RunID:         run.RunID,
+		SchemaVersion: runAuditSchema,
+		Status:        run.State,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal audit details: %w", err)
@@ -196,74 +173,56 @@ func auditEntry(event store.OutboxEvent, run runPayload) (*domain.AuditEvent, er
 	}, nil
 }
 
-// webhooks queues one delivery per active subscription that asks for the run's
-// new state.
-func (f *fanout) webhooks(ctx context.Context, tx Store, event store.OutboxEvent, run runPayload) error {
-	state, ok := runState(run.State)
-	if !ok {
-		return nil
+// webhookRows builds one delivery per subscription that asks for the run's new
+// state.
+func (r *Relay) webhookRows(e *batchEvent, detail store.OutboxRunDetail, due time.Time) ([]store.OutboxWebhookDelivery, error) {
+	if len(e.hooks) == 0 {
+		return nil, nil
 	}
-	subscriptions, ok := f.subscriptions[run.ProjectID]
-	if !ok {
-		var err error
-		subscriptions, err = tx.ListWebhookSubscriptions(ctx, run.ProjectID)
-		if err != nil {
-			return err
+	rows := make([]store.OutboxWebhookDelivery, 0, len(e.hooks))
+	var (
+		eventType string
+		payload   []byte
+		err       error
+	)
+	for _, hook := range e.hooks {
+		// Subscriptions that get the state under the same name get the same bytes.
+		if hook.eventType != eventType {
+			eventType = hook.eventType
+			payload, err = json.Marshal(runWebhookPayload{
+				Attempt:   e.run.Attempt,
+				Error:     detail.Error,
+				JobID:     e.run.JobID,
+				ProjectID: e.run.ProjectID,
+				Result:    detail.Result,
+				RunID:     e.run.RunID,
+				Status:    e.run.State,
+				Timestamp: e.event.CreatedAt.UTC(),
+				Type:      eventType,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("marshal webhook payload: %w", err)
+			}
 		}
-		f.subscriptions[run.ProjectID] = subscriptions
-	}
-	scope, err := store.NewProjectScope(run.ProjectID)
-	if err != nil {
-		return fmt.Errorf("scope run webhooks: %w", err)
-	}
-	for _, sub := range subscriptions {
-		if !sub.Active || sub.ProjectID != run.ProjectID {
-			continue
-		}
-		eventType := subscribedType(sub.EventTypes, state)
-		if eventType == "" {
-			continue
-		}
-		written, err := tx.RunWebhookDeliveryExists(ctx, scope, run.RunID, sub.ID, eventType, event.CreatedAt)
-		if err != nil {
-			return err
-		}
-		if written {
-			continue
-		}
-		detail := runDetail(f.details, run.ProjectID, run.RunID)
-		payload, err := json.Marshal(map[string]any{
-			"type":       eventType,
-			"run_id":     run.RunID,
-			"job_id":     run.JobID,
-			"project_id": run.ProjectID,
-			"status":     run.State,
-			"attempt":    run.Attempt,
-			"result":     detail.Result,
-			"error":      detail.Error,
-			"timestamp":  event.CreatedAt.UTC(),
+		rows = append(rows, store.OutboxWebhookDelivery{
+			Delivery: domain.WebhookDelivery{
+				SubscriptionID: hook.target.ID,
+				RunID:          e.run.RunID,
+				JobID:          e.run.JobID,
+				ProjectID:      e.run.ProjectID,
+				WebhookURL:     hook.target.URL,
+				RetryPolicy:    domain.WebhookRetryPolicyExponential,
+				Status:         domain.WebhookStatusPending,
+				MaxAttempts:    r.cfg.WebhookMaxAttempts,
+				NextRetryAt:    &due,
+				Payload:        payload,
+				DedupeKey:      deliveryKey(e.event.ID, hook.target.ID),
+			},
+			EventType: eventType,
+			ChangedAt: e.event.CreatedAt,
 		})
-		if err != nil {
-			return fmt.Errorf("marshal webhook payload: %w", err)
-		}
-		due := time.Now()
-		if err := tx.CreateWebhookDelivery(ctx, &domain.WebhookDelivery{
-			SubscriptionID: sub.ID,
-			RunID:          run.RunID,
-			JobID:          run.JobID,
-			ProjectID:      run.ProjectID,
-			WebhookURL:     sub.WebhookURL,
-			RetryPolicy:    domain.WebhookRetryPolicyExponential,
-			Status:         domain.WebhookStatusPending,
-			MaxAttempts:    f.relay.cfg.WebhookMaxAttempts,
-			NextRetryAt:    &due,
-			Payload:        payload,
-			DedupeKey:      deliveryKey(event.ID, sub.ID),
-		}); err != nil {
-			return err
-		}
 	}
-	return nil
+	return rows, nil
 }
 
 // subscribedType returns the event type a subscription gets a run's new state as,
@@ -302,57 +261,40 @@ func notificationType(state domain.RunStateName) string {
 	}
 }
 
-// notifications queues one delivery per enabled channel when a run finishes.
-func (f *fanout) notifications(ctx context.Context, tx Store, event store.OutboxEvent, run runPayload) error {
-	if !finished(event, run) {
-		return nil
+// notificationRows builds one delivery per channel when a run finishes.
+func notificationRows(e *batchEvent, detail store.OutboxRunDetail, due time.Time) ([]domain.NotificationDelivery, error) {
+	if len(e.channels) == 0 {
+		return nil, nil
 	}
-	state, _ := runState(run.State)
-	channels, ok := f.channels[run.ProjectID]
-	if !ok {
-		var err error
-		channels, err = tx.ListEnabledNotificationChannels(ctx, run.ProjectID)
-		if err != nil {
-			return err
-		}
-		f.channels[run.ProjectID] = channels
-	}
-	if len(channels) == 0 {
-		return nil
-	}
+	state, _ := runState(e.run.State)
 	eventType := notificationType(state)
-	payload, err := json.Marshal(map[string]any{
-		"event_type": eventType,
-		"run_id":     run.RunID,
-		"job_id":     run.JobID,
-		"project_id": run.ProjectID,
-		"status":     run.State,
-		"attempt":    run.Attempt,
-		"error":      runDetail(f.details, run.ProjectID, run.RunID).Error,
-		"timestamp":  event.CreatedAt.UTC(),
+	payload, err := json.Marshal(runNotificationPayload{
+		Attempt:   e.run.Attempt,
+		Error:     detail.Error,
+		EventType: eventType,
+		JobID:     e.run.JobID,
+		ProjectID: e.run.ProjectID,
+		RunID:     e.run.RunID,
+		Status:    e.run.State,
+		Timestamp: e.event.CreatedAt.UTC(),
 	})
 	if err != nil {
-		return fmt.Errorf("marshal notification payload: %w", err)
+		return nil, fmt.Errorf("marshal notification payload: %w", err)
 	}
-	for _, channel := range channels {
-		if channel.ProjectID != run.ProjectID {
-			continue
-		}
-		due := time.Now()
-		if err := tx.CreateNotificationDelivery(ctx, &domain.NotificationDelivery{
+	rows := make([]domain.NotificationDelivery, 0, len(e.channels))
+	for _, channel := range e.channels {
+		rows = append(rows, domain.NotificationDelivery{
 			ChannelID:   channel.ID,
-			ProjectID:   run.ProjectID,
+			ProjectID:   e.run.ProjectID,
 			EventType:   eventType,
 			Payload:     payload,
 			Status:      "pending",
 			MaxAttempts: notificationMaxAttempts,
 			NextRetryAt: &due,
-			DedupeKey:   deliveryKey(event.ID, channel.ID),
-		}); err != nil {
-			return err
-		}
+			DedupeKey:   deliveryKey(e.event.ID, channel.ID),
+		})
 	}
-	return nil
+	return rows, nil
 }
 
 // realtimeEnvelope is what a live subscriber receives. A client drops repeats by
@@ -478,12 +420,13 @@ func invalidation(event store.OutboxEvent) (namespace, key string, version int64
 // broadcast publishes live updates and cache invalidations in event order. Both
 // are best effort: a client reads current state when it reconnects and every
 // cached value expires, so a Redis outage must not hold back delivery rows.
-func (r *Relay) broadcast(ctx context.Context, delivered []store.OutboxEvent) {
+func (r *Relay) broadcast(ctx context.Context, delivered []*batchEvent) {
 	ctx, cancel := context.WithTimeout(ctx, broadcastTimeout)
 	defer cancel()
 
 	var messages []pubsub.PubSubMessage
-	for _, event := range delivered {
+	for _, e := range delivered {
+		event := e.event
 		if message, ok := realtimeMessage(event); ok {
 			messages = append(messages, message)
 		}
@@ -507,17 +450,16 @@ func (r *Relay) broadcast(ctx context.Context, delivered []store.OutboxEvent) {
 }
 
 // wakeSLOs asks for an early evaluation of the jobs whose runs finished.
-func (r *Relay) wakeSLOs(delivered []store.OutboxEvent) {
+func (r *Relay) wakeSLOs(delivered []*batchEvent) {
 	if r.cfg.SLO == nil {
 		return
 	}
 	woken := map[string]bool{}
-	for _, event := range delivered {
-		run, ok := decodeRun(event)
-		if !ok || run.JobID == "" || woken[run.JobID] || !finished(event, run) {
+	for _, e := range delivered {
+		if !e.finished() || e.run.JobID == "" || woken[e.run.JobID] {
 			continue
 		}
-		woken[run.JobID] = true
-		r.cfg.SLO.Wake(run.JobID)
+		woken[e.run.JobID] = true
+		r.cfg.SLO.Wake(e.run.JobID)
 	}
 }

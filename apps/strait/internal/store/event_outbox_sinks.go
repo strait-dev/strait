@@ -1,0 +1,213 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"strait/internal/domain"
+
+	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+)
+
+// The statements the event relay runs once per pass for all of its events: one
+// read of where they may deliver to and one insert per delivery table.
+
+// OutboxWebhookTarget is an active webhook subscription, without its secret.
+type OutboxWebhookTarget struct {
+	ID         string
+	ProjectID  string
+	URL        string
+	EventTypes []string
+}
+
+// OutboxChannelTarget is an enabled notification channel, without its
+// configuration.
+type OutboxChannelTarget struct {
+	ID        string
+	ProjectID string
+}
+
+// OutboxSinkTargets are the places the run events of some projects may deliver
+// to.
+type OutboxSinkTargets struct {
+	Webhooks []OutboxWebhookTarget
+	Channels []OutboxChannelTarget
+}
+
+// OutboxWebhookDelivery is a webhook delivery a run event calls for.
+type OutboxWebhookDelivery struct {
+	Delivery domain.WebhookDelivery
+	// EventType and ChangedAt find the same delivery written by the transaction
+	// that changed the run, which began when its event says it was created.
+	EventType string
+	ChangedAt time.Time
+}
+
+// ListOutboxSinkTargets returns the active webhook subscriptions and the enabled
+// notification channels of the projects. The relay reads them in the pass that
+// writes to them, so a target that is removed or disabled gets nothing from a
+// later pass.
+func (q *Queries) ListOutboxSinkTargets(ctx context.Context, system SystemScope, projectIDs []string) (OutboxSinkTargets, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxSinkTargets")
+	defer span.End()
+
+	var targets OutboxSinkTargets
+	if err := bindSystemScope(system); err != nil {
+		return targets, fmt.Errorf("list outbox sink targets: %w", err)
+	}
+	if len(projectIDs) == 0 {
+		return targets, nil
+	}
+	const query = `
+		SELECT id::text, project_id::text, TRUE, webhook_url, event_types, created_at
+		FROM webhook_subscriptions
+		WHERE project_id = ANY($1::uuid[]) AND active
+		UNION ALL
+		SELECT id::text, project_id::text, FALSE, '', '{}'::text[], created_at
+		FROM notification_channels
+		WHERE project_id = ANY($1::uuid[]) AND enabled
+		ORDER BY 6 DESC`
+	rows, err := q.db.Query(ctx, query, projectIDs)
+	if err != nil {
+		return targets, fmt.Errorf("list outbox sink targets: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			target  OutboxWebhookTarget
+			webhook bool
+			created time.Time
+		)
+		if err := rows.Scan(&target.ID, &target.ProjectID, &webhook, &target.URL, &target.EventTypes, &created); err != nil {
+			return OutboxSinkTargets{}, fmt.Errorf("scan outbox sink target: %w", err)
+		}
+		if webhook {
+			targets.Webhooks = append(targets.Webhooks, target)
+			continue
+		}
+		targets.Channels = append(targets.Channels, OutboxChannelTarget{ID: target.ID, ProjectID: target.ProjectID})
+	}
+	if err := rows.Err(); err != nil {
+		return OutboxSinkTargets{}, fmt.Errorf("list outbox sink targets: %w", err)
+	}
+	return targets, nil
+}
+
+// CreateOutboxWebhookDeliveries writes the deliveries in one statement. It skips
+// one whose dedupe key is taken, and one the transaction that changed the run
+// already wrote. The project of a row is read from its run, job or
+// subscription, and is the nil uuid when none is left, which no tenant matches.
+func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system SystemScope, deliveries []OutboxWebhookDelivery) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateOutboxWebhookDeliveries")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return fmt.Errorf("create webhook deliveries: %w", err)
+	}
+	n := len(deliveries)
+	if n == 0 {
+		return nil
+	}
+	var (
+		ids, urls, retryPolicies, statuses = make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+		subscriptions, projects, payloads  = make([]string, n), make([]string, n), make([]string, n)
+		dedupeKeys, eventTypes             = make([]string, n), make([]string, n)
+		runs, jobs                         = make([]*string, n), make([]*string, n)
+		maxAttempts                        = make([]int, n)
+		nextRetries                        = make([]*time.Time, n)
+		changedAts                         = make([]time.Time, n)
+	)
+	for i := range deliveries {
+		d := &deliveries[i].Delivery
+		id := d.ID
+		if id == "" {
+			id = uuid.Must(uuid.NewV7()).String()
+		}
+		ids[i], runs[i], jobs[i] = id, outboxNullable(d.RunID), outboxNullable(d.JobID)
+		urls[i], retryPolicies[i], statuses[i] = d.WebhookURL, d.RetryPolicy, d.Status
+		maxAttempts[i], nextRetries[i] = d.MaxAttempts, d.NextRetryAt
+		subscriptions[i], projects[i], payloads[i] = d.SubscriptionID, d.ProjectID, string(d.Payload)
+		dedupeKeys[i] = d.DedupeKey
+		eventTypes[i], changedAts[i] = deliveries[i].EventType, deliveries[i].ChangedAt
+	}
+
+	const query = `
+		INSERT INTO webhook_deliveries (
+			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, next_retry_at,
+			subscription_id, payload, payload_size_bytes, dedupe_key, project_id)
+		SELECT d.id, d.run_id, d.job_id, d.url, NULLIF(d.retry_policy, ''), d.status, 0, d.max_attempts, d.next_retry_at,
+		       d.subscription_id, d.payload::jsonb, octet_length(d.payload::jsonb::text), NULLIF(d.dedupe_key, ''),
+		       COALESCE(
+		           (SELECT r.project_id FROM runs r WHERE r.id = d.run_id),
+		           (SELECT j.project_id FROM jobs j WHERE j.id = d.job_id),
+		           (SELECT s.project_id FROM webhook_subscriptions s WHERE s.id = d.subscription_id),
+		           '00000000-0000-0000-0000-000000000000'::uuid)
+		FROM unnest(
+			$1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::int[], $8::timestamptz[],
+			$9::uuid[], $10::text[], $11::text[], $12::uuid[], $13::text[], $14::timestamptz[]
+		) AS d(id, run_id, job_id, url, retry_policy, status, max_attempts, next_retry_at,
+		       subscription_id, payload, dedupe_key, project_id, event_type, changed_at)
+		WHERE NOT EXISTS (
+			SELECT 1 FROM webhook_deliveries w
+			WHERE w.project_id = d.project_id AND w.run_id = d.run_id AND w.subscription_id = d.subscription_id
+			  AND w.created_at = d.changed_at AND w.payload->>'type' = d.event_type)
+		ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND dedupe_key <> '' DO NOTHING`
+	if _, err := q.db.Exec(ctx, query,
+		ids, runs, jobs, urls, retryPolicies, statuses, maxAttempts, nextRetries,
+		subscriptions, payloads, dedupeKeys, projects, eventTypes, changedAts,
+	); err != nil {
+		return fmt.Errorf("create webhook deliveries: %w", err)
+	}
+	return nil
+}
+
+// CreateOutboxNotificationDeliveries writes the deliveries in one statement,
+// skipping those whose dedupe key is taken.
+func (q *Queries) CreateOutboxNotificationDeliveries(ctx context.Context, system SystemScope, deliveries []domain.NotificationDelivery) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateOutboxNotificationDeliveries")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return fmt.Errorf("create notification deliveries: %w", err)
+	}
+	n := len(deliveries)
+	if n == 0 {
+		return nil
+	}
+	var (
+		ids, channels, projects = make([]string, n), make([]string, n), make([]string, n)
+		eventTypes, payloads    = make([]string, n), make([]string, n)
+		statuses, dedupeKeys    = make([]string, n), make([]string, n)
+		maxAttempts             = make([]int, n)
+		nextRetries             = make([]*time.Time, n)
+	)
+	for i := range deliveries {
+		d := &deliveries[i]
+		id := d.ID
+		if id == "" {
+			id = uuid.Must(uuid.NewV7()).String()
+		}
+		ids[i], channels[i], projects[i] = id, d.ChannelID, d.ProjectID
+		eventTypes[i], payloads[i], statuses[i] = d.EventType, string(d.Payload), d.Status
+		maxAttempts[i], nextRetries[i], dedupeKeys[i] = d.MaxAttempts, d.NextRetryAt, d.DedupeKey
+	}
+
+	const query = `
+		INSERT INTO notification_deliveries (
+			id, channel_id, project_id, event_type, payload, status, max_attempts, next_retry_at, dedupe_key)
+		SELECT d.id, d.channel_id, d.project_id, d.event_type, d.payload::jsonb, d.status, d.max_attempts,
+		       d.next_retry_at, NULLIF(d.dedupe_key, '')
+		FROM unnest(
+			$1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::int[], $8::timestamptz[], $9::text[]
+		) AS d(id, channel_id, project_id, event_type, payload, status, max_attempts, next_retry_at, dedupe_key)
+		ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND dedupe_key <> '' DO NOTHING`
+	if _, err := q.db.Exec(ctx, query,
+		ids, channels, projects, eventTypes, payloads, statuses, maxAttempts, nextRetries, dedupeKeys,
+	); err != nil {
+		return fmt.Errorf("create notification deliveries: %w", err)
+	}
+	return nil
+}
