@@ -79,9 +79,6 @@ func scopedTenantCalls() []scopedCall {
 		{"CreateEnvironmentWithOrgLimit", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
 			return q.CreateEnvironmentWithOrgLimit(ctx, p, &domain.Environment{Name: "n", Slug: "s"}, "org-1", 3)
 		}},
-		{"CreateStandardEnvironments", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
-			return q.CreateStandardEnvironments(ctx, p)
-		}},
 		{"GetEnvironment", func(ctx context.Context, q *Queries, _ ProjectScope, s TenantScope) error {
 			_, err := q.GetEnvironment(ctx, s, id)
 			return err

@@ -226,12 +226,8 @@ func TestDeactivateExcessEnvironments_PreservesStandardEnvironments(t *testing.T
 
 	orgID := "org-deactivate-envs-standard-" + newID()
 	projectID := testutil.ID("proj-deactivate-envs-standard-" + newID())
-	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
-
-		OrgID: orgID, Name: "P",
-	}))
-	require.NoError(t, q.CreateStandardEnvironments(ctx, scopedProject(projectID)))
+	_, err := q.ProvisionProject(ctx, &domain.Project{ID: projectID, OrgID: orgID, Name: "P"}, nil)
+	require.NoError(t, err)
 
 	standardBefore, err := q.ListEnvironments(ctx, scopedProject(projectID), 10, nil)
 	require.NoError(t, err)

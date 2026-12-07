@@ -13,6 +13,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -275,7 +276,8 @@ func TestDeleteEnvironment_StandardProtected(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-env-std-protect-" + newID())
-	require.NoError(t, q.CreateStandardEnvironments(ctx, scopedProject(projectID)))
+	_, err := q.ProvisionProject(ctx, &domain.Project{ID: projectID, OrgID: "org-" + newID(), Name: "P"}, nil)
+	require.NoError(t, err)
 
 	envs, err := q.ListEnvironments(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
@@ -289,34 +291,31 @@ func TestDeleteEnvironment_StandardProtected(t *testing.T) {
 	}
 }
 
-func TestCreateStandardEnvironments(t *testing.T) {
+func TestProvisionProjectStandardEnvironments(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("proj-std-envs-" + newID())
-	require.NoError(t, q.CreateStandardEnvironments(ctx, scopedProject(projectID)))
+	t.Run("PROJ-001 a new project has each standard environment exactly once", func(t *testing.T) {
+		project := &domain.Project{OrgID: "org-std-envs-" + newID(), Name: "P"}
+		_, err := q.ProvisionProject(ctx, project, nil)
+		require.NoError(t, err)
 
-	envs, err := q.ListEnvironments(ctx, scopedProject(projectID), 100, nil)
-	require.NoError(t, err)
-	require.Len(t, envs, len(domain.StandardEnvironmentSlugs))
+		envs, err := q.ListEnvironments(ctx, scopedProject(project.ID), 100, nil)
+		require.NoError(t, err)
 
-	slugs := make(map[string]bool, len(envs))
-	for _, e := range envs {
-		slugs[e.Slug] = true
-		require.True(t, e.IsStandard)
-
-		wantName := domain.StandardEnvironmentNames[e.Slug]
-		require.Equal(t, wantName,
-
-			e.Name,
-		)
-
-	}
-	for _, slug := range domain.StandardEnvironmentSlugs {
-		require.True(t, slugs[slug])
-
-	}
+		got := make(map[string]int, len(envs))
+		for _, env := range envs {
+			got[env.Slug]++
+			assert.True(t, env.IsStandard, env.Slug)
+			assert.Equal(t, domain.StandardEnvironmentNames[env.Slug], env.Name)
+		}
+		want := make(map[string]int, len(domain.StandardEnvironmentSlugs))
+		for _, slug := range domain.StandardEnvironmentSlugs {
+			want[slug] = 1
+		}
+		assert.Equal(t, want, got)
+	})
 }
 
 func TestGetResolvedEnvironmentVariables(t *testing.T) {

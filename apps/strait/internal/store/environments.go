@@ -538,27 +538,6 @@ func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id s
 	return nil
 }
 
-// CreateStandardEnvironments creates the development, staging, and production
-// environments of a project.
-func (q *Queries) CreateStandardEnvironments(ctx context.Context, scope ProjectScope) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateStandardEnvironments")
-	defer span.End()
-
-	for _, slug := range domain.StandardEnvironmentSlugs {
-		name := domain.StandardEnvironmentNames[slug]
-		env := &domain.Environment{
-			Name:       name,
-			Slug:       slug,
-			IsStandard: true,
-		}
-		if err := q.CreateEnvironment(ctx, scope, env); err != nil {
-			return fmt.Errorf("create standard environment %s: %w", slug, err)
-		}
-	}
-
-	return nil
-}
-
 // environmentChain returns the ids of an environment and its parents, the root
 // first. Every row carries the scope's project, so inheritance never crosses
 // projects.
