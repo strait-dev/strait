@@ -747,6 +747,9 @@ func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, triggerID strin
 	}
 
 	return q.withTx(ctx, func(txQ *Queries) error {
+		if _, _, err := txQ.lockRun(ctx, jobRunID); err != nil {
+			return err
+		}
 		if err := txQ.UpdateEventTriggerStatusFrom(ctx, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
 			return fmt.Errorf("update trigger status: %w", err)
 		}
@@ -754,19 +757,66 @@ func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, triggerID strin
 	})
 }
 
-// RequeueWaitingRun resumes a run that waited for an event: the move back to the queue and the
-// checkpoint holding the event payload commit together. A run that is no longer waiting returns
-// ErrRunConflict.
-func (q *Queries) RequeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeueWaitingRun")
+// lockRun locks the row of a run for the rest of the transaction and returns its state. Every
+// writer that changes a run and one of its event waits takes this lock before it writes the wait,
+// so they cannot deadlock each other and each reads what the one before it committed. It reports
+// false when the run, or its live project, does not exist.
+func (q *Queries) lockRun(ctx context.Context, runID string) (domain.RunStateName, bool, error) {
+	var state domain.RunStateName
+	err := q.db.QueryRow(ctx, `
+		WITH `+runProjectLock("(SELECT project_id FROM runs WHERE id = $1::uuid)")+`
+		SELECT r.state FROM runs r
+		WHERE r.id = $1::uuid AND `+runProjectLive+`
+		FOR NO KEY UPDATE OF r`, runID).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("lock run: %w", err)
+	}
+	return state, true, nil
+}
+
+// ResumeFromReceivedWait queues the run of a received event wait that never resumed it, and
+// reports whether it did. What it requires holds under the run's row lock: the wait is received,
+// the run still waits, and it is still on the start that opened the wait. The checkpoint holding
+// the event payload commits with the move.
+func (q *Queries) ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResumeFromReceivedWait")
 	defer span.End()
 
 	if _, ok := q.db.(TxBeginner); !ok {
-		return fmt.Errorf("requeue waiting run requires transaction support: %w", ErrTransactionUnsupported)
+		return false, fmt.Errorf("resume from received wait requires transaction support: %w", ErrTransactionUnsupported)
 	}
-	return q.withTx(ctx, func(txQ *Queries) error {
-		return txQ.requeueWaitingRun(ctx, runID, payload)
+	var resumed bool
+	err := q.withTx(ctx, func(txQ *Queries) error {
+		resumed = false
+		state, found, err := txQ.lockRun(ctx, runID)
+		if err != nil || !found || state != domain.RunStateWaiting {
+			return err
+		}
+		var payload []byte
+		err = txQ.db.QueryRow(ctx, `
+			SELECT t.response_payload FROM event_triggers t
+			JOIN runs r ON r.id = t.job_run_id
+			WHERE t.id = $1 AND r.id = $2::uuid AND t.status = 'received' AND t.created_at >= r.started_at`,
+			triggerID, runID).Scan(&payload)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read received wait: %w", err)
+		}
+		if err := txQ.requeueWaitingRun(ctx, runID, payload); err != nil {
+			return err
+		}
+		resumed = true
+		return nil
 	})
+	if err != nil {
+		return false, err
+	}
+	return resumed, nil
 }
 
 // requeueWaitingRun is the one resume edge from waiting to queued, so it skips the move table and
@@ -801,17 +851,9 @@ func (q *Queries) ReceiveSpawnWait(ctx context.Context, parentRunID, childRunID 
 	return q.withTx(ctx, func(txQ *Queries) error {
 		// The row lock orders the children of one parent: the next one reads what this one
 		// closed. Without it two that end at once each leave the resume to the other.
-		var state domain.RunStateName
-		err := txQ.db.QueryRow(ctx, `
-			WITH `+runProjectLock("(SELECT project_id FROM runs WHERE id = $1::uuid)")+`
-			SELECT r.state FROM runs r
-			WHERE r.id = $1::uuid AND `+runProjectLive+`
-			FOR NO KEY UPDATE OF r`, parentRunID).Scan(&state)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("lock parent run: %w", err)
+		state, found, err := txQ.lockRun(ctx, parentRunID)
+		if err != nil || !found {
+			return err
 		}
 		closed, err := txQ.db.Exec(ctx, `
 			UPDATE event_triggers SET status = 'canceled', error = 'child run finished'

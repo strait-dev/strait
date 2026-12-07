@@ -620,6 +620,6 @@ func TestScheduler_Start_LoadJobsError_Wrapped(t *testing.T) {
 	assert.ErrorIs(t, err, storeErr)
 }
 
-func (m *mockSchedulerStore) RequeueWaitingRun(context.Context, string, json.RawMessage) error {
-	return nil
+func (m *mockSchedulerStore) ResumeFromReceivedWait(context.Context, string, string) (bool, error) {
+	return false, nil
 }
