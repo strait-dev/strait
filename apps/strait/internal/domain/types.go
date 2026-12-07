@@ -511,6 +511,16 @@ func (r *JobRun) PastDeadline(now time.Time) bool {
 	return r != nil && r.DeadlineAt != nil && !now.Before(*r.DeadlineAt)
 }
 
+// AttemptDeadline is when an attempt that starts at now and may take timeout is cut off. The
+// run timeout ends it sooner.
+func (r *JobRun) AttemptDeadline(now time.Time, timeout time.Duration) time.Time {
+	deadline := now.Add(timeout)
+	if r.DeadlineAt != nil && r.DeadlineAt.Before(deadline) {
+		return *r.DeadlineAt
+	}
+	return deadline
+}
+
 type BatchOperation struct {
 	ID           string     `json:"id"`
 	ProjectID    string     `json:"project_id"`

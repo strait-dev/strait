@@ -514,6 +514,44 @@ func TestBuildAssignment_DecryptsEndpointSigningSecret(t *testing.T) {
 		t, straitcrypto.IsEncryptedField("plain-endpoint-secret"))
 }
 
+// TestBuildAssignment_CarriesTheAttemptTimeout pins the timeout a worker is told: the time the
+// server waits for this attempt before it gives up.
+func TestBuildAssignment_CarriesTheAttemptTimeout(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		stepTimeoutSecs int
+		runTimeoutIn    time.Duration
+		wantSecs        int32
+	}{
+		"PROTO-014 the job's timeout":                                 {wantSecs: 30},
+		"PROTO-014 a longer step timeout replaces the job's":          {stepTimeoutSecs: 120, wantSecs: 120},
+		"PROTO-014 a shorter step timeout replaces the job's":         {stepTimeoutSecs: 10, wantSecs: 10},
+		"PROTO-014 a run timeout that ends sooner cuts the job's":     {runTimeoutIn: 12 * time.Second, wantSecs: 12},
+		"PROTO-014 a run timeout that ends sooner cuts the step's":    {stepTimeoutSecs: 120, runTimeoutIn: 45 * time.Second, wantSecs: 45},
+		"PROTO-014 a run timeout that ends later changes nothing":     {runTimeoutIn: time.Hour, wantSecs: 30},
+		"PROTO-014 a run timeout about to pass is never sent as zero": {runTimeoutIn: -time.Second, wantSecs: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := &domain.JobRun{
+				ID: "run-1", ProjectID: "proj-1", Attempt: 1, ClaimGeneration: 1,
+				TimeoutSecsOverride: tc.stepTimeoutSecs,
+			}
+			if tc.runTimeoutIn != 0 {
+				run.DeadlineAt = new(time.Now().Add(tc.runTimeoutIn))
+			}
+			job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: 30}
+			dispatcher := &WorkerDispatcher{jwtSigningKey: "test-jwt-key"}
+
+			assignment, err := dispatcher.buildAssignment(run, job, "task-1")
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantSecs, assignment.TimeoutSecs)
+		})
+	}
+}
+
 // TestTaskResultStatus_HappyPath verifies TaskResultStatus extracts status correctly.
 func TestTaskResultStatus_HappyPath(t *testing.T) {
 	result := &workerv1.TaskResult{RunId: "r1", Status: "success"}

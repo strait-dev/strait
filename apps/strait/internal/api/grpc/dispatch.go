@@ -1,12 +1,14 @@
 package grpc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"math"
 	"strconv"
 	"sync"
 	"time"
@@ -636,6 +638,15 @@ func (d *WorkerDispatcher) sendCancel(sendCh chan<- *workerv1.ServerMessage, run
 	}
 }
 
+// assignmentTimeoutSecs is how long the server waits for this attempt, in the whole seconds the
+// protocol carries: the workflow step's timeout or else the job's, cut short by what is left of
+// the run timeout. It is rounded up and is never zero.
+func assignmentTimeoutSecs(run *domain.JobRun, job *domain.Job, now time.Time) int32 {
+	timeout := time.Duration(cmp.Or(run.TimeoutSecsOverride, job.TimeoutSecs)) * time.Second
+	left := run.AttemptDeadline(now, timeout).Sub(now)
+	return int32(min(max(math.Ceil(left.Seconds()), 1), math.MaxInt32))
+}
+
 // buildAssignment constructs a TaskAssignment for the given run and job,
 // including JWT run-token and HMAC signature (matching the HTTP dispatch path).
 func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, assignmentID string) (*workerv1.TaskAssignment, error) {
@@ -648,7 +659,7 @@ func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, 
 		JobSlug:      job.Slug,
 		Queue:        job.Queue,
 		PayloadJson:  run.Payload,
-		TimeoutSecs:  int32(job.TimeoutSecs), //nolint:gosec // TimeoutSecs is validated upstream to be non-negative and within range
+		TimeoutSecs:  assignmentTimeoutSecs(run, job, time.Now()),
 		AssignmentId: assignmentID,
 		Attempt:      int32(attempt),
 	}
