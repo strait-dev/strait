@@ -152,9 +152,6 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 			WHERE e.run_id = ANY($1::uuid[]) AND r.id = e.run_id AND r.finished_at > e.emitted_at`, ids); err != nil {
 			return fmt.Errorf("date ready events: %w", err)
 		}
-		if err := tq.deleteRunSideRows(ctx, ids); err != nil {
-			return err
-		}
 		// The waits a run opened go with it.
 		if _, err := tq.db.Exec(ctx,
 			`DELETE FROM event_triggers WHERE job_run_id = ANY($1::uuid[]) AND project_id = $2`, ids, projectID); err != nil {
@@ -199,8 +196,8 @@ func (q *Queries) sweepRunIDs(ctx context.Context, where, order, projectID strin
 	return ids, nil
 }
 
-// deleteRunSideRows deletes the rows that hang off runs and that runDeleteSQL
-// does not.
+// deleteRunSideRows deletes the rows of sweepRunSideTables for runs that are
+// deleted without runDeleteSQL.
 func (q *Queries) deleteRunSideRows(ctx context.Context, ids []string) error {
 	for _, table := range sweepRunSideTables {
 		if _, err := q.db.Exec(ctx, `DELETE FROM `+table+` WHERE run_id = ANY($1::uuid[])`, ids); err != nil {

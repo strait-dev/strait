@@ -535,9 +535,14 @@ func runQueueNameOrDefault(queueName string) string {
 	return queueName
 }
 
-// runDeleteSQL deletes the runs doomed selects, with their attempts, slots and timeline, and
+// runDeleteSQL deletes the runs doomed selects, with every row that hangs off them, and
 // publishes run.deleted for each. doomed is a SELECT of ids from runs that locks the rows.
+// Ready-event rows stay for SweepReadyEvents.
 func runDeleteSQL(doomed string) string {
+	var side strings.Builder
+	for _, table := range sweepRunSideTables {
+		side.WriteString("gone_" + table + " AS (DELETE FROM " + table + " x USING gone g WHERE x.run_id = g.id),\n")
+	}
 	return `
 WITH doomed AS (` + doomed + `),
 gone AS (
@@ -546,7 +551,7 @@ gone AS (
 gone_attempts AS (DELETE FROM run_attempts x USING gone g WHERE x.run_id = g.id),
 gone_slots AS (DELETE FROM run_slots x USING gone g WHERE x.run_id = g.id),
 gone_events AS (DELETE FROM run_events x USING gone g WHERE x.run_id = g.id),
-run_outbox AS (
+` + side.String() + `run_outbox AS (
 	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
 	SELECT g.project_id, g.environment_id, 'run.deleted', 'run', g.id::text,
 	       jsonb_build_object(

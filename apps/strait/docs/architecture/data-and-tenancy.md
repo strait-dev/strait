@@ -237,6 +237,9 @@ announce it once and a delete after a revive is announced again. The warning log
 `OPERATOR_ALERT_WEBHOOK_URL` call follow the commit, so a crash between them leaves the entry
 without them. `specs/delete-alert` models the sweep.
 
+A run deleted by retention, by a job delete or by a dead-letter purge takes every row that hangs off
+it (`runDeleteSQL`). Its ready-event rows stay for `sweep_engine`.
+
 The purge deletes children before parents and the project row last. Its first transaction sets
 `projects.purge_started_at`, and a project that has it is not revived.
 

@@ -310,3 +310,89 @@ func TestSweepBuffers(t *testing.T) {
 			`SELECT count(*) FROM debounce_pending WHERE job_id = $1 AND payload->>'n' = '2'`, job.ID))
 	})
 }
+
+// runRowTables are the tables that hold rows of one run.
+var runRowTables = []string{
+	"run_attempts", "run_slots", "run_events", "run_checkpoints", "run_iterations", "run_outputs",
+	"run_resource_snapshots", "run_state", "worker_tasks", "cost_reservations", "cost_holds",
+}
+
+// finishedRunWithRows stores a dead-letter run with one row in each of
+// runRowTables and a ready event announced before the engine window.
+func finishedRunWithRows(t *testing.T, ctx context.Context, q *store.Queries, job *domain.Job) *domain.JobRun {
+	t.Helper()
+	run := baseRun(job, newID())
+	run.Status = domain.RunStateRunning
+	require.NoError(t, q.CreateRun(ctx, run))
+	require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateDeadLetter,
+		map[string]any{
+			"failure_reason": domain.FailureReasonJobError,
+			"finished_at":    time.Now().Add(-store.SweepEngineWindow - time.Hour),
+		}))
+
+	worker := "worker-" + run.ID
+	sweepExec(t, ctx, `INSERT INTO workers (id, project_id) VALUES ($1, $2)`, worker, job.ProjectID)
+	sweepExec(t, ctx, `INSERT INTO worker_tasks (worker_id, run_id, project_id) VALUES ($1, $2, $3)`,
+		worker, run.ID, job.ProjectID)
+	sweepExec(t, ctx, `INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation)
+		SELECT id, project_id, attempt, ready_generation FROM runs WHERE id = $1 ON CONFLICT DO NOTHING`, run.ID)
+	sweepExec(t, ctx, `INSERT INTO run_slots (run_id, project_id, definition_id, queue_name)
+		SELECT id, project_id, definition_id, 'default' FROM runs WHERE id = $1 ON CONFLICT DO NOTHING`, run.ID)
+	sweepExec(t, ctx, `INSERT INTO run_events (run_id, type) VALUES ($1, 'log')`, run.ID)
+	sweepExec(t, ctx, `INSERT INTO run_checkpoints (run_id, sequence, state) VALUES ($1, 1, '{}')`, run.ID)
+	sweepExec(t, ctx, `INSERT INTO run_iterations (run_id, iteration) VALUES ($1, 1)`, run.ID)
+	sweepExec(t, ctx, `INSERT INTO run_outputs (run_id, output_key, value) VALUES ($1, 'k', '1')`, run.ID)
+	sweepExec(t, ctx, `INSERT INTO run_resource_snapshots (run_id) VALUES ($1)`, run.ID)
+	sweepExec(t, ctx, `INSERT INTO run_state (run_id, state_key, value) VALUES ($1, 'k', '1')`, run.ID)
+	sweepExec(t, ctx, `INSERT INTO cost_reservations (run_id, project_id, job_id, claim_generation, amount_microusd)
+		VALUES ($1, $2, $3, 1, 1)`, run.ID, job.ProjectID, job.ID)
+	sweepExec(t, ctx, `INSERT INTO cost_holds (run_id, project_id, job_id, budget_ids, reason)
+		VALUES ($1, $2, $3, '{}', 'test')`, run.ID, job.ProjectID, job.ID)
+	sweepExec(t, ctx, `INSERT INTO strait_pgque_ready_events (run_id, ready_generation, emitted_at)
+		VALUES ($1, 99, now() - interval '30 days')`, run.ID)
+	for _, table := range runRowTables {
+		require.NotZero(t, sweepCount(t, ctx, "SELECT count(*) FROM "+table+" WHERE run_id = $1", run.ID), table)
+	}
+	return run
+}
+
+// Every way a run is deleted takes the rows that hang off it, and the engine
+// sweep takes its ready events.
+func TestRunDeletesLeaveNoRows(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+
+	for _, tc := range []struct {
+		name   string
+		delete func(t *testing.T, job *domain.Job, run *domain.JobRun)
+	}{
+		{name: "run retention", delete: func(t *testing.T, job *domain.Job, _ *domain.JobRun) {
+			deleted, err := retainFor(ctx, q, job.ProjectID, 0)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, deleted)
+		}},
+		{name: "a dead-letter purge", delete: func(t *testing.T, _ *domain.Job, run *domain.JobRun) {
+			require.NoError(t, q.PurgeDLQRun(ctx, run.ID))
+		}},
+		{name: "a job delete", delete: func(t *testing.T, job *domain.Job, _ *domain.JobRun) {
+			require.NoError(t, q.DeleteJob(ctx, job.ID))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mustClean(t, ctx)
+			job := mustCreateJob(t, ctx, q, testutil.ID("project-run-rows"))
+			run := finishedRunWithRows(t, ctx, q, job)
+
+			tc.delete(t, job, run)
+
+			require.False(t, runExists(t, ctx, run.ID))
+			for _, table := range runRowTables {
+				assert.Zero(t, sweepCount(t, ctx, "SELECT count(*) FROM "+table+" WHERE run_id = $1", run.ID), table)
+			}
+			_, err := q.SweepReadyEvents(ctx, store.NewSystemScope("sweep_test"), 100)
+			require.NoError(t, err)
+			assert.Zero(t, sweepCount(t, ctx,
+				`SELECT count(*) FROM strait_pgque_ready_events WHERE run_id = $1`, run.ID), "ready events")
+		})
+	}
+}
