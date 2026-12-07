@@ -89,6 +89,8 @@ If a worker disconnects while processing a run, Strait returns unfinished work t
 
 Use idempotent handlers when possible. A run may be attempted more than once after timeouts, disconnects, or process restarts.
 
+Each task carries `timeout_secs`, the time Strait waits for that attempt: the workflow step's timeout or else the job's, cut short when the run timeout ends sooner. A worker that is still running after it receives a cancel.
+
 ## Related
 
 - [Execution Modes](/concepts/execution-modes)

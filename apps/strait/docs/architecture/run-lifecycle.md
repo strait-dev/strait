@@ -153,7 +153,7 @@ endpoint is not interrupted; its answer is recorded as a late result.
 
 | Timeout | Set by | Counts | When it passes |
 |---|---|---|---|
-| Attempt timeout | The job's `timeout_secs`, or the endpoint override. | One call to customer code. The fallback call gets its own. | The attempt fails with `job_error` and is retried while attempts are left; the last one ends the run `dead_letter`. |
+| Attempt timeout | The job's `timeout_secs`, or the endpoint override; a workflow step with its own timeout replaces it. | One call to customer code. The fallback call gets its own. | The attempt fails with `job_error` and is retried while attempts are left; the last one ends the run `dead_letter`. |
 | Run timeout | The job's `run_timeout_secs`, or the trigger's. Zero means none; the most is 30 days. | The whole run, retries and waits included, from the time it is due. Stored as `runs.deadline_at`; a reschedule moves it. | The run ends `timed_out`, with no further attempt. |
 | Start deadline | The trigger's `ttl_secs` (`runs.expires_at`); a trigger without one gets the job's attempt timeout plus 60 seconds. | The wait for the first start only. | The run ends `expired`. |
 
@@ -162,7 +162,8 @@ any call (a snooze, or no worker free) has not, and its attempt row ends `cancel
 resume, or a wake of a started run is limited by the run timeout alone.
 
 The claim passes over a run past either deadline, so one that the reaper has not reached yet
-starts no call. The executor bounds each call by what is left of the run timeout. A run that ends
+starts no call. The executor bounds each call by what is left of the run timeout, and a worker
+task's `timeout_secs` is the time that leaves: whole seconds, rounded up. A run that ends
 `timed_out` cancels its unfinished descendants, and cannot spawn another child: `spawn` answers
 `400`. A job chained on the failure is not a descendant.
 

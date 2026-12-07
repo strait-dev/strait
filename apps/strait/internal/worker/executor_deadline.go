@@ -30,11 +30,7 @@ var (
 // attemptContext bounds the calls of one attempt by the attempt timeout and by
 // what is left of the run timeout.
 func attemptContext(ctx context.Context, run *domain.JobRun, timeout time.Duration) (context.Context, context.CancelFunc) {
-	deadline := time.Now().Add(timeout)
-	if run.DeadlineAt != nil && run.DeadlineAt.Before(deadline) {
-		deadline = *run.DeadlineAt
-	}
-	return context.WithDeadline(ctx, deadline)
+	return context.WithDeadline(ctx, run.AttemptDeadline(time.Now(), timeout))
 }
 
 // handleRunTimeout ends a run whose run timeout passed during its call. No
