@@ -30,7 +30,9 @@ const runStateSubject = "run_state"
 // runMoves is the complete move table. A state with no entry is final.
 var runMoves = map[RunStateName][]RunStateName{
 	RunStateScheduled: {RunStateQueued, RunStateCanceled, RunStateExpired},
-	RunStateQueued:    {RunStateRunning, RunStateCanceled, RunStateExpired},
+	// The run timeout covers the whole run, so it also ends one that waits for a
+	// retry in queued or that is paused.
+	RunStateQueued: {RunStateRunning, RunStateCanceled, RunStateExpired, RunStateTimedOut},
 	RunStateRunning: {
 		RunStateWaiting, RunStatePaused, RunStateCompleted, RunStateFailed,
 		RunStateTimedOut, RunStateCanceled, RunStateDeadLetter,
@@ -40,7 +42,7 @@ var runMoves = map[RunStateName][]RunStateName{
 	// waiting to queued is the snooze wake, which has to pass the concurrency
 	// limiter again before it runs.
 	RunStateWaiting: {RunStateRunning, RunStateQueued, RunStateTimedOut, RunStateCanceled},
-	RunStatePaused:  {RunStateQueued, RunStateCanceled},
+	RunStatePaused:  {RunStateQueued, RunStateCanceled, RunStateTimedOut},
 }
 
 var runStates = []RunStateName{

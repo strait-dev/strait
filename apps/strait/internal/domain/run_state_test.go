@@ -165,6 +165,8 @@ func TestRunMovesAllowed(t *testing.T) {
 		{rows: "DOM-042 RUNS-079", from: RunStatePaused, to: RunStateQueued},
 		{rows: "DOM-043 RUNS-080", from: RunStatePaused, to: RunStateCanceled},
 		{rows: "DOM-055 snooze wake", from: RunStateWaiting, to: RunStateQueued},
+		{rows: "RUNS-129 run timeout between retries", from: RunStateQueued, to: RunStateTimedOut},
+		{rows: "RUNS-129 run timeout while paused", from: RunStatePaused, to: RunStateTimedOut},
 	}
 	for _, move := range moves {
 		t.Run(move.rows+" "+string(move.from)+" to "+string(move.to), func(t *testing.T) {
@@ -256,7 +258,7 @@ func TestDOM055_RUNS089_ExhaustiveMoveTable(t *testing.T) {
 	t.Parallel()
 	documented := documentedRunMoves(t)
 	require.Len(t, glossaryRunStates, 11)
-	require.Len(t, documented, 20)
+	require.Len(t, documented, 22)
 
 	accepted, rejected := 0, 0
 	for _, from := range glossaryRunStates {
@@ -271,8 +273,8 @@ func TestDOM055_RUNS089_ExhaustiveMoveTable(t *testing.T) {
 			rejected++
 		}
 	}
-	assert.Equal(t, 20, accepted)
-	assert.Equal(t, 101, rejected)
+	assert.Equal(t, 22, accepted)
+	assert.Equal(t, 99, rejected)
 }
 
 func TestDOM059_IsFinal(t *testing.T) {

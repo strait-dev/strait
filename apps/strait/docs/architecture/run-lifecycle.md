@@ -26,10 +26,10 @@ this file covers who makes each move.
 | From | To |
 |---|---|
 | `scheduled` | `queued`, `canceled`, `expired` |
-| `queued` | `running`, `canceled`, `expired` |
+| `queued` | `running`, `canceled`, `expired`, `timed_out` |
 | `running` | `waiting`, `paused`, `completed`, `failed`, `timed_out`, `canceled`, `dead_letter`, `queued` |
 | `waiting` | `running`, `queued`, `timed_out`, `canceled` |
-| `paused` | `queued`, `canceled` |
+| `paused` | `queued`, `canceled`, `timed_out` |
 
 A final state has no move. Replaying a dead letter (`store.ReplayDeadLetterRun` and the bulk
 form) is the one exception: it puts the same run back to `queued` at attempt 1 and clears its
@@ -67,8 +67,9 @@ still matches, so a repeated or old event claims nothing, and concurrent claimer
 win a run. No claim locks rows to skip them.
 
 The claim holder carries that generation on its heartbeats and on every write that ends or
-requeues the attempt. When the run has been claimed again, the writes of the earlier holder
-match no row and change nothing. The reaper's write names the generation too, and also requires
+requeues the attempt. Leaving `running` for `queued`, `waiting`, or `paused` raises the
+generation, so a run that is paused, waiting, or claimed again is out of reach of the earlier
+holder: its writes match no row and change nothing. The reaper's write names the generation too, and also requires
 that no heartbeat arrived since it judged the run stale.
 
 ## Who makes each move
@@ -85,6 +86,9 @@ that no heartbeat arrived since it judged the run stale.
 | `running` to `paused`, `paused` to `queued` | The pause and resume calls. |
 | `scheduled` or `queued` to `expired` | The reaper. |
 | any open state to `canceled` | A cancel call. |
+
+A `paused` run is unfinished: it keeps its idempotency key, a cancel of its job's runs cancels
+it, and its job cannot be deleted.
 
 SDK `complete` and `fail` on a `waiting` run answer `409`: the run has to be running again first.
 

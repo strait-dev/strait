@@ -108,6 +108,10 @@ func marshalRunField(key string, value any) (any, error) {
 	return encoded, nil
 }
 
+// runReleaseClaimSet ends the claim of a run that stops running, so whoever held it can write
+// the run no more.
+const runReleaseClaimSet = "ready_generation = r.ready_generation + 1"
+
 // runStatusSets returns the SET list of a move of runs r into state to.
 func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any) ([]string, error) {
 	sets := []string{"state = " + args.add(to), RunTimelineSet}
@@ -142,6 +146,8 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 	switch {
 	case to == domain.RunStateQueued:
 		sets = append(sets, "ready_generation = r.ready_generation + 1", "queued_at = now()")
+	case to == domain.RunStateWaiting || to == domain.RunStatePaused:
+		sets = append(sets, runReleaseClaimSet)
 	case to == domain.RunStateRunning:
 		sets = append(sets, "started_at = COALESCE("+args.add(fields["started_at"])+"::timestamptz, r.started_at, now())")
 	case to.IsFinal():
@@ -201,16 +207,23 @@ func (q *Queries) currentRunMutableState(ctx context.Context, id string) (state 
 }
 
 // runAlreadyMoved reports whether a refused move repeats one that already happened. A claim
-// holder only repeats its own move: its generation is current, or it queued the run itself.
-func runAlreadyMoved(ctx context.Context, id string, current, to domain.RunStateName, generation int64) bool {
+// holder only repeats its own move: its generation is current, or its move released the claim,
+// which leaves the next generation and the attempt it wrote. A run taken from the holder by a
+// pause, a wait or a resume is two generations ahead, or carries another attempt.
+func runAlreadyMoved(ctx context.Context, id string, current, to domain.RunStateName, fields map[string]any, attempt int, generation int64) bool {
 	if current != to {
 		return false
 	}
 	held, ok := runClaimGeneration(ctx, id)
-	if !ok {
+	if !ok || generation == held {
 		return true
 	}
-	return generation == held || (to == domain.RunStateQueued && generation == held+1)
+	releases := to == domain.RunStateQueued || to == domain.RunStateWaiting || to == domain.RunStatePaused
+	if !releases || generation != held+1 {
+		return false
+	}
+	written, wrote := fields["attempt"].(int)
+	return !wrote || written == attempt
 }
 
 func (q *Queries) updateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
@@ -229,11 +242,11 @@ func (q *Queries) updateRunStatus(ctx context.Context, id string, from, to domai
 		return nil
 	}
 
-	current, _, generation, err := q.currentRunMutableState(ctx, id)
+	current, attempt, generation, err := q.currentRunMutableState(ctx, id)
 	if err != nil {
 		return fmt.Errorf("checking current status: %w", err)
 	}
-	if runAlreadyMoved(ctx, id, current, to, generation) {
+	if runAlreadyMoved(ctx, id, current, to, fields, attempt, generation) {
 		return nil
 	}
 	return fmt.Errorf("%w: id %s from %s", ErrRunConflict, id, from)
@@ -290,7 +303,7 @@ func (q *Queries) UpdateRunStatusForActiveRun(ctx context.Context, id string, fr
 	if currentAttempt != attempt {
 		return fmt.Errorf("%w: run %s active attempt %d, requested %d", ErrRunConflict, id, currentAttempt, attempt)
 	}
-	if runAlreadyMoved(ctx, id, current, to, generation) {
+	if runAlreadyMoved(ctx, id, current, to, fields, currentAttempt, generation) {
 		return nil
 	}
 	return fmt.Errorf("%w: id %s from %s", ErrRunConflict, id, from)
@@ -345,8 +358,6 @@ func moveRunsSQL(candidates, set, result string) string {
 const runCancelSet = `state = 'canceled', failure_reason = NULL, finished_at = $1::timestamptz,
 	error = COALESCE(NULLIF($2::text, ''), r.error), next_retry_at = NULL`
 
-const runCancelableStates = `('scheduled', 'queued', 'running', 'waiting')`
-
 // BulkCancelResult holds the per-run outcome of a bulk cancel.
 type BulkCancelResult struct {
 	ID             string
@@ -364,7 +375,7 @@ func (q *Queries) BulkCancelRuns(ctx context.Context, ids []string, finishedAt t
 		return nil, nil
 	}
 	query := moveRunsSQL(
-		`SELECT id FROM runs WHERE id = ANY($3::uuid[]) AND state IN `+runCancelableStates+` ORDER BY id FOR UPDATE`,
+		`SELECT id FROM runs WHERE id = ANY($3::uuid[]) AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT id, from_state FROM moved`,
 	)
@@ -406,7 +417,7 @@ func (q *Queries) CancelChildRunsByParentIDs(ctx context.Context, parentIDs []st
 		return 0, nil
 	}
 	query := moveRunsSQL(
-		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND state IN `+runCancelableStates+` ORDER BY id FOR UPDATE`,
+		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT count(*) FROM moved`,
 	)
@@ -498,7 +509,7 @@ func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID string, excl
 	defer span.End()
 
 	query := moveRunsSQL(
-		`SELECT id FROM runs WHERE definition_id = $3::uuid AND state IN `+runCancelableStates+`
+		`SELECT id FROM runs WHERE definition_id = $3::uuid AND state IN `+runUnfinishedStates+`
 		 AND ($4::text = '' OR id <> NULLIF($4::text, '')::uuid) ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT id, definition_id, project_id, COALESCE(workflow_step_run_id::text, ''), execution_mode
@@ -539,7 +550,7 @@ func (q *Queries) CancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID 
 	query := moveRunsSQL(
 		`SELECT r.id FROM runs r
 		 JOIN workflow_step_runs wsr ON wsr.job_run_id = r.id
-		 WHERE wsr.workflow_run_id = $3::uuid AND r.state IN `+runCancelableStates+`
+		 WHERE wsr.workflow_run_id = $3::uuid AND r.state IN `+runUnfinishedStates+`
 		 ORDER BY r.id FOR UPDATE OF r`,
 		runCancelSet,
 		`SELECT count(*) FROM moved`,
@@ -558,7 +569,7 @@ func (q *Queries) MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRu
 
 	query := moveRunsSQL(
 		workflowRunMembers+` AND r.state = 'running' ORDER BY r.id FOR UPDATE OF r`,
-		`state = 'paused'`,
+		`state = 'paused', `+runReleaseClaimSet,
 		`SELECT count(*) FROM moved`,
 	)
 	var count int64

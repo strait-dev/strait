@@ -157,7 +157,7 @@ func (q *Queries) GetRunByIdempotencyKey(ctx context.Context, jobID, idempotency
 		WHERE r.definition_id = $1
 		  AND r.idempotency_key = $2
 		  AND (
-		    r.state IN ('scheduled', 'queued', 'running', 'waiting')
+		    r.state IN ` + runUnfinishedStates + `
 		    OR (r.state IN ('completed', 'failed', 'timed_out', 'canceled', 'dead_letter')
 		        AND r.finished_at > now() - INTERVAL '24 hours')
 		  )
@@ -220,7 +220,7 @@ func (q *Queries) CountActiveRunsForJob(ctx context.Context, jobID string) (int,
 	var count int
 	err := q.db.QueryRow(ctx, `
 		SELECT count(*) FROM runs
-		WHERE definition_id = $1 AND state IN ('queued', 'running', 'waiting', 'scheduled')`,
+		WHERE definition_id = $1 AND state IN `+runUnfinishedStates,
 		jobID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count active runs for job: %w", err)

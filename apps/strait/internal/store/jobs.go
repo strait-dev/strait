@@ -519,7 +519,7 @@ func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
 		`SELECT COUNT(*)
 		 FROM runs jr
 		 WHERE jr.definition_id = $1
-		   AND jr.state IN ('queued','scheduled','running','waiting')`,
+		   AND jr.state IN `+runUnfinishedStates,
 		id,
 	).Scan(&activeCount)
 	if err != nil {

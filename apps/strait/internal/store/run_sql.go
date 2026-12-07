@@ -263,11 +263,14 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, $4::tex
 	CASE WHEN $6::text = 'queued' THEN now() END,
 	$32::timestamptz, $33::timestamptz, $34::timestamptz, $35::timestamptz`
 
+// runUnfinishedStates is the SQL list of the states a run has not ended in.
+const runUnfinishedStates = `('scheduled', 'queued', 'running', 'waiting', 'paused')`
+
 const runInsertIdempotencyGuard = `
 	  AND NOT EXISTS (
 		SELECT 1 FROM runs d
 		WHERE d.definition_id = j.id AND d.idempotency_key = $30::text
-		  AND d.state IN ('scheduled', 'queued', 'running', 'waiting')
+		  AND d.state IN ` + runUnfinishedStates + `
 	  )`
 
 // runProjectLock reads the project of a run about to start work, holding its row until commit.
