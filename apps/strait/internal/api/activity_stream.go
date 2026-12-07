@@ -158,8 +158,7 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	}
 	defer s.releaseSSEConn(projectID)
 
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		respondError(w, r, http.StatusInternalServerError, "streaming not supported")
 		return
 	}
@@ -170,12 +169,17 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	response := s.newSSEResponse(w)
+	defer response.finish()
+	if err := response.send(nil); err != nil {
+		return
+	}
 
 	// Subscribe to all of the project's feeds.
 	channels := activityStreamChannels(projectID)
 
 	merged := make(chan []byte, 64)
+	reconnected := make(chan struct{}, 1)
 
 	// Apply max connection duration timeout.
 	maxDuration := s.config.SSEMaxConnDuration
@@ -189,13 +193,21 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	for _, ch := range channels {
 		sub, err := s.pubsub.Subscribe(ctx, ch)
 		if err != nil {
+			// A stream missing a feed would stay silently incomplete after
+			// Redis is back. Ending it makes the client try again.
 			slog.Warn("activity stream: subscribe failed", "channel", ch, "project_id", projectID, "error", err)
-			continue
+			cancel()
+			break
 		}
 		defer sub.Close()
 		fanoutWG.Go(func() {
 			for {
 				select {
+				case <-sub.Reconnected():
+					select {
+					case reconnected <- struct{}{}:
+					default:
+					}
 				case msg, ok := <-sub.Ch:
 					if !ok {
 						return
@@ -221,10 +233,17 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	defer ticker.Stop()
 
 	var order activityStreamOrder
+	var gapEnd <-chan time.Time
 loop:
 	for {
 		select {
 		case <-ctx.Done():
+			break loop
+		case <-s.streamsDone:
+			break loop
+		case <-reconnected:
+			gapEnd = sseGapDelay()
+		case <-gapEnd:
 			break loop
 		case msg, ok := <-merged:
 			if !ok {
@@ -233,17 +252,16 @@ loop:
 			if !order.admit(msg) {
 				continue
 			}
-			if err := writeActivityStreamEvent(w, stripSSENewlines(msg)); err != nil {
-				slog.Warn("activity stream: write failed", "project_id", projectID, "error", err)
+			err := response.send(func(w io.Writer) error { return writeActivityStreamEvent(w, stripSSENewlines(msg)) })
+			if err != nil {
+				slog.Debug("activity stream: write failed", "project_id", projectID, "error", err)
 				break loop
 			}
-			flusher.Flush()
 		case <-ticker.C:
-			if err := writeActivityStreamKeepalive(w); err != nil {
-				slog.Warn("activity stream: keepalive write failed", "project_id", projectID, "error", err)
+			if err := response.send(writeActivityStreamKeepalive); err != nil {
+				slog.Debug("activity stream: keepalive write failed", "project_id", projectID, "error", err)
 				break loop
 			}
-			flusher.Flush()
 		}
 	}
 

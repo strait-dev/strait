@@ -22,7 +22,7 @@
 | `Publish` | `cache.Bus.PublishInvalidate`; the ring drop is `pubsub.ring.push` |
 | `ConnectionBreaks`, `Notice` | `pubsub.patternConn.receive` returning an error or missing its pong |
 | `Subscribe` | `pubsub.patternConn.supervise`: subscribe, wait for confirmations, signal a gap |
-| `Flush` | `cache.Bus.Run` on a gap signal, `cache.Registry.FlushLocal` |
+| `Flush` | `cache.Bus.Run` after subscribing and `cache.Bus.consume` on a gap signal, both through `cache.Registry.FlushLocal` |
 | `Deliver` | `cache.Registry.Handle` |
 | `StartLoad`, `FinishLoad` | `cache.Tier` loading on a miss and storing in L1 |
 | `Call`, `StartProbe`, `ProbeAnswers` | the `redisadapter.Adapter` command hook |

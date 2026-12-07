@@ -304,6 +304,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return err
 	}
 	defer rdb.Close()
+	// Runs first: the publisher's subscriptions must stop before their client.
+	defer func() { _ = pub.Close() }()
 
 	usageRT, err := newUsageRuntime(cfg, dbPool, rdb)
 	if err != nil {

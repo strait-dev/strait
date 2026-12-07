@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 var ErrStaleVersion = errors.New("cache loader returned stale version")
@@ -36,7 +37,8 @@ func (t *Tier[K, V]) GetConsistentVersioned(
 		}
 	}
 
-	entry, err, _ := t.loadGroup.Do(tierSingleflightKey(t.name, key, minVersion, true), func() (any, error) {
+	flight := tierSingleflightKey(t.name, key, minVersion, true) + "\x00" + strconv.FormatUint(t.flushes.Load(), 10)
+	entry, err, _ := t.loadGroup.Do(flight, func() (any, error) {
 		return t.loadVersionedThroughL2(ctx, key, minVersion, loader)
 	})
 	if err != nil {
@@ -153,6 +155,7 @@ func (t *Tier[K, V]) loadVersionedThroughL2(
 	minVersion int64,
 	loader VersionedLoadFunc[K, V],
 ) (cacheEntry[V], error) {
+	since := t.flushes.Load()
 	if !t.disableL2 && t.l2 != nil {
 		entry, err := t.l2.Get(ctx, key)
 		if err == nil && entry.Barrier {
@@ -165,9 +168,7 @@ func (t *Tier[K, V]) loadVersionedThroughL2(
 			}
 		} else if err == nil && entry.Version >= minVersion {
 			recordCacheOperation(ctx, t.name, "hit")
-			if t.l1Available() {
-				t.l1.Set(key, entry)
-			}
+			t.storeLoaded(key, entry, since)
 			if t.cfg.OnL2Hit != nil {
 				t.cfg.OnL2Hit()
 			}
@@ -214,15 +215,11 @@ func (t *Tier[K, V]) loadVersionedThroughL2(
 			}
 			newer, getErr := t.l2.Get(ctx, key)
 			if getErr == nil && newer.Version >= minVersion {
-				if t.l1Available() {
-					t.l1.Set(key, newer)
-				}
+				t.storeLoaded(key, newer, since)
 				return newer, nil
 			}
 		}
 	}
-	if t.l1Available() {
-		t.l1.Set(key, entry)
-	}
+	t.storeLoaded(key, entry, since)
 	return entry, nil
 }

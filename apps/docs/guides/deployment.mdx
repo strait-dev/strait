@@ -27,8 +27,11 @@ Strait needs Redis to start. If Redis stops answering later, each command gets a
 | Worker and stream connection limits | New connections are refused. |
 | Caches | Values are read from PostgreSQL. |
 | Webhook endpoint breaker | Deliveries proceed. |
+| Live updates and worker control messages | Not delivered. Open worker streams stay connected. |
 
-The `strait_redis_breaker_state` and `strait_redis_unavailable_total` metrics report it.
+When Redis answers again, each node subscribes again, drops its in-process caches, ends open live update streams so that clients reconnect and read the current state, and reads the API key of each worker stream from PostgreSQL to apply a revocation or expiry it missed.
+
+The `strait_redis_breaker_state`, `strait_redis_unavailable_total`, and `strait_pubsub_subscription_up` metrics report it.
 
 ## Required Secrets
 

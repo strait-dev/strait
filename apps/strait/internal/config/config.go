@@ -274,6 +274,7 @@ type Config struct {
 	SSEMaxConns           int64         `env:"SSE_MAX_CONNS" default:"5000"`
 	SSEMaxConnsPerProject int64         `env:"SSE_MAX_CONNS_PER_PROJECT" default:"100"`
 	SSEMaxConnDuration    time.Duration `env:"SSE_MAX_CONN_DURATION" default:"30m"`
+	SSEWriteTimeout       time.Duration `env:"SSE_WRITE_TIMEOUT" default:"10s"`
 
 	// Idempotency settings. IdempotencyFailOpen=false (the default) makes
 	// the middleware return 503 when the idempotency store is unavailable,

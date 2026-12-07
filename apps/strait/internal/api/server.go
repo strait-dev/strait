@@ -656,6 +656,8 @@ type Server struct {
 	metrics                    *telemetry.Metrics
 	metricsHandler             http.Handler
 	healthSampler              *health.Sampler
+	streamsDone                chan struct{}
+	endStreamsOnce             sync.Once
 	workflowCallback           WorkflowCallback
 	workflowEngine             WorkflowTrigger
 	txPool                     store.TxBeginner
@@ -886,6 +888,7 @@ func NewServer(deps ServerDeps) *Server {
 	}
 
 	srv := &Server{
+		streamsDone:        make(chan struct{}),
 		store:              deps.Store,
 		outboxAdminStore:   resolveOutboxAdminStore(deps.Store),
 		analyticsStore:     deps.AnalyticsStore,
@@ -1115,6 +1118,7 @@ func statusReadModelTTL(cfg *config.Config) time.Duration {
 // Close releases resources held by the server (e.g. background goroutines).
 // Call this when shutting down.
 func (s *Server) Close() {
+	s.endStreams()
 	if s.permCache != nil {
 		s.permCache.Stop()
 	}

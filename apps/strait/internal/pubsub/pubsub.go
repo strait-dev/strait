@@ -15,16 +15,40 @@ type Publisher interface {
 	Close() error
 }
 
+// Subscription delivers the messages of one channel. Ch closes when the
+// subscription is closed; a closed Ch says nothing about the channel and must
+// not be read as a message.
 type Subscription struct {
-	Ch     <-chan []byte
-	cancel context.CancelFunc
+	Ch          <-chan []byte
+	reconnected <-chan struct{}
+	overflowed  <-chan struct{}
+	cancel      context.CancelFunc
 }
 
 func (s *Subscription) Close() {
 	s.cancel()
 }
 
-// NewSubscription creates a Subscription with a channel and cancel function.
+// Reconnected receives after the connection behind the subscription was lost
+// and replaced: messages published in between are gone.
+func (s *Subscription) Reconnected() <-chan struct{} { return s.reconnected }
+
+// Overflowed receives after the oldest unread messages were dropped because the
+// subscriber fell behind.
+func (s *Subscription) Overflowed() <-chan struct{} { return s.overflowed }
+
+// NewSubscription creates a Subscription with a channel and cancel function. It
+// never reports a gap.
 func NewSubscription(ch <-chan []byte, cancel context.CancelFunc) *Subscription {
 	return &Subscription{Ch: ch, cancel: cancel}
+}
+
+// NewSubscriptionWithGaps is NewSubscription for a publisher that can report
+// lost messages.
+func NewSubscriptionWithGaps(
+	ch <-chan []byte,
+	reconnected, overflowed <-chan struct{},
+	cancel context.CancelFunc,
+) *Subscription {
+	return &Subscription{Ch: ch, reconnected: reconnected, overflowed: overflowed, cancel: cancel}
 }
