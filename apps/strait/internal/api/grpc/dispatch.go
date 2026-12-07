@@ -51,7 +51,6 @@ type SecretDecryptor interface {
 
 type workerDispatchQueries interface {
 	CreateWorkerTask(context.Context, *domain.WorkerTask) error
-	AppendAuditEvents(context.Context, ...*domain.AuditEvent) error
 	MarkWorkerTaskResultReceived(context.Context, string) (bool, error)
 	UpdateWorkerTaskStatus(context.Context, string, domain.WorkerTaskStatus) error
 }
@@ -417,7 +416,6 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	select {
 	case sendCh <- msg:
 		trace.Result = "assignment_queued"
-		d.emitTaskRoutedAudit(ctx, run, job, workerID)
 	case <-ctx.Done():
 		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
 		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
@@ -545,42 +543,6 @@ func (t *dispatchTrace) finish(err error) {
 		args = append(args, "error", err)
 	}
 	logger.Debug("worker dispatch trace", args...)
-}
-
-func (d *WorkerDispatcher) emitTaskRoutedAudit(ctx context.Context, run *domain.JobRun, job *domain.Job, workerID string) {
-	if d.queries == nil || run == nil || job == nil {
-		return
-	}
-	details := map[string]any{
-		"run_id":     run.ID,
-		"worker_id":  workerID,
-		"queue":      job.Queue,
-		"project_id": run.ProjectID,
-	}
-	raw, err := json.Marshal(details)
-	if err != nil {
-		slog.Warn("worker dispatch: marshal task route audit failed", "run_id", run.ID, "error", err)
-		return
-	}
-	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	ev := &domain.AuditEvent{
-		ProjectID:     run.ProjectID,
-		ActorID:       "system:worker-dispatcher",
-		ActorType:     "system",
-		Action:        domain.AuditActionWorkerTaskRouted,
-		ResourceType:  "run",
-		ResourceID:    run.ID,
-		Details:       json.RawMessage(raw),
-		SchemaVersion: domain.AuditEventSchemaVersionCurrent,
-	}
-	if err := d.queries.AppendAuditEvents(auditCtx, ev); err != nil {
-		slog.Warn("worker dispatch: create task route audit failed",
-			"run_id", run.ID,
-			"worker_id", workerID,
-			"error", err,
-		)
-	}
 }
 
 func (d *WorkerDispatcher) markWorkerTaskResultReceived(ctx context.Context, taskID, runID string) (bool, error) {

@@ -181,7 +181,6 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionWorkerConnected:                 {"worker_id": "wkr-1", "hostname": "host-a"},
 	domain.AuditActionWorkerDisconnected:              {"worker_id": "wkr-1"},
 	domain.AuditActionWorkerForceDisconnected:         {"worker_id": "wkr-1", "reason": "operator_disconnect"},
-	domain.AuditActionWorkerTaskRouted:                {"run_id": "run-1", "worker_id": "wkr-1", "queue": "default", "project_id": "proj-1"},
 	domain.AuditActionWorkerDeleteAcked:               {"worker_id": "wkr-1"},
 	domain.AuditActionWorkerDeleteTimeout:             {"worker_id": "wkr-1", "timeout_ms": float64(5000)},
 	domain.AuditActionOIDCMappingCreated:              {"claim_name": "azp", "claim_value": "deploy-bot", "role_id": "role-1", "scopes": []string{"jobs:read"}},
