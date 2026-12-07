@@ -206,7 +206,7 @@ func TestEventTriggerCreateAndLookupUnit(t *testing.T) {
 		}
 
 		require.NoError(t, New(db).CreateEventTrigger(context.Background(), trigger))
-		require.Len(t, args, 20)
+		require.Len(t, args, 21)
 		require.Nil(t, args[3])
 		require.Nil(t, args[5])
 		require.Nil(t, args[6])

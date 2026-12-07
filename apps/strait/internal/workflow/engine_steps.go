@@ -453,6 +453,7 @@ func (e *WorkflowEngine) startWaitForEventStep(
 		RequestedAt:       now,
 		ExpiresAt:         expiresAt,
 		NotifyURL:         step.EventNotifyURL,
+		FilterExpr:        step.EventFilterExpr,
 	}
 
 	// Create the trigger BEFORE updating step status. If trigger creation fails

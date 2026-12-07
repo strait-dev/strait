@@ -51,9 +51,10 @@ func (q *Queries) CreateWorkflowStep(ctx context.Context, step *domain.WorkflowS
 			concurrency_key, resource_class,
 			cost_gate_threshold_microusd, cost_gate_timeout_secs, cost_gate_default_action,
 			expected_duration_secs, stage_notifications,
-			compensation_job_id, compensation_timeout_secs
+			compensation_job_id, compensation_timeout_secs,
+			event_filter_expr
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34)
 		RETURNING created_at`
 
 	err := q.db.QueryRow(
@@ -92,6 +93,7 @@ func (q *Queries) CreateWorkflowStep(ctx context.Context, step *domain.WorkflowS
 		dbscan.NilIfEmptyRawMessage(step.StageNotifications),
 		dbscan.NilIfEmptyString(step.CompensationJobID),
 		step.CompensationTimeoutSecs,
+		dbscan.NilIfEmptyRawMessage(step.EventFilterExpr),
 	).Scan(&step.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create workflow step: %w", err)
@@ -110,7 +112,7 @@ func (q *Queries) ListStepsByWorkflow(ctx context.Context, workflowID string) ([
 		       ws.retry_max_attempts, ws.retry_backoff, ws.retry_initial_delay_secs, ws.retry_max_delay_secs,
 		       ws.timeout_secs_override, ws.output_transform,
 		       ws.sub_workflow_id, ws.max_nesting_depth,
-		       ws.event_key, ws.event_timeout_secs, ws.event_notify_url, ws.sleep_duration_secs, ws.event_emit_key,
+		       ws.event_key, ws.event_timeout_secs, ws.event_notify_url, ws.event_filter_expr, ws.sleep_duration_secs, ws.event_emit_key,
 		       ws.concurrency_key, ws.resource_class,
 		       ws.cost_gate_threshold_microusd, ws.cost_gate_timeout_secs, ws.cost_gate_default_action,
 		       ws.expected_duration_secs, ws.stage_notifications,
@@ -153,7 +155,7 @@ func (q *Queries) GetWorkflowStep(ctx context.Context, id string) (*domain.Workf
 		       ws.retry_max_attempts, ws.retry_backoff, ws.retry_initial_delay_secs, ws.retry_max_delay_secs,
 		       ws.timeout_secs_override, ws.output_transform,
 		       ws.sub_workflow_id, ws.max_nesting_depth,
-		       ws.event_key, ws.event_timeout_secs, ws.event_notify_url, ws.sleep_duration_secs, ws.event_emit_key,
+		       ws.event_key, ws.event_timeout_secs, ws.event_notify_url, ws.event_filter_expr, ws.sleep_duration_secs, ws.event_emit_key,
 		       ws.concurrency_key, ws.resource_class,
 		       ws.cost_gate_threshold_microusd, ws.cost_gate_timeout_secs, ws.cost_gate_default_action,
 		       ws.expected_duration_secs, ws.stage_notifications,
@@ -210,6 +212,7 @@ func scanWorkflowStep(scanner scanTarget) (*domain.WorkflowStep, error) {
 	var costGateTimeout *int
 	var costGateDefaultAction *string
 	var stageNotifications []byte
+	var eventFilterExpr []byte
 	var compensationJobID *string
 
 	err := scanner.Scan(
@@ -235,6 +238,7 @@ func scanWorkflowStep(scanner scanTarget) (*domain.WorkflowStep, error) {
 		&eventKey,
 		&step.EventTimeoutSecs,
 		&eventNotifyURL,
+		&eventFilterExpr,
 		&step.SleepDurationSecs,
 		&eventEmitKey,
 		&concurrencyKey,
@@ -274,6 +278,9 @@ func scanWorkflowStep(scanner scanTarget) (*domain.WorkflowStep, error) {
 	}
 	if eventNotifyURL != nil {
 		step.EventNotifyURL = *eventNotifyURL
+	}
+	if eventFilterExpr != nil {
+		step.EventFilterExpr = json.RawMessage(eventFilterExpr)
 	}
 	if eventEmitKey != nil {
 		step.EventEmitKey = *eventEmitKey

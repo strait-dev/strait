@@ -29,9 +29,9 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 			workflow_run_id, workflow_step_run_id, job_run_id,
 			status, request_payload, response_payload,
 			timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by
+		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`
 
 	if _, err := q.db.Exec(
 		ctx,
@@ -56,6 +56,7 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 		defaultIfEmpty(trigger.NotifyStatus, ""),
 		defaultIfEmpty(trigger.TriggerType, "event"),
 		defaultIfEmpty(trigger.SentBy, ""),
+		dbscan.NilIfEmptyRawMessage(trigger.FilterExpr),
 	); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -82,7 +83,7 @@ func (q *Queries) GetEventTriggerByEventKey(ctx context.Context, eventKey string
 		       workflow_run_id, workflow_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by
+		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		FROM event_triggers
 		WHERE event_key = $1`
 
@@ -108,7 +109,7 @@ func (q *Queries) GetEventTriggerByEventKeyForProject(ctx context.Context, event
 		       workflow_run_id, workflow_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by
+		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		FROM event_triggers
 		WHERE event_key = $1 AND project_id = $2`
 
@@ -133,7 +134,7 @@ func (q *Queries) GetEventTriggerByStepRunID(ctx context.Context, stepRunID stri
 		       workflow_run_id, workflow_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by
+		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		FROM event_triggers
 		WHERE workflow_step_run_id = $1`
 
@@ -158,7 +159,7 @@ func (q *Queries) GetEventTriggerByJobRunID(ctx context.Context, jobRunID string
 		       workflow_run_id, workflow_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by
+		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		FROM event_triggers
 		WHERE job_run_id = $1`
 
@@ -341,7 +342,7 @@ func (q *Queries) ListExpiredEventTriggers(ctx context.Context) ([]domain.EventT
 		       workflow_run_id, workflow_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by
+		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		FROM event_triggers
 		WHERE status = 'waiting' AND expires_at <= NOW()
 		ORDER BY expires_at ASC
@@ -380,7 +381,7 @@ func (q *Queries) ListEventTriggersByProject(ctx context.Context, projectID, env
 		       workflow_run_id, workflow_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by
+		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		FROM event_triggers
 		WHERE project_id = $1`
 
@@ -454,7 +455,7 @@ func (q *Queries) ListEventTriggersByKeyPrefix(ctx context.Context, prefix strin
 			       workflow_run_id, workflow_step_run_id, job_run_id,
 			       status, request_payload, response_payload,
 			       timeout_secs, requested_at, received_at, expires_at, error,
-			       notify_url, notify_status, trigger_type, sent_by
+			       notify_url, notify_status, trigger_type, sent_by, filter_expr
 			FROM event_triggers
 			WHERE event_key LIKE $1 ESCAPE '\'
 			  AND status = 'waiting'
@@ -468,7 +469,7 @@ func (q *Queries) ListEventTriggersByKeyPrefix(ctx context.Context, prefix strin
 			       workflow_run_id, workflow_step_run_id, job_run_id,
 			       status, request_payload, response_payload,
 			       timeout_secs, requested_at, received_at, expires_at, error,
-			       notify_url, notify_status, trigger_type, sent_by
+			       notify_url, notify_status, trigger_type, sent_by, filter_expr
 			FROM event_triggers
 			WHERE event_key LIKE $1 ESCAPE '\'
 			  AND status = 'waiting'
@@ -514,7 +515,7 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 		       et.workflow_run_id, et.workflow_step_run_id, et.job_run_id,
 		       et.status, et.request_payload, et.response_payload,
 		       et.timeout_secs, et.requested_at, et.received_at, et.expires_at, et.error,
-		       et.notify_url, et.notify_status, et.trigger_type, et.sent_by
+		       et.notify_url, et.notify_status, et.trigger_type, et.sent_by, et.filter_expr
 		FROM event_triggers et
 		JOIN workflow_step_runs wsr ON wsr.id = et.workflow_step_run_id
 		WHERE et.status = 'received'
@@ -529,7 +530,7 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 		       et.workflow_run_id, et.workflow_step_run_id, et.job_run_id,
 		       et.status, et.request_payload, et.response_payload,
 		       et.timeout_secs, et.requested_at, et.received_at, et.expires_at, et.error,
-		       et.notify_url, et.notify_status, et.trigger_type, et.sent_by
+		       et.notify_url, et.notify_status, et.trigger_type, et.sent_by, et.filter_expr
 		FROM event_triggers et
 		JOIN runs r ON r.id = et.job_run_id
 		WHERE et.status = 'received'
@@ -740,6 +741,7 @@ func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 	var notifyStatus *string
 	var triggerType *string
 	var sentBy *string
+	var filterExpr []byte
 
 	err := scanner.Scan(
 		&trigger.ID,
@@ -762,6 +764,7 @@ func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 		&notifyStatus,
 		&triggerType,
 		&sentBy,
+		&filterExpr,
 	)
 	if err != nil {
 		return nil, err
@@ -799,6 +802,9 @@ func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 	}
 	if sentBy != nil {
 		trigger.SentBy = *sentBy
+	}
+	if filterExpr != nil {
+		trigger.FilterExpr = json.RawMessage(filterExpr)
 	}
 
 	return &trigger, nil

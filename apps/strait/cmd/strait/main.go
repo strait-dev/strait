@@ -14,6 +14,7 @@ import (
 	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/crypto"
+	"strait/internal/eventfilter"
 	"strait/internal/health"
 	"strait/internal/queue"
 	"strait/internal/scheduler"
@@ -349,7 +350,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 			WithDefinitionCache(definitions)
 		callback := workflow.NewStepCallback(path.queries, engine, slog.Default()).
 			WithMetrics(metrics).
-			WithDefinitionCache(definitions)
+			WithDefinitionCache(definitions).
+			WithWaitFilter(eventfilter.Eval)
 		return workflowRuntime{engine: engine, callback: callback}
 	}
 	apiWorkflows := newWorkflows(paths.api)

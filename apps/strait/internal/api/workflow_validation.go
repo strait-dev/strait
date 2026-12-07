@@ -9,6 +9,7 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"strait/internal/domain"
+	"strait/internal/eventfilter"
 )
 
 func workflowStepsFromRequests(stepReqs []workflowStepRequest) []domain.WorkflowStep {
@@ -35,6 +36,7 @@ func workflowStepsFromRequests(stepReqs []workflowStepRequest) []domain.Workflow
 			EventKey:                stepReq.EventKey,
 			EventTimeoutSecs:        stepReq.EventTimeoutSecs,
 			EventNotifyURL:          stepReq.EventNotifyURL,
+			EventFilterExpr:         stepReq.EventFilterExpr,
 			EventEmitKey:            stepReq.EventEmitKey,
 			SleepDurationSecs:       stepReq.SleepDurationSecs,
 			ConcurrencyKey:          stepReq.ConcurrencyKey,
@@ -122,6 +124,21 @@ func workflowStepRefs(steps []workflowStepRequest) (map[string]bool, error) {
 	return knownRefs, nil
 }
 
+// validateWorkflowStepEventFilter refuses a filter that cannot be read, and one
+// on a step that waits for no event, where it would be ignored.
+func validateWorkflowStepEventFilter(step workflowStepRequest, stepType domain.WorkflowStepType) error {
+	if len(step.EventFilterExpr) == 0 {
+		return nil
+	}
+	if stepType != domain.WorkflowStepTypeWaitForEvent {
+		return fmt.Errorf("step %s: event_filter_expr is only allowed on a wait_for_event step", step.StepRef)
+	}
+	if err := eventfilter.Validate(step.EventFilterExpr); err != nil {
+		return fmt.Errorf("step %s has invalid event_filter_expr: %w", step.StepRef, err)
+	}
+	return nil
+}
+
 func validateWorkflowStepFields(step workflowStepRequest, knownRefs map[string]bool) error {
 	stepType := step.StepType.OrJob()
 	if !isValidWorkflowStepType(stepType) {
@@ -134,6 +151,9 @@ func validateWorkflowStepFields(step workflowStepRequest, knownRefs map[string]b
 		if err := validateURL(step.EventNotifyURL); err != nil {
 			return fmt.Errorf("step %s has invalid event_notify_url: %w", step.StepRef, err)
 		}
+	}
+	if err := validateWorkflowStepEventFilter(step, stepType); err != nil {
+		return err
 	}
 	if step.TimeoutSecsOverride < 0 {
 		return errors.New("timeout_secs_override must be >= 0")

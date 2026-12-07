@@ -30,20 +30,12 @@ func Eval(filterExpr json.RawMessage, payload json.RawMessage) (bool, error) {
 	if len(filterExpr) == 0 || string(filterExpr) == "null" {
 		return true, nil
 	}
-	if len(filterExpr) > maxFilterBytes {
-		return false, fmt.Errorf("filter expression exceeds %d bytes", maxFilterBytes)
-	}
 	if len(payload) > maxPayloadBytes {
 		return false, fmt.Errorf("payload exceeds %d bytes", maxPayloadBytes)
 	}
 
-	var expr FilterExpr
-	decoder := json.NewDecoder(bytes.NewReader(filterExpr))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&expr); err != nil {
-		return false, fmt.Errorf("invalid filter expression: %w", err)
-	}
-	if err := validateFilterExpr(expr); err != nil {
+	expr, err := parseFilter(filterExpr)
+	if err != nil {
 		return false, err
 	}
 
@@ -76,6 +68,32 @@ func Eval(filterExpr json.RawMessage, payload json.RawMessage) (bool, error) {
 	}
 
 	return true, nil
+}
+
+// Validate reports why Eval would refuse a filter expression, whatever the
+// payload. It is for refusing a filter where it is written down.
+func Validate(filterExpr json.RawMessage) error {
+	if len(filterExpr) == 0 || string(filterExpr) == "null" {
+		return nil
+	}
+	_, err := parseFilter(filterExpr)
+	return err
+}
+
+func parseFilter(filterExpr json.RawMessage) (FilterExpr, error) {
+	if len(filterExpr) > maxFilterBytes {
+		return FilterExpr{}, fmt.Errorf("filter expression exceeds %d bytes", maxFilterBytes)
+	}
+	var expr FilterExpr
+	decoder := json.NewDecoder(bytes.NewReader(filterExpr))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&expr); err != nil {
+		return FilterExpr{}, fmt.Errorf("invalid filter expression: %w", err)
+	}
+	if err := validateFilterExpr(expr); err != nil {
+		return FilterExpr{}, err
+	}
+	return expr, nil
 }
 
 func filterValueString(val any) string {

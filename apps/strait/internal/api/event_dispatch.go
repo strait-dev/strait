@@ -574,6 +574,15 @@ func (s *Server) dispatchEventToWait(ctx context.Context, d *eventDispatch) (out
 	if trigger.Status != domain.EventTriggerStatusWaiting {
 		return eventDispatchRejected(outcome, "not_waiting"), false
 	}
+	match, err := eventfilter.Eval(trigger.FilterExpr, d.event.Payload)
+	if err != nil {
+		slog.Warn("event dispatch: wait filter evaluation failed",
+			"event_trigger_id", trigger.ID, "source_id", d.source.ID, "project_id", d.source.ProjectID, "error", err)
+		return eventDispatchRejected(outcome, "filter_error"), false
+	}
+	if !match {
+		return eventDispatchRejected(outcome, "filter_mismatch"), false
+	}
 
 	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, _ store.DBTX) error {
 		return s.deliverEventToWait(txCtx, trigger, d.event.Payload, d.eventKey)

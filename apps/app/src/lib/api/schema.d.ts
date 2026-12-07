@@ -6668,6 +6668,7 @@ export type components = {
       event_key: string;
       /** Format: date-time */
       expires_at: string;
+      filter_expr?: unknown;
       id: string;
       job_run_id?: string;
       notify_status?: string;
@@ -7947,6 +7948,8 @@ export type components = {
        */
       readonly $schema?: string;
       event_key: string;
+      /** @description Only an event whose payload matches resolves the wait. The same language as an event subscription filter. */
+      filter_expr?: unknown;
       notify_url?: string;
       /** Format: int64 */
       timeout_secs?: number;
@@ -8817,6 +8820,7 @@ export type components = {
       created_at: string;
       depends_on: string[] | null;
       event_emit_key?: string;
+      event_filter_expr?: unknown;
       event_key?: string;
       event_notify_url?: string;
       /** Format: int64 */
@@ -8859,6 +8863,8 @@ export type components = {
       condition?: unknown;
       depends_on?: string[] | null;
       event_emit_key?: string;
+      /** @description For a wait_for_event step: only an event whose payload matches resolves it. */
+      event_filter_expr?: unknown;
       event_key?: string;
       event_notify_url?: string;
       /** Format: int64 */

@@ -39,6 +39,7 @@ type workflowStepRequest struct {
 	EventKey                string                    `json:"event_key,omitempty"`
 	EventTimeoutSecs        int                       `json:"event_timeout_secs,omitempty"`
 	EventNotifyURL          string                    `json:"event_notify_url,omitempty"`
+	EventFilterExpr         json.RawMessage           `json:"event_filter_expr,omitempty" doc:"For a wait_for_event step: only an event whose payload matches resolves it."`
 	EventEmitKey            string                    `json:"event_emit_key,omitempty"`
 	SleepDurationSecs       int                       `json:"sleep_duration_secs,omitempty"`
 	ConcurrencyKey          string                    `json:"concurrency_key,omitempty"`
@@ -1124,6 +1125,7 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 				EventKey:                src.EventKey,
 				EventTimeoutSecs:        src.EventTimeoutSecs,
 				EventNotifyURL:          src.EventNotifyURL,
+				EventFilterExpr:         src.EventFilterExpr,
 				EventEmitKey:            src.EventEmitKey,
 				SleepDurationSecs:       src.SleepDurationSecs,
 				ConcurrencyKey:          src.ConcurrencyKey,
