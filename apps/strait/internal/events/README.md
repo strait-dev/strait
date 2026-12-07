@@ -14,7 +14,7 @@ before any is written.
 
 - `Event.ProjectID` is required. In a transaction scoped to a project it must be that project.
 - `Event.Topic` is dotted lower case. `Event.AggregateType` and `Event.AggregateID` name what
-  changed, and events of one aggregate are delivered in the order they were published.
+  changed, and events of one aggregate are delivered in `seq` order.
 - `Event.ID` is optional. Set a UUIDv7 to make a repeated publish do nothing.
 - `Event.Payload` is marshaled to JSON and is at most `MaxPayloadBytes` (64 KB). It carries ids,
   states, and times, never a run's input or output, a secret, or a sealed value.
@@ -112,6 +112,10 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
   rows there, and the successor inserts the batch again.
 - The relay writes rows and publishes to Redis and ClickHouse. It never calls a customer URL.
 - Order holds per aggregate only: an event in backoff holds back later events of its aggregate.
+- Order per aggregate also needs its producers to serialize. `seq` is taken at insert, not at
+  commit, so every producer of one aggregate takes a common lock before it publishes and holds it
+  until it commits (run producers lock the `job_run_state` row). Otherwise a lower `seq` can
+  commit after a higher one was delivered, and consumers ignore it.
 - The scan is by `published_at IS NULL`, not a high-water mark, so a lower `seq` that commits
   late is still published. The scan does not use `SKIP LOCKED`; one relay reads at a time.
 - Redis publishes are best effort. A Redis outage must not hold back delivery rows, a client
