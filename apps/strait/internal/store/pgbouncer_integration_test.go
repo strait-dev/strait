@@ -287,3 +287,31 @@ func TestDB075TimeoutsThroughTransactionModePooler(t *testing.T) {
 		}
 	})
 }
+
+// The relay listens on its own direct session while writers use the pooler. A
+// notification is sent at commit, whichever connection committed.
+func TestPgBouncerOutboxNotifyReachesTheListener(t *testing.T) {
+	t.Run("EVT-023 EVT-024 a pooled writer wakes a direct listener", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		upstreamDB, endpoint := pgbouncerEndpoint(t, 2)
+		cfg := pgbouncerServerConfig(t, endpoint)
+		pooled := pgbouncerPool(t, cfg)
+
+		direct, err := upstreamDB.Pool.Acquire(ctx)
+		require.NoError(t, err)
+		defer direct.Release()
+		_, err = direct.Exec(ctx, `LISTEN strait_outbox`)
+		require.NoError(t, err)
+		defer func() { _, _ = direct.Exec(context.Background(), `UNLISTEN *`) }()
+
+		_, err = pooled.Exec(ctx, `
+			INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+			VALUES ($1, 'run.state_changed', 'run', 'pooled', '{}')`, testutil.ID("outbox-pooled"))
+		require.NoError(t, err)
+
+		notification, err := direct.Conn().WaitForNotification(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "strait_outbox", notification.Channel)
+	})
+}

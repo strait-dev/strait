@@ -54,3 +54,13 @@ func TestOutboxRelayWiringWithoutOptionalSinks(t *testing.T) {
 	require.NotNil(t, relay)
 	require.NoError(t, relay.ExportPending(t.Context()), "no analytics store means nothing to export")
 }
+
+func TestOutboxListenURL(t *testing.T) {
+	pooled, direct := "postgres://pooler/strait", "postgres://postgres/strait"
+	t.Run("EVT-024 the direct connection is used when there is one", func(t *testing.T) {
+		assert.Equal(t, direct, outboxListenURL(&config.Config{DatabaseURL: pooled, DatabaseDirectURL: direct}))
+	})
+	t.Run("EVT-024 without a pooler the database URL is direct", func(t *testing.T) {
+		assert.Equal(t, direct, outboxListenURL(&config.Config{DatabaseURL: direct}))
+	})
+}

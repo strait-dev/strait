@@ -1,0 +1,42 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"testing"
+
+	"strait/internal/domain"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestWebhookSubscriptionEventTypes(t *testing.T) {
+	t.Parallel()
+
+	create := func(t *testing.T, eventTypes string) int {
+		t.Helper()
+		return postWebhookSub(t, fmt.Sprintf(
+			`{"project_id":"proj-1","webhook_url":"https://example.com/hook","event_types":%s}`, eventTypes)).Code
+	}
+
+	for _, state := range domain.RunStates() {
+		t.Run("EVT-076 accepts run."+string(state), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, http.StatusCreated, create(t, fmt.Sprintf(`["run.%s"]`, state)))
+		})
+	}
+	for name, eventTypes := range map[string]string{
+		"an empty list":       `[]`,
+		"an unknown type":     `["totally.bogus.event"]`,
+		"an unknown state":    `["run.exploded"]`,
+		"an old state name":   `["run.executing"]`,
+		"one bad among good":  `["run.completed","run.exploded"]`,
+		"the capture topic":   `["run.state_changed"]`,
+		"an empty event type": `[""]`,
+	} {
+		t.Run("EVT-076 rejects "+name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, http.StatusBadRequest, create(t, eventTypes))
+		})
+	}
+}

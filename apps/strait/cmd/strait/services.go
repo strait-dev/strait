@@ -240,10 +240,7 @@ func retrySleep(ctx context.Context, attempt int) error {
 // left nil: a typed nil in an interface would read as configured.
 func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	cfg := deps.config
-	directURL := cfg.DatabaseDirectURL
-	if directURL == "" {
-		directURL = cfg.DatabaseURL
-	}
+	directURL := outboxListenURL(cfg)
 	relayCfg := events.Config{
 		Store: events.NewStore(deps.queries),
 		Dial: func(ctx context.Context) (events.Listener, error) {
@@ -269,6 +266,16 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 		relayCfg.Analytics = deps.clickHouseExporter
 	}
 	return events.NewRelay(relayCfg)
+}
+
+// outboxListenURL is where the relay's own session connects. The leader lock and
+// LISTEN belong to one server session, which a transaction-mode pooler does not
+// keep, so the direct URL wins when one is set.
+func outboxListenURL(cfg *config.Config) string {
+	if cfg.DatabaseDirectURL != "" {
+		return cfg.DatabaseDirectURL
+	}
+	return cfg.DatabaseURL
 }
 
 func startOutboxRelay(deps workerRuntimeDeps) {

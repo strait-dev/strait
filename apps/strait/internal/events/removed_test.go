@@ -1,0 +1,55 @@
+package events
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The outbox is the only change feed: no tracked file brings back the previous
+// change data capture service or its package.
+func TestNoChangeDataCaptureReferenceRemains(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("..", "..", "..", "..")
+	list := exec.Command("git", "ls-files", "-z")
+	list.Dir = root
+	out, err := list.Output()
+	require.NoError(t, err)
+
+	// Files that name the removed things in order to refuse them, and release
+	// notes.
+	allowed := map[string]bool{
+		"apps/strait/internal/config/removed_env.go":                                        true,
+		"apps/strait/internal/migrationlint/final_schema_retired_names_integration_test.go": true,
+		"apps/strait/internal/events/removed_test.go":                                       true,
+	}
+	banned := regexp.MustCompile(`(?i)sequin|internal/cdc`)
+
+	checked := 0
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		if name == "" || allowed[name] || strings.HasSuffix(name, "CHANGELOG.md") {
+			continue
+		}
+		assert.False(t, banned.MatchString(name), "file %s", name)
+		path := filepath.Join(root, name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		content, err := os.ReadFile(path)
+		require.NoError(t, err)
+		checked++
+		if match := banned.Find(content); match != nil {
+			line := bytes.Count(content[:bytes.Index(content, match)], []byte("\n")) + 1
+			assert.Failf(t, "reference to the removed change feed", "%s:%d: %s", name, line, match)
+		}
+	}
+	assert.Positive(t, checked)
+}
