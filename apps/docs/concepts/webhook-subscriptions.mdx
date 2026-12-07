@@ -122,6 +122,8 @@ This prevents Strait from overwhelming a failing endpoint with retries.
 
 Each server node sends at most `WEBHOOK_CONCURRENCY` (default 50) requests at once, and at most `WEBHOOK_HOST_CONCURRENCY` (default 10) of them to one host. A slow host therefore cannot take every slot and hold back deliveries to other endpoints.
 
+A new delivery starts as soon as the change that created it commits. A retry is picked up within half a second of its scheduled time when a slot is free.
+
 ## Security
 
 All deliveries are signed with HMAC-SHA256 using the subscription's secret, so your service can verify that the request came from Strait.

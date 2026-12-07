@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	// DefaultPollInterval is how soon a delivery written by another process is
-	// picked up. Deliveries this process writes wake the worker at once.
+	// DefaultPollInterval is how soon a due delivery is picked up when nothing
+	// wakes the worker: a retry, a redelivery, or a lost notification.
 	DefaultPollInterval = 500 * time.Millisecond
 
 	// defaultHostConcurrency is how many requests one node keeps open to one

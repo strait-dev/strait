@@ -18,8 +18,10 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/wake"
 	"strait/internal/webhook"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
@@ -206,6 +208,13 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool) loadResult {
 	require.NoError(b, err)
 	defer pool.Close()
 	seed := store.New(testDB.Pool)
+	// The arrivals are written as the server writes, so their commits wake.
+	arriving := store.New(testutil.WakingPool(b, testDB.ConnStr))
+	listener, err := pgx.Connect(ctx, testDB.ConnStr)
+	require.NoError(b, err)
+	defer func() { _ = listener.Close(context.Background()) }()
+	_, err = listener.Exec(ctx, "LISTEN "+wake.WebhookQueue)
+	require.NoError(b, err)
 
 	tr, err := testutil.SetupTestRedis(ctx)
 	require.NoError(b, err)
@@ -240,6 +249,15 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool) loadResult {
 	defer cancel()
 	started := time.Now()
 	wg.Go(func() { _ = worker.RunWorker(runCtx, loadPollInterval) })
+	// As cmd/strait wires it: a notification wakes the worker.
+	wg.Go(func() {
+		for {
+			if _, err := listener.WaitForNotification(runCtx); err != nil {
+				return
+			}
+			worker.Wake()
+		}
+	})
 
 	for time.Since(started) < loadWindow && seen.count(backlog) < len(backlog) {
 		time.Sleep(10 * time.Millisecond)
@@ -257,10 +275,10 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool) loadResult {
 	for i := range loadArrivals {
 		<-ticker.C
 		if i%20 == 0 {
-			loadDelivery(b, ctx, seed, endpoints.slow)
+			loadDelivery(b, ctx, arriving, endpoints.slow)
 		}
 		at := time.Now()
-		id := loadDelivery(b, ctx, seed, endpoints.fast[i%loadFastEndpoints])
+		id := loadDelivery(b, ctx, arriving, endpoints.fast[i%loadFastEndpoints])
 		created[id] = at
 		ids = append(ids, id)
 	}

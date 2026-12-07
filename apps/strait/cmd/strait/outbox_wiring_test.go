@@ -1,15 +1,18 @@
 package main
 
 import (
+	"context"
 	"os"
 	"regexp"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	straitcache "strait/internal/cache"
 	"strait/internal/config"
 	"strait/internal/events"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -62,5 +65,22 @@ func TestListenURL(t *testing.T) {
 	})
 	t.Run("EVT-024 without a pooler the database URL is direct", func(t *testing.T) {
 		assert.Equal(t, direct, listenURL(&config.Config{DatabaseURL: direct}))
+	})
+}
+
+func TestForwardWakes(t *testing.T) {
+	t.Run("EVT-135 every wake reaches the worker until shutdown", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		wakes := make(chan struct{})
+		var woken atomic.Int32
+		var running conc.WaitGroup
+		running.Go(func() { forwardWakes(ctx, wakes, func() { woken.Add(1) }) })
+
+		wakes <- struct{}{}
+		wakes <- struct{}{}
+		cancel()
+		running.Wait()
+
+		assert.Equal(t, int32(2), woken.Load())
 	})
 }

@@ -35,6 +35,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/telemetry"
 	"strait/internal/usage"
+	"strait/internal/wake"
 	"strait/internal/webhook"
 	"strait/internal/worker"
 	"strait/internal/workflow"
@@ -382,6 +383,18 @@ func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *
 		return eventNotifier.RunWorker(ctx, webhook.DefaultPollInterval)
 	})
 
+	// A committed delivery wakes this node's worker at once. The poll covers a
+	// lost wake and the deliveries that fall due later.
+	listener := queue.NewQueueNotifier(listenURL(cfg), slog.Default()).ForChannel(wake.WebhookQueue)
+	g.Go(func(ctx context.Context) error {
+		listener.Run(ctx)
+		return nil
+	})
+	g.Go(func(ctx context.Context) error {
+		forwardWakes(ctx, listener.Wake(), eventNotifier.Wake)
+		return nil
+	})
+
 	g.Go(func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("draining webhook delivery worker")
@@ -393,6 +406,18 @@ func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *
 		slog.Info("webhook delivery worker drained")
 		return nil
 	})
+}
+
+// forwardWakes calls wakeWorker for every wake until ctx ends.
+func forwardWakes(ctx context.Context, wakes <-chan struct{}, wakeWorker func()) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wakes:
+			wakeWorker()
+		}
+	}
 }
 
 func notificationWorkerEnabled(mode string) bool {

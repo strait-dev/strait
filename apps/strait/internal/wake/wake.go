@@ -27,6 +27,8 @@ const (
 	Outbox = "strait_outbox"
 	// RunQueue wakes idle executors.
 	RunQueue = "strait_queue_wake"
+	// WebhookQueue wakes webhook delivery workers.
+	WebhookQueue = "strait_webhook_wake"
 )
 
 const (
@@ -52,6 +54,7 @@ type channels uint32
 const (
 	outboxBit channels = 1 << iota
 	runQueueBit
+	webhookQueueBit
 )
 
 var byBit = [...]struct {
@@ -60,6 +63,7 @@ var byBit = [...]struct {
 }{
 	{bit: outboxBit, name: Outbox},
 	{bit: runQueueBit, name: RunQueue},
+	{bit: webhookQueueBit, name: WebhookQueue},
 }
 
 func bitOf(name string) channels {

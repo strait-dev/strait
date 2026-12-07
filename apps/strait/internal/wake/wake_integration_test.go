@@ -100,7 +100,7 @@ func newFixture(t *testing.T) fixture {
 	listener, err := pgx.Connect(ctx, wakeDB.ConnStr)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close(context.Background()) })
-	_, err = listener.Exec(ctx, "LISTEN "+wake.Outbox+"; LISTEN "+wake.RunQueue)
+	_, err = listener.Exec(ctx, "LISTEN "+wake.Outbox+"; LISTEN "+wake.RunQueue+"; LISTEN "+wake.WebhookQueue)
 	require.NoError(t, err)
 
 	woken := func() []string {
@@ -345,5 +345,35 @@ func TestInstrumentKeepsThePoolsHooks(t *testing.T) {
 
 		assert.Positive(t, tracer.ends.Load())
 		assert.Equal(t, int64(1), notices.Load())
+	})
+}
+
+func TestWebhookDeliveryWake(t *testing.T) {
+	delivery := func(f fixture, status string, due time.Time) *domain.WebhookDelivery {
+		return &domain.WebhookDelivery{
+			ProjectID: f.project, WebhookURL: "https://example.com/hook", Status: status,
+			MaxAttempts: 3, NextRetryAt: &due, Payload: []byte(`{}`),
+		}
+	}
+
+	t.Run("EVT-135 a committed delivery that is due wakes the delivery workers", func(t *testing.T) {
+		f := newFixture(t)
+		require.NoError(t, store.New(f.pool).CreateWebhookDelivery(f.ctx,
+			delivery(f, domain.WebhookStatusPending, time.Now().Add(-time.Second))))
+
+		assert.Equal(t, []string{wake.WebhookQueue}, f.woken())
+	})
+
+	t.Run("EVT-135 a delivery due later, or rolled back, wakes nobody", func(t *testing.T) {
+		f := newFixture(t)
+		require.NoError(t, store.New(f.pool).CreateWebhookDelivery(f.ctx,
+			delivery(f, domain.WebhookStatusPending, time.Now().Add(time.Hour))))
+		tx, err := f.pool.Begin(f.ctx)
+		require.NoError(t, err)
+		require.NoError(t, store.New(tx).CreateWebhookDelivery(f.ctx,
+			delivery(f, domain.WebhookStatusPending, time.Now().Add(-time.Second))))
+		require.NoError(t, tx.Rollback(f.ctx))
+
+		assert.Empty(t, f.woken())
 	})
 }

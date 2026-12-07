@@ -94,6 +94,14 @@ func NewQueueNotifier(databaseURL string, logger *slog.Logger) *QueueNotifier {
 	}
 }
 
+// ForChannel makes the notifier listen on another wake channel. Its wakes are
+// left out of the queue's metrics.
+func (n *QueueNotifier) ForChannel(channel string) *QueueNotifier {
+	n.channel = channel
+	n.metrics = nil
+	return n
+}
+
 // Reconnects returns the cumulative number of LISTEN reconnects. Exposed
 // for tests.
 func (n *QueueNotifier) Reconnects() uint64 {

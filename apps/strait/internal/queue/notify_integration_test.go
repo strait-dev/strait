@@ -12,7 +12,9 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/wake"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc"
@@ -363,4 +365,31 @@ func countQueueWakeNotifications(t *testing.T, ctx context.Context, listener *pg
 			count++
 		}
 	}
+}
+
+func TestQueueNotifierForChannel(t *testing.T) {
+	t.Run("EVT-135 a committed due webhook delivery wakes the webhook listener", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		require.NoError(t, testDB.CleanTables(ctx))
+
+		listener := queue.NewQueueNotifier(testDB.ConnStr, slog.New(slog.DiscardHandler)).ForChannel(wake.WebhookQueue)
+		var running conc.WaitGroup
+		defer running.Wait()
+		defer cancel()
+		running.Go(func() { listener.Run(ctx) })
+		require.Eventually(t, func() bool { return listener.ConnectionAge() > 0 }, 10*time.Second, 5*time.Millisecond)
+
+		due := time.Now().Add(-time.Second)
+		require.NoError(t, store.New(testutil.WakingPool(t, testDB.ConnStr)).CreateWebhookDelivery(ctx, &domain.WebhookDelivery{
+			ProjectID: testutil.ID("webhook-wake"), WebhookURL: "https://example.com/hook",
+			Status: domain.WebhookStatusPending, MaxAttempts: 3, NextRetryAt: &due, Payload: []byte(`{}`),
+		}))
+
+		select {
+		case <-listener.Wake():
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "no wake")
+		}
+	})
 }
