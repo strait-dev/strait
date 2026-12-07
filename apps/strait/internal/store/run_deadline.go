@@ -62,6 +62,11 @@ func (q *Queries) RecordLateRunResult(ctx context.Context, scope ProjectScope, r
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecordLateRunResult")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("record late run result: %w", err)
+	}
+
 	const query = `
 WITH kept AS (
 	UPDATE run_attempts a SET late_result = $4::jsonb

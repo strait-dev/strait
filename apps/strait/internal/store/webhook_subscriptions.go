@@ -217,7 +217,7 @@ func (q *Queries) DeleteWebhookSubscription(ctx context.Context, scope ProjectSc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteWebhookSubscription")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete webhook subscription: %w", err)
 	}
@@ -295,7 +295,7 @@ func (q *Queries) RotateWebhookSecret(ctx context.Context, scope ProjectScope, i
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RotateWebhookSecret")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("rotate webhook secret: %w", err)
 	}

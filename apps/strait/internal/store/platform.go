@@ -393,6 +393,19 @@ func (q *Queries) EnterPlatformScope(ctx context.Context) error {
 	return nil
 }
 
+// acrossOrganization runs a statement that adds up or lists the rows of every
+// project of one organization, whatever project the caller is held to. The
+// statement itself must filter to that organization's projects, and the caller
+// must be allowed to learn what it returns. Only fn's queries see the other
+// projects.
+func (q *Queries) acrossOrganization(ctx context.Context, fn func(context.Context, *Queries) error) error {
+	q = q.withDB(unbound(q.db))
+	if q.joinsOpenTx(ctx) {
+		return q.inPlatformScope(ctx, func() error { return fn(ctx, q) })
+	}
+	return fn(PlatformContext(ctx, PlatformOrganization), q)
+}
+
 // inPlatformScope runs fn with the transaction reaching every project, then
 // restores the scope it had.
 func (q *Queries) inPlatformScope(ctx context.Context, fn func() error) (err error) {

@@ -45,7 +45,7 @@ func (q *Queries) FinalizeBatchOperation(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FinalizeBatchOperation")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("finalize batch operation: %w", err)
 	}

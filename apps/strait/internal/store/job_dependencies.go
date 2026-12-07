@@ -130,7 +130,7 @@ func (q *Queries) DeleteJobDependency(ctx context.Context, scope TenantScope, id
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJobDependency")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete job dependency: %w", err)
 	}

@@ -64,7 +64,7 @@ func (q *Queries) UpsertCostBudget(ctx context.Context, scope ProjectScope, budg
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertCostBudget")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return domain.CostBudget{}, fmt.Errorf("upsert cost budget: %w", err)
 	}
@@ -120,7 +120,7 @@ func (q *Queries) DeleteCostBudget(ctx context.Context, scope ProjectScope, id s
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteCostBudget")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete cost budget: %w", err)
 	}

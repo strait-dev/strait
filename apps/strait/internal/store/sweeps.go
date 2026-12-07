@@ -108,7 +108,7 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteRetainedRuns")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("delete retained runs: %w", err)
 	}
@@ -120,9 +120,6 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 	var deleted int64
 	err = q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
 		deleted = 0
-		if err := tq.SetProjectContext(ctx, projectID); err != nil {
-			return err
-		}
 		ids, err := tq.sweepRunIDs(ctx, `
 			r.project_id = $1
 			AND r.state IN (`+sweepFinalStates+`)

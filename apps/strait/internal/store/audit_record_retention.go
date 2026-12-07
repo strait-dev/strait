@@ -41,7 +41,7 @@ func (q *Queries) inRecordChainScope(ctx context.Context, chain RecordChain, fn 
 	if chain.ProjectID() == "" {
 		return q.inPlatformScope(ctx, func() error { return fn(q) })
 	}
-	return q.inProjectContext(ctx, chain.ProjectID(), func() error { return fn(q) })
+	return fn(q.boundTo(chain.ProjectID()))
 }
 
 // ListRecordChains returns every chain that has had an entry, except those of

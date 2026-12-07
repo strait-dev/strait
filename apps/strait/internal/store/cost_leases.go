@@ -37,7 +37,7 @@ var ErrUsageLeaseBusy = errors.New("usage lease: the meter's lock is busy")
 // SpendUsageLease counts amount on the project's lease in the caller's transaction. It
 // reports false when the lease is gone, and the caller then decides against the limit.
 func (q *Queries) SpendUsageLease(ctx context.Context, scope ProjectScope, leaseID string, amount int64) (bool, error) {
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return false, fmt.Errorf("spend usage lease: %w", err)
 	}
@@ -151,7 +151,7 @@ func (q *Queries) GrantUsageLease(ctx context.Context, scope ProjectScope, grant
 	defer span.End()
 
 	var slice domain.UsageLeaseSlice
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return slice, fmt.Errorf("grant usage lease: %w", err)
 	}
@@ -333,7 +333,7 @@ func (q *Queries) RevokeUsageLeases(ctx context.Context, scope ProjectScope, met
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RevokeUsageLeases")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("revoke usage leases: %w", err)
 	}

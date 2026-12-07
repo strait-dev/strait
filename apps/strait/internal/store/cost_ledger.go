@@ -46,7 +46,7 @@ func (q *Queries) RunJobID(ctx context.Context, scope ProjectScope, runID string
 // state holds and no other cost of it is written until the transaction ends. It returns
 // ErrRunNotFound when there is no such run.
 func (q *Queries) LockRunForCost(ctx context.Context, scope ProjectScope, runID string) (domain.CostRun, error) {
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return domain.CostRun{}, fmt.Errorf("lock run for cost: %w", err)
 	}
@@ -115,7 +115,8 @@ func (q *Queries) SumCostUse(ctx context.Context, scope ProjectScope, query doma
 		return &t
 	}
 	var use domain.CostUse
-	err = q.db.QueryRow(ctx, `
+	sum := func(ctx context.Context, q *Queries) error {
+		return q.db.QueryRow(ctx, `
 		WITH members AS (
 			SELECT $2::uuid AS id
 			UNION
@@ -139,9 +140,16 @@ func (q *Queries) SumCostUse(ctx context.Context, scope ProjectScope, query doma
 				  AND r.run_id IS DISTINCT FROM $8::uuid
 				  AND EXISTS (SELECT 1 FROM runs u WHERE `+fmt.Sprintf(costRunCounts, "$1")+`)
 			), 0), 9223372036854775807)::bigint`,
-		grace.Seconds(), projectID, query.Organization, optional(query.JobID), optional(query.RunID),
-		instant(query.From), instant(query.To), optional(query.ExcludeRunID),
-	).Scan(&use.SpentMicroUSD, &use.ReservedMicroUSD)
+			grace.Seconds(), projectID, query.Organization, optional(query.JobID), optional(query.RunID),
+			instant(query.From), instant(query.To), optional(query.ExcludeRunID),
+		).Scan(&use.SpentMicroUSD, &use.ReservedMicroUSD)
+	}
+	// A sibling project's run decides whether its reservation still counts.
+	if query.Organization {
+		err = q.acrossOrganization(ctx, sum)
+	} else {
+		err = sum(ctx, q)
+	}
 	if err != nil {
 		return domain.CostUse{}, fmt.Errorf("sum cost use: %w", err)
 	}
@@ -155,7 +163,7 @@ func (q *Queries) ReserveRunCost(ctx context.Context, scope ProjectScope, res do
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReserveRunCost")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("reserve run cost: %w", err)
 	}
@@ -182,7 +190,7 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SettleCost")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return false, fmt.Errorf("settle cost: %w", err)
 	}
@@ -262,7 +270,12 @@ func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system System
 	}
 	var deleted int64
 	for {
-		tag, err := q.db.Exec(ctx, `
+		var tag pgconn.CommandTag
+		// A reservation whose run is out of sight reads as stale, so the sweep
+		// asks for every project itself.
+		err := q.inEveryProject(ctx, func(ctx context.Context, q *Queries) error {
+			var err error
+			tag, err = q.db.Exec(ctx, `
 			WITH stale AS (
 				SELECT r.run_id FROM cost_reservations r
 				WHERE NOT EXISTS (SELECT 1 FROM runs u WHERE `+fmt.Sprintf(costRunCounts, "$1")+`)
@@ -270,7 +283,9 @@ func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system System
 				LIMIT $2
 			)
 			DELETE FROM cost_reservations r USING stale WHERE r.run_id = stale.run_id`,
-			grace.Seconds(), costSweepBatch)
+				grace.Seconds(), costSweepBatch)
+			return err
+		})
 		if err != nil {
 			return deleted, fmt.Errorf("delete stale cost reservations: %w", err)
 		}
@@ -287,7 +302,7 @@ func (q *Queries) AnnounceCostBreach(ctx context.Context, scope ProjectScope, br
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AnnounceCostBreach")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return false, fmt.Errorf("announce cost breach: %w", err)
 	}

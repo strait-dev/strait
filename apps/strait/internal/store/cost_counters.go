@@ -9,6 +9,7 @@ import (
 	"strait/internal/domain"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 )
 
@@ -100,7 +101,7 @@ func (q *Queries) ReserveCostBudgets(ctx context.Context, scope ProjectScope, ad
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReserveCostBudgets")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return domain.CostAdmissionCheck{}, fmt.Errorf("reserve cost budgets: %w", err)
 	}
@@ -205,7 +206,7 @@ func (q *Queries) SeedCostBudgetCounters(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SeedCostBudgetCounters")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("seed cost budget counters: %w", err)
 	}
@@ -272,11 +273,13 @@ func (q *Queries) ExpireCostReservations(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ExpireCostReservations")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("expire cost reservations: %w", err)
 	}
-	tag, err := q.db.Exec(ctx, `
+	var tag pgconn.CommandTag
+	expire := func(ctx context.Context, q *Queries) error {
+		tag, err = q.db.Exec(ctx, `
 		WITH stale AS (
 			SELECT r.run_id FROM cost_reservations r
 			WHERE r.project_id IN (
@@ -290,7 +293,15 @@ func (q *Queries) ExpireCostReservations(ctx context.Context, scope ProjectScope
 			FOR UPDATE OF r SKIP LOCKED
 		)
 		DELETE FROM cost_reservations r USING stale WHERE r.run_id = stale.run_id`,
-		grace.Seconds(), projectID, organization, exceptRunID)
+			grace.Seconds(), projectID, organization, exceptRunID)
+		return err
+	}
+	// A sibling project's run decides whether its reservation still counts.
+	if organization {
+		err = q.acrossOrganization(ctx, expire)
+	} else {
+		err = expire(ctx, q)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("expire cost reservations: %w", err)
 	}
@@ -299,7 +310,7 @@ func (q *Queries) ExpireCostReservations(ctx context.Context, scope ProjectScope
 
 // DeleteCostReservation drops what the run reserved: it is not going to be called.
 func (q *Queries) DeleteCostReservation(ctx context.Context, scope ProjectScope, runID string) error {
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete cost reservation: %w", err)
 	}

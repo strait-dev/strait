@@ -159,6 +159,10 @@ func (q *Queries) UpdateRunStatusScoped(ctx context.Context, scope TenantScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatusScoped")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update run status: %w", err)
+	}
 	within, err := bindRunTenant(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update run status: %w", err)
@@ -171,6 +175,11 @@ func (q *Queries) UpdateRunStatusScoped(ctx context.Context, scope TenantScope, 
 func (q *Queries) BulkCancelRunsScoped(ctx context.Context, scope TenantScope, ids []string, finishedAt time.Time, reason string) ([]BulkCancelResult, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelRunsScoped")
 	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("bulk cancel runs: %w", err)
+	}
 
 	if len(ids) == 0 {
 		return nil, nil

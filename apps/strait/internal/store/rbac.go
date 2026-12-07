@@ -132,7 +132,7 @@ func (q *Queries) DeleteProjectRole(ctx context.Context, scope ProjectScope, id 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteProjectRole")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete project role: %w", err)
 	}
@@ -154,6 +154,11 @@ func (q *Queries) DeleteProjectRole(ctx context.Context, scope ProjectScope, id 
 func (q *Queries) UpdateProjectRole(ctx context.Context, scope ProjectScope, role *domain.ProjectRole) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateProjectRole")
 	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update project role: %w", err)
+	}
 
 	existing, err := q.GetProjectRole(ctx, scope, role.ID)
 	if err != nil {

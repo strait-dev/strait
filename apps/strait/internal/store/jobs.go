@@ -343,7 +343,7 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJob")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update job: %w", err)
 	}
@@ -579,7 +579,7 @@ func (q *Queries) DeleteJob(ctx context.Context, scope TenantScope, id string) e
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJob")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete job: %w", err)
 	}
@@ -661,7 +661,7 @@ func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, scope TenantScope,
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.BatchUpdateJobsEnabled")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("batch update jobs enabled: %w", err)
 	}
@@ -1319,7 +1319,7 @@ func (q *Queries) PauseJob(ctx context.Context, scope TenantScope, id, reason st
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PauseJob")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("pause job: %w", err)
 	}
@@ -1362,7 +1362,7 @@ func (q *Queries) ResumeJob(ctx context.Context, scope TenantScope, id string) e
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResumeJob")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("resume job: %w", err)
 	}
@@ -1407,7 +1407,7 @@ func (q *Queries) UpdateJobEndpoint(ctx context.Context, scope TenantScope, jobI
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJobEndpoint")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update job endpoint: %w", err)
 	}

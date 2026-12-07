@@ -151,9 +151,7 @@ func (q *Queries) ProvisionProject(ctx context.Context, project *domain.Project,
 		} else if project.ID == "" {
 			project.ID = uuid.Must(uuid.NewV7()).String()
 		}
-		return tq.inProjectContext(ctx, project.ID, func() error {
-			return tq.writeProvisionedProject(ctx, project, orgID, revived)
-		})
+		return tq.boundTo(project.ID).writeProvisionedProject(ctx, project, orgID, revived)
 	})
 	if err != nil {
 		return false, fmt.Errorf("provision project: %w", err)
@@ -277,23 +275,6 @@ func ProjectSlug(name string) string {
 	return b.String()
 }
 
-// inProjectContext runs fn with the transaction's row level security context
-// set to projectID, then restores it. An error from fn aborts the transaction,
-// which restores the setting too.
-func (q *Queries) inProjectContext(ctx context.Context, projectID string, fn func() error) error {
-	var previous string
-	if err := q.db.QueryRow(ctx, `SELECT COALESCE(current_setting('app.current_project_id', true), '')`).Scan(&previous); err != nil {
-		return fmt.Errorf("read project context: %w", err)
-	}
-	if err := q.SetProjectContext(ctx, projectID); err != nil {
-		return err
-	}
-	if err := fn(); err != nil {
-		return err
-	}
-	return q.SetProjectContext(ctx, previous)
-}
-
 // GetProject returns the live project the scope names, or ErrProjectNotFound.
 func (q *Queries) GetProject(ctx context.Context, scope ProjectScope) (*domain.Project, error) {
 	id, _, err := bindScope(ctx, scope)
@@ -352,16 +333,12 @@ func (q *Queries) DeleteProject(ctx context.Context, scope ProjectScope) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteProject")
 	defer span.End()
 
-	id, _, err := bindScope(ctx, scope)
+	q, id, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete project: %w", err)
 	}
-	// The runs, keys, jobs, and workflows are the target's rows, which row level
-	// security hides from a request transaction that names another project.
 	return q.atomically(ctx, func(ctx context.Context, tq *Queries) error {
-		return tq.inProjectContext(ctx, id, func() error {
-			return tq.deleteProjectRows(ctx, id)
-		})
+		return tq.deleteProjectRows(ctx, id)
 	})
 }
 
@@ -420,22 +397,20 @@ func (q *Queries) SetProjectSuspended(ctx context.Context, scope ProjectScope, s
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetProjectSuspended")
 	defer span.End()
 
-	id, _, err := bindScope(ctx, scope)
+	q, id, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("suspend project: %w", err)
 	}
 	var project *domain.Project
 	err = q.atomically(ctx, func(ctx context.Context, q *Queries) error {
-		return q.inProjectContext(ctx, id, func() error {
-			var err error
-			project, err = scanProject(q.db.QueryRow(ctx, `
-				UPDATE projects
-				SET suspended_at = CASE WHEN $2 THEN COALESCE(suspended_at, NOW()) END,
-				    updated_at = NOW()
-				WHERE id = $1 AND deleted_at IS NULL
-				RETURNING `+projectColumns, id, suspended))
-			return err
-		})
+		var err error
+		project, err = scanProject(q.db.QueryRow(ctx, `
+			UPDATE projects
+			SET suspended_at = CASE WHEN $2 THEN COALESCE(suspended_at, NOW()) END,
+			    updated_at = NOW()
+			WHERE id = $1 AND deleted_at IS NULL
+			RETURNING `+projectColumns, id, suspended))
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

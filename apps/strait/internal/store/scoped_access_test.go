@@ -486,6 +486,9 @@ var platformAccess = map[string]int{
 	"internal/events/relay.go checkBacklog":                                                    1,
 	"internal/events/relay.go pass":                                                            1,
 	"internal/store/audit_record_purge.go PurgeRecordBatch":                                    1,
+	"internal/store/cost_counters.go ExpireCostReservations":                                   1,
+	"internal/store/cost_ledger.go SumCostUse":                                                 1,
+	"internal/store/platform.go acrossOrganization":                                            2,
 	"internal/store/platform.go inPlatformScope":                                               1,
 	"internal/store/project_purge.go PurgeProjectBatch":                                        1,
 	"internal/store/sweeps.go inEveryProject":                                                  1,
@@ -502,7 +505,7 @@ func TestPlatformAccessIsListed(t *testing.T) {
 
 	asks := map[string]bool{
 		"PlatformContext": true, "goPlatform": true, "EnterPlatformScope": true,
-		"inPlatformScope": true, "ContextAcrossProjects": true,
+		"inPlatformScope": true, "ContextAcrossProjects": true, "acrossOrganization": true,
 	}
 	found := map[string]int{}
 	for _, root := range []string{"../../cmd", "../../internal"} {

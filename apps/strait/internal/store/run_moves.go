@@ -659,6 +659,11 @@ func (q *Queries) RescheduleRun(ctx context.Context, scope TenantScope, runID st
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RescheduleRun")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("reschedule run: %w", err)
+	}
+
 	if err := q.requireRunsInScope(ctx, scope, runID); err != nil {
 		return fmt.Errorf("reschedule run: %w", err)
 	}
@@ -846,6 +851,11 @@ func (q *Queries) UpdateRunDebugMode(ctx context.Context, scope TenantScope, run
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunDebugMode")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update run debug mode: %w", err)
+	}
+
 	if err := q.requireRunsInScope(ctx, scope, runID); err != nil {
 		return fmt.Errorf("update run debug mode: %w", err)
 	}
@@ -864,6 +874,11 @@ func (q *Queries) UpdateRunDebugMode(ctx context.Context, scope TenantScope, run
 func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, scope TenantScope, runID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResetRunIdempotencyKey")
 	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("reset idempotency key: %w", err)
+	}
 
 	if _, ok := q.db.(TxBeginner); !ok {
 		return fmt.Errorf("reset idempotency key requires transaction support: %w", ErrTransactionUnsupported)

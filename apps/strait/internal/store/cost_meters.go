@@ -13,7 +13,7 @@ import (
 // caller's transaction. The total saturates at the largest int64 instead of failing the
 // write or wrapping.
 func (q *Queries) AddUsageMeter(ctx context.Context, scope ProjectScope, meter domain.UsageMeter, at time.Time, amount int64) error {
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("add usage: %w", err)
 	}
@@ -35,7 +35,7 @@ func (q *Queries) AddUsageMeter(ctx context.Context, scope ProjectScope, meter d
 // AnnounceUsageLimitReached publishes that the project used up a limit, in the caller's
 // transaction. window names the period, or is empty for a limit with none.
 func (q *Queries) AnnounceUsageLimitReached(ctx context.Context, scope ProjectScope, key domain.UsageLimitKey, window string, limit int64) error {
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("announce usage limit: %w", err)
 	}

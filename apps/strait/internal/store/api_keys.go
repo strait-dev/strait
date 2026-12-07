@@ -196,7 +196,7 @@ func (q *Queries) RevokeAPIKey(ctx context.Context, scope ProjectScope, id strin
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RevokeAPIKey")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("revoke api key: %w", err)
 	}

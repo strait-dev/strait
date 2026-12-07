@@ -368,7 +368,7 @@ func (q *Queries) RetryWebhookDelivery(ctx context.Context, scope ProjectScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RetryWebhookDelivery")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("retry webhook delivery: %w", err)
 	}

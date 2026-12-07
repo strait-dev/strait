@@ -18,9 +18,11 @@ func (q *Queries) CreateJobGroup(ctx context.Context, scope ProjectScope, group 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJobGroup")
 	defer span.End()
 
-	if _, _, err := bindScope(ctx, scope); err != nil {
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
 		return fmt.Errorf("create job group: %w", err)
 	}
+
 	if err := scope.Stamp(&group.ProjectID); err != nil {
 		return fmt.Errorf("create job group: %w", err)
 	}
@@ -34,7 +36,7 @@ func (q *Queries) CreateJobGroup(ctx context.Context, scope ProjectScope, group 
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING created_at, updated_at`
 
-	err := q.db.QueryRow(
+	err = q.db.QueryRow(
 		ctx,
 		query,
 		group.ID,
@@ -127,7 +129,7 @@ func (q *Queries) UpdateJobGroup(ctx context.Context, scope ProjectScope, group 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJobGroup")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update job group: %w", err)
 	}
@@ -167,7 +169,7 @@ func (q *Queries) DeleteJobGroup(ctx context.Context, scope ProjectScope, id str
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJobGroup")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete job group: %w", err)
 	}
@@ -255,6 +257,11 @@ func (q *Queries) PauseJobsByGroup(ctx context.Context, scope ProjectScope, grou
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PauseJobsByGroup")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("pause jobs by group: %w", err)
+	}
+
 	if _, err := q.GetJobGroup(ctx, scope, groupID); err != nil {
 		return err
 	}
@@ -278,6 +285,11 @@ func (q *Queries) PauseJobsByGroup(ctx context.Context, scope ProjectScope, grou
 func (q *Queries) ResumeJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResumeJobsByGroup")
 	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("resume jobs by group: %w", err)
+	}
 
 	if _, err := q.GetJobGroup(ctx, scope, groupID); err != nil {
 		return err

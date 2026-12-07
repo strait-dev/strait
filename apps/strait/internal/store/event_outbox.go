@@ -326,7 +326,7 @@ func (q *Queries) MarkOutboxExported(ctx context.Context, system SystemScope, id
 
 // RecordDeadExport keeps an event whose analytics row was refused.
 func (q *Queries) RecordDeadExport(ctx context.Context, scope ProjectScope, e OutboxEvent, reason string) error {
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("record dead export: %w", err)
 	}
