@@ -44,3 +44,13 @@ func (e *Executor) SetLoggerForTest(logger *slog.Logger) { e.logger = logger }
 func (e *Executor) HealthStatsForTest(ctx context.Context, jobID string) (*store.JobHealthStats, error) {
 	return e.getJobHealthStats(ctx, jobID, time.Now())
 }
+
+// CompleteForTest finishes a claimed run the way a successful dispatch does,
+// under the run's claim, so a test can drive completions without an endpoint.
+func (e *Executor) CompleteForTest(ctx context.Context, run *domain.JobRun, job *domain.Job) error {
+	ctx = store.WithRunClaim(ctx, run.ID, run.ClaimGeneration)
+	return e.completeRunWithWebhook(ctx, run, job, domain.RunStateCompleted, map[string]any{
+		"finished_at": time.Now(),
+		"result":      run.Result,
+	})
+}

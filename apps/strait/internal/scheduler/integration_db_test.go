@@ -24,7 +24,7 @@ func newIntegrationDBOnce() *integrationDBOnce {
 	return &integrationDBOnce{}
 }
 
-func schedulerIntegrationDB(t *testing.T, ctx context.Context) *testutil.TestDB {
+func schedulerIntegrationDB(t testing.TB, ctx context.Context) *testutil.TestDB {
 	t.Helper()
 	schedulerTestDBOnce.once.Do(func() {
 		schedulerTestDBOnce.db, schedulerTestDBOnce.err = testutil.SetupSharedTestDB(ctx, "../../migrations", "scheduler")
