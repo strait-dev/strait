@@ -264,7 +264,6 @@ type Job struct {
 	Timezone             string            `json:"timezone,omitempty"`
 	RateLimitMax         int               `json:"rate_limit_max,omitempty"`
 	RateLimitWindowSecs  int               `json:"rate_limit_window_secs,omitempty"`
-	RateLimitKeys        []RateLimitKey    `json:"rate_limit_keys,omitempty"`
 	DedupWindowSecs      int               `json:"dedup_window_secs,omitempty"`
 	Enabled              bool              `json:"enabled"`
 	Paused               bool              `json:"paused"`
@@ -520,12 +519,6 @@ type BatchOperation struct {
 	CreatedBy    string     `json:"created_by,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
 	FinishedAt   *time.Time `json:"finished_at,omitempty"`
-}
-
-type RateLimitKey struct {
-	Name       string `json:"name"`
-	Max        int    `json:"max"`
-	WindowSecs int    `json:"window_secs"`
 }
 
 type LogDrain struct {

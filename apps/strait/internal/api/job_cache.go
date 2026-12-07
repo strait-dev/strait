@@ -139,9 +139,6 @@ func cloneAPIJob(job *domain.Job) *domain.Job {
 			clone.Tags[k] = v
 		}
 	}
-	if job.RateLimitKeys != nil {
-		clone.RateLimitKeys = append([]domain.RateLimitKey(nil), job.RateLimitKeys...)
-	}
 	clone.RetryPolicy = domain.CloneRetryPolicy(job.RetryPolicy)
 	if job.RetryDelaysSecs != nil {
 		clone.RetryDelaysSecs = append([]int(nil), job.RetryDelaysSecs...)

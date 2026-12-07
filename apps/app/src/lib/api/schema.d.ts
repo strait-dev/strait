@@ -6253,7 +6253,6 @@ export type components = {
       queue?: string;
       /** Format: int64 */
       queue_depth_alert_threshold?: number;
-      rate_limit_keys?: components["schemas"]["RateLimitKey"][] | null;
       /** Format: int64 */
       rate_limit_max?: number;
       /** Format: int64 */
@@ -6734,13 +6733,6 @@ export type components = {
       dry_run: boolean;
       /** Format: int64 */
       older_than_days: number;
-    };
-    RateLimitKey: {
-      /** Format: int64 */
-      max: number;
-      name: string;
-      /** Format: int64 */
-      window_secs: number;
     };
     ReplayDeadletterResponse: {
       /**

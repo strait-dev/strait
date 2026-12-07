@@ -13,7 +13,7 @@ var jobVersionColumns = []string{
 	"timezone", "rate_limit_max", "rate_limit_window_secs", "dedup_window_secs", "webhook_url",
 	"webhook_secret", "run_ttl_secs", "retry_strategy", "retry_delays_secs", "environment_id", "group_id",
 	"project_id", "enabled", "backwards_compatible", "created_by", "updated_by", "max_concurrency_per_key",
-	"rate_limit_keys", "default_run_metadata", "retry_priority_boost", "dlq_alert_threshold",
+	"default_run_metadata", "retry_priority_boost", "dlq_alert_threshold",
 	"queue_depth_alert_threshold", "poison_pill_threshold", "cron_overlap_policy", "result_schema",
 	"debounce_window_secs", "batch_window_secs", "batch_max_size", "execution_mode", "preferred_regions",
 	"queue_name", "on_complete_trigger_workflow", "on_complete_trigger_job", "on_complete_payload_mapping",

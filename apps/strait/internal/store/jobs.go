@@ -49,7 +49,7 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 			rate_limit_max, rate_limit_window_secs, dedup_window_secs, enabled,
 			webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version,
 			version_id, version_policy, backwards_compatible, created_by, updated_by,
-			max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema,
+			max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema,
 			debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name,
 			on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
 			on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
@@ -57,10 +57,10 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, 1,
 			$27, $28, $29, $30, $31,
-			$32, $33::jsonb, $34::jsonb, $35, $36, $37, $38, $39,
-			$40, $41, $42, $43, $44, $45,
-			$46, $47, $48, $49, $50, $51,
-			$52, $53, $54, $55, $56, $57::jsonb, $58)
+			$32, $33::jsonb, $34, $35, $36, $37, $38,
+			$39, $40, $41, $42, $43, $44,
+			$45, $46, $47, $48, $49, $50,
+			$51, $52, $53, $54, $55, $56::jsonb, $57)
 			RETURNING *
 		), versioned AS (
 			` + jobVersionRow("created", "uuidv7()") + `
@@ -116,7 +116,6 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 		dbscan.NilIfEmptyString(job.CreatedBy),
 		dbscan.NilIfEmptyString(job.UpdatedBy),
 		dbscan.NilIfZeroInt(job.MaxConcurrencyPerKey),
-		marshalJSONBOrDefault(job.RateLimitKeys, "[]"),
 		marshalJSONBOrDefault(job.DefaultRunMetadata, "{}"),
 		job.RetryPriorityBoost,
 		job.DLQAlertThreshold,
@@ -195,7 +194,7 @@ func (q *Queries) GetJob(ctx context.Context, id string) (*domain.Job, error) {
 		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
 		WHERE id = $1`
@@ -220,7 +219,7 @@ func (q *Queries) GetJobBySlug(ctx context.Context, projectID, slug string) (*do
 		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
 		WHERE project_id = $1 AND slug = $2`
@@ -245,7 +244,7 @@ func (q *Queries) ListJobs(ctx context.Context, projectID string, limit int, cur
 		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
 		WHERE project_id = $1`
@@ -297,7 +296,7 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		WITH current_job AS (
 			SELECT *
 			FROM jobs
-			WHERE id = $25 AND version = $52
+			WHERE id = $25 AND version = $51
 			FOR UPDATE
 		), superseded AS (
 			` + jobVersionRow("current_job", "uuidv7()") + `
@@ -333,29 +332,28 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		    version_policy = $28,
 		    backwards_compatible = $30,
 		    max_concurrency_per_key = $31,
-		    rate_limit_keys = $32::jsonb,
-		    default_run_metadata = $33::jsonb,
-		    retry_priority_boost = $34,
-		    dlq_alert_threshold = $35,
-		    queue_depth_alert_threshold = $36,
-		    poison_pill_threshold = $37,
-		    cron_overlap_policy = $38,
-		    result_schema = $39,
-		    debounce_window_secs = $40,
-		    batch_window_secs = $41,
-		    batch_max_size = $42,
-		    execution_mode = $43,
-		    preferred_regions = $44,
-		    queue_name = $45,
-		    on_complete_trigger_workflow = $46,
-		    on_complete_trigger_job = $47,
-		    on_complete_payload_mapping = $48,
-		    on_failure_trigger_job = $49,
-		    on_failure_trigger_workflow = $50,
-		    on_failure_payload_mapping = $51,
-		    endpoint_signing_secret = $53,
-		    retry_policy = $54::jsonb,
-		    run_timeout_secs = $55,
+		    default_run_metadata = $32::jsonb,
+		    retry_priority_boost = $33,
+		    dlq_alert_threshold = $34,
+		    queue_depth_alert_threshold = $35,
+		    poison_pill_threshold = $36,
+		    cron_overlap_policy = $37,
+		    result_schema = $38,
+		    debounce_window_secs = $39,
+		    batch_window_secs = $40,
+		    batch_max_size = $41,
+		    execution_mode = $42,
+		    preferred_regions = $43,
+		    queue_name = $44,
+		    on_complete_trigger_workflow = $45,
+		    on_complete_trigger_job = $46,
+		    on_complete_payload_mapping = $47,
+		    on_failure_trigger_job = $48,
+		    on_failure_trigger_workflow = $49,
+		    on_failure_payload_mapping = $50,
+		    endpoint_signing_secret = $52,
+		    retry_policy = $53::jsonb,
+		    run_timeout_secs = $54,
 		    updated_at = NOW()
 		FROM current_job
 		WHERE j.id = current_job.id
@@ -413,7 +411,6 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		uuid.Must(uuid.NewV7()).String(),
 		job.BackwardsCompatible,
 		dbscan.NilIfZeroInt(job.MaxConcurrencyPerKey),
-		marshalJSONBOrDefault(job.RateLimitKeys, "[]"),
 		marshalJSONBOrDefault(job.DefaultRunMetadata, "{}"),
 		job.RetryPriorityBoost,
 		job.DLQAlertThreshold,
@@ -599,7 +596,7 @@ func (q *Queries) ListCronJobs(ctx context.Context) ([]domain.Job, error) {
 		       COALESCE(NULLIF(timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = jobs.project_id)),
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
 		WHERE enabled = TRUE AND NOT paused AND cron IS NOT NULL AND cron <> ''
@@ -790,7 +787,6 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 	var createdBy *string
 	var updatedBy *string
 	var maxConcurrencyPerKey *int
-	var rateLimitKeysJSON []byte
 	var defaultRunMetadataJSON []byte
 	var cronOverlapPolicy *string
 	var resultSchema []byte
@@ -847,7 +843,6 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 		&job.CreatedAt,
 		&job.UpdatedAt,
 		&maxConcurrencyPerKey,
-		&rateLimitKeysJSON,
 		&defaultRunMetadataJSON,
 		&job.RetryPriorityBoost,
 		&job.DLQAlertThreshold,
@@ -900,8 +895,7 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 		retryDelaysSecs: retryDelaysSecs, environmentID: environmentID,
 		versionID: versionID, versionPolicy: versionPolicy,
 		createdBy: createdBy, updatedBy: updatedBy,
-		maxConcurrencyPerKey: maxConcurrencyPerKey,
-		rateLimitKeysJSON:    rateLimitKeysJSON, defaultRunMetadataJSON: defaultRunMetadataJSON,
+		maxConcurrencyPerKey: maxConcurrencyPerKey, defaultRunMetadataJSON: defaultRunMetadataJSON,
 		cronOverlapPolicy: cronOverlapPolicy, resultSchema: resultSchema,
 		debounceWindowSecs: debounceWindowSecs, batchWindowSecs: batchWindowSecs,
 		batchMaxSize: batchMaxSize, executionMode: executionMode,
@@ -941,7 +935,6 @@ type scannedJobNullables struct {
 	createdBy                 *string
 	updatedBy                 *string
 	maxConcurrencyPerKey      *int
-	rateLimitKeysJSON         []byte
 	defaultRunMetadataJSON    []byte
 	cronOverlapPolicy         *string
 	resultSchema              []byte
@@ -1040,11 +1033,6 @@ func applyScannedJobNullables(job *domain.Job, n scannedJobNullables) (*domain.J
 	if n.maxConcurrencyPerKey != nil {
 		job.MaxConcurrencyPerKey = *n.maxConcurrencyPerKey
 	}
-	if hasNonEmptyJSONArray(n.rateLimitKeysJSON) {
-		if err := json.Unmarshal(n.rateLimitKeysJSON, &job.RateLimitKeys); err != nil {
-			return nil, fmt.Errorf("unmarshal rate_limit_keys: %w", err)
-		}
-	}
 	if hasNonEmptyJSONObject(n.defaultRunMetadataJSON) {
 		if err := json.Unmarshal(n.defaultRunMetadataJSON, &job.DefaultRunMetadata); err != nil {
 			return nil, fmt.Errorf("unmarshal default_run_metadata: %w", err)
@@ -1099,14 +1087,6 @@ func applyScannedJobNullables(job *domain.Job, n scannedJobNullables) (*domain.J
 	return job, nil
 }
 
-func hasNonEmptyJSONArray(raw []byte) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	value := string(raw)
-	return value != "[]" && value != "null"
-}
-
 func hasNonEmptyJSONObject(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
@@ -1124,7 +1104,7 @@ func (q *Queries) ListJobsByTag(ctx context.Context, projectID, tagKey, tagValue
 		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
 		WHERE project_id = $1`
@@ -1203,10 +1183,6 @@ func marshalJSONBOrDefault(v any, defaultVal string) []byte {
 	switch val := v.(type) {
 	case nil:
 		return []byte(defaultVal)
-	case []domain.RateLimitKey:
-		if len(val) == 0 {
-			return []byte(defaultVal)
-		}
 	case map[string]string:
 		if len(val) == 0 {
 			return []byte(defaultVal)

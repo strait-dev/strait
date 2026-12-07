@@ -100,7 +100,6 @@ func (q *Queries) GetJobAtVersion(ctx context.Context, jobID string, version int
 		       COALESCE(NULLIF(jv.created_by, ''), j.created_by), COALESCE(NULLIF(jv.updated_by, ''), j.updated_by),
 		       jv.created_at, j.updated_at,
 		       COALESCE(jv.max_concurrency_per_key, j.max_concurrency_per_key),
-		       COALESCE(jv.rate_limit_keys, j.rate_limit_keys),
 		       COALESCE(jv.default_run_metadata, j.default_run_metadata),
 		       COALESCE(jv.retry_priority_boost, j.retry_priority_boost),
 		       COALESCE(jv.dlq_alert_threshold, j.dlq_alert_threshold),

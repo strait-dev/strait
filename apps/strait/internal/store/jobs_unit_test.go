@@ -28,10 +28,10 @@ func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
 	*(dest[29].(*bool)) = true
 	*(dest[32].(*time.Time)) = now
 	*(dest[33].(*time.Time)) = now.Add(time.Second)
-	*(dest[37].(*int)) = 4
-	*(dest[55].(*bool)) = false
-	*(dest[58].(*string)) = "signing-secret"
-	*(dest[59].(*int64)) = 12
+	*(dest[36].(*int)) = 4
+	*(dest[54].(*bool)) = false
+	*(dest[57].(*string)) = "signing-secret"
+	*(dest[58].(*int64)) = 12
 
 	if !withOptionalFields {
 		return
@@ -93,31 +93,30 @@ func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
 	*(dest[30].(**string)) = &createdBy
 	*(dest[31].(**string)) = &updatedBy
 	*(dest[34].(**int)) = &maxConcurrencyPerKey
-	*(dest[35].(*[]byte)) = []byte(`[{"name":"tenant","max":10,"window_secs":60}]`)
-	*(dest[36].(*[]byte)) = []byte(`{"tenant":"acme"}`)
+	*(dest[35].(*[]byte)) = []byte(`{"tenant":"acme"}`)
 	dlq := 20
 	queueDepth := 200
 	poison := 3
-	*(dest[38].(**int)) = &dlq
-	*(dest[39].(**int)) = &queueDepth
-	*(dest[40].(**int)) = &poison
-	*(dest[41].(**string)) = &cronOverlapPolicy
-	*(dest[42].(*[]byte)) = []byte(`{"result":true}`)
-	*(dest[43].(**int)) = &debounceWindowSecs
-	*(dest[44].(**int)) = &batchWindowSecs
-	*(dest[45].(**int)) = &batchMaxSize
-	*(dest[46].(**string)) = &executionMode
-	*(dest[47].(*[]string)) = []string{"iad", "sfo"}
-	*(dest[48].(**string)) = &queueName
-	*(dest[49].(**string)) = &onCompleteWorkflow
-	*(dest[50].(**string)) = &onCompleteJob
-	*(dest[51].(*[]byte)) = []byte(`{"complete":true}`)
-	*(dest[52].(**string)) = &onFailureJob
-	*(dest[53].(**string)) = &onFailureWorkflow
-	*(dest[54].(*[]byte)) = []byte(`{"failure":true}`)
-	*(dest[55].(*bool)) = true
-	*(dest[56].(**time.Time)) = &pausedAt
-	*(dest[57].(**string)) = &pauseReason
+	*(dest[37].(**int)) = &dlq
+	*(dest[38].(**int)) = &queueDepth
+	*(dest[39].(**int)) = &poison
+	*(dest[40].(**string)) = &cronOverlapPolicy
+	*(dest[41].(*[]byte)) = []byte(`{"result":true}`)
+	*(dest[42].(**int)) = &debounceWindowSecs
+	*(dest[43].(**int)) = &batchWindowSecs
+	*(dest[44].(**int)) = &batchMaxSize
+	*(dest[45].(**string)) = &executionMode
+	*(dest[46].(*[]string)) = []string{"iad", "sfo"}
+	*(dest[47].(**string)) = &queueName
+	*(dest[48].(**string)) = &onCompleteWorkflow
+	*(dest[49].(**string)) = &onCompleteJob
+	*(dest[50].(*[]byte)) = []byte(`{"complete":true}`)
+	*(dest[51].(**string)) = &onFailureJob
+	*(dest[52].(**string)) = &onFailureWorkflow
+	*(dest[53].(*[]byte)) = []byte(`{"failure":true}`)
+	*(dest[54].(*bool)) = true
+	*(dest[55].(**time.Time)) = &pausedAt
+	*(dest[56].(**string)) = &pauseReason
 }
 
 func jobScanFn(now time.Time, withOptionalFields bool) func(dest ...any) error {
@@ -170,8 +169,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		require.Nil(t, args[5])
 		require.Nil(t, args[22])
 		require.JSONEq(t, `{}`, string(args[8].([]byte)))
-		require.JSONEq(t, `[]`, string(args[32].([]byte)))
-		require.JSONEq(t, `{}`, string(args[33].([]byte)))
+		require.JSONEq(t, `{}`, string(args[32].([]byte)))
 		require.Equal(t, int64(8), job.CacheVersion)
 	})
 
@@ -269,8 +267,8 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 
 		require.NoError(t, New(db).UpdateJob(context.Background(), job))
 		require.Equal(t, defaultJobQueueName, job.Queue)
-		require.Equal(t, defaultJobQueueName, args[44])
-		require.Equal(t, 1, args[51])
+		require.Equal(t, defaultJobQueueName, args[43])
+		require.Equal(t, 1, args[50])
 		require.Equal(t, "version-2", job.VersionID)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
@@ -910,7 +908,6 @@ func TestJobScannerAndJSONHelpersUnit(t *testing.T) {
 		require.Equal(t, "description", got.Description)
 		require.Equal(t, []int{1, 2, 3}, got.RetryDelaysSecs)
 		require.Equal(t, []string{"iad", "sfo"}, got.PreferredRegions)
-		require.Equal(t, []domain.RateLimitKey{{Name: "tenant", Max: 10, WindowSecs: 60}}, got.RateLimitKeys)
 		require.JSONEq(t, `{"complete":true}`, string(got.OnCompletePayloadMapping))
 		require.True(t, got.Paused)
 		require.NotNil(t, got.PausedAt)
@@ -935,7 +932,6 @@ func TestJobScannerAndJSONHelpersUnit(t *testing.T) {
 			want string
 		}{
 			{name: "tags", data: scannedJobNullables{tagsJSON: []byte(`{bad}`)}, want: "unmarshal job tags"},
-			{name: "rate limit keys", data: scannedJobNullables{rateLimitKeysJSON: []byte(`{bad}`)}, want: "unmarshal rate_limit_keys"},
 			{name: "default metadata", data: scannedJobNullables{defaultRunMetadataJSON: []byte(`{bad}`)}, want: "unmarshal default_run_metadata"},
 		}
 		for _, tc := range tests {
@@ -971,7 +967,6 @@ func TestJobScannerAndJSONHelpersUnit(t *testing.T) {
 		require.ErrorContains(t, err, "unmarshal job tags")
 
 		require.JSONEq(t, `[]`, string(marshalJSONBOrDefault(nil, "[]")))
-		require.JSONEq(t, `[]`, string(marshalJSONBOrDefault([]domain.RateLimitKey{}, "[]")))
 		require.JSONEq(t, `{}`, string(marshalJSONBOrDefault(map[string]string{}, "{}")))
 		require.JSONEq(t, `{"tier":"gold"}`, string(marshalJSONBOrDefault(map[string]string{"tier": "gold"}, "{}")))
 		require.JSONEq(t, `[]`, string(marshalJSONBOrDefault(func() {}, "[]")))

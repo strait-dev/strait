@@ -22,9 +22,6 @@ func cloneJob(job *domain.Job) *domain.Job {
 	if job.RetryDelaysSecs != nil {
 		cloned.RetryDelaysSecs = append([]int(nil), job.RetryDelaysSecs...)
 	}
-	if job.RateLimitKeys != nil {
-		cloned.RateLimitKeys = append([]domain.RateLimitKey(nil), job.RateLimitKeys...)
-	}
 	if job.PreferredRegions != nil {
 		cloned.PreferredRegions = append([]string(nil), job.PreferredRegions...)
 	}
