@@ -144,8 +144,7 @@ locked AS (
 ),
 moved AS (
 	UPDATE runs r SET
-		state = 'running', started_at = now(), finished_at = NULL, next_retry_at = NULL,
-		` + store.RunTimelineSet + `
+		state = 'running', started_at = now(), finished_at = NULL, next_retry_at = NULL
 	FROM locked l
 	WHERE r.id = l.id AND r.state = 'queued'
 	RETURNING old.state AS from_state, r.*

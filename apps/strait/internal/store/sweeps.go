@@ -175,7 +175,8 @@ func (q *Queries) sweepRunIDs(ctx context.Context, where, order, projectID strin
 			SELECT locked.id,
 			       sum(locked.timeline_events + 1) OVER (ORDER BY `+order+`) - locked.timeline_events - 1 AS ahead
 			FROM (
-				SELECT r.id, r.finished_at, r.timeline_events
+				SELECT r.id, r.finished_at,
+				       COALESCE((SELECT c.events FROM run_timeline_counts c WHERE c.run_id = r.id), 0) AS timeline_events
 				FROM runs r
 				WHERE `+where+`
 				ORDER BY `+order+`
@@ -206,7 +207,8 @@ func (q *Queries) deleteRunSideRows(ctx context.Context, ids []string) error {
 }
 
 var sweepRunSideTables = []string{
-	"run_checkpoints", "run_iterations", "run_outputs", "run_resource_snapshots", "run_state", "worker_tasks",
+	"run_checkpoints", "run_iterations", "run_outputs", "run_resource_snapshots", "run_state",
+	"run_timeline_counts", "worker_tasks",
 }
 
 // AnalyticsExportLagging reports whether an event written before the given time

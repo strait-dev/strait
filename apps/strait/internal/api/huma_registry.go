@@ -1751,6 +1751,12 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleSDKLog)
 
 	RegisterTypedOp(api, OpMeta{
+		ID: "sdk-events", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/events",
+		Summary: "Send a batch of log entries", Description: "Sends up to 500 log entries from the running job in one request. The run's timeline keeps 10,000 events; the response counts the ones that did not fit.",
+		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 410, 422, 500},
+	}, s.handleSDKEvents)
+
+	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-progress", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/progress",
 		Summary: "Report execution progress", Description: "Reports execution progress as a percentage for monitoring.",
 		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},

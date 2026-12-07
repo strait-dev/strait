@@ -24,36 +24,40 @@ import (
 // The pieces are written around a CTE named moved whose rows are the runs rows after the change,
 // plus from_state, the state before it (NULL for a new run).
 
-// RunTimelineSet advances a run's timeline counters. Every UPDATE of runs r that changes the
-// state includes it; the first 10,000 events are kept, the next one is replaced by a single
-// timeline_truncated row and later ones are only counted.
-const RunTimelineSet = `timeline_events = LEAST(r.timeline_events + 1, 10001),
-	timeline_dropped = r.timeline_dropped + (r.timeline_events >= 10000)::int`
-
 // RunNoLease is the lease of a move into running that no claim made. Such a run is stale by the
 // age of its heartbeat alone.
 const RunNoLease = "NULL::interval"
 
+// A move counts against the run's timeline cap: the first 10,000 events are kept, the next one is
+// replaced by a single timeline_truncated row and later ones are only counted.
 // The level of a state change follows its outcome, so a log drain that filters
 // out info still receives the runs that did not succeed.
 const runTimelineEffect = `
+run_counted AS (
+	INSERT INTO run_timeline_counts AS c (run_id, events)
+	SELECT m.id, 1 FROM moved m WHERE m.from_state IS DISTINCT FROM m.state
+	ON CONFLICT (run_id) DO UPDATE SET
+		events = LEAST(c.events + 1, 10001),
+		dropped = c.dropped + (c.events >= 10000)::int
+	RETURNING c.run_id, c.events, c.dropped
+),
 run_timeline AS (
 	INSERT INTO run_events (run_id, type, level, message, data)
 	SELECT m.id,
-	       CASE WHEN m.timeline_events <= 10000 THEN 'state_changed' ELSE 'timeline_truncated' END,
-	       CASE WHEN m.timeline_events > 10000 THEN 'info'
+	       CASE WHEN n.events <= 10000 THEN 'state_changed' ELSE 'timeline_truncated' END,
+	       CASE WHEN n.events > 10000 THEN 'info'
 	            WHEN m.state IN ('failed', 'timed_out', 'dead_letter') THEN 'error'
 	            WHEN m.state = 'canceled' THEN 'warn'
 	            ELSE 'info' END,
-	       CASE WHEN m.timeline_events <= 10000 THEN 'run moved to ' || m.state
+	       CASE WHEN n.events <= 10000 THEN 'run moved to ' || m.state
 	            ELSE 'timeline is full; later events are dropped' END,
 	       jsonb_build_object('from', m.from_state, 'to', m.state, 'attempt', m.attempt,
 	                          'failure_reason', m.failure_reason)
 	       || CASE WHEN m.next_retry_at IS NULL THEN '{}'::jsonb
 	               ELSE jsonb_build_object('next_retry_at', m.next_retry_at) END
 	FROM moved m
-	WHERE m.from_state IS DISTINCT FROM m.state
-	  AND (m.timeline_events <= 10000 OR m.timeline_dropped = 1)
+	JOIN run_counted n ON n.run_id = m.id
+	WHERE n.events <= 10000 OR n.dropped = 1
 )`
 
 // Outbox rows hold ids, states and times only: inputs, outputs, errors, tags and metadata stay on

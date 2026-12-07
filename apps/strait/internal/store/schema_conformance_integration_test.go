@@ -44,6 +44,7 @@ var schemaNaturalKeys = map[string]string{
 	"run_parked":                           "run_id",
 	"run_slots":                            "run_id",
 	"run_state":                            "run_id,state_key",
+	"run_timeline_counts":                  "run_id",
 	"schedules":                            "target_kind,target_id",
 	"strait_pgque_ready_events":            "run_id,ready_generation",
 	"strait_pgque_routes":                  "route_key",

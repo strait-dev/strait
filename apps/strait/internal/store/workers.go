@@ -223,7 +223,7 @@ moved AS (
 	UPDATE runs r SET
 		state = 'queued', attempt = r.attempt + 1, ready_generation = r.ready_generation + 1,
 		queued_at = now(), started_at = NULL, finished_at = NULL, next_retry_at = NULL,
-		error = NULLIF(` + reason + `::text, ''), ` + RunTimelineSet + `
+		error = NULLIF(` + reason + `::text, '')
 	FROM candidates c
 	WHERE r.id = c.id
 	RETURNING old.state AS from_state, r.*

@@ -119,7 +119,7 @@ func releasesRunClaim(to domain.RunStateName) bool {
 
 // runStatusSets returns the SET list of a move of runs r into state to.
 func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any) ([]string, error) {
-	sets := []string{"state = " + args.add(to), RunTimelineSet}
+	sets := []string{"state = " + args.add(to)}
 	reason, _ := fields["failure_reason"].(domain.FailureReason)
 	sets = append(sets, "failure_reason = "+args.add(dbscan.NilIfEmptyString(string(reason))))
 
@@ -399,7 +399,7 @@ func fencedMoveRunsSQL(candidates, fence, set, result string, before ...string) 
 	}
 	// The count makes Postgres take every attempt lock before it writes the first run.
 	return "WITH " + leading.String() + "candidates AS (\n\t" + candidates + "\n),\n" + runAttemptLocks +
-		",\nmoved AS (\n\tUPDATE runs r SET " + set + ", " + RunTimelineSet +
+		",\nmoved AS (\n\tUPDATE runs r SET " + set +
 		"\n\tFROM candidates c\n\tWHERE r.id = c.id AND (SELECT count(*) FROM attempt_locks) >= 0 AND " + fence +
 		"\n\tRETURNING old.state AS from_state, r.*\n)" +
 		RunMoveEffects(RunNoLease) + "\n" + result
@@ -686,10 +686,7 @@ moved AS (
 		deadline_at = GREATEST($2::timestamptz, now()) + (r.deadline_at - GREATEST(r.scheduled_at, r.created_at)),
 		payload = COALESCE($3::jsonb, r.payload),
 		ready_generation = r.ready_generation + (c.target = 'queued' AND r.state <> 'queued')::int,
-		queued_at = CASE WHEN c.target = 'queued' AND r.state <> 'queued' THEN now() ELSE r.queued_at END,
-		timeline_events = CASE WHEN r.state <> c.target THEN LEAST(r.timeline_events + 1, 10001)
-		                       ELSE r.timeline_events END,
-		timeline_dropped = r.timeline_dropped + (r.state <> c.target AND r.timeline_events >= 10000)::int
+		queued_at = CASE WHEN c.target = 'queued' AND r.state <> 'queued' THEN now() ELSE r.queued_at END
 	FROM candidates c
 	WHERE r.id = c.id
 	RETURNING old.state AS from_state, r.*

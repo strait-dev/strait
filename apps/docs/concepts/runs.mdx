@@ -125,6 +125,21 @@ curl -N https://api.strait.dev/v1/runs/run_abc123/stream \
 
 See [Real-Time Streaming](/concepts/real-time) for browser authentication and event formats.
 
+## Run Timeline
+
+Every state change, log entry, and progress report of a run is an event on its timeline. A timeline keeps 10,000 events. The next one is replaced by a single `timeline_truncated` event, and later events are not stored. Live subscribers still receive logged events past that point, and the run itself is not affected.
+
+A job that logs often can send up to 500 entries in one request with its run token. The entries keep the order they have in the request.
+
+```bash
+curl -X POST "https://api.strait.dev/sdk/v1/runs/$STRAIT_RUN_ID/events" \
+  -H "Authorization: Bearer $STRAIT_RUN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"events":[{"message":"fetched 200 rows"},{"level":"warn","message":"upstream is slow","data":{"ms":1200}}]}'
+```
+
+The response says how many entries the timeline kept (`accepted`) and how many did not fit (`dropped`).
+
 ## Failed Runs
 
 When a run fails, check:
