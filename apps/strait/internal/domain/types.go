@@ -1308,6 +1308,7 @@ type WorkflowStep struct {
 	EventKey                  string             `json:"event_key,omitempty"`
 	EventTimeoutSecs          int                `json:"event_timeout_secs,omitempty"`
 	EventNotifyURL            string             `json:"event_notify_url,omitempty"`
+	EventFilterExpr           json.RawMessage    `json:"event_filter_expr,omitempty"`
 	SleepDurationSecs         int                `json:"sleep_duration_secs,omitempty"`
 	EventEmitKey              string             `json:"event_emit_key,omitempty"` // auto-send event on step completion
 	ConcurrencyKey            string             `json:"concurrency_key,omitempty"`
@@ -1541,6 +1542,7 @@ type EventTrigger struct {
 	NotifyStatus      string          `json:"notify_status,omitempty"` // pending, sent, failed
 	TriggerType       string          `json:"trigger_type,omitempty"`  // "event" (default) or "sleep"
 	SentBy            string          `json:"sent_by,omitempty"`       // who resolved the trigger (API key ID, "internal", or "auto-emit")
+	FilterExpr        json.RawMessage `json:"filter_expr,omitempty"`   // an event resolves the wait only when its payload matches
 }
 
 // DeploymentStrategy defines the rollout strategy for a deployment version.

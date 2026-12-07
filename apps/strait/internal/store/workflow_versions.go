@@ -73,7 +73,7 @@ func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID 
 			cost_gate_threshold_microusd, cost_gate_timeout_secs, cost_gate_default_action,
 			expected_duration_secs, stage_notifications,
 			compensation_job_id, compensation_timeout_secs,
-			workflow_step_id
+			workflow_step_id, event_filter_expr
 		)
 		SELECT
 			$1 || ':' || step_ref,
@@ -109,7 +109,8 @@ func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID 
 			stage_notifications,
 			compensation_job_id,
 			compensation_timeout_secs,
-			id
+			id,
+			event_filter_expr
 		FROM workflow_steps
 		WHERE workflow_id = $2`
 
@@ -176,6 +177,7 @@ func (q *Queries) listStepsByWorkflowVersion(ctx context.Context, workflowID str
 			wvs.event_key,
 			wvs.event_timeout_secs,
 			wvs.event_notify_url,
+			wvs.event_filter_expr,
 			wvs.sleep_duration_secs,
 			wvs.event_emit_key,
 			wvs.concurrency_key,

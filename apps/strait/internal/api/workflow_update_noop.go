@@ -58,6 +58,7 @@ func workflowStepDefinitionEqual(a, b domain.WorkflowStep) bool {
 		{a.Condition, b.Condition},
 		{a.Payload, b.Payload},
 		{a.StageNotifications, b.StageNotifications},
+		{a.EventFilterExpr, b.EventFilterExpr},
 	}
 	for _, pair := range rawFields {
 		if !workflowDefinitionJSONEqual(pair[0], pair[1]) {
@@ -67,6 +68,7 @@ func workflowStepDefinitionEqual(a, b domain.WorkflowStep) bool {
 	a.Condition, b.Condition = nil, nil
 	a.Payload, b.Payload = nil, nil
 	a.StageNotifications, b.StageNotifications = nil, nil
+	a.EventFilterExpr, b.EventFilterExpr = nil, nil
 
 	left, errLeft := json.Marshal(a)
 	right, errRight := json.Marshal(b)

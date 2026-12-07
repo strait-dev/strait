@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/eventfilter"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -123,6 +124,9 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 			return &SendEventOutput{Body: trigger}, nil
 		}
 		return nil, huma.Error409Conflict("event trigger is not in waiting state")
+	}
+	if match, err := eventfilter.Eval(trigger.FilterExpr, req.Payload); err != nil || !match {
+		return nil, huma.Error422UnprocessableEntity("payload does not match the wait's filter_expr")
 	}
 
 	if err := s.deliverEventToWait(ctx, trigger, req.Payload, eventKey); err != nil {
@@ -667,6 +671,9 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 			continue
 		}
 		if err := s.requireEventTriggerMutationPermission(ctx, &triggers[i], eventTriggerMutationSend); err != nil {
+			continue
+		}
+		if match, err := eventfilter.Eval(triggers[i].FilterExpr, req.Payload); err != nil || !match {
 			continue
 		}
 		filtered = append(filtered, triggers[i])

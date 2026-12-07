@@ -49,9 +49,9 @@ Use a `wait_for_event` step when a workflow needs an external signal before movi
 ```json
 {
   "step_ref": "approval",
-  "type": "wait_for_event",
+  "step_type": "wait_for_event",
   "event_key": "approval:{{payload.order_id}}",
-  "timeout_secs": 86400,
+  "event_timeout_secs": 86400,
   "depends_on": ["create-order"]
 }
 ```
@@ -110,6 +110,28 @@ curl -X POST https://api.strait.dev/v1/events/approval:order_123/send \
 ```
 
 If the same event is sent again with the same payload, Strait treats it as the same result. If the payload is different, Strait returns a conflict.
+
+## Filtering a Wait
+
+A wait can name which events resolve it. Give `filter_expr` to the SDK wait endpoint, or `event_filter_expr` to a `wait_for_event` step. Both take the [filter expression](/concepts/event-sources#filter-expressions) of an event subscription, and the same filter gives the same answer in both places.
+
+```json
+{
+  "event_key": "payment:invoice_456",
+  "filter_expr": { "eq": [["status", "paid"]] }
+}
+```
+
+An event whose payload does not match leaves the wait waiting, until a matching event arrives or the wait times out:
+
+| How the event arrives | What the sender sees |
+| :--- | :--- |
+| `POST /v1/events/{eventKey}/send` | `422` |
+| Send by key prefix | The wait is not among the resolved ones. |
+| [Event dispatch](/concepts/event-sources#event-dispatch) with an `event_key` | The wait is recorded as rejected with the reason `filter_mismatch`, or `filter_error` when the payload cannot be checked. |
+| A step's `event_emit_key` | Nothing is resolved. |
+
+A filter that cannot be read is refused when the wait or the workflow is created.
 
 ## Timeouts
 

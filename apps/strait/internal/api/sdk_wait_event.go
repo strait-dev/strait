@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/eventfilter"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -16,9 +18,10 @@ import (
 )
 
 type SDKWaitForEventRequest struct {
-	EventKey   string `json:"event_key" validate:"required"`
-	TimeoutSec int    `json:"timeout_secs,omitempty"`
-	NotifyURL  string `json:"notify_url,omitempty"`
+	EventKey   string          `json:"event_key" validate:"required"`
+	TimeoutSec int             `json:"timeout_secs,omitempty"`
+	NotifyURL  string          `json:"notify_url,omitempty"`
+	FilterExpr json.RawMessage `json:"filter_expr,omitempty" doc:"Only an event whose payload matches resolves the wait. The same language as an event subscription filter."`
 }
 
 type SDKWaitForEventInput struct {
@@ -51,6 +54,9 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 			return nil, huma.Error400BadRequest(fmt.Sprintf("notify_url rejected: %s", err.Error()))
 		}
 	}
+	if err := eventfilter.Validate(req.FilterExpr); err != nil {
+		return nil, huma.Error400BadRequest(fmt.Sprintf("filter_expr rejected: %s", err.Error()))
+	}
 	timeoutSecs, timeoutErr := normalizeSDKEventTimeoutSecs(req.TimeoutSec)
 	if timeoutErr != nil {
 		return nil, huma.Error400BadRequest(timeoutErr.Error())
@@ -67,7 +73,7 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 	}
 	now := time.Now()
 	expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
-	trigger := &domain.EventTrigger{ID: uuid.Must(uuid.NewV7()).String(), EventKey: req.EventKey, ProjectID: run.ProjectID, EnvironmentID: environmentIDFromContext(ctx), SourceType: domain.EventSourceJobRun, JobRunID: run.ID, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: timeoutSecs, RequestedAt: now, ExpiresAt: expiresAt, NotifyURL: req.NotifyURL}
+	trigger := &domain.EventTrigger{ID: uuid.Must(uuid.NewV7()).String(), EventKey: req.EventKey, ProjectID: run.ProjectID, EnvironmentID: environmentIDFromContext(ctx), SourceType: domain.EventSourceJobRun, JobRunID: run.ID, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: timeoutSecs, RequestedAt: now, ExpiresAt: expiresAt, NotifyURL: req.NotifyURL, FilterExpr: req.FilterExpr}
 	if err := s.openSDKWait(ctx, run, trigger); err != nil {
 		if errors.Is(err, store.ErrEventKeyConflict) {
 			return nil, huma.Error409Conflict("event key already in use")

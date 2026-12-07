@@ -22,7 +22,12 @@ type StepCallback struct {
 	logger     *slog.Logger
 	metrics    *telemetry.Metrics
 	stepsCache *DefinitionCache
+	waitFilter WaitFilter
 }
+
+// WaitFilter reports whether a payload satisfies the filter expression of an
+// event wait.
+type WaitFilter func(filterExpr, payload json.RawMessage) (bool, error)
 
 type CallbackStore interface {
 	GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.WorkflowStepRun, error)
@@ -179,6 +184,24 @@ func (s *StepCallback) listStepsByWorkflowVersion(ctx context.Context, workflowI
 func (s *StepCallback) WithMetrics(m *telemetry.Metrics) *StepCallback {
 	s.metrics = m
 	return s
+}
+
+// WithWaitFilter sets how the filter of an event wait is evaluated when a step
+// emits an event. Without one, a step resolves no wait that has a filter.
+func (s *StepCallback) WithWaitFilter(filter WaitFilter) *StepCallback {
+	s.waitFilter = filter
+	return s
+}
+
+// acceptsEmit reports whether the output of a step may resolve a wait.
+func (s *StepCallback) acceptsEmit(trigger *domain.EventTrigger, output json.RawMessage) (bool, error) {
+	if len(trigger.FilterExpr) == 0 {
+		return true, nil
+	}
+	if s.waitFilter == nil {
+		return false, nil
+	}
+	return s.waitFilter(trigger.FilterExpr, output)
 }
 
 func approvalAuditActor(actor string) (string, string) {
@@ -597,6 +620,11 @@ func (s *StepCallback) emitEventIfConfigured(ctx context.Context, stepRun *domai
 		return
 	}
 	if trigger == nil || trigger.Status != domain.EventTriggerStatusWaiting {
+		return
+	}
+	if match, err := s.acceptsEmit(trigger, stepRun.Output); err != nil || !match {
+		s.logger.Info("emit event: output does not match the wait's filter",
+			"event_key", emitKey, "trigger_id", trigger.ID, "step_ref", step.StepRef, "error", err)
 		return
 	}
 

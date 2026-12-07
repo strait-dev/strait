@@ -56,18 +56,19 @@ func fillWorkflowStepDest(dest []any, id string, createdAt time.Time) {
 	*(dest[19].(**string)) = &eventKey
 	*(dest[20].(*int)) = 3600
 	*(dest[21].(**string)) = &eventNotifyURL
-	*(dest[22].(*int)) = 90
-	*(dest[23].(**string)) = &eventEmitKey
-	*(dest[24].(**string)) = &concurrencyKey
-	*(dest[25].(**string)) = &resourceClass
-	*(dest[26].(**int64)) = &costGateThreshold
-	*(dest[27].(**int)) = &costGateTimeout
-	*(dest[28].(**string)) = &costGateDefaultAction
-	*(dest[29].(*int)) = 180
-	*(dest[30].(*[]byte)) = []byte(`{"on_complete":true}`)
-	*(dest[31].(**string)) = &compensationJobID
-	*(dest[32].(*int)) = 15
-	*(dest[33].(*time.Time)) = createdAt
+	*(dest[22].(*[]byte)) = []byte(`{"has":["state"]}`)
+	*(dest[23].(*int)) = 90
+	*(dest[24].(**string)) = &eventEmitKey
+	*(dest[25].(**string)) = &concurrencyKey
+	*(dest[26].(**string)) = &resourceClass
+	*(dest[27].(**int64)) = &costGateThreshold
+	*(dest[28].(**int)) = &costGateTimeout
+	*(dest[29].(**string)) = &costGateDefaultAction
+	*(dest[30].(*int)) = 180
+	*(dest[31].(*[]byte)) = []byte(`{"on_complete":true}`)
+	*(dest[32].(**string)) = &compensationJobID
+	*(dest[33].(*int)) = 15
+	*(dest[34].(*time.Time)) = createdAt
 }
 
 func TestCreateWorkflowStep(t *testing.T) {
@@ -106,7 +107,7 @@ func TestCreateWorkflowStep(t *testing.T) {
 		require.Empty(t, step.ApprovalApprovers)
 		require.Equal(t, "small", step.ResourceClass)
 		require.Equal(t, createdAt, step.CreatedAt)
-		require.Len(t, insertArgs, 33)
+		require.Len(t, insertArgs, 34)
 		require.Equal(t, step.ID, insertArgs[0])
 		require.Nil(t, insertArgs[2])
 		require.Nil(t, insertArgs[5])
@@ -356,6 +357,7 @@ func TestScanWorkflowStep(t *testing.T) {
 		require.Equal(t, "sub-workflow-1", got.SubWorkflowID)
 		require.Equal(t, "event-1", got.EventKey)
 		require.Equal(t, "https://notify.example.test/hook", got.EventNotifyURL)
+		require.JSONEq(t, `{"has":["state"]}`, string(got.EventFilterExpr))
 		require.Equal(t, "emit-1", got.EventEmitKey)
 		require.Equal(t, "tenant-1", got.ConcurrencyKey)
 		require.Equal(t, "large", got.ResourceClass)
@@ -380,7 +382,7 @@ func TestScanWorkflowStep(t *testing.T) {
 			*(dest[8].(*string)) = string(domain.WorkflowStepTypeJob)
 			*(dest[10].(*[]string)) = []string{}
 			*(dest[12].(*string)) = string(domain.RetryBackoffExponential)
-			*(dest[33].(*time.Time)) = createdAt
+			*(dest[34].(*time.Time)) = createdAt
 			return nil
 		}))
 		require.NoError(t, err)
@@ -390,6 +392,7 @@ func TestScanWorkflowStep(t *testing.T) {
 		require.Empty(t, got.SubWorkflowID)
 		require.Empty(t, got.EventKey)
 		require.Empty(t, got.EventNotifyURL)
+		require.Empty(t, got.EventFilterExpr)
 		require.Empty(t, got.EventEmitKey)
 		require.Empty(t, got.ConcurrencyKey)
 		require.Equal(t, "small", got.ResourceClass)
