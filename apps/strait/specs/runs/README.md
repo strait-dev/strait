@@ -81,6 +81,8 @@ retry is "due or not", a heartbeat is "fresh or older than `STALE_THRESHOLD`".
 - The `waiting` state and its four moves (event waits and awaited child runs).
 - Snooze, restart, force-disconnect, bulk cancel, workflow cancel, the dead-letter cap, poison pill,
   non-retryable failures and `system_error`.
+- Project deletion, which refuses unfinished runs and serializes with run creation and replay on
+  the project row (`runProjectLock`, `internal/store/run_sql.go`).
 - Concurrency limits, priorities and the PgQue event log. `Claim` is enabled whenever the claim
   statement would accept the run, assuming some loop eventually sends its ready event.
 - gRPC task results (`FinalizeWorkerRunResult`), which rely on the open worker task and not on the

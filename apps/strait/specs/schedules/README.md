@@ -71,7 +71,7 @@ Line numbers are at the commit above.
 | `Fault` | a call returns an error: `handleCronJobFireError`, `internal/scheduler/cron.go:428`; the early returns in `startCronWorkflowRun`, `cron.go:674` |
 | `JobClaim` | `TryAcquireCronFire`, `internal/store/cron_fire.go:37`, called at `internal/scheduler/cron.go:364` |
 | `JobLock` | `pg_advisory_xact_lock` of the project, `internal/scheduler/cron.go:374` |
-| `JobCount` | the `skip` case, `internal/scheduler/cron.go:381`; `CountActiveRunsForJob`, `internal/store/runs.go:3419` |
+| `JobCount` | the `skip` case, `internal/scheduler/cron.go:381`; `CountActiveRunsForJob`, `internal/store/runs.go:216` |
 | `JobCommit` | `EnqueueInTx`, `internal/scheduler/cron.go:404`; the cancel, `cron.go:415`; `WithTx`, `internal/store/store.go:582` |
 | `WfClaim` | `internal/scheduler/cron.go:686` to `695` |
 | `WfRefused` | `settleRefusedWorkflowFire`, `internal/scheduler/cron.go:784` |
@@ -88,10 +88,9 @@ Line numbers are at the commit above.
   documentation does not say which time wins.
 - A failed cancel keeps the new run next to the old ones, on purpose
   (`internal/scheduler/cron.go:417`).
-- Not modelled, from reading the code: the `cancel_running` cancel selects stored statuses
-  `scheduled`, `queued`, `running`, `waiting` (`bulkCancelTerminalQuery`,
-  `internal/store/runs.go:2881`). A run resumed from a workflow pause still stores `paused` (see
-  finding 1 of the [run model](../runs/README.md)), so it would not be canceled.
+- Not modelled, from reading the code: the `cancel_running` cancel selects the states
+  `scheduled`, `queued`, `running`, `waiting` (`runCancelableStates`,
+  `internal/store/run_moves.go`), so it leaves a paused run in place.
 
 ## Left out
 

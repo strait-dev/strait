@@ -162,11 +162,11 @@ func (q *Queries) reopenDeadLetterRun(ctx context.Context, runID string) error {
 	if err != nil {
 		return fmt.Errorf("reopen dead letter run: load status: %w", err)
 	}
-	switch current {
-	case domain.RunStateQueued:
+	if current == domain.RunStateQueued {
 		return nil // a concurrent replay already queued it
-	case domain.RunStateDeadLetter:
-		// The state matched, so the move was refused for its project.
+	}
+	// The state matched, so the move was refused for its project.
+	if current == domain.RunStateDeadLetter {
 		return fmt.Errorf("%w: run %s", ErrProjectNotFound, runID)
 	}
 	return fmt.Errorf("%w: run %s has status %s, expected dead_letter", ErrRunConflict, runID, current)

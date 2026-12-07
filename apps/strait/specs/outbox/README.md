@@ -30,14 +30,14 @@ waits in `TakeFence` while a lost pass still holds the fence row, and goes on on
 ## Producers of one run are serialized
 
 `seq` is assigned at insert, before commit. Order per aggregate therefore needs the producers of
-one aggregate to hold a common lock before they insert. For a run, every producer in the code locks
-the run's `job_run_state` row first and keeps it to commit:
+one aggregate to hold a common lock before they insert. For a run, every producer is one statement
+that writes the run's `runs` row and builds the event from the row it wrote, so it holds that row's
+lock when the event takes its `seq`, and keeps it to commit:
 
-- claims: `FOR UPDATE OF s SKIP LOCKED`, `internal/queue/pgque_claim.go:274` and `:533`;
-- final states: `FOR UPDATE OF s`, `internal/store/runs.go:1561`, `:1683` and `:2932`;
-- other moves: the `UPDATE` of the row itself;
-- deletion: the row trigger `sync_job_run_state_from_job_runs` deletes the state row before the
-  statement trigger writes `run.deleted`.
+- creation (`run.created`): the insert in `PrepareRunInsert`, `internal/store/run_sql.go`;
+- moves (`run.state_changed`): the `UPDATE` that `RunMoveEffects` follows, used by
+  `internal/store` and by the claim in `internal/queue/pgque_claim.go`;
+- deletion (`run.deleted`): the `DELETE` in `runDeleteSQL`, `internal/store/run_sql.go`.
 
 `OutboxFindingUnserializedProducers.cfg` shows what happens without it: the later `seq` commits and
 is published, then the earlier one. This is by design, not a defect to fix in the relay: the doc

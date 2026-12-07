@@ -69,9 +69,9 @@ type Event struct {
 // Order per aggregate is the caller's to keep. An event takes its sequence number
 // when it is inserted, not when it commits, so every producer of one aggregate
 // must take a common lock before it publishes and hold it to the end of its
-// transaction, as run producers do with the run's job_run_state row. Without one,
-// a lower number can commit after a higher one was delivered, and consumers
-// ignore it as stale.
+// transaction, as run producers do with the run's row in runs. Without one, a
+// lower number can commit after a higher one was delivered, and consumers ignore
+// it as stale.
 //
 // It checks every event before writing any.
 func Publish(ctx context.Context, tx store.OutboxTx, events ...Event) error {

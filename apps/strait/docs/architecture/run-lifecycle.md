@@ -54,6 +54,11 @@ timeline event, and publishes `run.state_changed` to the
 conflict. A run keeps its first 10,000 timeline events; one `timeline_truncated` event follows
 them and later ones are only counted.
 
+A run starts only in a live project. The statement that creates a run, and the one that replays a
+dead letter, hold the project row (`FOR KEY SHARE`) until they commit, and deleting a project
+takes that row `FOR UPDATE` before it looks for unfinished runs. So a delete either finds the run
+and is refused, or the run is refused.
+
 ## The claim
 
 `runs.ready_generation` rises each time a run is queued, and a PgQue ready event names the
