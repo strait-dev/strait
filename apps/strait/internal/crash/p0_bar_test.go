@@ -36,7 +36,8 @@ const mixAPISpec = string(crashpoint.QueueBeforeReadyEvent) + "=0.01"
 // run of defaultPullRequestKills kills expects each to fire. The retry points
 // and QueueBeforeEnqueueExisting (a worker disconnect requeue, armed by
 // TestJobRunWithoutReadyEvent) are armed or left to their own tests but not
-// required here.
+// required here. So are the points around the batch statements, which only some
+// runs reach; run_batch_test.go owns them.
 var mixPoints = []crashpoint.Point{
 	crashpoint.WorkerAfterClaim,
 	crashpoint.WorkerBeforeDispatch,
