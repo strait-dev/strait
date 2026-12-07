@@ -79,24 +79,24 @@ func (c *Chain) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	}
 	job, err := c.store.GetJob(ctx, run.JobID)
 	if err != nil {
-		return fmt.Errorf("chain run: %w", err)
+		return chainError("chain run", err)
 	}
 	if job == nil || job.ProjectID != run.ProjectID {
-		return fmt.Errorf("chain run: %w", ErrJobNotFound)
+		return chainError("chain run", ErrJobNotFound)
 	}
 	if err := CheckJob(job); err != nil {
-		return fmt.Errorf("chain run: %w", err)
+		return chainError("chain run", err)
 	}
 	scope, err := store.NewProjectScope(job.ProjectID)
 	if err != nil {
-		return fmt.Errorf("chain run: %w", err)
+		return chainError("chain run", err)
 	}
 	quota, err := c.store.GetProjectQuota(ctx, scope)
 	if err != nil {
-		return fmt.Errorf("chain run: %w", err)
+		return chainError("chain run", err)
 	}
 	if err := c.admission.CheckCostBudget(ctx, job.ProjectID, quota); err != nil {
-		return fmt.Errorf("chain run: %w", err)
+		return chainError("chain run", err)
 	}
 	c.fillRun(run, job, time.Now())
 
@@ -108,9 +108,18 @@ func (c *Chain) Enqueue(ctx context.Context, run *domain.JobRun) error {
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("chain run: %w", err)
+		return chainError("chain run", err)
 	}
 	return nil
+}
+
+// chainError wraps a refusal with domain.ErrChainRefused, so that the caller can
+// tell it from a failure worth another attempt. Locks held too long are one.
+func chainError(op string, err error) error {
+	if errors.Is(err, ErrJobNotFound) || errors.Is(err, ErrInvalidTrigger) || errors.Is(err, ErrLimitReached) {
+		return fmt.Errorf("%s: %w: %w", op, domain.ErrChainRefused, err)
+	}
+	return fmt.Errorf("%s: %w", op, err)
 }
 
 func (c *Chain) fillRun(run *domain.JobRun, job *domain.Job, now time.Time) {
@@ -171,7 +180,7 @@ func (c *Chain) TriggerWorkflow(
 		return &domain.WorkflowRun{ID: held.RunID, WorkflowID: workflowID, ProjectID: projectID}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("chain workflow: %w", err)
+		return nil, chainError("chain workflow", err)
 	}
 	return run, nil
 }

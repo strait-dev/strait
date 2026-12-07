@@ -41,7 +41,6 @@ type Executor struct {
 	circuitSuccessMu             sync.Mutex
 	lastCircuitSuccess           map[string]time.Time
 	healthScorer                 *HealthScorer
-	onCompleteTrigger            *OnCompleteTrigger
 	logger                       *slog.Logger
 	webhookMaxRetry              int
 	terminalRetryTimeout         time.Duration

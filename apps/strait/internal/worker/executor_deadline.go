@@ -55,9 +55,6 @@ func (e *Executor) handleRunTimeout(ctx context.Context, run *domain.JobRun, job
 	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, domain.RunStateTimedOut, execTrace))
 	e.notifyWorkflowCallback(ctx, run)
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, runTimedOutError)
-	}
 }
 
 func (e *Executor) cancelDescendants(ctx context.Context, run *domain.JobRun) {

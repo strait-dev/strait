@@ -32,7 +32,7 @@ func (m *mockJobLookup) GetJobBySlug(_ context.Context, scope store.TenantScope,
 	if j, ok := m.jobs[key]; ok {
 		return j, nil
 	}
-	return nil, fmt.Errorf("job %q not found in project %q", slug, projectID)
+	return nil, fmt.Errorf("job %q in project %q: %w", slug, projectID, store.ErrJobNotFound)
 }
 
 type enqueueCall struct {
@@ -90,8 +90,10 @@ func TestOnComplete_ChainDepthFollowsTheProjectSetting(t *testing.T) {
 			run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted, LineageDepth: tc.depth}
 			job := &domain.Job{ID: "job-1", ProjectID: projectID, OnCompleteTriggerJob: "process"}
 
-			oct.MaybeTrigger(context.Background(), run, job, nil)
+			err := oct.MaybeTrigger(context.Background(), run, job, nil)
 
+			// A limit that cannot be read is worth another attempt; a limit reached is not.
+			assert.Equal(t, tc.lookup(jobs).err != nil, err != nil, err)
 			assert.Len(t, enqueuer.calls, tc.enqueued)
 		})
 	}
@@ -117,7 +119,7 @@ func TestOnComplete_TriggersDownstreamJob(t *testing.T) {
 	}
 	result := json.RawMessage(`{"output":"done"}`)
 
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -162,7 +164,7 @@ func TestOnComplete_TriggersDownstreamWorkflow(t *testing.T) {
 	}
 	result := json.RawMessage(`{"output":"done"}`)
 
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -194,7 +196,7 @@ func TestOnComplete_TriggersBothJobAndWorkflow(t *testing.T) {
 		OnCompleteTriggerJob:      "process",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 
 	wfTrigger.mu.Lock()
 	assert.Len(t, wfTrigger.
@@ -227,7 +229,7 @@ func TestOnComplete_PassesOutputAsPayload(t *testing.T) {
 		OnCompleteTriggerJob: "next",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -258,7 +260,7 @@ func TestOnComplete_PayloadMappingForJob(t *testing.T) {
 		OnCompletePayloadMapping: json.RawMessage(`{"user_id":"user.id","name":"user.name"}`),
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -293,7 +295,7 @@ func TestOnComplete_NoTriggerConfigured(t *testing.T) {
 	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{ID: "job-1", ProjectID: "proj-1"}
 
-	oct.MaybeTrigger(context.Background(), run, job, nil)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, nil))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -319,7 +321,7 @@ func TestOnComplete_JobNotFound(t *testing.T) {
 		OnCompleteTriggerJob: "nonexistent",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -352,7 +354,7 @@ func TestOnFailure_TriggersOnDeadLetter(t *testing.T) {
 		OnFailureTriggerJob: "error-handler",
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "connection refused")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "connection refused"))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -397,7 +399,7 @@ func TestOnFailure_TriggersOnTimedOut(t *testing.T) {
 		OnFailureTriggerJob: "timeout-handler",
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "execution timed out")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "execution timed out"))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -417,7 +419,7 @@ func TestOnFailure_DoesNotTriggerOnSuccess(t *testing.T) {
 		OnFailureTriggerJob: "error-handler",
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, ""))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -442,7 +444,7 @@ func TestOnFailure_TriggersWorkflow(t *testing.T) {
 		OnFailureTriggerWorkflow: "error-flow",
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "database error")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "database error"))
 
 	wfTrigger.mu.Lock()
 	defer wfTrigger.mu.Unlock()
@@ -480,7 +482,7 @@ func TestOnFailure_PassesErrorContext(t *testing.T) {
 		OnFailureTriggerJob: "handler",
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "segfault")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "segfault"))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -525,7 +527,7 @@ func TestOnFailure_PayloadMapping(t *testing.T) {
 		OnFailurePayloadMapping: json.RawMessage(`{"err":"error","run":"source_run_id"}`),
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "boom")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "boom"))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -568,7 +570,7 @@ func TestChainDepth_Enforcement(t *testing.T) {
 		OnCompleteTriggerJob: "next",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -597,7 +599,7 @@ func TestChainDepth_Propagation(t *testing.T) {
 		OnCompleteTriggerJob: "next",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -629,7 +631,7 @@ func TestChainDepth_StartsAtZero(t *testing.T) {
 		OnCompleteTriggerJob: "next",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -662,7 +664,7 @@ func TestChainDepth_ExactlyAtLimit(t *testing.T) {
 		OnCompleteTriggerJob: "next",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 
 	enqueuer.mu.Lock()
 	okCalls := len(enqueuer.calls)
@@ -676,7 +678,7 @@ func TestChainDepth_ExactlyAtLimit(t *testing.T) {
 		LineageDepth: domain.DefaultMaxLineageDepth,
 	}
 
-	oct.MaybeTrigger(context.Background(), run2, job, json.RawMessage(`{}`))
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run2, job, json.RawMessage(`{}`)))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -732,7 +734,7 @@ func FuzzChainDepthOverflow(f *testing.F) {
 		}
 
 		// Must never panic.
-		oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+		require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 
 		enqueuer.mu.Lock()
 		defer enqueuer.mu.Unlock()
@@ -805,7 +807,7 @@ func TestChaining_SQLInjectionInJobSlug(t *testing.T) {
 			}
 
 			// Must not panic.
-			oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+			require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 
 			enqueuer.mu.Lock()
 			defer enqueuer.mu.Unlock()
@@ -836,7 +838,7 @@ func TestChaining_5MBOutputPayload(t *testing.T) {
 		OnCompleteTriggerJob: "next",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -871,7 +873,7 @@ func TestChaining_ConcurrentCompletions(t *testing.T) {
 				ProjectID:            "p",
 				OnCompleteTriggerJob: "next",
 			}
-			oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+			require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 		})
 	}
 	wg.Wait()
@@ -901,7 +903,7 @@ func TestChaining_NilOutputWithMapping(t *testing.T) {
 	}
 
 	// nil result with non-nil mapping should not panic.
-	oct.MaybeTrigger(context.Background(), run, job, nil)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, nil))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -927,7 +929,7 @@ func TestChaining_UnicodeInPayload(t *testing.T) {
 		OnCompleteTriggerJob: "next",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -962,7 +964,7 @@ func TestOnFailure_AllTerminalFailureStatuses(t *testing.T) {
 				OnFailureTriggerJob: "handler",
 			}
 
-			oct.MaybeTriggerOnFailure(context.Background(), run, job, "err")
+			require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "err"))
 
 			enqueuer.mu.Lock()
 			defer enqueuer.mu.Unlock()
@@ -998,7 +1000,7 @@ func TestOnFailure_NonTerminalStatusesDoNotTrigger(t *testing.T) {
 				OnFailureTriggerJob: "handler",
 			}
 
-			oct.MaybeTriggerOnFailure(context.Background(), run, job, "err")
+			require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "err"))
 
 			enqueuer.mu.Lock()
 			defer enqueuer.mu.Unlock()

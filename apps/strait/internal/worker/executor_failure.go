@@ -99,10 +99,6 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 	e.emit(ctx, newTerminalRunEvent(eventType, run, job, targetStatus, execTrace))
 	e.notifyWorkflowCallback(ctx, run)
 
-	// Trigger on_failure job/workflow if configured.
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, errMsg)
-	}
 	return true
 }
 

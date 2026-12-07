@@ -54,11 +54,6 @@ func (e *Executor) handleSuccessWithStats(
 	e.emit(ctx, newCompletedRunEvent(run, job, execTrace, transition))
 	e.notifyWorkflowCallback(ctx, run)
 
-	// Trigger on_complete workflow if configured.
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTrigger(ctx, run, job, result)
-	}
-
 	e.recordSuccessfulLatencyAnomaly(ctx, run, job, transition, stats)
 	return true
 }

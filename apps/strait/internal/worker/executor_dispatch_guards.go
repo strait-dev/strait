@@ -104,7 +104,7 @@ func (e *Executor) checkEndpointGuards(
 			"endpoint", httputil.RedactURLForLog(job.EndpointURL),
 			"error", prefetch.circuitErr,
 		)
-		e.handleSystemFailureWithJob(ctx, run, job, "circuit breaker unavailable")
+		e.handleSystemFailure(ctx, run, "circuit breaker unavailable")
 		return false
 	}
 	if !prefetch.circuitAllowed {

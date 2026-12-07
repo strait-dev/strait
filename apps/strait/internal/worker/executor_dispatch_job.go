@@ -104,7 +104,7 @@ func (e *Executor) resolveDispatchJobAndPolicy(ctx context.Context, run *domain.
 			return nil, executionPolicy{}, false
 		}
 		e.logger.Error("failed to resolve execution policy", "run_id", run.ID, "error", err)
-		e.handleSystemFailureWithJob(ctx, run, job, "resolve execution policy")
+		e.handleSystemFailure(ctx, run, "resolve execution policy")
 		return nil, executionPolicy{}, false
 	}
 	// Both dispatch paths mint the run token from the run.

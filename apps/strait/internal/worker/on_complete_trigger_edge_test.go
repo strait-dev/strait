@@ -245,7 +245,7 @@ func TestOnCompleteTrigger_EmptyResult(t *testing.T) {
 	}
 
 	// Empty result should still trigger with nil payload.
-	oct.MaybeTrigger(context.Background(), run, job, nil)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, nil))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -276,7 +276,7 @@ func TestOnCompleteTrigger_LargePayload(t *testing.T) {
 		OnCompleteTriggerWorkflow: "process",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -306,7 +306,7 @@ func TestOnCompleteTrigger_PayloadMappingError(t *testing.T) {
 	result := json.RawMessage(`{"data": "value"}`)
 
 	// Should fall back to full result when mapping fails.
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -340,7 +340,7 @@ func TestOnCompleteTrigger_ConcurrentTriggers(t *testing.T) {
 				ID: fmt.Sprintf("job-%d", i), ProjectID: "proj-1",
 				OnCompleteTriggerWorkflow: "deploy",
 			}
-			oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+			require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 		})
 	}
 	wg.Wait()
@@ -378,7 +378,7 @@ func TestOnCompleteTrigger_AllNonCompletedStatuses(t *testing.T) {
 			)
 			run := &domain.JobRun{ID: "r", Status: status}
 			job := &domain.Job{ID: "j", ProjectID: "p", OnCompleteTriggerWorkflow: "w"}
-			oct.MaybeTrigger(context.Background(), run, job, nil)
+			require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, nil))
 
 			trigger.mu.Lock()
 			defer trigger.mu.Unlock()

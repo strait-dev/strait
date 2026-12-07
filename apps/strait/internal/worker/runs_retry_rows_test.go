@@ -230,17 +230,11 @@ func TestRunsRetryRows(t *testing.T) {
 	})
 }
 
+// An executor chains nothing itself: the statement that ends a run writes the
+// chain, which the Chainer starts.
 func TestRunsChainAndTerminalRows(t *testing.T) {
 	t.Parallel()
 
-	newChainedExecutor := func(t *testing.T, store *mockExecutorStore) (*Executor, *mockJobEnqueuer) {
-		t.Helper()
-		enqueuer := &mockJobEnqueuer{}
-		lookup := &mockJobLookup{jobs: map[string]*domain.Job{"p/handler": {ID: "job-handler"}}}
-		exec := newSnoozeTestExecutor(t, store, 0)
-		exec.onCompleteTrigger = NewOnCompleteTrigger(nil, nil, lookup, enqueuer, nil)
-		return exec, enqueuer
-	}
 	chainedJob := func() *domain.Job {
 		job := testJob("http://localhost", 2, 30)
 		job.ProjectID = "p"
@@ -248,46 +242,13 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		return job
 	}
 
-	t.Run("RUNS-147 the on-failure chain starts once when a run ends dead_letter", func(t *testing.T) {
-		t.Parallel()
-		exec, enqueuer := newChainedExecutor(t, &mockExecutorStore{})
-		run := testRun(2)
-		run.Status = domain.RunStateRunning
-		exec.handleFailure(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
-		assert.Len(t, enqueuer.calls, 1)
-	})
-
-	t.Run("RUNS-147 the on-failure chain starts once when the last attempt times out", func(t *testing.T) {
-		t.Parallel()
-		exec, enqueuer := newChainedExecutor(t, &mockExecutorStore{})
-		run := testRun(2)
-		run.Status = domain.RunStateRunning
-		exec.handleTimeout(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, nil)
-		assert.Len(t, enqueuer.calls, 1)
-	})
-
-	t.Run("RUNS-147 a retried failure and a success start no on-failure chain", func(t *testing.T) {
-		t.Parallel()
-		exec, enqueuer := newChainedExecutor(t, &mockExecutorStore{})
-
-		retried := testRun(1)
-		retried.Status = domain.RunStateRunning
-		exec.handleFailure(context.Background(), retried, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
-
-		ok := testRun(1)
-		ok.Status = domain.RunStateRunning
-		exec.handleSuccess(context.Background(), ok, chainedJob(), nil)
-
-		assert.Empty(t, enqueuer.calls)
-	})
-
 	t.Run("RUNS-147 every failing final status starts the chain exactly once", func(t *testing.T) {
 		t.Parallel()
 		for _, status := range []domain.RunStateName{domain.RunStateFailed, domain.RunStateTimedOut, domain.RunStateDeadLetter} {
 			enqueuer := &mockJobEnqueuer{}
 			lookup := &mockJobLookup{jobs: map[string]*domain.Job{"p/handler": {ID: "job-handler"}}}
 			oct := NewOnCompleteTrigger(nil, nil, lookup, enqueuer, nil)
-			oct.MaybeTriggerOnFailure(context.Background(), &domain.JobRun{ID: "r", Status: status}, chainedJob(), "err")
+			require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), &domain.JobRun{ID: "r", Status: status}, chainedJob(), "err"))
 			assert.Len(t, enqueuer.calls, 1, "status %s", status)
 		}
 	})
@@ -295,8 +256,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 	t.Run("RUNS-266 a terminal move records run cost once and a retried attempt records none", func(t *testing.T) {
 		t.Parallel()
 		recorder := &countingRunCostRecorder{}
-		store := &mockExecutorStore{}
-		exec, _ := newChainedExecutor(t, store)
+		exec := newSnoozeTestExecutor(t, &mockExecutorStore{}, 0)
 		exec.runCostRecorder = recorder
 
 		retried := testRun(1)
@@ -312,7 +272,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		assert.EqualValues(t, 1, recorder.calls.Load(), "the terminal move records run cost once")
 	})
 
-	t.Run("RUNS-266 a terminal write that fails records no cost and starts no chain", func(t *testing.T) {
+	t.Run("RUNS-266 a terminal write that fails records no cost", func(t *testing.T) {
 		t.Parallel()
 		recorder := &countingRunCostRecorder{}
 		store := &mockExecutorStore{
@@ -320,7 +280,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 				return errors.New("db down")
 			},
 		}
-		exec, enqueuer := newChainedExecutor(t, store)
+		exec := newSnoozeTestExecutor(t, store, 0)
 		exec.runCostRecorder = recorder
 		exec.terminalRetryTimeout = 50 * time.Millisecond
 
@@ -331,7 +291,6 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 
 		assert.False(t, handled)
 		assert.EqualValues(t, 0, recorder.calls.Load())
-		assert.Empty(t, enqueuer.calls)
 	})
 }
 

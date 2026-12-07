@@ -74,9 +74,4 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, targetStatus, execTrace))
 	e.notifyWorkflowCallback(ctx, run)
-
-	// Trigger on_failure job/workflow if configured.
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, executionTimedOutError)
-	}
 }

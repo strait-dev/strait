@@ -641,3 +641,34 @@ func TestIntegration_HandleTaskResult_AnswerToAnEndedCall(t *testing.T) {
 		require.Empty(t, finalizer.calls)
 	})
 }
+
+// A result that no dispatcher waits for ends the run, so the run owes its chain
+// like any other.
+func TestIntegration_HandleTaskResult_Fallback_LeavesTheChainToStart(t *testing.T) {
+	ctx := context.Background()
+	env := cleanIntegrationEnv(t, ctx)
+	q := store.New(env.DB.Pool)
+
+	for status, configure := range map[string]func(*domain.Job){
+		"success": func(j *domain.Job) { j.OnCompleteTriggerJob = "next" },
+		"failed":  func(j *domain.Job) { j.OnFailureTriggerJob = "next" },
+	} {
+		t.Run("RUNS-266 a late "+status+" result writes the chain with the run's end", func(t *testing.T) {
+			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+			run, err := q.GetRun(ctx, runID)
+			require.NoError(t, err)
+			job, err := q.GetJob(ctx, run.JobID)
+			require.NoError(t, err)
+			configure(job)
+			require.NoError(t, q.UpdateJob(ctx, testutil.AccessProjectScope(job.ProjectID), job))
+
+			require.NoError(t, fallbackService(q).handleTaskResult(ctx, workerID, projectID,
+				assignedTaskResult(runID, taskID, status)))
+
+			chains, err := q.ClaimRunChains(ctx, store.NewSystemScope("grpc-test"), 10, time.Minute)
+			require.NoError(t, err)
+			require.Len(t, chains, 1)
+			require.Equal(t, runID, chains[0].RunID)
+		})
+	}
+}

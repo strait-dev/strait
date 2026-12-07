@@ -228,6 +228,28 @@ run_child_started AS (
 		started_children = c.started_children + EXCLUDED.started_children
 )`
 
+// runChainTargets says whether the job row alias chains from the state of the moved run m.
+func runChainTargets(alias string) string {
+	return fmt.Sprintf(`CASE WHEN m.state = 'completed'
+		THEN concat(%[1]s.on_complete_trigger_job, %[1]s.on_complete_trigger_workflow)
+		ELSE concat(%[1]s.on_failure_trigger_job, %[1]s.on_failure_trigger_workflow) END <> ''`, alias)
+}
+
+// A run that ends in a state its job chains from writes what it owes in the statement that ends it,
+// so a crash cannot part the two. The consumer reads the version of the job the run was created
+// from and drops a row that version does not chain.
+var runChainEffect = `
+run_chain AS (
+	INSERT INTO run_chains (run_id, project_id)
+	SELECT m.id, m.project_id FROM moved m
+	WHERE m.state IN ('completed', 'failed', 'timed_out', 'dead_letter') AND m.from_state <> m.state
+	  AND (EXISTS (SELECT 1 FROM jobs d WHERE d.id = m.definition_id AND ` + runChainTargets("d") + `)
+	    OR EXISTS (SELECT 1 FROM job_versions v
+	      WHERE v.job_id = m.definition_id AND v.version = m.job_version AND ` + runChainTargets("v") + `))
+	ON CONFLICT (run_id) DO UPDATE SET generation = run_chains.generation + 1, attempts = 0,
+		due_at = now(), created_at = now(), last_error = ''
+)`
+
 // RunMoveEffects returns the CTEs that follow moved when moved holds state changes. lease is a
 // SQL interval expression for the lease of a run that moves into running, or RunNoLease.
 func RunMoveEffects(lease string) string {
@@ -240,6 +262,7 @@ func RunMoveEffects(lease string) string {
 		runAttemptCloseEffect,
 		runAttemptOpenEffect(lease, "now()"),
 		runWaitCloseEffect,
+		runChainEffect,
 	}, ",")
 }
 

@@ -457,7 +457,7 @@ var platformAccess = map[string]int{
 	"cmd/strait/services.go startOutboxRelay":           1,
 	"cmd/strait/services.go startQueueHealthSampler":    1,
 	"cmd/strait/services.go startWebhookWorker":         2,
-	"cmd/strait/services.go startWorker":                4,
+	"cmd/strait/services.go startWorker":                5,
 	"cmd/strait/usage.go startBudgetRelease":            1,
 	"cmd/strait/usage.go startUsageLeases":              1,
 	"cmd/strait/usage.go startUsageReconcile":           1,

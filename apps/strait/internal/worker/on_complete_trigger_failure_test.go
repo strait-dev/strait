@@ -130,9 +130,9 @@ func TestMaybeTriggerOnFailure_NilRunAndJob(t *testing.T) {
 	t.Parallel()
 	oct := NewOnCompleteTrigger(nil, nil, nil, nil, nil)
 	// Should not panic.
-	oct.MaybeTriggerOnFailure(context.Background(), nil, nil, "err")
-	oct.MaybeTriggerOnFailure(context.Background(), &domain.JobRun{}, nil, "err")
-	oct.MaybeTriggerOnFailure(context.Background(), nil, &domain.Job{}, "err")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), nil, nil, "err"))
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), &domain.JobRun{}, nil, "err"))
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), nil, &domain.Job{}, "err"))
 }
 
 func TestMaybeTriggerOnFailure_NoTriggerConfigured(t *testing.T) {
@@ -147,7 +147,7 @@ func TestMaybeTriggerOnFailure_NoTriggerConfigured(t *testing.T) {
 		// Neither OnFailureTriggerWorkflow nor OnFailureTriggerJob set.
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "boom")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "boom"))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -181,7 +181,7 @@ func TestMaybeTriggerOnFailure_TriggersJobAndWorkflow(t *testing.T) {
 		OnFailureTriggerJob:      "error-handler",
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "oom killed")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "oom killed"))
 
 	wfTrigger.mu.Lock()
 	assert.Len(t, wfTrigger.
@@ -220,7 +220,7 @@ func TestMaybeTriggerOnFailure_WorkflowLookupError_ContinuesToJob(t *testing.T) 
 		OnFailureTriggerJob:      "handler",
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "system error")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "system error"))
 
 	// Workflow trigger should have been attempted but failed silently.
 	wfTrigger.mu.Lock()
@@ -259,7 +259,7 @@ func TestMaybeTriggerOnFailure_ChainDepthLimit(t *testing.T) {
 		OnFailureTriggerJob: "handler",
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "error")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "error"))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -286,7 +286,7 @@ func TestMaybeTriggerOnFailure_JobEnqueueError_NoPanic(t *testing.T) {
 	}
 
 	// Should not panic even when enqueue fails.
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "error")
+	require.Error(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "error"))
 }
 
 func TestMaybeTriggerOnFailure_FailurePayloadMapping(t *testing.T) {
@@ -313,7 +313,7 @@ func TestMaybeTriggerOnFailure_FailurePayloadMapping(t *testing.T) {
 		OnFailurePayloadMapping: json.RawMessage(`{"err":"error","cls":"failure_reason"}`),
 	}
 
-	oct.MaybeTriggerOnFailure(context.Background(), run, job, "request timeout")
+	require.NoError(t, oct.MaybeTriggerOnFailure(context.Background(), run, job, "request timeout"))
 
 	enqueuer.mu.Lock()
 	defer enqueuer.mu.Unlock()
@@ -368,7 +368,7 @@ func TestMaybeTrigger_BothWorkflowAndJob(t *testing.T) {
 	}
 	result := json.RawMessage(`{"output":"done"}`)
 
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	wfTrigger.mu.Lock()
 	assert.Len(t, wfTrigger.
@@ -397,7 +397,7 @@ func TestMaybeTrigger_NilInterfaces_NoPanic(t *testing.T) {
 		OnCompleteTriggerJob:      "process",
 	}
 
-	oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 }
 
 func TestMaybeTrigger_ConcurrentCalls(t *testing.T) {
@@ -423,7 +423,7 @@ func TestMaybeTrigger_ConcurrentCalls(t *testing.T) {
 				ProjectID:                 "proj-1",
 				OnCompleteTriggerWorkflow: "deploy",
 			}
-			oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+			require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 		})
 	}
 	wg.Wait()

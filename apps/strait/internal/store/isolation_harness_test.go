@@ -92,6 +92,7 @@ var isolationUnscoped = map[string]string{
 	// Written for the project of the job that was triggered and drained by a
 	// system loop. No caller reads them by tenant.
 	"batch_buffer":     "system queue",
+	"run_chains":       "system queue",
 	"debounce_pending": "system queue",
 	"event_triggers":   "P5",
 

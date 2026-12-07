@@ -608,12 +608,12 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		webhook_deliveries, webhook_subscriptions,
 		notification_deliveries, notification_channels,
 		job_run_stats,
-		api_keys, cli_device_codes, job_versions, run_events,
+		api_keys, cli_device_codes, run_events,
 		event_triggers, record_checkpoints, record_legal_holds,
 		audit_events_deadletter, tag_policies,
 		event_subscriptions, event_sources, events, trigger_keys, log_drains, batch_operations,
 		worker_tasks, workers,
-		runs, run_attempts, run_slots, run_parked, secrets, connections, job_dependencies, jobs, job_groups,
+		runs, run_chains, run_attempts, run_slots, run_parked, secrets, connections, job_dependencies, jobs, job_groups,
 		environments, endpoint_circuit_state, project_settings, project_tombstones,
 		organizations, org_members, org_former_members,
 		run_checkpoints, run_outputs,
@@ -623,7 +623,8 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		strait_pgque_routes,
 		query_plan_baselines,
 		event_outbox, event_export_dead, log_drain_feed,
-		schedules
+		schedules,
+		job_versions
 		CASCADE`)
 	if err != nil {
 		return fmt.Errorf("clean tables: %w", err)

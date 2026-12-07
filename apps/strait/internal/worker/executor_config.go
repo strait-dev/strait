@@ -52,19 +52,15 @@ type ExecutorConfig struct {
 	EndpointHealthSuccessSampleInterval  time.Duration
 	EndpointCircuitSuccessSampleInterval time.Duration
 
-	RedisClient       redis.Cmdable
-	CacheBus          *straitcache.Bus
-	CacheRegistry     *straitcache.Registry
-	MaxSnoozeCount    int
-	JWTSigningKey     string
-	ExternalAPIURL    string
-	DefaultRegion     string
-	Mode              string
-	Version           string
-	WorkflowLookup    WorkflowLookup
-	WorkflowTriggerer WorkflowTriggerer
-	JobLookup         JobLookup
-	JobEnqueuer       JobEnqueuer
+	RedisClient    redis.Cmdable
+	CacheBus       *straitcache.Bus
+	CacheRegistry  *straitcache.Registry
+	MaxSnoozeCount int
+	JWTSigningKey  string
+	ExternalAPIURL string
+	DefaultRegion  string
+	Mode           string
+	Version        string
 	// RunAdmission, when set, is consulted before each run executes; see RunAdmission.
 	RunAdmission RunAdmission
 	// RunCostRecorder, when set, records the cost of each completed run; see RunCostRecorder.
@@ -218,21 +214,14 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		circuitSuccessSampleInterval: cfg.EndpointCircuitSuccessSampleInterval,
 		lastCircuitSuccess:           make(map[string]time.Time),
 		drain:                        newDrainController(queueMetrics),
-		onCompleteTrigger: NewOnCompleteTrigger(
-			cfg.WorkflowLookup,
-			cfg.WorkflowTriggerer,
-			cfg.JobLookup,
-			cfg.JobEnqueuer,
-			slog.Default(),
-		),
-		stop:                 make(chan struct{}),
-		done:                 make(chan struct{}),
-		degradedPollInterval: resolveDegradedPollInterval(cfg.DegradedPollInterval),
-		degraded:             cfg.Degraded,
-		dbCircuit:            queue.NewDBCircuit(cfg.DBCircuitConfig),
-		queueSnapshotter:     cfg.QueueSnapshotter,
-		workerDispatcher:     cfg.WorkerDispatcher,
-		queueMetrics:         queueMetrics,
+		stop:                         make(chan struct{}),
+		done:                         make(chan struct{}),
+		degradedPollInterval:         resolveDegradedPollInterval(cfg.DegradedPollInterval),
+		degraded:                     cfg.Degraded,
+		dbCircuit:                    queue.NewDBCircuit(cfg.DBCircuitConfig),
+		queueSnapshotter:             cfg.QueueSnapshotter,
+		workerDispatcher:             cfg.WorkerDispatcher,
+		queueMetrics:                 queueMetrics,
 	}
 	// Completions are written in batches, which needs a handle that runs a statement as well
 	// as opens a transaction; every pool does.

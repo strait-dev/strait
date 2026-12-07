@@ -441,7 +441,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		db:          paths.background.db,
 		analyticsDB: pools.analyticsDB,
 		dispatch: dispatchRuntime{
-			dataPath: paths.dispatch, engine: dispatchWorkflows.engine, stepCallback: dispatchWorkflows.callback,
+			dataPath: paths.dispatch, stepCallback: dispatchWorkflows.callback,
 		},
 		queue:              paths.background.queue,
 		backpressure:       bp,

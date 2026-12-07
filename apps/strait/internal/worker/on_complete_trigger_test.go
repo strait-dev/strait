@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +27,7 @@ func (m *mockWorkflowLookup) GetWorkflowBySlug(_ context.Context, projectID, slu
 	if wf, ok := m.workflows[key]; ok {
 		return wf, nil
 	}
-	return nil, fmt.Errorf("workflow %q not found in project %q", slug, projectID)
+	return nil, fmt.Errorf("workflow %q in project %q: %w", slug, projectID, store.ErrWorkflowNotFound)
 }
 
 type triggerCall struct {
@@ -76,7 +78,7 @@ func TestOnCompleteTrigger_HappyPath(t *testing.T) {
 	}
 	result := json.RawMessage(`{"output":"done"}`)
 
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -108,7 +110,7 @@ func TestOnCompleteTrigger_NoWorkflowConfigured(t *testing.T) {
 	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{ID: "job-1", ProjectID: "proj-1"}
 
-	oct.MaybeTrigger(context.Background(), run, job, nil)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, nil))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -141,7 +143,7 @@ func TestOnCompleteTrigger_NonCompletedStatus(t *testing.T) {
 				OnCompleteTriggerWorkflow: "deploy",
 			}
 
-			oct.MaybeTrigger(context.Background(), run, job, nil)
+			require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, nil))
 		})
 	}
 
@@ -165,7 +167,7 @@ func TestOnCompleteTrigger_WorkflowNotFound(t *testing.T) {
 	}
 
 	// Should not panic, should not trigger.
-	oct.MaybeTrigger(context.Background(), run, job, nil)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, nil))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -191,7 +193,7 @@ func TestOnCompleteTrigger_TriggerError(t *testing.T) {
 	}
 
 	// Should not panic even if trigger fails.
-	oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+	require.Error(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -218,7 +220,7 @@ func TestOnCompleteTrigger_PayloadMapping(t *testing.T) {
 	}
 	result := json.RawMessage(`{"user":{"id":"u-123","name":"Alice"},"extra":"ignored"}`)
 
-	oct.MaybeTrigger(context.Background(), run, job, result)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, result))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -320,5 +322,27 @@ func TestOnCompleteTrigger_NilLookupAndTriggerer(t *testing.T) {
 	}
 
 	// Should not panic.
-	oct.MaybeTrigger(context.Background(), run, job, nil)
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, nil))
+}
+
+// inactiveProjectLookup is a job lookup whose project accepts no new runs.
+type inactiveProjectLookup struct{ mockJobLookup }
+
+func (*inactiveProjectLookup) IsProjectRunnable(context.Context, store.ProjectScope) (bool, error) {
+	return false, nil
+}
+
+func TestOnCompleteTriggerSkipsAWorkflowOfAnInactiveProject(t *testing.T) {
+	t.Parallel()
+	projectID := testutil.ID("inactive-chain-project")
+	lookup := &mockWorkflowLookup{workflows: map[string]*domain.Workflow{projectID + "/deploy": {ID: "wf-deploy-1"}}}
+	trigger := &mockWorkflowTriggerer{}
+	oct := NewOnCompleteTrigger(lookup, trigger, &inactiveProjectLookup{}, nil, nil)
+
+	err := oct.MaybeTrigger(context.Background(),
+		&domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted},
+		&domain.Job{ID: "job-1", ProjectID: projectID, OnCompleteTriggerWorkflow: "deploy"}, nil)
+
+	require.NoError(t, err, "a refused target is not retried")
+	assert.Empty(t, trigger.calls)
 }

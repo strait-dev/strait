@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -58,3 +59,6 @@ func UsageRunAdmission(svc *usage.Service) RunAdmission {
 		return nil
 	}
 }
+
+// IsUsageLimit reports that a per-project usage limit refused an enqueue.
+func IsUsageLimit(err error) bool { return errors.Is(err, usage.ErrOverLimit) }

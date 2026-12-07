@@ -28,6 +28,9 @@ var (
 
 	// ErrCanaryNotFound is returned when no active canary deployment exists.
 	ErrCanaryNotFound = errors.New("no active canary deployment found")
+	// ErrChainRefused marks a chained start that was refused for a reason a later
+	// attempt would meet again.
+	ErrChainRefused = errors.New("chain refused")
 )
 
 // WorkflowRunLimitReached is the refusal of a run that would exceed limit. It

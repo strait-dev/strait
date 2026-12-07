@@ -630,7 +630,7 @@ func startAPIServer(deps apiServerDeps) {
 		MetricsHandler:       deps.metricsHandler,
 		Metrics:              deps.metrics,
 		HealthRegistry:       deps.healthRegistry,
-		WorkflowCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback),
+		WorkflowCallback:     deps.stepCallback,
 		WorkflowEngine:       deps.workflowEngine,
 		TxPool:               deps.txPool,
 		PoolStatter:          poolStatterFromPgxPool(deps.dbPool),
@@ -1014,6 +1014,12 @@ func startWorker(deps workerRuntimeDeps) {
 		return nil
 	})
 
+	chainer := newRunChainer(cfg, queries, deps.queue, deps.workflowEngine)
+	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
+		chainer.Run(ctx)
+		return nil
+	})
+
 	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
 		<-ctx.Done()
 		shutdownStartedAt := time.Now()
@@ -1081,8 +1087,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	defer closePurger()
 	schedOpts = append(schedOpts, scheduler.WithRetention(newRetention(deps, purger)))
 
-	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback)
-	sched := scheduler.New(ctx, cfg, queries, deps.queue, callback, deps.workflowEngine, schedOpts...)
+	sched := scheduler.New(ctx, cfg, queries, deps.queue, deps.stepCallback, deps.workflowEngine, schedOpts...)
 	if err := sched.Start(ctx); err != nil {
 		return fmt.Errorf("start scheduler: %w", err)
 	}
@@ -1122,36 +1127,11 @@ func newRunChain(cfg *config.Config, queries *store.Queries, q queue.Queue, engi
 	return runs.NewChain(queries, q, workflows, chainCfg)
 }
 
-// chainingStepCallback is the step callback of the API and the scheduler, which
-// end runs that no executor chains.
-type chainingStepCallback struct {
-	*workflow.StepCallback
-	chaining *worker.ChainingCallback
-}
-
-var (
-	_ api.WorkflowCallback       = chainingStepCallback{}
-	_ scheduler.WorkflowCallback = chainingStepCallback{}
-)
-
-func newChainingStepCallback(
-	cfg *config.Config,
-	queries *store.Queries,
-	q queue.Queue,
-	engine *workflow.WorkflowEngine,
-	steps *workflow.StepCallback,
-) chainingStepCallback {
+// newRunChainer builds the consumer that starts what finished runs chain to.
+func newRunChainer(cfg *config.Config, queries *store.Queries, q queue.Queue, engine *workflow.WorkflowEngine) *worker.Chainer {
 	chain := newRunChain(cfg, queries, q, engine)
 	trigger := worker.NewOnCompleteTrigger(queries, chain, queries, chain, slog.Default())
-	return chainingStepCallback{
-		StepCallback: steps,
-		chaining:     worker.NewChainingCallback(steps, queries, trigger),
-	}
-}
-
-// OnJobRunTerminal advances the run's workflow step and starts what it chains to.
-func (c chainingStepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
-	return c.chaining.OnJobRunTerminal(ctx, run)
+	return worker.NewChainer(queries, queries, trigger, slog.Default())
 }
 
 // newDeadLetterCap builds the cap every path that dead-letters a run applies.
@@ -1289,7 +1269,6 @@ func buildExecutorConfig(
 		slog.Info("worker queue partitioning enabled", "partitions", partitions)
 	}
 
-	chain := newRunChain(cfg, deps.dispatch.queries, deps.dispatch.queue, deps.dispatch.engine)
 	execCfg := worker.ExecutorConfig{
 		Pool:                    p,
 		Queue:                   deps.dispatch.queue,
@@ -1303,10 +1282,6 @@ func buildExecutorConfig(
 		HeartbeatInterval:       cfg.HeartbeatInterval,
 		Metrics:                 deps.metrics,
 		WorkflowCallback:        deps.dispatch.stepCallback,
-		WorkflowLookup:          deps.dispatch.queries,
-		WorkflowTriggerer:       chain,
-		JobLookup:               deps.dispatch.queries,
-		JobEnqueuer:             chain,
 		Partitions:              partitions,
 		PartitionWeights:        partitionWeights,
 		ExecutorHTTPTimeout:     cfg.ExecutorHTTPTimeout,

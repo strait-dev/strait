@@ -95,11 +95,11 @@ func newChainingEnv(t *testing.T) chainingEnv {
 				pool: chainingDB.Pool, db: store.NewScopedPool(chainingDB.Pool, chainingDB.Pool, false),
 				queries: env.queries, queue: env.queue,
 			},
-			engine:       engine,
 			stepCallback: steps,
 		},
 	}
 	env.startExecutor(t)
+	env.startChainer(t)
 	return env
 }
 
@@ -151,24 +151,41 @@ func (e chainingEnv) workflow(t *testing.T, slug string, job *domain.Job) *domai
 	return wf
 }
 
-// endedRun stores a run that ended without an executor, as a run that its own
-// code reported or a sweep ended.
+// endedRun ends a run without an executor, the way its own code or a sweep does.
 func (e chainingEnv) endedRun(t *testing.T, job *domain.Job, status domain.RunStateName) *domain.JobRun {
 	t.Helper()
+	ctx := context.Background()
 	run := testutil.BuildRun(job, nil)
-	run.Status = status
+	run.Status = domain.RunStateRunning
+	require.NoError(t, e.queries.CreateRun(ctx, run))
+	fields := map[string]any{"finished_at": time.Now().UTC()}
 	if status == domain.RunStateFailed || status == domain.RunStateDeadLetter {
-		run.FailureReason = domain.FailureReasonJobError
+		fields["failure_reason"] = domain.FailureReasonJobError
 	}
-	require.NoError(t, e.queries.CreateRun(context.Background(), run))
+	require.NoError(t, e.queries.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, status, fields))
 	return run
 }
 
-// report delivers the end of run the way the API and the scheduler do.
-func (e chainingEnv) report(t *testing.T, run *domain.JobRun) {
+// chained waits until no chain is left to settle.
+func (e chainingEnv) chained(t *testing.T) {
 	t.Helper()
-	callback := newChainingStepCallback(e.deps.config, e.queries, e.queue, e.deps.workflowEngine, e.deps.stepCallback)
-	require.NoError(t, callback.OnJobRunTerminal(context.Background(), run))
+	require.Eventually(t, func() bool { return e.count(t, `SELECT count(*) FROM run_chains`) == 0 },
+		30*time.Second, 25*time.Millisecond, "chains were not settled")
+}
+
+func (e chainingEnv) startChainer(t *testing.T) {
+	t.Helper()
+	chainer := newRunChainer(e.deps.config, e.queries, e.queue, e.deps.workflowEngine)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		chainer.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 }
 
 func (e chainingEnv) count(t *testing.T, query string, args ...any) int {
@@ -265,17 +282,17 @@ func TestJobCompletionTriggers(t *testing.T) {
 			domain.RunStateFailed, domain.RunStateTimedOut, domain.RunStateDeadLetter,
 		} {
 			run := env.endedRun(t, source, status)
-			env.report(t, run)
+			env.chained(t)
 			assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID), status)
 		}
 		for _, status := range []domain.RunStateName{domain.RunStateCompleted, domain.RunStateCanceled} {
 			run := env.endedRun(t, source, status)
-			env.report(t, run)
+			env.chained(t)
 			assert.Empty(t, env.chainedRuns(t, run.ID), status)
 		}
 	})
 
-	t.Run("RUNS-266 a second report of the same end starts nothing more", func(t *testing.T) {
+	t.Run("RUNS-266 a chain settled a second time starts nothing more", func(t *testing.T) {
 		target := env.job(t, "wf-step", "/ok", nil)
 		wf := env.workflow(t, "after-once", target)
 		source := env.job(t, "reported-twice", "/ok", func(j *domain.Job) {
@@ -283,9 +300,13 @@ func TestJobCompletionTriggers(t *testing.T) {
 			j.OnCompleteTriggerWorkflow = wf.Slug
 		})
 		run := env.endedRun(t, source, domain.RunStateCompleted)
+		env.chained(t)
 
-		env.report(t, run)
-		env.report(t, run)
+		// As a consumer that died before it deleted the chain leaves it.
+		_, err := chainingDB.Pool.Exec(ctx, `INSERT INTO run_chains (run_id, project_id) VALUES ($1, $2)`,
+			run.ID, run.ProjectID)
+		require.NoError(t, err)
+		env.chained(t)
 
 		assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID))
 		assert.Equal(t, 1, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID))
@@ -297,9 +318,10 @@ func TestJobCompletionTriggers(t *testing.T) {
 		})
 		source := env.job(t, "to-limited", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = limited.Slug })
 
-		first, second := env.endedRun(t, source, domain.RunStateCompleted), env.endedRun(t, source, domain.RunStateCompleted)
-		env.report(t, first)
-		env.report(t, second)
+		first := env.endedRun(t, source, domain.RunStateCompleted)
+		env.chained(t)
+		second := env.endedRun(t, source, domain.RunStateCompleted)
+		env.chained(t)
 
 		assert.Equal(t, []string{limited.ID}, env.chainedRuns(t, first.ID))
 		assert.Empty(t, env.chainedRuns(t, second.ID))

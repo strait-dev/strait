@@ -106,6 +106,12 @@ A chained job run passes the same checks as a [triggered](/concepts/runs) run, a
 
 A refused chain does not change the run that finished, and Strait does not try it again. The reason is in the server logs.
 
+## Delivery
+
+The change that ends a run also records that its chain is owed, so a chain is not lost when a process stops right after the run finishes. A worker process starts it, usually within a second. A start that fails for a passing reason, such as a database error or a throttled queue, is tried again with a growing delay for about an hour and then given up with an error in the server logs.
+
+The metric `strait_run_chains_total` counts starts by outcome (`started`, `refused`, `retried`, `dropped`), and `strait_run_chain_lag_seconds` is the time from the end of a run to the start of its chain.
+
 A chained job run does not wait for the target job's dependencies, and the target's payload schema, debounce window, batch window and deduplication window are not applied to it.
 
 A finished run starts each of its targets once, even when its end is reported more than once.

@@ -66,7 +66,7 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 		return
 	default:
 		e.logger.Error("unknown execution_mode", "run_id", run.ID, "job_id", run.JobID, "execution_mode", job.ExecutionMode)
-		e.handleSystemFailureWithJob(ctx, run, job, fmt.Sprintf("unknown execution_mode: %s", job.ExecutionMode))
+		e.handleSystemFailure(ctx, run, fmt.Sprintf("unknown execution_mode: %s", job.ExecutionMode))
 		return
 	}
 
@@ -149,7 +149,7 @@ func (e *Executor) handleDispatchSetupFailure(ctx context.Context, run *domain.J
 		"error", setupErr,
 	)
 	if setupErr.Permanent {
-		e.handleSystemFailureWithJob(ctx, run, job, "dispatch setup failed")
+		e.handleSystemFailure(ctx, run, "dispatch setup failed")
 		return
 	}
 	retryAt := NextRetryAt(run.Attempt)

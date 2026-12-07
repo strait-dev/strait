@@ -60,6 +60,7 @@ which function or statement each action stands for.
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, and the window of the list |
 | [common](common/README.md) | not a model: the run state machine that every model of a run takes from `internal/domain` |
 | [db-admission](db-admission/README.md) | the API's admission slots per request class: a bounded line, grants, releases and the end of a wait |
+| [chaining](chaining/README.md) | the chain a run owes from the statement that ends it, its consumers, crashes and replays |
 
 ## Running
 

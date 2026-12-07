@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -38,24 +39,51 @@ type JobEnqueuer interface {
 	Enqueue(ctx context.Context, run *domain.JobRun) error
 }
 
-func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) {
-	if t.workflowLookup == nil || t.workflowTrigger == nil {
-		return
+// chainRefusal reports that a start was refused for a reason a later attempt
+// would not lift: the target is gone or off, or a limit is used up.
+func chainRefusal(err error) bool {
+	return errors.Is(err, domain.ErrChainRefused) ||
+		errors.Is(err, domain.ErrWorkflowRunLimit) ||
+		errors.Is(err, domain.ErrIdempotencyConflict) ||
+		errors.Is(err, queue.ErrEnqueueTerminal) ||
+		errors.Is(err, store.ErrWorkflowNotFound) ||
+		errors.Is(err, store.ErrJobNotFound) ||
+		queue.IsUsageLimit(err)
+}
+
+// chainFailure logs a refused target. It returns the error of a start that a
+// later attempt may make.
+func (t *OnCompleteTrigger) chainFailure(ctx context.Context, msg string, err error, attrs ...any) error {
+	if !chainRefusal(err) {
+		return fmt.Errorf("%s: %w", msg, err)
 	}
+	recordChainOutcome(ctx, chainRefused)
+	t.logger.Warn(msg, append(attrs, "error", err)...)
+	return nil
+}
+
+func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) error {
+	if t.workflowLookup == nil || t.workflowTrigger == nil {
+		return nil
+	}
+	attrs := []any{"job_id", job.ID, "run_id", run.ID, "workflow_slug", slug, "trigger_type", triggeredBy}
 
 	workflow, err := t.workflowLookup.GetWorkflowBySlug(ctx, job.ProjectID, slug)
 	if err != nil {
-		t.logger.Warn("chained workflow not found",
-			"job_id", job.ID,
-			"run_id", run.ID,
-			"workflow_slug", slug,
-			"trigger_type", triggeredBy,
-			"error", err,
-		)
-		return
+		return t.chainFailure(ctx, "chained workflow not found", err, attrs...)
 	}
 
-	wfRun, triggerErr := t.workflowTrigger.TriggerWorkflow(
+	runnable, err := t.projectRunnable(ctx, job.ProjectID)
+	if err != nil {
+		return fmt.Errorf("chained workflow: %w", err)
+	}
+	if !runnable {
+		recordChainOutcome(ctx, chainRefused)
+		t.logger.Info("chained workflow skipped: project does not accept runs", attrs...)
+		return nil
+	}
+
+	wfRun, err := t.workflowTrigger.TriggerWorkflow(
 		ctx,
 		workflow.ID,
 		job.ProjectID,
@@ -68,17 +96,11 @@ func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.Job
 			domain.ChainTagDepth:     strconv.Itoa(depth),
 		},
 	)
-	if triggerErr != nil {
-		t.logger.Warn("chained workflow trigger failed",
-			"job_id", job.ID,
-			"run_id", run.ID,
-			"workflow_id", workflow.ID,
-			"trigger_type", triggeredBy,
-			"error", triggerErr,
-		)
-		return
+	if err != nil {
+		return t.chainFailure(ctx, "chained workflow trigger failed", err, attrs...)
 	}
 
+	recordChainOutcome(ctx, chainStarted)
 	t.logger.Info("chained workflow triggered",
 		"job_id", job.ID,
 		"run_id", run.ID,
@@ -86,38 +108,34 @@ func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.Job
 		"workflow_run_id", wfRun.ID,
 		"trigger_type", triggeredBy,
 	)
+	return nil
 }
 
-func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) {
+func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) error {
 	if t.jobLookup == nil || t.jobEnqueuer == nil {
-		return
+		return nil
 	}
+	attrs := []any{"job_id", job.ID, "run_id", run.ID, "target_slug", slug, "trigger_type", triggeredBy}
 
 	project, err := store.NewProjectScope(job.ProjectID)
 	if err != nil {
+		recordChainOutcome(ctx, chainRefused)
 		t.logger.Warn("chained job not looked up", "job_id", job.ID, "run_id", run.ID, "error", err)
-		return
+		return nil
 	}
 	targetJob, err := t.jobLookup.GetJobBySlug(ctx, project, slug)
 	if err != nil {
-		t.logger.Warn("chained job not found",
-			"job_id", job.ID,
-			"run_id", run.ID,
-			"target_slug", slug,
-			"trigger_type", triggeredBy,
-			"error", err,
-		)
-		return
+		return t.chainFailure(ctx, "chained job not found", err, attrs...)
 	}
 
-	if targetJob.EnvironmentArchived() || !t.projectRunnable(ctx, job.ProjectID) {
-		t.logger.Info("chained job skipped: project or environment does not accept runs",
-			"job_id", job.ID,
-			"run_id", run.ID,
-			"target_job_id", targetJob.ID,
-			"trigger_type", triggeredBy,
-		)
-		return
+	runnable, err := t.projectRunnable(ctx, job.ProjectID)
+	if err != nil {
+		return fmt.Errorf("chained job: %w", err)
+	}
+	if targetJob.EnvironmentArchived() || !runnable {
+		recordChainOutcome(ctx, chainRefused)
+		t.logger.Info("chained job skipped: project or environment does not accept runs", attrs...)
+		return nil
 	}
 
 	downstreamRun := &domain.JobRun{
@@ -133,17 +151,11 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		},
 	}
 
-	if enqueueErr := queue.EnqueueWithRetry(ctx, t.jobEnqueuer, downstreamRun, queue.DefaultInternalEnqueueRetryConfig()); enqueueErr != nil {
-		t.logger.Warn("chained job enqueue failed",
-			"job_id", job.ID,
-			"run_id", run.ID,
-			"target_job_id", targetJob.ID,
-			"trigger_type", triggeredBy,
-			"error", enqueueErr,
-		)
-		return
+	if err := queue.EnqueueWithRetry(ctx, t.jobEnqueuer, downstreamRun, queue.DefaultInternalEnqueueRetryConfig()); err != nil {
+		return t.chainFailure(ctx, "chained job enqueue failed", err, attrs...)
 	}
 
+	recordChainOutcome(ctx, chainStarted)
 	t.logger.Info("chained job triggered",
 		"job_id", job.ID,
 		"run_id", run.ID,
@@ -152,30 +164,32 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		"trigger_type", triggeredBy,
 		"lineage_depth", downstreamRun.LineageDepth,
 	)
+	return nil
 }
 
-// nextChainDepth is the depth of what run chains to. ok is false when the
-// project's limit is reached or cannot be checked, and nothing is chained then.
-func (t *OnCompleteTrigger) nextChainDepth(ctx context.Context, run *domain.JobRun, job *domain.Job) (next int, ok bool) {
-	maxDepth, ok := t.maxLineageDepth(ctx, job.ProjectID)
-	if !ok {
-		return 0, false
+// nextChainDepth is the depth of what run chains to. ok is false when nothing is
+// to be chained: the project's limit is reached, or it could not be checked,
+// which is the error.
+func (t *OnCompleteTrigger) nextChainDepth(ctx context.Context, run *domain.JobRun, job *domain.Job) (next int, ok bool, err error) {
+	maxDepth, err := t.maxLineageDepth(ctx, job.ProjectID)
+	if err != nil {
+		return 0, false, err
 	}
 	depth, err := t.chainDepth(ctx, run)
 	if err != nil {
-		t.logger.Warn("chaining skipped: lineage depth check failed", "job_id", job.ID, "run_id", run.ID, "error", err)
-		return 0, false
+		return 0, false, err
 	}
 	if depth >= maxDepth {
+		recordChainOutcome(ctx, chainRefused)
 		t.logger.Warn("job chain depth limit reached, skipping downstream trigger",
 			"job_id", job.ID,
 			"run_id", run.ID,
 			"lineage_depth", depth,
 			"max_depth", maxDepth,
 		)
-		return 0, false
+		return 0, false, nil
 	}
-	return depth + 1, true
+	return depth + 1, true, nil
 }
 
 // workflowLineageLookup is the part of the job lookup that finds the workflow
@@ -222,23 +236,21 @@ type projectSettingsLookup interface {
 	GetProjectSettings(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
 }
 
-// maxLineageDepth is how deep a chain of the project may go. ok is false when it
-// cannot be read, and nothing is chained then.
-func (t *OnCompleteTrigger) maxLineageDepth(ctx context.Context, projectID string) (depth int, ok bool) {
+// maxLineageDepth is how deep a chain of the project may go.
+func (t *OnCompleteTrigger) maxLineageDepth(ctx context.Context, projectID string) (int, error) {
 	lookup, known := t.jobLookup.(projectSettingsLookup)
 	if !known {
-		return domain.DefaultMaxLineageDepth, true
+		return domain.DefaultMaxLineageDepth, nil
 	}
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return 0, false
+		return 0, fmt.Errorf("lineage depth limit: %w", err)
 	}
 	settings, err := lookup.GetProjectSettings(ctx, scope)
 	if err != nil {
-		t.logger.Warn("chained job: project settings check failed", "project_id", projectID, "error", err)
-		return 0, false
+		return 0, fmt.Errorf("lineage depth limit: %w", err)
 	}
-	return settings.MaxLineageDepth, true
+	return settings.MaxLineageDepth, nil
 }
 
 // projectRunnableLookup is the part of the job lookup that knows whether a
@@ -247,19 +259,18 @@ type projectRunnableLookup interface {
 	IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error)
 }
 
-func (t *OnCompleteTrigger) projectRunnable(ctx context.Context, projectID string) bool {
+func (t *OnCompleteTrigger) projectRunnable(ctx context.Context, projectID string) (bool, error) {
 	lookup, ok := t.jobLookup.(projectRunnableLookup)
 	if !ok {
-		return true
+		return true, nil
 	}
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("check project state: %w", err)
 	}
 	runnable, err := lookup.IsProjectRunnable(ctx, scope)
 	if err != nil {
-		t.logger.Warn("chained job: project state check failed", "project_id", projectID, "error", err)
-		return false
+		return false, fmt.Errorf("check project state: %w", err)
 	}
-	return runnable
+	return runnable, nil
 }

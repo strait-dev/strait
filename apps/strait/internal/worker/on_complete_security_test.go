@@ -264,7 +264,7 @@ func TestOnComplete_TriggerDisabledJob(t *testing.T) {
 	}
 
 	// Should not panic, just log.
-	oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+	require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`)))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -282,17 +282,17 @@ func TestOnComplete_TriggerDeletedJob(t *testing.T) {
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	// Nil run.
-	oct.MaybeTrigger(context.Background(), nil, &domain.Job{
+	require.NoError(t, oct.MaybeTrigger(context.Background(), nil, &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
 		OnCompleteTriggerWorkflow: "wf",
-	}, json.RawMessage(`{}`))
+	}, json.RawMessage(`{}`)))
 
 	// Nil job.
-	oct.MaybeTrigger(context.Background(), &domain.JobRun{
+	require.NoError(t, oct.MaybeTrigger(context.Background(), &domain.JobRun{
 		ID:     "run-1",
 		Status: domain.RunStateCompleted,
-	}, nil, json.RawMessage(`{}`))
+	}, nil, json.RawMessage(`{}`)))
 
 	trigger.mu.Lock()
 	defer trigger.mu.Unlock()
@@ -326,7 +326,7 @@ func TestOnComplete_ConcurrentCompletionTrigger(t *testing.T) {
 				ID:     fmt.Sprintf("run-%d", i),
 				Status: domain.RunStateCompleted,
 			}
-			oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{"idx":`+fmt.Sprintf("%d", i)+`}`))
+			require.NoError(t, oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{"idx":`+fmt.Sprintf("%d", i)+`}`)))
 		})
 	}
 	wg.Wait()

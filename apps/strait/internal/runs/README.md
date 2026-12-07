@@ -50,6 +50,8 @@ A caller must know:
 - `Chain` does not wait for job dependencies and applies no payload schema or buffering window.
 - A chained workflow's key is claimed by the transaction that creates the workflow run, so a start
   that does not reach it leaves the key free and may be tried again.
+- An error from `Chain` that wraps `domain.ErrChainRefused` is a refusal: a limit, a job state or a
+  missing target. Any other error is worth another attempt.
 
 ## Hides
 
