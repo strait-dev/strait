@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,12 +18,13 @@ import (
 	"strait/internal/domain"
 )
 
+// An in-flight run keeps its claim while it drains: heartbeats go on after claiming stops, and
+// the run records its outcome before shutdown returns.
 func TestExecutor_GracefulShutdown(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
 	t.Parallel()
 	jobStarted := make(chan struct{})
 	jobCanProceed := make(chan struct{})
+	release := sync.OnceFunc(func() { close(jobCanProceed) })
 
 	var startedOnce sync.Once
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -33,92 +35,132 @@ func TestExecutor_GracefulShutdown(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	var transitionsMu sync.Mutex
-	transitions := make([]string, 0, 2)
-
-	store := &mockExecutorStore{}
-	store.getJobFn = func(_ context.Context, id string) (*domain.Job, error) {
-		return &domain.Job{
-			ID:          id,
-			ProjectID:   "proj-1",
-			EndpointURL: ts.URL,
-			MaxAttempts: 3,
-			TimeoutSecs: 30,
-		}, nil
-	}
-	store.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
-		transitionsMu.Lock()
-		transitions = append(transitions, fmt.Sprintf("%s->%s", from, to))
-		transitionsMu.Unlock()
+	var beats atomic.Int32
+	store, transitions := shutdownTestStore(ts.URL)
+	store.batchUpdateHeartbeatFn = func(context.Context, []string) error {
+		beats.Add(1)
 		return nil
 	}
 
 	var dequeueCount atomic.Int32
 	q := &mockExecQueue{
-		dequeueNFn: func(_ context.Context, _ int) ([]domain.JobRun, error) {
+		dequeueNFn: func(context.Context, int) ([]domain.JobRun, error) {
 			if dequeueCount.Add(1) == 1 {
-				return []domain.JobRun{{
-					ID:        "run-shutdown-1",
-					JobID:     "job-1",
-					ProjectID: "proj-1",
-					Status:    domain.RunStateRunning,
-					Attempt:   1,
-				}}, nil
+				return []domain.JobRun{*testRun(1)}, nil
 			}
 			return nil, nil
 		},
 	}
 
-	pool := NewPool(5)
+	exec := newTestExecutor(t, store, q, 5*time.Millisecond, ts.Client())
+
+	var wg conc.WaitGroup
+	defer wg.Wait()
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer release()
+	wg.Go(func() { exec.Run(ctx) })
 
-	exec := NewExecutor(ExecutorConfig{
-		JWTSigningKey:     testRunTokenKey,
-		Pool:              pool,
-		Queue:             q,
-		Store:             store,
-		HTTPClient:        ts.Client(),
-		PollInterval:      5 * time.Millisecond,
-		HeartbeatInterval: time.Hour,
-	})
-
-	runDone := make(chan struct{})
-	concWG.Go(func() {
-		exec.Run(ctx)
-		close(runDone)
-	})
-
-	select {
-	case <-jobStarted:
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "timed out waiting for job to start")
-	}
-
+	waitForSignal(t, jobStarted, "timed out waiting for job to start")
 	cancel()
 
-	select {
-	case <-runDone:
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "Run() did not exit after context cancellation")
-	}
-
-	close(jobCanProceed)
-
-	shutdownDone := make(chan struct{})
-	concWG.Go(func() {
-		_ = pool.Shutdown(context.Background())
-		close(shutdownDone)
+	drained := make(chan struct{})
+	var poolErr, err error
+	wg.Go(func() {
+		poolErr, err = exec.Drain(context.Background())
+		close(drained)
 	})
 
-	select {
-	case <-shutdownDone:
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "pool.Shutdown() did not return")
+	waitForSignal(t, exec.done, "Run() did not exit after context cancellation")
+	atStop := beats.Load()
+	require.Eventually(t, func() bool { return beats.Load() >= atStop+3 }, 2*time.Second, time.Millisecond,
+		"heartbeats stopped while a run was still in flight")
+
+	release()
+	waitForSignal(t, drained, "Drain() did not return")
+	require.NoError(t, poolErr)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"running->completed"}, transitions())
+}
+
+// A claim that is under way when shutdown starts still reaches the pool: the claimed run is
+// dispatched and finished, not left running for the reaper to count as a crash.
+func TestExecutor_DrainRunsWhatAPollInFlightClaimed(t *testing.T) {
+	t.Parallel()
+	claiming := make(chan struct{})
+	finishClaim := make(chan struct{})
+	release := sync.OnceFunc(func() { close(finishClaim) })
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok": true}`))
+	}))
+	defer ts.Close()
+
+	store, transitions := shutdownTestStore(ts.URL)
+	var dequeueCount atomic.Int32
+	q := &mockExecQueue{
+		dequeueNFn: func(context.Context, int) ([]domain.JobRun, error) {
+			if dequeueCount.Add(1) != 1 {
+				return nil, nil
+			}
+			close(claiming)
+			<-finishClaim
+			return []domain.JobRun{*testRun(1)}, nil
+		},
 	}
 
-	transitionsMu.Lock()
-	defer transitionsMu.Unlock()
-	assert.Equal(t, []string{"running->completed"}, transitions)
+	exec := newTestExecutor(t, store, q, time.Hour, ts.Client())
+
+	var wg conc.WaitGroup
+	defer wg.Wait()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer release()
+	wg.Go(func() { exec.Run(ctx) })
+
+	waitForSignal(t, claiming, "timed out waiting for the poll to claim")
+	cancel()
+
+	drained := make(chan struct{})
+	var poolErr, err error
+	wg.Go(func() {
+		poolErr, err = exec.Drain(context.Background())
+		close(drained)
+	})
+
+	// Time for a drain that does not wait for the claim to stop the pool under it.
+	select {
+	case <-drained:
+		require.Fail(t, "Drain() returned while a claim was in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+
+	waitForSignal(t, drained, "Drain() did not return")
+	require.NoError(t, poolErr)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"running->completed"}, transitions())
+}
+
+// shutdownTestStore serves one job at endpoint and records the status transitions of its runs.
+func shutdownTestStore(endpoint string) (*mockExecutorStore, func() []string) {
+	var mu sync.Mutex
+	var seen []string
+	store := &mockExecutorStore{}
+	store.getJobFn = func(context.Context, string) (*domain.Job, error) {
+		return testJob(endpoint, 3, 30), nil
+	}
+	store.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
+		mu.Lock()
+		defer mu.Unlock()
+		seen = append(seen, fmt.Sprintf("%s->%s", from, to))
+		return nil
+	}
+	return store, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(seen)
+	}
 }
 
 func TestExecutor_Run_PollsOnWakeSignal(t *testing.T) {

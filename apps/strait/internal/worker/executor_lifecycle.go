@@ -22,14 +22,12 @@ func (e *Executor) doPoll(ctx context.Context, trigger string) {
 func (e *Executor) Run(ctx context.Context) {
 	e.runStarted.Store(true)
 
-	// Create a child context that cancels when either the parent context
-	// is canceled or Shutdown closes e.stop, so all background goroutines
-	// (heartbeat, pool pruner) exit promptly in both cases.
-	// runCancel must fire before pollWG.Wait or shutdown can deadlock.
-	runCtx, runCancel := context.WithCancel(ctx) //nolint:gosec,nolintlint
+	// Heartbeats outlive ctx. They are canceled only once the last poll has returned, and then
+	// end when the pool is idle, so a run that drains through shutdown keeps its claim.
+	beatCtx, stopBeats := context.WithCancel(context.WithoutCancel(ctx)) //nolint:gosec,nolintlint // canceled below
 
 	defer func() {
-		runCancel() // Cancel context first so heartbeat and other goroutines exit.
+		stopBeats() // Before pollWG.Wait, or shutdown can deadlock.
 		close(e.done)
 		// Wait for in-flight polls and tracked goroutines to finish
 		// emitting events, then close the event channel so the event
@@ -41,7 +39,7 @@ func (e *Executor) Run(ctx context.Context) {
 	e.logger.Info("executor started", "poll_interval", e.pollInterval)
 
 	e.bgWG.Go(func() {
-		e.heartbeat.Run(runCtx)
+		e.heartbeat.runWhileBusy(beatCtx, e.pool.busy)
 	})
 	e.bgWG.Go(e.runEventLoop)
 
@@ -92,6 +90,30 @@ func (e *Executor) Run(ctx context.Context) {
 		case <-ticker.C:
 			e.doPoll(ctx, executorPollTriggerTicker)
 		}
+	}
+}
+
+// Drain shuts the executor and its pool down in the order that loses no claimed run. Claiming
+// stops first, so a poll in flight still hands its runs to a running pool; the pool then finishes
+// them; the executor's background work goes last. poolErr reports runs still in flight when ctx
+// ended, which lease recovery picks up.
+func (e *Executor) Drain(ctx context.Context) (poolErr, err error) {
+	e.stopClaiming(ctx)
+	poolErr = e.pool.Shutdown(ctx)
+	return poolErr, e.Shutdown(ctx)
+}
+
+// stopClaiming ends the poll loop and waits, until ctx ends, for the poll in flight.
+func (e *Executor) stopClaiming(ctx context.Context) {
+	e.stopOnce.Do(func() {
+		close(e.stop)
+	})
+	if !e.runStarted.Load() {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-e.done:
 	}
 }
 

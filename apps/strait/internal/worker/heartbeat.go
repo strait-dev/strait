@@ -139,6 +139,28 @@ func (h *HeartbeatManager) Run(ctx context.Context, runIDs ...string) {
 	}
 }
 
+// heartbeatIdleCheck bounds how long shutdown waits for the heartbeat loop once work is done.
+const heartbeatIdleCheck = 50 * time.Millisecond
+
+// runWhileBusy is Run for a holder that may still be working when ctx ends: it keeps beating
+// until busy reports that no work is left.
+func (h *HeartbeatManager) runWhileBusy(ctx context.Context, busy func() bool) {
+	h.Run(ctx)
+
+	drainCtx := context.WithoutCancel(ctx)
+	beat := time.NewTicker(h.interval)
+	defer beat.Stop()
+	check := time.NewTicker(heartbeatIdleCheck)
+	defer check.Stop()
+	for busy() {
+		select {
+		case <-beat.C:
+			h.flush(drainCtx)
+		case <-check.C:
+		}
+	}
+}
+
 func (h *HeartbeatManager) flush(ctx context.Context) {
 	ids := h.collectActiveIDs()
 	if len(ids) == 0 {

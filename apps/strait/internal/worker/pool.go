@@ -105,6 +105,11 @@ func (p *Pool) WaitingTasks() uint64 {
 }
 
 // SubmittedTasks returns the total number of tasks submitted to the pool.
+// busy reports whether a submitted task has yet to finish.
+func (p *Pool) busy() bool {
+	return p.inner.SubmittedTasks() > p.inner.CompletedTasks()
+}
+
 func (p *Pool) SubmittedTasks() uint64 {
 	return p.inner.SubmittedTasks()
 }

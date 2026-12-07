@@ -897,33 +897,26 @@ func startWorker(deps workerRuntimeDeps) {
 
 	g.Go(func(ctx context.Context) error {
 		<-ctx.Done()
-		slog.Info("draining executor")
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), cfg.WorkerDrainTimeout)
-		defer drainCancel()
-		if err := exec.Shutdown(drainCtx); err != nil {
-			return err
-		}
-		slog.Info("executor drained")
-		return nil
-	})
-
-	g.Go(func(ctx context.Context) error {
-		<-ctx.Done()
 		shutdownStartedAt := time.Now()
 		inFlightRuns := p.RunningWorkers()
 		runCompletedBefore := p.CompletedTasks()
 		logWorkerShutdownStart(slog.Default(), shutdownStartedAt, inFlightRuns, cfg.WorkerDrainTimeout)
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), cfg.WorkerDrainTimeout)
-		defer shutdownCancel()
-		err := p.Shutdown(shutdownCtx)
+		drainCtx, drainCancel := context.WithTimeout(context.Background(), cfg.WorkerDrainTimeout)
+		defer drainCancel()
+		poolErr, err := exec.Drain(drainCtx)
 		runCompletedAfter := p.CompletedTasks()
 		runsDrainedU64 := uint64(0)
 		if runCompletedAfter >= runCompletedBefore {
 			runsDrainedU64 = runCompletedAfter - runCompletedBefore
 		}
 		runsDrained := int64(min(runsDrainedU64, uint64(math.MaxInt64)))
-		logWorkerShutdownComplete(slog.Default(), metrics, time.Now(), runsDrained, shutdownReason(err), err)
-		return nil
+		logWorkerShutdownComplete(slog.Default(), metrics, time.Now(), runsDrained, shutdownReason(poolErr), poolErr)
+		// Runs still in flight at the deadline are left to lease recovery, which is not a
+		// service failure.
+		if poolErr != nil {
+			return nil
+		}
+		return err
 	})
 
 	g.Go(func(ctx context.Context) error {
