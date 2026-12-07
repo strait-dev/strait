@@ -33,7 +33,7 @@ Your application uses this path to pass user identity to Strait via headers:
 
 ```bash
 curl -H "Authorization: Bearer $INTERNAL_SECRET" \
-     -H "X-Project-Id: proj_abc123" \
+     -H "X-Project-Id: 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" \
      -H "X-Actor-Id: user_abc123" \
      -H "X-Actor-Email: alice@example.com" \
      "$STRAIT_BASE_URL/v1/jobs"
@@ -58,7 +58,7 @@ curl -X POST "$STRAIT_BASE_URL/v1/api-keys" \
   -H "Authorization: Bearer $INTERNAL_SECRET" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "ci-deploy-key",
     "scopes": ["jobs:read", "jobs:write", "jobs:trigger"],
     "expires_in_days": 90

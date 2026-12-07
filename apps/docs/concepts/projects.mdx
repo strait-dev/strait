@@ -26,14 +26,14 @@ Projects provide:
 
 On Strait Cloud, create projects in the dashboard and copy the project ID from project settings.
 
-For self-hosting and internal automation, create projects through the API. Creating a project is an org-level operation, so it authenticates with the internal management secret rather than a project-scoped API key. An API key only exists once a project does. The `id` is caller-supplied and must be unique within the org.
+For self-hosting and internal automation, create projects through the API. Creating a project is an org-level operation, so it authenticates with the internal management secret rather than a project-scoped API key. An API key only exists once a project does. The `id` is caller-supplied: it must be a UUID that no other project uses.
 
 ```bash
 curl -X POST "$STRAIT_BASE_URL/v1/projects" \
   -H "X-Internal-Secret: $INTERNAL_SECRET" \
   -H "Content-Type: application/json" \
   -d '{
-    "id": "payments",
+    "id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "org_id": "org_acme",
     "name": "Payments Service"
   }'
@@ -43,7 +43,7 @@ Response:
 
 ```json
 {
-  "id": "payments",
+  "id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "org_id": "org_acme",
   "name": "Payments Service",
   "created_at": "2026-06-01T12:00:00Z",
@@ -68,7 +68,7 @@ API keys can also carry an `org_id`, granting access across all projects in that
 Every project has limits that cap concurrency and throughput. View your project's current limits:
 
 ```bash
-curl "$STRAIT_BASE_URL/v1/projects/payments/settings" \
+curl "$STRAIT_BASE_URL/v1/projects/019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f/settings" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -126,7 +126,7 @@ curl -X POST "$STRAIT_BASE_URL/v1/api-keys" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "payments",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "ci-deploy",
     "scopes": ["jobs:trigger", "runs:read"]
   }'

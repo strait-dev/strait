@@ -171,7 +171,7 @@ syncInventory := authoring.DefineJob(authoring.JobConfig{
     Name:           "Sync Inventory",
     Slug:           "sync-inventory",
     EndpointURL:    "https://worker.example/jobs/sync",
-    ProjectID:      "proj_abc123",
+    ProjectID:      "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     MaxConcurrency: 5,
     MaxAttempts:    5,
     RetryStrategy:  "exponential",
@@ -202,7 +202,7 @@ import "github.com/strait-dev/strait-go/authoring"
 pipeline := authoring.DefineWorkflow(authoring.WorkflowConfig{
     Name:      "Order Pipeline",
     Slug:      "order-pipeline",
-    ProjectID: "proj_abc123",
+    ProjectID: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     Steps: []authoring.Step{
         authoring.JobStep("validate", "job_validate", nil),
         authoring.JobStep("charge", "job_charge", &authoring.StepOpts{

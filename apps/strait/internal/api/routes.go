@@ -59,6 +59,7 @@ func (s *Server) routes() chi.Router {
 	r.Use(sentryHandler.Handle)
 	r.Use(s.sentryScope)
 	r.Use(chimw.Recoverer)
+	r.Use(s.malformedIDMiddleware)
 	r.Use(apiVersionHeader)
 	if s.poolStatter != nil && !s.config.DBBackpressureDisabled {
 		r.Use(s.dbBackpressure)

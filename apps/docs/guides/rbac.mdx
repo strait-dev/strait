@@ -30,7 +30,7 @@ curl -X POST https://your-strait-instance/v1/members \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "user_id": "user_abc123",
     "role_id": "role_operator"
   }'
@@ -39,7 +39,7 @@ curl -X POST https://your-strait-instance/v1/members \
 ```json Response
 {
   "id": "member_xyz",
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "user_id": "user_abc123",
   "role_id": "role_operator",
   "created_at": "2026-03-15T10:00:00Z"
@@ -55,7 +55,7 @@ curl -X POST https://your-strait-instance/v1/roles \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "deployer",
     "permissions": ["jobs:read", "jobs:trigger", "runs:read", "workflows:read", "workflows:trigger"]
   }'
@@ -64,7 +64,7 @@ curl -X POST https://your-strait-instance/v1/roles \
 ```json Response
 {
   "id": "role_deployer",
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "name": "deployer",
   "permissions": [
     "jobs:read",
@@ -86,7 +86,7 @@ curl -X POST https://your-strait-instance/v1/roles \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "senior-operator",
     "parent_role_id": "role_operator",
     "permissions": ["secrets:read", "secrets:write"]
@@ -96,7 +96,7 @@ curl -X POST https://your-strait-instance/v1/roles \
 ```json Response
 {
   "id": "role_senior_operator",
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "name": "senior-operator",
   "parent_role_id": "role_operator",
   "permissions": ["secrets:read", "secrets:write"],
@@ -115,7 +115,7 @@ curl -X POST https://your-strait-instance/v1/resource-policies \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "user_id": "user_def456",
     "resource_type": "job",
     "resource_id": "job_critical",
@@ -126,7 +126,7 @@ curl -X POST https://your-strait-instance/v1/resource-policies \
 ```json Response
 {
   "id": "rpol_abc",
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "user_id": "user_def456",
   "resource_type": "job",
   "resource_id": "job_critical",
@@ -144,7 +144,7 @@ curl -X POST https://your-strait-instance/v1/tag-policies \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "user_id": "user_def456",
     "tag_key": "team",
     "tag_value": "billing",
@@ -155,7 +155,7 @@ curl -X POST https://your-strait-instance/v1/tag-policies \
 ```json Response
 {
   "id": "tpol_abc",
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "user_id": "user_def456",
   "tag_key": "team",
   "tag_value": "billing",

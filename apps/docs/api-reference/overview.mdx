@@ -43,6 +43,8 @@ Used by the SDK within a job run context to authenticate heartbeats, logs, and c
 
 All API errors use the envelope described in [Error Envelope](#error-envelope). SDKs branch on `error.code`; operators should quote `request_id` when reporting failures.
 
+Ids are UUIDs. A request that carries an id that is not a UUID, in the path, the query, a header or the body, is answered with `400` and code `bad_request`.
+
 ## Pagination
 
 List endpoints use cursor-based pagination.

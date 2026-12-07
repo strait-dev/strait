@@ -15,7 +15,10 @@ time, so a new row lands at the end of its index.
   `($1::text = '' OR col = NULLIF($1::text, '')::uuid)`.
 - An array parameter that holds ids is cast `::uuid[]`.
 - PostgreSQL rejects a value that is not a UUID with SQLSTATE `22P02`, so a malformed id fails
-  the statement instead of matching no row.
+  the statement instead of matching no row. The API answers such a request with `400`: the pool
+  tracer `store.MalformedIDTracer` records the refusal and `malformedIDMiddleware` replaces the
+  server error. A worker message with such an id is logged and dropped. An empty value is a bug
+  in Strait and stays a `500`.
 - Two tables must hold rows that have no project: the audit tables (an internal-secret action
   that spans projects) and `webhook_deliveries` (a delivery with no parent row). They store the
   nil UUID. No project can have it, and no tenant policy matches it. The audit store turns it
