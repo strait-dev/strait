@@ -18,7 +18,7 @@ VARIABLES
     arrived,    \* triggers that have started their upsert
     seen,       \* two-statement upsert: the row id each trigger conflicted with
     last,       \* the trigger accepted most recently
-    claimed,    \* what the poller is firing, or NoClaim
+    claimed,    \* what the poller is firing and holds locked, or NoClaim
     fired,      \* triggers a run was started from
     dropped,    \* triggers the sweep dropped with a row long past its fire time
     picked,     \* sweep without a recheck: the row id it chose
@@ -51,9 +51,13 @@ Replace(t) ==
     /\ row' = [row EXCEPT !.holds = t, !.age = "ahead"]
     /\ UNCHANGED nextId
 
+\* A write of the row the poller locked waits for the firing transaction to end.
+Unlocked == claimed = NoClaim
+
 \* store.UpsertDebouncePending: the insert, or the conflict it saw.
 Arrive(t) ==
     /\ t \notin arrived
+    /\ row = NoRow \/ ~Atomic \/ Unlocked
     /\ arrived' = arrived \cup {t}
     /\ IF row = NoRow
        THEN /\ Insert(t)
@@ -73,6 +77,7 @@ Arrive(t) ==
 Update(t) ==
     /\ ~Atomic
     /\ seen[t] # 0
+    /\ Unlocked
     /\ IF row # NoRow /\ row.id = seen[t]
        THEN Replace(t)
        ELSE UNCHANGED <<row, nextId>>
@@ -88,7 +93,7 @@ Age ==
     /\ UNCHANGED <<nextId, arrived, seen, last, claimed, fired, dropped, picked, sweptFresh>>
     /\ UNCHANGED <<ran, runless>>
 
-\* DebouncePoller: store.ClaimDueDebouncePending reads without a lock.
+\* DebouncePoller: store.ClaimDueDebouncePendingInTx locks the due row.
 Claim ==
     /\ claimed = NoClaim
     /\ row # NoRow
@@ -97,18 +102,23 @@ Claim ==
     /\ UNCHANGED <<row, nextId, arrived, seen, last, fired, dropped, picked, sweptFresh>>
     /\ UNCHANGED <<ran, runless>>
 
-\* DebouncePoller: start the run, then store.CompleteDebouncePending, which
-\* deletes only a row whose fire time has not moved.
+\* DebouncePoller: the run and store.CompleteDebouncePendingInTx commit
+\* together, so the row and its id are gone once the run exists.
 Fire ==
     /\ claimed # NoClaim
     /\ fired' = fired \cup {claimed.holds}
-    /\ IF row # NoRow /\ row.id = claimed.id /\ row.age # "ahead" /\ row.holds = claimed.holds
-       THEN row' = NoRow
-       ELSE UNCHANGED row
+    /\ row' = NoRow
     /\ runless' = (runless \/ claimed.id \in ran)
     /\ ran' = ran \cup {claimed.id}
     /\ claimed' = NoClaim
     /\ UNCHANGED <<nextId, arrived, seen, last, dropped, picked, sweptFresh>>
+
+\* A firing that fails or whose process dies rolls back and releases the row.
+Abort ==
+    /\ claimed # NoClaim
+    /\ claimed' = NoClaim
+    /\ UNCHANGED <<row, nextId, arrived, seen, last, fired, dropped, picked, sweptFresh>>
+    /\ UNCHANGED <<ran, runless>>
 
 Remove ==
     /\ dropped' = dropped \cup {row.holds}
@@ -119,6 +129,7 @@ Remove ==
 \* locks.
 Sweep ==
     /\ Recheck
+    /\ Unlocked
     /\ row # NoRow
     /\ row.age = "stale"
     /\ Remove
@@ -136,6 +147,7 @@ SweepPick ==
 
 SweepDelete ==
     /\ ~Recheck
+    /\ Unlocked
     /\ picked # 0
     /\ IF row # NoRow /\ row.id = picked
        THEN Remove
@@ -149,6 +161,7 @@ Next ==
     \/ Age
     \/ Claim
     \/ Fire
+    \/ Abort
     \/ Sweep
     \/ SweepPick
     \/ SweepDelete
@@ -172,8 +185,8 @@ NewestTriggerKept ==
 
 SweepsOnlyStaleRows == ~sweptFresh
 
-\* newDebounceRun takes its run id from the row, so a row refreshed while it was
-\* firing cannot start a run the second time.
+\* newDebounceRun takes its run id from the row, so a row that outlived its run
+\* could never start another one.
 EveryFiringStartsARun == ~runless
 
 =============================================================================

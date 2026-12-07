@@ -3,15 +3,17 @@
 ## Promise
 
 The newest accepted trigger of a debounce key is pending, has been handed to a firing, or was
-dropped because its row was long past its fire time, and the sweep removes no other row.
+dropped because its row was long past its fire time, and the sweep removes no other row. Every
+firing starts a run: a trigger that arrives during one waits for it and starts the next window.
 
 ## What each action stands for
 
 | Action | Code |
 |---|---|
 | `Arrive`, `Update` | `store.UpsertDebouncePending` |
-| `Claim` | `store.ClaimDueDebouncePending`, a read without a lock |
-| `Fire` | `DebouncePoller.fireDebounce`, then `store.CompleteDebouncePending` |
+| `Claim` | `store.ClaimDueDebouncePendingInTx`, which locks the row |
+| `Fire` | `DebouncePoller.fireDue`: the run and `store.CompleteDebouncePendingInTx` in one transaction |
+| `Abort` | the rollback of that transaction, on an error or a dead process |
 | `Sweep` | the `debounce_pending` delete of `store.SweepStaleBuffers` |
 | `Age` | time passing: the fire time arrives, then is a day past |
 
@@ -23,7 +25,6 @@ cd apps/strait/specs/debounce
 everystate Debounce.tla                                          # exit 0
 everystate -config DebounceBroken.cfg Debounce.tla               # exit 12, NewestTriggerKept
 everystate -config DebounceBrokenNoRecheck.cfg Debounce.tla      # exit 12, SweepsOnlyStaleRows
-everystate -config DebounceFindingRunPerRow.cfg Debounce.tla     # exit 12, EveryFiringStartsARun
 ```
 
 The broken configurations remove one guard each:
@@ -32,13 +33,6 @@ The broken configurations remove one guard each:
   update, the update changes nothing, and the trigger is answered as accepted.
 - `DebounceBrokenNoRecheck.cfg` deletes the row the sweep chose earlier without looking again. A
   trigger moves its fire time in between, and the sweep drops a fresh trigger.
-
-## Finding
-
-`DebounceFindingRunPerRow.cfg` is the code as it is. A trigger that arrives while its key's row is
-firing keeps the row, and with it the row id that `newDebounceRun` uses as the run id. When the row
-fires again the run already exists, so the poller takes the firing as done and deletes the row: the
-newer trigger starts no run.
 
 ## Bounds and limits
 
