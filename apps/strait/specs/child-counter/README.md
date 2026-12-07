@@ -54,6 +54,7 @@ however many siblings it has.
 Three children and a parent that changes claim at most five times. One parent: a child that has
 children of its own is a parent of its own counter, and nothing is modelled across two levels. A
 bulk statement that moves a parent and its child together is not modelled. The expiry or
-cancellation of one child's wait moves the parent in the code, which `OtherResume` stands for. A
-child ended by a request scoped to its own project cannot move a parent in another project under
-row level security, which the model leaves out.
+cancellation of one child's wait moves the parent in the code, which `OtherResume` stands for. Row
+level security is left out: an end made in a request scoped to the child's project, such as a
+cancel through the public API, cannot move a parent in another project, which then waits until its
+wait expires. The SDK, the executor and the reaper set no project scope, and resume it.

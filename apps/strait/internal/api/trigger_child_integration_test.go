@@ -4,8 +4,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -411,4 +413,39 @@ func TestAwaitedSpawnRowsRead(t *testing.T) {
 	t.Logf("%d children: %d run and event wait rows read, %.1f per child end, %s", children, rowsRead,
 		float64(rowsRead)/children, elapsed.Round(time.Second))
 	assert.Less(t, rowsRead, int64(children*rowsReadPerChildEndLimit))
+}
+
+// SDK-092: a child spawned into another project resumes its parent when the
+// child's handler reports its end.
+func TestAwaitedSpawnAcrossProjects(t *testing.T) {
+	ctx := context.Background()
+	db := getTriggerLimitTestDB(t)
+	require.NoError(t, db.CleanTables(ctx))
+	f := newChildWaitFixture(t, db, db.Pool)
+	other := newChildWaitFixture(t, db, db.Pool)
+	const rawKey = "strait_cross_project_spawn_key"
+	require.NoError(t, f.st.CreateAPIKey(ctx, &domain.APIKey{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: other.projectID, Name: "spawn target",
+		KeyHash: hashAPIKey(rawKey), KeyPrefix: "strait_cross", Scopes: []string{domain.ScopeJobsTrigger},
+	}))
+
+	call := func(runID, route, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		f.srv.ServeHTTP(w, sdkRequest(t, http.MethodPost, "/sdk/v1/runs/"+runID+"/"+route, runID, body))
+		return w
+	}
+	parent := f.runningParent(t)
+	spawned := call(parent.ID, "spawn", `{"job_slug":"`+other.childJob.Slug+`","project_id":"`+other.projectID+
+		`","target_api_key":"`+rawKey+`","await_completion":true}`)
+	require.Equal(t, http.StatusCreated, spawned.Code, spawned.Body.String())
+	var child struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(spawned.Body.Bytes(), &child))
+	require.NoError(t, f.st.UpdateRunStatus(ctx, child.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+
+	done := call(child.ID, "complete", `{}`)
+
+	require.Equal(t, http.StatusOK, done.Code, done.Body.String())
+	assert.Equal(t, domain.RunStateQueued, f.status(t, parent.ID))
 }
