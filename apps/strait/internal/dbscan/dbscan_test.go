@@ -205,6 +205,7 @@ func TestScanRun_AllFields(t *testing.T) {
 			&executionMode,           // ExecutionMode
 			true,                     // IsRollback
 			&replayedRunID,           // ReplayedRunID
+			4,                        // MaxAttempts
 		},
 	}
 
@@ -238,6 +239,7 @@ func TestScanRun_AllFields(t *testing.T) {
 	assert.Equal(t, "user-1", run.CreatedBy)
 	assert.Equal(t, "batch-001", run.BatchID)
 	assert.Equal(t, "key-001", run.ConcurrencyKey)
+	assert.Equal(t, 4, run.MaxAttempts)
 	assert.Equal(t, domain.ExecutionModeHTTP, run.ExecutionMode)
 	assert.True(t, run.IsRollback)
 	assert.Equal(t, "run-orig-001", run.ReplayedRunID)

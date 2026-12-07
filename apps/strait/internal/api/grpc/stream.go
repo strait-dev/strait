@@ -1634,13 +1634,7 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 		return
 	}
 
-	// Determine whether another attempt is allowed.
-	maxAttempts := job.MaxAttempts
-	if maxAttempts <= 0 {
-		maxAttempts = 1
-	}
-
-	if run.Attempt < maxAttempts {
+	if run.Attempt < run.AttemptBudget(job.MaxAttempts) {
 		// One write requeues the run and sets its retry time, fenced on the
 		// attempt the worker held.
 		retryAt := time.Now().Add(retryBackoffDuration(run.Attempt))

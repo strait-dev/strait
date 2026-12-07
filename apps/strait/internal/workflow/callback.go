@@ -37,7 +37,6 @@ type CallbackStore interface {
 	UpdateStepRunStatusFrom(ctx context.Context, id string, from, to domain.StepRunStatus, fields map[string]any) error
 	IncrementStepDeps(ctx context.Context, workflowRunID string, completedStepRef string) ([]storepkg.StepDepResult, error)
 	IncrementStepDepsIncludingFailed(ctx context.Context, workflowRunID string, completedStepRef string) ([]storepkg.StepDepResult, error)
-	IncrementStepRunAttempt(ctx context.Context, id string, newAttempt int) error
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error)
@@ -57,7 +56,6 @@ type CallbackStore interface {
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
-	ScheduleRetry(ctx context.Context, runID string, at time.Time, attempt int) error
 	ListDependentsByDependencyJob(ctx context.Context, dependsOnJobID string) ([]domain.JobDependency, error)
 	ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, limit int) ([]domain.JobRun, error)
 	AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error)
@@ -362,21 +360,6 @@ func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun)
 
 	// Enqueue step analytics to ClickHouse.
 	s.enqueueStepAnalytics(stepRun, wc)
-
-	// Check if step retry is needed before handling failure
-	if stepStatus == domain.StepFailed {
-		if shouldRetry, nextRetryAt, newAttempt, err := s.checkStepRetry(ctx, stepRun, run, wc); err != nil {
-			s.logger.Error("failed to check step retry", "step_run_id", stepRun.ID, "error", err)
-			return fmt.Errorf("check step retry: %w", err)
-		} else if shouldRetry {
-			// Schedule retry for the job run
-			if err := s.scheduleStepRetry(ctx, run, stepRun, nextRetryAt, newAttempt); err != nil {
-				s.logger.Error("failed to schedule step retry", "step_run_id", stepRun.ID, "error", err)
-				return fmt.Errorf("schedule step retry: %w", err)
-			}
-			return nil
-		}
-	}
 
 	switch stepStatus {
 	case domain.StepCompleted:

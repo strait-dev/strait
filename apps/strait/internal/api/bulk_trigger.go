@@ -25,6 +25,7 @@ type BulkTriggerItem struct {
 	Tags           map[string]string `json:"tags,omitempty"`
 	TTLSecs        *int              `json:"ttl_secs,omitempty"`
 	ConcurrencyKey string            `json:"concurrency_key,omitempty"`
+	MaxAttempts    int               `json:"max_attempts,omitempty"`
 }
 
 type BulkTriggerResult struct {

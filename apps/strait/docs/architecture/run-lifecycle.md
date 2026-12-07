@@ -111,6 +111,10 @@ The database enforces both, and `code_changed` is allowed on `dead_letter` only.
 
 ## How a failed attempt ends
 
+A run carries its own attempt budget, `max_attempts`, set when it is created: the value of a
+job-step's retry policy, the `max_attempts` of the trigger, or the job's. Editing the job does not
+change it.
+
 1. An attempt that fails with a reason that allows a retry, with attempts left, goes back to
    `queued` with its next attempt number and a retry time. The run records no failure reason yet.
 2. Otherwise the run ends `dead_letter` with the reason. This includes a last attempt that timed

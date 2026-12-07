@@ -427,40 +427,43 @@ type JobRun struct {
 	Tags      map[string]string `json:"tags,omitempty"`
 	// Status is omitted only by a value built without one, which no read from
 	// the database does; the empty state cannot be encoded.
-	Status                RunStateName      `json:"status,omitempty" required:"true"`
-	Attempt               int               `json:"attempt"`
-	Payload               json.RawMessage   `json:"payload,omitempty"`
-	Result                json.RawMessage   `json:"result,omitempty"`
-	Metadata              map[string]string `json:"metadata,omitempty"`
-	Error                 string            `json:"error,omitempty"`
-	FailureReason         FailureReason     `json:"failure_reason,omitempty"`
-	TriggeredBy           string            `json:"triggered_by"`
-	ScheduledAt           *time.Time        `json:"scheduled_at,omitempty"`
-	StartedAt             *time.Time        `json:"started_at,omitempty"`
-	FinishedAt            *time.Time        `json:"finished_at,omitempty"`
-	HeartbeatAt           *time.Time        `json:"heartbeat_at,omitempty"`
-	NextRetryAt           *time.Time        `json:"next_retry_at,omitempty"`
-	ExpiresAt             *time.Time        `json:"expires_at,omitempty"`
-	ParentRunID           string            `json:"parent_run_id,omitempty"`
-	Priority              int               `json:"priority"`
-	IdempotencyKey        string            `json:"idempotency_key,omitempty"`
-	JobVersion            int               `json:"job_version"`
-	JobVersionID          string            `json:"job_version_id,omitempty"`
-	WorkflowStepRunID     string            `json:"workflow_step_run_id,omitempty"`
-	MaxAttemptsOverride   int               `json:"max_attempts_override,omitempty"`
-	TimeoutSecsOverride   int               `json:"timeout_secs_override,omitempty"`
-	RetryBackoff          string            `json:"retry_backoff,omitempty"`
-	RetryInitialDelaySecs int               `json:"retry_initial_delay_secs,omitempty"`
-	RetryMaxDelaySecs     int               `json:"retry_max_delay_secs,omitempty"`
-	ExecutionTrace        *ExecutionTrace   `json:"execution_trace,omitempty"`
-	DebugMode             bool              `json:"debug_mode"`
-	ContinuationOf        string            `json:"continuation_of,omitempty"`
-	LineageDepth          int               `json:"lineage_depth"`
-	CreatedBy             string            `json:"created_by,omitempty"`
-	BatchID               string            `json:"batch_id,omitempty"`
-	ConcurrencyKey        string            `json:"concurrency_key,omitempty"`
-	ExecutionMode         ExecutionMode     `json:"execution_mode,omitempty"`
-	QueueName             string            `json:"queue_name,omitempty"`
+	Status            RunStateName      `json:"status,omitempty" required:"true"`
+	Attempt           int               `json:"attempt"`
+	Payload           json.RawMessage   `json:"payload,omitempty"`
+	Result            json.RawMessage   `json:"result,omitempty"`
+	Metadata          map[string]string `json:"metadata,omitempty"`
+	Error             string            `json:"error,omitempty"`
+	FailureReason     FailureReason     `json:"failure_reason,omitempty"`
+	TriggeredBy       string            `json:"triggered_by"`
+	ScheduledAt       *time.Time        `json:"scheduled_at,omitempty"`
+	StartedAt         *time.Time        `json:"started_at,omitempty"`
+	FinishedAt        *time.Time        `json:"finished_at,omitempty"`
+	HeartbeatAt       *time.Time        `json:"heartbeat_at,omitempty"`
+	NextRetryAt       *time.Time        `json:"next_retry_at,omitempty"`
+	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
+	ParentRunID       string            `json:"parent_run_id,omitempty"`
+	Priority          int               `json:"priority"`
+	IdempotencyKey    string            `json:"idempotency_key,omitempty"`
+	JobVersion        int               `json:"job_version"`
+	JobVersionID      string            `json:"job_version_id,omitempty"`
+	WorkflowStepRunID string            `json:"workflow_step_run_id,omitempty"`
+	// MaxAttempts is the attempt budget stored on the run when it was created.
+	MaxAttempts int `json:"max_attempts,omitempty"`
+	// MaxAttemptsOverride sets MaxAttempts on a new run in place of the job's value.
+	MaxAttemptsOverride   int             `json:"max_attempts_override,omitempty"`
+	TimeoutSecsOverride   int             `json:"timeout_secs_override,omitempty"`
+	RetryBackoff          string          `json:"retry_backoff,omitempty"`
+	RetryInitialDelaySecs int             `json:"retry_initial_delay_secs,omitempty"`
+	RetryMaxDelaySecs     int             `json:"retry_max_delay_secs,omitempty"`
+	ExecutionTrace        *ExecutionTrace `json:"execution_trace,omitempty"`
+	DebugMode             bool            `json:"debug_mode"`
+	ContinuationOf        string          `json:"continuation_of,omitempty"`
+	LineageDepth          int             `json:"lineage_depth"`
+	CreatedBy             string          `json:"created_by,omitempty"`
+	BatchID               string          `json:"batch_id,omitempty"`
+	ConcurrencyKey        string          `json:"concurrency_key,omitempty"`
+	ExecutionMode         ExecutionMode   `json:"execution_mode,omitempty"`
+	QueueName             string          `json:"queue_name,omitempty"`
 	// IsRollback is retained for historical run records; always false for new runs.
 	IsRollback bool `json:"is_rollback,omitempty"`
 	// ReplayedRunID is set on a dead-letter run after it has been successfully
@@ -473,6 +476,15 @@ type JobRun struct {
 	// is zero for a run that was not read by a claim. A write made on behalf of
 	// the claim is refused once the run has moved to a newer generation.
 	ClaimGeneration int64 `json:"-"`
+}
+
+// AttemptBudget is the number of attempts the run may make. Every stored run carries its own, so
+// editing the job does not change it; jobMaxAttempts stands in for a run built without one.
+func (r *JobRun) AttemptBudget(jobMaxAttempts int) int {
+	if r != nil && r.MaxAttempts > 0 {
+		return r.MaxAttempts
+	}
+	return max(jobMaxAttempts, 1)
 }
 
 type BatchOperation struct {

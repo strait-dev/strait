@@ -173,7 +173,7 @@ func RunColumns(r, heartbeat string) string {
 		"", "next_retry_at", "expires_at", "parent_run_id", "priority", "idempotency_key",
 		"job_version", "created_at", "workflow_step_run_id", "execution_trace", "debug_mode",
 		"continued_from_run_id", "lineage_depth", "tags", "version_id", "created_by", "batch_id",
-		"concurrency_key", "execution_mode", "is_rollback", "replayed_run_id",
+		"concurrency_key", "execution_mode", "is_rollback", "replayed_run_id", "max_attempts",
 	}
 	for i, column := range columns {
 		if column == "" {

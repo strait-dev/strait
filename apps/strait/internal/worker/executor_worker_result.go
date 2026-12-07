@@ -49,7 +49,7 @@ func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, runID, status, e
 		return "", fmt.Errorf("load job for worker finalization: %w", err)
 	}
 
-	policy := defaultExecutionPolicy(job)
+	policy := defaultExecutionPolicy(job).forRun(run)
 	runResult := workerRunResult{
 		status:       status,
 		errorMessage: errorMessage,

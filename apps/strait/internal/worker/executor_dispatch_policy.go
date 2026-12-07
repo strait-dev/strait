@@ -20,6 +20,12 @@ func defaultExecutionPolicy(job *domain.Job) executionPolicy {
 	}
 }
 
+// forRun applies the attempt budget the run carries.
+func (p executionPolicy) forRun(run *domain.JobRun) executionPolicy {
+	p.maxAttempts = run.AttemptBudget(p.maxAttempts)
+	return p
+}
+
 func (e *Executor) resolveExecutionPolicy(ctx context.Context, run *domain.JobRun, fallback executionPolicy) (executionPolicy, error) {
 	if run.WorkflowStepRunID == "" {
 		return fallback, nil

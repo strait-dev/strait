@@ -24,9 +24,16 @@ type TriggerRequest struct {
 	// would. It applies to a run created by this request; a debounced or
 	// batched trigger creates its run later and does not carry it.
 	DebugMode bool `json:"debug_mode,omitempty"`
+	// MaxAttempts is the attempt budget of this run, in place of the job's. Like
+	// DebugMode, a debounced or batched trigger does not carry it.
+	MaxAttempts int `json:"max_attempts,omitempty" validate:"omitempty,min=1,max=100"`
 }
 
-const maxTriggerTTLSecs = 30 * 24 * 60 * 60
+const (
+	maxTriggerTTLSecs = 30 * 24 * 60 * 60
+	// maxRunAttempts bounds the attempt budget of a job or of one run.
+	maxRunAttempts = 100
+)
 
 type TriggerJobInput struct {
 	JobID             string `path:"jobID"`

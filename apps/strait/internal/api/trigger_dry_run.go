@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -112,7 +113,7 @@ func (s *Server) validateTriggerRequest(ctx context.Context, jobID string, req T
 	expiresAt := s.triggerExpiresAt(job, req, scheduledAt, now)
 
 	return &DryRunValidationResult{
-		Job:                dryRunJobInfo(job),
+		Job:                dryRunJobInfo(job, req),
 		PayloadHash:        payloadHash,
 		Payload:            payload,
 		ScheduledAt:        scheduledAt,
@@ -180,7 +181,7 @@ func (s *Server) dryRunValidationWarnings(ctx context.Context, job *domain.Job, 
 	return warnings, nil
 }
 
-func dryRunJobInfo(job *domain.Job) *DryRunJobInfo {
+func dryRunJobInfo(job *domain.Job, req TriggerRequest) *DryRunJobInfo {
 	if job == nil {
 		return nil
 	}
@@ -191,7 +192,7 @@ func dryRunJobInfo(job *domain.Job) *DryRunJobInfo {
 		ExecutionMode: job.ExecutionMode,
 		Queue:         job.Queue,
 		TimeoutSecs:   job.TimeoutSecs,
-		MaxAttempts:   job.MaxAttempts,
+		MaxAttempts:   cmp.Or(req.MaxAttempts, job.MaxAttempts),
 		Version:       job.Version,
 		VersionID:     job.VersionID,
 	}

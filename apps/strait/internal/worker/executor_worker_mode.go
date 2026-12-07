@@ -24,7 +24,7 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 		recordWorkerDispatch(context.Background(), workerDispatchModeGRPC, dispatchOutcome, dispatchStarted)
 	}()
 
-	policy := defaultExecutionPolicy(job)
+	policy := defaultExecutionPolicy(job).forRun(run)
 	if len(policies) > 0 {
 		policy = policies[0]
 	}

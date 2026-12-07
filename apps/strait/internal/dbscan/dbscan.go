@@ -84,6 +84,7 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 		&executionMode,
 		&isRollback,
 		&replayedRunID,
+		&run.MaxAttempts,
 	}
 	if extra != nil {
 		dest = append(dest, extra(&run)...)

@@ -1102,11 +1102,7 @@ func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) staleRet
 		return staleRetryExhausted
 	}
 
-	maxAttempts := job.MaxAttempts
-	if maxAttempts <= 0 {
-		maxAttempts = 1
-	}
-	if run.Attempt >= maxAttempts {
+	if run.Attempt >= run.AttemptBudget(job.MaxAttempts) {
 		return staleRetryExhausted
 	}
 

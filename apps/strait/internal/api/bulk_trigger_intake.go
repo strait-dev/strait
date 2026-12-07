@@ -40,6 +40,9 @@ func (s *Server) validateBulkTriggerItem(job *domain.Job, item BulkTriggerItem, 
 	if err := validateTriggerTTLSecs(item.TTLSecs); err != nil {
 		return huma.Error400BadRequest(fmt.Sprintf("ttl_secs validation failed for item %d: %v", itemIdx, err))
 	}
+	if item.MaxAttempts < 0 || item.MaxAttempts > maxRunAttempts {
+		return huma.Error400BadRequest(fmt.Sprintf("max_attempts for item %d must be between 1 and %d", itemIdx, maxRunAttempts))
+	}
 	if len(item.Tags) > 0 {
 		if err := validateTags(item.Tags); err != nil {
 			return huma.Error400BadRequest(fmt.Sprintf("invalid tags for item %d: %v", itemIdx, err))

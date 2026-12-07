@@ -216,6 +216,7 @@ func (e *WorkflowEngine) startStep(
 		TriggeredBy:         domain.TriggerWorkflow,
 		WorkflowStepRunID:   stepRun.ID,
 		TimeoutSecsOverride: step.TimeoutSecsOverride,
+		MaxAttemptsOverride: step.RetryMaxAttempts,
 		CreatedBy:           "system:workflow",
 	}
 	// Propagate W3C trace context from workflow run to child job runs.

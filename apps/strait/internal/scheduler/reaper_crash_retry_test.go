@@ -164,3 +164,37 @@ func BenchmarkNextStaleRunRetryAt(b *testing.B) {
 		_ = nextStaleRunRetryAt(3)
 	}
 }
+
+// The reaper spends the budget stored on the run, so editing the job does not change how many
+// attempts a run already created may make.
+func TestReaper_RetryStaleRunUsesTheRunsAttemptBudget(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		runBudget   int
+		jobAttempts int
+		want        staleRetryOutcome
+	}{
+		{name: "RUNS-100 the run allows more than the job", runBudget: 5, jobAttempts: 3, want: staleRetryRequeued},
+		{name: "RUNS-100 the job was raised after the run was created", runBudget: 3, jobAttempts: 9, want: staleRetryExhausted},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			store := &mockReaperStore{
+				getJobFn: func(context.Context, string) (*domain.Job, error) {
+					return &domain.Job{MaxAttempts: tt.jobAttempts}, nil
+				},
+				updateRunStatusFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+					return nil
+				},
+			}
+			reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
+			run := &domain.JobRun{
+				ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 3, MaxAttempts: tt.runBudget,
+			}
+			assert.Equal(t, tt.want, reaper.retryStaleRun(context.Background(), run))
+		})
+	}
+}

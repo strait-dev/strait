@@ -145,7 +145,7 @@ func (e *Executor) resolveDispatchJobAndPolicy(ctx context.Context, run *domain.
 		return nil, executionPolicy{}, false
 	}
 
-	policy, err := e.resolveExecutionPolicy(ctx, run, defaultExecutionPolicy(job))
+	policy, err := e.resolveExecutionPolicy(ctx, run, defaultExecutionPolicy(job).forRun(run))
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowStepRunNotFound) {
 			retryAt := time.Now().Add(workflowStepVisibilityRetryDelay)

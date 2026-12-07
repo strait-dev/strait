@@ -1309,7 +1309,6 @@ linters:
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
-            - "strait/internal/worker$"
             - "strait/internal/workflow$"
             - "strait/internal/workflow/"
           deny:

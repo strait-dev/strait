@@ -129,5 +129,5 @@ func TestDryRunValidationWarningsSkipsDedupWhenDisabled(t *testing.T) {
 
 func TestDryRunJobInfoNilSafe(t *testing.T) {
 	t.Parallel()
-	require.Nil(t, dryRunJobInfo(nil))
+	require.Nil(t, dryRunJobInfo(nil, TriggerRequest{}))
 }

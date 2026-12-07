@@ -6,88 +6,11 @@ import (
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/worker"
 )
 
-// stepRetryTransactioner is the subset of the store that can wrap operations in
-// a single database transaction. *store.Queries satisfies this interface; the
-// mock used in unit tests does not, which causes scheduleStepRetry to fall back
-// to sequential (non-transactional) execution in those tests.
-//
-// True transactionality is verified in integration tests that use a real
-// PostgreSQL connection.
-type stepRetryTransactioner interface {
-	WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error
-}
-
-func (s *StepCallback) checkStepRetry(_ context.Context, stepRun *domain.WorkflowStepRun, _ *domain.JobRun, wc *wfCtx) (bool, time.Time, int, error) {
-	failedStep, ok := wc.stepByRef[stepRun.StepRef]
-	if !ok {
-		return false, time.Time{}, 0, fmt.Errorf("step definition not found for %s", stepRun.StepRef)
-	}
-
-	retryMaxAttempts := failedStep.RetryMaxAttempts
-	if retryMaxAttempts <= 0 {
-		return false, time.Time{}, 0, nil
-	}
-
-	currentAttempt := stepRun.Attempt
-	if currentAttempt >= retryMaxAttempts {
-		s.logger.Debug("step retry exhausted", "step_ref", stepRun.StepRef, "attempt", currentAttempt, "max_attempts", retryMaxAttempts)
-		return false, time.Time{}, 0, nil
-	}
-
-	newAttempt := currentAttempt + 1
-	retryBackoff := failedStep.RetryBackoff
-	retryInitialDelaySecs := failedStep.RetryInitialDelaySecs
-	retryMaxDelaySecs := failedStep.RetryMaxDelaySecs
-
-	nextRetryDelay := worker.NextRetryDelayWithPolicy(
-		newAttempt,
-		retryBackoff,
-		retryInitialDelaySecs,
-		retryMaxDelaySecs,
-	)
-	nextRetryAt := time.Now().Add(nextRetryDelay)
-
-	s.logger.Info("scheduling step retry", "step_ref", stepRun.StepRef, "attempt", currentAttempt, "next_attempt", newAttempt, "retry_at", nextRetryAt)
-
-	return true, nextRetryAt, newAttempt, nil
-}
-
-func (s *StepCallback) scheduleStepRetry(ctx context.Context, jobRun *domain.JobRun, stepRun *domain.WorkflowStepRun, nextRetryAt time.Time, newAttempt int) error {
-	if tx, ok := s.store.(stepRetryTransactioner); ok {
-		return tx.WithTx(ctx, func(txCtx context.Context, _ store.DBTX) error {
-			return s.scheduleStepRetryWrites(txCtx, jobRun, stepRun, nextRetryAt, newAttempt)
-		})
-	}
-	// Fallback for tests: the mock store does not implement stepRetryTransactioner,
-	// so writes execute sequentially without a transaction wrapper.
-	return s.scheduleStepRetryWrites(ctx, jobRun, stepRun, nextRetryAt, newAttempt)
-}
-
-// scheduleStepRetryWrites performs the three DB writes that record a step retry.
-// It must be called inside a transaction (via scheduleStepRetry) to guarantee
-// atomicity: if the process crashes between writes, the attempt counter and the
-// run's retry time would be inconsistent, permanently stalling the step.
-func (s *StepCallback) scheduleStepRetryWrites(ctx context.Context, jobRun *domain.JobRun, stepRun *domain.WorkflowStepRun, nextRetryAt time.Time, newAttempt int) error {
-	if err := s.store.IncrementStepRunAttempt(ctx, stepRun.ID, newAttempt); err != nil {
-		return fmt.Errorf("increment step run attempt: %w", err)
-	}
-
-	fields := map[string]any{
-		"attempt": newAttempt,
-	}
-	if err := s.store.ScheduleRetry(ctx, jobRun.ID, nextRetryAt, newAttempt); err != nil {
-		return fmt.Errorf("schedule step retry: %w", err)
-	}
-	if err := s.store.UpdateRunStatus(ctx, jobRun.ID, jobRun.Status, domain.RunStateScheduled, fields); err != nil {
-		return fmt.Errorf("update job run status for retry: %w", err)
-	}
-
-	return nil
-}
+// A job step's retry policy is spent inside its job run: the run carries the step's attempt budget
+// and each attempt keeps the run's idempotency key. A run that reaches a final state has no attempt
+// left for the step, so its failure is the step's failure.
 
 func (s *StepCallback) handleFailedStep(ctx context.Context, stepRun *domain.WorkflowStepRun, wc *wfCtx) error {
 	failedStep, ok := wc.stepByRef[stepRun.StepRef]
