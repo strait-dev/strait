@@ -277,6 +277,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("api_keys"),
 	purgeOwned("cli_device_codes"),
 	purgeOwned("project_member_roles"),
+	purgeOwned("oidc_claim_mappings"),
 	purgeOwned("project_roles"),
 	purgeOwned("resource_policies"),
 	purgeOwned("tag_policies"),
