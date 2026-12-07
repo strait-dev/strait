@@ -99,17 +99,23 @@ ranked AS (
 	       COALESCE((SELECT s.active FROM slots s
 	                 WHERE s.definition_id = e.definition_id
 	                   AND s.concurrency_key = COALESCE(e.concurrency_key, '')), 0) AS key_active,
-	       row_number() OVER (PARTITION BY e.definition_id
-	                          ORDER BY e.priority DESC, e.created_at, e.id) AS job_rank,
 	       row_number() OVER (PARTITION BY e.definition_id, e.concurrency_key
 	                          ORDER BY e.priority DESC, e.created_at, e.id) AS key_rank
 	FROM eligible e
 ),
+-- The job limit ranks only the runs their key limit admits: a run held back by
+-- its key must not use up a job place another key could take.
+key_admitted AS (
+	SELECT k.*,
+	       row_number() OVER (PARTITION BY k.definition_id
+	                          ORDER BY k.priority DESC, k.created_at, k.id) AS job_rank
+	FROM ranked k
+	WHERE k.key_limit <= 0 OR COALESCE(k.concurrency_key, '') = '' OR k.key_rank <= k.key_limit - k.key_active
+),
 picked AS (
 	SELECT id, ready_generation
-	FROM ranked
-	WHERE (job_limit <= 0 OR job_rank <= job_limit - job_active)
-	  AND (key_limit <= 0 OR COALESCE(concurrency_key, '') = '' OR key_rank <= key_limit - key_active)
+	FROM key_admitted
+	WHERE job_limit <= 0 OR job_rank <= job_limit - job_active
 	ORDER BY priority DESC, created_at, id
 	LIMIT $3
 ),
