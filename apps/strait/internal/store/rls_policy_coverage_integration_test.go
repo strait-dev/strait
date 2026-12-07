@@ -47,6 +47,11 @@ var rlsSeeds = []struct{ table, insert string }{
 	{"workflow_versions", `INSERT INTO workflow_versions (id, workflow_id, version, project_id, name, slug, enabled, timeout_secs, max_concurrent_runs) VALUES ('{workflow}:v1', '{workflow}', 1, '{p}', 'w', 'w', true, 0, 0)`},
 	{"workflow_version_steps", `INSERT INTO workflow_version_steps (id, workflow_version_id, step_ref, job_id) VALUES ('{workflow}:v1:a', '{workflow}:v1', 'a', '{job}')`},
 	{"workflow_runs", `INSERT INTO workflow_runs (workflow_id, project_id) VALUES ('{workflow}', '{p}')`},
+	{"event_export_dead", `INSERT INTO event_export_dead (event_id, project_id, topic, payload, error) VALUES (uuidv7(), '{p}', 'run.created', '{}', 'refused')`},
+	// Last: the seeds above publish events of their own, and each table is
+	// expected to hold one row per project.
+	{"event_outbox", `WITH captured AS (DELETE FROM event_outbox WHERE project_id = '{p}')
+		INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload) VALUES ('{p}', 'run.created', 'run', 'seed', '{}')`},
 }
 
 func seedRLSProject(t *testing.T, ctx context.Context, projectID string) {

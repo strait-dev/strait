@@ -1,0 +1,493 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"strait/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"go.opentelemetry.io/otel"
+)
+
+// OutboxTx is the transaction an event is published in.
+type OutboxTx = pgx.Tx
+
+// OutboxEvent is one row of event_outbox.
+type OutboxEvent struct {
+	Seq           int64
+	ID            string
+	ProjectID     string
+	EnvironmentID string
+	Topic         string
+	AggregateType string
+	AggregateID   string
+	Payload       json.RawMessage
+	TraceContext  string
+	CreatedAt     time.Time
+	Attempts      int
+}
+
+// OutboxOutcome is what one relay pass did with one event. An event with no
+// error is published. One with an error is retried at NextAttemptAt, or given up
+// on when Failed is set.
+type OutboxOutcome struct {
+	ID            string
+	Attempts      int
+	Error         string
+	NextAttemptAt *time.Time
+	Failed        bool
+}
+
+// OutboxBacklog describes what the relay has not delivered.
+type OutboxBacklog struct {
+	Pending   int64
+	OldestAge time.Duration
+	Failed    int64
+}
+
+// OutboxRunDetail holds the parts of a run that its events do not carry.
+type OutboxRunDetail struct {
+	TriggeredBy  string
+	JobVersionID string
+	CreatedAt    time.Time
+	Result       json.RawMessage
+	Error        string
+	Tags         json.RawMessage
+}
+
+// outboxNullable turns "" into NULL inside an array parameter.
+func outboxNullable(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// SQLState returns the PostgreSQL error code inside err, or "". It describes a
+// failure without repeating the values the failed statement held.
+func SQLState(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+	return ""
+}
+
+// OutboxScope returns the project the transaction is scoped to, or "" when it is
+// not scoped to one.
+func OutboxScope(ctx context.Context, tx OutboxTx) (string, error) {
+	var scope string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(current_setting('app.current_project_id', true), '')`).Scan(&scope); err != nil {
+		return "", fmt.Errorf("read transaction project: %w", err)
+	}
+	return scope, nil
+}
+
+// InsertOutboxEvents appends events in the given order. An event whose id is
+// already there is left as it is.
+//
+// The insert names no conflict target and returns nothing: either one would make
+// PostgreSQL apply the read policy to the new row, which a writer that is not
+// scoped to a project does not pass.
+func InsertOutboxEvents(ctx context.Context, tx OutboxTx, events []OutboxEvent) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertOutboxEvents")
+	defer span.End()
+
+	if len(events) == 0 {
+		return nil
+	}
+	var (
+		ids            = make([]string, len(events))
+		projects       = make([]string, len(events))
+		environments   = make([]*string, len(events))
+		topics         = make([]string, len(events))
+		aggregateTypes = make([]string, len(events))
+		aggregateIDs   = make([]string, len(events))
+		payloads       = make([]string, len(events))
+		traces         = make([]*string, len(events))
+	)
+	for i, e := range events {
+		ids[i] = e.ID
+		projects[i] = e.ProjectID
+		environments[i] = outboxNullable(e.EnvironmentID)
+		topics[i] = e.Topic
+		aggregateTypes[i] = e.AggregateType
+		aggregateIDs[i] = e.AggregateID
+		payloads[i] = string(e.Payload)
+		traces[i] = outboxNullable(e.TraceContext)
+	}
+
+	const query = `
+		INSERT INTO event_outbox (id, project_id, environment_id, topic, aggregate_type, aggregate_id, payload, trace_context)
+		SELECT e.id, e.project_id, e.environment_id, e.topic, e.aggregate_type, e.aggregate_id, e.payload::jsonb, e.trace_context
+		FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
+		     WITH ORDINALITY AS e(id, project_id, environment_id, topic, aggregate_type, aggregate_id, payload, trace_context, position)
+		ORDER BY e.position
+		ON CONFLICT DO NOTHING`
+	if _, err := tx.Exec(ctx, query, ids, projects, environments, topics, aggregateTypes, aggregateIDs, payloads, traces); err != nil {
+		return fmt.Errorf("insert outbox events: %w", err)
+	}
+	return nil
+}
+
+// AcquireOutboxFence raises the relay fence and returns the new value. It waits
+// for a pass in progress to finish.
+func (q *Queries) AcquireOutboxFence(ctx context.Context) (int64, error) {
+	var fence int64
+	if err := q.db.QueryRow(ctx, `UPDATE event_outbox_relay SET fence = fence + 1 WHERE id RETURNING fence`).Scan(&fence); err != nil {
+		return 0, fmt.Errorf("acquire outbox fence: %w", err)
+	}
+	return fence, nil
+}
+
+// HoldOutboxFence reports whether fence is still current, and holds it until the
+// transaction ends so that no other relay can take over in the middle of a pass.
+func (q *Queries) HoldOutboxFence(ctx context.Context, fence int64) (bool, error) {
+	var current int64
+	if err := q.db.QueryRow(ctx, `SELECT fence FROM event_outbox_relay WHERE id FOR SHARE`).Scan(&current); err != nil {
+		return false, fmt.Errorf("read outbox fence: %w", err)
+	}
+	return current == fence, nil
+}
+
+const outboxColumns = `seq, id::text, project_id::text, COALESCE(environment_id::text, ''), topic,
+	aggregate_type, aggregate_id, payload, COALESCE(trace_context, ''), created_at, attempts`
+
+// ListPendingOutboxEvents returns the events due for publishing, oldest first.
+// An event waits while an earlier one of the same aggregate is backing off, so
+// consumers see one aggregate's events in order.
+//
+// The scan is by publication state and not by a stored position: sequence values
+// are taken before commit, so a lower one can become visible after a higher one.
+func (q *Queries) ListPendingOutboxEvents(ctx context.Context, limit int) ([]OutboxEvent, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListPendingOutboxEvents")
+	defer span.End()
+
+	query := `
+		SELECT ` + outboxColumns + `
+		FROM event_outbox o
+		WHERE o.published_at IS NULL
+		  AND o.failed_at IS NULL
+		  AND (o.next_attempt_at IS NULL OR o.next_attempt_at <= now())
+		  AND NOT EXISTS (
+		      SELECT 1 FROM event_outbox earlier
+		      WHERE earlier.project_id = o.project_id
+		        AND earlier.aggregate_type = o.aggregate_type
+		        AND earlier.aggregate_id = o.aggregate_id
+		        AND earlier.published_at IS NULL
+		        AND earlier.failed_at IS NULL
+		        AND earlier.next_attempt_at > now()
+		        AND earlier.seq < o.seq)
+		ORDER BY o.seq
+		LIMIT $1`
+	return q.queryOutbox(ctx, query, limit)
+}
+
+// ListUnexportedOutboxEvents returns published events that the analytics export
+// has not taken, oldest first.
+func (q *Queries) ListUnexportedOutboxEvents(ctx context.Context, limit int) ([]OutboxEvent, error) {
+	query := `
+		SELECT ` + outboxColumns + `
+		FROM event_outbox
+		WHERE published_at IS NOT NULL AND exported_at IS NULL
+		ORDER BY seq
+		LIMIT $1`
+	return q.queryOutbox(ctx, query, limit)
+}
+
+func (q *Queries) queryOutbox(ctx context.Context, query string, limit int) ([]OutboxEvent, error) {
+	rows, err := q.db.Query(ctx, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list outbox events: %w", err)
+	}
+	defer rows.Close()
+
+	var events []OutboxEvent
+	for rows.Next() {
+		var e OutboxEvent
+		if err := rows.Scan(&e.Seq, &e.ID, &e.ProjectID, &e.EnvironmentID, &e.Topic,
+			&e.AggregateType, &e.AggregateID, &e.Payload, &e.TraceContext, &e.CreatedAt, &e.Attempts); err != nil {
+			return nil, fmt.Errorf("scan outbox event: %w", err)
+		}
+		events = append(events, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list outbox events: %w", err)
+	}
+	return events, nil
+}
+
+// MarkOutboxEvents records the outcome of a pass in one statement. With
+// exportDone, a published event needs no analytics export.
+func (q *Queries) MarkOutboxEvents(ctx context.Context, outcomes []OutboxOutcome, exportDone bool) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkOutboxEvents")
+	defer span.End()
+
+	if len(outcomes) == 0 {
+		return nil
+	}
+	var (
+		ids      = make([]string, len(outcomes))
+		attempts = make([]int, len(outcomes))
+		errs     = make([]*string, len(outcomes))
+		next     = make([]*time.Time, len(outcomes))
+		failed   = make([]bool, len(outcomes))
+	)
+	for i, o := range outcomes {
+		ids[i] = o.ID
+		attempts[i] = o.Attempts
+		errs[i] = outboxNullable(o.Error)
+		next[i] = o.NextAttemptAt
+		failed[i] = o.Failed
+	}
+
+	const query = `
+		UPDATE event_outbox o
+		SET published_at = CASE WHEN m.error IS NULL THEN now() END,
+		    exported_at = CASE WHEN m.error IS NULL AND $6 THEN now() END,
+		    attempts = m.attempts,
+		    last_error = COALESCE(m.error, o.last_error),
+		    next_attempt_at = m.next_attempt_at,
+		    failed_at = CASE WHEN m.failed THEN now() END
+		FROM unnest($1::uuid[], $2::int[], $3::text[], $4::timestamptz[], $5::bool[])
+		     AS m(id, attempts, error, next_attempt_at, failed)
+		WHERE o.id = m.id`
+	if _, err := q.db.Exec(ctx, query, ids, attempts, errs, next, failed, exportDone); err != nil {
+		return fmt.Errorf("mark outbox events: %w", err)
+	}
+	return nil
+}
+
+// MarkOutboxExported records that the analytics export is done with the events.
+func (q *Queries) MarkOutboxExported(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if _, err := q.db.Exec(ctx, `UPDATE event_outbox SET exported_at = now() WHERE id = ANY($1::uuid[])`, ids); err != nil {
+		return fmt.Errorf("mark outbox events exported: %w", err)
+	}
+	return nil
+}
+
+// RecordDeadExport keeps an event whose analytics row was refused.
+func (q *Queries) RecordDeadExport(ctx context.Context, e OutboxEvent, reason string) error {
+	const query = `
+		INSERT INTO event_export_dead (event_id, project_id, topic, payload, error)
+		VALUES ($1, $2, $3, $4::jsonb, $5)
+		ON CONFLICT (event_id) DO NOTHING`
+	if _, err := q.db.Exec(ctx, query, e.ID, e.ProjectID, e.Topic, string(e.Payload), reason); err != nil {
+		return fmt.Errorf("record dead export: %w", err)
+	}
+	return nil
+}
+
+// ReadOutboxBacklog reports the events waiting to be published and the ones the
+// relay gave up on.
+func (q *Queries) ReadOutboxBacklog(ctx context.Context) (OutboxBacklog, error) {
+	const query = `
+		SELECT pending.count, pending.age, failed.count
+		FROM (
+			SELECT count(*) AS count, COALESCE(EXTRACT(EPOCH FROM now() - min(created_at)), 0)::float8 AS age
+			FROM event_outbox
+			WHERE published_at IS NULL AND failed_at IS NULL
+		) pending,
+		(SELECT count(*) AS count FROM event_outbox WHERE failed_at IS NOT NULL) failed`
+	var (
+		backlog OutboxBacklog
+		seconds float64
+	)
+	if err := q.db.QueryRow(ctx, query).Scan(&backlog.Pending, &seconds, &backlog.Failed); err != nil {
+		return OutboxBacklog{}, fmt.Errorf("read outbox backlog: %w", err)
+	}
+	backlog.OldestAge = time.Duration(seconds * float64(time.Second))
+	return backlog, nil
+}
+
+// ListOutboxRunDetails returns what the sinks need about each run, from the live
+// table or the history table. A run that is gone has no entry.
+func (q *Queries) ListOutboxRunDetails(ctx context.Context, runIDs []string) (map[string]OutboxRunDetail, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxRunDetails")
+	defer span.End()
+
+	details := make(map[string]OutboxRunDetail, len(runIDs))
+	if len(runIDs) == 0 {
+		return details, nil
+	}
+	const query = `
+		SELECT id::text, triggered_by, COALESCE(job_version_id, ''), created_at, result, COALESCE(error, ''), tags
+		FROM job_runs
+		WHERE id = ANY($1::uuid[])
+		UNION ALL
+		SELECT h.id::text, h.triggered_by, COALESCE(h.job_version_id, ''), h.created_at, h.result, COALESCE(h.error, ''), h.tags
+		FROM job_runs_history h
+		WHERE h.id = ANY($1::uuid[])
+		  AND NOT EXISTS (SELECT 1 FROM job_runs r WHERE r.id = h.id)`
+	rows, err := q.db.Query(ctx, query, runIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list outbox run details: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id     string
+			d      OutboxRunDetail
+			result []byte
+			tags   []byte
+		)
+		if err := rows.Scan(&id, &d.TriggeredBy, &d.JobVersionID, &d.CreatedAt, &result, &d.Error, &tags); err != nil {
+			return nil, fmt.Errorf("scan outbox run detail: %w", err)
+		}
+		d.Result = result
+		d.Tags = tags
+		details[id] = d
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list outbox run details: %w", err)
+	}
+	return details, nil
+}
+
+// RunWebhookDeliveryExists reports whether the transaction that began at writtenAt
+// already wrote this delivery. A writer that creates deliveries with the state
+// change shares the event's transaction time.
+func (q *Queries) RunWebhookDeliveryExists(ctx context.Context, runID, subscriptionID, eventType string, writtenAt time.Time) (bool, error) {
+	const query = `
+		SELECT EXISTS (
+			SELECT 1 FROM webhook_deliveries
+			WHERE run_id = $1 AND subscription_id = $2 AND created_at = $4 AND payload->>'type' = $3)`
+	var exists bool
+	if err := q.db.QueryRow(ctx, query, runID, subscriptionID, eventType, writtenAt).Scan(&exists); err != nil {
+		return false, fmt.Errorf("find run webhook delivery: %w", err)
+	}
+	return exists, nil
+}
+
+const outboxPartitionPrefix = "event_outbox_p"
+
+// outboxDay returns the start of the UTC day that t is in.
+func outboxDay(t time.Time) time.Time {
+	return t.UTC().Truncate(24 * time.Hour)
+}
+
+// EnsureOutboxPartitions creates the day partitions from the day of from through
+// days more. A day whose rows already sit in the default partition is skipped:
+// PostgreSQL cannot attach a partition over them.
+func (q *Queries) EnsureOutboxPartitions(ctx context.Context, from time.Time, days int) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.EnsureOutboxPartitions")
+	defer span.End()
+
+	for i := range days + 1 {
+		day := outboxDay(from).AddDate(0, 0, i)
+		name := outboxPartitionPrefix + day.Format("20060102")
+		exists, err := q.PartitionExists(ctx, name)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		lower := domain.RetentionCutoffID(day).String()
+		upper := domain.RetentionCutoffID(day.AddDate(0, 0, 1)).String()
+
+		var blocked bool
+		if err := q.db.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM event_outbox_default WHERE id >= $1 AND id < $2)`, lower, upper,
+		).Scan(&blocked); err != nil {
+			return fmt.Errorf("check default outbox partition: %w", err)
+		}
+		if blocked {
+			continue
+		}
+		// DDL takes no bind parameters. The name is built from a date and the
+		// bounds are formatted UUIDs.
+		ddl := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s PARTITION OF event_outbox FOR VALUES FROM ('%s') TO ('%s')
+			WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02)`,
+			pgx.Identifier{name}.Sanitize(), lower, upper)
+		if _, err := q.db.Exec(ctx, ddl); err != nil {
+			return fmt.Errorf("create outbox partition %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// outboxKeeps matches a row that must not be removed yet: one still to publish or
+// export, or one given up on after the cutoff.
+const outboxKeeps = `(published_at IS NULL AND failed_at IS NULL)
+	OR (published_at IS NOT NULL AND exported_at IS NULL)
+	OR failed_at >= $1`
+
+// PruneOutbox removes the day partitions that ended before doneBefore and hold
+// no row that must be kept, and clears the same rows out of the default
+// partition. Events given up on are kept until failedBefore passes them. It
+// returns the number of partitions dropped.
+func (q *Queries) PruneOutbox(ctx context.Context, doneBefore, failedBefore time.Time) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.PruneOutbox")
+	defer span.End()
+
+	names, err := q.listOutboxPartitions(ctx)
+	if err != nil {
+		return 0, err
+	}
+	dropped := 0
+	for _, name := range names {
+		day, err := time.Parse("20060102", strings.TrimPrefix(name, outboxPartitionPrefix))
+		if err != nil || day.AddDate(0, 0, 1).After(doneBefore) {
+			continue
+		}
+		table := pgx.Identifier{name}.Sanitize()
+		err = q.withTx(ctx, func(tx *Queries) error {
+			if _, err := tx.db.Exec(ctx, "LOCK TABLE "+table+" IN ACCESS EXCLUSIVE MODE"); err != nil {
+				return fmt.Errorf("lock outbox partition: %w", err)
+			}
+			var keep bool
+			if err := tx.db.QueryRow(ctx,
+				"SELECT EXISTS (SELECT 1 FROM "+table+" WHERE "+outboxKeeps+")", failedBefore,
+			).Scan(&keep); err != nil {
+				return fmt.Errorf("check outbox partition: %w", err)
+			}
+			if keep {
+				return nil
+			}
+			if _, err := tx.db.Exec(ctx, "DROP TABLE "+table); err != nil {
+				return fmt.Errorf("drop outbox partition: %w", err)
+			}
+			dropped++
+			return nil
+		})
+		if err != nil && !errors.Is(err, context.Canceled) {
+			return dropped, fmt.Errorf("prune outbox partition %s: %w", name, err)
+		}
+	}
+
+	if _, err := q.db.Exec(ctx,
+		"DELETE FROM event_outbox_default WHERE created_at < $2 AND NOT COALESCE("+outboxKeeps+", FALSE)",
+		failedBefore, doneBefore,
+	); err != nil {
+		return dropped, fmt.Errorf("prune default outbox partition: %w", err)
+	}
+	return dropped, nil
+}
+
+func (q *Queries) listOutboxPartitions(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, `
+		SELECT c.relname
+		FROM pg_inherits i
+		JOIN pg_class c ON c.oid = i.inhrelid
+		WHERE i.inhparent = 'event_outbox'::regclass AND c.relname LIKE 'event\_outbox\_p%'
+		ORDER BY c.relname`)
+	if err != nil {
+		return nil, fmt.Errorf("list outbox partitions: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list outbox partitions: %w", err)
+	}
+	return names, nil
+}

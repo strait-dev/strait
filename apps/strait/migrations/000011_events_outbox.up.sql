@@ -1,0 +1,491 @@
+-- Event outbox: the table every committed change that others must hear about is written to, in
+-- the transaction that made the change, and the triggers that capture changes whose writers do
+-- not publish from Go.
+
+-- seq is the order the relay publishes in. id is the event id consumers deduplicate on; it is a
+-- UUIDv7, so a range of ids is a range of time and the table is partitioned by day on it.
+CREATE TABLE event_outbox (
+    seq bigint GENERATED ALWAYS AS IDENTITY,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    environment_id uuid,
+    topic text NOT NULL,
+    aggregate_type text NOT NULL,
+    aggregate_id text NOT NULL,
+    payload jsonb NOT NULL,
+    trace_context text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    published_at timestamp with time zone,
+    exported_at timestamp with time zone,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone,
+    last_error text,
+    failed_at timestamp with time zone,
+    CONSTRAINT event_outbox_pkey PRIMARY KEY (id)
+)
+PARTITION BY RANGE (id);
+
+-- Rows land here only when no day partition covers their id.
+CREATE TABLE event_outbox_default PARTITION OF event_outbox DEFAULT
+WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
+
+-- The first days. The relay creates later ones ahead of time.
+DO $$
+DECLARE
+    day date;
+    lower_ms bigint;
+BEGIN
+    FOR day IN
+        SELECT generate_series(
+            (now() AT TIME ZONE 'UTC')::date - 1,
+            (now() AT TIME ZONE 'UTC')::date + 7,
+            interval '1 day')::date
+    LOOP
+        lower_ms := (extract(epoch FROM day::timestamp AT TIME ZONE 'UTC') * 1000)::bigint;
+        EXECUTE format(
+            'CREATE TABLE %I PARTITION OF event_outbox FOR VALUES FROM (%L) TO (%L) '
+            'WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02)',
+            'event_outbox_p' || to_char(day, 'YYYYMMDD'),
+            (lpad(to_hex(lower_ms), 12, '0') || repeat('0', 20))::uuid,
+            (lpad(to_hex(lower_ms + 86400000), 12, '0') || repeat('0', 20))::uuid
+        );
+    END LOOP;
+END
+$$;
+
+-- tenant-index: queue-scan
+CREATE INDEX idx_event_outbox_pending ON event_outbox (seq)
+    WHERE published_at IS NULL AND failed_at IS NULL;
+
+CREATE INDEX idx_event_outbox_backoff ON event_outbox (project_id, aggregate_type, aggregate_id, seq)
+    WHERE published_at IS NULL AND failed_at IS NULL AND next_attempt_at IS NOT NULL;
+
+-- tenant-index: queue-scan
+CREATE INDEX idx_event_outbox_unexported ON event_outbox (seq)
+    WHERE published_at IS NOT NULL AND exported_at IS NULL;
+
+-- tenant-index: queue-scan
+CREATE INDEX idx_event_outbox_failed ON event_outbox (seq) WHERE failed_at IS NOT NULL;
+
+-- A project reads and writes only its own events. A writer that never set the project is server
+-- code acting across projects: it may insert, as the capture triggers must for every writer, and
+-- still reads nothing.
+ALTER TABLE event_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_outbox FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON event_outbox
+    USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)))
+    WITH CHECK (((project_id = rls_project_id()) OR (COALESCE(current_setting('app.current_project_id'::text, true), ''::text) = ''::text)));
+
+-- Events whose analytics row ClickHouse refused. The rest of their batch is exported, and these
+-- are kept for a person to look at.
+CREATE TABLE event_export_dead (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    event_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    topic text NOT NULL,
+    payload jsonb NOT NULL,
+    error text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT event_export_dead_pkey PRIMARY KEY (id),
+    CONSTRAINT event_export_dead_event_key UNIQUE (event_id)
+);
+
+CREATE INDEX idx_event_export_dead_project ON event_export_dead (project_id, created_at);
+
+ALTER TABLE event_export_dead ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_export_dead FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON event_export_dead
+    USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+
+-- One row. A relay that takes over raises the fence, and a pass of the relay it replaced sees a
+-- fence that is no longer its own and writes nothing.
+CREATE TABLE event_outbox_relay (
+    id boolean DEFAULT true NOT NULL,
+    fence bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT event_outbox_relay_pkey PRIMARY KEY (id),
+    CONSTRAINT event_outbox_relay_single_row CHECK (id)
+);
+
+INSERT INTO event_outbox_relay DEFAULT VALUES;
+
+-- Wakes the relay. PostgreSQL delivers the notification only when the transaction commits, and
+-- folds repeats within one transaction into one.
+CREATE FUNCTION notify_event_outbox() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM inserted) THEN
+        PERFORM pg_notify('strait_outbox', '');
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER event_outbox_notify AFTER INSERT ON event_outbox
+    REFERENCING NEW TABLE AS inserted
+    FOR EACH STATEMENT EXECUTE FUNCTION notify_event_outbox();
+
+-- Capture triggers. Payloads hold ids, states and times, never inputs, outputs, errors, tags or
+-- secrets; a sink that needs those reads them when it publishes.
+
+CREATE FUNCTION capture_job_run_created() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT r.project_id, s.environment_id, 'run.created', 'run', r.id::text,
+           jsonb_build_object(
+               'run_id', r.id, 'job_id', r.job_id, 'project_id', r.project_id,
+               'state', r.status, 'attempt', r.attempt, 'execution_mode', r.execution_mode,
+               'created_at', r.created_at, 'scheduled_at', r.scheduled_at)
+    FROM new_runs r
+    LEFT JOIN job_run_state s ON s.run_id = r.id;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON job_runs
+    REFERENCING NEW TABLE AS new_runs
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_job_run_created();
+
+CREATE FUNCTION capture_job_run_deleted() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT r.project_id, 'run.deleted', 'run', r.id::text,
+           jsonb_build_object(
+               'run_id', r.id, 'job_id', r.job_id, 'project_id', r.project_id,
+               'state', r.status, 'attempt', r.attempt, 'execution_mode', r.execution_mode,
+               'created_at', r.created_at)
+    FROM old_runs r;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER event_capture_delete AFTER DELETE ON job_runs
+    REFERENCING OLD TABLE AS old_runs
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_job_run_deleted();
+
+-- A run's state moves in job_run_state, job_run_active_claims and job_run_terminal_state.
+-- A queued run that returns to the queue after a claim keeps its status, so a new ready
+-- generation counts as a move when it follows a claim or starts a new attempt.
+CREATE FUNCTION capture_job_run_state_moved() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT n.project_id, n.environment_id, 'run.state_changed', 'run', n.run_id::text,
+           jsonb_build_object(
+               'run_id', n.run_id, 'job_id', n.job_id, 'project_id', n.project_id,
+               'state', n.status, 'attempt', n.attempt, 'execution_mode', n.execution_mode,
+               'scheduled_at', n.scheduled_at, 'started_at', n.started_at, 'finished_at', n.finished_at)
+    FROM new_states n
+    JOIN old_states o ON o.run_id = n.run_id
+    WHERE n.status IS DISTINCT FROM o.status
+       OR (n.status = 'queued'
+           AND n.ready_generation IS DISTINCT FROM o.ready_generation
+           AND (n.attempt IS DISTINCT FROM o.attempt
+                OR EXISTS (SELECT 1 FROM job_run_active_claims c
+                           WHERE c.run_id = o.run_id AND c.ready_generation = o.ready_generation)));
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER event_capture_update AFTER UPDATE ON job_run_state
+    REFERENCING OLD TABLE AS old_states NEW TABLE AS new_states
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_job_run_state_moved();
+
+CREATE FUNCTION capture_job_run_claimed() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT s.project_id, s.environment_id, 'run.state_changed', 'run', c.run_id::text,
+           jsonb_build_object(
+               'run_id', c.run_id, 'job_id', s.job_id, 'project_id', s.project_id,
+               'state', 'running', 'attempt', c.attempt, 'execution_mode', s.execution_mode,
+               'scheduled_at', s.scheduled_at, 'started_at', c.started_at)
+    FROM new_claims c
+    JOIN job_run_state s ON s.run_id = c.run_id;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON job_run_active_claims
+    REFERENCING NEW TABLE AS new_claims
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_job_run_claimed();
+
+CREATE FUNCTION capture_job_run_finished() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT t.project_id, t.environment_id, 'run.state_changed', 'run', t.run_id::text,
+           jsonb_build_object(
+               'run_id', t.run_id, 'job_id', t.job_id, 'project_id', t.project_id,
+               'state', t.status, 'attempt', t.attempt, 'execution_mode', t.execution_mode,
+               'scheduled_at', t.scheduled_at, 'started_at', t.started_at, 'finished_at', t.finished_at)
+    FROM new_terminals t;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON job_run_terminal_state
+    REFERENCING NEW TABLE AS new_terminals
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_job_run_finished();
+
+-- Workflow runs, workflow step runs and event triggers publish when they appear, change status
+-- and disappear. Topics are <prefix>.created, <prefix>.state_changed and <prefix>.deleted.
+
+CREATE FUNCTION capture_workflow_run() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+        SELECT n.project_id, 'workflow_run.state_changed', 'workflow_run', n.id::text,
+               jsonb_build_object(
+                   'workflow_run_id', n.id, 'workflow_id', n.workflow_id, 'project_id', n.project_id,
+                   'state', n.status, 'created_at', n.created_at,
+                   'started_at', n.started_at, 'finished_at', n.finished_at)
+        FROM changed n
+        JOIN previous o ON o.id = n.id
+        WHERE n.status IS DISTINCT FROM o.status;
+    ELSE
+        INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+        SELECT n.project_id,
+               CASE TG_OP WHEN 'INSERT' THEN 'workflow_run.created' ELSE 'workflow_run.deleted' END,
+               'workflow_run', n.id::text,
+               jsonb_build_object(
+                   'workflow_run_id', n.id, 'workflow_id', n.workflow_id, 'project_id', n.project_id,
+                   'state', n.status, 'created_at', n.created_at,
+                   'started_at', n.started_at, 'finished_at', n.finished_at)
+        FROM changed n;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON workflow_runs
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_workflow_run();
+CREATE TRIGGER event_capture_update AFTER UPDATE ON workflow_runs
+    REFERENCING OLD TABLE AS previous NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_workflow_run();
+CREATE TRIGGER event_capture_delete AFTER DELETE ON workflow_runs
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_workflow_run();
+
+CREATE FUNCTION capture_workflow_step_run() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+        SELECT COALESCE(w.project_id, '00000000-0000-0000-0000-000000000000'::uuid),
+               'workflow_step_run.state_changed', 'workflow_step_run', n.id::text,
+               jsonb_build_object(
+                   'step_run_id', n.id, 'workflow_run_id', n.workflow_run_id,
+                   'workflow_id', w.workflow_id, 'project_id', w.project_id,
+                   'step_ref', n.step_ref, 'state', n.status, 'attempt', n.attempt,
+                   'created_at', n.created_at, 'started_at', n.started_at, 'finished_at', n.finished_at)
+        FROM changed n
+        JOIN previous o ON o.id = n.id
+        LEFT JOIN workflow_runs w ON w.id = n.workflow_run_id
+        WHERE n.status IS DISTINCT FROM o.status;
+    ELSE
+        INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+        SELECT COALESCE(w.project_id, '00000000-0000-0000-0000-000000000000'::uuid),
+               CASE TG_OP WHEN 'INSERT' THEN 'workflow_step_run.created' ELSE 'workflow_step_run.deleted' END,
+               'workflow_step_run', n.id::text,
+               jsonb_build_object(
+                   'step_run_id', n.id, 'workflow_run_id', n.workflow_run_id,
+                   'workflow_id', w.workflow_id, 'project_id', w.project_id,
+                   'step_ref', n.step_ref, 'state', n.status, 'attempt', n.attempt,
+                   'created_at', n.created_at, 'started_at', n.started_at, 'finished_at', n.finished_at)
+        FROM changed n
+        LEFT JOIN workflow_runs w ON w.id = n.workflow_run_id;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON workflow_step_runs
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_workflow_step_run();
+CREATE TRIGGER event_capture_update AFTER UPDATE ON workflow_step_runs
+    REFERENCING OLD TABLE AS previous NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_workflow_step_run();
+CREATE TRIGGER event_capture_delete AFTER DELETE ON workflow_step_runs
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_workflow_step_run();
+
+CREATE FUNCTION capture_event_trigger() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+        SELECT n.project_id, n.environment_id, 'event_trigger.state_changed', 'event_trigger', n.id,
+               jsonb_build_object(
+                   'event_trigger_id', n.id, 'project_id', n.project_id, 'source_type', n.source_type,
+                   'workflow_run_id', n.workflow_run_id, 'job_run_id', n.job_run_id,
+                   'state', n.status, 'created_at', n.created_at, 'received_at', n.received_at)
+        FROM changed n
+        JOIN previous o ON o.id = n.id
+        WHERE n.status IS DISTINCT FROM o.status;
+    ELSE
+        INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+        SELECT n.project_id, n.environment_id,
+               CASE TG_OP WHEN 'INSERT' THEN 'event_trigger.created' ELSE 'event_trigger.deleted' END,
+               'event_trigger', n.id,
+               jsonb_build_object(
+                   'event_trigger_id', n.id, 'project_id', n.project_id, 'source_type', n.source_type,
+                   'workflow_run_id', n.workflow_run_id, 'job_run_id', n.job_run_id,
+                   'state', n.status, 'created_at', n.created_at, 'received_at', n.received_at)
+        FROM changed n;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON event_triggers
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_event_trigger();
+CREATE TRIGGER event_capture_update AFTER UPDATE ON event_triggers
+    REFERENCING OLD TABLE AS previous NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_event_trigger();
+CREATE TRIGGER event_capture_delete AFTER DELETE ON event_triggers
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_event_trigger();
+
+-- Cache invalidation. One event per changed row of a table the API and workers cache, carrying
+-- the parts of its cache key and the row's cache_version. The relay turns it into the key.
+-- The trigger argument is the aggregate type.
+CREATE FUNCTION capture_cache_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT COALESCE((c.doc->>'project_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid),
+           'cache.' || TG_ARGV[0], TG_ARGV[0],
+           COALESCE(c.doc->>'id', c.doc->>'project_id'),
+           jsonb_strip_nulls(jsonb_build_object(
+               'id', c.doc->>'id', 'project_id', c.doc->>'project_id', 'user_id', c.doc->>'user_id',
+               'job_id', c.doc->>'job_id', 'key_hash', c.doc->>'key_hash',
+               'version', (c.doc->>'cache_version')::bigint))
+    FROM (SELECT to_jsonb(r) AS doc FROM changed r) c;
+    RETURN NULL;
+END;
+$$;
+
+-- An API key's last use is not part of what is cached, so it publishes nothing.
+CREATE FUNCTION capture_api_key_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT n.project_id, n.environment_id, 'cache.api_key', 'api_key', n.id::text,
+           jsonb_build_object(
+               'id', n.id, 'project_id', n.project_id, 'key_hash', n.key_hash, 'version', n.cache_version)
+    FROM changed n
+    JOIN previous o ON o.id = n.id
+    WHERE (to_jsonb(n) - 'last_used_at' - 'cache_version') IS DISTINCT FROM (to_jsonb(o) - 'last_used_at' - 'cache_version');
+    RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION capture_job_dependency_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+    SELECT COALESCE(j.project_id, '00000000-0000-0000-0000-000000000000'::uuid),
+           'cache.job_dependency', 'job_dependency', d.id::text,
+           jsonb_build_object('id', d.id, 'job_id', d.job_id, 'version', d.cache_version)
+    FROM changed d
+    LEFT JOIN jobs j ON j.id = d.job_id;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON api_keys
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('api_key');
+CREATE TRIGGER event_capture_update AFTER UPDATE ON api_keys
+    REFERENCING OLD TABLE AS previous NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_api_key_change();
+CREATE TRIGGER event_capture_delete AFTER DELETE ON api_keys
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('api_key');
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON project_roles
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('project_role');
+CREATE TRIGGER event_capture_update AFTER UPDATE ON project_roles
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('project_role');
+CREATE TRIGGER event_capture_delete AFTER DELETE ON project_roles
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('project_role');
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON project_member_roles
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('member_permission');
+CREATE TRIGGER event_capture_update AFTER UPDATE ON project_member_roles
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('member_permission');
+CREATE TRIGGER event_capture_delete AFTER DELETE ON project_member_roles
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('member_permission');
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON resource_policies
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('member_permission');
+CREATE TRIGGER event_capture_update AFTER UPDATE ON resource_policies
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('member_permission');
+CREATE TRIGGER event_capture_delete AFTER DELETE ON resource_policies
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('member_permission');
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON tag_policies
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('member_permission');
+CREATE TRIGGER event_capture_update AFTER UPDATE ON tag_policies
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('member_permission');
+CREATE TRIGGER event_capture_delete AFTER DELETE ON tag_policies
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('member_permission');
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON project_quotas
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('project_quota');
+CREATE TRIGGER event_capture_update AFTER UPDATE ON project_quotas
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('project_quota');
+CREATE TRIGGER event_capture_delete AFTER DELETE ON project_quotas
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('project_quota');
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON jobs
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('job');
+CREATE TRIGGER event_capture_update AFTER UPDATE ON jobs
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('job');
+CREATE TRIGGER event_capture_delete AFTER DELETE ON jobs
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_cache_change('job');
+
+CREATE TRIGGER event_capture_insert AFTER INSERT ON job_dependencies
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_job_dependency_change();
+CREATE TRIGGER event_capture_update AFTER UPDATE ON job_dependencies
+    REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_job_dependency_change();
+CREATE TRIGGER event_capture_delete AFTER DELETE ON job_dependencies
+    REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION capture_job_dependency_change();

@@ -61,6 +61,7 @@ var schemaOtherIDs = map[string]string{
 	"queue_batches":               "bigint",
 	"workflow_progression_events": "bigint",
 	// Single-row tables.
+	"event_outbox_relay":     "boolean",
 	"queue_batch_seal_state": "boolean",
 	"schema_version":         "integer",
 	// Ids issued outside Strait or built from other values.
@@ -74,6 +75,8 @@ var schemaOtherIDs = map[string]string{
 
 // Columns named like a reference that hold text on purpose.
 var schemaTextReferences = map[string]bool{
+	// An event trigger's id is text, so the column that names any aggregate is too.
+	"event_outbox.aggregate_id":                  true,
 	"anomaly_settings.org_id":                    true,
 	"api_keys.org_id":                            true,
 	"billing_cost_events.org_id":                 true,

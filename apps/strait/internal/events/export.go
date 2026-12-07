@@ -1,0 +1,177 @@
+package events
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"strait/internal/clickhouse"
+	"strait/internal/store"
+)
+
+const (
+	exportTimeout = 30 * time.Second
+	sinkAnalytics = "analytics"
+	// exportRejected is what the dead table records. The driver's own error can
+	// repeat the row.
+	exportRejected = "analytics store refused the row"
+)
+
+// export copies published run results to the analytics store while this node
+// leads. It runs apart from publication, so a slow store delays nothing else.
+func (r *Relay) export(ctx context.Context) {
+	for sleep(ctx, r.cfg.PollInterval) {
+		for r.leader.Load() && ctx.Err() == nil {
+			scanned, err := r.exportPass(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					recordSinkError(ctx, sinkAnalytics)
+					r.cfg.Logger.Warn("export outbox events", "error", err)
+				}
+				break
+			}
+			if scanned < r.cfg.BatchSize {
+				break
+			}
+		}
+	}
+}
+
+// ExportPending exports one batch of published events. With no analytics store
+// it does nothing.
+func (r *Relay) ExportPending(ctx context.Context) error {
+	if r.cfg.Analytics == nil {
+		return nil
+	}
+	_, err := r.exportPass(ctx)
+	return err
+}
+
+type pendingExport struct {
+	event  store.OutboxEvent
+	record any
+}
+
+func (r *Relay) exportPass(ctx context.Context) (int, error) {
+	var (
+		ids     []string
+		pending []pendingExport
+	)
+	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
+		if err := tx.ClearProjectContext(ctx); err != nil {
+			return err
+		}
+		batch, err := tx.ListUnexportedOutboxEvents(ctx, r.cfg.BatchSize)
+		if err != nil || len(batch) == 0 {
+			return err
+		}
+		var runIDs []string
+		for _, event := range batch {
+			ids = append(ids, event.ID)
+			if run, ok := decodeRun(event); ok && finished(event, run) {
+				runIDs = append(runIDs, run.RunID)
+			}
+		}
+		slices.Sort(runIDs)
+		details, err := tx.ListOutboxRunDetails(ctx, slices.Compact(runIDs))
+		if err != nil {
+			return err
+		}
+		for _, event := range batch {
+			if run, ok := decodeRun(event); ok && finished(event, run) {
+				pending = append(pending, pendingExport{event: event, record: analyticsRecord(event, run, details[run.RunID])})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("read events to export: %w", err)
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+
+	refused, err := r.insertAnalytics(ctx, pending)
+	if err != nil {
+		return 0, err
+	}
+	err = r.cfg.Store.InTx(ctx, func(tx Store) error {
+		if err := tx.ClearProjectContext(ctx); err != nil {
+			return err
+		}
+		for _, event := range refused {
+			if err := tx.RecordDeadExport(ctx, event, exportRejected); err != nil {
+				return err
+			}
+		}
+		return tx.MarkOutboxExported(ctx, ids)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("mark events exported: %w", err)
+	}
+	return len(ids), nil
+}
+
+// insertAnalytics writes the batch, and when the store is up but refuses it,
+// writes row by row to find the rows it refuses. An error means nothing should be
+// marked: the batch is tried again.
+func (r *Relay) insertAnalytics(ctx context.Context, pending []pendingExport) ([]store.OutboxEvent, error) {
+	if len(pending) == 0 {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, exportTimeout)
+	defer cancel()
+
+	records := make([]any, len(pending))
+	for i, p := range pending {
+		records[i] = p.record
+	}
+	batchErr := r.cfg.Analytics.Insert(ctx, records)
+	if batchErr == nil {
+		return nil, nil
+	}
+	if !r.cfg.Analytics.Healthy(ctx) {
+		return nil, fmt.Errorf("insert analytics rows: %w", batchErr)
+	}
+
+	var refused []store.OutboxEvent
+	for i, p := range pending {
+		if err := r.cfg.Analytics.Insert(ctx, records[i:i+1]); err != nil {
+			if !r.cfg.Analytics.Healthy(ctx) {
+				return nil, fmt.Errorf("insert analytics row: %w", err)
+			}
+			refused = append(refused, p.event)
+		}
+	}
+	// A store that refuses every one of several rows is failing, not judging them.
+	if len(refused) == len(pending) && len(pending) > 1 {
+		return nil, fmt.Errorf("insert analytics rows: %w", batchErr)
+	}
+	return refused, nil
+}
+
+// analyticsRecord is the analytics row of a finished run, in the event's project.
+func analyticsRecord(event store.OutboxEvent, run runPayload, detail store.OutboxRunDetail) clickhouse.RunAnalyticsRecord {
+	record := clickhouse.RunAnalyticsRecord{
+		RunID:         run.RunID,
+		JobID:         run.JobID,
+		ProjectID:     event.ProjectID,
+		Status:        run.State,
+		ExecutionMode: run.ExecutionMode,
+		Attempt:       run.Attempt,
+		TriggeredBy:   detail.TriggeredBy,
+		Tags:          string(detail.Tags),
+		JobVersionID:  detail.JobVersionID,
+		CreatedAt:     detail.CreatedAt,
+		StartedAt:     run.StartedAt,
+		FinishedAt:    run.FinishedAt,
+	}
+	if record.CreatedAt.IsZero() {
+		record.CreatedAt = event.CreatedAt
+	}
+	if run.StartedAt != nil && run.FinishedAt != nil && run.FinishedAt.After(*run.StartedAt) {
+		record.DurationMs = uint64(run.FinishedAt.Sub(*run.StartedAt).Milliseconds()) //nolint:gosec // positive by the After check.
+	}
+	return record
+}

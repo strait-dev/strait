@@ -1,0 +1,31 @@
+package domain
+
+// Realtime feeds of a project. Each is one pub/sub channel.
+const (
+	RealtimeRuns          = "job_runs"
+	RealtimeWorkflowRuns  = "workflow_runs"
+	RealtimeEventTriggers = "event_triggers"
+)
+
+// RealtimeChannel returns the pub/sub channel of one project's feed. The project
+// is part of the name, so a subscriber never receives another project's events.
+func RealtimeChannel(projectID, feed string) string {
+	return "events:project:" + projectID + ":" + feed
+}
+
+// RunEventType returns the webhook event type announcing that a run entered a
+// state.
+func RunEventType(state RunStateName) string {
+	return "run." + string(state)
+}
+
+// SubscribableWebhookEventTypes returns every event type a webhook subscription
+// may name: one per run state, and the workflow and SLO events.
+func SubscribableWebhookEventTypes() []string {
+	states := RunStates()
+	types := make([]string, 0, len(states)+3)
+	for _, state := range states {
+		types = append(types, RunEventType(state))
+	}
+	return append(types, WebhookEventWorkflowCompleted, WebhookEventWorkflowFailed, WebhookEventSLOBudgetWarning)
+}

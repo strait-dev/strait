@@ -445,6 +445,21 @@ func estimateRecordValueBytes(v reflect.Value) int {
 	}
 }
 
+// Insert writes records now, bypassing the buffer, for a caller that must know
+// whether they were accepted.
+func (e *Exporter) Insert(ctx context.Context, records []any) error {
+	if e == nil {
+		return fmt.Errorf("clickhouse insert: exporter is not configured")
+	}
+	return e.insertBatch(ctx, records)
+}
+
+// Healthy reports whether ClickHouse answers, so a caller can tell a refused
+// record from an outage.
+func (e *Exporter) Healthy(ctx context.Context) bool {
+	return e != nil && e.client != nil && e.client.Healthy(ctx)
+}
+
 // insertBatch writes a batch of records to ClickHouse, grouped by record type.
 func (e *Exporter) insertBatch(ctx context.Context, batch []any) error {
 	if len(batch) == 0 || e.client == nil {

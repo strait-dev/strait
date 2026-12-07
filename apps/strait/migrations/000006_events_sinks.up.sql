@@ -250,13 +250,3 @@ ALTER TABLE ONLY webhook_deliveries
 
 ALTER TABLE ONLY webhook_deliveries
     ADD CONSTRAINT webhook_deliveries_workflow_run_id_fkey FOREIGN KEY (workflow_run_id) REFERENCES workflow_runs(id) ON DELETE SET NULL;
-
--- The publication belongs to the operator's database setup. When it exists, partitioned tables
--- publish under the root table name, so the CDC consumer sees job_runs rather than a partition.
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'sequin_strait_pub') THEN
-        ALTER PUBLICATION sequin_strait_pub SET (publish_via_partition_root = true);
-    END IF;
-END
-$$;

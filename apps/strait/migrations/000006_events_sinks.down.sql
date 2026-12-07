@@ -8,5 +8,3 @@ DROP TABLE IF EXISTS
     event_triggers,
     event_subscriptions,
     event_sources;
--- The publication option set above stays: the publication is the operator's, and its own
--- setup creates it with the same value.
