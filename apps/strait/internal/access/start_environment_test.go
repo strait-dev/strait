@@ -42,6 +42,15 @@ func (f startTargetsFake) GetWorkflow(_ context.Context, id string) (*domain.Wor
 	return &domain.Workflow{ID: id, Version: version}, nil
 }
 
+// Slugs equal ids in this fake.
+func (f startTargetsFake) GetJobBySlug(ctx context.Context, _, slug string) (*domain.Job, error) {
+	return f.GetJob(ctx, slug)
+}
+
+func (f startTargetsFake) GetWorkflowBySlug(ctx context.Context, _, slug string) (*domain.Workflow, error) {
+	return f.GetWorkflow(ctx, slug)
+}
+
 func (f startTargetsFake) ListStepsByWorkflowVersion(_ context.Context, id string, version int) ([]domain.WorkflowStep, error) {
 	return f.steps[id][version], nil
 }
@@ -115,6 +124,51 @@ func TestStartEnvironment(t *testing.T) {
 		})
 	}
 
+	t.Run("steps about to be saved are checked like a stored workflow", func(t *testing.T) {
+		t.Parallel()
+		for name, tc := range map[string]struct {
+			steps   []domain.WorkflowStep
+			allowed bool
+		}{
+			"jobs in the environment": {[]domain.WorkflowStep{job("here"), approval}, true},
+			"one job elsewhere":       {[]domain.WorkflowStep{job("here"), job("there")}, false},
+			"a sub-workflow outside":  {[]domain.WorkflowStep{job("here"), sub("mixed")}, false},
+			"no job at all":           {[]domain.WorkflowStep{approval}, false},
+		} {
+			err := targets.CheckStepsEnvironment(context.Background(), bound, tc.steps)
+			if tc.allowed {
+				require.NoError(t, err, name)
+				continue
+			}
+			assert.ErrorIs(t, err, ErrForbidden, name)
+		}
+	})
+
+	t.Run("a chain is checked by the slugs it names", func(t *testing.T) {
+		t.Parallel()
+		for name, tc := range map[string]struct {
+			job     domain.Job
+			allowed bool
+		}{
+			"no chain":                      {domain.Job{}, true},
+			"a job inside":                  {domain.Job{OnCompleteTriggerJob: "here"}, true},
+			"a workflow inside":             {domain.Job{OnFailureTriggerWorkflow: "local"}, true},
+			"a job elsewhere":               {domain.Job{OnFailureTriggerJob: "there"}, false},
+			"a workflow elsewhere":          {domain.Job{OnCompleteTriggerWorkflow: "mixed"}, false},
+			"a slug that names no job":      {domain.Job{OnCompleteTriggerJob: "later"}, false},
+			"a slug that names no workflow": {domain.Job{OnCompleteTriggerWorkflow: "later"}, false},
+			"itself":                        {domain.Job{Slug: "new", EnvironmentID: "env-a", OnFailureTriggerJob: "new"}, true},
+			"itself, saved elsewhere":       {domain.Job{Slug: "new", EnvironmentID: "env-b", OnFailureTriggerJob: "new"}, false},
+		} {
+			err := targets.CheckChainEnvironment(context.Background(), bound, &tc.job)
+			if tc.allowed {
+				require.NoError(t, err, name)
+				continue
+			}
+			assert.ErrorIs(t, err, ErrForbidden, name)
+		}
+	})
+
 	t.Run("a rerun is checked against the version it runs", func(t *testing.T) {
 		t.Parallel()
 		reruns := StartTargets{Store: startTargetsFake{
@@ -148,7 +202,10 @@ func TestStartEnvironment(t *testing.T) {
 		for _, kind := range []string{"job", "workflow"} {
 			err := broken.CheckEnvironment(context.Background(), bound, kind, "here")
 			require.ErrorIs(t, err, ErrUnavailable, kind)
-			assert.NotErrorIs(t, err, ErrForbidden, kind)
+			require.NotErrorIs(t, err, ErrForbidden, kind)
+		}
+		for _, chain := range []domain.Job{{OnCompleteTriggerJob: "here"}, {OnCompleteTriggerWorkflow: "local"}} {
+			assert.ErrorIs(t, broken.CheckChainEnvironment(context.Background(), bound, &chain), ErrUnavailable)
 		}
 	})
 }

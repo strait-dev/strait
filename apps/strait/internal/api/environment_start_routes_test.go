@@ -26,6 +26,7 @@ type envStartFixture struct {
 	srv    *Server
 	store  *APIStoreMock
 	rawKey string
+	engine *mockWorkflowTrigger
 
 	mu      sync.Mutex
 	started []string
@@ -43,8 +44,8 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 	jobs := map[string]string{"job-staging": "env-staging", "job-prod": "env-prod"}
 	// workflow id, then version, to the job its one step runs.
 	versions := map[string]map[int]string{
-		"wf-staging": {2: "job-staging"},
-		"wf-prod":    {2: "job-prod"},
+		"wf-staging": {1: "job-staging", 2: "job-staging"},
+		"wf-prod":    {1: "job-prod", 2: "job-prod"},
 		"wf-moved":   {1: "job-prod", 2: "job-staging"},
 	}
 	runs := map[string]domain.WorkflowRun{
@@ -121,7 +122,7 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 			return nil
 		},
 	}
-	f.store = ms
+	f.store, f.engine = ms, engine
 	f.srv = newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, engine, engine)
 	return f
 }

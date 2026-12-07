@@ -104,6 +104,11 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 	if err := s.applyJobChainingUpdate(ctx, job, req); err != nil {
 		return nil, err
 	}
+	// The saved job is checked, not only the fields in the request: the chain
+	// receives what this job returns.
+	if err := s.requireChainEnvironment(ctx, job); err != nil {
+		return nil, err
+	}
 	if err := s.finalizeUpdatedJobFields(job); err != nil {
 		return nil, err
 	}

@@ -37,6 +37,9 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 	if err := requireProjectMatch(ctx, wfRun.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
+	if err := s.requireRunEnvironment(ctx, wfRun); err != nil {
+		return nil, err
+	}
 
 	if err := workflow.ValidateCompensationRequest(wfRun); err != nil {
 		workflow.RecordWorkflowCompensation(ctx, "skipped")

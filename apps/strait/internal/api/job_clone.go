@@ -109,6 +109,9 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 		UpdatedBy:                 actorFromContext(ctx),
 	}
 
+	if err := s.requireChainEnvironment(ctx, clone); err != nil {
+		return nil, err
+	}
 	if err := s.admitCreateJob(ctx, clone); err != nil {
 		return nil, err
 	}

@@ -136,6 +136,9 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	candidateSteps := workflowStepsFromRequests(req.Steps)
+	if err := s.requireStepsEnvironment(ctx, candidateSteps); err != nil {
+		return nil, err
+	}
 	if err := s.validateWorkflowPolicy(ctx, req.ProjectID, candidateSteps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
@@ -310,6 +313,9 @@ func (s *Server) handleUpdateWorkflow(ctx context.Context, input *UpdateWorkflow
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireWorkflowEnvironment(ctx, wf.ID); err != nil {
+		return nil, err
+	}
 
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
@@ -410,6 +416,9 @@ func (s *Server) prepareWorkflowStepUpdate(ctx context.Context, state *updateWor
 	}
 
 	candidateSteps := workflowStepsFromRequests(*req.Steps)
+	if err := s.requireStepsEnvironment(ctx, candidateSteps); err != nil {
+		return err
+	}
 	if err := s.validateWorkflowPolicy(ctx, wf.ProjectID, candidateSteps); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
@@ -594,6 +603,9 @@ func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflow
 
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
+	}
+	if err := s.requireWorkflowEnvironment(ctx, wf.ID); err != nil {
+		return nil, err
 	}
 
 	activeCount, countErr := s.store.CountRunningWorkflowRuns(ctx, input.WorkflowID)
@@ -1016,6 +1028,9 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 	if err := requireProjectMatch(ctx, sourceWf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
 	}
+	if err := s.requireWorkflowEnvironment(ctx, sourceID); err != nil {
+		return nil, err
+	}
 
 	req := input.Body
 
@@ -1053,6 +1068,9 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 	sourceSteps, err := s.store.ListStepsByWorkflow(ctx, sourceID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list source workflow steps")
+	}
+	if err := s.requireStepsEnvironment(ctx, sourceSteps); err != nil {
+		return nil, err
 	}
 
 	// Enforce plan gates on the cloned workflow's step count and types.

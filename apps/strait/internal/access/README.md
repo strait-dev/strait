@@ -29,10 +29,15 @@ the API wires to the store and its caches.
   or admin).
 - `StartTargets.CheckEnvironment(ctx, actor, targetType, targetID)` refuses an
   environment-scoped key a `job` or `workflow` that would run anything outside its
-  environment. Event dispatch, event source subscribe, and workflow trigger call it.
-  `CheckRunEnvironment(ctx, actor, workflowID, version)` is the same check for running a
-  workflow run again, against the version the run started with; run, step, subtree, and bulk
-  replay call it.
+  environment. Event dispatch, event source subscribe, workflow trigger, and every change to
+  a stored workflow or its canary call it. The other checks are the same rule for what is
+  not the stored workflow:
+  - `CheckRunEnvironment(ctx, actor, workflowID, version)`: one version, for every action on
+    a run (retry, replay, approve, skip, force-complete, resume, pause, cancel, compensate)
+    and for each version a new canary sends traffic to.
+  - `CheckStepsEnvironment(ctx, actor, steps)`: a definition about to be saved.
+  - `CheckChainEnvironment(ctx, actor, job)`: the chaining targets of a job about to be
+    saved, resolved by slug. A slug that names nothing yet is refused.
 - `CanReadOrg(actor, orgID)` admits a read across an organization's projects: a key of that
   organization, or the management secret.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.

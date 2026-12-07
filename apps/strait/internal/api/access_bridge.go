@@ -130,12 +130,42 @@ func startEnvironmentError(err error, notFound string) error {
 	return accessError(err)
 }
 
-// requireRetryEnvironment refuses an environment-scoped key that would run again
-// a workflow run reaching outside its environment.
-func (s *Server) requireRetryEnvironment(ctx context.Context, run *domain.WorkflowRun) error {
+// requireRunEnvironment refuses an environment-scoped key that would act on a
+// workflow run reaching outside its environment.
+func (s *Server) requireRunEnvironment(ctx context.Context, run *domain.WorkflowRun) error {
 	err := s.startTargets().CheckRunEnvironment(ctx, accessActor(ctx), run.WorkflowID, run.WorkflowVersion)
 	if err != nil {
 		return startEnvironmentError(err, "workflow run not found")
+	}
+	return nil
+}
+
+// requireWorkflowEnvironment refuses an environment-scoped key that would change
+// a workflow reaching outside its environment.
+func (s *Server) requireWorkflowEnvironment(ctx context.Context, workflowID string) error {
+	err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), "workflow", workflowID)
+	if err != nil {
+		return startEnvironmentError(err, "workflow not found")
+	}
+	return nil
+}
+
+// requireStepsEnvironment refuses an environment-scoped key that would save a
+// workflow definition reaching outside its environment.
+func (s *Server) requireStepsEnvironment(ctx context.Context, steps []domain.WorkflowStep) error {
+	err := s.startTargets().CheckStepsEnvironment(ctx, accessActor(ctx), steps)
+	if err != nil {
+		return startEnvironmentError(err, "workflow step target not found")
+	}
+	return nil
+}
+
+// requireChainEnvironment refuses an environment-scoped key that would save a
+// job chaining to a target outside its environment.
+func (s *Server) requireChainEnvironment(ctx context.Context, job *domain.Job) error {
+	err := s.startTargets().CheckChainEnvironment(ctx, accessActor(ctx), job)
+	if err != nil {
+		return startEnvironmentError(err, "chaining target not found")
 	}
 	return nil
 }

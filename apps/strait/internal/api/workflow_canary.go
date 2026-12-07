@@ -42,6 +42,9 @@ func (s *Server) handleCreateCanaryDeployment(ctx context.Context, input *Create
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireCanaryEnvironment(ctx, wf.ID, req.SourceVersion, req.TargetVersion); err != nil {
+		return nil, err
+	}
 
 	canary := &domain.CanaryDeployment{
 		WorkflowID:    req.WorkflowID,
@@ -91,6 +94,9 @@ func (s *Server) handleUpdateCanaryDeployment(ctx context.Context, input *Update
 	if _, err := s.workflowForCanaryDeployment(ctx, input.WorkflowID); err != nil {
 		return nil, err
 	}
+	if err := s.requireWorkflowEnvironment(ctx, input.WorkflowID); err != nil {
+		return nil, err
+	}
 
 	// Fetch before mutating so we have a snapshot to return.
 	canary, err := s.store.GetActiveCanaryDeployment(ctx, input.WorkflowID)
@@ -134,6 +140,9 @@ type RollbackCanaryOutput struct {
 
 func (s *Server) handleRollbackCanaryDeployment(ctx context.Context, input *RollbackCanaryInput) (*RollbackCanaryOutput, error) {
 	if _, err := s.workflowForCanaryDeployment(ctx, input.WorkflowID); err != nil {
+		return nil, err
+	}
+	if err := s.requireWorkflowEnvironment(ctx, input.WorkflowID); err != nil {
 		return nil, err
 	}
 
@@ -183,6 +192,21 @@ func (s *Server) handleGetCanaryStatus(ctx context.Context, input *GetCanaryStat
 	}
 
 	return &GetCanaryStatusOutput{Body: canary}, nil
+}
+
+// requireCanaryEnvironment checks the workflow as it is and each version the
+// new canary would send traffic to.
+func (s *Server) requireCanaryEnvironment(ctx context.Context, workflowID string, versions ...int) error {
+	if err := s.requireWorkflowEnvironment(ctx, workflowID); err != nil {
+		return err
+	}
+	for _, version := range versions {
+		err := s.startTargets().CheckRunEnvironment(ctx, accessActor(ctx), workflowID, version)
+		if err != nil {
+			return startEnvironmentError(err, "workflow not found")
+		}
+	}
+	return nil
 }
 
 func (s *Server) workflowForCanaryDeployment(ctx context.Context, workflowID string) (*domain.Workflow, error) {

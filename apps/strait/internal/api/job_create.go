@@ -143,6 +143,9 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		job.VersionPolicy = domain.VersionPolicy(req.VersionPolicy)
 	}
 
+	if err := s.requireChainEnvironment(ctx, job); err != nil {
+		return nil, err
+	}
 	if err := s.admitCreateJob(ctx, job); err != nil {
 		return nil, err
 	}

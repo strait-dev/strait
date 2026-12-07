@@ -20,13 +20,15 @@ which keys, and which hashes and signatures it computes. Words come from the
 A credential with no scopes grants nothing, and a check that cannot be made refuses the
 request.
 
-For an API key scoped to one environment, job triggers, `POST /v1/events/dispatch`, event
-source subscriptions, and workflow trigger and retry (run, step, subtree, and bulk replay)
-refuse a target outside the environment, and dispatch wakes only the waits registered there. A
-workflow counts as in the environment when it runs at least one job and every job it can run
-is in it; one that runs no job needs a project-wide key. The other workflow routes, such as
-approving a step, resuming a run, or editing a workflow, and a job's chaining targets
-(`on_complete_trigger_*`, `on_failure_trigger_*`) are not limited by environment.
+For an API key scoped to one environment, `access.StartTargets` refuses a target outside the
+environment on job triggers, `POST /v1/events/dispatch`, event source subscriptions, workflow
+trigger and retry, run progression (approve, skip, force-complete, resume, pause, cancel,
+compensate), workflow and canary changes (before the change and after it), and a job saved
+with chaining targets (`on_complete_trigger_*`, `on_failure_trigger_*`). Dispatch wakes only
+the waits registered there. A workflow counts as in the environment when it runs at least one
+job and every job it can run is in it; one that runs no job needs a project-wide key. The
+limit is on the caller: a chain saved by a project-wide key still runs, and an
+`event_emit_key` step resolves a matching wait anywhere in the project.
 
 A revoked or expired API key is kept 90 days, then deleted. Creating, rotating, and revoking a
 key, and every change to a role or a membership, writes an event into the outbox in the same

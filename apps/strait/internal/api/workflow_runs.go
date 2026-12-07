@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -148,6 +149,9 @@ func (s *Server) handleCancelWorkflowRun(ctx context.Context, input *CancelWorkf
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
+	if err := s.requireRunEnvironment(ctx, run); err != nil {
+		return nil, err
+	}
 
 	if run.Status.IsTerminal() {
 		return nil, huma.Error400BadRequest("workflow run already in terminal state")
@@ -207,6 +211,9 @@ func (s *Server) handlePauseWorkflowRun(ctx context.Context, input *PauseWorkflo
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
+	if err := s.requireRunEnvironment(ctx, run); err != nil {
+		return nil, err
+	}
 	if run.Status.IsTerminal() {
 		return nil, huma.Error400BadRequest("workflow run already in terminal state")
 	}
@@ -258,6 +265,9 @@ func (s *Server) handleResumeWorkflowRun(ctx context.Context, input *ResumeWorkf
 	}
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
+	}
+	if err := s.requireRunEnvironment(ctx, run); err != nil {
+		return nil, err
 	}
 	if run.Status != domain.WfStatusPaused {
 		return nil, huma.Error400BadRequest("workflow run is not paused")
@@ -351,6 +361,9 @@ func (s *Server) loadScopedWorkflowRunForStepMutation(ctx context.Context, workf
 	}
 	if projectID := projectIDFromContext(ctx); projectID != "" && run.ProjectID != projectID {
 		return nil, huma.Error404NotFound("workflow run not found")
+	}
+	if err := s.requireRunEnvironment(ctx, run); err != nil {
+		return nil, err
 	}
 	return run, nil
 }
@@ -515,7 +528,7 @@ func (s *Server) handleRetryWorkflowRun(ctx context.Context, input *RetryWorkflo
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
-	if err := s.requireRetryEnvironment(ctx, run); err != nil {
+	if err := s.requireRunEnvironment(ctx, run); err != nil {
 		return nil, err
 	}
 
@@ -678,7 +691,7 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
-	if err := s.requireRetryEnvironment(ctx, run); err != nil {
+	if err := s.requireRunEnvironment(ctx, run); err != nil {
 		return nil, err
 	}
 
@@ -741,7 +754,7 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
-	if err := s.requireRetryEnvironment(ctx, run); err != nil {
+	if err := s.requireRunEnvironment(ctx, run); err != nil {
 		return nil, err
 	}
 	steps, err := s.store.ListStepsByWorkflowVersion(ctx, run.WorkflowID, run.WorkflowVersion)
@@ -847,8 +860,13 @@ func (s *Server) handleBulkCancelWorkflowRuns(ctx context.Context, input *BulkCa
 
 	projectID := projectIDFromContext(ctx)
 
+	ids, err := s.runsInEnvironment(ctx, req.WorkflowRunIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	now := time.Now()
-	canceled, err := s.store.BulkCancelWorkflowRuns(ctx, projectID, req.WorkflowRunIDs, now)
+	canceled, err := s.store.BulkCancelWorkflowRuns(ctx, projectID, ids, now)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to cancel workflow runs")
 	}
@@ -870,6 +888,37 @@ func (s *Server) handleBulkCancelWorkflowRuns(ctx context.Context, input *BulkCa
 	})
 
 	return &BulkCancelWorkflowRunsOutput{Body: map[string]any{"canceled": len(canceled), "workflow_run_ids": canceled}}, nil
+}
+
+// runsInEnvironment keeps the runs an environment-scoped key may act on. A run
+// of another environment is left out like a run that does not exist; a check
+// that cannot be made fails the whole request.
+func (s *Server) runsInEnvironment(ctx context.Context, ids []string) ([]string, error) {
+	if environmentIDFromContext(ctx) == "" {
+		return ids, nil
+	}
+	kept := make([]string, 0, len(ids))
+	for _, id := range ids {
+		run, err := s.store.GetWorkflowRun(ctx, id)
+		if errors.Is(err, store.ErrWorkflowRunNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, huma.Error500InternalServerError("failed to get workflow run")
+		}
+		if requireProjectMatch(ctx, run.ProjectID) != nil {
+			continue
+		}
+		err = s.startTargets().CheckRunEnvironment(ctx, accessActor(ctx), run.WorkflowID, run.WorkflowVersion)
+		if errors.Is(err, access.ErrForbidden) {
+			continue
+		}
+		if err != nil {
+			return nil, accessError(err)
+		}
+		kept = append(kept, id)
+	}
+	return kept, nil
 }
 
 type BulkReplayWorkflowRunsRequest struct {
@@ -910,7 +959,7 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: "workflow run not found"})
 			continue
 		}
-		if err := s.requireRetryEnvironment(ctx, run); err != nil {
+		if err := s.requireRunEnvironment(ctx, run); err != nil {
 			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: err.Error()})
 			continue
 		}

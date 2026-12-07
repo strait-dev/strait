@@ -105,16 +105,25 @@ With the `aws-kms` provider, an environment can use its own KMS key: set `kms_ke
 
 ## Environment-scoped API keys
 
-An API key scoped to one environment is held to that environment when it triggers a job, when it [dispatches events or subscribes to an event source](/concepts/event-sources#environment-scoped-api-keys), and when it triggers or retries a workflow, including single steps, subtrees, and bulk replay.
+An API key scoped to one environment is held to that environment when it starts, changes, or wires up work:
 
-A workflow has no environment of its own, so Strait derives one from the jobs it can run. A key may start a workflow when the workflow runs at least one job and every job it can run is in the key's environment. That covers step jobs, compensation jobs, sub-workflows, and both versions of an active canary. A retry is judged by the version the run started with.
+| Action | What must be in the key's environment |
+| :--- | :--- |
+| Trigger a job | The job |
+| [Dispatch events or subscribe to an event source](/concepts/event-sources#environment-scoped-api-keys) | Every target |
+| Trigger or retry a workflow, including single steps, subtrees, and bulk replay | The workflow |
+| Approve, skip, or force-complete a step; resume, pause, cancel, or compensate a run, including bulk cancel | The workflow, as the run started it |
+| Create, edit, delete, or clone a workflow, or create, change, or roll back its canary | The workflow before the change and after it |
+| Create, edit, or clone a job that [chains](/concepts/job-chaining) to another job or workflow | Every chain target of the saved job |
+
+A workflow has no environment of its own, so Strait derives one from the jobs it can run. It is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, compensation jobs, sub-workflows, and both versions of an active canary. An action on a run is judged by the version the run started with.
 
 A workflow that runs no job, such as one made only of approvals, waits, or sleeps, needs a project-wide key.
 
-A key outside the environment gets `404`, the same answer as for something that does not exist.
+A key outside the environment gets `404`, the same answer as for something that does not exist. A bulk request leaves such runs out.
 
 <Warning>
-Two things are not limited by environment: other workflow actions, such as approving a step, resuming a run, or editing a workflow, and the settings that chain a job to another job or workflow. Give an environment-scoped key only the permissions it needs.
+The environment limit applies to the key that makes the request. A chain or a workflow step that a project-wide key saved still runs when an environment-scoped key triggers the job it starts from, and an `event_emit_key` step wakes a matching wait anywhere in the project.
 </Warning>
 
 ## Related

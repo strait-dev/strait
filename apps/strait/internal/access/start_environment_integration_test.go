@@ -62,6 +62,16 @@ func TestStoredStartEnvironment(t *testing.T) {
 		assert.ErrorIs(t, targets.CheckEnvironment(ctx, key, "workflow", id), access.ErrForbidden, name)
 		assert.ErrorIs(t, targets.CheckRunEnvironment(ctx, key, id, 1), access.ErrForbidden, name)
 	}
+	chain := func(job domain.Job) error {
+		job.ProjectID = project.ID
+		return targets.CheckChainEnvironment(ctx, key, &job)
+	}
+	require.NoError(t, chain(domain.Job{OnCompleteTriggerJob: "local", OnFailureTriggerWorkflow: "inside"}))
+	assert.ErrorIs(t, chain(domain.Job{OnCompleteTriggerJob: "remote"}), access.ErrForbidden)
+	assert.ErrorIs(t, chain(domain.Job{OnCompleteTriggerWorkflow: "outside"}), access.ErrForbidden)
+	assert.ErrorIs(t, chain(domain.Job{OnFailureTriggerJob: "no-such-slug"}), access.ErrForbidden)
+	assert.ErrorIs(t, chain(domain.Job{OnFailureTriggerWorkflow: "no-such-slug"}), access.ErrForbidden)
+
 	assert.ErrorIs(t, targets.CheckEnvironment(ctx, key, "job", testutil.ID("no-such-job")), access.ErrForbidden)
 	assert.ErrorIs(t, targets.CheckEnvironment(ctx, key, "workflow", testutil.ID("no-such-workflow")), access.ErrForbidden)
 }

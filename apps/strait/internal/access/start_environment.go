@@ -14,10 +14,13 @@ type StartTargetStore interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
+	GetJobBySlug(ctx context.Context, projectID, slug string) (*domain.Job, error)
+	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
 	GetActiveCanaryDeployment(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
 }
 
-// StartTargets decides what an environment-scoped key may start.
+// StartTargets decides what an environment-scoped key may start, change, or
+// wire up to start.
 type StartTargets struct {
 	Store StartTargetStore
 }
@@ -49,9 +52,9 @@ func (t StartTargets) CheckEnvironment(ctx context.Context, actor Actor, targetT
 	}
 }
 
-// CheckRunEnvironment is CheckEnvironment for running a workflow run again. A
-// retry runs the version the run started with, not the current one; its
-// sub-workflows start as they are now.
+// CheckRunEnvironment is CheckEnvironment for one version of a workflow: acting
+// on a run, which keeps the version it started with, and routing traffic to a
+// version. Sub-workflows are read as they are now.
 func (t StartTargets) CheckRunEnvironment(ctx context.Context, actor Actor, workflowID string, version int) error {
 	if actor.EnvironmentID == "" {
 		return nil
@@ -61,6 +64,63 @@ func (t StartTargets) CheckRunEnvironment(ctx context.Context, actor Actor, work
 		return err
 	}
 	return walk.requireJob()
+}
+
+// CheckStepsEnvironment is CheckEnvironment for steps about to be saved as a
+// workflow's definition.
+func (t StartTargets) CheckStepsEnvironment(ctx context.Context, actor Actor, steps []domain.WorkflowStep) error {
+	if actor.EnvironmentID == "" {
+		return nil
+	}
+	walk := t.walk(actor)
+	for i := range steps {
+		if err := walk.step(ctx, &steps[i]); err != nil {
+			return err
+		}
+	}
+	return walk.requireJob()
+}
+
+// CheckChainEnvironment refuses a job about to be saved whose chain starts
+// anything outside the actor's environment. A chain names its target by slug
+// and resolves it in the job's project when the run ends, so a slug that names
+// nothing yet is refused too. A job may chain to itself.
+func (t StartTargets) CheckChainEnvironment(ctx context.Context, actor Actor, job *domain.Job) error {
+	if actor.EnvironmentID == "" {
+		return nil
+	}
+	for _, slug := range []string{job.OnCompleteTriggerJob, job.OnFailureTriggerJob} {
+		if slug == "" || (slug == job.Slug && job.EnvironmentID == actor.EnvironmentID) {
+			continue
+		}
+		target, err := t.Store.GetJobBySlug(ctx, job.ProjectID, slug)
+		switch {
+		case errors.Is(err, store.ErrJobNotFound):
+			return startOutsideEnvironment()
+		case err != nil:
+			return startCheckFailed(fmt.Errorf("get job %q: %w", slug, err))
+		case target == nil || target.EnvironmentID != actor.EnvironmentID:
+			return startOutsideEnvironment()
+		}
+	}
+	for _, slug := range []string{job.OnCompleteTriggerWorkflow, job.OnFailureTriggerWorkflow} {
+		if slug == "" {
+			continue
+		}
+		target, err := t.Store.GetWorkflowBySlug(ctx, job.ProjectID, slug)
+		switch {
+		case errors.Is(err, store.ErrWorkflowNotFound):
+			return startOutsideEnvironment()
+		case err != nil:
+			return startCheckFailed(fmt.Errorf("get workflow %q: %w", slug, err))
+		case target == nil:
+			return startOutsideEnvironment()
+		}
+		if err := t.CheckEnvironment(ctx, actor, "workflow", target.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (t StartTargets) walk(actor Actor) *startWalk {
