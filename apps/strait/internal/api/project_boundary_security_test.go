@@ -123,3 +123,26 @@ func TestProjectWideWrites_EnvironmentKeyRefused_ACC137(t *testing.T) {
 	assert.Zero(t, writes.settings)
 	assert.Zero(t, writes.deletes)
 }
+
+// The environment's ENDPOINT_URL variable redirects dispatch, so writing it
+// through the secret routes needs jobs:write as the environment route does.
+func TestSecretRoutes_EndpointOverrideNeedsJobsWrite_ACC108(t *testing.T) {
+	t.Parallel()
+
+	srv, writes := boundaryServer(t, domain.APIKey{
+		ID: "key-1", ProjectID: "proj-a",
+		Scopes: []string{domain.ScopeSecretsWrite},
+	})
+
+	created := serveWithAPIKey(srv, http.MethodPost, "/v1/secrets",
+		`{"project_id":"proj-a","secret_key":"ENDPOINT_URL","value":"https://example.com/hook"}`)
+	assert.Equal(t, http.StatusForbidden, created.Code, created.Body.String())
+
+	updated := serveWithAPIKey(srv, http.MethodPatch, "/v1/secrets/sec-1", `{"value":"https://example.com/other"}`)
+	assert.Equal(t, http.StatusForbidden, updated.Code, updated.Body.String())
+
+	removed := serveWithAPIKey(srv, http.MethodDelete, "/v1/secrets/sec-1", "")
+	assert.Equal(t, http.StatusForbidden, removed.Code, removed.Body.String())
+
+	assert.Zero(t, writes.secrets)
+}

@@ -14,6 +14,23 @@ import (
 	"strait/internal/store"
 )
 
+// endpointOverrideVariable names the environment variable dispatch uses in
+// place of a job's own endpoint.
+const endpointOverrideVariable = "ENDPOINT_URL"
+
+// requireEndpointOverrideWrite holds the environment's endpoint override to the
+// permission its environment route asks for: secrets:write alone must not
+// redirect where jobs are dispatched.
+func (s *Server) requireEndpointOverrideWrite(ctx context.Context, jobID, key string) error {
+	if jobID != "" || key != endpointOverrideVariable {
+		return nil
+	}
+	if !s.hasProjectPermission(ctx, domain.ScopeJobsWrite) {
+		return huma.Error403Forbidden(endpointOverrideVariable + " requires jobs:write")
+	}
+	return nil
+}
+
 type createSecretRequest struct {
 	ProjectID   string `json:"project_id" validate:"required"`
 	JobID       string `json:"job_id,omitempty"`
@@ -40,6 +57,9 @@ func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInpu
 	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	}
+	if err := s.requireEndpointOverrideWrite(ctx, req.JobID, req.SecretKey); err != nil {
+		return nil, err
 	}
 
 	if req.Environment == "" {
@@ -202,6 +222,9 @@ func (s *Server) handleDeleteSecret(ctx context.Context, input *DeleteSecretInpu
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireEndpointOverrideWrite(ctx, secret.JobID, secret.SecretKey); err != nil {
+		return nil, err
+	}
 
 	if err := s.projectService().DeleteSecret(ctx, scope, input.SecretID); err != nil {
 		return nil, secretAPIError(err, "delete")
@@ -275,6 +298,9 @@ func (s *Server) handleUpdateSecret(ctx context.Context, input *UpdateSecretInpu
 	}
 	scope, current, err := s.loadSecret(ctx, input.SecretID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireEndpointOverrideWrite(ctx, current.JobID, current.SecretKey); err != nil {
 		return nil, err
 	}
 	if current.JobID == "" {

@@ -295,7 +295,7 @@ func (s *Server) validateEnvironmentEndpointOverride(vars map[string]string) err
 			return huma.Error400BadRequest("variable " + name + " holds the response mask, not a value")
 		}
 	}
-	raw := vars["ENDPOINT_URL"]
+	raw := vars[endpointOverrideVariable]
 	if raw == "" {
 		return nil
 	}
