@@ -115,7 +115,7 @@ type GetUsageHistoryInput struct {
 	From  string `query:"from"`
 	To    string `query:"to"`
 }
-type GetUsageHistoryOutput struct{ Body any }
+type GetUsageHistoryOutput struct{ Body []usage.CostHistoryEntry }
 
 func (s *Server) handleGetUsageHistory(ctx context.Context, input *GetUsageHistoryInput) (*GetUsageHistoryOutput, error) {
 	if s.costService == nil {

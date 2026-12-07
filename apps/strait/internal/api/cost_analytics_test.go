@@ -71,6 +71,8 @@ func TestHandleGetCostTrends_SuccessUsesSpendFields(t *testing.T) {
 					Period:        "2026-06-04T10:00:00Z",
 					SpendMicrousd: 789,
 					RunCount:      3,
+
+					ReportedCostMicrousd: 55,
 				},
 			}, nil
 		},
@@ -93,6 +95,7 @@ func TestHandleGetCostTrends_SuccessUsesSpendFields(t *testing.T) {
 		body, 1)
 	require.InDelta(t, float64(789),
 		body[0]["spend_microusd"], 1e-9)
+	require.InDelta(t, float64(55), body[0]["reported_cost_microusd"], 1e-9, "USE-061 reported cost has its own field")
 
 	for _, stale := range []string{"usage_cost_microusd", "compute_cost_microusd"} {
 		if _, ok := body[0][stale]; ok {

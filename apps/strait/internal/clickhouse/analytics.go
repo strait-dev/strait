@@ -3,6 +3,8 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,7 +20,7 @@ import (
 type PgHealthQuerier interface {
 	CountJobs(ctx context.Context, projectID string) (total, active int, err error)
 	QueueDepth(ctx context.Context, projectID string) (int, error)
-	ReportedCost(ctx context.Context, projectID string, from, to time.Time) (int64, error)
+	ReportedCostByPeriod(ctx context.Context, projectID string, from, to time.Time, daily bool) ([]store.ReportedCostPoint, error)
 }
 
 // AnalyticsStore implements analytics queries against ClickHouse tables.
@@ -197,11 +199,13 @@ func (s *AnalyticsStore) GetCostAnalytics(ctx context.Context, projectID string,
 
 	// Cost reports are not exported to ClickHouse.
 	if s.pgFallback != nil {
-		reported, err := s.pgFallback.ReportedCost(ctx, projectID, from, to)
+		reported, err := s.pgFallback.ReportedCostByPeriod(ctx, projectID, from, to, true)
 		if err != nil {
 			return nil, fmt.Errorf("clickhouse cost analytics reported cost: %w", err)
 		}
-		result.ReportedCostMicrousd = reported
+		for _, point := range reported {
+			result.ReportedCostMicrousd += point.MicroUSD
+		}
 	}
 
 	return result, nil
@@ -237,6 +241,7 @@ func (s *AnalyticsStore) GetCostTrends(ctx context.Context, projectID string, fr
 	defer rows.Close()
 
 	points := make([]store.CostTrendPoint, 0)
+	var periods []time.Time
 	for rows.Next() {
 		var p store.CostTrendPoint
 		var period time.Time
@@ -245,8 +250,43 @@ func (s *AnalyticsStore) GetCostTrends(ctx context.Context, projectID string, fr
 		}
 		p.Period = period.Format(time.RFC3339)
 		points = append(points, p)
+		periods = append(periods, period)
 	}
-	return points, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("clickhouse cost trends rows: %w", err)
+	}
+	return s.addReportedTrend(ctx, projectID, from, to, points, periods)
+}
+
+// addReportedTrend adds the reported cost Postgres holds to points, whose times are in
+// periods, and adds a point for a period that only has reported cost.
+func (s *AnalyticsStore) addReportedTrend(ctx context.Context, projectID string, from, to time.Time,
+	points []store.CostTrendPoint, periods []time.Time,
+) ([]store.CostTrendPoint, error) {
+	if s.pgFallback == nil {
+		return points, nil
+	}
+	reported, err := s.pgFallback.ReportedCostByPeriod(ctx, projectID, from, to, !isShortPeriod(from, to))
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse cost trends reported cost: %w", err)
+	}
+	at := make(map[int64]store.CostTrendPoint, len(points))
+	for i, point := range points {
+		at[periods[i].Unix()] = point
+	}
+	for _, r := range reported {
+		point, ok := at[r.Period.Unix()]
+		if !ok {
+			point.Period = r.Period.UTC().Format(time.RFC3339)
+		}
+		point.ReportedCostMicrousd = r.MicroUSD
+		at[r.Period.Unix()] = point
+	}
+	merged := make([]store.CostTrendPoint, 0, len(at))
+	for _, period := range slices.Sorted(maps.Keys(at)) {
+		merged = append(merged, at[period])
+	}
+	return merged, nil
 }
 
 // GetTopCosts returns top-cost entities by recorded compute cost.
@@ -363,13 +403,13 @@ func (a *PgHealthAdapter) CountJobs(ctx context.Context, projectID string) (tota
 	return total, active, nil
 }
 
-// ReportedCost implements PgHealthQuerier.
-func (a *PgHealthAdapter) ReportedCost(ctx context.Context, projectID string, from, to time.Time) (int64, error) {
+// ReportedCostByPeriod implements PgHealthQuerier.
+func (a *PgHealthAdapter) ReportedCostByPeriod(ctx context.Context, projectID string, from, to time.Time, daily bool) ([]store.ReportedCostPoint, error) {
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return 0, fmt.Errorf("reported cost: %w", err)
+		return nil, fmt.Errorf("reported cost: %w", err)
 	}
-	return store.New(a.pool).GetReportedCost(ctx, scope, from, to)
+	return store.New(a.pool).GetReportedCostByPeriod(ctx, scope, from, to, daily)
 }
 
 func (a *PgHealthAdapter) QueueDepth(ctx context.Context, projectID string) (int, error) {

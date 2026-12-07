@@ -11,6 +11,8 @@ type CostHistoryEntry struct {
 	Date       string `json:"date"`
 	RunsCount  int64  `json:"runs_count"`
 	SpendMicro int64  `json:"spend_microusd"`
+
+	ReportedCostMicro int64 `json:"reported_cost_microusd" doc:"What runs reported they spent themselves that day. It is never charged for and is not part of spend_microusd."`
 }
 
 // CostService reads run cost history, per-project cost allocation, and the CSV
@@ -41,11 +43,14 @@ func (s *CostService) GetCostHistory(ctx context.Context, orgID string, from, to
 		if entry, ok := dayMap[dateStr]; ok {
 			entry.RunsCount += r.RunsCount
 			entry.SpendMicro += r.ComputeCostMicro
+			entry.ReportedCostMicro += r.ReportedCostMicro
 		} else {
 			dayMap[dateStr] = &CostHistoryEntry{
 				Date:       dateStr,
 				RunsCount:  r.RunsCount,
 				SpendMicro: r.ComputeCostMicro,
+
+				ReportedCostMicro: r.ReportedCostMicro,
 			}
 		}
 	}

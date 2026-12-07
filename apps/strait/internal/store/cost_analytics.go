@@ -32,6 +32,8 @@ type CostTrendPoint struct {
 	Period        string `json:"period"`
 	SpendMicrousd int64  `json:"spend_microusd"`
 	RunCount      int    `json:"run_count"`
+
+	ReportedCostMicrousd int64 `json:"reported_cost_microusd" doc:"What runs reported they spent themselves in the period. It is never charged for and is not part of spend_microusd."`
 }
 
 // TopCostItem represents a top-cost entity (job, etc).
@@ -160,24 +162,50 @@ func (q *Queries) getCostAnalyticsMaterialized(ctx context.Context, projectID st
 	return result, nil
 }
 
-// GetReportedCost returns what the project's runs reported they spent between from and to.
-// It serves analytics backends that hold no reported cost of their own.
-func (q *Queries) GetReportedCost(ctx context.Context, scope ProjectScope, from, to time.Time) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetReportedCost")
+// ReportedCostPoint is what a project's runs reported they spent in one hour or day.
+type ReportedCostPoint struct {
+	Period   time.Time
+	MicroUSD int64
+}
+
+// GetReportedCostByPeriod returns the reported cost between from and to by UTC hour, or by
+// UTC day. Periods with none are left out. It serves analytics backends that hold no
+// reported cost of their own.
+func (q *Queries) GetReportedCostByPeriod(ctx context.Context, scope ProjectScope, from, to time.Time, daily bool) ([]ReportedCostPoint, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetReportedCostByPeriod")
 	defer span.End()
 
 	projectID, _, err := bindScope(ctx, scope)
 	if err != nil {
-		return 0, fmt.Errorf("get reported cost: %w", err)
+		return nil, fmt.Errorf("get reported cost: %w", err)
 	}
-	var reported int64
-	if err := q.db.QueryRow(ctx, `
-		SELECT COALESCE(SUM(reported_cost_microusd), 0)
+	unit := "hour"
+	if daily {
+		unit = "day"
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT date_trunc($4, hour, 'UTC') AS period, SUM(reported_cost_microusd)::bigint
 		FROM cost_stats_hourly
-		WHERE project_id = $1 AND hour >= $2 AND hour < $3`, projectID, from, to).Scan(&reported); err != nil {
-		return 0, fmt.Errorf("get reported cost: %w", err)
+		WHERE project_id = $1 AND hour >= $2 AND hour < $3 AND reported_cost_microusd > 0
+		GROUP BY period
+		ORDER BY period`, projectID, from, to, unit)
+	if err != nil {
+		return nil, fmt.Errorf("get reported cost: %w", err)
 	}
-	return reported, nil
+	defer rows.Close()
+
+	var points []ReportedCostPoint
+	for rows.Next() {
+		var point ReportedCostPoint
+		if err := rows.Scan(&point.Period, &point.MicroUSD); err != nil {
+			return nil, fmt.Errorf("get reported cost: %w", err)
+		}
+		points = append(points, point)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("get reported cost: %w", err)
+	}
+	return points, nil
 }
 
 // GetCostTrends returns a time-series of cost data points.
@@ -194,13 +222,20 @@ func (q *Queries) GetCostTrends(ctx context.Context, projectID string, from, to 
 }
 
 func (q *Queries) getCostTrendsLive(ctx context.Context, projectID string, from, to time.Time) ([]CostTrendPoint, error) {
+	// A run can report in an hour in which none was created, so neither side leads.
 	query := `
-		SELECT date_trunc('hour', jr.created_at) AS period,
-		       0::BIGINT,
-		       COUNT(DISTINCT jr.id)
-		FROM runs jr
-		WHERE jr.project_id = $1 AND jr.created_at >= $2 AND jr.created_at < $3
-		GROUP BY date_trunc('hour', jr.created_at)
+		WITH created AS (
+			SELECT date_trunc('hour', jr.created_at) AS period, COUNT(DISTINCT jr.id) AS run_count
+			FROM runs jr
+			WHERE jr.project_id = $1 AND jr.created_at >= $2 AND jr.created_at < $3
+			GROUP BY date_trunc('hour', jr.created_at)
+		), reported AS (
+			SELECT hour AS period, reported_cost_microusd AS amount
+			FROM cost_stats_hourly
+			WHERE project_id = $1 AND hour >= $2 AND hour < $3 AND reported_cost_microusd > 0
+		)
+		SELECT period, 0::BIGINT, COALESCE(created.run_count, 0), COALESCE(reported.amount, 0)
+		FROM created FULL OUTER JOIN reported USING (period)
 		ORDER BY period`
 
 	rows, err := q.db.Query(ctx, query, projectID, from, to)
@@ -213,7 +248,7 @@ func (q *Queries) getCostTrendsLive(ctx context.Context, projectID string, from,
 	for rows.Next() {
 		var p CostTrendPoint
 		var period time.Time
-		if err := rows.Scan(&period, &p.SpendMicrousd, &p.RunCount); err != nil {
+		if err := rows.Scan(&period, &p.SpendMicrousd, &p.RunCount, &p.ReportedCostMicrousd); err != nil {
 			return nil, fmt.Errorf("cost trends live scan: %w", err)
 		}
 		p.Period = period.Format(time.RFC3339)
@@ -226,7 +261,8 @@ func (q *Queries) getCostTrendsMaterialized(ctx context.Context, projectID strin
 	query := `
 		SELECT date_trunc('day', hour) AS period,
 		       COALESCE(SUM(compute_cost_microusd), 0),
-		       COALESCE(SUM(run_count), 0)
+		       COALESCE(SUM(run_count), 0),
+		       COALESCE(SUM(reported_cost_microusd), 0)
 		FROM cost_stats_hourly
 		WHERE project_id = $1 AND hour >= $2 AND hour < $3
 		GROUP BY date_trunc('day', hour)
@@ -242,7 +278,7 @@ func (q *Queries) getCostTrendsMaterialized(ctx context.Context, projectID strin
 	for rows.Next() {
 		var p CostTrendPoint
 		var period time.Time
-		if err := rows.Scan(&period, &p.SpendMicrousd, &p.RunCount); err != nil {
+		if err := rows.Scan(&period, &p.SpendMicrousd, &p.RunCount, &p.ReportedCostMicrousd); err != nil {
 			return nil, fmt.Errorf("cost trends materialized scan: %w", err)
 		}
 		p.Period = period.Format(time.RFC3339)

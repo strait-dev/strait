@@ -281,12 +281,25 @@ func TestBudgetsPostgres(t *testing.T) {
 			assert.EqualValues(t, 300, analytics.ReportedCostMicrousd, name)
 			assert.Equal(t, usage.HTTPCostPerRunMicrousd, analytics.TotalSpendMicrousd, name)
 		}
-		total, err := q.GetReportedCost(ctx, f.scope, hour, hour.Add(time.Hour))
+		for name, window := range map[string]time.Duration{"hourly": 24 * time.Hour, "daily": 48 * time.Hour} {
+			trends, err := q.GetCostTrends(ctx, f.project, hour.Add(time.Hour-window), hour.Add(time.Hour))
+			require.NoError(t, err)
+			var reportedInTrend, spendInTrend int64
+			for _, point := range trends {
+				reportedInTrend += point.ReportedCostMicrousd
+				spendInTrend += point.SpendMicrousd
+			}
+			assert.EqualValues(t, 300, reportedInTrend, name)
+			assert.LessOrEqual(t, spendInTrend, usage.HTTPCostPerRunMicrousd, name)
+		}
+		points, err := q.GetReportedCostByPeriod(ctx, f.scope, hour, hour.Add(time.Hour), false)
 		require.NoError(t, err)
-		assert.EqualValues(t, 300, total)
+		require.Len(t, points, 1)
+		assert.True(t, points[0].Period.Equal(hour))
+		assert.EqualValues(t, 300, points[0].MicroUSD)
 		other := newBudgetFixture(t)
-		total, err = q.GetReportedCost(ctx, other.scope, hour, hour.Add(time.Hour))
+		points, err = q.GetReportedCostByPeriod(ctx, other.scope, hour, hour.Add(time.Hour), true)
 		require.NoError(t, err)
-		assert.Zero(t, total, "another project reads none of it")
+		assert.Empty(t, points, "another project reads none of it")
 	})
 }

@@ -245,11 +245,12 @@ func TestCostService_GetCostHistory(t *testing.T) {
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)
 
-	t.Run("USE-113 history has one entry per day, zero filled, with same day rows summed", func(t *testing.T) {
+	t.Run("USE-113 USE-061 history has one entry per day, zero filled, with same day rows summed", func(t *testing.T) {
 		store := newFakeCostStore()
 		store.orgCost["org-1"] = []CostRecord{
 			{ProjectID: "proj-a", PeriodDate: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), RunsCount: 2, ComputeCostMicro: 40},
-			{ProjectID: "proj-b", PeriodDate: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), RunsCount: 1, ComputeCostMicro: 20},
+			{ProjectID: "proj-b", PeriodDate: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), RunsCount: 1, ComputeCostMicro: 20, ReportedCostMicro: 500},
+			{ProjectID: "proj-a", PeriodDate: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), ReportedCostMicro: 70},
 		}
 		svc := NewCostService(store)
 
@@ -258,8 +259,8 @@ func TestCostService_GetCostHistory(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []CostHistoryEntry{
 			{Date: "2026-01-01"},
-			{Date: "2026-01-02", RunsCount: 3, SpendMicro: 60},
-			{Date: "2026-01-03"},
+			{Date: "2026-01-02", RunsCount: 3, SpendMicro: 60, ReportedCostMicro: 500},
+			{Date: "2026-01-03", ReportedCostMicro: 70},
 			{Date: "2026-01-04"},
 		}, got)
 	})

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/store"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -72,8 +74,8 @@ func (m *mockPgHealthQuerier) QueueDepth(_ context.Context, _ string) (int, erro
 	return m.queueDepth, nil
 }
 
-func (*mockPgHealthQuerier) ReportedCost(context.Context, string, time.Time, time.Time) (int64, error) {
-	return 0, nil
+func (*mockPgHealthQuerier) ReportedCostByPeriod(context.Context, string, time.Time, time.Time, bool) ([]store.ReportedCostPoint, error) {
+	return nil, nil
 }
 
 func mustParseTime(t *testing.T, s string) time.Time {
