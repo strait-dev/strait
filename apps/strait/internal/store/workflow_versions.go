@@ -72,7 +72,8 @@ func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID 
 			concurrency_key, resource_class,
 			cost_gate_threshold_microusd, cost_gate_timeout_secs, cost_gate_default_action,
 			expected_duration_secs, stage_notifications,
-			compensation_job_id, compensation_timeout_secs
+			compensation_job_id, compensation_timeout_secs,
+			workflow_step_id
 		)
 		SELECT
 			$1 || ':' || step_ref,
@@ -107,7 +108,8 @@ func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID 
 			expected_duration_secs,
 			stage_notifications,
 			compensation_job_id,
-			compensation_timeout_secs
+			compensation_timeout_secs,
+			id
 		FROM workflow_steps
 		WHERE workflow_id = $2`
 
@@ -118,13 +120,16 @@ func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID 
 	return nil
 }
 
+// ListStepsByWorkflowVersion returns the steps one version holds, under the ids
+// that version's step runs name. It reads the snapshot alone: editing the
+// workflow replaces the live step rows, which a pinned run never sees.
 func (q *Queries) ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByWorkflowVersion")
 	defer span.End()
 
 	query := `
 		SELECT
-			ws.id,
+			wvs.workflow_step_id,
 			wv.workflow_id,
 			wvs.job_id,
 			wvs.step_ref,
@@ -160,7 +165,6 @@ func (q *Queries) ListStepsByWorkflowVersion(ctx context.Context, workflowID str
 			wvs.created_at
 		FROM workflow_version_steps wvs
 		JOIN workflow_versions wv ON wv.id = wvs.workflow_version_id
-		JOIN workflow_steps ws ON ws.workflow_id = wv.workflow_id AND ws.step_ref = wvs.step_ref
 		WHERE wv.workflow_id = $1 AND wv.version = $2
 		ORDER BY wvs.created_at ASC`
 

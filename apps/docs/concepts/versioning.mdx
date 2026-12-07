@@ -48,7 +48,7 @@ For jobs, `version_policy` is always `pin`.
 
 ## Workflow Versioning
 
-Workflows use the same versioning model. Every `PATCH /v1/workflows/{workflowID}` that changes the workflow or its steps increments the version and snapshots the previous step graph. A `PATCH` that sets the same values and the same steps changes nothing: it returns the current version and creates no new one. In-flight runs are never affected by later edits.
+Workflows use the same versioning model. Every `PATCH /v1/workflows/{workflowID}` that changes the workflow or its steps increments the version and snapshots the previous step graph. A `PATCH` that sets the same values and the same steps changes nothing: it returns the current version and creates no new one. In-flight runs are never affected by later edits: each version keeps its own steps, and a run reads the steps of the version it is pinned to.
 
 When you update a workflow with active runs, the response tells you:
 

@@ -204,9 +204,9 @@ func TestWorkflowStepDurability(t *testing.T) {
 		step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(job.ID), StepRef: new("first")})
 		run := testutil.BuildWorkflowRun(wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(testutil.ID("project-bootstrap-rollback"))})
 		good := testutil.BuildWorkflowStepRun(run.ID, step.ID, &testutil.WorkflowStepRunOpts{StepRef: new("first")})
-		// The second step run points at a step that does not exist, so its insert fails
-		// after the run and the first step run were already written in the transaction.
-		bad := testutil.BuildWorkflowStepRun(run.ID, testutil.ID("no-such-step"), &testutil.WorkflowStepRunOpts{StepRef: new("second")})
+		// The second step run carries a malformed step id, so its insert fails after
+		// the run and the first step run were already written in the transaction.
+		bad := testutil.BuildWorkflowStepRun(run.ID, "not-a-uuid", &testutil.WorkflowStepRunOpts{StepRef: new("second")})
 
 		err := q.CreateWorkflowRunBootstrap(ctx, run, []domain.WorkflowStepRun{*good, *bad}, time.Now(), 0)
 
