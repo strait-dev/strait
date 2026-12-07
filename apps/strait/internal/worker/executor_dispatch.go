@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"strait/internal/crashpoint"
@@ -88,6 +89,10 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	defer e.heartbeat.Deregister(run.ID)
 
 	attemptTimeout := e.dispatchTimeout(job, policy, readiness.prefetch.adaptiveStats)
+	// The run token is minted from the run, so it has to know of a stretched attempt.
+	if secs := int(math.Ceil(attemptTimeout.Seconds())); secs > job.TimeoutSecs {
+		run.TimeoutSecsOverride = secs
+	}
 	execCtx, cancel := attemptContext(ctx, run, attemptTimeout)
 	defer cancel()
 

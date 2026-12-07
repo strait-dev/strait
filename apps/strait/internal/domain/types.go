@@ -466,9 +466,9 @@ type JobRun struct {
 	DeadlineAt *time.Time `json:"deadline_at,omitempty"`
 	// RunTimeoutSecsOverride sets the run timeout of a new run in place of the job's value.
 	RunTimeoutSecsOverride int `json:"run_timeout_secs_override,omitempty"`
-	// TimeoutSecsOverride is the attempt timeout a workflow step gives the run in place of
-	// the job's. It is not stored: the executor reads the step and sets it on the run it
-	// dispatches.
+	// TimeoutSecsOverride is the attempt timeout this run has in place of the job's: a workflow
+	// step's, or a longer one adaptive timeouts give. It is not stored: the executor sets it on
+	// the run it dispatches.
 	TimeoutSecsOverride   int             `json:"timeout_secs_override,omitempty"`
 	RetryBackoff          string          `json:"retry_backoff,omitempty"`
 	RetryInitialDelaySecs int             `json:"retry_initial_delay_secs,omitempty"`

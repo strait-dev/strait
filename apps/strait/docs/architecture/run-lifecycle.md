@@ -148,7 +148,7 @@ endpoint is not interrupted; its answer is recorded as a late result.
 
 | Timeout | Set by | Counts | When it passes |
 |---|---|---|---|
-| Attempt timeout | The job's `timeout_secs`, or the endpoint override; a workflow step with its own timeout replaces it. | One call to customer code. The fallback call gets its own. | The attempt fails with `job_error` and is retried while attempts are left; the last one ends the run `dead_letter`. |
+| Attempt timeout | The job's `timeout_secs`, or the endpoint override; a workflow step with its own timeout replaces it. With `ADAPTIVE_TIMEOUT_ENABLED`, an HTTP call gets 1.5 times the job's recent p95 when that is longer. | One call to customer code. The fallback call gets its own. | The attempt fails with `job_error` and is retried while attempts are left; the last one ends the run `dead_letter`. |
 | Run timeout | The job's `run_timeout_secs`, or the trigger's. Zero means none; the most is 30 days. | The whole run, retries and waits included, from the time it is due. Stored as `runs.deadline_at`; a reschedule moves it. | The run ends `timed_out`, with no further attempt. |
 | Start deadline | The trigger's `ttl_secs` (`runs.expires_at`); a trigger without one gets the job's attempt timeout plus 60 seconds. | The wait for the first start only. | The run ends `expired`. |
 
