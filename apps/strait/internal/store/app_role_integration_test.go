@@ -112,8 +112,8 @@ func TestGrantedAppRole(t *testing.T) {
 
 	t.Run("it rebuilds the indexes maintenance names", func(t *testing.T) {
 		for _, index := range []string{
-			"idx_runs_queued", "idx_webhook_deliveries_pending", "idx_runs_retry_due",
-			"idx_runs_unfinished", "idx_runs_definition_created",
+			"idx_runs_live", "idx_webhook_deliveries_pending", "idx_runs_wake_due",
+			"idx_runs_definition_created",
 		} {
 			require.NoError(t, q.ReindexIndexConcurrently(ctx, index), index)
 		}

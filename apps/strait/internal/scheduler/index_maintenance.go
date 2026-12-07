@@ -18,11 +18,9 @@ const indexMaintainerAdvisoryLockID int64 = 0x5374726169744978
 // because they churn on queue state transitions. They benefit most from
 // periodic REINDEX CONCURRENTLY.
 var defaultReindexTargets = []string{
-	"idx_runs_queued",
+	"idx_runs_live",
 	"idx_webhook_deliveries_pending",
-	"idx_runs_retry_due",
-	"idx_runs_snooze_due",
-	"idx_runs_unfinished",
+	"idx_runs_wake_due",
 	"idx_runs_definition_created",
 }
 
