@@ -113,7 +113,9 @@ range.
   on that to remove only a prefix. Entries of one batch are at least a microsecond apart, because
   readers page by `created_at`.
 - Two batches that share chains lock them in the same order. A chain created while a batch is
-  locking can be taken out of order, and PostgreSQL then aborts one of the two.
+  locking can be taken out of order, and PostgreSQL then aborts one of the two. The writers of
+  multi-project batches, the API's audit drainer and the event relay, then append one entry at a
+  time.
 - The hash covers `data` as `jsonb` returns it, not as it was sent.
 - The log drain is best effort. It buffers in memory, so an entry can be lost between the relay's
   commit and delivery. The chain is the durable copy; export it to fill a gap.

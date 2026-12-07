@@ -24,6 +24,12 @@ import (
 // avoid unbounded memory growth if the DB stalls.
 const auditAsyncBufferSize = 16384
 
+// auditAsyncBatchSize is the most events the drainer appends in one transaction.
+// An append costs the same few round trips whatever its size, so a batch this
+// large already makes the cost per event negligible, while the cap bounds the
+// statement and how long the chains' heads stay locked against other writers.
+const auditAsyncBatchSize = 256
+
 // auditAsyncShutdownTimeout bounds how long Close() waits for the drainer
 // to flush pending events before abandoning them.
 const auditAsyncShutdownTimeout = 5 * time.Second
@@ -76,22 +82,81 @@ func (s *Server) startAuditAsyncDrain() {
 	go s.drainAuditAsync()
 }
 
-// drainAuditAsync runs in a dedicated goroutine. It reads from auditAsyncCh
-// and appends each event to the Record. It exits once the channel is closed and
-// fully drained.
+// drainAuditAsync runs in a dedicated goroutine. It appends what waits in
+// auditAsyncCh in batches and exits once the channel is closed and fully drained.
 //
-// Every event is processed inside a deferred recover so a panic in one
-// event cannot kill the drainer and silently stop the audit log. Panics
-// are logged with a stack trace and metered as dropped events.
+// Every write runs inside a deferred recover so a panic over one event cannot
+// kill the drainer and silently stop the audit log. Panics are logged with a
+// stack trace and metered as dropped events.
 func (s *Server) drainAuditAsync() {
 	s.auditAsyncMu.RLock()
 	ch := s.auditAsyncCh
 	done := s.auditAsyncDone
 	s.auditAsyncMu.RUnlock()
 	defer close(done)
+	batch := make([]*domain.AuditEvent, 0, auditAsyncBatchSize)
 	for ev := range ch {
+		batch = takeQueuedAuditEvents(append(batch[:0], ev), ch)
+		s.processAuditAsyncBatch(batch)
+		clear(batch)
+	}
+}
+
+// takeQueuedAuditEvents adds the events already waiting in ch to the batch, up to
+// its capacity. It never waits: no event is held back to fill a batch.
+func takeQueuedAuditEvents(batch []*domain.AuditEvent, ch <-chan *domain.AuditEvent) []*domain.AuditEvent {
+	for len(batch) < cap(batch) {
+		select {
+		case ev, open := <-ch:
+			if !open {
+				return batch
+			}
+			batch = append(batch, ev)
+		default:
+			return batch
+		}
+	}
+	return batch
+}
+
+// processAuditAsyncBatch appends the events together. When that fails, each is
+// written on its own, with its own retries and deadletter row, so an event the
+// Record refuses takes no other with it.
+func (s *Server) processAuditAsyncBatch(events []*domain.AuditEvent) {
+	if len(events) > 1 && s.appendAuditBatch(events) {
+		return
+	}
+	for _, ev := range events {
 		s.processAuditAsyncEvent(ev)
 	}
+}
+
+// appendAuditBatch appends the events in one transaction and reports whether it
+// did. On false none of them were appended.
+func (s *Server) appendAuditBatch(events []*domain.AuditEvent) (appended bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("audit drainer panic recovered",
+				"events", len(events),
+				"panic", r,
+				"stack", string(debug.Stack()))
+			appended = false
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(s.drainContext(), 10*time.Second)
+	defer cancel()
+	if err := record.Append(ctx, s.store, events...); err != nil {
+		slog.Warn("audit batch write failed, writing one event at a time",
+			"events", len(events),
+			"error", err)
+		return false
+	}
+	if s.metrics != nil && s.metrics.AuditEventsEmitted != nil {
+		s.metrics.AuditEventsEmitted.Add(context.Background(), int64(len(events)),
+			metric.WithAttributes(attribute.String("mode", "async")))
+	}
+	return true
 }
 
 func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
