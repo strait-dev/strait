@@ -11,9 +11,11 @@ processes are killed.
 
 ## Run it
 
+From `apps/strait`:
+
 ```sh
-npx everystate -workers auto Claim.tla                           # passes
-npx everystate -workers auto -config ClaimBroken.cfg Claim.tla   # must fail on OneHolder
+npx everystate -workers auto specs/claim/Claim.tla                                              # passes
+npx everystate -workers auto -config specs/claim/ClaimBroken.cfg specs/claim/Claim.tla          # must fail on OneHolder
 ```
 
 ## What each action stands for
