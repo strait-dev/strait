@@ -57,6 +57,7 @@ type RetentionStore interface {
 	SweepExpiredKeys(ctx context.Context, system store.SystemScope) (int64, error)
 	SweepReadyEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepParkedRuns(ctx context.Context, system store.SystemScope, limit int) (int64, error)
+	SweepDeadLetterEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepStaleBuffers(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepRetainedEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	ListUnannouncedProjectDeletes(ctx context.Context, system store.SystemScope, limit int) ([]domain.ProjectDelete, error)
@@ -313,6 +314,7 @@ func (r *Retention) sweepEngine(ctx context.Context, _ time.Time) (int64, error)
 	for _, sweep := range []func(context.Context, store.SystemScope, int) (int64, error){
 		r.cfg.Store.SweepReadyEvents,
 		r.cfg.Store.SweepParkedRuns,
+		r.cfg.Store.SweepDeadLetterEvents,
 	} {
 		for within := r.deadline(ctx); within(); {
 			n, err := sweep(ctx, system, retentionEngineBatch)

@@ -311,6 +311,24 @@ func (q *Queries) SweepParkedRuns(ctx context.Context, system SystemScope, limit
 	return deleted, nil
 }
 
+// SweepDeadLetterEvents deletes up to limit PgQue dead letter events older than
+// SweepEngineWindow. A ready event that ends there is a record for an operator:
+// the ready-run reconciler sends the run again from the runs table.
+func (q *Queries) SweepDeadLetterEvents(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepDeadLetterEvents")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep dead letter events: %w", err)
+	}
+	var deleted int64
+	if err := q.db.QueryRow(ctx, `SELECT queue_purge_dead_letter(make_interval(secs => $1), $2)`,
+		SweepEngineWindow.Seconds(), limit).Scan(&deleted); err != nil {
+		return 0, fmt.Errorf("sweep dead letter events: %w", err)
+	}
+	return deleted, nil
+}
+
 // SweepRetainedEvents deletes up to limit inbound events older than their
 // project's event retention, each project's oldest first. A soft-deleted project
 // keeps its events until the purge.

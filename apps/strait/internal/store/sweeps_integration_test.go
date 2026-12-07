@@ -168,6 +168,30 @@ func TestSweepWindows(t *testing.T) {
 		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM run_parked WHERE run_id = $1`, queued.ID))
 	})
 
+	t.Run("dead letter events past the engine window are deleted", func(t *testing.T) {
+		name := "sweep-dlq-" + newID()
+		sweepExec(t, ctx, `SELECT pgque.create_queue($1)`, name)
+		t.Cleanup(func() { sweepExec(t, ctx, `SELECT pgque.drop_queue($1, true)`, name) })
+		sweepExec(t, ctx, `SELECT pgque.register_consumer($1, 'sweep')`, name)
+		sweepExec(t, ctx, `DELETE FROM pgque.dead_letter`)
+		for ev, age := range []time.Duration{
+			store.SweepEngineWindow + time.Hour, store.SweepEngineWindow + time.Minute, store.SweepEngineWindow - time.Hour,
+		} {
+			sweepExec(t, ctx, `INSERT INTO pgque.dead_letter (dl_queue_id, dl_consumer_id, dl_time, ev_id, ev_time)
+				SELECT q.queue_id, s.sub_consumer, now() - $2::interval, $3, now()
+				FROM pgque.queue q JOIN pgque.subscription s ON s.sub_queue = q.queue_id
+				WHERE q.queue_name = $1`, name, age, ev)
+		}
+
+		deleted, err := q.SweepDeadLetterEvents(ctx, system, 1)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, deleted, "one batch at a time")
+		deleted, err = q.SweepDeadLetterEvents(ctx, system, 100)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, deleted)
+		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM pgque.dead_letter`))
+	})
+
 	t.Run("a run of an unfinished pipeline run is kept", func(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("project-sweep-pipeline"))
@@ -254,6 +278,8 @@ func TestSweepWindows(t *testing.T) {
 		_, err := q.SweepReadyEvents(ctx, store.SystemScope{}, 1)
 		assert.ErrorIs(t, err, store.ErrMissingScope)
 		_, err = q.SweepParkedRuns(ctx, store.SystemScope{}, 1)
+		assert.ErrorIs(t, err, store.ErrMissingScope)
+		_, err = q.SweepDeadLetterEvents(ctx, store.SystemScope{}, 1)
 		assert.ErrorIs(t, err, store.ErrMissingScope)
 		_, err = q.ListRetentionProjects(ctx, store.SystemScope{})
 		assert.ErrorIs(t, err, store.ErrMissingScope)

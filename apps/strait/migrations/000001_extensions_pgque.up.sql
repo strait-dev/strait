@@ -7074,8 +7074,25 @@ CREATE FUNCTION queue_maint_rotate_step2() RETURNS integer
     LANGUAGE sql SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
     AS $$ SELECT pgque.maint_rotate_tables_step2() $$;
+-- Deletes up to p_limit dead letter events older than p_older_than. PgQue keeps them until
+-- somebody deletes them.
+CREATE FUNCTION queue_purge_dead_letter(p_older_than interval, p_limit integer) RETURNS integer
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+    WITH gone AS (
+        DELETE FROM pgque.dead_letter
+        WHERE dl_id = ANY(ARRAY(
+            SELECT dl_id FROM pgque.dead_letter
+            WHERE dl_time < now() - p_older_than
+            ORDER BY dl_id
+            LIMIT p_limit))
+        RETURNING 1
+    )
+    SELECT count(*)::integer FROM gone
+$$;
 REVOKE ALL ON FUNCTION queue_maint_retry_events(), queue_maint_rotate_step1(text),
-    queue_maint_rotate_step2() FROM PUBLIC;
+    queue_maint_rotate_step2(), queue_purge_dead_letter(interval, integer) FROM PUBLIC;
 
 -- Sends ready events from SQL, for the release of parked runs (000025_parked_runs).
 CREATE FUNCTION queue_send_ready(p_queue text, p_events text[]) RETURNS void
@@ -7098,7 +7115,7 @@ BEGIN
         'pgque.ticker(text), pgque.ticker(), pgque.force_next_tick(text), pgque.maint_operations(), '
         'pgque.maint_tables_to_vacuum() TO %I', p_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION queue_maint_retry_events(), queue_maint_rotate_step1(text), '
-        'queue_maint_rotate_step2() TO %I', p_role);
+        'queue_maint_rotate_step2(), queue_purge_dead_letter(interval, integer) TO %I', p_role);
 END;
 $$;
 REVOKE ALL ON FUNCTION queue_grant_app_role(name) FROM PUBLIC;

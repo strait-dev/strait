@@ -551,6 +551,7 @@ func setupRLSTestRole(ctx context.Context, pool *pgxpool.Pool) error {
 		`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO strait_app`,
 		// The grant on all tables above would undo the append-only Record.
 		`SELECT record_restrict_role('strait_app')`,
+		`SELECT queue_grant_app_role('strait_app')`,
 	}
 	for _, s := range stmts {
 		if _, err := pool.Exec(ctx, s); err != nil {
