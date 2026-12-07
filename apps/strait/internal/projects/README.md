@@ -38,6 +38,9 @@ What a caller must know:
   job.
 - Only `RequireWritable` refuses a suspended project. A caller that starts work or changes
   data calls it first. Writes into a deleted project are refused by the store as well.
+  `CheckWritable(state)` is the same rule for a state the caller already holds, which the API's
+  cached gate uses. A caller that may not act on a state up to 2 seconds old calls
+  `RequireWritable`.
 - Only `OpenVariables`, `OpenJobSecrets`, and `Connections.Tokens` return values. On any
   error from them, do not go on without the value.
 

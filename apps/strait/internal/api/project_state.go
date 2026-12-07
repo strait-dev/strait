@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -30,7 +31,7 @@ func (s *Server) refuseUnwritableProject(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		err = s.projectService().RequireWritable(r.Context(), scope)
+		err = s.requireWritableProject(r.Context(), scope)
 		var invalidID *domain.InvalidIDError
 		switch {
 		case err == nil, errors.As(err, &invalidID):
@@ -69,7 +70,7 @@ func (s *Server) requireNewRunAllowed(ctx context.Context, projectID string, job
 	if err != nil {
 		return huma.Error404NotFound("job not found")
 	}
-	err = s.projectService().RequireWritable(ctx, scope)
+	err = s.requireWritableProject(ctx, scope)
 	var invalidID *domain.InvalidIDError
 	switch {
 	case err == nil, errors.As(err, &invalidID):
@@ -82,6 +83,20 @@ func (s *Server) requireNewRunAllowed(ctx context.Context, projectID string, job
 		slog.Error("failed to check project state", "project_id", projectID, "error", err)
 		return huma.Error500InternalServerError("failed to check project state")
 	}
+}
+
+// requireWritableProject is the gate's form of projects.Service.RequireWritable,
+// answered from this node's cache of project states. Handlers that change the
+// project itself ask the database through the service.
+func (s *Server) requireWritableProject(ctx context.Context, scope store.ProjectScope) error {
+	if s.projectStates == nil {
+		return s.projectService().RequireWritable(ctx, scope)
+	}
+	state, err := s.projectStates.get(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("read project state: %w", err)
+	}
+	return projects.CheckWritable(state)
 }
 
 func allowedWhileSuspended(r *http.Request) bool {

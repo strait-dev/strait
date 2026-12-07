@@ -88,6 +88,8 @@ After 30 days the project is deleted for good, with everything in it, including 
 
 An operator can suspend a project with `PUT /v1/projects/{projectID}/suspension` and lift it with `DELETE` on the same path. Both require the internal management secret. A suspended project can still be read and exported, runs can be cancelled, and API keys and member roles can be removed. New runs and other changes return `403`. Runs that were already queued still execute, and a workflow run that is already running goes on to its next steps.
 
+The API node that handles a suspension, resume, or delete acts on it as soon as it has committed. Every other node does so within 2 seconds, usually sooner.
+
 ---
 
 ## Organizations

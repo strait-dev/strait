@@ -69,6 +69,9 @@ func (s *Server) handleCreateProject(ctx context.Context, input *CreateProjectIn
 	if err != nil {
 		return nil, projectAPIError(err, "create")
 	}
+	if revived {
+		s.projectStateChanged(ctx, project.ID)
+	}
 
 	s.emitAuditEvent(auditContextWithProject(ctx, project.ID), domain.AuditActionProjectCreated, "project", project.ID, map[string]any{
 		"name":    project.Name,
@@ -186,6 +189,7 @@ func (s *Server) handleDeleteProject(ctx context.Context, input *DeleteProjectIn
 	if err := s.projectService().DeleteProject(ctx, scope); err != nil {
 		return nil, projectAPIError(err, "delete")
 	}
+	s.projectStateChanged(ctx, scope.ProjectID())
 
 	s.emitAuditEvent(ctx, domain.AuditActionProjectDeleted, "project", input.ProjectID, nil)
 
@@ -226,6 +230,7 @@ func (s *Server) setProjectSuspended(ctx context.Context, projectID string, susp
 	if err != nil {
 		return nil, projectAPIError(err, "suspend")
 	}
+	s.projectStateChanged(ctx, project.ID)
 	action := domain.AuditActionProjectResumed
 	if suspended {
 		action = domain.AuditActionProjectSuspended

@@ -105,9 +105,15 @@ func (s Service) SetSuspended(ctx context.Context, scope store.ProjectScope, sus
 // suspended project, ErrProjectNotFound for a deleted one.
 func (s Service) RequireWritable(ctx context.Context, scope store.ProjectScope) error {
 	state, err := s.store.GetProjectState(ctx, scope)
-	switch {
-	case err != nil:
+	if err != nil {
 		return typed(err)
+	}
+	return CheckWritable(state)
+}
+
+// CheckWritable is RequireWritable's rule for a state the caller already holds.
+func CheckWritable(state store.ProjectState) error {
+	switch {
 	case state.Deleted:
 		return ErrProjectNotFound
 	case state.Suspended:
