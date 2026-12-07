@@ -794,24 +794,53 @@ func (s *workerService) startWorkerConnectionReservationRenewal(
 ) {
 	lease := s.workerConnectionLease()
 	interval := max(lease/3, 10*time.Millisecond)
+	// The reservation the stream was admitted on runs out a lease from now.
+	expires := time.Now().Add(lease)
+	lapse := time.NewTimer(lease)
 	wg.Go(func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		defer lapse.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				streamErr <- nil
 				return
 			case <-ticker.C:
-				if err := reserver.RenewConnection(ctx, projectID, reservationID, lease); err != nil {
-					slog.Warn("grpc worker connection reservation renewal failed; closing stream",
-						"worker_id", workerID,
-						"project_id", projectID,
-						"error", err,
-					)
-					streamErr <- errWorkerConnectionRenewalFailed
-					return
-				}
+			case <-lapse.C:
+			}
+
+			// Which channel woke the loop does not matter: after a slow call
+			// both are ready.
+			sent := time.Now()
+			lapsed := !sent.Before(expires)
+			renewCtx, cancel := context.WithTimeout(ctx, interval)
+			err := reserver.RenewConnection(renewCtx, projectID, reservationID, lease)
+			cancel()
+			switch {
+			case err == nil:
+				expires = sent.Add(lease)
+				lapse.Reset(time.Until(expires))
+			case ctx.Err() != nil:
+				// The stream is ending; that says nothing about the lease.
+			case !lapsed:
+				// The slot is still held, so a store that is briefly away
+				// costs the worker nothing (specs/connlease).
+				recordWorkerConnectionRenewalFailure(ctx, "tolerated")
+				slog.Warn("grpc worker connection reservation renewal failed; retrying while the lease runs",
+					"worker_id", workerID,
+					"project_id", projectID,
+					"error", err,
+				)
+			default:
+				recordWorkerConnectionRenewalFailure(ctx, "lease_ended")
+				slog.Warn("grpc worker connection reservation ran out; closing stream",
+					"worker_id", workerID,
+					"project_id", projectID,
+					"error", err,
+				)
+				streamErr <- errWorkerConnectionRenewalFailed
+				return
 			}
 		}
 	})
