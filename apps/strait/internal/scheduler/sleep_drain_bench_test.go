@@ -112,3 +112,67 @@ func BenchmarkSleepDrain(b *testing.B) {
 	b.ReportMetric(p50, "p50-wake-ms")
 	b.ReportMetric(p99, "p99-wake-ms")
 }
+
+// BenchmarkSleepWake makes sleeps come due at a steady rate and measures how
+// long after its due time each one's wake commits. STRAIT_BENCH_WAKE_RATE sets
+// the sleeps due per second.
+func BenchmarkSleepWake(b *testing.B) {
+	const seconds = 10
+	rate := 500
+	if n, err := strconv.Atoi(os.Getenv("STRAIT_BENCH_WAKE_RATE")); err == nil && n > 0 {
+		rate = n
+	}
+	ctx := context.Background()
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	b.Cleanup(func() { slog.SetDefault(previous) })
+
+	var p50, p99, worst float64
+	for b.Loop() {
+		db := cleanSchedulerBenchDB(b, ctx)
+		seedSleeps(b, ctx, db, rate*seconds)
+		// A deferred trigger runs as its transaction commits, which is when the
+		// wake takes effect.
+		_, err := db.Pool.Exec(ctx, `
+			CREATE TABLE bench_wake (run_id uuid, at timestamptz);
+			CREATE FUNCTION bench_wake() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN INSERT INTO bench_wake VALUES (NEW.id, clock_timestamp()); RETURN NULL; END $$;
+			CREATE CONSTRAINT TRIGGER bench_wake AFTER UPDATE ON workflow_runs
+				DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status = 'completed')
+				EXECUTE FUNCTION bench_wake();
+			ANALYZE`)
+		require.NoError(b, err)
+		drain := newSleepDrain(b, db)
+		_, err = db.Pool.Exec(ctx, `
+			WITH start AS (SELECT clock_timestamp() + interval '1 second' AS at),
+			ranked AS (SELECT subject_id, row_number() OVER () AS n FROM timers WHERE kind = 'sleep'),
+			moved AS (
+				UPDATE timers t SET fire_at = start.at + ranked.n * (interval '1 second' / `+strconv.Itoa(rate)+`)
+				  FROM ranked, start WHERE t.kind = 'sleep' AND t.subject_id = ranked.subject_id
+				RETURNING t.subject_id, t.fire_at)
+			UPDATE event_triggers e SET expires_at = moved.fire_at FROM moved WHERE e.id = moved.subject_id`)
+		require.NoError(b, err)
+		_, err = db.Pool.Exec(ctx, `SELECT pg_notify('strait_timers', '')`)
+		require.NoError(b, err)
+
+		drain(ctx, func() bool {
+			var open bool
+			require.NoError(b, db.Pool.QueryRow(ctx,
+				`SELECT EXISTS (SELECT 1 FROM workflow_runs WHERE status = 'running')`).Scan(&open))
+			return !open
+		})
+
+		require.NoError(b, db.Pool.QueryRow(ctx, `
+			WITH late AS (
+				SELECT extract(epoch FROM w.at - e.expires_at) * 1000 AS ms
+				  FROM bench_wake w JOIN event_triggers e ON e.workflow_run_id = w.run_id)
+			SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY ms),
+			       percentile_cont(0.99) WITHIN GROUP (ORDER BY ms),
+			       max(ms) FROM late`).Scan(&p50, &p99, &worst))
+		_, err = db.Pool.Exec(ctx, `DROP TRIGGER bench_wake ON workflow_runs; DROP FUNCTION bench_wake(); DROP TABLE bench_wake`)
+		require.NoError(b, err)
+	}
+	b.ReportMetric(p50, "p50-wake-ms")
+	b.ReportMetric(p99, "p99-wake-ms")
+	b.ReportMetric(worst, "max-wake-ms")
+}

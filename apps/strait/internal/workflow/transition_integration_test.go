@@ -5,10 +5,14 @@ package workflow_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/store"
 	"strait/internal/testutil"
 
 	"github.com/sourcegraph/conc"
@@ -180,5 +184,71 @@ func TestStepTransition(t *testing.T) {
 		require.NoError(t, s.endStep(ctx, s.step(t, run.ID, "first"), domain.RunStateFailed, nil))
 		assert.Equal(t, domain.WfStatusFailed, s.status(t, run.ID))
 		assert.Equal(t, domain.StepCanceled, s.step(t, run.ID, "next").Status)
+	})
+}
+
+// A transition sends the same few statements however many came before it. Queue
+// route setup in particular happens once per process: inside the transaction it
+// would take the queue's creation lock until commit and serialize every step.
+func TestStepTransitionRoundTrips(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("PIPE-089 a chain step costs at most nine round trips", func(t *testing.T) {
+		s := newTimerStack(t)
+		counter := &testutil.RoundTrips{ScopedOnly: true}
+		pool, err := s.db.TracedPool(ctx, counter)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+		q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{ConsumerName: "round-trips"})
+		_, callback := newWorkflowStack(store.New(pool), q, slog.New(slog.DiscardHandler))
+		run := s.run(t, jobStep("a"), jobStep("b", "a"), jobStep("c", "b"))
+
+		var trips []int64
+		for _, ref := range []string{"a", "b"} {
+			step := s.step(t, run.ID, ref)
+			s.completeRun(t, step.JobRunID)
+			jobRun, err := s.queries.GetRun(ctx, step.JobRunID)
+			require.NoError(t, err)
+			counter.Reset()
+			require.NoError(t, callback.OnJobRunTerminal(counter.Scope(ctx), jobRun))
+			trips = append(trips, counter.Count())
+		}
+
+		assert.LessOrEqual(t, trips[1], int64(9), "round trips of the second step: %v", trips)
+		assert.Equal(t, domain.StepRunning, s.step(t, run.ID, "c").Status)
+	})
+
+	t.Run("PIPE-089 the steps a fan-out holds back are explained in one write", func(t *testing.T) {
+		s := newTimerStack(t)
+		counter := &testutil.RoundTrips{ScopedOnly: true}
+		pool, err := s.db.TracedPool(ctx, counter)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+		q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{ConsumerName: "round-trips"})
+		_, callback := newWorkflowStack(store.New(pool), q, slog.New(slog.DiscardHandler))
+		// The default resource class lets 50 steps of one run be running.
+		steps := []domain.WorkflowStep{jobStep("root")}
+		for i := range 70 {
+			steps = append(steps, jobStep(fmt.Sprintf("child%02d", i), "root"))
+		}
+		run := s.run(t, steps...)
+		root := s.step(t, run.ID, "root")
+		s.completeRun(t, root.JobRunID)
+		jobRun, err := s.queries.GetRun(ctx, root.JobRunID)
+		require.NoError(t, err)
+
+		require.NoError(t, callback.OnJobRunTerminal(counter.Scope(ctx), jobRun))
+
+		// 20 steps wait. This is also the first use of the queue route, which is set
+		// up once. A write per waiting step would cost 35.
+		assert.LessOrEqual(t, counter.Count(), int64(16))
+		decisions, err := s.queries.ListWorkflowStepDecisions(ctx, run.ID, "", "resource", 15, nil)
+		require.NoError(t, err)
+		require.Len(t, decisions, 15)
+		last := domain.NewPageCursor(decisions[14].CreatedAt, decisions[14].ID)
+		rest, err := s.queries.ListWorkflowStepDecisions(ctx, run.ID, "", "resource", 15, &last)
+		require.NoError(t, err)
+		assert.Len(t, rest, 5, "paging by creation time loses none of the 20")
+		assert.Equal(t, "blocked by resource_class quota", rest[0].Explanation)
 	})
 }

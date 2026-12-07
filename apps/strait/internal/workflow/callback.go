@@ -656,12 +656,41 @@ func (s *StepCallback) recordDecision(ctx context.Context, stepRun *domain.Workf
 		Explanation:   explanation,
 		Details:       details,
 	}
+	pending := s.effects
+	if pending == nil {
+		writeDecisions(ctx, s.store, []*domain.WorkflowStepDecision{record})
+		return
+	}
+	pending.decisions = append(pending.decisions, record)
+	if len(pending.decisions) > 1 {
+		return
+	}
 	root := s.outside()
 	s.after(ctx, func(ctx context.Context) {
-		if err := root.store.CreateWorkflowStepDecision(ctx, record); err != nil {
-			slog.Warn("failed to record step decision", "step_run_id", record.StepRunID, "error", err)
-		}
+		writeDecisions(ctx, root.store, pending.decisions)
 	})
+}
+
+// decisionBatcher is a store that writes many step decisions at once.
+type decisionBatcher interface {
+	CreateWorkflowStepDecisions(ctx context.Context, decisions []*domain.WorkflowStepDecision) error
+}
+
+// writeDecisions records why steps moved or waited. A decision explains and
+// never drives a step, so a failed write is only logged.
+func writeDecisions(ctx context.Context, store CallbackStore, decisions []*domain.WorkflowStepDecision) {
+	if batcher, ok := store.(decisionBatcher); ok && len(decisions) > 1 {
+		if err := batcher.CreateWorkflowStepDecisions(ctx, decisions); err != nil {
+			slog.WarnContext(ctx, "failed to record step decisions",
+				"workflow_run_id", decisions[0].WorkflowRunID, "decisions", len(decisions), "error", err)
+		}
+		return
+	}
+	for _, record := range decisions {
+		if err := store.CreateWorkflowStepDecision(ctx, record); err != nil {
+			slog.WarnContext(ctx, "failed to record step decision", "step_run_id", record.StepRunID, "error", err)
+		}
+	}
 }
 
 func (s *StepCallback) tryReleaseDependencyRuns(ctx context.Context, run *domain.JobRun) {

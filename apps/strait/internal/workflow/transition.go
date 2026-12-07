@@ -46,6 +46,8 @@ func (b boundQueue) EnqueueRuns(ctx context.Context, runs []*domain.JobRun) erro
 // effects are what a transition does once it has committed.
 type effects struct {
 	run []func(context.Context)
+	// decisions are written together: a fan-out holds back one step per child.
+	decisions []*domain.WorkflowStepDecision
 }
 
 func (e *effects) flush(ctx context.Context) {
