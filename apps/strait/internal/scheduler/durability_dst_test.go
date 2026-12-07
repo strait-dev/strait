@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/robfig/cron/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,7 +14,7 @@ import (
 func TestDUR097_DailyScheduleKeepsLocalTimeAcrossDST(t *testing.T) {
 	t.Parallel()
 
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+	parser := newTrigDSTParser()
 	loc, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 
@@ -44,6 +43,50 @@ func TestDUR097_DailyScheduleKeepsLocalTimeAcrossDST(t *testing.T) {
 			require.Len(t, seen, tc.days, "one local date per day in the window")
 			for day, fires := range seen {
 				assert.Equal(t, 1, fires, "exactly one fire on %s", day)
+			}
+		})
+	}
+}
+
+// DUR-097: a local time that the clock repeats fires once, at its first pass,
+// and a local time that the clock skips fires right after the gap.
+func TestDUR097_RepeatedAndSkippedLocalTimes(t *testing.T) {
+	t.Parallel()
+
+	schedule, err := newTrigDSTParser().Parse("CRON_TZ=America/New_York 30 1,2 * * *")
+	require.NoError(t, err)
+
+	cases := []struct {
+		name string
+		from time.Time
+		want []time.Time
+	}{
+		{
+			name: "DUR-097 the repeated 01:30 fires once",
+			from: time.Date(2027, 11, 7, 4, 0, 0, 0, time.UTC),
+			want: []time.Time{
+				time.Date(2027, 11, 7, 5, 30, 0, 0, time.UTC), // 01:30 EDT
+				time.Date(2027, 11, 7, 7, 30, 0, 0, time.UTC), // 02:30 EST
+				time.Date(2027, 11, 8, 6, 30, 0, 0, time.UTC),
+			},
+		},
+		{
+			name: "DUR-097 the skipped 02:30 fires at 03:00",
+			from: time.Date(2027, 3, 14, 5, 0, 0, 0, time.UTC),
+			want: []time.Time{
+				time.Date(2027, 3, 14, 6, 30, 0, 0, time.UTC), // 01:30 EST
+				time.Date(2027, 3, 14, 7, 0, 0, 0, time.UTC),  // 03:00 EDT
+				time.Date(2027, 3, 15, 5, 30, 0, 0, time.UTC),
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			at := tc.from
+			for _, want := range tc.want {
+				at = schedule.Next(at)
+				require.True(t, want.Equal(at), "got %s want %s", at.UTC(), want)
 			}
 		})
 	}
