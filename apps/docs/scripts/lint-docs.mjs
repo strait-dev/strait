@@ -936,16 +936,17 @@ function checkRunStateDocs() {
   }
 }
 
+const RUN_STATE_NAME_RE = /RunStateName = "([a-z_]+)"/g;
+const APPENDED_EVENTS_RE = /return append\(types,([^)]*)\)/;
+
 // Mirrors domain.SubscribableWebhookEventTypes: one event per run state, then
 // the constants it appends.
 function validWebhookEvents() {
   const events = new Set();
-  for (const match of RUN_STATE_GO.matchAll(
-    /RunStateName = "([a-z_]+)"/g
-  )) {
+  for (const match of RUN_STATE_GO.matchAll(RUN_STATE_NAME_RE)) {
     events.add(`run.${match[1]}`);
   }
-  const appended = /return append\(types,([^)]*)\)/.exec(DOMAIN_EVENT_NAMES_GO);
+  const appended = APPENDED_EVENTS_RE.exec(DOMAIN_EVENT_NAMES_GO);
   for (const name of appended?.[1].split(",") ?? []) {
     const value = domainConstants.get(name.trim());
     if (value) {
