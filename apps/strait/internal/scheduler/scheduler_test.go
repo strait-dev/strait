@@ -131,6 +131,10 @@ func (m *mockSchedulerStore) UpdateEventTriggerStatus(ctx context.Context, id st
 	return m.reaper.UpdateEventTriggerStatus(ctx, id, status, responsePayload, receivedAt, errMsg)
 }
 
+func (m *mockSchedulerStore) UpdateEventTriggerStatusFrom(ctx context.Context, id, from, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
+	return m.reaper.UpdateEventTriggerStatusFrom(ctx, id, from, status, responsePayload, receivedAt, errMsg)
+}
+
 func (m *mockSchedulerStore) CancelEventTriggersByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error) {
 	return m.reaper.CancelEventTriggersByWorkflowRun(ctx, workflowRunID)
 }

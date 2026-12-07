@@ -71,9 +71,10 @@ A move is one statement: it changes the run only if the run is still in the stat
 saw, and in the same statement opens or closes the attempt, takes or frees the slot, adds the
 timeline event, and publishes `run.state_changed` to the
 [event outbox](data-and-tenancy.md#the-event-outbox). A move into a final state also cancels the
-event waits of the run and clears its retry time. A move that changes nothing returns a
-conflict. A run keeps its first 10,000 timeline events; one `timeline_truncated` event follows
-them and later ones are only counted.
+event waits of the run and clears its retry time. A move into `queued` cancels the waits the run
+opened for children it spawned, so an expired one cannot end a run that has resumed. A move that
+changes nothing returns a conflict. A run keeps its first 10,000 timeline events; one
+`timeline_truncated` event follows them and later ones are only counted.
 
 A run starts only in a live project. The statement that creates a run, and the transaction that
 replays a dead letter, hold the project row (`FOR KEY SHARE`) until they commit, and deleting a project
@@ -108,8 +109,8 @@ checkpoints and state, because the run has no other holder until it is queued ag
 | `running` to `completed` | The executor, or the SDK `complete` call. |
 | `running` to `queued` | A retry, a restart, no worker free, or the reaper after a lost heartbeat or an expired lease. |
 | `running` to `waiting` | The SDK `wait-for-event` call, `spawn` with `await_completion`, or a snooze. |
-| `waiting` to `queued` | The event arriving, the last child run ending, or a snoozed run reaching its wake time. |
-| `waiting` to `timed_out` | The reaper, when the event does not arrive in time or the run timeout passes. |
+| `waiting` to `queued` | The event arriving, the last child run reporting its end through the SDK, or a snoozed run reaching its wake time. |
+| `waiting` to `timed_out` | The reaper, when the event does not arrive in time or the run timeout passes. A run that has already left the wait is not timed out by it. |
 | `queued`, `running`, or `paused` to `timed_out` | The reaper, or the executor whose call the run timeout cut short. |
 | `running` to `paused`, `paused` to `queued` | The pause and resume calls. |
 | `scheduled` or `queued` to `expired` | The reaper, for a run that has not started. |
