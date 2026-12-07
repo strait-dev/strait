@@ -701,7 +701,12 @@ func (q *Queries) UpdateHeartbeatForActiveRun(ctx context.Context, id string, at
 	if err := q.db.QueryRow(ctx, runHeartbeatSQL, []string{id}, []int64{claim}).Scan(&beaten); err != nil {
 		return fmt.Errorf("update active run heartbeat: %w", err)
 	}
-	return nil
+	if beaten > 0 {
+		return nil
+	}
+	// A waiting holder has no open attempt to beat. Anyone else who beat nothing
+	// lost the run after the check above and must be told.
+	return q.EnsureRunActiveForAttempt(ctx, id, attempt)
 }
 
 // BatchUpdateHeartbeat records a heartbeat for each of the runs. A run whose claim in ctx has

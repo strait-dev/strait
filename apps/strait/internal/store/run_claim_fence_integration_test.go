@@ -5,12 +5,15 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -138,5 +141,80 @@ func TestSDKWritesAreFencedByTheClaim(t *testing.T) {
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
 		assert.ErrorIs(t, complete(held, run.ID, domain.RunStateRunning), store.ErrRunConflict)
 		assert.ErrorIs(t, q.EnsureRunActiveForAttempt(held, run.ID, 1), store.ErrRunConflict)
+	})
+}
+
+// beforeHeartbeat runs a step between a heartbeat's checks and its write.
+type beforeHeartbeat struct {
+	store.DBTX
+	step func()
+}
+
+func (b beforeHeartbeat) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "UPDATE run_attempts") {
+		b.step()
+	}
+	return b.DBTX.QueryRow(ctx, sql, args...)
+}
+
+func TestSDKHeartbeatIsFencedByTheClaim(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+
+	claim := func(t *testing.T, runID string) context.Context {
+		t.Helper()
+		require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, nil))
+		current, err := q.GetRunTokenState(ctx, runID)
+		require.NoError(t, err)
+		return store.WithRunClaim(ctx, runID, current.ClaimGeneration)
+	}
+	claimedRun := func(t *testing.T) (*domain.JobRun, context.Context) {
+		t.Helper()
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-heartbeat-fence"))
+		run := baseRun(job, newID())
+		require.NoError(t, q.CreateRun(ctx, run))
+		return run, claim(t, run.ID)
+	}
+	reclaim := func(t *testing.T, runID string) {
+		t.Helper()
+		require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateQueued, nil))
+		claim(t, runID)
+	}
+	lease := func(t *testing.T, runID string) (heartbeat, expires time.Time) {
+		t.Helper()
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT heartbeat_at, lease_expires_at FROM run_attempts WHERE run_id = $1 AND outcome IS NULL`,
+			runID).Scan(&heartbeat, &expires))
+		return heartbeat, expires
+	}
+
+	t.Run("ACC-089 a superseded claim is refused and leaves the new lease alone", func(t *testing.T) {
+		run, stale := claimedRun(t)
+		reclaim(t, run.ID)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE run_attempts SET heartbeat_at = now() - interval '1 minute',
+			lease_expires_at = now() + interval '1 minute' WHERE run_id = $1 AND outcome IS NULL`, run.ID)
+		require.NoError(t, err)
+		beatBefore, expiresBefore := lease(t, run.ID)
+
+		require.ErrorIs(t, q.UpdateHeartbeatForActiveRun(stale, run.ID, 1), store.ErrRunConflict)
+
+		beatAfter, expiresAfter := lease(t, run.ID)
+		assert.Equal(t, beatBefore, beatAfter)
+		assert.Equal(t, expiresBefore, expiresAfter)
+	})
+
+	t.Run("ACC-089 a claim lost between the check and the write is refused", func(t *testing.T) {
+		run, held := claimedRun(t)
+		racing := store.New(beforeHeartbeat{DBTX: testDB.Pool, step: func() { reclaim(t, run.ID) }})
+
+		require.ErrorIs(t, racing.UpdateHeartbeatForActiveRun(held, run.ID, 1), store.ErrRunConflict)
+	})
+
+	t.Run("ACC-089 a holder that put its run into waiting is not refused", func(t *testing.T) {
+		run, held := claimedRun(t)
+		require.NoError(t, q.UpdateRunStatus(held, run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil))
+
+		require.NoError(t, q.UpdateHeartbeatForActiveRun(held, run.ID, 1))
 	})
 }
