@@ -103,6 +103,9 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 		if errors.Is(err, store.ErrEventKeyConflict) {
 			return nil, huma.Error409Conflict("event key already in use")
 		}
+		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
+			return nil, sdkErr
+		}
 		return nil, huma.Error500InternalServerError("failed to create event trigger")
 	}
 	if s.metrics != nil {

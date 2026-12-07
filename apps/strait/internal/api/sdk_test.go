@@ -23,6 +23,7 @@ func generateRunToken(t *testing.T, runID string) string {
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, runTokenClaims{
 		Attempt: 1,
+		Claim:   testTokenClaim,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    "strait:run-token",
 			Subject:   runID,
@@ -56,6 +57,7 @@ func generateExpiredRunToken(t *testing.T, runID string) string {
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, runTokenClaims{
 		Attempt: 1,
+		Claim:   testTokenClaim,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    "strait:run-token",
 			Subject:   runID,
@@ -389,8 +391,8 @@ type checkpointActiveRunMock struct {
 	created *domain.RunCheckpoint
 }
 
-func (m *checkpointActiveRunMock) GetRunTokenState(context.Context, string) (domain.RunStateName, int, string, error) {
-	return domain.RunStateRunning, 1, "proj-1", nil
+func (m *checkpointActiveRunMock) GetRunTokenState(context.Context, string) (store.RunTokenState, error) {
+	return fakeRunTokenState(domain.RunStateRunning, 1, "proj-1", nil)
 }
 
 func (m *checkpointActiveRunMock) EnsureRunActiveForAttempt(context.Context, string, int) error {

@@ -6,7 +6,8 @@
 (* The run is one row of runs, and a move is one statement that changes it *)
 (* only if its WHERE clause still holds. ready_generation is not a counter *)
 (* here: owner is the executor whose claim has the current generation, and *)
-(* 0 once the generation has moved on without a claim.                     *)
+(* 0 once the generation has moved on without a claim. kept holds earlier  *)
+(* claims that still match the generation, which only a mutation produces. *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets
 
@@ -17,17 +18,19 @@ CONSTANTS
     MaxReplays,     \* dead-letter replays
     Mode,           \* "http" or "worker" (jobs.execution_mode)
     Starts,         \* states a run is created in
-    Features,       \* subset of {"cancel", "sdk", "ttl", "pause"}
+    Features,       \* subset of {"cancel", "sdk", "ttl", "pause", "wait", "deadline"}
     Guards,         \* the code has all of AllGuards; a Broken config drops one
     Observe         \* TRUE records the history that some properties read
 
-AllGuards == {"state", "claim", "silence", "attemptHeartbeat", "reapOrphan"}
+AllGuards == {"state", "claim", "silence", "attemptHeartbeat", "reapOrphan",
+              "release", "sdkClaim"}
 
 VARIABLES
     st,         \* runs.state
     att,        \* runs.attempt
     reason,     \* runs.failure_reason
     owner,      \* holder of the claim of the current runs.ready_generation, or 0
+    kept,       \* earlier holders whose generation was never raised
     retry,      \* runs.next_retry_at: "none", "waiting" or "due"
     hb,         \* run_attempts.heartbeat_at of the open attempt: "fresh" or "old"
     ttl,        \* runs.expires_at has passed
@@ -43,7 +46,7 @@ VARIABLES
 sched == <<claims, faults, replays, pauses>>
 history == <<finalWrites, acks, staleWrite, lostAttempt, reapedHealthy,
              reapedHeard, sinceReplay, badReplay>>
-run == <<st, att, reason, owner, retry>>
+run == <<st, att, reason, owner, kept, retry>>
 vars == <<run, hb, ttl, ex, task, reaper, expirer, canceler, sched, history>>
 
 Executors == 1..MaxClaims
@@ -51,14 +54,14 @@ Open == {"scheduled", "queued", "running", "waiting", "paused"}
 Final == {"completed", "failed", "timed_out", "expired", "canceled", "dead_letter"}
 Reasons == {"none", "job_error", "crash"}
 
-\* internal/domain/run_state.go, runMoves: the 20 moves.
+\* internal/domain/run_state.go, runMoves: the 22 moves.
 Moves ==
     {<<"scheduled", t>> : t \in {"queued", "canceled", "expired"}} \cup
-    {<<"queued", t>> : t \in {"running", "canceled", "expired"}} \cup
+    {<<"queued", t>> : t \in {"running", "canceled", "expired", "timed_out"}} \cup
     {<<"running", t>> : t \in {"waiting", "paused", "completed", "failed",
                                "timed_out", "canceled", "dead_letter", "queued"}} \cup
     {<<"waiting", t>> : t \in {"running", "queued", "timed_out", "canceled"}} \cup
-    {<<"paused", t>> : t \in {"queued", "canceled"}}
+    {<<"paused", t>> : t \in {"queued", "canceled", "timed_out"}}
 
 NoTask == [ex |-> 0, att |-> 0]
 Idle   == [pc |-> "idle", att |-> 0, ex |-> 0, heard |-> FALSE]
@@ -73,8 +76,11 @@ Ended == st \in Final
 \* r.state = from
 From(from) == "state" \in Guards => st = from
 
+\* The writer's claim has the current generation.
+Current(e) == owner = e \/ e \in kept
+
 \* r.ready_generation = the generation of the claim the writer holds
-Holds(e) == "claim" \in Guards => owner = e
+Holds(e) == "claim" \in Guards => Current(e)
 
 \* An executor's write: from running, with its claim.
 ExecutorWhere(e) == From("running") /\ Holds(e)
@@ -92,11 +98,11 @@ CountFinal ==
 WriteFinal(to, why) ==
     /\ st' = to /\ reason' = why /\ retry' = "none"
     /\ CountFinal
-    /\ UNCHANGED <<att, owner>>
+    /\ UNCHANGED <<att, owner, kept>>
 
 \* A move into queued: the generation rises, so nobody owns the run.
 WriteQueued(a, timer) ==
-    /\ st' = "queued" /\ att' = a /\ reason' = "none" /\ owner' = 0
+    /\ st' = "queued" /\ att' = a /\ reason' = "none" /\ owner' = 0 /\ kept' = {}
     /\ retry' = timer
 
 KeepRun == UNCHANGED <<run, finalWrites>>
@@ -104,7 +110,7 @@ KeepRun == UNCHANGED <<run, finalWrites>>
 -----------------------------------------------------------------------------
 Init ==
     /\ st \in Starts
-    /\ att = 1 /\ reason = "none" /\ owner = 0 /\ retry = "none"
+    /\ att = 1 /\ reason = "none" /\ owner = 0 /\ kept = {} /\ retry = "none"
     /\ hb = "old" /\ ttl = FALSE
     /\ ex = [e \in Executors |-> Free]
     /\ task = NoTask
@@ -127,15 +133,15 @@ PromoteDue ==
 RetryComesDue ==
     /\ retry = "waiting"
     /\ retry' = "due"
-    /\ UNCHANGED <<st, att, reason, owner, hb, ttl, ex, task, reaper, expirer,
-                   canceler, sched, history>>
+    /\ UNCHANGED <<st, att, reason, owner, kept, hb, ttl, ex, task, reaper,
+                   expirer, canceler, sched, history>>
 
 \* ReleaseDueRetries: clears the timer and sends the ready event.
 PromoteRetry ==
     /\ st = "queued" /\ retry = "due"
     /\ retry' = "none"
-    /\ UNCHANGED <<st, att, reason, owner, hb, ttl, ex, task, reaper, expirer,
-                   canceler, sched, history>>
+    /\ UNCHANGED <<st, att, reason, owner, kept, hb, ttl, ex, task, reaper,
+                   expirer, canceler, sched, history>>
 
 \* pgQueClaimSQL: queued -> running, opening the attempt with its own heartbeat.
 Claim ==
@@ -149,9 +155,9 @@ Claim ==
     /\ hb' = IF "attemptHeartbeat" \in Guards \/ claims = 0 THEN "fresh" ELSE hb
     /\ badReplay' = (badReplay \/ (sinceReplay /\ att # 1))
     /\ sinceReplay' = FALSE
-    /\ UNCHANGED <<att, reason, ttl, task, reaper, expirer, canceler, faults,
-                   replays, pauses, finalWrites, acks, staleWrite, lostAttempt,
-                   reapedHealthy, reapedHeard>>
+    /\ UNCHANGED <<att, reason, kept, ttl, task, reaper, expirer, canceler,
+                   faults, replays, pauses, finalWrites, acks, staleWrite,
+                   lostAttempt, reapedHealthy, reapedHeard>>
 
 (***************************************************************************)
 (* Executors, heartbeats and faults                                        *)
@@ -248,20 +254,45 @@ FailRetry(e) ==
 ExecutorStep(e) == Succeed(e) \/ FailLast(e) \/ FailRetry(e)
 
 (***************************************************************************)
-(* SDK complete and fail, from customer code. UpdateRunStatusForActiveRun  *)
-(* fences on the attempt in the run token.                                 *)
+(* SDK calls, from customer code. UpdateRunStatusForActiveRun and moveRun  *)
+(* fence on the attempt and on the claim generation in the run token.      *)
 (***************************************************************************)
+SdkWhere(e) ==
+    /\ From("running")
+    /\ att = ex[e].att
+    /\ "sdkClaim" \in Guards => Current(e)
+
 SdkFinal(e, to, why) ==
     /\ "sdk" \in Features
     /\ ex[e].pc = "calling"
-    /\ From("running") /\ att = ex[e].att   \* otherwise 409 or no-op
+    /\ SdkWhere(e)                           \* otherwise 409
     /\ WriteFinal(to, why)
+    /\ staleWrite' = (staleWrite \/ (Observe /\ owner # e))
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, acks,
-                   staleWrite, lostAttempt, reapedHealthy, reapedHeard,
-                   sinceReplay, badReplay>>
+                   lostAttempt, reapedHealthy, reapedHeard, sinceReplay,
+                   badReplay>>
 
 SdkComplete(e) == SdkFinal(e, "completed", "none")
 SdkFail(e) == SdkFinal(e, "failed", "job_error")
+
+\* handleSDKWaitForEvent and spawn with await_completion: running -> waiting,
+\* which releases the claim.
+SdkWait(e) ==
+    /\ "wait" \in Features /\ pauses = 0
+    /\ ex[e].pc = "calling"
+    /\ SdkWhere(e)
+    /\ st' = "waiting" /\ owner' = 0 /\ kept' = {} /\ pauses' = 1
+    /\ staleWrite' = (staleWrite \/ (Observe /\ owner # e))
+    /\ UNCHANGED <<att, reason, retry, hb, ttl, ex, task, reaper, expirer,
+                   canceler, claims, faults, replays, finalWrites, acks,
+                   lostAttempt, reapedHealthy, reapedHeard, sinceReplay,
+                   badReplay>>
+
+\* The event arrives: waiting -> queued, a new generation and the same attempt.
+Wake ==
+    /\ st = "waiting"
+    /\ WriteQueued(att, "none")
+    /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, history>>
 
 (***************************************************************************)
 (* Reaper: lost heartbeats                                                 *)
@@ -349,6 +380,15 @@ ExpireWrite ==
                    lostAttempt, reapedHealthy, reapedHeard, sinceReplay,
                    badReplay>>
 
+\* reapRunDeadlines: the run timeout ends the run from any state it has not
+\* ended in, whoever holds it.
+DeadlinePasses ==
+    /\ "deadline" \in Features /\ st \in {"queued", "running", "waiting", "paused"}
+    /\ WriteFinal("timed_out", "none")
+    /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, acks,
+                   staleWrite, lostAttempt, reapedHealthy, reapedHeard,
+                   sinceReplay, badReplay>>
+
 \* handleCancelRun: GetRun, then UpdateRunStatus(read state, canceled).
 CancelRead ==
     /\ "cancel" \in Features /\ canceler = "idle" /\ ~Ended
@@ -376,20 +416,25 @@ Replay ==
 (***************************************************************************)
 (* Pause and resume                                                        *)
 (***************************************************************************)
-\* handlePauseRun and MarkJobRunsPausedByWorkflowRun: running -> paused. The
-\* generation and the open attempt stay.
+\* handlePauseRun and MarkJobRunsPausedByWorkflowRun: running -> paused, which
+\* releases the claim. The open attempt stays.
 Pause ==
     /\ "pause" \in Features /\ pauses = 0 /\ st = "running"
     /\ st' = "paused" /\ pauses' = 1
-    /\ UNCHANGED <<att, reason, owner, retry, hb, ttl, ex, task, reaper, expirer,
+    /\ IF "release" \in Guards THEN owner' = 0 /\ kept' = {}
+                               ELSE UNCHANGED <<owner, kept>>
+    /\ UNCHANGED <<att, reason, retry, hb, ttl, ex, task, reaper, expirer,
                    canceler, claims, faults, replays, history>>
 
 \* handleResumeRun and RequeuePausedRuns: paused -> queued, a new generation and
-\* the same attempt.
+\* the same attempt. Without "release" neither move raises the generation, so
+\* the paused holder still matches it.
 Resume ==
     /\ "pause" \in Features /\ st = "paused"
-    /\ WriteQueued(att, "none")
-    /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, history>>
+    /\ st' = "queued" /\ reason' = "none" /\ owner' = 0 /\ retry' = "none"
+    /\ kept' = IF "release" \in Guards \/ owner = 0 THEN {} ELSE kept \cup {owner}
+    /\ UNCHANGED <<att, hb, ttl, ex, task, reaper, expirer, canceler, sched,
+                   history>>
 
 -----------------------------------------------------------------------------
 Next ==
@@ -397,10 +442,10 @@ Next ==
     \/ Age \/ ReaperList \/ ReaperDecide \/ ReaperRequeue \/ ReaperCrash
     \/ SweepRecover
     \/ TtlPasses \/ ExpireList \/ ExpireWrite \/ CancelRead \/ CancelWrite
-    \/ Replay \/ Pause \/ Resume
+    \/ Replay \/ Pause \/ Resume \/ Wake \/ DeadlinePasses
     \/ \E e \in Executors :
          \/ AssignTask(e) \/ Flush(e) \/ Silence(e) \/ Recover(e) \/ Die(e)
-         \/ ExecutorStep(e) \/ SdkComplete(e) \/ SdkFail(e)
+         \/ ExecutorStep(e) \/ SdkComplete(e) \/ SdkFail(e) \/ SdkWait(e)
 
 \* The loops run forever, and a healthy executor's call returns or times out.
 Fairness ==
@@ -418,6 +463,7 @@ TypeOK ==
     /\ att \in 1..MaxAttempts
     /\ reason \in Reasons
     /\ owner \in 0..MaxClaims
+    /\ kept \subseteq Executors
     /\ retry \in {"none", "waiting", "due"}
     /\ hb \in {"fresh", "old"}
     /\ \A e \in Executors :

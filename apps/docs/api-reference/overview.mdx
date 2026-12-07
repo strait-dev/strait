@@ -39,6 +39,8 @@ Used for user API access when OIDC bearer verification is enabled. This is not h
 Used by the SDK within a job run context to authenticate heartbeats, logs, and checkpoints.
 - **Header**: `Authorization: Bearer <jwt-token>`
 
+A run token works for one claim of one run. Once the run has been handed out again, calls with the earlier token get `409`. See [SDK Run Tokens](/guides/authentication#sdk-run-tokens).
+
 ## Error Response Format
 
 All API errors use the envelope described in [Error Envelope](#error-envelope). SDKs branch on `error.code`; operators should quote `request_id` when reporting failures.

@@ -424,7 +424,7 @@ func TestUpsertJobMemoryWithQuotaForActiveRunTransactionUnit(t *testing.T) {
 		tx.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
 			switch {
 			case strings.Contains(sql, "FROM runs"):
-				require.Equal(t, []any{"run-1", "job-1", 2}, args)
+				require.Equal(t, []any{"run-1", "job-1", 2, (*int64)(nil)}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*bool)) = true
 					return nil
@@ -572,7 +572,7 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 			calls++
 			if calls == 1 {
 				require.Contains(t, sql, "SELECT EXISTS")
-				require.Equal(t, []any{"run-1", 2, "job-1"}, args)
+				require.Equal(t, []any{"run-1", 2, "job-1", (*int64)(nil)}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*bool)) = true
 					return nil
@@ -746,7 +746,7 @@ func TestDeleteJobMemoryForActiveRunUnit(t *testing.T) {
 
 				db := &mockDBTX{queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 					require.Contains(t, sql, "DELETE FROM job_memory")
-					require.Equal(t, []any{"run-1", "job-1", "state", 3}, args)
+					require.Equal(t, []any{"run-1", "job-1", "state", 3, (*int64)(nil)}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
 						*(dest[0].(*bool)) = tt.active
 						return nil

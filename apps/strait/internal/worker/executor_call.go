@@ -27,6 +27,7 @@ func runCallOptions(run *domain.JobRun) (dispatch.Options, error) {
 		RunID:    run.ID,
 		JobID:    run.JobID,
 		Attempt:  run.Attempt,
+		Claim:    run.ClaimGeneration,
 		Metadata: run.Metadata,
 	}, nil
 }

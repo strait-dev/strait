@@ -15,11 +15,11 @@ Model last confirmed against the code at `eba9196a2`.
 
 Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the code:
 
-1. Only the 20 moves of `runMoves` happen, and a final state is left only by dead-letter replay.
+1. Only the 22 moves of `runMoves` happen, and a final state is left only by dead-letter replay.
 2. A run whose executor dies is eventually requeued or ended.
 3. Concurrent complete, fail, cancel, expiry and reaper writes on one run produce one final write.
-4. An executor or the reaper writes only under the current claim, so one executor is told it ended
-   the run and every retry spends one attempt.
+4. An executor, the reaper, or the code holding a run token writes only under the current claim,
+   so one executor is told it ended the run and every retry spends one attempt.
 5. The reaper spares an executor that is heartbeating.
 6. A replayed dead letter starts at attempt 1.
 
@@ -27,8 +27,8 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 
 | File | Model | Checks | Result |
 |---|---|---|---|
-| `Runs.cfg` | the code, HTTP mode | every property | holds, 43,177 distinct states |
-| `RunsWorkerMode.cfg` | the code, worker mode | every property | holds, 87,080 distinct states |
+| `Runs.cfg` | the code, HTTP mode | every property | holds, 66,209 distinct states |
+| `RunsWorkerMode.cfg` | the code, worker mode | every property | holds, 123,251 distinct states |
 | `RunsAttempts.cfg` | the code, 3 attempts and 2 faults | the attempt properties | holds, 942 distinct states |
 | `RunsBroken*.cfg` | one guard removed | the property that guard keeps | must fail |
 
@@ -40,6 +40,8 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 |---|---|---|
 | `RunsBroken.cfg` | `state`: a move requires the state it read | a cancel that read `queued` overwrites the `completed` run |
 | `RunsBrokenUnfenced.cfg` | `claim`: executor and reaper writes require the claim's `ready_generation` | a stalled attempt 1 returns and ends or requeues attempt 2's claim |
+| `RunsBrokenSdkUnfenced.cfg` | `sdkClaim`: SDK writes require the generation in the run token | a run is paused, resumed and claimed again on the same attempt, and the paused execution completes it |
+| `RunsBrokenResume.cfg` | `release`: pause and resume raise `ready_generation` | the resumed claim has the generation of the paused one, so both executions can end it |
 | `RunsBrokenSilence.cfg` | `silence`: the reaper's write requires no heartbeat since its scan | the holder heartbeats after the scan and the run is taken from it |
 | `RunsBrokenSharedHeartbeat.cfg` | `attemptHeartbeat`: each attempt has its own heartbeat | a fresh claim looks stale because of the previous attempt's heartbeat |
 | `RunsBrokenWorkerOrphan.cfg` | `reapOrphan`: the reaper takes worker-mode runs with no open task | an engine that dies between claim and task leaves the run `running` forever |
@@ -47,7 +49,7 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 ## Bounds
 
 One run; `max_attempts` 2 (3 in `RunsAttempts.cfg`); 3 claims; 1 executor that goes silent or dies
-(2 in `RunsAttempts.cfg`); 1 dead-letter replay; 1 pause; 1 cancel request. Time is not numeric: a
+(2 in `RunsAttempts.cfg`); 1 dead-letter replay; 1 pause or wait; 1 cancel request. Time is not numeric: a
 retry is "due or not", a heartbeat is "fresh or older than `STALE_THRESHOLD`".
 
 ## What each action stands for
@@ -63,7 +65,9 @@ retry is "due or not", a heartbeat is "fresh or older than `STALE_THRESHOLD`".
 | `Succeed` | `handleSuccessWithStats`, `completeRunWithWebhook`, `internal/worker` |
 | `FailLast` | `handleFailure`, `handleTimeout`, `internal/worker` |
 | `FailRetry` | `requeueRunForRetry`, `internal/worker/executor_retry.go`: one write sets the state, attempt and `next_retry_at` |
-| `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/api/sdk_terminal.go`; `UpdateRunStatusForActiveRun` |
+| `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/api/sdk_terminal.go`; `runTokenAuth`, `internal/api/sdk.go`; `UpdateRunStatusForActiveRun` |
+| `SdkWait`, `Wake` | `handleSDKWaitForEvent`, `handleSDKSpawn`; the event or child that moves the run back to `queued` |
+| `DeadlinePasses` | `reapRunDeadlines`, `internal/scheduler/reaper_run_deadline.go` |
 | `Flush` | `HeartbeatManager.flush`, `internal/worker/heartbeat.go`; `runHeartbeatSQL`, `internal/store/run_moves.go` |
 | `Age`, `Silence`, `Die`, `Recover` | environment: time, GC pauses, partitions, crashes |
 | `ReaperList` | `Queries.ListStaleRuns`, `internal/store/runs.go` |
@@ -78,7 +82,9 @@ retry is "due or not", a heartbeat is "fresh or older than `STALE_THRESHOLD`".
 
 ## Left out
 
-- The `waiting` state and its four moves (event waits and awaited child runs).
+- Writes a waiting run's last holder may still make (logs, checkpoints, state): they change no
+  run state.
+- `waiting` to `running`, which the code allows and nothing does.
 - Snooze, restart, force-disconnect, bulk cancel, workflow cancel, the dead-letter cap, poison pill,
   non-retryable failures and `system_error`.
 - Project deletion, which refuses unfinished runs and serializes with run creation and replay on
@@ -87,9 +93,6 @@ retry is "due or not", a heartbeat is "fresh or older than `STALE_THRESHOLD`".
   statement would accept the run, assuming some loop eventually sends its ready event.
 - gRPC task results (`FinalizeWorkerRunResult`), which rely on the open worker task and not on the
   claim generation, and reconnect reconciliation.
-- SDK calls are fenced by the attempt number alone. Pause and resume reuse that number, so an SDK
-  call from the paused execution can end the next claim. The model allows that step and no property
-  here forbids it: `OnlyClaimHolderWrites` covers executor and reaper writes.
 - `acks` counts executors told they ended the run. A reaper or SDK write that reached the same final
   state under the same claim is not counted, and the executor is still told `nil`.
 - The stale-worker sweep matches a task to a run by run id, not by attempt.

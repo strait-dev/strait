@@ -639,31 +639,23 @@ func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, 
 	if d.jwtSigningKey == "" {
 		return nil, errNoRunTokenKey
 	}
-	expiresAt := time.Now().Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-	if run.ExpiresAt != nil {
+	// A retry can start after the start deadline, which then no longer bounds the token.
+	now := time.Now()
+	expiresAt := now.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
+	if run.ExpiresAt != nil && run.ExpiresAt.After(now) {
 		expiresAt = *run.ExpiresAt
 	}
-	claims := struct {
-		Attempt      int    `json:"attempt,omitempty"`
-		AssignmentID string `json:"assignment_id,omitempty"`
-		jwt.RegisteredClaims
-	}{
-		Attempt:      attempt,
-		AssignmentID: assignmentID,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    domain.RunTokenIssuer,
-			Subject:   run.ID,
-			ExpiresAt: jwt.NewNumericDate(expiresAt),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
-	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	signed, err := tok.SignedString([]byte(d.jwtSigningKey))
+	signed, err := straitcrypto.SignRunToken(d.jwtSigningKey, straitcrypto.RunTokenClaims{
+		Attempt:          attempt,
+		Claim:            run.ClaimGeneration,
+		AssignmentID:     assignmentID,
+		RegisteredClaims: jwt.RegisteredClaims{Subject: run.ID},
+	}, expiresAt)
 	if err != nil {
 		// Do not dispatch a worker task with an empty run token: every SDK
 		// callback would 401 and the run would hang in executing. Fail the
 		// assignment so dispatch surfaces the error instead of swallowing it.
-		return nil, fmt.Errorf("sign run token: %w", err)
+		return nil, err
 	}
 	a.RunTokenJwt = signed
 

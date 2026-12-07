@@ -20,6 +20,11 @@ worker plane, the store, the scheduler, webhooks, notifications, and `projects` 
   `WebhookTimestampTolerance`. Errors: `ErrMissingSecret`, `ErrMissingHeader`,
   `ErrMalformedHeader`, `ErrStale`, `ErrBadSignature`, `ErrNilRequest`,
   `ErrUnsupportedAlgorithm`. Verification does not detect replays.
+- **Run tokens**: `SignRunToken(key, RunTokenClaims, expiresAt)` and
+  `ParseRunToken(key, token, now)`. The claims name the run, the attempt, the claim
+  generation, and for a worker task the assignment. Both dispatch paths mint here and the API
+  verifies here. Parsing checks signature, issuer and expiry; the caller checks the claims
+  against the run.
 - **Hashes**: `HashToken(kind, value)` and `HashAPIKey` for secrets looked up by hash;
   `HashHiddenField` with `NewHiddenFieldKey` (`ErrHiddenFieldKey`) for low-entropy values;
   `SHA256Hex` and `SHA256HexReader` for plain digests.

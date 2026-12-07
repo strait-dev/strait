@@ -87,6 +87,17 @@ timestamp and body. A verifier accepts a timestamp within 300 seconds of its clo
 `apps/strait/testdata/signing-vectors.json` holds the vectors that the server tests and the
 SDK verifiers share.
 
+## Run tokens
+
+A run token is an HS256 JWT signed with `JWT_SIGNING_KEY`, minted and parsed by
+`crypto.SignRunToken` and `crypto.ParseRunToken`. It names one run, one attempt, one claim
+generation, and for a worker task one assignment. It has no table: the API accepts it while the
+run is unfinished and still on that claim, answers `410` for a finished run and `409` for a run
+that has moved past the claim, and rejects a token with no expiry, claim or attempt. Every
+`/sdk/v1` route sits behind the same middleware, which also puts the claim on the request
+context, so the store checks it again in the statement that writes. See
+[run-lifecycle.md](run-lifecycle.md#the-claim).
+
 ## Secrets in output
 
 Key material and signing secrets travel as `crypto.Secret`, which prints `[redacted]` through

@@ -311,7 +311,7 @@ if err != nil {
 | `TransportError` | | Network failure, DNS resolution, connection refused |
 | `UnauthorizedError` | 401, 403 | Invalid or expired API key or run token |
 | `NotFoundError` | 404 | Resource does not exist |
-| `ConflictError` | 409 | Duplicate slug, version conflict |
+| `ConflictError` | 409 | Duplicate slug, version conflict, or a run token whose run was handed out again |
 | `ValidationError` | 422 | Invalid request payload |
 | `RateLimitedError` | 429 | Rate limit exceeded (includes `RetryAfter`) |
 | `ApiError` | other | Any other HTTP error |

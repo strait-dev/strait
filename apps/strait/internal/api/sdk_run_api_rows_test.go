@@ -78,7 +78,7 @@ func TestSDKRunTokenOnEveryCall(t *testing.T) {
 			token:      validToken,
 			runStatus:  domain.RunStateRunning,
 			runAttempt: 2,
-			wantStatus: http.StatusUnauthorized,
+			wantStatus: http.StatusConflict,
 		},
 	}
 

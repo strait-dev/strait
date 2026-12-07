@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	straitcrypto "strait/internal/crypto"
+
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 )
@@ -23,12 +25,14 @@ func TestDispatch_IncludesRunTokenIssuer(t *testing.T) {
 
 	exec := newTestExecutor(t, &mockExecutorStore{}, &mockExecQueue{}, time.Hour, srv.Client())
 	exec.jwtSigningKey = "0123456789abcdef0123456789abcdef"
-	require.NoError(
-		t, exec.dispatch(context.Background(), testJob(srv.URL,
-
-			1, 5), testRun(1)))
+	run := testRun(1)
+	run.ClaimGeneration = 4
+	require.NoError(t, exec.dispatch(context.Background(), testJob(srv.URL, 1, 5), run))
 
 	assertRunTokenIssuer(t, token, exec.jwtSigningKey)
+	claims, err := straitcrypto.ParseRunToken(exec.jwtSigningKey, token, time.Now)
+	require.NoError(t, err)
+	require.EqualValues(t, 4, claims.Claim, "ACC-089 the token carries the claim of the run it was sent for")
 }
 
 func TestTracedDispatch_IncludesRunTokenIssuer(t *testing.T) {

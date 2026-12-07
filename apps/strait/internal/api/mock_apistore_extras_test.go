@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // runTokenStateOverrides is a per-mock map of overrides for the manually-added
@@ -26,17 +27,34 @@ func (mock *APIStoreMock) SetRunTokenStateFunc(fn func(context.Context, string) 
 }
 
 // GetRunTokenState is the manual implementation of the runTokenStateGetter
-// interface on the moq-generated APIStoreMock. The default returns a
-// non-terminal status with attempt=0 so tests that do not configure token
-// state keep the same staleness behavior as the SDK guard in sdk.go.
-func (mock *APIStoreMock) GetRunTokenState(ctx context.Context, id string) (domain.RunStateName, int, string, error) {
+// interface on the moq-generated APIStoreMock. The default is a running run
+// that still holds the claim the test tokens carry.
+func (mock *APIStoreMock) GetRunTokenState(ctx context.Context, id string) (store.RunTokenState, error) {
 	runTokenStateMu.Lock()
 	fn := runTokenStateOverrides[mock]
 	runTokenStateMu.Unlock()
 	if fn == nil {
-		return domain.RunStateRunning, 0, "", nil
+		return fakeRunTokenState(domain.RunStateRunning, 1, "", nil)
 	}
-	return fn(ctx, id)
+	return fakeRunTokenState(fn(ctx, id))
+}
+
+// testTokenClaim is the claim generation the test run tokens carry.
+const testTokenClaim = 1
+
+// fakeRunTokenState is the row a fake store reports for a run still held under
+// testTokenClaim. A run in waiting or paused carries the next generation.
+func fakeRunTokenState(state domain.RunStateName, attempt int, projectID string, err error) (store.RunTokenState, error) {
+	if err != nil {
+		return store.RunTokenState{}, err
+	}
+	generation := int64(testTokenClaim)
+	if state == domain.RunStateWaiting || state == domain.RunStatePaused {
+		generation++
+	}
+	return store.RunTokenState{
+		State: state, Attempt: max(attempt, 1), ClaimGeneration: generation, ProjectID: projectID,
+	}, nil
 }
 
 // ReplayAuditEventDeadletter is the manual implementation of the atomic

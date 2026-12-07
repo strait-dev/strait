@@ -21,6 +21,8 @@ type Options struct {
 	RunID   string
 	JobID   string
 	Attempt int
+	// Claim is the claim generation of the run, written into the run token.
+	Claim int64
 	// Timeout is the attempt timeout. Zero leaves ctx as the only bound.
 	Timeout time.Duration
 	// Deadline is the run deadline. It caps Timeout. Zero means none.

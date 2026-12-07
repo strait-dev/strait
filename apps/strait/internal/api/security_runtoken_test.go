@@ -30,6 +30,7 @@ func secRunTokenMint(t *testing.T, key string, claims runTokenClaims) string {
 func secRunTokenClaims(attempt int) runTokenClaims {
 	return runTokenClaims{
 		Attempt: attempt,
+		Claim:   testTokenClaim,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    domain.RunTokenIssuer,
 			Subject:   secRunTokenRun,
@@ -131,7 +132,7 @@ func TestSecurityRunToken(t *testing.T) {
 		token := secRunTokenMint(t, srv.config.JWTSigningKey, secRunTokenClaims(1))
 		for _, rt := range secRunTokenRoutes(t, srv) {
 			w := call(srv, rt, token)
-			assert.Equal(t, http.StatusUnauthorized, w.Code, "%s %s: %s", rt.Method, rt.Route, w.Body.String())
+			assert.Equal(t, http.StatusConflict, w.Code, "%s %s: %s", rt.Method, rt.Route, w.Body.String())
 		}
 	})
 

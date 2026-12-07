@@ -19,6 +19,7 @@ func makeE2ERunToken(t *testing.T, runID string) string {
 		"iss":     "strait:run-token",
 		"sub":     runID,
 		"attempt": 1,
+		"claim":   1,
 		"iat":     time.Now().Unix(),
 		"exp":     time.Now().Add(time.Hour).Unix(),
 	})

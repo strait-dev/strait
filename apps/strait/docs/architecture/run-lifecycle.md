@@ -72,6 +72,12 @@ generation, so a run that is paused, waiting, or claimed again is out of reach o
 holder: its writes match no row and change nothing. The reaper's write names the generation too, and also requires
 that no heartbeat arrived since it judged the run stale.
 
+The code behind an endpoint or a worker is a claim holder too. Its run token carries the attempt
+and the generation, the API refuses a token the run has moved past with `409`, and the statement
+that writes checks the generation again, so a reclaim between the two changes nothing. One case
+keeps a released claim: a handler that puts its own run into `waiting` may still add logs,
+checkpoints and state, because the run has no other holder until it is queued again.
+
 ## Who makes each move
 
 | Move | Made by |

@@ -53,7 +53,8 @@ None. Circuit and health rows are written by `worker` through `store`, keyed by 
 1. The caller builds a `Target` from the job and `Options` from the run.
 2. `Call` refuses a missing key and bounds the context.
 3. `HTTPTarget` refuses a call with no signing secret or run token key, writes the job headers,
-   then the headers Strait owns, signs the bytes it sends, and POSTs once.
+   then the headers Strait owns, signs the bytes it sends, and POSTs once. The run token carries
+   `Options.Attempt` and `Options.Claim`, so the caller takes both from the claimed run.
 4. The answer is read up to `MaxResponseBytes`. A non-2xx status or a longer body is a
    `TargetRejectedError`.
 5. `Call` checks a non-empty output against the result schema.

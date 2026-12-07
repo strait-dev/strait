@@ -443,7 +443,7 @@ func TestResultChannelRegistry_SendAfterHandoff(t *testing.T) {
 
 func TestBuildAssignment_RunTokenIncludesAttemptAndAssignment(t *testing.T) {
 	dispatcher := &WorkerDispatcher{jwtSigningKey: "test-jwt-key"}
-	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Attempt: 3}
+	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Attempt: 3, ClaimGeneration: 5}
 	job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: 30}
 
 	assignment, err := dispatcher.buildAssignment(run, job, "task-1")
@@ -457,11 +457,7 @@ func TestBuildAssignment_RunTokenIncludesAttemptAndAssignment(t *testing.T) {
 	)
 	require.EqualValues(t, 3, assignment.Attempt)
 
-	claims := struct {
-		Attempt      int    `json:"attempt,omitempty"`
-		AssignmentID string `json:"assignment_id,omitempty"`
-		jwt.RegisteredClaims
-	}{}
+	claims := straitcrypto.RunTokenClaims{}
 	parsed, err := jwt.ParseWithClaims(assignment.RunTokenJwt, &claims, func(_ *jwt.Token) (any, error) {
 		return []byte("test-jwt-key"), nil
 	}, jwt.WithIssuer("strait:run-token"))
@@ -473,10 +469,29 @@ func TestBuildAssignment_RunTokenIncludesAttemptAndAssignment(t *testing.T) {
 		t, "run-1", claims.
 			Subject)
 	require.Equal(t, 3, claims.Attempt)
+	require.EqualValues(t, 5, claims.Claim)
 	require.Equal(
 		t, "task-1", claims.
 			AssignmentID,
 	)
+}
+
+// A retry that starts after the start deadline still gets a token it can use.
+func TestBuildAssignment_RunTokenOutlivesAPassedStartDeadline(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &WorkerDispatcher{jwtSigningKey: "test-jwt-key"}
+	passed := time.Now().Add(-time.Hour)
+	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Attempt: 2, ClaimGeneration: 3, ExpiresAt: &passed}
+	job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: 30}
+
+	assignment, err := dispatcher.buildAssignment(run, job, "task-1")
+	require.NoError(t, err)
+
+	claims, err := straitcrypto.ParseRunToken("test-jwt-key", assignment.RunTokenJwt, time.Now)
+	require.NoError(t, err)
+	require.NotNil(t, claims.ExpiresAt)
+	require.True(t, claims.ExpiresAt.After(time.Now()))
 }
 
 func TestBuildAssignment_DecryptsEndpointSigningSecret(t *testing.T) {

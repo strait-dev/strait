@@ -1,0 +1,69 @@
+package crypto_test
+
+import (
+	"testing"
+	"time"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const runTokenTestKey = "0123456789abcdef0123456789abcdef"
+
+func TestRunToken(t *testing.T) {
+	t.Parallel()
+	claims := crypto.RunTokenClaims{
+		Attempt: 2, Claim: 9, AssignmentID: "task-1",
+		RegisteredClaims: jwt.RegisteredClaims{Subject: "run-1"},
+	}
+
+	t.Run("ACC-084 the claims signed are the claims read", func(t *testing.T) {
+		t.Parallel()
+		token, err := crypto.SignRunToken(runTokenTestKey, claims, time.Now().Add(time.Hour))
+		require.NoError(t, err)
+
+		got, err := crypto.ParseRunToken(runTokenTestKey, token, time.Now)
+
+		require.NoError(t, err)
+		assert.Equal(t, "run-1", got.Subject)
+		assert.Equal(t, 2, got.Attempt)
+		assert.EqualValues(t, 9, got.Claim)
+		assert.Equal(t, "task-1", got.AssignmentID)
+		assert.Equal(t, domain.RunTokenIssuer, got.Issuer)
+	})
+
+	t.Run("ACC-086 an expired token is refused", func(t *testing.T) {
+		t.Parallel()
+		token, err := crypto.SignRunToken(runTokenTestKey, claims, time.Now().Add(time.Minute))
+		require.NoError(t, err)
+
+		_, err = crypto.ParseRunToken(runTokenTestKey, token, func() time.Time { return time.Now().Add(time.Hour) })
+
+		require.ErrorIs(t, err, jwt.ErrTokenExpired)
+	})
+
+	t.Run("ACC-085 another key, another issuer, or no key at all is refused", func(t *testing.T) {
+		t.Parallel()
+		token, err := crypto.SignRunToken(runTokenTestKey, claims, time.Now().Add(time.Hour))
+		require.NoError(t, err)
+
+		_, err = crypto.ParseRunToken("another-key-another-key-another-k", token, time.Now)
+		require.ErrorIs(t, err, jwt.ErrTokenSignatureInvalid)
+
+		foreign, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
+			Issuer: "strait:sse-token", ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		}).SignedString([]byte(runTokenTestKey))
+		require.NoError(t, err)
+		_, err = crypto.ParseRunToken(runTokenTestKey, foreign, time.Now)
+		require.ErrorIs(t, err, jwt.ErrTokenInvalidIssuer)
+
+		_, err = crypto.SignRunToken("", claims, time.Now().Add(time.Hour))
+		require.ErrorIs(t, err, crypto.ErrMissingSecret)
+		_, err = crypto.ParseRunToken("", token, time.Now)
+		require.ErrorIs(t, err, crypto.ErrMissingSecret)
+	})
+}

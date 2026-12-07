@@ -277,16 +277,15 @@ func TestRunStatusAndTokenStateFallbacksUnit(t *testing.T) {
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*domain.RunStateName)) = domain.RunStateWaiting
 					*(dest[1].(*int)) = 4
-					*(dest[2].(*string)) = "project-1"
+					*(dest[2].(*int64)) = 7
+					*(dest[3].(*string)) = "project-1"
 					return nil
 				}}
 			},
 		}
-		status, attempt, projectID, err := New(db).GetRunTokenState(context.Background(), "run-1")
+		got, err := New(db).GetRunTokenState(context.Background(), "run-1")
 		require.NoError(t, err)
-		require.Equal(t, domain.RunStateWaiting, status)
-		require.Equal(t, 4, attempt)
-		require.Equal(t, "project-1", projectID)
+		require.Equal(t, RunTokenState{State: domain.RunStateWaiting, Attempt: 4, ClaimGeneration: 7, ProjectID: "project-1"}, got)
 	})
 
 	t.Run("token state maps and wraps errors", func(t *testing.T) {
@@ -297,7 +296,7 @@ func TestRunStatusAndTokenStateFallbacksUnit(t *testing.T) {
 				return &mockRow{scanFn: func(...any) error { return errors.New("token failed") }}
 			},
 		}
-		_, _, _, err := New(errDB).GetRunTokenState(context.Background(), "run-1")
+		_, err := New(errDB).GetRunTokenState(context.Background(), "run-1")
 		require.ErrorContains(t, err, "get run token state: token failed")
 
 		missingDB := &mockDBTX{
@@ -305,7 +304,7 @@ func TestRunStatusAndTokenStateFallbacksUnit(t *testing.T) {
 				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			},
 		}
-		_, _, _, err = New(missingDB).GetRunTokenState(context.Background(), "run-1")
+		_, err = New(missingDB).GetRunTokenState(context.Background(), "run-1")
 		require.ErrorIs(t, err, ErrRunNotFound)
 	})
 }
@@ -328,7 +327,15 @@ func TestEnsureRunActiveForAttemptUnit(t *testing.T) {
 		}
 		err := New(db).EnsureRunActiveForAttempt(context.Background(), "run-1", 3)
 		require.NoError(t, err)
-		require.Equal(t, []any{"run-1", 3}, args)
+		require.Equal(t, []any{"run-1", 3, (*int64)(nil)}, args)
+
+		err = New(db).EnsureRunActiveForAttempt(WithRunClaim(context.Background(), "run-1", 7), "run-1", 3)
+		require.NoError(t, err)
+		require.Len(t, args, 3)
+		claim, ok := args[2].(*int64)
+		require.True(t, ok)
+		require.NotNil(t, claim)
+		require.Equal(t, int64(7), *claim)
 	})
 
 	t.Run("returns conflict when run is not active for attempt", func(t *testing.T) {

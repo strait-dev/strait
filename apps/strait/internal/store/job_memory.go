@@ -157,8 +157,8 @@ func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, runI
 			WHERE jr.id = $1
 			  AND jr.definition_id = $2
 			  AND jr.attempt = $3
-			  AND jr.state IN ('running', 'waiting')
-			FOR UPDATE OF jr`, runID, mem.JobID, attempt).Scan(&active); err != nil {
+			  AND jr.state IN ('running', 'waiting') AND `+runHeldClaim("jr", 4)+`
+			FOR UPDATE OF jr`, runID, mem.JobID, attempt, runClaimParam(ctx, runID)).Scan(&active); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, runID, attempt)
 			}
@@ -233,8 +233,8 @@ func (q *Queries) GetJobMemoryForActiveRun(ctx context.Context, runID, jobID, ke
 			WHERE jr.id = $1
 			  AND jr.attempt = $2
 			  AND jr.definition_id = $3
-			  AND jr.state IN ('running', 'waiting')
-		)`, runID, attempt, jobID).Scan(&active); err != nil {
+			  AND jr.state IN ('running', 'waiting') AND `+runHeldClaim("jr", 4)+`
+		)`, runID, attempt, jobID, runClaimParam(ctx, runID)).Scan(&active); err != nil {
 		return nil, fmt.Errorf("check run active for attempt: %w", err)
 	}
 	if !active {
@@ -257,8 +257,8 @@ func (q *Queries) ListJobMemoryForActiveRun(ctx context.Context, runID, jobID st
 			WHERE jr.id = $1
 			  AND jr.attempt = $2
 			  AND jr.definition_id = $3
-			  AND jr.state IN ('running', 'waiting')
-		)`, runID, attempt, jobID).Scan(&active); err != nil {
+			  AND jr.state IN ('running', 'waiting') AND `+runHeldClaim("jr", 4)+`
+		)`, runID, attempt, jobID, runClaimParam(ctx, runID)).Scan(&active); err != nil {
 		return nil, fmt.Errorf("check run active for attempt: %w", err)
 	}
 	if !active {
@@ -322,7 +322,7 @@ func (q *Queries) DeleteJobMemoryForActiveRun(ctx context.Context, runID, jobID,
 			WHERE jr.id = $1
 			  AND jr.definition_id = $2
 			  AND jr.attempt = $4
-			  AND jr.state IN ('running', 'waiting')
+			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 5) + `
 			FOR UPDATE OF jr
 		),
 		deleted AS (
@@ -333,7 +333,7 @@ func (q *Queries) DeleteJobMemoryForActiveRun(ctx context.Context, runID, jobID,
 			RETURNING 1
 		)
 		SELECT EXISTS (SELECT 1 FROM active_run)`
-	if err := q.db.QueryRow(ctx, query, runID, jobID, key, attempt).Scan(&active); err != nil {
+	if err := q.db.QueryRow(ctx, query, runID, jobID, key, attempt, runClaimParam(ctx, runID)).Scan(&active); err != nil {
 		return fmt.Errorf("delete active job memory: %w", err)
 	}
 	if !active {

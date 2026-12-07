@@ -57,7 +57,7 @@ func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, sna
 			FROM runs jr
 			WHERE jr.id = $2
 			  AND jr.attempt = $8
-			  AND jr.state IN ('running', 'waiting')
+			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 9) + `
 			FOR UPDATE OF jr
 		)
 		INSERT INTO run_resource_snapshots (id, run_id, cpu_percent, memory_mb, memory_limit_mb, network_rx_bytes, network_tx_bytes)
@@ -74,6 +74,7 @@ func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, sna
 		snapshot.NetworkRxBytes,
 		snapshot.NetworkTxBytes,
 		attempt,
+		runClaimParam(ctx, snapshot.RunID),
 	).Scan(&snapshot.CreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

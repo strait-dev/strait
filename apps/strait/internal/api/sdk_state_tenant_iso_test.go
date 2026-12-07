@@ -26,8 +26,8 @@ type activeRunReadMock struct {
 	tokenAttempt int
 }
 
-func (m *activeRunReadMock) GetRunTokenState(_ context.Context, _ string) (domain.RunStateName, int, string, error) {
-	return m.tokenStatus, m.tokenAttempt, "proj-1", nil
+func (m *activeRunReadMock) GetRunTokenState(_ context.Context, _ string) (store.RunTokenState, error) {
+	return fakeRunTokenState(m.tokenStatus, m.tokenAttempt, "proj-1", nil)
 }
 
 func (m *activeRunReadMock) EnsureRunActiveForAttempt(context.Context, string, int) error {
@@ -248,7 +248,7 @@ func TestTenantIso_SDKComplete_RejectsStaleAttempt(t *testing.T) {
 	require.Error(t, err)
 	require.True(
 		t, isHumaStatusError(err, http.
-			StatusUnauthorized),
+			StatusConflict),
 	)
 }
 
@@ -270,7 +270,7 @@ func TestTenantIso_SDKFail_RejectsStaleAttempt(t *testing.T) {
 	require.Error(t, err)
 	require.True(
 		t, isHumaStatusError(err, http.
-			StatusUnauthorized),
+			StatusConflict),
 	)
 }
 

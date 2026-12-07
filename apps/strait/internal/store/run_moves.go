@@ -696,8 +696,11 @@ func (q *Queries) UpdateHeartbeatForActiveRun(ctx context.Context, id string, at
 	if err := q.EnsureRunActiveForAttempt(ctx, id, attempt); err != nil {
 		return err
 	}
+	// Zero beats whichever claim is open. A caller that holds one beats only its
+	// own, so a late holder cannot keep its successor looking alive.
+	claim, _ := runClaimGeneration(ctx, id)
 	var beaten int
-	if err := q.db.QueryRow(ctx, runHeartbeatSQL, []string{id}, []int64{0}).Scan(&beaten); err != nil {
+	if err := q.db.QueryRow(ctx, runHeartbeatSQL, []string{id}, []int64{claim}).Scan(&beaten); err != nil {
 		return fmt.Errorf("update active run heartbeat: %w", err)
 	}
 	return nil
@@ -756,8 +759,8 @@ func (q *Queries) UpdateRunMetadataForActiveRun(ctx context.Context, id string, 
 
 	tag, err := q.db.Exec(ctx, `
 		UPDATE runs SET metadata = metadata || $1::jsonb
-		WHERE id = $2 AND attempt = $3 AND state IN ('running', 'waiting')`,
-		encoded, id, attempt)
+		WHERE id = $2 AND attempt = $3 AND state IN ('running', 'waiting') AND `+runHeldClaim("runs", 4),
+		encoded, id, attempt, runClaimParam(ctx, id))
 	if err != nil {
 		return fmt.Errorf("update active run metadata: %w", err)
 	}

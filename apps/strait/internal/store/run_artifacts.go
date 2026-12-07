@@ -73,9 +73,9 @@ func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *dom
 			FROM runs jr
 			WHERE jr.id = $1
 			  AND jr.attempt = $2
-			  AND jr.state IN ('running', 'waiting')
+			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 3) + `
 			FOR UPDATE OF jr`
-		args = append(args, attempt)
+		args = append(args, attempt, runClaimParam(ctx, checkpoint.RunID))
 	}
 
 	var lockedRunID string
@@ -246,7 +246,8 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domai
 			FROM runs jr
 			WHERE jr.id = $2
 			  AND jr.attempt = $6
-			  AND jr.state IN ('running', 'waiting')
+			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 7) + `
+			FOR UPDATE OF jr
 		),
 		inserted AS (
 			INSERT INTO run_outputs (id, run_id, output_key, schema, value)
@@ -290,7 +291,7 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domai
 	var active bool
 	var outputID string
 	var createdAt *time.Time
-	err := q.db.QueryRow(ctx, query, output.ID, output.RunID, output.OutputKey, dbscan.NilIfEmptyRawMessage(output.Schema), dbscan.NilIfEmptyRawMessage(output.Value), attempt).Scan(&active, &outputID, &createdAt)
+	err := q.db.QueryRow(ctx, query, output.ID, output.RunID, output.OutputKey, dbscan.NilIfEmptyRawMessage(output.Schema), dbscan.NilIfEmptyRawMessage(output.Value), attempt, runClaimParam(ctx, output.RunID)).Scan(&active, &outputID, &createdAt)
 	if err != nil {
 		return fmt.Errorf("upsert active run output: %w", err)
 	}

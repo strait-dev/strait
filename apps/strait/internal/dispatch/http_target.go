@@ -71,7 +71,7 @@ func (t *HTTPTarget) newRequest(ctx context.Context, payload []byte, opts Option
 	if t.SigningSecret == "" {
 		return nil, &SetupError{Permanent: true, Err: ErrNoSigningSecret}
 	}
-	token, err := newRunToken(t.RunTokenKey, opts.RunID, opts.Attempt, t.RunTokenExpiresAt)
+	token, err := newRunToken(t.RunTokenKey, opts, t.RunTokenExpiresAt)
 	if err != nil {
 		return nil, err
 	}

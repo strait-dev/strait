@@ -191,13 +191,18 @@ Authorization still flows through RBAC policies and permission checks.
 
 ## SDK Run Tokens
 
-When Strait triggers a job, it issues a short-lived JWT scoped to that specific run.
+Each time Strait hands a run to your code, it issues a short-lived JWT for that run: in the `X-Run-Token` header of an HTTP dispatch, or in the task a worker receives.
 
 - **Algorithm:** HS256, signed with `JWT_SIGNING_KEY`
 - **Subject:** The run ID
-- **Expiry:** 60 seconds (refreshed automatically by SDKs)
+- **Claims:** The attempt, and the claim generation of the run at the time it was handed out. A worker's token also names its assignment.
+- **Expiry:** The attempt timeout plus 60 seconds, or the run's start deadline when that is later than now.
 
-You do not need to manage these tokens. The SDK receives and uses them automatically when your job handler is called.
+A token speaks for one claim of one run. When Strait hands the run out again (a retry, a requeue after a lost worker, or a resume after a pause or a wait), the earlier token stops working: every `/sdk/v1` call made with it is answered `409 conflict` and changes nothing. The handler that receives a `409` should stop; the run is no longer its to report.
+
+A handler that puts its own run into `waiting` (wait for event, or spawn with `await_completion`) can keep writing logs, checkpoints and state until the run is queued again. It cannot complete or fail the run.
+
+A token of a finished run is answered `410`. You do not need to manage these tokens: use the one that came with the call you are handling.
 
 ---
 

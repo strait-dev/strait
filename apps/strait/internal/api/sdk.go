@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -24,6 +24,7 @@ type contextKey string
 
 const ctxRunIDKey contextKey = "run_id"
 const ctxRunAttemptKey contextKey = "run_attempt"
+const ctxRunClaimKey contextKey = "run_claim"
 const ctxSDKVersionKey contextKey = "sdk_version"
 const ctxSDKCapabilitiesKey contextKey = "sdk_capabilities"
 
@@ -32,15 +33,26 @@ type SDKCapabilities struct {
 	Checkpoint bool
 }
 
-type runTokenClaims struct {
-	Attempt      int    `json:"attempt,omitempty"`
-	AssignmentID string `json:"assignment_id,omitempty"`
-	jwt.RegisteredClaims
-}
+type runTokenClaims = straitcrypto.RunTokenClaims
 
 type runTokenStateGetter interface {
-	GetRunTokenState(context.Context, string) (domain.RunStateName, int, string, error)
+	GetRunTokenState(context.Context, string) (store.RunTokenState, error)
 }
+
+// runClaimSuperseded reports whether the run has moved past the claim a token was
+// minted for. A holder that put its own run into waiting or paused released the
+// claim by doing so and stays the last holder until the run is queued again.
+func runClaimSuperseded(run store.RunTokenState, attempt int, claim int64) bool {
+	if run.Attempt != attempt {
+		return true
+	}
+	if run.State == domain.RunStateWaiting || run.State == domain.RunStatePaused {
+		claim++
+	}
+	return run.ClaimGeneration != claim
+}
+
+const staleRunClaimMessage = "run token claim is stale: the run has moved on"
 
 // errRunTokenStateUnsupported is returned when the configured store does not
 // implement runTokenStateGetter. Production stores always do; this sentinel
@@ -73,6 +85,10 @@ func runTokenAttemptFromContext(ctx context.Context) int {
 }
 
 func (s *Server) guardedSDKMutationError(ctx context.Context, err error) error {
+	var answered huma.StatusError
+	if errors.As(err, &answered) {
+		return answered
+	}
 	if errors.Is(err, store.ErrRunConflict) {
 		if revalidateErr := s.revalidateRunTokenState(ctx); revalidateErr != nil {
 			return revalidateErr
@@ -184,20 +200,10 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 		}
 		tokenString := strings.TrimPrefix(auth, "Bearer ")
 		issuerPresent := runTokenIssuerPresent(tokenString)
-		claims := &runTokenClaims{}
-		// jwt.WithExpirationRequired rejects tokens that omit `exp`. Without
-		// it the library silently treats a missing exp as valid forever, so
-		// a forged or accidentally-non-expiring token would never time out.
-		// Issuer is bound to domain.RunTokenIssuer so a token issued for a
-		// different audience (e.g. an SSE token) cannot be replayed against
-		// the SDK plane.
-		token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (any, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
-			}
-			return []byte(s.config.JWTSigningKey), nil
-		}, jwt.WithExpirationRequired(), jwt.WithIssuer(domain.RunTokenIssuer), jwt.WithTimeFunc(s.authNow))
-		if err != nil || !token.Valid {
+		// The issuer binding keeps a token issued for another audience, such as
+		// an SSE token, off the SDK plane.
+		claims, err := straitcrypto.ParseRunToken(s.config.JWTSigningKey, tokenString, s.authNow)
+		if err != nil {
 			recordAuthDecision(r.Context(), "jwt", "failure")
 			respondError(w, r, http.StatusUnauthorized, "invalid run token")
 			return
@@ -213,6 +219,11 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 			respondError(w, r, http.StatusUnauthorized, "missing run attempt in token")
 			return
 		}
+		if claims.Claim <= 0 {
+			recordAuthDecision(r.Context(), "jwt", "failure")
+			respondError(w, r, http.StatusUnauthorized, "missing run claim in token")
+			return
+		}
 		urlRunID := chi.URLParam(r, "runID")
 		if urlRunID != "" && subject != urlRunID {
 			recordAuthDecision(r.Context(), "jwt", "failure")
@@ -226,7 +237,8 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 		// (single indexed lookup) so this stays cheap on hot SDK paths like
 		// heartbeat. Read-only post-mortem fetches must use the regular API
 		// key plane, not the run-token plane.
-		status, attempt, projectID, statusErr := s.getRunTokenState(r.Context(), subject)
+		current, statusErr := s.getRunTokenState(r.Context(), subject)
+		projectID := current.ProjectID
 		if statusErr != nil {
 			if errors.Is(statusErr, store.ErrRunNotFound) {
 				recordAuthDecision(r.Context(), "jwt", "failure")
@@ -242,16 +254,16 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 			respondError(w, r, http.StatusInternalServerError, "failed to verify run status")
 			return
 		}
-		if status.IsFinal() {
+		if current.State.IsFinal() {
 			recordAuthDecision(r.Context(), "jwt", "failure")
 			s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "terminal_run", issuerPresent)
 			respondError(w, r, http.StatusGone, "run has reached a terminal state")
 			return
 		}
-		if attempt > 0 && attempt != claims.Attempt {
+		if runClaimSuperseded(current, claims.Attempt, claims.Claim) {
 			recordAuthDecision(r.Context(), "jwt", "failure")
-			s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "stale_attempt", issuerPresent)
-			respondError(w, r, http.StatusUnauthorized, "run token attempt is stale")
+			s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "stale_claim", issuerPresent)
+			respondError(w, r, http.StatusConflict, staleRunClaimMessage)
 			return
 		}
 		if claims.AssignmentID != "" {
@@ -270,6 +282,10 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 		sdkCaps := resolveSDKCapabilities(sdkVersion)
 		ctx := context.WithValue(r.Context(), ctxRunIDKey, subject)
 		ctx = context.WithValue(ctx, ctxRunAttemptKey, claims.Attempt)
+		ctx = context.WithValue(ctx, ctxRunClaimKey, claims.Claim)
+		// The store checks the claim again in the statement that writes, which
+		// is what orders a write against a reclaim.
+		ctx = store.WithRunClaim(ctx, subject, claims.Claim)
 		ctx = context.WithValue(ctx, ctxSDKVersionKey, sdkVersion)
 		ctx = context.WithValue(ctx, ctxSDKCapabilitiesKey, sdkCaps)
 		ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
@@ -302,7 +318,7 @@ func (s *Server) revalidateRunTokenState(ctx context.Context) error {
 	if runID == "" {
 		return nil
 	}
-	status, attempt, _, err := s.getRunTokenState(ctx, runID)
+	current, err := s.getRunTokenState(ctx, runID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return huma.Error404NotFound("run not found")
@@ -312,21 +328,21 @@ func (s *Server) revalidateRunTokenState(ctx context.Context) error {
 		}
 		return huma.Error500InternalServerError("failed to verify run status")
 	}
-	if status.IsFinal() {
+	if current.State.IsFinal() {
 		return huma.Error410Gone("run has reached a terminal state")
 	}
-	tokenAttempt, _ := ctx.Value(ctxRunAttemptKey).(int)
-	if attempt > 0 && tokenAttempt > 0 && attempt != tokenAttempt {
-		return huma.Error401Unauthorized("run token attempt is stale")
+	claim, _ := ctx.Value(ctxRunClaimKey).(int64)
+	if claim > 0 && runClaimSuperseded(current, runTokenAttemptFromContext(ctx), claim) {
+		return huma.Error409Conflict(staleRunClaimMessage)
 	}
 	return nil
 }
 
-func (s *Server) getRunTokenState(ctx context.Context, runID string) (domain.RunStateName, int, string, error) {
+func (s *Server) getRunTokenState(ctx context.Context, runID string) (store.RunTokenState, error) {
 	if getter, ok := s.store.(runTokenStateGetter); ok {
 		return getter.GetRunTokenState(ctx, runID)
 	}
-	return "", 0, "", errRunTokenStateUnsupported
+	return store.RunTokenState{}, errRunTokenStateUnsupported
 }
 
 func (s *Server) verifyRunTokenAssignment(ctx context.Context, runID, projectID, assignmentID string) error {

@@ -186,6 +186,7 @@ func signTokenWithAttempt(t *testing.T, key, subject string, expiry time.Time, a
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, runTokenClaims{
 		Attempt:      attempt,
+		Claim:        testTokenClaim,
 		AssignmentID: assignmentID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    "strait:run-token",
@@ -210,8 +211,8 @@ type workerTaskAPIStoreMock struct {
 	err       error
 }
 
-func (m *workerTaskAPIStoreMock) GetRunTokenState(_ context.Context, _ string) (domain.RunStateName, int, string, error) {
-	return m.status, m.attempt, m.projectID, m.stateErr
+func (m *workerTaskAPIStoreMock) GetRunTokenState(_ context.Context, _ string) (store.RunTokenState, error) {
+	return fakeRunTokenState(m.status, m.attempt, m.projectID, m.stateErr)
 }
 
 func (m *workerTaskAPIStoreMock) GetWorkerTask(_ context.Context, _ string) (*domain.WorkerTask, error) {
@@ -223,11 +224,11 @@ type racingTerminalSDKStore struct {
 	stateCalls atomic.Int64
 }
 
-func (m *racingTerminalSDKStore) GetRunTokenState(_ context.Context, runID string) (domain.RunStateName, int, string, error) {
+func (m *racingTerminalSDKStore) GetRunTokenState(_ context.Context, _ string) (store.RunTokenState, error) {
 	if m.stateCalls.Add(1) == 1 {
-		return domain.RunStateRunning, 1, "proj-1", nil
+		return fakeRunTokenState(domain.RunStateRunning, 1, "proj-1", nil)
 	}
-	return domain.RunStateCompleted, 1, "proj-1", nil
+	return fakeRunTokenState(domain.RunStateCompleted, 1, "proj-1", nil)
 }
 
 func (m *racingTerminalSDKStore) EnsureRunActiveForAttempt(context.Context, string, int) error {
@@ -417,6 +418,7 @@ func TestRunTokenAuth_BadIssuerDoesNotWriteAudit(t *testing.T) {
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, runTokenClaims{
 		Attempt: 1,
+		Claim:   testTokenClaim,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    "strait:sse",
 			Subject:   "run-issuer-audit",
@@ -549,7 +551,7 @@ func TestRunTokenAuth_StaleAttemptRejected(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.
-		StatusUnauthorized,
+		StatusConflict,
 		w.Code)
 	require.False(t, called.
 		Load())

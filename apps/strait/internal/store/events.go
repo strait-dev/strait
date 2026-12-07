@@ -78,8 +78,9 @@ func (q *Queries) InsertEventForActiveRun(ctx context.Context, event *domain.Run
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertEventForActiveRun")
 	defer span.End()
 
-	args := append(timelineEventArgs(event), attempt)
-	query := insertTimelineEventSQL("r.id = $2::uuid AND r.attempt = $7 AND r.state IN ('running', 'waiting')")
+	args := append(timelineEventArgs(event), attempt, runClaimParam(ctx, event.RunID))
+	query := insertTimelineEventSQL("r.id = $2::uuid AND r.attempt = $7 AND r.state IN ('running', 'waiting') AND " +
+		runHeldClaim("r", 8))
 	if err := q.db.QueryRow(ctx, query, args...).Scan(&event.CreatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, event.RunID, attempt)

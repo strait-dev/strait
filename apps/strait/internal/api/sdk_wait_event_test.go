@@ -37,6 +37,7 @@ func makeSDKRunToken(t *testing.T, runID string) string {
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, &runTokenClaims{
 		Attempt: 1,
+		Claim:   testTokenClaim,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    "strait:run-token",
 			Subject:   runID,

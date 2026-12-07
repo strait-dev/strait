@@ -64,7 +64,8 @@ func (q *Queries) UpsertRunStateForActiveRun(ctx context.Context, s *domain.RunS
 			FROM runs jr
 			WHERE jr.id = $1
 			  AND jr.attempt = $4
-			  AND jr.state IN ('running', 'waiting')
+			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 5) + `
+			FOR UPDATE OF jr
 		),
 		inserted AS (
 			INSERT INTO run_state (run_id, state_key, value)
@@ -101,7 +102,7 @@ func (q *Queries) UpsertRunStateForActiveRun(ctx context.Context, s *domain.RunS
 
 	var active bool
 	var updatedAt *time.Time
-	err := q.db.QueryRow(ctx, query, s.RunID, s.StateKey, s.Value, attempt).Scan(&active, &updatedAt)
+	err := q.db.QueryRow(ctx, query, s.RunID, s.StateKey, s.Value, attempt, runClaimParam(ctx, s.RunID)).Scan(&active, &updatedAt)
 	if err != nil {
 		return fmt.Errorf("upsert active run state: %w", err)
 	}
@@ -147,10 +148,10 @@ func (q *Queries) GetRunStateForActiveRun(ctx context.Context, runID, key string
 			FROM runs jr
 			WHERE jr.id = $1
 			  AND jr.attempt = $3
-			  AND jr.state IN ('running', 'waiting')
+			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 4) + `
 		  )`
 	var s domain.RunState
-	err := q.db.QueryRow(ctx, query, runID, key, attempt).Scan(&s.RunID, &s.StateKey, &s.Value, &s.UpdatedAt)
+	err := q.db.QueryRow(ctx, query, runID, key, attempt, runClaimParam(ctx, runID)).Scan(&s.RunID, &s.StateKey, &s.Value, &s.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			var active bool
@@ -160,8 +161,8 @@ func (q *Queries) GetRunStateForActiveRun(ctx context.Context, runID, key string
 					FROM runs jr
 					WHERE jr.id = $1
 					  AND jr.attempt = $2
-					  AND jr.state IN ('running', 'waiting')
-				)`, runID, attempt).Scan(&active)
+					  AND jr.state IN ('running', 'waiting') AND `+runHeldClaim("jr", 3)+`
+				)`, runID, attempt, runClaimParam(ctx, runID)).Scan(&active)
 			if activeErr != nil {
 				return nil, fmt.Errorf("check run active for attempt: %w", activeErr)
 			}
@@ -212,8 +213,8 @@ func (q *Queries) ListRunStateForActiveRun(ctx context.Context, runID string, at
 			FROM runs jr
 			WHERE jr.id = $1
 			  AND jr.attempt = $2
-			  AND jr.state IN ('running', 'waiting')
-		)`, runID, attempt).Scan(&active); err != nil {
+			  AND jr.state IN ('running', 'waiting') AND `+runHeldClaim("jr", 3)+`
+		)`, runID, attempt, runClaimParam(ctx, runID)).Scan(&active); err != nil {
 		return nil, fmt.Errorf("check run active for attempt: %w", err)
 	}
 	if !active {
@@ -279,7 +280,7 @@ func (q *Queries) DeleteRunStateForActiveRun(ctx context.Context, runID, key str
 			FROM runs jr
 			WHERE jr.id = $1
 			  AND jr.attempt = $3
-			  AND jr.state IN ('running', 'waiting')
+			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 4) + `
 			FOR UPDATE OF jr
 		),
 		deleted AS (
@@ -290,7 +291,7 @@ func (q *Queries) DeleteRunStateForActiveRun(ctx context.Context, runID, key str
 			RETURNING 1
 		)
 		SELECT EXISTS (SELECT 1 FROM active_run)`
-	if err := q.db.QueryRow(ctx, query, runID, key, attempt).Scan(&active); err != nil {
+	if err := q.db.QueryRow(ctx, query, runID, key, attempt, runClaimParam(ctx, runID)).Scan(&active); err != nil {
 		return fmt.Errorf("delete active run state: %w", err)
 	}
 	if !active {

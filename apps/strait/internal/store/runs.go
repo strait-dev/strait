@@ -73,23 +73,29 @@ func (q *Queries) GetRunStatus(ctx context.Context, id string) (domain.RunStateN
 	return status, nil
 }
 
-// GetRunTokenState returns what a run token is checked against: state, attempt and project.
-func (q *Queries) GetRunTokenState(ctx context.Context, id string) (domain.RunStateName, int, string, error) {
+// RunTokenState is what a run token is checked against.
+type RunTokenState struct {
+	State           domain.RunStateName
+	Attempt         int
+	ClaimGeneration int64
+	ProjectID       string
+}
+
+// GetRunTokenState returns what a run token is checked against, or ErrRunNotFound.
+func (q *Queries) GetRunTokenState(ctx context.Context, id string) (RunTokenState, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunTokenState")
 	defer span.End()
 
-	var status domain.RunStateName
-	var attempt int
-	var projectID string
-	err := q.db.QueryRow(ctx, `SELECT state, attempt, project_id FROM runs WHERE id = $1`, id).
-		Scan(&status, &attempt, &projectID)
+	var run RunTokenState
+	err := q.db.QueryRow(ctx, `SELECT state, attempt, ready_generation, project_id FROM runs WHERE id = $1`, id).
+		Scan(&run.State, &run.Attempt, &run.ClaimGeneration, &run.ProjectID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", 0, "", ErrRunNotFound
+			return RunTokenState{}, ErrRunNotFound
 		}
-		return "", 0, "", fmt.Errorf("get run token state: %w", err)
+		return RunTokenState{}, fmt.Errorf("get run token state: %w", err)
 	}
-	return status, attempt, projectID, nil
+	return run, nil
 }
 
 // EnsureRunActiveForAttempt returns ErrRunConflict unless the run is running or waiting on the
@@ -101,8 +107,8 @@ func (q *Queries) EnsureRunActiveForAttempt(ctx context.Context, id string, atte
 	var exists bool
 	err := q.db.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM runs WHERE id = $1 AND attempt = $2 AND state IN ('running', 'waiting')
-		)`, id, attempt).Scan(&exists)
+			SELECT 1 FROM runs WHERE id = $1 AND attempt = $2 AND state IN ('running', 'waiting') AND `+runHeldClaim("runs", 3)+`
+		)`, id, attempt, runClaimParam(ctx, id)).Scan(&exists)
 	if err != nil {
 		return fmt.Errorf("ensure active run: %w", err)
 	}
@@ -794,7 +800,7 @@ func (q *Queries) CreateRunIterationForActiveRun(ctx context.Context, iter *doma
 	query := `
 		WITH active_run AS (
 			SELECT id FROM runs
-			WHERE id = $2 AND attempt = $5 AND state IN ('running', 'waiting')
+			WHERE id = $2 AND attempt = $5 AND state IN ('running', 'waiting') AND ` + runHeldClaim("runs", 6) + `
 			FOR UPDATE
 		)
 		INSERT INTO run_iterations (id, run_id, iteration, description)
@@ -802,7 +808,7 @@ func (q *Queries) CreateRunIterationForActiveRun(ctx context.Context, iter *doma
 		FROM active_run
 		RETURNING created_at`
 
-	err := q.db.QueryRow(ctx, query, iter.ID, iter.RunID, iter.Iteration, iter.Description, attempt).Scan(&iter.CreatedAt)
+	err := q.db.QueryRow(ctx, query, iter.ID, iter.RunID, iter.Iteration, iter.Description, attempt, runClaimParam(ctx, iter.RunID)).Scan(&iter.CreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, iter.RunID, attempt)
