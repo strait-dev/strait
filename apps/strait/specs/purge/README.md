@@ -5,7 +5,8 @@
 A purge removes rows only from a project that is still soft-deleted and past the revive window, a
 create that revives a project gets it back whole, no unfinished run belongs to a deleted project,
 and a purged project leaves nothing behind, whatever order the purge, the create and a run insert
-take and wherever the purge crashes.
+take and wherever the purge crashes. Its Record is deleted only once the project row is gone, never
+while a legal hold covers it, and a chain that was deleted is named in the platform chain.
 
 ## What each action stands for
 
@@ -20,6 +21,10 @@ take and wherever the purge crashes.
 | `PurgeCrash`, `PurgeResume` | the process dies mid batch, or goes on with a project it listed before |
 | `InsertLock`, `InsertCommit` | `store.runProjectLock` and the run insert |
 | `RunEnds` | the run reaches a final state |
+| `RecordBatch` | `store.PurgeRecordBatch`: one transaction that calls `record_purge_project` and, when the chain is gone, appends to the platform chain |
+| `RecordLog`, `RecordCrash` | the audit entry written apart from the delete, only in the mutation that splits them |
+| `LateWrite` | an audit write that arrives at any time, such as a dead-letter replay |
+| `PlaceHold`, `ReleaseHold` | a row of `record_legal_holds` |
 
 ## Run
 
@@ -30,6 +35,9 @@ everystate Purge.tla                                      # exit 0
 everystate -config PurgeBroken.cfg Purge.tla              # exit 12, LiveProjectKeepsRows
 everystate -config PurgeBrokenNoMarker.cfg Purge.tla      # exit 12, RevivedProjectIsWhole
 everystate -config PurgeBrokenProjectFirst.cfg Purge.tla  # exit 12, NothingLeftBehind
+everystate -config PurgeBrokenRecordEarly.cfg Purge.tla   # exit 12, RecordWaitsForThePurge
+everystate -config PurgeBrokenRecordHold.cfg Purge.tla    # exit 12, HeldRecordIsKept
+everystate -config PurgeBrokenRecordLog.cfg Purge.tla     # exit 12, DeletedRecordIsLogged
 ```
 
 The broken configurations remove one guard each:
@@ -40,9 +48,16 @@ The broken configurations remove one guard each:
   revives a project that has already lost a batch.
 - `PurgeBrokenProjectFirst.cfg` deletes the project row before its children. A crash leaves rows
   that no later pass lists.
+- `PurgeBrokenRecordEarly.cfg` deletes the chain of a project that still has its row.
+- `PurgeBrokenRecordHold.cfg` does not look for a legal hold.
+- `PurgeBrokenRecordLog.cfg` writes the platform entry after the delete commits. A crash between
+  them leaves no trace of the chain.
 
 ## Bounds and limits
 
-One project, one purger, one create, one run insert and two batches of child rows. The advisory
-lock that keeps a second purger out is not modelled; the row lock covers it. The Record tables the
-purge keeps are outside the model.
+One project, one purger, one create, one run insert, two batches of child rows, two record entries,
+one late write and one legal hold. The advisory lock that keeps a second purger out is not
+modelled; the row lock covers it. The chain's hashes are `specs/record`'s subject. How long the
+database has seen the project deleted, which `record_purge_project` also checks, is not modelled:
+the purge reaches the project row only after the revive window, and the check holds against a role
+that writes `deleted_at` itself.
