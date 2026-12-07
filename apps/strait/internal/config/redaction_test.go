@@ -24,20 +24,20 @@ func configWithSecrets(t *testing.T) (*Config, []string) {
 	cfg := &Config{Mode: "all", Port: 8080}
 	v := reflect.ValueOf(cfg).Elem()
 	var sentinels []string
-	for i := range v.NumField() {
-		f := v.Type().Field(i)
+	for _, f := range configFields() {
 		if f.Tag.Get("secret") != "true" {
 			continue
 		}
 		s := sentinelFor(f.Name)
 		sentinels = append(sentinels, s)
-		switch v.Field(i).Kind() {
+		field := v.FieldByIndex(f.Index)
+		switch field.Kind() {
 		case reflect.String:
-			v.Field(i).SetString(s)
+			field.SetString(s)
 		case reflect.Slice:
-			v.Field(i).Set(reflect.ValueOf([]string{s}))
+			field.Set(reflect.ValueOf([]string{s}))
 		default:
-			t.Fatalf("secret field %s has unsupported kind %s", f.Name, v.Field(i).Kind())
+			t.Fatalf("secret field %s has unsupported kind %s", f.Name, field.Kind())
 		}
 	}
 	require.NotEmpty(t, sentinels)
@@ -106,12 +106,12 @@ var publicSecretLikeNames = map[string]string{
 	"DefaultAPIKeyRateWindowSecs":  "a number of seconds",
 	"APIKeyCacheTTL":               "a duration",
 	"BackpressureDefaultMaxTokens": "a count of rate limit tokens, not credentials",
+	"BlobS3KMSKeyID":               "the name of a KMS key, not key material",
 }
 
 func TestCFG023EverySecretLikeFieldIsMarked(t *testing.T) {
 	typ := reflect.TypeFor[Config]()
-	for i := range typ.NumField() {
-		f := typ.Field(i)
+	for _, f := range configFields() {
 		tag, tagged := f.Tag.Lookup("secret")
 		if tagged {
 			require.Contains(t, []string{"true", "false"}, tag, "field %s: secret tag must be true or false", f.Name)
@@ -137,9 +137,7 @@ func TestCFG023EverySecretLikeFieldIsMarked(t *testing.T) {
 func TestCFG023EveryTaggedSecretIsHiddenFromRedacted(t *testing.T) {
 	cfg, _ := configWithSecrets(t)
 	r := cfg.Redacted()
-	typ := reflect.TypeFor[Config]()
-	for i := range typ.NumField() {
-		f := typ.Field(i)
+	for _, f := range configFields() {
 		if f.Tag.Get("secret") == "true" {
 			assert.Equal(t, redactedValue, r[f.Name], f.Name)
 		} else {

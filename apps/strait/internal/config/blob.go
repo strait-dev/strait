@@ -18,7 +18,7 @@ type BlobConfig struct {
 	// BlobS3Region overrides AWS_REGION for the bucket.
 	BlobS3Region string `env:"BLOB_S3_REGION"`
 	// BlobS3KMSKeyID has S3 encrypt each object with this KMS key.
-	BlobS3KMSKeyID string `env:"BLOB_S3_KMS_KEY_ID"`
+	BlobS3KMSKeyID string `env:"BLOB_S3_KMS_KEY_ID" secret:"false"`
 }
 
 // validateBlobConfig fails start on settings that cannot be used. Messages never
