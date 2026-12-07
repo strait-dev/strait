@@ -130,7 +130,7 @@ func TestSnoozeRunFromExecuting_LockedIncrementsCounter(t *testing.T) {
 	run := testRun(1)
 	run.Status = domain.RunStateRunning
 
-	exec.snoozeRunAfterStart(context.Background(), run, "watchdog tick", nil)
+	exec.snoozeRun(context.Background(), run, "watchdog tick", nil)
 	require.EqualValues(t, 1, snoozeSkippedSum(
 		t,
 		reader, string(domain.RunStateRunning), "locked"),

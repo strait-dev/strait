@@ -220,7 +220,7 @@ func TestSnooze_NegativeDuration(t *testing.T) {
 				RunStateRunning ||
 			calls[0].to !=
 				domain.
-					RunStateQueued)
+					RunStateWaiting)
 }
 
 // TestSnooze_PastTimestamp verifies that a snooze with an explicitly past
@@ -261,8 +261,7 @@ func TestSnooze_MaxTimestamp(t *testing.T) {
 	scheduled := store.scheduleRetries()
 	require.Len(t, scheduled,
 		1)
-	require.True(t,
-		scheduled[0].at.Equal(farFuture))
+	require.WithinDuration(t, time.Now().Add(maxSnoozeDelay), scheduled[0].at, time.Minute)
 }
 
 // TestSnooze_ConcurrentSnoozeAndResume verifies that concurrent snooze and

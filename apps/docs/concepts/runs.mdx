@@ -29,7 +29,7 @@ When an attempt fails, Strait retries according to the job policy. When no furth
 | `scheduled` | The run is due at a future time. |
 | `queued` | The run is waiting to start, or waiting for its next retry. |
 | `running` | Strait is calling your endpoint or connected worker. |
-| `waiting` | The run is held on an external event or on child runs. |
+| `waiting` | The run is held on an external event or on child runs, or is snoozed until Strait can call your endpoint. |
 | `paused` | The run is paused by an operator. |
 | `completed` | The work finished successfully. |
 | `failed` | The run failed without being dead-lettered, for example because your code called the SDK `fail` endpoint. |

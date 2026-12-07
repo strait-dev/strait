@@ -12,7 +12,7 @@ this file covers who makes each move.
 | `scheduled` | open | Due at `scheduled_at`, not yet claimable. |
 | `queued` | open | Claimable, or waiting for its retry time. |
 | `running` | open | Claimed by an engine process, which is calling customer code. |
-| `waiting` | open | Held on an event or on child runs. |
+| `waiting` | open | Held on an event or on child runs, or snoozed until a wake time. |
 | `paused` | open | Held by an operator. |
 | `completed` | final | The work succeeded. |
 | `failed` | final, failure | The work failed and the run was not dead-lettered. |
@@ -97,9 +97,9 @@ checkpoints and state, because the run has no other holder until it is queued ag
 | `scheduled` to `queued` | The delayed poller, when the run is due. |
 | `queued` to `running` | The queue claim. |
 | `running` to `completed` | The executor, or the SDK `complete` call. |
-| `running` to `queued` | A retry, a snooze (the call could not be made yet), a restart, or the reaper after a lost heartbeat or an expired lease. |
-| `running` to `waiting` | The SDK `wait-for-event` call, or `spawn` with `await_completion`. |
-| `waiting` to `queued` | The event arriving, or the last child run ending. |
+| `running` to `queued` | A retry, a restart, no worker free, or the reaper after a lost heartbeat or an expired lease. |
+| `running` to `waiting` | The SDK `wait-for-event` call, `spawn` with `await_completion`, or a snooze. |
+| `waiting` to `queued` | The event arriving, the last child run ending, or a snoozed run reaching its wake time. |
 | `waiting` to `timed_out` | The reaper, when the event does not arrive in time or the run timeout passes. |
 | `queued`, `running`, or `paused` to `timed_out` | The reaper, or the executor whose call the run timeout cut short. |
 | `running` to `paused`, `paused` to `queued` | The pause and resume calls. |
@@ -110,6 +110,17 @@ A `paused` run is unfinished: it keeps its idempotency key, a cancel of its job'
 it, and its job cannot be deleted.
 
 SDK `complete` and `fail` on a `waiting` run answer `409`: the run has to be running again first.
+
+## Snooze
+
+The executor snoozes a run when the call cannot be made yet: an open circuit breaker, an
+unhealthy endpoint, a full bulkhead, or a setup error that may pass. The run moves to `waiting`
+with its wake time in `next_retry_at`, which is what tells it apart from a run waiting on an event
+or a child. It holds no worker and no concurrency slot, and its attempt number does not change.
+The delayed poller moves it to `queued` at the wake time, so it passes the concurrency limits
+again. One snooze lasts at most 24 hours, and a start deadline that falls first wakes the run so
+it can expire. A run snoozed more than `MAX_SNOOZE_COUNT` times ends `dead_letter` with
+`system_error`.
 
 ## Cancel
 

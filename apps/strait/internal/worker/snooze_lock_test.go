@@ -57,7 +57,7 @@ func TestSnoozeRunFromExecuting_LockedRowSkipsCleanly(t *testing.T) {
 
 	run := testRun(1)
 	run.Status = domain.RunStateRunning
-	exec.snoozeRunAfterStart(context.Background(), run, "watchdog tick", nil)
+	exec.snoozeRun(context.Background(), run, "watchdog tick", nil)
 	require.Len(t, st.
 		statusUpdates(), 1)
 }

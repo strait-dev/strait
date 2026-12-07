@@ -21,6 +21,7 @@ var defaultReindexTargets = []string{
 	"idx_runs_queued",
 	"idx_webhook_deliveries_pending",
 	"idx_runs_retry_due",
+	"idx_runs_snooze_due",
 	"idx_runs_unfinished",
 	"idx_runs_definition_created",
 }

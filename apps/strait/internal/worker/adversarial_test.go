@@ -166,7 +166,7 @@ func TestSnoozeRunFromExecuting_EmptyReason(t *testing.T) {
 
 	run := testRun(1)
 	run.Status = domain.RunStateRunning
-	exec.snoozeRunAfterStart(context.Background(), run, "", nil)
+	exec.snoozeRun(context.Background(), run, "", nil)
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,

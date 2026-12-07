@@ -54,7 +54,7 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 		calls[0].from !=
 			domain.RunStateRunning ||
 			calls[0].to != domain.
-				RunStateQueued,
+				RunStateWaiting,
 	)
 
 	scheduled := store.scheduleRetries()

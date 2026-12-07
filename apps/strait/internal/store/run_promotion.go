@@ -43,6 +43,22 @@ func RequeuePausedRuns(ctx context.Context, db DBTX, workflowRunID string) ([]*d
 	return runs, nil
 }
 
+// WakeSnoozedRuns queues at most limit snoozed runs whose wake time has come. A snoozed run is
+// a waiting run with a retry time; a run waiting for an event or a child has none.
+func WakeSnoozedRuns(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun, error) {
+	query := moveRunsSQL(
+		`SELECT id FROM runs WHERE state = 'waiting' AND next_retry_at <= now()
+		 ORDER BY next_retry_at, id LIMIT $1 FOR UPDATE`,
+		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(), next_retry_at = NULL`,
+		releasedRunsSelect(),
+	)
+	runs, err := queryReleasedRuns(ctx, db, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("wake snoozed runs: %w", err)
+	}
+	return runs, nil
+}
+
 // ReleaseDueRetries clears the retry time of at most limit queued runs whose retry is due. Each
 // returned run carries the time its retry was due in NextRetryAt.
 func ReleaseDueRetries(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun, error) {

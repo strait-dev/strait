@@ -538,6 +538,8 @@ CREATE INDEX idx_runs_due ON runs (scheduled_at) WHERE state = 'scheduled';
 -- tenant-index: queue-scan
 CREATE INDEX idx_runs_retry_due ON runs (next_retry_at)
     WHERE state = 'queued' AND next_retry_at IS NOT NULL;
+CREATE INDEX idx_runs_snooze_due ON runs (next_retry_at)
+    WHERE state = 'waiting' AND next_retry_at IS NOT NULL;
 
 -- tenant-index: queue-scan
 CREATE INDEX idx_runs_expires ON runs (expires_at)

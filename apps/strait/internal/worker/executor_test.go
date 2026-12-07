@@ -155,17 +155,6 @@ func (m *mockExecutorStore) scheduleRetries() []scheduleRetryCall {
 	return out
 }
 
-// clearRetries lists the runs whose status write removed any retry time.
-func (m *mockExecutorStore) clearRetries() []string {
-	var out []string
-	for _, call := range m.statusUpdates() {
-		if at, ok := retryTimeField(call.fields); ok && at == nil {
-			out = append(out, call.id)
-		}
-	}
-	return out
-}
-
 func retryTimeField(fields map[string]any) (*time.Time, bool) {
 	value, ok := fields["next_retry_at"]
 	if !ok {

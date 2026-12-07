@@ -325,7 +325,7 @@ func TestExecutor_Bulkheads_AtCapacityRequeues(t *testing.T) {
 		calls[0].from != domain.
 			RunStateRunning ||
 			calls[0].
-				to != domain.RunStateQueued,
+				to != domain.RunStateWaiting,
 	)
 	require.Equal(t,
 		"job bulkhead at capacity",

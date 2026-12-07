@@ -345,7 +345,7 @@ func (r *countingRunCostRecorder) RecordRunCost(context.Context, string, string,
 func TestRunsGateRequeueRows(t *testing.T) {
 	t.Parallel()
 
-	t.Run("RUNS-173 a run behind an open circuit goes back to queued without using an attempt", func(t *testing.T) {
+	t.Run("RUNS-173 a run behind an open circuit waits for its wake time without using an attempt", func(t *testing.T) {
 		t.Parallel()
 		var called atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -367,7 +367,7 @@ func TestRunsGateRequeueRows(t *testing.T) {
 		assert.EqualValues(t, 0, called.Load(), "the endpoint is not called")
 		calls := store.statusUpdates()
 		require.Len(t, calls, 1)
-		assert.Equal(t, domain.RunStateQueued, calls[0].to)
+		assert.Equal(t, domain.RunStateWaiting, calls[0].to)
 		_, advanced := calls[0].fields["attempt"]
 		assert.False(t, advanced, "the attempt number does not advance")
 		scheduled := store.scheduleRetries()
@@ -375,7 +375,7 @@ func TestRunsGateRequeueRows(t *testing.T) {
 		assert.True(t, scheduled[0].at.Equal(retryAt), "the run waits for the circuit's reopen time")
 	})
 
-	t.Run("RUNS-173 a run that meets a full bulkhead goes back to queued without using an attempt", func(t *testing.T) {
+	t.Run("RUNS-173 a run that meets a full bulkhead waits for its wake time without using an attempt", func(t *testing.T) {
 		t.Parallel()
 		var called atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -398,7 +398,7 @@ func TestRunsGateRequeueRows(t *testing.T) {
 		assert.EqualValues(t, 0, called.Load())
 		calls := store.statusUpdates()
 		require.NotEmpty(t, calls)
-		assert.Equal(t, domain.RunStateQueued, calls[0].to)
+		assert.Equal(t, domain.RunStateWaiting, calls[0].to)
 		_, advanced := calls[0].fields["attempt"]
 		assert.False(t, advanced)
 	})

@@ -488,6 +488,12 @@ func (q *PgQueQueue) ActivateDueRuns(ctx context.Context, limit int) (int64, err
 			}
 			runs = append(runs, more...)
 		}
+		// Snooze wakes have their own batch, so no backlog above holds them back.
+		woken, err := store.WakeSnoozedRuns(ctx, tx, limit)
+		if err != nil {
+			return 0, err
+		}
+		runs = append(runs, woken...)
 		if len(runs) == 0 {
 			return 0, nil
 		}

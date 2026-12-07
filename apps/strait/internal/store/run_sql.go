@@ -83,7 +83,8 @@ run_slot_release AS (
 
 // A run that leaves running ends its open attempt, except into waiting or paused, which suspend
 // the attempt: the same attempt continues when the run runs again. A run handed back to the queue
-// on the same attempt made no call, so that attempt ends canceled and does not count as a start.
+// on the same attempt, or snoozed (waiting with a wake time), made no call, so that attempt ends
+// canceled and does not count as a start.
 const runAttemptCloseEffect = `
 run_attempt_close AS (
 	UPDATE run_attempts a SET
@@ -102,6 +103,7 @@ run_attempt_close AS (
 		           WHEN m.state IN ('canceled', 'expired') THEN 'canceled'
 		           WHEN m.state IN ('failed', 'dead_letter') THEN 'failed'
 		           WHEN m.state = 'queued' AND m.from_state = 'running' THEN 'failed'
+		           WHEN m.state = 'waiting' AND m.from_state = 'running' AND m.next_retry_at IS NOT NULL THEN 'canceled'
 		       END AS outcome
 		FROM moved m
 		WHERE m.state <> 'running'

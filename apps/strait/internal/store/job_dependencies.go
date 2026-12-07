@@ -196,7 +196,7 @@ func (q *Queries) ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, 
 
 	rows, err := q.db.Query(ctx, `SELECT `+runSelectColumns()+`
 		FROM runs r
-		WHERE r.state = 'waiting' AND r.definition_id = ANY($1)
+		WHERE r.state = 'waiting' AND r.next_retry_at IS NULL AND r.definition_id = ANY($1)
 		ORDER BY r.created_at
 		LIMIT $2`, jobIDs, limit)
 	if err != nil {

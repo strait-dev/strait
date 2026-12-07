@@ -14,7 +14,7 @@ import (
 )
 
 // newSnoozeTestExecutor creates an Executor with the given maxSnoozeCount
-// and event channel, suitable for testing snoozeRun and snoozeRunAfterStart.
+// and event channel, suitable for testing snoozeRun.
 func newSnoozeTestExecutor(t *testing.T, store *mockExecutorStore, maxSnoozeCount int) *Executor {
 	t.Helper()
 
@@ -137,7 +137,7 @@ func collectEvents(exec *Executor) func() []RunLifecycleEvent {
 	}
 }
 
-// snoozeRun tests (StatusDequeued -> StatusQueued).
+// snoozeRun tests.
 
 func TestSnoozeRun_IncrementsSnoozeCount(t *testing.T) {
 	t.Parallel()
@@ -158,7 +158,7 @@ func TestSnoozeRun_IncrementsSnoozeCount(t *testing.T) {
 			domain.RunStateRunning ||
 			c.to !=
 				domain.
-					RunStateQueued)
+					RunStateWaiting)
 
 	meta, ok := c.fields["metadata"].(map[string]string)
 	require.True(t,
@@ -225,34 +225,20 @@ func TestSnoozeRun_SetsRetryAt(t *testing.T) {
 		scheduled[0].at.Equal(retryAt))
 }
 
-func TestSnoozeRun_EmitsReadyEventOnlyForImmediateRequeue(t *testing.T) {
+func TestSnoozeRun_SendsNoReadyEvent(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0)
-	var readyEvents int
 	exec.queue = &mockExecQueue{
-		enqueueExistingFn: func(_ context.Context, run *domain.JobRun) error {
-			require.Equal(t,
-				domain.RunStateQueued,
-
-				run.Status,
-			)
-
-			readyEvents++
+		enqueueExistingFn: func(context.Context, *domain.JobRun) error {
+			require.Fail(t, "a snoozed run is queued by its wake, not by the executor")
 			return nil
 		},
 	}
 
-	immediate := testRun(1)
-	immediate.Status = domain.RunStateRunning
-	exec.snoozeRun(context.Background(), immediate, "circuit breaker open", nil)
-	require.Equal(t, 1, readyEvents)
-
-	scheduled := testRun(2)
-	scheduled.Status = domain.RunStateRunning
-	retryAt := time.Now().Add(time.Minute)
-	exec.snoozeRun(context.Background(), scheduled, "health score low", &retryAt)
-	require.Equal(t, 1, readyEvents)
+	run := testRun(1)
+	run.Status = domain.RunStateRunning
+	exec.snoozeRun(context.Background(), run, "circuit breaker open", nil)
 }
 
 func TestSnoozeRun_FieldsMap(t *testing.T) {
@@ -284,10 +270,9 @@ func TestSnoozeRun_FieldsMap(t *testing.T) {
 		require.Equal(t,
 			reason, f["error"])
 	})
-	t.Run("ClearsAnyRetryTimeLeftOver", func(t *testing.T) {
-		require.Contains(t, f, "next_retry_at")
-		require.Empty(t, store.scheduleRetries())
-		require.Equal(t, []string{run.ID}, store.clearRetries())
+	t.Run("SetsAWakeTime", func(t *testing.T) {
+		require.Len(t, store.scheduleRetries(), 1)
+		require.WithinDuration(t, time.Now(), store.scheduleRetries()[0].at, time.Minute)
 	})
 }
 
@@ -329,7 +314,7 @@ func TestSnoozeRun_MaxSnoozeAtBoundary_StillSnoozes(t *testing.T) {
 	require.Len(t, calls,
 		1)
 	require.Equal(t,
-		domain.RunStateQueued,
+		domain.RunStateWaiting,
 
 		calls[0].to)
 }
@@ -349,7 +334,7 @@ func TestSnoozeRun_MaxSnoozeZero_Disabled(t *testing.T) {
 	require.Len(t, calls,
 		1)
 	require.Equal(t,
-		domain.RunStateQueued,
+		domain.RunStateWaiting,
 
 		calls[0].to)
 }
@@ -397,7 +382,7 @@ func TestSnoozeRun_EmitsEventSnoozed(t *testing.T) {
 		ev.FromStatus,
 	)
 	require.Equal(t,
-		domain.RunStateQueued,
+		domain.RunStateWaiting,
 
 		ev.ToStatus,
 	)
@@ -423,7 +408,7 @@ func TestSnoozeRun_UpdateStatusError_NoEmit(t *testing.T) {
 	require.Empty(t, events)
 }
 
-// snoozeRunAfterStart tests (StatusExecuting -> StatusQueued).
+// snoozeRun tests for a run whose attempt already started.
 
 func TestSnoozeRunFromExecuting_TransitionsCorrectly(t *testing.T) {
 	t.Parallel()
@@ -432,7 +417,7 @@ func TestSnoozeRunFromExecuting_TransitionsCorrectly(t *testing.T) {
 
 	run := testRun(1)
 	run.Status = domain.RunStateRunning
-	exec.snoozeRunAfterStart(context.Background(), run, "container create timeout", nil)
+	exec.snoozeRun(context.Background(), run, "container create timeout", nil)
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
@@ -441,7 +426,7 @@ func TestSnoozeRunFromExecuting_TransitionsCorrectly(t *testing.T) {
 		calls[0].
 			from != domain.
 			RunStateRunning ||
-			calls[0].to != domain.RunStateQueued,
+			calls[0].to != domain.RunStateWaiting,
 	)
 }
 
@@ -453,7 +438,7 @@ func TestSnoozeRunFromExecuting_IncrementsSnoozeCount(t *testing.T) {
 	run := testRun(1)
 	run.Status = domain.RunStateRunning
 	run.Metadata = map[string]string{"snooze_count": "3"}
-	exec.snoozeRunAfterStart(context.Background(), run, "container error", nil)
+	exec.snoozeRun(context.Background(), run, "container error", nil)
 
 	calls := store.statusUpdates()
 	meta := calls[0].fields["metadata"].(map[string]string)
@@ -470,7 +455,7 @@ func TestSnoozeRunFromExecuting_MaxSnoozeExceeded(t *testing.T) {
 	run.Status = domain.RunStateRunning
 	run.Metadata = map[string]string{"snooze_count": "2"}
 
-	exec.snoozeRunAfterStart(context.Background(), run, "container error", nil)
+	exec.snoozeRun(context.Background(), run, "container error", nil)
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
@@ -492,7 +477,7 @@ func TestSnoozeRunFromExecuting_EmitsEventSnoozed(t *testing.T) {
 
 	run := testRun(1)
 	run.Status = domain.RunStateRunning
-	exec.snoozeRunAfterStart(context.Background(), run, "container error", nil)
+	exec.snoozeRun(context.Background(), run, "container error", nil)
 
 	events := getEvents()
 	require.Len(t, events,
@@ -509,7 +494,7 @@ func TestSnoozeRunFromExecuting_EmitsEventSnoozed(t *testing.T) {
 		ev.FromStatus,
 	)
 	require.Equal(t,
-		domain.RunStateQueued,
+		domain.RunStateWaiting,
 
 		ev.ToStatus,
 	)

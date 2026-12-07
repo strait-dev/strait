@@ -465,7 +465,7 @@ func TestDispatch_CircuitBreakerOpen_Snoozes(t *testing.T) {
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
 	require.Equal(t,
-		domain.RunStateQueued,
+		domain.RunStateWaiting,
 		calls[0].to)
 
 	// Should snooze back to queued.
@@ -676,7 +676,7 @@ func TestDispatch_BulkheadFull_Snoozes(t *testing.T) {
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
 	require.Equal(t,
-		domain.RunStateQueued,
+		domain.RunStateWaiting,
 		calls[0].to)
 
 	// Release the slot.

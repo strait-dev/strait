@@ -11,9 +11,23 @@ import (
 	"strait/internal/store"
 )
 
-type snoozeTransitionConfig struct {
-	from          domain.RunStateName
-	enqueueReason string
+// maxSnoozeDelay bounds how long one snooze can park a run.
+const maxSnoozeDelay = 24 * time.Hour
+
+// snoozeWakeAt is when a snoozed run returns to the queue. A missing or past time
+// means now, and a start deadline that falls first wakes the run so it can expire.
+func snoozeWakeAt(run *domain.JobRun, requested *time.Time, now time.Time) time.Time {
+	wake := now
+	if requested != nil && requested.After(now) {
+		wake = *requested
+	}
+	if latest := now.Add(maxSnoozeDelay); wake.After(latest) {
+		wake = latest
+	}
+	if expires := run.ExpiresAt; expires != nil && expires.After(now) && expires.Before(wake) {
+		wake = *expires
+	}
+	return wake
 }
 
 type snoozeTransitionState struct {
@@ -53,14 +67,10 @@ func (s snoozeTransitionState) fields() map[string]any {
 	}
 }
 
+// snoozeRun parks a run whose call cannot be made yet. It waits holding no
+// worker and no concurrency slot, on the same attempt, and returns to the queue
+// at its wake time.
 func (e *Executor) snoozeRun(ctx context.Context, run *domain.JobRun, reason string, retryAt *time.Time) {
-	e.snoozeRunFromStatus(ctx, run, reason, retryAt, snoozeTransitionConfig{
-		from:          domain.RunStateRunning,
-		enqueueReason: "snooze",
-	})
-}
-
-func (e *Executor) snoozeRunFromStatus(ctx context.Context, run *domain.JobRun, reason string, retryAt *time.Time, cfg snoozeTransitionConfig) {
 	state := newSnoozeTransitionState(run, reason)
 
 	if state.exceeds(e.maxSnoozeCount) {
@@ -71,43 +81,27 @@ func (e *Executor) snoozeRunFromStatus(ctx context.Context, run *domain.JobRun, 
 	}
 
 	fields := state.fields()
-	// The retry time moves with the run; a snooze without one clears any left over.
-	fields["next_retry_at"] = retryAt
-	if err := e.store.SnoozeRunWithLock(ctx, run.ID, cfg.from, domain.RunStateQueued, fields); err != nil {
+	fields["next_retry_at"] = new(snoozeWakeAt(run, retryAt, time.Now()))
+	if err := e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, fields); err != nil {
 		if errors.Is(err, store.ErrRunLocked) {
-			recordSnoozeSkipped(ctx, string(cfg.from), snoozeSkippedReasonLocked)
+			recordSnoozeSkipped(ctx, string(domain.RunStateRunning), snoozeSkippedReasonLocked)
 			e.logger.Warn("snooze skipped: run row locked by another transaction",
-				"run_id", run.ID, "job_id", run.JobID, "from", cfg.from)
+				"run_id", run.ID, "job_id", run.JobID)
 			return
 		}
 		if errors.Is(err, store.ErrRunConflict) {
-			recordSnoozeSkipped(ctx, string(cfg.from), snoozeSkippedReasonConflict)
+			recordSnoozeSkipped(ctx, string(domain.RunStateRunning), snoozeSkippedReasonConflict)
 			e.logger.Warn("snooze skipped: run no longer in expected state",
-				"run_id", run.ID, "job_id", run.JobID, "from", cfg.from)
+				"run_id", run.ID, "job_id", run.JobID)
 			return
 		}
-		e.logger.Error("failed to snooze run", "run_id", run.ID, "job_id", run.JobID, "from", cfg.from, "error", err)
+		e.logger.Error("failed to snooze run", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		return
-	}
-	if retryAt == nil {
-		run.Status = domain.RunStateQueued
-		e.enqueueExistingRunIfReady(ctx, run, cfg.enqueueReason)
 	}
 
 	e.emit(ctx, RunLifecycleEvent{
 		Type: EventSnoozed, Run: run,
-		FromStatus: cfg.from, ToStatus: domain.RunStateQueued,
+		FromStatus: domain.RunStateRunning, ToStatus: domain.RunStateWaiting,
 		Attempt: run.Attempt,
-	})
-}
-
-// snoozeRunAfterStart re-queues a run whose attempt already started. It differs
-// from snoozeRun only in the reason its ready event records.
-//
-//nolint:unparam // retryAt is nil in current callers but retained for symmetry with snoozeRun.
-func (e *Executor) snoozeRunAfterStart(ctx context.Context, run *domain.JobRun, reason string, retryAt *time.Time) {
-	e.snoozeRunFromStatus(ctx, run, reason, retryAt, snoozeTransitionConfig{
-		from:          domain.RunStateRunning,
-		enqueueReason: "snooze_after_start",
 	})
 }

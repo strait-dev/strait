@@ -40,6 +40,13 @@ func DefaultWatchedQueries() []WatchedQuery {
 				LIMIT 500`,
 		},
 		{
+			Name: "DueSnoozes",
+			SQL: `SELECT id FROM runs
+				WHERE state = 'waiting' AND next_retry_at <= now()
+				ORDER BY next_retry_at, id
+				LIMIT 500`,
+		},
+		{
 			Name: "DLQAgeOutMask",
 			SQL: `SELECT id FROM runs
 				WHERE state = 'dead_letter'

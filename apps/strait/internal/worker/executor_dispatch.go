@@ -140,7 +140,7 @@ func (e *Executor) handleDispatchSetupFailure(ctx context.Context, run *domain.J
 		return
 	}
 	retryAt := NextRetryAt(run.Attempt)
-	e.snoozeRunAfterStart(ctx, run, "dispatch inputs unavailable", &retryAt)
+	e.snoozeRun(ctx, run, "dispatch inputs unavailable", &retryAt)
 }
 
 // transitionRunToRunning records the start of a run handed over in another

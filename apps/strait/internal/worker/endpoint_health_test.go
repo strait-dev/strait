@@ -70,7 +70,7 @@ func TestDISP126_UnhealthyEndpointWaitsAndRecovers(t *testing.T) {
 		calls := store.statusUpdates()
 		require.Len(t, calls, 1)
 		assert.Equal(t, domain.RunStateRunning, calls[0].from)
-		assert.Equal(t, domain.RunStateQueued, calls[0].to)
+		assert.Equal(t, domain.RunStateWaiting, calls[0].to)
 		scheduled := store.scheduleRetries()
 		require.Len(t, scheduled, 1)
 		assert.True(t, scheduled[0].at.After(time.Now()), "the snoozed run waits for a retry time")
