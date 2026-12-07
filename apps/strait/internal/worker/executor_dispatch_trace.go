@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 
 	"github.com/sourcegraph/conc"
@@ -118,13 +119,13 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 		return nil, nil, secretsErr
 	}
 
-	extraHeaders, err := e.buildDispatchHeaders(job, run, inputs.secrets, inputs.checkpoint)
+	target, opts, err := e.httpCall(job.EndpointURL, job, run, buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint))
 	if err != nil {
 		return nil, nil, err
 	}
 
-	result, err := e.dispatchToEndpoint(tracedCtx, job.EndpointURL, run, extraHeaders)
+	result, err := dispatch.Call(tracedCtx, target, run.Payload, opts)
 	gotLastByte := time.Now()
 
-	return result, traceRecorder.executionTrace(gotLastByte), err
+	return result.Output, traceRecorder.executionTrace(gotLastByte), err
 }

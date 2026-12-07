@@ -47,6 +47,10 @@ Strait applies +-20% random jitter to each computed delay so many runs that fail
 - **Initial delay**: 1 second by default.
 - **Maximum delay**: 1 hour by default. Exponential growth never exceeds this.
 
+### Retry-After
+
+When your endpoint answers a retryable status with a `Retry-After` header, in seconds or as an HTTP date, the next attempt waits at least that long. The maximum delay caps it.
+
 ### How Retries Are Scheduled
 
 Strait records the next retry time on the run and leaves it queued until that time passes. There is no busy-waiting; the run is simply not eligible to dispatch until then.
@@ -125,6 +129,8 @@ Set `fallback_endpoint_url` when a job can safely use a backup endpoint.
 ```
 
 The fallback should perform the same job and accept the same payload shape as the primary endpoint.
+
+Strait calls the fallback after the primary fails with a timeout, a connection error, `408`, `425`, or `429`. The fallback gets the same signed headers and the same `Strait-Idempotency-Key`, and its own full attempt timeout.
 
 ## dead_letter
 

@@ -300,7 +300,7 @@ func NewWorkerDispatcher(
 // Callers are responsible for marking the run terminal and recording cost
 // after WorkerDispatch returns.
 //
-// WorkerDispatch satisfies worker.WorkerRunDispatcher: the return value is
+// WorkerDispatch satisfies dispatch.Workers: the return value is
 // boxed as interface{} and can be inspected via TaskResultStatus /
 // TaskResultError helpers in this package.
 func (d *WorkerDispatcher) WorkerDispatch(
@@ -372,6 +372,9 @@ func (d *WorkerDispatcher) WorkerDispatch(
 
 	// Build and send the TaskAssignment.
 	assignment, err := d.buildAssignment(run, job, task.ID)
+	if err == nil {
+		assignment.IdempotencyKey, err = assignmentIdempotencyKey(ctx, run)
+	}
 	if err != nil {
 		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
 		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
@@ -618,39 +621,41 @@ func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, 
 		Attempt:      int32(attempt),
 	}
 
-	// JWT run-token so the worker SDK can authenticate callbacks.
-	if d.jwtSigningKey != "" {
-		expiresAt := time.Now().Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-		if run.ExpiresAt != nil {
-			expiresAt = *run.ExpiresAt
-		}
-		claims := struct {
-			Attempt      int    `json:"attempt,omitempty"`
-			AssignmentID string `json:"assignment_id,omitempty"`
-			jwt.RegisteredClaims
-		}{
-			Attempt:      attempt,
-			AssignmentID: assignmentID,
-			RegisteredClaims: jwt.RegisteredClaims{
-				Issuer:    domain.RunTokenIssuer,
-				Subject:   run.ID,
-				ExpiresAt: jwt.NewNumericDate(expiresAt),
-				IssuedAt:  jwt.NewNumericDate(time.Now()),
-			},
-		}
-		tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-		signed, err := tok.SignedString([]byte(d.jwtSigningKey))
-		if err != nil {
-			// Do not dispatch a worker task with an empty run token: every SDK
-			// callback would 401 and the run would hang in executing. Fail the
-			// assignment so dispatch surfaces the error instead of swallowing it.
-			return nil, fmt.Errorf("sign run token: %w", err)
-		}
-		a.RunTokenJwt = signed
+	// JWT run-token so the worker SDK can authenticate callbacks. A task is
+	// never assigned without one.
+	if d.jwtSigningKey == "" {
+		return nil, errNoRunTokenKey
 	}
+	expiresAt := time.Now().Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
+	if run.ExpiresAt != nil {
+		expiresAt = *run.ExpiresAt
+	}
+	claims := struct {
+		Attempt      int    `json:"attempt,omitempty"`
+		AssignmentID string `json:"assignment_id,omitempty"`
+		jwt.RegisteredClaims
+	}{
+		Attempt:      attempt,
+		AssignmentID: assignmentID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    domain.RunTokenIssuer,
+			Subject:   run.ID,
+			ExpiresAt: jwt.NewNumericDate(expiresAt),
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+		},
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	signed, err := tok.SignedString([]byte(d.jwtSigningKey))
+	if err != nil {
+		// Do not dispatch a worker task with an empty run token: every SDK
+		// callback would 401 and the run would hang in executing. Fail the
+		// assignment so dispatch surfaces the error instead of swallowing it.
+		return nil, fmt.Errorf("sign run token: %w", err)
+	}
+	a.RunTokenJwt = signed
 
-	// HMAC-SHA256 body+timestamp signing (same algorithm as worker.SignHTTPDispatch
-	// in internal/worker/sign.go — reproduced here to avoid circular import).
+	// HMAC-SHA256 body+timestamp signing (same algorithm as
+	// dispatch.SignHTTPDispatch, which this package cannot import).
 	if job.EndpointSigningSecret != "" {
 		signingSecret, err := straitcrypto.DecryptField(d.secretDecryptor, job.EndpointSigningSecret)
 		if err != nil {
@@ -667,7 +672,7 @@ func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, 
 var dispatchHMACSeparator = []byte(".")
 
 // dispatchHMAC returns `v1=<hex-sha256>` for the given secret, timestamp, and
-// body. Matches worker.SignHTTPDispatch exactly.
+// body. Matches dispatch.SignHTTPDispatch exactly.
 func dispatchHMAC(secret, timestamp string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(timestamp))

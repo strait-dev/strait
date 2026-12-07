@@ -52,11 +52,10 @@ maintenance, and the database and queue samplers.
    (`queue.NewQueueNotifier`) or its poll interval, then claims up to its free capacity
    (`internal/worker/executor_dequeue.go`): HTTP runs first, then runs for worker queues that
    have a connected worker on this replica. Fair-share mode round-robins across partitions.
-4. **Dispatch.** The executor moves the run to `executing` and calls customer code:
-   `executor_dispatch_http.go` for HTTP endpoints (SSRF guard in
-   `executor_dispatch_guards.go`, request signing in `sign.go`, per-endpoint circuit breaker),
-   or `executor_worker_mode.go`, which hands the run to the
-   gRPC worker plane.
+4. **Dispatch.** The executor moves the run to `executing`, checks the endpoint guards
+   (`executor_dispatch_guards.go`), and calls customer code through
+   [`internal/dispatch`](../../internal/dispatch/README.md): a signed POST to an HTTP endpoint,
+   or an assignment over the gRPC worker plane.
 5. **Finish.** The result moves the run to a terminal state through the FSM in
    `internal/domain/fsm.go`: completion, retry with backoff, timeout, or dead letter
    (`executor_completion.go`, `executor_failure.go`, `executor_retry.go`). A run that belongs
@@ -94,7 +93,8 @@ itself; check there first.
 |---|---|
 | `api/` | HTTP handlers (chi and Huma), auth, RBAC, idempotency, request validation; the gRPC worker plane server under `api/grpc/` |
 | `apikeycache/` | API key lookup cache |
-| `worker/` | Dequeue loop, executor pool, HTTP dispatch, gRPC worker-mode dispatch, graceful drain |
+| `worker/` | Dequeue loop, executor pool, endpoint guards, retries, graceful drain |
+| `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
 | `workflow/` | Pipeline engine: step progression, conditions, undo (compensation), durable waits |
 | `queue/` | PgQue enqueue and claim, the enqueue outbox, backpressure, LISTEN/NOTIFY |
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |

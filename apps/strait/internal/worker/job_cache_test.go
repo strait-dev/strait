@@ -503,6 +503,7 @@ func TestWorkerCache_ConstructedFromExecutorConfig(t *testing.T) {
 	t.Parallel()
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:      testRunTokenKey,
 		Pool:               NewPool(1),
 		Queue:              &mockExecQueue{},
 		Store:              &mockExecutorStore{},
@@ -549,6 +550,7 @@ func TestWorkerStrongCacheConstructorRegistersRuntimeNamespace(t *testing.T) {
 	registry := straitcache.NewRegistry(straitcache.RegistryConfig{Origin: "worker-test"})
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey: testRunTokenKey,
 		Pool:          NewPool(1),
 		Queue:         &mockExecQueue{},
 		Store:         &mockExecutorStore{},
@@ -594,6 +596,7 @@ func TestResolveJobForRun_CachesPinnedVersion(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:   testRunTokenKey,
 		Pool:            NewPool(1),
 		Queue:           &mockExecQueue{},
 		Store:           store,
@@ -640,6 +643,7 @@ func TestResolveExecutionPolicy_WarmPathUsesCachedRunVersionAndSteps(t *testing.
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:      testRunTokenKey,
 		Pool:               NewPool(1),
 		Queue:              &mockExecQueue{},
 		Store:              store,
@@ -684,6 +688,7 @@ func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:   testRunTokenKey,
 		Pool:            NewPool(1),
 		Queue:           &mockExecQueue{},
 		Store:           store,
@@ -731,6 +736,7 @@ func TestJobHealthCache_BucketHitAvoidsStore(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              NewPool(1),
 		Queue:             &mockExecQueue{},
 		Store:             store,
@@ -827,11 +833,12 @@ func TestResolveJob_CacheHit(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  5 * time.Minute,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
+		JobCacheTTL:   5 * time.Minute,
 	})
 	t.Cleanup(exec.CloseCache)
 
@@ -855,11 +862,12 @@ func TestDeepSecResolveJob_ClonesCachedJobBeforeEnvironmentOverrideMutation(t *t
 	t.Parallel()
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Hour,
-		JobCacheTTL:  5 * time.Minute,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         &mockExecutorStore{},
+		PollInterval:  time.Hour,
+		JobCacheTTL:   5 * time.Minute,
 	})
 	t.Cleanup(exec.CloseCache)
 
@@ -907,11 +915,12 @@ func TestDeepSecResolveJob_RefreshesLatestPolicyCacheHit(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  5 * time.Minute,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
+		JobCacheTTL:   5 * time.Minute,
 	})
 	t.Cleanup(exec.CloseCache)
 	require.NoError(
@@ -949,11 +958,12 @@ func TestResolveJob_CacheExpiry(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  1 * time.Second,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
+		JobCacheTTL:   1 * time.Second,
 	})
 	t.Cleanup(exec.CloseCache)
 
@@ -977,11 +987,12 @@ func TestResolveJob_CacheDisabledWhenTTLZero(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  0,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
+		JobCacheTTL:   0,
 	})
 
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}

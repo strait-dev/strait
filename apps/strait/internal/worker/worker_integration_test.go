@@ -59,6 +59,12 @@ func newID() string {
 	return uuid.Must(uuid.NewV7()).String()
 }
 
+// A call is sent only with a run token and a signature.
+const (
+	integrationRunTokenKey  = "integration-run-token-key-0123456789"
+	integrationSigningValue = "integration-endpoint-signing-secret"
+)
+
 func mustCreateJob(t *testing.T, ctx context.Context, st *store.Queries, projectID, endpointURL string) *domain.Job {
 	t.Helper()
 	job := &domain.Job{
@@ -70,6 +76,8 @@ func mustCreateJob(t *testing.T, ctx context.Context, st *store.Queries, project
 		MaxAttempts: 3,
 		TimeoutSecs: 30,
 		Enabled:     true,
+
+		EndpointSigningSecret: integrationSigningValue,
 	}
 	require.NoError(t, st.CreateJob(ctx,
 		job))
@@ -124,6 +132,7 @@ func newExecutor(
 		HeartbeatInterval:   200 * time.Millisecond,
 		WebhookMaxAttempts:  1,
 		MaxDequeueBatchSize: 10,
+		JWTSigningKey:       integrationRunTokenKey,
 	})
 
 	t.Cleanup(func() {
@@ -168,6 +177,7 @@ func newExecutorWithQueue(
 		HeartbeatInterval:   time.Hour,
 		WebhookMaxAttempts:  1,
 		MaxDequeueBatchSize: maxDequeueBatchSize,
+		JWTSigningKey:       integrationRunTokenKey,
 	})
 
 	t.Cleanup(func() {
@@ -677,6 +687,8 @@ func TestFailedJobHandling(t *testing.T) {
 		MaxAttempts: 1,
 		TimeoutSecs: 30,
 		Enabled:     true,
+
+		EndpointSigningSecret: integrationSigningValue,
 	}
 	require.NoError(t, st.CreateJob(ctx,
 		job))

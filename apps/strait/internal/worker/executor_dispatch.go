@@ -8,10 +8,9 @@ import (
 	"time"
 
 	"strait/internal/crashpoint"
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/httputil"
-
-	"go.opentelemetry.io/otel"
 )
 
 const (
@@ -79,7 +78,8 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	e.heartbeat.Register(run.ID)
 	defer e.heartbeat.Deregister(run.ID)
 
-	execCtx, cancel := context.WithTimeout(ctx, e.dispatchTimeout(job, policy, readiness.prefetch.adaptiveStats))
+	attemptTimeout := e.dispatchTimeout(job, policy, readiness.prefetch.adaptiveStats)
+	execCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
 	defer cancel()
 
 	crashpoint.Hit(crashpoint.WorkerBeforeDispatch)
@@ -87,21 +87,23 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	crashpoint.Hit(crashpoint.WorkerAfterDispatch)
 	populateExecutionTraceRunTimings(execTrace, run, executeStart, time.Now())
 	if err != nil {
-		var setupErr *dispatchSetupError
+		var setupErr *dispatch.SetupError
 		if errors.As(err, &setupErr) {
 			e.handleDispatchSetupFailure(ctx, run, job, setupErr)
 			return
 		}
-		fallbackResult, fallbackErr, fallbackOK := e.tryFallbackDispatch(execCtx, job, run, err)
-		if fallbackOK {
-			e.handleSuccessWithStats(ctx, run, job, fallbackResult, execTrace, readiness.prefetch.adaptiveStats)
+		timedOut := execCtx.Err() == context.DeadlineExceeded
+		fallback := e.tryFallbackDispatch(ctx, job, run, err, attemptTimeout)
+		if fallback.succeeded {
+			e.handleSuccessWithStats(ctx, run, job, fallback.result, execTrace, readiness.prefetch.adaptiveStats)
 			return
 		}
-		if fallbackErr != nil {
-			err = fallbackErr
+		if fallback.err != nil {
+			err = fallback.err
+			timedOut = fallback.timedOut
 		}
 
-		if execCtx.Err() == context.DeadlineExceeded {
+		if timedOut {
 			e.handleTimeout(ctx, run, job, policy, execTrace)
 		} else {
 			e.handleFailure(ctx, run, job, policy, err, execTrace)
@@ -116,15 +118,15 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 // handleDispatchSetupFailure ends an attempt whose call was never built. No
 // request was sent, so neither the endpoint circuit nor its health score is
 // touched and no attempt is spent on a retry.
-func (e *Executor) handleDispatchSetupFailure(ctx context.Context, run *domain.JobRun, job *domain.Job, setupErr *dispatchSetupError) {
+func (e *Executor) handleDispatchSetupFailure(ctx context.Context, run *domain.JobRun, job *domain.Job, setupErr *dispatch.SetupError) {
 	e.logger.Error("dispatch setup failed, no request sent",
 		"run_id", run.ID,
 		"job_id", run.JobID,
 		"endpoint", httputil.RedactURLForLog(job.EndpointURL),
-		"permanent", setupErr.permanent,
+		"permanent", setupErr.Permanent,
 		"error", setupErr,
 	)
-	if setupErr.permanent {
+	if setupErr.Permanent {
 		e.handleSystemFailureWithJob(ctx, run, job, "dispatch setup failed")
 		return
 	}
@@ -158,49 +160,45 @@ func (e *Executor) transitionRunToExecuting(ctx context.Context, run *domain.Job
 	return true
 }
 
+// fallbackAttempt is the outcome of the second call of an attempt. The zero
+// value means no fallback call was made.
+type fallbackAttempt struct {
+	result    json.RawMessage
+	err       error
+	succeeded bool
+	// timedOut reports that the fallback's own attempt time ran out.
+	timedOut bool
+}
+
+// tryFallbackDispatch calls the fallback endpoint after a transient failure of
+// the primary. ctx is the run's context, not the one the primary call spent: the
+// fallback gets a full attempt timeout of its own.
 func (e *Executor) tryFallbackDispatch(
 	ctx context.Context,
 	job *domain.Job,
 	run *domain.JobRun,
 	primaryErr error,
-) (json.RawMessage, error, bool) {
-	if job.FallbackEndpointURL == "" || !shouldUseFallbackForClass(classifyError(primaryErr)) {
-		return nil, nil, false
+	timeout time.Duration,
+) fallbackAttempt {
+	if job.FallbackEndpointURL == "" || !shouldUseFallbackForClass(classifyError(primaryErr)) || ctx.Err() != nil {
+		return fallbackAttempt{}
 	}
-	// Build the same auth and durable-resume headers the primary path sends so a
-	// secret-dependent or SDK-based fallback endpoint can authenticate callbacks
-	// and resume from the last checkpoint on failover. ctx is the per-execution
-	// context, so secrets and the checkpoint are served from the dispatch cache
-	// the primary attempt already warmed.
-	fallbackHeaders, err := e.dispatchHeaders(ctx, job, run)
+	fallbackCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// The fallback sends the same auth and durable-resume headers as the primary,
+	// served from the dispatch cache the primary attempt already warmed.
+	headers, err := e.dispatchHeaders(fallbackCtx, job, run)
 	if err != nil {
-		return nil, errors.Join(primaryErr, err), false
+		return fallbackAttempt{err: errors.Join(primaryErr, err)}
 	}
-	result, err := e.dispatchToEndpoint(ctx, job.FallbackEndpointURL, run, fallbackHeaders)
-	if err == nil {
-		return result, nil, true
-	}
-	return nil, errors.Join(
-		fmt.Errorf("primary dispatch failed: %w", primaryErr),
-		fmt.Errorf("fallback dispatch failed: %w", err),
-	), false
-}
-
-func (e *Executor) dispatch(ctx context.Context, job *domain.Job, run *domain.JobRun) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "executor.Dispatch")
-	defer span.End()
-	start := time.Now()
-	defer func() {
-		if e.metrics != nil {
-			e.metrics.DispatchDuration.Record(ctx, time.Since(start).Seconds())
-		}
-	}()
-
-	extraHeaders, err := e.dispatchHeaders(ctx, job, run)
+	target, opts, err := e.httpCall(job.FallbackEndpointURL, job, run, headers)
 	if err != nil {
-		return err
+		return fallbackAttempt{err: errors.Join(primaryErr, err)}
 	}
-
-	_, dispatchErr := e.dispatchToEndpoint(ctx, job.EndpointURL, run, extraHeaders)
-	return dispatchErr
+	result, err := dispatch.Fallback(fallbackCtx, target, run.Payload, opts, primaryErr)
+	if err != nil {
+		return fallbackAttempt{err: err, timedOut: result.AttemptExpired}
+	}
+	return fallbackAttempt{result: result.Output, succeeded: true}
 }

@@ -11,16 +11,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestClassifyError_HTTP399 verifies that a 399 status is not classified as client or server.
+// TestClassifyError_HTTP399 verifies that the top of the 3xx range is a
+// rejection that is not retried, like every other redirect.
 func TestClassifyError_HTTP399(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 399, Body: "not found"}
-	got := classifyError(err)
-	require.False(t,
-		got ==
-			domain.ErrorClassClient ||
-			got == domain.ErrorClassServer,
-	)
+	require.Equal(t, domain.ErrorClassClient, classifyError(err))
+}
+
+// TestClassifyError_RetryableClientStatuses holds that 408 and 425 ask to be
+// tried again while the other client errors do not.
+func TestClassifyError_RetryableClientStatuses(t *testing.T) {
+	t.Parallel()
+	for status, retried := range map[int]bool{408: true, 425: true, 429: true, 404: false, 409: false, 422: false} {
+		class := classifyError(&domain.EndpointError{StatusCode: status})
+		require.Equal(t, retried, shouldRetryForClass(class), "status %d classified %s", status, class)
+	}
 }
 
 // TestClassifyError_HTTP400 verifies that status 400 is classified as client.

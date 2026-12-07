@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+var webhookSignatureSeparator = []byte(".")
+
 func applyWebhookSignature(req *http.Request, webhookSecret string, body []byte) {
 	if webhookSecret == "" {
 		return
@@ -17,7 +19,7 @@ func applyWebhookSignature(req *http.Request, webhookSecret string, body []byte)
 	tsBytes := strconv.AppendInt(tsBuf[:0], time.Now().UTC().Unix(), 10)
 	mac := hmac.New(sha256.New, []byte(webhookSecret))
 	_, _ = mac.Write(tsBytes)
-	_, _ = mac.Write(hmacSeparator)
+	_, _ = mac.Write(webhookSignatureSeparator)
 	_, _ = mac.Write(body)
 
 	var sum [sha256.Size]byte

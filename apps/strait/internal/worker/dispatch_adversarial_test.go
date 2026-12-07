@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
 )
@@ -825,9 +826,9 @@ func TestDispatchToEndpoint_ExtraHeaders_Injected(t *testing.T) {
 			Get("X-Custom"))
 }
 
-// dispatchToEndpoint: response body > 1MB is truncated
+// A response body over the limit fails the call.
 
-func TestDispatchToEndpoint_LargeResponseBody_Truncated(t *testing.T) {
+func TestDispatchToEndpoint_LargeResponseBody_Rejected(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -848,9 +849,7 @@ func TestDispatchToEndpoint_LargeResponseBody_Truncated(t *testing.T) {
 	}
 
 	result, err := e.dispatchToEndpoint(t.Context(), srv.URL, run, nil)
-	require.NoError(
-		t, err)
-	require.LessOrEqual(t, len(result), 1<<20)
-
-	// LimitReader caps at 1MB.
+	require.ErrorIs(
+		t, err, dispatch.ErrResponseTooLarge)
+	require.Empty(t, result)
 }

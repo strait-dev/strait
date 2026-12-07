@@ -6,6 +6,7 @@ import (
 	"time"
 
 	straitcache "strait/internal/cache"
+	"strait/internal/dispatch"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -98,8 +99,8 @@ type ExecutorConfig struct {
 }
 
 const (
-	defaultCircuitFailureThreshold               = 5
-	defaultCircuitOpenDuration                   = time.Minute
+	defaultCircuitFailureThreshold               = dispatch.DefaultCircuitFailureThreshold
+	defaultCircuitOpenDuration                   = dispatch.DefaultCircuitOpenDuration
 	defaultDegradedPollInterval                  = time.Second
 	defaultTerminalRetryTimeout    time.Duration = 120_000_000_000
 	defaultTerminalRetryInitial    time.Duration = 200_000_000
@@ -191,7 +192,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		runVersionCache:          runVersionCache,
 		stepsVersionCache:        stepsVersionCache,
 		jobHealthCache:           jobHealthCache,
-		endpointGuardCache:       newEndpointGuardCache(cfg.EndpointGuardCacheTTL),
+		endpointGuardCache:       dispatch.NewGuardCache(cfg.EndpointGuardCacheTTL),
 		dispatchSecretsCache: newExecutorMetadataCache(
 			dispatchMetadataCacheTTL,
 			cloneJobSecrets,

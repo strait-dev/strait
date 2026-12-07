@@ -32,6 +32,7 @@ func TestExecutorEndpointGuardCacheReusesAllowedDecision(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:         testRunTokenKey,
 		Store:                 store,
 		EndpointGuardCacheTTL: time.Minute,
 	})
@@ -69,6 +70,7 @@ func TestExecutorEndpointGuardCacheFailureInvalidatesAllowedDecision(t *testing.
 	}
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:         testRunTokenKey,
 		Store:                 store,
 		EndpointGuardCacheTTL: time.Minute,
 	})

@@ -792,6 +792,7 @@ func TestExecutor_HandleSuccess_PublishesAndCallsBack(t *testing.T) {
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             &mockExecQueue{},
 		Store:             ms,
@@ -847,6 +848,7 @@ func TestExecutor_HandleFailure_PublishesAndCallsBack(t *testing.T) {
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             &mockExecQueue{},
 		Store:             ms,
@@ -914,6 +916,7 @@ func TestExecutor_Execute_WithWorkflowPolicyOverride(t *testing.T) {
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             &mockExecQueue{},
 		Store:             ms,

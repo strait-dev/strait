@@ -2,10 +2,9 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
@@ -33,9 +32,15 @@ func (e *Executor) prefetchDispatchGuards(
 	job *domain.Job,
 	policy executionPolicy,
 ) dispatchPrefetch {
-	endpointKey := endpointStateKey(job.ProjectID, job.EndpointURL)
+	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
 	now := time.Now().UTC()
-	if cached, ok := e.endpointGuardCache.get(endpointKey, now); ok {
+	if state, ok := e.endpointGuardCache.Get(endpointKey, now); ok {
+		cached := dispatchPrefetch{
+			circuitAllowed: state.CircuitAllowed,
+			circuitRetryAt: state.CircuitRetryAt,
+			healthScore:    state.HealthScore,
+			healthAllowed:  state.HealthAllowed,
+		}
 		if e.shouldLoadAdaptiveTimeoutStats(policy) {
 			cached.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ID, now)
 		}
@@ -70,8 +75,13 @@ func (e *Executor) prefetchDispatchGuards(
 		})
 	}
 	prefetchWG.Wait()
-	if !result.healthProbe {
-		e.endpointGuardCache.setAllowed(endpointKey, now, result)
+	if !result.healthProbe && result.circuitErr == nil && result.healthErr == nil {
+		e.endpointGuardCache.SetAllowed(endpointKey, now, dispatch.GuardState{
+			CircuitAllowed: result.circuitAllowed,
+			CircuitRetryAt: result.circuitRetryAt,
+			HealthScore:    result.healthScore,
+			HealthAllowed:  result.healthAllowed,
+		})
 	}
 	return result
 }
@@ -122,19 +132,4 @@ func (e *Executor) checkEndpointGuards(
 	)
 	e.snoozeRun(ctx, run, "endpoint health score below threshold", &healthRetryAt)
 	return false
-}
-
-func endpointStateKey(projectID, endpointURL string) string {
-	if projectID == "" {
-		return endpointURL
-	}
-	sum := sha256.Sum256([]byte(endpointURL))
-	const prefix = "project:"
-	const separator = ":endpoint:"
-	out := make([]byte, len(prefix)+len(projectID)+len(separator)+sha256.Size*2)
-	n := copy(out, prefix)
-	n += copy(out[n:], projectID)
-	n += copy(out[n:], separator)
-	hex.Encode(out[n:], sum[:])
-	return string(out)
 }

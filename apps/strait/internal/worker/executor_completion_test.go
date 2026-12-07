@@ -671,11 +671,12 @@ func newCompletionTestExecutor(t *testing.T, s *mockExecutorStore, txPool *mockT
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	return NewExecutor(ExecutorConfig{
-		Pool:         pool,
-		Queue:        &mockExecQueue{},
-		Store:        s,
-		PollInterval: time.Millisecond,
-		TxPool:       txPool,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          pool,
+		Queue:         &mockExecQueue{},
+		Store:         s,
+		PollInterval:  time.Millisecond,
+		TxPool:        txPool,
 	})
 }
 

@@ -1,0 +1,85 @@
+# dispatch
+
+Dispatch owns the call into customer code: the HTTP request to an endpoint and the assignment
+to a connected worker. It decides what leaves Strait with a call, how much may come back, and
+which typed error describes a failure. `worker` calls it for every attempt and `api` borrows the
+signer to verify an endpoint. It never changes run state.
+
+## Interface
+
+- `Call(ctx, target, payload, opts) (Result, error)` makes one attempt. `Options.Key` is
+  required. `Options.Timeout` and `Options.Deadline` bound the call, and the deadline wins.
+- `Fallback(ctx, target, payload, opts, primaryErr)` makes the second call of an attempt. Pass
+  a context the primary call has not spent.
+- `Target` has one method, `Send`. `HTTPTarget`, `WorkerTarget` and `FakeTarget` implement it.
+- `EndpointKey`, `GuardCache` and `CircuitBreaker` hold the state of the guards on an endpoint.
+- `NewHTTPClient` builds the only client that may call a customer endpoint.
+
+Errors, tested with `errors.Is` and `errors.As`:
+
+| Error | Meaning |
+| --- | --- |
+| `ErrCallTimedOut` | The call ran out of time, connecting or waiting. |
+| `ErrTargetUnreachable` | The target was not reached or went away before it answered. |
+| `TargetRejectedError` | The target answered and did not accept the call. `Retryable` says whether another attempt can help. |
+| `ErrTargetBlocked` | The SSRF guard refused the address. Nothing was sent. |
+| `ErrNoWorkerAvailable` | No connected worker can take the call. Nothing was sent and no attempt is spent. |
+| `ErrBadResult` | The output does not match the result schema. It is not returned. |
+| `SetupError` | The call could not be built, so nothing was sent. It never counts against the target. |
+
+## Hides
+
+The header names, the signature and run token formats, redirect handling, the size limits, the
+shape of transport errors, and how the worker plane reports a lost worker.
+
+## Seams
+
+`Target` is the seam, with three adapters: HTTP, worker, and the fake that other modules test
+against. `Workers` is the part of the worker plane `WorkerTarget` uses; `grpc.WorkerDispatcher`
+satisfies it.
+
+## Edges
+
+Imports `api/grpc` (the worker plane), `crypto`, `domain` and `httputil`. Imported by `worker`
+and `api`. `api/grpc` cannot import this package, so it keeps its own copy of the signature and
+receives the idempotency key on the context.
+
+## Data
+
+None. Circuit and health rows are written by `worker` through `store`, keyed by `EndpointKey`.
+
+## How it works
+
+1. The caller builds a `Target` from the job and `Options` from the run.
+2. `Call` refuses a missing key and bounds the context.
+3. `HTTPTarget` refuses a call with no signing secret or run token key, writes the job headers,
+   then the headers Strait owns, signs the bytes it sends, and POSTs once.
+4. The answer is read up to `MaxResponseBytes`. A non-2xx status or a longer body is a
+   `TargetRejectedError`.
+5. `Call` checks a non-empty output against the result schema.
+
+## Invariants and gotchas
+
+- Every call for one run carries one idempotency key: retries, the fallback, a worker
+  assignment and a redelivery. Dispatch never makes a new one. The endpoint deduplicates.
+- No call leaves without a signature (HTTP) or a run token (HTTP and worker).
+- Headers Strait owns are written after job secrets, so a secret name cannot replace them.
+- A redirect is an answer. `Location` is removed before `net/http` reads it, because its parse
+  error quotes the value.
+- Error text never holds the request URL, the response body, or a header value.
+  `TargetRejectedError.Body` keeps a capped copy of an error body for debugging only.
+- An answer over the limit fails the attempt. It is never cut and stored.
+- A DNS failure is unreachable and retried; an address the guard refuses is blocked.
+- `GuardCache` keeps only "allowed", so a recovered endpoint is not held back by the cache.
+
+## Testing
+
+Unit tests use `FakeTarget`, `httptest` servers and a fake `Workers`. The integration test runs
+an executor against PostgreSQL and scans logs, run rows and events for secret values. Scenario
+IDs use the `DISP` prefix.
+
+## Changing it
+
+A new header, error or limit changes the callers in `worker`, this file, and the endpoint pages
+in `apps/docs`. A change to the signature changes `grpc` and the vectors the SDKs verify
+against.

@@ -67,12 +67,12 @@ func (m *mockExecutorStore) GetJob(ctx context.Context, id string) (*domain.Job,
 	if m.getJobFn == nil {
 		return nil, nil
 	}
-	return m.getJobFn(ctx, id)
+	return withTestSigningSecret(m.getJobFn(ctx, id))
 }
 
 func (m *mockExecutorStore) GetJobAtVersion(ctx context.Context, jobID string, version int) (*domain.Job, error) {
 	if m.getJobAtVersionFn != nil {
-		return m.getJobAtVersionFn(ctx, jobID, version)
+		return withTestSigningSecret(m.getJobAtVersionFn(ctx, jobID, version))
 	}
 	// Fall back to GetJob for backwards compatibility with existing tests.
 	return m.GetJob(ctx, jobID)
@@ -480,11 +480,12 @@ func testRun(attempt int) *domain.JobRun {
 
 func testJob(endpoint string, maxAttempts, timeoutSecs int) *domain.Job {
 	return &domain.Job{
-		ID:          "job-1",
-		ProjectID:   "proj-1",
-		EndpointURL: endpoint,
-		MaxAttempts: maxAttempts,
-		TimeoutSecs: timeoutSecs,
+		ID:                    "job-1",
+		ProjectID:             "proj-1",
+		EndpointURL:           endpoint,
+		MaxAttempts:           maxAttempts,
+		TimeoutSecs:           timeoutSecs,
+		EndpointSigningSecret: testSigningSecret,
 	}
 }
 
@@ -495,6 +496,7 @@ func newTestExecutor(t *testing.T, store *mockExecutorStore, q queue.Queue, hear
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Store:             store,

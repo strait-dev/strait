@@ -23,7 +23,7 @@ func TestNewExecutor_DefaultHTTPClientBlocksPrivateDNSAtDispatch(t *testing.T) {
 	})
 	t.Cleanup(restore)
 
-	exec := NewExecutor(ExecutorConfig{})
+	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 

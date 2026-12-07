@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/crashpoint"
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
@@ -31,7 +32,7 @@ func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRu
 
 func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.JobRun, job *domain.Job, completion terminalRunCompletion) error {
 	if e.txPool != nil {
-		endpointKey := endpointStateKey(job.ProjectID, job.EndpointURL)
+		endpointKey := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
 		recordEndpointSuccess := completion.recordEndpointSuccess &&
 			e.shouldRecordCircuitSuccess(endpointKey, time.Now())
 		err := store.WithTx(ctx, e.txPool, func(q *store.Queries) error {

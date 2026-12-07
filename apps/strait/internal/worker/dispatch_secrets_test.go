@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -36,7 +37,7 @@ func TestDISP138_RotatedSecretIsPickedUpWithinTheCacheTTL(t *testing.T) {
 			return append([]domain.JobSecret(nil), current...), nil
 		},
 	}
-	exec := NewExecutor(ExecutorConfig{Store: store})
+	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
 	job := &domain.Job{ID: "job-1", ProjectID: "proj-1", EnvironmentID: "env-1"}
 
 	first, err := exec.dispatchSecrets(context.Background(), job)
@@ -142,9 +143,9 @@ func TestDISP139_SecretsLoadFailure(t *testing.T) {
 	})
 	t.Run("DISP-139 the build error is a typed setup error that names the job, not the store", func(t *testing.T) {
 		_, err := exec.dispatchSecrets(context.Background(), &domain.Job{ID: "job-9", ProjectID: "p", EnvironmentID: "e"})
-		var setupErr *dispatchSetupError
+		var setupErr *dispatch.SetupError
 		require.ErrorAs(t, err, &setupErr)
-		assert.False(t, setupErr.permanent)
+		assert.False(t, setupErr.Permanent)
 		assert.Contains(t, err.Error(), "job-9")
 	})
 }
@@ -159,7 +160,7 @@ func TestDISP140_NoSecretCrossesAProject(t *testing.T) {
 			return []domain.JobSecret{{SecretKey: "TOKEN", Value: fmt.Sprintf("%s/%s/load-%d", jobID, env, n)}}, nil
 		},
 	}
-	exec := NewExecutor(ExecutorConfig{Store: store})
+	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
 
 	a := &domain.Job{ID: "job-1", ProjectID: "proj-a", EnvironmentID: "env-1"}
 	b := &domain.Job{ID: "job-1", ProjectID: "proj-b", EnvironmentID: "env-1"}
@@ -189,7 +190,7 @@ func TestDISP140_NoSecretCrossesAProject(t *testing.T) {
 
 	t.Run("DISP-140 the endpoint circuit and health keys are scoped by project", func(t *testing.T) {
 		const url = "https://shared.example.com/hook"
-		assert.NotEqual(t, endpointStateKey("proj-a", url), endpointStateKey("proj-b", url))
+		assert.NotEqual(t, dispatch.EndpointKey("proj-a", url), dispatch.EndpointKey("proj-b", url))
 	})
 }
 
@@ -220,24 +221,24 @@ func TestDISP154_TenantScopedDispatchState(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		require.Len(t, circuitKeys, 2)
-		assert.Equal(t, endpointStateKey("proj-a", url), circuitKeys[0])
-		assert.Equal(t, endpointStateKey("proj-b", url), circuitKeys[1])
+		assert.Equal(t, dispatch.EndpointKey("proj-a", url), circuitKeys[0])
+		assert.Equal(t, dispatch.EndpointKey("proj-b", url), circuitKeys[1])
 		assert.NotEqual(t, circuitKeys[0], circuitKeys[1])
 	})
 
 	t.Run("DISP-154 health rows are written under the call's own project", func(t *testing.T) {
 		keys := store.healthResults()
 		require.Len(t, keys, 2)
-		assert.Equal(t, endpointStateKey("proj-a", url), keys[0])
-		assert.Equal(t, endpointStateKey("proj-b", url), keys[1])
+		assert.Equal(t, dispatch.EndpointKey("proj-a", url), keys[0])
+		assert.Equal(t, dispatch.EndpointKey("proj-b", url), keys[1])
 	})
 
 	t.Run("DISP-154 the guard cache never answers one project with another's decision", func(t *testing.T) {
-		cache := newEndpointGuardCache(time.Minute)
+		cache := dispatch.NewGuardCache(time.Minute)
 		now := time.Now()
-		cache.setAllowed(endpointStateKey("proj-a", url), now, dispatchPrefetch{circuitAllowed: true, healthAllowed: true})
-		_, hitA := cache.get(endpointStateKey("proj-a", url), now)
-		_, hitB := cache.get(endpointStateKey("proj-b", url), now)
+		cache.SetAllowed(dispatch.EndpointKey("proj-a", url), now, dispatch.GuardState{CircuitAllowed: true, HealthAllowed: true})
+		_, hitA := cache.Get(dispatch.EndpointKey("proj-a", url), now)
+		_, hitB := cache.Get(dispatch.EndpointKey("proj-b", url), now)
 		assert.True(t, hitA)
 		assert.False(t, hitB)
 	})

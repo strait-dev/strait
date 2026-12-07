@@ -374,6 +374,7 @@ func newBulkheadTestExecutor(t *testing.T, defaultLimit int) *Executor {
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	return NewExecutor(ExecutorConfig{
+		JWTSigningKey:            testRunTokenKey,
 		Pool:                     pool,
 		Queue:                    &mockExecQueue{},
 		Store:                    &mockExecutorStore{},

@@ -229,10 +229,11 @@ func TestHandleFailure_BoostNotAppliedWhenPoisonPill(t *testing.T) {
 
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 	threshold := 3
 	errBody := "fail"
@@ -258,10 +259,11 @@ func TestHandleFailure_BoostAppliedWhenPoisonPillNotTriggered(t *testing.T) {
 
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 	// No PoisonPillThreshold set, so poison pill is disabled.
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 3, Priority: 3}
@@ -432,10 +434,11 @@ func TestHandleFailure_CumulativeBoostAcrossRetries(t *testing.T) {
 
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 2, MaxAttempts: 6}
@@ -466,10 +469,11 @@ func TestHandleFailure_CumulativeBoostWithBoostOne(t *testing.T) {
 
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 1, MaxAttempts: 5}
@@ -500,10 +504,11 @@ func TestHandleTimeout_CumulativeBoostAcrossRetries(t *testing.T) {
 
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 3, MaxAttempts: 5}
@@ -536,10 +541,11 @@ func TestHandleFailure_BoostWithMaxIntPriority(t *testing.T) {
 
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: math.MaxInt}
@@ -556,10 +562,11 @@ func TestHandleFailure_BoostDoesNotMutateOriginalRun(t *testing.T) {
 
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 3}
@@ -576,10 +583,11 @@ func TestHandleTimeout_BoostFieldsMapIsolation(t *testing.T) {
 
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 2, MaxAttempts: 5}
@@ -614,10 +622,11 @@ func TestHandleFailure_NegativePriorityWithBoost(t *testing.T) {
 	// If a run somehow has a negative priority, boost should still work correctly.
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: -5}
@@ -641,10 +650,11 @@ func TestHandleFailure_BoostWithStoreError(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 3}
@@ -667,10 +677,11 @@ func TestHandleTimeout_BoostWithStoreError(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 3, Status: domain.StatusExecuting}
@@ -691,10 +702,12 @@ func TestHandleFailure_BoostConsistencyBetweenFailureAndTimeout(t *testing.T) {
 	timeoutStore := &mockExecutorStore{}
 
 	failureExec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: failureStore, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: failureStore, PollInterval: time.Hour,
 	})
 	timeoutExec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: timeoutStore, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: timeoutStore, PollInterval: time.Hour,
 	})
 
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 3, MaxAttempts: 5}
@@ -734,10 +747,11 @@ func TestHandleFailure_RapidSequentialRetriesNoDataRace(t *testing.T) {
 	// This test is meaningful when run with -race flag.
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 2, MaxAttempts: 10}

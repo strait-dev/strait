@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
@@ -58,7 +59,7 @@ type Executor struct {
 	runVersionCache              *tierWorkflowRunVersionCache
 	stepsVersionCache            *tierWorkflowStepsVersionCache
 	jobHealthCache               *tierJobHealthCache
-	endpointGuardCache           *endpointGuardCache
+	endpointGuardCache           *dispatch.GuardCache
 	dispatchSecretsCache         *executorMetadataCache[[]domain.JobSecret]
 	webhookSubscriptionsCache    *executorMetadataCache[[]domain.WebhookSubscription]
 	memoryPressureThreshold      float64

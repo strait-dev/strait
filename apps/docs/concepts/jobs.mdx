@@ -43,28 +43,43 @@ The response includes a run ID. Use that ID to check status, stream live updates
 
 ## What Your Endpoint Receives
 
-Strait calls your endpoint with an HTTP POST.
-
-```json
-{
-  "payload": { "user_id": "user_abc123" },
-  "metadata": {},
-  "job_id": "job_abc123",
-  "run_id": "run_abc123",
-  "attempt": 1
-}
-```
-
-Common headers:
+Strait calls your endpoint with an HTTP POST. The body is the run payload, byte for byte.
 
 | Header | Description |
 |---|---|
 | `X-Run-ID` | The current run ID. |
 | `X-Job-ID` | The job being executed. |
 | `X-Attempt` | The current attempt number. |
-| `X-SDK-Token` | Token used by SDK code running inside the job. |
+| `Strait-Idempotency-Key` | The same value on every call for this run. [Deduplicate on it](/guides/idempotency#calls-to-your-code). |
+| `X-Run-Token` | Token the code behind your endpoint uses to call back to Strait. |
+| `X-Strait-Timestamp` | When the request was signed, in unix seconds. |
+| `X-Strait-Signature` | `v1=` followed by the hex HMAC-SHA256 signature. |
 
-Return any `2xx` status to mark the run as completed. Return a non-`2xx` status to fail the attempt.
+Job secrets arrive as `X-Secret-<name>` headers.
+
+## Verify the Signature
+
+Every call is signed with the job's endpoint signing secret. Compute the HMAC-SHA256 of
+`<timestamp>.<body>` with that secret, where the timestamp is the value of `X-Strait-Timestamp` and
+the body is the exact bytes you received. Compare it with `X-Strait-Signature` in constant time, and
+refuse a timestamp more than 300 seconds from your clock.
+
+Strait does not call an endpoint for a job that has no signing secret. To set your own, send
+`endpoint_signing_secret` when you create or update the job. To receive a generated one, set the
+endpoint with `rotate_signing_secret: true`; the response shows the secret once.
+
+## How the Response Is Read
+
+| Response | Result |
+|---|---|
+| `2xx` | The run completes. The body is stored as the result. |
+| `408`, `425`, `429`, `5xx` | The attempt fails and is retried. A `Retry-After` header delays the next attempt. |
+| `3xx` | The attempt fails and is not retried. Strait does not follow redirects. |
+| Other `4xx` | The attempt fails and is not retried. |
+
+A response body over 1 MiB (1,048,576 bytes) fails the attempt, and it is not retried or stored.
+When the job has a `result_schema`, a `2xx` response whose body does not match it fails the attempt
+and the body is not stored. An empty body is not checked.
 
 ## Retries and Timeouts
 

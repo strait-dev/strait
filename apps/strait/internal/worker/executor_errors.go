@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 )
 
@@ -36,20 +37,17 @@ func classifyError(err error) string {
 		return domain.ErrorClassOOM
 	}
 
+	// An answer refused for itself (too large) would be refused again.
+	var rejected *dispatch.TargetRejectedError
+	if errors.As(err, &rejected) && rejected.Reason != nil {
+		return domain.ErrorClassClient
+	}
+
 	// Endpoint HTTP status classification.
 	var endpointErr *domain.EndpointError
 	if errors.As(err, &endpointErr) {
-		if endpointErr.StatusCode == http.StatusTooManyRequests {
-			return domain.ErrorClassRateLimited
-		}
-		if endpointErr.StatusCode == http.StatusUnauthorized || endpointErr.StatusCode == http.StatusForbidden {
-			return domain.ErrorClassAuth
-		}
-		if endpointErr.StatusCode >= http.StatusBadRequest && endpointErr.StatusCode < http.StatusInternalServerError {
-			return domain.ErrorClassClient
-		}
-		if endpointErr.StatusCode >= http.StatusInternalServerError {
-			return domain.ErrorClassServer
+		if class, ok := classifyStatus(endpointErr.StatusCode); ok {
+			return class
 		}
 	}
 
@@ -70,6 +68,26 @@ func classifyError(err error) string {
 	}
 
 	return domain.ErrorClassUnknown
+}
+
+// classifyStatus maps a non-2xx status to its error class. Which statuses are
+// worth another attempt is decided by dispatch.TargetRejectedError.Retryable.
+func classifyStatus(status int) (string, bool) {
+	answer := dispatch.TargetRejectedError{Status: status}
+	switch {
+	case status == http.StatusTooManyRequests:
+		return domain.ErrorClassRateLimited, true
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return domain.ErrorClassAuth, true
+	case !answer.Retryable():
+		return domain.ErrorClassClient, true
+	case status >= http.StatusInternalServerError:
+		return domain.ErrorClassServer, true
+	case status >= http.StatusBadRequest:
+		return domain.ErrorClassTransient, true
+	default:
+		return "", false
+	}
 }
 
 func isOOMError(err error) bool {

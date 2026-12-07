@@ -1,10 +1,12 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 )
 
@@ -76,7 +78,7 @@ func newFailureRunTransition(
 		}
 		return failureRunTransition{
 			retry:    true,
-			retryAt:  policy.nextRetryAt(run.Attempt),
+			retryAt:  retryNoSoonerThanAsked(policy.nextRetryAt(run.Attempt), err, finishedAt, policy.retryMaxSecs),
 			errMsg:   errMsg,
 			errClass: errClass,
 			fields:   fields,
@@ -93,4 +95,25 @@ func newFailureRunTransition(
 		fields:     fields,
 		poisonPill: poisonPill,
 	}
+}
+
+// defaultRetryAfterCap bounds a requested delay when the policy sets no maximum.
+const defaultRetryAfterCap = time.Hour
+
+// retryNoSoonerThanAsked holds a retry back by the Retry-After the target sent.
+// The delay is a floor under the policy's own time, and the policy's maximum
+// delay caps it so a target cannot park a run.
+func retryNoSoonerThanAsked(at time.Time, err error, now time.Time, maxDelaySecs int) time.Time {
+	var rejected *dispatch.TargetRejectedError
+	if !errors.As(err, &rejected) || rejected.RetryAfter <= 0 {
+		return at
+	}
+	limit := time.Duration(maxDelaySecs) * time.Second
+	if limit <= 0 {
+		limit = defaultRetryAfterCap
+	}
+	if floor := now.Add(min(rejected.RetryAfter, limit)); floor.After(at) {
+		return floor
+	}
+	return at
 }

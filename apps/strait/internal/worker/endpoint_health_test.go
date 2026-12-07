@@ -29,6 +29,7 @@ func unhealthyScore(endpointKey string) *domain.EndpointHealthScore {
 func newHealthGuardExecutor(t *testing.T, store *mockExecutorStore, client *http.Client) *Executor {
 	t.Helper()
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:         testRunTokenKey,
 		Pool:                  NewPool(2),
 		Queue:                 &mockExecQueue{},
 		Store:                 store,
@@ -171,7 +172,7 @@ func TestDISP127_GuardDecisionCache(t *testing.T) {
 			healthReads.Add(1)
 			return &domain.EndpointHealthScore{EndpointURL: key, HealthScore: 100}, nil
 		}
-		exec := NewExecutor(ExecutorConfig{Store: store, EndpointGuardCacheTTL: time.Minute})
+		exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store, EndpointGuardCacheTTL: time.Minute})
 		job := testJob("https://example.com/dispatch", 3, 30)
 
 		first := exec.prefetchDispatchGuards(context.Background(), job, executionPolicy{})
@@ -191,7 +192,7 @@ func TestDISP127_GuardDecisionCache(t *testing.T) {
 			healthReads.Add(1)
 			return unhealthyScore(key), nil
 		}
-		exec := NewExecutor(ExecutorConfig{Store: store, EndpointGuardCacheTTL: time.Minute})
+		exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store, EndpointGuardCacheTTL: time.Minute})
 		job := testJob("https://example.com/dispatch", 3, 30)
 
 		first := exec.prefetchDispatchGuards(context.Background(), job, executionPolicy{})
@@ -212,7 +213,7 @@ func TestDISP127_GuardDecisionCache(t *testing.T) {
 		store.claimHealthProbeFn = func(context.Context, string, time.Duration) (bool, error) {
 			return claims.Add(1) == 1, nil // the first caller wins the claim
 		}
-		exec := NewExecutor(ExecutorConfig{Store: store, EndpointGuardCacheTTL: time.Minute})
+		exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store, EndpointGuardCacheTTL: time.Minute})
 		job := testJob("https://example.com/dispatch", 3, 30)
 
 		first := exec.prefetchDispatchGuards(context.Background(), job, executionPolicy{})
@@ -232,7 +233,7 @@ func TestDISP127_GuardDecisionCache(t *testing.T) {
 			healthReads.Add(1)
 			return &domain.EndpointHealthScore{EndpointURL: key, HealthScore: 100}, nil
 		}
-		exec := NewExecutor(ExecutorConfig{Store: store, EndpointGuardCacheTTL: 40 * time.Millisecond})
+		exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store, EndpointGuardCacheTTL: 40 * time.Millisecond})
 		job := testJob("https://example.com/dispatch", 3, 30)
 
 		exec.prefetchDispatchGuards(context.Background(), job, executionPolicy{})

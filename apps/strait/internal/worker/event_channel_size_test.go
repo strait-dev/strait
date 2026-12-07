@@ -32,7 +32,7 @@ func TestResolveEventChannelSize(t *testing.T) {
 
 func TestNewExecutor_AppliesEventChannelSize(t *testing.T) {
 	t.Parallel()
-	e := NewExecutor(ExecutorConfig{EventChannelSize: 2048})
+	e := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, EventChannelSize: 2048})
 	require.Equal(t, 2048, cap(e.
 		eventCh))
 	require.Equal(t, 2048, e.eventChannelSize)
@@ -40,7 +40,7 @@ func TestNewExecutor_AppliesEventChannelSize(t *testing.T) {
 
 func TestNewExecutor_DefaultEventChannelSize(t *testing.T) {
 	t.Parallel()
-	e := NewExecutor(ExecutorConfig{})
+	e := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey})
 	require.Equal(t,
 		defaultEventChannelSize,
 

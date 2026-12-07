@@ -6,6 +6,7 @@ import (
 	"time"
 
 	workergrpc "strait/internal/api/grpc"
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 )
 
@@ -50,13 +51,24 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 	execCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	result, err := e.workerDispatcher.WorkerDispatch(execCtx, run, job)
-	if err != nil {
+	result, err := e.callWorker(execCtx, run, job)
+	if err != nil && !result.Answered {
 		dispatchOutcome = e.handleWorkerDispatchError(ctx, run, job, policy, err)
 		return
 	}
 
-	dispatchOutcome = e.handleWorkerDispatchResult(ctx, run, job, policy, result)
+	dispatchOutcome = e.handleWorkerDispatchResult(ctx, run, job, policy, result.WorkerTask)
+}
+
+// callWorker makes one call to a connected worker. A task the worker reported as
+// failed comes back answered, next to its error.
+func (e *Executor) callWorker(ctx context.Context, run *domain.JobRun, job *domain.Job) (dispatch.Result, error) {
+	opts, err := runCallOptions(run)
+	if err != nil {
+		return dispatch.Result{}, err
+	}
+	target := &dispatch.WorkerTarget{Workers: e.workerDispatcher, Run: run, Job: job}
+	return dispatch.Call(ctx, target, run.Payload, opts)
 }
 
 func (e *Executor) handleWorkerDispatchError(
@@ -91,7 +103,7 @@ func (e *Executor) handleWorkerDispatchError(
 		"job_id", run.JobID,
 		"error", err,
 	)
-	if errors.Is(err, workergrpc.ErrNoWorkerAvailable) {
+	if errors.Is(err, dispatch.ErrNoWorkerAvailable) {
 		recordWorkerRetry(ctx, workerRetryReasonNoWorker)
 		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonNoWorker)
 		return workerDispatchOutcomeError
