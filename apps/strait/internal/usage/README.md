@@ -233,7 +233,8 @@ budget uses the project's `timezone` setting.
 - A reservation counts while the claim it was taken for is current and the run is working, and
   for one minute (`BudgetCostGrace`) after it ends, so a cost still on its way is not forgotten.
 - A `warn` budget never stops a run, and a failed check lets a run through only when every
-  budget that applies to it only warns.
+  budget that applies to it only warns. Otherwise the executor does not call the run: it queues
+  it again after 5 s, spending no attempt, until the check works or the run expires.
 - Organization budget amounts are left out of errors and events, because they cover projects the
   caller may not read.
 - A cost is recorded for every project, with or without an organization, so project and job

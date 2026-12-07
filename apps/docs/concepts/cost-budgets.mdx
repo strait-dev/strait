@@ -25,6 +25,8 @@ A cost budget caps what runs cost. Strait checks the budgets that apply to a run
 | `hold` | The run is `paused` until a person approves it or the budget has room again. |
 | `warn` | The run goes ahead. |
 
+If Strait cannot check a `block` or `hold` budget, it does not call the run. The run goes back to the queue and is checked again a few seconds later, without spending an attempt.
+
 Days and months begin at midnight in the project's timezone. For an organization budget they begin at midnight in the organization's timezone, which is UTC until you set it.
 
 ## Setting a budget

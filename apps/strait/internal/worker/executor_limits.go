@@ -17,6 +17,15 @@ var (
 	ErrRunRefused = errors.New("run refused")
 )
 
+const (
+	// admissionRetryDelay is how long a run whose admission could not be decided waits
+	// before it is claimed again.
+	admissionRetryDelay = 5 * time.Second
+	// admissionRequeueTimeout bounds the requeue write, which outlives a canceled claim.
+	admissionRequeueTimeout = 5 * time.Second
+	admissionDeferredReason = "run limits could not be checked; the run is queued again"
+)
+
 // RunAdmission is the per-run limit seam. The executor calls AdmitRun after it
 // has resolved the job and before it starts the run. A nil RunAdmission admits
 // every run.
@@ -24,8 +33,8 @@ var (
 // AdmitRun returns a release function that the executor calls when the run
 // leaves the executor, whether it succeeded or failed; release may be nil when
 // the check holds nothing. A non-nil error stops the call: ErrRunHeld and
-// ErrRunRefused say what happens to the run, and any other error fails it as a
-// system failure with the error text as the reason.
+// ErrRunRefused say what happens to the run, and any other error means the check
+// could not decide, so the run is queued again after a short delay.
 type RunAdmission interface {
 	AdmitRun(ctx context.Context, job *domain.Job, run *domain.JobRun) (release func(), err error)
 }
@@ -46,10 +55,36 @@ func (e *Executor) admitRun(ctx context.Context, run *domain.JobRun, job *domain
 		e.logger.Warn("run refused by limit", "run_id", run.ID, "project_id", job.ProjectID, "error", err)
 		e.refuseRun(ctx, run, job, err.Error())
 	default:
-		e.logger.Warn("run rejected by limit", "run_id", run.ID, "project_id", job.ProjectID, "error", err)
-		e.handleSystemFailureWithJob(ctx, run, job, err.Error())
+		e.logger.Warn("run admission could not be checked", "run_id", run.ID, "project_id", job.ProjectID, "error", err)
+		e.deferRun(ctx, run)
 	}
 	return nil, false
+}
+
+// deferRun queues a claimed run that was not called for a later claim. It spends no attempt
+// and is not counted as a snooze, because an unreadable limit says nothing about the run: it
+// waits for the check to work or for its own expiry. When the write fails too, the run stays
+// claimed until stale run recovery takes it back.
+func (e *Executor) deferRun(ctx context.Context, run *domain.JobRun) {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), admissionRequeueTimeout)
+	defer cancel()
+
+	retryAt := time.Now().Add(admissionRetryDelay)
+	if err := e.store.SnoozeRunWithLock(writeCtx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
+		"error":         admissionDeferredReason,
+		"started_at":    nil,
+		"finished_at":   nil,
+		"next_retry_at": &retryAt,
+	}); err != nil {
+		e.logger.Error("failed to requeue a run whose admission could not be checked",
+			"run_id", run.ID, "job_id", run.JobID, "error", err)
+		return
+	}
+	e.emit(ctx, RunLifecycleEvent{
+		Type: EventSnoozed, Run: run,
+		FromStatus: domain.RunStateRunning, ToStatus: domain.RunStateQueued,
+		Attempt: run.Attempt,
+	})
 }
 
 // refuseRun ends a run that no retry could call.

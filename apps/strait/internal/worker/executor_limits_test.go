@@ -49,7 +49,7 @@ func newLimitedExecutor(t *testing.T, st *mockExecutorStore, httpClient *http.Cl
 }
 
 func TestExecutor_RunAdmission(t *testing.T) {
-	t.Run("USE-056 a rejected run fails as a system failure and the endpoint is never called", func(t *testing.T) {
+	t.Run("USE-066 a run whose limits cannot be checked is queued again and never called", func(t *testing.T) {
 		var called atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			called.Add(1)
@@ -58,18 +58,32 @@ func TestExecutor_RunAdmission(t *testing.T) {
 		defer srv.Close()
 
 		st := &mockExecutorStore{}
+		// One attempt: a requeue that spent it would end the run.
 		st.getJobFn = func(context.Context, string) (*domain.Job, error) { return testJob(srv.URL, 1, 5), nil }
-		admission := &fakeRunAdmission{err: errors.New("project budget reached")}
-		exec := newLimitedExecutor(t, st, srv.Client(), func(c *ExecutorConfig) { c.RunAdmission = admission })
+		admission := &fakeRunAdmission{err: errors.New("read budgets: connection refused")}
+		exec := newLimitedExecutor(t, st, srv.Client(), func(c *ExecutorConfig) {
+			c.RunAdmission = admission
+			// A deferred run is not a snooze, so no number of them ends it.
+			c.MaxSnoozeCount = 1
+		})
+		run := testRun(1)
+		run.Metadata = map[string]string{"snooze_count": "7"}
+		before := time.Now()
 
-		exec.execute(context.Background(), testRun(1))
+		exec.execute(context.Background(), run)
 
 		calls := st.statusUpdates()
-		require.NotEmpty(t, calls)
-		assert.Equal(t, domain.RunStateDeadLetter, calls[0].to)
+		require.Len(t, calls, 1)
+		assert.Equal(t, domain.RunStateRunning, calls[0].from)
+		assert.Equal(t, domain.RunStateQueued, calls[0].to)
+		retryAt, ok := calls[0].fields["next_retry_at"].(*time.Time)
+		require.True(t, ok)
+		assert.WithinDuration(t, before.Add(admissionRetryDelay), *retryAt, time.Second)
+		assert.Equal(t, admissionDeferredReason, calls[0].fields["error"], "the database error is logged, not stored on the run")
+		assert.NotContains(t, calls[0].fields, "attempt")
+		assert.NotContains(t, calls[0].fields, "metadata")
 		assert.Zero(t, called.Load())
-		assert.Equal(t, int32(1), admission.admitted.Load())
-		assert.Zero(t, admission.released.Load(), "a rejected run holds nothing to release")
+		assert.Zero(t, admission.released.Load(), "a deferred run holds nothing to release")
 	})
 
 	for name, tc := range map[string]struct {
