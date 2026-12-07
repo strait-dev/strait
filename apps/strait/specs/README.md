@@ -26,6 +26,7 @@ which function or statement each action stands for.
 | [spawn-wait](spawn-wait/README.md) | runs that await a child: the event trigger limit, the resume and the reaper of expired waits |
 | [request-keys](request-keys/README.md) | one `Idempotency-Key` header across requests with the same or different bodies |
 | [workflow-canary](workflow-canary/README.md) | a workflow canary moved by operators and by the health evaluator of several replicas |
+| [child-resume](child-resume/README.md) | which finished child may queue its waiting parent, with two children finishing at once |
 
 ## Running
 
