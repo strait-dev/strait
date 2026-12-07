@@ -20,6 +20,11 @@ which keys, and which hashes and signatures it computes. Words come from the
 A credential with no scopes grants nothing, and a check that cannot be made refuses the
 request.
 
+An API key scoped to one environment reaches only that environment. Through
+`POST /v1/events/dispatch` it starts only the jobs and workflows of its environment, and wakes
+only the waits registered there; a workflow counts as in the environment when every job it can
+run is in it.
+
 A revoked or expired API key is kept 90 days, then deleted. Creating, rotating, and revoking a
 key, and every change to a role or a membership, writes an event into the outbox in the same
 transaction. A key event names the key and its prefix, never its hash.

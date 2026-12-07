@@ -1,0 +1,183 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// eventEnvFixture is one event source with a job and a workflow subscribed in
+// each of two environments.
+type eventEnvFixture struct {
+	store *APIStoreMock
+
+	mu        sync.Mutex
+	jobs      []string
+	workflows []string
+	audited   []domain.AuditEvent
+}
+
+func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
+	f := &eventEnvFixture{}
+	jobEnvironments := map[string]string{"job-staging": "env-staging", "job-prod": "env-prod"}
+	workflowJobs := map[string]string{"wf-staging": "job-staging", "wf-prod": "job-prod"}
+	f.store = &APIStoreMock{
+		GetAPIKeyByHashFunc: func(context.Context, string) (*domain.APIKey, error) { return key, nil },
+		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
+			return &domain.EventSource{ID: "src-1", ProjectID: projectID, Name: name, Enabled: true}, nil
+		},
+		ListEventSubscriptionsBySourceFunc: func(context.Context, string) ([]domain.EventSubscription, error) {
+			var subs []domain.EventSubscription
+			for _, target := range []struct{ kind, id string }{
+				{"job", "job-staging"},
+				{"job", "job-prod"},
+				{"workflow", "wf-staging"},
+				{"workflow", "wf-prod"},
+			} {
+				subs = append(subs, domain.EventSubscription{
+					ID: "sub-" + target.id, SourceID: "src-1", TargetType: target.kind, TargetID: target.id, Enabled: true,
+				})
+			}
+			return subs, nil
+		},
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			environmentID, ok := jobEnvironments[id]
+			if !ok {
+				return nil, store.ErrJobNotFound
+			}
+			return &domain.Job{ID: id, ProjectID: "proj-1", EnvironmentID: environmentID, Enabled: true, Version: 1}, nil
+		},
+		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+			return &domain.Workflow{ID: id, ProjectID: "proj-1", Enabled: true, Version: 1}, nil
+		},
+		ListStepsByWorkflowVersionFunc: func(_ context.Context, workflowID string, _ int) ([]domain.WorkflowStep, error) {
+			return []domain.WorkflowStep{{StepRef: "run", JobID: workflowJobs[workflowID]}}, nil
+		},
+		GetActiveCanaryDeploymentFunc: func(context.Context, string) (*domain.CanaryDeployment, error) {
+			return nil, domain.ErrCanaryNotFound
+		},
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, event *domain.AuditEvent) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.audited = append(f.audited, *event)
+			return nil
+		}),
+	}
+	return f
+}
+
+func (f *eventEnvFixture) dispatch(t *testing.T, rawKey string) *httptest.ResponseRecorder {
+	t.Helper()
+	queue := &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.jobs = append(f.jobs, run.JobID)
+		return nil
+	}}
+	engine := &mockWorkflowEngineForIdem{triggerFn: func(_ context.Context, workflowID, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.workflows = append(f.workflows, workflowID)
+		return &domain.WorkflowRun{ID: "run-" + workflowID}, nil
+	}}
+	srv := newTestServerWithWorkflowEngine(t, f.store, queue, engine)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/events/dispatch",
+		strings.NewReader(`{"source":"deploys","project_id":"proj-1","payload":{"type":"deploy"}}`))
+	req.Header.Set("Authorization", "Bearer "+rawKey)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	return w
+}
+
+// refusedTargets returns what the dispatch audit event records as refused.
+func (f *eventEnvFixture) refusedTargets(t *testing.T) []map[string]string {
+	t.Helper()
+	var refused []map[string]string
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, event := range f.audited {
+			if event.Action != domain.AuditActionEventSourceDispatched {
+				continue
+			}
+			var details struct {
+				Refused []map[string]string `json:"refused_targets"`
+			}
+			if err := json.Unmarshal(event.Details, &details); err != nil {
+				return false
+			}
+			refused = details.Refused
+			return true
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond, "the dispatch is audited")
+	return refused
+}
+
+func eventEnvKey(rawKey, environmentID string) *domain.APIKey {
+	return &domain.APIKey{
+		ID: "key-1", ProjectID: "proj-1", EnvironmentID: environmentID,
+		KeyHash: hashAPIKey(rawKey), KeyPrefix: rawKey[:domain.APIKeyPrefixLen],
+		Scopes: []string{domain.ScopeAll},
+	}
+}
+
+func TestEventDispatchEnvironment(t *testing.T) {
+	t.Parallel()
+	const rawKey = "strait_event_environment_key_for_tests_1"
+
+	t.Run("an environment key starts only the targets in its environment", func(t *testing.T) {
+		t.Parallel()
+		f := newEventEnvFixture(eventEnvKey(rawKey, "env-staging"))
+
+		w := f.dispatch(t, rawKey)
+
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), `"dispatched":2`)
+		assert.Equal(t, []string{"job-staging"}, f.jobs)
+		assert.Equal(t, []string{"wf-staging"}, f.workflows)
+		assert.ElementsMatch(t, []map[string]string{
+			{"subscription_id": "sub-job-prod", "target_type": "job", "target_id": "job-prod", "reason": "environment_denied"},
+			{"subscription_id": "sub-wf-prod", "target_type": "workflow", "target_id": "wf-prod", "reason": "environment_denied"},
+		}, f.refusedTargets(t))
+	})
+
+	t.Run("a project key starts every target", func(t *testing.T) {
+		t.Parallel()
+		f := newEventEnvFixture(eventEnvKey(rawKey, ""))
+
+		w := f.dispatch(t, rawKey)
+
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.ElementsMatch(t, []string{"job-staging", "job-prod"}, f.jobs)
+		assert.ElementsMatch(t, []string{"wf-staging", "wf-prod"}, f.workflows)
+		assert.Empty(t, f.refusedTargets(t))
+	})
+
+	t.Run("a target that cannot be checked starts nothing and the sender retries", func(t *testing.T) {
+		t.Parallel()
+		f := newEventEnvFixture(eventEnvKey(rawKey, "env-staging"))
+		f.store.ListStepsByWorkflowVersionFunc = func(context.Context, string, int) ([]domain.WorkflowStep, error) {
+			return nil, errors.New("database unavailable")
+		}
+
+		w := f.dispatch(t, rawKey)
+
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+		assert.Empty(t, f.workflows)
+	})
+}

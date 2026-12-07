@@ -27,6 +27,9 @@ the API wires to the store and its caches.
   grants themselves a project role (`CanSelfGrant`), and admits an action on what belongs to
   the whole organization (`CanManage`: the management secret, an organization key, or an owner
   or admin).
+- `StartTargets.CheckEnvironment(ctx, actor, targetType, targetID)` refuses an
+  environment-scoped key a `job` or `workflow` that would run anything outside its
+  environment. Inbound event dispatch calls it for every matching subscription.
 - `CanReadOrg(actor, orgID)` admits a read across an organization's projects: a key of that
   organization, or the management secret.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.
@@ -41,6 +44,9 @@ What a caller must know:
   bound to a project, and only it is not limited by `CanGrant`.
 - `ErrUnavailable` means the check could not be made. Refuse the request.
 - An organization role opens no project. `Authorize` reads project roles only.
+- A workflow has no environment of its own. It is in one when it runs at least one job and
+  every job it can run is there: step and compensation jobs of every version a start can
+  pick, and of its sub-workflows.
 
 ## Hides
 
@@ -54,6 +60,7 @@ person's token ceiling, role, and resource policies combine.
 - `Permissions`: the API's cached and uncached role readers in production, a map in tests.
 - `RoleStore`: `store.Queries` in production, a refusing fake in tests.
 - `OrgStore`: `store.Queries` in production, a membership map in tests.
+- `StartTargetStore`: the API's store in production, a fake in tests.
 - `SessionStore`: `store.Queries` in production, a fake in tests.
 - `MachineMappingStore`: `store.Queries` in production, a fake in tests.
 - `KeySet`'s HTTP client and clock: the API's guarded client in production, a local issuer
@@ -65,9 +72,10 @@ Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `api`.
 
 ## Data
 
-Reads `api_keys`, `oidc_claim_mappings`, `org_former_members`, `org_members`,
-`project_member_roles`, `project_roles`, `resource_policies`, `revoked_sessions`, and
-`tag_policies` through its seams.
+Reads `api_keys`, `canary_deployments`, `jobs`, `oidc_claim_mappings`, `org_former_members`,
+`org_members`, `project_member_roles`, `project_roles`, `resource_policies`,
+`revoked_sessions`, `tag_policies`, `workflows`, and `workflow_version_steps` through its
+seams.
 
 ## How it works
 

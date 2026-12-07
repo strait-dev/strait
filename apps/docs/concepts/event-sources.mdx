@@ -84,6 +84,15 @@ Send events into the system via `POST /v1/events/dispatch`:
 A disabled event source rejects all dispatches. Subscriptions with `enabled: false` are also skipped, even if their filter expression would match.
 </Warning>
 
+### Environment-scoped API keys
+
+An API key scoped to one environment starts only the targets in that environment:
+
+- A job subscription starts when the job is in the key's environment.
+- A workflow subscription starts when the workflow runs at least one job and every job it can run is in the key's environment. That covers step jobs, compensation jobs, sub-workflows, and both versions of an active canary.
+
+Strait does not start the other targets. The dispatch still answers `200` and counts only what started, and the `event_source.dispatched` audit event lists each refused subscription under `refused_targets` with the reason `environment_denied`. A key that is not scoped to an environment starts every matching target.
+
 ### When a dispatch is not accepted
 
 An event is accepted when every matching subscription was written. If Strait cannot look up the source or cannot write a run for a matching subscription because of a database or queue fault, the dispatch answers `503` and releases the signature replay claim, so the sender can send the same signed event again. Send it again after a short wait.

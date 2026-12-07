@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/eventfilter"
 	"strait/internal/store"
@@ -410,12 +411,18 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 
 	dispatched := 0
 	failed := 0
+	var refused []map[string]string
 	for _, sub := range subs {
 		switch s.dispatchEventSubscription(ctx, source, req, sub) {
 		case eventDispatchStarted:
 			dispatched++
 		case eventDispatchFailed:
 			failed++
+		case eventDispatchRefused:
+			refused = append(refused, map[string]string{
+				"subscription_id": sub.ID, "target_type": sub.TargetType, "target_id": sub.TargetID,
+				"reason": eventDispatchEnvironmentDenied,
+			})
 		case eventDispatchSkipped:
 		}
 	}
@@ -429,11 +436,15 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 		return nil, huma.Error503ServiceUnavailable("failed to dispatch event to every matching subscription; retry")
 	}
 
-	s.emitAuditEventAsync(ctx, domain.AuditActionEventSourceDispatched, "event_source", source.ID, map[string]any{
+	details := map[string]any{
 		"source_name":  req.Source,
 		"dispatched":   dispatched,
 		"payload_size": len(req.Payload),
-	})
+	}
+	if len(refused) > 0 {
+		details["refused_targets"] = refused
+	}
+	s.emitAuditEventAsync(ctx, domain.AuditActionEventSourceDispatched, "event_source", source.ID, details)
 
 	return &DispatchEventOutput{Body: map[string]any{"dispatched": dispatched, "source": req.Source}}, nil
 }
@@ -587,14 +598,18 @@ func eventSourceSignatureReplayKey(sourceID, algorithm, sigHeader string) string
 // eventDispatchOutcome is the result of dispatching one event to one
 // subscription. A skipped subscription was dropped by design (disabled, filter
 // mismatch, paused or disabled target, admission limit). A failed one hit an
-// infrastructure error the sender can recover from by redelivering.
+// infrastructure error the sender can recover from by redelivering. A refused
+// one is outside the caller's environment and is recorded on the dispatch.
 type eventDispatchOutcome int
 
 const (
 	eventDispatchSkipped eventDispatchOutcome = iota
 	eventDispatchStarted
 	eventDispatchFailed
+	eventDispatchRefused
 )
+
+const eventDispatchEnvironmentDenied = "environment_denied"
 
 func (s *Server) dispatchEventSubscription(
 	ctx context.Context,
@@ -612,6 +627,15 @@ func (s *Server) dispatchEventSubscription(
 	}
 	if !match {
 		return eventDispatchSkipped
+	}
+	targets := access.StartTargets{Store: s.store}
+	if err := targets.CheckEnvironment(ctx, accessActor(ctx), sub.TargetType, sub.TargetID); err != nil {
+		slog.Warn("event dispatch: target not started for this caller",
+			"subscription_id", sub.ID, "target_id", sub.TargetID, "project_id", source.ProjectID, "error", err)
+		if errors.Is(err, access.ErrForbidden) {
+			return eventDispatchRefused
+		}
+		return eventDispatchFailed
 	}
 
 	switch sub.TargetType {
