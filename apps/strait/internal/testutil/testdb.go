@@ -353,6 +353,19 @@ func newTestDBPool(ctx context.Context, connStr string) (*pgxpool.Pool, error) {
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
+// TracedPool returns a second pool on the same database whose connections report
+// to tracer, so a test can set up through Pool and measure through this one.
+// The caller closes it.
+func (tdb *TestDB) TracedPool(ctx context.Context, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(tdb.ConnStr)
+	if err != nil {
+		return nil, fmt.Errorf("parse traced pool config: %w", err)
+	}
+	cfg.MaxConns = testDBMaxConns()
+	cfg.ConnConfig.Tracer = tracer
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
 func testDBMaxConns() int32 {
 	const defaultMaxConns = int32(4)
 	raw := os.Getenv("STRAIT_TEST_DB_MAX_CONNS")
