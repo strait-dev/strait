@@ -189,6 +189,19 @@ func eventDispatchMockKey(event *domain.InboundEvent) string {
 	return event.SourceID + "\x00" + event.DedupeKey
 }
 
+// CountChildRunsForUpdate reports no children unless a test sets the count.
+func (mock *APIStoreMock) CountChildRunsForUpdate(_ context.Context, _ store.ProjectScope, parentRunID string, _ int) (int, error) {
+	if count, ok := triggerChildCounts.Load(mock); ok {
+		if fn, ok := count.(func(string) int); ok {
+			return fn(parentRunID), nil
+		}
+	}
+	return 0, nil
+}
+
+// triggerChildCounts holds the child count a test gives a mock store.
+var triggerChildCounts sync.Map
+
 // AcceptEvent mirrors the dedupe of the production store, without the window.
 func (mock *APIStoreMock) AcceptEvent(_ context.Context, scope store.ProjectScope, event *domain.InboundEvent, _ time.Duration) (bool, error) {
 	if err := scope.Stamp(&event.ProjectID); err != nil {

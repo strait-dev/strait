@@ -22,6 +22,10 @@ const (
 // to prevent infinite loops when jobs trigger each other.
 const MaxJobChainDepth = 10
 
+// MaxRunChildren is the most runs one run can spawn or continue into, so a
+// handler that loops cannot create runs without bound.
+const MaxRunChildren = 1000
+
 const (
 	WebhookEventRunCompleted      = "run.completed"
 	WebhookEventRunFailed         = "run.failed"

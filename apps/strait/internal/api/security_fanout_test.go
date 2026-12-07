@@ -112,3 +112,80 @@ func TestSecurityRunLineageLimits(t *testing.T) {
 		assert.Zero(t, enqueued, "a refused continuation enqueues nothing")
 	})
 }
+
+// TestSecurityChildRunLimits shows a running run cannot create runs without
+// bound by spawning or continuing.
+func TestSecurityChildRunLimits(t *testing.T) {
+	newServer := func(t *testing.T, depth, children int) (*Server, *[]domain.JobRun, *int) {
+		t.Helper()
+		var enqueued []domain.JobRun
+		var parentMoves int
+		ms := &APIStoreMock{
+			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning, LineageDepth: depth}, nil
+			},
+			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+				return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true}, nil
+			},
+			GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
+				return &domain.Job{ID: "job-1", ProjectID: projectID, Enabled: true}, nil
+			},
+			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+				parentMoves++
+				return nil
+			},
+		}
+		triggerChildCounts.Store(ms, func(string) int { return children })
+		t.Cleanup(func() { triggerChildCounts.Delete(ms) })
+		mq := &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
+			enqueued = append(enqueued, *run)
+			return nil
+		}}
+		return newTestServer(t, ms, mq, nil), &enqueued, &parentMoves
+	}
+	spawn := func(srv *Server) error {
+		_, err := srv.handleSDKSpawn(context.Background(), &SDKSpawnInput{RunID: "run-parent", Body: SDKSpawnRequest{
+			JobSlug: "child", ProjectID: "proj-1", AwaitCompletion: true,
+		}})
+		return err
+	}
+	cont := func(srv *Server) error {
+		_, err := srv.handleSDKContinue(context.Background(), &SDKContinueInput{RunID: "run-parent"})
+		return err
+	}
+	status := func(t *testing.T, err error) int {
+		t.Helper()
+		var statusErr huma.StatusError
+		require.ErrorAs(t, err, &statusErr)
+		return statusErr.GetStatus()
+	}
+
+	t.Run("SEC-080 a run at the lineage depth cap cannot spawn", func(t *testing.T) {
+		srv, enqueued, moves := newServer(t, domain.MaxJobChainDepth, 0)
+		assert.Equal(t, http.StatusBadRequest, status(t, spawn(srv)))
+		assert.Empty(t, *enqueued)
+		assert.Zero(t, *moves)
+	})
+
+	t.Run("SEC-080 a spawned run sits one level below its parent", func(t *testing.T) {
+		srv, enqueued, _ := newServer(t, 3, 0)
+		require.NoError(t, spawn(srv))
+		require.Len(t, *enqueued, 1)
+		assert.Equal(t, 4, (*enqueued)[0].LineageDepth)
+		assert.Equal(t, "run-parent", (*enqueued)[0].ParentRunID)
+	})
+
+	t.Run("SEC-080 a run at the child cap can neither spawn nor continue", func(t *testing.T) {
+		srv, enqueued, moves := newServer(t, 0, domain.MaxRunChildren)
+		assert.Equal(t, http.StatusConflict, status(t, spawn(srv)))
+		assert.Equal(t, http.StatusConflict, status(t, cont(srv)))
+		assert.Empty(t, *enqueued)
+		assert.Zero(t, *moves, "a refused spawn does not park its parent")
+	})
+
+	t.Run("SEC-080 a run one child below the cap can spawn", func(t *testing.T) {
+		srv, enqueued, _ := newServer(t, 0, domain.MaxRunChildren-1)
+		require.NoError(t, spawn(srv))
+		assert.Len(t, *enqueued, 1)
+	})
+}
