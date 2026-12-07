@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/sourcegraph/conc"
 )
@@ -130,15 +131,12 @@ func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline
 
 // ensureProject creates the stack's project row. A job runs without one, but
 // the pipeline engine refuses to start a run in a project that has no active
-// row. Creating it again is a no-op.
+// row. The row is written directly because the API generates project ids and
+// the stack has its own. Creating it again is a no-op.
 func (s *Stack) ensureProject(ctx context.Context) error {
-	body := map[string]any{"id": s.projectID, "org_id": "org-" + s.projectID, "name": s.projectID}
-	status, err := s.post(ctx, "/v1/projects/", "", body, nil)
-	if err != nil {
+	project := &domain.Project{ID: s.projectID, OrgID: "org-" + s.projectID, Name: s.projectID}
+	if err := store.New(s.DB).CreateProject(ctx, project); err != nil {
 		return fmt.Errorf("create project %s: %w", s.projectID, err)
-	}
-	if status != http.StatusCreated && status != http.StatusOK {
-		return fmt.Errorf("create project %s: status %d", s.projectID, status)
 	}
 	return nil
 }
