@@ -544,7 +544,7 @@ func TestBudgetsCombined(t *testing.T) {
 		t.Parallel()
 		data := newFakeBudgetData(
 			orgBudget("o1", domain.CostPeriodDay, 100, domain.CostBudgetBlock),
-			projectBudget("p1", domain.CostPeriodDay, 100, domain.CostBudgetHold),
+			projectBudget("p1", domain.CostPeriodDay, 100, domain.CostBudgetWarn),
 		).spends(100)
 		err := newTestBudgets(data, budgetNow).Admit(ctx, data.claim("run-1"))
 		require.ErrorIs(t, err, ErrBudgetExhausted)
