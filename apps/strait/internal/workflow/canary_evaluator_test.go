@@ -19,7 +19,7 @@ type canaryEvaluationFake struct {
 	health  map[string]domain.CanaryTargetHealth
 	lost    map[string]bool
 	moves   map[string]string
-	audited []string
+	entries []string
 }
 
 func (f *canaryEvaluationFake) ListDueCanaryDeployments(context.Context, store.SystemScope, time.Duration) ([]domain.CanaryDeployment, error) {
@@ -34,19 +34,13 @@ func (f *canaryEvaluationFake) GetCanaryTargetHealth(_ context.Context, _ store.
 	return health, nil
 }
 
-func (f *canaryEvaluationFake) MoveCanaryDeployment(_ context.Context, _ store.ProjectScope, seen domain.CanaryDeployment, _ int, status string) (bool, error) {
+func (f *canaryEvaluationFake) MoveCanaryDeployment(_ context.Context, _ store.ProjectScope, seen domain.CanaryDeployment, _ int, status string, entry domain.AuditEvent) (bool, error) {
 	if f.lost[seen.ID] {
 		return false, nil
 	}
 	f.moves[seen.ID] = status
+	f.entries = append(f.entries, entry.ResourceID+" "+entry.Action)
 	return true, nil
-}
-
-func (f *canaryEvaluationFake) AppendAuditEvents(_ context.Context, events ...*domain.AuditEvent) error {
-	for _, event := range events {
-		f.audited = append(f.audited, event.ResourceID)
-	}
-	return nil
 }
 
 func TestCanaryEvaluatorKeepsGoing(t *testing.T) {
@@ -72,7 +66,7 @@ func TestCanaryEvaluatorKeepsGoing(t *testing.T) {
 		require.ErrorContains(t, err, "canary unreadable")
 		assert.Equal(t, map[string]string{"moved": "active"}, fake.moves)
 	})
-	t.Run("RUNS-224 a move that lost to another writer is not recorded", func(t *testing.T) {
-		assert.Equal(t, []string{"moved"}, fake.audited)
+	t.Run("RUNS-224 a move carries the entry that records it", func(t *testing.T) {
+		assert.Equal(t, []string{"moved canary_deployment.updated"}, fake.entries)
 	})
 }

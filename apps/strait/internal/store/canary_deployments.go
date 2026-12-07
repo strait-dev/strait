@@ -269,9 +269,9 @@ func (q *Queries) GetCanaryTargetHealth(ctx context.Context, scope ProjectScope,
 }
 
 // MoveCanaryDeployment writes a traffic share and status over the canary as the
-// caller read it. It reports false, and changes nothing, when the canary has
-// changed since.
-func (q *Queries) MoveCanaryDeployment(ctx context.Context, scope ProjectScope, seen domain.CanaryDeployment, trafficPct int, status string) (bool, error) {
+// caller read it, and appends entry to the Record in the same transaction. It
+// reports false, and writes neither, when the canary has changed since.
+func (q *Queries) MoveCanaryDeployment(ctx context.Context, scope ProjectScope, seen domain.CanaryDeployment, trafficPct int, status string, entry domain.AuditEvent) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MoveCanaryDeployment")
 	defer span.End()
 
@@ -279,16 +279,32 @@ func (q *Queries) MoveCanaryDeployment(ctx context.Context, scope ProjectScope, 
 	if err != nil {
 		return false, fmt.Errorf("move canary deployment: %w", err)
 	}
-	tag, err := q.db.Exec(ctx, `
-		UPDATE canary_deployments
-		SET traffic_pct = $1, status = $2, updated_at = NOW(),
-		    completed_at = CASE WHEN $2 = 'active' THEN NULL ELSE NOW() END
-		WHERE id = $3 AND project_id = $4 AND status = 'active'
-		  AND traffic_pct = $5 AND updated_at = $6
-		  AND `+liveProject("$4"),
-		trafficPct, status, seen.ID, projectID, seen.TrafficPct, seen.UpdatedAt)
+	if err := scope.Stamp(&entry.ProjectID); err != nil {
+		return false, fmt.Errorf("move canary deployment: %w", err)
+	}
+	var moved bool
+	err = q.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
+		tag, err := tx.db.Exec(ctx, `
+			UPDATE canary_deployments
+			SET traffic_pct = $1, status = $2, updated_at = NOW(),
+			    completed_at = CASE WHEN $2 = 'active' THEN NULL ELSE NOW() END
+			WHERE id = $3 AND project_id = $4 AND status = 'active'
+			  AND traffic_pct = $5 AND updated_at = $6
+			  AND `+liveProject("$4"),
+			trafficPct, status, seen.ID, projectID, seen.TrafficPct, seen.UpdatedAt)
+		if err != nil {
+			return err
+		}
+		moved = tag.RowsAffected() == 1
+		if !moved {
+			return nil
+		}
+		// A copy: the append fills what it is given, and a retry starts again.
+		appended := entry
+		return tx.AppendAuditEvents(ctx, &appended)
+	})
 	if err != nil {
 		return false, fmt.Errorf("move canary deployment: %w", err)
 	}
-	return tag.RowsAffected() == 1, nil
+	return moved, nil
 }

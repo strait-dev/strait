@@ -2,12 +2,14 @@
 
 One active workflow canary, moved by hand (`PATCH` and rollback) and by the health evaluator of
 every replica. The evaluator takes no leader lock: it reads the canary, judges the target
-version's runs, and writes only if the row is still the one it read.
+version's runs, and writes only if the row is still the one it read. The write and its Record
+entry commit in one transaction.
 
 | Configuration | Expected |
 |---|---|
 | `WorkflowCanary.cfg` | passes |
 | `WorkflowCanaryBroken.cfg` | violates `NoStaleMove`: the write asks only that the canary is active, so a step computed before an operator's change replaces it |
+| `WorkflowCanaryBrokenSplitRecord.cfg` | violates `NoLostEntry`: the entry is a second commit, so a crash between the two leaves a move nothing records |
 
 ## What each action stands for
 
@@ -16,7 +18,8 @@ version's runs, and writes only if the row is still the one it read.
 | `OperatorSet` | `UpdateCanaryDeploymentTraffic`, then `CompleteCanaryDeployment` at 100 percent (`api/workflow_canary.go`) |
 | `OperatorRollback` | `CompleteCanaryDeployment` with `rolled_back`, which also sets the traffic to zero |
 | `Read` | `ListDueCanaryDeployments` (`store/canary_deployments.go`) |
-| `Apply` | `CanaryEvaluator` (`workflow/canary_evaluator.go`) calling `MoveCanaryDeployment`; a hold writes nothing |
+| `Apply` | `CanaryEvaluator` (`workflow/canary_evaluator.go`) calling `MoveCanaryDeployment`, which appends the entry in the same transaction; a hold writes nothing |
+| `Record`, `Crash` | nothing in the code: they exist only with `Atomic` off |
 
 ## What the model leaves out
 

@@ -243,11 +243,40 @@ func TestCanaryEvaluation(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, env.queries.UpdateCanaryDeploymentTraffic(ctx, env.scope, w.id, 0))
 
-		moved, err := env.queries.MoveCanaryDeployment(ctx, env.scope, *seen, 50, "active")
+		moved, err := env.queries.MoveCanaryDeployment(ctx, env.scope, *seen, 50, "active", domain.AuditEvent{
+			ActorID: "system", ActorType: "system", Action: domain.AuditActionCanaryDeploymentUpdated,
+			ResourceType: "canary_deployment", ResourceID: w.canaryID,
+		})
 
 		require.NoError(t, err)
 		assert.False(t, moved)
 		env.assertState(t, w, "active", 0)
+		assert.Empty(t, env.auditActions(t, w), "a move that is not made is not recorded")
+	})
+
+	t.Run("RUNS-224 a move whose record entry cannot be written is not made", func(t *testing.T) {
+		w := env.start(t, config)
+		env.age(t, w)
+		env.finish(t, w, 2, 5, domain.WfStatusFailed, time.Second)
+		refuse := func(statement string) {
+			_, err := env.db.Pool.Exec(ctx, statement)
+			require.NoError(t, err)
+		}
+		refuse(`CREATE FUNCTION canary_test_refuse() RETURNS trigger LANGUAGE plpgsql
+			AS $$ BEGIN RAISE EXCEPTION 'record is away'; END $$`)
+		refuse(`CREATE TRIGGER canary_test_refuse BEFORE INSERT ON record_entries
+			FOR EACH ROW EXECUTE FUNCTION canary_test_refuse()`)
+		t.Cleanup(func() { refuse(`DROP FUNCTION IF EXISTS canary_test_refuse() CASCADE`) })
+
+		err := workflow.NewCanaryEvaluator(env.queries, slog.Default()).Evaluate(ctx)
+
+		require.ErrorContains(t, err, "record is away")
+		env.assertState(t, w, "active", 10)
+
+		refuse(`DROP FUNCTION canary_test_refuse() CASCADE`)
+		env.evaluate(t)
+		env.assertState(t, w, "rolled_back", 0)
+		assert.Equal(t, []string{"system canary_deployment.rolled_back"}, env.auditActions(t, w))
 	})
 
 	t.Run("RUNS-224 an operator's rollback also keeps new runs on the source version", func(t *testing.T) {

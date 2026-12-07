@@ -28,7 +28,7 @@ A canary with `auto_promote` on is checked once `interval` has passed since its 
 - **Rollback**: Either metric exceeds its threshold, so the canary is rolled back.
 - **Hold**: Fewer than 5 target runs have ended, so it waits for more before deciding.
 
-Strait looks for due canaries every 30 seconds, and never changes one sooner than 30 seconds after its last change. Your own `PATCH` or rollback always wins over an automatic step computed before it. Each automatic change is written to the audit log with the actor `system` and the numbers it was decided on.
+Strait looks for due canaries every 30 seconds, and never changes one sooner than 30 seconds after its last change. Your own `PATCH` or rollback always wins over an automatic step computed before it. Each automatic change is written to the audit log with the actor `system` and the numbers it was decided on. The change and its entry are saved together: when the entry cannot be written, the canary does not move, and the next check tries again.
 
 ## Creating a Canary
 

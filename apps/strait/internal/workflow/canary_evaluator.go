@@ -22,8 +22,7 @@ const canaryMinInterval = 30 * time.Second
 type CanaryEvaluationStore interface {
 	ListDueCanaryDeployments(ctx context.Context, system store.SystemScope, floor time.Duration) ([]domain.CanaryDeployment, error)
 	GetCanaryTargetHealth(ctx context.Context, scope store.ProjectScope, canary domain.CanaryDeployment) (domain.CanaryTargetHealth, error)
-	MoveCanaryDeployment(ctx context.Context, scope store.ProjectScope, seen domain.CanaryDeployment, trafficPct int, status string) (bool, error)
-	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
+	MoveCanaryDeployment(ctx context.Context, scope store.ProjectScope, seen domain.CanaryDeployment, trafficPct int, status string, entry domain.AuditEvent) (bool, error)
 }
 
 var _ CanaryEvaluationStore = (*store.Queries)(nil)
@@ -96,17 +95,23 @@ func (e *CanaryEvaluator) evaluate(ctx context.Context, canary domain.CanaryDepl
 		return nil
 	}
 
-	moved, err := e.store.MoveCanaryDeployment(ctx, scope, canary, trafficPct, string(status))
+	entry, err := canaryMoveEntry(canary, action, trafficPct, health)
+	if err != nil {
+		return err
+	}
+	moved, err := e.store.MoveCanaryDeployment(ctx, scope, canary, trafficPct, string(status), entry)
 	if err != nil || !moved {
 		return err
 	}
 	e.logger.Info("canary moved on health",
 		"canary_id", canary.ID, "workflow_id", canary.WorkflowID, "traffic_pct", trafficPct, "status", status,
 		"target_runs", health.Runs, "failure_rate_pct", health.FailureRatePct, "latency_p99", health.LatencyP99)
-	return e.audit(ctx, canary, action, trafficPct, health)
+	return nil
 }
 
-func (e *CanaryEvaluator) audit(ctx context.Context, canary domain.CanaryDeployment, action string, trafficPct int, health domain.CanaryTargetHealth) error {
+// canaryMoveEntry is the Record entry of an automatic move, with the numbers it
+// was decided on.
+func canaryMoveEntry(canary domain.CanaryDeployment, action string, trafficPct int, health domain.CanaryTargetHealth) (domain.AuditEvent, error) {
 	details, err := json.Marshal(map[string]any{
 		"workflow_id":      canary.WorkflowID,
 		"traffic_pct":      trafficPct,
@@ -115,9 +120,9 @@ func (e *CanaryEvaluator) audit(ctx context.Context, canary domain.CanaryDeploym
 		"latency_p99_ms":   health.LatencyP99.Milliseconds(),
 	})
 	if err != nil {
-		return fmt.Errorf("encode audit details: %w", err)
+		return domain.AuditEvent{}, fmt.Errorf("encode audit details: %w", err)
 	}
-	if err := e.store.AppendAuditEvents(ctx, &domain.AuditEvent{
+	return domain.AuditEvent{
 		ProjectID:    canary.ProjectID,
 		ActorID:      "system",
 		ActorType:    "system",
@@ -125,8 +130,5 @@ func (e *CanaryEvaluator) audit(ctx context.Context, canary domain.CanaryDeploym
 		ResourceType: "canary_deployment",
 		ResourceID:   canary.ID,
 		Details:      details,
-	}); err != nil {
-		return fmt.Errorf("record canary move: %w", err)
-	}
-	return nil
+	}, nil
 }
