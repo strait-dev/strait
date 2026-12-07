@@ -414,11 +414,7 @@
           "description": "required"
         }
       },
-      "required": [
-        "project_id",
-        "last_seq",
-        "last_hash"
-      ],
+      "required": ["project_id", "last_seq", "last_hash"],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -455,7 +451,12 @@
           "description": "required"
         }
       },
-      "required": ["deleted_count", "trimmed_before", "anchor_seq", "anchor_hash"],
+      "required": [
+        "deleted_count",
+        "trimmed_before",
+        "anchor_seq",
+        "anchor_hash"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
