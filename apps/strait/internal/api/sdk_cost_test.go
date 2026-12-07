@@ -141,11 +141,11 @@ func TestSDKCost(t *testing.T) {
 		want         int
 		reaches      bool
 	}{
-		"USE-061 a missing cost fails validation":         {body: `{}`, tokenAttempt: 1, want: http.StatusUnprocessableEntity},
-		"USE-061 a refused value is a bad request":        {body: `{"cost_microusd":-1}`, err: usage.NewBudgetInvalid("negative"), tokenAttempt: 1, want: http.StatusBadRequest, reaches: true},
-		"USE-061 a run that moved on is a conflict":       {body: `{"cost_microusd":1}`, err: store.ErrRunConflict, tokenAttempt: 1, want: http.StatusConflict, reaches: true},
-		"USE-061 a failed write is a server error":        {body: `{"cost_microusd":1}`, err: errors.New("connection refused"), tokenAttempt: 1, want: http.StatusInternalServerError, reaches: true},
-		"USE-061 a token of an earlier attempt is denied": {body: `{"cost_microusd":1}`, tokenAttempt: 2, want: http.StatusUnauthorized},
+		"USE-061 a missing cost fails validation":             {body: `{}`, tokenAttempt: 1, want: http.StatusUnprocessableEntity},
+		"USE-061 a refused value is a bad request":            {body: `{"cost_microusd":-1}`, err: usage.NewBudgetInvalid("negative"), tokenAttempt: 1, want: http.StatusBadRequest, reaches: true},
+		"USE-061 a run that moved on is a conflict":           {body: `{"cost_microusd":1}`, err: store.ErrRunConflict, tokenAttempt: 1, want: http.StatusConflict, reaches: true},
+		"USE-061 a failed write is a server error":            {body: `{"cost_microusd":1}`, err: errors.New("connection refused"), tokenAttempt: 1, want: http.StatusInternalServerError, reaches: true},
+		"USE-061 a token of an earlier attempt is a conflict": {body: `{"cost_microusd":1}`, tokenAttempt: 2, want: http.StatusConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
