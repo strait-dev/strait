@@ -6,11 +6,13 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"strait/internal/crashpoint"
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -602,10 +604,15 @@ func reconcileConditions(ctx context.Context, t *testing.T, s *Stack, runID stri
 // slots, the open attempts and the dead_letter depth with the run table.
 func TestJobCountersAfterKills(t *testing.T) {
 	const kills = 40
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	// The endpoint guards stop calling an endpoint that only fails and snooze
+	// its runs, so those runs end by spending their snooze budget. No snooze
+	// waits longer than the endpoint circuit stays open.
+	const snoozeBudget = 5
+	drainBound := recoveryBound + snoozeBudget*dispatch.DefaultCircuitOpenDuration
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(15*time.Minute))
 	defer cancel()
 
-	armed := map[string]string{crashpoint.EnvVar: "*=0.02"}
+	armed := map[string]string{crashpoint.EnvVar: "*=0.02", "MAX_SNOOZE_COUNT": strconv.Itoa(snoozeBudget)}
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
 			{Name: "api", Mode: ModeAPI},
@@ -632,7 +639,7 @@ func TestJobCountersAfterKills(t *testing.T) {
 	}
 	// The doomed job's calls always fail into the dead letter queue, and runs of
 	// either job can expire after many lost attempts.
-	rep, err := s.WaitFinished(ctx, accepted, recoveryBound, AllowAnyTerminal())
+	rep, err := s.WaitFinished(ctx, accepted, drainBound, AllowAnyTerminal())
 	require.NoError(t, err)
 	t.Logf("kill loop: %s", stats)
 	t.Logf("runs: %s", rep)
