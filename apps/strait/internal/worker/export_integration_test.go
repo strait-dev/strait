@@ -4,9 +4,11 @@ package worker
 
 import (
 	"context"
+	"time"
 
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // EndpointStateKeyForTest exposes the project-scoped circuit and health key so
@@ -18,4 +20,9 @@ var EndpointStateKeyForTest = dispatch.EndpointKey
 // against one database deterministically.
 func (e *Executor) ExecuteForTest(ctx context.Context, run *domain.JobRun) {
 	e.execute(ctx, run)
+}
+
+// HealthStatsForTest is the health lookup the dispatch path makes for a job.
+func (e *Executor) HealthStatsForTest(ctx context.Context, jobID string) (*store.JobHealthStats, error) {
+	return e.getJobHealthStats(ctx, jobID, time.Now())
 }

@@ -103,7 +103,7 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 | `RUN_VERSION_CACHE_TTL` | `10m` | TTL for immutable workflow run version lookups used by worker execution policy resolution. |
 | `API_KEY_CACHE_TTL` | `60s` | API key auth cache TTL. Revocation and rotation invalidate immediately; cached values exclude secret material. |
 | `ADAPTIVE_TIMEOUT_ENABLED` | `false` | Enables worker adaptive HTTP timeouts from job health percentiles: a job whose p95 times 1.5 is above its timeout gets that instead, and a run without a run timeout gets a run token that lasts as long plus 60 seconds. The percentiles come from a per-job rollup of finished runs and are within 5% of the exact value. |
-| `JOB_HEALTH_CACHE_TTL` | `5m` | TTL for adaptive job health aggregates used on hot worker paths. |
+| `JOB_HEALTH_CACHE_TTL` | `5m` | How long, at most, a worker keeps a job's health figures for adaptive timeouts. A job dispatched often is reloaded in the background after about half of it. |
 | `JOB_HEALTH_STATS_CACHE_TTL` | `5m` | Compatibility alias for older job health stats cache users. |
 | `ENDPOINT_GUARD_CACHE_TTL` | `1s` | TTL for worker-local allowed endpoint circuit and health guard decisions. Set `0` to disable. |
 | `ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint health writes per worker and endpoint. Failures always write immediately. |
