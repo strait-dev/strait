@@ -238,6 +238,10 @@ func (s *Server) routes() chi.Router {
 		r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/jobs", TypedHandler(s, http.StatusOK, s.handleListOrgJobs))
 		r.With(s.requireInternalSecretMiddleware).Put("/members/{userID}", TypedHandler(s, http.StatusNoContent, s.handleAddOrgMember))
 		r.With(s.requireInternalSecretMiddleware).Delete("/members/{userID}", TypedHandler(s, http.StatusNoContent, s.handleRemoveOrgMember))
+		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/cost-budgets", TypedHandler(s, http.StatusOK, s.handleListOrgCostBudgets))
+		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/cost-budgets", TypedHandler(s, http.StatusOK, s.handlePutOrgCostBudget))
+		r.With(s.requirePermission(domain.ScopeProjectsManage)).Delete("/cost-budgets/{budgetID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteOrgCostBudget))
+		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/cost-budget-timezone", TypedHandler(s, http.StatusOK, s.handlePutOrgCostTimezone))
 	})
 
 	r.Route("/v1", func(r chi.Router) {
@@ -264,6 +268,11 @@ func (s *Server) routes() chi.Router {
 		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/usage/export", TypedHandler(s, http.StatusOK, s.handleExportUsage))
 		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/project-budget", TypedHandler(s, http.StatusOK, s.handleGetProjectBudget))
 		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/project-budget", TypedHandler(s, http.StatusOK, s.handleUpdateProjectBudget))
+		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/cost-budgets", TypedHandler(s, http.StatusOK, s.handleListCostBudgets))
+		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/cost-budgets", TypedHandler(s, http.StatusOK, s.handlePutCostBudget))
+		r.With(s.requirePermission(domain.ScopeProjectsManage)).Delete("/cost-budgets/{budgetID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteCostBudget))
+		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/cost-holds", TypedHandler(s, http.StatusOK, s.handleListCostHolds))
+		r.With(s.requirePermission(domain.ScopeProjectsManage)).Post("/cost-holds/{runID}/approve", TypedHandler(s, http.StatusOK, s.handleApproveCostHold))
 		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/anomaly-config", TypedHandler(s, http.StatusOK, s.handleGetAnomalyConfig))
 		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/anomaly-config", TypedHandler(s, http.StatusOK, s.handleUpdateAnomalyConfig))
 		r.Route("/projects", func(r chi.Router) {

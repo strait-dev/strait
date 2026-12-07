@@ -118,15 +118,17 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-project-budget", Method: http.MethodGet, Path: "/v1/project-budget",
-		Summary: "Get project budget", Description: "Returns the monthly budget and current spend of a project.",
+		Summary: "Get project budget", Description: "Returns the project's monthly cost budget and this month's spend. The month begins in the project's timezone.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetProjectBudget)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-project-budget", Method: http.MethodPut, Path: "/v1/project-budget",
-		Summary: "Update project budget", Description: "Sets the monthly budget and the action taken when it is reached for a project.",
+		Summary: "Update project budget", Description: "Sets or removes the project's monthly cost budget. A budget_microusd of -1 removes it. The action is block, hold, or warn; reject and notify are accepted as block and warn.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleUpdateProjectBudget)
+
+	registerCostBudgetOps(api, s)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-anomaly-config", Method: http.MethodGet, Path: "/v1/anomaly-config",
@@ -1830,4 +1832,53 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Summary: "Delete a memory value", Description: "Removes a key-value pair from persistent memory.",
 		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleSDKDeleteMemory)
+}
+
+func registerCostBudgetOps(api huma.API, s *Server) {
+	errs := []int{400, 401, 403, 404, 500, 501}
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-cost-budgets", Method: http.MethodGet, Path: "/v1/cost-budgets",
+		Summary: "List cost budgets", Description: "Returns the project's and its jobs' cost budgets with what each has spent in its current period.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: errs,
+	}, s.handleListCostBudgets)
+	RegisterTypedOp(api, OpMeta{
+		ID: "put-cost-budget", Method: http.MethodPut, Path: "/v1/cost-budgets",
+		Summary: "Set a cost budget", Description: "Creates the project or job budget for a period, or changes its limit and action.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: errs,
+	}, s.handlePutCostBudget)
+	RegisterTypedOp(api, OpMeta{
+		ID: "delete-cost-budget", Method: http.MethodDelete, Path: "/v1/cost-budgets/{budgetID}",
+		Summary: "Delete a cost budget", Description: "Removes a project or job budget.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: errs,
+	}, s.handleDeleteCostBudget)
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-org-cost-budgets", Method: http.MethodGet, Path: "/v1/organizations/{orgID}/cost-budgets",
+		Summary: "List organization cost budgets", Description: "Returns the budgets that span the organization's projects, and the timezone their periods follow. Requires an organization key.",
+		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: errs,
+	}, s.handleListOrgCostBudgets)
+	RegisterTypedOp(api, OpMeta{
+		ID: "put-org-cost-budget", Method: http.MethodPut, Path: "/v1/organizations/{orgID}/cost-budgets",
+		Summary: "Set an organization cost budget", Description: "Creates the organization budget for a period, or changes its limit and action. Requires an organization key.",
+		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: errs,
+	}, s.handlePutOrgCostBudget)
+	RegisterTypedOp(api, OpMeta{
+		ID: "delete-org-cost-budget", Method: http.MethodDelete, Path: "/v1/organizations/{orgID}/cost-budgets/{budgetID}",
+		Summary: "Delete an organization cost budget", Description: "Removes an organization budget. Requires an organization key.",
+		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: errs,
+	}, s.handleDeleteOrgCostBudget)
+	RegisterTypedOp(api, OpMeta{
+		ID: "put-org-cost-budget-timezone", Method: http.MethodPut, Path: "/v1/organizations/{orgID}/cost-budget-timezone",
+		Summary: "Set the organization budget timezone", Description: "Sets the timezone in which the days and months of organization budgets begin. Requires an organization key.",
+		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: errs,
+	}, s.handlePutOrgCostTimezone)
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-cost-holds", Method: http.MethodGet, Path: "/v1/cost-holds",
+		Summary: "List held runs", Description: "Returns the project's runs that cost budgets paused for a person.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: errs,
+	}, s.handleListCostHolds)
+	RegisterTypedOp(api, OpMeta{
+		ID: "approve-cost-hold", Method: http.MethodPost, Path: "/v1/cost-holds/{runID}/approve",
+		Summary: "Approve a held run", Description: "Lets a held run pass the budgets that hold it and queues it. Budgets that block still apply.",
+		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 501},
+	}, s.handleApproveCostHold)
 }

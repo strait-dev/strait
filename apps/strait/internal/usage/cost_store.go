@@ -7,11 +7,13 @@ import (
 )
 
 // CostRecord is a daily run cost aggregate for one organization and project.
-// Project budgets and the cost reads sum these rows.
+// The cost reads sum these rows.
 type CostRecord struct {
-	ID               string
-	OrgID            string
-	ProjectID        string
+	ID        string
+	OrgID     string
+	ProjectID string
+	// RunID is the run that spent it, for a record being written.
+	RunID            string
 	PeriodDate       time.Time
 	RunsCount        int64
 	ComputeCostMicro int64
@@ -28,18 +30,7 @@ type CostStore interface {
 	GetOrgCostForPeriod(ctx context.Context, orgID string, from, to time.Time) ([]CostRecord, error)
 }
 
-// BudgetStore is the data access for project budgets. A budget of -1 means no
-// budget is configured for the project.
-type BudgetStore interface {
-	GetProjectBudget(ctx context.Context, projectID string) (budgetMicro int64, action string, err error)
-	SetProjectBudget(ctx context.Context, projectID string, budgetMicro int64, action string) error
-	GetProjectPeriodSpend(ctx context.Context, projectID string, from time.Time) (int64, error)
-}
-
-var (
-	_ CostStore   = (*CostPGStore)(nil)
-	_ BudgetStore = (*CostPGStore)(nil)
-)
+var _ CostStore = (*CostPGStore)(nil)
 
 func costStoreIsNil(store CostStore) bool {
 	if store == nil {

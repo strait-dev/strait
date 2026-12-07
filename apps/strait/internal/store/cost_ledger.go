@@ -3,11 +3,13 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"strait/internal/domain"
 
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 )
 
@@ -36,6 +38,25 @@ func (q *Queries) LockCostBudgets(ctx context.Context, scope ProjectScope, orgKe
 		}
 	}
 	return nil
+}
+
+// RunJobID returns the job of one of the project's runs, or "" when there is no such run.
+func (q *Queries) RunJobID(ctx context.Context, scope ProjectScope, runID string) (string, error) {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return "", fmt.Errorf("run job: %w", err)
+	}
+	var jobID string
+	err = q.db.QueryRow(ctx,
+		`SELECT COALESCE(definition_id::text, '') FROM runs WHERE project_id = $1 AND id = $2`,
+		projectID, runID).Scan(&jobID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("run job: %w", err)
+	}
+	return jobID, nil
 }
 
 // SumCostUse returns what was spent and what is reserved. Both sums come from one
@@ -120,8 +141,10 @@ func (q *Queries) ReserveRunCost(ctx context.Context, scope ProjectScope, res do
 	return nil
 }
 
-// SettleCost records one cost and its meter, and drops the run's reservation, in one
-// transaction. It reports false when the charge's key was already recorded.
+// SettleCost records one cost and its meter, and drops the run's reservation unless the
+// charge keeps it, in one transaction. The job, and an organization the charge does not
+// name, come from the run's project. It reports false when the charge's key was already
+// recorded.
 func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge domain.CostCharge) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SettleCost")
 	defer span.End()
@@ -136,20 +159,35 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 			INSERT INTO billing_cost_events (
 				idempotency_key, org_id, project_id, period_date, execution_mode,
 				compute_cost_microusd, created_at, run_id, job_id
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid, NULLIF($9, '')::uuid)
+			) VALUES (
+				$1,
+				COALESCE(NULLIF($2, ''), (SELECT org_ref_of(p.org_id) FROM projects p WHERE p.id = $3::uuid), ''),
+				$3::uuid, $4, $5, $6, $7, NULLIF($8, '')::uuid,
+				(SELECT u.definition_id FROM runs u WHERE u.id = NULLIF($8, '')::uuid AND u.project_id = $3::uuid))
 			ON CONFLICT (idempotency_key) DO NOTHING`,
 			charge.Key, charge.OrganizationID, projectID, domain.UsageDay(charge.At), charge.ExecutionMode,
-			charge.AmountMicroUSD, charge.At, charge.RunID, charge.JobID)
+			charge.AmountMicroUSD, charge.At, charge.RunID)
 		if err != nil {
 			return err
 		}
 		recorded = tag.RowsAffected() > 0
-		if recorded && charge.AmountMicroUSD > 0 {
-			if err := q.AddUsageMeter(ctx, scope, domain.UsageMeterComputeCost, charge.At, charge.AmountMicroUSD); err != nil {
-				return err
+		if recorded {
+			for _, meter := range []struct {
+				name   domain.UsageMeter
+				amount int64
+			}{
+				{name: domain.UsageMeterComputeCost, amount: charge.AmountMicroUSD},
+				{name: domain.UsageMeterTokenCost, amount: charge.TokenMicroUSD},
+			} {
+				if meter.amount <= 0 {
+					continue
+				}
+				if err := q.AddUsageMeter(ctx, scope, meter.name, charge.At, meter.amount); err != nil {
+					return err
+				}
 			}
 		}
-		if charge.RunID == "" {
+		if charge.RunID == "" || charge.KeepReservation {
 			return nil
 		}
 		_, err = q.db.Exec(ctx, `DELETE FROM cost_reservations WHERE project_id = $1 AND run_id = $2`, projectID, charge.RunID)

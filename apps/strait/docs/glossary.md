@@ -390,3 +390,16 @@ A per-project cap read from config at start: a meter amount per UTC day or month
 of a resource a project may hold. A project with no limit, and no instance default, has none.
 _Avoid_: Quota, plan limit, entitlement
 _In code today_: `usage.Limits`, set with `USAGE_LIMITS`; refused calls return `usage.ErrOverLimit`.
+
+**Cost budget**:
+A cap in microusd that a caller of the API sets on what an organization, a project, or a job
+spends per run, per day, or per month, with what happens once it is used up: `block`, `hold`,
+or `warn`. It differs from a usage limit, which comes from config.
+_Avoid_: Quota, spend limit
+_In code today_: `domain.CostBudget`, the `cost_budgets` table, and `usage.Budgets`.
+
+**Budget hold**:
+A run that a `hold` budget moved to `paused` until a person approves it or the budget has room
+again.
+_Avoid_: Suspension (that is a project state), approval (that is a workflow step)
+_In code today_: `domain.CostHold` and the `cost_holds` table.

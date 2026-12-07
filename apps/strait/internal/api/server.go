@@ -673,6 +673,7 @@ type Server struct {
 	encryptor                  Encryptor
 	projectLimit               ProjectCreateLimit
 	costService                CostService
+	budgetService              BudgetService
 	usageReader                UsageReader
 	runAdmission               queue.RunAdmission
 	resourceLimit              ResourceLimit
@@ -816,7 +817,8 @@ type ServerDeps struct {
 	CacheRegistry        *straitcache.Registry // Optional: registers API cache namespaces for cachebus fanout.
 	Encryptor            Encryptor             // Optional: enables event source signature encryption.
 	ProjectLimit         ProjectCreateLimit    // Optional: limit seam consulted before a project is created.
-	CostService          CostService           // Optional: run cost history, exports, and project budgets.
+	CostService          CostService           // Optional: run cost history and exports.
+	BudgetService        BudgetService         // Optional: cost budgets and held runs.
 	UsageReader          UsageReader           // Optional: per-project usage meters and limit standing.
 	ResourceLimit        ResourceLimit         // Optional: limit seam consulted before a counted resource is created.
 	RetentionLimit       RetentionLimit        // Optional: configured retention a project setting cannot exceed.
@@ -915,6 +917,7 @@ func NewServer(deps ServerDeps) *Server {
 		encryptor:                  deps.Encryptor,
 		projectLimit:               deps.ProjectLimit,
 		costService:                deps.CostService,
+		budgetService:              deps.BudgetService,
 		usageReader:                deps.UsageReader,
 		runAdmission:               deps.RunAdmission,
 		resourceLimit:              deps.ResourceLimit,

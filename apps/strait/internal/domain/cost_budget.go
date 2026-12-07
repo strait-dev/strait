@@ -123,10 +123,13 @@ type CostCharge struct {
 	Key            string
 	OrganizationID string
 	RunID          string
-	JobID          string
 	ExecutionMode  string
 	AmountMicroUSD int64
-	At             time.Time
+	// TokenMicroUSD is added to the token_cost meter. Budgets do not count it.
+	TokenMicroUSD int64
+	At            time.Time
+	// KeepReservation leaves the run's reservation in place: the run is still working.
+	KeepReservation bool
 }
 
 // CostHold is a run that a budget paused for a person.
@@ -139,8 +142,10 @@ type CostHold struct {
 	HeldAt    time.Time `json:"held_at"`
 	// ApprovedBudgetIDs are the budgets a person let this run pass.
 	ApprovedBudgetIDs []string `json:"approved_budget_ids,omitempty"`
-	// RunState is the state of the run when the hold was read.
-	RunState RunStateName `json:"run_state,omitempty"`
+	// RunState and RunGeneration are the run's state and claim generation when the hold
+	// was read.
+	RunState      RunStateName `json:"run_state,omitempty"`
+	RunGeneration int64        `json:"-"`
 }
 
 // CostBreach announces that a budget was breached. PeriodKey names the period and

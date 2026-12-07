@@ -264,64 +264,6 @@ func (s *Server) handleGetAnomalyAlerts(ctx context.Context, input *GetAnomalyAl
 	return &GetAnomalyAlertsOutput{Body: alerts}, nil
 }
 
-type GetProjectBudgetInput struct {
-	ProjectID string `query:"project_id"`
-}
-type GetProjectBudgetOutput struct{ Body any }
-
-func (s *Server) handleGetProjectBudget(ctx context.Context, input *GetProjectBudgetInput) (*GetProjectBudgetOutput, error) {
-	if s.costService == nil {
-		return nil, huma.Error501NotImplemented("usage service not configured")
-	}
-	if input.ProjectID == "" {
-		return nil, huma.Error400BadRequest("project_id query parameter is required")
-	}
-	if err := s.validateProjectBelongsToCallerOrg(ctx, input.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("access denied")
-	}
-	if err := requireProjectBudgetScope(ctx, input.ProjectID); err != nil {
-		return nil, err
-	}
-	budget, bErr := s.costService.GetProjectBudget(ctx, input.ProjectID)
-	if bErr != nil {
-		slog.Error("failed to get project budget", "error", bErr)
-		return nil, huma.Error500InternalServerError("failed to get project budget")
-	}
-	return &GetProjectBudgetOutput{Body: budget}, nil
-}
-
-type updateProjectBudgetRequest struct {
-	ProjectID   string `json:"project_id"`
-	BudgetMicro int64  `json:"budget_microusd"`
-	Action      string `json:"action"`
-}
-type UpdateProjectBudgetInput struct{ Body updateProjectBudgetRequest }
-type UpdateProjectBudgetOutput struct{ Body map[string]string }
-
-func (s *Server) handleUpdateProjectBudget(ctx context.Context, input *UpdateProjectBudgetInput) (*UpdateProjectBudgetOutput, error) {
-	if s.costService == nil {
-		return nil, huma.Error501NotImplemented("usage service not configured")
-	}
-	req := input.Body
-	if req.ProjectID == "" {
-		return nil, huma.Error400BadRequest("project_id is required")
-	}
-	if err := s.validateProjectBelongsToCallerOrg(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("access denied")
-	}
-	if err := requireProjectBudgetScope(ctx, req.ProjectID); err != nil {
-		return nil, err
-	}
-	if err := s.costService.SetProjectBudget(ctx, req.ProjectID, req.BudgetMicro, req.Action); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
-	}
-	s.emitAuditEvent(ctx, domain.AuditActionProjectBudgetUpdated, "project", req.ProjectID, map[string]any{
-		"budget_microusd": req.BudgetMicro,
-		"action":          req.Action,
-	})
-	return &UpdateProjectBudgetOutput{Body: map[string]string{"status": "updated"}}, nil
-}
-
 type GetAnomalyConfigInput struct {
 	OrgID string `query:"org_id"`
 }

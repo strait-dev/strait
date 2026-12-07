@@ -77,6 +77,35 @@ func startUsageReconcile(g *pool.ContextPool, rt *usageRuntime) {
 	})
 }
 
+// budgetReleaseInterval is how often held runs are checked for room.
+const budgetReleaseInterval = 15 * time.Second
+
+// startBudgetRelease queues runs that cost budgets hold once the budgets have room, until
+// ctx ends. It runs on the nodes that execute runs; several may run it at once.
+func startBudgetRelease(g *pool.ContextPool, mode string, budgets *usage.Budgets) {
+	if budgets == nil || (mode != "worker" && mode != "all") {
+		return
+	}
+	g.Go(func(ctx context.Context) error {
+		ticker := time.NewTicker(budgetReleaseInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+				released, err := budgets.ReleaseHeld(ctx)
+				if err != nil && ctx.Err() == nil {
+					slog.Warn("releasing budget holds failed", "error", err)
+				}
+				if released > 0 {
+					slog.Info("released runs held by cost budgets", "runs", released)
+				}
+			}
+		}
+	})
+}
+
 // The helpers below return nil interfaces when usage is not wired, so the API sees a
 // nil seam instead of a typed nil that would pass its nil check.
 

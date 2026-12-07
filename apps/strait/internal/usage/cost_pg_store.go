@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"strait/internal/domain"
+	"strait/internal/store"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,7 +27,7 @@ type CostPGStore struct {
 	pool *pgxpool.Pool
 }
 
-// NewCostPGStore creates the PostgreSQL store for run cost records and project budgets. It returns nil for a nil pool.
+// NewCostPGStore creates the PostgreSQL store for run cost records. It returns nil for a nil pool.
 func NewCostPGStore(pool *pgxpool.Pool) *CostPGStore {
 	if pool == nil {
 		return nil
@@ -58,34 +61,18 @@ func (s *CostPGStore) UpsertCostRecord(ctx context.Context, rec *CostRecord) err
 	return upsertCostRecord(ctx, s.pool, rec)
 }
 
+// RecordCostEvent records a run's cost once for idempotencyKey, with its meter, its
+// reservation settled, and the budgets it used up announced.
 func (s *CostPGStore) RecordCostEvent(ctx context.Context, rec *CostRecord, idempotencyKey, executionMode string) (bool, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return false, fmt.Errorf("begin record usage cost tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO billing_cost_events (
-			idempotency_key, org_id, project_id, period_date, execution_mode,
-			compute_cost_microusd, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)
-		ON CONFLICT (idempotency_key) DO NOTHING
-	`, idempotencyKey, rec.OrgID, rec.ProjectID, rec.PeriodDate, executionMode, rec.ComputeCostMicro, rec.CreatedAt)
+	budgets := NewBudgets(NewPGBudgetStore(store.New(s.pool)), nil)
+	recorded, err := budgets.recordRunPrice(ctx, rec.ProjectID, domain.CostCharge{
+		Key: idempotencyKey, OrganizationID: rec.OrgID, RunID: rec.RunID, ExecutionMode: executionMode,
+		AmountMicroUSD: rec.ComputeCostMicro, TokenMicroUSD: rec.UsageCostMicro, At: rec.CreatedAt,
+	})
 	if err != nil {
 		return false, fmt.Errorf("recording run cost event: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return false, nil
-	}
-
-	if err := upsertCostRecord(ctx, tx, rec); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("commit record usage cost tx: %w", err)
-	}
-	return true, nil
+	return recorded, nil
 }
 
 // upsertCostRecord adds the record's cost to usage_daily: compute cost under compute_cost
@@ -188,50 +175,6 @@ func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, fro
 	}
 	defer rows.Close()
 	return scanCostRecords(rows)
-}
-
-func (s *CostPGStore) GetProjectBudget(ctx context.Context, projectID string) (int64, string, error) {
-	var budget int64
-	var action string
-	err := s.pool.QueryRow(ctx, `
-		SELECT COALESCE(monthly_budget_microusd, -1), COALESCE(budget_action, 'notify')
-		FROM project_settings
-		WHERE project_id = $1
-	`, projectID).Scan(&budget, &action)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return -1, "notify", nil
-	}
-	if err != nil {
-		return -1, "notify", fmt.Errorf("getting project budget: %w", err)
-	}
-	return budget, action, nil
-}
-
-func (s *CostPGStore) SetProjectBudget(ctx context.Context, projectID string, budgetMicro int64, action string) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO project_settings (project_id, monthly_budget_microusd, budget_action)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (project_id) DO UPDATE
-		SET monthly_budget_microusd = EXCLUDED.monthly_budget_microusd,
-		    budget_action = EXCLUDED.budget_action
-	`, projectID, budgetMicro, action)
-	if err != nil {
-		return fmt.Errorf("setting project budget: %w", err)
-	}
-	return nil
-}
-
-func (s *CostPGStore) GetProjectPeriodSpend(ctx context.Context, projectID string, from time.Time) (int64, error) {
-	var sum int64
-	err := s.pool.QueryRow(ctx, `
-		SELECT LEAST(COALESCE(SUM(amount), 0), 9223372036854775807)::bigint
-		FROM usage_daily
-		WHERE project_id = $1 AND meter = 'compute_cost' AND day >= $2
-	`, projectID, Day(from)).Scan(&sum)
-	if err != nil {
-		return 0, fmt.Errorf("summing project period spend: %w", err)
-	}
-	return sum, nil
 }
 
 func scanCostRecords(rows pgx.Rows) ([]CostRecord, error) {

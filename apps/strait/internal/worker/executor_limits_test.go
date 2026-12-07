@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -70,6 +71,39 @@ func TestExecutor_RunAdmission(t *testing.T) {
 		assert.Equal(t, int32(1), admission.admitted.Load())
 		assert.Zero(t, admission.released.Load(), "a rejected run holds nothing to release")
 	})
+
+	for name, tc := range map[string]struct {
+		err      error
+		statuses []domain.RunStateName
+	}{
+		"USE-059 a held run is left as admission left it":                      {err: fmt.Errorf("%w: budget", ErrRunHeld)},
+		"RUNS-114 USE-057 a refused run ends non_retryable and is not retried": {err: fmt.Errorf("%w: budget", ErrRunRefused), statuses: []domain.RunStateName{domain.RunStateDeadLetter}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var called atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				called.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			st := &mockExecutorStore{}
+			st.getJobFn = func(context.Context, string) (*domain.Job, error) { return testJob(srv.URL, 3, 5), nil }
+			exec := newLimitedExecutor(t, st, srv.Client(), func(c *ExecutorConfig) {
+				c.RunAdmission = &fakeRunAdmission{err: tc.err}
+			})
+
+			exec.execute(context.Background(), testRun(1))
+
+			updates := st.statusUpdates()
+			require.Len(t, updates, len(tc.statuses))
+			for i, call := range updates {
+				assert.Equal(t, tc.statuses[i], call.to)
+				assert.Equal(t, domain.FailureReasonNonRetryable, call.fields["failure_reason"])
+			}
+			assert.Zero(t, called.Load())
+		})
+	}
 
 	t.Run("USE-055 an admitted run executes and its admission is released when the run ends", func(t *testing.T) {
 		var called atomic.Int32
@@ -256,8 +290,8 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 		go func() { done <- exec.Shutdown(context.Background()) }()
 
 		select {
-		case <-done:
-			require.Fail(t, "shutdown returned while a cost record was still in flight")
+		case err := <-done:
+			require.Fail(t, "shutdown returned while a cost record was still in flight", "error: %v", err)
 		case <-time.After(100 * time.Millisecond):
 		}
 
