@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
-	"strconv"
 	"sync"
 	"time"
 
@@ -51,6 +50,18 @@ type cronCancelExceptStore interface {
 	CancelActiveRunsForJobExcept(ctx context.Context, jobID string, excludeRunID string, reason string) ([]store.CanceledRun, error)
 }
 
+// cronFireCanceler cancels replaced runs inside the fire transaction.
+type cronFireCanceler interface {
+	CancelRunsReplacedByCronFire(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error)
+}
+
+// cronWorkflowFireStore lets a workflow fire be replayed after a crash. Without
+// it the claim is final when taken.
+type cronWorkflowFireStore interface {
+	KeepCronFire(ctx context.Context, projectID, key string, ttl time.Duration) error
+	CronWorkflowRunExists(ctx context.Context, projectID, workflowID, key string) (bool, error)
+}
+
 type CronAdmissionStore interface {
 	GetProjectQuota(ctx context.Context, projectID string) (*store.ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
@@ -59,9 +70,21 @@ type CronAdmissionStore interface {
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error)
 }
 
+// cronAdmissionTransactioner is the transaction one fire runs in: its claim, its
+// admission checks, and its run.
 type cronAdmissionTransactioner interface {
 	WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error
 }
+
+// Values of the status attribute on the cron trigger counter.
+const (
+	cronStatusSuccess = "success"
+	cronStatusSkipped = "skipped"
+	cronStatusError   = "error"
+	// cronStatusDuplicate is not counted: the fire was counted where it was
+	// claimed.
+	cronStatusDuplicate = "duplicate"
+)
 
 var (
 	errCronProjectQueuedQuotaExceeded    = errors.New("cron project queued quota exceeded")
@@ -87,6 +110,8 @@ type CronScheduler struct {
 	driftSchedules    map[string]cron.Schedule
 	scheduleMu        sync.Mutex
 	entryIDs          []cron.EntryID
+	handledMu         sync.Mutex
+	handled           map[string]time.Time
 	now               func() time.Time
 }
 
@@ -99,6 +124,7 @@ func NewCronScheduler(ctx context.Context, s CronStore, q queue.Queue, workflowT
 		queue:           q,
 		workflowTrigger: workflowTrigger,
 		driftSchedules:  make(map[string]cron.Schedule),
+		handled:         make(map[string]time.Time),
 		now:             time.Now,
 	}
 }
@@ -118,6 +144,8 @@ func (cs *CronScheduler) WithWorkflowCallback(wc WorkflowCallback) *CronSchedule
 	return cs
 }
 
+// LoadJobs registers every job and workflow schedule, then replays the latest
+// fire time of each one that nobody claimed.
 func (cs *CronScheduler) LoadJobs(ctx context.Context) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "cron.LoadJobs")
 	defer span.End()
@@ -130,7 +158,20 @@ func (cs *CronScheduler) LoadJobs(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list cron workflows: %w", err)
 	}
+	if cs.workflowTrigger == nil {
+		workflows = nil
+	}
 
+	if err := cs.registerSchedules(jobs, workflows); err != nil {
+		return err
+	}
+
+	slog.Info("cron schedules loaded", "jobs", len(jobs), "workflows", len(workflows))
+	cs.replayMissedFires(ctx, jobs, workflows)
+	return nil
+}
+
+func (cs *CronScheduler) registerSchedules(jobs []domain.Job, workflows []domain.Workflow) error {
 	cs.scheduleMu.Lock()
 	defer cs.scheduleMu.Unlock()
 	for _, id := range cs.entryIDs {
@@ -160,43 +201,45 @@ func (cs *CronScheduler) LoadJobs(ctx context.Context) error {
 		cs.cacheDriftSchedule(expr)
 	}
 
-	if cs.workflowTrigger != nil {
-		for _, wf := range workflows {
-			workflow := wf
-			expr, tzErr := cronExpressionWithValidatedTimezone(workflow.Cron, workflow.CronTimezone)
-			if tzErr != nil {
-				slog.Warn("skipping cron workflow with invalid timezone",
-					"workflow_id", workflow.ID,
-					"project_id", workflow.ProjectID,
-					"timezone", workflow.CronTimezone,
-					"error", tzErr,
-				)
-				continue
-			}
-			id, err := cs.cron.AddFunc(expr, func() {
-				cs.triggerWorkflow(cs.ctx, workflow)
-			})
-			if err != nil {
-				return fmt.Errorf("register cron workflow %s: %w", workflow.ID, err)
-			}
-			cs.entryIDs = append(cs.entryIDs, id)
-			cs.cacheDriftSchedule(expr)
+	for _, wf := range workflows {
+		workflow := wf
+		expr, tzErr := cronExpressionWithValidatedTimezone(workflow.Cron, workflow.CronTimezone)
+		if tzErr != nil {
+			slog.Warn("skipping cron workflow with invalid timezone",
+				"workflow_id", workflow.ID,
+				"project_id", workflow.ProjectID,
+				"timezone", workflow.CronTimezone,
+				"error", tzErr,
+			)
+			continue
 		}
+		id, err := cs.cron.AddFunc(expr, func() {
+			cs.triggerWorkflow(cs.ctx, workflow)
+		})
+		if err != nil {
+			return fmt.Errorf("register cron workflow %s: %w", workflow.ID, err)
+		}
+		cs.entryIDs = append(cs.entryIDs, id)
+		cs.cacheDriftSchedule(expr)
 	}
-
-	slog.Info("cron schedules loaded", "jobs", len(jobs), "workflows", len(workflows))
 	return nil
 }
 
+// triggerJob runs the fire the cron timer of a job schedule is due for.
 func (cs *CronScheduler) triggerJob(ctx context.Context, job domain.Job) {
-	current, ok := cs.currentJobForFire(ctx, job)
+	cs.fireJob(ctx, job, cs.timerFire(parseCronSchedule(job.Cron, job.Timezone)))
+}
+
+func (cs *CronScheduler) fireJob(ctx context.Context, loaded domain.Job, fire cronFire) {
+	job, ok := cs.currentJobForFire(ctx, loaded)
 	if !ok {
 		return
 	}
-	job = current
-	cs.withCronFireLock(ctx, job.ProjectID, "job", job.ID, func(lockCtx context.Context, fireKey string) {
-		cs.triggerJobLocked(lockCtx, job, fireKey)
-	})
+	// The definition changed after the missed time: that time is not replayed.
+	if fire.catchUp && !fire.scheduledAt.After(job.UpdatedAt) {
+		return
+	}
+	cs.startCronJobRun(ctx, job, fire)
 }
 
 // currentJobForFire returns the definition a fire must use and whether the
@@ -212,7 +255,7 @@ func (cs *CronScheduler) currentJobForFire(ctx context.Context, loaded domain.Jo
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			slog.Info("skipping cron fire: job no longer exists", "job_id", loaded.ID, "project_id", loaded.ProjectID)
-			cs.recordCronTrigger(ctx, "skipped")
+			cs.recordCronTrigger(ctx, cronStatusSkipped)
 			return loaded, false
 		}
 		slog.Warn("cron fire could not re-read job; using loaded definition", "job_id", loaded.ID, "project_id", loaded.ProjectID, "error", err)
@@ -225,7 +268,7 @@ func (cs *CronScheduler) currentJobForFire(ctx context.Context, loaded domain.Jo
 		slog.Info("skipping cron fire: schedule is paused, disabled, or removed",
 			"job_id", loaded.ID, "project_id", loaded.ProjectID,
 			"paused", current.Paused, "enabled", current.Enabled)
-		cs.recordCronTrigger(ctx, "skipped")
+		cs.recordCronTrigger(ctx, cronStatusSkipped)
 		return loaded, false
 	}
 	return *current, true
@@ -237,7 +280,14 @@ func (cs *CronScheduler) recordCronTrigger(ctx context.Context, status string) {
 	}
 }
 
-func (cs *CronScheduler) triggerJobLocked(ctx context.Context, job domain.Job, fireKey string) {
+// cronJobDecision is what one fire transaction did.
+type cronJobDecision struct {
+	status   string
+	reason   string
+	replaced []store.CanceledRun
+}
+
+func (cs *CronScheduler) startCronJobRun(ctx context.Context, job domain.Job, fire cronFire) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "cron.TriggerJob")
 	defer span.End()
 
@@ -245,8 +295,12 @@ func (cs *CronScheduler) triggerJobLocked(ctx context.Context, job domain.Job, f
 	if expr == "" {
 		expr = job.Cron
 	}
-	cs.recordCronDrift(ctx, expr)
+	if !fire.catchUp {
+		cs.recordCronDrift(ctx, expr)
+	}
 
+	fireKey := cronFireKey(job.ID, fire.scheduledAt)
+	ttl := cronFireTTL(parseCronSchedule(job.Cron, job.Timezone), fire.scheduledAt, cs.now())
 	run := domain.JobRun{
 		ID:             uuid.Must(uuid.NewV7()).String(),
 		JobID:          job.ID,
@@ -259,123 +313,214 @@ func (cs *CronScheduler) triggerJobLocked(ctx context.Context, job domain.Job, f
 		ExecutionMode:  job.ExecutionMode,
 		QueueName:      job.Queue,
 		IdempotencyKey: fireKey,
+		Metadata:       cronRunMetadata(fire),
 	}
 
-	if job.RunTTLSecs > 0 {
-		exp := time.Now().Add(time.Duration(job.RunTTLSecs) * time.Second)
-		run.ExpiresAt = &exp
-	} else if cs.defaultRunTTLSecs > 0 {
-		exp := time.Now().Add(time.Duration(cs.defaultRunTTLSecs) * time.Second)
-		run.ExpiresAt = &exp
+	var decision cronJobDecision
+	err := cs.withCronFireTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+		var txErr error
+		decision, txErr = cs.fireJobInTx(txCtx, tx, &job, &run, ttl)
+		return txErr
+	})
+	if err != nil {
+		cs.handleCronJobFireError(ctx, &job, fire, fireKey, ttl, err)
+		return
+	}
+	cs.markHandled(job.ID, fire.scheduledAt)
+
+	switch decision.status {
+	case cronStatusDuplicate:
+		// Another scheduler, or an earlier load, already decided this fire.
+		slog.Debug("cron fire already claimed", "job_id", job.ID, "project_id", job.ProjectID, "fire_key", fireKey)
+		return
+	case cronStatusSkipped:
+		slog.Info("skipping cron fire", "job_id", job.ID, "project_id", job.ProjectID,
+			"fire_key", fireKey, "reason", decision.reason)
+	case cronStatusError:
+		slog.Error("refusing cron fire", "job_id", job.ID, "project_id", job.ProjectID,
+			"fire_key", fireKey, "reason", decision.reason)
+	default:
+		slog.Info("cron run enqueued", "job_id", job.ID, "project_id", job.ProjectID, "run_id", run.ID,
+			"scheduled_at", fire.scheduledAt, "catch_up", fire.catchUp)
+		if len(decision.replaced) > 0 {
+			slog.Info("canceled active runs for cron fire",
+				"job_id", job.ID, "canceled", len(decision.replaced), "policy", "cancel_running")
+			cs.processCanceledRuns(ctx, job.ID, decision.replaced)
+		}
+	}
+	cs.recordCronTrigger(ctx, decision.status)
+}
+
+// fireJobInTx claims the fire and creates its run. A fire that is decided
+// without a run returns nil so that its claim commits and nothing replays it;
+// an error rolls the claim back so that the next load tries again.
+func (cs *CronScheduler) fireJobInTx(
+	ctx context.Context,
+	tx store.DBTX,
+	job *domain.Job,
+	run *domain.JobRun,
+	ttl time.Duration,
+) (cronJobDecision, error) {
+	claimed, err := cs.store.TryAcquireCronFire(ctx, job.ProjectID, run.IdempotencyKey, ttl)
+	if err != nil {
+		return cronJobDecision{}, fmt.Errorf("claim cron fire: %w", err)
+	}
+	if !claimed {
+		return cronJobDecision{status: cronStatusDuplicate}, nil
 	}
 
 	switch job.CronOverlapPolicy {
+	case "", domain.OverlapPolicyAllow, domain.OverlapPolicyCancelRunning:
 	case domain.OverlapPolicySkip:
 		active, err := cs.store.CountActiveRunsForJob(ctx, job.ID)
 		if err != nil {
-			slog.Error("failed to count active runs for job", "job_id", job.ID, "error", err)
-			if cs.metrics != nil {
-				cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "error")))
-			}
-			return
+			return cronJobDecision{}, fmt.Errorf("count active runs for job: %w", err)
 		}
 		if active > 0 {
-			slog.Info("skipping cron trigger: job has active runs",
-				"job_id", job.ID, "active", active, "policy", "skip")
-			if cs.metrics != nil {
-				cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "skipped")))
-			}
-			return
+			return cronJobDecision{status: cronStatusSkipped, reason: "job has active runs, policy skip"}, nil
 		}
-
-	case domain.OverlapPolicyAllow:
-		// Default: always enqueue.
-
 	default:
-		// Treat unknown/empty as allow for forward compatibility.
+		return cronJobDecision{status: cronStatusError, reason: "unknown overlap policy " + string(job.CronOverlapPolicy)}, nil
 	}
 
-	err := cs.withCronAdmissionGuard(ctx, &job, func(enqueueCtx context.Context, tx store.DBTX) error {
-		if tx != nil && cs.queue != nil {
-			return cs.queue.EnqueueInTx(enqueueCtx, tx, &run)
-		}
-		return queue.EnqueueWithRetry(enqueueCtx, cs.queue, &run, queue.DefaultInternalEnqueueRetryConfig())
-	})
-	if err != nil {
-		if errors.Is(err, domain.ErrIdempotencyConflict) {
-			if cs.metrics != nil {
-				cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "skipped")))
-			}
-			slog.Info("skipping duplicate cron fire", "job_id", job.ID, "project_id", job.ProjectID, "fire_key", fireKey)
-			return
-		}
+	if err := cs.checkCronAdmission(ctx, tx, job); err != nil {
 		if isCronAdmissionLimitError(err) {
-			if cs.metrics != nil {
-				cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "skipped")))
-			}
-			slog.Info("skipping cron trigger: admission limit exceeded", "job_id", job.ID, "project_id", job.ProjectID, "error", err)
-			return
+			return cronJobDecision{status: cronStatusSkipped, reason: err.Error()}, nil
 		}
-		slog.Error("failed to enqueue cron run", "job_id", job.ID, "project_id", job.ProjectID, "error", err)
-		if cs.metrics != nil {
-			cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "error")))
-		}
-		return
+		return cronJobDecision{}, err
+	}
+	if err := cs.applyCronRunTiming(ctx, job, run); err != nil {
+		return cronJobDecision{}, err
 	}
 
+	if tx != nil && cs.queue != nil {
+		err = cs.queue.EnqueueInTx(ctx, tx, run)
+	} else {
+		err = queue.EnqueueWithRetry(ctx, cs.queue, run, queue.DefaultInternalEnqueueRetryConfig())
+	}
+	if err != nil {
+		return cronJobDecision{}, fmt.Errorf("enqueue cron run: %w", err)
+	}
+
+	decision := cronJobDecision{status: cronStatusSuccess}
 	if job.CronOverlapPolicy == domain.OverlapPolicyCancelRunning {
-		canceledRuns, cancelErr := cs.cancelActiveRunsForReplacement(ctx, job.ID, run.ID,
+		// The new run is written first, and a failed cancel keeps it.
+		replaced, cancelErr := cs.cancelActiveRunsForReplacement(ctx, job.ID, run.ID,
 			"canceled by cron overlap policy: cancel_running")
 		if cancelErr != nil {
-			slog.Error("failed to cancel active runs after cron enqueue", "job_id", job.ID, "error", cancelErr)
-			if cs.metrics != nil {
-				cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "error")))
-			}
-			return
+			slog.Error("failed to cancel active runs for cron fire", "job_id", job.ID, "error", cancelErr)
+			cs.recordCronTrigger(ctx, cronStatusError)
 		}
-		if len(canceledRuns) > 0 {
-			slog.Info("canceled active runs after cron enqueue",
-				"job_id", job.ID, "canceled", len(canceledRuns), "policy", "cancel_running")
-			cs.processCanceledRuns(ctx, job.ID, canceledRuns)
+		decision.replaced = replaced
+	}
+	return decision, nil
+}
+
+// handleCronJobFireError deals with a rolled back fire. A refused enqueue is a
+// decision, so it is claimed; anything else stays unclaimed and is replayed.
+func (cs *CronScheduler) handleCronJobFireError(
+	ctx context.Context,
+	job *domain.Job,
+	fire cronFire,
+	fireKey string,
+	ttl time.Duration,
+	err error,
+) {
+	duplicate := errors.Is(err, domain.ErrIdempotencyConflict)
+	if duplicate || isCronAdmissionLimitError(err) {
+		cs.recordCronClaim(ctx, job.ProjectID, fireKey, ttl)
+		cs.markHandled(job.ID, fire.scheduledAt)
+		cs.recordCronTrigger(ctx, cronStatusSkipped)
+		slog.Info("skipping cron fire", "job_id", job.ID, "project_id", job.ProjectID,
+			"fire_key", fireKey, "reason", err.Error())
+		return
+	}
+	cs.recordCronTrigger(ctx, cronStatusError)
+	slog.Error("cron fire failed", "job_id", job.ID, "project_id", job.ProjectID, "fire_key", fireKey, "error", err)
+}
+
+// applyCronRunTiming delays a run that fires outside the execution window until
+// the window opens, and starts its TTL from that moment.
+func (cs *CronScheduler) applyCronRunTiming(ctx context.Context, job *domain.Job, run *domain.JobRun) error {
+	now := cs.now()
+	startsAt := time.Now()
+
+	if job.ExecutionWindowCron != "" {
+		timezone, err := cs.cronWindowTimezone(ctx, job)
+		if err != nil {
+			return err
+		}
+		opens, err := domain.ExecutionWindowOpensAt(job.ExecutionWindowCron, timezone, now)
+		if err != nil {
+			return fmt.Errorf("evaluate execution window: %w", err)
+		}
+		if opens.After(now) {
+			run.ScheduledAt = &opens
+			startsAt = opens
 		}
 	}
 
-	if cs.metrics != nil {
-		cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "success")))
+	ttlSecs := job.RunTTLSecs
+	if ttlSecs <= 0 {
+		ttlSecs = cs.defaultRunTTLSecs
 	}
+	if ttlSecs > 0 {
+		expires := startsAt.Add(time.Duration(ttlSecs) * time.Second)
+		run.ExpiresAt = &expires
+	}
+	return nil
+}
 
-	slog.Info("cron run enqueued", "job_id", job.ID, "project_id", job.ProjectID, "run_id", run.ID)
+// cronWindowTimezone matches the API trigger path: the job's time zone, else the
+// project's.
+func (cs *CronScheduler) cronWindowTimezone(ctx context.Context, job *domain.Job) (string, error) {
+	limits, ok := cs.store.(CronAdmissionStore)
+	if job.Timezone != "" || !ok {
+		return job.Timezone, nil
+	}
+	quota, err := limits.GetProjectQuota(ctx, job.ProjectID)
+	if err != nil {
+		return "", fmt.Errorf("get cron project timezone: %w", err)
+	}
+	if quota == nil {
+		return "", nil
+	}
+	return quota.Timezone, nil
 }
 
 func (cs *CronScheduler) cancelActiveRunsForReplacement(ctx context.Context, jobID string, replacementRunID string, reason string) ([]store.CanceledRun, error) {
+	if s, ok := cs.store.(cronFireCanceler); ok {
+		return s.CancelRunsReplacedByCronFire(ctx, jobID, replacementRunID, reason)
+	}
 	if s, ok := cs.store.(cronCancelExceptStore); ok {
 		return s.CancelActiveRunsForJobExcept(ctx, jobID, replacementRunID, reason)
 	}
 	return cs.store.CancelActiveRunsForJob(ctx, jobID, reason)
 }
 
-func (cs *CronScheduler) withCronAdmissionGuard(ctx context.Context, job *domain.Job, fn func(context.Context, store.DBTX) error) error {
-	limits, ok := cs.store.(CronAdmissionStore)
-	if !ok {
-		return fn(ctx, nil)
-	}
-
+// withCronFireTx runs one fire in a transaction. A store without transactions
+// runs it directly with a nil tx.
+func (cs *CronScheduler) withCronFireTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
 	if txer, ok := cs.store.(cronAdmissionTransactioner); ok {
-		return txer.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
-			if _, err := tx.Exec(txCtx, "SELECT pg_advisory_xact_lock($1)", cronAdmissionLockID(job.ProjectID)); err != nil {
-				return fmt.Errorf("acquire cron admission lock: %w", err)
-			}
-			if err := checkCronAdmissionLimits(txCtx, limits, job); err != nil {
-				return err
-			}
-			return fn(txCtx, tx)
-		})
-	}
-
-	if err := checkCronAdmissionLimits(ctx, limits, job); err != nil {
-		return err
+		return txer.WithTx(ctx, fn)
 	}
 	return fn(ctx, nil)
+}
+
+// checkCronAdmission applies project quotas and the job rate limit. The advisory
+// lock is held to the end of the fire transaction, so two fires cannot take the
+// same quota slot.
+func (cs *CronScheduler) checkCronAdmission(ctx context.Context, tx store.DBTX, job *domain.Job) error {
+	limits, ok := cs.store.(CronAdmissionStore)
+	if !ok {
+		return nil
+	}
+	if tx != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", cronAdmissionLockID(job.ProjectID)); err != nil {
+			return fmt.Errorf("acquire cron admission lock: %w", err)
+		}
+	}
+	return checkCronAdmissionLimits(ctx, limits, job)
 }
 
 func checkCronAdmissionLimits(ctx context.Context, limits CronAdmissionStore, job *domain.Job) error {
@@ -477,18 +622,24 @@ func isCronAdmissionLimitError(err error) bool {
 		errors.Is(err, errCronProjectExecutingQuotaExceeded) ||
 		errors.Is(err, errCronProjectDailyCostQuotaExceeded) ||
 		errors.Is(err, errCronJobRateLimitExceeded) ||
+		errors.Is(err, queue.ErrEnqueueThrottled) ||
 		errors.Is(err, usage.ErrOverLimit)
 }
 
+// triggerWorkflow runs the fire the cron timer of a workflow schedule is due for.
 func (cs *CronScheduler) triggerWorkflow(ctx context.Context, workflow domain.Workflow) {
-	current, ok := cs.currentWorkflowForFire(ctx, workflow)
+	cs.fireWorkflow(ctx, workflow, cs.timerFire(parseCronSchedule(workflow.Cron, workflow.CronTimezone)))
+}
+
+func (cs *CronScheduler) fireWorkflow(ctx context.Context, loaded domain.Workflow, fire cronFire) {
+	workflow, ok := cs.currentWorkflowForFire(ctx, loaded)
 	if !ok {
 		return
 	}
-	workflow = current
-	cs.withCronFireLock(ctx, workflow.ProjectID, "workflow", workflow.ID, func(lockCtx context.Context, fireKey string) {
-		cs.triggerWorkflowLocked(lockCtx, workflow, fireKey)
-	})
+	if fire.catchUp && !fire.scheduledAt.After(workflow.UpdatedAt) {
+		return
+	}
+	cs.startCronWorkflowRun(ctx, workflow, fire)
 }
 
 // currentWorkflowForFire is the workflow counterpart of currentJobForFire.
@@ -501,7 +652,7 @@ func (cs *CronScheduler) currentWorkflowForFire(ctx context.Context, loaded doma
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			slog.Info("skipping cron fire: workflow no longer exists", "workflow_id", loaded.ID, "project_id", loaded.ProjectID)
-			cs.recordCronTrigger(ctx, "skipped")
+			cs.recordCronTrigger(ctx, cronStatusSkipped)
 			return loaded, false
 		}
 		slog.Warn("cron fire could not re-read workflow; using loaded definition", "workflow_id", loaded.ID, "project_id", loaded.ProjectID, "error", err)
@@ -513,52 +664,104 @@ func (cs *CronScheduler) currentWorkflowForFire(ctx context.Context, loaded doma
 	if !current.Enabled || current.Cron == "" {
 		slog.Info("skipping cron fire: workflow is disabled or has no schedule",
 			"workflow_id", loaded.ID, "project_id", loaded.ProjectID, "enabled", current.Enabled)
-		cs.recordCronTrigger(ctx, "skipped")
+		cs.recordCronTrigger(ctx, cronStatusSkipped)
 		return loaded, false
 	}
 	return *current, true
 }
 
-func (cs *CronScheduler) triggerWorkflowLocked(ctx context.Context, workflow domain.Workflow, fireKey string) {
+func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow domain.Workflow, fire cronFire) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "cron.TriggerWorkflow")
 	defer span.End()
+
+	fireKey := cronFireKey(workflow.ID, fire.scheduledAt)
+	now := cs.now()
+	ttl := cronFireTTL(parseCronSchedule(workflow.Cron, workflow.CronTimezone), fire.scheduledAt, now)
+	replay, replayable := cs.store.(cronWorkflowFireStore)
+	claimTTL := ttl
+	if replayable {
+		claimTTL = cronWorkflowFireLease
+	}
+
+	claimed, err := cs.store.TryAcquireCronFire(ctx, workflow.ProjectID, fireKey, claimTTL)
+	if err != nil {
+		slog.Warn("cron fire claim failed", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "fire_key", fireKey, "error", err)
+		cs.recordCronTrigger(ctx, cronStatusError)
+		return
+	}
+	if !claimed {
+		// A claim older than the lease was kept, so its run exists.
+		if now.Sub(fire.scheduledAt) > cronWorkflowFireLease {
+			cs.markHandled(workflow.ID, fire.scheduledAt)
+		}
+		slog.Info("cron fire skipped: fire key already claimed", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "fire_key", fireKey)
+		return
+	}
+
+	// decided keeps the claim, so the fire is not replayed.
+	decided := func() {
+		if replayable {
+			if err := replay.KeepCronFire(ctx, workflow.ProjectID, fireKey, ttl); err != nil {
+				slog.Warn("failed to keep cron fire claim", "workflow_id", workflow.ID, "fire_key", fireKey, "error", err)
+				return
+			}
+		}
+		cs.markHandled(workflow.ID, fire.scheduledAt)
+	}
+
+	if replayable {
+		exists, err := replay.CronWorkflowRunExists(ctx, workflow.ProjectID, workflow.ID, fireKey)
+		if err != nil {
+			slog.Error("failed to look up cron workflow run", "workflow_id", workflow.ID, "fire_key", fireKey, "error", err)
+			cs.recordCronTrigger(ctx, cronStatusError)
+			return
+		}
+		if exists {
+			decided()
+			return
+		}
+	}
 
 	expr, _ := cronExpressionWithValidatedTimezone(workflow.Cron, workflow.CronTimezone)
 	if expr == "" {
 		expr = workflow.Cron
 	}
-	cs.recordCronDrift(ctx, expr)
+	if !fire.catchUp {
+		cs.recordCronDrift(ctx, expr)
+	}
 
-	if workflow.SkipIfRunning {
+	if workflow.SkipIfRunning || workflow.MaxConcurrentRuns > 0 {
 		running, err := cs.store.CountRunningWorkflowRuns(ctx, workflow.ID)
 		if err != nil {
 			slog.Error("failed to count running workflow runs", "workflow_id", workflow.ID, "error", err)
-			if cs.metrics != nil {
-				cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "error")))
-			}
+			cs.recordCronTrigger(ctx, cronStatusError)
 			return
 		}
-		if running > 0 {
+		overLimit := workflow.MaxConcurrentRuns > 0 && running >= workflow.MaxConcurrentRuns
+		if overLimit || (workflow.SkipIfRunning && running > 0) {
 			slog.Info("skipping cron workflow trigger because run is active", "workflow_id", workflow.ID, "running", running)
-			if cs.metrics != nil {
-				cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "skipped")))
-			}
+			cs.recordCronTrigger(ctx, cronStatusSkipped)
+			decided()
 			return
 		}
 	}
 
-	if _, err := cs.workflowTrigger.TriggerWorkflow(ctx, workflow.ID, workflow.ProjectID, nil, domain.TriggerCron, nil, map[string]string{"cron_fire_key": fireKey}); err != nil {
-		slog.Error("failed to trigger cron workflow", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "error", err)
-		if cs.metrics != nil {
-			cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "error")))
+	if _, err := cs.workflowTrigger.TriggerWorkflow(ctx, workflow.ID, workflow.ProjectID, nil, domain.TriggerCron, nil, cronWorkflowTags(fireKey, fire)); err != nil {
+		if isCronAdmissionLimitError(err) {
+			slog.Info("skipping cron workflow trigger: admission limit exceeded", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "error", err)
+			cs.recordCronTrigger(ctx, cronStatusSkipped)
+			decided()
+			return
 		}
+		slog.Error("failed to trigger cron workflow", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "error", err)
+		cs.recordCronTrigger(ctx, cronStatusError)
 		return
 	}
-	if cs.metrics != nil {
-		cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "success")))
-	}
+	decided()
+	cs.recordCronTrigger(ctx, cronStatusSuccess)
 
-	slog.Info("cron workflow triggered", "workflow_id", workflow.ID, "project_id", workflow.ProjectID)
+	slog.Info("cron workflow triggered", "workflow_id", workflow.ID, "project_id", workflow.ProjectID,
+		"scheduled_at", fire.scheduledAt, "catch_up", fire.catchUp)
 }
 
 // processCanceledRuns handles side effects for runs canceled by the
@@ -606,76 +809,6 @@ func cronExpressionWithValidatedTimezone(expr, timezone string) (string, error) 
 		return "", fmt.Errorf("invalid cron timezone %q: %w", timezone, err)
 	}
 	return cronExpressionWithTimezone(expr, timezone), nil
-}
-
-func (cs *CronScheduler) withCronFireLock(ctx context.Context, projectID, kind, id string, fn func(context.Context, string)) {
-	fireKey := cronFireKey(kind, id, cs.now().UTC())
-	acquiredFire, err := cs.store.TryAcquireCronFire(ctx, projectID, fireKey, cronFireDedupeTTL())
-	if err != nil {
-		slog.Warn("cron fire idempotency claim failed", "kind", kind, "id", id, "project_id", projectID, "fire_key", fireKey, "error", err)
-		return
-	}
-	if !acquiredFire {
-		slog.Info("cron fire skipped: durable fire key already claimed", "kind", kind, "id", id, "project_id", projectID, "fire_key", fireKey)
-		return
-	}
-
-	locker, ok := cs.store.(AdvisoryLocker)
-	if !ok {
-		fn(ctx, fireKey)
-		return
-	}
-
-	acquired, err := runWithOptionalAdvisoryLock(ctx, locker, cronFireLockID(fireKey), func(lockCtx context.Context) error {
-		fn(lockCtx, fireKey)
-		return nil
-	})
-	if err != nil {
-		slog.Warn("cron fire advisory lock failed", "kind", kind, "id", id, "error", err)
-		return
-	}
-	if !acquired {
-		slog.Info("cron fire skipped: another scheduler owns fire", "kind", kind, "id", id)
-	}
-}
-
-func cronFireKey(kind, id string, now time.Time) string {
-	const prefix = "cron:"
-	const maxInt64Digits = 20
-	size := len(prefix) + len(kind) + 1 + len(id) + 1 + maxInt64Digits
-	if size <= 96 {
-		var buf [96]byte
-		out := append(buf[:0], prefix...)
-		out = append(out, kind...)
-		out = append(out, ':')
-		out = append(out, id...)
-		out = append(out, ':')
-		out = strconv.AppendInt(out, cronFireUnixMinute(now), 10)
-		return string(out)
-	}
-	out := make([]byte, 0, size)
-	out = append(out, prefix...)
-	out = append(out, kind...)
-	out = append(out, ':')
-	out = append(out, id...)
-	out = append(out, ':')
-	out = strconv.AppendInt(out, cronFireUnixMinute(now), 10)
-	return string(out)
-}
-
-func cronFireUnixMinute(now time.Time) int64 {
-	unix := now.Unix()
-	return unix - unix%60
-}
-
-func cronFireDedupeTTL() time.Duration {
-	return 25 * time.Hour
-}
-
-func cronFireLockID(key string) int64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(key))
-	return int64(h.Sum64() >> 1)
 }
 
 func cronAdmissionLockID(projectID string) int64 {

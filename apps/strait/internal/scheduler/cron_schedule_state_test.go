@@ -138,7 +138,7 @@ func TestTRIG008_UpdateRacesFire(t *testing.T) {
 		runs := sink.snapshot()
 		require.Len(t, runs, 1, "the fire key admits exactly one run for the minute")
 		assert.Contains(t, []int{1, 2}, runs[0].JobVersion, "the run uses the old or the new definition")
-		assert.Equal(t, cronFireKey("job", "job-race", fireAt), runs[0].IdempotencyKey)
+		assert.Equal(t, cronFireKey("job-race", fireAt), runs[0].IdempotencyKey)
 	})
 
 	t.Run("TRIG-008 an update that lands before the fire is used by the fire", func(t *testing.T) {
@@ -271,7 +271,7 @@ func TestTRIG010_ResumeDoesNotReplayMissedFires(t *testing.T) {
 		runs := sink.snapshot()
 		require.Len(t, runs, 1)
 		assert.Equal(t, domain.TriggerCron, runs[0].TriggeredBy)
-		assert.Equal(t, cronFireKey("job", "job-resume", time.Date(2026, time.June, 1, 9, 15, 0, 0, time.UTC)), runs[0].IdempotencyKey)
+		assert.Equal(t, cronFireKey("job-resume", time.Date(2026, time.June, 1, 9, 15, 0, 0, time.UTC)), runs[0].IdempotencyKey)
 	})
 }
 
