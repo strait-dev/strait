@@ -29,7 +29,7 @@ var clauseRe = regexp.MustCompile(`(?i)\bskip\s+locked\b`)
 // vendored lists the PgQue SQL, which changes through its own update step and is
 // not Strait's queue code.
 var vendored = []string{
-	"migrations/000306_pgque_vendor.up.sql",
+	"migrations/000001_extensions_pgque.up.sql",
 }
 
 // skippedDirs are never scanned. The v1 migrations are an archive that no binary

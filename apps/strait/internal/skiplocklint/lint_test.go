@@ -88,14 +88,14 @@ func TestScanFindsEveryForm(t *testing.T) {
 func TestScanIgnores(t *testing.T) {
 	const clause = "FOR UPDATE SKIP LOCKED"
 	assert.Empty(t, scanTree(t, map[string]string{
-		"internal/a/comment.go":                 "package a\n\n// " + clause + "\n",
-		"internal/a/sqlcomment.go":              "package a\n\nconst q = `SELECT 1 -- " + clause + "\n/* " + clause + " */`\n",
-		"internal/a/q_test.go":                  "package a\n\nconst q = \"" + clause + "\"\n",
-		"internal/a/testdata/q.sql":             clause + ";",
-		"migrations/000011_x.up.sql":            "-- " + clause + "\n/* /* nested */ " + clause + " */\nSELECT 1;",
-		"migrations/v1/000001_old.up.sql":       clause + ";",
-		"migrations/000306_pgque_vendor.up.sql": clause + ";",
-		"docs/notes.md":                         clause,
+		"internal/a/comment.go":                     "package a\n\n// " + clause + "\n",
+		"internal/a/sqlcomment.go":                  "package a\n\nconst q = `SELECT 1 -- " + clause + "\n/* " + clause + " */`\n",
+		"internal/a/q_test.go":                      "package a\n\nconst q = \"" + clause + "\"\n",
+		"internal/a/testdata/q.sql":                 clause + ";",
+		"migrations/000011_x.up.sql":                "-- " + clause + "\n/* /* nested */ " + clause + " */\nSELECT 1;",
+		"migrations/v1/000001_old.up.sql":           clause + ";",
+		"migrations/000001_extensions_pgque.up.sql": clause + ";",
+		"docs/notes.md":                             clause,
 	}))
 }
 
@@ -154,7 +154,7 @@ func TestRepositoryUsesOnlyTheAllowList(t *testing.T) {
 // ceilings is the number of uses each owner may still hold. It only goes down:
 // raising a number or adding an owner needs a change to the queue rule itself.
 var ceilings = map[string]int{
-	"P3-13": 22,
+	"P3-13": 19,
 	"P3-22": 1,
 	"P4":    3,
 	"P5":    3,

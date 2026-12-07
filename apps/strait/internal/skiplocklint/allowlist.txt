@@ -21,7 +21,4 @@ internal/store/notification_channels.go 1 P6 notification delivery claim
 internal/store/webhook_deliveries.go 1 P6 webhook delivery claim
 internal/store/audit_deadletter.go 1 G audit dead letter drain
 
-migrations/000226_claim_table_reconciler_and_trigger_limit.up.sql 1 P3-13 claim reconciler function
-migrations/000231_add_queue_name.down.sql 1 P3-13 claim function
-migrations/000231_add_queue_name.up.sql 1 P3-13 claim function
-migrations/000300_batchlog_queue_routing_and_cleanup.up.sql 2 P3-13 ready-queue functions
+migrations/000003_jobs.up.sql 2 P3-13 queue fan-out trigger function
