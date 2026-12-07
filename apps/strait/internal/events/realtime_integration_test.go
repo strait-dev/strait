@@ -84,8 +84,17 @@ func TestRealtimeOverRedis(t *testing.T) {
 		relay, _ := f.relay(t, live)
 		testutil.MustCreateRun(t, f.ctx, f.queries, f.job, nil)
 
-		require.NoError(t, relay.Drain(f.ctx))
-		f.exec(t, `UPDATE event_outbox SET published_at = NULL, exported_at = NULL`)
+		// The mark fails after the live update went out, so the pass rolls back and runs again.
+		f.exec(t, `
+			CREATE OR REPLACE FUNCTION outbox_test_refuse_mark() RETURNS trigger LANGUAGE plpgsql
+			AS $$ BEGIN RAISE EXCEPTION 'mark refused'; END $$`)
+		f.exec(t, `
+			CREATE TRIGGER outbox_test_refuse_mark BEFORE UPDATE ON event_outbox
+			FOR EACH STATEMENT EXECUTE FUNCTION outbox_test_refuse_mark()`)
+		repair := func() { f.exec(t, `DROP TRIGGER IF EXISTS outbox_test_refuse_mark ON event_outbox`) }
+		defer repair()
+		require.Error(t, relay.Drain(f.ctx))
+		repair()
 		require.NoError(t, relay.Drain(f.ctx))
 
 		first, ok := receive(t, sub, 5*time.Second)

@@ -577,6 +577,7 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		workflow_step_runs, workflow_runs, workflow_version_steps,
 		workflow_versions, workflow_steps, workflows,
 		webhook_deliveries, webhook_subscriptions,
+		notification_deliveries, notification_channels,
 		api_keys, cli_device_codes, job_versions, run_events,
 		event_triggers, record_checkpoints, record_legal_holds,
 		audit_events_deadletter, tag_policies,
