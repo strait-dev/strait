@@ -533,11 +533,10 @@ CREATE INDEX idx_runs_project_state ON runs (project_id, state, created_at DESC)
 -- tenant-index: definition-lookup
 CREATE INDEX idx_runs_definition_created ON runs (definition_id, created_at DESC);
 
-CREATE INDEX idx_runs_queued ON runs (project_id, queue_name, priority DESC, queued_at)
-    WHERE state = 'queued';
-
+-- Every scan of the runs that are not final, by state or by state and job. Finished runs are not
+-- in it, so it stays the size of the backlog however long history grows.
 -- tenant-index: queue-scan
-CREATE INDEX idx_runs_unfinished ON runs (updated_at)
+CREATE INDEX idx_runs_live ON runs (state, definition_id)
     WHERE state IN ('scheduled', 'queued', 'running', 'waiting', 'paused');
 
 CREATE INDEX idx_runs_finished ON runs (project_id, finished_at)
@@ -549,11 +548,10 @@ CREATE INDEX idx_runs_dead_letter ON runs (project_id, definition_id)
 -- tenant-index: queue-scan
 CREATE INDEX idx_runs_due ON runs (scheduled_at) WHERE state = 'scheduled';
 
+-- Retry releases (queued) and snooze wakes (waiting).
 -- tenant-index: queue-scan
-CREATE INDEX idx_runs_retry_due ON runs (next_retry_at)
-    WHERE state = 'queued' AND next_retry_at IS NOT NULL;
-CREATE INDEX idx_runs_snooze_due ON runs (next_retry_at)
-    WHERE state = 'waiting' AND next_retry_at IS NOT NULL;
+CREATE INDEX idx_runs_wake_due ON runs (state, next_retry_at)
+    WHERE next_retry_at IS NOT NULL AND state IN ('queued', 'waiting');
 
 -- tenant-index: queue-scan
 CREATE INDEX idx_runs_expires ON runs (expires_at)
@@ -569,9 +567,6 @@ CREATE INDEX idx_runs_idempotency ON runs (definition_id, idempotency_key)
 
 -- tenant-index: parent-lookup
 CREATE INDEX idx_runs_parent ON runs (parent_run_id, created_at) WHERE parent_run_id IS NOT NULL;
-
--- tenant-index: parent-lookup
-CREATE INDEX idx_runs_root ON runs (root_run_id) WHERE root_run_id IS NOT NULL;
 
 -- tenant-index: parent-lookup
 CREATE INDEX idx_runs_replay_of ON runs (replay_of_run_id) WHERE replay_of_run_id IS NOT NULL;
@@ -628,8 +623,6 @@ CREATE TABLE run_slots (
     CONSTRAINT run_slots_pkey PRIMARY KEY (run_id)
 )
 WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
-
-CREATE INDEX idx_run_slots_project ON run_slots (project_id, environment_id, definition_id);
 
 -- tenant-index: definition-lookup
 CREATE INDEX idx_run_slots_definition ON run_slots (definition_id, concurrency_key);

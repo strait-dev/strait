@@ -376,7 +376,7 @@ func (c *snapshotCollector) collect() healthSnapshot {
 	snap.IndexDeadItems = -1
 	_ = testDB.Pool.QueryRow(c.ctx, `
 		SELECT COALESCE(dead_items, -1)
-		FROM pgstatindex('idx_runs_queued')
+		FROM pgstatindex('idx_runs_live')
 	`).Scan(&snap.IndexDeadItems)
 
 	_ = testDB.Pool.QueryRow(c.ctx, `

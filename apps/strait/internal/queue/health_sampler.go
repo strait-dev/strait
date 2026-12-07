@@ -178,7 +178,7 @@ func (h *HealthSampler) sampleIndexHealth(ctx context.Context) {
 	// is not installed (common on managed Postgres without explicit
 	// CREATE EXTENSION), hasPgstatindex skips this query so Postgres does
 	// not log an ERROR for every sampler tick.
-	const q = `SELECT COALESCE(dead_items, 0) FROM pgstatindex('idx_runs_queued'::regclass)`
+	const q = `SELECT COALESCE(dead_items, 0) FROM pgstatindex('idx_runs_live'::regclass)`
 	var deadItems int64
 	if err := h.db.QueryRow(ctx, q).Scan(&deadItems); err != nil {
 		h.logger.Debug("queue health sample: pgstatindex query failed", "error", err)
