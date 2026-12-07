@@ -580,7 +580,7 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		worker_tasks, workers,
 		runs, run_attempts, run_slots, secrets, connections, job_dependencies, jobs, job_groups,
 		environments, endpoint_circuit_state, project_settings, project_tombstones,
-		organizations, org_members,
+		organizations, org_members, org_former_members,
 		run_checkpoints, run_outputs,
 		projects, usage_daily, billing_cost_events, cost_budgets, cost_stats_hourly,
 		outbox_claims, outbox_batches, enqueue_outbox,

@@ -128,3 +128,60 @@ func TestStoredClaimMappings(t *testing.T) {
 		require.ErrorIs(t, err, access.ErrForbidden)
 	})
 }
+
+// Regression contract: removing a person must not turn their sign-in token into
+// a machine's.
+func TestClaimMappingsRefusePeople(t *testing.T) {
+	f := newAccessFixture(t)
+	ctx := t.Context()
+	project, scope := f.project(t, "org-people")
+	elsewhere, elsewhereScope := f.project(t, "org-elsewhere")
+	for _, mapped := range []struct {
+		project string
+		scope   store.ProjectScope
+	}{{project.ID, scope}, {elsewhere.ID, elsewhereScope}} {
+		require.NoError(t, f.q.CreateOIDCClaimMapping(ctx, mapped.scope, &domain.OIDCClaimMapping{
+			ClaimName: "hd", ClaimValue: "acme.test", RoleID: f.roleID(t, mapped.project, "viewer"),
+		}))
+	}
+	org, err := f.q.ResolveOrgScope(ctx, "org-people")
+	require.NoError(t, err)
+	authenticate := func(subject, projectID string) error {
+		_, err := access.AuthenticateMachine(ctx, f.q,
+			access.MachineToken{Subject: subject, Claims: map[string]any{"hd": "acme.test"}}, projectID)
+		return err
+	}
+	require.NoError(t, authenticate("user-ada", project.ID))
+
+	t.Run("ACC-082 a member is refused, and stays refused once removed", func(t *testing.T) {
+		require.NoError(t, f.q.AddOrgMember(ctx, org, "user-ada", domain.OrgRoleMember))
+		require.ErrorIs(t, authenticate("user-ada", project.ID), access.ErrForbidden)
+
+		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-ada"))
+		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-ada"))
+
+		require.ErrorIs(t, authenticate("user-ada", project.ID), access.ErrForbidden)
+	})
+
+	t.Run("ACC-082 a member dropped by a sync stays refused", func(t *testing.T) {
+		owner := domain.OrgMember{UserID: "user-owner", Role: domain.OrgRoleOwner}
+		_, err := f.q.SyncOrgMembers(ctx, org, []domain.OrgMember{owner, {UserID: "user-bo", Role: domain.OrgRoleMember}})
+		require.NoError(t, err)
+		removed, err := f.q.SyncOrgMembers(ctx, org, []domain.OrgMember{owner})
+		require.NoError(t, err)
+		require.Equal(t, []string{"user-bo"}, removed)
+
+		require.ErrorIs(t, authenticate("user-bo", project.ID), access.ErrForbidden)
+	})
+
+	t.Run("a removal is remembered even for someone never synced", func(t *testing.T) {
+		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-early"))
+
+		require.ErrorIs(t, authenticate("user-early", project.ID), access.ErrForbidden)
+	})
+
+	t.Run("one organization's people say nothing about another's", func(t *testing.T) {
+		require.NoError(t, authenticate("user-ada", elsewhere.ID))
+		require.NoError(t, authenticate("user-owner", elsewhere.ID))
+	})
+}

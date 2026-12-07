@@ -76,6 +76,31 @@ func TestMachineRequests(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 	})
 
+	t.Run("ACC-082 a removed member's token is denied", func(t *testing.T) {
+		t.Parallel()
+		ms := machineStore(domain.ScopeStatsRead)
+		ms.HasOrgMembershipRecordFunc = func(_ context.Context, _ store.ProjectScope, userID string) (bool, error) {
+			return userID == "client-1", nil
+		}
+
+		w := machineRequest(t, ms, mapped(), http.MethodGet, "/v1/stats", "")
+
+		assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	})
+
+	t.Run("a machine token never grants itself a role", func(t *testing.T) {
+		t.Parallel()
+		ms := machineStore(domain.ScopeAll)
+		ms.GetOrgMembershipFunc = func(context.Context, store.ProjectScope, string) (domain.OrgMembership, error) {
+			return domain.OrgMembership{OrgID: "org-1", Role: domain.OrgRoleOwner}, nil
+		}
+
+		w := machineRequest(t, ms, mapped(), http.MethodPost, selfGrantPath, `{"role_id":"role-admin"}`)
+
+		assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+		assert.Empty(t, ms.AssignMemberRoleCalls())
+	})
+
 	t.Run("an admin mapping gives a machine no way to manage mappings", func(t *testing.T) {
 		t.Parallel()
 		w := machineRequest(t, machineStore(domain.ScopeAll), mapped(), http.MethodPost, "/v1/oidc-mappings",

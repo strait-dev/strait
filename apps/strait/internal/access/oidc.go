@@ -10,9 +10,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// MachineMappingStore reads a project's claim mappings.
+// MachineMappingStore reads a project's claim mappings and who its
+// organization knows as a person.
 type MachineMappingStore interface {
 	ListOIDCClaimMappings(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error)
+	HasOrgMembershipRecord(ctx context.Context, scope store.ProjectScope, userID string) (bool, error)
 }
 
 var _ MachineMappingStore = (*store.Queries)(nil)
@@ -64,7 +66,9 @@ func MappingScopes(mapping domain.OIDCClaimMapping) []string {
 
 // AuthenticateMachine admits a verified token that holds no project role. It
 // gets the scopes of every mapping of the project its claims match, never more
-// than its own scope claim allows. A token that matches none is refused.
+// than its own scope claim allows. A token that matches none is refused, and so
+// is one whose subject is or was a member of the project's organization:
+// mappings admit machines only.
 func AuthenticateMachine(ctx context.Context, mappings MachineMappingStore, token MachineToken, projectID string) (Actor, error) {
 	refused := deny(ErrForbidden, "no access to project")
 	if token.Subject == "" || uuid.Validate(projectID) != nil {
@@ -92,6 +96,13 @@ func AuthenticateMachine(ctx context.Context, mappings MachineMappingStore, toke
 	slices.Sort(scopes)
 	scopes = slices.Compact(scopes)
 	if len(scopes) == 0 {
+		return Actor{}, refused
+	}
+	person, err := mappings.HasOrgMembershipRecord(ctx, scope, token.Subject)
+	if err != nil {
+		return Actor{}, denyCause(ErrUnavailable, "unable to verify project access", err)
+	}
+	if person {
 		return Actor{}, refused
 	}
 	return Actor{Kind: KindMachine, ID: "oidc:" + token.Subject, ProjectID: projectID, Scopes: scopes}, nil

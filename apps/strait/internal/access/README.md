@@ -12,9 +12,9 @@ the API wires to the store and its caches.
   session token, refuses ended sessions, and admits the user to the project. An `Actor` with
   no `RoleID` may only grant themselves a role; the caller enforces that.
 - `AuthenticateMachine(ctx, mappings, token, projectID)` admits a verified OIDC token that
-  holds no project role, with the scopes its claim mappings give. `MappingScopes`,
-  `MachineClaimAllowed`, and `MachineScopeAllowed` are the rules a new mapping is checked
-  against.
+  holds no project role, with the scopes its claim mappings give. It refuses a subject that is
+  or was a member of the project's organization. `MappingScopes`, `MachineClaimAllowed`, and
+  `MachineScopeAllowed` are the rules a new mapping is checked against.
 - `SessionVerifier` verifies the token alone, and `KeySet` fetches and caches an issuer's
   signing keys.
 - `Authorize(ctx, Permissions, Actor, Request)` checks one permission in one project.
@@ -62,9 +62,9 @@ Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `api`.
 
 ## Data
 
-Reads `api_keys`, `oidc_claim_mappings`, `org_members`, `project_member_roles`,
-`project_roles`, `resource_policies`, `revoked_sessions`, and `tag_policies` through its
-seams.
+Reads `api_keys`, `oidc_claim_mappings`, `org_former_members`, `org_members`,
+`project_member_roles`, `project_roles`, `resource_policies`, `revoked_sessions`, and
+`tag_policies` through its seams.
 
 ## How it works
 

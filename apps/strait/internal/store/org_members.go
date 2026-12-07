@@ -39,7 +39,8 @@ func (q *Queries) AddOrgMember(ctx context.Context, org OrgScope, userID string,
 }
 
 // RemoveOrgMember ends a user's membership and, in the same transaction, every
-// role and resource grant they hold in the organization's projects. The rule
+// role and resource grant they hold in the organization's projects. The removal
+// is remembered even when the user was not recorded as a member yet. The rule
 // that a project keeps one admin does not hold back an offboarding: an
 // organization owner can grant themselves a role again.
 func (q *Queries) RemoveOrgMember(ctx context.Context, org OrgScope, userID string) error {
@@ -53,6 +54,9 @@ func (q *Queries) RemoveOrgMember(ctx context.Context, org OrgScope, userID stri
 		// The rows span the organization's projects, so no single project
 		// context applies.
 		return q.inProjectContext(ctx, "", func() error {
+			if _, err := q.ensureOrganization(ctx, org.OrgID()); err != nil {
+				return err
+			}
 			return q.removeOrgMembers(ctx, org.OrgID(), []string{userID})
 		})
 	})
@@ -121,7 +125,8 @@ func (q *Queries) SyncOrgMembers(ctx context.Context, org OrgScope, members []do
 }
 
 // removeOrgMembers deletes users from one organization and everything they hold
-// in its projects. The caller runs it in a transaction with no project set.
+// in its projects, and records that they were removed. The caller runs it in a
+// transaction with no project set, after the organization exists.
 func (q *Queries) removeOrgMembers(ctx context.Context, orgRef string, userIDs []string) error {
 	if len(userIDs) == 0 {
 		return nil
@@ -131,6 +136,9 @@ func (q *Queries) removeOrgMembers(ctx context.Context, orgRef string, userIDs [
 		`DELETE FROM resource_policies WHERE user_id = ANY($2::text[]) AND project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))`,
 		`DELETE FROM tag_policies WHERE user_id = ANY($2::text[]) AND project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))`,
 		`DELETE FROM org_members WHERE org_id = org_id_of($1) AND user_id = ANY($2::text[])`,
+		`INSERT INTO org_former_members (org_id, user_id)
+		 SELECT org_id_of($1), u.user_id FROM unnest($2::text[]) AS u(user_id)
+		 ON CONFLICT (org_id, user_id) DO UPDATE SET removed_at = now()`,
 	} {
 		if _, err := q.db.Exec(ctx, statement, orgRef, userIDs); err != nil {
 			return err
@@ -164,6 +172,30 @@ func (q *Queries) GetOrgMembership(ctx context.Context, scope ProjectScope, user
 	}
 	membership.Role = domain.OrgRole(role)
 	return membership, nil
+}
+
+// HasOrgMembershipRecord reports whether a user is, or was, a member of the
+// organization of a project. A project in no organization has no members.
+func (q *Queries) HasOrgMembershipRecord(ctx context.Context, scope ProjectScope, userID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.HasOrgMembershipRecord")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("check organization membership record: %w", err)
+	}
+	var recorded bool
+	if err := q.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM projects p
+			WHERE p.id = $1
+			  AND (EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = $2)
+			    OR EXISTS (SELECT 1 FROM org_former_members f WHERE f.org_id = p.org_id AND f.user_id = $2))
+		)`, projectID, userID,
+	).Scan(&recorded); err != nil {
+		return false, fmt.Errorf("check organization membership record: %w", err)
+	}
+	return recorded, nil
 }
 
 // requireOrgMember refuses a user outside the organization of a project. A

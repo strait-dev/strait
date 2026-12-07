@@ -78,7 +78,7 @@ Imports `internal/crypto`, `internal/domain`, `internal/store`. Imported by `int
 
 ## Data
 
-Owns `organizations`, `org_members`, `projects`, `project_settings`, `environments`,
+Owns `organizations`, `org_members`, `org_former_members`, `projects`, `project_settings`, `environments`,
 `secrets`, and `connections`. The SQL lives in `internal/store`. Deleting a project reads
 `job_runs` and `workflow_runs` and disables the project's jobs and workflows; archiving an
 environment pauses its jobs. The purge deletes every table of a project and then, with a purge

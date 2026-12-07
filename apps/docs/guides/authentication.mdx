@@ -183,6 +183,8 @@ The request names its project with `X-Project-Id`. When the token's subject hold
 
 A token whose subject holds no role in the project, such as a client-credentials token, is admitted only through a claim mapping of that project. Without a matching mapping it gets `403`.
 
+Mappings admit machines only. A token whose subject is a member of the project's organization, or was removed from it, is refused even when a mapping matches. A person gets access through a project role.
+
 ```bash
 curl -X POST "$STRAIT_BASE_URL/v1/oidc-mappings" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \

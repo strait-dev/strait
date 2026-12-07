@@ -177,6 +177,15 @@ CREATE TABLE org_members (
     CONSTRAINT org_members_user_id_check CHECK ((user_id <> ''::text))
 );
 
+-- Users an organization removed. A claim mapping never admits one of them: removing a person
+-- must not turn their sign-in token into a machine's.
+CREATE TABLE org_former_members (
+    org_id uuid NOT NULL,
+    user_id text NOT NULL,
+    removed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT org_former_members_user_id_check CHECK ((user_id <> ''::text))
+);
+
 -- Sessions the sign-in service ended. A row outlives every token issued for its session.
 CREATE TABLE revoked_sessions (
     session_id text NOT NULL,
@@ -334,6 +343,9 @@ ALTER TABLE ONLY organizations
 ALTER TABLE ONLY org_members
     ADD CONSTRAINT org_members_pkey PRIMARY KEY (org_id, user_id);
 
+ALTER TABLE ONLY org_former_members
+    ADD CONSTRAINT org_former_members_pkey PRIMARY KEY (org_id, user_id);
+
 ALTER TABLE ONLY secrets
     ADD CONSTRAINT secrets_pkey PRIMARY KEY (id);
 
@@ -431,6 +443,9 @@ ALTER TABLE ONLY environments
 
 ALTER TABLE ONLY org_members
     ADD CONSTRAINT org_members_org_id_fkey FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY org_former_members
+    ADD CONSTRAINT org_former_members_org_id_fkey FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY secrets
     ADD CONSTRAINT secrets_environment_id_fkey FOREIGN KEY (project_id, environment_id) REFERENCES environments(project_id, id) ON DELETE CASCADE;

@@ -13,7 +13,7 @@ which keys, and which hashes and signatures it computes. Words come from the
 | API key | the key | its scopes | the key row |
 | Session token | a person | their project role and resource policies | `X-Project-Id`, checked against their organization |
 | OIDC token of a user with a role | a person | their project role, capped by the token's scopes | `X-Project-Id`, checked against their role |
-| OIDC token matching a claim mapping | a machine, `oidc:<subject>` | the mapping's role and scopes, capped by the token's scopes; never `*`, `api-keys:manage`, or `rbac:manage` | `X-Project-Id`, checked against `oidc_claim_mappings` |
+| OIDC token matching a claim mapping | a machine, `oidc:<subject>` | the mapping's role and scopes, capped by the token's scopes; never `*`, `api-keys:manage`, or `rbac:manage` | `X-Project-Id`, checked against `oidc_claim_mappings`; refused when the subject is or was a member of the project's organization |
 | Run token | one run | the run | the run |
 | Management secret | the operator, or a person it names in `X-Actor-Id` | everything | `X-Project-Id` |
 
@@ -51,6 +51,10 @@ The dashboard owns who belongs to an organization. Strait keeps a copy in `org_m
 admits session users, limits who gets a project role, and names who may create organization
 keys. A missing row denies access, so a copy that lags fails closed for new members and open
 for departed ones until their removal arrives.
+
+A removal is also kept in `org_former_members`, in the same transaction, and a claim mapping
+refuses anyone found in either table. The subject of the token is matched against the member's
+user id. Removals made before Strait learned of a member are not known.
 
 All three routes require the internal secret, and replaying any of them is harmless:
 

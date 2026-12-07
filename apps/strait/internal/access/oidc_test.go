@@ -3,6 +3,7 @@ package access_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"strait/internal/access"
@@ -16,10 +17,17 @@ import (
 type claimMappings struct {
 	rows []domain.OIDCClaimMapping
 	err  error
+	// people are the subjects the organization knows as members, past or present.
+	people    []string
+	peopleErr error
 }
 
 func (m claimMappings) ListOIDCClaimMappings(context.Context, store.ProjectScope) ([]domain.OIDCClaimMapping, error) {
 	return m.rows, m.err
+}
+
+func (m claimMappings) HasOrgMembershipRecord(_ context.Context, _ store.ProjectScope, userID string) (bool, error) {
+	return slices.Contains(m.people, userID), m.peopleErr
 }
 
 func claimMapping(claim, value string, scopes, rolePermissions []string) domain.OIDCClaimMapping {
@@ -120,6 +128,24 @@ func TestMachineClaimMapping(t *testing.T) {
 			require.ErrorIs(t, err, access.ErrForbidden)
 		})
 	}
+
+	t.Run("ACC-082 a person of the organization is not a machine", func(t *testing.T) {
+		t.Parallel()
+		mappings := claimMappings{rows: deployer.rows, people: []string{"user-1"}}
+
+		_, err := authenticate(mappings, access.MachineToken{Subject: "user-1", Claims: map[string]any{"azp": "deploy-bot"}})
+
+		require.ErrorIs(t, err, access.ErrForbidden)
+	})
+
+	t.Run("an unreadable membership record admits nobody", func(t *testing.T) {
+		t.Parallel()
+		mappings := claimMappings{rows: deployer.rows, peopleErr: errors.New("down")}
+
+		_, err := authenticate(mappings, access.MachineToken{Subject: "c", Claims: map[string]any{"azp": "deploy-bot"}})
+
+		require.ErrorIs(t, err, access.ErrUnavailable)
+	})
 
 	t.Run("an unreadable mapping table admits nobody", func(t *testing.T) {
 		t.Parallel()

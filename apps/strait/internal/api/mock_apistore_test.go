@@ -504,6 +504,9 @@ var _ APIStore = &APIStoreMock{}
 //			GetWorkflowVersionByVersionIDFunc: func(ctx context.Context, workflowID string, versionID string) (*domain.WorkflowVersion, error) {
 //				panic("mock out the GetWorkflowVersionByVersionID method")
 //			},
+//			HasOrgMembershipRecordFunc: func(ctx context.Context, scope store.ProjectScope, userID string) (bool, error) {
+//				panic("mock out the HasOrgMembershipRecord method")
+//			},
 //			InsertBatchBufferItemFunc: func(ctx context.Context, item *domain.BatchBufferItem) error {
 //				panic("mock out the InsertBatchBufferItem method")
 //			},
@@ -1410,6 +1413,9 @@ type APIStoreMock struct {
 
 	// GetWorkflowVersionByVersionIDFunc mocks the GetWorkflowVersionByVersionID method.
 	GetWorkflowVersionByVersionIDFunc func(ctx context.Context, workflowID string, versionID string) (*domain.WorkflowVersion, error)
+
+	// HasOrgMembershipRecordFunc mocks the HasOrgMembershipRecord method.
+	HasOrgMembershipRecordFunc func(ctx context.Context, scope store.ProjectScope, userID string) (bool, error)
 
 	// InsertBatchBufferItemFunc mocks the InsertBatchBufferItem method.
 	InsertBatchBufferItemFunc func(ctx context.Context, item *domain.BatchBufferItem) error
@@ -3201,6 +3207,15 @@ type APIStoreMock struct {
 			// VersionID is the versionID argument value.
 			VersionID string
 		}
+		// HasOrgMembershipRecord holds details about calls to the HasOrgMembershipRecord method.
+		HasOrgMembershipRecord []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// UserID is the userID argument value.
+			UserID string
+		}
 		// InsertBatchBufferItem holds details about calls to the InsertBatchBufferItem method.
 		InsertBatchBufferItem []struct {
 			// Ctx is the ctx argument value.
@@ -4788,6 +4803,7 @@ type APIStoreMock struct {
 	lockGetWorkflowRun                              sync.RWMutex
 	lockGetWorkflowStepApprovalByStepRunID          sync.RWMutex
 	lockGetWorkflowVersionByVersionID               sync.RWMutex
+	lockHasOrgMembershipRecord                      sync.RWMutex
 	lockInsertBatchBufferItem                       sync.RWMutex
 	lockInsertEvent                                 sync.RWMutex
 	lockIsSessionRevoked                            sync.RWMutex
@@ -11769,6 +11785,50 @@ func (mock *APIStoreMock) GetWorkflowVersionByVersionIDCalls() []struct {
 	mock.lockGetWorkflowVersionByVersionID.RLock()
 	calls = mock.calls.GetWorkflowVersionByVersionID
 	mock.lockGetWorkflowVersionByVersionID.RUnlock()
+	return calls
+}
+
+// HasOrgMembershipRecord calls HasOrgMembershipRecordFunc.
+func (mock *APIStoreMock) HasOrgMembershipRecord(ctx context.Context, scope store.ProjectScope, userID string) (bool, error) {
+	callInfo := struct {
+		Ctx    context.Context
+		Scope  store.ProjectScope
+		UserID string
+	}{
+		Ctx:    ctx,
+		Scope:  scope,
+		UserID: userID,
+	}
+	mock.lockHasOrgMembershipRecord.Lock()
+	mock.calls.HasOrgMembershipRecord = append(mock.calls.HasOrgMembershipRecord, callInfo)
+	mock.lockHasOrgMembershipRecord.Unlock()
+	if mock.HasOrgMembershipRecordFunc == nil {
+		var (
+			bOut   bool
+			errOut error
+		)
+		return bOut, errOut
+	}
+	return mock.HasOrgMembershipRecordFunc(ctx, scope, userID)
+}
+
+// HasOrgMembershipRecordCalls gets all the calls that were made to HasOrgMembershipRecord.
+// Check the length with:
+//
+//	len(mockedAPIStore.HasOrgMembershipRecordCalls())
+func (mock *APIStoreMock) HasOrgMembershipRecordCalls() []struct {
+	Ctx    context.Context
+	Scope  store.ProjectScope
+	UserID string
+} {
+	var calls []struct {
+		Ctx    context.Context
+		Scope  store.ProjectScope
+		UserID string
+	}
+	mock.lockHasOrgMembershipRecord.RLock()
+	calls = mock.calls.HasOrgMembershipRecord
+	mock.lockHasOrgMembershipRecord.RUnlock()
 	return calls
 }
 

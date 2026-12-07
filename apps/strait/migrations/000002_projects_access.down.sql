@@ -8,6 +8,7 @@ DROP TABLE IF EXISTS
     project_settings,
     project_member_roles,
     org_members,
+    org_former_members,
     revoked_sessions,
     oidc_claim_mappings,
     organizations,
