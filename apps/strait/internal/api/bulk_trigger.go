@@ -79,8 +79,8 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 	}
 
 	state := newBulkTriggerState(s, job, projectQuota, batchID, req.Items, now)
-	if err := s.withTriggerLimitGuard(ctx, job, projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
-		state.ctx = guardCtx
+	processItems := func(itemCtx context.Context, tx store.DBTX) error {
+		state.ctx = itemCtx
 		state.tx = tx
 		if err := state.loadAdmissionCounters(); err != nil {
 			return err
@@ -92,6 +92,14 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 			}
 		}
 		return state.enqueuePendingRuns()
+	}
+	if err := s.withTriggerLimitGuard(ctx, job, projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
+		// Runs without idempotency keys are stored together at the end, so
+		// only the others can be left behind by a later refusal.
+		if tx == nil && state.hasIdempotencyKey {
+			return s.withBulkItemTx(guardCtx, processItems)
+		}
+		return processItems(guardCtx, tx)
 	}); err != nil {
 		return nil, s.triggerLimitAPIError(err, "failed to enqueue bulk trigger")
 	}
@@ -114,4 +122,17 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 			Created: state.created,
 		},
 	}, nil
+}
+
+// withBulkItemTx runs fn so that a refused item leaves no run behind. The
+// request transaction commits on a client error, so the runs go on a savepoint
+// under it, or on a transaction of their own when the request has none.
+func (s *Server) withBulkItemTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
+	if requestTx, ok := store.TxFromContext(ctx); ok {
+		return store.WithSavepoint(ctx, requestTx, fn)
+	}
+	if txer, ok := s.store.(triggerLimitTransactioner); ok {
+		return txer.WithTx(ctx, fn)
+	}
+	return fn(ctx, nil)
 }

@@ -50,6 +50,14 @@ func TxFromContext(ctx context.Context) (pgx.Tx, bool) {
 	return tx, ok
 }
 
+// WithSavepoint runs fn on a savepoint of tx, which fn also gets on its context.
+// An error from fn undoes only what fn wrote and leaves tx usable.
+func WithSavepoint(ctx context.Context, tx pgx.Tx, fn func(context.Context, DBTX) error) error {
+	return pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
+		return fn(ContextWithTx(ctx, savepoint), savepoint)
+	})
+}
+
 // ctxAwareDBTX wraps a pool-level DBTX and transparently routes each call
 // through the transaction in the context when one is present. Store methods
 // continue to invoke q.db.Exec/Query/QueryRow unchanged; the wrapper picks

@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,7 +23,8 @@ import (
 // bulkTriggerRequestTx runs handleBulkTriggerJob the way the router does for a
 // project-scoped caller: inside the request transaction that rlsTxMiddleware
 // opens, with the caller's project and actor on the context. It returns the
-// handler error and the status the middleware sent.
+// handler error and the status the middleware sent, which for a refusal is the
+// error's own: the middleware commits on a client error.
 func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, items []BulkTriggerItem) (*BulkTriggerJobOutput, error, int) {
 	t.Helper()
 	var out *BulkTriggerJobOutput
@@ -32,7 +35,12 @@ func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, it
 			Body:  BulkTriggerRequest{Items: items},
 		})
 		if handlerErr != nil {
-			w.WriteHeader(http.StatusInternalServerError)
+			status := http.StatusInternalServerError
+			var statusErr huma.StatusError
+			if errors.As(handlerErr, &statusErr) {
+				status = statusErr.GetStatus()
+			}
+			w.WriteHeader(status)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -103,11 +111,30 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 			{Payload: []byte(`{"n":2}`), IdempotencyKey: string(make([]byte, maxIdempotencyKeyLength+1))},
 		})
 		require.Error(t, err)
-		assert.GreaterOrEqual(t, status, http.StatusBadRequest)
+		assert.Equal(t, http.StatusBadRequest, status)
 
 		var after int
 		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, projectID).Scan(&after))
 		assert.Equal(t, before, after, "a rejected bulk trigger stores no run")
+	})
+
+	t.Run("strait-v2-plan#11 a repeated idempotency key in one batch makes one run", func(t *testing.T) {
+		out, err, status := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
+			{Payload: []byte(`{"n":1}`), IdempotencyKey: "bulk-same-key"},
+			{Payload: []byte(`{"n":2}`), IdempotencyKey: "bulk-same-key"},
+		})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, status)
+		require.Len(t, out.Body.Results, 2)
+		assert.Equal(t, 1, out.Body.Created)
+		assert.True(t, out.Body.Results[1].IdempotencyHit)
+		assert.Equal(t, out.Body.Results[0].ID, out.Body.Results[1].ID)
+
+		var stored int
+		require.NoError(t, db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM runs WHERE project_id = $1 AND idempotency_key = 'bulk-same-key'`,
+			projectID).Scan(&stored))
+		assert.Equal(t, 1, stored)
 	})
 
 	t.Run("strait-v2-plan#11 a bulk trigger under a queued run quota stores its runs on the guard transaction", func(t *testing.T) {
