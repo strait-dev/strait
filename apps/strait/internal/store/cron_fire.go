@@ -14,6 +14,15 @@ import (
 // functions here join the transaction bound to ctx, however the Queries value
 // was built, so a claim commits only together with the work it stands for.
 
+func bindCronFireScope(ctx context.Context, projectID string) (string, error) {
+	scope, err := NewProjectScope(projectID)
+	if err != nil {
+		return "", err
+	}
+	projectID, _, err = bindScope(ctx, scope)
+	return projectID, err
+}
+
 func (q *Queries) cronFireQueries(ctx context.Context) *Queries {
 	if tx, ok := TxFromContext(ctx); ok {
 		return q.withDB(tx)
@@ -29,8 +38,13 @@ func (q *Queries) TryAcquireCronFire(ctx context.Context, projectID, key string,
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TryAcquireCronFire")
 	defer span.End()
 
+	projectID, err := bindCronFireScope(ctx, projectID)
+	if err != nil {
+		return false, fmt.Errorf("claim cron fire: %w", err)
+	}
+
 	var claimed bool
-	err := q.cronFireQueries(ctx).db.QueryRow(ctx, `
+	err = q.cronFireQueries(ctx).db.QueryRow(ctx, `
 		INSERT INTO idempotency_keys (project_id, key, status, expires_at)
 		VALUES ($1, $2, 'completed', NOW() + $3 * INTERVAL '1 second')
 		ON CONFLICT (project_id, key) DO UPDATE
@@ -58,6 +72,11 @@ func (q *Queries) TryAcquireCronFire(ctx context.Context, projectID, key string,
 func (q *Queries) KeepCronFire(ctx context.Context, projectID, key string, ttl time.Duration) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.KeepCronFire")
 	defer span.End()
+
+	projectID, err := bindCronFireScope(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("keep cron fire: %w", err)
+	}
 
 	if _, err := q.cronFireQueries(ctx).db.Exec(ctx, `
 		UPDATE idempotency_keys
