@@ -4,13 +4,16 @@ package e2e_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/events"
 	"strait/internal/store"
 	"strait/internal/testutil"
 
@@ -559,6 +562,8 @@ func TestE2E_JobHealth_GetStats(t *testing.T) {
 
 			map[string]any{"finished_at": now.Add(1 * time.Second), "error": "canceled"}))
 
+	publishRunEvents(t, ctx)
+
 	w := doRequest(t, http.MethodGet, "/v1/jobs/"+jobID+"/health?window=7d", "")
 	require.Equal(t, http.
 		StatusOK,
@@ -920,4 +925,23 @@ func TestE2E_CloneJob_NotFound(t *testing.T) {
 		w.Code,
 	)
 
+}
+
+// publishRunEvents runs one relay pass over what the test committed, which is
+// what puts a finished run in the job health figures.
+func publishRunEvents(t *testing.T, ctx context.Context) {
+	t.Helper()
+	queries := store.New(testEnv.DB.Pool)
+	key, err := store.DeriveAuditSigningKey("e2e-relay-secret")
+	require.NoError(t, err)
+	queries.SetAuditSigningKey(key)
+	relay, err := events.NewRelay(events.Config{
+		Store: events.NewStore(queries),
+		Dial: func(context.Context) (events.Listener, error) {
+			return nil, errors.New("a drain does not listen")
+		},
+		Logger: slog.New(slog.DiscardHandler),
+	})
+	require.NoError(t, err)
+	require.NoError(t, relay.Drain(ctx))
 }

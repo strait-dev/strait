@@ -12,6 +12,7 @@ which function or statement each action stands for.
 | [schedules](schedules/README.md) | the claim of a schedule's fire time by several schedulers, catch-up, overlap policies |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
 | [wake](wake/README.md) | the wake a node sends after its commits: coalescing, lost notifications and the poll |
+| [job-stats](job-stats/README.md) | finished runs reaching the job health rollup exactly once through the outbox relay |
 | [record](record/README.md) | the per-project hash chain: concurrent appends, crashes, retention, verification |
 | [budgets](budgets/README.md) | one cost budget shared by runs: reservations, cost settlement, held runs and their release |
 | [retention](retention/README.md) | run retention against idempotency keys, replays and the ready-event sweep |

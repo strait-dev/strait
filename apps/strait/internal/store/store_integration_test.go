@@ -3380,6 +3380,7 @@ func TestGetJobHealthStats(t *testing.T) {
 		}
 	}
 
+	require.NoError(t, testutil.RollUpRuns(ctx, testDB.Pool))
 	stats, err := q.GetJobHealthStats(ctx, job.ID, since)
 	require.NoError(t, err)
 	require.EqualValues(t, 7, stats.
@@ -3423,33 +3424,6 @@ func TestGetJobHealthStats(t *testing.T) {
 			P95DurationSecs >
 			48.001,
 	)
-
-	counts, err := q.GetJobHealthCounts(ctx, job.ID, since)
-	require.NoError(t, err)
-	require.False(t, counts.
-		TotalRuns !=
-		stats.
-			TotalRuns ||
-		counts.CompletedRuns !=
-			stats.CompletedRuns ||
-		counts.FailedRuns !=
-			stats.
-				FailedRuns ||
-		counts.TimedOutRuns !=
-			stats.TimedOutRuns ||
-		counts.CrashedRuns !=
-			stats.CrashedRuns || counts.
-		CanceledRuns != stats.
-		CanceledRuns || counts.ExpiredRuns !=
-		stats.ExpiredRuns,
-	)
-	require.False(t, counts.
-		AvgDurationSecs !=
-		0 || counts.
-		P95DurationSecs !=
-		0 || counts.
-		P99DurationSecs !=
-		0)
 
 	emptyJob := mustCreateJob(t, ctx, q, testutil.ID("project-health-stats-empty"))
 	emptyStats, err := q.GetJobHealthStats(ctx, emptyJob.ID, since)
@@ -9497,6 +9471,7 @@ func TestGetJobHealthStats_RecentWindow(t *testing.T) {
 			"update runOldCompleted error = %v", err)
 	}
 
+	require.NoError(t, testutil.RollUpRuns(ctx, testDB.Pool))
 	stats, err := q.GetJobHealthStats(ctx, job.ID, now.Add(-1*time.Hour))
 	require.NoError(t, err)
 	require.False(t, stats.

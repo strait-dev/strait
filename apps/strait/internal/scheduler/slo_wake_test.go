@@ -79,7 +79,7 @@ func TestSLOEvaluatorWake(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := &sloWakeStore{status: []domain.JobSLOStatus{sloWakeObjective(tc.previous)}}
-			st.countsStats = failing
+			st.stats = failing
 			notifier := &mockSLOWebhookNotifier{}
 			evaluator := NewSLOEvaluator(st, slog.New(slog.DiscardHandler), WithSLOWebhookNotifier(notifier))
 

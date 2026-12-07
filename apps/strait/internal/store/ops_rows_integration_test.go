@@ -134,6 +134,7 @@ func TestINS052_JobHealthStatsForAWindow(t *testing.T) {
 			newID(), job.ID, job.ProjectID, now.Add(-48*time.Hour))
 		require.NoError(t, err)
 
+		require.NoError(t, testutil.RollUpRuns(ctx, testDB.Pool))
 		stats, err := q.GetJobHealthStats(ctx, job.ID, now.Add(-24*time.Hour))
 		require.NoError(t, err)
 		assert.EqualValues(t, 10, stats.TotalRuns)

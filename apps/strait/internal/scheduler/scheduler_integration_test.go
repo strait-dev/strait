@@ -490,6 +490,8 @@ func TestIntegration_SLOEvaluation(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, allSLOs, 1)
 
+	require.NoError(t, testutil.RollUpRuns(ctx, getTestDB(t).Pool))
+
 	// Run the SLO evaluator.
 	evaluator := scheduler.NewSLOEvaluator(st, nil)
 	require.NoError(t, evaluator.

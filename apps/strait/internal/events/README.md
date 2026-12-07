@@ -2,7 +2,7 @@
 
 The transactional outbox and its relay. `events` owns how a committed change reaches everything
 that reacts to it: live updates, webhook and notification deliveries, run audit entries, cache
-invalidation, SLO wakes, analytics export, and the audit log drain. `cmd/strait` runs the relay in
+invalidation, SLO wakes, the job health rollup, analytics export, and the audit log drain. `cmd/strait` runs the relay in
 `worker` and `all` modes. Run events are written by the statements in `internal/store` and
 `internal/queue` that change a run, workflow and cache events by database capture triggers, and Go
 code that has an event of its own calls `Publish` in the transaction that makes the change.
@@ -69,14 +69,15 @@ Owns `event_outbox` (partitioned by day on the time inside the UUIDv7 id), `even
 (the fence), and `event_export_dead` (events whose analytics row ClickHouse refused).
 
 Reads runs, the errors of workflow step runs, webhook subscriptions, and notification channels. Writes `webhook_deliveries`,
-`notification_deliveries`, and run entries in the Record (`record_entries`). Reads the Record
+`notification_deliveries`, `job_run_stats` (finished runs per job, which health scores, adaptive
+timeouts and SLOs read instead of `runs`), and run entries in the Record (`record_entries`). Reads the Record
 entries in the `seq` ranges that `record.appended` events name.
 
 ### Topics
 
 | Topic | Written by | Sinks |
 |---|---|---|
-| `run.created`, `run.state_changed`, `run.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, audit, SLO wake, analytics |
+| `run.created`, `run.state_changed`, `run.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, audit, job stats, SLO wake, analytics |
 | `workflow_run.created`, `.state_changed`, `.deleted` | triggers on `workflow_runs` | realtime, webhooks, analytics |
 | `workflow_step_run.created`, `.state_changed`, `.deleted` | triggers on `workflow_step_runs` | analytics |
 | `event_trigger.*` | triggers | realtime |
@@ -109,7 +110,8 @@ entries in the `seq` ranges that `record.appended` events name.
    then plans every row in memory, from one read of the delivery targets of the batch's projects
    and one read of the runs something is to be sent about, and reads the announced Record entries.
    Under one savepoint it inserts the webhook deliveries in one statement, the notification
-   deliveries in one, and appends the audit entries in one batch, last, so that a chain's head is
+   deliveries in one, adds the finished runs to `job_run_stats` in one, and appends the audit
+   entries in one batch, last, so that a chain's head is
    locked for the end of the pass only. It publishes live updates and invalidations and marks the
    events in one statement. The number of round trips does not grow with the batch, and an event
    that writes nothing costs none of its own.
@@ -141,6 +143,11 @@ entries in the `seq` ranges that `record.appended` events name.
 - The ClickHouse insert is outside any transaction. A relay replaced while it inserts leaves its
   rows there, and the successor inserts the batch again.
 - The relay writes rows and publishes to Redis and ClickHouse. It never calls a customer URL.
+- The `job_run_stats` upsert adds to what a row holds, so only the transaction that marks the
+  event may run it ([the model](../../specs/job-stats/README.md)). Health figures lag a finished
+  run by one pass, and stop moving while the relay is behind. A run whose event is given up on is
+  never counted. `strait_events_job_stats_runs_total` counts the runs added, and a failed add
+  shows as `strait_events_outbox_sink_errors_total{sink="job stats"}`.
 - When any of those writes fails, the pass rolls the savepoint back and writes the events one at
   a time, each under its own savepoint, so a delivery the database refuses or an entry the Record
   refuses holds back its own event and the later ones of its aggregate, and no other. That second

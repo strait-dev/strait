@@ -26,6 +26,7 @@ var schemaNaturalKeys = map[string]string{
 	"endpoint_health_scores":               "endpoint_url",
 	"idempotency_keys":                     "project_id,key",
 	"job_cost_estimates":                   "job_id",
+	"job_run_stats":                        "project_id,job_id,span_secs,bucket,outcome,latency_bin",
 	"job_stats_hourly":                     "job_id,hour",
 	"outbox_claims":                        "outbox_id",
 	"org_former_members":                   "org_id,user_id",

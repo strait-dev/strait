@@ -25,8 +25,7 @@ type SLOEvaluator struct {
 
 type sloEvaluationStore interface {
 	ListAllJobSLOs(ctx context.Context) ([]domain.JobSLO, error)
-	GetJobHealthCounts(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
-	GetJobHealthStats(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
+	GetJobHealthStatsForWindows(ctx context.Context, windows []store.JobStatsWindow) ([]*store.JobHealthStats, error)
 	InsertSLOEvaluation(ctx context.Context, eval *domain.JobSLOEvaluation) error
 	PruneSLOEvaluationsBefore(ctx context.Context, cutoff time.Time) (int64, error)
 }
@@ -99,14 +98,19 @@ func (e *SLOEvaluator) Evaluate(ctx context.Context) error {
 		return nil
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	now := time.Now()
-	for _, slo := range slos {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
+	// A failed read still lets the old evaluations be pruned.
+	stats, statsErr := e.readStats(ctx, slos, now)
+	// stats is empty when the read failed, and in the order of slos otherwise.
+	for i := range stats {
+		slo := slos[i]
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if err := e.evaluateSLO(ctx, slo, now, true); err != nil {
+		if err := e.evaluateSLO(ctx, slo, stats[i], now, true); err != nil {
 			e.logger.Warn("slo evaluation failed",
 				"slo_id", slo.ID,
 				"job_id", slo.JobID,
@@ -123,7 +127,21 @@ func (e *SLOEvaluator) Evaluate(ctx context.Context) error {
 		e.logger.Debug("pruned slo evaluations", "count", pruned)
 	}
 
-	return nil
+	return statsErr
+}
+
+// readStats reads the runs each objective looks back over, in one query. The
+// result is in the order of the objectives.
+func (e *SLOEvaluator) readStats(ctx context.Context, slos []domain.JobSLO, now time.Time) ([]*store.JobHealthStats, error) {
+	windows := make([]store.JobStatsWindow, len(slos))
+	for i, slo := range slos {
+		windows[i] = store.JobStatsWindow{JobID: slo.JobID, Since: now.Add(-slo.Window())}
+	}
+	stats, err := e.store.GetJobHealthStatsForWindows(ctx, windows)
+	if err != nil {
+		return nil, fmt.Errorf("get health stats: %w", err)
+	}
+	return stats, nil
 }
 
 // Run starts periodic SLO evaluation until ctx is canceled.
@@ -164,17 +182,12 @@ func (e *SLOEvaluator) evaluateWithOptionalLeader(ctx context.Context) (bool, er
 	return runWithOptionalAdvisoryLock(ctx, e.advisoryLocker, sloEvaluatorLockID, e.Evaluate)
 }
 
-// evaluateSLO queries the runs table only, so it looks back no further than the
-// project keeps finished runs: runs of some states are kept longer than others,
-// and counting past that point would skew the result.
-// notify sends the budget warning webhook when the budget is below the threshold.
-func (e *SLOEvaluator) evaluateSLO(ctx context.Context, slo domain.JobSLO, now time.Time, notify bool) error {
-	since := now.Add(-slo.Window())
-
-	stats, err := e.getStatsForSLOMetric(ctx, slo.Metric, slo.JobID, since)
-	if err != nil {
-		return fmt.Errorf("get health stats: %w", err)
-	}
+// evaluateSLO records where an objective stands against stats, which cover its
+// window. notify sends the budget warning webhook when the budget is below the
+// threshold.
+func (e *SLOEvaluator) evaluateSLO(
+	ctx context.Context, slo domain.JobSLO, stats *store.JobHealthStats, now time.Time, notify bool,
+) error {
 	if stats == nil {
 		return nil
 	}
@@ -231,13 +244,6 @@ func (e *SLOEvaluator) evaluateSLO(ctx context.Context, slo domain.JobSLO, now t
 	return nil
 }
 
-func (e *SLOEvaluator) getStatsForSLOMetric(ctx context.Context, metric, jobID string, since time.Time) (*store.JobHealthStats, error) {
-	if metric == domain.SLOMetricSuccessRate {
-		return e.store.GetJobHealthCounts(ctx, jobID, since)
-	}
-	return e.store.GetJobHealthStats(ctx, jobID, since)
-}
-
 func hasSLOData(metric string, stats *store.JobHealthStats) bool {
 	if stats == nil || stats.TotalRuns == 0 {
 		return false
@@ -253,7 +259,7 @@ func hasSLOData(metric string, stats *store.JobHealthStats) bool {
 func metricValue(metric string, stats *store.JobHealthStats) float64 {
 	switch metric {
 	case domain.SLOMetricSuccessRate:
-		// SuccessRate from GetJobHealthStats is a percentage (0-100);
+		// SuccessRate from the health stats is a percentage (0-100);
 		// CalculateErrorBudget expects a fraction (0-1).
 		return stats.SuccessRate / 100.0
 	case domain.SLOMetricP95LatencySecs:
