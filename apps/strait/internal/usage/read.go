@@ -139,12 +139,12 @@ func (s *Service) Report(ctx context.Context, projectID string, from, to time.Ti
 	if err != nil {
 		return nil, degraded("read usage", err)
 	}
-	sums := make(map[Meter]int64, len(allMeters))
+	sums := make(map[Meter]int64, len(Meters()))
 	for _, row := range daily {
 		sums[row.Meter] += row.Amount
 	}
-	totals := make([]MeterTotal, 0, len(allMeters))
-	for _, m := range allMeters {
+	totals := make([]MeterTotal, 0, len(Meters()))
+	for _, m := range Meters() {
 		totals = append(totals, MeterTotal{Meter: m, Unit: m.Unit(), Amount: sums[m]})
 	}
 	return &Report{ProjectID: projectID, From: from, To: to, Totals: totals, Daily: daily}, nil
@@ -160,7 +160,7 @@ func (s *Service) Reconcile(ctx context.Context, projectIDs []string) error {
 	now := s.now()
 	var errs []error
 	for _, projectID := range projectIDs {
-		for _, meter := range allMeters {
+		for _, meter := range Meters() {
 			for _, pl := range s.periodLimits(projectID, meter, now) {
 				used, err := s.store.Used(ctx, s.db, projectID, meter, pl.window.Start, pl.window.End)
 				if err != nil {

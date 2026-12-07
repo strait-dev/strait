@@ -369,7 +369,6 @@ linters:
             - "strait/internal/crypto$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
-            - "strait/internal/usage$"
           deny:
             - pkg: "strait/"
               desc: "config may import crypto, domain, errors; see docs/architecture/overview.md"
