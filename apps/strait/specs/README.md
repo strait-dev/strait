@@ -27,6 +27,7 @@ which function or statement each action stands for.
 | [request-keys](request-keys/README.md) | one `Idempotency-Key` header across requests with the same or different bodies |
 | [workflow-canary](workflow-canary/README.md) | a workflow canary moved by operators and by the health evaluator of several replicas |
 | [child-resume](child-resume/README.md) | which finished child may queue its waiting parent, with two children finishing at once |
+| [redisadapter](redisadapter/README.md) | a node's Redis subscription (resubscribe, ring drops, L1 flush) and the breaker in front of Redis commands |
 
 ## Running
 
