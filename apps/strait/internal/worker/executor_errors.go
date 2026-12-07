@@ -25,12 +25,18 @@ func runFailureReason(err error) domain.FailureReason {
 	var answered *domain.EndpointError
 	var setupErr *dispatch.SetupError
 	switch {
-	case errors.Is(err, dispatch.ErrTargetBlocked):
+	case err == nil:
+		return domain.FailureReasonJobError
+	case errors.Is(err, dispatch.ErrTargetBlocked), isBudgetError(err):
+		// A spent budget stays spent on the next attempt.
 		return domain.FailureReasonNonRetryable
 	case errors.Is(err, dispatch.ErrTargetUnreachable), errors.Is(err, dispatch.ErrNoWorkerAvailable):
 		return domain.FailureReasonUnreachable
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, dispatch.ErrCallTimedOut):
 		return domain.FailureReasonJobError
+	case isOOMError(err):
+		// The same input runs out of memory again (RUNS-114).
+		return domain.FailureReasonNonRetryable
 	case errors.As(err, &rejected):
 		return answerFailureReason(*rejected)
 	case errors.As(err, &answered):
@@ -39,7 +45,7 @@ func runFailureReason(err error) domain.FailureReason {
 		return domain.FailureReasonJobError
 	case errors.As(err, &setupErr), errors.Is(err, context.Canceled):
 		return domain.FailureReasonSystemError
-	case err != nil && isConnectionError(err):
+	case isConnectionError(err):
 		return domain.FailureReasonUnreachable
 	default:
 		return domain.FailureReasonJobError
@@ -133,4 +139,18 @@ func errorHashForError(err error) string {
 		return errorHash(fmt.Sprintf("endpoint returned %d", endpointErr.StatusCode))
 	}
 	return errorHash(err.Error())
+}
+
+func isOOMError(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "out of memory") ||
+		strings.Contains(msg, "OOM") ||
+		strings.Contains(msg, "memory limit exceeded") ||
+		strings.Contains(msg, "ENOMEM")
+}
+
+func isBudgetError(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "budget exceeded") ||
+		strings.Contains(msg, "cost limit")
 }

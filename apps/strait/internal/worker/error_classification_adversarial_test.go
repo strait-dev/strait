@@ -146,25 +146,25 @@ func TestClassifyError_ConnectionRefused(t *testing.T) {
 		got)
 }
 
-// TestClassifyError_OOM verifies that out of memory errors are job errors.
+// TestClassifyError_OOM verifies RUNS-114: out of memory is never retried.
 func TestClassifyError_OOM(t *testing.T) {
 	t.Parallel()
 	err := fmt.Errorf("process killed: out of memory")
 	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			FailureReasonJobError,
+			FailureReasonNonRetryable,
 		got)
 }
 
-// TestClassifyError_BudgetExceeded verifies that budget exceeded errors are job errors.
+// TestClassifyError_BudgetExceeded verifies RUNS-114: a spent budget is never retried.
 func TestClassifyError_BudgetExceeded(t *testing.T) {
 	t.Parallel()
 	err := fmt.Errorf("operation failed: budget exceeded for project xyz")
 	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
-			FailureReasonJobError,
+			FailureReasonNonRetryable,
 		got,
 	)
 }
