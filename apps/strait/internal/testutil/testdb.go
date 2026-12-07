@@ -565,7 +565,11 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		return nil
 	}
 
+	// The first three tables are in the order the audit writer locks them. A
+	// write still in flight from the previous test, such as an asynchronous audit
+	// event, then finishes before the truncate holds anything it needs.
 	_, err := tdb.Pool.Exec(ctx, `TRUNCATE TABLE
+		record_heads, audit_signing_keys, record_entries,
 		resource_policies, project_member_roles, project_roles,
 		known_actors,
 		workflow_run_labels, workflow_step_approvals,
@@ -574,8 +578,8 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		workflow_versions, workflow_steps, workflows,
 		webhook_deliveries, webhook_subscriptions,
 		api_keys, cli_device_codes, job_versions, run_events,
-		event_triggers, record_entries, record_heads, record_checkpoints, record_legal_holds,
-		audit_events_deadletter, audit_signing_keys, tag_policies,
+		event_triggers, record_checkpoints, record_legal_holds,
+		audit_events_deadletter, tag_policies,
 		event_subscriptions, event_sources, log_drains, batch_operations,
 		worker_tasks, workers,
 		runs, run_attempts, run_slots, secrets, connections, job_dependencies, jobs, job_groups,

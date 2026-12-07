@@ -1300,10 +1300,15 @@ func TestE2E_JobCreatedBy(t *testing.T) {
 
 func TestE2E_RolesLifecycle(t *testing.T) {
 	mustClean(t)
+	projectID := testutil.ID("proj-e2e-roles")
+	insertE2EProject(t, projectID, "org-e2e-roles", "Roles")
+	_, err := testEnv.DB.Pool.Exec(context.Background(),
+		`INSERT INTO org_members (org_id, user_id) VALUES (org_id_of($1), $2)`, "org-e2e-roles", "e2e-user-1")
+	require.NoError(t, err)
 
 	// Create role.
 	createBody := `{"name":"e2e-deployer","description":"Can deploy things","permissions":["jobs:write","jobs:trigger","jobs:read"]}`
-	cw := doRequest(t, http.MethodPost, "/v1/roles", createBody)
+	cw := doRequest(t, http.MethodPost, "/v1/roles", createBody, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		cw.Code,
@@ -1316,7 +1321,7 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 		roleID)
 
 	// List roles.
-	lw := doRequest(t, http.MethodGet, "/v1/roles", "")
+	lw := doRequest(t, http.MethodGet, "/v1/roles", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		lw.Code)
@@ -1332,7 +1337,7 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 	require.True(t, found)
 
 	// Get role.
-	gw := doRequest(t, http.MethodGet, "/v1/roles/"+roleID, "")
+	gw := doRequest(t, http.MethodGet, "/v1/roles/"+roleID, "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		gw.Code)
@@ -1345,40 +1350,40 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 
 	// Update role.
 	updateBody := `{"name":"e2e-deployer-v2","description":"Updated","permissions":["jobs:write","jobs:trigger","jobs:read","runs:read"]}`
-	uw := doRequest(t, http.MethodPatch, "/v1/roles/"+roleID, updateBody)
+	uw := doRequest(t, http.MethodPatch, "/v1/roles/"+roleID, updateBody, projectID)
 	require.Equal(t, http.
 		StatusOK,
 		uw.Code)
 
 	// Assign member.
 	assignBody := fmt.Sprintf(`{"user_id":"e2e-user-1","role_id":"%s"}`, roleID)
-	aw := doRequest(t, http.MethodPost, "/v1/members", assignBody)
+	aw := doRequest(t, http.MethodPost, "/v1/members", assignBody, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		aw.Code,
 	)
 
 	// List members.
-	mw := doRequest(t, http.MethodGet, "/v1/members", "")
+	mw := doRequest(t, http.MethodGet, "/v1/members", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		mw.Code)
 
 	// Remove member.
-	rw := doRequest(t, http.MethodDelete, "/v1/members/e2e-user-1", "")
+	rw := doRequest(t, http.MethodDelete, "/v1/members/e2e-user-1", "", projectID)
 	require.Equal(t, http.
 		StatusNoContent,
 		rw.
 			Code)
 
 	// Delete role.
-	dw := doRequest(t, http.MethodDelete, "/v1/roles/"+roleID, "")
+	dw := doRequest(t, http.MethodDelete, "/v1/roles/"+roleID, "", projectID)
 	require.Equal(t, http.
 		StatusNoContent,
 		dw.
 			Code)
 
-	gw2 := doRequest(t, http.MethodGet, "/v1/roles/"+roleID, "")
+	gw2 := doRequest(t, http.MethodGet, "/v1/roles/"+roleID, "", projectID)
 	require.Equal(t, http.
 		StatusNotFound,
 		gw2.

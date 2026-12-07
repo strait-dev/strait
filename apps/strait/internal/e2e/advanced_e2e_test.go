@@ -291,7 +291,7 @@ func TestE2E_APIKey_Revoke(t *testing.T) {
 	keyID := created["id"].(string)
 	rawKey := created["key"].(string)
 
-	rw := advDoReq(t, http.MethodDelete, "/v1/api-keys/"+keyID, "")
+	rw := advDoReq(t, http.MethodDelete, "/v1/api-keys/"+keyID, "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		rw.Code)
