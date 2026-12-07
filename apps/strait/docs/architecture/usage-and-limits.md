@@ -29,6 +29,12 @@ modules.
 `*OverLimitError` and nothing was written. When the insert fails, the transaction rolls back and
 the meter with it. An idempotency-key match skips the call (`RunMeta.Repeat`).
 
+Every node runs `usage.Service.RunLeases`, so most triggers are counted on a slice of the limit
+that the node leased from Postgres, with one statement and no lock. The last stretch of a limit
+is decided one call at a time, and a node that stops gives its slices back; a node that dies has
+them taken back when they expire. `usage_daily` follows the leases within a second; the meter
+reads below are exact.
+
 **A counted resource is created.** The create path opens a transaction and calls
 `usage.AdmitResource` with a `count` function that counts rows in that transaction, then inserts.
 An advisory lock on the project and resource serializes two creates at limit minus one.

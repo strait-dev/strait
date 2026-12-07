@@ -288,6 +288,8 @@ var purgeSteps = []purgeStep{
 	purgeOwned("tag_policies"),
 	purgeOwned("billing_cost_events"),
 	purgeOwned("cost_stats_hourly"),
+	// Leases go first: taking one back writes the project's usage_daily.
+	purgeOwned("usage_leases"),
 	purgeOwned("usage_daily"),
 	purgeOwned("project_rate_limits"),
 	purgeOwned("idempotency_keys"),

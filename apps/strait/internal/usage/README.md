@@ -14,6 +14,11 @@ outside Strait, which only exposes the meters and the costs.
 - `Admit(ctx, tx, project, meter, amount) (Receipt, error)`: check the project's day and
   month limits for the meter and record the amount, as one step in the caller's transaction.
   This is the write path for anything a limit can refuse.
+- `RunLeases(ctx) error` (`lease.go`): while it runs, `Admit` counts most calls on a slice of
+  the limit that this node leased, with one statement and no lock. It refills slices, flushes
+  counts into `usage_daily` every second, returns idle slices, reaps the leases of dead nodes,
+  and gives everything back when `ctx` ends. `cmd/strait` runs it in every mode. Without it every
+  call is decided in the database. `Options.Leases` tunes the intervals.
 - `AdmitRun(ctx, tx, RunMeta) (Receipt, error)`: counts one run on the `runs` meter. Every
   run kind counts once (job, pipeline, workflow, child, replay, agent, external). `Attempt > 1`
   and `Repeat` (an idempotency key matched an existing run) count nothing and are never refused.
@@ -34,7 +39,8 @@ outside Strait, which only exposes the meters and the costs.
 - `Status(ctx, project, meter) ([]PeriodStatus, error)` and `Tightest`: limit, used, remaining,
   and reset time per period, for the usage headers.
 - `Report(ctx, project, from, to) (*Report, error)`: per-meter totals (every meter, zero when
-  empty, with its unit) and the daily rows, for the usage API.
+  empty, with its unit) and the daily rows, for the usage API. Exact: it includes what leases
+  have not flushed.
 - `Limit`, `Concurrency`, `RetentionDays`, `RESTRateLimit`, `MaxDispatchPriority`,
   `PipelineStepLimit`: config lookups that cannot fail.
 - `Reconcile(ctx, projects) error`: rebuilds cached counts from Postgres.
@@ -119,7 +125,7 @@ reported), the shape of the tables, the count cache and its barrier, and how con
 ## Seams
 
 - **Meter sink** (`Store`): `PGStore` (Postgres, the source of truth) and `MemoryStore` (the
-  fake). Real: two adapters.
+  fake). Real: two adapters. Only `PGStore` leases.
 - **Count cache** (`CacheBackend`): `MemoryCache` and `RedisCache`. Real: two adapters.
 - **Cost store** (`CostStore`): `CostPGStore` over Postgres; a fake in tests. Hypothetical: one
   real adapter.
@@ -141,12 +147,13 @@ them in.
 
 ## Data
 
-Migrations `000008_usage` and `000023_cost_budget_counters`. The queries live in
+Migrations `000008_usage`, `000023_cost_budget_counters`, and `000024_usage_leases`. The queries live in
 `store/cost_*.go` and take a scope.
 
 | Table | Holds |
 |---|---|
 | `usage_daily` | one total per `project_id, day, meter`; Strait's run price is `compute_cost`, cost a run reports about itself is `reported_cost` (never priced), in microusd |
+| `usage_leases`, `usage_lease_stripes` | the slices nodes hold: what each may still count against the limit, and what it has counted and not yet flushed, spread over 64 rows so concurrent transactions do not wait for each other |
 | `billing_cost_events` | the cost ledger: one row per charge key, which makes a repeat do nothing; budgets sum it. Its `compute_cost_microusd` column is the amount of any row; `execution_mode` `reported` marks a run's own report |
 | `cost_budgets` | one budget per owner, scope, and period |
 | `cost_reservations` | what each claimed run is expected to cost until its cost is recorded |
@@ -196,18 +203,40 @@ budget uses the project's `timezone` setting.
 ## How it works
 
 1. A caller opens its transaction and calls `AdmitRun` (or `Admit`, `AdmitResource`) with it.
-2. With no limit for the project and meter, the amount is added and the call returns. No lock
-   is taken.
-3. With a limit, the call takes `pg_advisory_xact_lock` on the project and meter, sums the
-   current UTC day and month from `usage_daily`, and refuses with `*OverLimitError` when
-   `used + amount > limit`. Otherwise it adds the amount.
-4. The caller commits or rolls back. The meter and the row it counts live or die together.
-5. After commit the caller calls `Receipt.Applied`, which moves the cached counts.
+2. When the node holds a lease with enough left (or the meter has no limit), `Admit` adds the
+   amount to one of the lease's rows in the caller's transaction and returns. No lock is taken.
+3. Otherwise, with no limit for the project and meter, the amount is added to `usage_daily`.
+4. Otherwise the call takes `pg_advisory_xact_lock` on the project and meter, reads what the
+   current UTC day and month have counted and what is leased out, and refuses with
+   `*OverLimitError` when `used + amount > limit`. When the amount fits the limit but not beside
+   the leased slices, it takes the slices back first. Otherwise it adds the amount.
+5. The caller commits or rolls back. The meter and the row it counts live or die together.
+6. After commit the caller calls `Receipt.Applied`, which moves the cached counts.
+
+A refill, in the node's own transaction under the same lock, gives at most one eighth of what
+is left, up to 1024, and never from the last stretch of a limit: one percent of it, at least 64
+and at most 1024. So every call near a limit, and every call against a limit of 64 or less, is
+decided one at a time in the database. `specs/usagelease` models the protocol.
 
 ## Invariants and gotchas
 
 - Boundary: the call that reaches the limit is allowed; the next is refused. Lowering a limit
   below current usage keeps existing rows and refuses new ones.
+- The committed total of a meter is `usage_daily` plus the unflushed lease rows. Read it through
+  `PGStore.Used` or `Daily` (`Report`, `Status`, the usage API), which read both in one
+  statement. `usage_daily` alone is behind by up to one flush interval (1 s), or by a lease's
+  lifetime (30 s) after a node dies. Only the cost meters are read from `usage_daily` directly,
+  and they are written with `Record`, which does not lease.
+- A lease is never trusted by itself: spending it writes to its rows, and a lease that was taken
+  back has none, so the call is decided in the database. Safety does not depend on clocks.
+- A node can hold room a limit has that it is not using. That never refuses a call: the exact
+  check takes the slices back before it refuses.
+- A `warn` limit is always checked in the database, because the warning needs the exact count.
+- A rolled back caller leaves its part of the slice unused on the node until the lease is
+  returned.
+- Lease metrics: `strait_usage_lease_admissions_total` (`path` is `lease` or `database`),
+  `strait_usage_lease_refills_total` (`outcome`), `strait_usage_lease_returns_total` (`reason`
+  is `drain`, `idle`, `expired`, or `revoked`).
 - Periods are the UTC calendar day and month. Counted resources have no period.
 - A project with no limit, and no instance default, is never limited. `"unlimited"` for one
   project overrides a default.
@@ -292,5 +321,6 @@ and the events. The cost side uses in-memory `CostStore` and `BudgetData` fakes 
 A new meter needs a constant in `domain/usage_meter.go` (aliased in `meter.go`), the `usage_daily_meter_check` constraint in a new
 migration, a unit, the limits keys (they derive from the meter list), and this README. A new
 limit key goes in `domain/usage_limits.go`, the env var docs, and `.env.example`. A change to a typed
-error changes the REST mapping, OpenAPI, and the glossary. A change to how a budget is decided
+error changes the REST mapping, OpenAPI, and the glossary. A change to how a slice is leased,
+flushed, or taken back changes `specs/usagelease` first. A change to how a budget is decided
 or a hold released changes `specs/budgets` first (`make specs`).

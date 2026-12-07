@@ -588,7 +588,7 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		environments, endpoint_circuit_state, project_settings, project_tombstones,
 		organizations, org_members, org_former_members,
 		run_checkpoints, run_outputs,
-		projects, usage_daily, billing_cost_events, cost_budgets, cost_stats_hourly,
+		projects, usage_daily, usage_leases, billing_cost_events, cost_budgets, cost_stats_hourly,
 		outbox_claims, outbox_batches, enqueue_outbox,
 		enqueue_outbox_history, project_rate_limits,
 		strait_pgque_routes,

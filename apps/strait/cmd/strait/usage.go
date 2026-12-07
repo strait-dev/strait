@@ -77,6 +77,20 @@ func startUsageReconcile(g *pool.ContextPool, rt *usageRuntime) {
 	})
 }
 
+// startUsageLeases runs this node's usage leases until ctx ends, then gives them back.
+// Every mode enqueues runs, so every mode leases.
+func startUsageLeases(g *pool.ContextPool, rt *usageRuntime) {
+	if rt == nil {
+		return
+	}
+	g.Go(func(ctx context.Context) error {
+		if err := rt.svc.RunLeases(ctx); err != nil {
+			slog.Warn("usage leases were not all returned; they expire on their own", "error", err)
+		}
+		return nil
+	})
+}
+
 // budgetReleaseInterval is how often held runs are checked for room.
 const budgetReleaseInterval = 15 * time.Second
 

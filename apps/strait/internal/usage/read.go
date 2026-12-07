@@ -120,7 +120,8 @@ type Report struct {
 	To   time.Time
 	// Totals has one entry per meter in Meters order, zero when nothing was recorded.
 	Totals []MeterTotal
-	// Daily is the usage_daily rows in the window, oldest first.
+	// Daily is the committed total of each day and meter in the window, oldest first. It
+	// includes what leases have not flushed into usage_daily yet.
 	Daily []DailyAmount
 }
 

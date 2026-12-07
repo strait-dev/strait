@@ -65,6 +65,7 @@ var isolationScoped = map[string]isolationCase{
 	"trigger_keys":        isolationTriggerKey,
 	"event_sources":       isolationEventSource,
 	"events":              isolationInboundEvent,
+	"usage_leases":        isolationUsageLease,
 
 	"api_keys":             isolationAPIKey,
 	"oidc_claim_mappings":  isolationOIDCClaimMapping,
