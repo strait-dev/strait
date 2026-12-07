@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
@@ -111,21 +112,29 @@ func (q *Queries) CronWorkflowRunExists(ctx context.Context, projectID, workflow
 	return exists, nil
 }
 
-// CancelRunsReplacedByCronFire cancels the job's other active runs for the
-// cancel_running overlap policy. Inside a fire transaction it uses a savepoint,
-// so the cancel commits with the new run and a failed cancel still lets that run
-// commit.
+// CancelRunsReplacedByCronFire cancels the job's other active runs, and every unfinished run
+// below them, for the cancel_running overlap policy. Inside a fire transaction it uses a
+// savepoint, so both cancels commit with the new run and a failed one still lets that run commit.
 func (q *Queries) CancelRunsReplacedByCronFire(ctx context.Context, jobID, replacementRunID, reason string) ([]CanceledRun, error) {
 	tx, ok := TxFromContext(ctx)
 	if !ok {
-		return q.CancelActiveRunsForJobExcept(ctx, jobID, replacementRunID, reason)
+		var canceled []CanceledRun
+		err := q.withTx(ctx, func(txQ *Queries) error {
+			var err error
+			canceled, err = txQ.cancelReplacedRuns(ctx, jobID, replacementRunID, reason)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		return canceled, nil
 	}
 
 	savepoint, err := tx.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin cron cancel savepoint: %w", err)
 	}
-	canceled, err := q.withDB(savepoint).CancelActiveRunsForJobExcept(ContextWithTx(ctx, savepoint), jobID, replacementRunID, reason)
+	canceled, err := q.withDB(savepoint).cancelReplacedRuns(ContextWithTx(ctx, savepoint), jobID, replacementRunID, reason)
 	if err != nil {
 		if rollbackErr := savepoint.Rollback(ctx); rollbackErr != nil {
 			return nil, errors.Join(err, fmt.Errorf("roll back cron cancel savepoint: %w", rollbackErr))
@@ -134,6 +143,18 @@ func (q *Queries) CancelRunsReplacedByCronFire(ctx context.Context, jobID, repla
 	}
 	if err := savepoint.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("release cron cancel savepoint: %w", err)
+	}
+	return canceled, nil
+}
+
+func (q *Queries) cancelReplacedRuns(ctx context.Context, jobID, replacementRunID, reason string) ([]CanceledRun, error) {
+	canceled, err := q.CancelActiveRunsForJobExcept(ctx, jobID, replacementRunID, reason)
+	if err != nil || len(canceled) == 0 {
+		return canceled, err
+	}
+	parentIDs := lo.Map(canceled, func(run CanceledRun, _ int) string { return run.ID })
+	if _, err := q.cancelDescendantsOf(ctx, parentIDs, time.Now().UTC(), "parent canceled by cron overlap policy"); err != nil {
+		return nil, err
 	}
 	return canceled, nil
 }

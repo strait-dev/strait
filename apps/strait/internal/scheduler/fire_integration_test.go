@@ -333,3 +333,78 @@ func TestTRIG048_CronWorkflowRunLookup(t *testing.T) {
 		assert.False(t, exists(uuid.Must(uuid.NewV7()).String()))
 	})
 }
+
+// trigDiesAfterCommit loses every write the fire makes after its commit, which
+// is what a worker killed there leaves behind.
+type trigDiesAfterCommit struct{ *store.Queries }
+
+func (trigDiesAfterCommit) CancelChildRunsByParentIDs(context.Context, []string, time.Time, string) (int64, error) {
+	return 0, nil
+}
+
+func TestCronCancelRunningCancelsDescendantsWithTheFire(t *testing.T) {
+	ctx := context.Background()
+	f := newTrigCronFixture(t, ctx)
+	_, err := f.pool.Exec(ctx, `UPDATE jobs SET cron_overlap_policy = 'cancel_running' WHERE id = $1`, f.job.ID)
+	require.NoError(t, err)
+
+	// Children belong to another job, so only the parent link reaches them.
+	childJob := *f.job
+	childJob.ID, childJob.Slug, childJob.Cron = uuid.Must(uuid.NewV7()).String(), "cron-child", ""
+	require.NoError(t, f.st.CreateJob(ctx, &childJob))
+	enqueue := func(jobID, parentID string) string {
+		run := &domain.JobRun{
+			ID: uuid.Must(uuid.NewV7()).String(), JobID: jobID, ProjectID: f.job.ProjectID,
+			ParentRunID: parentID, Status: domain.RunStateQueued,
+		}
+		require.NoError(t, f.pq.Enqueue(ctx, run))
+		return run.ID
+	}
+	parent := enqueue(f.job.ID, "")
+	child := enqueue(childJob.ID, parent)
+	grandchild := enqueue(childJob.ID, child)
+
+	runs := map[string]string{"parent": parent, "child": child, "grandchild": grandchild}
+	states := func(t *testing.T) map[string]domain.RunStateName {
+		got := make(map[string]domain.RunStateName, len(runs))
+		for name, id := range runs {
+			run, err := f.st.GetRun(ctx, id)
+			require.NoError(t, err)
+			got[name] = run.Status
+		}
+		return got
+	}
+	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
+	fire := func(at time.Time) {
+		cs := NewCronScheduler(ctx, trigDiesAfterCommit{f.st}, f.pq, nil)
+		cs.now = trigFixedClock(at)
+		cs.triggerJob(ctx, *f.job)
+	}
+
+	t.Run("a failed descendant cancel cancels nothing and keeps the new run", func(t *testing.T) {
+		_, err := f.pool.Exec(ctx, `
+			CREATE FUNCTION refuse_cancel() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'refused'; END $$;
+			CREATE TRIGGER refuse_cancel BEFORE UPDATE ON runs FOR EACH ROW
+			WHEN (NEW.id = '`+grandchild+`'::uuid) EXECUTE FUNCTION refuse_cancel()`)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, err := f.pool.Exec(ctx, `DROP TRIGGER refuse_cancel ON runs; DROP FUNCTION refuse_cancel()`)
+			require.NoError(t, err)
+		})
+
+		fire(at)
+
+		assert.Equal(t, map[string]domain.RunStateName{
+			"parent": domain.RunStateQueued, "child": domain.RunStateQueued, "grandchild": domain.RunStateQueued,
+		}, states(t))
+		assert.Equal(t, 1, f.runsFor(t, ctx, at))
+	})
+
+	t.Run("descendants are canceled in the fire transaction", func(t *testing.T) {
+		fire(at.Add(time.Minute))
+
+		assert.Equal(t, map[string]domain.RunStateName{
+			"parent": domain.RunStateCanceled, "child": domain.RunStateCanceled, "grandchild": domain.RunStateCanceled,
+		}, states(t))
+	})
+}

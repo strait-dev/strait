@@ -133,7 +133,7 @@ Use `cron_overlap_policy` to decide what happens if the previous scheduled run i
 |---|---|
 | `allow` | Start the new run anyway. |
 | `skip` | Skip this tick. |
-| `cancel_running` | Cancel the active run and start a new one. |
+| `cancel_running` | Cancel the job's unfinished runs and their child runs, and start a new one. |
 
 See [Scheduling](/concepts/scheduling) for more examples.
 

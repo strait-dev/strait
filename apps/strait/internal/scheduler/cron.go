@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -50,7 +51,7 @@ type cronCancelExceptStore interface {
 	CancelActiveRunsForJobExcept(ctx context.Context, jobID string, excludeRunID string, reason string) ([]store.CanceledRun, error)
 }
 
-// cronFireCanceler cancels replaced runs inside the fire transaction.
+// cronFireCanceler cancels replaced runs and their descendants inside the fire transaction.
 type cronFireCanceler interface {
 	CancelRunsReplacedByCronFire(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error)
 }
@@ -503,10 +504,21 @@ func (cs *CronScheduler) cancelActiveRunsForReplacement(ctx context.Context, job
 	if s, ok := cs.store.(cronFireCanceler); ok {
 		return s.CancelRunsReplacedByCronFire(ctx, jobID, replacementRunID, reason)
 	}
+	var canceled []store.CanceledRun
+	var err error
 	if s, ok := cs.store.(cronCancelExceptStore); ok {
-		return s.CancelActiveRunsForJobExcept(ctx, jobID, replacementRunID, reason)
+		canceled, err = s.CancelActiveRunsForJobExcept(ctx, jobID, replacementRunID, reason)
+	} else {
+		canceled, err = cs.store.CancelActiveRunsForJob(ctx, jobID, reason)
 	}
-	return cs.store.CancelActiveRunsForJob(ctx, jobID, reason)
+	if err != nil || len(canceled) == 0 {
+		return canceled, err
+	}
+	parentIDs := lo.Map(canceled, func(run store.CanceledRun, _ int) string { return run.ID })
+	if _, err := cs.store.CancelChildRunsByParentIDs(ctx, parentIDs, time.Now(), "parent canceled by cron overlap policy"); err != nil {
+		slog.Error("failed to cancel child runs", "job_id", jobID, "error", err)
+	}
+	return canceled, nil
 }
 
 // withCronFireTx runs one fire in a transaction. A store without transactions
@@ -810,18 +822,9 @@ func (cs *CronScheduler) settleRefusedWorkflowFire(
 	cs.markHandled(workflow.ID, fire.scheduledAt)
 }
 
-// processCanceledRuns handles side effects for runs canceled by the
-// cancel_running overlap policy: cancels child runs and notifies the workflow engine.
+// processCanceledRuns notifies the workflow engine of the runs the cancel_running
+// overlap policy canceled. The reaper's orphaned step pass covers a lost notice.
 func (cs *CronScheduler) processCanceledRuns(ctx context.Context, jobID string, runs []store.CanceledRun) {
-	parentIDs := make([]string, len(runs))
-	for i, cr := range runs {
-		parentIDs[i] = cr.ID
-	}
-	if _, err := cs.store.CancelChildRunsByParentIDs(ctx, parentIDs, time.Now(),
-		"parent canceled by cron overlap policy"); err != nil {
-		slog.Error("failed to cancel child runs", "job_id", jobID, "error", err)
-	}
-
 	if cs.workflowCallback != nil {
 		for _, cr := range runs {
 			canceledRun := &domain.JobRun{
@@ -834,7 +837,7 @@ func (cs *CronScheduler) processCanceledRuns(ctx context.Context, jobID string, 
 				ExecutionMode:     cr.ExecutionMode,
 			}
 			if cbErr := cs.workflowCallback.OnJobRunTerminal(ctx, canceledRun); cbErr != nil {
-				slog.Error("workflow callback failed on cron cancel", "run_id", cr.ID, "error", cbErr)
+				slog.Error("workflow callback failed on cron cancel", "job_id", jobID, "run_id", cr.ID, "error", cbErr)
 			}
 		}
 	}

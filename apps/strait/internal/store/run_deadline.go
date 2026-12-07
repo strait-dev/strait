@@ -21,10 +21,14 @@ func (q *Queries) CancelRunDescendants(ctx context.Context, parentID string, fin
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelRunDescendants")
 	defer span.End()
 
+	return q.cancelDescendantsOf(ctx, []string{parentID}, finishedAt, reason)
+}
+
+func (q *Queries) cancelDescendantsOf(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
 	query := moveRunsSQL(
 		`SELECT id FROM runs WHERE id IN (
 			WITH RECURSIVE descendants AS (
-				SELECT c.id, 1 AS depth FROM runs c WHERE c.parent_run_id = $3::uuid
+				SELECT c.id, 1 AS depth FROM runs c WHERE c.parent_run_id = ANY($3::uuid[])
 				UNION ALL
 				SELECT c.id, d.depth + 1 FROM runs c JOIN descendants d ON c.parent_run_id = d.id
 				WHERE d.depth < $4::int
@@ -35,7 +39,7 @@ func (q *Queries) CancelRunDescendants(ctx context.Context, parentID string, fin
 		`SELECT count(*) FROM moved`,
 	)
 	var count int64
-	if err := q.db.QueryRow(ctx, query, finishedAt, reason, parentID, maxRunDescendantDepth).Scan(&count); err != nil {
+	if err := q.db.QueryRow(ctx, query, finishedAt, reason, parentIDs, maxRunDescendantDepth).Scan(&count); err != nil {
 		return 0, fmt.Errorf("cancel run descendants: %w", err)
 	}
 	return count, nil
