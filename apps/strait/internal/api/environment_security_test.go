@@ -14,6 +14,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -831,8 +832,8 @@ func TestSecret_EnvironmentScopedCallerCannotReadOrDeleteOtherEnvironmentSecret(
 	}
 }
 
-// TestSecret_KeyVersionTracking verifies that the key version is tracked
-// when a secret is created.
+// TestSecret_KeyVersionTracking verifies that a created secret reports the
+// version of the key the store sealed it with, and never its value.
 func TestSecret_KeyVersionTracking(t *testing.T) {
 	t.Parallel()
 
@@ -841,6 +842,7 @@ func TestSecret_KeyVersionTracking(t *testing.T) {
 		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 			captured = secret
 			secret.ID = "sec-kv"
+			secret.KeyVersion = "key-version-7"
 			secret.CreatedAt = time.Now()
 			secret.UpdatedAt = time.Now()
 			return nil
@@ -855,9 +857,12 @@ func TestSecret_KeyVersionTracking(t *testing.T) {
 
 		w.Code)
 	require.NotNil(t, captured)
-	require.GreaterOrEqual(t, captured.
-		KeyVersion,
-		0)
+	assert.Equal(t, "v1-value", string(captured.Value.Reveal()), "the store receives the value to seal")
+
+	var response map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	assert.Equal(t, "key-version-7", response["key_version"])
+	assert.NotContains(t, w.Body.String(), "v1-value")
 }
 
 // FuzzEnvironmentVariables fuzzes environment variable key/value pairs to ensure

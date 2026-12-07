@@ -2177,7 +2177,7 @@ func TestHandleTriggerJob_PriorityValidRange(t *testing.T) {
 			}}
 			ms := &APIStoreMock{
 				GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-					return &domain.Job{ID: id, Enabled: true, TimeoutSecs: 30}, nil
+					return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 				},
 			}
 			srv := newTestServer(t, ms, mq, nil)
@@ -2288,7 +2288,7 @@ func TestHandleTriggerJob_PriorityBoundary(t *testing.T) {
 			t.Parallel()
 			ms := &APIStoreMock{
 				GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-					return &domain.Job{ID: id, Enabled: true, TimeoutSecs: 30}, nil
+					return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 				},
 			}
 			srv := newTestServer(t, ms, &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}, nil)

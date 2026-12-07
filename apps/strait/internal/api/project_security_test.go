@@ -84,7 +84,12 @@ func TestProject_OrgLimitEnforcement(t *testing.T) {
 
 	createCalls := 0
 	ms := &APIStoreMock{
-		ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
+		// The store runs the limit check under the organization's creation lock
+		// and writes nothing when it refuses.
+		ProvisionProjectFunc: func(ctx context.Context, p *domain.Project, admit func(context.Context) error) (bool, error) {
+			if err := admit(ctx); err != nil {
+				return false, err
+			}
 			createCalls++
 			p.CreatedAt = time.Now()
 			p.UpdatedAt = time.Now()
@@ -115,7 +120,7 @@ func TestProject_OrgLimitEnforcement(t *testing.T) {
 	w = httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"org_id":"org-limited","name":"Third"}`))
 	require.Equal(t, http.StatusPaymentRequired, w.Code)
-	require.Equal(t, 1, createCalls, "a rejected create must not reach the store")
+	require.Equal(t, 1, createCalls, "a rejected create must write nothing")
 
 	limit.err = errors.New("limit store unavailable")
 	w = httptest.NewRecorder()

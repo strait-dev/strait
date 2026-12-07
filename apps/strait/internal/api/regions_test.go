@@ -28,13 +28,8 @@ func TestHandleGetProjectSettingsDoesNotExposeDefaultRegion(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
-			projectID := scope.ProjectID()
-			return &store.ProjectQuota{
-				ProjectID:          projectID,
-				DefaultRegion:      "lhr",
-				MaxKeyLifetimeDays: 30,
-			}, nil
+		GetProjectSettingsFunc: func(context.Context, store.ProjectScope) (domain.ProjectSettings, error) {
+			return domain.ProjectSettings{MaxKeyLifetimeDays: 30}, nil
 		},
 	}
 	srv := newUsageTestServer(t, withProjectOrgs(ms, map[string]string{"proj-1": "org-1"}), nil)

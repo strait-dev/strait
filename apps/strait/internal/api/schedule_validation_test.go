@@ -36,10 +36,12 @@ func TestTRIG041_UnknownOverlapPolicyRefusedAtCreateAndUpdate(t *testing.T) {
 
 	cases := []struct {
 		name, method, path, body string
+		status                   int
+		refusal                  string
 	}{
-		{"TRIG-041 create refuses an unknown policy", http.MethodPost, "/v1/jobs", job},
-		{"TRIG-041 batch create refuses an unknown policy", http.MethodPost, "/v1/jobs/batch", `{"jobs":[` + job + `]}`},
-		{"TRIG-041 update refuses an unknown policy", http.MethodPatch, "/v1/jobs/job-1", `{"cron_overlap_policy":"queue"}`},
+		{"TRIG-041 create refuses an unknown policy", http.MethodPost, "/v1/jobs", job, http.StatusUnprocessableEntity, "cron_overlap_policy"},
+		{"TRIG-041 batch create refuses an unknown policy", http.MethodPost, "/v1/jobs/batch", `{"jobs":[` + job + `]}`, http.StatusBadRequest, "validation failed"},
+		{"TRIG-041 update refuses an unknown policy", http.MethodPatch, "/v1/jobs/job-1", `{"cron_overlap_policy":"queue"}`, http.StatusUnprocessableEntity, "cron_overlap_policy"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -49,7 +51,8 @@ func TestTRIG041_UnknownOverlapPolicyRefusedAtCreateAndUpdate(t *testing.T) {
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(tc.method, tc.path, tc.body))
 
-			assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			assert.Equal(t, tc.status, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), tc.refusal)
 			assert.Zero(t, writes)
 		})
 	}

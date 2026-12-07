@@ -167,7 +167,8 @@ func TestHandleDeleteSecret_Success(t *testing.T) {
 		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{ID: id, ProjectID: "test-project", SecretKey: "KEY"}, nil
 		},
-		DeleteJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) error {
+		DeleteJobSecretFunc: func(_ context.Context, scope store.TenantScope, id string) error {
+			require.Equal(t, "test-project", scope.ProjectID())
 			require.Equal(t, "sec-1", id)
 
 			return nil
@@ -177,7 +178,7 @@ func TestHandleDeleteSecret_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/secrets/sec-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/secrets/sec-1", "", "test-project"))
 	require.Equal(t, http.StatusNoContent,
 		w.Code,
 	)

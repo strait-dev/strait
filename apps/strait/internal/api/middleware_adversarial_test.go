@@ -745,11 +745,12 @@ func TestHandleCreateProject_ProjectLimitExceeded_Adversarial(t *testing.T) {
 	}
 
 	ms := &APIStoreMock{
-		// CreateProject should not be called when the limit check fails.
-		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
-			require.Fail(t,
-
-				"CreateProject should not be called when limit is exceeded")
+		// The store writes only after the limit check admits the project.
+		ProvisionProjectFunc: func(ctx context.Context, _ *domain.Project, admit func(context.Context) error) (bool, error) {
+			if err := admit(ctx); err != nil {
+				return false, err
+			}
+			require.Fail(t, "a project over the limit must not be written")
 			return false, nil
 		},
 	}
@@ -822,7 +823,8 @@ func TestHandleDeleteSecret_Success_Adversarial(t *testing.T) {
 		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{ID: id, ProjectID: "test-project", SecretKey: "KEY"}, nil
 		},
-		DeleteJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) error {
+		DeleteJobSecretFunc: func(_ context.Context, scope store.TenantScope, id string) error {
+			require.Equal(t, "test-project", scope.ProjectID())
 			require.Equal(t, "sec-123", id)
 
 			return nil
@@ -831,7 +833,7 @@ func TestHandleDeleteSecret_Success_Adversarial(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/secrets/sec-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/secrets/sec-123", "", "test-project"))
 	require.Equal(t, http.StatusNoContent,
 		w.
 			Code)
@@ -850,7 +852,7 @@ func TestHandleDeleteSecret_NotFound_Adversarial(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/secrets/sec-missing", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/secrets/sec-missing", "", "test-project"))
 	require.Equal(t, http.StatusNotFound,
 		w.
 			Code)
@@ -869,7 +871,7 @@ func TestHandleDeleteSecret_StoreError_Adversarial(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/secrets/sec-err", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/secrets/sec-err", "", "test-project"))
 	require.Equal(t, http.StatusInternalServerError,
 
 		w.Code)
