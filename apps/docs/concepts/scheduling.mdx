@@ -66,6 +66,8 @@ This catch-up run is treated like any other scheduled run: the overlap policy, t
 
 Each scheduled time creates at most one run, even when several Strait processes run the scheduler or one of them restarts in the middle of a fire.
 
+A fire that fails, or whose process stops before the run exists, is tried again for as long as it is the schedule's most recent time. A job fire is retried on the next reload, about a minute later. A workflow fire is retried once its two minute claim ends.
+
 To see which time a run stands for:
 
 | Run | Scheduled time | Set on a catch-up run |

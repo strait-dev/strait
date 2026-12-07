@@ -675,8 +675,7 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 	defer span.End()
 
 	fireKey := cronFireKey(workflow.ID, fire.scheduledAt)
-	now := cs.now()
-	ttl := cronFireTTL(parseCronSchedule(workflow.Cron, workflow.CronTimezone), fire.scheduledAt, now)
+	ttl := cronFireTTL(parseCronSchedule(workflow.Cron, workflow.CronTimezone), fire.scheduledAt, cs.now())
 	replay, replayable := cs.store.(cronWorkflowFireStore)
 	claimTTL := ttl
 	if replayable {
@@ -690,11 +689,7 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 		return
 	}
 	if !claimed {
-		// A claim older than the lease was kept, so its run exists.
-		if now.Sub(fire.scheduledAt) > cronWorkflowFireLease {
-			cs.markHandled(workflow.ID, fire.scheduledAt)
-		}
-		slog.Info("cron fire skipped: fire key already claimed", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "fire_key", fireKey)
+		cs.settleRefusedWorkflowFire(ctx, replay, workflow, fire, fireKey)
 		return
 	}
 
@@ -762,6 +757,33 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 
 	slog.Info("cron workflow triggered", "workflow_id", workflow.ID, "project_id", workflow.ProjectID,
 		"scheduled_at", fire.scheduledAt, "catch_up", fire.catchUp)
+}
+
+// settleRefusedWorkflowFire marks a fire that another claim holds as handled
+// once its run is there. A live claim alone proves nothing: it can be the lease
+// of a fire that failed or died, this process's own included, and that time must
+// be asked about again until the lease runs out. A time decided without a run is
+// asked about again too, and its claim refuses it each time. replay is nil for a
+// store whose claim is final when taken.
+func (cs *CronScheduler) settleRefusedWorkflowFire(
+	ctx context.Context,
+	replay cronWorkflowFireStore,
+	workflow domain.Workflow,
+	fire cronFire,
+	fireKey string,
+) {
+	slog.Debug("cron fire already claimed", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "fire_key", fireKey)
+	if replay != nil {
+		exists, err := replay.CronWorkflowRunExists(ctx, workflow.ProjectID, workflow.ID, fireKey)
+		if err != nil {
+			slog.Warn("failed to look up cron workflow run", "workflow_id", workflow.ID, "fire_key", fireKey, "error", err)
+			return
+		}
+		if !exists {
+			return
+		}
+	}
+	cs.markHandled(workflow.ID, fire.scheduledAt)
 }
 
 // processCanceledRuns handles side effects for runs canceled by the

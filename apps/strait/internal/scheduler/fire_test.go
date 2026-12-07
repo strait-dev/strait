@@ -263,3 +263,72 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 		assert.Len(t, st.kept, 1)
 	})
 }
+
+// A workflow fire holds a short lease until its run is known to exist. A load
+// that the lease refuses must not take that as proof of a run.
+func TestCronWorkflowRefusedFire(t *testing.T) {
+	t.Parallel()
+	nine := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
+	workflow := domain.Workflow{
+		ID: "wf-lease", ProjectID: "proj-1", Cron: "0 9 * * *", CronTimezone: "UTC",
+		UpdatedAt: nine.Add(-time.Hour),
+	}
+
+	type lease struct {
+		held   bool
+		claims int
+	}
+	setup := func(l *lease) *replayWorkflowStore {
+		return &replayWorkflowStore{mockCronStore: &mockCronStore{
+			listCronWorkflowsFn: func(context.Context) ([]domain.Workflow, error) {
+				return []domain.Workflow{workflow}, nil
+			},
+			tryAcquireCronFireFn: func(context.Context, string, string, time.Duration) (bool, error) {
+				l.claims++
+				if l.held {
+					return false, nil
+				}
+				l.held = true
+				return true, nil
+			},
+		}}
+	}
+	load := func(t *testing.T, cs *CronScheduler, at time.Time) {
+		t.Helper()
+		cs.now = trigFixedClock(at)
+		require.NoError(t, cs.LoadJobs(context.Background()))
+	}
+
+	t.Run("S1 TRIG-029 a catch-up that failed once is run when its lease ends", func(t *testing.T) {
+		t.Parallel()
+		l := &lease{}
+		trigger := &taggingWorkflowTrigger{err: errors.New("db down")}
+		cs := NewCronScheduler(context.Background(), setup(l), &mockQueue{}, trigger)
+
+		load(t, cs, nine.Add(10*time.Minute))
+		require.Len(t, trigger.tags, 1)
+
+		trigger.err = nil
+		load(t, cs, nine.Add(11*time.Minute)) // refused by its own lease
+		require.Len(t, trigger.tags, 1)
+
+		l.held = false // the lease ran out
+		load(t, cs, nine.Add(13*time.Minute))
+		assert.Len(t, trigger.tags, 2)
+	})
+
+	t.Run("S1 TRIG-029 a refused fire whose run exists is asked about once", func(t *testing.T) {
+		t.Parallel()
+		l := &lease{held: true}
+		st := setup(l)
+		st.runExists = true
+		trigger := &taggingWorkflowTrigger{}
+		cs := NewCronScheduler(context.Background(), st, &mockQueue{}, trigger)
+
+		load(t, cs, nine.Add(10*time.Minute))
+		load(t, cs, nine.Add(11*time.Minute))
+
+		assert.Equal(t, 1, l.claims)
+		assert.Empty(t, trigger.tags)
+	})
+}
