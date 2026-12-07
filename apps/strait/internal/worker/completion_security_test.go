@@ -143,19 +143,17 @@ func TestCompletion_ConcurrentCompletionAndTimeout(t *testing.T) {
 	require.NotEmpty(t, events)
 }
 
-// TestCompletion_WebhookCallbackFailure verifies that when the webhook path
-// fails (tx begin error), the error is propagated and the run is not silently
-// marked completed.
+// TestCompletion_WebhookCallbackFailure verifies that when the write that holds
+// the webhook delivery fails, the error is propagated and the run is not
+// silently marked completed by another path.
 func TestCompletion_WebhookCallbackFailure(t *testing.T) {
 	t.Parallel()
 
 	store := &mockExecutorStore{}
-	txPool := &mockTxBeginner{
-		beginErr: context.DeadlineExceeded,
-	}
-	exec := newCompletionTestExecutor(t, store, txPool)
+	completions := &fakeCompletionStore{batchErr: context.DeadlineExceeded}
+	exec := newCompletionTestExecutor(t, store, completions)
 
-	run := &domain.JobRun{ID: "run-wh-fail", Status: domain.RunStateRunning}
+	run := &domain.JobRun{ID: "run-wh-fail", JobID: "job-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/hook"}
 
 	// The completion write is retried until its context ends.

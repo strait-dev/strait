@@ -168,6 +168,11 @@ type Config struct {
 
 	WorkerDrainTimeout time.Duration `env:"WORKER_DRAIN_TIMEOUT" default:"30s"`
 
+	// WorkerCompletionWindow is how long a run completion waits for others
+	// before they are written as one batch. It applies only while another batch
+	// is being written; zero writes each completion alone.
+	WorkerCompletionWindow time.Duration `env:"WORKER_COMPLETION_WINDOW" default:"1ms"`
+
 	// WorkerEventChannelSize configures the buffered capacity of the executor's
 	// internal run-lifecycle event channel. Increasing this value trades memory
 	// for tolerance of bursty subscriber latency before events start dropping.

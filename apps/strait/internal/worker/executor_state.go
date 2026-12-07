@@ -11,7 +11,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
-	"strait/internal/store"
 	"strait/internal/telemetry"
 
 	"github.com/sourcegraph/conc"
@@ -24,7 +23,8 @@ type Executor struct {
 	queue                        queue.Queue
 	wake                         <-chan struct{}
 	store                        ExecutorStore
-	txPool                       store.TxBeginner
+	completionStore              completionStore
+	completions                  *completionCoalescer // nil without a database pool
 	httpClient                   *http.Client
 	pollInterval                 time.Duration
 	heartbeat                    *HeartbeatSender

@@ -36,7 +36,7 @@ func newSuccessfulDispatchSignals(job *domain.Job, transition successfulRunTrans
 }
 
 func (e *Executor) recordSuccessfulDispatchSignals(ctx context.Context, job *domain.Job, transition successfulRunTransition) {
-	signals := newSuccessfulDispatchSignals(job, transition, e.txPool == nil)
+	signals := newSuccessfulDispatchSignals(job, transition, e.completions == nil)
 	if signals.recordCircuitSuccess && e.shouldRecordCircuitSuccess(signals.endpointKey, time.Now()) {
 		if err := e.store.RecordEndpointCircuitSuccess(ctx, signals.endpointKey); err != nil {
 			e.clearCircuitSuccessSample(signals.endpointKey)

@@ -83,6 +83,33 @@ func TestValidate_ZeroDuration(t *testing.T) {
 		c.Validate())
 }
 
+func TestValidate_WorkerCompletionWindow(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		window time.Duration
+		valid  bool
+	}{
+		"zero writes each completion alone": {window: 0, valid: true},
+		"the upper bound":                   {window: 5 * time.Millisecond, valid: true},
+		"negative":                          {window: -time.Millisecond},
+		"longer than the upper bound":       {window: 6 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c := validConfig()
+			c.WorkerCompletionWindow = tc.window
+			err := c.Validate()
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "WORKER_COMPLETION_WINDOW")
+		})
+	}
+}
+
 func TestValidate_PollVsHeartbeat(t *testing.T) {
 	c := validConfig()
 	c.PollerInterval = 10 * time.Second
