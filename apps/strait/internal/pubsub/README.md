@@ -1,0 +1,67 @@
+# pubsub
+
+Carries live updates, worker control signals and cache invalidations between nodes over Redis
+pub/sub. `api`, `api/grpc`, `cache`, `events` and `worker` publish and subscribe through it, and
+`cmd/strait` builds it.
+
+## Interface
+
+- `Publisher`: `Publish`, `PublishBatch`, `Subscribe`, `Close`.
+- `Subscription`: `Ch` delivers the messages of one channel and closes when the subscription is
+  closed, its context ends, or the publisher closes. `Reconnected` and `Overflowed` report lost
+  messages.
+- `RedisPublisher`: the production adapter. `Subscribe` returns once Redis has confirmed the
+  subscription, and fails when it cannot be established.
+- `ResilientPublisher`: wraps a publisher and returns a closed subscription when the wrapped one
+  fails. Production does not use it.
+
+A closed `Ch` is not a message. A subscriber whose state depends on seeing every message must act on
+both gap signals.
+
+## Hides
+
+How many Redis connections exist, reconnecting, and routing a message to subscribers.
+
+## Seams
+
+`Publisher` is a real seam: Redis in production, fakes in tests.
+
+## Edges
+
+Imports `redisadapter`. Imported by `api`, `api/grpc`, `cache`, `events`, `worker` and
+`cmd/strait`.
+
+## Data
+
+No tables. The channel names are owned by the publishing modules.
+
+## How it works
+
+1. The first subscriber of a group starts its pattern subscription: `control` for revocations,
+   disconnects and the cache bus, `data` for everything else. A channel that no pattern covers gets
+   its own connection, which ends with its last subscriber.
+2. A received message goes to the ring of each subscriber of its channel.
+3. A quiet connection is pinged. One that fails or does not answer is replaced, and its
+   subscribers receive `Reconnected` once the new subscription is confirmed.
+
+## Invariants and gotchas
+
+- A new channel family belongs in `controlPatterns` or `dataPatterns`, and matches one pattern at
+  most: Redis delivers a message once for every pattern it matches.
+- Every node receives every message of both groups, whether or not it has a subscriber for it.
+- A full ring drops its oldest message and signals `Overflowed`. Publishing never waits for a
+  reader.
+- go-redis reconnects a subscription by itself and says nothing about what was lost, so a
+  connection that fails is closed and replaced here.
+- `strait_pubsub_subscription_up`, `strait_pubsub_resubscribes_total` and
+  `strait_pubsub_ring_dropped_total` report it.
+
+## Testing
+
+miniredis, with `testutil/netfault` for outages, and integration tests against Redis. Scenario IDs
+are `EVT-261` to `EVT-263`. The model is `specs/redisadapter`.
+
+## Changing it
+
+A change to when a gap is signalled changes `specs/redisadapter`, `cache.Bus`, the worker stream
+listeners in `api/grpc` and the SSE handlers in `api`.

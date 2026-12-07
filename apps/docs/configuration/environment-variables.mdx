@@ -261,6 +261,7 @@ longer than the tag value by the longest time a record can wait before its reten
 | `SSE_MAX_CONNS` | `5000` | Global max concurrent SSE connections. |
 | `SSE_MAX_CONNS_PER_PROJECT` | `100` | Max concurrent SSE connections per project. |
 | `SSE_MAX_CONN_DURATION` | `30m` | Maximum lifetime for one SSE connection before the client must reconnect. |
+| `SSE_WRITE_TIMEOUT` | `10s` | How long one write to a stream may take before the client is disconnected. |
 
 ## Worker DLQ
 

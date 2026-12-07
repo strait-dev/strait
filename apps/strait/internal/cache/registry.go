@@ -13,11 +13,22 @@ import (
 type NamespaceHandler interface {
 	InvalidateCacheKey(ctx context.Context, key string, version int64)
 	ApplyCacheUpdate(ctx context.Context, key string, version int64, payload json.RawMessage)
+	// FlushLocal drops what this process holds, for when messages of the bus
+	// may have been lost.
+	FlushLocal()
 }
 
 type NamespaceHandlerFuncs struct {
 	Invalidate func(context.Context, string, int64)
 	Update     func(context.Context, string, int64, json.RawMessage)
+	// Flush may be nil when the namespace caches nothing of its own.
+	Flush func()
+}
+
+func (h NamespaceHandlerFuncs) FlushLocal() {
+	if h.Flush != nil {
+		h.Flush()
+	}
 }
 
 func (h NamespaceHandlerFuncs) InvalidateCacheKey(ctx context.Context, key string, version int64) {
@@ -117,6 +128,22 @@ func (r *Registry) Unregister(namespace string) {
 	delete(r.handlers, namespace)
 }
 
+// FlushLocal drops every registered local cache.
+func (r *Registry) FlushLocal() {
+	if r == nil {
+		return
+	}
+	r.mu.RLock()
+	handlers := make([]NamespaceHandler, 0, len(r.handlers))
+	for _, handler := range r.handlers {
+		handlers = append(handlers, handler)
+	}
+	r.mu.RUnlock()
+	for _, handler := range handlers {
+		handler.FlushLocal()
+	}
+}
+
 func (r *Registry) Handle(ctx context.Context, data []byte) {
 	if r == nil {
 		return
@@ -188,6 +215,8 @@ type StringTierHandler[V any] struct {
 	Tier *Tier[string, V]
 }
 
+func (h StringTierHandler[V]) FlushLocal() { h.Tier.FlushLocal() }
+
 func (h StringTierHandler[V]) InvalidateCacheKey(ctx context.Context, key string, _ int64) {
 	if h.Tier != nil {
 		h.Tier.Invalidate(ctx, key)
@@ -200,6 +229,8 @@ func (h StringTierHandler[V]) ApplyCacheUpdate(_ context.Context, _ string, _ in
 type UpdatingStringTierHandler[V any] struct {
 	Tier *Tier[string, V]
 }
+
+func (h UpdatingStringTierHandler[V]) FlushLocal() { h.Tier.FlushLocal() }
 
 func (h UpdatingStringTierHandler[V]) InvalidateCacheKey(ctx context.Context, key string, version int64) {
 	if h.Tier != nil {
@@ -223,6 +254,8 @@ type TierHandler[K comparable, V any] struct {
 	Tier  *Tier[K, V]
 	Parse func(string) (K, bool)
 }
+
+func (h TierHandler[K, V]) FlushLocal() { h.Tier.FlushLocal() }
 
 func (h TierHandler[K, V]) InvalidateCacheKey(ctx context.Context, key string, version int64) {
 	if h.Tier == nil || h.Parse == nil {

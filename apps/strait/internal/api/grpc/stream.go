@@ -141,6 +141,9 @@ type workerService struct {
 	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
 	deadLetterCap   DeadLetterCap
+	// apiKeyByID replaces the database read that follows a gap in the control
+	// channels. It bypasses the auth cache, which may predate a revocation.
+	apiKeyByID func(ctx context.Context, projectID, apiKeyID string) (*domain.APIKey, error)
 }
 
 // StreamTasks is the bidirectional streaming RPC between the server and a worker SDK.
@@ -757,15 +760,25 @@ func listenForWorkerForceDisconnect(
 ) {
 	wg.Go(func() {
 		defer disconnectSub.Close()
-		select {
-		case <-ctx.Done():
-			streamErr <- nil
-		case <-disconnectSub.Ch:
-			slog.Info("grpc worker force-disconnect received",
-				"worker_id", workerID,
-				"project_id", projectID,
-			)
-			streamErr <- errForceDisconnected
+		signalCh := disconnectSub.Ch
+		for {
+			select {
+			case <-ctx.Done():
+				streamErr <- nil
+				return
+			case _, ok := <-signalCh:
+				// A subscription that ended says nothing about the worker.
+				if !ok {
+					signalCh = nil
+					continue
+				}
+				slog.Info("grpc worker force-disconnect received",
+					"worker_id", workerID,
+					"project_id", projectID,
+				)
+				streamErr <- errForceDisconnected
+				return
+			}
 		}
 	})
 }
@@ -816,25 +829,37 @@ func (s *workerService) listenForAPIKeyRevocation(
 ) {
 	wg.Go(func() {
 		defer revokeKeySub.Close()
-		select {
-		case <-ctx.Done():
-			streamErr <- nil
-		case <-revokeKeySub.Ch:
-			slog.Info("grpc worker api key revoked, closing stream",
-				"worker_id", workerID,
-				"api_key_id", apiKeyID,
-				"project_id", projectID,
-			)
-			// Also close via registry so co-located streams for the same key are notified.
-			s.registry.CloseByAPIKey(apiKeyID)
-			streamErr <- errAPIKeyRevoked
-		case <-cw.revokeCh:
-			// Triggered locally by registry.CloseByAPIKey from another goroutine.
-			slog.Info("grpc worker api key revoked (local signal), closing stream",
-				"worker_id", workerID,
-				"api_key_id", apiKeyID,
-			)
-			streamErr <- errAPIKeyRevoked
+		signalCh := revokeKeySub.Ch
+		for {
+			select {
+			case <-ctx.Done():
+				streamErr <- nil
+				return
+			case _, ok := <-signalCh:
+				// Only a delivered message revokes. A subscription that ended
+				// says nothing about the key.
+				if !ok {
+					signalCh = nil
+					continue
+				}
+				slog.Info("grpc worker api key revoked, closing stream",
+					"worker_id", workerID,
+					"api_key_id", apiKeyID,
+					"project_id", projectID,
+				)
+				// Also close via registry so co-located streams for the same key are notified.
+				s.registry.CloseByAPIKey(apiKeyID)
+				streamErr <- errAPIKeyRevoked
+				return
+			case <-cw.revokeCh:
+				// Triggered locally by registry.CloseByAPIKey from another goroutine.
+				slog.Info("grpc worker api key revoked (local signal), closing stream",
+					"worker_id", workerID,
+					"api_key_id", apiKeyID,
+				)
+				streamErr <- errAPIKeyRevoked
+				return
+			}
 		}
 	})
 }
@@ -887,9 +912,14 @@ func (s *workerService) listenForAPIKeyExpiry(
 			}
 		}()
 		var expireSignalCh <-chan []byte
+		var reconnected, overflowed <-chan struct{}
 		if expireKeySub != nil {
 			expireSignalCh = expireKeySub.Ch
+			reconnected, overflowed = expireKeySub.Reconnected(), expireKeySub.Overflowed()
 		}
+		// The revocation and expiry channels share a connection, so one re-read
+		// here covers both after messages may have been lost.
+		var recheck apiKeyRecheck
 		for {
 			select {
 			case <-ctx.Done():
@@ -916,6 +946,38 @@ func (s *workerService) listenForAPIKeyExpiry(
 					streamErr <- errAPIKeyExpired
 					s.registry.CloseByAPIKey(apiKeyID)
 					return
+				}
+			case <-reconnected:
+				recheck.schedule()
+			case <-overflowed:
+				recheck.schedule()
+			case <-recheck.due:
+				key, err := s.checkAPIKey(ctx, projectID, apiKeyID)
+				switch {
+				case errors.Is(err, errAPIKeyRevoked), errors.Is(err, errAPIKeyExpired):
+					slog.Info("grpc worker api key no longer valid after a control channel gap, closing stream",
+						"worker_id", workerID,
+						"api_key_id", apiKeyID,
+						"project_id", projectID,
+						"reason", err,
+					)
+					s.registry.CloseByAPIKey(apiKeyID)
+					streamErr <- err
+					return
+				case err != nil:
+					slog.Debug("grpc worker api key re-read failed, keeping stream",
+						"worker_id", workerID,
+						"api_key_id", apiKeyID,
+						"error", err,
+					)
+					recheck.retry()
+				default:
+					recheck = apiKeyRecheck{}
+					if next, ok := workerAPIKeyExpiresAt(key); ok && !resetTimer(next) {
+						s.registry.CloseByAPIKey(apiKeyID)
+						streamErr <- errAPIKeyExpired
+						return
+					}
 				}
 			case <-timerCh:
 				slog.Info("grpc worker api key rotation grace expired, closing stream",
@@ -1039,17 +1101,23 @@ func recvWorkerRegistrationMessage(
 		recvCh <- recvResult{msg: msg, err: err}
 	})
 
-	select {
-	case res := <-recvCh:
-		return res.msg, res.err
-	case <-revokeCh:
-		slog.Info("grpc worker api key revoked before registration", "api_key_id", apiKeyID)
-		return nil, errAPIKeyRevoked
-	case <-expiryCh:
-		slog.Info("grpc worker api key expired before registration", "api_key_id", apiKeyID)
-		return nil, errAPIKeyExpired
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	for {
+		select {
+		case res := <-recvCh:
+			return res.msg, res.err
+		case _, ok := <-revokeCh:
+			if !ok {
+				revokeCh = nil
+				continue
+			}
+			slog.Info("grpc worker api key revoked before registration", "api_key_id", apiKeyID)
+			return nil, errAPIKeyRevoked
+		case <-expiryCh:
+			slog.Info("grpc worker api key expired before registration", "api_key_id", apiKeyID)
+			return nil, errAPIKeyExpired
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 }
 

@@ -17,6 +17,7 @@ var (
 	cacheCASRejects  metric.Int64Counter
 	cacheBusEvents   metric.Int64Counter
 	cacheBusLag      metric.Float64Histogram
+	cacheBusFlushes  metric.Int64Counter
 )
 
 func initCacheMetrics() {
@@ -27,6 +28,8 @@ func initCacheMetrics() {
 		cacheCASRejects, _ = meter.Int64Counter("strait_cache_cas_rejects_total")
 		cacheBusEvents, _ = meter.Int64Counter("strait_cachebus_events_total")
 		cacheBusLag, _ = meter.Float64Histogram("strait_cachebus_lag_seconds")
+		cacheBusFlushes, _ = meter.Int64Counter("strait_cachebus_flushes_total",
+			metric.WithDescription("Local cache flushes after bus messages may have been lost"))
 	})
 }
 
@@ -59,6 +62,11 @@ func recordCacheCASReject(ctx context.Context, namespace string) {
 		ctx = context.Background()
 	}
 	cacheCASRejects.Add(ctx, 1, metric.WithAttributes(attribute.String("namespace", namespace)))
+}
+
+func recordCacheBusFlush(ctx context.Context, reason string) {
+	initCacheMetrics()
+	cacheBusFlushes.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 }
 
 func recordCacheBusEvent(ctx context.Context, action, namespace, direction string, sentAt time.Time) {

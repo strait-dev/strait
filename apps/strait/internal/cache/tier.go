@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
+	"sync/atomic"
 	"time"
 
 	otter "github.com/maypok86/otter/v2"
@@ -60,6 +62,10 @@ type Tier[K comparable, V any] struct {
 	disableL1  bool
 	disableL2  bool
 	negEnabled bool
+	// flushes counts FlushLocal calls. A load reads it before its source and
+	// drops what it stored if it moved: that value may predate a change the
+	// process never heard of.
+	flushes atomic.Uint64
 }
 
 func NewTier[K comparable, V any](cfg TierConfig[K, V]) *Tier[K, V] {
@@ -136,6 +142,32 @@ func (t *Tier[K, V]) l1Available() bool {
 	return t.l1 != nil
 }
 
+// FlushLocal drops everything this process holds for the tier. The shared L2 is
+// left alone: invalidations write to it directly.
+func (t *Tier[K, V]) FlushLocal() {
+	if !t.l1Available() {
+		return
+	}
+	t.flushes.Add(1)
+	t.l1.InvalidateAll()
+}
+
+// storeLoaded caches a value read from L2 or the source since the flush count
+// was since.
+func (t *Tier[K, V]) storeLoaded(key K, entry cacheEntry[V], since uint64) {
+	if !t.l1Available() {
+		return
+	}
+	t.l1.Set(key, entry)
+	t.dropIfFlushed(key, since)
+}
+
+func (t *Tier[K, V]) dropIfFlushed(key K, since uint64) {
+	if t.flushes.Load() != since {
+		t.l1.Invalidate(key)
+	}
+}
+
 func (t *Tier[K, V]) Get(ctx context.Context, key K, loader LoadFunc[K, V]) (V, error) {
 	if t == nil {
 		var zero V
@@ -151,7 +183,10 @@ func (t *Tier[K, V]) Get(ctx context.Context, key K, loader LoadFunc[K, V]) (V, 
 	) (cacheEntry[V], error) {
 		return t.loadThroughL2(loadCtx, loadKey, 0, loader)
 	})
+	since := t.flushes.Load()
 	entry, err := t.l1.Get(ctx, key, l1Loader)
+	// The loader's result is stored by otter, after the loader has returned.
+	t.dropIfFlushed(key, since)
 	return t.valueFromEntry(entry, err)
 }
 
@@ -170,7 +205,8 @@ func (t *Tier[K, V]) GetConsistent(
 			return t.valueFromEntry(entry, nil)
 		}
 	}
-	entry, err, _ := t.loadGroup.Do(tierSingleflightKey(t.name, key, minVersion, false), func() (any, error) {
+	flight := tierSingleflightKey(t.name, key, minVersion, false) + "\x00" + strconv.FormatUint(t.flushes.Load(), 10)
+	entry, err, _ := t.loadGroup.Do(flight, func() (any, error) {
 		return t.loadThroughL2(ctx, key, minVersion, loader)
 	})
 	if err != nil {
@@ -316,6 +352,7 @@ func (t *Tier[K, V]) loadThroughL2(
 	minVersion int64,
 	loader LoadFunc[K, V],
 ) (cacheEntry[V], error) {
+	since := t.flushes.Load()
 	if !t.disableL2 && t.l2 != nil {
 		entry, err := t.l2.Get(ctx, key)
 		if err == nil && entry.Barrier {
@@ -328,9 +365,7 @@ func (t *Tier[K, V]) loadThroughL2(
 			}
 		} else if err == nil && entry.Version >= minVersion {
 			recordCacheOperation(ctx, t.name, "hit")
-			if t.l1Available() {
-				t.l1.Set(key, entry)
-			}
+			t.storeLoaded(key, entry, since)
 			if t.cfg.OnL2Hit != nil {
 				t.cfg.OnL2Hit()
 			}

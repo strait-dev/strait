@@ -3,15 +3,11 @@ package pubsub
 import (
 	"context"
 	"fmt"
-	"log/slog"
-	"slices"
-	"strings"
 	"time"
 
 	"strait/internal/redisadapter"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 )
 
 // RedisPoolOptions bounds the go-redis connection pool and per-op timeouts.
@@ -100,14 +96,10 @@ func NewRedisClient(redisURL, sentinelMaster string, sentinelAddrs []string, poo
 	return redis.NewClient(opts), nil
 }
 
-// controlPrefixes start the channels that carry revocation, disconnect and
-// cache invalidation signals rather than realtime data.
-var controlPrefixes = []string{"apikey:", "worker:disconnect", "strait:cachebus:"}
-
+// isControlChannel reports whether channel carries a revocation, disconnect or
+// cache invalidation signal rather than realtime data.
 func isControlChannel(channel string) bool {
-	return slices.ContainsFunc(controlPrefixes, func(prefix string) bool {
-		return strings.HasPrefix(channel, prefix)
-	})
+	return matchesAny(controlPatterns, channel)
 }
 
 func publishUse(channel string) redisadapter.Use {
@@ -119,11 +111,30 @@ func publishUse(channel string) redisadapter.Use {
 
 type RedisPublisher struct {
 	client *redis.Client
+	mux    *mux
 }
 
-// NewRedisPublisher creates a new Redis-backed event publisher.
-func NewRedisPublisher(client *redis.Client) *RedisPublisher {
-	return &RedisPublisher{client: client}
+// RedisOption adjusts a RedisPublisher.
+type RedisOption func(*redisOptions)
+
+type redisOptions struct {
+	healthInterval time.Duration
+}
+
+// WithHealthInterval sets how long a subscription connection may be quiet
+// before it is pinged, and again before it is replaced.
+func WithHealthInterval(d time.Duration) RedisOption {
+	return func(o *redisOptions) { o.healthInterval = d }
+}
+
+// NewRedisPublisher creates a new Redis-backed event publisher. Close it to end
+// its subscriptions.
+func NewRedisPublisher(client *redis.Client, opts ...RedisOption) *RedisPublisher {
+	o := redisOptions{healthInterval: defaultHealthInterval}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return &RedisPublisher{client: client, mux: newMux(client, o.healthInterval)}
 }
 
 func (r *RedisPublisher) Publish(ctx context.Context, channel string, data []byte) error {
@@ -150,40 +161,12 @@ func (r *RedisPublisher) PublishBatch(ctx context.Context, messages []PubSubMess
 	return err
 }
 
+// Subscribe delivers the messages of channel over the node's shared
+// connections. It returns once Redis has confirmed the subscription that carries
+// the channel, and fails when it cannot. The subscription stays open across
+// reconnects; watch Reconnected to learn that messages may have been lost.
 func (r *RedisPublisher) Subscribe(ctx context.Context, channel string) (*Subscription, error) {
-	handshake := redisadapter.With(ctx, redisadapter.Subscribe)
-	sub := r.client.Subscribe(handshake, channel)
-	if _, err := sub.Receive(handshake); err != nil {
-		_ = sub.Close()
-		return nil, err
-	}
-
-	ctx, cancel := context.WithCancel(ctx)
-	ch := make(chan []byte, 64)
-
-	var relayWG conc.WaitGroup
-	relayWG.Go(func() {
-		defer close(ch)
-		defer sub.Close()
-		msgCh := sub.Channel()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case msg, ok := <-msgCh:
-				if !ok {
-					return
-				}
-				select {
-				case ch <- []byte(msg.Payload):
-				default:
-					slog.Warn("pubsub: message dropped, channel full", "channel", channel)
-				}
-			}
-		}
-	})
-
-	return &Subscription{Ch: ch, cancel: cancel}, nil
+	return r.mux.subscribe(ctx, channel)
 }
 
 // Ping checks Redis connectivity.
@@ -192,5 +175,6 @@ func (r *RedisPublisher) Ping(ctx context.Context) error {
 }
 
 func (r *RedisPublisher) Close() error {
+	r.mux.close()
 	return r.client.Close()
 }

@@ -228,39 +228,96 @@ func appendBusJSONString(out []byte, value string) []byte {
 	return out
 }
 
+const (
+	busRetryMin = 100 * time.Millisecond
+	busRetryMax = 5 * time.Second
+)
+
+// Run applies the invalidations of other nodes until ctx ends. It subscribes
+// again whenever it has no subscription, and drops the local caches each time
+// messages may have been lost.
 func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 	if !b.canSubscribe(registry) {
 		<-ctx.Done()
 		return nil
 	}
-	sub, err := b.publisher.Subscribe(ctx, b.channel)
-	if err != nil {
-		b.logger.Warn("cachebus subscribe failed; continuing with TTL-backed local cache coherence",
-			"channel", b.channel,
-			"error", err,
-		)
-		return nil
-	}
-	if sub == nil {
-		return nil
-	}
-	defer sub.Close()
-
-	for {
+	delay := busRetryMin
+	failing := false
+	for ctx.Err() == nil {
+		sub, err := b.publisher.Subscribe(ctx, b.channel)
+		switch {
+		case err != nil || sub == nil:
+			// Once per outage, not once per attempt.
+			if !failing && ctx.Err() == nil {
+				b.logger.Warn("cachebus subscribe failed; local caches rely on their TTL until it succeeds",
+					"channel", b.channel,
+					"error", err,
+				)
+			}
+			failing = true
+		default:
+			if failing {
+				b.logger.Info("cachebus subscribed again", "channel", b.channel)
+				failing = false
+			}
+			// Nothing published while there was no subscription will arrive.
+			flushAfterGap(ctx, registry, "subscribed")
+			started := time.Now()
+			b.consume(ctx, sub, registry)
+			sub.Close()
+			if time.Since(started) > busRetryMax {
+				delay = busRetryMin
+			}
+		}
 		select {
 		case <-ctx.Done():
-			return nil
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, busRetryMax)
+	}
+	return nil
+}
+
+// consume applies messages until ctx ends or the subscription closes.
+func (b *Bus) consume(ctx context.Context, sub *pubsub.Subscription, registry *Registry) {
+	for {
+		var gap string
+		select {
+		case <-ctx.Done():
+			return
+		case <-sub.Reconnected():
+			gap = "reconnected"
+		case <-sub.Overflowed():
+			gap = "overflowed"
 		case data, ok := <-sub.Ch:
 			if !ok {
-				return nil
+				return
 			}
-			var msg BusMessage
-			if err := json.Unmarshal(data, &msg); err == nil {
-				recordCacheBusEvent(ctx, string(msg.Action), msg.Namespace, "receive", msg.SentAt)
-			}
-			registry.Handle(ctx, data)
+			applyBusMessage(ctx, registry, data)
+			continue
 		}
+		// Apply what was already queued first: an update from before the gap
+		// applied after the flush could restore a value the gap invalidated.
+		for range len(sub.Ch) {
+			if data, ok := <-sub.Ch; ok {
+				applyBusMessage(ctx, registry, data)
+			}
+		}
+		flushAfterGap(ctx, registry, gap)
 	}
+}
+
+func applyBusMessage(ctx context.Context, registry *Registry, data []byte) {
+	var msg BusMessage
+	if err := json.Unmarshal(data, &msg); err == nil {
+		recordCacheBusEvent(ctx, string(msg.Action), msg.Namespace, "receive", msg.SentAt)
+	}
+	registry.Handle(ctx, data)
+}
+
+func flushAfterGap(ctx context.Context, registry *Registry, reason string) {
+	registry.FlushLocal()
+	recordCacheBusFlush(ctx, reason)
 }
 
 func (b *Bus) canPublish() bool {

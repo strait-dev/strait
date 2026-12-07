@@ -1,0 +1,57 @@
+package pubsub
+
+import (
+	"context"
+	"sync"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+)
+
+var (
+	metricsOnce  sync.Once
+	dropped      metric.Int64Counter
+	resubscribes metric.Int64Counter
+	connected    metric.Int64Gauge
+)
+
+func initMetrics() {
+	metricsOnce.Do(func() {
+		meter := otel.Meter("strait/pubsub")
+		dropped, _ = meter.Int64Counter("strait_pubsub_ring_dropped_total",
+			metric.WithDescription("Messages dropped because a subscriber was not reading"))
+		resubscribes, _ = meter.Int64Counter("strait_pubsub_resubscribes_total",
+			metric.WithDescription("Attempts to replace a lost Redis subscription"))
+		connected, _ = meter.Int64Gauge("strait_pubsub_subscription_up",
+			metric.WithDescription("1 while Redis has confirmed the node's subscription"))
+	})
+}
+
+// groupLabel keeps the label set small: a connection for one channel is named
+// after that channel.
+func groupLabel(group string) metric.MeasurementOption {
+	if group != "control" && group != "data" {
+		group = "channel"
+	}
+	return metric.WithAttributes(attribute.String("group", group))
+}
+
+func recordDropped(ctx context.Context, group string, n int) {
+	initMetrics()
+	dropped.Add(ctx, int64(n), groupLabel(group))
+}
+
+func recordResubscribe(ctx context.Context, group string) {
+	initMetrics()
+	resubscribes.Add(ctx, 1, groupLabel(group))
+}
+
+func recordConnected(ctx context.Context, group string, up bool) {
+	initMetrics()
+	var value int64
+	if up {
+		value = 1
+	}
+	connected.Record(ctx, value, groupLabel(group))
+}

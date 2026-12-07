@@ -32,7 +32,15 @@ Check:
 - authentication and URL
 - memory pressure
 
-Expected result: Strait can publish and subscribe again. Live updates sent while Redis was down are not sent again; clients read current state when they reconnect.
+Expected result: Strait can publish and subscribe again. Live updates sent while Redis was down are not sent again; each node ends its open streams once it has subscribed again, and clients read current state when they reconnect.
+
+These metrics describe the node's side:
+
+| Metric | Meaning |
+|---|---|
+| `strait_pubsub_subscription_up` | `0` while a node has no subscription, by group. |
+| `strait_pubsub_resubscribes_total` | Subscriptions established again after a loss. |
+| `strait_pubsub_ring_dropped_total` | Messages dropped because a subscriber read too slowly. |
 
 ## 3. If the Relay Is Behind
 
@@ -91,7 +99,7 @@ Do not tell users work is lost unless PostgreSQL data confirms it.
 ## 6. Validate Recovery
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/ready" | jq
+curl -sS "$STRAIT_BASE_URL/health/ready" | jq
 ```
 
 Then open a run stream or trigger a known-safe job and watch the status update.

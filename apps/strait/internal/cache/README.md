@@ -1,0 +1,72 @@
+# cache
+
+Two-level caching for reads that would otherwise hit PostgreSQL on every request: a local L1 in
+each process, an optional shared L2 in Redis, and a bus that tells other nodes what changed.
+`api`, `api/grpc`, `worker` and `workflow` build tiers on it, and `cmd/strait` runs the bus.
+
+## Interface
+
+- `Tier[K, V]`: one cache. `Get` and `GetConsistent` read through to a loader;
+  `CompareAndSet` and `BarrierConsistent` write by version; `FlushLocal` drops the L1.
+- `L2[K, V]` and `NewRedisL2`: the shared level. An L2 failure is never a caller's error: the
+  loader runs instead.
+- `Registry`: maps a bus namespace to a `NamespaceHandler`. `Handle` applies one message;
+  `FlushLocal` flushes every handler.
+- `Bus`: `PublishInvalidate`, `PublishUpdate`, and `Run`, which blocks until its context ends.
+- `ErrCacheMiss`, `ErrStaleVersion`.
+
+A handler registered with a `Registry` must flush everything it holds when `FlushLocal` runs.
+
+## Hides
+
+Singleflight, version barriers, TTL jitter, negative entries, and how a node recovers from a lost
+bus connection.
+
+## Seams
+
+- `L2` is a real seam: Redis in production, fakes in tests.
+- `NamespaceHandler` is a real seam: the tier handlers and `NamespaceHandlerFuncs`.
+- `pubsub.Publisher` carries the bus.
+
+## Edges
+
+Imports `pubsub` and `redisadapter`. Imported by `api`, `api/grpc`, `apikeycache`, `worker`,
+`workflow` and `cmd/strait`.
+
+## Data
+
+No tables. Redis keys under the namespace of each L2, and one pub/sub channel,
+`strait:cachebus:v1`.
+
+## How it works
+
+1. A read takes the L1 entry, else the L2 entry, else the loader.
+2. A write bumps the L2 by version and publishes on the bus.
+3. Every other node applies the message to its L1.
+4. `Run` subscribes again whenever it has no subscription, and flushes the L1 each time messages
+   may have been lost: after subscribing, after the connection was re-established, and after its
+   queue overflowed.
+
+## Invariants and gotchas
+
+- The bus is Redis pub/sub, which keeps nothing for an absent subscriber. A flush is the only
+  repair, so every path that can lose a message must end in one.
+- A load that was running during a flush does not stay cached: it may have read the value that
+  the lost message replaced. Anything that writes the L1 from a load goes through `storeLoaded`.
+- The same race against a single invalidation is not covered: such a value stays until its TTL.
+  `specs/redisadapter` shows the order of steps.
+- While Redis is unreachable, a node serves its L1 until the TTL, and an invalidation that could
+  not be written leaves the L2 entry until its TTL.
+- The API key and permission tiers of `api` turn the L1 off when there is an L2, so a revocation
+  there does not depend on the bus.
+- `strait_cachebus_flushes_total` counts flushes by reason.
+
+## Testing
+
+Fake L2s and publishers, and miniredis behind `testutil/netfault` for outages. Scenario IDs are
+`EVT-260` and `EVT-264` for the bus. The model is `specs/redisadapter`.
+
+## Changing it
+
+A new local cache fed by the bus registers a handler with a `FlushLocal`. A change to when the bus
+flushes changes `specs/redisadapter`.

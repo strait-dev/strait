@@ -74,8 +74,7 @@ func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request
 	}
 	defer s.releaseSSEConn(trigger.ProjectID)
 
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		respondError(w, r, http.StatusInternalServerError, "streaming not supported")
 		return
 	}
@@ -129,12 +128,17 @@ func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	response := s.newSSEResponse(w)
+	defer response.finish()
+	if err := response.send(nil); err != nil {
+		return
+	}
 
 	// Send initial state.
 	if data, err := json.Marshal(trigger); err == nil {
-		_ = writeEventTriggerStatusFrame(w, data)
-		flusher.Flush()
+		if err := response.send(func(w io.Writer) error { return writeEventTriggerStatusFrame(w, data) }); err != nil {
+			return
+		}
 	}
 
 	keepalive := s.config.SSEKeepaliveInterval
@@ -144,9 +148,18 @@ func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request
 	ticker := time.NewTicker(keepalive)
 	defer ticker.Stop()
 
+	var gapEnd <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-s.streamsDone:
+			return
+		case <-sub.Reconnected():
+			gapEnd = sseGapDelay()
+		case <-gapEnd:
+			// The terminal update may be among the lost ones; a reconnecting
+			// client gets the current state.
 			return
 		case msg, ok := <-sub.Ch:
 			if !ok {
@@ -156,20 +169,19 @@ func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request
 			if !ok {
 				continue
 			}
-			if err := writeEventTriggerStatusFrame(w, stripSSENewlines(msg)); err != nil {
+			err := response.send(func(w io.Writer) error { return writeEventTriggerStatusFrame(w, stripSSENewlines(msg)) })
+			if err != nil {
 				return
 			}
-			flusher.Flush()
 
 			// Close stream when trigger reaches terminal state.
 			if eventTriggerStreamStatusCloses(envelope.Status) {
 				return
 			}
 		case <-ticker.C:
-			if err := writeEventTriggerKeepaliveFrame(w); err != nil {
+			if err := response.send(writeEventTriggerKeepaliveFrame); err != nil {
 				return
 			}
-			flusher.Flush()
 		}
 	}
 }
