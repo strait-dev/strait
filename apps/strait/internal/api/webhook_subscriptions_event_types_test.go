@@ -25,8 +25,11 @@ func TestWebhookSubscriptionEventTypes(t *testing.T) {
 			assert.Equal(t, http.StatusCreated, create(t, fmt.Sprintf(`["run.%s"]`, state)))
 		})
 	}
+	t.Run("EVT-076 rejects an empty list", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, http.StatusUnprocessableEntity, create(t, `[]`))
+	})
 	for name, eventTypes := range map[string]string{
-		"an empty list":       `[]`,
 		"an unknown type":     `["totally.bogus.event"]`,
 		"an unknown state":    `["run.exploded"]`,
 		"an old state name":   `["run.executing"]`,
