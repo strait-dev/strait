@@ -27,14 +27,14 @@ func TestTriggerIdempotency(t *testing.T) {
 		job := env.job(t, "proj-runs-020")
 		first := env.trigger(t, job, "k")
 		env.move(t, first.Run.ID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now().UTC()})
-		outbox := env.count(t, `SELECT count(*) FROM outbox_events`)
+		outbox := env.count(t, `SELECT count(*) FROM event_outbox`)
 
 		second := env.trigger(t, job, "k")
 
 		assert.True(t, second.Existing)
 		assert.Equal(t, first.Run.ID, second.Run.ID)
 		assert.Equal(t, 1, env.count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, job.ID))
-		assert.Equal(t, outbox, env.count(t, `SELECT count(*) FROM outbox_events`), "no second state event")
+		assert.Equal(t, outbox, env.count(t, `SELECT count(*) FROM event_outbox`), "no second state event")
 	})
 
 	for _, end := range []domain.RunStateName{domain.RunStateDeadLetter, domain.RunStateCanceled} {
@@ -66,6 +66,31 @@ func TestTriggerIdempotency(t *testing.T) {
 		assert.False(t, later.Existing)
 		assert.NotEqual(t, first.Run.ID, later.Run.ID)
 	})
+
+	for _, state := range []domain.RunStateName{domain.RunStatePaused, domain.RunStateExpired} {
+		t.Run("RUNS-022 the key of a "+string(state)+" run holds past the window and through the sweep", func(t *testing.T) {
+			env := newIntegrationEnv(t)
+			job := env.job(t, "proj-runs-022-"+string(state))
+			first := env.trigger(t, job, "k")
+			if state == domain.RunStatePaused {
+				env.move(t, first.Run.ID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now().UTC()})
+				env.move(t, first.Run.ID, domain.RunStateRunning, state, nil)
+			} else {
+				env.move(t, first.Run.ID, domain.RunStateQueued, state, map[string]any{"finished_at": time.Now().UTC()})
+			}
+			_, err := env.db.Pool.Exec(ctx, `UPDATE trigger_keys SET expires_at = now() - interval '1 second' WHERE run_id = $1::uuid`, first.Run.ID)
+			require.NoError(t, err)
+
+			_, err = env.store.DeleteExpiredIdempotencyEntries(ctx, 100)
+			require.NoError(t, err)
+			assert.Equal(t, 1, env.count(t, `SELECT count(*) FROM trigger_keys WHERE run_id = $1::uuid`, first.Run.ID), "the sweep keeps the key")
+			second := env.trigger(t, job, "k")
+
+			assert.True(t, second.Existing)
+			assert.Equal(t, first.Run.ID, second.Run.ID)
+			assert.Equal(t, 1, env.count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, job.ID))
+		})
+	}
 
 	t.Run("SEC-065 the same key with a different body replays the first run and ignores the body", func(t *testing.T) {
 		env := newIntegrationEnv(t)

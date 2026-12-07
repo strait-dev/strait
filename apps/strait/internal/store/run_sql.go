@@ -320,7 +320,7 @@ const runInsertIdempotencyGuard = `
 	  AND NOT EXISTS (
 		SELECT 1 FROM runs d
 		WHERE d.definition_id = j.id AND d.idempotency_key = $30::text
-		  AND d.state IN ` + runUnfinishedStates + `
+		  AND d.state IN ` + triggerKeyHeldRunStates + `
 	  )`
 
 // A run its parent spawns is part of the parent's work, so it cannot start after the parent's
@@ -346,7 +346,7 @@ const runProjectLive = "NOT EXISTS (SELECT 1 FROM run_project WHERE deleted_at I
 
 // RunInsert is the statement that creates one run and returns what ScanInsertedRun reads. It returns no row
 // when the job does not exist in the run's project, when the project is deleted, when another
-// unfinished run of the job holds the idempotency key, or when the run is spawned by a parent
+// run of the job holds the idempotency key, or when the run is spawned by a parent
 // whose run timeout has passed.
 type RunInsert struct {
 	SQL  string
@@ -473,7 +473,7 @@ func ScanInsertedRun(row pgx.Row, run *domain.JobRun) error {
 }
 
 // InsertRun runs a prepared insert on db and reads the new row into run. It returns
-// domain.ErrIdempotencyConflict when an unfinished run of the job holds the key,
+// domain.ErrIdempotencyConflict when another run of the job holds the key,
 // domain.ErrParentDeadlinePassed when a spawned child's parent is past its run timeout, and
 // ErrJobNotFound when the job is not in the run's project or the project is deleted, and
 // ErrJobVersionNotFound when the job lacks the run's version.

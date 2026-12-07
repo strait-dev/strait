@@ -16,7 +16,7 @@ Three parts of the trigger path, each checked on its own (the `Part` constant of
 | events | `OneRunPerDedupeWindow` | a redelivery inside the dedupe window starts nothing twice |
 
 A key is live while its 24 hour window is open, and past it for as long as its run has not
-finished.
+finished. A job run that ended `expired` counts as not finished here.
 
 ## Configurations
 

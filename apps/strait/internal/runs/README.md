@@ -23,8 +23,8 @@ A queue refusal (throttled, usage limit) passes through unchanged.
 A caller must know:
 
 - An idempotency key holds for 24 hours from the first trigger, and longer while its run is
-  unfinished. A repeated key returns the first run whatever the new body says, also when that run
-  ended in `dead_letter` or `canceled`.
+  unfinished or ended `expired`. A repeated key returns the first run whatever the new body says,
+  also when that run ended in `dead_letter` or `canceled`.
 - With a nil store, `Trigger` returns `domain.ErrIdempotencyConflict` for a held key. Schedule,
   debounce and batch sources derive their keys, so a held key means the run was already created.
 - `TriggerRequest.Tx` makes the run commit with the caller's other writes.
