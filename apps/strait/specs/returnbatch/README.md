@@ -1,44 +1,67 @@
-# Returned batch
+# Ready events behind a limit
 
-A model of the ready events behind a job at its concurrency limit: reading a PgQue batch,
-returning every event of a batch that yields no claim in one statement, finishing the batch,
-redelivery, the dead letter table, and the ready-run reconciler.
+A model of the ready events of a job with a concurrency limit: reading a PgQue batch, claiming
+what the limit admits, parking the runs the job cannot take, returning what was merely not
+picked, finishing the batch, releasing parked runs when room appears, and the ready-run
+reconciler.
 
 ## Promise
 
-A finished batch loses no ready event unless returning it failed, reading a batch again does not
-multiply its events, and every run is claimed in the end.
+A finished batch loses no ready event unless returning it failed, the job never runs over its
+limits, releases never put two runs in one slot, and every run ends: no run stays parked, or
+queued without an event, forever.
 
 ## Run it
 
 From `apps/strait`:
 
 ```sh
-npx everystate -workers auto specs/returnbatch/ReturnBatch.tla    # passes
-npx everystate -workers auto -config specs/returnbatch/ReturnBatchBroken.cfg specs/returnbatch/ReturnBatch.tla             # acks before returning: must fail on NoEventDropped
-npx everystate -workers auto -config specs/returnbatch/ReturnBatchBrokenDuplicate.cfg specs/returnbatch/ReturnBatch.tla    # returns an event twice: must fail on OneRetryRow
+npx everystate -workers auto specs/returnbatch/ReturnBatch.tla                                                  # passes
+npx everystate -workers auto -config specs/returnbatch/ReturnBatchKeys.cfg specs/returnbatch/ReturnBatch.tla    # passes
+npx everystate -workers auto -config specs/returnbatch/ReturnBatchCancel.cfg specs/returnbatch/ReturnBatch.tla  # passes
 ```
+
+Each of these must fail:
+
+| Configuration | What it takes away | Fails on |
+|---|---|---|
+| `ReturnBatchBroken.cfg` | making room releases nothing: a parked run is never released | `EveryRunEnds` |
+| `ReturnBatchBrokenUnlockedPark.cfg` | parking under the lock a release takes | `EveryRunEnds` |
+| `ReturnBatchBrokenDoubleRelease.cfg` | counting released runs not yet claimed: two runs released into one slot | `NoDoubleRelease` |
+| `ReturnBatchBrokenNoSweep.cfg` | the reconciler's release, with a released run canceled | `EveryRunEnds` |
+| `ReturnBatchBrokenAckFirst.cfg` | returning a batch before finishing it | `NoEventDropped` |
+| `ReturnBatchBrokenDuplicate.cfg` | skipping events already returned | `OneRetryRow` |
 
 ## What each action stands for
 
 | Action | Code |
 |---|---|
 | `Read` | `PgQueQueue.reserveFromActiveBatch` (`internal/queue/pgque_dequeue.go`): an unfinished batch is read again; events of runs that moved on are stale. |
-| `Claim` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`) taking the free slot; the batch keeps its other events. |
-| `Return` | `PgQueQueue.nackReserved`: `pgque.nack_many` (migration `000001_extensions_pgque`), one statement, which skips an event already in `retry_queue`. |
-| `ReturnFails` | the same statement failing: `nackReserved` logs it and the batch is still finished. |
-| `Ack` | `PgQueQueue.finishBatchReservation`: `finish_batch`, after the return. |
+| `ClaimOne`, `ClaimNone` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): one transaction that claims, takes the park lock of the jobs that can block, and parks into `run_parked`. |
+| `Return`, `ReturnFails` | `PgQueQueue.nackReserved`: `pgque.nack_many` (migration `000001_extensions_pgque`), or that statement failing, which is logged. |
+| `Ack` | `PgQueQueue.finishBatchReservation`: `finish_batch`, after the claim committed and the return. |
 | `Redeliver` | `PgQueQueue.redeliverDelayedEvents` (`internal/queue/pgque_runtime.go`): `maint_retry_events`. |
-| `Release` | a run ending and freeing the job's slot. |
-| `Reconcile` | `PgQueQueue.ReconcileReadyRuns` (`internal/queue/pgque_ready.go`). |
+| `Finish` | any move out of `running`, with the trigger on `run_slots` calling `queue_release_parked` (migration `000004_runs`) in the same transaction. |
+| `RaiseLimit`, `Resume` | a job update that raises or removes a limit, resumes or enables: the trigger on `jobs` calling `queue_release_parked`. |
+| `Pause`, `Cancel` | pausing a job; canceling or expiring a queued run. Neither frees a slot. |
+| `SweepParked` | `PgQueQueue.ReleaseParkedRuns`, run by the ready-run reconciler. |
+| `Reconcile` | `PgQueQueue.ReconcileReadyRuns` (`internal/queue/pgque_ready.go`), which skips parked runs. |
 | `Crash` | a consumer process dying with a batch in hand. |
 
 ## Bounds
 
-`ReturnBatch.cfg`: 3 runs, one consumer, a concurrency limit of 1, 2 redeliveries, 2 faults
-(186,484 distinct states).
+3 runs, one consumer, 1 redelivery before the dead letter table, 1 fault.
+`ReturnBatch.cfg`: limit 1, one pause (182,778 distinct states). `ReturnBatchKeys.cfg`: limit 2
+raised once to 3, two runs sharing a key limited to 1 (53,126). `ReturnBatchCancel.cfg`: limit 1,
+one pause, one cancel, with the reconciler's release (669,246).
 
 ## What it leaves out
 
 Claims and their fencing, which [claim](../claim/README.md) covers. Ticks, so an event is
-readable as soon as it is queued. How a ready event is first sent.
+readable as soon as it is queued. How a ready event is first sent. The 20 second age after which
+a released run stops taking up room: the model's released runs keep it until claimed or parked
+again. The order runs are released in, which the integration tests cover.
+
+A release does not see a claim that has not committed, so it can release a run into a slot that
+claim is taking. The released run is parked again. The model's claim is one step, so it does not
+show this.

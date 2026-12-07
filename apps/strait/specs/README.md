@@ -9,7 +9,7 @@ which function or statement each action stands for.
 |---|---|
 | [runs](runs/README.md) | the life of one job run: claims, completion, cancel, retries, the reaper, dead-letter replay |
 | [claim](claim/README.md) | one run's ready events, claims, heartbeats, lost-worker reapers and retry release |
-| [returnbatch](returnbatch/README.md) | a batch of ready events returned in one statement: redelivery, dead letter and the reconciler |
+| [returnbatch](returnbatch/README.md) | the ready events behind a concurrency limit: parking, release, return, redelivery and the reconciler |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |
 | [schedules](schedules/README.md) | the claim of a schedule's fire time by several schedulers, catch-up, overlap policies |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
