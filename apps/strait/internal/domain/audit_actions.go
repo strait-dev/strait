@@ -49,6 +49,7 @@ const (
 	// Projects.
 	AuditActionProjectCreated         = "project.created"
 	AuditActionProjectDeleted         = "project.deleted"
+	AuditActionProjectDeleteRequested = "project.delete_requested"
 	AuditActionProjectSettingsUpdated = "project_settings.updated"
 	AuditActionProjectSuspended       = "project.suspended"
 	AuditActionProjectResumed         = "project.resumed"
@@ -250,6 +251,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionDeviceCodeApproved:              {},
 	AuditActionProjectCreated:                  {},
 	AuditActionProjectDeleted:                  {},
+	AuditActionProjectDeleteRequested:          {},
 	AuditActionProjectSettingsUpdated:          {},
 	AuditActionProjectSuspended:                {},
 	AuditActionProjectResumed:                  {},

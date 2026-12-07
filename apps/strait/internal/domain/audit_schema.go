@@ -135,6 +135,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionProjectDeleted: {
 		Description: "Project deleted.",
 	},
+	AuditActionProjectDeleteRequested: {
+		Required:    []string{"project_id", "deleted_at", "erase_after"},
+		Description: "The database saw a project deleted; written to the platform chain, which outlives the project's own chain.",
+	},
 	AuditActionProjectSuspended: {
 		Description: "Project suspended: it takes no new runs or writes.",
 	},

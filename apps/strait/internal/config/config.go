@@ -66,11 +66,14 @@ type Config struct {
 	EventTriggerRetentionDays  int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
 	AuditRetentionDefaultDays  int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
 	AuditAsyncBufferSize       int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
-	AuditSIEMEndpoint          string        `env:"AUDIT_SIEM_ENDPOINT" secret:"true"`
-	AuditSIEMAuthToken         string        `env:"AUDIT_SIEM_AUTH_TOKEN" secret:"true"`
-	AuditSIEMBatchSize         int           `env:"AUDIT_SIEM_BATCH_SIZE" default:"100"`
-	AuditSIEMFlushInterval     time.Duration `env:"AUDIT_SIEM_FLUSH_INTERVAL" default:"10s"`
-	AuditDLQReclaimBatch       int           `env:"AUDIT_DLQ_RECLAIM_BATCH" default:"200"`
+	// OperatorAlertWebhookURL receives alerts meant for whoever runs the server,
+	// such as a project delete. Empty sends none; the log and the Record stay.
+	OperatorAlertWebhookURL string        `env:"OPERATOR_ALERT_WEBHOOK_URL" secret:"true"`
+	AuditSIEMEndpoint       string        `env:"AUDIT_SIEM_ENDPOINT" secret:"true"`
+	AuditSIEMAuthToken      string        `env:"AUDIT_SIEM_AUTH_TOKEN" secret:"true"`
+	AuditSIEMBatchSize      int           `env:"AUDIT_SIEM_BATCH_SIZE" default:"100"`
+	AuditSIEMFlushInterval  time.Duration `env:"AUDIT_SIEM_FLUSH_INTERVAL" default:"10s"`
+	AuditDLQReclaimBatch    int           `env:"AUDIT_DLQ_RECLAIM_BATCH" default:"200"`
 	// AuditDLQMaxAgeDays bounds how long a deadletter row may live before the
 	// DLQ retention reaper drops it. 0 disables the sweep — useful for
 	// installations where operators want to retain forever and rely on
@@ -442,6 +445,7 @@ func validateLoaded(cfg *Config) error {
 		validateKeyProviderConfig,
 		validateCORSConfig,
 		validateAuditConfig,
+		validateOperatorAlertConfig,
 		validateWorkerStreamConfig,
 		validateUsageConfig,
 		validateBlobConfig,
@@ -731,6 +735,30 @@ func validateAuditConfig(cfg *Config) error {
 		}
 	}
 	return nil
+}
+
+// validateOperatorAlertConfig keeps the alert, and the secret such a URL
+// carries, off plaintext connections outside development.
+func validateOperatorAlertConfig(cfg *Config) error {
+	if cfg.OperatorAlertWebhookURL == "" {
+		return nil
+	}
+	refuse := func(why string) error {
+		return &domain.ConfigError{Field: "OPERATOR_ALERT_WEBHOOK_URL", Message: why}
+	}
+	u, err := url.Parse(cfg.OperatorAlertWebhookURL)
+	switch {
+	case err != nil || u.Host == "":
+		return refuse("must be an absolute URL")
+	case u.User != nil:
+		return refuse("must not contain userinfo (user:password@host)")
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment):
+		return nil
+	default:
+		return refuse("must use https")
+	}
 }
 
 func validateWorkerStreamConfig(cfg *Config) error {

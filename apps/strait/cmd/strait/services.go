@@ -976,7 +976,12 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 
 // newRetention builds the background deletes of the scheduler.
 func newRetention(deps workerRuntimeDeps, purger scheduler.ProjectPurger) *scheduler.Retention {
+	var alerts scheduler.ProjectDeleteNotifier
+	if endpoint := deps.config.OperatorAlertWebhookURL; endpoint != "" {
+		alerts = logdrain.NewOperatorWebhook(endpoint)
+	}
 	return scheduler.NewRetention(scheduler.RetentionConfig{
+		Alerts:       alerts,
 		Store:        deps.queries,
 		Projects:     purger,
 		Connections:  projects.NewConnections(deps.queries),

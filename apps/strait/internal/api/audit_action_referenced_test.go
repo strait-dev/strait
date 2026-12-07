@@ -64,6 +64,7 @@ func TestEveryAuditActionConstHasCallSite(t *testing.T) {
 		filepath.Join(straitRoot, "internal", "store", "audit_record_retention.go"),
 		filepath.Join(straitRoot, "internal", "store", "audit_key_rotation.go"),
 		filepath.Join(straitRoot, "internal", "store", "audit_record_purge.go"),
+		filepath.Join(straitRoot, "internal", "store", "project_delete_alerts.go"),
 		filepath.Join(straitRoot, "internal", "scheduler", "audit_reaper.go"),
 	}
 	// Add every non-test .go in internal/api.

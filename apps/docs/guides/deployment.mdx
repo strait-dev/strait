@@ -51,6 +51,18 @@ DATABASE_PURGE_URL="postgres://strait_purge:<password>@db.example.com:5432/strai
 - Do not grant `strait_purge` to the role in `DATABASE_URL`. The separation holds only when that role is neither a superuser nor the owner of the tables, either of which can delete anything.
 - With `DB_PGBOUNCER_MODE=true`, set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role with `ALTER ROLE strait_purge SET`.
 
+## Operator Alerts
+
+Deleting a project starts the 30 days after which it is purged and its audit log can be erased, so every delete is brought to you. Within about a minute the `worker` or `all` instance:
+
+- appends `project.delete_requested` to the platform's own audit chain, with the project, its organization, the time of the delete, and `erase_after`,
+- logs a warning with the same fields,
+- sends a `POST` to `OPERATOR_ALERT_WEBHOOK_URL`, when it is set.
+
+The body has `event`, `project_id`, `org_id`, `deleted_at`, `erase_after`, and a `text` field that chat webhooks display. The URL must be `https` outside development, must not resolve to a private address, and redirects are not followed. A call is tried three times and then logged as an error; it is not repeated later, so alert on the log line or the audit entry too if the webhook is your only channel.
+
+To stop an erase you did not expect, revive the project by creating it again with the same name inside the 30 days, or place a legal hold on its audit log.
+
 ## Choose a Mode
 
 | Mode | Use it when |

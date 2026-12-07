@@ -2133,6 +2133,39 @@
         "bearer"
       ]
     },
+    "project.delete_requested": {
+      "type": "object",
+      "description": "The database saw a project deleted; written to the platform chain, which outlives the project's own chain.",
+      "properties": {
+        "deleted_at": {
+          "type": "string",
+          "description": "required"
+        },
+        "erase_after": {
+          "type": "string",
+          "description": "required"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["project_id", "deleted_at", "erase_after"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "project.deleted": {
       "type": "object",
       "description": "Project deleted.",

@@ -154,18 +154,19 @@ write the others. The relay in
 
 ## Retention and purge
 
-The scheduler runs six background deletes (`internal/scheduler/retention.go`). Each holds an
-advisory lock, works in short transactions, and lists what is due before it takes one project at a
-time.
+The scheduler runs six background deletes and the project delete alert
+(`internal/scheduler/retention.go`). Each holds an advisory lock, works in short transactions, and
+lists what is due before it takes one project at a time.
 
-| Job | Every | Deletes |
+| Job | Every | Does |
 |---|---|---|
-| `retention_runs` | 5 minutes | Finished runs past their project's retention, with their child rows, 500 runs in a transaction |
-| `sweep_keys` | 5 minutes | Expired idempotency keys, job memory, and CLI device codes |
-| `sweep_engine` | 15 minutes | Ready-event rows of runs that ended more than 7 days ago |
-| `sweep_buffers` | 15 minutes | Debounce rows and batch items more than 24 hours past their fire time |
-| `purge_project` | 1 hour | Projects deleted more than 30 days ago, then their Records, 1000 rows in a transaction |
-| `purge_connections` | 1 hour | Connections revoked more than 30 days ago |
+| `retention_runs` | 5 minutes | Deletes finished runs past their project's retention, with their child rows, 500 runs in a transaction |
+| `sweep_keys` | 5 minutes | Deletes expired idempotency keys, job memory, and CLI device codes |
+| `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago |
+| `sweep_buffers` | 15 minutes | Deletes debounce rows and batch items more than 24 hours past their fire time |
+| `announce_project_deletes` | 1 minute | Tells the operator of new project deletes |
+| `purge_project` | 1 hour | Deletes projects deleted more than 30 days ago, then their Records, 1000 rows in a transaction |
+| `purge_connections` | 1 hour | Deletes connections revoked more than 30 days ago |
 
 A project keeps finished runs for `retention_runs_days` (30 by default), counted from
 `finished_at`. Dead-letter runs follow the same number unless `retention_dead_letter_days` is set.
@@ -187,6 +188,13 @@ project is over a limit, or its poller keeps failing); the sweep drops it and lo
 Run retention waits when an event older than 6 hours is still to be exported to analytics, because
 the export reads parts of a run from its row. The runs of a deleted project are kept until the
 purge, so a revived project has them all.
+
+A delete is announced from `project_tombstones`, so one made with SQL is heard of too. In one
+transaction that holds the platform chain's head, `store.AnnounceProjectDelete` checks that the
+delete still stands and has no entry, and appends `project.delete_requested`, so two schedulers
+announce it once and a delete after a revive is announced again. The warning log and the
+`OPERATOR_ALERT_WEBHOOK_URL` call follow the commit, so a crash between them leaves the entry
+without them. `specs/delete-alert` models the sweep.
 
 The purge deletes children before parents and the project row last. Its first transaction sets
 `projects.purge_started_at`, and a project that has it is not revived.

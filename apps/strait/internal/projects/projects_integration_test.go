@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -445,8 +448,8 @@ func (f serviceFixture) purgeRolePool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// purgeRoleStore is a store on purgeRolePool that signs what it appends.
-func (f serviceFixture) purgeRoleStore(t *testing.T, pool *pgxpool.Pool) *store.Queries {
+// signingStore is a store on pool that signs what it appends.
+func (f serviceFixture) signingStore(t *testing.T, pool *pgxpool.Pool) *store.Queries {
 	t.Helper()
 	q := store.New(pool)
 	auditKey, err := store.DeriveAuditSigningKey("purge-role-internal-secret")
@@ -616,6 +619,119 @@ func TestPurgeProject(t *testing.T) {
 	})
 }
 
+// A project delete is named once in the platform chain, whichever way it was
+// made, so that the operator hears of it while the project can be revived.
+func TestAnnounceProjectDelete(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := t.Context()
+	system := store.NewSystemScope("test")
+	app := f.signingStore(t, f.appRolePool(t))
+
+	due := func(t *testing.T, projectID string) []domain.ProjectDelete {
+		t.Helper()
+		all, err := app.ListUnannouncedProjectDeletes(ctx, system, 100)
+		require.NoError(t, err)
+		return slices.DeleteFunc(all, func(d domain.ProjectDelete) bool { return d.ProjectID != projectID })
+	}
+	announce := func(t *testing.T, deleted domain.ProjectDelete) bool {
+		t.Helper()
+		announced, err := app.AnnounceProjectDelete(ctx, system, deleted)
+		require.NoError(t, err)
+		return announced
+	}
+	platformEntries := func(t *testing.T, projectID string) int {
+		t.Helper()
+		return f.count(t, `SELECT count(*) FROM record_entries
+			WHERE project_id = '00000000-0000-0000-0000-000000000000' AND action = $1 AND subject_id = $2`,
+			domain.AuditActionProjectDeleteRequested, projectID)
+	}
+	recreate := func(t *testing.T, orgID, name string) {
+		t.Helper()
+		revived, err := f.svc.CreateProject(ctx, &domain.Project{OrgID: orgID, Name: name}, nil)
+		require.NoError(t, err)
+		require.True(t, revived)
+	}
+
+	t.Run("each delete is announced once, and a delete after a revive again", func(t *testing.T) {
+		project, scope := f.createProject(t, "org-alert", "Twice")
+		require.Empty(t, due(t, project.ID))
+		require.NoError(t, f.svc.DeleteProject(ctx, scope))
+
+		first := due(t, project.ID)
+		require.Len(t, first, 1)
+		assert.Equal(t, "org-alert", first[0].OrgID)
+		assert.True(t, announce(t, first[0]))
+		assert.False(t, announce(t, first[0]), "the list can be stale")
+		assert.Empty(t, due(t, project.ID))
+
+		var details, signature string
+		require.NoError(t, f.db.Pool.QueryRow(ctx, `
+			SELECT data::text, signature FROM record_entries
+			WHERE project_id = '00000000-0000-0000-0000-000000000000' AND action = $1 AND subject_id = $2`,
+			domain.AuditActionProjectDeleteRequested, project.ID).Scan(&details, &signature))
+		assert.NotEmpty(t, signature)
+		assert.JSONEq(t, fmt.Sprintf(`{"project_id":%q,"org_id":"org-alert","deleted_at":%q,"erase_after":%q}`,
+			project.ID, first[0].DeletedAt.UTC().Format("2006-01-02T15:04:05.000000Z"),
+			first[0].EraseAfter().UTC().Format(time.RFC3339)), details)
+
+		recreate(t, "org-alert", "Twice")
+		require.NoError(t, f.svc.DeleteProject(ctx, scope))
+		second := due(t, project.ID)
+		require.Len(t, second, 1)
+		assert.True(t, announce(t, second[0]))
+		assert.Equal(t, 2, platformEntries(t, project.ID))
+	})
+
+	t.Run("a delete made with SQL by the application role is announced", func(t *testing.T) {
+		project, _ := f.createProject(t, "org-alert", "Direct")
+		_, err := f.appRolePool(t).Exec(ctx,
+			`WITH scope AS (SELECT set_config('app.current_project_id', '', true))
+			 UPDATE projects SET deleted_at = now() FROM scope WHERE id = $1`, project.ID)
+		require.NoError(t, err)
+
+		assert.Len(t, due(t, project.ID), 1)
+	})
+
+	t.Run("two schedulers announce it once", func(t *testing.T) {
+		project, scope := f.createProject(t, "org-alert", "Raced")
+		require.NoError(t, f.svc.DeleteProject(ctx, scope))
+		listed := due(t, project.ID)
+		require.Len(t, listed, 1)
+
+		var announced atomic.Int32
+		var wg conc.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				ok, err := app.AnnounceProjectDelete(ctx, system, listed[0])
+				if assert.NoError(t, err) && ok {
+					announced.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+
+		assert.EqualValues(t, 1, announced.Load())
+		assert.Equal(t, 1, platformEntries(t, project.ID))
+	})
+
+	t.Run("a project revived since it was listed is not announced", func(t *testing.T) {
+		project, scope := f.createProject(t, "org-alert", "Revived")
+		require.NoError(t, f.svc.DeleteProject(ctx, scope))
+		listed := due(t, project.ID)
+		require.Len(t, listed, 1)
+		recreate(t, "org-alert", "Revived")
+
+		assert.False(t, announce(t, listed[0]))
+		assert.Zero(t, platformEntries(t, project.ID))
+	})
+
+	t.Run("the platform chain still verifies", func(t *testing.T) {
+		result, err := app.VerifyAuditChain(ctx, "")
+		require.NoError(t, err)
+		assert.True(t, result.Valid, "%+v", result)
+	})
+}
+
 // The Record of a project goes only after its purge: the database refuses a
 // project that is live, still being purged, not seen deleted for the window, or
 // under a legal hold, and the delete is named in the platform chain.
@@ -625,7 +741,7 @@ func TestPurgeProjectRecord(t *testing.T) {
 	const day = 24 * time.Hour
 	app := f.appRoleStore(t)
 	purgePool := f.purgeRolePool(t)
-	records := f.purgeRoleStore(t, purgePool)
+	records := f.signingStore(t, purgePool)
 	purger := projects.NewPurger(app).WithRecordStore(records)
 
 	exec := func(t *testing.T, query string, args ...any) {

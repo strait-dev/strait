@@ -11,6 +11,20 @@ import (
 // project with its slug brings it back.
 const ProjectReviveWindow = 30 * 24 * time.Hour
 
+// ProjectDelete is one soft delete of a project, as the database saw it.
+type ProjectDelete struct {
+	ProjectID string
+	// OrgID is the organization's external id, empty once the project row is gone.
+	OrgID     string
+	DeletedAt time.Time
+}
+
+// EraseAfter is when the project can no longer be revived, and so when its
+// Record can be erased.
+func (d ProjectDelete) EraseAfter() time.Time {
+	return d.DeletedAt.Add(ProjectReviveWindow)
+}
+
 // Defaults and bounds of project settings.
 const (
 	DefaultRunRetentionDays    = 30

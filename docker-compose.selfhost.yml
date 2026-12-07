@@ -34,6 +34,7 @@ services:
       DATABASE_ALLOW_INSECURE_LOCAL: "true"
       # Set it to delete the audit log of purged projects. See SELFHOST.md.
       DATABASE_PURGE_URL: ${DATABASE_PURGE_URL:-}
+      OPERATOR_ALERT_WEBHOOK_URL: ${OPERATOR_ALERT_WEBHOOK_URL:-}
 
   strait-app-migrate:
     profiles: ["dashboard"]

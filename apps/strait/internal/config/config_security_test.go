@@ -285,6 +285,42 @@ func TestSSLMode_EveryDatabaseURLFollowsTheRule(t *testing.T) {
 	}
 }
 
+func TestOperatorAlertWebhookURL(t *testing.T) {
+	setEnv := func(t *testing.T, value, environment string) {
+		t.Helper()
+		t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=require")
+		t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")
+		t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
+		setRequiredRuntimeEnv(t)
+		t.Setenv("STRAIT_ENV", environment)
+		t.Setenv("OPERATOR_ALERT_WEBHOOK_URL", value)
+	}
+	for name, value := range map[string]string{
+		"plaintext":   "http://hooks.example.com/services/token",
+		"userinfo":    "https://user:token@hooks.example.com/services",
+		"relative":    "/services/token",
+		"unknown url": "file:///etc/passwd",
+	} {
+		t.Run("refused "+name, func(t *testing.T) {
+			setEnv(t, value, "production")
+			_, err := Load()
+			require.Error(t, err)
+			assert.Equal(t, "OPERATOR_ALERT_WEBHOOK_URL", loadErrorField(t, err))
+			assert.NotContains(t, err.Error(), "token")
+		})
+	}
+	t.Run("accepted https", func(t *testing.T) {
+		setEnv(t, "https://hooks.example.com/services/token", "production")
+		_, err := Load()
+		require.NoError(t, err)
+	})
+	t.Run("accepted http in development", func(t *testing.T) {
+		setEnv(t, "http://localhost:9000/hook", "development")
+		_, err := Load()
+		require.NoError(t, err)
+	})
+}
+
 func TestSSLMode_Disable_AllowedInDev(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=disable")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")

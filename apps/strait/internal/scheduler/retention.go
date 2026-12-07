@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 
@@ -29,11 +30,13 @@ const (
 	retentionPurgeLockID       int64 = 900_100_053
 	retentionConnectionsLockID int64 = 900_100_054
 	retentionBuffersLockID     int64 = 900_100_055
+	retentionAlertsLockID      int64 = 900_100_056
 )
 
 const (
 	retentionRunBatch    = 500
 	retentionEngineBatch = 5000
+	retentionAlertBatch  = 100
 	// retentionPassBudget is how long one pass keeps starting transactions. The
 	// next pass takes up what is left.
 	retentionPassBudget = time.Minute
@@ -51,6 +54,8 @@ type RetentionStore interface {
 	SweepExpiredKeys(ctx context.Context, system store.SystemScope) (int64, error)
 	SweepReadyEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepStaleBuffers(ctx context.Context, system store.SystemScope, limit int) (int64, error)
+	ListUnannouncedProjectDeletes(ctx context.Context, system store.SystemScope, limit int) ([]domain.ProjectDelete, error)
+	AnnounceProjectDelete(ctx context.Context, system store.SystemScope, deleted domain.ProjectDelete) (bool, error)
 }
 
 var _ RetentionStore = (*store.Queries)(nil)
@@ -66,6 +71,11 @@ type ProjectPurger interface {
 	PurgeRecordBatch(ctx context.Context, projectID string) (deleted int64, done bool, err error)
 }
 
+// ProjectDeleteNotifier tells the operator about a project delete.
+type ProjectDeleteNotifier interface {
+	ProjectDeleteRequested(ctx context.Context, deleted domain.ProjectDelete) error
+}
+
 // ConnectionPurger removes connections revoked long enough ago.
 type ConnectionPurger interface {
 	PurgeRevoked(ctx context.Context, now time.Time) (int64, error)
@@ -76,6 +86,8 @@ type RetentionConfig struct {
 	Store       RetentionStore
 	Projects    ProjectPurger
 	Connections ConnectionPurger
+	// Alerts may be nil: the operator then has the log and the Record.
+	Alerts ProjectDeleteNotifier
 	// RunDaysLimit is the longest the deployment lets a project keep finished
 	// runs; ok is false when it sets no limit. It may be nil.
 	RunDaysLimit func(projectID string) (days int, ok bool)
@@ -120,6 +132,7 @@ func (r *Retention) jobs() []retentionJob {
 		{name: "sweep_keys", lockID: retentionKeysLockID, interval: 5 * time.Minute, pass: r.sweepKeys},
 		{name: "sweep_engine", lockID: retentionEngineLockID, interval: 15 * time.Minute, pass: r.sweepEngine},
 		{name: "sweep_buffers", lockID: retentionBuffersLockID, interval: 15 * time.Minute, pass: r.sweepBuffers},
+		{name: "announce_project_deletes", lockID: retentionAlertsLockID, interval: time.Minute, pass: r.announceProjectDeletes},
 		{name: "purge_project", lockID: retentionPurgeLockID, interval: time.Hour, pass: r.purgeProjects},
 		{name: "purge_connections", lockID: retentionConnectionsLockID, interval: time.Hour, pass: r.purgeConnections},
 	}
@@ -310,6 +323,39 @@ func (r *Retention) sweepBuffers(ctx context.Context, _ time.Time) (int64, error
 
 // purgeProjects purges the due projects and then the Records of purged ones. A
 // project that fails is reported and does not stop the rest.
+// announceProjectDeletes warns the operator of each new project delete: an entry
+// in the platform chain, a log line, and a call to the operator webhook. It
+// deletes nothing, so it counts nothing.
+func (r *Retention) announceProjectDeletes(ctx context.Context, _ time.Time) (int64, error) {
+	system := store.NewSystemScope("project_delete_alert")
+	due, err := r.cfg.Store.ListUnannouncedProjectDeletes(ctx, system, retentionAlertBatch)
+	if err != nil {
+		return 0, err
+	}
+	var errs []error
+	for _, deleted := range due {
+		announced, err := r.cfg.Store.AnnounceProjectDelete(ctx, system, deleted)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !announced {
+			continue
+		}
+		r.logger.Warn("project delete requested: its audit log can be erased unless the project is revived or held",
+			"project_id", deleted.ProjectID, "org_id", deleted.OrgID,
+			"deleted_at", deleted.DeletedAt.UTC(), "erase_after", deleted.EraseAfter().UTC())
+		if r.cfg.Alerts == nil {
+			continue
+		}
+		if err := r.cfg.Alerts.ProjectDeleteRequested(ctx, deleted); err != nil {
+			r.logger.Error("the operator was not notified of a project delete",
+				"project_id", deleted.ProjectID, "error", err)
+		}
+	}
+	return 0, errors.Join(errs...)
+}
+
 func (r *Retention) purgeProjects(ctx context.Context, now time.Time) (int64, error) {
 	within := r.deadline(ctx)
 	due, err := r.cfg.Projects.Due(ctx, now)

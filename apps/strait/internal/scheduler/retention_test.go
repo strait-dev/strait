@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/google/uuid"
@@ -23,6 +24,10 @@ type fakeRetentionStore struct {
 	lagging  bool
 	cutoffs  map[string]store.RunRetentionCutoffs
 	order    []string
+
+	deletes     []domain.ProjectDelete
+	announced   map[string]bool
+	announceErr map[string]error
 }
 
 func (f *fakeRetentionStore) ListRetentionProjects(context.Context, store.SystemScope) ([]store.RetentionProject, error) {
@@ -57,6 +62,32 @@ func (f *fakeRetentionStore) SweepReadyEvents(context.Context, store.SystemScope
 	return 0, nil
 }
 
+func (f *fakeRetentionStore) ListUnannouncedProjectDeletes(context.Context, store.SystemScope, int) ([]domain.ProjectDelete, error) {
+	return append([]domain.ProjectDelete(nil), f.deletes...), nil
+}
+
+// AnnounceProjectDelete reports false for a delete announced here before.
+func (f *fakeRetentionStore) AnnounceProjectDelete(_ context.Context, _ store.SystemScope, deleted domain.ProjectDelete) (bool, error) {
+	if err := f.announceErr[deleted.ProjectID]; err != nil {
+		return false, err
+	}
+	if f.announced[deleted.ProjectID] {
+		return false, nil
+	}
+	f.announced[deleted.ProjectID] = true
+	return true, nil
+}
+
+type fakeDeleteNotifier struct {
+	sent []string
+	err  error
+}
+
+func (f *fakeDeleteNotifier) ProjectDeleteRequested(_ context.Context, deleted domain.ProjectDelete) error {
+	f.sent = append(f.sent, deleted.ProjectID)
+	return f.err
+}
+
 type fakeProjectPurger struct {
 	due         []string
 	records     []string
@@ -89,6 +120,9 @@ func newFakeRetentionStore(projects ...store.RetentionProject) *fakeRetentionSto
 		due:      map[string]int64{},
 		broken:   map[string]bool{},
 		cutoffs:  map[string]store.RunRetentionCutoffs{},
+
+		announced:   map[string]bool{},
+		announceErr: map[string]error{},
 	}
 }
 
@@ -162,6 +196,76 @@ func TestRetention_DeleteRuns(t *testing.T) {
 	})
 }
 
+func TestRetention_AnnounceProjectDeletes(t *testing.T) {
+	t.Parallel()
+	deletedAt := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	run := func(s *fakeRetentionStore, alerts ProjectDeleteNotifier) (string, error) {
+		var logs bytes.Buffer
+		r := NewRetention(RetentionConfig{Store: s, Alerts: alerts, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		deleted, err := r.announceProjectDeletes(context.Background(), time.Now())
+		assert.Zero(t, deleted, "nothing is deleted")
+		return logs.String(), err
+	}
+	newStore := func(ids ...string) *fakeRetentionStore {
+		s := newFakeRetentionStore()
+		for _, id := range ids {
+			s.deletes = append(s.deletes, domain.ProjectDelete{ProjectID: id, OrgID: "org-1", DeletedAt: deletedAt})
+		}
+		return s
+	}
+
+	t.Run("warns and notifies once for each delete", func(t *testing.T) {
+		t.Parallel()
+		s, alerts := newStore("a"), &fakeDeleteNotifier{}
+
+		logs, err := run(s, alerts)
+		require.NoError(t, err)
+		again, err := run(s, alerts)
+		require.NoError(t, err)
+
+		assert.Contains(t, logs, "level=WARN")
+		for _, field := range []string{"project_id=a", "org_id=org-1", "erase_after=2026-07-01T12:00:00.000Z"} {
+			assert.Contains(t, logs, field)
+		}
+		assert.Empty(t, again)
+		assert.Equal(t, []string{"a"}, alerts.sent)
+	})
+
+	t.Run("warns without an operator channel", func(t *testing.T) {
+		t.Parallel()
+		logs, err := run(newStore("a"), nil)
+
+		require.NoError(t, err)
+		assert.Contains(t, logs, "project delete requested")
+		assert.NotContains(t, logs, "level=ERROR")
+	})
+
+	t.Run("a failed notification is logged as an error and does not stop the rest", func(t *testing.T) {
+		t.Parallel()
+		alerts := &fakeDeleteNotifier{err: errors.New("receiver down")}
+
+		logs, err := run(newStore("a", "b"), alerts)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a", "b"}, alerts.sent)
+		assert.Contains(t, logs, "level=ERROR")
+		assert.Contains(t, logs, "receiver down")
+	})
+
+	t.Run("a delete whose entry failed is not notified and the rest are", func(t *testing.T) {
+		t.Parallel()
+		s, alerts := newStore("a", "b"), &fakeDeleteNotifier{}
+		s.announceErr["a"] = errors.New("append failed")
+
+		logs, err := run(s, alerts)
+
+		require.ErrorContains(t, err, "append failed")
+		assert.Equal(t, []string{"b"}, alerts.sent)
+		assert.NotContains(t, logs, "project_id=a ")
+	})
+}
+
 func TestRetention_PurgeProjects(t *testing.T) {
 	t.Parallel()
 
@@ -215,7 +319,7 @@ func TestRetention_Components(t *testing.T) {
 		names = append(names, job.name)
 		locks[job.lockID] = true
 	}
-	assert.Equal(t, []string{"retention_runs", "sweep_keys", "sweep_engine", "sweep_buffers", "purge_project", "purge_connections"}, names)
+	assert.Equal(t, []string{"retention_runs", "sweep_keys", "sweep_engine", "sweep_buffers", "announce_project_deletes", "purge_project", "purge_connections"}, names)
 	assert.Len(t, locks, len(names), "every job has a lock of its own")
 	assert.Len(t, r.components(), len(names))
 }
