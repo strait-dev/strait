@@ -83,6 +83,7 @@ func (a Admission) Guard(ctx context.Context, job *domain.Job, quota *store.Proj
 	}
 	if txStore, ok := a.Store.(triggerTxStore); ok {
 		a.observe(ctx, "transaction")
+		_, nested := store.TxFromContext(ctx)
 		return txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
 			if tx != nil {
 				if err := store.SetAdmissionStatementTimeout(txCtx, tx); err != nil {
@@ -95,7 +96,16 @@ func (a Admission) Guard(ctx context.Context, job *domain.Job, quota *store.Proj
 			if err := a.checkCounts(txCtx, tx, job, quota); err != nil {
 				return err
 			}
-			return fn(txCtx, tx)
+			if err := fn(txCtx, tx); err != nil {
+				return err
+			}
+			// Inside the caller's transaction the guard is a savepoint, and
+			// the timeouts it set would hold for the rest of that transaction.
+			// A failed guard needs nothing: rolling back restores them.
+			if nested && tx != nil {
+				return store.ResetAdmissionTimeouts(txCtx, tx)
+			}
+			return nil
 		})
 	}
 	a.observe(ctx, "fallback")
