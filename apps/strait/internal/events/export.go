@@ -22,7 +22,7 @@ const (
 // export copies published run results to the analytics store while this node
 // leads. It runs apart from publication, so a slow store delays nothing else.
 func (r *Relay) export(ctx context.Context) {
-	for sleep(ctx, r.cfg.PollInterval) {
+	for sleep(ctx, r.cfg.ExportInterval) {
 		for ctx.Err() == nil {
 			fence := r.fence.Load()
 			if fence == 0 {

@@ -194,9 +194,11 @@ func TestRelayWake(t *testing.T) {
 		})
 		relay, _ := f.relay(t)
 		f.run(t, relay)
+		f.publish(t, f.event("warm-up"))
+		f.waitPublished(t, time.Minute)
 
 		f.publish(t, f.event("run-1"))
-		f.waitPublished(t, 5*time.Second)
+		f.waitPublished(t, time.Second)
 	})
 
 	t.Run("EVT-018 waiting rows drain in seq order at start", func(t *testing.T) {

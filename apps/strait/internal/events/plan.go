@@ -84,7 +84,7 @@ func (e *batchEvent) writes() bool {
 // log drain past its bound, with everything behind it in the same aggregate. One
 // event can announce a whole batch of entries, so what a pass hands the drain is
 // bounded by entries and not by events.
-func (r *Relay) admit(batch []store.OutboxEvent) (admitted []*batchEvent, announced []store.RecordRange, deferred bool) {
+func (r *Relay) admit(batch []store.OutboxEvent) (admitted []*batchEvent, announced []store.RecordRange) {
 	admitted = make([]*batchEvent, 0, len(batch))
 	waiting := make(map[aggregateKey]bool)
 	var forwarded int64
@@ -96,7 +96,7 @@ func (r *Relay) admit(batch []store.OutboxEvent) (admitted []*batchEvent, announ
 		if appended, ok := r.announces(event); ok {
 			size := appended.LastSeq - appended.FirstSeq + 1
 			if forwarded > 0 && forwarded+size > int64(r.cfg.BatchSize) {
-				waiting[e.aggregate()], deferred = true, true
+				waiting[e.aggregate()] = true
 				continue
 			}
 			forwarded += size
@@ -104,7 +104,7 @@ func (r *Relay) admit(batch []store.OutboxEvent) (admitted []*batchEvent, announ
 		}
 		admitted = append(admitted, e)
 	}
-	return admitted, announced, deferred
+	return admitted, announced
 }
 
 // plan builds the rows of the events. It leaves out the events behind one whose

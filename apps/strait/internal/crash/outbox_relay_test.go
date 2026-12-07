@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	// relayPollBound covers the relay's 2 s poll with room for a slow machine.
+	// relayPollBound covers the relay's 250 ms poll and a takeover, with room for
+	// a slow machine.
 	relayPollBound = 5 * time.Second
 	// relayDashboardBound is the write to dashboard p99 bar.
 	relayDashboardBound = time.Second

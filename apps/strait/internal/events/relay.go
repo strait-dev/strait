@@ -19,8 +19,14 @@ import (
 )
 
 const (
-	defaultBatchSize    = 500
-	defaultPollInterval = 2 * time.Second
+	defaultBatchSize = 500
+	// defaultPollInterval is how long an idle relay waits for a wake before it
+	// looks for itself. A wake can be lost, and the write-to-dashboard bar of one
+	// second must hold without it.
+	defaultPollInterval = 250 * time.Millisecond
+	// defaultExportInterval spaces the analytics inserts, so the store takes a
+	// few larger batches and not many small ones.
+	defaultExportInterval = 2 * time.Second
 	// defaultMaxAttempts is how often one event is tried before it is given up on.
 	defaultMaxAttempts = 10
 	maxBackoff         = 5 * time.Minute
@@ -58,10 +64,14 @@ type Config struct {
 	// WebhookMaxAttempts is the attempt limit written on webhook deliveries.
 	WebhookMaxAttempts int
 
-	BatchSize    int
+	BatchSize int
+	// PollInterval is the longest an idle relay waits for a wake. It also spaces
+	// the attempts to lead and to reconnect.
 	PollInterval time.Duration
-	MaxAttempts  int
-	Logger       *slog.Logger
+	// ExportInterval is how often published events are copied to analytics.
+	ExportInterval time.Duration
+	MaxAttempts    int
+	Logger         *slog.Logger
 }
 
 // Relay publishes committed outbox events. Run it on any number of nodes: one at
@@ -87,6 +97,9 @@ func NewRelay(cfg Config) (*Relay, error) {
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = defaultPollInterval
+	}
+	if cfg.ExportInterval <= 0 {
+		cfg.ExportInterval = defaultExportInterval
 	}
 	if cfg.MaxAttempts <= 0 {
 		cfg.MaxAttempts = defaultMaxAttempts
@@ -214,8 +227,9 @@ func holdFence(ctx context.Context, tx Store, fence int64) error {
 	return nil
 }
 
-// drain runs passes while they leave events due. between, when set, runs before
-// each further pass, so a long backlog does not leave the leader's session quiet.
+// drain runs passes for as long as they find events, since more may have
+// committed while one ran. between, when set, runs before each further pass, so
+// a long backlog does not leave the leader's session quiet.
 func (r *Relay) drain(ctx context.Context, fence int64, between func(context.Context) error) error {
 	for ctx.Err() == nil {
 		more, err := r.pass(ctx, fence)
@@ -247,14 +261,14 @@ type failedDelivery struct {
 	cause error
 }
 
-// pass publishes one batch in one transaction and reports whether events are
-// still due.
+// pass publishes one batch in one transaction and reports whether it found any
+// event. It publishes or defers at least the first one it reads, so a drain
+// ends once nothing is due.
 func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 	var (
-		scanned  int
-		done     handled
-		forward  []domain.AuditEvent
-		deferred bool
+		scanned int
+		done    handled
+		forward []domain.AuditEvent
 	)
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
 		if err := tx.ClearProjectContext(ctx); err != nil {
@@ -269,8 +283,7 @@ func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 		}
 		scanned = len(batch)
 
-		events, announced, over := r.admit(batch)
-		deferred = over
+		events, announced := r.admit(batch)
 		if events, err = r.plan(ctx, tx, events); err != nil {
 			return err
 		}
@@ -303,7 +316,7 @@ func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 	for _, entry := range forward {
 		r.cfg.Drain.Enqueue(entry)
 	}
-	return scanned >= r.cfg.BatchSize || deferred, nil
+	return scanned > 0, nil
 }
 
 // write writes the rows of the events. They go in together, under one savepoint

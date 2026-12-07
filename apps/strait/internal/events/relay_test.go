@@ -54,6 +54,9 @@ type relayMemory struct {
 	// replaced makes every fence stale, as another relay taking over does.
 	replaced bool
 
+	// arriving is committed while the first pass that reads events is running.
+	arriving []store.OutboxEvent
+
 	// batches is the size of every batch a pass read.
 	batches []int
 	// appends is the size of every append tried, rolled back or not.
@@ -134,6 +137,8 @@ func (m *relayMemory) ListPendingOutboxEvents(_ context.Context, _ store.SystemS
 	}
 	if len(out) > 0 {
 		m.batches = append(m.batches, len(out))
+		m.events = append(m.events, m.arriving...)
+		m.arriving = nil
 	}
 	return out, nil
 }
@@ -846,6 +851,53 @@ func TestRelayBatches(t *testing.T) {
 	}
 }
 
+func TestRelayLoopsAfterWork(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-loop-project")
+	event := func(i int, run string) store.OutboxEvent {
+		return relayRunEvent(t, i, project, testutil.ID(run), topicRunStateChanged, "queued")
+	}
+
+	t.Run("EVT-016 an event committed during a pass is published without waiting", func(t *testing.T) {
+		memory := newRelayMemory()
+		memory.events = []store.OutboxEvent{event(1, "relay-loop-first")}
+		memory.arriving = []store.OutboxEvent{event(2, "relay-loop-second")}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		assert.Equal(t, []int{1, 1}, memory.batches)
+		assert.Len(t, sinks.messages, 2)
+	})
+
+	t.Run("EVT-055 an event that is backing off does not keep the relay looping", func(t *testing.T) {
+		memory := newRelayMemory()
+		memory.fail["audit"] = errors.New("audit unavailable")
+		memory.events = []store.OutboxEvent{
+			relayRunEvent(t, 1, project, testutil.ID("relay-loop-held"), topicRunCreated, "queued"),
+			event(2, "relay-loop-held"),
+		}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		assert.Equal(t, []int{2}, memory.batches)
+	})
+}
+
+func TestRelayPollInterval(t *testing.T) {
+	t.Parallel()
+	cfg := Config{Store: newRelayMemory(), Dial: func(context.Context) (Listener, error) { return nil, errors.New("unused") }}
+
+	t.Run("EVT-017 an idle relay polls every 250 ms and exports every 2 s", func(t *testing.T) {
+		relay, err := NewRelay(cfg)
+		require.NoError(t, err)
+
+		assert.Equal(t, 250*time.Millisecond, relay.cfg.PollInterval)
+		assert.Equal(t, 2*time.Second, relay.cfg.ExportInterval)
+	})
+}
+
 func TestRelayOrder(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-order-project")
@@ -1113,7 +1165,7 @@ func TestRelayKeepsItsSessionDuringABacklog(t *testing.T) {
 		return memory, relay
 	}
 
-	t.Run("EVT-047 the session is kept before each further batch", func(t *testing.T) {
+	t.Run("EVT-047 the session is kept before each further pass", func(t *testing.T) {
 		memory, relay := backlog(t)
 		kept := 0
 
@@ -1122,7 +1174,7 @@ func TestRelayKeepsItsSessionDuringABacklog(t *testing.T) {
 			return nil
 		}))
 
-		assert.Equal(t, 2, kept)
+		assert.Equal(t, 3, kept, "the last pass is the one that finds nothing")
 		assert.Equal(t, []int{2, 2, 1}, memory.batches)
 	})
 

@@ -98,9 +98,11 @@ entries in the `seq` ranges that `record.appended` events name.
 1. A change and its event commit together. A statement trigger on `event_outbox` sends
    `NOTIFY strait_outbox`.
 2. Each node dials a listener and tries the advisory lock. The one that gets it listens, raises
-   the fence on that same session, and drains. It wakes on a notification or after the poll interval (2 s). The
-   database ends a listener session that sends nothing for 30 s; a running relay sends at least
-   every 5 s, between batches too.
+   the fence on that same session, and drains, running passes for as long as they find events.
+   Then it waits for a notification, at most the poll interval (250 ms). A notification can be
+   lost, so the poll alone keeps write-to-dashboard under a second. The database ends a listener
+   session that sends nothing for 30 s; a running relay sends at least every 5 s, between batches
+   too.
 3. A pass is one transaction: hold the fence and read up to 500 due events in `seq` order. It
    then plans every row in memory, from one read of the delivery targets of the batch's projects
    and one read of the runs something is to be sent about, and reads the announced Record entries.
@@ -113,8 +115,8 @@ entries in the `seq` ranges that `record.appended` events name.
    doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
 5. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record
    entries the pass announced are queued on the log drain.
-6. A separate loop on the leader exports finished runs to ClickHouse. It holds the fence while it
-   reads a batch and again while it marks it, so a replaced relay marks nothing.
+6. A separate loop on the leader exports finished runs to ClickHouse every 2 s. It holds the
+   fence while it reads a batch and again while it marks it, so a replaced relay marks nothing.
 7. Hourly, the leader creates partitions 7 days ahead and drops those whose events were published
    more than 24 hours ago. A partition with a failed event is kept 14 days. Both go through
    database functions, because the server's role owns no table.
