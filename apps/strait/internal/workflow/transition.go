@@ -3,8 +3,10 @@ package workflow
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"strait/internal/domain"
+	"strait/internal/queue"
 	storepkg "strait/internal/store"
 )
 
@@ -23,6 +25,34 @@ type transactor interface {
 	RunInTx(ctx context.Context, fn func(ctx context.Context, q *storepkg.Queries) error) error
 }
 
+// routePreparer is a queue that creates a route with no transaction held.
+type routePreparer interface {
+	PrepareRoute(ctx context.Context, routeKey string) error
+}
+
+// runTransaction runs a transaction that may enqueue job runs. An enqueue in it
+// never creates a queue route, which would wait for a second connection: it rolls
+// the transaction back, the route is created, and the transaction runs again.
+// fn must start over each time it is called.
+func runTransaction(
+	ctx context.Context,
+	db transactor,
+	runs EngineQueue,
+	fn func(context.Context, *storepkg.Queries) error,
+) error {
+	for {
+		err := db.RunInTx(ctx, fn)
+		var cold *queue.ColdRouteError
+		preparer, ok := runs.(routePreparer)
+		if !ok || !errors.As(err, &cold) {
+			return err
+		}
+		if err := preparer.PrepareRoute(ctx, cold.RouteKey); err != nil {
+			return fmt.Errorf("prepare queue route: %w", err)
+		}
+	}
+}
+
 // txRunQueue creates job runs on a transaction the caller holds.
 type txRunQueue interface {
 	EnqueueInTx(ctx context.Context, tx storepkg.DBTX, run *domain.JobRun) error
@@ -36,11 +66,11 @@ type boundQueue struct {
 }
 
 func (b boundQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
-	return b.queue.EnqueueInTx(ctx, b.tx, run)
+	return b.queue.EnqueueInTx(queue.DeferRouteSetup(ctx), b.tx, run)
 }
 
 func (b boundQueue) EnqueueRuns(ctx context.Context, runs []*domain.JobRun) error {
-	return b.queue.EnqueueThrottledBatchInTx(ctx, b.tx, runs)
+	return b.queue.EnqueueThrottledBatchInTx(queue.DeferRouteSetup(ctx), b.tx, runs)
 }
 
 // effects are what a transition does once it has committed.
@@ -63,12 +93,12 @@ func (e *WorkflowEngine) bind(ctx context.Context, q *storepkg.Queries, pending 
 	}
 	bound := *e
 	bound.store, bound.effects, bound.unbound = q, pending, e
-	if queue, ok := e.queue.(txRunQueue); ok {
+	if runs, ok := e.queue.(txRunQueue); ok {
 		tx, ok := storepkg.TxFromContext(ctx)
 		if !ok {
 			return nil, errors.New("workflow transition: no transaction on the context")
 		}
-		bound.queue = boundQueue{queue: queue, tx: tx}
+		bound.queue = boundQueue{queue: runs, tx: tx}
 	}
 	return &bound, nil
 }
@@ -81,8 +111,8 @@ func (e *WorkflowEngine) inTransition(ctx context.Context, fn func(context.Conte
 		return fn(ctx, e)
 	}
 	var pending *effects
-	err := db.RunInTx(ctx, func(txCtx context.Context, q *storepkg.Queries) error {
-		// RunInTx runs fn again after a serialization failure.
+	err := runTransaction(ctx, db, e.queue, func(txCtx context.Context, q *storepkg.Queries) error {
+		// This runs again after a serialization failure or a cold route.
 		pending = &effects{}
 		bound, err := e.bind(txCtx, q, pending)
 		if err != nil {
@@ -135,7 +165,7 @@ func (s *StepCallback) inTransition(ctx context.Context, fn func(context.Context
 		return fn(ctx, s)
 	}
 	var pending *effects
-	err := db.RunInTx(ctx, func(txCtx context.Context, q *storepkg.Queries) error {
+	err := runTransaction(ctx, db, s.runQueue(), func(txCtx context.Context, q *storepkg.Queries) error {
 		pending = &effects{}
 		bound, err := s.bind(txCtx, q, pending)
 		if err != nil {
@@ -148,6 +178,14 @@ func (s *StepCallback) inTransition(ctx context.Context, fn func(context.Context
 	}
 	pending.flush(ctx)
 	return nil
+}
+
+// runQueue is the queue a transition of this callback enqueues on, if any.
+func (s *StepCallback) runQueue() EngineQueue {
+	if s.engine == nil {
+		return nil
+	}
+	return s.engine.queue
 }
 
 // after is WorkflowEngine.after for the callback.

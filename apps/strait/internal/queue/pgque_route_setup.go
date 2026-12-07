@@ -40,6 +40,9 @@ func (q *PgQueQueue) setUpRoute(ctx context.Context, state *pgQueRouteState, rou
 	if state.configured.Load() {
 		return nil
 	}
+	if routeSetupDeferred(ctx) {
+		return &ColdRouteError{RouteKey: routeKey}
+	}
 	waitCtx := ctx
 	if holdsTx {
 		var cancel context.CancelFunc

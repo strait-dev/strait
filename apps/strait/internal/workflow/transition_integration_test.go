@@ -14,7 +14,9 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/workflow"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -236,12 +238,13 @@ func TestStepTransitionRoundTrips(t *testing.T) {
 		s.completeRun(t, root.JobRunID)
 		jobRun, err := s.queries.GetRun(ctx, root.JobRunID)
 		require.NoError(t, err)
+		// The queue route is created once per process, not once per transition.
+		require.NoError(t, q.PrepareRouteForJob(ctx, &domain.Job{ID: s.jobID, ProjectID: s.project, ExecutionMode: domain.ExecutionModeHTTP}))
 
 		require.NoError(t, callback.OnJobRunTerminal(counter.Scope(ctx), jobRun))
 
-		// 20 steps wait. This is also the first use of the queue route, which is set
-		// up once. A write per waiting step would cost 35.
-		assert.LessOrEqual(t, counter.Count(), int64(16))
+		// 20 steps wait. A write per waiting step would cost 20 more.
+		assert.LessOrEqual(t, counter.Count(), int64(11))
 		decisions, err := s.queries.ListWorkflowStepDecisions(ctx, run.ID, "", "resource", 15, nil)
 		require.NoError(t, err)
 		require.Len(t, decisions, 15)
@@ -250,5 +253,124 @@ func TestStepTransitionRoundTrips(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, rest, 5, "paging by creation time loses none of the 20")
 		assert.Equal(t, "blocked by resource_class quota", rest[0].Explanation)
+	})
+}
+
+// oneConnection is a stack over a pool of one connection whose queue has created
+// no route yet, as a process that has just started.
+type oneConnection struct {
+	engine   *workflow.WorkflowEngine
+	callback *workflow.StepCallback
+	driver   *workflow.TimerDriver
+}
+
+func newOneConnection(t *testing.T, s *timerStack) oneConnection {
+	t.Helper()
+	config := s.db.Pool.Config().Copy()
+	config.MaxConns, config.MinConns = 1, 0
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	queries, logger := store.New(pool), slog.New(slog.DiscardHandler)
+	q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{ConsumerName: "one-conn"})
+	engine, callback := newWorkflowStack(queries, q, logger)
+	return oneConnection{
+		engine: engine, callback: callback,
+		driver: workflow.NewTimerDriver(queries, callback, config.ConnString(), logger),
+	}
+}
+
+// A transaction that waited for a second connection would stall the pool it
+// shares with every other one, which may be waiting for a row it holds.
+func TestStepTransitionUsesOneConnection(t *testing.T) {
+	bounded := func(t *testing.T) context.Context {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		t.Cleanup(cancel)
+		return ctx
+	}
+
+	t.Run("PIPE-199 a new process starts the root steps on a single connection", func(t *testing.T) {
+		s := newTimerStack(t)
+		first := s.run(t, jobStep("root"))
+		one := newOneConnection(t, s)
+
+		run, err := one.engine.TriggerWorkflow(bounded(t), first.WorkflowID, s.project, nil, domain.TriggerManual, nil, nil)
+
+		require.NoError(t, err)
+		root := s.step(t, run.ID, "root")
+		assert.Equal(t, domain.StepRunning, root.Status)
+		assert.Equal(t, 1, s.jobRuns(t, root.ID))
+	})
+
+	for name, children := range map[string]int{
+		"PIPE-089 a step starts one child on a single connection":    1,
+		"PIPE-089 a step starts two children on a single connection": 2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTimerStack(t)
+			steps := []domain.WorkflowStep{jobStep("root")}
+			for i := range children {
+				steps = append(steps, jobStep(fmt.Sprintf("child%d", i), "root"))
+			}
+			run := s.run(t, steps...)
+			root := s.step(t, run.ID, "root")
+			one := newOneConnection(t, s)
+
+			require.NoError(t, one.callback.OnJobRunTerminal(bounded(t), &domain.JobRun{
+				ID: root.JobRunID, JobID: s.jobID, ProjectID: s.project, WorkflowStepRunID: root.ID,
+				Status: domain.RunStateCompleted,
+			}))
+
+			child := s.step(t, run.ID, "child0")
+			assert.Equal(t, domain.StepRunning, child.Status)
+			assert.Equal(t, 1, s.jobRuns(t, child.ID))
+		})
+	}
+
+	t.Run("PIPE-089 a step starts a sub pipeline's job on a single connection", func(t *testing.T) {
+		s := newTimerStack(t)
+		child := s.run(t, jobStep("leaf"))
+		run := s.run(t, jobStep("root"), domain.WorkflowStep{
+			StepRef: "sub", StepType: domain.WorkflowStepTypeSubWorkflow,
+			SubWorkflowID: child.WorkflowID, DependsOn: []string{"root"},
+		})
+		root := s.step(t, run.ID, "root")
+		one := newOneConnection(t, s)
+
+		require.NoError(t, one.callback.OnJobRunTerminal(bounded(t), &domain.JobRun{
+			ID: root.JobRunID, JobID: s.jobID, ProjectID: s.project, WorkflowStepRunID: root.ID,
+			Status: domain.RunStateCompleted,
+		}))
+
+		assert.Equal(t, domain.StepRunning, s.step(t, run.ID, "sub").Status)
+		var childRuns, leafRuns int
+		require.NoError(t, s.db.Pool.QueryRow(context.Background(), `
+			SELECT count(DISTINCT w.id), count(r.id)
+			FROM workflow_runs w
+			JOIN workflow_step_runs sr ON sr.workflow_run_id = w.id
+			LEFT JOIN runs r ON r.workflow_step_run_id = sr.id
+			WHERE w.parent_workflow_run_id = $1`, run.ID).Scan(&childRuns, &leafRuns))
+		assert.Equal(t, 1, childRuns, "a rolled back attempt leaves no child run")
+		assert.Equal(t, 1, leafRuns)
+	})
+
+	t.Run("DUR-007 a timer batch starts a step on a single connection", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.run(t,
+			domain.WorkflowStep{StepRef: "nap", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 3600},
+			jobStep("next", "nap"))
+		_, err := s.db.Pool.Exec(context.Background(), `UPDATE timers SET fire_at = now() WHERE kind = $1`, store.TimerSleep)
+		require.NoError(t, err)
+		one := newOneConnection(t, s)
+
+		taken, err := one.driver.FireDue(bounded(t))
+
+		require.NoError(t, err)
+		assert.Equal(t, 1, taken)
+		next := s.step(t, run.ID, "next")
+		assert.Equal(t, domain.StepRunning, next.Status)
+		assert.Equal(t, 1, s.jobRuns(t, next.ID))
+		assert.Empty(t, s.timers(t)[store.TimerSleep])
 	})
 }

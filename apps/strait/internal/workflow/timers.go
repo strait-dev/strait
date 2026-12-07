@@ -141,8 +141,8 @@ func (d *TimerDriver) fire(ctx context.Context, take func(context.Context, *stor
 	var taken []store.Timer
 	var fired firedTimers
 	var pending *effects
-	err := d.queries.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
-		// RunInTx runs this again after a serialization failure.
+	err := runTransaction(ctx, d.queries, d.callback.runQueue(), func(ctx context.Context, q *store.Queries) error {
+		// This runs again after a serialization failure or a cold route.
 		fired, pending = firedTimers{}, &effects{}
 		var err error
 		if taken, err = take(ctx, q); err != nil || len(taken) == 0 {

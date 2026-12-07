@@ -96,6 +96,9 @@ and snapshot id (`definition.go`).
   transition goes through `after`, or through a savepoint (`attempt`).
 - `RunInTx` runs its function again after a serialization failure or a deadlock, so the function
   resets whatever it collects.
+- A transaction uses one connection. One that waited for a second would stall the pool while it
+  holds rows the other connections wait for. `runTransaction` therefore rolls back on a queue
+  route this process has not created, creates it, and runs again.
 - The repair sweep in the scheduler is a backstop for processes that died and rows changed outside
   a transition: it reports job runs still unreported 10 s after they ended, and gives other stalled
   steps a `step_advance` timer after 30 s. A kill inside a transition undoes all of it, so this is

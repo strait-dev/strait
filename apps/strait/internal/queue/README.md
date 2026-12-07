@@ -9,6 +9,9 @@ The API, the worker, the scheduler, the workflow engine, and `cmd/strait` call i
 `NewPgQueQueue(db, runWriter, PgQueConfig)` returns the one `Queue`.
 
 - Enqueue: `Enqueue`, `EnqueueInTx`, `EnqueueBatch`, `EnqueueBatchInTx`, `EnqueueExisting`.
+- Enqueue on a transaction that must not wait for the pool: `EnqueueThrottledBatchInTx` under
+  `DeferRouteSetup`. A route this process has not created is a `ColdRouteError`: roll back, call
+  `PrepareRoute`, and run the transaction again.
   A queued run and its ready event commit together. `PgQueConfig.RunAdmission` counts and
   limits new runs inside that transaction.
 - Enqueue many accepted runs: `EnqueueAcceptedBatchInTx` does what `EnqueueInTx` does for each
