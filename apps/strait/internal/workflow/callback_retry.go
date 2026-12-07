@@ -12,35 +12,6 @@ import (
 // and each attempt keeps the run's idempotency key. A run that reaches a final state has no attempt
 // left for the step, so its failure is the step's failure.
 
-func (s *StepCallback) handleFailedStep(ctx context.Context, stepRun *domain.WorkflowStepRun, wc *wfCtx) error {
-	failedStep, ok := wc.stepByRef[stepRun.StepRef]
-	if !ok {
-		return fmt.Errorf("step definition not found for %s", stepRun.StepRef)
-	}
-
-	policy := failedStep.OnFailure
-	if policy == "" {
-		policy = domain.FailWorkflow
-	}
-
-	switch policy {
-	case domain.FailWorkflow:
-		return s.failWorkflowAndCancel(ctx, wc.run, stepRun)
-	case domain.SkipDependents:
-		if err := s.skipDependentSteps(ctx, stepRun.WorkflowRunID, wc, stepRun.StepRef); err != nil {
-			return fmt.Errorf("skip dependents: %w", err)
-		}
-		return s.checkWorkflowCompletion(ctx, stepRun.WorkflowRunID, wc)
-	case domain.Continue:
-		if err := s.fanInAndStartReadyChildren(ctx, stepRun, wc, true); err != nil {
-			return fmt.Errorf("fan-in for continue policy on step %s: %w", stepRun.StepRef, err)
-		}
-		return s.checkWorkflowCompletion(ctx, stepRun.WorkflowRunID, wc)
-	default:
-		return s.failWorkflowAndCancel(ctx, wc.run, stepRun)
-	}
-}
-
 // failWorkflowAndCancel marks the workflow as failed, cancels remaining steps, and propagates to parent.
 func (s *StepCallback) failWorkflowAndCancel(ctx context.Context, wfRun *domain.WorkflowRun, stepRun *domain.WorkflowStepRun) error {
 	if wfRun.Status == domain.WfStatusRunning {

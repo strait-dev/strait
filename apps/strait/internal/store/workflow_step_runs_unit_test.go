@@ -74,7 +74,8 @@ func TestCreateWorkflowStepRun(t *testing.T) {
 		require.Equal(t, domain.StepPending, stepRun.Status)
 		require.Equal(t, 1, stepRun.Attempt)
 		require.Equal(t, createdAt, stepRun.CreatedAt)
-		require.Len(t, insertArgs, 13)
+		require.Len(t, insertArgs, 14)
+		require.Equal(t, false, insertArgs[13], "a new step has not been counted for its dependents")
 		require.Equal(t, stepRun.ID, insertArgs[0])
 		require.Equal(t, domain.StepPending, insertArgs[5])
 		require.Nil(t, insertArgs[4])
@@ -513,96 +514,6 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 
 func TestStepDependencyAndOutputQueries(t *testing.T) {
 	t.Parallel()
-
-	t.Run("increment deps scans json payloads", func(t *testing.T) {
-		t.Parallel()
-
-		jobID := "job-1"
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "UPDATE workflow_step_runs")
-				require.Equal(t, []any{"workflow-run-1", "step-a"}, args)
-				return &mockRows{scanFns: []func(dest ...any) error{
-					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-run-b"
-						*(dest[1].(*string)) = "step-b"
-						*(dest[2].(*int)) = 1
-						*(dest[3].(*int)) = 2
-						*(dest[4].(**string)) = &jobID
-						*(dest[5].(*[]byte)) = []byte(`{"if":true}`)
-						*(dest[6].(*[]byte)) = []byte(`{"input":1}`)
-						*(dest[7].(*string)) = "workflow-run-1"
-						return nil
-					},
-				}}, nil
-			},
-		}
-
-		got, err := New(db).IncrementStepDeps(context.Background(), "workflow-run-1", "step-a")
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		require.Equal(t, "step-run-b", got[0].StepRunID)
-		require.Equal(t, &jobID, got[0].JobID)
-		require.JSONEq(t, `{"if":true}`, string(got[0].Condition))
-		require.JSONEq(t, `{"input":1}`, string(got[0].Payload))
-	})
-
-	t.Run("increment deps batch returns nil for empty completed refs", func(t *testing.T) {
-		t.Parallel()
-
-		got, err := New(&mockDBTX{}).IncrementStepDepsBatch(context.Background(), "workflow-run-1", nil)
-		require.NoError(t, err)
-		require.Nil(t, got)
-	})
-
-	t.Run("increment deps batch scans results and wraps query errors", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("scans result", func(t *testing.T) {
-			t.Parallel()
-
-			rowErr := errors.New("rows failed")
-			db := &mockDBTX{
-				queryFn: func(_ context.Context, _ string, args ...any) (pgx.Rows, error) {
-					require.Equal(t, []any{"workflow-run-1", []string{"step-a", "step-b"}}, args)
-					return &mockRows{
-						scanFns: []func(dest ...any) error{
-							func(dest ...any) error {
-								*(dest[0].(*string)) = "step-run-c"
-								*(dest[1].(*string)) = "step-c"
-								*(dest[2].(*int)) = 2
-								*(dest[3].(*int)) = 2
-								*(dest[5].(*[]byte)) = []byte(`{"if":true}`)
-								*(dest[6].(*[]byte)) = []byte(`{"input":2}`)
-								*(dest[7].(*string)) = "workflow-run-1"
-								return nil
-							},
-						},
-						err: rowErr,
-					}, nil
-				},
-			}
-
-			_, err := New(db).IncrementStepDepsBatch(context.Background(), "workflow-run-1", []string{"step-a", "step-b"})
-			require.ErrorContains(t, err, "increment step deps batch rows")
-			require.ErrorIs(t, err, rowErr)
-		})
-
-		t.Run("query error", func(t *testing.T) {
-			t.Parallel()
-
-			queryErr := errors.New("query failed")
-			db := &mockDBTX{
-				queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-					return nil, queryErr
-				},
-			}
-
-			_, err := New(db).IncrementStepDepsBatch(context.Background(), "workflow-run-1", []string{"step-a"})
-			require.ErrorContains(t, err, "increment step deps batch")
-			require.ErrorIs(t, err, queryErr)
-		})
-	})
 
 	t.Run("increment attempt checks affected rows", func(t *testing.T) {
 		t.Parallel()

@@ -358,13 +358,12 @@ func runServe(ctx context.Context, modeOverride string) error {
 	dispatchWorkflows := newWorkflows(paths.dispatch)
 	backgroundWorkflows := newWorkflows(paths.background)
 
-	processor := workflow.NewProgressionProcessor(paths.dispatch.queries, dispatchWorkflows.callback, workflow.ProgressionProcessorConfig{
-		Interval: 100 * time.Millisecond,
-		Limit:    100,
-		Logger:   slog.Default(),
-	})
+	// All three paths end runs, so they share one job dependents cache and its listener.
+	dependents := dispatchWorkflows.callback.WithJobDependentsCache()
+	apiWorkflows.callback.ShareJobDependentsCache(dependents)
+	backgroundWorkflows.callback.ShareJobDependentsCache(dependents)
 	goPlatform(g, store.PlatformWorkflow, func(ctx context.Context) error {
-		processor.Run(ctx)
+		dependents.ListenForJobDependencies(ctx, listenURL(cfg))
 		return nil
 	})
 

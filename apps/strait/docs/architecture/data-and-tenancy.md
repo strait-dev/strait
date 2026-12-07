@@ -38,7 +38,7 @@ time, so a new row lands at the end of its index.
 
 - Rows keyed by what they describe have no `id` of their own, for example `run_slots`
   (`run_id`), `project_settings` (`project_id`) or `endpoint_circuit_state` (`endpoint_url`).
-- Append-only queue and progression ledgers use a `bigint` sequence, because readers resume
+- Append-only queue ledgers use a `bigint` sequence, because readers resume
   from the highest value they saw.
 - The tables listed above whose `id` is text.
 

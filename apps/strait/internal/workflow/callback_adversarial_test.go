@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/store"
 	"strait/internal/telemetry"
 
 	"github.com/sourcegraph/conc"
@@ -894,23 +893,6 @@ func TestHasResourceClassCapacity_Limits(t *testing.T) {
 	))
 }
 
-// 10. advisoryXactLockIDForStepRun determinism
-
-func TestAdvisoryXactLockIDForStepRun_Deterministic(t *testing.T) {
-	t.Parallel()
-	id1 := advisoryXactLockIDForStepRun("sr-abc")
-	id2 := advisoryXactLockIDForStepRun("sr-abc")
-	require.Equal(t, id2,
-		id1)
-
-	id3 := advisoryXactLockIDForStepRun("sr-xyz")
-	require.NotEqual(t,
-		id3, id1)
-	require.GreaterOrEqual(t, id1, int64(0))
-
-	// Must be non-negative (masked with 0x7fffffffffffffff).
-}
-
 // OnJobRunTerminal OutputTransform tests
 
 func TestOnJobRunTerminal_OutputTransformApplied(t *testing.T) {
@@ -934,7 +916,7 @@ func TestOnJobRunTerminal_OutputTransformApplied(t *testing.T) {
 			storedFields = fields
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {
@@ -1003,7 +985,7 @@ func TestOnJobRunTerminal_NoOutputTransform(t *testing.T) {
 			storedFields = fields
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {
@@ -1067,7 +1049,7 @@ func TestOnJobRunTerminal_EmptyResult_NoTransform(t *testing.T) {
 			storedFields = fields
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {
@@ -1401,7 +1383,7 @@ func TestPropagateToParent_WithParentStepRunID(t *testing.T) {
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "sub-step"}}, nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		listStepRunStatusesByWorkflowRunFn: func(_ context.Context, _ string) (map[string]domain.StepRunStatus, error) {
@@ -1467,7 +1449,7 @@ func TestPropagateToParent_WithoutParentStepRunID_FallbackScan(t *testing.T) {
 		updateStepRunStatusFn: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		listStepRunStatusesByWorkflowRunFn: func(_ context.Context, _ string) (map[string]domain.StepRunStatus, error) {
@@ -1535,7 +1517,7 @@ func TestPropagateToParent_CompletedWithOutputs(t *testing.T) {
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "sub-step"}}, nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		listStepRunStatusesByWorkflowRunFn: func(_ context.Context, _ string) (map[string]domain.StepRunStatus, error) {
@@ -1623,7 +1605,7 @@ func TestPropagateToParent_CompletedNoOutputs(t *testing.T) {
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "sub-step"}}, nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		listStepRunStatusesByWorkflowRunFn: func(_ context.Context, _ string) (map[string]domain.StepRunStatus, error) {
@@ -1803,7 +1785,7 @@ func TestOnEventReceived_NonTerminalStep_WithPayload(t *testing.T) {
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "wait-step"}}, nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		listStepRunStatusesByWorkflowRunFn: func(_ context.Context, _ string) (map[string]domain.StepRunStatus, error) {
@@ -1865,7 +1847,7 @@ func TestOnEventReceived_NonTerminalStep_EmptyPayload(t *testing.T) {
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "wait-step"}}, nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		listStepRunStatusesByWorkflowRunFn: func(_ context.Context, _ string) (map[string]domain.StepRunStatus, error) {

@@ -707,7 +707,6 @@ var cleanedTables = []string{
 	"known_actors",
 	"workflow_run_labels",
 	"workflow_step_approvals",
-	"workflow_progression_events",
 	"timers",
 	"workflow_step_runs",
 	"workflow_runs",

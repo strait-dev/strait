@@ -20,8 +20,9 @@ import (
 type Config struct {
 	DatabaseURL string `env:"DATABASE_URL" secret:"true"`
 	// DatabaseDirectURL reaches PostgreSQL without a transaction-mode pooler, for
-	// the sessions that listen for wakes: the outbox relay's, the executors' and
-	// the timer leader's. Empty means DatabaseURL is direct.
+	// the sessions that listen for wakes: the outbox relay's, the executors', the
+	// timer leader's, and the one each process listens on for new job
+	// dependencies. Empty means DatabaseURL is direct.
 	DatabaseDirectURL string `env:"DATABASE_DIRECT_URL" secret:"true"`
 	// DatabasePlatformURL connects as a role whose sessions have
 	// app.platform_scope on, for work that spans projects. Empty means the server

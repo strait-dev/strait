@@ -38,14 +38,14 @@ func (q *Queries) CreateJobDependency(ctx context.Context, dep *domain.JobDepend
 			WHERE jobs.id = $2
 			RETURNING jobs.cache_version
 		)
-		SELECT inserted.created_at, bumped.cache_version
+		SELECT inserted.created_at, bumped.cache_version, pg_notify('` + jobDependencyChannel + `', $3::text)
 		FROM inserted, bumped`
 
 	if dep.Condition == "" {
 		dep.Condition = "completed"
 	}
 
-	err := q.db.QueryRow(ctx, query, dep.ID, dep.JobID, dep.DependsOnJobID, dep.Condition).Scan(&dep.CreatedAt, &dep.CacheVersion)
+	err := q.db.QueryRow(ctx, query, dep.ID, dep.JobID, dep.DependsOnJobID, dep.Condition).Scan(&dep.CreatedAt, &dep.CacheVersion, nil)
 	if err != nil {
 		return fmt.Errorf("create job dependency: %w", err)
 	}

@@ -16,23 +16,17 @@ import (
 type stepRepairStore struct {
 	*mockReaperStore
 
-	missingProgression []store.StepRunMissingProgression
-	waitingNoWait      []store.ApprovalStepMissingApproval
-	reopenable         map[string]bool
+	stalledRuns   []string
+	waitingNoWait []store.ApprovalStepMissingApproval
+	reopenable    map[string]bool
 
-	progressionEvents []string
-	reopened          []string
-	graces            []time.Duration
+	reopened []string
+	graces   []time.Duration
 }
 
-func (s *stepRepairStore) ListStepRunsMissingProgression(_ context.Context, grace time.Duration, _ int) ([]store.StepRunMissingProgression, error) {
+func (s *stepRepairStore) ListWorkflowRunsMissingAdvance(_ context.Context, grace time.Duration, _ int) ([]string, error) {
 	s.graces = append(s.graces, grace)
-	return s.missingProgression, nil
-}
-
-func (s *stepRepairStore) CreateWorkflowProgressionEvent(_ context.Context, _, stepRunID, _, status string) error {
-	s.progressionEvents = append(s.progressionEvents, stepRunID+":"+status)
-	return nil
+	return s.stalledRuns, nil
 }
 
 func (s *stepRepairStore) ListWaitingStepRunsWithoutWait(_ context.Context, grace time.Duration, _ int) ([]store.ApprovalStepMissingApproval, error) {
@@ -68,19 +62,18 @@ func (c *reconcilingCallback) ReconcileWorkflowRun(_ context.Context, workflowRu
 func TestReaperStepRepair(t *testing.T) {
 	t.Parallel()
 
-	t.Run("DUR-005 a completed step with no progression event gets one", func(t *testing.T) {
+	t.Run("DUR-005 a stalled run is reconciled", func(t *testing.T) {
 		t.Parallel()
 		st := &stepRepairStore{
 			mockReaperStore: &mockReaperStore{},
-			missingProgression: []store.StepRunMissingProgression{
-				{StepRunID: "sr-1", StepRef: "a", WorkflowRunID: "wr-1"},
-			},
+			stalledRuns:     []string{"wr-1"},
 		}
-		r := NewReaper(st, time.Second, 30*time.Second, 0, 0, false, &mockWorkflowCallback{})
+		cb := &reconcilingCallback{}
+		r := NewReaper(st, time.Second, 30*time.Second, 0, 0, false, cb)
 
 		r.reapOrphanedStepRuns(context.Background())
 
-		assert.Equal(t, []string{"sr-1:completed"}, st.progressionEvents)
+		assert.Equal(t, []string{"wr-1"}, cb.reconciled)
 		assert.Equal(t, stepRepairGrace, st.graces[0], "a step that is being advanced right now is left alone")
 	})
 

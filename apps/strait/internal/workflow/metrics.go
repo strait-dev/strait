@@ -176,8 +176,3 @@ func workflowStepOutcome(status domain.StepRunStatus) string {
 		return "unknown"
 	}
 }
-
-func recordSubWorkflowStepTerminal(ctx context.Context, stepRun *domain.WorkflowStepRun, status domain.StepRunStatus, finishedAt time.Time) {
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(status))
-	recordWorkflowStepDuration(ctx, "sub_workflow", workflowStepOutcome(status), stepRun.StartedAt, finishedAt)
-}

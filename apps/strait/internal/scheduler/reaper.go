@@ -1088,11 +1088,10 @@ func (r *Reaper) monitorDLQDepth(ctx context.Context) {
 const stepRepairGrace = 30 * time.Second
 
 // StepRepairStore is the optional store the reaper uses to repair pipeline
-// steps whose advance was lost to a kill: a completed step with no progression
-// event, and a waiting step with no wait row.
+// runs that stopped moving: a step that was never advanced, and a waiting step
+// with no wait row.
 type StepRepairStore interface {
-	ListStepRunsMissingProgression(ctx context.Context, grace time.Duration, limit int) ([]store.StepRunMissingProgression, error)
-	CreateWorkflowProgressionEvent(ctx context.Context, workflowRunID, stepRunID, stepRef, status string) error
+	ListWorkflowRunsMissingAdvance(ctx context.Context, grace time.Duration, limit int) ([]string, error)
 	ListWaitingStepRunsWithoutWait(ctx context.Context, grace time.Duration, limit int) ([]store.ApprovalStepMissingApproval, error)
 	ReopenWaitingStepRun(ctx context.Context, id string) (bool, error)
 }
@@ -1107,7 +1106,7 @@ type workflowReconciler interface {
 // run reached a terminal state, which is what a kill between the job run's
 // completion write and the step's update leaves behind. It hands the terminal
 // job run to the callback, which maps its status onto the step, applies the
-// retry and failure policy, and queues the progression event.
+// retry and failure policy, and advances the run.
 func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 	reconciler, ok := r.store.(ReconciliationStore)
 	if !ok {
@@ -1140,27 +1139,30 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 		}
 	}
 
-	r.repairStepProgression(ctx)
+	r.repairStalledRuns(ctx)
 	r.repairWaitingStepsWithoutWait(ctx)
 }
 
-// repairStepProgression queues the progression event for a completed step that
-// has none, so the run advances to the step's dependents.
-func (r *Reaper) repairStepProgression(ctx context.Context) {
+// repairStalledRuns reconciles running pipeline runs that stopped moving. A
+// step advances its run in the transaction that ends it, so this is a backstop.
+func (r *Reaper) repairStalledRuns(ctx context.Context) {
 	repair, ok := r.store.(StepRepairStore)
 	if !ok {
 		return
 	}
-	missing, err := repair.ListStepRunsMissingProgression(ctx, stepRepairGrace, 100)
-	if err != nil {
-		r.logger.Error("failed to list step runs missing progression", "error", err)
+	reconciler, ok := r.workflowCallback.(workflowReconciler)
+	if !ok {
 		return
 	}
-	for _, m := range missing {
-		r.logger.Warn("queueing progression for completed step",
-			"step_run_id", m.StepRunID, "workflow_run_id", m.WorkflowRunID, "step_ref", m.StepRef)
-		if err := repair.CreateWorkflowProgressionEvent(ctx, m.WorkflowRunID, m.StepRunID, m.StepRef, string(domain.StepCompleted)); err != nil {
-			r.logger.Error("failed to queue progression for completed step", "step_run_id", m.StepRunID, "error", err)
+	runIDs, err := repair.ListWorkflowRunsMissingAdvance(ctx, stepRepairGrace, 100)
+	if err != nil {
+		r.logger.Error("failed to list workflow runs missing advance", "error", err)
+		return
+	}
+	for _, runID := range runIDs {
+		r.logger.Warn("reconciling stalled workflow run", "workflow_run_id", runID)
+		if err := reconciler.ReconcileWorkflowRun(ctx, runID); err != nil {
+			r.logger.Error("failed to reconcile stalled workflow run", "workflow_run_id", runID, "error", err)
 		}
 	}
 }

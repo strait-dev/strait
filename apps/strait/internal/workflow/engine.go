@@ -32,6 +32,9 @@ type WorkflowEngine struct {
 	metrics         *telemetry.Metrics
 	runInTx         func(ctx context.Context, fn func(s EngineStore) error) error
 	stepsCache      *DefinitionCache
+	// effects and unbound are set on the copy that writes inside a step transition.
+	effects *effects
+	unbound *WorkflowEngine
 }
 
 type EngineStore interface {
@@ -53,6 +56,8 @@ type EngineStore interface {
 	GetJobCostEstimate(ctx context.Context, jobID string) (*domain.JobCostEstimate, error)
 	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
+	LockWorkflowRuns(ctx context.Context, ids []string) ([]domain.WorkflowRun, error)
+	StartStepRuns(ctx context.Context, stepRunIDs, jobRunIDs []string, startedAt time.Time) error
 }
 
 type EngineQueue interface {
@@ -344,7 +349,7 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 	roots := rootWorkflowSteps(prepared.steps, stepRuns)
 	wfRun.Status = domain.WfStatusRunning
 	wfRun.StartedAt = &now
-	recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, 1)
+	e.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, 1) })
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.state", "workflow run started", map[string]any{
 		"workflow_id":     wfRun.WorkflowID,
 		"workflow_run_id": wfRun.ID,
@@ -559,39 +564,56 @@ func rootWorkflowSteps(steps []domain.WorkflowStep, stepRuns []domain.WorkflowSt
 	return roots
 }
 
+// startRootWorkflowSteps starts the steps with no dependencies in one
+// transition.
 func (e *WorkflowEngine) startRootWorkflowSteps(
 	ctx context.Context,
 	wfRun *domain.WorkflowRun,
 	roots []rootStepStart,
 ) error {
-	runningStarts := 0
-	runningByConcurrencyKey := make(map[string]int)
-	for _, root := range roots {
-		if wfRun.MaxParallelSteps > 0 && runningStarts >= wfRun.MaxParallelSteps {
-			if err := e.store.UpdateStepRunStatus(ctx, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
-				return fmt.Errorf("set root step waiting %s: %w", root.step.StepRef, err)
-			}
-			root.stepRun.Status = domain.StepWaiting
-			continue
-		}
-		if root.step.ConcurrencyKey != "" && runningByConcurrencyKey[root.step.ConcurrencyKey] > 0 {
-			if err := e.store.UpdateStepRunStatus(ctx, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
-				return fmt.Errorf("set root step waiting by concurrency key %s: %w", root.step.StepRef, err)
-			}
-			root.stepRun.Status = domain.StepWaiting
-			continue
-		}
-		if err := e.startStep(ctx, root.stepRun, root.step, wfRun, nil); err != nil {
-			return fmt.Errorf("start root step %s: %w", root.step.StepRef, err)
-		}
-		if root.stepRun.Status == domain.StepRunning {
-			runningStarts++
-			if root.step.ConcurrencyKey != "" {
-				runningByConcurrencyKey[root.step.ConcurrencyKey]++
-			}
-		}
+	if len(roots) == 0 {
+		return nil
 	}
-	return nil
+	return e.inTransition(ctx, func(ctx context.Context, e *WorkflowEngine) error {
+		locked, err := e.store.LockWorkflowRuns(ctx, []string{wfRun.ID})
+		if err != nil {
+			return fmt.Errorf("lock workflow run: %w", err)
+		}
+		if len(locked) == 0 || locked[0].Status != domain.WfStatusRunning {
+			return nil
+		}
+
+		var jobs []jobStepStart
+		runningStarts := 0
+		runningByConcurrencyKey := make(map[string]int)
+		for _, root := range roots {
+			if wfRun.MaxParallelSteps > 0 && runningStarts >= wfRun.MaxParallelSteps {
+				if err := e.store.UpdateStepRunStatus(ctx, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
+					return fmt.Errorf("set root step waiting %s: %w", root.step.StepRef, err)
+				}
+				root.stepRun.Status = domain.StepWaiting
+				continue
+			}
+			if root.step.ConcurrencyKey != "" && runningByConcurrencyKey[root.step.ConcurrencyKey] > 0 {
+				if err := e.store.UpdateStepRunStatus(ctx, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
+					return fmt.Errorf("set root step waiting by concurrency key %s: %w", root.step.StepRef, err)
+				}
+				root.stepRun.Status = domain.StepWaiting
+				continue
+			}
+			running, err := e.startOrCollect(ctx, root.stepRun, root.step, wfRun, nil, &jobs)
+			if err != nil {
+				return fmt.Errorf("start root step %s: %w", root.step.StepRef, err)
+			}
+			if running {
+				runningStarts++
+				if root.step.ConcurrencyKey != "" {
+					runningByConcurrencyKey[root.step.ConcurrencyKey]++
+				}
+			}
+		}
+		return e.startJobSteps(ctx, jobs)
+	})
 }
 
 func (e *WorkflowEngine) applyCanaryRouting(ctx context.Context, wf *domain.Workflow) error {

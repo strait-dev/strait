@@ -277,7 +277,6 @@ var purgeSteps = []purgeStep{
 	purgeOwned("cost_reservations"),
 	purgeRuns,
 
-	purgeRows("workflow_progression_events", purgeOfWorkflowRun),
 	purgeRows("workflow_step_decisions", purgeOfWorkflowRun),
 	purgeRows("workflow_step_approvals", purgeOfWorkflowRun),
 	purgeRows("compensation_runs", purgeOfWorkflowRun),

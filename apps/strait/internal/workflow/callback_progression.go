@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"slices"
 	"strconv"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
 
-	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	otelattr "go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
@@ -34,206 +32,8 @@ func init() {
 	)
 }
 
-func (s *StepCallback) fanInAndStartReadyChildren(ctx context.Context, stepRun *domain.WorkflowStepRun, wc *wfCtx, failedCountsAsResolved bool) error {
-	lockID := advisoryXactLockIDForStepRun(stepRun.ID)
-	if err := s.store.AdvisoryXactLock(ctx, lockID); err != nil {
-		return fmt.Errorf("advisory xact lock for step %s: %w", stepRun.StepRef, err)
-	}
-
-	var stepDepsErr error
-	if failedCountsAsResolved {
-		_, stepDepsErr = s.store.IncrementStepDepsIncludingFailed(ctx, stepRun.WorkflowRunID, stepRun.StepRef)
-	} else {
-		_, stepDepsErr = s.store.IncrementStepDeps(ctx, stepRun.WorkflowRunID, stepRun.StepRef)
-	}
-	if stepDepsErr != nil {
-		return fmt.Errorf("increment step deps: %w", stepDepsErr)
-	}
-
-	// Re-read workflow run status after acquiring the lock to prevent a race
-	// where pause commits between our initial cache load and lock acquisition.
-	freshRun, freshErr := s.store.GetWorkflowRun(ctx, stepRun.WorkflowRunID)
-	if freshErr != nil {
-		return fmt.Errorf("re-read workflow run status: %w", freshErr)
-	}
-	if workflowProgressionShouldStop(freshRun.Status) {
-		return nil
-	}
-
-	stepStatuses, err := s.store.ListStepRunStatusesByWorkflowRun(ctx, stepRun.WorkflowRunID)
-	if err != nil {
-		return fmt.Errorf("list step run statuses by workflow run: %w", err)
-	}
-	runningStepRuns, err := s.store.ListRunningStepRunsByWorkflowRun(ctx, stepRun.WorkflowRunID, 10000)
-	if err != nil {
-		return fmt.Errorf("list running step runs by workflow run: %w", err)
-	}
-	runnableStepRuns, err := s.store.ListRunnableStepRunsByWorkflowRun(ctx, stepRun.WorkflowRunID, 10000)
-	if err != nil {
-		return fmt.Errorf("list runnable step runs by workflow run: %w", err)
-	}
-
-	return s.scheduleRunnableSteps(ctx, wc.run, wc.steps, stepStatuses, runningStepRuns, runnableStepRuns)
-}
-
-func (s *StepCallback) fanInBatchAndStartReadyChildren(ctx context.Context, workflowRunID string, completedStepRefs []string, wc *wfCtx) error {
-	if len(completedStepRefs) == 0 {
-		return nil
-	}
-	lockID := advisoryXactLockIDForStepRun("workflow:" + workflowRunID)
-	if err := s.store.AdvisoryXactLock(ctx, lockID); err != nil {
-		return fmt.Errorf("advisory xact lock for workflow %s: %w", workflowRunID, err)
-	}
-
-	if batchStore, ok := s.store.(interface {
-		IncrementStepDepsBatch(context.Context, string, []string) ([]storepkg.StepDepResult, error)
-	}); ok {
-		if _, err := batchStore.IncrementStepDepsBatch(ctx, workflowRunID, completedStepRefs); err != nil {
-			return fmt.Errorf("increment step deps batch: %w", err)
-		}
-	} else {
-		for _, completedRef := range completedStepRefs {
-			if _, err := s.store.IncrementStepDeps(ctx, workflowRunID, completedRef); err != nil {
-				return fmt.Errorf("increment step deps: %w", err)
-			}
-		}
-	}
-
-	freshRun, freshErr := s.store.GetWorkflowRun(ctx, workflowRunID)
-	if freshErr != nil {
-		return fmt.Errorf("re-read workflow run status: %w", freshErr)
-	}
-	if workflowProgressionShouldStop(freshRun.Status) {
-		return nil
-	}
-
-	stepStatuses, err := s.store.ListStepRunStatusesByWorkflowRun(ctx, workflowRunID)
-	if err != nil {
-		return fmt.Errorf("list step run statuses by workflow run: %w", err)
-	}
-	runningStepRuns, err := s.store.ListRunningStepRunsByWorkflowRun(ctx, workflowRunID, 10000)
-	if err != nil {
-		return fmt.Errorf("list running step runs by workflow run: %w", err)
-	}
-	runnableStepRuns, err := s.store.ListRunnableStepRunsByWorkflowRun(ctx, workflowRunID, 10000)
-	if err != nil {
-		return fmt.Errorf("list runnable step runs by workflow run: %w", err)
-	}
-
-	return s.scheduleRunnableSteps(ctx, freshRun, wc.steps, stepStatuses, runningStepRuns, runnableStepRuns)
-}
-
 func workflowProgressionShouldStop(status domain.WorkflowRunStatus) bool {
 	return status == domain.WfStatusPaused || status.IsTerminal()
-}
-
-func (s *StepCallback) scheduleRunnableSteps(
-	ctx context.Context,
-	wfRun *domain.WorkflowRun,
-	steps []domain.WorkflowStep,
-	stepStatuses map[string]domain.StepRunStatus,
-	runningStepRuns []domain.WorkflowStepRun,
-	runnableStepRuns []domain.WorkflowStepRun,
-) error {
-	stepByRef := lo.KeyBy(steps, func(st domain.WorkflowStep) string { return st.StepRef })
-	runningStepCount := len(runningStepRuns)
-	runningByConcurrencyKey := make(map[string]int)
-	runningByResourceClass := make(map[string]int)
-	for _, sr := range runningStepRuns {
-		if sr.Status != domain.StepRunning {
-			continue
-		}
-		if st, ok := stepByRef[sr.StepRef]; ok {
-			if st.ConcurrencyKey != "" {
-				runningByConcurrencyKey[st.ConcurrencyKey]++
-			}
-			runningByResourceClass[effectiveResourceClass(st.ResourceClass)]++
-		}
-	}
-	prefetchedOutputs, err := s.prefetchStepOutputs(ctx, wfRun.ID, runnableStepRuns, stepByRef)
-	if err != nil {
-		return err
-	}
-	for _, sr := range runnableStepRuns {
-		if sr.Status.IsTerminal() || sr.Status == domain.StepRunning {
-			continue
-		}
-		if sr.DepsCompleted != sr.DepsRequired {
-			continue
-		}
-
-		stepDef, ok := stepByRef[sr.StepRef]
-		if !ok {
-			return fmt.Errorf("step definition not found for %s", sr.StepRef)
-		}
-		if wfRun.MaxParallelSteps > 0 && runningStepCount >= wfRun.MaxParallelSteps {
-			s.recordDecision(ctx, &sr, "scheduler", "wait", "blocked by max_parallel_steps", nil)
-			continue
-		}
-		if stepDef.ConcurrencyKey != "" && runningByConcurrencyKey[stepDef.ConcurrencyKey] > 0 {
-			s.recordDecision(ctx, &sr, "concurrency", "wait", "blocked by concurrency_key", nil)
-			continue
-		}
-		if !hasResourceClassCapacity(runningByResourceClass, stepDef.ResourceClass) {
-			s.recordDecision(ctx, &sr, "resource", "wait", "blocked by resource_class quota", nil)
-			continue
-		}
-
-		allowed, err := EvaluateCondition(stepDef.Condition, stepStatuses)
-		if err != nil {
-			return fmt.Errorf("evaluate condition for step %s: %w", stepDef.StepRef, err)
-		}
-		if !allowed {
-			now := time.Now()
-			s.recordDecision(ctx, &sr, "condition", "skip", "condition evaluated to false", stepDef.Condition)
-			if err := s.store.UpdateStepRunStatus(ctx, sr.ID, domain.StepSkipped, map[string]any{"finished_at": now}); err != nil {
-				return fmt.Errorf("skip step %s: %w", stepDef.StepRef, err)
-			}
-			recordWorkflowStepTransition(ctx, string(sr.Status), string(domain.StepSkipped))
-			recordWorkflowStepDuration(ctx, string(stepDef.StepType), workflowStepOutcome(domain.StepSkipped), sr.StartedAt, now)
-			stepStatuses[sr.StepRef] = domain.StepSkipped
-			continue
-		}
-
-		var parentOutputsPayload json.RawMessage
-		if len(stepDef.DependsOn) > 0 && prefetchedOutputs != nil {
-			stepOutputs := make(map[string]json.RawMessage, len(stepDef.DependsOn))
-			for _, dep := range stepDef.DependsOn {
-				if out, ok := prefetchedOutputs[dep]; ok {
-					stepOutputs[dep] = out
-				}
-			}
-			payload, err := json.Marshal(stepOutputs)
-			if err != nil {
-				return fmt.Errorf("marshal parent outputs for %s: %w", stepDef.StepRef, err)
-			}
-			parentOutputsPayload = payload
-		}
-
-		srCopy := sr
-		stepCopy := stepDef
-		if err := s.engine.startStep(ctx, &srCopy, &stepCopy, wfRun, parentOutputsPayload); err != nil {
-			return fmt.Errorf("start runnable step %s: %w", stepDef.StepRef, err)
-		}
-		stepStatuses[sr.StepRef] = srCopy.Status
-		if srCopy.Status == domain.StepRunning {
-			s.recordStepWaitDuration(ctx, wfRun, stepCopy, sr)
-			recordStepQueueDuration(ctx, stepDef.StepRef, sr.CreatedAt)
-			runningStepCount++
-			if stepCopy.ConcurrencyKey != "" {
-				runningByConcurrencyKey[stepCopy.ConcurrencyKey]++
-			}
-			runningByResourceClass[effectiveResourceClass(stepCopy.ResourceClass)]++
-		}
-	}
-
-	return nil
-}
-
-func advisoryXactLockIDForStepRun(stepRunID string) int64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(stepRunID))
-	return int64(h.Sum64() & 0x7fffffffffffffff)
 }
 
 func (s *StepCallback) recordStepWaitDuration(ctx context.Context, wfRun *domain.WorkflowRun, step domain.WorkflowStep, stepRun domain.WorkflowStepRun) {
@@ -280,7 +80,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 		if err := s.store.UpdateWorkflowRunStatus(ctx, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{"finished_at": now}); err != nil {
 			return fmt.Errorf("mark workflow run failed: %w", err)
 		}
-		recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, -1)
+		s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, -1) })
 		wfRun.Status = domain.WfStatusFailed
 		wfRun.FinishedAt = &now
 		if wfRun.ParentWorkflowRunID != "" {
@@ -296,7 +96,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 	if err := s.store.UpdateWorkflowRunStatus(ctx, wfRun.ID, wfRun.Status, domain.WfStatusCompleted, map[string]any{"finished_at": now}); err != nil {
 		return fmt.Errorf("mark workflow run completed: %w", err)
 	}
-	recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, -1)
+	s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, -1) })
 	wfRun.Status = domain.WfStatusCompleted
 	wfRun.FinishedAt = &now
 	if wfRun.ParentWorkflowRunID != "" {
@@ -375,15 +175,18 @@ func (s *StepCallback) propagateToParent(ctx context.Context, childRun *domain.W
 		return nil
 	}
 
-	parentRun, err := s.store.GetWorkflowRun(ctx, childRun.ParentWorkflowRunID)
+	// The child's lock is already held, so parents are always locked after their
+	// children.
+	parents, err := s.store.LockWorkflowRuns(ctx, []string{childRun.ParentWorkflowRunID})
 	if err != nil {
 		return fmt.Errorf("get parent workflow run: %w", err)
 	}
-	if parentRun == nil {
+	if len(parents) == 0 {
 		s.logger.Warn("parent workflow run not found for sub-workflow propagation",
 			"child_run_id", childRun.ID, "parent_run_id", childRun.ParentWorkflowRunID)
 		return nil
 	}
+	parentRun := &parents[0]
 	if parentRun.Status.IsTerminal() {
 		return nil
 	}
@@ -398,13 +201,13 @@ func (s *StepCallback) propagateToParent(ctx context.Context, childRun *domain.W
 
 	if parentStepRun == nil {
 		// Backward-compatible fallback for runs created before parent_step_run_id existed.
-		parentSteps, listErr := s.loadStepDefinitions(ctx, parentRun)
+		parentDefinition, listErr := s.loadDefinition(ctx, parentRun)
 		if listErr != nil {
 			return fmt.Errorf("load parent step definitions: %w", listErr)
 		}
 
 		var matchingStepRef string
-		for _, step := range parentSteps {
+		for _, step := range parentDefinition.steps {
 			if step.StepType == domain.WorkflowStepTypeSubWorkflow && step.SubWorkflowID == childRun.WorkflowID {
 				matchingStepRef = step.StepRef
 				break
@@ -427,68 +230,34 @@ func (s *StepCallback) propagateToParent(ctx context.Context, childRun *domain.W
 	}
 
 	now := time.Now()
+	from := parentStepRun.Status
+	finished := *parentStepRun
+	finished.FinishedAt = &now
 	switch childRun.Status {
 	case domain.WfStatusCompleted:
 		// Aggregate child step outputs as the parent step's output.
-		outputPayload := aggregateChildStepOutputs(childStepRuns)
-
-		fields := map[string]any{"finished_at": now}
-		if len(outputPayload) > 0 {
-			fields["output"] = outputPayload
-		}
-		if err := s.store.UpdateStepRunStatus(ctx, parentStepRun.ID, domain.StepCompleted, fields); err != nil {
-			return fmt.Errorf("complete parent step run for sub-workflow: %w", err)
-		}
-		recordSubWorkflowStepTerminal(ctx, parentStepRun, domain.StepCompleted, now)
-		parentStepRun.Status = domain.StepCompleted
-		if len(outputPayload) > 0 {
-			parentStepRun.Output = outputPayload
-		}
-
-		parentWc, wcErr := s.loadWfCtx(ctx, parentRun.ID)
-		if wcErr != nil {
-			return fmt.Errorf("load parent workflow context: %w", wcErr)
-		}
-		if err := s.fanInAndStartReadyChildren(ctx, parentStepRun, parentWc, false); err != nil {
-			return fmt.Errorf("fan-in after sub-workflow completion for step %s: %w", parentStepRun.StepRef, err)
-		}
-		return s.checkWorkflowCompletion(ctx, parentRun.ID, parentWc)
-
+		finished.Status = domain.StepCompleted
+		finished.Output = aggregateChildStepOutputs(childStepRuns)
 	case domain.WfStatusFailed:
-		fields := map[string]any{"finished_at": now, "error": childRun.Error}
-		if childRun.Error == "" {
-			fields["error"] = fmt.Sprintf("sub-workflow %s failed", childRun.WorkflowID)
+		finished.Status = domain.StepFailed
+		finished.Error = childRun.Error
+		if finished.Error == "" {
+			finished.Error = fmt.Sprintf("sub-workflow %s failed", childRun.WorkflowID)
 		}
-		if err := s.store.UpdateStepRunStatus(ctx, parentStepRun.ID, domain.StepFailed, fields); err != nil {
-			return fmt.Errorf("fail parent step run for sub-workflow: %w", err)
-		}
-		recordSubWorkflowStepTerminal(ctx, parentStepRun, domain.StepFailed, now)
-		parentStepRun.Status = domain.StepFailed
-		parentStepRun.Error = fields["error"].(string)
-
-		parentWc, wcErr := s.loadWfCtx(ctx, parentRun.ID)
-		if wcErr != nil {
-			return fmt.Errorf("load parent workflow context: %w", wcErr)
-		}
-		return s.handleFailedStep(ctx, parentStepRun, parentWc)
-
 	default:
 		// Canceled or timed_out child workflows fail the parent step.
-		errMsg := fmt.Sprintf("sub-workflow %s ended with status %s", childRun.WorkflowID, childRun.Status)
-		fields := map[string]any{"finished_at": now, "error": errMsg}
-		if err := s.store.UpdateStepRunStatus(ctx, parentStepRun.ID, domain.StepFailed, fields); err != nil {
-			return fmt.Errorf("fail parent step run for sub-workflow: %w", err)
-		}
-		recordSubWorkflowStepTerminal(ctx, parentStepRun, domain.StepFailed, now)
-		parentStepRun.Status = domain.StepFailed
-		parentStepRun.Error = errMsg
-
-		parentWc, wcErr := s.loadWfCtx(ctx, parentRun.ID)
-		if wcErr != nil {
-			return fmt.Errorf("load parent workflow context: %w", wcErr)
-		}
-		return s.handleFailedStep(ctx, parentStepRun, parentWc)
+		finished.Status = domain.StepFailed
+		finished.Error = fmt.Sprintf("sub-workflow %s ended with status %s", childRun.WorkflowID, childRun.Status)
 	}
+
+	parentWc, err := s.wfCtxFor(ctx, parentRun)
+	if err != nil {
+		return fmt.Errorf("load parent workflow context: %w", err)
+	}
+	if err := s.finishSteps(ctx, []finishedStep{{wc: parentWc, step: finished, from: from}}); err != nil {
+		return fmt.Errorf("advance parent step %s after sub-workflow: %w", finished.StepRef, err)
+	}
+	return nil
 }
 
 func aggregateChildStepOutputs(childStepRuns []domain.WorkflowStepRun) json.RawMessage {
@@ -547,7 +316,22 @@ func (s *StepCallback) ApproveStep(ctx context.Context, workflowRunID, stepRef, 
 	if approver == "" {
 		return fmt.Errorf("approver is required")
 	}
+	return s.inRunTransition(ctx, workflowRunID, func(ctx context.Context, s *StepCallback) error {
+		return s.approveStep(ctx, workflowRunID, stepRef, approver)
+	})
+}
 
+// inRunTransition is inTransition holding the workflow run's lock.
+func (s *StepCallback) inRunTransition(ctx context.Context, workflowRunID string, fn func(context.Context, *StepCallback) error) error {
+	return s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
+		if _, err := s.store.LockWorkflowRuns(ctx, []string{workflowRunID}); err != nil {
+			return fmt.Errorf("lock workflow run: %w", err)
+		}
+		return fn(ctx, s)
+	})
+}
+
+func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, approver string) error {
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
 	if err != nil {
 		return fmt.Errorf("get step run: %w", err)
@@ -585,8 +369,11 @@ func (s *StepCallback) ApproveStep(ctx context.Context, workflowRunID, stepRef, 
 	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, domain.StepCompleted, map[string]any{"finished_at": now}); err != nil {
 		return fmt.Errorf("complete approval step run: %w", err)
 	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepCompleted))
-	recordWorkflowDurableWait(ctx, stepRun.StartedAt, now)
+	previous, startedAt := stepRun.Status, stepRun.StartedAt
+	s.after(ctx, func(ctx context.Context) {
+		recordWorkflowStepTransition(ctx, string(previous), string(domain.StepCompleted))
+		recordWorkflowDurableWait(ctx, startedAt, now)
+	})
 
 	// Sync parallel event trigger (if exists) — non-fatal.
 	trigger, getErr := s.store.GetEventTriggerByStepRunID(ctx, stepRun.ID)
@@ -602,31 +389,50 @@ func (s *StepCallback) ApproveStep(ctx context.Context, workflowRunID, stepRef, 
 	if wcErr != nil {
 		return fmt.Errorf("load workflow context: %w", wcErr)
 	}
-	recordWorkflowStepDuration(ctx, workflowStepKind(wc, stepRun), workflowStepOutcome(domain.StepCompleted), stepRun.StartedAt, now)
+	s.recordStepDuration(ctx, wc, *stepRun, now)
 
 	s.emitApprovalAuditEvent(ctx, wc.run, stepRun, approval, approver, "workflow.step.approved", "approved", "")
 
-	if s.engine != nil {
-		s.engine.enqueueApprovalNotification(ctx, wc.run.ProjectID,
-			domain.NotificationEventApprovalCompleted, map[string]any{
-				"approval_id":     approval.ID,
-				"decision":        "approved",
-				"workflow_run_id": wc.run.ID,
-				"workflow_id":     wc.run.WorkflowID,
-				"step_ref":        stepRun.StepRef,
-				"approved_by":     approver,
-				"approved_at":     now,
-			})
-	}
+	s.notifyApprovalDecided(ctx, wc.run.ProjectID, map[string]any{
+		"approval_id":     approval.ID,
+		"decision":        "approved",
+		"workflow_run_id": wc.run.ID,
+		"workflow_id":     wc.run.WorkflowID,
+		"step_ref":        stepRun.StepRef,
+		"approved_by":     approver,
+		"approved_at":     now,
+	})
 
-	if err := s.fanInAndStartReadyChildren(ctx, stepRun, wc, false); err != nil {
-		return fmt.Errorf("fan-in after approval for step %s: %w", stepRef, err)
+	if err := s.finishSteps(ctx, []finishedStep{{wc: wc, step: *stepRun, from: stepRun.Status}}); err != nil {
+		return fmt.Errorf("advance after approval for step %s: %w", stepRef, err)
 	}
+	return nil
+}
 
-	return s.checkWorkflowCompletion(ctx, workflowRunID, wc)
+func (s *StepCallback) recordStepDuration(ctx context.Context, wc *wfCtx, step domain.WorkflowStepRun, finishedAt time.Time) {
+	kind := workflowStepKind(wc, &step)
+	s.after(ctx, func(ctx context.Context) {
+		recordWorkflowStepDuration(ctx, kind, workflowStepOutcome(step.Status), step.StartedAt, finishedAt)
+	})
+}
+
+func (s *StepCallback) notifyApprovalDecided(ctx context.Context, projectID string, payload map[string]any) {
+	if s.engine == nil {
+		return
+	}
+	engine := s.engine.outside()
+	s.after(ctx, func(ctx context.Context) {
+		engine.enqueueApprovalNotification(ctx, projectID, domain.NotificationEventApprovalCompleted, payload)
+	})
 }
 
 func (s *StepCallback) SkipStep(ctx context.Context, workflowRunID, stepRef, reason, actor string) error {
+	return s.inRunTransition(ctx, workflowRunID, func(ctx context.Context, s *StepCallback) error {
+		return s.skipStep(ctx, workflowRunID, stepRef, reason, actor)
+	})
+}
+
+func (s *StepCallback) skipStep(ctx context.Context, workflowRunID, stepRef, reason, actor string) error {
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
 	if err != nil {
 		return fmt.Errorf("get step run: %w", err)
@@ -645,9 +451,8 @@ func (s *StepCallback) SkipStep(ctx context.Context, workflowRunID, stepRef, rea
 
 	now := time.Now()
 
-	// Reject any pending approval before marking the step as skipped so
-	// both writes must succeed atomically — if the approval rejection
-	// fails the step stays in its current state and the caller can retry.
+	// Reject any pending approval before marking the step as skipped: if the
+	// rejection fails the step stays as it was and the caller can retry.
 	approval, aprErr := s.store.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
 	if aprErr != nil {
 		return fmt.Errorf("get workflow step approval: %w", aprErr)
@@ -661,19 +466,16 @@ func (s *StepCallback) SkipStep(ctx context.Context, workflowRunID, stepRef, rea
 			return fmt.Errorf("reject approval on skip: %w", updErr)
 		}
 		s.emitApprovalAuditEvent(ctx, wc.run, stepRun, approval, actor, "workflow.step.rejected", "rejected", reason)
-		if s.engine != nil {
-			s.engine.enqueueApprovalNotification(ctx, wc.run.ProjectID,
-				domain.NotificationEventApprovalCompleted, map[string]any{
-					"approval_id":     approval.ID,
-					"decision":        "rejected",
-					"workflow_run_id": wc.run.ID,
-					"workflow_id":     wc.run.WorkflowID,
-					"step_ref":        stepRun.StepRef,
-					"rejected_by":     rejectedBy,
-					"rejected_at":     now,
-					"reason":          reason,
-				})
-		}
+		s.notifyApprovalDecided(ctx, wc.run.ProjectID, map[string]any{
+			"approval_id":     approval.ID,
+			"decision":        "rejected",
+			"workflow_run_id": wc.run.ID,
+			"workflow_id":     wc.run.WorkflowID,
+			"step_ref":        stepRun.StepRef,
+			"rejected_by":     rejectedBy,
+			"rejected_at":     now,
+			"reason":          reason,
+		})
 	}
 
 	fields := map[string]any{"finished_at": now}
@@ -683,17 +485,26 @@ func (s *StepCallback) SkipStep(ctx context.Context, workflowRunID, stepRef, rea
 	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, domain.StepSkipped, fields); err != nil {
 		return fmt.Errorf("skip step: %w", err)
 	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepSkipped))
-	recordWorkflowStepDuration(ctx, workflowStepKind(wc, stepRun), workflowStepOutcome(domain.StepSkipped), stepRun.StartedAt, now)
+	previous := stepRun.Status
+	s.after(ctx, func(ctx context.Context) {
+		recordWorkflowStepTransition(ctx, string(previous), string(domain.StepSkipped))
+	})
 	stepRun.Status = domain.StepSkipped
+	s.recordStepDuration(ctx, wc, *stepRun, now)
 
-	if err := s.fanInAndStartReadyChildren(ctx, stepRun, wc, false); err != nil {
-		return fmt.Errorf("fan-in after skip: %w", err)
+	if err := s.finishSteps(ctx, []finishedStep{{wc: wc, step: *stepRun, from: stepRun.Status}}); err != nil {
+		return fmt.Errorf("advance after skip: %w", err)
 	}
-	return s.checkWorkflowCompletion(ctx, workflowRunID, wc)
+	return nil
 }
 
 func (s *StepCallback) ForceCompleteStep(ctx context.Context, workflowRunID, stepRef string, result json.RawMessage) error {
+	return s.inRunTransition(ctx, workflowRunID, func(ctx context.Context, s *StepCallback) error {
+		return s.forceCompleteStep(ctx, workflowRunID, stepRef, result)
+	})
+}
+
+func (s *StepCallback) forceCompleteStep(ctx context.Context, workflowRunID, stepRef string, result json.RawMessage) error {
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
 	if err != nil {
 		return fmt.Errorf("get step run: %w", err)
@@ -713,18 +524,22 @@ func (s *StepCallback) ForceCompleteStep(ctx context.Context, workflowRunID, ste
 	if err := s.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepCompleted, fields); err != nil {
 		return fmt.Errorf("force-complete step: %w", err)
 	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepCompleted))
+	previous := stepRun.Status
+	s.after(ctx, func(ctx context.Context) {
+		recordWorkflowStepTransition(ctx, string(previous), string(domain.StepCompleted))
+	})
 	stepRun.Status = domain.StepCompleted
+	stepRun.Output = result
 	wc, wcErr := s.loadWfCtx(ctx, workflowRunID)
 	if wcErr != nil {
 		return fmt.Errorf("load workflow context: %w", wcErr)
 	}
-	recordWorkflowStepDuration(ctx, workflowStepKind(wc, stepRun), workflowStepOutcome(domain.StepCompleted), stepRun.StartedAt, now)
+	s.recordStepDuration(ctx, wc, *stepRun, now)
 
-	if err := s.fanInAndStartReadyChildren(ctx, stepRun, wc, false); err != nil {
-		return fmt.Errorf("fan-in after force-complete: %w", err)
+	if err := s.finishSteps(ctx, []finishedStep{{wc: wc, step: *stepRun, from: stepRun.Status}}); err != nil {
+		return fmt.Errorf("advance after force-complete: %w", err)
 	}
-	return s.checkWorkflowCompletion(ctx, workflowRunID, wc)
+	return nil
 }
 
 func isPendingOrWaitingStepStatus(status domain.StepRunStatus) bool {
@@ -764,63 +579,57 @@ func (s *StepCallback) ResumeWorkflowRun(ctx context.Context, workflowRunID stri
 			"workflow_run_id", workflowRunID, "count", requeueCount)
 	}
 
-	steps, err := s.loadStepDefinitions(ctx, wfRun)
-	if err != nil {
-		return fmt.Errorf("load step definitions: %w", err)
-	}
-
-	stepStatuses, err := s.store.ListStepRunStatusesByWorkflowRun(ctx, workflowRunID)
-	if err != nil {
-		return fmt.Errorf("list step run statuses by workflow run: %w", err)
-	}
-	runningStepRuns, err := s.store.ListRunningStepRunsByWorkflowRun(ctx, workflowRunID, 10000)
-	if err != nil {
-		return fmt.Errorf("list running step runs by workflow run: %w", err)
-	}
-	runnableStepRuns, err := s.store.ListRunnableStepRunsByWorkflowRun(ctx, workflowRunID, 10000)
-	if err != nil {
-		return fmt.Errorf("list runnable step runs by workflow run: %w", err)
-	}
-
-	if err := s.scheduleRunnableSteps(ctx, wfRun, steps, stepStatuses, runningStepRuns, runnableStepRuns); err != nil {
-		return fmt.Errorf("schedule runnable steps: %w", err)
-	}
-
-	return nil
+	return s.inRunTransition(ctx, workflowRunID, func(ctx context.Context, s *StepCallback) error {
+		wc, err := s.loadWfCtx(ctx, workflowRunID)
+		if err != nil {
+			return fmt.Errorf("load workflow context: %w", err)
+		}
+		if workflowProgressionShouldStop(wc.run.Status) {
+			return nil
+		}
+		if err := s.startAllReady(ctx, wc); err != nil {
+			return fmt.Errorf("schedule runnable steps: %w", err)
+		}
+		return nil
+	})
 }
 
-// ReconcileWorkflowRun advances a running pipeline run that has nothing in
-// flight: it counts the dependencies of every step already completed or
-// skipped, starts the steps that are ready, and closes the run when every step
-// is final. It is safe to repeat, because the counts come from step statuses
-// and a started step is never started again. A paused or final run is left
-// alone.
+// ReconcileWorkflowRun repairs a running pipeline run that has nothing to move
+// it: it counts every final step not counted yet, starts the steps that are
+// ready, and closes the run when every step is final. It is safe to repeat,
+// because a step is counted once and a started step is never started again. A
+// paused or final run is left alone.
 func (s *StepCallback) ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.ReconcileWorkflowRun")
 	defer span.End()
 
-	wc, err := s.loadWfCtx(ctx, workflowRunID)
-	if err != nil {
-		return err
-	}
-	if workflowProgressionShouldStop(wc.run.Status) {
-		return nil
-	}
-	statuses, err := s.store.ListStepRunStatusesByWorkflowRun(ctx, workflowRunID)
-	if err != nil {
-		return fmt.Errorf("list step run statuses by workflow run: %w", err)
-	}
-	resolved := make([]string, 0, len(statuses))
-	for ref, status := range statuses {
-		if status == domain.StepCompleted || status == domain.StepSkipped {
-			resolved = append(resolved, ref)
+	return s.inRunTransition(ctx, workflowRunID, func(ctx context.Context, s *StepCallback) error {
+		wc, err := s.loadWfCtx(ctx, workflowRunID)
+		if err != nil {
+			return err
 		}
-	}
-	slices.Sort(resolved)
-	if err := s.fanInBatchAndStartReadyChildren(ctx, workflowRunID, resolved, wc); err != nil {
-		return fmt.Errorf("reconcile workflow run %s: %w", workflowRunID, err)
-	}
-	return s.checkWorkflowCompletion(ctx, workflowRunID, wc)
+		if workflowProgressionShouldStop(wc.run.Status) {
+			return nil
+		}
+		uncounted, err := s.store.ListUncountedStepRuns(ctx, workflowRunID)
+		if err != nil {
+			return fmt.Errorf("list uncounted step runs: %w", err)
+		}
+		finished := make([]finishedStep, len(uncounted))
+		for i := range uncounted {
+			finished[i] = finishedStep{wc: wc, step: uncounted[i], from: uncounted[i].Status}
+		}
+		if err := s.finishSteps(ctx, finished); err != nil {
+			return fmt.Errorf("reconcile workflow run %s: %w", workflowRunID, err)
+		}
+		if workflowProgressionShouldStop(wc.run.Status) {
+			return nil
+		}
+		if err := s.startAllReady(ctx, wc); err != nil {
+			return fmt.Errorf("reconcile workflow run %s: %w", workflowRunID, err)
+		}
+		return s.checkWorkflowCompletion(ctx, workflowRunID, wc)
+	})
 }
 
 func (s *StepCallback) requeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {

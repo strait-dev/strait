@@ -85,7 +85,7 @@ func (e *WorkflowEngine) startStep(
 		if err := e.markStepWaitingWithApproval(ctx, stepRun.ID, now, approval, "set approval step waiting", "create workflow step approval"); err != nil {
 			return err
 		}
-		recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
+		e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
 
 		// Create a parallel event trigger for unified tracking.
 		eventKey := workflowApprovalEventKey(wfRun.ID, step.StepRef)
@@ -109,7 +109,9 @@ func (e *WorkflowEngine) startStep(
 			RequestedAt:       now,
 			ExpiresAt:         expiresAt,
 		}
-		if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
+		if err := e.attempt(ctx, func(ctx context.Context, store EngineStore) error {
+			return store.CreateEventTrigger(ctx, trigger)
+		}); err != nil {
 			e.logger.Warn("failed to create event trigger for approval step (non-fatal)", "step_ref", step.StepRef, "error", err)
 		}
 
@@ -123,7 +125,7 @@ func (e *WorkflowEngine) startStep(
 			"project_id":      wfRun.ProjectID,
 		})
 
-		e.enqueueApprovalNotifications(ctx, wfRun.ProjectID, approval, stepRun, wfRun)
+		e.notifyApprovalRequested(ctx, approval, stepRun, wfRun)
 		return nil
 	}
 
@@ -165,7 +167,7 @@ func (e *WorkflowEngine) startStep(
 			if err := e.markStepWaitingWithApproval(ctx, stepRun.ID, now, approval, "set cost gate step waiting", "create cost gate approval"); err != nil {
 				return err
 			}
-			recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
+			e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
 
 			stepRun.Status = domain.StepWaiting
 			stepRun.StartedAt = &now
@@ -177,7 +179,7 @@ func (e *WorkflowEngine) startStep(
 				"project_id":      wfRun.ProjectID,
 			})
 
-			e.enqueueApprovalNotifications(ctx, wfRun.ProjectID, approval, stepRun, wfRun)
+			e.notifyApprovalRequested(ctx, approval, stepRun, wfRun)
 
 			e.logger.Info("cost gate triggered",
 				"workflow_run_id", wfRun.ID,
@@ -191,28 +193,29 @@ func (e *WorkflowEngine) startStep(
 		}
 	}
 
-	// Two parents that finish together both find this step ready. Only the
-	// caller that wins the claim goes on to enqueue it.
-	claimer, hasClaimer := e.store.(stepStartClaimer)
-	if hasClaimer {
-		claimed, err := e.claimStepStart(ctx, claimer, stepRun.ID, step.StepRef)
-		if err != nil {
-			return err
-		}
-		if !claimed {
-			return nil
-		}
-	}
+	return e.startJobSteps(ctx, []jobStepStart{e.jobStepStart(stepRun, step, wfRun, mergedPayload)})
+}
 
-	// For regular job steps: enqueue first, then mark running.
-	// This avoids orphan running steps if enqueue fails.
+// jobStepStart is a job step about to start.
+type jobStepStart struct {
+	stepRun *domain.WorkflowStepRun
+	step    *domain.WorkflowStep
+	wfRun   *domain.WorkflowRun
+	run     *domain.JobRun
+}
+
+func (e *WorkflowEngine) jobStepStart(
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	mergedPayload json.RawMessage,
+) jobStepStart {
 	renderedStepPayload := renderTemplateVars(step.Payload, wfRun.Payload)
-	payload := mergePayloads(wfRun.Payload, renderedStepPayload, mergedPayload)
 	jobRun := &domain.JobRun{
 		JobID:               step.JobID,
 		ProjectID:           wfRun.ProjectID,
 		Tags:                wfRun.Tags,
-		Payload:             payload,
+		Payload:             mergePayloads(wfRun.Payload, renderedStepPayload, mergedPayload),
 		TriggeredBy:         domain.TriggerWorkflow,
 		WorkflowStepRunID:   stepRun.ID,
 		TimeoutSecsOverride: step.TimeoutSecsOverride,
@@ -221,9 +224,7 @@ func (e *WorkflowEngine) startStep(
 	}
 	// Propagate W3C trace context from workflow run to child job runs.
 	if len(wfRun.TraceContext) > 0 {
-		if jobRun.Metadata == nil {
-			jobRun.Metadata = make(map[string]string, 2)
-		}
+		jobRun.Metadata = make(map[string]string, 2)
 		if tp, ok := wfRun.TraceContext["traceparent"]; ok {
 			jobRun.Metadata[domain.RunMetadataTraceParent] = tp
 		}
@@ -231,96 +232,123 @@ func (e *WorkflowEngine) startStep(
 			jobRun.Metadata[domain.RunMetadataTraceState] = ts
 		}
 	}
-	if err := queue.EnqueueWithRetry(ctx, e.queue, jobRun, queue.DefaultInternalEnqueueRetryConfig()); err != nil {
-		// Nothing was enqueued, so the claim goes back and the next attempt
-		// is not held off by the lease. After a successful enqueue the claim
-		// stays until the step is running: the job exists and must not be
-		// started a second time.
-		if hasClaimer {
-			if relErr := claimer.ReleaseStepRunStartClaim(context.WithoutCancel(ctx), stepRun.ID); relErr != nil {
-				e.logger.Warn("release step start claim failed", "step_run_id", stepRun.ID, "error", relErr)
+	return jobStepStart{stepRun: stepRun, step: step, wfRun: wfRun, run: jobRun}
+}
+
+// startOrCollect starts a step, or adds a job step to jobs so that the ready
+// ones start together with startJobSteps. It reports whether the step counts as
+// running.
+func (e *WorkflowEngine) startOrCollect(
+	ctx context.Context,
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	mergedPayload json.RawMessage,
+	jobs *[]jobStepStart,
+) (bool, error) {
+	if isPlainJobStep(step) {
+		*jobs = append(*jobs, e.jobStepStart(stepRun, step, wfRun, mergedPayload))
+		return true, nil
+	}
+	if err := e.startStep(ctx, stepRun, step, wfRun, mergedPayload); err != nil {
+		return false, err
+	}
+	return stepRun.Status == domain.StepRunning, nil
+}
+
+// isPlainJobStep reports whether starting step only creates its job run: it is
+// not another kind of step and has no cost gate to check.
+func isPlainJobStep(step *domain.WorkflowStep) bool {
+	switch step.StepType {
+	case domain.WorkflowStepTypeApproval, domain.WorkflowStepTypeWaitForEvent,
+		domain.WorkflowStepTypeSleep, domain.WorkflowStepTypeSubWorkflow:
+		return false
+	default:
+		return step.CostGateThresholdMicrousd <= 0 || step.JobID == ""
+	}
+}
+
+// runBatchQueue creates several job runs at once.
+type runBatchQueue interface {
+	EnqueueRuns(ctx context.Context, runs []*domain.JobRun) error
+}
+
+// startJobSteps creates the job runs and marks their steps running. Inside a
+// transition both happen or neither does.
+func (e *WorkflowEngine) startJobSteps(ctx context.Context, starts []jobStepStart) error {
+	if len(starts) == 0 {
+		return nil
+	}
+	if batch, ok := e.queue.(runBatchQueue); ok {
+		runs := make([]*domain.JobRun, len(starts))
+		for i := range starts {
+			runs[i] = starts[i].run
+		}
+		if err := batch.EnqueueRuns(ctx, runs); err != nil {
+			return fmt.Errorf("enqueue step job runs: %w", err)
+		}
+	} else {
+		for i := range starts {
+			if err := queue.EnqueueWithRetry(ctx, e.queue, starts[i].run, queue.DefaultInternalEnqueueRetryConfig()); err != nil {
+				return fmt.Errorf("enqueue step job run: %w", err)
 			}
 		}
-		return fmt.Errorf("enqueue step job run: %w", err)
 	}
 
-	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepRunning, map[string]any{
-		"started_at": now,
-		"job_run_id": jobRun.ID,
-	}); err != nil {
-		e.logger.Error("step run status update failed after job enqueued",
-			"step_run_id", stepRun.ID,
-			"job_run_id", jobRun.ID,
-			"step_ref", step.StepRef,
-			"error", err,
-		)
-		return fmt.Errorf("set step run running (job %s already enqueued): %w", jobRun.ID, err)
+	now := time.Now()
+	stepRunIDs := make([]string, len(starts))
+	jobRunIDs := make([]string, len(starts))
+	for i := range starts {
+		stepRunIDs[i], jobRunIDs[i] = starts[i].stepRun.ID, starts[i].run.ID
 	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepRunning))
-	stepRun.Status = domain.StepRunning
-	stepRun.StartedAt = &now
-	stepRun.JobRunID = jobRun.ID
-	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step enqueued", map[string]any{
-		"workflow_run_id": wfRun.ID,
-		"step_run_id":     stepRun.ID,
-		"step_ref":        step.StepRef,
-		"project_id":      wfRun.ProjectID,
-		"job_id":          step.JobID,
-		"job_run_id":      jobRun.ID,
-	})
-
+	if err := e.store.StartStepRuns(ctx, stepRunIDs, jobRunIDs, now); err != nil {
+		return fmt.Errorf("set step runs running: %w", err)
+	}
+	for i := range starts {
+		start := &starts[i]
+		e.afterTransition(ctx, start.stepRun.Status, domain.StepRunning)
+		start.stepRun.Status = domain.StepRunning
+		start.stepRun.StartedAt = &now
+		start.stepRun.JobRunID = start.run.ID
+		telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step enqueued", map[string]any{
+			"workflow_run_id": start.wfRun.ID,
+			"step_run_id":     start.stepRun.ID,
+			"step_ref":        start.step.StepRef,
+			"project_id":      start.wfRun.ProjectID,
+			"job_id":          start.step.JobID,
+			"job_run_id":      start.run.ID,
+		})
+	}
 	return nil
 }
 
-// stepStartClaimLease is how long a claim on a step start holds off other
-// callers. It is well above the internal enqueue retry budget, and short enough
-// that a starter that died before the step ran does not delay recovery.
-const stepStartClaimLease = 10 * time.Second
-
-// stepStartClaimer is implemented by a store that can hand the right to start a
-// step to exactly one caller.
-type stepStartClaimer interface {
-	ClaimStepRunStart(ctx context.Context, id string, lease time.Duration) (bool, error)
-	ReleaseStepRunStartClaim(ctx context.Context, id string) error
-	StepRunNotStarted(ctx context.Context, id string) (bool, error)
+// attempt runs a write whose failure must not fail the transition around it.
+// Inside one it runs on a savepoint, because a failed statement aborts the
+// transaction.
+func (e *WorkflowEngine) attempt(ctx context.Context, fn func(context.Context, EngineStore) error) error {
+	db, ok := e.store.(transactor)
+	if !ok || e.effects == nil {
+		return fn(ctx, e.store)
+	}
+	return db.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		return fn(ctx, q)
+	})
 }
 
-// stepStartClaimPoll is how often a caller that lost the claim checks whether
-// the winner has started the step.
-const stepStartClaimPoll = 50 * time.Millisecond
+func (e *WorkflowEngine) afterTransition(ctx context.Context, from, to domain.StepRunStatus) {
+	e.after(ctx, func(ctx context.Context) { recordWorkflowStepTransition(ctx, string(from), string(to)) })
+}
 
-// claimStepStart takes the right to start a step. A caller that loses the claim
-// waits for the holder: when the step is running or final it returns false and
-// the holder did the work. When the claim lapses because the holder died before
-// the step ran, the caller takes it over, so a retried progression event is not
-// dropped as already handled.
-func (e *WorkflowEngine) claimStepStart(ctx context.Context, claimer stepStartClaimer, stepRunID, stepRef string) (bool, error) {
-	deadline := time.Now().Add(stepStartClaimLease + time.Second)
-	for {
-		claimed, err := claimer.ClaimStepRunStart(ctx, stepRunID, stepStartClaimLease)
-		if err != nil {
-			return false, fmt.Errorf("claim step %s for start: %w", stepRef, err)
-		}
-		if claimed {
-			return true, nil
-		}
-		notStarted, err := claimer.StepRunNotStarted(ctx, stepRunID)
-		if err != nil {
-			return false, fmt.Errorf("check step %s start: %w", stepRef, err)
-		}
-		if !notStarted {
-			e.logger.Debug("step started by another caller", "step_run_id", stepRunID, "step_ref", stepRef)
-			return false, nil
-		}
-		if time.Now().After(deadline) {
-			return false, fmt.Errorf("step %s start is held by another caller", stepRef)
-		}
-		select {
-		case <-ctx.Done():
-			return false, ctx.Err()
-		case <-time.After(stepStartClaimPoll):
-		}
-	}
+func (e *WorkflowEngine) notifyApprovalRequested(
+	ctx context.Context,
+	approval *domain.WorkflowStepApproval,
+	stepRun *domain.WorkflowStepRun,
+	wfRun *domain.WorkflowRun,
+) {
+	root := e.outside()
+	e.after(ctx, func(ctx context.Context) {
+		root.enqueueApprovalNotifications(ctx, wfRun.ProjectID, approval, stepRun, wfRun)
+	})
 }
 
 // stepApprovalWaiter is implemented by a store that can put a step in `waiting`
@@ -369,7 +397,7 @@ func (e *WorkflowEngine) startSubWorkflowStep(
 	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepRunning, map[string]any{"started_at": now}); err != nil {
 		return fmt.Errorf("set sub-workflow step running: %w", err)
 	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepRunning))
+	e.afterTransition(ctx, stepRun.Status, domain.StepRunning)
 	stepRun.Status = domain.StepRunning
 	stepRun.StartedAt = &now
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow subworkflow step running", map[string]any{
@@ -469,9 +497,9 @@ func (e *WorkflowEngine) startWaitForEventStep(
 	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
 		return fmt.Errorf("set wait_for_event step waiting: %w", err)
 	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
+	e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
 
-	e.recordEventTriggerCreated(ctx, trigger)
+	e.after(ctx, func(ctx context.Context) { e.recordEventTriggerCreated(ctx, trigger) })
 
 	stepRun.Status = domain.StepWaiting
 	stepRun.StartedAt = &now
@@ -537,9 +565,9 @@ func (e *WorkflowEngine) startSleepStep(
 	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
 		return fmt.Errorf("set sleep step waiting: %w", err)
 	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
+	e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
 
-	e.recordEventTriggerCreated(ctx, trigger)
+	e.after(ctx, func(ctx context.Context) { e.recordEventTriggerCreated(ctx, trigger) })
 
 	stepRun.Status = domain.StepWaiting
 	stepRun.StartedAt = &now

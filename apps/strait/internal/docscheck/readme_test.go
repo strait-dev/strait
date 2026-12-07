@@ -35,7 +35,6 @@ var undocumented = []string{
 	"testutil",
 	"webhook",
 	"worker",
-	"workflow",
 }
 
 const templateDoc = "apps/strait/docs/contributing/module-readme.md"

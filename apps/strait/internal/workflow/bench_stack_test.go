@@ -33,36 +33,9 @@ func workflowTestDB(tb testing.TB) *testutil.TestDB {
 	return benchDB.db
 }
 
-func newWorkflowStack(queries *store.Queries, q *queue.PgQueQueue, logger *slog.Logger) (*workflow.WorkflowEngine, *workflow.StepCallback, func(context.Context) error) {
+func newWorkflowStack(queries *store.Queries, q *queue.PgQueQueue, logger *slog.Logger) (*workflow.WorkflowEngine, *workflow.StepCallback) {
 	engine := workflow.NewWorkflowEngine(queries, q, logger)
-	callback := workflow.NewStepCallback(queries, engine, logger)
-	processor := workflow.NewProgressionProcessor(queries, callback, workflow.ProgressionProcessorConfig{
-		Interval: 100 * time.Millisecond, Limit: 100, Logger: logger,
-	})
-	return engine, callback, processor.ProcessOnce
-}
-
-// startBenchBackground runs what main.go runs beside the callback.
-func startBenchBackground(h *stepBench) func() {
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				_ = h.advance(ctx)
-			}
-		}
-	}()
-	return func() {
-		cancel()
-		<-done
-	}
+	return engine, workflow.NewStepCallback(queries, engine, logger)
 }
 
 func reportLatency(b *testing.B, latencies []time.Duration) {

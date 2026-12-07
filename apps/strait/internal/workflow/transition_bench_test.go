@@ -28,7 +28,6 @@ type stepBench struct {
 	counter  *testutil.RoundTrips
 	engine   *workflow.WorkflowEngine
 	callback *workflow.StepCallback
-	advance  func(context.Context) error
 	project  string
 	jobID    string
 }
@@ -51,7 +50,7 @@ func newStepBench(b *testing.B) *stepBench {
 	queries := store.New(pool)
 	q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{ConsumerName: "step-bench"})
 	logger := slog.New(slog.DiscardHandler)
-	h.engine, h.callback, h.advance = newWorkflowStack(queries, q, logger)
+	h.engine, h.callback = newWorkflowStack(queries, q, logger)
 	return h
 }
 
@@ -109,7 +108,6 @@ func (h *stepBench) finish(b *testing.B, run *domain.JobRun) time.Duration {
 	ctx := h.counter.Scope(context.Background())
 	start := time.Now()
 	require.NoError(b, h.callback.OnJobRunTerminal(ctx, run))
-	require.NoError(b, h.advance(ctx))
 	return time.Since(start)
 }
 
@@ -198,14 +196,12 @@ func BenchmarkStepFanOut(b *testing.B) {
 }
 
 // BenchmarkStepLatency is the time from a step's end to its child's job run
-// being there, with whatever the engine runs in the background running.
+// being there.
 func BenchmarkStepLatency(b *testing.B) {
 	const steps = 20
 	h := newStepBench(b)
 	refs, deps := chainRefs(steps)
 	workflowID := h.define(b, refs, deps)
-	stop := startBenchBackground(h)
-	defer stop()
 
 	var latencies []time.Duration
 	for b.Loop() {

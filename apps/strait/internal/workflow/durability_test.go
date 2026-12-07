@@ -9,24 +9,10 @@ import (
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// atomicCompletionStore completes a step and queues its progression event in
-// one call, the way the Postgres store does.
-type atomicCompletionStore struct {
-	*mockCallbackStore
-	completed []domain.StepRunStatus
-	err       error
-}
-
-func (s *atomicCompletionStore) CompleteStepRunWithProgression(_ context.Context, _ string, _, to domain.StepRunStatus, _ map[string]any, _, _ string) error {
-	s.completed = append(s.completed, to)
-	return s.err
-}
 
 // atomicApprovalStore puts an approval step in `waiting` and creates its
 // approval row in one call, the way the Postgres store does.
@@ -44,47 +30,15 @@ func (s *atomicApprovalStore) MarkApprovalStepWaiting(_ context.Context, stepRun
 func TestStepDurability(t *testing.T) {
 	t.Parallel()
 
-	t.Run("DUR-005 a completed job run completes its step and queues progression in one write", func(t *testing.T) {
+	t.Run("DUR-005 a step end that cannot be written is returned so it is reported again", func(t *testing.T) {
 		t.Parallel()
-		separateUpdate := false
-		separateEvent := false
-		base := &mockCallbackStore{
+		boom := errors.New("connection lost")
+		st := &mockCallbackStore{
 			getStepRunByJobRunIDFn: func(context.Context, string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", WorkflowRunID: "wr-1", StepRef: "s1", Status: domain.StepRunning}, nil
 			},
 			updateStepRunStatusFn: func(context.Context, string, domain.StepRunStatus, map[string]any) error {
-				separateUpdate = true
-				return nil
-			},
-			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
-			},
-			listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
-				return []domain.WorkflowStep{{ID: "s1", StepRef: "s1"}}, nil
-			},
-			createWorkflowProgressionEventFn: func(context.Context, string, string, string, string) error {
-				separateEvent = true
-				return nil
-			},
-		}
-		st := &atomicCompletionStore{mockCallbackStore: base}
-		cb := NewStepCallback(st, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-
-		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
-			ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted, Result: json.RawMessage(`{"ok":true}`),
-		})
-
-		require.NoError(t, err)
-		assert.Equal(t, []domain.StepRunStatus{domain.StepCompleted}, st.completed)
-		assert.False(t, separateUpdate, "the step update is part of the single write")
-		assert.False(t, separateEvent, "the progression event is part of the single write")
-	})
-
-	t.Run("DUR-005 a failed atomic completion is returned so the step stays running for the repair", func(t *testing.T) {
-		t.Parallel()
-		base := &mockCallbackStore{
-			getStepRunByJobRunIDFn: func(context.Context, string) (*domain.WorkflowStepRun, error) {
-				return &domain.WorkflowStepRun{ID: "sr-1", WorkflowRunID: "wr-1", StepRef: "s1", Status: domain.StepRunning}, nil
+				return boom
 			},
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
@@ -93,8 +47,6 @@ func TestStepDurability(t *testing.T) {
 				return []domain.WorkflowStep{{ID: "s1", StepRef: "s1"}}, nil
 			},
 		}
-		boom := errors.New("connection lost")
-		st := &atomicCompletionStore{mockCallbackStore: base, err: boom}
 		cb := NewStepCallback(st, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 
 		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted})
@@ -162,13 +114,20 @@ func TestStepDurability(t *testing.T) {
 				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
-				return []domain.WorkflowStep{{ID: "a", StepRef: "a"}, {ID: "b", StepRef: "b", DependsOn: []string{"a"}}}, nil
+				return []domain.WorkflowStep{
+					{ID: "a", StepRef: "a"},
+					{ID: "b", StepRef: "b", DependsOn: []string{"a"}},
+					{ID: "c", StepRef: "c", OnFailure: domain.Continue},
+				}, nil
 			},
-			listStepRunStatusesByWorkflowRunFn: func(context.Context, string) (map[string]domain.StepRunStatus, error) {
-				return map[string]domain.StepRunStatus{"a": domain.StepCompleted, "b": domain.StepPending, "c": domain.StepFailed}, nil
+			listStepRunsByWorkflowRun: func(context.Context, string, int, *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+				return []domain.WorkflowStepRun{
+					{ID: "sr-a", WorkflowRunID: "wr-1", StepRef: "a", Status: domain.StepCompleted},
+					{ID: "sr-b", WorkflowRunID: "wr-1", StepRef: "b", Status: domain.StepWaiting, DepsRequired: 1},
+					{ID: "sr-c", WorkflowRunID: "wr-1", StepRef: "c", Status: domain.StepFailed},
+				}, nil
 			},
-			incrementStepDepsBatchFn: nil,
-			incrementStepDepsFn: func(_ context.Context, _ string, ref string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _ string, ref string) ([]depResult, error) {
 				incremented = append(incremented, ref)
 				return nil, nil
 			},

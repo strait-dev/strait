@@ -27,6 +27,9 @@ type timerStack struct {
 	driver  *workflow.TimerDriver
 	project string
 	jobID   string
+
+	callback    *workflow.StepCallback
+	maxParallel int
 }
 
 func newTimerStack(t *testing.T) *timerStack {
@@ -41,8 +44,8 @@ func newTimerStack(t *testing.T) *timerStack {
 
 	logger := slog.New(slog.DiscardHandler)
 	q := queue.NewPgQueQueue(db.Pool, queue.NewPostgresRunWriter(db.Pool), queue.PgQueConfig{ConsumerName: "timers"})
-	engine, callback, _ := newWorkflowStack(s.queries, q, logger)
-	s.engine = engine
+	engine, callback := newWorkflowStack(s.queries, q, logger)
+	s.engine, s.callback = engine, callback
 	s.driver = workflow.NewTimerDriver(s.queries, callback, db.Pool.Config().ConnString(), logger)
 	return s
 }
@@ -52,10 +55,14 @@ func (s *timerStack) run(t *testing.T, steps ...domain.WorkflowStep) *domain.Wor
 	t.Helper()
 	ctx := context.Background()
 	wf := testutil.MustCreateWorkflow(t, ctx, s.queries, &testutil.WorkflowOpts{ProjectID: &s.project})
+	if s.maxParallel > 0 {
+		_, err := s.db.Pool.Exec(ctx, `UPDATE workflows SET max_parallel_steps = $2 WHERE id = $1`, wf.ID, s.maxParallel)
+		require.NoError(t, err)
+	}
 	for i := range steps {
 		step := steps[i]
 		step.WorkflowID = wf.ID
-		if step.StepType == domain.WorkflowStepTypeJob {
+		if step.StepType == domain.WorkflowStepTypeJob && step.JobID == "" {
 			step.JobID = s.jobID
 		}
 		require.NoError(t, s.queries.CreateWorkflowStep(ctx, &step))
@@ -361,6 +368,30 @@ func TestTimerDriver(t *testing.T) {
 		assert.Equal(t, 1, attempts)
 		assert.InDelta(t, 1, delay, 0.9)
 		assert.NotEmpty(t, cause)
+	})
+
+	t.Run("PIPE-194 a sleep whose dependent cannot start stays asleep and fires again", func(t *testing.T) {
+		s := newTimerStack(t)
+		blocked := testutil.MustCreateJob(t, ctx, s.queries, &testutil.JobOpts{ProjectID: &s.project}).ID
+		run := s.run(t,
+			domain.WorkflowStep{StepRef: "nap", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 3600},
+			domain.WorkflowStep{StepRef: "next", StepType: domain.WorkflowStepTypeJob, JobID: blocked, DependsOn: []string{"nap"}},
+		)
+		allow := s.refuseRunsOf(t, blocked)
+
+		require.Equal(t, 1, s.fire(t, store.TimerSleep))
+
+		assert.Equal(t, domain.StepWaiting, s.step(t, run.ID, "nap").Status, "the sleep rolled back with its dependent")
+		require.Len(t, s.timers(t)[store.TimerSleep], 1, "the timer is kept for another attempt")
+
+		allow()
+		require.Equal(t, 1, s.fire(t, store.TimerSleep))
+
+		assert.Equal(t, domain.StepCompleted, s.step(t, run.ID, "nap").Status)
+		next := s.step(t, run.ID, "next")
+		assert.Equal(t, domain.StepRunning, next.Status)
+		assert.Equal(t, 1, s.jobRuns(t, next.ID))
+		assert.Empty(t, s.timers(t)[store.TimerSleep])
 	})
 
 	t.Run("APPR-029 an approve that races the expiry has one winner", func(t *testing.T) {

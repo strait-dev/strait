@@ -291,18 +291,6 @@ type WorkflowStepStore interface {
 	DeleteStepsByWorkflow(ctx context.Context, workflowID string) error
 }
 
-// StepDepResult is returned by IncrementStepDeps for each step whose deps_completed was incremented.
-type StepDepResult struct {
-	StepRunID     string
-	StepRef       string
-	DepsCompleted int
-	DepsRequired  int
-	JobID         *string
-	Condition     json.RawMessage
-	Payload       json.RawMessage
-	WorkflowRunID string
-}
-
 type WorkflowRunStore interface {
 	CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
@@ -326,7 +314,6 @@ type WorkflowStepRunStore interface {
 	ListRunningStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
 	ListStepRunStatusesByWorkflowRun(ctx context.Context, workflowRunID string) (map[string]domain.StepRunStatus, error)
 	UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
-	IncrementStepDeps(ctx context.Context, workflowRunID string, completedStepRef string) ([]StepDepResult, error)
 	GetStepOutputs(ctx context.Context, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error)
 	CreateWorkflowStepApproval(ctx context.Context, approval *domain.WorkflowStepApproval) error
 	GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)

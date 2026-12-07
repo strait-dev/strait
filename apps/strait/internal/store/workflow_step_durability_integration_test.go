@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -16,12 +17,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func progressionEventCount(t *testing.T, ctx context.Context, stepRunID string) int {
+func depsCompleted(t *testing.T, ctx context.Context, q *store.Queries, id string) int {
 	t.Helper()
-	var n int
-	require.NoError(t, testDB.Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM workflow_progression_events WHERE step_run_id = $1`, stepRunID).Scan(&n))
-	return n
+	sr, err := q.GetWorkflowStepRun(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, sr)
+	return sr.DepsCompleted
+}
+
+// mustAddDependent adds a step run that waits for required dependencies.
+func mustAddDependent(t *testing.T, ctx context.Context, parent *domain.WorkflowStepRun, ref string, required int) string {
+	t.Helper()
+	id := testutil.ID(ref + "-" + parent.ID)
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO workflow_step_runs (id, workflow_run_id, workflow_step_id, step_ref, status, deps_completed, deps_required, created_at)
+		VALUES ($1, $2, $3, $4, 'waiting', 0, $5, NOW() - interval '5 minutes')`,
+		id, parent.WorkflowRunID, parent.WorkflowStepID, ref, required)
+	require.NoError(t, err)
+	return id
 }
 
 func stepRunStatus(t *testing.T, ctx context.Context, q *store.Queries, id string) domain.StepRunStatus {
@@ -36,31 +49,45 @@ func TestWorkflowStepDurability(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
-	t.Run("DUR-005 a completed step and its progression event are one write", func(t *testing.T) {
+	t.Run("DUR-005 a step is ended and counted for its dependents in one write, once", func(t *testing.T) {
 		mustClean(t, ctx)
 		_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-durable-complete"), domain.StepRunning)
+		join := mustAddDependent(t, ctx, stepRun, "join", 2)
+		finishedAt := time.Now()
+		end := []store.StepResolution{{
+			WorkflowRunID: wfRun.ID, StepRunID: stepRun.ID, StepRef: stepRun.StepRef,
+			From: domain.StepRunning, Status: domain.StepCompleted, FinishedAt: &finishedAt,
+			Dependents: []string{"join"},
+		}}
 
-		require.NoError(t, q.CompleteStepRunWithProgression(ctx, stepRun.ID,
-			domain.StepRunning, domain.StepCompleted,
-			map[string]any{"finished_at": time.Now()}, wfRun.ID, stepRun.StepRef))
+		advances, err := q.ResolveStepRuns(ctx, end)
+		require.NoError(t, err)
 
+		assert.Equal(t, []string{stepRun.ID}, advances[wfRun.ID].Resolved)
 		assert.Equal(t, domain.StepCompleted, stepRunStatus(t, ctx, q, stepRun.ID))
-		assert.Equal(t, 1, progressionEventCount(t, ctx, stepRun.ID))
+		assert.Equal(t, 1, depsCompleted(t, ctx, q, join))
+
+		end[0].From = domain.StepCompleted
+		advances, err = q.ResolveStepRuns(ctx, end)
+		require.NoError(t, err)
+		assert.Empty(t, advances[wfRun.ID].Resolved, "the step was counted before")
+		assert.Equal(t, 1, depsCompleted(t, ctx, q, join))
 	})
 
-	t.Run("DUR-005 a step that cannot complete leaves no progression event", func(t *testing.T) {
+	t.Run("DUR-005 a step that no longer holds the expected status counts for nothing", func(t *testing.T) {
 		mustClean(t, ctx)
 		_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-durable-conflict"), domain.StepPending)
+		join := mustAddDependent(t, ctx, stepRun, "join", 1)
 
-		// The step is pending, not running: the guarded update conflicts and the
-		// event must roll back with it.
-		err := q.CompleteStepRunWithProgression(ctx, stepRun.ID,
-			domain.StepRunning, domain.StepCompleted,
-			map[string]any{"finished_at": time.Now()}, wfRun.ID, stepRun.StepRef)
-		require.Error(t, err)
+		advances, err := q.ResolveStepRuns(ctx, []store.StepResolution{{
+			WorkflowRunID: wfRun.ID, StepRunID: stepRun.ID, StepRef: stepRun.StepRef,
+			From: domain.StepRunning, Status: domain.StepCompleted, Dependents: []string{"join"},
+		}})
+		require.NoError(t, err)
 
+		assert.Empty(t, advances[wfRun.ID].Resolved)
 		assert.Equal(t, domain.StepPending, stepRunStatus(t, ctx, q, stepRun.ID))
-		assert.Zero(t, progressionEventCount(t, ctx, stepRun.ID))
+		assert.Zero(t, depsCompleted(t, ctx, q, join))
 	})
 
 	t.Run("DUR-031 an approval step waits only with its approval row", func(t *testing.T) {
@@ -150,32 +177,49 @@ func TestWorkflowStepDurability(t *testing.T) {
 		assert.Equal(t, domain.StepWaiting, stepRunStatus(t, ctx, q, kept.ID))
 	})
 
-	t.Run("DUR-005 a completed step with no progression event is found once", func(t *testing.T) {
+	t.Run("DUR-005 a running run with an ended step that was never counted is found", func(t *testing.T) {
 		mustClean(t, ctx)
-		wf, wfRun, done := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-durable-missing-event"), domain.StepCompleted)
-		_ = wf
+		_, wfRun, done := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-durable-uncounted"), domain.StepCompleted)
 		_, err := testDB.Pool.Exec(ctx,
 			`UPDATE workflow_step_runs SET finished_at = NOW() - interval '5 minutes' WHERE id = $1`, done.ID)
 		require.NoError(t, err)
 		_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_runs SET status = 'running' WHERE id = $1`, wfRun.ID)
 		require.NoError(t, err)
-		// A dependent that never started.
-		dependentStep := done.WorkflowStepID
+
+		stalled, err := q.ListWorkflowRunsMissingAdvance(ctx, 30*time.Second, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []string{wfRun.ID}, stalled)
+
+		_, err = q.ResolveStepRuns(ctx, []store.StepResolution{{
+			WorkflowRunID: wfRun.ID, StepRunID: done.ID, StepRef: done.StepRef,
+			From: domain.StepCompleted, Status: domain.StepCompleted,
+		}})
+		require.NoError(t, err)
+
+		stalled, err = q.ListWorkflowRunsMissingAdvance(ctx, 30*time.Second, 10)
+		require.NoError(t, err)
+		assert.Empty(t, stalled, "the step is counted now")
+	})
+
+	t.Run("DUR-005 an idle run with a ready step that never started is found", func(t *testing.T) {
+		mustClean(t, ctx)
+		_, wfRun, busy := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-durable-unstarted"), domain.StepRunning)
+		mustAddDependent(t, ctx, busy, "ready", 0)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE workflow_runs SET status = 'running' WHERE id = $1`, wfRun.ID)
+		require.NoError(t, err)
+
+		stalled, err := q.ListWorkflowRunsMissingAdvance(ctx, 30*time.Second, 10)
+		require.NoError(t, err)
+		assert.Empty(t, stalled, "the running step will advance the run")
+
 		_, err = testDB.Pool.Exec(ctx, `
-			INSERT INTO workflow_step_runs (id, workflow_run_id, workflow_step_id, step_ref, status, deps_completed, deps_required)
-			VALUES ($1, $2, $3, 'dependent', 'pending', 0, 1)`, testutil.ID("dependent-"+done.ID), wfRun.ID, dependentStep)
+			UPDATE workflow_step_runs SET status = 'completed', advanced = true, finished_at = NOW() - interval '5 minutes'
+			WHERE id = $1`, busy.ID)
 		require.NoError(t, err)
 
-		missing, err := q.ListStepRunsMissingProgression(ctx, 30*time.Second, 10)
+		stalled, err = q.ListWorkflowRunsMissingAdvance(ctx, 30*time.Second, 10)
 		require.NoError(t, err)
-		require.Len(t, missing, 1)
-		assert.Equal(t, done.ID, missing[0].StepRunID)
-
-		require.NoError(t, q.CreateWorkflowProgressionEvent(ctx, wfRun.ID, done.ID, done.StepRef, string(domain.StepCompleted)))
-
-		missing, err = q.ListStepRunsMissingProgression(ctx, 30*time.Second, 10)
-		require.NoError(t, err)
-		assert.Empty(t, missing, "the step has its event now")
+		assert.Equal(t, []string{wfRun.ID}, stalled)
 	})
 
 	t.Run("DUR-005 a running step whose job run is final is found", func(t *testing.T) {
@@ -219,49 +263,29 @@ func TestWorkflowStepDurability(t *testing.T) {
 		assert.Zero(t, stepRuns, "no partial step runs")
 	})
 
-	t.Run("PIPE-089 only one of two callers wins the right to start a step", func(t *testing.T) {
+	t.Run("PIPE-089 only one of two callers starts a step", func(t *testing.T) {
 		mustClean(t, ctx)
-		_, _, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-start-claim"), domain.StepWaiting)
+		_, _, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-start-once"), domain.StepWaiting)
 
-		results := make(chan bool, 8)
+		results := make(chan error, 8)
 		var wg sync.WaitGroup
-		for range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				won, err := q.ClaimStepRunStart(ctx, stepRun.ID, 30*time.Second)
-				assert.NoError(t, err)
-				results <- won
-			}()
+		for i := range 8 {
+			wg.Go(func() {
+				results <- q.StartStepRuns(ctx, []string{stepRun.ID},
+					[]string{testutil.ID(fmt.Sprintf("job-run-%d", i))}, time.Now())
+			})
 		}
 		wg.Wait()
 		close(results)
 		winners := 0
-		for won := range results {
-			if won {
+		for err := range results {
+			if err == nil {
 				winners++
+				continue
 			}
+			assert.ErrorIs(t, err, store.ErrStepRunStarted)
 		}
 		assert.Equal(t, 1, winners)
-
-		require.NoError(t, q.ReleaseStepRunStartClaim(ctx, stepRun.ID))
-		won, err := q.ClaimStepRunStart(ctx, stepRun.ID, 30*time.Second)
-		require.NoError(t, err)
-		assert.True(t, won, "a released claim can be taken again")
-
-		_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_step_runs SET started_at = NOW() - interval '1 minute' WHERE id = $1`, stepRun.ID)
-		require.NoError(t, err)
-		won, err = q.ClaimStepRunStart(ctx, stepRun.ID, 30*time.Second)
-		require.NoError(t, err)
-		assert.True(t, won, "a claim older than the lease is taken over")
-
-		_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_step_runs SET status = 'running', started_at = NOW() - interval '1 minute' WHERE id = $1`, stepRun.ID)
-		require.NoError(t, err)
-		won, err = q.ClaimStepRunStart(ctx, stepRun.ID, 30*time.Second)
-		require.NoError(t, err)
-		assert.False(t, won, "a running step is never claimed")
-		notStarted, err := q.StepRunNotStarted(ctx, stepRun.ID)
-		require.NoError(t, err)
-		assert.False(t, notStarted, "a running step is started")
+		assert.Equal(t, domain.StepRunning, stepRunStatus(t, ctx, q, stepRun.ID))
 	})
 }

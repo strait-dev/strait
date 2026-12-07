@@ -23,13 +23,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// pipelineRig is a real engine, step callback, progression processor, and API
-// server over the shared Postgres. It stands in for the worker that finishes
-// job runs and for the process that advances steps.
+// pipelineRig is a real engine, step callback, and API server over the shared
+// Postgres. It stands in for the worker that finishes job runs.
 type pipelineRig struct {
-	srv  *api.Server
-	cb   *workflow.StepCallback
-	proc *workflow.ProgressionProcessor
+	srv *api.Server
+	cb  *workflow.StepCallback
 }
 
 func newPipelineRig(t *testing.T) *pipelineRig {
@@ -37,9 +35,8 @@ func newPipelineRig(t *testing.T) *pipelineRig {
 	engine := workflow.NewWorkflowEngine(testStore, testQueue, slog.Default())
 	cb := workflow.NewStepCallback(testStore, engine, slog.Default())
 	return &pipelineRig{
-		srv:  pipelineServer(t, engine, cb),
-		cb:   cb,
-		proc: workflow.NewProgressionProcessor(testStore, cb, workflow.ProgressionProcessorConfig{Limit: 100}),
+		srv: pipelineServer(t, engine, cb),
+		cb:  cb,
 	}
 }
 
@@ -85,13 +82,6 @@ func (r *pipelineRig) finishJobStep(t *testing.T, runID, stepRef string, status 
 	jobRun, err := testStore.GetRun(ctx, sr.JobRunID)
 	require.NoError(t, err)
 	require.NoError(t, r.cb.OnJobRunTerminal(ctx, jobRun))
-}
-
-func (r *pipelineRig) advance(t *testing.T) {
-	t.Helper()
-	for range 5 {
-		require.NoError(t, r.proc.ProcessOnce(context.Background()))
-	}
 }
 
 func stepRunByRef(t *testing.T, runID, stepRef string) domain.WorkflowStepRun {
@@ -180,18 +170,6 @@ func TestPipelineRowsE2E(t *testing.T) {
 			}
 		}
 		wg.Wait()
-		// Two processors race to advance, as two engine processes do.
-		var pwg sync.WaitGroup
-		for range 2 {
-			pwg.Add(1)
-			go func() {
-				defer pwg.Done()
-				for range 5 {
-					_ = rig.proc.ProcessOnce(context.Background())
-				}
-			}()
-		}
-		pwg.Wait()
 
 		for _, id := range runIDs {
 			c := stepRunByRef(t, id, "C")
@@ -247,7 +225,6 @@ func TestPipelineRowsE2E(t *testing.T) {
 			expireApproval(t, g.ID, "NOW() - interval '1 minute'")
 
 			rig.fireTimers(t)
-			rig.advance(t)
 
 			approval, err := testStore.GetWorkflowStepApprovalByStepRunID(context.Background(), g.ID)
 			require.NoError(t, err)

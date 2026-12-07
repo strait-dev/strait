@@ -18,23 +18,6 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-type fallbackDependencyCallbackStore struct {
-	CallbackStore
-
-	incrementErr error
-}
-
-func (s fallbackDependencyCallbackStore) AdvisoryXactLock(context.Context, int64) error {
-	return nil
-}
-
-func (s fallbackDependencyCallbackStore) IncrementStepDeps(context.Context, string, string) ([]storepkg.StepDepResult, error) {
-	if s.incrementErr != nil {
-		return nil, s.incrementErr
-	}
-	return nil, nil
-}
-
 type fallbackCompletionCountStore struct {
 	CallbackStore
 
@@ -360,18 +343,6 @@ func TestMutationCoverage_ApprovalAuditActorBranches(t *testing.T) {
 	id, actorType = approvalAuditActor("apikey:key-1")
 	assert.Equal(t, "apikey:key-1", id)
 	assert.Equal(t, "api_key", actorType)
-}
-
-func TestMutationCoverage_FanInFallbackIncrementError(t *testing.T) {
-	t.Parallel()
-
-	incrementErr := errors.New("increment failed")
-	cb := &StepCallback{store: fallbackDependencyCallbackStore{incrementErr: incrementErr}}
-
-	err := cb.fanInBatchAndStartReadyChildren(context.Background(), "wr-1", []string{"a"}, &wfCtx{})
-	require.Error(t, err)
-	require.ErrorIs(t, err, incrementErr)
-	assert.Contains(t, err.Error(), "increment step deps")
 }
 
 func TestMutationCoverage_WorkflowCompletionParentListErrors(t *testing.T) {

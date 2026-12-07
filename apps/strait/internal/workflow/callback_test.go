@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -93,7 +92,7 @@ func TestHandleFailedStep_ContinuePolicy(t *testing.T) {
 				{StepRef: "a", OnFailure: domain.Continue},
 			}, nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -734,7 +733,7 @@ func TestEmitEventIfConfigured_ResolvesWaitingTrigger(t *testing.T) {
 			}
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
@@ -818,9 +817,9 @@ func TestOnStepCompleted_AdvancesWorkflow(t *testing.T) {
 				{StepRef: "step-b", DependsOn: []string{"step-a"}},
 			}, nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _ string, completedRef string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _ string, completedRef string) ([]depResult, error) {
 			incrementedRef = completedRef
-			return []store.StepDepResult{}, nil
+			return []depResult{}, nil
 		},
 	}
 
@@ -829,45 +828,6 @@ func TestOnStepCompleted_AdvancesWorkflow(t *testing.T) {
 	require.Equal(t, "step-a",
 		incrementedRef,
 	)
-}
-
-func TestFanInAndStartReadyChildren_AcquiresAdvisoryXactLock(t *testing.T) {
-	t.Parallel()
-
-	var lockCalled bool
-
-	ms := &mockCallbackStore{
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
-			return []store.StepDepResult{{
-				StepRunID:     "sr-child",
-				StepRef:       "step-b",
-				DepsCompleted: 1,
-				DepsRequired:  1,
-			}}, nil
-		},
-		advisoryXactLockFn: func(_ context.Context, lockID int64) error {
-			lockCalled = lockID != 0
-			return nil
-		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusRunning}, nil
-		},
-		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
-			return []domain.WorkflowStep{{StepRef: "step-b"}}, nil
-		},
-		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
-			return []domain.WorkflowStepRun{{ID: "sr-child", StepRef: "step-b", Status: domain.StepCompleted}}, nil
-		},
-	}
-
-	cb := newTestCallback(ms)
-	err := cb.fanInAndStartReadyChildren(context.Background(), &domain.WorkflowStepRun{WorkflowRunID: "wr-1", StepRef: "step-a"}, &wfCtx{
-		run:   &domain.WorkflowRun{ID: "wr-1", Status: domain.WfStatusRunning},
-		steps: []domain.WorkflowStep{{StepRef: "step-a"}, {StepRef: "step-b"}},
-	}, false)
-	require.NoError(t,
-		err)
-	require.True(t, lockCalled)
 }
 
 func TestOnStepCompleted_StepNotFound(t *testing.T) {
@@ -922,8 +882,8 @@ func TestOnStepFailed_RespectsOnFailureContinue(t *testing.T) {
 			}
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
-			return []store.StepDepResult{}, nil
+		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
+			return []depResult{}, nil
 		},
 	}
 

@@ -157,19 +157,6 @@ func (q *Queries) DelayTimer(ctx context.Context, kind TimerKind, subjectID, cau
 	return nil
 }
 
-// PutTimer writes back a timer whose firing took its row and then failed.
-func (q *Queries) PutTimer(ctx context.Context, timer Timer, attempts int, cause string, delay time.Duration) error {
-	_, err := q.db.Exec(ctx, `
-		INSERT INTO timers (kind, subject_id, project_id, fire_at, attempts, last_error)
-		VALUES ($1, $2, $3, now() + $4::interval, $5, $6)
-		ON CONFLICT (kind, subject_id) DO NOTHING`,
-		timer.Kind, timer.SubjectID, timer.ProjectID, delay, attempts, cause)
-	if err != nil {
-		return fmt.Errorf("put timer: %w", err)
-	}
-	return nil
-}
-
 // TimerSession is the firing leader's own server session. It holds the leader
 // lock and receives the wake notifications, both of which end with the session,
 // so it must reach PostgreSQL directly and never through a transaction-mode

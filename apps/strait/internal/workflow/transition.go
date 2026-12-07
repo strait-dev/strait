@@ -1,0 +1,166 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+
+	"strait/internal/domain"
+	storepkg "strait/internal/store"
+)
+
+// A step transition is one transaction: it locks the workflow run, records the
+// finished step, counts it toward its dependents and starts the ones that became
+// ready. A crash or a failed statement leaves none of it, so the step is still
+// unfinished and the report that finished it can be made again.
+//
+// Anything that must not happen for a transaction that rolls back, or that may
+// fail without failing the transition (a failed statement would abort the
+// transaction), is collected with after and runs once it commits.
+
+// transactor is a store that can run a transition in one transaction. A store
+// without it, as in unit tests, makes each write on its own.
+type transactor interface {
+	RunInTx(ctx context.Context, fn func(ctx context.Context, q *storepkg.Queries) error) error
+}
+
+// txRunQueue creates job runs on a transaction the caller holds.
+type txRunQueue interface {
+	EnqueueInTx(ctx context.Context, tx storepkg.DBTX, run *domain.JobRun) error
+	EnqueueThrottledBatchInTx(ctx context.Context, tx storepkg.DBTX, runs []*domain.JobRun) error
+}
+
+// boundQueue is the engine's queue inside a transition.
+type boundQueue struct {
+	queue txRunQueue
+	tx    storepkg.DBTX
+}
+
+func (b boundQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
+	return b.queue.EnqueueInTx(ctx, b.tx, run)
+}
+
+func (b boundQueue) EnqueueRuns(ctx context.Context, runs []*domain.JobRun) error {
+	return b.queue.EnqueueThrottledBatchInTx(ctx, b.tx, runs)
+}
+
+// effects are what a transition does once it has committed.
+type effects struct {
+	run []func(context.Context)
+}
+
+func (e *effects) flush(ctx context.Context) {
+	for _, fn := range e.run {
+		fn(ctx)
+	}
+}
+
+// bind returns the engine writing through the transaction that ctx carries.
+func (e *WorkflowEngine) bind(ctx context.Context, q *storepkg.Queries, pending *effects) (*WorkflowEngine, error) {
+	if e == nil {
+		return nil, nil
+	}
+	bound := *e
+	bound.store, bound.effects, bound.unbound = q, pending, e
+	if queue, ok := e.queue.(txRunQueue); ok {
+		tx, ok := storepkg.TxFromContext(ctx)
+		if !ok {
+			return nil, errors.New("workflow transition: no transaction on the context")
+		}
+		bound.queue = boundQueue{queue: queue, tx: tx}
+	}
+	return &bound, nil
+}
+
+// inTransition runs fn with an engine whose writes join one transaction. Inside
+// a transition already, fn joins it.
+func (e *WorkflowEngine) inTransition(ctx context.Context, fn func(context.Context, *WorkflowEngine) error) error {
+	db, ok := e.store.(transactor)
+	if !ok || e.effects != nil {
+		return fn(ctx, e)
+	}
+	var pending *effects
+	err := db.RunInTx(ctx, func(txCtx context.Context, q *storepkg.Queries) error {
+		// RunInTx runs fn again after a serialization failure.
+		pending = &effects{}
+		bound, err := e.bind(txCtx, q, pending)
+		if err != nil {
+			return err
+		}
+		return fn(txCtx, bound)
+	})
+	if err != nil {
+		return err
+	}
+	pending.flush(ctx)
+	return nil
+}
+
+// after runs fn once the current transition commits, or now outside one. fn must
+// write through the unbound engine, because the transaction is over by then.
+func (e *WorkflowEngine) after(ctx context.Context, fn func(context.Context)) {
+	if e.effects == nil {
+		fn(ctx)
+		return
+	}
+	e.effects.run = append(e.effects.run, fn)
+}
+
+// outside is the engine without the current transition.
+func (e *WorkflowEngine) outside() *WorkflowEngine {
+	if e.unbound != nil {
+		return e.unbound
+	}
+	return e
+}
+
+// bind returns the callback writing through the transaction that ctx carries,
+// leaving what must wait for the commit in pending.
+func (s *StepCallback) bind(ctx context.Context, q *storepkg.Queries, pending *effects) (*StepCallback, error) {
+	engine, err := s.engine.bind(ctx, q, pending)
+	if err != nil {
+		return nil, err
+	}
+	bound := *s
+	bound.store, bound.engine, bound.effects, bound.unbound = q, engine, pending, s
+	return &bound, nil
+}
+
+// inTransition runs fn with a callback and engine whose writes join one
+// transaction. Inside a transition already, fn joins it.
+func (s *StepCallback) inTransition(ctx context.Context, fn func(context.Context, *StepCallback) error) error {
+	db, ok := s.store.(transactor)
+	if !ok || s.effects != nil {
+		return fn(ctx, s)
+	}
+	var pending *effects
+	err := db.RunInTx(ctx, func(txCtx context.Context, q *storepkg.Queries) error {
+		pending = &effects{}
+		bound, err := s.bind(txCtx, q, pending)
+		if err != nil {
+			return err
+		}
+		return fn(txCtx, bound)
+	})
+	if err != nil {
+		return err
+	}
+	pending.flush(ctx)
+	return nil
+}
+
+// after is WorkflowEngine.after for the callback.
+func (s *StepCallback) after(ctx context.Context, fn func(context.Context)) {
+	if s.effects == nil {
+		fn(ctx)
+		return
+	}
+	s.effects.run = append(s.effects.run, fn)
+}
+
+// outside is the callback without the current transition.
+func (s *StepCallback) outside() *StepCallback {
+	if s.unbound != nil {
+		return s.unbound
+	}
+	return s
+}

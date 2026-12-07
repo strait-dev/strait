@@ -1470,6 +1470,9 @@ type WorkflowStepRun struct {
 	StartedAt      *time.Time      `json:"started_at,omitempty"`
 	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
+	// Counted is set when a step is created already final and its dependents'
+	// counts already include it, as in a retried run.
+	Counted bool `json:"-"`
 }
 
 type WorkflowStepApproval struct {

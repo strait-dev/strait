@@ -1237,9 +1237,8 @@ type mockCallbackStore struct {
 	getWorkflowStepRunFn                func(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
 	listWorkflowStepRunsByIDsFn         func(ctx context.Context, ids []string) ([]domain.WorkflowStepRun, error)
 	updateStepRunStatusFn               func(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
-	incrementStepDepsFn                 func(ctx context.Context, workflowRunID string, completedStepRef string) ([]store.StepDepResult, error)
-	incrementStepDepsIncludingFailedFn  func(ctx context.Context, workflowRunID string, completedStepRef string) ([]store.StepDepResult, error)
-	incrementStepDepsBatchFn            func(ctx context.Context, workflowRunID string, completedStepRefs []string) ([]store.StepDepResult, error)
+	incrementStepDepsFn                 func(ctx context.Context, workflowRunID string, completedStepRef string) ([]depResult, error)
+	incrementStepDepsIncludingFailedFn  func(ctx context.Context, workflowRunID string, completedStepRef string) ([]depResult, error)
 	incrementStepRunAttemptFn           func(ctx context.Context, id string, newAttempt int) error
 	getWorkflowRunFn                    func(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	updateWorkflowRunStatusFn           func(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
@@ -1269,12 +1268,10 @@ type mockCallbackStore struct {
 	getEventTriggerByEventKeyFn         func(ctx context.Context, eventKey string) (*domain.EventTrigger, error)
 	getEventTriggerByEventKeyProjectFn  func(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error)
 	updateEventTriggerStatusFn          func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
-	advisoryXactLockFn                  func(ctx context.Context, lockID int64) error
 	createWorkflowStepDecisionFn        func(ctx context.Context, d *domain.WorkflowStepDecision) error
 	markCompensationRunTerminalFn       func(ctx context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error)
 	countIncompleteCompensationRunsFn   func(ctx context.Context, workflowRunID string) (int, error)
 	requeuePausedJobRunsFn              func(ctx context.Context, workflowRunID string) (int64, error)
-	createWorkflowProgressionEventFn    func(ctx context.Context, workflowRunID, stepRunID, stepRef, status string) error
 	scheduleRetryFn                     func(ctx context.Context, runID string, at time.Time, attempt int) error
 }
 
@@ -1283,13 +1280,6 @@ func (m *mockCallbackStore) GetEventTriggerByStepRunID(ctx context.Context, step
 		return m.getEventTriggerByStepRunIDFn(ctx, stepRunID)
 	}
 	return nil, nil
-}
-
-func (m *mockCallbackStore) CreateWorkflowProgressionEvent(ctx context.Context, workflowRunID, stepRunID, stepRef, status string) error {
-	if m.createWorkflowProgressionEventFn != nil {
-		return m.createWorkflowProgressionEventFn(ctx, workflowRunID, stepRunID, stepRef, status)
-	}
-	return nil
 }
 
 func (m *mockCallbackStore) GetEventTriggerByEventKey(ctx context.Context, eventKey string) (*domain.EventTrigger, error) {
@@ -1312,13 +1302,6 @@ func (m *mockCallbackStore) GetEventTriggerByEventKeyForProject(ctx context.Cont
 func (m *mockCallbackStore) UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
 	if m.updateEventTriggerStatusFn != nil {
 		return m.updateEventTriggerStatusFn(ctx, id, status, responsePayload, receivedAt, errMsg)
-	}
-	return nil
-}
-
-func (m *mockCallbackStore) AdvisoryXactLock(ctx context.Context, lockID int64) error {
-	if m.advisoryXactLockFn != nil {
-		return m.advisoryXactLockFn(ctx, lockID)
 	}
 	return nil
 }
@@ -1398,35 +1381,6 @@ func (m *mockCallbackStore) UpdateStepRunStatusFrom(ctx context.Context, id stri
 		return m.updateStepRunStatusFn(ctx, id, to, fields)
 	}
 	return nil
-}
-
-func (m *mockCallbackStore) IncrementStepDeps(ctx context.Context, workflowRunID string, completedStepRef string) ([]store.StepDepResult, error) {
-	if m.incrementStepDepsFn != nil {
-		return m.incrementStepDepsFn(ctx, workflowRunID, completedStepRef)
-	}
-	return nil, nil
-}
-
-func (m *mockCallbackStore) IncrementStepDepsIncludingFailed(ctx context.Context, workflowRunID string, completedStepRef string) ([]store.StepDepResult, error) {
-	if m.incrementStepDepsIncludingFailedFn != nil {
-		return m.incrementStepDepsIncludingFailedFn(ctx, workflowRunID, completedStepRef)
-	}
-	return nil, nil
-}
-
-func (m *mockCallbackStore) IncrementStepDepsBatch(ctx context.Context, workflowRunID string, completedStepRefs []string) ([]store.StepDepResult, error) {
-	if m.incrementStepDepsBatchFn != nil {
-		return m.incrementStepDepsBatchFn(ctx, workflowRunID, completedStepRefs)
-	}
-	var out []store.StepDepResult
-	for _, ref := range completedStepRefs {
-		results, err := m.IncrementStepDeps(ctx, workflowRunID, ref)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, results...)
-	}
-	return out, nil
 }
 
 func (m *mockCallbackStore) GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
@@ -1786,7 +1740,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 
 	t.Run("completed run updates step and workflow", func(t *testing.T) {
 		t.Parallel()
-		progressionCreated := false
+		counted := false
 		stepUpdated := false
 		ms := &mockCallbackStore{
 			getStepRunByJobRunIDFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
@@ -1808,9 +1762,6 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 				}
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
-				return nil, nil
-			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 				return []domain.WorkflowStepRun{{ID: "sr-1", StepRef: "s1", Status: domain.StepCompleted}}, nil
 			},
@@ -1820,19 +1771,11 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{ID: "s1", StepRef: "s1"}}, nil
 			},
-			createWorkflowProgressionEventFn: func(_ context.Context, workflowRunID, stepRunID, stepRef, status string) error {
-				require.False(t,
-					workflowRunID !=
-						"wr-1" ||
-						stepRunID !=
-							"sr-1" ||
-						stepRef !=
-							"s1" ||
-						status !=
-							string(domain.StepCompleted))
-
-				progressionCreated = true
-				return nil
+			incrementStepDepsFn: func(_ context.Context, workflowRunID, stepRef string) ([]depResult, error) {
+				if workflowRunID == "wr-1" && stepRef == "s1" {
+					counted = true
+				}
+				return nil, nil
 			},
 		}
 
@@ -1842,7 +1785,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 			t, err)
 		require.False(t,
 			!stepUpdated ||
-				!progressionCreated,
+				!counted,
 		)
 	})
 
@@ -1958,8 +1901,8 @@ func TestStepCallback_OnJobRunTerminal_PausedWorkflowDoesNotScheduleChildren(t *
 
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
-			return []store.StepDepResult{{StepRunID: "sr-child", StepRef: "child", DepsCompleted: 1, DepsRequired: 1}}, nil
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
+			return []depResult{{StepRunID: "sr-child", StepRef: "child", DepsCompleted: 1, DepsRequired: 1}}, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusPaused}, nil
@@ -2311,7 +2254,7 @@ func TestStepCallback_OnJobRunTerminal_GetStepRunError(t *testing.T) {
 	require.Error(t,
 		err)
 	assert.Contains(
-		t, err.Error(), "get step run by job run id",
+		t, err.Error(), "lock workflow step of job run",
 	)
 }
 
@@ -2337,7 +2280,7 @@ func TestStepCallback_OnJobRunTerminal_UpdateStepRunStatusErrorWrapped(t *testin
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted})
 	require.Error(t,
 		err)
-	assert.Contains(t, err.Error(), "update step run terminal status")
+	assert.Contains(t, err.Error(), "resolve step runs")
 	assert.ErrorIs(t, err, baseErr)
 }
 
@@ -2360,7 +2303,7 @@ func TestStepCallback_OnJobRunTerminal_CheckStepRetryErrorWrapped(t *testing.T) 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateFailed, Error: "boom"})
 	require.Error(t,
 		err)
-	assert.Contains(t, err.Error(), "load workflow context")
+	assert.Contains(t, err.Error(), "lock workflow step of job run")
 	assert.ErrorIs(t, err, baseErr)
 }
 
@@ -2380,8 +2323,8 @@ func TestStepCallback_OnJobRunTerminal_ProcessCompletedStepErrorWrapped(t *testi
 		updateStepRunStatusFn: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			return nil
 		},
-		createWorkflowProgressionEventFn: func(_ context.Context, _, _, _, _ string) error {
-			return baseErr
+		incrementStepDepsFn: func(context.Context, string, string) ([]depResult, error) {
+			return nil, baseErr
 		},
 	}
 
@@ -2389,7 +2332,7 @@ func TestStepCallback_OnJobRunTerminal_ProcessCompletedStepErrorWrapped(t *testi
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", WorkflowStepRunID: "sr-1", Status: domain.RunStateCompleted})
 	require.Error(t,
 		err)
-	assert.Contains(t, err.Error(), "create workflow progression event")
+	assert.Contains(t, err.Error(), "resolve step runs")
 	assert.ErrorIs(t, err, baseErr)
 }
 
@@ -2424,7 +2367,7 @@ func TestStepCallback_OnJobRunTerminal_ProcessFailedStepErrorWrapped(t *testing.
 
 func TestStepCallback_OnJobRunTerminal_FanInStartsChildren(t *testing.T) {
 	t.Parallel()
-	progressionCreated := false
+	counted := false
 	ms := &mockCallbackStore{
 		getStepRunByJobRunIDFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
 			return &domain.WorkflowStepRun{ID: "sr-a", WorkflowRunID: "wr-1", StepRef: "a", Status: domain.StepRunning}, nil
@@ -2437,9 +2380,6 @@ func TestStepCallback_OnJobRunTerminal_FanInStartsChildren(t *testing.T) {
 			)
 
 			return nil
-		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
-			return []store.StepDepResult{{StepRunID: "sr-b", StepRef: "b", DepsCompleted: 1, DepsRequired: 1}}, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning, ProjectID: "proj-1"}, nil
@@ -2456,21 +2396,11 @@ func TestStepCallback_OnJobRunTerminal_FanInStartsChildren(t *testing.T) {
 		updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 			return nil
 		},
-		createWorkflowProgressionEventFn: func(_ context.Context, workflowRunID, stepRunID, stepRef, status string) error {
-			require.False(t,
-				workflowRunID !=
-					"wr-1" ||
-					stepRunID !=
-						"sr-a" ||
-					stepRef !=
-						"a" ||
-					status !=
-						string(
-							domain.StepCompleted,
-						))
-
-			progressionCreated = true
-			return nil
+		incrementStepDepsFn: func(_ context.Context, workflowRunID, stepRef string) ([]depResult, error) {
+			if workflowRunID == "wr-1" && stepRef == "a" {
+				counted = true
+			}
+			return []depResult{{StepRunID: "sr-b", StepRef: "b", DepsCompleted: 1, DepsRequired: 1}}, nil
 		},
 	}
 	mq := &mockEngineQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
@@ -2487,7 +2417,7 @@ func TestStepCallback_OnJobRunTerminal_FanInStartsChildren(t *testing.T) {
 	require.NoError(
 		t, err)
 	require.True(t,
-		progressionCreated,
+		counted,
 	)
 }
 
@@ -2931,7 +2861,7 @@ func TestStepCallback_ApproveStep(t *testing.T) {
 				}
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3014,7 +2944,7 @@ func TestStepCallback_ApproveStep(t *testing.T) {
 			updateStepRunStatusFn: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3059,7 +2989,7 @@ func TestStepCallback_ApproveStep(t *testing.T) {
 			updateStepRunStatusFn: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3113,7 +3043,7 @@ func TestStepCallback_ApproveStep(t *testing.T) {
 			updateStepRunStatusFn: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3213,7 +3143,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 				updated = true
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3250,7 +3180,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3328,7 +3258,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 				approvalUpdateArgs.errMsg = errMsg
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3396,7 +3326,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3477,7 +3407,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 				updateCalled = true
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3523,7 +3453,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 				updateCalled = true
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3565,7 +3495,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 				updateCalled = true
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3607,7 +3537,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 				updateCalled = true
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3648,7 +3578,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 			updateWorkflowStepApprovalFn: func(_ context.Context, _ string, _ string, _ string, _ *time.Time, _ string) error {
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3731,7 +3661,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 				capturedAudit = ev
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3800,7 +3730,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 				approvedAt = incomingApprovedAt
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3847,7 +3777,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 			createAuditEventFn: func(_ context.Context, _ *domain.AuditEvent) error {
 				return errors.New("audit down")
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3908,7 +3838,7 @@ func TestStepCallback_ForceCompleteStep(t *testing.T) {
 				updated = true
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -3946,7 +3876,7 @@ func TestStepCallback_ForceCompleteStep(t *testing.T) {
 
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
@@ -4125,11 +4055,13 @@ func TestStepCallback_ResumeWorkflowRun(t *testing.T) {
 				return nil
 			},
 		}
+		status := domain.WfStatusPaused
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, ProjectID: "proj-1", Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, ProjectID: "proj-1", Status: status}, nil
 			},
-			updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+			updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, to domain.WorkflowRunStatus, _ map[string]any) error {
+				status = to
 				return nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
@@ -4255,7 +4187,7 @@ func TestStepCallback_FanInStartsWaitingRootsWithoutDependents(t *testing.T) {
 	enqueueCalled := false
 	stepRunningUpdated := false
 	ms := &mockCallbackStore{
-		incrementStepDepsFn: func(_ context.Context, workflowRunID, completedStepRef string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, workflowRunID, completedStepRef string) ([]depResult, error) {
 			require.False(t,
 				workflowRunID !=
 					"wr-1" ||
@@ -5614,7 +5546,7 @@ func TestPropagateToParent_ChildCompleted(t *testing.T) {
 	// propagateToParent → find parent step → mark parent step completed →
 	// fanIn on parent (no deps) → checkWorkflowCompletion on parent.
 
-	progressionCreated := false
+	counted := false
 
 	ms := &mockCallbackStore{
 		getStepRunByJobRunIDFn: func(_ context.Context, jobRunID string) (*domain.WorkflowStepRun, error) {
@@ -5638,9 +5570,6 @@ func TestPropagateToParent_ChildCompleted(t *testing.T) {
 			)
 
 			return nil
-		},
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
-			return nil, nil // no deps to fan-in
 		},
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			switch id {
@@ -5702,20 +5631,11 @@ func TestPropagateToParent_ChildCompleted(t *testing.T) {
 			}
 			return nil, nil
 		},
-		createWorkflowProgressionEventFn: func(_ context.Context, workflowRunID, stepRunID, stepRef, status string) error {
-			require.False(t,
-				workflowRunID !=
-					"child-run-1" ||
-					stepRunID !=
-						"sr-child-root" ||
-					stepRef !=
-						"child-root" ||
-					status !=
-						string(domain.StepCompleted),
-			)
-
-			progressionCreated = true
-			return nil
+		incrementStepDepsFn: func(_ context.Context, workflowRunID, stepRef string) ([]depResult, error) {
+			if workflowRunID == "child-run-1" && stepRef == "child-root" {
+				counted = true
+			}
+			return nil, nil // no deps to fan-in
 		},
 	}
 
@@ -5731,7 +5651,7 @@ func TestPropagateToParent_ChildCompleted(t *testing.T) {
 	require.NoError(
 		t, err)
 	require.True(t,
-		progressionCreated,
+		counted,
 	)
 }
 
@@ -5879,7 +5799,7 @@ func TestPropagateToParent_NoParent(t *testing.T) {
 		updateStepRunStatusFn: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
@@ -5948,7 +5868,7 @@ func TestPropagateToParent_ParentAlreadyTerminal(t *testing.T) {
 		updateStepRunStatusFn: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
@@ -6818,7 +6738,7 @@ func TestApproveStep_SyncsEventTrigger(t *testing.T) {
 			}
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
@@ -6902,7 +6822,7 @@ func TestApproveStep_EventTriggerLookupMissStillSucceeds(t *testing.T) {
 					triggerUpdated = true
 					return nil
 				},
-				incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+				incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 					return nil, nil
 				},
 				getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {

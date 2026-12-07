@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/store"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
@@ -60,7 +59,7 @@ func TestCallback_StepOutputInjection(t *testing.T) {
 					}
 					return nil
 				},
-				incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+				incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 					return nil, nil
 				},
 				countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {
@@ -124,7 +123,7 @@ func TestCallback_ConcurrentCallbacks(t *testing.T) {
 			updateCalls.Add(1)
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {
@@ -156,11 +155,12 @@ func TestCallback_ConcurrentCallbacks(t *testing.T) {
 		int32(3))
 }
 
-// TestCallback_OrphanedCallback verifies that a callback for a non-existent
-// workflow run returns an error rather than panicking.
+// TestCallback_OrphanedCallback verifies that a callback for a step whose
+// workflow run is gone writes nothing.
 func TestCallback_OrphanedCallback(t *testing.T) {
 	t.Parallel()
 
+	var written bool
 	ms := &mockCallbackStore{
 		getStepRunByJobRunIDFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
 			return &domain.WorkflowStepRun{
@@ -173,19 +173,20 @@ func TestCallback_OrphanedCallback(t *testing.T) {
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return nil, nil // Not found.
 		},
+		updateStepRunStatusFn: func(context.Context, string, domain.StepRunStatus, map[string]any) error {
+			written = true
+			return nil
+		},
 	}
 
 	cb := newTestCallback(ms)
-	run := &domain.JobRun{
+	require.NoError(t, cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:                "jr-1",
 		JobID:             "job-1",
 		Status:            domain.RunStateCompleted,
 		WorkflowStepRunID: "sr-1",
-	}
-	err := cb.OnJobRunTerminal(context.Background(), run)
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "not found")
+	}))
+	require.False(t, written)
 }
 
 // TestCallback_TerminalWorkflowCallback verifies that a callback for a step in
@@ -305,7 +306,7 @@ func TestCallback_HugeStepOutput(t *testing.T) {
 			}
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {
@@ -363,7 +364,7 @@ func FuzzCallbackOutput(f *testing.F) {
 			updateStepRunStatusFn: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {

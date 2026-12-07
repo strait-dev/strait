@@ -53,16 +53,13 @@ var schemaNaturalKeys = map[string]string{
 	"timers":                               "kind,subject_id",
 	"usage_daily":                          "project_id,day,meter",
 	"usage_lease_stripes":                  "lease_id,stripe",
-	"workflow_progression_event_claims":    "event_id",
-	"workflow_progression_event_processed": "event_id",
 	"workflow_run_labels":                  "workflow_run_id,label_key",
 }
 
 // Tables whose id is not a uuid, with the type it has instead.
 var schemaOtherIDs = map[string]string{
 	// Append-only ledgers whose readers resume from the highest id seen.
-	"outbox_batches":              "bigint",
-	"workflow_progression_events": "bigint",
+	"outbox_batches": "bigint",
 	// Single-row tables.
 	"event_outbox_relay": "boolean",
 	"schema_version":     "integer",

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"strait/internal/domain"
-	storepkg "strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,11 +14,11 @@ func TestHandleFailedStep_Continue_CallsIncrementStepDepsIncludingFailed(t *test
 	t.Parallel()
 	var includingFailedCalled bool
 	ms := &mockCallbackStore{
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]storepkg.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			t.Fatal("IncrementStepDeps must not be called for OnFailure Continue")
 			return nil, nil
 		},
-		incrementStepDepsIncludingFailedFn: func(_ context.Context, _, _ string) ([]storepkg.StepDepResult, error) {
+		incrementStepDepsIncludingFailedFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			includingFailedCalled = true
 			return nil, nil
 		},
@@ -47,6 +46,7 @@ func TestHandleFailedStep_Continue_CallsIncrementStepDepsIncludingFailed(t *test
 		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		[]domain.WorkflowStep{
 			{StepRef: "a", OnFailure: domain.Continue},
+			{StepRef: "b", DependsOn: []string{"a"}},
 		},
 	)
 	require.NoError(t, cb.handleFailedStep(context.Background(), stepRun, wc))
@@ -56,7 +56,7 @@ func TestHandleFailedStep_Continue_CallsIncrementStepDepsIncludingFailed(t *test
 func TestHandleFailedStep_FailWorkflow_DoesNotCallIncrementStepDepsIncludingFailed(t *testing.T) {
 	t.Parallel()
 	ms := &mockCallbackStore{
-		incrementStepDepsIncludingFailedFn: func(_ context.Context, _, _ string) ([]storepkg.StepDepResult, error) {
+		incrementStepDepsIncludingFailedFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			t.Fatal("IncrementStepDepsIncludingFailed must not be called for OnFailure FailWorkflow")
 			return nil, nil
 		},
@@ -91,14 +91,14 @@ func TestDependentStepReachableAfterContinuePolicy(t *testing.T) {
 	t.Parallel()
 	var capturedRunID, capturedStepRef string
 	ms := &mockCallbackStore{
-		incrementStepDepsIncludingFailedFn: func(_ context.Context, runID, stepRef string) ([]storepkg.StepDepResult, error) {
+		incrementStepDepsIncludingFailedFn: func(_ context.Context, runID, stepRef string) ([]depResult, error) {
 			capturedRunID = runID
 			capturedStepRef = stepRef
-			return []storepkg.StepDepResult{
+			return []depResult{
 				{StepRunID: "sr-b", StepRef: "b", DepsCompleted: 1, DepsRequired: 1},
 			}, nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]storepkg.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			t.Fatal("IncrementStepDeps must not be called for OnFailure Continue")
 			return nil, nil
 		},
