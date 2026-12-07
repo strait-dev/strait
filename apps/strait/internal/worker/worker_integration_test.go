@@ -85,11 +85,14 @@ func mustCreateJob(t *testing.T, ctx context.Context, st *store.Queries, project
 	return job
 }
 
+// newWorkerQueue returns a queue of the test's own consumer. Every queue of one test shares that
+// consumer, as processes share one in production: a consumer registered after an event was ticked
+// never sees it.
 func newWorkerQueue(t *testing.T, env *testutil.TestEnv) *queue.PgQueQueue {
 	t.Helper()
 	q := queue.NewPgQueQueue(env.DB.Pool, queue.NewPostgresRunWriter(env.DB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
-		ConsumerName:  "worker-" + newID(),
+		ConsumerName:  "worker-" + t.Name(),
 		ReceiveWindow: 100,
 	})
 	tickerCtx, cancel := context.WithCancel(context.Background())
