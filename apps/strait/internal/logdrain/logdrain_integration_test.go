@@ -304,18 +304,20 @@ func TestWorkerOnPostgres(t *testing.T) {
 		info := seedLine(t, ctx, st, run.ID, "info")
 		warn := seedLine(t, ctx, st, run.ID, "warn")
 		failure := seedLine(t, ctx, st, run.ID, "ERROR")
+		spelled := seedLine(t, ctx, st, run.ID, "Warning")
 		unset := seedLine(t, ctx, st, run.ID, "")
 
 		startNode(t)
 		waitDelivered(t, ctx)
 
-		assert.ElementsMatch(t, []string{debug, info, warn, failure, unset}, sink.eventsAt("/all"))
-		assert.ElementsMatch(t, []string{warn, failure}, sink.eventsAt("/alerts"), "levels match in any case")
+		assert.ElementsMatch(t, []string{debug, info, warn, failure, spelled, unset}, sink.eventsAt("/all"))
+		assert.ElementsMatch(t, []string{warn, failure, spelled}, sink.eventsAt("/alerts"),
+			"levels match in any case, and warning is a spelling of warn")
 		assert.ElementsMatch(t, []string{info, unset}, sink.eventsAt("/info"), "a line with no level is info")
 		for _, request := range sink.snapshot() {
 			switch request.path {
 			case "/alerts":
-				assert.Equal(t, 2, request.total, "state changes are info, so they are left out")
+				assert.Equal(t, 3, request.total, "state changes are info, so they are left out")
 			case "/info":
 				assert.Equal(t, 4, request.total, "two lines and the run's two state changes")
 			}

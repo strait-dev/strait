@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"strait/internal/domain"
@@ -169,7 +168,7 @@ func (q *Queries) ListLogDrainBatch(
 		  AND (cardinality($6::text[]) = 0 OR lower(COALESCE(NULLIF(e.level, ''), 'info')) = ANY($6::text[]))
 		ORDER BY f.seq, e.created_at, e.id
 		LIMIT $5`
-	levels := lo.Map(claim.Drain.LevelFilter, func(level string, _ int) string { return strings.ToLower(level) })
+	levels := lo.FlatMap(claim.Drain.LevelFilter, func(name string, _ int) []string { return domain.LogLevelSpellings(name) })
 	rows, err := q.db.Query(ctx, query,
 		claim.Drain.ProjectID, claim.After, claim.UpTo, claim.Drain.CreatedAt, limit, levels)
 	if err != nil {

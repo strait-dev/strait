@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 
 	"strait/internal/domain"
@@ -76,6 +78,40 @@ func isValidHeaderName(name string) bool {
 	return true
 }
 
+// maxLevelFilterNames bounds a level_filter. There are four levels, so a longer
+// list only repeats them.
+const maxLevelFilterNames = 16
+
+// parseLevelFilter returns the filter to store: each level once, in lowercase.
+func parseLevelFilter(names []string) ([]string, error) {
+	allowed := strings.Join(domain.LogLevels(), ", ")
+	refuse := func(message string, details []string) error {
+		return &typedAPIError{
+			status:   http.StatusBadRequest,
+			apiError: APIError{Code: ErrorCodeBadRequest, Message: message, Details: details},
+		}
+	}
+	if len(names) > maxLevelFilterNames {
+		return nil, refuse(fmt.Sprintf("level_filter takes at most %d names out of %s", maxLevelFilterNames, allowed), nil)
+	}
+	levels := make([]string, 0, len(names))
+	var unknown []string
+	for _, name := range names {
+		level, ok := domain.ParseLogLevel(name)
+		switch {
+		case !ok:
+			// The precision keeps a long name out of the answer.
+			unknown = append(unknown, fmt.Sprintf("unknown level %.32q", name))
+		case !slices.Contains(levels, level):
+			levels = append(levels, level)
+		}
+	}
+	if len(unknown) > 0 {
+		return nil, refuse("level_filter takes only "+allowed, unknown)
+	}
+	return levels, nil
+}
+
 type CreateLogDrainRequest struct {
 	ProjectID   string            `json:"project_id" validate:"required"`
 	Name        string            `json:"name" validate:"required,max=255"`
@@ -83,7 +119,7 @@ type CreateLogDrainRequest struct {
 	EndpointURL string            `json:"endpoint_url" validate:"required"`
 	AuthType    string            `json:"auth_type" validate:"required"`
 	AuthConfig  map[string]string `json:"auth_config,omitempty"`
-	LevelFilter []string          `json:"level_filter,omitempty"`
+	LevelFilter []string          `json:"level_filter,omitempty" doc:"Levels to send: debug, info, warn or error, in any case. Empty sends every level."`
 	Enabled     *bool             `json:"enabled,omitempty"`
 }
 type UpdateLogDrainRequest struct {
@@ -91,7 +127,7 @@ type UpdateLogDrainRequest struct {
 	EndpointURL *string           `json:"endpoint_url,omitempty"`
 	AuthType    *string           `json:"auth_type,omitempty"`
 	AuthConfig  map[string]string `json:"auth_config,omitempty"`
-	LevelFilter []string          `json:"level_filter,omitempty"`
+	LevelFilter []string          `json:"level_filter,omitempty" doc:"Levels to send: debug, info, warn or error, in any case. Replaces the filter; empty sends every level."`
 	Enabled     *bool             `json:"enabled,omitempty"`
 }
 
@@ -155,11 +191,15 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 	if err := validateAuthConfig(req.AuthType, req.AuthConfig); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
+	levels, err := parseLevelFilter(req.LevelFilter)
+	if err != nil {
+		return nil, err
+	}
 	enabled := true
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	drain := &domain.LogDrain{ID: uuid.Must(uuid.NewV7()).String(), ProjectID: req.ProjectID, Name: req.Name, DrainType: req.DrainType, EndpointURL: req.EndpointURL, AuthType: req.AuthType, AuthConfig: req.AuthConfig, LevelFilter: req.LevelFilter, Enabled: enabled}
+	drain := &domain.LogDrain{ID: uuid.Must(uuid.NewV7()).String(), ProjectID: req.ProjectID, Name: req.Name, DrainType: req.DrainType, EndpointURL: req.EndpointURL, AuthType: req.AuthType, AuthConfig: req.AuthConfig, LevelFilter: levels, Enabled: enabled}
 	if err := s.admitCreate(ctx, req.ProjectID, usage.LimitLogDrains); err != nil {
 		return nil, err
 	}
@@ -250,7 +290,11 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 		patch["auth_config"] = authJSON
 	}
 	if req.LevelFilter != nil {
-		patch["level_filter"] = req.LevelFilter
+		levels, err := parseLevelFilter(req.LevelFilter)
+		if err != nil {
+			return nil, err
+		}
+		patch["level_filter"] = levels
 	}
 	if req.Enabled != nil {
 		patch["enabled"] = *req.Enabled

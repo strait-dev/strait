@@ -85,12 +85,14 @@ The `auth_config` map contains sensitive credentials. Treat it with the same car
 
 ## Filtering
 
-The `level_filter` field accepts an array of level names: `debug`, `info`, `warn`, and `error`. Only events with a matching level are forwarded. When the field is omitted or empty, all levels are delivered.
+The `level_filter` field names the levels a drain receives: `debug`, `info`, `warn`, and `error`. When the field is omitted or empty, every level is delivered.
 
-- Matching ignores case.
-- An event with no level counts as `info`.
+- Names are accepted in any case and stored in lowercase, each once.
+- Any other name is refused with `400` and the code `bad_request`, when a drain is created or updated. The answer lists the names it did not know.
+- An event with no level counts as `info`. A `warn` filter also receives events logged as `warning`, `error` also `err`, and `info` also `information` and `informational`.
 - The entries Strait writes when a run changes state have the level `info`, so a filter without `info` leaves them out.
-- A name that no event carries matches nothing, so check the spelling: `warn`, not `warning`.
+
+A filter saved before names were checked keeps any name Strait does not know. Update the drain with a valid `level_filter` to clear it.
 
 ```json
 {
