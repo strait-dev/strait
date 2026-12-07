@@ -478,8 +478,8 @@ func TestRunLookupByIdempotencyAndPayloadUnit(t *testing.T) {
 		var args []any
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-				require.Contains(t, sql, "r.idempotency_key = $2")
-				require.Contains(t, sql, "now() - INTERVAL '24 hours'")
+				require.Contains(t, sql, "k.key = $2")
+				require.Contains(t, sql, "k.expires_at > NOW() OR r.state IN")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: runScanFn(now, false)}
 			},

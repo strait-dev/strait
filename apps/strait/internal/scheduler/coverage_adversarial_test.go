@@ -266,7 +266,7 @@ func TestBatchFlusher_EnqueueError_Continues(t *testing.T) {
 			{ID: "i1", Payload: json.RawMessage(`{}`), CreatedBy: "u1"},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 10},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 10},
 		},
 	}
 	var errorCount, successCount atomic.Int32
@@ -306,7 +306,7 @@ func TestBatchFlusher_LargeBatch(t *testing.T) {
 		},
 		drainedItems: items,
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: batchSize},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: batchSize},
 		},
 	}
 
