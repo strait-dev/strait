@@ -45,7 +45,6 @@ import (
 
 // DeliveryStore is the subset of store operations needed by the webhook worker.
 type DeliveryStore interface {
-	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error)
 	UpdateEventTriggerNotifyStatus(ctx context.Context, id string, notifyStatus string) error
@@ -93,7 +92,6 @@ type DeliveryWorker struct {
 	logger *slog.Logger
 
 	concurrency           int
-	defaultRetryPolicy    string
 	circuitBreaker        WebhookCircuitBreaker
 	metrics               *telemetry.Metrics
 	chExporter            *clickhouse.Exporter
@@ -136,15 +134,6 @@ func WithHostConcurrency(n int) DeliveryWorkerOption {
 	return func(w *DeliveryWorker) {
 		if n > 0 {
 			w.hostConcurrency = n
-		}
-	}
-}
-
-func WithRetryPolicy(policy string) DeliveryWorkerOption {
-	return func(w *DeliveryWorker) {
-		switch policy {
-		case domain.WebhookRetryPolicyExponential, domain.WebhookRetryPolicyLinear, domain.WebhookRetryPolicyFixed:
-			w.defaultRetryPolicy = policy
 		}
 	}
 }
@@ -230,17 +219,16 @@ func NewDeliveryWorker(store DeliveryStore, logger *slog.Logger, opts ...Deliver
 		logger = slog.Default()
 	}
 	w := &DeliveryWorker{
-		store:              store,
-		logger:             logger,
-		concurrency:        defaultDeliveryConcurrency,
-		defaultRetryPolicy: domain.WebhookRetryPolicyExponential,
-		maxPayloadBytes:    defaultWebhookMaxPayloadBytes,
-		maxBatchSize:       defaultMaxBatchSize,
-		hostConcurrency:    defaultHostConcurrency,
-		wake:               make(chan struct{}, 1),
-		abort:              make(chan struct{}),
-		stop:               make(chan struct{}),
-		done:               make(chan struct{}),
+		store:           store,
+		logger:          logger,
+		concurrency:     defaultDeliveryConcurrency,
+		maxPayloadBytes: defaultWebhookMaxPayloadBytes,
+		maxBatchSize:    defaultMaxBatchSize,
+		hostConcurrency: defaultHostConcurrency,
+		wake:            make(chan struct{}, 1),
+		abort:           make(chan struct{}),
+		stop:            make(chan struct{}),
+		done:            make(chan struct{}),
 	}
 	w.rebuildHTTPClient()
 	for _, opt := range opts {
@@ -299,57 +287,6 @@ func (n *DeliveryWorker) maybeDecryptSecret(deliveryID, kind, secret string) str
 	return string(plain)
 }
 
-type runWebhookPayload struct {
-	RunID     string          `json:"run_id"`
-	JobID     string          `json:"job_id"`
-	ProjectID string          `json:"project_id"`
-	Status    string          `json:"status"`
-	Attempt   int             `json:"attempt"`
-	Result    json.RawMessage `json:"result"`
-	Error     string          `json:"error"`
-	Timestamp time.Time       `json:"timestamp"`
-}
-
-func marshalRunWebhookPayload(run *domain.JobRun, timestamp time.Time) (json.RawMessage, error) {
-	payload := runWebhookPayload{
-		RunID:     run.ID,
-		JobID:     run.JobID,
-		ProjectID: run.ProjectID,
-		Status:    string(run.Status),
-		Attempt:   run.Attempt,
-		Result:    run.Result,
-		Error:     run.Error,
-		Timestamp: timestamp,
-	}
-	if run.Result != nil && !json.Valid(run.Result) {
-		return json.Marshal(payload)
-	}
-
-	out := make([]byte, 0, 128+len(run.ID)+len(run.JobID)+len(run.ProjectID)+len(run.Status)+len(run.Result)+len(run.Error))
-	out = append(out, `{"run_id":`...)
-	out = strconv.AppendQuote(out, run.ID)
-	out = append(out, `,"job_id":`...)
-	out = strconv.AppendQuote(out, run.JobID)
-	out = append(out, `,"project_id":`...)
-	out = strconv.AppendQuote(out, run.ProjectID)
-	out = append(out, `,"status":`...)
-	out = strconv.AppendQuote(out, string(run.Status))
-	out = append(out, `,"attempt":`...)
-	out = strconv.AppendInt(out, int64(run.Attempt), 10)
-	out = append(out, `,"result":`...)
-	if run.Result == nil {
-		out = append(out, "null"...)
-	} else {
-		out = append(out, run.Result...)
-	}
-	out = append(out, `,"error":`...)
-	out = strconv.AppendQuote(out, run.Error)
-	out = append(out, `,"timestamp":`...)
-	out = appendWebhookJSONTime(out, timestamp)
-	out = append(out, '}')
-	return json.RawMessage(out), nil
-}
-
 func marshalDeliveryFallbackPayload(d *domain.WebhookDelivery) json.RawMessage {
 	out := make([]byte, 0, 36+len(d.EventTriggerID)+len(d.ID))
 	out = append(out, `{"trigger_id":`...)
@@ -358,48 +295,6 @@ func marshalDeliveryFallbackPayload(d *domain.WebhookDelivery) json.RawMessage {
 	out = strconv.AppendQuote(out, d.ID)
 	out = append(out, '}')
 	return json.RawMessage(out)
-}
-
-func appendWebhookJSONTime(out []byte, timestamp time.Time) []byte {
-	out = append(out, '"')
-	out = timestamp.AppendFormat(out, time.RFC3339Nano)
-	out = append(out, '"')
-	return out
-}
-
-func (n *DeliveryWorker) EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *domain.JobRun) error {
-	if job == nil || run == nil {
-		return fmt.Errorf("enqueue run webhook: job and run are required")
-	}
-	if job.WebhookURL == "" || !run.Status.IsFinal() {
-		return nil
-	}
-
-	payload, err := marshalRunWebhookPayload(run, time.Now().UTC())
-	if err != nil {
-		return fmt.Errorf("enqueue run webhook: marshal payload: %w", err)
-	}
-
-	now := time.Now()
-	d := &domain.WebhookDelivery{
-		RunID:         run.ID,
-		JobID:         run.JobID,
-		WebhookURL:    job.WebhookURL,
-		WebhookSecret: job.WebhookSecret,
-		RetryPolicy:   n.defaultRetryPolicy,
-		Status:        domain.WebhookStatusPending,
-		Attempts:      0,
-		MaxAttempts:   5,
-		NextRetryAt:   &now,
-		Payload:       payload,
-	}
-
-	if err := n.store.CreateWebhookDelivery(ctx, d); err != nil {
-		return fmt.Errorf("enqueue run webhook: create delivery: %w", err)
-	}
-
-	n.Wake()
-	return nil
 }
 
 // Wake asks the worker to claim now, for a caller that has just committed a
@@ -590,7 +485,7 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 		n.metrics.WebhookPayloadBytes.Record(ctx, int64(len(batchBody)))
 		for i := range deliveries {
 			n.metrics.WebhookDeliveryAttempts.Add(ctx, 1, metric.WithAttributes(
-				attribute.String("retry_policy", n.retryPolicyForDelivery(&deliveries[i])),
+				attribute.String("retry_policy", retryPolicyForDelivery(&deliveries[i])),
 			))
 		}
 	}
@@ -773,7 +668,7 @@ func (n *DeliveryWorker) markSingleDelivered(ctx context.Context, d *domain.Webh
 	if n.metrics != nil {
 		n.metrics.WebhookDeliveriesTotal.Add(ctx, 1, metric.WithAttributes(
 			attribute.String("status", "delivered"),
-			attribute.String("retry_policy", n.retryPolicyForDelivery(d)),
+			attribute.String("retry_policy", retryPolicyForDelivery(d)),
 		))
 	}
 	if d.EventTriggerID != "" {
@@ -1013,7 +908,7 @@ func applyDeliverySignatureHeaders(
 func (n *DeliveryWorker) attemptDelivery(ctx context.Context, d *domain.WebhookDelivery) {
 	start := time.Now()
 	now := time.Now()
-	retryPolicy := n.retryPolicyForDelivery(d)
+	retryPolicy := retryPolicyForDelivery(d)
 
 	ctx, span := otel.Tracer("strait").Start(ctx, "webhook.AttemptDelivery", trace.WithAttributes(
 		attribute.String("delivery.id", d.ID),
@@ -1290,7 +1185,7 @@ func (n *DeliveryWorker) recordFailure(ctx context.Context, d *domain.WebhookDel
 // shortens the policy backoff and never changes whether the delivery is dead.
 func (n *DeliveryWorker) recordFailureAfter(ctx context.Context, d *domain.WebhookDelivery, now time.Time, retryable bool, errMsg string, minDelay time.Duration) {
 	d.LastError = errMsg
-	retryPolicy := n.retryPolicyForDelivery(d)
+	retryPolicy := retryPolicyForDelivery(d)
 	metricStatus := "failed"
 	if !retryable || d.Attempts >= d.MaxAttempts {
 		metricStatus = "dead"
@@ -1347,7 +1242,7 @@ func (n *DeliveryWorker) recordFailureAfter(ctx context.Context, d *domain.Webho
 
 func (n *DeliveryWorker) deferCircuitBreakerRetry(ctx context.Context, d *domain.WebhookDelivery, now time.Time) {
 	d.LastError = "circuit breaker is open"
-	wait := backoffForRetryPolicy(n.retryPolicyForDelivery(d), d.Attempts)
+	wait := backoffForRetryPolicy(retryPolicyForDelivery(d), d.Attempts)
 	if breaker, ok := n.circuitBreaker.(probingBreaker); ok {
 		if open := breaker.OpenFor(breakerKey(deliveryTenantScope(*d), d.WebhookURL)); open > 0 {
 			// Not before the breaker half-opens, and not all at that instant.
@@ -1490,12 +1385,14 @@ func sanitizeHTTPClientError(err error) string {
 	return httputil.SanitizeHTTPClientError(err)
 }
 
-func (n *DeliveryWorker) retryPolicyForDelivery(d *domain.WebhookDelivery) string {
+// retryPolicyForDelivery is the delivery's own policy. A row that names none
+// backs off exponentially.
+func retryPolicyForDelivery(d *domain.WebhookDelivery) string {
 	switch d.RetryPolicy {
 	case domain.WebhookRetryPolicyExponential, domain.WebhookRetryPolicyLinear, domain.WebhookRetryPolicyFixed:
 		return d.RetryPolicy
 	default:
-		return n.defaultRetryPolicy
+		return domain.WebhookRetryPolicyExponential
 	}
 }
 

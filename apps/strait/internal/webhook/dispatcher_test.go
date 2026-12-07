@@ -60,15 +60,6 @@ func (s *claimStore) UpdateEventTriggerNotifyStatus(context.Context, string, str
 	return nil
 }
 
-func (s *claimStore) CreateWebhookDelivery(_ context.Context, d *domain.WebhookDelivery) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d.ID = fmt.Sprintf("created-%d", len(s.order))
-	s.order = append(s.order, d.ID)
-	s.rows[d.ID] = *d
-	return nil
-}
-
 func (s *claimStore) ClaimDueWebhookDeliveries(_ context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -219,9 +210,8 @@ func TestEVT135_WakeSendsANewDeliveryAtOnce(t *testing.T) {
 	worker, _ := runWorker(t, store)
 	require.Eventually(t, func() bool { return store.claimCount() == 1 }, time.Second, time.Millisecond)
 
-	require.NoError(t, worker.EnqueueRunWebhook(context.Background(),
-		&domain.Job{ID: "j1", ProjectID: "p1", WebhookURL: server.URL},
-		&domain.JobRun{ID: "r1", JobID: "j1", ProjectID: "p1", Status: domain.RunStateCompleted}))
+	store.add("d1", server.URL)
+	worker.Wake()
 
 	assert.Eventually(t, func() bool { return server.served.Load() == 1 }, 5*time.Second, time.Millisecond)
 }

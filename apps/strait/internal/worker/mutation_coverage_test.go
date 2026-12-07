@@ -85,7 +85,7 @@ func TestMutationCoverage_ResolveEventChannelSizeBoundaries(t *testing.T) {
 	assert.Equal(t, minEventChannelSize+1, resolveEventChannelSize(minEventChannelSize+1))
 }
 
-func TestMutationCoverage_ExecutorHTTPAndWebhookDefaults(t *testing.T) {
+func TestMutationCoverage_ExecutorHTTPDefaults(t *testing.T) {
 	t.Parallel()
 
 	client := resolveExecutorHTTPClient(ExecutorConfig{
@@ -96,12 +96,6 @@ func TestMutationCoverage_ExecutorHTTPAndWebhookDefaults(t *testing.T) {
 	transport, ok := client.Transport.(*http.Transport)
 	require.True(t, ok)
 	assert.Equal(t, 90*time.Second, transport.IdleConnTimeout)
-
-	webhookTransport := newSafeWebhookTransport()
-	assert.Equal(t, webhookMaxIdleConns, webhookTransport.MaxIdleConns)
-	assert.Equal(t, webhookMaxIdlePerHost, webhookTransport.MaxIdleConnsPerHost)
-	assert.Equal(t, webhookIdleConnTimeout, webhookTransport.IdleConnTimeout)
-	assert.Equal(t, webhookTimeout, webhookClient.Timeout)
 }
 
 func TestMutationCoverage_ClassifyErrorDirectBranches(t *testing.T) {
@@ -291,28 +285,6 @@ func TestMutationCoverage_RetryTerminalCompletionNegativeTimeout(t *testing.T) {
 	)
 	require.Error(t, err)
 	assert.Equal(t, 1, attempts)
-}
-
-func TestMutationCoverage_SendWebhookOnceBuildFailures(t *testing.T) {
-	t.Parallel()
-
-	result := sendWebhookOnceWith(
-		context.Background(),
-		http.DefaultClient,
-		&domain.Job{WebhookURL: "https://example.com/hook"},
-		&domain.JobRun{ID: "run-1", Result: json.RawMessage(`{`)},
-	)
-	require.False(t, result.Delivered)
-	assert.Contains(t, result.Error, "marshal failed")
-
-	result = sendWebhookOnceWith(
-		context.Background(),
-		http.DefaultClient,
-		&domain.Job{WebhookURL: "http://[::1"},
-		&domain.JobRun{ID: "run-1"},
-	)
-	require.False(t, result.Delivered)
-	assert.Contains(t, result.Error, "request build failed")
 }
 
 func TestMutationCoverage_ExecutionModeAndActorLabels(t *testing.T) {
