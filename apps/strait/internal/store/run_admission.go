@@ -18,6 +18,9 @@ const (
 
 	setAdmissionLockTimeoutSQL      = "SET LOCAL lock_timeout = '" + admissionLockTimeout + "'"
 	setAdmissionStatementTimeoutSQL = "SET LOCAL statement_timeout = '" + admissionStatementTimeout + "'"
+
+	// A null value resets a setting to the connection's own.
+	resetAdmissionTimeoutsSQL = `SELECT set_config('statement_timeout', NULL, true), set_config('lock_timeout', NULL, true)`
 )
 
 // SetAdmissionStatementTimeout bounds each statement of an admission
@@ -25,6 +28,16 @@ const (
 func SetAdmissionStatementTimeout(ctx context.Context, tx DBTX) error {
 	if _, err := tx.Exec(ctx, setAdmissionStatementTimeoutSQL); err != nil {
 		return fmt.Errorf("set trigger admission statement timeout: %w", err)
+	}
+	return nil
+}
+
+// ResetAdmissionTimeouts puts the timeouts of an admission back to the
+// connection's own values. SET LOCAL outlives the release of a savepoint, so an
+// admission inside a larger transaction calls this before it releases.
+func ResetAdmissionTimeouts(ctx context.Context, tx DBTX) error {
+	if _, err := tx.Exec(ctx, resetAdmissionTimeoutsSQL); err != nil {
+		return fmt.Errorf("reset trigger admission timeouts: %w", err)
 	}
 	return nil
 }
