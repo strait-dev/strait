@@ -34,7 +34,9 @@ func TestNoChangeDataCaptureReferenceRemains(t *testing.T) {
 
 	checked := 0
 	for name := range strings.SplitSeq(string(out), "\x00") {
-		if name == "" || allowed[name] || strings.HasSuffix(name, "CHANGELOG.md") {
+		// The frozen previous schema keeps its own history.
+		if name == "" || allowed[name] || strings.HasSuffix(name, "CHANGELOG.md") ||
+			strings.HasPrefix(name, "apps/strait/migrations/v1/") {
 			continue
 		}
 		assert.False(t, banned.MatchString(name), "file %s", name)

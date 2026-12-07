@@ -1,0 +1,125 @@
+# events
+
+The transactional outbox and its relay. `events` owns how a committed change reaches everything
+that reacts to it: live updates, webhook and notification deliveries, run audit entries, cache
+invalidation, SLO wakes, and analytics export. `cmd/strait` runs the relay in `worker` and `all`
+modes. Most events are written by database capture triggers; Go code that has an event of its own
+calls `Publish` in the transaction that makes the change.
+
+## Interface
+
+`Publish(ctx, tx, events...)` records events in `tx`. They commit and roll back with it, and
+nothing is delivered before the commit. With no events it does nothing. Every event is checked
+before any is written.
+
+- `Event.ProjectID` is required. In a transaction scoped to a project it must be that project.
+- `Event.Topic` is dotted lower case. `Event.AggregateType` and `Event.AggregateID` name what
+  changed, and events of one aggregate are delivered in the order they were published.
+- `Event.ID` is optional. Set a UUIDv7 to make a repeated publish do nothing.
+- `Event.Payload` is marshaled to JSON and is at most `MaxPayloadBytes` (64 KB). It carries ids,
+  states, and times, never a run's input or output, a secret, or a sealed value.
+
+Typed errors: `ErrNoTransaction`, `ErrPayloadTooLarge`, `ErrInvalidEvent`, `ErrForeignProject`.
+
+`NewRelay(Config)` returns a `Relay`. `Run(ctx)` publishes until `ctx` ends. `Drain(ctx)` takes
+over from any running relay and publishes what is due, and `ExportPending(ctx)` exports one batch
+of analytics rows. `InvalidatedNamespaces()` lists which cache namespace each cache topic
+invalidates.
+
+Exported interfaces:
+
+- `Store`: the outbox, delivery, and audit queries the relay uses. `InTx` is a savepoint when
+  already in a transaction. Build it with `NewStore`, from queries that carry the audit signing
+  key.
+- `Listener`: `TryLead`, `Listen`, `Wait`, `Close`. One database session of its own.
+- `Realtime`: `PublishBatch`.
+- `CacheInvalidator`: `PublishInvalidate`.
+- `SLOWaker`: `Wake`. It must not block.
+- `Analytics`: `Insert`, `Healthy`.
+
+`Store` and `Dial` are required; a nil sink is off. The listener must reach PostgreSQL directly:
+behind a transaction-mode pooler, set `DATABASE_DIRECT_URL`.
+
+## Hides
+
+How the relay is elected and fenced, batch and retry behaviour, which topics reach which sink,
+the outbox partitions and their retention, and the shape of the rows the sinks write.
+
+## Seams
+
+- `Store`: `NewStore` over `store.Queries`, and an in-memory store in unit tests. Real.
+- `Listener`: `store.OutboxListener`. Hypothetical.
+- `Realtime`: the Redis publisher and test recorders. Real.
+- `CacheInvalidator`: the cache bus and test recorders. Real.
+- `SLOWaker`: the scheduler's SLO evaluator and test recorders. Real.
+- `Analytics`: the ClickHouse exporter and test recorders. Real.
+
+## Edges
+
+Imports `store`, `domain`, `pubsub` (the message type), and `clickhouse` (the analytics row).
+Imported by `cmd/strait`.
+
+## Data
+
+Owns `event_outbox` (partitioned by day on the time inside the UUIDv7 id), `event_outbox_relay`
+(the fence), and `event_export_dead` (events whose analytics row ClickHouse refused).
+
+Reads runs, webhook subscriptions, and notification channels. Writes `webhook_deliveries`,
+`notification_deliveries`, and run entries in `audit_events`.
+
+### Topics
+
+| Topic | Written by | Sinks |
+|---|---|---|
+| `run.created`, `run.state_changed`, `run.deleted` | triggers on the run tables | realtime, webhooks, notifications, audit, SLO wake, analytics |
+| `workflow_run.*`, `event_trigger.*` | triggers | realtime |
+| `workflow_step_run.*` | triggers | none |
+| `cache.<aggregate>` | triggers on cached tables | cache invalidation |
+
+## How it works
+
+1. A change and its event commit together. A statement trigger sends `NOTIFY strait_outbox`.
+2. Each node dials a listener and tries the advisory lock. The one that gets it listens, raises
+   the fence, and drains. It wakes on a notification or after the poll interval (2 s).
+3. A pass is one transaction: hold the fence, read up to 500 due events in `seq` order, write
+   each event's rows under a savepoint, publish live updates and invalidations, mark the events.
+4. An event that fails keeps `attempts`, `last_error`, and `next_attempt_at` (backoff from 1 s,
+   doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
+5. After the commit, jobs with a finished run are woken for an SLO evaluation.
+6. A separate loop on the leader exports finished runs to ClickHouse.
+7. Hourly, the leader creates partitions 7 days ahead and drops those whose events were published
+   more than 24 hours ago. A partition with a failed event is kept 14 days.
+
+## Invariants and gotchas
+
+- Delivery is at least once. Clients drop repeats by event id; delivery rows carry a dedupe key
+  built from the event id.
+- The relay writes rows and publishes to Redis and ClickHouse. It never calls a customer URL.
+- Order holds per aggregate only: an event in backoff holds back later events of its aggregate.
+- The scan is by `published_at IS NULL`, not a high-water mark, so a lower `seq` that commits
+  late is still published. The scan does not use `SKIP LOCKED`; one relay reads at a time.
+- Redis publishes are best effort. A Redis outage must not hold back delivery rows, a client
+  reads current state when it reconnects, and cached values expire.
+- Sinks take the project from the event row, never from its payload.
+- `last_error` holds the sink and the kind of failure only. An error's text can repeat a payload,
+  a secret, or a URL with credentials.
+- The executor writes some webhook deliveries in the transaction that moves the run. The relay
+  skips a subscription that already has a delivery of the same type from that transaction.
+- Capture triggers fire for writers with no project context, so the `event_outbox` insert policy
+  allows a session that never set one. Reads stay scoped.
+- Alerts are on `strait_events_outbox_oldest_unpublished_seconds` (over 60) and
+  `strait_events_outbox_failed` (over 0). Every node reports them, leader or not.
+
+## Testing
+
+Unit tests use an in-memory `Store` and recording sinks. `*_integration_test.go` runs the real
+store against PostgreSQL and Redis. `cmd/strait` checks that every strong cache policy has a
+capture trigger and an invalidation topic. Scenario ID prefix: `EVT`.
+
+## Changing it
+
+- A new topic needs its capture trigger or `Publish` call, its sink mapping, and the table above.
+- A new sink needs a `Config` field, its wiring in `cmd/strait`, and a tenant test.
+- A new cached table needs a trigger, an entry in the cache key map, and a strong cache policy.
+- New event types for subscriptions go in `domain.SubscribableWebhookEventTypes` and
+  `apps/docs/concepts/webhook-subscriptions.mdx`.
