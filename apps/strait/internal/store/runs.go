@@ -3507,7 +3507,7 @@ func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID string, excl
 
 	query := bulkCancelTerminalQuery(
 		"",
-		`s.job_id = $3 AND ($4 = '' OR s.run_id <> $4)`,
+		`s.job_id = $3 AND ($4::text = '' OR s.run_id <> NULLIF($4::text, '')::uuid)`,
 		`ORDER BY s.run_id`,
 		`SELECT c.run_id, c.job_id, c.project_id, c.workflow_step_run_id, COALESCE(c.execution_mode, 'http')
 		 FROM candidates c
