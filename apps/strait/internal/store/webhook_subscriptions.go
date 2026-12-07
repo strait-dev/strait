@@ -173,7 +173,7 @@ func (q *Queries) countWebhookSubscriptionsByOrgIgnoringProjectRLS(ctx context.C
 	}
 
 	if currentProjectID != "" {
-		if _, err := q.db.Exec(ctx, `SELECT set_config('app.current_project_id', '', true)`); err != nil {
+		if err := q.ClearProjectContext(ctx); err != nil {
 			return 0, fmt.Errorf("clear project context for org webhook subscription count: %w", err)
 		}
 		defer func() {

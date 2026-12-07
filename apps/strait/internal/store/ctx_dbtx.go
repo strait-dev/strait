@@ -28,7 +28,7 @@ type withoutTxContext struct {
 }
 
 func (c withoutTxContext) Value(key any) any {
-	if key == (ctxTxKey{}) {
+	if key == (ctxTxKey{}) || key == (readScopeKey{}) {
 		return nil
 	}
 	return c.Context.Value(key)
@@ -36,7 +36,7 @@ func (c withoutTxContext) Value(key any) any {
 
 // ContextWithoutTx returns a context that preserves cancellation, deadlines,
 // and all non-store values from ctx while hiding any transaction installed by
-// ContextWithTx. Use it for detached background work that must outlive an
+// ContextWithTx and any read scope. Use it for detached background work that must outlive an
 // HTTP request transaction, such as best-effort cleanup after a panic.
 func ContextWithoutTx(ctx context.Context) context.Context {
 	return withoutTxContext{Context: ctx}
@@ -59,10 +59,10 @@ func WithSavepoint(ctx context.Context, tx pgx.Tx, fn func(context.Context, DBTX
 }
 
 // ctxAwareDBTX wraps a pool-level DBTX and transparently routes each call
-// through the transaction in the context when one is present. Store methods
+// through the transaction in the context when one is present, and otherwise
+// behind the project setting of the context's read scope. Store methods
 // continue to invoke q.db.Exec/Query/QueryRow unchanged; the wrapper picks
-// the correct target at call time based on whether the ambient context has
-// a bound transaction.
+// the correct target at call time.
 //
 // This is the mechanism that makes Postgres RLS actually enforce tenant
 // isolation under a connection pool. Without it, SetProjectContext's
@@ -76,6 +76,9 @@ func (c *ctxAwareDBTX) Exec(ctx context.Context, sql string, arguments ...any) (
 	if tx, ok := TxFromContext(ctx); ok {
 		return tx.Exec(ctx, sql, arguments...)
 	}
+	if scope, ok := readScopeFromContext(ctx); ok {
+		return scope.exec(ctx, c.pool, sql, arguments)
+	}
 	return c.pool.Exec(ctx, sql, arguments...)
 }
 
@@ -83,12 +86,18 @@ func (c *ctxAwareDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.
 	if tx, ok := TxFromContext(ctx); ok {
 		return tx.Query(ctx, sql, args...)
 	}
+	if scope, ok := readScopeFromContext(ctx); ok {
+		return scope.query(ctx, c.pool, sql, args)
+	}
 	return c.pool.Query(ctx, sql, args...)
 }
 
 func (c *ctxAwareDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	if tx, ok := TxFromContext(ctx); ok {
 		return tx.QueryRow(ctx, sql, args...)
+	}
+	if scope, ok := readScopeFromContext(ctx); ok {
+		return scope.queryRow(ctx, c.pool, sql, args)
 	}
 	return c.pool.QueryRow(ctx, sql, args...)
 }
@@ -100,6 +109,9 @@ func (c *ctxAwareDBTX) Begin(ctx context.Context) (pgx.Tx, error) {
 	beginner, ok := c.pool.(TxBeginner)
 	if !ok {
 		return nil, noTxSupportError("begin")
+	}
+	if scope, ok := readScopeFromContext(ctx); ok {
+		return scope.begin(ctx, beginner.Begin)
 	}
 	return beginner.Begin(ctx)
 }
@@ -114,6 +126,9 @@ func (c *ctxAwareDBTX) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx,
 	beginner, ok := c.pool.(TxBeginnerOptions)
 	if !ok {
 		return nil, noTxSupportError("begin with options")
+	}
+	if scope, ok := readScopeFromContext(ctx); ok {
+		return scope.begin(ctx, func(ctx context.Context) (pgx.Tx, error) { return beginner.BeginTx(ctx, opts) })
 	}
 	return beginner.BeginTx(ctx, opts)
 }

@@ -1,0 +1,233 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// A read scope holds a request that only reads to one project without a request
+// transaction. Each statement is sent behind the row level security setting in
+// one batch: one round trip, which the server runs as one implicit transaction.
+// The setting therefore covers that statement and nothing else, so no pooled
+// connection ever carries a project to its next user.
+
+// ErrReadScopeFixed means code asked to change the row level security project
+// under a read scope outside a transaction. There is no session to change, so
+// the change would be lost; use a transaction, or ContextAcrossProjects.
+var ErrReadScopeFixed = errors.New("the project of a read scope changes only inside a transaction")
+
+const setProjectContextSQL = `SELECT set_config('app.current_project_id', $1, true)`
+
+// ReadScope is what one request's reads share.
+type ReadScope struct {
+	// projectID is "" only in the scope ContextAcrossProjects returns.
+	projectID      string
+	acquireTimeout time.Duration
+	saturated      *atomic.Bool
+}
+
+// Saturated reports whether a statement of the request got no connection within
+// the acquire budget.
+func (s *ReadScope) Saturated() bool { return s.saturated.Load() }
+
+type readScopeKey struct{}
+
+// ContextWithReadScope returns a context whose statements, on a Queries built by
+// NewWithContextRouting, run held to projectID. A statement waits at most
+// acquireTimeout for a connection. A transaction on the context takes
+// precedence over the scope.
+func ContextWithReadScope(ctx context.Context, projectID string, acquireTimeout time.Duration) (context.Context, *ReadScope) {
+	scope := &ReadScope{projectID: projectID, acquireTimeout: acquireTimeout, saturated: &atomic.Bool{}}
+	return context.WithValue(ctx, readScopeKey{}, scope), scope
+}
+
+// ContextAcrossProjects returns ctx with its read scope widened to every
+// project, for a read of one organization that its caller has already been
+// allowed to make. It reports false when ctx has no read scope to widen.
+func ContextAcrossProjects(ctx context.Context) (context.Context, bool) {
+	scope, ok := readScopeFromContext(ctx)
+	if !ok {
+		return ctx, false
+	}
+	wide := *scope
+	wide.projectID = ""
+	return context.WithValue(ctx, readScopeKey{}, &wide), true
+}
+
+func readScopeFromContext(ctx context.Context) (*ReadScope, bool) {
+	scope, ok := ctx.Value(readScopeKey{}).(*ReadScope)
+	return scope, ok
+}
+
+// fixedByReadScope reports whether a statement of q on ctx takes its project
+// from a read scope, which a set_config of its own cannot change. A Queries
+// bound to a transaction changes that transaction, whatever ctx carries.
+func (q *Queries) fixedByReadScope(ctx context.Context) bool {
+	if _, routed := q.db.(*ctxAwareDBTX); !routed {
+		return false
+	}
+	if _, inTx := TxFromContext(ctx); inTx {
+		return false
+	}
+	_, scoped := readScopeFromContext(ctx)
+	return scoped
+}
+
+// withinAcquireBudget runs take, which gets a connection, under the scope's
+// acquire budget and records that the budget ran out.
+func (s *ReadScope) withinAcquireBudget(ctx context.Context, take func(context.Context) error) error {
+	acquireCtx, cancel := context.WithTimeout(ctx, s.acquireTimeout)
+	defer cancel()
+	err := take(acquireCtx)
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		s.saturated.Store(true)
+	}
+	return err
+}
+
+// scopedStatement is one statement in flight behind its project setting.
+type scopedStatement struct {
+	conn    *pgxpool.Conn
+	results pgx.BatchResults
+}
+
+// send queues the project setting and sql on one connection and returns with the
+// results positioned at sql. The caller finishes the statement.
+func (s *ReadScope) send(ctx context.Context, pool DBTX, sql string, args []any) (*scopedStatement, error) {
+	acquirer, ok := pool.(connAcquirer)
+	if !ok {
+		return nil, fmt.Errorf("scoped read: %T lends no connection", pool)
+	}
+	var conn *pgxpool.Conn
+	if err := s.withinAcquireBudget(ctx, func(ctx context.Context) (err error) {
+		conn, err = acquirer.Acquire(ctx)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("scoped read: acquire connection: %w", err)
+	}
+
+	batch := &pgx.Batch{}
+	batch.Queue(setProjectContextSQL, s.projectID)
+	batch.Queue(sql, args...)
+	statement := &scopedStatement{conn: conn, results: conn.SendBatch(ctx, batch)}
+	if _, err := statement.results.Exec(); err != nil {
+		// The first error of the batch is the one to report.
+		_ = statement.finish()
+		return nil, err
+	}
+	return statement, nil
+}
+
+// finish reads the rest of the batch, which is where a failed implicit commit
+// shows, and returns the connection to the pool.
+func (s *scopedStatement) finish() error {
+	err := s.results.Close()
+	s.conn.Release()
+	return err
+}
+
+func (s *ReadScope) exec(ctx context.Context, pool DBTX, sql string, args []any) (pgconn.CommandTag, error) {
+	statement, err := s.send(ctx, pool, sql, args)
+	if err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	tag, err := statement.results.Exec()
+	if finishErr := statement.finish(); err == nil {
+		err = finishErr
+	}
+	return tag, err
+}
+
+func (s *ReadScope) query(ctx context.Context, pool DBTX, sql string, args []any) (pgx.Rows, error) {
+	statement, err := s.send(ctx, pool, sql, args)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := statement.results.Query()
+	if err != nil {
+		_ = statement.finish()
+		return nil, err
+	}
+	return &scopedRows{Rows: rows, statement: statement}, nil
+}
+
+func (s *ReadScope) queryRow(ctx context.Context, pool DBTX, sql string, args []any) pgx.Row {
+	statement, err := s.send(ctx, pool, sql, args)
+	if err != nil {
+		return scopedRow{err: err}
+	}
+	return scopedRow{statement: statement, row: statement.results.QueryRow()}
+}
+
+// begin opens a transaction held to the scope's project, for a read that needs
+// one.
+func (s *ReadScope) begin(ctx context.Context, begin func(context.Context) (pgx.Tx, error)) (pgx.Tx, error) {
+	var tx pgx.Tx
+	if err := s.withinAcquireBudget(ctx, func(ctx context.Context) (err error) {
+		tx, err = begin(ctx)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, setProjectContextSQL, s.projectID); err != nil {
+		rollbackTx(ctx, tx)
+		return nil, fmt.Errorf("set project context: %w", err)
+	}
+	return tx, nil
+}
+
+// scopedRows returns the connection once the rows are read or closed.
+type scopedRows struct {
+	pgx.Rows
+	statement *scopedStatement
+	finishErr error
+}
+
+func (r *scopedRows) Next() bool {
+	if r.Rows.Next() {
+		return true
+	}
+	r.Close()
+	return false
+}
+
+func (r *scopedRows) Close() {
+	if r.statement == nil {
+		return
+	}
+	r.Rows.Close()
+	r.finishErr = r.statement.finish()
+	r.statement = nil
+}
+
+func (r *scopedRows) Err() error {
+	if err := r.Rows.Err(); err != nil {
+		return err
+	}
+	return r.finishErr
+}
+
+// scopedRow returns the connection when it is scanned.
+type scopedRow struct {
+	statement *scopedStatement
+	row       pgx.Row
+	err       error
+}
+
+func (r scopedRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	err := r.row.Scan(dest...)
+	if finishErr := r.statement.finish(); err == nil {
+		err = finishErr
+	}
+	return err
+}

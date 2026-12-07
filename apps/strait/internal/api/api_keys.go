@@ -241,12 +241,12 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 		if err := s.requireInternalProjectInOrg(ctx, input.OrgID); err != nil {
 			return nil, err
 		}
-		restoreRLS, rlsErr := s.useOrgWideAPIKeyListContext(ctx)
+		listCtx, restoreRLS, rlsErr := s.useOrgWideAPIKeyListContext(ctx)
 		if rlsErr != nil {
 			return nil, huma.Error500InternalServerError("failed to initialize org api key list context")
 		}
 		defer restoreRLS()
-		keys, err = s.store.ListAPIKeysByOrg(ctx, input.OrgID, limit+1, cursor)
+		keys, err = s.store.ListAPIKeysByOrg(listCtx, input.OrgID, limit+1, cursor)
 	} else {
 		projectID := projectIDFromContext(ctx)
 		if projectID == "" {
@@ -550,16 +550,23 @@ func (s *Server) requireAPIKeyList(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) useOrgWideAPIKeyListContext(ctx context.Context) (func(), error) {
+// useOrgWideAPIKeyListContext lifts the row level security project for the
+// organization's key list. It returns the context to read it under and the
+// restore to run afterwards.
+func (s *Server) useOrgWideAPIKeyListContext(ctx context.Context) (context.Context, func(), error) {
+	// A read has no transaction to change; its scope is widened for this list.
+	if wide, ok := store.ContextAcrossProjects(ctx); ok {
+		return wide, func() {}, nil
+	}
 	setter, ok := s.store.(ProjectContextSetter)
 	if !ok {
-		return func() {}, nil
+		return ctx, func() {}, nil
 	}
 	projectID := projectIDFromContext(ctx)
 	if err := setter.ClearProjectContext(ctx); err != nil {
-		return nil, err
+		return ctx, nil, err
 	}
-	return func() {
+	return ctx, func() {
 		if projectID != "" {
 			if err := setter.SetProjectContext(ctx, projectID); err != nil {
 				slog.Warn("failed to restore project RLS context after org api key list", "project_id", projectID, "error", err)

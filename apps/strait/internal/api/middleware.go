@@ -1127,6 +1127,10 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if isReadMethod(r.Method) {
+			s.serveProjectRead(w, r, next, projectID)
+			return
+		}
 
 		ctx := r.Context()
 		admissionCtx, admissionCancel := context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
@@ -1177,6 +1181,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		}()
 
 		bw := newBufferedResponseWriter(maxRLSBufferedResponseBytes)
+		defer bw.release()
 		next.ServeHTTP(bw, r.WithContext(ctx))
 
 		panicked = false
@@ -1216,6 +1221,40 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		hooks.runCommit(context.Background())
 		bw.FlushTo(w)
 	})
+}
+
+// isReadMethod reports whether a request with this method only reads.
+func isReadMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	default:
+		return false
+	}
+}
+
+// serveProjectRead runs a request that only reads. It opens no transaction: the
+// store sends each statement with the project in one round trip, so row level
+// security applies and no connection is held between statements. A statement
+// that writes, such as an audit event, commits on its own.
+func (s *Server) serveProjectRead(w http.ResponseWriter, r *http.Request, next http.Handler, projectID string) {
+	ctx, reads := store.ContextWithReadScope(r.Context(), projectID, databaseAdmissionOperationTimeout)
+	bw := newBufferedResponseWriter(maxRLSBufferedResponseBytes)
+	defer bw.release()
+	next.ServeHTTP(bw, r.WithContext(ctx))
+
+	// A statement that got no connection may be missing from any response the
+	// handler built, so the caller is told to retry.
+	if reads.Saturated() && s.databaseAdmission429Enabled() {
+		slog.Info("retryable read: no database connection", "project_id", projectID)
+		respondDatabaseAdmission429(w, r)
+		return
+	}
+	if err := bw.Err(); err != nil {
+		respondError(w, r, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
+	bw.FlushTo(w)
 }
 
 type txCompletionHooks struct {
@@ -1299,17 +1338,38 @@ func bypassRLSTxBuffer(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.Path == "/v1/webhooks/test"
 }
 
+// maxPooledResponseBytes is the largest buffer kept for a later response, so one
+// large response does not hold its memory after it is sent.
+const maxPooledResponseBytes = 256 << 10
+
+var responseBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
 type bufferedResponseWriter struct {
 	header      http.Header
-	body        bytes.Buffer
+	body        *bytes.Buffer
 	status      int
 	wroteHeader bool
 	maxBytes    int
 	err         error
 }
 
+// newBufferedResponseWriter takes its buffer from a pool. The caller releases
+// it after the response is sent.
 func newBufferedResponseWriter(maxBytes int) *bufferedResponseWriter {
-	return &bufferedResponseWriter{header: make(http.Header), status: http.StatusOK, maxBytes: maxBytes}
+	body, ok := responseBuffers.Get().(*bytes.Buffer)
+	if !ok {
+		body = new(bytes.Buffer)
+	}
+	return &bufferedResponseWriter{header: make(http.Header), body: body, status: http.StatusOK, maxBytes: maxBytes}
+}
+
+// release returns the buffer. The writer must not be used afterwards.
+func (w *bufferedResponseWriter) release() {
+	if w.body != nil && w.body.Cap() <= maxPooledResponseBytes {
+		w.body.Reset()
+		responseBuffers.Put(w.body)
+	}
+	w.body = nil
 }
 
 func (w *bufferedResponseWriter) Header() http.Header {

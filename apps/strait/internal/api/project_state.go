@@ -85,8 +85,7 @@ func (s *Server) requireNewRunAllowed(ctx context.Context, projectID string, job
 }
 
 func allowedWhileSuspended(r *http.Request) bool {
-	switch r.Method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	if isReadMethod(r.Method) {
 		return true
 	}
 	path := strings.TrimSuffix(r.URL.Path, "/")

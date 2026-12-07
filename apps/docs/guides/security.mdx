@@ -117,7 +117,7 @@ See [Authentication & Authorization](/guides/authentication#rbac) for details.
 
 ## Tenant Isolation in the Database
 
-The API checks that a caller may act on a project, and queries filter by it. PostgreSQL row level security is a second layer: a request for a project runs in a transaction that PostgreSQL holds to that project, for reads and for writes.
+The API checks that a caller may act on a project, and queries filter by it. PostgreSQL row level security is a second layer: PostgreSQL holds a request for a project to that project, for reads and for writes. A write runs in one transaction for the whole request; a read sets the project with each statement.
 
 That second layer does not cover everything. The server's database role, `strait_app`, has `app.current_project_id` set to an empty string by default, and the policies show every project to an empty setting. These run that way:
 
