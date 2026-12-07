@@ -6,6 +6,7 @@
 .PHONY: loadtest-all loadtest-report loadtest-unit loadtest-flush
 .PHONY: loadtest-chaos-stack-up loadtest-chaos-stack-down
 .PHONY: proto
+.PHONY: specs
 
 DEV_COMPOSE = docker compose -f ../../docker-compose.base.yml -f docker-compose.yml
 
@@ -38,6 +39,9 @@ lint:
 
 vet:
 	go vet ./...
+
+specs: ## Model-check the TLA+ specs (requires everystate)
+	./scripts/check-specs.sh
 
 mutation-test:
 	@if [ -z "$(PKG)" ]; then \

@@ -1,0 +1,45 @@
+# Specs
+
+Small TLA+ models of the state machines where the order of steps matters. A model checker tries
+every order of steps in a model, so it reaches interleavings that tests rarely hit. A pass covers
+the model at its bounds, not the code: each directory's README says what the model leaves out and
+which function or statement each action stands for.
+
+| Directory | Models |
+|---|---|
+| [runs](runs/README.md) | the life of one job run: claims, completion, cancel, retries, the reaper, dead-letter replay |
+| [schedules](schedules/README.md) | the claim of a schedule's fire time by several schedulers, catch-up, overlap policies |
+| [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
+
+## Running
+
+Install the checker once (`npm install -g everystate`), then:
+
+```sh
+cd apps/strait
+make specs                                    # every configuration, about two minutes
+everystate -config specs/runs/RunsFindingLostAttempt.cfg specs/runs/Runs.tla   # one of them
+```
+
+`everystate` prints the shortest list of steps that breaks a property.
+
+## Configurations
+
+| Name | Meaning | Expected |
+|---|---|---|
+| `<Name>.cfg` and other plain names | the code as it is, with the promises that hold | passes |
+| `<Name>Broken*.cfg` | a realistic mutation of the code, to show the check can fail | violation |
+| `<Name>Finding*.cfg` | the code as it is, with a promise it does not keep | violation |
+| `<Name>Fixed*.cfg` | the model with the suggested fixes switched on | passes |
+
+`scripts/check-specs.sh` enforces the last column.
+
+## When you change modelled code
+
+1. Read the "What each action stands for" table of the spec and change the actions that moved.
+2. Run `make specs`.
+3. When a fix makes a `Finding` configuration pass, make the fixed behavior the model's only
+   behavior, move the property into the main configuration, delete the `Finding` configuration, and
+   update the directory's README.
+4. A violation on a model that matches the code is a bug to report. Do not weaken the property or
+   the model to get a pass.
