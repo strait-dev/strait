@@ -54,7 +54,7 @@ type ListOrgRunsInput struct {
 	Limit  string `query:"limit"`
 	Cursor string `query:"cursor"`
 }
-type ListOrgRunsOutput struct{ Body PaginatedResponse }
+type ListOrgRunsOutput struct{ Body RunListResponse }
 
 func (s *Server) handleListOrgRuns(ctx context.Context, input *ListOrgRunsInput) (*ListOrgRunsOutput, error) {
 	orgID := input.OrgID
@@ -79,7 +79,7 @@ func (s *Server) handleListOrgRuns(ctx context.Context, input *ListOrgRunsInput)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list runs")
 	}
-	return &ListOrgRunsOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string { return rowCursor(run.CreatedAt, run.ID) })}, nil
+	return &ListOrgRunsOutput{Body: runListPage(runs, limit)}, nil
 }
 
 type ListOrgJobsInput struct {

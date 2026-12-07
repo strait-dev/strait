@@ -45,7 +45,7 @@ func (s *Service) Get(ctx context.Context, scope store.TenantScope, runID string
 	return run, nil
 }
 
-// List returns the runs of the scope, newest first, starting before cursor.
+// List returns summaries of the runs of the scope, newest first, starting before cursor.
 func (s *Service) List(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	list, err := s.runs.ListRunsScoped(ctx, scope, limit, cursor)
 	if err != nil {

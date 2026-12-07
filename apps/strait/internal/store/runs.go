@@ -358,13 +358,14 @@ func (f runListFilter) conditions(args *sqlArgs) (join string, where []string) {
 	return join, where
 }
 
+// listRuns pages a project's runs as summaries, newest first.
 func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter runListFilter) ([]domain.JobRun, error) {
 	var args sqlArgs
 	projectTerm := "r.project_id = " + args.add(projectID)
 	join, terms := filter.conditions(&args)
 	where := append([]string{projectTerm}, terms...)
 
-	query := `SELECT ` + runSelectColumns() + ` FROM runs r` + join +
+	query := `SELECT ` + runSummaryColumns() + ` FROM runs r` + join +
 		` WHERE ` + strings.Join(where, " AND ") +
 		keysetAfter(&args, filter.cursor, "r.created_at", "r.id", newestFirst) +
 		keysetOrder("r.created_at", "r.id", newestFirst) + ` LIMIT ` + args.add(filter.limit)
@@ -488,13 +489,13 @@ func (q *Queries) ListRunsPastDeadline(ctx context.Context) ([]domain.JobRun, er
 	return q.queryRuns(ctx, "list runs past deadline", query)
 }
 
-// ListChildRuns lists the children of a run, oldest first.
+// ListChildRuns lists the children of a run as summaries, oldest first.
 func (q *Queries) ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListChildRuns")
 	defer span.End()
 
 	args := sqlArgs{parentRunID}
-	query := `SELECT ` + runSelectColumns() + ` FROM runs r WHERE r.parent_run_id = $1`
+	query := `SELECT ` + runSummaryColumns() + ` FROM runs r WHERE r.parent_run_id = $1`
 	query += keysetAfter(&args, cursor, "r.created_at", "r.id", oldestFirst)
 	query += keysetOrder("r.created_at", "r.id", oldestFirst) + " LIMIT " + args.add(limit)
 	return q.queryRuns(ctx, "list child runs", query, args...)
@@ -594,7 +595,7 @@ func (q *Queries) GetDebugBundle(ctx context.Context, runID string) (*domain.Deb
 	}, nil
 }
 
-// ListRunLineage lists the continuation chain the run belongs to, root first.
+// ListRunLineage lists the continuation chain the run belongs to as summaries, root first.
 func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunLineage")
 	defer span.End()
@@ -628,7 +629,7 @@ func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, c
 			UNION ALL
 			SELECT n.id FROM runs n JOIN lineage l ON n.continued_from_run_id = l.id
 		)
-		SELECT ` + runSelectColumns() + `
+		SELECT ` + runSummaryColumns() + `
 		FROM lineage l
 		JOIN runs r ON r.id = l.id
 		WHERE true` + pageStart + `

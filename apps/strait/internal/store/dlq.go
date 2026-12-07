@@ -32,7 +32,7 @@ func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limi
 		limit = 50
 	}
 	args := sqlArgs{projectID}
-	query := `SELECT ` + runSelectColumns() + `
+	query := `SELECT ` + runSummaryColumns() + `
 		FROM runs r
 		WHERE r.project_id = $1
 		  AND r.state = 'dead_letter'
@@ -63,7 +63,7 @@ func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID stri
 	}
 
 	args := sqlArgs{projectID, jobArg, masked}
-	query := `SELECT ` + runSelectColumns() + `
+	query := `SELECT ` + runSummaryColumns() + `
 		FROM runs r
 		WHERE r.project_id = $1
 		  AND r.state = 'dead_letter'

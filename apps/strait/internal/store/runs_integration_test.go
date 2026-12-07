@@ -173,6 +173,33 @@ func TestRunTenantScope(t *testing.T) {
 		assert.Equal(t, fx.run.ID, got.ID)
 	})
 
+	t.Run("REST-160 a scoped list carries summaries", func(t *testing.T) {
+		fx := seed(t)
+		_, err := testDB.Pool.Exec(ctx,
+			`UPDATE runs SET payload = '{"a":1}', result = '{"b":2}', execution_trace = '{"total_ms":3}' WHERE id = $1`, fx.run.ID)
+		require.NoError(t, err)
+
+		listed, err := q.ListRunsScoped(ctx, fx.owner, 10, nil)
+		require.NoError(t, err)
+		require.Len(t, listed, 1)
+		assert.Empty(t, listed[0].Payload)
+		assert.Empty(t, listed[0].Result)
+		assert.Nil(t, listed[0].ExecutionTrace)
+
+		got, err := q.GetRunScoped(ctx, fx.owner, fx.run.ID)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"a":1}`, string(got.Payload))
+
+		org, err := store.NewOrgScope("org-summaries", got.ProjectID)
+		require.NoError(t, err)
+		acrossOrg, err := q.ListRunsByOrg(ctx, org, 10, nil)
+		require.NoError(t, err)
+		require.Len(t, acrossOrg, 1)
+		assert.Empty(t, acrossOrg[0].Payload)
+		assert.Empty(t, acrossOrg[0].Result)
+		assert.Nil(t, acrossOrg[0].ExecutionTrace)
+	})
+
 	t.Run("RUNS-285 cancel, replay, replay link, bulk and snapshot calls from outside write nothing", func(t *testing.T) {
 		fx := seed(t)
 		snapshot := func() string {

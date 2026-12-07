@@ -32,7 +32,7 @@ curl -sS "$STRAIT_BASE_URL/v1/runs?project_id=$STRAIT_PROJECT_ID&status=failed&l
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-Expected result: the list contains the recent runs visible to your API key.
+Expected result: the list contains the recent runs visible to your API key. Each entry is a summary: `payload`, `result`, and `execution_trace` come with the run itself, in the next step.
 
 ## 2. Read One Run
 

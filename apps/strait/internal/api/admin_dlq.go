@@ -83,7 +83,7 @@ type ListAdminDLQInput struct {
 
 // ListAdminDLQOutput is the typed output for the admin DLQ listing endpoint.
 type ListAdminDLQOutput struct {
-	Body PaginatedResponse
+	Body RunListResponse
 }
 
 func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInput) (*ListAdminDLQOutput, error) {
@@ -136,9 +136,7 @@ func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInpu
 		return nil, huma.Error500InternalServerError("failed to list dead letter runs")
 	}
 
-	return &ListAdminDLQOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string {
-		return rowCursor(run.CreatedAt, run.ID)
-	})}, nil
+	return &ListAdminDLQOutput{Body: runListPage(runs, limit)}, nil
 }
 
 func (s *Server) listAdminDeadLetterRunsForEnvironment(ctx context.Context, projectID string, jobFilter *string, maskedFilter *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
