@@ -135,7 +135,8 @@ does not start without an application key.
 No default read returns a sealed value. Lists and lookups select names and metadata, the API
 answers an environment variable as `[redacted]`, and a value in memory is a
 `domain.SecretValue` or `domain.SealedValue`, which print `[sealed]`. Values are opened only
-to dispatch a run. A run whose value cannot be opened is not sent without it.
+to dispatch a run, which opens the job's secrets and the environment's `ENDPOINT_URL`. A run
+whose value cannot be opened is not sent without it.
 
 ## Sealing
 

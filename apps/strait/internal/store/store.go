@@ -106,6 +106,7 @@ type EnvironmentStore interface {
 	UpdateEnvironment(ctx context.Context, scope TenantScope, env *domain.Environment) error
 	DeleteEnvironment(ctx context.Context, scope TenantScope, id string) error
 	GetResolvedEnvironmentVariables(ctx context.Context, scope TenantScope, id string) (map[string]string, error)
+	LookupResolvedEnvironmentVariable(ctx context.Context, scope TenantScope, id, name string) (value string, found bool, err error)
 	CreateStandardEnvironments(ctx context.Context, scope ProjectScope) error
 	ListResolvedEnvironmentVariableNames(ctx context.Context, scope TenantScope, id string) ([]string, error)
 	ArchiveEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error)

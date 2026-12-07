@@ -100,6 +100,10 @@ func scopedTenantCalls() []scopedCall {
 			_, err := q.GetResolvedEnvironmentVariables(ctx, s, id)
 			return err
 		}},
+		{"LookupResolvedEnvironmentVariable", func(ctx context.Context, q *Queries, _ ProjectScope, s TenantScope) error {
+			_, _, err := q.LookupResolvedEnvironmentVariable(ctx, s, id, "ENDPOINT_URL")
+			return err
+		}},
 		{"CreateJobGroup", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
 			return q.CreateJobGroup(ctx, p, &domain.JobGroup{Name: "n", Slug: "s"})
 		}},

@@ -8,10 +8,14 @@ import (
 	"strait/internal/store"
 )
 
+// endpointOverrideVariable is the one environment variable a dispatch reads.
+const endpointOverrideVariable = "ENDPOINT_URL"
+
 // applyEnvironmentEndpointOverride only swaps the URL when the override passes
 // SSRF validation and the dispatch has no job secrets to redirect. A failed
-// lookup keeps the job's own endpoint. A variable that is there but cannot be
-// opened fails the dispatch, so no run starts without a value it was given.
+// lookup keeps the job's own endpoint. An override that is there but cannot be
+// opened fails the dispatch, so no run goes to an endpoint it was moved away
+// from. Other variables are not opened: the dispatch does not use them.
 func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *domain.JobRun, job *domain.Job) error {
 	if job.EnvironmentID == "" {
 		return nil
@@ -21,7 +25,7 @@ func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *do
 		e.logger.Warn("failed to resolve environment variables", "run_id", run.ID, "environment_id", job.EnvironmentID, "error", err)
 		return nil
 	}
-	envVars, err := e.store.GetResolvedEnvironmentVariables(ctx, scope, job.EnvironmentID)
+	override, _, err := e.store.LookupResolvedEnvironmentVariable(ctx, scope, job.EnvironmentID, endpointOverrideVariable)
 	if errors.Is(err, store.ErrValueNotOpened) {
 		return newSetupError(false, "resolve environment %s variables: %w", job.EnvironmentID, err)
 	}
@@ -29,7 +33,6 @@ func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *do
 		e.logger.Warn("failed to resolve environment variables", "run_id", run.ID, "environment_id", job.EnvironmentID, "error", err)
 		return nil
 	}
-	override := envVars["ENDPOINT_URL"]
 	if override == "" {
 		return nil
 	}

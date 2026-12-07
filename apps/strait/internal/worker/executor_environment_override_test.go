@@ -191,7 +191,7 @@ func TestExecutor_UnopenedValuesSendNothing(t *testing.T) {
 	t.Parallel()
 	notOpened := fmt.Errorf("%w: key store is unavailable", orcstore.ErrValueNotOpened)
 	cases := map[string]func(store *mockExecutorStore){
-		"PROJ-062 a variable that cannot be opened": func(store *mockExecutorStore) {
+		"PROJ-062 an endpoint override that cannot be opened": func(store *mockExecutorStore) {
 			store.getResolvedEnvVarsFn = func(_ context.Context, _ string) (map[string]string, error) {
 				return nil, notOpened
 			}
